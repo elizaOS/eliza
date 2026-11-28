@@ -32,10 +32,10 @@ public final class FirstRunReplay {
         Object event = request.containsKey("event") ? request.get("event") : request.get("raw");
         if (event == null) {
             state = FirstRunPolicy.INITIAL;
-            return "{\"state\":" + encode(state) + ",\"out\":[]}";
+            return "{\"state\":" + encode(state) + "}";
         }
         boolean accepted = step(object(event));
-        return "{\"outcome\":\"" + (accepted ? "accepted" : "refused") + "\",\"state\":" + encode(state) + ",\"out\":[]}";
+        return "{\"outcome\":\"" + (accepted ? "accepted" : "refused") + "\",\"state\":" + encode(state) + "}";
     }
 
     private boolean step(Map<String, Object> event) {

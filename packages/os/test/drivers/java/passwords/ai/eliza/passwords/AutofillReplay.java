@@ -89,6 +89,7 @@ public final class AutofillReplay {
         void create() {
             target = requests.takeFill(token);
             if (target == null) { cancel(); return; }
+            picker = this;
             prompting = true;
             challenge = prompt(this);
         }
@@ -324,9 +325,7 @@ public final class AutofillReplay {
     void openFill(long number) {
         String token = token(number);
         if (!deliverable(token, true)) return;
-        if (picker != null) picker.leave();
-        picker = new Picker(token);
-        picker.create();
+        new Picker(token).create();
     }
 
     void openSave(long number) {

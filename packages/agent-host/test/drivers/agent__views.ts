@@ -1,5 +1,5 @@
 // spec/agent/views.md, "Story: Declare my views once"; spec/agent/views.md, "Story: Switch to the view the agent named"; spec/agent/views.md, "Story: Answer what the agent asks a view"; spec/agent/views.md, "Story: Stop waiting when my agent stops"
-import { Clock, Effect } from "effect";
+import { Clock, Duration, Effect } from "effect";
 import type { Driver, Options } from "../../gen/agent__views.conformance.ts";
 import type { Event, Reply, ViewHost as ViewHostState } from "../../gen/agent__views.ts";
 import { makeViewHost, type ViewAnswer, type ViewInteractFrame } from "../../src/views/host.vibe";
@@ -13,6 +13,9 @@ interface Entity {
   readonly next: { id: string };
 }
 
+// spec/agent/views.md, "Preparing again supersedes the client's unclaimed navigation and is refused while one is claimed"
+const busyNavigationWaitMs = 4_000;
+
 const clock: Clock.Clock = {
   currentTimeMillisUnsafe: () => 0,
   currentTimeMillis: Effect.sync(() => 0),
@@ -20,7 +23,7 @@ const clock: Clock.Clock = {
   currentTimeNanos: Effect.sync(() => 0n),
   monotonicTimeNanosUnsafe: () => 0n,
   monotonicTimeNanos: Effect.sync(() => 0n),
-  sleep: () => Effect.never,
+  sleep: (duration) => Duration.toMillis(duration) === busyNavigationWaitMs ? Effect.void : Effect.never,
 };
 
 const entities = new Map<string, Entity>();

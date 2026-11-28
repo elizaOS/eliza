@@ -294,7 +294,8 @@ export async function orgJsonAdapterClasspath(main: string, trees?: readonly str
 }
 
 const needsOrgJson = (main: string) =>
-  main.startsWith("ai.eliza.plugins.media.") || main.startsWith("ai.eliza.plugins.actionjournal.") || main.startsWith("ai.eliza.plugins.notifications.") || main === "ai.eliza.plugins.signin.ReadinessJourney" || main === "ai.eliza.plugins.signin.DeviceKeyJourney" || main === "ai.eliza.plugins.browsersurface.SessionRecordJourney" || main === "ai.eliza.systemupdater.JournalReplay" || main === "ai.eliza.files.StorageBrowsingCheck";
+  main.startsWith("ai.eliza.plugins.media.") || main.startsWith("ai.eliza.plugins.actionjournal.") || main.startsWith("ai.eliza.plugins.notifications.") || main === "ai.eliza.plugins.signin.ReadinessJourney" || main === "ai.eliza.plugins.signin.DeviceKeyJourney" || main === "ai.eliza.plugins.browsersurface.SessionRecordJourney" || main === "ai.eliza.systemupdater.JournalReplay"
+  || main === "ai.eliza.files.StorageBrowsingCheck" || main === "ai.eliza.files.StorageWatchReplay";
 
 export async function compileAdapters(): Promise<{ readonly compiled: readonly string[]; readonly failed: readonly string[] }> {
   const found = sources();
@@ -459,7 +460,7 @@ interface LineDriver<E> {
   [Symbol.asyncDispose](): PromiseLike<void>;
 }
 
-export async function answerDriverLines<E>(driver: LineDriver<E>, key: string, output: (key: string) => unknown, withOutcome = false): Promise<void> {
+export async function answerDriverLines<E>(driver: LineDriver<E>, key: string, output?: (key: string) => unknown, withOutcome = false): Promise<void> {
   const answer = async (line: string) => {
     const request: unknown = JSON.parse(line);
     if (typeof request !== "object" || request === null || Array.isArray(request)) throw new Error(`not a driver request: ${line}`);
@@ -468,7 +469,7 @@ export async function answerDriverLines<E>(driver: LineDriver<E>, key: string, o
     if (event === undefined) await driver.reset();
     else outcome = await driver.dispatch(key, event);
     const state = await driver.observe(key);
-    const out = event === undefined ? [] : await output(key);
+    const out = event === undefined && output !== undefined ? [] : await output?.(key);
     return withOutcome && event !== undefined ? { outcome, state, out } : { state, out };
   };
   for await (const line of readline.createInterface({ input: process.stdin })) {
