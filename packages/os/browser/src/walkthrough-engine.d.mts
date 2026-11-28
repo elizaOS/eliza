@@ -407,6 +407,7 @@ export interface ClefWalkthroughPlannerConfig {
     readonly goal: string;
     readonly observation: Record<string, unknown>;
     readonly stateText: string;
+    readonly chosenFact?: string | null;
   }) => Promise<{ readonly summary?: string; readonly quotes?: readonly string[] } | null>;
   readonly clairicFallback?: WalkthroughPlanner;
   readonly fallbackPlanner?: WalkthroughPlanner;

@@ -61,9 +61,14 @@ effect function refusalFault(response: HttpClientResponse.HttpClientResponse): P
   return passedFault(response.status, word(fields?.code), word(fields?.param))
 }
 
+function workersAiNoThinking(model: string, body: ChatBody): boolean {
+  return /^@cf\/qwen\/qwen3/i.test(model) && body.chat_template_kwargs === undefined && (body.reasoning_effort === undefined || body.reasoning_effort === "none")
+}
+
 effect function workersAiResponse(name: string, { model, max_completion_tokens, ...body }: ProviderBody) {
   const binding = try orDie((try Deployment).workersAiBinding(name))
-  const input = max_completion_tokens === undefined ? body : { ...body, max_tokens: max_completion_tokens }
+  const sized = max_completion_tokens === undefined ? body : { ...body, max_tokens: max_completion_tokens }
+  const input = workersAiNoThinking(model, sized) ? { ...sized, chat_template_kwargs: { enable_thinking: false } } : sized
   const response = try tryPromise({ try: (signal) => binding.run(model, input, { returnRawResponse: true, signal }), catch: () => new ProviderUnreachable() })
   if (!(response instanceof WorkerResponse)) throw new ProviderInvalidResponse()
   return HttpClientResponse.fromWeb(HttpClientRequest.post("workers-ai:/chat/completions"), response)
