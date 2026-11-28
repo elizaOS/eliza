@@ -2573,7 +2573,7 @@ export function createClefWalkthroughPlanner({
           "Safely dismiss the auto-dismissible blocker or upsell modal.";
       }
       nextActionCriteria.meta_complete =
-        "The goal is already accomplished on screen — finish and report confirmation/facts.";
+        "The goal is accomplished — either confirmation/receipt is visible OR all requested read-only information/facts are now visible on screen (finish and report them without making further changes).";
       nextActionCriteria.meta_scroll_down =
         "Scroll down to reveal additional controls or details.";
       const canOfferGoBack =
@@ -2583,8 +2583,15 @@ export function createClefWalkthroughPlanner({
       if (canOfferGoBack) {
         nextActionCriteria.meta_go_back = "Go back to the previous page.";
       }
-      nextActionCriteria.meta_block =
-        "Stop because the goal cannot be completed safely.";
+      const stepWarningsList = Array.isArray(input?.warnings) ? input.warnings : [];
+      if (
+        blockers.length > 0 ||
+        stepWarningsList.length > 0 ||
+        (Number.isInteger(input?.stepIndex) ? input.stepIndex : 0) >= 6
+      ) {
+        nextActionCriteria.meta_block =
+          "Stop ONLY if a hard error, CAPTCHA, access-denied wall, or impossible requirement prevents continuing (NEVER choose this when the requested information is visible on screen).";
+      }
 
       questions.next_action = {
         type: "choice",
@@ -2650,12 +2657,19 @@ export function createClefWalkthroughPlanner({
         answers.next_action?.type === "choice" ? answers.next_action : null;
       const chosenKey = nextAns?.choice ?? null;
 
+      const isReadOnlyGoal = goalMentions(
+        input?.goal,
+        /\b(?:make no changes|do not (?:submit|pay|change|modify)|report|check|find|read|view|inspect|what is|how much|list)\b/i,
+      );
+      const pageSignalsDone =
+        isReadOnlyGoal ||
+        CONFIRMATION_OR_DONE_PATTERN.test(
+          `${obs.title ?? ""} ${obs.pageHeading ?? ""} ${String(obs.textExcerpt ?? "").slice(0, 600)}`,
+        );
       if (
         chosenKey === "meta_complete" ||
-        (doneProb >= completionThreshold &&
-          CONFIRMATION_OR_DONE_PATTERN.test(
-            `${obs.title ?? ""} ${obs.pageHeading ?? ""} ${String(obs.textExcerpt ?? "").slice(0, 600)}`,
-          ))
+        (chosenKey === "meta_block" && doneProb >= 0.5) ||
+        (doneProb >= completionThreshold && pageSignalsDone)
       ) {
         const factAns = answers.answer_fact;
         const factIdx =
@@ -2677,12 +2691,24 @@ export function createClefWalkthroughPlanner({
             goal: goalText,
             observation: obs,
             stateText,
+            chosenFact,
           }).catch(() => null);
           if (extracted && typeof extracted === "object") {
             if (Array.isArray(extracted.quotes) && extracted.quotes.length > 0) {
-              quotes = extracted.quotes.filter(
+              const cleaned = extracted.quotes.filter(
                 (q) => typeof q === "string" && q.trim().length > 0,
               );
+              const merged = [];
+              const seenQ = new Set();
+              const addQ = (q) => {
+                const norm = normalizeWhitespace(q).toLowerCase();
+                if (!norm || seenQ.has(norm)) return;
+                seenQ.add(norm);
+                merged.push(q.trim());
+              };
+              if (chosenFact) addQ(chosenFact);
+              for (const q of cleaned) addQ(q);
+              if (merged.length > 0) quotes = merged.slice(0, 5);
             }
             if (typeof extracted.summary === "string" && extracted.summary.trim()) {
               summary = extracted.summary.trim();

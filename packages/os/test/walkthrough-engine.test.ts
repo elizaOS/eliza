@@ -2750,6 +2750,86 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     }
     expect(clefStep2.usage).toEqual({ promptTokens: 290, completionTokens: 0, totalTokens: 290 });
 
+    // #117 regressions: read-only goal omits meta_block on clean pages, treats meta_block + doneProb>=0.5 as complete, and preserves chosenFact when extractCompletion returns quotes
+    let receivedChosenFact: string | null | undefined;
+    const roClefPlanner = createClefWalkthroughPlanner({
+      modelId: "@cf/cloudflare/clef",
+      extractCompletion: async ({ chosenFact }) => {
+        receivedChosenFact = chosenFact;
+        return { summary: "Active price $10.00", quotes: ["Old price: 30.00"] };
+      },
+      runModel: async (_modelId, payload) => {
+        const questions = payload.questions as Record<string, { type: string; criteria: Record<string, string> }>;
+        if ((payload.state as string).includes("STEP: 2/")) {
+          // Clean early read-only step omits meta_block completely!
+          expect(questions.next_action!.criteria.meta_block).toBeUndefined();
+          const activeKey = Object.entries(questions.answer_fact!.criteria).find(([, v]) => v.includes("10.00"))![0];
+          return {
+            model: "@cf/cloudflare/clef",
+            answers: {
+              goal_completed: { type: "noul", noul: 0.91 },
+              next_action: { type: "choice", choice: "meta_complete", confidence: 0.9, probabilities: { meta_complete: 0.9 } },
+              answer_fact: { type: "choice", choice: activeKey, confidence: 0.95, probabilities: { [activeKey]: 0.95 } },
+            },
+            usage: { input_tokens: 200, output_tokens: 0 },
+          };
+        }
+        // Later step with meta_block + doneProb>=0.5 still resolves cleanly to complete!
+        expect(questions.next_action!.criteria.meta_block).toBeDefined();
+        return {
+          model: "@cf/cloudflare/clef",
+          answers: {
+            goal_completed: { type: "noul", noul: 0.65 },
+            next_action: { type: "choice", choice: "meta_block", confidence: 0.7, probabilities: { meta_block: 0.7 } },
+            answer_fact: { type: "choice", choice: "fact_0", confidence: 0.9, probabilities: { fact_0: 0.9 } },
+          },
+          usage: { input_tokens: 200, output_tokens: 0 },
+        };
+      },
+    });
+    const roStep1 = await roClefPlanner.plan({
+      goal: { instruction: "Find the current listed price and report it. Make no changes.", constraints: [] },
+      stepIndex: 1,
+      maxSteps: 10,
+      observation: {
+        urlOriginPath: "https://shop.example/item",
+        title: "Item",
+        pageHeading: "Computing and Internet",
+        blockers: [],
+        darkPatterns: [],
+        controls: [{ ref: "e0", tag: "a", label: "Books", consequence: "navigate" }],
+        textExcerpt: "Old price: 30.00\nPrice: 10.00",
+      },
+      history: [],
+      warnings: [],
+      userAnswers: [],
+    });
+    expect(receivedChosenFact).toBe("Price: 10.00");
+    expect(roStep1.action?.kind).toBe("complete");
+    if (roStep1.action?.kind === "complete") {
+      // Grounded chosenFact preserved first alongside extractCompletion quotes!
+      expect(roStep1.action.quotes[0]).toBe("Price: 10.00");
+      expect(roStep1.action.quotes).toContain("Old price: 30.00");
+    }
+    const roStep7 = await roClefPlanner.plan({
+      goal: { instruction: "Check deductible and report it. Make no changes.", constraints: [] },
+      stepIndex: 6,
+      maxSteps: 10,
+      observation: {
+        urlOriginPath: "https://insurer.example/coverage",
+        title: "Coverage",
+        pageHeading: "Coverage Details",
+        blockers: [],
+        darkPatterns: [],
+        controls: [],
+        textExcerpt: "Annual Deductible: $1,500\nOut-of-Pocket Max: $5,000",
+      },
+      history: [],
+      warnings: [],
+      userAnswers: [],
+    });
+    expect(roStep7.action?.kind).toBe("complete");
+
     // 5. parsePlannerAction supports fill_fields + balanced JSON + trailing commas + <think>
     const looseParsed = parsePlannerAction(
       '<think>reasoning here</think>\nNext step:\n```json\n{"kind":"fill_fields","fields":[{"ref":"[E1]","text":"Alice",},{"ref":"e2","value":"Smith"}], "reason":"Fill name",}\n```\nNote: {extra text}',
