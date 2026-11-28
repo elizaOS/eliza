@@ -2377,6 +2377,83 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(midRes.telemetryEvent?.gateVerdict).toBe("blocked_policy");
     expect(midRes.telemetryEvent?.detail).toContain("filled 1/3");
 
+    // 4. fill_fields recovers transparently from STALE_REF on item 0 and completes the whole batch
+    let staleBatchSnap = 0;
+    let staleBatchExec = 0;
+    const filledVals: Record<string, string> = {};
+    const staleBatchEngine = createWalkthroughEngine({
+      goal: { instruction: "Fill visit date and comment" },
+      transport: {
+        snapshot: async () => {
+          staleBatchSnap++;
+          return {
+            snapshotId: `sb-${staleBatchSnap}`,
+            url: "https://clinic.test/book",
+            title: "Book",
+            domRevision: staleBatchSnap,
+            text: "Book appointment",
+            blockers: [],
+            elements: [
+              { id: "0", tag: "input", type: "text", label: "Visit Date", hasInput: Boolean(filledVals["#vdate"]), targetSelector: "#vdate" },
+              { id: "1", tag: "textarea", label: "Comment", hasInput: Boolean(filledVals["#comment"]), targetSelector: "#comment" },
+            ],
+          };
+        },
+        execute: async (cmd) => {
+          staleBatchExec++;
+          if (staleBatchExec === 1) {
+            return { error: { kind: "STALE_REF", message: "Read a fresh snapshot of this tab" } };
+          }
+          filledVals[String(cmd.expectedSelector)] = String(cmd.text ?? "");
+          return { dispatched: true };
+        },
+      },
+      planner: {
+        plan: async () => ({
+          action: {
+            kind: "fill_fields",
+            fields: [
+              { ref: "e0", value: "2026-10-20" },
+              { ref: "e1", value: "Annual checkup" },
+            ],
+            reason: "Fill visit details",
+          },
+        }),
+      },
+    });
+    const staleBatchRes = await staleBatchEngine.step();
+    expect(staleBatchExec).toBe(3); // 1 STALE_REF + 2 successful fills
+    expect(staleBatchRes.telemetryEvent?.gateVerdict).toBe("allowed");
+    expect(staleBatchRes.telemetryEvent?.readbackVerified).toBe(true);
+    expect(filledVals).toEqual({ "#vdate": "2026-10-20", "#comment": "Annual checkup" });
+
+    // 5. No-op go_back records history, increments stagnantSteps, and halts repeated SPA go_back loops
+    const goBackEngine = createWalkthroughEngine({
+      goal: { instruction: "Navigate SPA", maxStagnantSteps: 2 },
+      transport: {
+        snapshot: async () => ({
+          url: "https://spa.test/insurer",
+          title: "Insurer",
+          domRevision: 1,
+          text: "Insurer portal",
+          blockers: [],
+          elements: [],
+        }),
+        execute: async () => ({ dispatched: true }),
+        goBack: async () => {},
+      },
+      planner: {
+        plan: async () => ({ action: { kind: "go_back", reason: "Go back" } }),
+      },
+    });
+    const gb1 = await goBackEngine.step();
+    expect(gb1.status).toBe("continue");
+    expect(gb1.state.stagnantSteps).toBe(1);
+    expect(gb1.state.history.at(-1)).toMatchObject({ action: "go_back", urlChanged: false, domChanged: false });
+    const gb2 = await goBackEngine.step();
+    expect(gb2.status).toBe("blocked");
+    expect(gb2.reason).toMatch(/stalled/i);
+
     transport.dispose();
     await ctx.close();
   });
@@ -2547,8 +2624,9 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
           expect(na.fill_e1).toBeUndefined();
           // (c) non-auto-dismissible cookie banner -> no meta_dismiss_blocker
           expect(na.meta_dismiss_blocker).toBeUndefined();
-          // (d) stagnant prior-step button e2 omitted
+          // (d) stagnant prior-step button e2 omitted & meta_go_back omitted when no history urlChanged
           expect(na.click_e2).toBeUndefined();
+          expect(na.meta_go_back).toBeUndefined();
           // (e) input[text] vs input[submit] clearly distinguished
           expect(na.fill_e3).toContain("TYPE TEXT into input[text]");
           expect(na.click_e6).toContain("CLICK SUBMIT BUTTON");

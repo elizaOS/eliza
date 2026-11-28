@@ -2561,7 +2561,7 @@ export function createClefWalkthroughPlanner({
         questions.answer_fact = {
           type: "choice",
           instructions:
-            "If the goal is complete, which single visible non-navigation line on the page best states the requested answer or confirmation?",
+            "If the goal is complete, which single visible non-navigation line on the page best states the requested answer, current/active listed price (not old/crossed-out price), or confirmation?",
           criteria: factCriteria,
         };
         questionCount++;
@@ -2576,7 +2576,11 @@ export function createClefWalkthroughPlanner({
         "The goal is already accomplished on screen — finish and report confirmation/facts.";
       nextActionCriteria.meta_scroll_down =
         "Scroll down to reveal additional controls or details.";
-      if (history.length > 0) {
+      const canOfferGoBack =
+        history.some((h) => h.urlChanged === true) &&
+        lastStep?.action !== "go_back" &&
+        !history.slice(-4).some((h) => h.action === "go_back" && h.urlChanged === false);
+      if (canOfferGoBack) {
         nextActionCriteria.meta_go_back = "Go back to the previous page.";
       }
       nextActionCriteria.meta_block =
@@ -4268,22 +4272,62 @@ export function createWalkthroughEngine({
     if (action.kind === "go_back") {
       if (typeof transport.goBack !== "function") {
         warnings.push("Browser transport does not support go_back.");
+        stagnantSteps++;
         stepIndex++;
         return { status: "continue", phase: "verifying", stepIndex, state: getState() };
       }
+      const goBackNarration = calmActionNarration("go_back", "");
+      await emitGuidance({
+        narration: goBackNarration,
+        actionKind: "go_back",
+        actionTag: calmActionTag("go_back"),
+        tone: "active",
+      });
       await transport.goBack();
-      const { snapshot: after } = await observePage();
+      const { snapshot: after, sanitized: afterSan } = await observePage();
+      const urlChanged = after.url !== snapshot.url;
+      const domChanged =
+        after.domRevision !== snapshot.domRevision ||
+        afterSan.observation.contentHash !== sanitized.observation.contentHash;
+      if (!urlChanged && !domChanged) {
+        stagnantSteps++;
+        warnings.push(
+          "go_back produced no page change (already at the start of browser history or on a single-page view). Do NOT call go_back again — click an in-page navigation link or tab instead.",
+        );
+      } else {
+        stagnantSteps = 0;
+      }
+      history.push({
+        stepIndex,
+        action: "go_back",
+        outcome: urlChanged || domChanged ? "navigated" : "no_change",
+        urlChanged,
+        domChanged,
+      });
       const telemetryEvent = await emitTelemetry({
         urlOriginPath: after.url,
+        domRevision: after.domRevision,
         plannerActionKind: "go_back",
         consequenceClass: "navigate",
         gateVerdict: "allowed",
-        urlChanged: after.url !== snapshot.url,
-        domChanged: true,
+        urlChanged,
+        domChanged,
         latencyMs: plannerLatencyMs,
         tokenUsage,
+        narration: goBackNarration,
       });
       stepIndex++;
+      if (stagnantSteps >= maxStagnantSteps) {
+        phase = "blocked";
+        return {
+          status: "blocked",
+          phase,
+          stepIndex,
+          reason: `Walkthrough stalled after ${stagnantSteps} consecutive actions with no page change.`,
+          telemetryEvent,
+          state: getState(),
+        };
+      }
       return { status: "continue", phase: "verifying", stepIndex, telemetryEvent, state: getState() };
     }
 
@@ -4477,42 +4521,46 @@ export function createWalkthroughEngine({
       let anyUrlChanged = false;
       const filledLabels = [];
 
+      const relocateSafeBatchElement = (snap, entry) => {
+        const matches = (Array.isArray(snap?.elements) ? snap.elements : []).filter(
+          (el) =>
+            el &&
+            !el.disabled &&
+            !el.sensitive &&
+            el.tag === entry.element.tag &&
+            (entry.element.targetSelector
+              ? el.targetSelector === entry.element.targetSelector
+              : el.id === entry.element.id),
+        );
+        if (matches.length !== 1) return { ok: false, error: `Field "${entry.label}" changed or became unavailable mid-batch.` };
+        const freshClass = classifyElementConsequence(matches[0], {
+          action: entry.subaction,
+          hasPaymentCredentialField: sanitized.hasPaymentCredentialField,
+        });
+        if (
+          freshClass.consequenceClass !== "stage" ||
+          freshClass.requiresGrant === true
+        ) {
+          return { ok: false, error: `Field "${entry.label}" became unsafe mid-batch.` };
+        }
+        return { ok: true, element: matches[0] };
+      };
+
       for (let i = 0; i < resolvedBatch.length; i++) {
         const entry = resolvedBatch[i];
         let targetEl = entry.element;
         if (i > 0) {
-          curSnap = await transport.snapshot({ structuredRegions: false });
           if (stripUrlQuery(curSnap?.url ?? "") !== beforeUrlPath) {
             anyUrlChanged = true;
             batchError = `Page navigated after filling ${filledCount}/${resolvedBatch.length} fields.`;
             break;
           }
-          const matches = (Array.isArray(curSnap?.elements) ? curSnap.elements : []).filter(
-            (el) =>
-              el &&
-              !el.disabled &&
-              !el.sensitive &&
-              el.tag === entry.element.tag &&
-              (entry.element.targetSelector
-                ? el.targetSelector === entry.element.targetSelector
-                : el.id === entry.element.id),
-          );
-          if (matches.length !== 1) {
-            batchError = `Field "${entry.label}" changed or became unavailable mid-batch.`;
+          const located = relocateSafeBatchElement(curSnap, entry);
+          if (!located.ok) {
+            batchError = located.error;
             break;
           }
-          const freshClass = classifyElementConsequence(matches[0], {
-            action: entry.subaction,
-            hasPaymentCredentialField: sanitized.hasPaymentCredentialField,
-          });
-          if (
-            freshClass.consequenceClass !== "stage" ||
-            freshClass.requiresGrant === true
-          ) {
-            batchError = `Field "${entry.label}" became unsafe mid-batch.`;
-            break;
-          }
-          targetEl = matches[0];
+          targetEl = located.element;
         }
 
         await emitGuidance({
@@ -4528,14 +4576,34 @@ export function createWalkthroughEngine({
           ),
         });
 
-        const cmd = buildCommandForElement(curSnap, targetEl, entry.subaction, {
+        let cmd = buildCommandForElement(curSnap, targetEl, entry.subaction, {
           text: entry.value,
         });
         let execRes;
-        try {
-          execRes = await transport.execute(cmd);
-        } catch (err) {
-          batchError = `Error on "${entry.label}": ${err instanceof Error ? err.message : String(err)}`;
+        let threwErr = null;
+        for (let staleAttempt = 0; staleAttempt <= 2; staleAttempt++) {
+          try {
+            execRes = await transport.execute(cmd);
+          } catch (err) {
+            threwErr = err;
+            break;
+          }
+          if (execRes?.error?.kind !== "STALE_REF" || staleAttempt === 2) break;
+          const freshSnap = await transport.snapshot({ structuredRegions: false });
+          if (stripUrlQuery(freshSnap?.url ?? "") !== beforeUrlPath) {
+            anyUrlChanged = true;
+            break;
+          }
+          const relocated = relocateSafeBatchElement(freshSnap, entry);
+          if (!relocated.ok) break;
+          curSnap = freshSnap;
+          targetEl = relocated.element;
+          cmd = buildCommandForElement(curSnap, targetEl, entry.subaction, {
+            text: entry.value,
+          });
+        }
+        if (threwErr) {
+          batchError = `Error on "${entry.label}": ${threwErr instanceof Error ? threwErr.message : String(threwErr)}`;
           break;
         }
         if (execRes?.error) {
@@ -4543,7 +4611,7 @@ export function createWalkthroughEngine({
           break;
         }
 
-        // Immediate readback & effectViolation verification per field
+        // Immediate readback & effectViolation verification per field (also becomes fresh snapshot for next field)
         const verifySnap = await transport.snapshot({ structuredRegions: false });
         if (verifySnap?.effectViolation) {
           phase = "blocked";
@@ -4603,6 +4671,7 @@ export function createWalkthroughEngine({
         }
         filledCount++;
         filledLabels.push(entry.label);
+        curSnap = verifySnap;
       }
 
       phase = "verifying";
