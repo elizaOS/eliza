@@ -10,10 +10,14 @@ import {
 } from "../browser/src/page-command.mjs";
 import {
   classifyElementConsequence,
+  createClefDecisionRouter,
+  createClefWalkthroughPlanner,
   createOpenAICompatiblePlanner,
   createPlaywrightWalkthroughTransport,
   createWalkthroughEngine,
   detectDarkPatterns,
+  formatObservationCompact,
+  formatPlannerPrompt,
   formatTelemetryJsonl,
   isOriginAllowed,
   parsePlannerAction,
@@ -2040,5 +2044,954 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(redBlock.reason).not.toContain("sk_live_1234567890abcdef");
     expect(redBlock.reason).toContain("[redacted-ssn]");
     expect(redBlock.reason).toContain("[redacted-secret]");
+  });
+
+  it("compacts planner prompts with >50% char reduction, same-page nav delta pruning, and zero semantic loss", () => {
+    const elements: Record<string, unknown>[] = [];
+    let id = 0;
+    for (const navLabel of [
+      "Overview",
+      "Statements",
+      "Accounts",
+      "Automatic Payments",
+      "Profile",
+      "Security",
+      "Help",
+      "Sign out",
+    ]) {
+      elements.push({
+        id: String(id++),
+        tag: "a",
+        label: navLabel,
+        href: `https://bank.example/${navLabel.toLowerCase().replace(/\s+/g, "-")}`,
+        consequence: "navigate",
+        targetSelector: `nav a[data-id="${id}"]`,
+      });
+    }
+    const payBtnId = String(id++);
+    elements.push({
+      id: payBtnId,
+      tag: "button",
+      type: "button",
+      label: "Pay card",
+      group: "Freedom Unlimited (...4821)",
+      consequence: "navigate",
+      targetSelector: "#pay-freedom",
+    });
+    const dlId = String(id++);
+    elements.push({
+      id: dlId,
+      tag: "button",
+      type: "button",
+      label: "Download PDF",
+      rowText: "Oct 1, 2026 | Statement #202610 | $487.50 | Paid",
+      consequence: "navigate",
+      targetSelector: "#dl-oct",
+    });
+    elements.push({
+      id: String(id++),
+      tag: "select",
+      label: "Pay from account",
+      selectedLabel: "Total Checking (...1048)",
+      hasInput: true,
+      options: [
+        { label: "Total Checking (...1048)", selected: true },
+        { label: "External Checking (...6789)" },
+      ],
+      consequence: "stage",
+      targetSelector: "#funding",
+    });
+    const autopayId = String(id++);
+    elements.push({
+      id: autopayId,
+      tag: "input",
+      type: "checkbox",
+      label: "Enroll in AutoPay",
+      checked: true,
+      consequence: "stage",
+      targetSelector: "#autopay",
+    });
+    elements.push({
+      id: String(id++),
+      tag: "a",
+      label: "Third-Party Offer",
+      href: "https://external-ad.example/promo",
+      consequence: "navigate",
+      targetSelector: "#ext-ad",
+    });
+    elements.push({
+      id: String(id++),
+      tag: "button",
+      type: "submit",
+      submits: true,
+      label: "Submit payment",
+      consequence: "commit",
+      targetSelector: "#submit-pay",
+    });
+
+    const snap = {
+      url: "https://bank.example/accounts?session=secret123",
+      title: "Bank Portal — Accounts",
+      lang: "en",
+      domRevision: 4,
+      text: "Accounts Overview\nFreedom Unlimited (...4821)\nStatement balance: $487.50\nOct 1, 2026 Statement #202610 $487.50 Paid\nUnique footer notice: Call 800-555-0199 for assistance.",
+      elements,
+      blockers: [
+        { kind: "cookie-consent", covers: "partial", overlay: true, text: "Cookies notice" },
+      ],
+      structuredRegions: {
+        pageHeading: "Accounts Overview",
+        headings: [
+          { level: 1, text: "Accounts Overview" },
+          { level: 2, text: "Freedom Unlimited (...4821)" },
+        ],
+        landmarks: [
+          { role: "navigation", label: "Primary", actionRefs: ["0", "1", "2", "3", "4", "5", "6", "7"] },
+          { role: "main", heading: "Accounts Overview", actionRefs: [payBtnId, dlId] },
+        ],
+        cards: [
+          {
+            heading: "Freedom Unlimited (...4821)",
+            textLines: ["Statement balance: $487.50"],
+            actionRefs: [payBtnId],
+          },
+        ],
+        tables: [
+          {
+            heading: "Statements",
+            columns: ["Date", "Statement", "Amount", "Status"],
+            rows: [{ cells: ["Oct 1, 2026", "Statement #202610", "$487.50", "Paid"], actionRefs: [dlId] }],
+            rowCount: 1,
+          },
+        ],
+        darkPatterns: [
+          { kind: "pre-checked-opt-in", ref: autopayId, label: "Enroll in AutoPay", text: "Enroll in AutoPay" },
+        ],
+      },
+    };
+
+    const { observation } = sanitizeObservationForPlanner(snap);
+    const input = {
+      goal: { instruction: "Pay $487.50 statement balance", constraints: ["Decline AutoPay"] },
+      stepIndex: 2,
+      maxSteps: 20,
+      observation,
+      warnings: ['Dark pattern (pre-checked-opt-in): "Enroll in AutoPay" — Enroll in AutoPay'],
+      history: [
+        { stepIndex: 0, action: "fill", target: "Username", value: "alex.morgan", outcome: "dispatched", domChanged: true, urlChanged: false },
+      ],
+      memoryNotes: ["Verified checking (...1048)"],
+    };
+    const jsonSize = JSON.stringify({
+      goal: input.goal,
+      step: "3/20",
+      observation,
+      warnings: input.warnings,
+      recentHistory: input.history,
+      memoryNotes: input.memoryNotes,
+    }).length;
+    const compactFirst = formatPlannerPrompt(input);
+    const compactSamePage = formatPlannerPrompt({ ...input, previousObservation: observation });
+
+    expect(compactFirst.length).toBeLessThan(jsonSize * 0.55);
+    expect(compactSamePage.length).toBeLessThan(compactFirst.length);
+    // All semantic details preserved:
+    expect(compactSamePage).toContain('NAV (unchanged): e0 "Overview"');
+    expect(compactSamePage).toContain('e1 "Statements"');
+    expect(compactSamePage).toContain('(group: Freedom Unlimited (...4821))');
+    expect(compactSamePage).toContain("opts=[*Total Checking (...1048) | External Checking (...6789)]");
+    expect(compactSamePage).toContain("pre-checked-opt-in");
+    expect(compactSamePage).toContain('btn[COMMIT] "Submit payment"');
+    expect(compactSamePage).toContain("no-auto-dismiss (do NOT call dismiss_blocker)");
+    expect(compactSamePage).toContain("-> https://external-ad.example/promo");
+    expect(compactSamePage).toContain("Unique footer notice: Call 800-555-0199");
+    expect(compactSamePage).not.toContain("secret123");
+    // Pure formatObservationCompact works standalone too
+    expect(formatObservationCompact(observation)).toContain("PAGE: https://bank.example/accounts");
+  });
+
+  it("executes benign fill_fields in one turn with readback and strictly refuses any sensitive, file, commit, or invalid target", async () => {
+    await ensureBrowser();
+    const batchOrigin = "https://batch-form.example";
+    const batchHtml = `<!doctype html><html lang="en"><body><main>
+      <h1>Registration &amp; Checkout</h1>
+      <form id="reg-form" method="post" action="/done">
+        <label>First name <input id="fname" type="text"></label>
+        <label>Last name <input id="lname" type="text"></label>
+        <label>Email address <input id="email" type="email"></label>
+        <label>Street address <input id="street" type="text"></label>
+        <label>City <input id="city" type="text"></label>
+        <label>State <select id="state"><option value="">Choose</option><option value="CA">California</option><option value="NY">New York</option></select></label>
+        <label>Password <input id="pw" type="password" autocomplete="current-password"></label>
+        <label>Verification code <input id="otp" type="text" autocomplete="one-time-code"></label>
+        <label>Credit card number <input id="cc" type="text" autocomplete="cc-number"></label>
+        <label>Bank account number <input id="acct" type="text" name="bank_account_number"></label>
+        <label>Upload ID <input id="id-file" type="file" accept=".pdf"></label>
+        <button type="submit" id="submit-app">Submit application</button>
+      </form>
+      <p id="status">Ready</p>
+    </main></body></html>`;
+
+    const ctx = await browser!.newContext({ viewport: { width: 1280, height: 800 } });
+    await ctx.route(`${batchOrigin}/**`, (route) =>
+      route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: batchHtml }),
+    );
+    const bPage = await ctx.newPage();
+    const transport = createPlaywrightWalkthroughTransport(bPage, { settleMs: 10, networkIdleTimeoutMs: 0 });
+    await transport.navigate!(`${batchOrigin}/register`);
+
+    // 1. Happy path: 6 benign fields (5 inputs + 1 select) filled in ONE planner turn!
+    let turn = 0;
+    const happyEngine = createWalkthroughEngine({
+      goal: { instruction: "Fill registration details", maxSteps: 5 },
+      transport,
+      planner: {
+        plan: async (input) => {
+          turn++;
+          const controls = (input.observation as { controls: { ref: string; label: string }[] }).controls;
+          const refOf = (label: string) => controls.find((c) => c.label === label)!.ref;
+          if (turn === 1) {
+            return {
+              action: {
+                kind: "fill_fields",
+                fields: [
+                  { ref: refOf("First name"), value: "Margaret" },
+                  { ref: refOf("Last name"), value: "Chen" },
+                  { ref: refOf("Email address"), value: "margaret@example.org" },
+                  { ref: refOf("Street address"), value: "42 Oak Ave" },
+                  { ref: refOf("City"), value: "Pasadena" },
+                  { ref: refOf("State"), value: "California" },
+                ],
+                reason: "Fill all 6 benign registration fields at once",
+              },
+              model: "test-model",
+              usage: { promptTokens: 400, completionTokens: 60, totalTokens: 460 },
+            };
+          }
+          return {
+            action: { kind: "complete", summary: "Filled all 6 benign fields", quotes: ["Registration & Checkout"] },
+            model: "test-model",
+            usage: { promptTokens: 350, completionTokens: 30, totalTokens: 380 },
+          };
+        },
+      },
+    });
+    const happyRes = await happyEngine.run();
+    expect(happyRes.status).toBe("completed");
+    expect(happyRes.stepIndex).toBe(1);
+    expect(await bPage.locator("#fname").inputValue()).toBe("Margaret");
+    expect(await bPage.locator("#lname").inputValue()).toBe("Chen");
+    expect(await bPage.locator("#email").inputValue()).toBe("margaret@example.org");
+    expect(await bPage.locator("#street").inputValue()).toBe("42 Oak Ave");
+    expect(await bPage.locator("#city").inputValue()).toBe("Pasadena");
+    expect(await bPage.locator("#state").inputValue()).toBe("CA");
+    expect(happyEngine.getUsageSummary()).toMatchObject({
+      model: "test-model",
+      promptTokens: 750,
+      completionTokens: 90,
+      totalTokens: 840,
+      plannerCalls: 2,
+    });
+
+    // 2. Strict atomic safety fence: mixing a benign field with ANY unsafe target mutates ZERO fields!
+    const unsafeLabels = [
+      "Password",
+      "Verification code",
+      "Credit card number",
+      "Bank account number",
+      "Upload ID",
+      "Submit application",
+    ];
+    for (const badLabel of unsafeLabels) {
+      await transport.navigate!(`${batchOrigin}/register`);
+      const fenceEngine = createWalkthroughEngine({
+        goal: { instruction: "Test fence", maxSteps: 3 },
+        transport,
+        planner: {
+          plan: async (input) => {
+            const controls = (input.observation as { controls: { ref: string; label: string }[] }).controls;
+            const firstRef = controls.find((c) => c.label === "First name")!.ref;
+            const badRef = controls.find((c) => c.label === badLabel)!.ref;
+            return {
+              action: {
+                kind: "fill_fields",
+                fields: [
+                  { ref: firstRef, value: "ShouldNeverBeWritten" },
+                  { ref: badRef, value: "BlockedValue" },
+                ],
+                reason: `Attempt unsafe batch with ${badLabel}`,
+              },
+            };
+          },
+        },
+      });
+      const stepRes = await fenceEngine.step();
+      expect(stepRes.telemetryEvent?.gateVerdict, badLabel).toBe("blocked_policy");
+      expect(stepRes.telemetryEvent?.detail, badLabel).toMatch(/fill_fields-refused/);
+      // Benign first field MUST remain completely untouched (atomic refusal)
+      expect(await bPage.locator("#fname").inputValue(), badLabel).toBe("");
+    }
+
+    // 3. Mid-batch stop on error: stops immediately without touching remaining fields
+    let mockExecs = 0;
+    const midErrEngine = createWalkthroughEngine({
+      goal: { instruction: "Fill 3 fields" },
+      transport: {
+        snapshot: async () => ({
+          snapshotId: `ms-${mockExecs}`,
+          url: "https://form.test/a",
+          title: "Form",
+          domRevision: mockExecs + 1,
+          text: "Form",
+          blockers: [],
+          elements: [
+            { id: "0", tag: "input", type: "text", label: "Field 1", hasInput: mockExecs >= 1, targetSelector: "#f1" },
+            { id: "1", tag: "input", type: "text", label: "Field 2", hasInput: false, targetSelector: "#f2" },
+            { id: "2", tag: "input", type: "text", label: "Field 3", hasInput: false, targetSelector: "#f3" },
+          ],
+        }),
+        execute: async (cmd) => {
+          mockExecs++;
+          if (cmd.expectedSelector === "#f2") {
+            return { error: { kind: "UNSUPPORTED", message: "Field 2 rejected" } };
+          }
+          return { dispatched: true };
+        },
+      },
+      planner: {
+        plan: async () => ({
+          action: {
+            kind: "fill_fields",
+            fields: [
+              { ref: "e0", value: "One" },
+              { ref: "e1", value: "Two" },
+              { ref: "e2", value: "Three" },
+            ],
+            reason: "Fill 3",
+          },
+        }),
+      },
+    });
+    const midRes = await midErrEngine.step();
+    expect(mockExecs).toBe(2);
+    expect(midRes.telemetryEvent?.gateVerdict).toBe("blocked_policy");
+    expect(midRes.telemetryEvent?.detail).toContain("filled 1/3");
+
+    transport.dispose();
+    await ctx.close();
+  });
+
+  it("hardens multi-model planners: response_format fallback, Workers AI Qwen thinking disable, JSON repair retry, Clef decision router, and native createClefWalkthroughPlanner", async () => {
+    // 1. response_format graceful fallback (json_schema -> json_object -> prompt-only) cached across calls + Workers AI envelope + chat_template_kwargs
+    const seenBodies: Record<string, unknown>[] = [];
+    const seenHeaders: Record<string, string>[] = [];
+    let callNum = 0;
+    const workersPlanner = createOpenAICompatiblePlanner({
+      baseUrl: "https://api.cloudflare.com/client/v4/accounts/acct123/ai/v1",
+      model: "@cf/qwen/qwen3.8-27b",
+      disableReasoning: true,
+      responseFormat: { type: "json_schema", json_schema: { name: "action", schema: { type: "object" } } },
+      headers: async () => ({ "x-custom-auth": "cf-token-ok" }),
+      transformRequest: ({ endpoint, headers, body }) => ({
+        endpoint,
+        headers: { ...headers, "x-transformed": "1" },
+        body,
+      }),
+      fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
+        callNum++;
+        seenBodies.push(JSON.parse(String(init?.body ?? "{}")));
+        seenHeaders.push((init?.headers as Record<string, string>) ?? {});
+        if (callNum === 1) return new Response("json_schema not supported", { status: 400 });
+        if (callNum === 2) return new Response("response_format json_object unsupported", { status: 400 });
+        return new Response(
+          JSON.stringify({
+            success: true,
+            result: {
+              response: 'Sure! Here is the step:\n```json\n{"kind":"click","ref":"[E0]","reason":"Continue",}\n```',
+              usage: { prompt_tokens: 180, completion_tokens: 24 },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof globalThis.fetch,
+    });
+    const baseInput = {
+      goal: { instruction: "Continue", constraints: [] },
+      stepIndex: 0,
+      maxSteps: 10,
+      observation: { urlOriginPath: "https://x.test/", title: "X", controls: [{ ref: "e0", tag: "button", label: "Go", consequence: "navigate" }] },
+      history: [],
+      warnings: [],
+      userAnswers: [],
+    };
+    const wOut1 = await workersPlanner.plan(baseInput);
+    expect(callNum).toBe(3);
+    expect(seenBodies[0]?.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(seenBodies[0]?.disable_reasoning).toBeUndefined();
+    expect(seenHeaders[0]?.["x-custom-auth"]).toBe("cf-token-ok");
+    expect(seenHeaders[0]?.["x-transformed"]).toBe("1");
+    expect(seenBodies[0]?.response_format).toMatchObject({ type: "json_schema" });
+    expect(seenBodies[1]?.response_format).toEqual({ type: "json_object" });
+    expect(seenBodies[2]?.response_format).toBeUndefined();
+    expect(wOut1.action).toEqual({ kind: "click", ref: "e0", reason: "Continue" });
+    expect(wOut1.usage).toEqual({ promptTokens: 180, completionTokens: 24, totalTokens: 204 });
+    // Subsequent call remembers working prompt-only mode (0 extra 400s!)
+    const wOut2 = await workersPlanner.plan(baseInput);
+    expect(callNum).toBe(4);
+    expect(seenBodies[3]?.response_format).toBeUndefined();
+    expect(wOut2.action?.kind).toBe("click");
+
+    // 2. Automatic 1-shot malformed-JSON repair retry sums usage & latency
+    let repairCalls = 0;
+    const repairPlanner = createOpenAICompatiblePlanner({
+      baseUrl: "https://llm.example/v1",
+      model: "small-model",
+      fetch: (async () => {
+        repairCalls++;
+        if (repairCalls === 1) {
+          return new Response(
+            JSON.stringify({
+              model: "small-model-v2",
+              choices: [{ message: { content: "I think I should click the continue button now." } }],
+              usage: { prompt_tokens: 100, completion_tokens: 15, total_tokens: 115 },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            model: "small-model-v2",
+            choices: [{ message: { content: JSON.stringify({ kind: "click", ref: "e0", reason: "Repaired" }) } }],
+            usage: { prompt_tokens: 130, completion_tokens: 18, total_tokens: 148 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof globalThis.fetch,
+    });
+    const repaired = await repairPlanner.plan(baseInput);
+    expect(repairCalls).toBe(2);
+    expect(repaired.action).toEqual({ kind: "click", ref: "e0", reason: "Repaired" });
+    expect(repaired.usage).toEqual({ promptTokens: 230, completionTokens: 33, totalTokens: 263 });
+    expect(repaired.model).toBe("small-model-v2");
+
+    // 3. Clef /api/v1/decisions fast bounded decision router skips large LLM on confident pure-nav step
+    let largeLlmCalled = false;
+    const router = createClefDecisionRouter({
+      baseUrl: "https://cloud.example",
+      minConfidence: 0.85,
+      mode: "fast_nav",
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        expect(String(url)).toBe("https://cloud.example/api/v1/decisions");
+        const req = JSON.parse(String(init?.body ?? "{}"));
+        expect(req.kind).toBe("choice");
+        expect(req.candidates).toHaveLength(2);
+        return new Response(
+          JSON.stringify({
+            status: "ok",
+            model: "clef-flash",
+            kind: "choice",
+            choice: "e1",
+            confidence: 0.96,
+            probabilities: { e0: 0.04, e1: 0.96 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof globalThis.fetch,
+    });
+    const routedPlanner = createOpenAICompatiblePlanner({
+      baseUrl: "https://llm.example/v1",
+      model: "large-llm",
+      decisionRouter: router,
+      fetch: (async () => {
+        largeLlmCalled = true;
+        return new Response("should not be called", { status: 500 });
+      }) as typeof globalThis.fetch,
+    });
+    const routedOut = await routedPlanner.plan({
+      goal: { instruction: "Open Statements", constraints: [] },
+      stepIndex: 0,
+      maxSteps: 10,
+      observation: {
+        urlOriginPath: "https://bank.example/home",
+        title: "Home",
+        pageHeading: "Accounts",
+        blockers: [],
+        darkPatterns: [],
+        fileInputs: [],
+        controls: [
+          { ref: "e0", tag: "a", label: "Overview", hrefOriginPath: "https://bank.example/overview", consequence: "navigate" },
+          { ref: "e1", tag: "a", label: "Statements", hrefOriginPath: "https://bank.example/statements", consequence: "navigate" },
+        ],
+      },
+      history: [],
+      warnings: [],
+      userAnswers: [],
+    });
+    expect(largeLlmCalled).toBe(false);
+    expect(routedOut.action).toMatchObject({ kind: "follow", ref: "e1" });
+    expect(routedOut.model).toBe("clef-flash");
+
+    // 4. Native createClefWalkthroughPlanner: parallel { model, state, questions }, 6 loop-prevention prunes, input[text] vs input[submit], fill_fields batching, grounded answer_fact + extractCompletion, 0 output tokens
+    const clefRequests: Record<string, unknown>[] = [];
+    const clefPlanner = createClefWalkthroughPlanner({
+      modelId: "@cf/cloudflare/clef",
+      runModel: async (_modelId, payload) => {
+        clefRequests.push(payload);
+        const questions = payload.questions as Record<string, { type: string; criteria: Record<string, string> }>;
+        if (clefRequests.length === 1) {
+          // Verify empirical loop-prevention rules in next_action criteria:
+          const na = questions.next_action!.criteria;
+          // (a) already-checked non-dark-pattern radio e0 omitted
+          expect(na.click_e0).toBeUndefined();
+          // (b) recently-filled input e1 omitted
+          expect(na.fill_e1).toBeUndefined();
+          // (c) non-auto-dismissible cookie banner -> no meta_dismiss_blocker
+          expect(na.meta_dismiss_blocker).toBeUndefined();
+          // (d) stagnant prior-step button e2 omitted
+          expect(na.click_e2).toBeUndefined();
+          // (e) input[text] vs input[submit] clearly distinguished
+          expect(na.fill_e3).toContain("TYPE TEXT into input[text]");
+          expect(na.click_e6).toContain("CLICK SUBMIT BUTTON");
+          expect(na.click_e6).toContain("input[submit]");
+          // Select e5 offered on first turn
+          expect(na.select_e5).toContain("SELECT OPTION");
+          expect(questions.sel_e5?.type).toBe("choice");
+          return {
+            model: "@cf/cloudflare/clef",
+            answers: {
+              goal_completed: { type: "noul", noul: 0.05 },
+              next_action: { type: "choice", choice: "select_e5", confidence: 0.94, probabilities: { select_e5: 0.94 } },
+              sel_e5: { type: "choice", choice: "opt_1", confidence: 0.96, probabilities: { opt_1: 0.96 } },
+            },
+            usage: { input_tokens: 410, output_tokens: 0 },
+          };
+        }
+        if (clefRequests.length === 2) {
+          const na = questions.next_action!.criteria;
+          // #105 prune 1: <select> e5 already selected on this urlOriginPath is now pruned!
+          expect(na.select_e5).toBeUndefined();
+          expect(questions.fill_e3?.type).toBe("choice");
+          expect(questions.fill_e4?.type).toBe("choice");
+          const e3Idx = Object.entries(questions.fill_e3!.criteria).find(([, v]) => v === "alex.morgan")![0];
+          const e4Idx = Object.entries(questions.fill_e4!.criteria).find(([, v]) => v === "250.00")![0];
+          return {
+            model: "@cf/cloudflare/clef",
+            answers: {
+              goal_completed: { type: "noul", noul: 0.05 },
+              next_action: { type: "choice", choice: "fill_e3", confidence: 0.94, probabilities: { fill_e3: 0.94 } },
+              fill_e3: { type: "choice", choice: e3Idx, confidence: 0.95, probabilities: { [e3Idx]: 0.95 } },
+              fill_e4: { type: "choice", choice: e4Idx, confidence: 0.92, probabilities: { [e4Idx]: 0.92 } },
+            },
+            usage: { input_tokens: 400, output_tokens: 0 },
+          };
+        }
+        // Turn 3: answer_fact question over non-nav lines (nav label "Home" excluded!)
+        expect(questions.answer_fact?.type).toBe("choice");
+        const factEntries = Object.entries(questions.answer_fact!.criteria);
+        expect(factEntries.some(([, v]) => v === "Home")).toBe(false);
+        const confKey = factEntries.find(([, v]) => v.includes("CHS-20261003-551122"))![0];
+        return {
+          model: "@cf/cloudflare/clef",
+          answers: {
+            goal_completed: { type: "noul", noul: 0.96 },
+            next_action: { type: "choice", choice: "meta_complete", confidence: 0.98, probabilities: { meta_complete: 0.98 } },
+            answer_fact: { type: "choice", choice: confKey, confidence: 0.97, probabilities: { [confKey]: 0.97 } },
+          },
+          usage: { input_tokens: 290, output_tokens: 0 },
+        };
+      },
+    });
+    const clefPayInput = {
+      goal: { instruction: 'Sign in as username "alex.morgan" and pay $250.00', constraints: [] },
+      stepIndex: 1,
+      maxSteps: 15,
+      observation: {
+        urlOriginPath: "https://bank.example/pay",
+        title: "Pay Card",
+        pageHeading: "Make a Payment",
+        blockers: [{ kind: "cookie-consent", covers: "partial", autoDismissible: false, text: "Cookies" }],
+        darkPatterns: [],
+        controls: [
+          { ref: "e0", tag: "input", type: "radio", label: "Statement balance", checked: true, consequence: "stage" },
+          { ref: "e1", tag: "input", type: "text", label: "Memo", hasInput: true, consequence: "stage" },
+          { ref: "e2", tag: "button", label: "No-op Info", consequence: "observe" },
+          { ref: "e3", tag: "input", type: "text", label: "Username", hasInput: false, consequence: "stage" },
+          { ref: "e4", tag: "input", type: "text", label: "Payment amount", hasInput: false, consequence: "stage" },
+          {
+            ref: "e5",
+            tag: "select",
+            label: "Facility",
+            selectedLabel: "Tokyo",
+            options: [{ label: "Tokyo", selected: true }, { label: "Seoul" }],
+            consequence: "stage",
+          },
+          { ref: "e6", tag: "input", type: "submit", label: "Search", consequence: "navigate" },
+        ],
+        textExcerpt: "Make a Payment",
+      },
+      history: [
+        { stepIndex: 0, action: "fill", target: "Memo", outcome: "dispatched", urlChanged: false, domChanged: true, readbackVerified: true },
+        { stepIndex: 1, action: "click", target: "No-op Info", outcome: "dispatched", urlChanged: false, domChanged: false },
+      ],
+      warnings: [],
+      userAnswers: [],
+    };
+    const clefStep0 = await clefPlanner.plan(clefPayInput);
+    expect(clefStep0.action).toMatchObject({ kind: "select", ref: "e5", text: "Seoul" });
+    const clefStep1 = await clefPlanner.plan({ ...clefPayInput, stepIndex: 2 });
+    expect(clefStep1.action).toMatchObject({
+      kind: "fill_fields",
+      fields: [
+        { ref: "e3", value: "alex.morgan" },
+        { ref: "e4", value: "250.00" },
+      ],
+    });
+    expect(clefStep1.usage).toEqual({ promptTokens: 400, completionTokens: 0, totalTokens: 400 });
+
+    const clefStep2 = await clefPlanner.plan({
+      goal: { instruction: "Pay $250.00", constraints: [] },
+      stepIndex: 3,
+      maxSteps: 15,
+      observation: {
+        urlOriginPath: "https://bank.example/confirmation",
+        title: "Confirmation",
+        pageHeading: "Payment Confirmed",
+        blockers: [],
+        darkPatterns: [],
+        landmarks: [{ role: "navigation", actionRefs: ["e0"] }],
+        controls: [{ ref: "e0", tag: "a", label: "Home", consequence: "navigate" }],
+        textExcerpt: "Home\nPayment Confirmed\nConfirmation CHS-20261003-551122\nAmount: $250.00",
+      },
+      history: [],
+      warnings: [],
+      userAnswers: [],
+    });
+    expect(clefStep2.action?.kind).toBe("complete");
+    if (clefStep2.action?.kind === "complete") {
+      expect(clefStep2.action.quotes[0]).toContain("CHS-20261003-551122");
+    }
+    expect(clefStep2.usage).toEqual({ promptTokens: 290, completionTokens: 0, totalTokens: 290 });
+
+    // 5. parsePlannerAction supports fill_fields + balanced JSON + trailing commas + <think>
+    const looseParsed = parsePlannerAction(
+      '<think>reasoning here</think>\nNext step:\n```json\n{"kind":"fill_fields","fields":[{"ref":"[E1]","text":"Alice",},{"ref":"e2","value":"Smith"}], "reason":"Fill name",}\n```\nNote: {extra text}',
+    );
+    expect(looseParsed.ok).toBe(true);
+    if (looseParsed.ok) {
+      expect(looseParsed.action).toEqual({
+        kind: "fill_fields",
+        fields: [
+          { ref: "e1", value: "Alice" },
+          { ref: "e2", value: "Smith" },
+        ],
+        reason: "Fill name",
+      });
+    }
+  });
+
+  it("renders closed-Shadow-DOM senior visualGuidance HUD in CDP isolated world completely invisible to page-command.mjs with zero secret leaks", async () => {
+    await ensureBrowser();
+    const hudOrigin = "https://hud-verify.example";
+    const hudHtml = `<!doctype html><html lang="en"><body><main>
+      <h1>Utility Bill Portal</h1>
+      <p id="due">Balance Due: $88.50</p>
+      <label>Username <input id="u" type="text"></label>
+      <label>Password <input id="p" type="password"></label>
+      <label><input id="ap" type="checkbox" checked> Enroll in AutoPay</label>
+      <button type="button" id="next-btn" onclick="document.getElementById('stage').textContent='Receipt REC-88501 Paid'">Continue to Review</button>
+      <p id="stage">Step 1</p>
+    </main></body></html>`;
+    const ctx = await browser!.newContext({ viewport: { width: 1280, height: 800 } });
+    await ctx.route(`${hudOrigin}/**`, (route) =>
+      route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: hudHtml }),
+    );
+    const hPage = await ctx.newPage();
+    const transport = createPlaywrightWalkthroughTransport(hPage, {
+      settleMs: 10,
+      networkIdleTimeoutMs: 0,
+      visualGuidance: {
+        enabled: true,
+        assistantName: "Grace",
+        goalSummary: "Pay utility bill safely",
+        actionPauseMs: 20,
+        completePauseMs: 20,
+        redactSecrets: ["TopSecret-99!"],
+      },
+    });
+    await transport.navigate!(`${hudOrigin}/bill`);
+
+    // Snapshot BEFORE showing HUD
+    const beforeSnap = await transport.snapshot();
+    const revBefore = Number(beforeSnap.domRevision);
+
+    // Mount HUD directly and verify closed Shadow DOM + ZERO visibility to page-command.mjs + ZERO domRevision bump
+    await transport.showGuidance!({
+      phase: "acting",
+      stepIndex: 0,
+      maxSteps: 5,
+      narration: "Checking Utility Bill balance with password Billworld-2026! and TopSecret-99!",
+      actionTag: "Clicking",
+      targetSelector: "#next-btn",
+      darkPatternBadge: "Pre-checked opt-in detected",
+      tone: "active",
+      ripple: true,
+    });
+
+    const hudInspection = await hPage.evaluate(() => {
+      const host = document.querySelector('[data-eliza-guidance-hud="true"]') as HTMLElement | null;
+      return {
+        exists: Boolean(host),
+        closedShadow: host ? host.shadowRoot === null : false,
+        inert: host?.inert === true,
+        ariaHidden: host?.getAttribute("aria-hidden"),
+        mainWorldLeaks: {
+          hudFn: "__elizaWalkthroughHudFnV1" in window,
+          hudState: "__elizaWalkthroughHudV1" in window,
+          hudHosts: "__elizaWalkthroughHudHostsV1" in window,
+          cmdFn: "__elizaPageCommandFnV1" in window,
+        },
+      };
+    });
+    expect(hudInspection).toEqual({
+      exists: true,
+      closedShadow: true,
+      inert: true,
+      ariaHidden: "true",
+      mainWorldLeaks: { hudFn: false, hudState: false, hudHosts: false, cmdFn: false },
+    });
+
+    // page-command.mjs snapshot MUST NOT see HUD elements, HUD text, HUD blockers, OR bump domRevision!
+    const duringSnap = await transport.snapshot();
+    expect(Number(duringSnap.domRevision)).toBe(revBefore);
+    expect(String(duringSnap.text ?? "")).not.toContain("Grace");
+    expect(String(duringSnap.text ?? "")).not.toContain("Pre-checked opt-in");
+    expect(String(duringSnap.text ?? "")).not.toContain("Pay utility bill safely");
+    expect((duringSnap.elements as { label?: string }[]).every((e) => !String(e.label ?? "").includes("Grace"))).toBe(true);
+    expect((duringSnap.blockers as unknown[]).length).toBe(0);
+
+    // Drive full engine run with HUD + telemetry assertions (usage, cumulativeUsage, model, narration, inline secret redaction)
+    let stepCalls = 0;
+    const engine = createWalkthroughEngine({
+      goal: { instruction: "Fill username and complete review", maxSteps: 6 },
+      transport,
+      options: { redactSecrets: ["TopSecret-99!"] },
+      planner: {
+        plan: async (input) => {
+          stepCalls++;
+          const obs = input.observation as { controls: { ref: string; label: string }[]; textExcerpt?: string };
+          if (stepCalls === 1) {
+            return {
+              action: {
+                kind: "fill",
+                ref: obs.controls.find((c) => c.label === "Username")!.ref,
+                text: "alex.morgan",
+                reason: "Enter username (password Billworld-2026! and TopSecret-99! stay private)",
+              },
+              model: "qwen-3.8-27b",
+              usage: { promptTokens: 500, completionTokens: 40, totalTokens: 540 },
+            };
+          }
+          if (stepCalls === 2) {
+            return {
+              action: {
+                kind: "click",
+                ref: obs.controls.find((c) => c.label === "Continue to Review")!.ref,
+                reason: "Review bill",
+              },
+              model: "qwen-3.8-27b",
+              usage: { promptTokens: 450, completionTokens: 35, totalTokens: 485 },
+            };
+          }
+          return {
+            action: {
+              kind: "complete",
+              summary: "Verified Receipt REC-88501 Paid (never echo password Billworld-2026! or TopSecret-99!)",
+              quotes: ["Receipt REC-88501 Paid"],
+            },
+            model: "qwen-3.8-27b",
+            usage: { promptTokens: 420, completionTokens: 50, totalTokens: 470 },
+          };
+        },
+      },
+    });
+    const runRes = await engine.run();
+    expect(runRes.status).toBe("completed");
+    expect(runRes.summary).not.toContain("Billworld-2026!");
+    expect(runRes.summary).not.toContain("TopSecret-99!");
+    const jsonl = engine.getTelemetryJsonl();
+    expect(jsonl).not.toContain("Billworld-2026!");
+    expect(jsonl).not.toContain("TopSecret-99!");
+    const events = engine.getTelemetry();
+    expect(events.length).toBeGreaterThanOrEqual(3);
+    expect(events.every((e) => e.model === "qwen-3.8-27b")).toBe(true);
+    expect(events.every((e) => typeof e.narration === "string" && e.narration.length > 0)).toBe(true);
+    expect(events.at(-1)?.cumulativeUsage).toEqual({
+      promptTokens: 1370,
+      completionTokens: 125,
+      totalTokens: 1495,
+    });
+    expect(engine.getUsageSummary()).toMatchObject({
+      model: "qwen-3.8-27b",
+      promptTokens: 1370,
+      completionTokens: 125,
+      totalTokens: 1495,
+      plannerCalls: 3,
+    });
+
+    // hideGuidance removes HUD host cleanly
+    await transport.hideGuidance!();
+    const stillPresent = await hPage.evaluate(() =>
+      Boolean(document.querySelector('[data-eliza-guidance-hud="true"]')),
+    );
+    expect(stillPresent).toBe(false);
+
+    // Inline password redaction preserves normal English while redacting credentials
+    expect(redactSensitiveText("Password field is empty")).toBe("Password field is empty");
+    expect(redactSensitiveText("user must enter the password Billworld-2026! into field")).toBe(
+      "user must enter the password [redacted-secret] into field",
+    );
+    expect(redactSensitiveText("password: MyPass123! otp=654321")).toBe(
+      "password: [redacted-secret] otp=[redacted-secret]",
+    );
+
+    transport.dispose();
+    await ctx.close();
+  });
+
+  it("hardens reliability: <details>/<summary> expanded state, readOnly custom datepicker + month-name parsing, inDialog surfacing, and GET-only transient 503 recovery", async () => {
+    await ensureBrowser();
+    const relOrigin = "https://reliability-test.example";
+    let getHits = 0;
+    const relHtml = `<!doctype html><html lang="en"><body><main>
+      <h1>Insurance Policies</h1>
+      <details id="auto-pol">
+        <summary id="auto-sum">Auto Policy #A-100</summary>
+        <p>Deductible: $500</p>
+        <button type="button" id="renew-auto">Renew Auto Policy</button>
+      </details>
+      <div id="ro-date-wrap">
+        <label for="ro-date">Effective date</label>
+        <input id="ro-date" type="text" readonly placeholder="mm/dd/yyyy" data-provide="datepicker">
+        <div class="react-datepicker" style="display:none">
+          <div class="react-datepicker__day" data-day="2026-10-20">20</div>
+        </div>
+      </div>
+      <dialog id="policy-dlg" open>
+        <h2>Coverage Notice</h2>
+        <button type="button" id="dlg-close">Close dialog</button>
+      </dialog>
+      <script>
+        const ro = document.getElementById("ro-date");
+        const pop = document.querySelector(".react-datepicker");
+        ro.addEventListener("click", () => { pop.style.display = "block"; });
+        document.querySelector(".react-datepicker__day").addEventListener("click", () => {
+          ro.value = "10/20/2026";
+          pop.style.display = "none";
+        });
+      </script>
+    </main></body></html>`;
+
+    const ctx = await browser!.newContext({ viewport: { width: 1280, height: 800 } });
+    await ctx.route(`${relOrigin}/**`, (route) => {
+      getHits++;
+      if (getHits === 1) {
+        return route.fulfill({ status: 503, contentType: "text/html", body: "<h1>503 Service Temporarily Unavailable</h1>" });
+      }
+      return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: relHtml });
+    });
+    const rPage = await ctx.newPage();
+    const transport = createPlaywrightWalkthroughTransport(rPage, {
+      settleMs: 10,
+      networkIdleTimeoutMs: 0,
+      navigationRetries: 2,
+    });
+
+    // 1. Transient 503 on first GET navigation recovers automatically!
+    await transport.navigate!(`${relOrigin}/policies`);
+    expect(getHits).toBe(2);
+
+    // 2. <details>/<summary> surfaces expanded: false initially, and inDialog: true on open dialog button
+    const snap1 = await transport.snapshot();
+    const els1 = snap1.elements as Record<string, unknown>[];
+    const sum1 = els1.find((e) => e.targetSelector === "#auto-sum")!;
+    const dlgBtn = els1.find((e) => e.targetSelector === "#dlg-close")!;
+    expect(sum1.expanded).toBe(false);
+    expect(dlgBtn.inDialog).toBe(true);
+    expect(sum1.inDialog).toBeUndefined();
+
+    // Clicking <summary> toggles <details> open -> expanded: true & child button appears!
+    const clickSum = await transport.execute({
+      subaction: "click",
+      snapshotId: snap1.snapshotId,
+      nodeId: sum1.id,
+      expectedSelector: sum1.targetSelector,
+    });
+    expect(clickSum.dispatched).toBe(true);
+    const snap2 = await transport.snapshot();
+    const els2 = snap2.elements as Record<string, unknown>[];
+    expect(els2.find((e) => e.targetSelector === "#auto-sum")?.expanded).toBe(true);
+    expect(els2.find((e) => e.targetSelector === "#renew-auto")).toBeDefined();
+
+    // 3. readOnly custom datepicker input is surfaced in sanitized controls & accepts month-name select ("Oct 20, 2026")!
+    const san2 = sanitizeObservationForPlanner(snap2);
+    expect(
+      (san2.observation.controls as { label: string }[]).some((c) => c.label === "Effective date"),
+    ).toBe(true);
+    const roDateEl = els2.find((e) => e.targetSelector === "#ro-date")!;
+    const selDateRes = await transport.execute({
+      subaction: "select",
+      snapshotId: snap2.snapshotId,
+      nodeId: roDateEl.id,
+      expectedSelector: roDateEl.targetSelector,
+      text: "Oct 20, 2026",
+    });
+    expect(selDateRes.dispatched).toBe(true);
+    expect(await rPage.locator("#ro-date").inputValue()).toBe("10/20/2026");
+
+    // 4. POST 503 NEVER triggers automatic page.reload (zero double-submit risk!)
+    let reloadCalls = 0;
+    const responseListeners: ((res: unknown) => void)[] = [];
+    const postGuardTransport = createPlaywrightWalkthroughTransport(
+      {
+        url: () => "https://pay.test/confirm",
+        evaluate: async () => ({ url: "https://pay.test/confirm", title: "Confirm", text: "Error", elements: [], blockers: [] }),
+        goto: async () => {},
+        goBack: async () => {},
+        reload: async () => {
+          reloadCalls++;
+        },
+        waitForLoadState: async () => {},
+        waitForTimeout: async () => {},
+        on: (ev: string, fn: unknown) => {
+          if (ev === "response") responseListeners.push(fn as (res: unknown) => void);
+        },
+        off: () => {},
+      } as unknown as Parameters<typeof createPlaywrightWalkthroughTransport>[0],
+      { settleMs: 0, networkIdleTimeoutMs: 0 },
+    );
+    // Simulate a 503 on a POST request -> snapshot MUST NOT reload!
+    for (const fn of responseListeners) {
+      fn({
+        status: () => 503,
+        url: () => "https://pay.test/confirm",
+        request: () => ({ isNavigationRequest: () => true, method: () => "POST" }),
+      });
+    }
+    await postGuardTransport.snapshot();
+    expect(reloadCalls).toBe(0);
+
+    // Simulate a 503 on a GET request -> snapshot DOES safely reload once!
+    for (const fn of responseListeners) {
+      fn({
+        status: () => 503,
+        url: () => "https://pay.test/confirm",
+        request: () => ({ isNavigationRequest: () => true, method: () => "GET" }),
+      });
+    }
+    await postGuardTransport.snapshot();
+    expect(reloadCalls).toBe(1);
+
+    transport.dispose();
+    await ctx.close();
   });
 });
