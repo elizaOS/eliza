@@ -78,9 +78,11 @@ The runtime checks a call's arguments against each parameter's schema.
 Every object an action's parameters hold, at any depth, names the fields
 the action reads or is offered as taking additional keys. For example, a
 workflow's run input can take keys named by the workflow. The offered
-shape must explicitly allow keys if it names none. At argument validation,
-Core's [action schema](../../core/actionPlanning.md) defaults to allowing
-keys on a schema that names no fields and leaves that choice unspecified.
+shape must explicitly allow keys if it names none. A schema for additional
+properties admits any extra name and checks each value against that schema.
+The laws below cover admission of names. At argument validation, Core's
+[action schema](../../core/actionPlanning.md) defaults to allowing keys on a
+schema that names no fields and leaves that choice unspecified.
 An array names what it holds. An action with no declared parameters accepts
 every submitted argument key when `allowAdditionalParameters` is explicitly
 true. With the option unset or false, it accepts no argument keys.
