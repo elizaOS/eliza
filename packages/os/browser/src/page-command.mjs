@@ -133,6 +133,9 @@ export function pageCommand(
       editedFields: new WeakSet(),
       roots: new Map(),
     };
+    const isOwned = (node) =>
+      monitor.ownedHosts.has(node) ||
+      Boolean(store.__elizaWalkthroughHudHostsV1?.has?.(node));
     monitor.recordMutations = (records) => {
       if (
         records.some(
@@ -144,7 +147,7 @@ export function pageCommand(
               record.type === "childList" &&
               [...record.addedNodes, ...record.removedNodes].length > 0 &&
               [...record.addedNodes, ...record.removedNodes].every((node) =>
-                monitor.ownedHosts.has(node),
+                isOwned(node),
               )
             ),
         )
@@ -209,7 +212,8 @@ export function pageCommand(
     const frames = [];
     const order = [];
     const skipOwned = (node) =>
-      monitor.ownedHosts.has(node)
+      monitor.ownedHosts.has(node) ||
+      Boolean(store.__elizaWalkthroughHudHostsV1?.has?.(node))
         ? NodeFilter.FILTER_REJECT
         : NodeFilter.FILTER_ACCEPT;
     const rendered = (element) => {
@@ -408,6 +412,11 @@ export function pageCommand(
         return;
       }
       if (!is(node, "Element")) return;
+      if (
+        monitor.ownedHosts.has(node) ||
+        Boolean(store.__elizaWalkthroughHudHostsV1?.has?.(node))
+      )
+        return;
       if (
         node.matches("input,textarea,select,script,style,noscript") ||
         node.isContentEditable
@@ -725,11 +734,48 @@ export function pageCommand(
     !value.startsWith("0000-") &&
     !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
     new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+  const MONTH_INDEX = {
+    jan: 1,
+    january: 1,
+    feb: 2,
+    february: 2,
+    mar: 3,
+    march: 3,
+    apr: 4,
+    april: 4,
+    may: 5,
+    jun: 6,
+    june: 6,
+    jul: 7,
+    july: 7,
+    aug: 8,
+    august: 8,
+    sep: 9,
+    sept: 9,
+    september: 9,
+    oct: 10,
+    october: 10,
+    nov: 11,
+    november: 11,
+    dec: 12,
+    december: 12,
+  };
   const parseDateText = (raw, preferMdy = false) => {
     const text = String(raw ?? "").trim();
     if (isValidIsoDate(text)) {
       const [y, m, d] = text.split("-").map(Number);
       return { iso: text, year: y, month: m, day: d };
+    }
+    const isoSlash = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(text);
+    if (isoSlash) {
+      const iso = `${isoSlash[1]}-${isoSlash[2].padStart(2, "0")}-${isoSlash[3].padStart(2, "0")}`;
+      if (isValidIsoDate(iso))
+        return {
+          iso,
+          year: Number(isoSlash[1]),
+          month: Number(isoSlash[2]),
+          day: Number(isoSlash[3]),
+        };
     }
     const slashed = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
     if (slashed) {
@@ -754,6 +800,24 @@ export function pageCommand(
             month: Number(month),
             day: Number(day),
           };
+      }
+    }
+    const namedMdy = /^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})$/.exec(text);
+    if (namedMdy) {
+      const month = MONTH_INDEX[namedMdy[1].toLowerCase()];
+      if (month) {
+        const iso = `${namedMdy[3]}-${String(month).padStart(2, "0")}-${namedMdy[2].padStart(2, "0")}`;
+        if (isValidIsoDate(iso))
+          return { iso, year: Number(namedMdy[3]), month, day: Number(namedMdy[2]) };
+      }
+    }
+    const namedDmy = /^(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})$/.exec(text);
+    if (namedDmy) {
+      const month = MONTH_INDEX[namedDmy[2].toLowerCase()];
+      if (month) {
+        const iso = `${namedDmy[3]}-${String(month).padStart(2, "0")}-${namedDmy[1].padStart(2, "0")}`;
+        if (isValidIsoDate(iso))
+          return { iso, year: Number(namedDmy[3]), month, day: Number(namedDmy[1]) };
       }
     }
     return null;
@@ -1065,6 +1129,14 @@ export function pageCommand(
             : {}),
         ...(node.hasAttribute("aria-expanded")
           ? { expanded: flag("aria-expanded") }
+          : node.localName === "summary" &&
+              node.parentElement?.localName === "details"
+            ? { expanded: node.parentElement.open === true }
+            : {}),
+        ...(node.closest(
+          "dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]",
+        ) !== null
+          ? { inDialog: true }
           : {}),
         ...(node.hasAttribute("aria-selected")
           ? { selected: flag("aria-selected") }
@@ -1626,7 +1698,11 @@ export function pageCommand(
         null;
       const owned = (node) => {
         for (let item = node; item; item = up(item))
-          if (monitor.ownedHosts.has(item)) return true;
+          if (
+            monitor.ownedHosts.has(item) ||
+            Boolean(store.__elizaWalkthroughHudHostsV1?.has?.(item))
+          )
+            return true;
         return false;
       };
       const visible = (node) =>
@@ -3344,12 +3420,14 @@ export function pageCommand(
       return denied();
     }
   }
+  const allowReadOnlyDateSelect =
+    command.subaction === "select" && selectPlan?.kind === "date-widget";
   if (
     ["fill", "select"].includes(command.subaction) &&
     (node.disabled ||
-      node.readOnly ||
       node.getAttribute("aria-disabled") === "true" ||
-      node.getAttribute("aria-readonly") === "true")
+      (!allowReadOnlyDateSelect &&
+        (node.readOnly || node.getAttribute("aria-readonly") === "true")))
   )
     return denied();
   // A control the provider disabled stays as the provider left it. A script
@@ -4253,7 +4331,10 @@ export function pageCommand(
       el.getBoundingClientRect?.().height > 0;
     const findDateCell = () => {
       for (const root of searchRoots) {
-        const exact = findDeep(root, `[data-date="${parsedDate.iso}"]`).find(
+        const exact = findDeep(
+          root,
+          `[data-date="${parsedDate.iso}"],[data-day="${parsedDate.iso}"]`,
+        ).find(
           (el) =>
             isVisibleEl(el) &&
             !el.matches(":disabled,[aria-disabled=true],.disabled"),
@@ -4261,8 +4342,8 @@ export function pageCommand(
         if (exact) return exact;
       }
       for (const selector of [
-        ".datepicker-days td.day.active:not(.disabled),.flatpickr-day.selected:not(.disabled),.ui-datepicker-calendar a.ui-state-active",
-        ".datepicker-days td.day:not(.disabled):not(.old):not(.new),.flatpickr-day:not(.disabled),.ui-datepicker-calendar td:not(.ui-datepicker-unselectable) a",
+        ".datepicker-days td.day.active:not(.disabled),.flatpickr-day.selected:not(.disabled),.ui-datepicker-calendar a.ui-state-active,.react-datepicker__day--selected:not(.react-datepicker__day--disabled)",
+        ".datepicker-days td.day:not(.disabled):not(.old):not(.new),.flatpickr-day:not(.disabled):not(.prevMonthDay):not(.nextMonthDay),.ui-datepicker-calendar td:not(.ui-datepicker-unselectable) a,.react-datepicker__day:not(.react-datepicker__day--disabled):not(.react-datepicker__day--outside-month)",
         "[role=gridcell]:not([aria-disabled=true])",
       ]) {
         for (const root of searchRoots) {
@@ -4339,6 +4420,11 @@ export function pageCommand(
       policy && typeof policy.guidanceScope === "string"
         ? readVisibleText(document.body ?? document.documentElement)
         : null;
+    if (!policy?.actionId && frameOf(node) !== null) {
+      try {
+        node.focus?.();
+      } catch {}
+    }
     node.click();
     if (before !== null)
       monitor.clickReadback = {

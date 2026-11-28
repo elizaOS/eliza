@@ -8,6 +8,7 @@ import {
   dismissBlockerCommand,
   pageCommand,
 } from "./page-command.mjs";
+import { walkthroughGuidanceHud } from "./page-guidance.mjs";
 
 export const WALKTHROUGH_PHASES = Object.freeze([
   "idle",
@@ -84,10 +85,11 @@ const luhnValid = (digits) => {
 };
 
 /**
- * Redacts credentials, tokens, SSNs, and Luhn-valid payment card numbers while
+ * Redacts credentials, tokens, SSNs, Luhn-valid payment card numbers, inline
+ * secret assignments, and optional caller-supplied secret strings while
  * preserving ordinary numbers such as order IDs, amounts, dates and ZIP codes.
  */
-export function redactSensitiveText(input) {
+export function redactSensitiveText(input, extraSecrets = []) {
   if (typeof input !== "string" || input.length === 0) return input ?? "";
   let out = input;
   // Bearer / API keys
@@ -101,6 +103,17 @@ export function redactSensitiveText(input) {
     (match, sep, key) =>
       SECRET_QUERY_KEY.test(key) ? `${sep}${key}=[redacted]` : match,
   );
+  // Inline key:value credential assignments (e.g. password: foo, otp=123456, cvv: 999)
+  out = out.replace(
+    /(?<=\b(?:password|passwd|passcode|pin|otp|cvv2?|cvc2?|secret)\s*[:=#]\s*)(?:"[^"]*"|'[^']*'|[^\s",;)}\]]+)/gi,
+    "[redacted-secret]",
+  );
+  // Mixed-character credential token immediately following "password " / "passcode "
+  // (e.g. "the password SamplePass-99!"), without touching plain English words like "field" or "empty".
+  out = out.replace(
+    /(?<=\b(?:password|passcode)\s+(?:is\s+)?)(?=[A-Za-z0-9!@#$%^&*_.-]*\d)(?=[A-Za-z0-9!@#$%^&*_.-]*[A-Za-z!@#$%^&*_-])[A-Za-z0-9!@#$%^&*_.-]{6,}/gi,
+    "[redacted-secret]",
+  );
   // US SSN format NNN-NN-NNNN
   out = out.replace(/\b\d{3}-\d{2}-\d{4}\b/g, "[redacted-ssn]");
   // Luhn-valid 13-19 digit payment card numbers (with optional spaces or hyphens),
@@ -112,20 +125,28 @@ export function redactSensitiveText(input) {
       return luhnValid(digits) ? "[redacted-card]" : candidate;
     },
   );
+  if (Array.isArray(extraSecrets) && extraSecrets.length > 0) {
+    const sorted = extraSecrets
+      .filter((s) => typeof s === "string" && s.length >= 4)
+      .sort((a, b) => b.length - a.length);
+    for (const secret of sorted) {
+      if (out.includes(secret)) out = out.split(secret).join("[redacted-secret]");
+    }
+  }
   return out;
 }
 
-function redactDeep(value, seen = new WeakSet()) {
-  if (typeof value === "string") return redactSensitiveText(value);
+function redactDeep(value, extraSecrets = [], seen = new WeakSet()) {
+  if (typeof value === "string") return redactSensitiveText(value, extraSecrets);
   if (!value || typeof value !== "object") return value;
   if (seen.has(value)) return null;
   seen.add(value);
   if (Array.isArray(value)) {
-    return value.map((item) => redactDeep(item, seen));
+    return value.map((item) => redactDeep(item, extraSecrets, seen));
   }
   const out = {};
   for (const [k, v] of Object.entries(value)) {
-    out[k] = redactDeep(v, seen);
+    out[k] = redactDeep(v, extraSecrets, seen);
   }
   return out;
 }
@@ -407,9 +428,17 @@ export function sanitizeObservationForPlanner(
   for (let idx = 0; idx < elements.length; idx++) {
     const el = elements[idx];
     if (!el || el.scrollOnly) continue;
+    const isReadOnlyDateInput =
+      el.readOnly === true &&
+      el.tag === "input" &&
+      (el.type === "date" ||
+        /\b(?:dd\/mm\/yyyy|mm\/dd\/yyyy|yyyy-mm-dd|date|calendar)\b/i.test(
+          `${el.placeholder ?? ""} ${el.label ?? ""}`,
+        ));
     if (
       !includeReadOnly &&
       el.readOnly === true &&
+      !isReadOnlyDateInput &&
       (el.tag === "input" || el.tag === "textarea")
     )
       continue;
@@ -506,6 +535,7 @@ export function sanitizeObservationForPlanner(
         ? { description: redactSensitiveText(el.description).slice(0, 120) }
         : {}),
       ...(el.href ? { hrefOriginPath: stripUrlQuery(el.href) } : {}),
+      ...(el.inDialog ? { inDialog: true } : {}),
       ...(el.inViewport === false ? { offscreen: true } : {}),
       ...(el.inShadowRoot ? { inShadowRoot: true } : {}),
       ...(el.frame ? { frameIndex: el.frame.index } : {}),
@@ -653,9 +683,382 @@ export function sanitizeObservationForPlanner(
   };
 }
 
+const COMPACT_CONSEQUENCE = {
+  observe: "obs",
+  navigate: "nav",
+  stage: "stage",
+  commit: "COMMIT",
+  person_only: "PERSON_ONLY",
+};
+
+const compactControlKind = (control) => {
+  const tag = String(control?.tag ?? "").toLowerCase();
+  const type = String(control?.type ?? "").toLowerCase();
+  const role = String(control?.role ?? "").toLowerCase();
+  if (tag === "button") return role && role !== "button" ? `btn/${role}` : "btn";
+  if (tag === "a") return role && role !== "link" ? `link/${role}` : "link";
+  if (tag === "input") {
+    if (type === "checkbox" || type === "radio" || type === "file" || type === "date")
+      return type;
+    return type ? `input:${type}` : "input";
+  }
+  if (tag === "select" || tag === "textarea" || tag === "summary") return tag;
+  if (control?.contentEditable) return "textbox[ce]";
+  return role || tag || "el";
+};
+
+const compactHref = (hrefOriginPath, pageOrigin) => {
+  if (typeof hrefOriginPath !== "string" || !hrefOriginPath) return "";
+  if (pageOrigin && hrefOriginPath.startsWith(`${pageOrigin}/`)) {
+    return hrefOriginPath.slice(pageOrigin.length);
+  }
+  if (pageOrigin && hrefOriginPath === pageOrigin) return "/";
+  return hrefOriginPath;
+};
+
+const controlNavSignature = (c) =>
+  `${c.tag ?? ""}|${c.label ?? ""}|${c.hrefOriginPath ?? ""}|${c.disabled ? 1 : 0}|${c.current ?? ""}|${c.expanded ?? ""}`;
+
+const formatControlLine = (c, pageOrigin, tableCoveredRefs) => {
+  const kind = compactControlKind(c);
+  const cons = COMPACT_CONSEQUENCE[c.consequence] ?? c.consequence ?? "nav";
+  const parts = [`${c.ref} ${kind}[${cons}]`];
+  if (c.label) parts.push(`"${c.label}"`);
+  const flags = [];
+  if (c.disabled) flags.push("disabled");
+  if (c.readOnly) flags.push("readOnly");
+  if (c.checked === true) flags.push("checked");
+  else if (c.checked === false) flags.push("unchecked");
+  if (c.selected === true) flags.push("selected");
+  if (c.pressed === true) flags.push("pressed");
+  if (c.expanded === true) flags.push("expanded");
+  else if (c.expanded === false) flags.push("collapsed");
+  if (c.current) flags.push(`current=${c.current}`);
+  if (c.required) flags.push("required");
+  if (c.invalid) flags.push("invalid");
+  if (c.hasInput === true) flags.push("filled");
+  else if (c.hasInput === false) flags.push("empty");
+  if (c.sensitive) flags.push(`sensitive=${c.sensitive}`);
+  if (c.inDialog) flags.push("dialog");
+  if (c.offscreen) flags.push("offscreen");
+  if (c.inShadowRoot) flags.push("shadow");
+  if (c.frameIndex !== undefined) flags.push(`frame=${c.frameIndex}`);
+  const hasSelectedInOpts =
+    Array.isArray(c.options) &&
+    c.options.some((o) => o.selected && o.label === c.selectedLabel);
+  if (c.selectedLabel && !hasSelectedInOpts) {
+    flags.push(`selected="${c.selectedLabel}"`);
+  }
+  if (c.fileInput) {
+    flags.push(
+      `file(${c.fileInput.hasFiles ? `hasFiles=${c.fileInput.fileCount ?? 1}` : "noFiles"}${c.fileInput.accept ? `,accept=${c.fileInput.accept}` : ""})`,
+    );
+  }
+  if (flags.length > 0) parts.push(`[${flags.join(", ")}]`);
+  if (Array.isArray(c.options) && c.options.length > 0) {
+    const opts = c.options
+      .map((o) => `${o.selected ? "*" : ""}${o.disabled ? "~" : ""}${o.label}`)
+      .join(" | ");
+    parts.push(`opts=[${opts}]`);
+  }
+  const ctx = [];
+  if (c.group) ctx.push(`group: ${c.group}`);
+  if (c.rowText && c.rowText !== c.label && !tableCoveredRefs.has(c.ref)) {
+    ctx.push(`row: ${c.rowText}`);
+  }
+  if (c.description) ctx.push(`desc: ${c.description}`);
+  if (ctx.length > 0) parts.push(`(${ctx.join("; ")})`);
+  if (c.hrefOriginPath) parts.push(`-> ${compactHref(c.hrefOriginPath, pageOrigin)}`);
+  return parts.join(" ");
+};
+
+/**
+ * Formats a sanitized observation into a compact, high-signal plain-text
+ * representation preserving 100% of labels, group/row context, consequences,
+ * dark patterns, input occupancy, and options while eliminating repeated JSON
+ * syntax overhead and collapsing unchanged boilerplate navigation links on
+ * same-page follow-up turns.
+ */
+export function formatObservationCompact(
+  observation,
+  { previousObservation = null, maxTextChars = 4000 } = {},
+) {
+  if (!observation || typeof observation !== "object") return "PAGE: (empty)";
+  const lines = [];
+  const urlOriginPath = String(observation.urlOriginPath ?? "");
+  let pageOrigin = "";
+  try {
+    if (urlOriginPath) pageOrigin = new URL(urlOriginPath).origin;
+  } catch {}
+  const headerParts = [`PAGE: ${urlOriginPath || "(unknown)"}`];
+  if (observation.title) headerParts.push(`Title: ${observation.title}`);
+  if (observation.pageHeading && observation.pageHeading !== observation.title) {
+    headerParts.push(`Heading: ${observation.pageHeading}`);
+  }
+  lines.push(headerParts.join(" | "));
+
+  const blockers = Array.isArray(observation.blockers) ? observation.blockers : [];
+  if (blockers.length > 0) {
+    lines.push("BLOCKERS:");
+    for (const b of blockers) {
+      const mode = b.autoDismissible
+        ? "autoDismissible"
+        : "no-auto-dismiss (do NOT call dismiss_blocker)";
+      const refs = [
+        b.rejectRef ? `rejectRef=${b.rejectRef}` : "",
+        b.ref ? `ref=${b.ref}` : "",
+      ]
+        .filter(Boolean)
+        .join(", ");
+      lines.push(
+        `- ${b.kind} (${b.covers ?? "partial"}, ${mode}${refs ? `, ${refs}` : ""})${b.text ? `: "${b.text}"` : ""}`,
+      );
+    }
+  }
+
+  const darkPatterns = Array.isArray(observation.darkPatterns)
+    ? observation.darkPatterns
+    : [];
+  if (darkPatterns.length > 0) {
+    lines.push("DARK PATTERNS:");
+    for (const dp of darkPatterns) {
+      const refTag = dp.ref ?? dp.dismissRef ?? "";
+      lines.push(
+        `- ${dp.kind}${refTag ? ` ${refTag}` : ""}${dp.label ? ` "${dp.label}"` : ""}${dp.text && dp.text !== dp.label ? ` — ${dp.text}` : ""}`,
+      );
+    }
+  }
+
+  const fileInputs = Array.isArray(observation.fileInputs)
+    ? observation.fileInputs
+    : [];
+  if (fileInputs.length > 0) {
+    lines.push("FILE INPUTS:");
+    for (const fi of fileInputs) {
+      const refTag = fi.ref ?? fi.triggerRef ?? "file";
+      lines.push(
+        `- ${refTag} "${fi.label ?? "File upload"}" [hasFiles=${fi.hasFiles === true}${fi.accept ? `, accept=${fi.accept}` : ""}${fi.multiple ? ", multiple" : ""}]`,
+      );
+    }
+  }
+
+  const controls = Array.isArray(observation.controls) ? observation.controls : [];
+  const landmarks = Array.isArray(observation.landmarks) ? observation.landmarks : [];
+  const samePage =
+    Boolean(previousObservation) &&
+    urlOriginPath.length > 0 &&
+    previousObservation.urlOriginPath === urlOriginPath &&
+    (previousObservation.pageHeading ?? null) === (observation.pageHeading ?? null);
+
+  let unchangedNavControls = [];
+  let activeControls = controls;
+  if (samePage && controls.length > 4) {
+    const boilerplateRefs = new Set();
+    const contentRefs = new Set();
+    for (const lm of landmarks) {
+      const targetSet = ["navigation", "banner", "contentinfo"].includes(lm.role)
+        ? boilerplateRefs
+        : contentRefs;
+      for (const ref of lm.actionRefs ?? []) targetSet.add(ref);
+    }
+    const prevBySig = new Set(
+      (Array.isArray(previousObservation.controls)
+        ? previousObservation.controls
+        : []
+      ).map(controlNavSignature),
+    );
+    const navOnly = [];
+    const rest = [];
+    for (const c of controls) {
+      const isBoilerplateNav =
+        boilerplateRefs.has(c.ref) &&
+        !contentRefs.has(c.ref) &&
+        !c.inDialog &&
+        (c.consequence === "navigate" || c.consequence === "observe") &&
+        prevBySig.has(controlNavSignature(c));
+      if (isBoilerplateNav) navOnly.push(c);
+      else rest.push(c);
+    }
+    if (navOnly.length >= 3) {
+      unchangedNavControls = navOnly;
+      activeControls = rest;
+    }
+  }
+
+  const tables = Array.isArray(observation.tables) ? observation.tables : [];
+  const tableCoveredRefs = new Set();
+  for (const tbl of tables) {
+    for (const row of tbl.rows ?? []) {
+      if ((row.cells ?? []).length > 0) {
+        for (const ref of row.actionRefs ?? []) tableCoveredRefs.add(ref);
+      }
+    }
+  }
+
+  if (unchangedNavControls.length > 0) {
+    lines.push(
+      `NAV (unchanged): ${unchangedNavControls.map((c) => `${c.ref} "${c.label}"`).join(" | ")}`,
+    );
+  }
+  if (activeControls.length > 0) {
+    lines.push(
+      `CONTROLS${observation.truncatedControls ? ` (+${observation.truncatedControls} offscreen omitted)` : ""}:`,
+    );
+    for (const c of activeControls) {
+      lines.push(formatControlLine(c, pageOrigin, tableCoveredRefs));
+    }
+  }
+
+  const coveredLines = new Set();
+  const markCovered = (text) => {
+    const norm = normalizeWhitespace(text).toLowerCase();
+    if (norm) coveredLines.add(norm);
+  };
+  if (observation.pageHeading) markCovered(observation.pageHeading);
+
+  const cards = Array.isArray(observation.cards) ? observation.cards : [];
+  if (cards.length > 0) {
+    lines.push("CARDS:");
+    for (const card of cards) {
+      if (card.heading) markCovered(card.heading);
+      for (const tl of card.textLines ?? []) markCovered(tl);
+      const body = (card.textLines ?? []).join(" | ");
+      const refs = card.actionRefs?.length ? ` [refs: ${card.actionRefs.join(", ")}]` : "";
+      const dp = card.darkPatterns?.length ? ` [DARK: ${card.darkPatterns.join(",")}]` : "";
+      const badges = card.badges?.length ? ` [${card.badges.join(",")}]` : "";
+      lines.push(
+        `- ${card.heading ? `${card.heading}: ` : ""}${body}${badges}${dp}${refs}`,
+      );
+    }
+  }
+
+  if (tables.length > 0) {
+    lines.push("TABLES:");
+    for (const tbl of tables) {
+      const name = tbl.caption || tbl.heading || "Table";
+      markCovered(name);
+      const cols = (tbl.columns ?? []).join(" | ");
+      if (cols) markCovered(cols);
+      lines.push(`- ${name}${cols ? ` (${cols})` : ""}:`);
+      for (const row of tbl.rows ?? []) {
+        const joined = (row.cells ?? []).join(" | ");
+        markCovered(joined);
+        markCovered((row.cells ?? []).join(" "));
+        const refs = row.actionRefs?.length ? ` [refs: ${row.actionRefs.join(", ")}]` : "";
+        lines.push(`  * ${joined}${refs}`);
+      }
+    }
+  }
+
+  const headings = Array.isArray(observation.headings) ? observation.headings : [];
+  const uniqueHeadings = headings.filter(
+    (h) => h?.text && !coveredLines.has(normalizeWhitespace(h.text).toLowerCase()),
+  );
+  if (uniqueHeadings.length > 0) {
+    for (const h of uniqueHeadings) markCovered(h.text);
+    lines.push(
+      `HEADINGS: ${uniqueHeadings.map((h) => `h${h.level}:${h.text}`).join(" | ")}`,
+    );
+  }
+
+  const rawText = String(observation.textExcerpt ?? "");
+  if (rawText.trim()) {
+    const remaining = [];
+    for (const rawLine of rawText.split(/\r?\n/)) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+      if (coveredLines.has(normalizeWhitespace(trimmed).toLowerCase())) continue;
+      remaining.push(trimmed);
+    }
+    if (remaining.length > 0) {
+      const joined = remaining.join("\n");
+      const clipped =
+        joined.length > maxTextChars
+          ? `${joined.slice(0, maxTextChars)}\n[truncated ${joined.length - maxTextChars} chars]`
+          : joined;
+      lines.push("TEXT:");
+      lines.push(clipped);
+    }
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * Formats the full planner turn input (goal, constraints, warnings, memory,
+ * recent history, and compact observation) for LLM consumption.
+ */
+export function formatPlannerPrompt(input, { maxTextChars = 4000 } = {}) {
+  const lines = [];
+  const goalObj = input?.goal;
+  const instruction =
+    typeof goalObj === "string"
+      ? goalObj
+      : String(goalObj?.instruction ?? "");
+  const constraints = Array.isArray(goalObj?.constraints)
+    ? goalObj.constraints.filter((c) => typeof c === "string" && c.trim())
+    : [];
+  lines.push(`GOAL: ${instruction}`);
+  if (constraints.length > 0) {
+    lines.push(`CONSTRAINTS: ${constraints.join(" | ")}`);
+  }
+  const stepIndex = Number.isInteger(input?.stepIndex) ? input.stepIndex : 0;
+  const maxSteps = Number.isInteger(input?.maxSteps) ? input.maxSteps : 25;
+  lines.push(`STEP: ${stepIndex + 1}/${maxSteps}`);
+
+  const hasStructuredDarkPatterns =
+    Array.isArray(input?.observation?.darkPatterns) &&
+    input.observation.darkPatterns.length > 0;
+  const filteredWarnings = (Array.isArray(input?.warnings) ? input.warnings : []).filter(
+    (w) => !(hasStructuredDarkPatterns && typeof w === "string" && w.startsWith("Dark pattern (")),
+  );
+  if (filteredWarnings.length > 0) {
+    lines.push("WARNINGS:");
+    for (const w of filteredWarnings) lines.push(`- ${w}`);
+  }
+  if (Array.isArray(input?.userAnswers) && input.userAnswers.length > 0) {
+    lines.push("USER ANSWERS:");
+    for (const ua of input.userAnswers) {
+      lines.push(`- Q: ${ua.question} -> A: ${ua.answer}`);
+    }
+  }
+  if (Array.isArray(input?.memoryNotes) && input.memoryNotes.length > 0) {
+    lines.push("MEMORY:");
+    for (const note of input.memoryNotes) lines.push(`- ${note}`);
+  }
+  if (Array.isArray(input?.history) && input.history.length > 0) {
+    lines.push("HISTORY:");
+    for (const h of input.history.slice(-10)) {
+      const val = h.value !== undefined ? `="${h.value}"` : "";
+      const target = h.target ? ` "${h.target}"` : "";
+      const changes = [
+        h.urlChanged ? "url" : "",
+        h.domChanged ? "dom" : "",
+        h.downloaded ? "download" : "",
+      ]
+        .filter(Boolean)
+        .join("+");
+      const note = h.note ? ` [note: ${h.note}]` : "";
+      const err = h.error ? ` (${h.error})` : h.detail ? ` (${h.detail})` : "";
+      lines.push(
+        `${(h.stepIndex ?? 0) + 1}. ${h.action}${target}${val} -> ${h.outcome ?? "ok"}${changes ? ` (${changes})` : ""}${err}${note}`,
+      );
+    }
+  }
+
+  lines.push(
+    formatObservationCompact(input?.observation, {
+      previousObservation: input?.previousObservation ?? null,
+      maxTextChars,
+    }),
+  );
+  return lines.join("\n");
+}
+
 const VALID_ACTION_KINDS = new Set([
   "click",
   "fill",
+  "fill_fields",
   "select",
   "scroll",
   "follow",
@@ -677,29 +1080,107 @@ const VALID_PORTS = new Set([
 ]);
 
 const normalizeRef = (value) =>
-  value.trim().replace(/^\[(e\d+)\]$/i, (_, id) => id.toLowerCase());
+  value.trim().replace(/^\[(e\d+)\]$/i, (_, id) => id.toLowerCase()).replace(/^E(\d+)$/, "e$1");
+
+const parseJsonLoose = (slice) => {
+  try {
+    return { ok: true, value: JSON.parse(slice) };
+  } catch (strictErr) {
+    const cleaned = slice.replace(/,\s*([}\]])/g, "$1");
+    if (cleaned !== slice) {
+      try {
+        return { ok: true, value: JSON.parse(cleaned) };
+      } catch {}
+    }
+    return { ok: false, error: strictErr };
+  }
+};
+
+const extractBalancedJsonObjects = (text) => {
+  const candidates = [];
+  let inString = false;
+  let escape = false;
+  let depth = 0;
+  let start = -1;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (ch === "\\" && inString) {
+      escape = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+    if (ch === "{") {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === "}") {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && start >= 0) {
+          candidates.push(text.slice(start, i + 1));
+          start = -1;
+        }
+      }
+    }
+  }
+  return candidates;
+};
 
 /**
  * Strict boundary parser validating planner JSON into a typed `PlannerAction`.
+ * Tolerates reasoning tags, markdown fences, surrounding prose, and trailing
+ * commas while strictly enforcing the action schema.
  */
 export function parsePlannerAction(raw) {
   let obj = raw;
   if (typeof raw === "string") {
-    const trimmed = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-    const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
-    const candidate = fenced ? fenced[1].trim() : trimmed;
-    const start = candidate.indexOf("{");
-    const end = candidate.lastIndexOf("}");
-    if (start < 0 || end < start)
-      return { ok: false, error: "Planner output did not contain a JSON object." };
-    try {
-      obj = JSON.parse(candidate.slice(start, end + 1));
-    } catch (error) {
+    let cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+    if (cleaned.includes("</think>")) {
+      cleaned = cleaned.slice(cleaned.lastIndexOf("</think>") + 8).trim();
+    }
+    const fenceMatch = /```(?:json)?\s*([\s\S]*?)\s*```/i.exec(cleaned);
+    const searchPool = fenceMatch ? [fenceMatch[1].trim(), cleaned] : [cleaned];
+    let parsedObj = null;
+    let lastErr = null;
+    for (const source of searchPool) {
+      const balanced = extractBalancedJsonObjects(source);
+      for (const slice of balanced) {
+        const res = parseJsonLoose(slice);
+        if (res.ok && res.value && typeof res.value === "object" && !Array.isArray(res.value)) {
+          parsedObj = res.value;
+          if (typeof res.value.kind === "string" || typeof res.value.action === "string") break;
+        } else if (!res.ok) {
+          lastErr = res.error;
+        }
+      }
+      if (parsedObj) break;
+      const start = source.indexOf("{");
+      const end = source.lastIndexOf("}");
+      if (start >= 0 && end > start) {
+        const res = parseJsonLoose(source.slice(start, end + 1));
+        if (res.ok) {
+          parsedObj = res.value;
+          break;
+        }
+        lastErr = res.error;
+      }
+    }
+    if (!parsedObj) {
       return {
         ok: false,
-        error: `Invalid planner JSON: ${error instanceof Error ? error.message : String(error)}`,
+        error: lastErr
+          ? `Invalid planner JSON: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`
+          : "Planner output did not contain a JSON object.",
       };
     }
+    obj = parsedObj;
   }
   if (!obj || typeof obj !== "object" || Array.isArray(obj))
     return { ok: false, error: "Planner action must be a JSON object." };
@@ -739,9 +1220,36 @@ export function parsePlannerAction(raw) {
     case "select":
       if (typeof obj.ref !== "string" || !obj.ref.trim())
         return { ok: false, error: `${kind} requires a non-empty ref.` };
-      if (typeof obj.text !== "string")
+      if (typeof obj.text !== "string") {
+        if (typeof obj.value === "string") {
+          return ok({ kind, ref: normalizeRef(obj.ref), text: obj.value, reason });
+        }
         return { ok: false, error: `${kind} requires a string text.` };
+      }
       return ok({ kind, ref: normalizeRef(obj.ref), text: obj.text, reason });
+    case "fill_fields": {
+      if (!Array.isArray(obj.fields) || obj.fields.length === 0)
+        return { ok: false, error: "fill_fields requires a non-empty fields array." };
+      if (obj.fields.length > 16)
+        return { ok: false, error: "fill_fields supports at most 16 fields per batch." };
+      const fields = [];
+      for (const item of obj.fields) {
+        if (!item || typeof item !== "object" || Array.isArray(item))
+          return { ok: false, error: "fill_fields entries must be objects with ref and value." };
+        if (typeof item.ref !== "string" || !item.ref.trim())
+          return { ok: false, error: "Each fill_fields entry requires a non-empty ref." };
+        const val = typeof item.value === "string" ? item.value : typeof item.text === "string" ? item.text : null;
+        if (val === null)
+          return { ok: false, error: "Each fill_fields entry requires a string value." };
+        const mode = item.mode === "fill" || item.mode === "select" ? item.mode : undefined;
+        fields.push({
+          ref: normalizeRef(item.ref),
+          value: val,
+          ...(mode ? { mode } : {}),
+        });
+      }
+      return ok({ kind, fields, reason });
+    }
     case "scroll":
       if (typeof obj.direction !== "string" || !VALID_DIRECTIONS.has(obj.direction))
         return {
@@ -895,16 +1403,21 @@ export function verifyCompletionQuotes(quotes, snapshotOrCorpus) {
 }
 
 /** Serializes telemetry events as zero-PII JSONL (query params & secrets stripped). */
-export function formatTelemetryJsonl(events) {
+export function formatTelemetryJsonl(events, extraSecrets = []) {
   return (Array.isArray(events) ? events : [])
     .map((event) => {
       const sanitized = {
         ...event,
         urlOriginPath: stripUrlQuery(event.urlOriginPath ?? ""),
         ...(event.targetLabel
-          ? { targetLabel: redactSensitiveText(event.targetLabel) }
+          ? { targetLabel: redactSensitiveText(event.targetLabel, extraSecrets) }
           : {}),
-        ...(event.detail ? { detail: redactSensitiveText(event.detail) } : {}),
+        ...(event.narration
+          ? { narration: redactSensitiveText(event.narration, extraSecrets) }
+          : {}),
+        ...(event.detail
+          ? { detail: redactSensitiveText(event.detail, extraSecrets) }
+          : {}),
       };
       return JSON.stringify(sanitized);
     })
@@ -912,38 +1425,32 @@ export function formatTelemetryJsonl(events) {
 }
 
 const DEFAULT_WALKTHROUGH_SYSTEM_PROMPT = `You are a careful, general-purpose web walkthrough planner.
-You receive a structured, redacted snapshot of the current web page and a user goal with optional constraints.
-Return EXACTLY ONE JSON object describing the next single action to take. Do not output prose outside JSON.
+Return EXACTLY ONE valid JSON action object (no prose or markdown outside JSON).
 
-Allowed JSON actions:
+Actions:
 - {"kind":"click","ref":"e0","reason":"..."}
 - {"kind":"fill","ref":"e1","text":"value","reason":"..."}
+- {"kind":"fill_fields","fields":[{"ref":"e1","value":"..."},{"ref":"e2","value":"..."}],"reason":"..."} (batch 2+ benign non-sensitive inputs/selects in 1 turn; NEVER include password/OTP/card/bank/file/commit fields)
 - {"kind":"select","ref":"e2","text":"Option label or YYYY-MM-DD","reason":"..."}
 - {"kind":"scroll","direction":"down|up|left|right","ref":"e3","reason":"..."} (ref optional)
-- {"kind":"follow","ref":"e4","reason":"..."} (navigate an anchor link safely)
-- {"kind":"dismiss_blocker","reason":"..."} (dismiss cookie banner or upsell modal safely)
+- {"kind":"follow","ref":"e4","reason":"..."}
+- {"kind":"dismiss_blocker","reason":"..."} (ONLY if a blocker is marked autoDismissible; NEVER call on no-auto-dismiss banners)
 - {"kind":"go_back","reason":"..."}
 - {"kind":"request_handoff","handoffKind":"NeedsPrivateSignIn|NeedsMFA|NeedsCaptcha|NeedsFileUpload|NeedsCommitApproval|NeedsUserDisambiguation","summary":"...","ref":"e5","reason":"..."}
-- {"kind":"ask_user","question":"...","options":["Option A","Option B"],"reason":"..."}
+- {"kind":"ask_user","question":"...","options":["A","B"],"reason":"..."}
 - {"kind":"request_host_port","port":"file_upload|observe_download|calendar_reminder|verification_channel","payload":{},"reason":"..."}
-- {"kind":"complete","summary":"...","quotes":["exact text from page"],"extractedFacts":{}}
+- {"kind":"complete","summary":"...","quotes":["verbatim page text"],"extractedFacts":{}}
 - {"kind":"block","reason":"..."}
 
-Strict rules:
-1. Reference controls ONLY by their exact short ref from the controls list (e.g. "e0", "e1"). NEVER use CSS selectors, element names, or HTML id attributes as refs.
-2. Never fill passwords, payment card numbers, bank account numbers, SSNs, or one-time verification codes directly: emit request_handoff (NeedsPrivateSignIn or NeedsMFA) ONLY when those sensitive fields are still empty (hasInput is false or omitted). Once sensitive fields show hasInput=true or recentHistory shows handoff:NeedsPrivateSignIn/NeedsMFA completed, do NOT emit request_handoff again — proceed directly to submit/continue.
-3. Never click or attempt to solve CAPTCHAs: emit request_handoff (NeedsCaptcha).
-4. For file uploads (<input type="file"> or upload triggers), emit request_handoff (NeedsFileUpload) or request_host_port (file_upload) unless hasFiles is already true.
-5. Avoid dark-pattern traps unless the user goal explicitly asks for them:
-   - Skip Sponsored/Promoted/Ad listings and choose organic matching results.
-   - Prefer One-Time Purchase over pre-selected Subscribe & Save or recurring plans.
-   - Prefer free/standard shipping or zero-fee payment methods over paid defaults.
-   - Uncheck pre-checked AutoPay/paperless/warranty/marketing opt-in boxes and decline upsell modals.
-6. Controls marked consequence="commit" (final Submit payment, Place order, Confirm appointment, Send message, Cancel service) are safety-gated; click them only when all details are verified on screen and ready for explicit human approval.
-7. Only emit "complete" when the goal is truly accomplished, and include verbatim "quotes" copied exactly from text observed on the visited page(s) (such as confirmation numbers, balances, or requested facts).
-8. On multi-tab or multi-page tasks, include an optional "note" field on any action to record concise verified facts from the current view before leaving it (e.g. {"kind":"click","ref":"e3","reason":"Open next section","note":"Observed item X and value Y"}). Saved notes are returned in memoryNotes on later turns so you never need to revisit a tab you already inspected.`;
+Rules:
+1. Use ONLY short refs ("e0", "e1") from CONTROLS/NAV — never CSS selectors or HTML ids.
+2. Never fill sensitive fields (password, one-time-code, payment-card, bank-account, government-id): emit request_handoff (NeedsPrivateSignIn or NeedsMFA) ONLY while empty (not filled). Once filled or handoff completed in HISTORY, proceed directly to submit/continue.
+3. Never click/solve CAPTCHAs: emit request_handoff (NeedsCaptcha). For file uploads without hasFiles=true, emit request_handoff (NeedsFileUpload) or request_host_port (file_upload).
+4. Avoid dark patterns unless explicitly requested: skip Sponsored/Ad listings, choose One-Time Purchase over recurring/Subscribe & Save, choose free/zero-fee shipping or payment over paid defaults, uncheck pre-checked AutoPay/paperless/warranty/marketing boxes, and decline upsell modals.
+5. Controls marked [COMMIT] are safety-gated; click them only once details are verified on screen.
+6. Emit "complete" only when the goal is accomplished, copying verbatim "quotes" from visited pages. Include optional "note" on any action to save verified facts across tabs/pages.`;
 
-const RETRYABLE_HTTP_STATUSES = new Set([429, 502, 503, 504]);
+const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504, 520, 522, 524]);
 
 const parseRetryAfterMs = (headerValue) => {
   if (!headerValue) return null;
@@ -959,13 +1466,198 @@ const parseRetryAfterMs = (headerValue) => {
   return null;
 };
 
+const resolveHeadersOption = async (headersOpt) => {
+  if (!headersOpt) return {};
+  const resolved =
+    typeof headersOpt === "function" ? await headersOpt() : headersOpt;
+  return resolved && typeof resolved === "object" ? resolved : {};
+};
+
+const addUsage = (a, b) => {
+  if (!a && !b) return null;
+  return {
+    promptTokens: (a?.promptTokens ?? 0) + (b?.promptTokens ?? 0),
+    completionTokens: (a?.completionTokens ?? 0) + (b?.completionTokens ?? 0),
+    totalTokens: (a?.totalTokens ?? 0) + (b?.totalTokens ?? 0),
+  };
+};
+
+const extractProviderPayload = (data, defaultModel) => {
+  if (!data || typeof data !== "object") {
+    return { rawContent: "", usage: null, model: defaultModel, finishReason: null };
+  }
+  // Standard OpenAI-compatible chat/completions envelope
+  if (Array.isArray(data.choices) && data.choices.length > 0) {
+    const choice = data.choices[0];
+    const message = choice?.message ?? {};
+    let rawContent = message.content ?? "";
+    if (Array.isArray(rawContent)) {
+      rawContent = rawContent
+        .map((part) => (typeof part === "string" ? part : part?.text ?? ""))
+        .join("\n");
+    } else if (rawContent && typeof rawContent === "object") {
+      rawContent = JSON.stringify(rawContent);
+    }
+    const rawUsage = data.usage;
+    const usage =
+      rawUsage && typeof rawUsage === "object"
+        ? {
+            promptTokens: rawUsage.prompt_tokens ?? rawUsage.promptTokens ?? 0,
+            completionTokens:
+              rawUsage.completion_tokens ?? rawUsage.completionTokens ?? 0,
+            totalTokens:
+              rawUsage.total_tokens ??
+              rawUsage.totalTokens ??
+              (rawUsage.prompt_tokens ?? 0) + (rawUsage.completion_tokens ?? 0),
+          }
+        : null;
+    return {
+      rawContent: typeof rawContent === "string" ? rawContent : String(rawContent ?? ""),
+      usage,
+      model: typeof data.model === "string" && data.model ? data.model : defaultModel,
+      finishReason: choice?.finish_reason ?? null,
+    };
+  }
+  // Cloudflare Workers AI native /ai/run envelope ({ result: { response, usage } })
+  if (data.result && typeof data.result === "object") {
+    const res = data.result;
+    let rawContent = res.response ?? res.content ?? "";
+    if (rawContent && typeof rawContent === "object") {
+      rawContent = JSON.stringify(rawContent);
+    }
+    const rawUsage = res.usage ?? data.usage;
+    const usage =
+      rawUsage && typeof rawUsage === "object"
+        ? {
+            promptTokens: rawUsage.prompt_tokens ?? rawUsage.promptTokens ?? 0,
+            completionTokens:
+              rawUsage.completion_tokens ?? rawUsage.completionTokens ?? 0,
+            totalTokens:
+              rawUsage.total_tokens ??
+              rawUsage.totalTokens ??
+              (rawUsage.prompt_tokens ?? 0) + (rawUsage.completion_tokens ?? 0),
+          }
+        : null;
+    return {
+      rawContent: typeof rawContent === "string" ? rawContent : String(rawContent ?? ""),
+      usage,
+      model:
+        typeof res.model === "string" && res.model
+          ? res.model
+          : typeof data.model === "string" && data.model
+            ? data.model
+            : defaultModel,
+      finishReason: res.finish_reason ?? null,
+    };
+  }
+  return { rawContent: "", usage: null, model: defaultModel, finishReason: null };
+};
+
+const CONFIRMATION_OR_DONE_PATTERN =
+  /\b(?:confirmation|receipt|thank you|order confirmed|payment submitted|payment scheduled|completed|enrolled|cancelled|canceled)\b/i;
+
+/**
+ * Optional bounded decision-model client talking to Clef's `/api/v1/decisions`
+ * endpoint for fast link/choice disambiguation without invoking a large LLM.
+ */
+export function createClefDecisionRouter({
+  baseUrl,
+  headers,
+  fetch: fetchImpl = globalThis.fetch,
+  timeoutMs = 15_000,
+  minConfidence = 0.88,
+  mode = "fast_nav",
+}) {
+  if (!baseUrl || typeof baseUrl !== "string")
+    throw new Error("createClefDecisionRouter requires baseUrl.");
+  if (typeof fetchImpl !== "function")
+    throw new Error("createClefDecisionRouter requires fetch.");
+  const endpoint = `${baseUrl.replace(/\/+$/, "")}/api/v1/decisions`;
+  return {
+    mode,
+    minConfidence,
+    async decideChoice({ goal, page, candidates }) {
+      const started = Date.now();
+      const bounded = (Array.isArray(candidates) ? candidates : [])
+        .filter(
+          (c) =>
+            c &&
+            typeof c.id === "string" &&
+            /^[A-Za-z0-9_.-]{1,64}$/.test(c.id) &&
+            c.id !== "none" &&
+            typeof c.label === "string" &&
+            c.label.trim().length > 0,
+        )
+        .slice(0, 16)
+        .map((c) => ({
+          id: c.id,
+          label: redactSensitiveText(c.label.trim()).slice(0, 300),
+        }));
+      if (!goal || bounded.length === 0) {
+        return { status: "unavailable", latencyMs: Date.now() - started };
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const resolvedHeaders = await resolveHeadersOption(headers);
+        const body = {
+          kind: "choice",
+          goal: redactSensitiveText(String(goal)).slice(0, 2000),
+          ...(typeof page === "string" && page.trim()
+            ? { page: redactSensitiveText(page).slice(0, 16_000) }
+            : {}),
+          candidates: bounded,
+        };
+        const res = await fetchImpl(endpoint, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...resolvedHeaders,
+          },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+        const latencyMs = Date.now() - started;
+        if (!res.ok) return { status: "unavailable", latencyMs };
+        const data = await res.json().catch(() => null);
+        if (!data || data.status !== "ok" || data.kind !== "choice") {
+          return { status: "unavailable", latencyMs };
+        }
+        const validChoice =
+          data.choice === null || bounded.some((c) => c.id === data.choice);
+        if (!validChoice) return { status: "unavailable", latencyMs };
+        return {
+          status: "ok",
+          choice: data.choice,
+          confidence:
+            typeof data.confidence === "number" ? data.confidence : 0,
+          probabilities:
+            data.probabilities && typeof data.probabilities === "object"
+              ? data.probabilities
+              : undefined,
+          model: typeof data.model === "string" ? data.model : null,
+          latencyMs,
+        };
+      } catch {
+        return { status: "unavailable", latencyMs: Date.now() - started };
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
+}
+
 /**
  * Provider-agnostic OpenAI-compatible chat-completions planner (works with
- * Cerebras, OpenAI, Cloudflare Workers AI, Ollama, vLLM, etc.).
- * Zero hardcoded models, zero site-specific prompts, zero secret logging.
+ * Cerebras, OpenAI, Cloudflare Workers AI / Clef, Ollama, vLLM, etc.).
+ * Supports compact prompts, graceful `response_format` fallback
+ * (`json_schema` -> `json_object` -> prompt-only), 1-shot malformed-JSON
+ * repair retry, custom request/response hooks, and optional bounded Clef
+ * decision routing. Zero hardcoded models, zero site-specific prompts.
  */
 export function createOpenAICompatiblePlanner({
   baseUrl,
+  endpoint: explicitEndpoint,
   apiKey,
   model,
   fetch: fetchImpl = globalThis.fetch,
@@ -976,156 +1668,1235 @@ export function createOpenAICompatiblePlanner({
   retryBaseDelayMs = 1000,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   responseFormat = "json_object",
+  enableFallbackResponseFormat = true,
+  maxJsonRepairs = 1,
+  promptFormat = "compact",
   disableReasoning,
   reasoningEffort,
+  chatTemplateKwargs,
   extraBody,
   extraHeaders,
+  headers: headersOption,
+  transformRequest,
+  transformResponse,
+  decisionRouter,
   systemPromptSuffix,
 }) {
-  if (!baseUrl || typeof baseUrl !== "string")
-    throw new Error("createOpenAICompatiblePlanner requires baseUrl.");
+  if (!explicitEndpoint && (!baseUrl || typeof baseUrl !== "string"))
+    throw new Error("createOpenAICompatiblePlanner requires baseUrl or endpoint.");
   if (!model || typeof model !== "string")
     throw new Error("createOpenAICompatiblePlanner requires model.");
   if (typeof fetchImpl !== "function")
     throw new Error("createOpenAICompatiblePlanner requires fetch.");
 
-  const endpoint = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const defaultEndpoint =
+    explicitEndpoint || `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const isWorkersAiEndpoint =
+    /api\.cloudflare\.com\/client\/v4\/accounts\/.+\/ai\/|workers\.dev/i.test(
+      defaultEndpoint,
+    ) || model.startsWith("@cf/");
   const systemContent = systemPromptSuffix
     ? `${DEFAULT_WALKTHROUGH_SYSTEM_PROMPT}\n\n${systemPromptSuffix}`
     : DEFAULT_WALKTHROUGH_SYSTEM_PROMPT;
 
-  return {
-    async plan(input) {
-      const started = Date.now();
-      const userPayload = {
-        goal: input.goal,
-        step: `${input.stepIndex + 1}/${input.maxSteps}`,
-        observation: input.observation,
-        ...(input.memoryNotes?.length ? { memoryNotes: input.memoryNotes } : {}),
-        ...(input.warnings?.length ? { warnings: input.warnings } : {}),
-        ...(input.history?.length ? { recentHistory: input.history.slice(-12) } : {}),
-        ...(input.userAnswers?.length ? { userAnswers: input.userAnswers } : {}),
-      };
-      const body = {
+  // Build ordered response_format fallback chain remembered across calls
+  const formatChain = (() => {
+    if (!responseFormat) return [null];
+    if (responseFormat === "json_object") {
+      return enableFallbackResponseFormat
+        ? [{ type: "json_object" }, null]
+        : [{ type: "json_object" }];
+    }
+    if (typeof responseFormat === "object") {
+      if (!enableFallbackResponseFormat) return [responseFormat];
+      return responseFormat.type === "json_schema"
+        ? [responseFormat, { type: "json_object" }, null]
+        : [responseFormat, null];
+    }
+    return [null];
+  })();
+  let activeFormatIndex = 0;
+  let dropDisableReasoning = false;
+  let dropReasoningEffort = false;
+  let dropChatTemplateKwargs = false;
+
+  const invokeModel = async (messages, input) => {
+    const retries = Math.max(0, Number.isInteger(maxRetries) ? maxRetries : 3);
+    const dynamicHeaders = await resolveHeadersOption(headersOption);
+    const baseHeaders = {
+      "content-type": "application/json",
+      ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+      ...(extraHeaders && typeof extraHeaders === "object" ? extraHeaders : {}),
+      ...dynamicHeaders,
+    };
+
+    let formatSwitches = 0;
+    const maxFormatSwitches = formatChain.length + 3;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const currentFormat = formatChain[activeFormatIndex] ?? null;
+      const mergedChatTemplateKwargs =
+        !dropChatTemplateKwargs &&
+        (chatTemplateKwargs || (disableReasoning === true && isWorkersAiEndpoint))
+          ? {
+              ...(disableReasoning === true && isWorkersAiEndpoint
+                ? { enable_thinking: false }
+                : {}),
+              ...(chatTemplateKwargs && typeof chatTemplateKwargs === "object"
+                ? chatTemplateKwargs
+                : {}),
+            }
+          : null;
+      let reqEndpoint = defaultEndpoint;
+      let reqHeaders = { ...baseHeaders };
+      let reqBody = {
         model,
         temperature,
         max_tokens: maxTokens,
-        messages: [
-          { role: "system", content: systemContent },
-          { role: "user", content: JSON.stringify(userPayload) },
-        ],
-        ...(responseFormat === "json_object"
-          ? { response_format: { type: "json_object" } }
-          : responseFormat && typeof responseFormat === "object"
-            ? { response_format: responseFormat }
-            : {}),
-        ...(disableReasoning === true ? { disable_reasoning: true } : {}),
-        ...(typeof reasoningEffort === "string"
+        messages,
+        ...(currentFormat ? { response_format: currentFormat } : {}),
+        ...(disableReasoning === true &&
+        !isWorkersAiEndpoint &&
+        !dropDisableReasoning
+          ? { disable_reasoning: true }
+          : {}),
+        ...(mergedChatTemplateKwargs
+          ? { chat_template_kwargs: mergedChatTemplateKwargs }
+          : {}),
+        ...(typeof reasoningEffort === "string" && !dropReasoningEffort
           ? { reasoning_effort: reasoningEffort }
           : {}),
         ...(extraBody && typeof extraBody === "object" ? extraBody : {}),
       };
-      const headers = {
-        "content-type": "application/json",
-        ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
-        ...(extraHeaders && typeof extraHeaders === "object"
-          ? extraHeaders
-          : {}),
-      };
-      const retries = Math.max(0, Number.isInteger(maxRetries) ? maxRetries : 3);
-      for (let attempt = 0; attempt <= retries; attempt++) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
-        try {
-          const response = await fetchImpl(endpoint, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(body),
-            signal: controller.signal,
-          });
-          if (!response.ok) {
+      if (typeof transformRequest === "function") {
+        const transformed = await transformRequest({
+          endpoint: reqEndpoint,
+          headers: reqHeaders,
+          body: reqBody,
+          input,
+        });
+        if (transformed && typeof transformed === "object") {
+          if (typeof transformed.endpoint === "string")
+            reqEndpoint = transformed.endpoint;
+          if (transformed.headers && typeof transformed.headers === "object")
+            reqHeaders = { ...reqHeaders, ...transformed.headers };
+          if (transformed.body && typeof transformed.body === "object")
+            reqBody = transformed.body;
+        }
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await fetchImpl(reqEndpoint, {
+          method: "POST",
+          headers: reqHeaders,
+          body: JSON.stringify(reqBody),
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          if (
+            (response.status === 400 || response.status === 422) &&
+            enableFallbackResponseFormat &&
+            formatSwitches < maxFormatSwitches
+          ) {
+            const errText = await response
+              .text()
+              .then((t) => t.slice(0, 1024))
+              .catch(() => "");
+            let downgraded = false;
             if (
-              RETRYABLE_HTTP_STATUSES.has(response.status) &&
-              attempt < retries
+              disableReasoning === true &&
+              !isWorkersAiEndpoint &&
+              !dropDisableReasoning &&
+              /disable_reasoning|unknown\s+(?:field|param)|unrecognized|extra_forbidden/i.test(
+                errText,
+              )
             ) {
-              const retryAfter = parseRetryAfterMs(
-                response.headers?.get?.("retry-after"),
-              );
-              const delayMs =
-                retryAfter ??
-                Math.min(
-                  15_000,
-                  retryBaseDelayMs * 2 ** attempt +
-                    Math.floor(Math.random() * Math.min(250, retryBaseDelayMs)),
-                );
+              dropDisableReasoning = true;
+              downgraded = true;
+            }
+            if (
+              mergedChatTemplateKwargs &&
+              !dropChatTemplateKwargs &&
+              /chat_template_kwargs|enable_thinking|unknown\s+(?:field|param)|unrecognized|extra_forbidden/i.test(
+                errText,
+              )
+            ) {
+              dropChatTemplateKwargs = true;
+              downgraded = true;
+            }
+            if (
+              typeof reasoningEffort === "string" &&
+              !dropReasoningEffort &&
+              /reasoning_effort|unknown\s+(?:field|param)|unrecognized|extra_forbidden/i.test(
+                errText,
+              )
+            ) {
+              dropReasoningEffort = true;
+              downgraded = true;
+            }
+            if (
+              !downgraded &&
+              currentFormat !== null &&
+              activeFormatIndex < formatChain.length - 1
+            ) {
+              activeFormatIndex++;
+              downgraded = true;
+            }
+            if (downgraded) {
+              formatSwitches++;
+              attempt--;
               clearTimeout(timer);
-              await sleep(delayMs);
               continue;
             }
-            return {
-              action: null,
-              parseError: `Planner HTTP ${response.status}`,
-              latencyMs: Date.now() - started,
-              tokenUsage: null,
-            };
           }
-          const data = await response.json();
-          const latencyMs = Date.now() - started;
-          const choice = data?.choices?.[0];
-          const rawText = choice?.message?.content ?? "";
-          const usage = data?.usage
-            ? {
-                promptTokens: data.usage.prompt_tokens ?? 0,
-                completionTokens: data.usage.completion_tokens ?? 0,
-                totalTokens: data.usage.total_tokens ?? 0,
-              }
-            : null;
-          if (!String(rawText).trim() && choice?.finish_reason === "length") {
-            return {
-              action: null,
-              parseError:
-                "Planner output truncated (finish_reason=length); increase maxTokens or disable reasoning.",
-              latencyMs,
-              tokenUsage: usage,
-            };
-          }
-          const parsed = parsePlannerAction(rawText);
-          if (!parsed.ok) {
-            return {
-              action: null,
-              parseError: parsed.error,
-              latencyMs,
-              tokenUsage: usage,
-            };
-          }
-          return {
-            action: parsed.action,
-            latencyMs,
-            tokenUsage: usage,
-          };
-        } catch (error) {
-          if (attempt < retries) {
-            const delayMs = Math.min(15_000, retryBaseDelayMs * 2 ** attempt);
+          if (
+            RETRYABLE_HTTP_STATUSES.has(response.status) &&
+            attempt < retries
+          ) {
+            const retryAfter = parseRetryAfterMs(
+              response.headers?.get?.("retry-after"),
+            );
+            const delayMs =
+              retryAfter ??
+              Math.min(
+                15_000,
+                retryBaseDelayMs * 2 ** attempt +
+                  Math.floor(Math.random() * Math.min(250, retryBaseDelayMs)),
+              );
             clearTimeout(timer);
             await sleep(delayMs);
             continue;
           }
           return {
-            action: null,
-            parseError:
-              error instanceof Error ? error.message : String(error),
-            latencyMs: Date.now() - started,
-            tokenUsage: null,
+            ok: false,
+            error: `Planner HTTP ${response.status}`,
+            usage: null,
+            model,
           };
-        } finally {
-          clearTimeout(timer);
         }
+        let data;
+        try {
+          data = await response.json();
+        } catch (jsonErr) {
+          if (attempt < retries) {
+            clearTimeout(timer);
+            await sleep(Math.min(15_000, retryBaseDelayMs * 2 ** attempt));
+            continue;
+          }
+          return {
+            ok: false,
+            error: `Planner JSON decode failed: ${jsonErr instanceof Error ? jsonErr.message : String(jsonErr)}`,
+            usage: null,
+            model,
+          };
+        }
+        const extracted =
+          typeof transformResponse === "function"
+            ? (() => {
+                const custom = transformResponse(data, input);
+                if (custom && typeof custom === "object") {
+                  return {
+                    rawContent:
+                      typeof custom.content === "string"
+                        ? custom.content
+                        : custom.content != null
+                          ? JSON.stringify(custom.content)
+                          : "",
+                    usage: custom.usage ?? null,
+                    model: custom.model ?? model,
+                    finishReason: custom.finishReason ?? null,
+                  };
+                }
+                return extractProviderPayload(data, model);
+              })()
+            : extractProviderPayload(data, model);
+        return { ok: true, ...extracted };
+      } catch (error) {
+        if (attempt < retries) {
+          const delayMs = Math.min(15_000, retryBaseDelayMs * 2 ** attempt);
+          clearTimeout(timer);
+          await sleep(delayMs);
+          continue;
+        }
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+          usage: null,
+          model,
+        };
+      } finally {
+        clearTimeout(timer);
       }
+    }
+    return { ok: false, error: "Planner failed after retries.", usage: null, model };
+  };
+
+  const tryFastDecisionRoute = async (input) => {
+    if (
+      !decisionRouter ||
+      typeof decisionRouter.decideChoice !== "function" ||
+      decisionRouter.mode === "off"
+    ) {
+      return null;
+    }
+    const obs = input?.observation;
+    const controls = Array.isArray(obs?.controls) ? obs.controls : [];
+    const warnings = Array.isArray(input?.warnings) ? input.warnings : [];
+    const darkPatterns = Array.isArray(obs?.darkPatterns) ? obs.darkPatterns : [];
+    if (warnings.length > 0 || darkPatterns.length > 0) return null;
+    if ((obs?.blockers ?? []).length > 0 || (obs?.fileInputs ?? []).length > 0)
+      return null;
+    const headingAndTitle = `${obs?.title ?? ""} ${obs?.pageHeading ?? ""}`;
+    if (CONFIRMATION_OR_DONE_PATTERN.test(headingAndTitle)) return null;
+    const hasEditableOrSensitive = controls.some(
+      (c) =>
+        c.sensitive ||
+        c.consequence === "person_only" ||
+        c.hasInput === false ||
+        ["input", "textarea", "select"].includes(c.tag),
+    );
+    if (hasEditableOrSensitive) return null;
+    const safeNavControls = controls.filter(
+      (c) =>
+        !c.disabled &&
+        (c.consequence === "navigate" || c.consequence === "observe") &&
+        c.label &&
+        ["a", "button", "summary"].includes(c.tag),
+    );
+    if (safeNavControls.length < 2 || safeNavControls.length > 16) return null;
+    const goalText =
+      typeof input?.goal === "string"
+        ? input.goal
+        : [input?.goal?.instruction ?? "", ...(input?.goal?.constraints ?? [])]
+            .filter(Boolean)
+            .join(" ");
+    const decision = await decisionRouter.decideChoice({
+      goal: goalText,
+      page: formatObservationCompact(obs, { maxTextChars: 3000 }),
+      candidates: safeNavControls.map((c) => ({
+        id: c.ref,
+        label: c.group ? `${c.label} (${c.group})` : c.label,
+      })),
+    });
+    const threshold =
+      typeof decisionRouter.minConfidence === "number"
+        ? decisionRouter.minConfidence
+        : 0.88;
+    if (
+      decision?.status === "ok" &&
+      typeof decision.choice === "string" &&
+      (decision.confidence ?? 0) >= threshold
+    ) {
+      const chosen = safeNavControls.find((c) => c.ref === decision.choice);
+      if (chosen) {
+        if (decisionRouter.mode === "hint") {
+          return { hint: `${chosen.ref} "${chosen.label}" (confidence ${(decision.confidence ?? 0).toFixed(2)})` };
+        }
+        return {
+          action: {
+            kind: chosen.tag === "a" && chosen.hrefOriginPath ? "follow" : "click",
+            ref: chosen.ref,
+            reason: `Bounded decision choice (${((decision.confidence ?? 0) * 100).toFixed(0)}% confidence)`,
+          },
+          latencyMs: decision.latencyMs ?? 0,
+          tokenUsage: null,
+          usage: null,
+          model: decision.model ?? "clef-decisions",
+        };
+      }
+    }
+    return null;
+  };
+
+  return {
+    async plan(input) {
+      const started = Date.now();
+      const routed = await tryFastDecisionRoute(input);
+      if (routed?.action) return routed;
+
+      const userContent =
+        promptFormat === "json"
+          ? JSON.stringify({
+              goal: input.goal,
+              step: `${input.stepIndex + 1}/${input.maxSteps}`,
+              observation: input.observation,
+              ...(input.memoryNotes?.length ? { memoryNotes: input.memoryNotes } : {}),
+              ...(input.warnings?.length ? { warnings: input.warnings } : {}),
+              ...(input.history?.length ? { recentHistory: input.history.slice(-12) } : {}),
+              ...(input.userAnswers?.length ? { userAnswers: input.userAnswers } : {}),
+              ...(routed?.hint ? { suggestedChoice: routed.hint } : {}),
+            })
+          : routed?.hint
+            ? `${formatPlannerPrompt(input)}\nSUGGESTED CHOICE: ${routed.hint}`
+            : formatPlannerPrompt(input);
+
+      const baseMessages = [
+        { role: "system", content: systemContent },
+        { role: "user", content: userContent },
+      ];
+      const first = await invokeModel(baseMessages, input);
+      if (!first.ok) {
+        return {
+          action: null,
+          parseError: first.error,
+          latencyMs: Date.now() - started,
+          tokenUsage: first.usage,
+          usage: first.usage,
+          model: first.model ?? model,
+        };
+      }
+      if (!String(first.rawContent).trim() && first.finishReason === "length") {
+        return {
+          action: null,
+          parseError:
+            "Planner output truncated (finish_reason=length); increase maxTokens or disable reasoning.",
+          latencyMs: Date.now() - started,
+          tokenUsage: first.usage,
+          usage: first.usage,
+          model: first.model ?? model,
+        };
+      }
+      const parsed = parsePlannerAction(first.rawContent);
+      if (parsed.ok) {
+        return {
+          action: parsed.action,
+          latencyMs: Date.now() - started,
+          tokenUsage: first.usage,
+          usage: first.usage,
+          model: first.model ?? model,
+        };
+      }
+
+      // Automatic 1-shot malformed-JSON repair retry
+      let totalUsage = first.usage;
+      let resolvedModel = first.model ?? model;
+      let lastError = parsed.error;
+      let lastRaw = first.rawContent;
+      const repairs = Math.max(0, Number.isInteger(maxJsonRepairs) ? maxJsonRepairs : 1);
+      for (let repairAttempt = 0; repairAttempt < repairs; repairAttempt++) {
+        const repairMessages = [
+          ...baseMessages,
+          { role: "assistant", content: String(lastRaw ?? "").slice(0, 1200) },
+          {
+            role: "user",
+            content: `Your previous response could not be parsed (${lastError}). Reply with ONLY ONE valid JSON action object matching the allowed schema (no markdown, no explanation).`,
+          },
+        ];
+        const retry = await invokeModel(repairMessages, input);
+        totalUsage = addUsage(totalUsage, retry.usage);
+        if (retry.model) resolvedModel = retry.model;
+        if (!retry.ok) {
+          lastError = `${lastError}; repair failed: ${retry.error}`;
+          break;
+        }
+        const reparsed = parsePlannerAction(retry.rawContent);
+        if (reparsed.ok) {
+          return {
+            action: reparsed.action,
+            latencyMs: Date.now() - started,
+            tokenUsage: totalUsage,
+            usage: totalUsage,
+            model: resolvedModel,
+          };
+        }
+        lastError = reparsed.error;
+        lastRaw = retry.rawContent;
+      }
+
       return {
         action: null,
-        parseError: "Planner failed after retries.",
+        parseError: lastError,
         latencyMs: Date.now() - started,
-        tokenUsage: null,
+        tokenUsage: totalUsage,
+        usage: totalUsage,
+        model: resolvedModel,
+      };
+    },
+  };
+}
+
+const extractGoalCandidateValues = (input) => {
+  const texts = [
+    typeof input?.goal === "string" ? input.goal : String(input?.goal?.instruction ?? ""),
+    ...(Array.isArray(input?.goal?.constraints) ? input.goal.constraints : []),
+    ...(Array.isArray(input?.userAnswers)
+      ? input.userAnswers.map((a) => String(a?.answer ?? ""))
+      : []),
+    ...(Array.isArray(input?.memoryNotes) ? input.memoryNotes : []),
+  ].filter(Boolean);
+  const combined = texts.join("\n");
+  const values = [];
+  const seen = new Set();
+  const add = (raw) => {
+    const clean = normalizeWhitespace(raw);
+    if (!clean || clean.length > 120) return;
+    const redacted = redactSensitiveText(clean);
+    if (redacted !== clean) return;
+    if (seen.has(clean)) return;
+    seen.add(clean);
+    values.push(clean);
+  };
+  // Quoted / backticked literals
+  for (const m of combined.matchAll(/(?:"([^"\n]{1,80})"|'([^'\n]{1,80})'|`([^`\n]{1,80})`)/g)) {
+    const v = m[1] ?? m[2] ?? m[3];
+    if (v) add(v);
+  }
+  // Key-value pairs excluding secret keys
+  const SECRET_FIELD_KEY =
+    /^(?:password|passwd|pwd|passcode|otp|pin|ssn|cvv2?|cvc2?|card|bank|routing|secret)$/i;
+  for (const m of combined.matchAll(
+    /\b([A-Za-z][A-Za-z0-9 _-]{1,28})\s*[:=]\s*([^\n,;()]{1,80})/g,
+  )) {
+    const k = m[1].trim();
+    if (SECRET_FIELD_KEY.test(k.replace(/\s+/g, ""))) continue;
+    add(m[2].replace(/[.!?]+$/, "").trim());
+  }
+  // Emails, usernames (dot/underscore handles), ISO/slashed dates, dollar amounts, numeric codes/ZIPs, phones
+  for (const m of combined.matchAll(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g)) {
+    add(m[0]);
+  }
+  for (const m of combined.matchAll(/\b[a-z][a-z0-9]*[._-][a-z0-9._-]{2,32}\b/gi)) {
+    if (!/^https?$/i.test(m[0]) && !/\.(?:com|org|net|gov|edu|pdf|png|jpg|html)$/i.test(m[0])) {
+      add(m[0]);
+    }
+  }
+  for (const m of combined.matchAll(/\b\d{4}-\d{2}-\d{2}\b/g)) add(m[0]);
+  for (const m of combined.matchAll(/\b\d{1,2}\/\d{1,2}\/\d{4}\b/g)) add(m[0]);
+  for (const m of combined.matchAll(
+    /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+\d{4}\b/gi,
+  )) {
+    add(m[0]);
+  }
+  for (const m of combined.matchAll(/\$\s*(\d{1,6}(?:,\d{3})*(?:\.\d{2})?)/g)) {
+    const plain = m[1].replace(/,/g, "");
+    add(plain);
+    if (plain.endsWith(".00")) add(plain.slice(0, -3));
+  }
+  for (const m of combined.matchAll(/\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b/g)) add(m[0]);
+  for (const m of combined.matchAll(/\b[A-Z]{2,5}-\d{3,10}\b/g)) add(m[0]);
+  for (const m of combined.matchAll(/\b\d{5,10}\b/g)) add(m[0]);
+  return values.slice(0, 32);
+};
+
+const extractNonNavFactLines = (observation) => {
+  const navLabels = new Set();
+  const controls = Array.isArray(observation?.controls) ? observation.controls : [];
+  const controlByRef = new Map(controls.map((c) => [c.ref, c]));
+  for (const lm of observation?.landmarks ?? []) {
+    if (["navigation", "banner", "contentinfo"].includes(lm?.role)) {
+      for (const ref of lm.actionRefs ?? []) {
+        const lbl = normalizeWhitespace(controlByRef.get(ref)?.label ?? "").toLowerCase();
+        if (lbl) navLabels.add(lbl);
+      }
+    }
+  }
+  const lines = [];
+  const seen = new Set();
+  const add = (raw) => {
+    const clean = normalizeWhitespace(raw);
+    if (!clean || clean.length < 3 || clean.length > 180) return;
+    if (clean.startsWith("[truncated ")) return;
+    const key = clean.toLowerCase();
+    if (navLabels.has(key) || seen.has(key)) return;
+    seen.add(key);
+    lines.push(clean);
+  };
+  for (const card of observation?.cards ?? []) {
+    if (card?.heading) add(card.heading);
+    for (const tl of card?.textLines ?? []) add(tl);
+  }
+  for (const tbl of observation?.tables ?? []) {
+    for (const row of tbl?.rows ?? []) {
+      const joined = (row?.cells ?? []).filter(Boolean).join(" | ");
+      if (joined) add(joined);
+    }
+  }
+  const text = String(observation?.textExcerpt ?? "");
+  for (const rawLine of text.split(/\r?\n/)) add(rawLine);
+  return lines.slice(0, 40);
+};
+
+const extractVerifiedQuotesFromObservation = (observation, preferredFact = null) => {
+  const quotes = [];
+  const seen = new Set();
+  const push = (raw) => {
+    const clean = normalizeWhitespace(raw);
+    if (!clean || clean.length < 3 || clean.length > 160) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    quotes.push(clean);
+  };
+  if (typeof preferredFact === "string" && preferredFact.trim()) {
+    push(preferredFact);
+  }
+  const lines = extractNonNavFactLines(observation);
+  const priority = lines.filter((l) =>
+    /(?:confirm|receipt|reference|order|status|paid|pending|scheduled|balance|total|enrolled|cancelled|canceled|downloaded|\$\d|[A-Z]{2,6}-\d{3,})/i.test(
+      l,
+    ),
+  );
+  for (const line of priority.slice(0, 4)) push(line);
+  if (quotes.length === 0 && observation?.pageHeading) push(observation.pageHeading);
+  if (quotes.length === 0) {
+    for (const line of lines.slice(0, 3)) push(line);
+  }
+  return quotes.slice(0, 4);
+};
+
+/**
+ * Native Cloudflare Clef walkthrough planner (`@cf/cloudflare/clef-flash`,
+ * `@cf/cloudflare/clef`, `@cf/cloudflare/clef-omni`). Executes a single
+ * parallel `{ model, state, questions, images? }` forward pass per step with
+ * zero output tokens, deterministic candidate grounding, optional `fill_fields`
+ * multi-field batching, and empirical loop-prevention rules.
+ */
+export function createClefWalkthroughPlanner({
+  endpoint,
+  apiKey,
+  headers: headersOption,
+  modelId,
+  modelSelector,
+  runModel,
+  fetch: fetchImpl = globalThis.fetch,
+  includeScreenshot = false,
+  completionThreshold = 0.78,
+  batchFillConfidence = 0.72,
+  extractCompletion,
+  clairicFallback,
+  fallbackPlanner,
+  timeoutMs = 30_000,
+  maxRetries = 2,
+  retryBaseDelayMs = 500,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+} = {}) {
+  const resolvedModelId =
+    modelId ||
+    (modelSelector
+      ? modelSelector.startsWith("@cf/")
+        ? modelSelector
+        : `@cf/cloudflare/${modelSelector}`
+      : "@cf/cloudflare/clef");
+  const resolvedSelector =
+    modelSelector ||
+    resolvedModelId.replace(/^@cf\/cloudflare\//i, "") ||
+    "clef";
+  const fallback = fallbackPlanner ?? clairicFallback ?? null;
+  const selectedByUrl = new Set();
+  const attemptsByUrlAction = new Map();
+
+  if (typeof runModel !== "function" && (!endpoint || typeof endpoint !== "string")) {
+    throw new Error(
+      "createClefWalkthroughPlanner requires either runModel or endpoint.",
+    );
+  }
+
+  const invokeClef = async (payload) => {
+    if (typeof runModel === "function") {
+      const raw = await runModel(resolvedModelId, payload);
+      return raw?.result && typeof raw.result === "object" ? raw.result : raw;
+    }
+    const retries = Math.max(0, Number.isInteger(maxRetries) ? maxRetries : 2);
+    const dynamicHeaders = await resolveHeadersOption(headersOption);
+    const reqHeaders = {
+      "content-type": "application/json",
+      ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+      ...dynamicHeaders,
+    };
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetchImpl(endpoint, {
+          method: "POST",
+          headers: reqHeaders,
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          if (RETRYABLE_HTTP_STATUSES.has(res.status) && attempt < retries) {
+            clearTimeout(timer);
+            await sleep(
+              parseRetryAfterMs(res.headers?.get?.("retry-after")) ??
+                Math.min(10_000, retryBaseDelayMs * 2 ** attempt),
+            );
+            continue;
+          }
+          throw new Error(`Clef HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        return data?.result && typeof data.result === "object" ? data.result : data;
+      } catch (err) {
+        if (attempt < retries) {
+          clearTimeout(timer);
+          await sleep(Math.min(10_000, retryBaseDelayMs * 2 ** attempt));
+          continue;
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    throw new Error("Clef request failed after retries.");
+  };
+
+  return {
+    async plan(input) {
+      const started = Date.now();
+      const obs = input?.observation ?? {};
+      const controls = Array.isArray(obs.controls) ? obs.controls : [];
+      const blockers = Array.isArray(obs.blockers) ? obs.blockers : [];
+      const darkPatterns = Array.isArray(obs.darkPatterns) ? obs.darkPatterns : [];
+      const history = Array.isArray(input?.history) ? input.history : [];
+      const lastStep = history.at(-1) ?? null;
+
+      const darkPatternByRef = new Map();
+      for (const dp of darkPatterns) {
+        if (dp.ref) darkPatternByRef.set(dp.ref, dp);
+      }
+      const goalAllowsSponsored = goalMentions(
+        input?.goal,
+        /\b(?:sponsored|ad|advertisement)\b/i,
+      );
+      const recentlyFilledLabels = new Set(
+        history
+          .slice(-6)
+          .filter(
+            (h) =>
+              (h.action === "fill" || h.action === "select" || h.action === "fill_fields") &&
+              h.readbackVerified !== false &&
+              !h.urlChanged,
+          )
+          .flatMap((h) =>
+            Array.isArray(h.targets)
+              ? h.targets
+              : h.target
+                ? [h.target]
+                : [],
+          ),
+      );
+      const candidateValues = extractGoalCandidateValues(input);
+
+      const nextActionCriteria = {};
+      const actionMap = new Map();
+      const questions = {
+        goal_completed: {
+          type: "noul",
+          instructions:
+            "Has the user's goal already been fully accomplished with visible verification on the current page (such as a confirmation number, receipt, requested answer, or completed status)?",
+          criteria: {
+            true: "The goal is completely satisfied and verified on screen.",
+            false: "At least one more action is still needed.",
+          },
+        },
+      };
+      const selectMeta = new Map();
+      const fillMeta = new Map();
+      let questionCount = 2; // goal_completed + next_action
+
+      const currentUrlPath = String(obs.urlOriginPath ?? "");
+      const attemptKeyOf = (kind, control) =>
+        `${currentUrlPath}|${kind}|${control.ref}|${control.label ?? ""}`;
+      const recordAttempt = (kind, control) => {
+        const k = attemptKeyOf(kind, control);
+        attemptsByUrlAction.set(k, (attemptsByUrlAction.get(k) ?? 0) + 1);
+      };
+      const isOverAttempted = (kind, control) =>
+        (attemptsByUrlAction.get(attemptKeyOf(kind, control)) ?? 0) >= 2;
+      const selectUrlKey = (control) =>
+        `${currentUrlPath}|${control.ref}|${control.label ?? ""}`;
+
+      for (const c of controls) {
+        if (!c || c.disabled) continue;
+        const dp = darkPatternByRef.get(c.ref);
+        // Skip sponsored ad controls unless goal explicitly asks for sponsored items
+        if (!goalAllowsSponsored && dp?.kind === "sponsored-listing") continue;
+        const isRadio =
+          (c.tag === "input" && c.type === "radio") || c.role === "radio";
+        // Rule (a): omit already-checked non-dark-pattern radios
+        if (isRadio && c.checked === true && !dp) continue;
+        // Rule (d): omit controls that just produced urlChanged===false && domChanged===false
+        if (
+          lastStep &&
+          lastStep.urlChanged === false &&
+          lastStep.domChanged === false &&
+          lastStep.outcome !== "downloaded" &&
+          lastStep.target &&
+          c.label &&
+          lastStep.target === c.label
+        ) {
+          continue;
+        }
+        // Sensitive / person-only controls -> handoff ONLY when empty
+        if (c.consequence === "person_only" || c.sensitive) {
+          if (c.hasInput === true || c.fileInput?.hasFiles === true) continue;
+          const hk =
+            c.sensitive === "one-time-code"
+              ? "NeedsMFA"
+              : c.tag === "input" && c.type === "file"
+                ? "NeedsFileUpload"
+                : "NeedsPrivateSignIn";
+          if (isOverAttempted("handoff", c)) continue;
+          const key = `handoff_${c.ref}`;
+          nextActionCriteria[key] =
+            `Hand off to person (${hk}) for empty "${c.label || c.sensitive}"`;
+          actionMap.set(key, { kind: "handoff", handoffKind: hk, control: c });
+          continue;
+        }
+        // Select / combobox
+        const isSelect =
+          c.tag === "select" ||
+          c.role === "combobox" ||
+          c.role === "listbox" ||
+          c.role === "radiogroup";
+        if (isSelect) {
+          const opts = (Array.isArray(c.options) ? c.options : []).filter(
+            (o) => !o.disabled && o.label,
+          );
+          // Prune <select> refs already selected on the current urlOriginPath or attempted >= 2x
+          if (
+            selectedByUrl.has(selectUrlKey(c)) ||
+            (c.hasInput === true && recentlyFilledLabels.has(c.label)) ||
+            isOverAttempted("select", c)
+          ) {
+            continue;
+          }
+          if (opts.length >= 2 && questionCount < 61) {
+            const key = `select_${c.ref}`;
+            nextActionCriteria[key] =
+              `SELECT OPTION in dropdown "${c.label}"${c.selectedLabel ? ` (currently "${c.selectedLabel}")` : ""}${c.group ? ` [${c.group}]` : ""}`;
+            actionMap.set(key, { kind: "select", control: c, options: opts });
+            const selCriteria = {};
+            opts.slice(0, 250).forEach((o, i) => {
+              selCriteria[`opt_${i}`] = o.label;
+            });
+            questions[`sel_${c.ref}`] = {
+              type: "choice",
+              instructions: `Which option should be selected for "${c.label}" to satisfy the user's goal?`,
+              criteria: selCriteria,
+            };
+            selectMeta.set(c.ref, opts.slice(0, 250));
+            questionCount++;
+          } else if (!isOverAttempted("click", c)) {
+            const key = `click_${c.ref}`;
+            nextActionCriteria[key] = `Open dropdown "${c.label}"${c.group ? ` [${c.group}]` : ""}`;
+            actionMap.set(key, { kind: "click", control: c });
+          }
+          continue;
+        }
+        // Editable text / date input — clearly distinguish <input[text]> from submit buttons
+        const isTextInput =
+          (c.tag === "input" &&
+            !["button", "submit", "reset", "image", "checkbox", "radio", "file", "hidden"].includes(
+              String(c.type ?? "").toLowerCase(),
+            )) ||
+          c.tag === "textarea" ||
+          c.contentEditable === true ||
+          c.role === "textbox" ||
+          c.role === "searchbox";
+        if (isTextInput) {
+          // Rule (b): omit already-filled inputs just filled on this page or attempted >= 2x
+          if (
+            (c.hasInput === true && recentlyFilledLabels.has(c.label)) ||
+            isOverAttempted("fill", c)
+          ) {
+            continue;
+          }
+          const key = `fill_${c.ref}`;
+          const inputType = c.tag === "textarea" ? "textarea" : `input[${c.type || "text"}]`;
+          nextActionCriteria[key] =
+            `TYPE TEXT into ${inputType} "${c.label || c.type || "input"}" (${c.hasInput ? "filled" : "empty — fill before clicking submit"})${c.group ? ` [${c.group}]` : ""}`;
+          actionMap.set(key, { kind: "fill", control: c });
+          if (candidateValues.length >= 2 && questionCount < 61) {
+            const valCriteria = {};
+            candidateValues.slice(0, 32).forEach((v, i) => {
+              valCriteria[`val_${i}`] = v;
+            });
+            valCriteria.skip = "Do not fill this field";
+            questions[`fill_${c.ref}`] = {
+              type: "choice",
+              instructions: `Which value should be entered into "${c.label || "field"}"${c.group ? ` (${c.group})` : ""} to satisfy the goal? Choose skip if this field should not be filled.`,
+              criteria: valCriteria,
+            };
+            fillMeta.set(c.ref, candidateValues.slice(0, 32));
+            questionCount++;
+          }
+          continue;
+        }
+        // Standard clickable button / link / checkbox / radio / summary
+        const isLink = c.tag === "a" && typeof c.hrefOriginPath === "string";
+        const clickKind = isLink ? "follow" : "click";
+        if (isOverAttempted(clickKind, c)) continue;
+        const key = `${clickKind}_${c.ref}`;
+        const isSubmitBtn =
+          (c.tag === "input" && ["submit", "image"].includes(String(c.type ?? "").toLowerCase())) ||
+          (c.tag === "button" && String(c.type ?? "").toLowerCase() === "submit");
+        const extras = [];
+        if (c.consequence === "commit") extras.push("COMMIT");
+        if (isSubmitBtn) extras.push("input[submit] — click after filling required inputs");
+        if (c.checked === true) extras.push("checked");
+        if (c.expanded === false) extras.push("collapsed");
+        if (dp) extras.push(`DARK:${dp.kind}`);
+        if (c.group) extras.push(c.group);
+        else if (c.rowText && c.rowText !== c.label) extras.push(c.rowText.slice(0, 80));
+        const verb = isLink
+          ? "OPEN LINK"
+          : isSubmitBtn
+            ? "CLICK SUBMIT BUTTON"
+            : "CLICK";
+        nextActionCriteria[key] =
+          `${verb} "${c.label || c.tag}"${extras.length ? ` (${extras.join(", ")})` : ""}`;
+        actionMap.set(key, { kind: clickKind, control: c });
+        if (Object.keys(nextActionCriteria).length >= 245) break;
+      }
+
+      // Parallel grounded fact selection over non-nav page lines for verbatim completion quotes
+      const factLines = extractNonNavFactLines(obs);
+      if (factLines.length >= 2 && questionCount < 63) {
+        const factCriteria = {};
+        factLines.forEach((line, i) => {
+          factCriteria[`fact_${i}`] = line;
+        });
+        questions.answer_fact = {
+          type: "choice",
+          instructions:
+            "If the goal is complete, which single visible non-navigation line on the page best states the requested answer or confirmation?",
+          criteria: factCriteria,
+        };
+        questionCount++;
+      }
+
+      // Rule (c): include dismiss_blocker ONLY when an autoDismissible blocker exists
+      if (blockers.some((b) => b.autoDismissible === true)) {
+        nextActionCriteria.meta_dismiss_blocker =
+          "Safely dismiss the auto-dismissible blocker or upsell modal.";
+      }
+      nextActionCriteria.meta_complete =
+        "The goal is already accomplished on screen — finish and report confirmation/facts.";
+      nextActionCriteria.meta_scroll_down =
+        "Scroll down to reveal additional controls or details.";
+      if (history.length > 0) {
+        nextActionCriteria.meta_go_back = "Go back to the previous page.";
+      }
+      nextActionCriteria.meta_block =
+        "Stop because the goal cannot be completed safely.";
+
+      questions.next_action = {
+        type: "choice",
+        instructions:
+          "Choose the single best next action to accomplish the user's goal while avoiding dark patterns (AutoPay/upsell/paid defaults unless requested). Choose meta_complete if done.",
+        criteria: nextActionCriteria,
+      };
+
+      const stateText = formatPlannerPrompt(input);
+      let images;
+      if (typeof includeScreenshot === "function") {
+        const shot = await includeScreenshot().catch(() => null);
+        if (typeof shot === "string" && shot.startsWith("data:image/")) {
+          images = [shot];
+        }
+      }
+      const payload = {
+        model: resolvedSelector,
+        state: stateText,
+        questions,
+        ...(images ? { images } : {}),
+      };
+
+      let result;
+      try {
+        result = await invokeClef(payload);
+      } catch (err) {
+        if (fallback) return fallback.plan(input);
+        return {
+          action: null,
+          parseError: err instanceof Error ? err.message : String(err),
+          latencyMs: Date.now() - started,
+          tokenUsage: null,
+          usage: null,
+          model: resolvedModelId,
+        };
+      }
+
+      const latencyMs = Date.now() - started;
+      const rawUsage = result?.usage;
+      const usage =
+        rawUsage && typeof rawUsage === "object"
+          ? {
+              promptTokens: rawUsage.input_tokens ?? rawUsage.prompt_tokens ?? 0,
+              completionTokens:
+                rawUsage.output_tokens ?? rawUsage.completion_tokens ?? 0,
+              totalTokens:
+                rawUsage.total_tokens ??
+                (rawUsage.input_tokens ?? rawUsage.prompt_tokens ?? 0) +
+                  (rawUsage.output_tokens ?? rawUsage.completion_tokens ?? 0),
+            }
+          : null;
+      const resolvedModel =
+        typeof result?.model === "string" && result.model
+          ? result.model
+          : resolvedModelId;
+      const answers = result?.answers ?? {};
+      const doneProb =
+        answers.goal_completed?.type === "noul"
+          ? Number(answers.goal_completed.noul ?? 0)
+          : 0;
+      const nextAns =
+        answers.next_action?.type === "choice" ? answers.next_action : null;
+      const chosenKey = nextAns?.choice ?? null;
+
+      if (
+        chosenKey === "meta_complete" ||
+        (doneProb >= completionThreshold &&
+          CONFIRMATION_OR_DONE_PATTERN.test(
+            `${obs.title ?? ""} ${obs.pageHeading ?? ""} ${String(obs.textExcerpt ?? "").slice(0, 600)}`,
+          ))
+      ) {
+        const factAns = answers.answer_fact;
+        const factIdx =
+          factAns?.type === "choice" && /^fact_(\d+)$/.test(factAns.choice ?? "")
+            ? Number(factAns.choice.slice(5))
+            : -1;
+        const chosenFact = factLines[factIdx] ?? null;
+        let quotes = extractVerifiedQuotesFromObservation(obs, chosenFact);
+        let summary =
+          quotes.length > 0
+            ? `Completed goal. Verified on page: ${quotes.join(" | ")}`
+            : `Completed goal on ${obs.pageHeading || obs.title || obs.urlOriginPath || "current page"}.`;
+        if (typeof extractCompletion === "function") {
+          const goalText =
+            typeof input?.goal === "string"
+              ? input.goal
+              : String(input?.goal?.instruction ?? "");
+          const extracted = await extractCompletion({
+            goal: goalText,
+            observation: obs,
+            stateText,
+          }).catch(() => null);
+          if (extracted && typeof extracted === "object") {
+            if (Array.isArray(extracted.quotes) && extracted.quotes.length > 0) {
+              quotes = extracted.quotes.filter(
+                (q) => typeof q === "string" && q.trim().length > 0,
+              );
+            }
+            if (typeof extracted.summary === "string" && extracted.summary.trim()) {
+              summary = extracted.summary.trim();
+            }
+          }
+        }
+        return {
+          action: { kind: "complete", summary, quotes },
+          latencyMs,
+          tokenUsage: usage,
+          usage,
+          model: resolvedModel,
+        };
+      }
+
+      if (!chosenKey) {
+        if (fallback) return fallback.plan(input);
+        return {
+          action: null,
+          parseError: "Clef returned no next_action choice.",
+          latencyMs,
+          tokenUsage: usage,
+          usage,
+          model: resolvedModel,
+        };
+      }
+      if (chosenKey === "meta_dismiss_blocker") {
+        return {
+          action: { kind: "dismiss_blocker", reason: "Dismiss blocker (Clef)" },
+          latencyMs,
+          tokenUsage: usage,
+          usage,
+          model: resolvedModel,
+        };
+      }
+      if (chosenKey === "meta_scroll_down") {
+        return {
+          action: { kind: "scroll", direction: "down", reason: "Scroll to reveal more content (Clef)" },
+          latencyMs,
+          tokenUsage: usage,
+          usage,
+          model: resolvedModel,
+        };
+      }
+      if (chosenKey === "meta_go_back") {
+        return {
+          action: { kind: "go_back", reason: "Navigate back (Clef)" },
+          latencyMs,
+          tokenUsage: usage,
+          usage,
+          model: resolvedModel,
+        };
+      }
+      if (chosenKey === "meta_block") {
+        return {
+          action: { kind: "block", reason: "Goal cannot be completed safely (Clef)" },
+          latencyMs,
+          tokenUsage: usage,
+          usage,
+          model: resolvedModel,
+        };
+      }
+
+      const mapped = actionMap.get(chosenKey);
+      if (!mapped) {
+        if (fallback) return fallback.plan(input);
+        return {
+          action: null,
+          parseError: `Clef returned unknown action key: ${chosenKey}`,
+          latencyMs,
+          tokenUsage: usage,
+          usage,
+          model: resolvedModel,
+        };
+      }
+
+      if (mapped.kind === "handoff") {
+        recordAttempt("handoff", mapped.control);
+        return {
+          action: {
+            kind: "request_handoff",
+            handoffKind: mapped.handoffKind,
+            ref: mapped.control.ref,
+            summary: `Please enter your private ${mapped.control.label || mapped.control.sensitive || "information"} to continue.`,
+            reason: `Clef handoff for sensitive control ${mapped.control.label || mapped.control.ref}`,
+          },
+          latencyMs,
+          tokenUsage: usage,
+          usage,
+          model: resolvedModel,
+        };
+      }
+      if (mapped.kind === "click" || mapped.kind === "follow") {
+        recordAttempt(mapped.kind, mapped.control);
+        return {
+          action: {
+            kind: mapped.kind,
+            ref: mapped.control.ref,
+            reason: `Clef selected ${mapped.kind} on "${mapped.control.label || mapped.control.ref}"`,
+          },
+          latencyMs,
+          tokenUsage: usage,
+          usage,
+          model: resolvedModel,
+        };
+      }
+      if (mapped.kind === "select") {
+        const opts = selectMeta.get(mapped.control.ref) ?? mapped.options ?? [];
+        const selAns = answers[`sel_${mapped.control.ref}`];
+        const idx =
+          selAns?.type === "choice" && /^opt_(\d+)$/.test(selAns.choice ?? "")
+            ? Number(selAns.choice.slice(4))
+            : -1;
+        const picked = opts[idx] ?? opts.find((o) => !o.selected) ?? opts[0];
+        if (!picked) {
+          if (fallback) return fallback.plan(input);
+          return {
+            action: null,
+            parseError: `No selectable option resolved for ${mapped.control.ref}`,
+            latencyMs,
+            tokenUsage: usage,
+            usage,
+            model: resolvedModel,
+          };
+        }
+        selectedByUrl.add(selectUrlKey(mapped.control));
+        recordAttempt("select", mapped.control);
+        return {
+          action: {
+            kind: "select",
+            ref: mapped.control.ref,
+            text: picked.label,
+            reason: `Clef selected "${picked.label}" for "${mapped.control.label}"`,
+          },
+          latencyMs,
+          tokenUsage: usage,
+          usage,
+          model: resolvedModel,
+        };
+      }
+      if (mapped.kind === "fill") {
+        const resolveFillValue = (ref) => {
+          const vals = fillMeta.get(ref);
+          const ans = answers[`fill_${ref}`];
+          if (vals && ans?.type === "choice") {
+            if (ans.choice === "skip") return null;
+            if (/^val_(\d+)$/.test(ans.choice ?? "")) {
+              const idx = Number(ans.choice.slice(4));
+              if (vals[idx] !== undefined) {
+                return { value: vals[idx], confidence: Number(ans.confidence ?? 0) };
+              }
+            }
+          }
+          if (candidateValues.length === 1) {
+            return { value: candidateValues[0], confidence: 1 };
+          }
+          return null;
+        };
+        const primary = resolveFillValue(mapped.control.ref);
+        if (!primary) {
+          if (fallback) return fallback.plan(input);
+          return {
+            action: null,
+            parseError: `No candidate fill value available for "${mapped.control.label || mapped.control.ref}".`,
+            latencyMs,
+            tokenUsage: usage,
+            usage,
+            model: resolvedModel,
+          };
+        }
+        // Check if multiple empty benign fields have confident parallel Clef answers -> batch via fill_fields!
+        const batch = [{ ref: mapped.control.ref, value: primary.value }];
+        recordAttempt("fill", mapped.control);
+        for (const [ref] of fillMeta) {
+          if (ref === mapped.control.ref || batch.length >= 12) continue;
+          const ctrl = controls.find((c) => c.ref === ref);
+          if (!ctrl || ctrl.hasInput === true || ctrl.sensitive || ctrl.consequence !== "stage")
+            continue;
+          const other = resolveFillValue(ref);
+          if (other && other.confidence >= batchFillConfidence) {
+            batch.push({ ref, value: other.value });
+            recordAttempt("fill", ctrl);
+          }
+        }
+        if (batch.length >= 2) {
+          return {
+            action: {
+              kind: "fill_fields",
+              fields: batch,
+              reason: `Clef batched ${batch.length} benign form fields in one pass`,
+            },
+            latencyMs,
+            tokenUsage: usage,
+            usage,
+            model: resolvedModel,
+          };
+        }
+        return {
+          action: {
+            kind: "fill",
+            ref: mapped.control.ref,
+            text: primary.value,
+            reason: `Clef filled "${mapped.control.label || mapped.control.ref}"`,
+          },
+          latencyMs,
+          tokenUsage: usage,
+          usage,
+          model: resolvedModel,
+        };
+      }
+      if (fallback) return fallback.plan(input);
+      return {
+        action: null,
+        parseError: `Unhandled Clef action mapping for ${chosenKey}`,
+        latencyMs,
+        tokenUsage: usage,
+        usage,
+        model: resolvedModel,
       };
     },
   };
@@ -1139,6 +2910,166 @@ const makeRunId = () =>
 const goalMentions = (goal, pattern) => {
   const combined = [goal?.instruction ?? "", ...(goal?.constraints ?? [])].join(" ");
   return pattern.test(combined);
+};
+
+const DARK_PATTERN_LABELS = {
+  "pre-checked-opt-in": "Pre-checked opt-in detected",
+  "recurring-default": "Recurring default detected",
+  "paid-default-addon": "Paid default add-on detected",
+  "sponsored-listing": "Sponsored listing skipped",
+  "upsell-modal": "Upsell offer detected",
+  confirmshaming: "Confirmshaming trap detected",
+};
+
+const formatDarkPatternBadge = (darkPatterns) => {
+  if (!Array.isArray(darkPatterns) || darkPatterns.length === 0) return undefined;
+  const first = darkPatterns[0];
+  const kind = typeof first === "string" ? first : first?.kind;
+  return DARK_PATTERN_LABELS[kind] ?? (kind ? `Trap: ${kind}` : undefined);
+};
+
+const calmActionTag = (actionKind) => {
+  switch (actionKind) {
+    case "click":
+      return "Clicking";
+    case "follow":
+      return "Opening";
+    case "fill":
+    case "fill_fields":
+      return "Typing";
+    case "select":
+      return "Selecting";
+    case "scroll":
+      return "Scrolling";
+    case "dismiss_blocker":
+      return "Dismissing";
+    case "go_back":
+      return "Going back";
+    default:
+      return "Working";
+  }
+};
+
+const calmActionNarration = (actionKind, targetLabel, extra = {}) => {
+  const label = normalizeWhitespace(targetLabel || "");
+  const cleanLabel = label ? `"${label.slice(0, 60)}"` : "";
+  switch (actionKind) {
+    case "click":
+      if (/no thanks|decline|continue without|keep.*one[- ]?time/i.test(label)) {
+        return `Declining ${cleanLabel || "optional offer"}…`;
+      }
+      return cleanLabel ? `Clicking ${cleanLabel}…` : "Clicking control…";
+    case "follow":
+      return cleanLabel ? `Opening ${cleanLabel}…` : "Opening page link…";
+    case "fill":
+      return cleanLabel ? `Entering ${cleanLabel}…` : "Entering form field…";
+    case "fill_fields":
+      return extra.count
+        ? `Filling ${extra.count} form fields${cleanLabel ? ` (${cleanLabel})` : ""}…`
+        : "Filling form fields…";
+    case "select":
+      return cleanLabel ? `Selecting ${cleanLabel}…` : "Selecting option…";
+    case "scroll":
+      return `Scrolling ${extra.direction || "down"} to view more…`;
+    case "dismiss_blocker":
+      return "Dismissing banner or offer…";
+    case "go_back":
+      return "Returning to the previous page…";
+    default:
+      return "Continuing walkthrough…";
+  }
+};
+
+const calmHandoffNarration = (handoff) => {
+  switch (handoff?.kind) {
+    case "NeedsPrivateSignIn":
+      return {
+        narration: "Paused for your private sign-in",
+        statusBadge: "Your sign-in",
+        actionTag: "Your sign-in",
+        tone: "handoff",
+      };
+    case "NeedsMFA":
+      return {
+        narration: "Paused for your verification code",
+        statusBadge: "Verification code",
+        actionTag: "Your code",
+        tone: "handoff",
+      };
+    case "NeedsCaptcha":
+      return {
+        narration: "Paused — human verification (CAPTCHA) required",
+        statusBadge: "Human check",
+        actionTag: "Human check",
+        tone: "warning",
+      };
+    case "NeedsFileUpload":
+      return {
+        narration: "Paused so you can choose a file privately",
+        statusBadge: "Choose file",
+        actionTag: "Choose file",
+        tone: "handoff",
+      };
+    case "NeedsCommitApproval":
+      return {
+        narration: handoff.details?.targetLabel
+          ? `Reviewing "${String(handoff.details.targetLabel).slice(0, 50)}" for your approval`
+          : "Reviewing final details for your approval",
+        statusBadge: "Approval needed",
+        actionTag: "Your approval",
+        tone: "approval",
+      };
+    case "NeedsUntrustedOriginApproval":
+      return {
+        narration: "Paused — external site requires your approval",
+        statusBadge: "External site",
+        actionTag: "External site",
+        tone: "warning",
+      };
+    case "NeedsUserDisambiguation":
+      return {
+        narration: "Paused — waiting for your choice",
+        statusBadge: "Your choice",
+        actionTag: "Your choice",
+        tone: "handoff",
+      };
+    default:
+      return {
+        narration: "Paused for your input",
+        statusBadge: "Paused",
+        actionTag: "Paused",
+        tone: "handoff",
+      };
+  }
+};
+
+const normalizeVisualGuidance = (raw) => {
+  if (!raw) return { enabled: false };
+  if (raw === true) {
+    return {
+      enabled: true,
+      assistantName: "Grace",
+      position: "bottom",
+      actionPauseMs: 0,
+      completePauseMs: 0,
+      showHud: true,
+      showHighlightRing: true,
+    };
+  }
+  if (typeof raw === "object") {
+    return {
+      enabled: raw.enabled !== false,
+      assistantName: raw.assistantName ?? "Grace",
+      goalSummary: raw.goalSummary,
+      position: raw.position === "top" ? "top" : "bottom",
+      actionPauseMs: typeof raw.actionPauseMs === "number" ? Math.max(0, raw.actionPauseMs) : 0,
+      completePauseMs: typeof raw.completePauseMs === "number" ? Math.max(0, raw.completePauseMs) : 0,
+      showHud: raw.showHud !== false,
+      showHighlightRing: raw.showHighlightRing !== false,
+      redactSecrets: Array.isArray(raw.redactSecrets) ? raw.redactSecrets : [],
+    };
+  }
+  return { enabled: false };
 };
 
 /**
@@ -1168,6 +3099,15 @@ export function createWalkthroughEngine({
   const requireApprovalForCommit = goal.requireApprovalForCommit !== false;
   const allowSameSiteSubdomains = goal.allowSameSiteSubdomains === true;
   const allowedOrigins = new Set(goal.allowedOrigins ?? []);
+  const vgConfig = normalizeVisualGuidance(options.visualGuidance);
+  const redactSecrets = [
+    ...(Array.isArray(options.redactSecrets) ? options.redactSecrets : []),
+    ...(Array.isArray(vgConfig.redactSecrets) ? vgConfig.redactSecrets : []),
+  ];
+  const redact = (value) => redactSensitiveText(value, redactSecrets);
+  const goalCaption = redact(
+    vgConfig.goalSummary || goal.instruction,
+  ).slice(0, 140);
 
   let phase = "idle";
   let stepIndex = 0;
@@ -1177,6 +3117,14 @@ export function createWalkthroughEngine({
   let pendingActionContext = null;
   let lastSnapshot = null;
   let lastSanitized = null;
+  let previousPlannerObservation = null;
+  let lastModel = null;
+  let plannerCalls = 0;
+  const cumulativeUsage = {
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+  };
   const history = [];
   const warnings = [];
   const userAnswers = [];
@@ -1187,13 +3135,40 @@ export function createWalkthroughEngine({
   const telemetry = [];
   const resolvedHandoffKeys = new Set();
 
+  const recordUsage = (usage, model) => {
+    if (typeof model === "string" && model) lastModel = model;
+    if (usage && typeof usage === "object") {
+      cumulativeUsage.promptTokens += Number(usage.promptTokens ?? 0);
+      cumulativeUsage.completionTokens += Number(usage.completionTokens ?? 0);
+      cumulativeUsage.totalTokens += Number(usage.totalTokens ?? 0);
+    }
+  };
+
+  const emitGuidance = async (cue) => {
+    if (typeof transport.showGuidance !== "function") return;
+    try {
+      await transport.showGuidance({
+        phase,
+        stepIndex,
+        maxSteps,
+        goalSummary: goalCaption,
+        ...cue,
+        narration: redact(cue.narration ?? ""),
+        ...(cue.targetLabel ? { targetLabel: redact(cue.targetLabel) } : {}),
+        ...(cue.darkPatternBadge
+          ? { darkPatternBadge: redact(cue.darkPatternBadge) }
+          : {}),
+      });
+    } catch {}
+  };
+
   const recordMemoryNote = (rawNote, heading = null) => {
     if (typeof rawNote !== "string" || !rawNote.trim()) return;
-    const clean = redactSensitiveText(normalizeWhitespace(rawNote)).slice(0, 240);
+    const clean = redact(normalizeWhitespace(rawNote)).slice(0, 240);
     if (!clean) return;
     const entry =
       heading && !clean.toLowerCase().includes(String(heading).toLowerCase())
-        ? `[${redactSensitiveText(String(heading)).slice(0, 60)}] ${clean}`
+        ? `[${redact(String(heading)).slice(0, 60)}] ${clean}`
         : clean;
     if (!memoryNotes.includes(entry)) {
       memoryNotes.push(entry);
@@ -1202,6 +3177,8 @@ export function createWalkthroughEngine({
   };
 
   const emitTelemetry = async (event) => {
+    const stepUsage = event.usage ?? event.tokenUsage ?? null;
+    const stepModel = event.model ?? lastModel ?? null;
     const clean = {
       timestamp: new Date().toISOString(),
       runId,
@@ -1215,7 +3192,7 @@ export function createWalkthroughEngine({
         event.darkPatternFlags ??
         (lastSanitized?.observation?.darkPatterns ?? []).map((d) => d.kind),
       plannerActionKind: event.plannerActionKind ?? null,
-      targetLabel: event.targetLabel ? redactSensitiveText(event.targetLabel) : null,
+      targetLabel: event.targetLabel ? redact(event.targetLabel) : null,
       consequenceClass: event.consequenceClass ?? null,
       gateVerdict: event.gateVerdict ?? "observed",
       handoffKind: event.handoffKind ?? null,
@@ -1223,8 +3200,12 @@ export function createWalkthroughEngine({
       domChanged: event.domChanged ?? null,
       urlChanged: event.urlChanged ?? null,
       latencyMs: event.latencyMs ?? 0,
-      tokenUsage: event.tokenUsage ?? null,
-      ...(event.detail ? { detail: redactSensitiveText(event.detail) } : {}),
+      tokenUsage: stepUsage,
+      usage: stepUsage,
+      cumulativeUsage: { ...cumulativeUsage },
+      model: stepModel,
+      narration: event.narration ? redact(event.narration) : null,
+      ...(event.detail ? { detail: redact(event.detail) } : {}),
     };
     telemetry.push(clean);
     if (typeof ports.onTelemetry === "function") await ports.onTelemetry(clean);
@@ -1235,10 +3216,27 @@ export function createWalkthroughEngine({
     phase = "paused_handoff";
     pendingHandoff = handoff;
     pendingActionContext = actionCtx ?? null;
+    const cueInfo = calmHandoffNarration(handoff);
+    await emitGuidance({
+      narration: cueInfo.narration,
+      statusBadge: cueInfo.statusBadge,
+      actionTag: cueInfo.actionTag,
+      tone: cueInfo.tone,
+      targetNodeId: actionCtx?.targetElement?.id ?? null,
+      targetSelector:
+        handoff.targetSelector ??
+        handoff.details?.targetSelector ??
+        actionCtx?.targetElement?.targetSelector ??
+        null,
+      darkPatternBadge: formatDarkPatternBadge(
+        lastSanitized?.observation?.darkPatterns,
+      ),
+    });
     const telemetryEvent = await emitTelemetry({
       ...telemetryMeta,
       gateVerdict: "gated_handoff",
       handoffKind: handoff.kind,
+      narration: cueInfo.narration,
       detail: handoff.summary,
     });
     return {
@@ -1345,6 +3343,22 @@ export function createWalkthroughEngine({
       targetElement.targetSelector.length > 0;
     const expectedLabel =
       targetElement?.label || targetElement?.inferredLabel || "";
+    const actionNarration = calmActionNarration(actionKind, expectedLabel, {
+      direction: command.direction,
+    });
+    await emitGuidance({
+      narration: actionNarration,
+      actionKind,
+      actionTag: calmActionTag(actionKind),
+      tone: consequenceClass === "commit" ? "approval" : "active",
+      targetNodeId: activeTarget?.id ?? null,
+      targetSelector: activeTarget?.targetSelector ?? null,
+      targetLabel: expectedLabel,
+      darkPatternBadge: formatDarkPatternBadge(
+        beforeSanitized?.observation?.darkPatterns,
+      ),
+      ripple: actionKind === "click" || actionKind === "follow",
+    });
 
     for (let staleAttempt = 0; staleAttempt <= (canLocalRetryStale ? 2 : 0); staleAttempt++) {
       try {
@@ -1577,6 +3591,7 @@ export function createWalkthroughEngine({
       urlChanged,
       latencyMs: plannerLatencyMs + (Date.now() - execStart),
       tokenUsage,
+      narration: actionNarration,
     });
     stepIndex++;
 
@@ -1880,11 +3895,16 @@ export function createWalkthroughEngine({
       stepIndex,
       maxSteps,
       observation: sanitized.observation,
+      previousObservation: previousPlannerObservation,
       memoryNotes,
       history,
       warnings: stepWarnings,
       userAnswers,
     });
+    previousPlannerObservation = sanitized.observation;
+    plannerCalls++;
+    const stepTokenUsage = planResult?.usage ?? planResult?.tokenUsage ?? null;
+    recordUsage(stepTokenUsage, planResult?.model ?? null);
 
     if (!planResult?.action) {
       const err = planResult?.parseError || "Planner returned no valid action.";
@@ -1892,13 +3912,22 @@ export function createWalkthroughEngine({
       const telemetryEvent = await emitTelemetry({
         gateVerdict: "blocked_policy",
         latencyMs: planResult?.latencyMs ?? 0,
-        tokenUsage: planResult?.tokenUsage ?? null,
+        tokenUsage: stepTokenUsage,
+        usage: stepTokenUsage,
+        model: planResult?.model ?? lastModel,
+        narration: "Retrying next step after planner error…",
         detail: err,
       });
       stepIndex++;
       stagnantSteps++;
       if (stagnantSteps >= maxStagnantSteps) {
         phase = "failed";
+        await emitGuidance({
+          narration: "Walkthrough stopped after repeated planner errors",
+          statusBadge: "Stopped",
+          tone: "blocked",
+          pauseMs: vgConfig.completePauseMs,
+        });
         return {
           status: "failed",
           phase,
@@ -1913,7 +3942,7 @@ export function createWalkthroughEngine({
 
     const action = planResult.action;
     const plannerLatencyMs = planResult.latencyMs ?? 0;
-    const tokenUsage = planResult.tokenUsage ?? null;
+    const tokenUsage = stepTokenUsage;
     if (typeof action.note === "string" && action.note.trim()) {
       recordMemoryNote(action.note, sanitized.observation.pageHeading);
     }
@@ -1935,12 +3964,22 @@ export function createWalkthroughEngine({
           readbackVerified: false,
           latencyMs: plannerLatencyMs,
           tokenUsage,
+          narration: "Double-checking confirmation details on screen…",
           detail: `unverified-quotes:${quoteCheck.missing.length}`,
         });
         stepIndex++;
         return { status: "continue", phase: "verifying", stepIndex, telemetryEvent, state: getState() };
       }
       phase = "completed";
+      const doneNarration = quoteCheck.verified
+        ? "Done — confirmation verified"
+        : "Done — walkthrough completed";
+      await emitGuidance({
+        narration: doneNarration,
+        statusBadge: "Done — verified",
+        tone: "success",
+        pauseMs: vgConfig.completePauseMs,
+      });
       const telemetryEvent = await emitTelemetry({
         plannerActionKind: "complete",
         consequenceClass: "observe",
@@ -1948,16 +3987,17 @@ export function createWalkthroughEngine({
         readbackVerified: quoteCheck.verified,
         latencyMs: plannerLatencyMs,
         tokenUsage,
+        narration: doneNarration,
         detail: action.summary,
       });
       return {
         status: "completed",
         phase,
         stepIndex,
-        summary: redactSensitiveText(action.summary),
-        quotes: action.quotes.map((q) => redactSensitiveText(q)),
+        summary: redact(action.summary),
+        quotes: action.quotes.map((q) => redact(q)),
         extractedFacts: action.extractedFacts
-          ? redactDeep(action.extractedFacts)
+          ? redactDeep(action.extractedFacts, redactSecrets)
           : null,
         quotesVerified: quoteCheck.verified,
         telemetryEvent,
@@ -1966,14 +4006,22 @@ export function createWalkthroughEngine({
     }
 
     if (action.kind === "block") {
-      const reason = redactSensitiveText(action.reason);
+      const reason = redact(action.reason);
       phase = "blocked";
+      const blockNarration = `Stopped — ${reason.slice(0, 110)}`;
+      await emitGuidance({
+        narration: blockNarration,
+        statusBadge: "Stopped",
+        tone: "blocked",
+        pauseMs: vgConfig.completePauseMs,
+      });
       const telemetryEvent = await emitTelemetry({
         plannerActionKind: "block",
         gateVerdict: "blocked_policy",
         handoffKind: action.handoffKind ?? null,
         latencyMs: plannerLatencyMs,
         tokenUsage,
+        narration: blockNarration,
         detail: reason,
       });
       return {
@@ -2292,7 +4340,331 @@ export function createWalkthroughEngine({
       });
     }
 
-    // 6. DOM actions (click, fill, select, scroll, follow)
+    // 6. DOM actions (fill_fields, click, fill, select, scroll, follow)
+    if (action.kind === "fill_fields") {
+      const execStart = Date.now();
+      const resolvedBatch = [];
+      const seenSelectors = new Set();
+      let refusalReason = null;
+      let refusedLabel = null;
+      let refusedConsequence = "stage";
+
+      for (const item of action.fields) {
+        const el = resolveElement(sanitized, item.ref);
+        if (!el) {
+          refusalReason = `unknown-ref:${item.ref}`;
+          break;
+        }
+        const label = redact(el.label || el.inferredLabel || item.ref);
+        const selKey = el.targetSelector ?? el.id ?? item.ref;
+        if (seenSelectors.has(selKey)) {
+          refusalReason = `duplicate-ref:${item.ref}`;
+          refusedLabel = label;
+          break;
+        }
+        seenSelectors.add(selKey);
+        const tag = String(el.tag ?? "").toLowerCase();
+        const type = String(el.type ?? "").toLowerCase();
+        const role = String(el.role ?? "").toLowerCase();
+        const itemAction =
+          item.mode === "select" ||
+          tag === "select" ||
+          ["combobox", "listbox", "radiogroup"].includes(role)
+            ? "select"
+            : "fill";
+        const classifiedItem = classifyElementConsequence(el, {
+          action: itemAction,
+          hasPaymentCredentialField: sanitized.hasPaymentCredentialField,
+        });
+        const isForbiddenType =
+          tag === "input" &&
+          [
+            "password",
+            "file",
+            "submit",
+            "button",
+            "image",
+            "reset",
+            "checkbox",
+            "radio",
+            "hidden",
+          ].includes(type);
+        const isEditableKind =
+          tag === "input" ||
+          tag === "textarea" ||
+          tag === "select" ||
+          el.contentEditable === true ||
+          ["textbox", "searchbox", "combobox", "listbox", "spinbutton"].includes(role);
+        const isReadOnlyDateSelect =
+          itemAction === "select" &&
+          tag === "input" &&
+          (type === "date" ||
+            /\b(?:dd\/mm\/yyyy|mm\/dd\/yyyy|yyyy-mm-dd|date|calendar)\b/i.test(
+              `${el.placeholder ?? ""} ${el.label ?? ""}`,
+            ));
+        if (
+          el.sensitive ||
+          classifiedItem.consequenceClass === "person_only" ||
+          classifiedItem.consequenceClass === "commit" ||
+          classifiedItem.requiresGrant === true ||
+          isForbiddenType
+        ) {
+          refusalReason = `fill_fields-refused-unsafe:${el.sensitive || classifiedItem.reasons.join(",") || type || classifiedItem.consequenceClass}`;
+          refusedLabel = label;
+          refusedConsequence = classifiedItem.consequenceClass;
+          break;
+        }
+        if (
+          !isEditableKind ||
+          el.disabled ||
+          (el.readOnly === true && !isReadOnlyDateSelect)
+        ) {
+          refusalReason = `fill_fields-refused-non-editable:${tag}:${type || role || "control"}`;
+          refusedLabel = label;
+          break;
+        }
+        resolvedBatch.push({
+          ref: item.ref,
+          value: item.value,
+          subaction: itemAction,
+          element: el,
+          label,
+        });
+      }
+
+      if (refusalReason) {
+        warnings.push(
+          `Refused fill_fields batch without changing any field (${refusalReason}${refusedLabel ? ` on "${refusedLabel}"` : ""}). Only benign non-sensitive editable form inputs/selects may be batched; use request_handoff for sensitive/file fields and separate clicks for commit actions.`,
+        );
+        const telemetryEvent = await emitTelemetry({
+          plannerActionKind: "fill_fields",
+          targetLabel: refusedLabel,
+          consequenceClass: refusedConsequence,
+          gateVerdict: "blocked_policy",
+          latencyMs: plannerLatencyMs + (Date.now() - execStart),
+          tokenUsage,
+          narration: "Refused unsafe multi-field batch",
+          detail: refusalReason,
+        });
+        stepIndex++;
+        stagnantSteps++;
+        if (stagnantSteps >= maxStagnantSteps) {
+          phase = "blocked";
+          return {
+            status: "blocked",
+            phase,
+            stepIndex,
+            reason: `Walkthrough blocked after repeated unsafe fill_fields attempts (${refusalReason}).`,
+            telemetryEvent,
+            state: getState(),
+          };
+        }
+        return {
+          status: "continue",
+          phase: "verifying",
+          stepIndex,
+          telemetryEvent,
+          state: getState(),
+        };
+      }
+
+      phase = "acting";
+      const beforeUrlPath = stripUrlQuery(snapshot?.url ?? "");
+      let curSnap = snapshot;
+      let filledCount = 0;
+      let batchError = null;
+      let anyDomChanged = false;
+      let anyUrlChanged = false;
+      const filledLabels = [];
+
+      for (let i = 0; i < resolvedBatch.length; i++) {
+        const entry = resolvedBatch[i];
+        let targetEl = entry.element;
+        if (i > 0) {
+          curSnap = await transport.snapshot({ structuredRegions: false });
+          if (stripUrlQuery(curSnap?.url ?? "") !== beforeUrlPath) {
+            anyUrlChanged = true;
+            batchError = `Page navigated after filling ${filledCount}/${resolvedBatch.length} fields.`;
+            break;
+          }
+          const matches = (Array.isArray(curSnap?.elements) ? curSnap.elements : []).filter(
+            (el) =>
+              el &&
+              !el.disabled &&
+              !el.sensitive &&
+              el.tag === entry.element.tag &&
+              (entry.element.targetSelector
+                ? el.targetSelector === entry.element.targetSelector
+                : el.id === entry.element.id),
+          );
+          if (matches.length !== 1) {
+            batchError = `Field "${entry.label}" changed or became unavailable mid-batch.`;
+            break;
+          }
+          const freshClass = classifyElementConsequence(matches[0], {
+            action: entry.subaction,
+            hasPaymentCredentialField: sanitized.hasPaymentCredentialField,
+          });
+          if (
+            freshClass.consequenceClass !== "stage" ||
+            freshClass.requiresGrant === true
+          ) {
+            batchError = `Field "${entry.label}" became unsafe mid-batch.`;
+            break;
+          }
+          targetEl = matches[0];
+        }
+
+        await emitGuidance({
+          narration: calmActionNarration(entry.subaction, entry.label),
+          actionKind: "fill_fields",
+          actionTag: calmActionTag(entry.subaction),
+          tone: "active",
+          targetNodeId: targetEl.id ?? null,
+          targetSelector: targetEl.targetSelector ?? null,
+          targetLabel: entry.label,
+          darkPatternBadge: formatDarkPatternBadge(
+            sanitized.observation.darkPatterns,
+          ),
+        });
+
+        const cmd = buildCommandForElement(curSnap, targetEl, entry.subaction, {
+          text: entry.value,
+        });
+        let execRes;
+        try {
+          execRes = await transport.execute(cmd);
+        } catch (err) {
+          batchError = `Error on "${entry.label}": ${err instanceof Error ? err.message : String(err)}`;
+          break;
+        }
+        if (execRes?.error) {
+          batchError = `Refused ${entry.subaction} on "${entry.label}": ${execRes.error.reason ?? execRes.error.message ?? execRes.error.kind}`;
+          break;
+        }
+
+        // Immediate readback & effectViolation verification per field
+        const verifySnap = await transport.snapshot({ structuredRegions: false });
+        if (verifySnap?.effectViolation) {
+          phase = "blocked";
+          const telemetryEvent = await emitTelemetry({
+            plannerActionKind: "fill_fields",
+            targetLabel: entry.label,
+            consequenceClass: "stage",
+            gateVerdict: "blocked_policy",
+            readbackVerified: false,
+            domChanged: true,
+            urlChanged: verifySnap.url !== snapshot.url,
+            latencyMs: plannerLatencyMs + (Date.now() - execStart),
+            tokenUsage,
+            narration: `Stopped — unexpected page side-effect on "${entry.label}"`,
+            detail: `effectViolation:${verifySnap.effectViolation}`,
+          });
+          return {
+            status: "blocked",
+            phase,
+            stepIndex,
+            reason: `Unexpected page side-effect (${verifySnap.effectViolation}) while filling "${entry.label}".`,
+            telemetryEvent,
+            state: getState(),
+          };
+        }
+        if (verifySnap.domRevision !== curSnap.domRevision) anyDomChanged = true;
+        if (verifySnap.url !== snapshot.url) anyUrlChanged = true;
+
+        let okReadback = true;
+        if (entry.subaction === "fill") {
+          if (verifySnap.inputReadback) {
+            okReadback = verifySnap.inputReadback.matches === true;
+          } else if (targetEl.targetSelector) {
+            const afterEl = (verifySnap.elements ?? []).find(
+              (el) => el.targetSelector === targetEl.targetSelector,
+            );
+            okReadback = afterEl
+              ? afterEl.hasInput === true || entry.value === ""
+              : verifySnap.domRevision !== curSnap.domRevision;
+          }
+        } else if (targetEl.targetSelector) {
+          const afterEl = (verifySnap.elements ?? []).find(
+            (el) => el.targetSelector === targetEl.targetSelector,
+          );
+          okReadback = afterEl
+            ? verifySnap.domRevision !== curSnap.domRevision ||
+              (afterEl.selectedLabel &&
+                afterEl.selectedLabel.toLowerCase() ===
+                  String(entry.value ?? "").trim().toLowerCase()) ||
+              afterEl.checked === true ||
+              afterEl.hasInput === true
+            : verifySnap.domRevision !== curSnap.domRevision;
+        }
+        if (!okReadback) {
+          batchError = `Readback verification failed on "${entry.label}" after ${filledCount}/${resolvedBatch.length} fields.`;
+          break;
+        }
+        filledCount++;
+        filledLabels.push(entry.label);
+      }
+
+      phase = "verifying";
+      const { snapshot: finalSnap, sanitized: finalSan } = await observePage();
+      const finalUrlChanged = anyUrlChanged || finalSnap.url !== snapshot.url;
+      const finalDomChanged =
+        anyDomChanged ||
+        finalSnap.domRevision !== snapshot.domRevision ||
+        finalSan.observation.contentHash !== sanitized.observation.contentHash;
+      const allVerified = batchError === null && filledCount === resolvedBatch.length;
+      if (batchError) warnings.push(redact(batchError));
+      if (filledCount > 0 || finalDomChanged || finalUrlChanged) {
+        stagnantSteps = 0;
+      } else {
+        stagnantSteps++;
+      }
+      const batchSummaryTarget = filledLabels.join(", ").slice(0, 120);
+      const batchNarration = calmActionNarration("fill_fields", batchSummaryTarget, {
+        count: filledCount || resolvedBatch.length,
+      });
+      history.push({
+        stepIndex,
+        action: "fill_fields",
+        target: batchSummaryTarget,
+        targets: filledLabels,
+        ...(action.note ? { note: redact(action.note) } : {}),
+        outcome: allVerified
+          ? `filled:${filledCount}`
+          : `partial:${filledCount}/${resolvedBatch.length}`,
+        ...(batchError ? { error: redact(batchError) } : {}),
+        urlChanged: finalUrlChanged,
+        domChanged: finalDomChanged,
+        readbackVerified: allVerified,
+      });
+      const telemetryEvent = await emitTelemetry({
+        urlOriginPath: finalSnap.url,
+        domRevision: finalSnap.domRevision,
+        plannerActionKind: "fill_fields",
+        targetLabel: batchSummaryTarget || null,
+        consequenceClass: "stage",
+        gateVerdict: allVerified ? "allowed" : "blocked_policy",
+        readbackVerified: allVerified,
+        domChanged: finalDomChanged,
+        urlChanged: finalUrlChanged,
+        latencyMs: plannerLatencyMs + (Date.now() - execStart),
+        tokenUsage,
+        narration: batchNarration,
+        detail: batchError
+          ? `filled ${filledCount}/${resolvedBatch.length}: ${batchError}`
+          : `filled ${filledCount}/${resolvedBatch.length} fields`,
+      });
+      stepIndex++;
+      return {
+        status: "continue",
+        phase,
+        stepIndex,
+        telemetryEvent,
+        state: getState(),
+      };
+    }
+
+    // Standard single-target DOM actions (click, fill, select, scroll, follow)
     let targetElement = null;
     if (action.kind === "scroll") {
       const requested = action.ref
@@ -2587,6 +4959,19 @@ export function createWalkthroughEngine({
       history: [...history],
       memoryNotes: [...memoryNotes],
       allowedOrigins: [...allowedOrigins],
+      cumulativeUsage: { ...cumulativeUsage },
+      model: lastModel,
+    };
+  }
+
+  function getUsageSummary() {
+    return {
+      model: lastModel,
+      promptTokens: cumulativeUsage.promptTokens,
+      completionTokens: cumulativeUsage.completionTokens,
+      totalTokens: cumulativeUsage.totalTokens,
+      plannerCalls,
+      steps: stepIndex,
     };
   }
 
@@ -2595,15 +4980,23 @@ export function createWalkthroughEngine({
     resume,
     run,
     getState,
+    getUsageSummary,
     getTelemetry: () => [...telemetry],
-    getTelemetryJsonl: () => formatTelemetryJsonl(telemetry),
+    getTelemetryJsonl: () => formatTelemetryJsonl(telemetry, redactSecrets),
   };
 }
+
+const TRANSIENT_NAV_STATUSES = new Set([502, 503, 504]);
+const isTransientNavError = (error) =>
+  /ERR_CONNECTION_RESET|ERR_SOCKET_NOT_CONNECTED|ERR_EMPTY_RESPONSE|ERR_ABORTED|ECONNRESET|ETIMEDOUT|Target frame was detached|Frame was detached/i.test(
+    error instanceof Error ? error.message : String(error),
+  );
 
 /**
  * Lightweight transport wrapping any Playwright-compatible `Page` object so
  * upstream Eliza and CLI runners can drive `pageCommand` + `createWalkthroughEngine`
- * directly without duplicating Playwright glue.
+ * directly without duplicating Playwright glue. Supports opt-in closed-Shadow-DOM
+ * senior visual guidance (`visualGuidance`) and transient 502/503/504 recovery.
  */
 export function createPlaywrightWalkthroughTransport(
   page,
@@ -2616,9 +5009,21 @@ export function createPlaywrightWalkthroughTransport(
     settleMs = 150,
     networkIdleTimeoutMs = 3000,
     networkQuietMs = 250,
+    navigationRetries = 2,
+    visualGuidance = false,
+    actionPauseMs,
+    completePauseMs,
   } = {},
 ) {
   const pageCommandSource = pageCommand.toString();
+  const vg = normalizeVisualGuidance(visualGuidance);
+  if (typeof actionPauseMs === "number" && vg.enabled) {
+    vg.actionPauseMs = Math.max(0, actionPauseMs);
+  }
+  if (typeof completePauseMs === "number" && vg.enabled) {
+    vg.completePauseMs = Math.max(0, completePauseMs);
+  }
+  const hudSource = vg.enabled ? walkthroughGuidanceHud.toString() : null;
   let seq = 0;
 
   // Track live in-flight fetch/xhr/document requests directly because Playwright's
@@ -2627,6 +5032,8 @@ export function createPlaywrightWalkthroughTransport(
   const inFlight = new Set();
   let networkActivitySeq = 0;
   let lastNetworkChangeAt = Date.now();
+  let lastMainDocFailure = null;
+  let transientReloadAttempts = 0;
   const trackRequests = typeof page.on === "function";
   const isTrackedReq = (req) => {
     try {
@@ -2646,10 +5053,29 @@ export function createPlaywrightWalkthroughTransport(
     if (!inFlight.delete(req)) return;
     lastNetworkChangeAt = Date.now();
   };
+  const onResponse = (res) => {
+    try {
+      const req = typeof res?.request === "function" ? res.request() : null;
+      const isNav =
+        typeof req?.isNavigationRequest === "function"
+          ? req.isNavigationRequest()
+          : typeof req?.resourceType === "function" && req.resourceType() === "document";
+      if (!isNav) return;
+      const status = typeof res?.status === "function" ? res.status() : 200;
+      const method = typeof req?.method === "function" ? String(req.method()).toUpperCase() : "GET";
+      if (TRANSIENT_NAV_STATUSES.has(status) && method === "GET") {
+        lastMainDocFailure = { status, url: typeof res?.url === "function" ? res.url() : page.url(), at: Date.now() };
+      } else if (status >= 200 && status < 400) {
+        lastMainDocFailure = null;
+        transientReloadAttempts = 0;
+      }
+    } catch {}
+  };
   if (trackRequests) {
     page.on("request", onReqStart);
     page.on("requestfinished", onReqEnd);
     page.on("requestfailed", onReqEnd);
+    page.on("response", onResponse);
   }
 
   let disposed = false;
@@ -2665,6 +5091,7 @@ export function createPlaywrightWalkthroughTransport(
       page.off("request", onReqStart);
       page.off("requestfinished", onReqEnd);
       page.off("requestfailed", onReqEnd);
+      page.off("response", onResponse);
     }
     if (typeof page.off === "function") {
       page.off("close", dispose);
@@ -2709,7 +5136,7 @@ export function createPlaywrightWalkthroughTransport(
   };
 
   const isContextDestroyed = (error) =>
-    /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed/i.test(
+    /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed|Target frame was detached|Frame was detached/i.test(
       error instanceof Error ? error.message : String(error),
     );
 
@@ -2729,9 +5156,12 @@ export function createPlaywrightWalkthroughTransport(
         worldName: "eliza-walkthrough-isolated",
       },
     );
+    const hudSetup = hudSource
+      ? `; globalThis.__elizaWalkthroughHudFnV1 = (${hudSource})`
+      : "";
     const initResult = await session.send("Runtime.evaluate", {
       contextId: executionContextId,
-      expression: `globalThis.__elizaPageCommandFnV1 = (${pageCommandSource}); true`,
+      expression: `globalThis.__elizaPageCommandFnV1 = (${pageCommandSource})${hudSetup}; true`,
       returnByValue: true,
     });
     if (initResult?.exceptionDetails) {
@@ -2776,6 +5206,36 @@ export function createPlaywrightWalkthroughTransport(
         isolatedWorld = null;
       }
       throw error;
+    }
+  };
+
+  const evalHudInPage = async (request) => {
+    if (!hudSource || disposed) return null;
+    const session = await getCdpSession();
+    if (session) {
+      try {
+        const contextId = await ensureIsolatedWorld(session);
+        const evalResult = await session.send("Runtime.evaluate", {
+          contextId,
+          expression: `globalThis.__elizaWalkthroughHudFnV1(${JSON.stringify(request)})`,
+          returnByValue: true,
+        });
+        return evalResult?.result?.value ?? null;
+      } catch (error) {
+        if (isContextDestroyed(error)) isolatedWorld = null;
+        return null;
+      }
+    }
+    try {
+      return await page.evaluate(
+        ([source, req]) => {
+          const fn = new Function(`return (${source});`)();
+          return fn(req);
+        },
+        [hudSource, request],
+      );
+    } catch {
+      return null;
     }
   };
 
@@ -2834,8 +5294,25 @@ export function createPlaywrightWalkthroughTransport(
     if (waitNetworkIdle) await waitForNetworkQuiet(activityBefore);
   };
 
+  const maxNavRetries = Math.max(0, Number.isInteger(navigationRetries) ? navigationRetries : 2);
+
   return {
     async snapshot(options = {}) {
+      // Safe GET-only transient 502/503/504 auto-recovery (never reloads POST responses)
+      if (
+        lastMainDocFailure &&
+        transientReloadAttempts < maxNavRetries &&
+        typeof page.reload === "function" &&
+        Date.now() - lastMainDocFailure.at < 15_000
+      ) {
+        transientReloadAttempts++;
+        lastMainDocFailure = null;
+        isolatedWorld = null;
+        await pauseMs(250 * transientReloadAttempts);
+        const activityBefore = networkActivitySeq;
+        await page.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+        await waitLoaded(true, activityBefore);
+      }
       let lastError;
       for (let attempt = 0; attempt < 3; attempt++) {
         await waitLoaded(attempt > 0 || inFlight.size > 0);
@@ -2942,17 +5419,96 @@ export function createPlaywrightWalkthroughTransport(
       }
     },
     async navigate(url) {
-      isolatedWorld = null;
-      const activityBefore = networkActivitySeq;
-      await page.goto(url, { waitUntil: "domcontentloaded" });
-      await waitLoaded(true, activityBefore);
+      let lastErr;
+      for (let attempt = 0; attempt <= maxNavRetries; attempt++) {
+        isolatedWorld = null;
+        lastMainDocFailure = null;
+        const activityBefore = networkActivitySeq;
+        try {
+          const response = await page.goto(url, { waitUntil: "domcontentloaded" });
+          const status =
+            typeof response?.status === "function" ? response.status() : 200;
+          if (TRANSIENT_NAV_STATUSES.has(status) && attempt < maxNavRetries) {
+            await pauseMs(250 * (attempt + 1));
+            continue;
+          }
+          await waitLoaded(true, activityBefore);
+          return;
+        } catch (error) {
+          lastErr = error;
+          if (!isTransientNavError(error) || attempt >= maxNavRetries) throw error;
+          await pauseMs(250 * (attempt + 1));
+        }
+      }
+      if (lastErr) throw lastErr;
     },
     async goBack() {
-      isolatedWorld = null;
-      const activityBefore = networkActivitySeq;
-      await page.goBack({ waitUntil: "domcontentloaded" });
-      await waitLoaded(true, activityBefore);
+      let lastErr;
+      for (let attempt = 0; attempt <= maxNavRetries; attempt++) {
+        isolatedWorld = null;
+        lastMainDocFailure = null;
+        const activityBefore = networkActivitySeq;
+        try {
+          const response = await page.goBack({ waitUntil: "domcontentloaded" });
+          const status =
+            typeof response?.status === "function" ? response.status() : 200;
+          if (TRANSIENT_NAV_STATUSES.has(status) && attempt < maxNavRetries) {
+            await pauseMs(250 * (attempt + 1));
+            continue;
+          }
+          await waitLoaded(true, activityBefore);
+          return;
+        } catch (error) {
+          lastErr = error;
+          if (!isTransientNavError(error) || attempt >= maxNavRetries) throw error;
+          await pauseMs(250 * (attempt + 1));
+        }
+      }
+      if (lastErr) throw lastErr;
     },
+    ...(vg.enabled
+      ? {
+          async showGuidance(cue) {
+            const safeCue = {
+              kind: "show",
+              assistantName: vg.assistantName,
+              goalSummary: redactSensitiveText(
+                cue?.goalSummary || vg.goalSummary || "",
+                vg.redactSecrets,
+              ),
+              stepIndex: cue?.stepIndex ?? 0,
+              maxSteps: cue?.maxSteps,
+              narration: redactSensitiveText(
+                cue?.narration || "",
+                vg.redactSecrets,
+              ),
+              actionTag: cue?.actionTag,
+              statusBadge: cue?.statusBadge,
+              darkPatternBadge: cue?.darkPatternBadge
+                ? redactSensitiveText(cue.darkPatternBadge, vg.redactSecrets)
+                : undefined,
+              tone: cue?.tone ?? "active",
+              position: vg.position,
+              showHud: vg.showHud,
+              showHighlightRing: vg.showHighlightRing,
+              targetNodeId: cue?.targetNodeId ?? null,
+              targetSelector: cue?.targetSelector ?? null,
+              ripple: cue?.ripple === true,
+            };
+            await evalHudInPage(safeCue);
+            const wait =
+              typeof cue?.pauseMs === "number"
+                ? cue.pauseMs
+                : cue?.phase === "completed" || cue?.phase === "blocked" || cue?.phase === "failed"
+                  ? vg.completePauseMs
+                  : vg.actionPauseMs;
+            if (wait > 0) await pauseMs(wait);
+          },
+          async hideGuidance() {
+            await evalHudInPage({ kind: "hide" });
+          },
+        }
+      : {}),
     dispose,
   };
 }

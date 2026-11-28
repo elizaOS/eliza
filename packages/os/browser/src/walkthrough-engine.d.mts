@@ -62,9 +62,16 @@ export interface WalkthroughGoal {
   readonly requireApprovalForCommit?: boolean;
 }
 
+export interface FillFieldItem {
+  readonly ref: string;
+  readonly value: string;
+  readonly mode?: "fill" | "select";
+}
+
 export type PlannerAction = (
   | { readonly kind: "click"; readonly ref: string; readonly reason: string; readonly expectedEffect?: string }
   | { readonly kind: "fill"; readonly ref: string; readonly text: string; readonly reason: string }
+  | { readonly kind: "fill_fields"; readonly fields: readonly FillFieldItem[]; readonly reason: string }
   | { readonly kind: "select"; readonly ref: string; readonly text: string; readonly reason: string }
   | { readonly kind: "scroll"; readonly direction: "up" | "down" | "left" | "right"; readonly ref?: string; readonly reason: string }
   | { readonly kind: "follow"; readonly ref: string; readonly reason: string; readonly expectedEffect?: string }
@@ -83,15 +90,57 @@ export interface TokenUsage {
   readonly totalTokens: number;
 }
 
+export interface WalkthroughUsageSummary {
+  readonly model: string | null;
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+  readonly totalTokens: number;
+  readonly plannerCalls: number;
+  readonly steps: number;
+}
+
 export interface PlannerResult {
   readonly action: PlannerAction | null;
   readonly parseError?: string;
   readonly latencyMs?: number;
   readonly tokenUsage?: TokenUsage | null;
+  readonly usage?: TokenUsage | null;
+  readonly model?: string | null;
 }
 
 export interface WalkthroughPlanner {
   plan(input: Record<string, unknown>): Promise<PlannerResult>;
+}
+
+export interface VisualGuidanceOptions {
+  readonly enabled?: boolean;
+  readonly assistantName?: string;
+  readonly goalSummary?: string;
+  readonly position?: "bottom" | "top";
+  readonly actionPauseMs?: number;
+  readonly completePauseMs?: number;
+  readonly showHud?: boolean;
+  readonly showHighlightRing?: boolean;
+  readonly redactSecrets?: readonly string[];
+}
+
+export interface WalkthroughGuidanceCue {
+  readonly phase: WalkthroughPhase;
+  readonly stepIndex: number;
+  readonly maxSteps?: number;
+  readonly goalSummary?: string;
+  readonly narration: string;
+  readonly actionKind?: string | null;
+  readonly actionTag?: string;
+  readonly statusBadge?: string;
+  readonly darkPatternBadge?: string;
+  readonly targetSelector?: string | null;
+  readonly targetNodeId?: string | null;
+  readonly targetLabel?: string | null;
+  readonly snapshotId?: string | null;
+  readonly tone?: "active" | "handoff" | "approval" | "warning" | "success" | "blocked";
+  readonly pauseMs?: number;
+  readonly ripple?: boolean;
 }
 
 export interface BrowserTransport {
@@ -99,6 +148,8 @@ export interface BrowserTransport {
   execute(command: Record<string, unknown>): Promise<Record<string, unknown>>;
   navigate?(url: string): Promise<void>;
   goBack?(): Promise<void>;
+  showGuidance?(cue: WalkthroughGuidanceCue): Promise<void>;
+  hideGuidance?(): Promise<void>;
 }
 
 export interface WalkthroughHandoff {
@@ -145,6 +196,10 @@ export interface TrajectoryTelemetryEvent {
   readonly urlChanged: boolean | null;
   readonly latencyMs: number;
   readonly tokenUsage: TokenUsage | null;
+  readonly usage?: TokenUsage | null;
+  readonly cumulativeUsage?: TokenUsage;
+  readonly model?: string | null;
+  readonly narration?: string | null;
   readonly detail?: string;
 }
 
@@ -184,6 +239,8 @@ export interface WalkthroughState {
   readonly history: readonly Record<string, unknown>[];
   readonly memoryNotes: readonly string[];
   readonly allowedOrigins: readonly string[];
+  readonly cumulativeUsage: TokenUsage;
+  readonly model: string | null;
 }
 
 export interface WalkthroughEngine {
@@ -191,12 +248,51 @@ export interface WalkthroughEngine {
   resume(resolution?: HandoffResolution): Promise<WalkthroughStepOutcome>;
   run(): Promise<WalkthroughStepOutcome>;
   getState(): WalkthroughState;
+  getUsageSummary(): WalkthroughUsageSummary;
   getTelemetry(): readonly TrajectoryTelemetryEvent[];
   getTelemetryJsonl(): string;
 }
 
+export interface BoundedDecisionChoiceRequest {
+  readonly goal: string;
+  readonly page?: string;
+  readonly candidates: readonly { readonly id: string; readonly label: string }[];
+}
+
+export interface BoundedDecisionChoiceResponse {
+  readonly status: "ok" | "unavailable";
+  readonly choice?: string | null;
+  readonly confidence?: number;
+  readonly probabilities?: Record<string, number>;
+  readonly model?: string | null;
+  readonly latencyMs?: number;
+}
+
+export interface BoundedDecisionRouter {
+  readonly mode?: "fast_nav" | "hint" | "off";
+  readonly minConfidence?: number;
+  decideChoice(request: BoundedDecisionChoiceRequest): Promise<BoundedDecisionChoiceResponse>;
+}
+
+export interface ClefDecisionRouterConfig {
+  readonly baseUrl: string;
+  readonly headers?: Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>);
+  readonly fetch?: typeof globalThis.fetch;
+  readonly timeoutMs?: number;
+  readonly minConfidence?: number;
+  readonly mode?: "fast_nav" | "hint" | "off";
+}
+
+export interface OpenAICompatiblePlannerRequest {
+  readonly endpoint: string;
+  readonly headers: Record<string, string>;
+  readonly body: Record<string, unknown>;
+  readonly input: Record<string, unknown>;
+}
+
 export interface OpenAICompatiblePlannerConfig {
   readonly baseUrl: string;
+  readonly endpoint?: string;
   readonly apiKey?: string;
   readonly model: string;
   readonly fetch?: typeof globalThis.fetch;
@@ -207,10 +303,30 @@ export interface OpenAICompatiblePlannerConfig {
   readonly retryBaseDelayMs?: number;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly responseFormat?: "json_object" | Record<string, unknown> | null;
+  readonly enableFallbackResponseFormat?: boolean;
+  readonly maxJsonRepairs?: number;
+  readonly promptFormat?: "compact" | "json";
   readonly disableReasoning?: boolean;
   readonly reasoningEffort?: string;
+  readonly chatTemplateKwargs?: Record<string, unknown>;
   readonly extraBody?: Record<string, unknown>;
   readonly extraHeaders?: Record<string, string>;
+  readonly headers?: Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>);
+  readonly transformRequest?: (
+    request: OpenAICompatiblePlannerRequest,
+  ) =>
+    | Partial<Pick<OpenAICompatiblePlannerRequest, "endpoint" | "headers" | "body">>
+    | Promise<Partial<Pick<OpenAICompatiblePlannerRequest, "endpoint" | "headers" | "body">>>;
+  readonly transformResponse?: (
+    data: unknown,
+    input: Record<string, unknown>,
+  ) => {
+    readonly content?: unknown;
+    readonly usage?: TokenUsage | null;
+    readonly model?: string | null;
+    readonly finishReason?: string | null;
+  } | null;
+  readonly decisionRouter?: BoundedDecisionRouter;
   readonly systemPromptSuffix?: string;
 }
 
@@ -218,7 +334,7 @@ export const WALKTHROUGH_PHASES: readonly WalkthroughPhase[];
 export const HANDOFF_KINDS: readonly HandoffKind[];
 export const CONSEQUENCE_CLASSES: readonly ConsequenceClass[];
 
-export function redactSensitiveText(input: string): string;
+export function redactSensitiveText(input: string, extraSecrets?: readonly string[]): string;
 export function stripUrlQuery(rawUrl: string): string;
 export function isOriginAllowed(
   targetUrl: string,
@@ -252,6 +368,19 @@ export function sanitizeObservationForPlanner(
   readonly rawIdToShortRef: Map<string, string>;
   readonly hasPaymentCredentialField: boolean;
 };
+export function formatObservationCompact(
+  observation: Record<string, unknown>,
+  options?: {
+    readonly previousObservation?: Record<string, unknown> | null;
+    readonly maxTextChars?: number;
+  },
+): string;
+export function formatPlannerPrompt(
+  input: Record<string, unknown>,
+  options?: {
+    readonly maxTextChars?: number;
+  },
+): string;
 export function parsePlannerAction(
   raw: unknown,
 ): { readonly ok: true; readonly action: PlannerAction } | { readonly ok: false; readonly error: string };
@@ -259,7 +388,36 @@ export function verifyCompletionQuotes(
   quotes: readonly string[],
   snapshotOrCorpus: Record<string, unknown> | readonly (Record<string, unknown> | string)[],
 ): { readonly verified: boolean; readonly matched: readonly string[]; readonly missing: readonly string[] };
-export function formatTelemetryJsonl(events: readonly TrajectoryTelemetryEvent[]): string;
+export function formatTelemetryJsonl(
+  events: readonly TrajectoryTelemetryEvent[],
+  extraSecrets?: readonly string[],
+): string;
+export interface ClefWalkthroughPlannerConfig {
+  readonly endpoint?: string;
+  readonly apiKey?: string;
+  readonly headers?: Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>);
+  readonly modelId?: string;
+  readonly modelSelector?: string;
+  readonly runModel?: (modelId: string, input: Record<string, unknown>) => Promise<unknown>;
+  readonly fetch?: typeof globalThis.fetch;
+  readonly includeScreenshot?: boolean | (() => Promise<string | null>);
+  readonly completionThreshold?: number;
+  readonly batchFillConfidence?: number;
+  readonly extractCompletion?: (context: {
+    readonly goal: string;
+    readonly observation: Record<string, unknown>;
+    readonly stateText: string;
+  }) => Promise<{ readonly summary?: string; readonly quotes?: readonly string[] } | null>;
+  readonly clairicFallback?: WalkthroughPlanner;
+  readonly fallbackPlanner?: WalkthroughPlanner;
+  readonly timeoutMs?: number;
+  readonly maxRetries?: number;
+  readonly retryBaseDelayMs?: number;
+  readonly sleep?: (ms: number) => Promise<void>;
+}
+
+export function createClefDecisionRouter(config: ClefDecisionRouterConfig): BoundedDecisionRouter;
+export function createClefWalkthroughPlanner(config: ClefWalkthroughPlannerConfig): WalkthroughPlanner;
 export function createOpenAICompatiblePlanner(config: OpenAICompatiblePlannerConfig): WalkthroughPlanner;
 export function createWalkthroughEngine(config: {
   readonly goal: WalkthroughGoal;
@@ -274,6 +432,8 @@ export function createWalkthroughEngine(config: {
       readonly maxTableRows?: number;
       readonly includeReadOnly?: boolean;
     };
+    readonly visualGuidance?: boolean | VisualGuidanceOptions;
+    readonly redactSecrets?: readonly string[];
   };
 }): WalkthroughEngine;
 export interface PlaywrightCdpSessionLike {
@@ -299,6 +459,7 @@ export interface PlaywrightPageLike {
   evaluate<R, Arg>(pageFunction: (arg: Arg) => R | Promise<R>, arg: Arg): Promise<R>;
   goto(url: string, options?: { readonly waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit" }): Promise<unknown>;
   goBack(options?: { readonly waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit" }): Promise<unknown>;
+  reload?(options?: { readonly waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit" }): Promise<unknown>;
   context?(): {
     newCDPSession?(page: never): Promise<PlaywrightCdpSessionLike>;
   };
@@ -313,11 +474,13 @@ export interface PlaywrightPageLike {
   on?(event: "request", listener: (req: { resourceType(): string }) => void): unknown;
   on?(event: "requestfinished", listener: (req: { resourceType(): string }) => void): unknown;
   on?(event: "requestfailed", listener: (req: { resourceType(): string }) => void): unknown;
+  on?(event: "response", listener: (res: { status(): number; url(): string; request?(): { resourceType?(): string; method?(): string; isNavigationRequest?(): boolean } }) => void): unknown;
   off?(event: "download", listener: () => void): unknown;
   off?(event: "close", listener: () => void): unknown;
   off?(event: "request", listener: (req: { resourceType(): string }) => void): unknown;
   off?(event: "requestfinished", listener: (req: { resourceType(): string }) => void): unknown;
   off?(event: "requestfailed", listener: (req: { resourceType(): string }) => void): unknown;
+  off?(event: "response", listener: (res: { status(): number; url(): string; request?(): { resourceType?(): string; method?(): string; isNavigationRequest?(): boolean } }) => void): unknown;
 }
 
 export function createPlaywrightWalkthroughTransport(
@@ -331,5 +494,9 @@ export function createPlaywrightWalkthroughTransport(
     readonly settleMs?: number;
     readonly networkIdleTimeoutMs?: number;
     readonly networkQuietMs?: number;
+    readonly navigationRetries?: number;
+    readonly visualGuidance?: boolean | VisualGuidanceOptions;
+    readonly actionPauseMs?: number;
+    readonly completePauseMs?: number;
   },
 ): BrowserTransport & { dispose(): void };
