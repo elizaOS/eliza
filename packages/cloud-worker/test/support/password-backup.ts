@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises"
 import { PGlite } from "@electric-sql/pglite"
-import { PGLiteSocketServer } from "@electric-sql/pglite-socket"
 import { Client } from "pg"
+import { startPgliteSocket, type PgliteSocket } from "./database.ts"
 
 export const webRequest = (url: string, init?: RequestInit) => new Request(url, init)
 
@@ -19,9 +19,9 @@ const standaloneMigrations = [
 
 export async function openBackupDatabase(existingStandalone = false) {
   const database = await PGlite.create()
-  const socket = new PGLiteSocketServer({ db: database, host: "127.0.0.1", port: 0, maxConnections: 10 })
+  let socket: PgliteSocket | undefined
   try {
-    await socket.start()
+    socket = await startPgliteSocket(database)
     const migrations = new URL("../../src/store/migrations/", import.meta.url)
     const available = (await readdir(migrations)).filter((name) => name.endsWith(".sql")).sort()
     const names = existingStandalone ? standaloneMigrations : available
@@ -30,7 +30,7 @@ export async function openBackupDatabase(existingStandalone = false) {
       await database.exec(await readFile(new URL(name, migrations), "utf8"))
       await database.query("INSERT INTO schema_migrations (name, applied_at) VALUES ($1, 1)", [name])
     }
-    const databaseUrl = "postgresql://postgres:postgres@" + socket.getServerConn() + "/postgres"
+    const databaseUrl = "postgresql://postgres:postgres@" + socket.connection + "/postgres"
     const db = new Client({ connectionString: databaseUrl, connectionTimeoutMillis: 5000 })
     await db.connect()
     return {
@@ -40,7 +40,7 @@ export async function openBackupDatabase(existingStandalone = false) {
           await db.end()
         } finally {
           try {
-            await socket.stop()
+            await socket?.stop()
           } finally {
             await database.close()
           }
@@ -48,7 +48,7 @@ export async function openBackupDatabase(existingStandalone = false) {
       }
     }
   } catch (cause) {
-    await socket.stop()
+    await socket?.stop()
     await database.close()
     throw cause
   }
