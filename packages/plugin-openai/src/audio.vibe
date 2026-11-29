@@ -272,6 +272,12 @@ export function handleTranscription(runtime: IAgentRuntime, input: Transcription
       ? (blob as { name: string }).name
       : ""
     const filename = providedName || getFilenameForMimeType(try resolveUploadMimeType(blob, declaredMime))
+    if (blob.size > 25 * 1024 * 1024) {
+      throw new OpenAiFailure({
+        reason: "Audio input exceeds the 25 MB direct-upload limit; upload the audio to storage and submit a remote URL instead.",
+        retryable: false,
+      })
+    }
     const formData = buildTranscriptionFormData({
       blob,
       filename,
