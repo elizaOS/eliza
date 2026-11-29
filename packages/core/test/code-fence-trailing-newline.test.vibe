@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { unwrapWholeCodeFence } from "../src/markdown/code.vibe"
+
+it("unwrapWholeCodeFence tolerates a trailing newline after the closing fence (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.strictEqual(unwrapWholeCodeFence("```json\n{\"a\":1}\n```\n", ["json"]), '{"a":1}')
+  assert.strictEqual(unwrapWholeCodeFence("````json\n{\"a\":1}\n````\n", ["json"]), '{"a":1}')
+  assert.strictEqual(unwrapWholeCodeFence("```json\n{\"a\":1}\n```", ["json"]), '{"a":1}')
+  assert.strictEqual(unwrapWholeCodeFence("```json\n{\"a\":1}\n``` trailing", ["json"]), null)
+})

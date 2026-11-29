@@ -164,8 +164,10 @@ export function unwrapWholeCodeFence(
     cursor += 1
   }
   let end = value.length
+  while (end > cursor && /\s/u.test(value[end - 1])) end -= 1
+  const fenceEnd = end
   while (end > cursor && value[end - 1] === "`") end -= 1
-  if (value.length - end < fenceLength) return null
+  if (fenceEnd - end < fenceLength) return null
   while (end > cursor && /\s/u.test(value[end - 1])) end -= 1
   return value.slice(cursor, end)
 }
