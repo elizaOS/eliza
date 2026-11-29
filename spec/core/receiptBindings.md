@@ -1,6 +1,6 @@
 # Core-owned delivery binding registry
 
-The delivery binding registry of `runtime/effect-delivery.ts`: binding object identities and their private associations on content objects. [Receipt settlement](./receipts.md) supplies the action-validated `applied` value. Strings are already trimmed by the text normalization boundary. The `CoreAction` caller is the installed action-runtime capability, supplied separately from parsed event data.
+The delivery binding registry of `packages/core/src/runtime/effect-delivery.vibe`: binding object identities and their private associations on content objects. [Receipt settlement](./receipts.md) supplies the action-validated `applied` value. Strings are already trimmed by the text normalization boundary. The `CoreAction` caller is the installed action-runtime capability, supplied separately from parsed event data.
 
 ## Story: Preserve authentic binding identity across concurrent replies
 
