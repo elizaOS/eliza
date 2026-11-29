@@ -1,6 +1,6 @@
 # Approval service aggregate
 
-The source is `packages/core/src/services/approval.ts:153-209,233-375,588-659`. This aggregate owns the pending-approval ID map, in-flight request records, service-wide retirement and the names of the task workers it registered. Each approval record embeds the [single approval protocol](./approvals.md); those components have no independently running owner when composed here. Claimed callbacks leave the pending map immediately but their in-flight records remain until completion.
+The source is `packages/core/src/services/approval.vibe`. This aggregate owns the pending-approval ID map, in-flight request records, service-wide retirement and the names of the task workers it registered. Each approval record embeds the [single approval protocol](./approvals.md); those components have no independently running owner when composed here. Claimed callbacks leave the pending map immediately but their in-flight records remain until completion.
 
 ## Story: Drain every approval without crossing identities
 
