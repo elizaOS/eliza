@@ -354,6 +354,19 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
     ["Trip �", "\nTent � poles 🏕", "Camp � trip", "\nTent � pegs � 🏕", "Hike �", titled.value.note.id])
 })
 
+it.effect('A text search matches a note\'s text, not its color (spec/notes/records.md, "A read by text the note contains, rather than by its title, searches every note\'s text")', effect () => {
+  const f = fixture()
+  const notes = notesOver(f)
+  try notes.create({ content: "Buy milk\ntwo litres", color: "yellow" })
+  try notes.create({ content: "Call mom\nSunday", color: "green" })
+  const byColor = try notes.list({ content: "yellow" })
+  const byText = try notes.list({ content: "milk" })
+  try Effect.try(() => assert.deepStrictEqual(
+    [byColor.notes.map((note) => note.title), byText.notes.map((note) => note.title)],
+    [[], ["Buy milk"]],
+  ))
+})
+
 it.effect('The edit forms the Notes actions describe pass their own parameter schemas, so an item can be added and removed (spec/notes/records.md, "Removing one item from a list is an edit of that note, never a delete")', effect () => {
   const actions = notesPlugin(notesOver(fixture())).actions ?? []
   const errorsOf = (action: string, name: string, value: unknown) => {
