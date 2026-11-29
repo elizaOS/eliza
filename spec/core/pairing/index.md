@@ -1,6 +1,6 @@
 # Pairing approval ownership
 
-Approval composes the [pending requests](./admission.md) and [stored grants](./grants.md) of `services/pairing.ts`. The [reply throttle](./replies.md) grants no authorization.
+Approval composes the [pending requests](./admission.md) and [stored grants](./grants.md) of `packages/core/src/services/pairing.vibe`. The [reply throttle](./replies.md) grants no authorization.
 
 ## Story: Approve a pairing code without losing a failed request
 
