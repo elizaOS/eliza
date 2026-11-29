@@ -1,6 +1,6 @@
 # Scheduler query ownership across replacement
 
-Scheduler query ownership in `services/task-scheduler.ts`. A query owns its storage until the actual adapter await settles; registration identity controls dispatch separately. A handoff records both adapter handles against pending queries. Fresh monotonic query tickets stand for distinct promise identities, and multi-agent batch order is kept across each worker await.
+Scheduler query ownership in `packages/core/src/services/task-scheduler.vibe`. A query owns its storage until the actual adapter await settles; registration identity controls dispatch separately. A handoff records both adapter handles against pending queries. Fresh monotonic query tickets stand for distinct promise identities, and multi-agent batch order is kept across each worker await.
 
 ## Story: Replace services without dispatching stale results or closing active storage
 
