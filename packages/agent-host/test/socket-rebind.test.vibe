@@ -46,7 +46,7 @@ module node {
     })
   }
 
-  export async function fillAcceptQueue(path: string): Promise<Socket[]> {
+  export async function fillAcceptQueue(path: string): Promise<{ readonly held: Socket[]; readonly full: boolean }> {
     const held: Socket[] = []
     for (let attempt = 0; attempt < 1024; attempt++) {
       const socket = await new Promise<Socket | undefined>((resolve) => {
@@ -54,10 +54,10 @@ module node {
         candidate.once("connect", () => resolve(candidate))
         candidate.once("error", () => resolve(undefined))
       })
-      if (socket === undefined) return held
+      if (socket === undefined) return { held, full: held.length > 0 }
       held.push(socket)
     }
-    return held
+    return { held, full: false }
   }
 
   export async function drainAcceptQueue(held: Socket[]): Promise<void> {
@@ -109,10 +109,10 @@ it.effect("A live owner whose accept queue is full still refuses the boot, and i
   const state = try scratch("socket-jammed-owner")
   const input = try inputFor(state)
   const owner = try host("stall an owner on the socket", () => stalledOwner(state.file("agent.sock")))
-  const held = try host("fill the accept queue", () => fillAcceptQueue(state.file("agent.sock")))
+  const { held, full } = try host("fill the accept queue", () => fillAcceptQueue(state.file("agent.sock")))
   const failed = try Effect.flip(startAgent(input))
   const present = try Effect.try(() => socketPresent(state.file("agent.sock")))
   try host("drain the accept queue", () => drainAcceptQueue(held))
   try host("stop the stalled owner", () => stopOwner(owner))
-  try Effect.try(() => assert.deepStrictEqual({ failed: failed._tag, present, filled: held.length >= 256 }, { failed: "AgentBootFailed", present: true, filled: true }))
+  try Effect.try(() => assert.deepStrictEqual({ failed: failed._tag, present, filled: full }, { failed: "AgentBootFailed", present: true, filled: true }))
 }, 180_000)
