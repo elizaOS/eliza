@@ -1,6 +1,6 @@
 # Connector operation queues
 
-`connectors/account-manager.ts` serializes complete facade operations per manager and complete OAuth callbacks per `(runtime.agentId ?? "standalone", normalized provider)` key. Distinct runtime objects with the same agent id intentionally share the callback queue. These are promise-tail ownership rules, not database locks.
+`packages/core/src/connectors/account-manager.vibe` serializes complete facade operations per manager and complete OAuth callbacks per `(runtime.agentId ?? "standalone", normalized provider)` key. Distinct runtime objects with the same agent id intentionally share the callback queue. These are promise-tail ownership rules, not database locks.
 
 ## Story: Preserve callback and migration order after rejection
 
