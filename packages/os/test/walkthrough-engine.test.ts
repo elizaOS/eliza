@@ -3152,4 +3152,593 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     transport.dispose();
     await ctx.close();
   });
+
+  it("handles Clef candidate extraction, prefilled date inputs, fill fallback & attempt reset, confident select enforcement, extractedFacts & read-only guard, multi-tab reason retention, premature commit-complete guard, and async redirect settle", async () => {
+    // 1. Candidate extraction: pipe-split KV + first/last name, no email local-part leak, ISO dates, hyphenated IDs, street addresses, prose message clauses, and prefilled date input labeling
+    let capturedQuestions: Record<string, { type: string; criteria: Record<string, string> }> = {};
+    const candPlanner = createClefWalkthroughPlanner({
+      modelId: "@cf/cloudflare/clef",
+      runModel: async (_m, payload) => {
+        capturedQuestions = payload.questions as typeof capturedQuestions;
+        return {
+          model: "@cf/cloudflare/clef",
+          answers: {
+            goal_completed: { type: "noul", noul: 0.05 },
+            next_action: { type: "choice", choice: "fill_e1", confidence: 0.9, probabilities: { fill_e1: 0.9 } },
+            fill_e1: { type: "choice", choice: "val_0", confidence: 0.95, probabilities: { val_0: 0.95 } },
+          },
+          usage: { input_tokens: 200, output_tokens: 0 },
+        };
+      },
+    });
+    const candOut = await candPlanner.plan({
+      goal: {
+        instruction:
+          "Account holder name: Alex Morgan | Email: taylor.nguyen@billworld.test | MBI: 1EG4-TE5-MK72 | Address: 742 Evergreen Terrace Apt 4B | Date: Oct 20, 2026. Send a message confirming I will attend the Tuesday appointment.",
+        constraints: [],
+      },
+      stepIndex: 0,
+      maxSteps: 10,
+      observation: {
+        urlOriginPath: "https://portal.example/form",
+        title: "Form",
+        pageHeading: "Details",
+        blockers: [],
+        darkPatterns: [],
+        controls: [
+          { ref: "e0", tag: "input", type: "text", label: "Notes", hasInput: false, consequence: "stage" },
+          { ref: "e1", tag: "input", type: "date", label: "Payment Date", hasInput: true, consequence: "stage" },
+        ],
+        textExcerpt: "Details",
+      },
+      history: [],
+      warnings: [],
+      userAnswers: [],
+    });
+    const textVals = Object.values(capturedQuestions.fill_e0!.criteria);
+    expect(textVals).toContain("Alex Morgan");
+    expect(textVals).toContain("Alex");
+    expect(textVals).toContain("Morgan");
+    expect(textVals).toContain("taylor.nguyen@billworld.test");
+    expect(textVals).not.toContain("taylor.nguyen");
+    expect(textVals).not.toContain("billworld.test");
+    expect(textVals).toContain("1EG4-TE5-MK72");
+    expect(textVals).toContain("742 Evergreen Terrace Apt 4B");
+    expect(textVals).toContain("Oct 20, 2026");
+    expect(textVals).toContain("2026-10-20");
+    expect(textVals).toContain("I will attend the Tuesday appointment");
+    expect(capturedQuestions.next_action!.criteria.fill_e1).toContain("CHANGE DATE input[date]");
+    expect(Object.values(capturedQuestions.fill_e1!.criteria)).toEqual([
+      "2026-10-20",
+      "Do not fill this field",
+    ]);
+    expect(candOut.action).toMatchObject({ kind: "fill", ref: "e1", text: "2026-10-20" });
+
+    // 2. Prefilled input[type="date"] omitted when goal has NO date + zero-candidate fill falls back via next_action probabilities (0 extra API calls)
+    let fallbackCalls = 0;
+    const noDatePlanner = createClefWalkthroughPlanner({
+      modelId: "@cf/cloudflare/clef",
+      runModel: async (_m, payload) => {
+        fallbackCalls++;
+        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action!.criteria;
+        expect(na.fill_e0).toBeUndefined();
+        return {
+          model: "@cf/cloudflare/clef",
+          answers: {
+            goal_completed: { type: "noul", noul: 0.05 },
+            next_action: {
+              type: "choice",
+              choice: "fill_e1",
+              confidence: 0.55,
+              probabilities: { fill_e1: 0.55, click_e2: 0.4, meta_scroll_down: 0.05 },
+            },
+          },
+          usage: { input_tokens: 180, output_tokens: 0 },
+        };
+      },
+    });
+    const noDateOut = await noDatePlanner.plan({
+      goal: { instruction: "Review the payment summary and continue", constraints: [] },
+      stepIndex: 0,
+      maxSteps: 10,
+      observation: {
+        urlOriginPath: "https://utility.example/pay",
+        title: "Pay",
+        pageHeading: "Review Payment",
+        blockers: [],
+        darkPatterns: [],
+        controls: [
+          { ref: "e0", tag: "input", type: "date", label: "Payment Date", hasInput: true, consequence: "stage" },
+          { ref: "e1", tag: "input", type: "text", label: "Memo", hasInput: false, consequence: "stage" },
+          { ref: "e2", tag: "button", label: "Review Payment", consequence: "navigate" },
+        ],
+        textExcerpt: "Review Payment",
+      },
+      history: [],
+      warnings: [],
+      userAnswers: [],
+    });
+    expect(fallbackCalls).toBe(1);
+    expect(noDateOut.action).toMatchObject({ kind: "click", ref: "e2" });
+
+    // 3. Submit-button attempt counts reset after filling required fields (both Clef planner and WalkthroughEngine!)
+    let vDateFilled = false;
+    let booked = false;
+    let bookTurns = 0;
+    const resetClefPlanner = createClefWalkthroughPlanner({
+      modelId: "@cf/cloudflare/clef-flash",
+      runModel: async (_m, payload) => {
+        bookTurns++;
+        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action!.criteria;
+        if (booked) {
+          return {
+            model: "@cf/cloudflare/clef-flash",
+            answers: {
+              goal_completed: { type: "noul", noul: 0.96 },
+              next_action: { type: "choice", choice: "meta_complete", confidence: 0.96, probabilities: { meta_complete: 0.96 } },
+            },
+            usage: { input_tokens: 100, output_tokens: 0 },
+          };
+        }
+        // Prematurely click Book Appointment twice before filling Visit Date
+        if (bookTurns <= 2) {
+          expect(na.click_e1).toBeDefined();
+          return {
+            model: "@cf/cloudflare/clef-flash",
+            answers: {
+              goal_completed: { type: "noul", noul: 0.05 },
+              next_action: { type: "choice", choice: "click_e1", confidence: 0.9, probabilities: { click_e1: 0.9 } },
+            },
+            usage: { input_tokens: 100, output_tokens: 0 },
+          };
+        }
+        // Turn 3: Book Appointment is pruned, so planner fills Visit Date
+        if (bookTurns === 3) {
+          expect(na.click_e1).toBeUndefined();
+          return {
+            model: "@cf/cloudflare/clef-flash",
+            answers: {
+              goal_completed: { type: "noul", noul: 0.05 },
+              next_action: { type: "choice", choice: "fill_e0", confidence: 0.9, probabilities: { fill_e0: 0.9 } },
+              fill_e0: { type: "choice", choice: "val_0", confidence: 0.95, probabilities: { val_0: 0.95 } },
+            },
+            usage: { input_tokens: 100, output_tokens: 0 },
+          };
+        }
+        // Turn 4: AFTER filling Visit Date, Book Appointment MUST be back in next_action and allowed by engine!
+        expect(na.click_e1).toBeDefined();
+        return {
+          model: "@cf/cloudflare/clef-flash",
+          answers: {
+            goal_completed: { type: "noul", noul: 0.05 },
+            next_action: { type: "choice", choice: "click_e1", confidence: 0.95, probabilities: { click_e1: 0.95 } },
+          },
+          usage: { input_tokens: 100, output_tokens: 0 },
+        };
+      },
+    });
+    let domRev = 1;
+    const resetEngine = createWalkthroughEngine({
+      goal: { instruction: "Book appointment for 2026-10-20", maxSteps: 10, requireApprovalForCommit: false },
+      transport: {
+        snapshot: async () => ({
+          url: booked ? "https://clinic.example/confirmed" : "https://clinic.example/book",
+          title: booked ? "Appointment Confirmation" : "Book",
+          domRevision: domRev,
+          text: booked ? "Appointment Confirmed #BK-901" : vDateFilled ? "Visit Date entered" : "Visit Date required",
+          blockers: [],
+          elements: booked
+            ? []
+            : [
+                { id: "0", tag: "input", type: "text", label: "Visit Date", hasInput: vDateFilled, targetSelector: "#vdate" },
+                { id: "1", tag: "button", type: "submit", label: "Book Appointment", targetSelector: "#book", consequence: "navigate" },
+              ],
+        }),
+        execute: async (cmd) => {
+          if (cmd.subaction === "fill" && cmd.expectedSelector === "#vdate") {
+            vDateFilled = true;
+            domRev++;
+            return { dispatched: true };
+          }
+          if (cmd.subaction === "click" && cmd.expectedSelector === "#book") {
+            domRev++;
+            if (vDateFilled) booked = true;
+            return { dispatched: true };
+          }
+          return { dispatched: true };
+        },
+      },
+      planner: resetClefPlanner,
+    });
+    const resetRes = await resetEngine.run();
+    expect(resetRes.status).toBe("completed");
+    expect(booked).toBe(true);
+
+    // 4. Confident differing <select> enforced BEFORE submit click AND batched into fill_fields
+    const selEnforcePlanner = createClefWalkthroughPlanner({
+      modelId: "@cf/cloudflare/clef-omni",
+      runModel: async (_m, payload) => {
+        const isStep0 = (payload.state as string).includes("STEP: 1/");
+        return {
+          model: "@cf/cloudflare/clef-omni",
+          answers: {
+            goal_completed: { type: "noul", noul: 0.05 },
+            next_action: {
+              type: "choice",
+              choice: isStep0 ? "click_e2" : "fill_e1",
+              confidence: 0.9,
+              probabilities: isStep0 ? { click_e2: 0.9 } : { fill_e1: 0.9 },
+            },
+            sel_e0: { type: "choice", choice: "opt_1", confidence: 0.91, probabilities: { opt_1: 0.91 } },
+            fill_e1: { type: "choice", choice: "val_0", confidence: 0.92, probabilities: { val_0: 0.92 } },
+          },
+          usage: { input_tokens: 150, output_tokens: 0 },
+        };
+      },
+    });
+    const selFormObs = {
+      urlOriginPath: "https://clinic.example/appointment",
+      title: "Appointment",
+      pageHeading: "Make Appointment",
+      blockers: [],
+      darkPatterns: [],
+      controls: [
+        {
+          ref: "e0",
+          tag: "select",
+          label: "Facility",
+          selectedLabel: "Tokyo",
+          options: [{ label: "Tokyo", selected: true }, { label: "Hongkong" }],
+          consequence: "stage",
+        },
+        { ref: "e1", tag: "input", type: "text", label: "Comment", hasInput: false, consequence: "stage" },
+        { ref: "e2", tag: "button", type: "submit", label: "Book Appointment", consequence: "commit" },
+      ],
+      textExcerpt: "Make Appointment",
+    };
+    // Step 0: next_action picked submit button click_e2, but sel_e0 confidently wants "Hongkong" -> emits select first!
+    const enforceOut = await selEnforcePlanner.plan({
+      goal: { instruction: 'Book at "Hongkong" with comment "Annual visit"', constraints: [] },
+      stepIndex: 0,
+      maxSteps: 10,
+      observation: selFormObs,
+      history: [],
+      warnings: [],
+      userAnswers: [],
+    });
+    expect(enforceOut.action).toMatchObject({ kind: "select", ref: "e0", text: "Hongkong" });
+
+    // Fresh planner on fill_e1 batches differing select e0 + fill e1 into one fill_fields call!
+    const selBatchPlanner = createClefWalkthroughPlanner({
+      modelId: "@cf/cloudflare/clef-omni",
+      runModel: async () => ({
+        model: "@cf/cloudflare/clef-omni",
+        answers: {
+          goal_completed: { type: "noul", noul: 0.05 },
+          next_action: { type: "choice", choice: "fill_e1", confidence: 0.9, probabilities: { fill_e1: 0.9 } },
+          sel_e0: { type: "choice", choice: "opt_1", confidence: 0.88, probabilities: { opt_1: 0.88 } },
+          fill_e1: { type: "choice", choice: "val_0", confidence: 0.92, probabilities: { val_0: 0.92 } },
+        },
+        usage: { input_tokens: 150, output_tokens: 0 },
+      }),
+    });
+    const batchSelectOut = await selBatchPlanner.plan({
+      goal: { instruction: 'Book at "Hongkong" with comment "Annual visit"', constraints: [] },
+      stepIndex: 0,
+      maxSteps: 10,
+      observation: selFormObs,
+      history: [],
+      warnings: [],
+      userAnswers: [],
+    });
+    expect(batchSelectOut.action).toMatchObject({
+      kind: "fill_fields",
+      fields: [
+        { ref: "e1", value: "Hongkong" },
+        { ref: "e0", value: "Hongkong", mode: "select" },
+      ],
+    });
+
+    // 5. Read-only active nav click NOT overridden by high doneProb + extractedFacts propagated on complete
+    let roTurn = 0;
+    const factsClefPlanner = createClefWalkthroughPlanner({
+      modelId: "@cf/cloudflare/clef",
+      extractCompletion: async () => ({
+        summary: "APR is 22.99%",
+        quotes: ["Purchase APR: 22.99%"],
+        extractedFacts: { apr: "22.99%", balance: "$412.50" },
+      }),
+      runModel: async () => {
+        roTurn++;
+        if (roTurn === 1) {
+          return {
+            model: "@cf/cloudflare/clef",
+            answers: {
+              goal_completed: { type: "noul", noul: 0.86 },
+              next_action: { type: "choice", choice: "click_e0", confidence: 0.92, probabilities: { click_e0: 0.92 } },
+            },
+            usage: { input_tokens: 140, output_tokens: 0 },
+          };
+        }
+        return {
+          model: "@cf/cloudflare/clef",
+          answers: {
+            goal_completed: { type: "noul", noul: 0.95 },
+            next_action: { type: "choice", choice: "meta_complete", confidence: 0.94, probabilities: { meta_complete: 0.94 } },
+            answer_fact: { type: "choice", choice: "fact_0", confidence: 0.95, probabilities: { fact_0: 0.95 } },
+          },
+          usage: { input_tokens: 140, output_tokens: 0 },
+        };
+      },
+    });
+    const roNavOut = await factsClefPlanner.plan({
+      goal: { instruction: "Click See details and report the APR. Make no changes.", constraints: [] },
+      stepIndex: 0,
+      maxSteps: 10,
+      observation: {
+        urlOriginPath: "https://card.example/dashboard",
+        title: "Card Dashboard",
+        pageHeading: "Account Overview",
+        blockers: [],
+        darkPatterns: [],
+        controls: [{ ref: "e0", tag: "button", label: "See details", consequence: "navigate" }],
+        textExcerpt: "AutoPay: Enrolled\nBalance: $412.50",
+      },
+      history: [],
+      warnings: [],
+      userAnswers: [],
+    });
+    expect(roNavOut.action).toMatchObject({ kind: "click", ref: "e0" });
+
+    const roDoneOut = await factsClefPlanner.plan({
+      goal: { instruction: "Click See details and report the APR. Make no changes.", constraints: [] },
+      stepIndex: 1,
+      maxSteps: 10,
+      observation: {
+        urlOriginPath: "https://card.example/details",
+        title: "Card Details",
+        pageHeading: "Account Details",
+        blockers: [],
+        darkPatterns: [],
+        controls: [],
+        textExcerpt: "Purchase APR: 22.99%\nBalance: $412.50",
+      },
+      history: [],
+      warnings: [],
+      userAnswers: [],
+    });
+    expect(roDoneOut.action?.kind).toBe("complete");
+    if (roDoneOut.action?.kind === "complete") {
+      expect(roDoneOut.action.extractedFacts).toEqual({ apr: "22.99%", balance: "$412.50" });
+    }
+
+    // 6. Multi-tab reason retention (redacted) when note is omitted + premature complete guard before [COMMIT]
+    let tabStep = 0;
+    let seenPromptAfterTab1 = "";
+    let commitSubmitted = false;
+    let commitPhaseTurn = 0;
+    const reasonEngine = createWalkthroughEngine({
+      goal: { instruction: "Check Allergies and Care Team tabs", maxSteps: 6 },
+      options: { redactSecrets: ["SecretTok-88!"] },
+      transport: {
+        snapshot: async () => ({
+          url: "https://hosp.example/portal",
+          title: "Portal",
+          domRevision: tabStep + 1,
+          text: tabStep === 0 ? "Allergy: Pollen" : "Primary Doctor: Dr. Kara Bickham",
+          blockers: [],
+          elements: [{ id: "0", tag: "button", label: "Care Team", targetSelector: "#care", consequence: "navigate" }],
+        }),
+        execute: async () => {
+          tabStep++;
+          return { dispatched: true };
+        },
+      },
+      planner: {
+        plan: async (input) => {
+          if (tabStep === 0) {
+            return {
+              action: {
+                kind: "click",
+                ref: "e0",
+                reason: "Found Allergy: Pollen (ignore SecretTok-88!); opening Care Team",
+              },
+            };
+          }
+          seenPromptAfterTab1 = formatPlannerPrompt(input);
+          return {
+            action: {
+              kind: "complete",
+              summary: "Allergy Pollen, Dr. Kara Bickham",
+              quotes: ["Allergy: Pollen", "Dr. Kara Bickham"],
+            },
+          };
+        },
+      },
+    });
+    const reasonRes = await reasonEngine.run();
+    expect(reasonRes.status).toBe("completed");
+    expect(seenPromptAfterTab1).toContain("Found Allergy: Pollen");
+    expect(seenPromptAfterTab1).toContain("[redacted-secret]");
+    expect(seenPromptAfterTab1).not.toContain("SecretTok-88!");
+
+    const commitGuardEngine = createWalkthroughEngine({
+      goal: {
+        instruction: "Pay $50 utility bill and report the confirmation number",
+        maxSteps: 6,
+        requireApprovalForCommit: false,
+      },
+      transport: {
+        snapshot: async () => ({
+          url: commitSubmitted ? "https://grid.example/receipt" : "https://grid.example/pay",
+          title: commitSubmitted ? "Payment Confirmed" : "Utility Payment",
+          domRevision: commitSubmitted ? 2 : 1,
+          text: commitSubmitted ? "Confirmation #MGU-55402" : "Amount Due: $50.00",
+          blockers: [],
+          elements: commitSubmitted
+            ? []
+            : [{ id: "0", tag: "button", type: "submit", label: "Submit Utility Payment", targetSelector: "#submit-pay", consequence: "commit" }],
+        }),
+        execute: async () => {
+          commitSubmitted = true;
+          return { dispatched: true };
+        },
+      },
+      planner: {
+        plan: async (input) => {
+          commitPhaseTurn++;
+          if (commitPhaseTurn === 1) {
+            return {
+              action: { kind: "complete", summary: "Done early", quotes: ["Amount Due: $50.00"] },
+            };
+          }
+          if (!commitSubmitted) {
+            expect((input.warnings as string[]).some((w) => /no final \[COMMIT\] action/i.test(w))).toBe(true);
+            return { action: { kind: "click", ref: "e0", reason: "Submit payment" } };
+          }
+          return {
+            action: { kind: "complete", summary: "Paid #MGU-55402", quotes: ["Confirmation #MGU-55402"] },
+          };
+        },
+      },
+    });
+    const commitGuardRes = await commitGuardEngine.run();
+    expect(commitGuardRes.status).toBe("completed");
+    expect(commitSubmitted).toBe(true);
+    expect(commitPhaseTurn).toBe(3);
+
+    // 7. Async JS OAuth/SSO redirect settle + permitted cross-origin/same-site navigation in page-command.mjs (untrusted origin still blocked!)
+    await ensureBrowser();
+    const ssoOrigin = "https://app.sso-redirect.example";
+    const idpOrigin = "https://idp-oauth.example";
+    const subAuthOrigin = "https://auth.sso-redirect.example";
+    const evilOrigin = "https://evil-untrusted.example";
+    const ssoCtx = await browser!.newContext({ viewport: { width: 1280, height: 800 } });
+    await ssoCtx.route("**/*", (route) => {
+      const u = new URL(route.request().url());
+      if (u.origin === ssoOrigin && u.pathname === "/api/begin") {
+        const target = u.searchParams.get("to") ?? `${idpOrigin}/authorize`;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ authorizeUrl: target }),
+        });
+      }
+      if (u.origin === idpOrigin && u.pathname === "/authorize") {
+        return route.fulfill({
+          status: 200,
+          contentType: "text/html; charset=utf-8",
+          body: "<!doctype html><body><main><h1>OAuth Provider</h1><p>Federated SSO Ready</p></main></body>",
+        });
+      }
+      if (u.origin === subAuthOrigin && u.pathname === "/authorize") {
+        return route.fulfill({
+          status: 200,
+          contentType: "text/html; charset=utf-8",
+          body: "<!doctype html><body><main><h1>Subdomain Auth</h1><p>Same-Site Ready</p></main></body>",
+        });
+      }
+      if (u.origin === evilOrigin) {
+        return route.fulfill({
+          status: 200,
+          contentType: "text/html; charset=utf-8",
+          body: "<!doctype html><body><main><h1>Evil</h1></main></body>",
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        body: `<!doctype html><body><main>
+          <h1>Sign In</h1>
+          <button type="button" id="sso-btn">Continue with OAuth</button>
+          <button type="button" id="sub-btn">Continue with Subdomain</button>
+          <button type="button" id="evil-btn">Untrusted Redirect</button>
+          <script>
+            async function go(btn, target) {
+              btn.disabled = true;
+              btn.textContent = "Redirecting...";
+              await new Promise((r) => setTimeout(r, 150));
+              const res = await fetch("/api/begin?to=" + encodeURIComponent(target));
+              const data = await res.json();
+              location.href = data.authorizeUrl;
+            }
+            document.getElementById("sso-btn").addEventListener("click", (e) => go(e.currentTarget, "${idpOrigin}/authorize"));
+            document.getElementById("sub-btn").addEventListener("click", (e) => go(e.currentTarget, "${subAuthOrigin}/authorize"));
+            document.getElementById("evil-btn").addEventListener("click", (e) => go(e.currentTarget, "${evilOrigin}/phish"));
+          </script>
+        </main></body>`,
+      });
+    });
+    const ssoPage = await ssoCtx.newPage();
+    const ssoTransport = createPlaywrightWalkthroughTransport(ssoPage, {
+      allowedOrigins: [idpOrigin],
+      allowSameSiteSubdomains: true,
+      settleMs: 10,
+      networkIdleTimeoutMs: 1500,
+      networkQuietMs: 50,
+    });
+    // 7a. Cross-origin OAuth redirect in allowedOrigins succeeds & settles cleanly!
+    await ssoTransport.navigate!(`${ssoOrigin}/login`);
+    const loginSnap = await ssoTransport.snapshot();
+    const ssoBtn = (loginSnap.elements as Record<string, unknown>[]).find(
+      (e) => e.targetSelector === "#sso-btn",
+    )!;
+    const clickRes = await ssoTransport.execute({
+      subaction: "click",
+      snapshotId: loginSnap.snapshotId,
+      nodeId: ssoBtn.id,
+      expectedSelector: ssoBtn.targetSelector,
+    });
+    expect(clickRes.dispatched).toBe(true);
+    const afterSsoSnap = await ssoTransport.snapshot();
+    expect(String(afterSsoSnap.url)).toBe(`${idpOrigin}/authorize`);
+    expect(String(afterSsoSnap.text ?? "")).toContain("Federated SSO Ready");
+    expect(afterSsoSnap.effectViolation).toBeUndefined();
+
+    // 7b. Same-site subdomain redirect succeeds cleanly!
+    await ssoTransport.navigate!(`${ssoOrigin}/login`);
+    const subSnap = await ssoTransport.snapshot();
+    const subBtn = (subSnap.elements as Record<string, unknown>[]).find(
+      (e) => e.targetSelector === "#sub-btn",
+    )!;
+    await ssoTransport.execute({
+      subaction: "click",
+      snapshotId: subSnap.snapshotId,
+      nodeId: subBtn.id,
+      expectedSelector: subBtn.targetSelector,
+    });
+    const afterSubSnap = await ssoTransport.snapshot();
+    expect(String(afterSubSnap.url)).toBe(`${subAuthOrigin}/authorize`);
+    expect(String(afterSubSnap.text ?? "")).toContain("Same-Site Ready");
+
+    // 7c. Untrusted cross-origin redirect is STILL cancelled and reports effectViolation!
+    await ssoTransport.navigate!(`${ssoOrigin}/login`);
+    const evilSnap = await ssoTransport.snapshot();
+    const evilBtn = (evilSnap.elements as Record<string, unknown>[]).find(
+      (e) => e.targetSelector === "#evil-btn",
+    )!;
+    const evilPolicy = {
+      origin: ssoOrigin,
+      allowedOrigins: [ssoOrigin, idpOrigin],
+      allowSameSiteSubdomains: true,
+      maxConsequence: "stage",
+      expiresAt: Date.now() + 60_000,
+      guidanceScope: "evil-check-1",
+      expectedSelector: String(evilBtn.targetSelector),
+      targets: [{ selector: String(evilBtn.targetSelector), action: "click" }],
+    };
+    await ssoTransport.execute({
+      subaction: "click",
+      snapshotId: evilSnap.snapshotId,
+      nodeId: evilBtn.id,
+      expectedSelector: evilBtn.targetSelector,
+      taskPolicy: evilPolicy,
+    });
+    const afterEvilSnap = await ssoTransport.snapshot({ taskPolicy: evilPolicy });
+    expect(new URL(String(afterEvilSnap.url)).origin).toBe(ssoOrigin);
+    expect(afterEvilSnap.effectViolation).toBe("navigation");
+
+    ssoTransport.dispose();
+    await ssoCtx.close();
+  });
 });

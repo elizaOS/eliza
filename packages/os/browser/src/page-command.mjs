@@ -3805,6 +3805,31 @@ export function pageCommand(
         return false;
       }
     };
+    const isPermittedNavigationOrigin = (url) => {
+      try {
+        const dest = new URL(url, location.href);
+        if (dest.origin === location.origin) return true;
+        if (dest.username || dest.password) return false;
+        const policyUrl = new URL(policy.origin || location.origin);
+        const protocolOk =
+          dest.protocol === "https:" ||
+          (dest.protocol === "http:" &&
+            policyUrl.protocol === "http:" &&
+            isLoopbackHost(dest.hostname));
+        if (!protocolOk) return false;
+        const allowedList = Array.isArray(policy.allowedOrigins)
+          ? policy.allowedOrigins.filter((entry) => typeof entry === "string")
+          : [];
+        if (allowedList.includes(dest.origin)) return true;
+        return (
+          policy.allowSameSiteSubdomains === true &&
+          dest.protocol === policyUrl.protocol &&
+          sameRegistrableSite(dest.hostname, policyUrl.hostname)
+        );
+      } catch {
+        return false;
+      }
+    };
     // A GET submit replaces the query, so only origin and path identify it.
     const samePath = (url, other) => {
       try {
@@ -3958,15 +3983,15 @@ export function pageCommand(
           return;
         }
         // A permitted non-commit wizard/search GET or POST submitter on the same
-        // origin (including Shadow DOM custom submit buttons) may advance without
-        // tripping an unauthorized-commit violation.
+        // or explicitly permitted origin (including Shadow DOM custom submit
+        // buttons and OAuth/SSO forms) may advance without tripping a violation.
         if (
           command.subaction === "click" &&
           !grant &&
           clickedConsequence !== "commit" &&
           sent &&
           (sent.method === "get" || sent.method === "post") &&
-          sameOrigin(sent.action) &&
+          isPermittedNavigationOrigin(sent.action) &&
           ["", "_self"].includes(sent.target) &&
           form === enclosingForm &&
           (submitter === node || submitter === null)
@@ -4038,7 +4063,7 @@ export function pageCommand(
         }
         if (
           allowedWizardSubmit &&
-          sameOrigin(event.destination.url) &&
+          isPermittedNavigationOrigin(event.destination.url) &&
           samePath(event.destination.url, allowedWizardSubmit.action) &&
           (allowedWizardSubmit.method === "post"
             ? event.formData != null
@@ -4050,7 +4075,7 @@ export function pageCommand(
           allowedWizardSubmit = null;
           return;
         }
-        // Commit-granted non-form button navigating within the same origin (e.g. location.href).
+        // Commit-granted non-form button navigating within a permitted origin (e.g. location.href).
         if (
           consent &&
           !consent.spent &&
@@ -4058,7 +4083,7 @@ export function pageCommand(
           grantedForm === null &&
           command.subaction === "click" &&
           event.formData == null &&
-          sameOrigin(event.destination.url) &&
+          isPermittedNavigationOrigin(event.destination.url) &&
           (!declared ||
             samePath(event.destination.url, expectedRequest?.url ?? ""))
         ) {
@@ -4067,7 +4092,7 @@ export function pageCommand(
           return;
         }
         // Unpinned commit-granted AJAX form submit whose handler called e.preventDefault(),
-        // performed fetch(), and then redirected via location.href within the same origin.
+        // performed fetch(), and then redirected via location.href within a permitted origin.
         if (
           consent &&
           consent.submits === 1 &&
@@ -4075,7 +4100,7 @@ export function pageCommand(
           grant.formHash === undefined &&
           command.subaction === "click" &&
           event.formData == null &&
-          sameOrigin(event.destination.url) &&
+          isPermittedNavigationOrigin(event.destination.url) &&
           (consent.defaultPrevented ||
             consent.submitEvent?.defaultPrevented === true)
         ) {
@@ -4084,14 +4109,15 @@ export function pageCommand(
           consentTo("navigation", event.destination.url);
           return;
         }
-        // Permitted non-commit main-frame button click navigating within the same origin.
+        // Permitted non-commit main-frame button click navigating within the same
+        // or explicitly permitted origin (e.g. OAuth/SSO or same-site subdomain redirect).
         if (
           command.subaction === "click" &&
           !grant &&
           clickedConsequence !== "commit" &&
           frameOf(node) === null &&
           event.formData == null &&
-          sameOrigin(event.destination.url) &&
+          isPermittedNavigationOrigin(event.destination.url) &&
           policy.allowSameOriginNavigation !== false
         ) {
           return;
