@@ -60,6 +60,7 @@ function pcmOf(frame: Frame): Uint8Array | string {
   if (Result.isFailure(decoded)) return "pcm16 must be base64"
   const bytes = decoded.success
   if (bytes.length % 2 !== 0) return `PCM byte length ${bytes.length} is odd`
+  if (frame.samples !== bytes.length / 2) return `expected ${bytes.length / 2} samples; got ${frame.samples} samples`
   return bytes
 }
 
