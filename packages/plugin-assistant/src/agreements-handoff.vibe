@@ -25,7 +25,7 @@ import {
   saveHandoffChoices,
   type AgreementHandoffState,
 } from "../gen/assistant__agreements.effect.vibe"
-import { readActionParameters, summarizeAssistantResult } from "./autonomy.vibe"
+import { ServicePersistence, readActionParameters, summarizeAssistantResult } from "./autonomy.vibe"
 
 type LocalRoute = NonNullable<AgentPlugin["routes"]>[number]
 
@@ -50,6 +50,20 @@ export interface AgreementRecord {
   updatedAt: number
 }
 
+export type HandoffCheckpointStep = "verify_grants" | "apply_disposition" | "finalize_handoff"
+
+export type HandoffGrantStatus = "active" | "migrated" | "retired" | "readonly"
+
+export interface HandoffCheckpointRecord {
+  readonly checkpoint: number
+  readonly step: HandoffCheckpointStep
+  readonly previousGrantId: string
+  readonly nextGrantId: string
+  readonly disposition: "migrate" | "retire" | "keep_readonly"
+  readonly completedAt: number
+  readonly detail: string
+}
+
 export interface AccountHandoffRecord {
   handoffId: string
   previousGrantId: string
@@ -60,14 +74,149 @@ export interface AccountHandoffRecord {
   phase: AgreementHandoffState["handoffPhase"]
   completedCheckpoints: number
   totalCheckpoints: number
+  checkpoints: HandoffCheckpointRecord[]
   updatedAt: number
 }
+
+interface PersistedAgreementEntry {
+  readonly state: AgreementHandoffState
+  readonly data: AgreementRecord
+}
+
+interface PersistedAgreementSnapshot {
+  readonly records: readonly PersistedAgreementEntry[]
+  readonly auditLog: ReadonlyArray<{ agreementId: string; event: string; revision: number; timestamp: number }>
+  readonly seq: number
+}
+
+interface PersistedHandoffSnapshot {
+  readonly state: AgreementHandoffState
+  readonly current: AccountHandoffRecord | null
+  readonly grants: ReadonlyArray<readonly [string, HandoffGrantStatus]>
+  readonly seq: number
+}
+
+const AgreementHandoffStateSchema = Schema.Struct({
+  agreementPhase: Schema.Literals(["Draft", "Proposed", "Accepted", "Fenced", "Deleted"]),
+  agreementRevision: Schema.Int,
+  confirmedByOwner: Schema.Boolean,
+  handoffPhase: Schema.Literals([
+    "HandoffIdle",
+    "ChoicesSaved",
+    "ReviewReady",
+    "Executing",
+    "HandoffComplete",
+    "HandoffAborted",
+  ]),
+  handoffRevision: Schema.Int,
+  reviewedRevision: Schema.Int,
+  completedCheckpoints: Schema.Int,
+  totalCheckpoints: Schema.Int,
+})
+
+const decodeAgreementHandoffState = Schema.decodeUnknownOption(AgreementHandoffStateSchema)
+
+const AgreementObligationSchema = Schema.Struct({
+  id: Schema.String,
+  summary: Schema.String,
+  owner: Schema.String,
+  dueNote: Schema.optionalKey(Schema.UndefinedOr(Schema.String)),
+})
+
+const AgreementRecordSchema = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  counterparty: Schema.String,
+  revision: Schema.Int,
+  phase: Schema.Literals(["Draft", "Proposed", "Accepted", "Fenced", "Deleted"]),
+  pinned: Schema.Boolean,
+  obligations: Schema.Array(AgreementObligationSchema),
+  updatedAt: Schema.Number,
+})
+
+const decodeAgreementSnapshot = Schema.decodeUnknownOption(
+  Schema.Struct({
+    records: Schema.Array(
+      Schema.Struct({
+        state: AgreementHandoffStateSchema,
+        data: AgreementRecordSchema,
+      }),
+    ),
+    auditLog: Schema.Array(
+      Schema.Struct({
+        agreementId: Schema.String,
+        event: Schema.String,
+        revision: Schema.Int,
+        timestamp: Schema.Number,
+      }),
+    ),
+    seq: Schema.Int,
+  }),
+)
+
+const HandoffCheckpointSchema = Schema.Struct({
+  checkpoint: Schema.Int,
+  step: Schema.Literals(["verify_grants", "apply_disposition", "finalize_handoff"]),
+  previousGrantId: Schema.String,
+  nextGrantId: Schema.String,
+  disposition: Schema.Literals(["migrate", "retire", "keep_readonly"]),
+  completedAt: Schema.Number,
+  detail: Schema.String,
+})
+
+const AccountHandoffRecordSchema = Schema.Struct({
+  handoffId: Schema.String,
+  previousGrantId: Schema.String,
+  nextGrantId: Schema.String,
+  disposition: Schema.Literals(["migrate", "retire", "keep_readonly"]),
+  revision: Schema.Int,
+  reviewedRevision: Schema.Int,
+  phase: Schema.Literals([
+    "HandoffIdle",
+    "ChoicesSaved",
+    "ReviewReady",
+    "Executing",
+    "HandoffComplete",
+    "HandoffAborted",
+  ]),
+  completedCheckpoints: Schema.Int,
+  totalCheckpoints: Schema.Int,
+  checkpoints: Schema.Array(HandoffCheckpointSchema),
+  updatedAt: Schema.Number,
+})
+
+const decodeHandoffSnapshot = Schema.decodeUnknownOption(
+  Schema.Struct({
+    state: AgreementHandoffStateSchema,
+    current: Schema.NullOr(AccountHandoffRecordSchema),
+    grants: Schema.Array(
+      Schema.Tuple([
+        Schema.String,
+        Schema.Literals(["active", "migrated", "retired", "readonly"]),
+      ]),
+    ),
+    seq: Schema.Int,
+  }),
+)
+
+const CHECKPOINT_STEPS: readonly HandoffCheckpointStep[] = [
+  "verify_grants",
+  "apply_disposition",
+  "finalize_handoff",
+]
 
 export class AgreementHandoffController {
   private state: AgreementHandoffState = initial
 
   getState(): AgreementHandoffState {
     return this.state
+  }
+
+  restore(snapshot: AgreementHandoffState): void {
+    const parsed = decodeAgreementHandoffState(snapshot)
+    if (Option.isSome(parsed)) {
+      this.state = parsed.value
+    }
   }
 
   proposeAgreement(): boolean {
@@ -136,12 +285,88 @@ export class AgreementKnowledgeService extends Service {
   override capabilityDescription =
     "Stores household agreements with revision-fenced owner confirmation, obligations, and audit history."
 
+  private readonly persistence: ServicePersistence<PersistedAgreementSnapshot>
   private readonly records = new Map<string, { controller: AgreementHandoffController; data: AgreementRecord }>()
   private readonly auditLog: Array<{ agreementId: string; event: string; revision: number; timestamp: number }> = []
   private seq = 0
 
-  static override start(runtime: IAgentRuntime): Promise<AgreementKnowledgeService> {
-    return Promise.resolve(new AgreementKnowledgeService(runtime))
+  constructor(runtime?: IAgentRuntime) {
+    super(runtime)
+    this.persistence = new ServicePersistence(runtime, "agreements")
+  }
+
+  static override async start(runtime: IAgentRuntime): Promise<AgreementKnowledgeService> {
+    const service = new AgreementKnowledgeService(runtime)
+    const raw = await service.persistence.load()
+    const parsed = decodeAgreementSnapshot(raw)
+    if (Option.isSome(parsed)) {
+      for (const entry of parsed.value.records) {
+        const controller = new AgreementHandoffController()
+        controller.restore(entry.state)
+        service.records.set(entry.data.id, {
+          controller,
+          data: { ...entry.data, obligations: [...entry.data.obligations] },
+        })
+      }
+      service.auditLog.push(...parsed.value.auditLog)
+      service.seq = parsed.value.seq
+    }
+    return service
+  }
+
+  private persist(): void {
+    this.persistence.save({
+      records: Array.from(this.records.values(), (entry) => ({
+        state: entry.controller.getState(),
+        data: { ...entry.data, obligations: [...entry.data.obligations] },
+      })),
+      auditLog: [...this.auditLog],
+      seq: this.seq,
+    })
+  }
+
+  getAgreementState(id: string): AgreementHandoffState {
+    return this.records.get(id)?.controller.getState() ?? initial
+  }
+
+  private buildRecord(
+    id: string,
+    controller: AgreementHandoffController,
+    input: {
+      title: string
+      counterparty: string
+      obligations?: AgreementObligation[]
+      pinned?: boolean
+    },
+    existing?: AgreementRecord,
+  ): AgreementRecord {
+    const st = controller.getState()
+    return {
+      id,
+      title: input.title.trim(),
+      counterparty: input.counterparty.trim(),
+      revision: st.agreementRevision,
+      phase: st.agreementPhase,
+      pinned: input.pinned ?? existing?.pinned ?? false,
+      obligations: input.obligations ?? existing?.obligations ?? [],
+      updatedAt: Date.now(),
+    }
+  }
+
+  createDraft(input: {
+    id?: string
+    title: string
+    counterparty: string
+    obligations?: AgreementObligation[]
+    pinned?: boolean
+  }): AgreementRecord | null {
+    const id = input.id ?? `agr-${++this.seq}`
+    if (this.records.has(id)) return null
+    const controller = new AgreementHandoffController()
+    const record = this.buildRecord(id, controller, input)
+    this.records.set(id, { controller, data: record })
+    this.persist()
+    return record
   }
 
   propose(input: {
@@ -155,19 +380,10 @@ export class AgreementKnowledgeService extends Service {
     const existing = this.records.get(id)
     const controller = existing?.controller ?? new AgreementHandoffController()
     if (!controller.proposeAgreement()) return null
-    const st = controller.getState()
-    const record: AgreementRecord = {
-      id,
-      title: input.title.trim(),
-      counterparty: input.counterparty.trim(),
-      revision: st.agreementRevision,
-      phase: st.agreementPhase,
-      pinned: input.pinned ?? existing?.data.pinned ?? false,
-      obligations: input.obligations ?? existing?.data.obligations ?? [],
-      updatedAt: Date.now(),
-    }
+    const record = this.buildRecord(id, controller, input, existing?.data)
     this.records.set(id, { controller, data: record })
     this.auditLog.push({ agreementId: id, event: "proposed", revision: record.revision, timestamp: record.updatedAt })
+    this.persist()
     return record
   }
 
@@ -177,6 +393,7 @@ export class AgreementKnowledgeService extends Service {
     const st = entry.controller.getState()
     entry.data = { ...entry.data, phase: st.agreementPhase, updatedAt: Date.now() }
     this.auditLog.push({ agreementId: id, event: "confirmed", revision, timestamp: entry.data.updatedAt })
+    this.persist()
     return entry.data
   }
 
@@ -186,6 +403,7 @@ export class AgreementKnowledgeService extends Service {
     const st = entry.controller.getState()
     entry.data = { ...entry.data, phase: st.agreementPhase, pinned: false, updatedAt: Date.now() }
     this.auditLog.push({ agreementId: id, event: "fenced", revision: entry.data.revision, timestamp: entry.data.updatedAt })
+    this.persist()
     return entry.data
   }
 
@@ -195,6 +413,7 @@ export class AgreementKnowledgeService extends Service {
     const st = entry.controller.getState()
     entry.data = { ...entry.data, phase: st.agreementPhase, pinned: false, updatedAt: Date.now() }
     this.auditLog.push({ agreementId: id, event: "deleted", revision: entry.data.revision, timestamp: entry.data.updatedAt })
+    this.persist()
     return entry.data
   }
 
@@ -212,8 +431,8 @@ export class AgreementKnowledgeService extends Service {
     return [...this.auditLog]
   }
 
-  override stop(): Promise<void> {
-    return Promise.resolve()
+  override async stop(): Promise<void> {
+    await this.persistence.flush()
   }
 }
 
@@ -223,11 +442,48 @@ export class AccountHandoffReviewService extends Service {
     "Coordinates owner-reviewed account handoff choices, immutable review revisions, and checkpointed execution."
 
   private readonly controller = new AgreementHandoffController()
+  private readonly persistence: ServicePersistence<PersistedHandoffSnapshot>
+  private readonly grants = new Map<string, HandoffGrantStatus>()
   private current: AccountHandoffRecord | null = null
   private seq = 0
 
-  static override start(runtime: IAgentRuntime): Promise<AccountHandoffReviewService> {
-    return Promise.resolve(new AccountHandoffReviewService(runtime))
+  constructor(runtime?: IAgentRuntime) {
+    super(runtime)
+    this.persistence = new ServicePersistence(runtime, "account-handoff")
+  }
+
+  static override async start(runtime: IAgentRuntime): Promise<AccountHandoffReviewService> {
+    const service = new AccountHandoffReviewService(runtime)
+    const raw = await service.persistence.load()
+    const parsed = decodeHandoffSnapshot(raw)
+    if (Option.isSome(parsed)) {
+      service.controller.restore(parsed.value.state)
+      service.current = parsed.value.current
+        ? { ...parsed.value.current, checkpoints: [...parsed.value.current.checkpoints] }
+        : null
+      for (const [grantId, status] of parsed.value.grants) {
+        service.grants.set(grantId, status)
+      }
+      service.seq = parsed.value.seq
+    }
+    return service
+  }
+
+  private persist(): void {
+    this.persistence.save({
+      state: this.controller.getState(),
+      current: this.current ? { ...this.current, checkpoints: [...this.current.checkpoints] } : null,
+      grants: [...this.grants.entries()],
+      seq: this.seq,
+    })
+  }
+
+  getState(): AgreementHandoffState {
+    return this.controller.getState()
+  }
+
+  getGrantStatus(grantId: string): HandoffGrantStatus | undefined {
+    return this.grants.get(grantId)
   }
 
   active(): AccountHandoffRecord | null {
@@ -251,8 +507,10 @@ export class AccountHandoffReviewService extends Service {
       phase: st.handoffPhase,
       completedCheckpoints: st.completedCheckpoints,
       totalCheckpoints: st.totalCheckpoints,
+      checkpoints: [],
       updatedAt: Date.now(),
     }
+    this.persist()
     return this.current
   }
 
@@ -265,33 +523,83 @@ export class AccountHandoffReviewService extends Service {
       phase: st.handoffPhase,
       updatedAt: Date.now(),
     }
+    this.persist()
     return this.current
   }
 
-  executeAllCheckpoints(revision: number): AccountHandoffRecord | null {
+  beginExecution(revision: number): AccountHandoffRecord | null {
     if (!this.current || !this.controller.beginHandoffExecution(revision)) return null
-    while (this.controller.advanceHandoffCheckpoint()) {
-      const st = this.controller.getState()
-      this.current = {
-        ...this.current,
-        completedCheckpoints: st.completedCheckpoints,
-        phase: st.handoffPhase,
-        updatedAt: Date.now(),
-      }
-    }
-    this.controller.completeHandoff()
-    const finalState = this.controller.getState()
+    const st = this.controller.getState()
     this.current = {
       ...this.current,
-      completedCheckpoints: finalState.completedCheckpoints,
-      phase: finalState.handoffPhase,
+      phase: st.handoffPhase,
+      completedCheckpoints: st.completedCheckpoints,
+      checkpoints: [],
       updatedAt: Date.now(),
     }
+    this.persist()
     return this.current
   }
 
-  abort(): AccountHandoffRecord | null {
-    if (!this.current || !this.controller.abortHandoff()) return null
+  private applyDefaultStep(
+    step: HandoffCheckpointStep,
+    record: AccountHandoffRecord,
+  ): { readonly ok: true; readonly detail: string } | { readonly ok: false; readonly error: string } {
+    if (step === "verify_grants") {
+      if (!record.previousGrantId.trim() || !record.nextGrantId.trim()) {
+        return { ok: false, error: "Missing grant identifier for handoff" }
+      }
+      if (record.disposition === "migrate" && record.previousGrantId === record.nextGrantId) {
+        return { ok: false, error: "Migration requires distinct source and target grants" }
+      }
+      return { ok: true, detail: `Verified grants ${record.previousGrantId} -> ${record.nextGrantId}` }
+    }
+    if (step === "apply_disposition") {
+      if (record.disposition === "migrate") {
+        this.grants.set(record.previousGrantId, "migrated")
+        this.grants.set(record.nextGrantId, "active")
+        return { ok: true, detail: `Migrated grant ${record.previousGrantId} to ${record.nextGrantId}` }
+      }
+      if (record.disposition === "retire") {
+        this.grants.set(record.previousGrantId, "retired")
+        this.grants.set(record.nextGrantId, "active")
+        return { ok: true, detail: `Retired grant ${record.previousGrantId}` }
+      }
+      this.grants.set(record.previousGrantId, "readonly")
+      this.grants.set(record.nextGrantId, "active")
+      return { ok: true, detail: `Set grant ${record.previousGrantId} readonly and activated ${record.nextGrantId}` }
+    }
+    return { ok: true, detail: `Finalized handoff ${record.handoffId} rev ${record.revision}` }
+  }
+
+  advanceCheckpoint(customDetail?: string): AccountHandoffRecord | null {
+    if (!this.current || !this.controller.advanceHandoffCheckpoint()) return null
+    const st = this.controller.getState()
+    const step = CHECKPOINT_STEPS[Math.min(st.completedCheckpoints - 1, CHECKPOINT_STEPS.length - 1)] ?? "finalize_handoff"
+    const defaultResult = customDetail === undefined ? this.applyDefaultStep(step, this.current) : null
+    const detail = customDetail ?? (defaultResult?.ok ? defaultResult.detail : `Checkpoint ${step}`)
+    const entry: HandoffCheckpointRecord = {
+      checkpoint: st.completedCheckpoints,
+      step,
+      previousGrantId: this.current.previousGrantId,
+      nextGrantId: this.current.nextGrantId,
+      disposition: this.current.disposition,
+      completedAt: Date.now(),
+      detail,
+    }
+    this.current = {
+      ...this.current,
+      completedCheckpoints: st.completedCheckpoints,
+      phase: st.handoffPhase,
+      checkpoints: [...this.current.checkpoints, entry],
+      updatedAt: entry.completedAt,
+    }
+    this.persist()
+    return this.current
+  }
+
+  private syncCurrentFromController(): AccountHandoffRecord | null {
+    if (!this.current) return null
     const st = this.controller.getState()
     this.current = {
       ...this.current,
@@ -299,11 +607,87 @@ export class AccountHandoffReviewService extends Service {
       phase: st.handoffPhase,
       updatedAt: Date.now(),
     }
+    this.persist()
     return this.current
   }
 
-  override stop(): Promise<void> {
-    return Promise.resolve()
+  private nextPendingStep(): HandoffCheckpointStep | null {
+    if (!this.current) return null
+    const st = this.controller.getState()
+    if (st.completedCheckpoints >= st.totalCheckpoints) return null
+    return CHECKPOINT_STEPS[Math.min(st.completedCheckpoints, CHECKPOINT_STEPS.length - 1)] ?? "finalize_handoff"
+  }
+
+  private runSingleCheckpoint(
+    step: HandoffCheckpointStep,
+    customDetail: string | void,
+  ): "advanced" | "aborted" | "stopped" {
+    if (!this.current) return "stopped"
+    const applied = this.applyDefaultStep(step, this.current)
+    if (!applied.ok) return "aborted"
+    const detail = typeof customDetail === "string" && customDetail.trim() ? customDetail : applied.detail
+    return this.advanceCheckpoint(detail) ? "advanced" : "stopped"
+  }
+
+  completeExecution(): AccountHandoffRecord | null {
+    if (!this.current || !this.controller.completeHandoff()) return null
+    return this.syncCurrentFromController()
+  }
+
+  executeAllCheckpoints(
+    revision: number,
+    executor?: (step: HandoffCheckpointStep, record: AccountHandoffRecord) => string | void,
+  ): AccountHandoffRecord | null {
+    if (!this.beginExecution(revision)) return null
+    try {
+      let step = this.nextPendingStep()
+      while (step !== null && this.current) {
+        const customDetail = executor ? executor(step, this.current) : undefined
+        const outcome = this.runSingleCheckpoint(step, customDetail)
+        if (outcome === "aborted") return this.abort()
+        if (outcome === "stopped") break
+        step = this.nextPendingStep()
+      }
+      return this.completeExecution()
+    } catch {
+      return this.abort()
+    }
+  }
+
+  async executeAllCheckpointsAsync(
+    revision: number,
+    executor?: (step: HandoffCheckpointStep, record: AccountHandoffRecord) => Promise<string | void> | string | void,
+  ): Promise<AccountHandoffRecord | null> {
+    if (!this.beginExecution(revision)) return null
+    let result: AccountHandoffRecord | null
+    try {
+      let step = this.nextPendingStep()
+      while (step !== null && this.current) {
+        const customDetail = executor ? await executor(step, this.current) : undefined
+        const outcome = this.runSingleCheckpoint(step, customDetail)
+        if (outcome === "aborted") {
+          result = this.abort()
+          await this.persistence.flush()
+          return result
+        }
+        if (outcome === "stopped") break
+        step = this.nextPendingStep()
+      }
+      result = this.completeExecution()
+    } catch {
+      result = this.abort()
+    }
+    await this.persistence.flush()
+    return result
+  }
+
+  abort(): AccountHandoffRecord | null {
+    if (!this.current || !this.controller.abortHandoff()) return null
+    return this.syncCurrentFromController()
+  }
+
+  override async stop(): Promise<void> {
+    await this.persistence.flush()
   }
 }
 
@@ -389,6 +773,7 @@ export const agreementPinsProvider: Provider = {
   descriptionCompressed: "Pinned accepted household agreements.",
   dynamic: true,
   cacheStable: false,
+  cacheScope: "turn",
   get: (runtime) => {
     const svc = runtime.getService<AgreementKnowledgeService>(AGREEMENT_KNOWLEDGE_SERVICE_TYPE)
     if (!svc) return Promise.resolve({ text: "", data: { agreements: [] } })
@@ -417,6 +802,20 @@ const decodeHandoffChoices = Schema.decodeUnknownOption(
   }),
 )
 
+function withRevisionRoute<S>(
+  svcOf: () => S | null,
+  unavailable: { status: number; body: Record<string, unknown> },
+  run: (svc: S, revision: number, parameters: ReadonlyMap<string, string>) => { status: number; body: Record<string, unknown> },
+): LocalRoute["handler"] {
+  return ({ parameters, body }) => {
+    const svc = svcOf()
+    if (!svc) return Promise.resolve(unavailable)
+    const parsed = decodeRevision(body)
+    if (Option.isNone(parsed)) return Promise.resolve({ status: 400, body: { error: "malformed" } })
+    return Promise.resolve(run(svc, parsed.value.revision, parameters))
+  }
+}
+
 export function agreementRoutes(agent: () => IAgentRuntime | undefined): LocalRoute[] {
   const unavailable = { status: 503, body: { error: "agreements_unavailable" } }
   const svcOf = () => agent()?.getService<AgreementKnowledgeService>(AGREEMENT_KNOWLEDGE_SERVICE_TYPE) ?? null
@@ -444,14 +843,10 @@ export function agreementRoutes(agent: () => IAgentRuntime | undefined): LocalRo
     {
       method: "POST",
       path: "/api/lifeops/agreements/{id}/confirm",
-      handler: ({ parameters, body }) => {
-        const svc = svcOf()
-        if (!svc) return Promise.resolve(unavailable)
-        const parsed = decodeRevision(body)
-        if (Option.isNone(parsed)) return Promise.resolve({ status: 400, body: { error: "malformed" } })
-        const agreement = svc.confirm(parameters.get("id") ?? "", parsed.value.revision)
-        return Promise.resolve(agreement ? { status: 200, body: { agreement } } : { status: 409, body: { error: "stale_revision" } })
-      },
+      handler: withRevisionRoute(svcOf, unavailable, (svc, rev, parameters) => {
+        const agreement = svc.confirm(parameters.get("id") ?? "", rev)
+        return agreement ? { status: 200, body: { agreement } } : { status: 409, body: { error: "stale_revision" } }
+      }),
     },
     {
       method: "POST",
@@ -503,25 +898,23 @@ export function accountHandoffRoutes(agent: () => IAgentRuntime | undefined): Lo
     {
       method: "POST",
       path: "/api/lifeops/account-handoffs/review",
-      handler: ({ body }) => {
-        const svc = svcOf()
-        if (!svc) return Promise.resolve(unavailable)
-        const parsed = decodeRevision(body)
-        if (Option.isNone(parsed)) return Promise.resolve({ status: 400, body: { error: "malformed" } })
-        const handoff = svc.deriveReview(parsed.value.revision)
-        return Promise.resolve(handoff ? { status: 200, body: { handoff } } : { status: 409, body: { error: "stale_revision" } })
-      },
+      handler: withRevisionRoute(svcOf, unavailable, (svc, rev) => {
+        const handoff = svc.deriveReview(rev)
+        return handoff ? { status: 200, body: { handoff } } : { status: 409, body: { error: "stale_revision" } }
+      }),
     },
     {
       method: "POST",
       path: "/api/lifeops/account-handoffs/execute",
-      handler: ({ body }) => {
+      handler: async ({ body }) => {
         const svc = svcOf()
-        if (!svc) return Promise.resolve(unavailable)
+        if (!svc) return unavailable
         const parsed = decodeRevision(body)
-        if (Option.isNone(parsed)) return Promise.resolve({ status: 400, body: { error: "malformed" } })
-        const handoff = svc.executeAllCheckpoints(parsed.value.revision)
-        return Promise.resolve(handoff ? { status: 200, body: { handoff } } : { status: 409, body: { error: "unreviewed_revision" } })
+        if (Option.isNone(parsed)) return { status: 400, body: { error: "malformed" } }
+        const handoff = await svc.executeAllCheckpointsAsync(parsed.value.revision)
+        return handoff && handoff.phase === "HandoffComplete"
+          ? { status: 200, body: { handoff } }
+          : { status: 409, body: { error: "unreviewed_revision", handoff } }
       },
     },
     {

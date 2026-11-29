@@ -282,6 +282,7 @@ async function listEntitySessions(
   runtime: IAgentRuntime,
   entityId: UUID,
   predicate: (session: FormSession) => boolean,
+  includeExpired = false,
 ): Promise<FormSession[]> {
   const components = await runtime.getComponents(entityId)
   const sessions: FormSession[] = []
@@ -289,7 +290,7 @@ async function listEntitySessions(
     if (!component.type.startsWith(`${FORM_SESSION_COMPONENT}:`)) continue
     if (component.data && isFormSession(component.data)) {
       const session = component.data
-      if (isLiveSession(session) && predicate(session)) sessions.push(session)
+      if ((includeExpired || isLiveSession(session)) && predicate(session)) sessions.push(session)
     }
   }
   return sessions
@@ -339,8 +340,13 @@ export async function getStashedSessions(runtime: IAgentRuntime, entityId: UUID)
   return listEntitySessions(runtime, entityId, (session) => session.status === "stashed")
 }
 
-export async function getSessionById(runtime: IAgentRuntime, entityId: UUID, sessionId: string): Promise<FormSession | null> {
-  const matches = await listEntitySessions(runtime, entityId, (session) => session.id === sessionId)
+export async function getSessionById(
+  runtime: IAgentRuntime,
+  entityId: UUID,
+  sessionId: string,
+  includeExpired = false,
+): Promise<FormSession | null> {
+  const matches = await listEntitySessions(runtime, entityId, (session) => session.id === sessionId, includeExpired)
   return matches[0] ?? null
 }
 

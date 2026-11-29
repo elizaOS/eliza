@@ -42,6 +42,18 @@ const WIFI_UNAVAILABLE_MESSAGE = "Wi-Fi management is only available on Android.
 const JOINABLE_SECURITY = new Set<unknown>(["open", "owe", "wpa2", "wpa3"])
 
 module node {
+  function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+    return typeof value === "object" && value !== null
+  }
+
+  /** @throws {never} */
+  export function isCapacitorNative(): boolean {
+    const host = globalThis as unknown as Readonly<Record<string, unknown>>
+    const win = isRecord(host.window) ? host.window : host
+    const cap = isRecord(win.Capacitor) ? win.Capacitor : null
+    return Boolean(cap && typeof cap.isNativePlatform === "function" && (cap.isNativePlatform as () => boolean)())
+  }
+
   export function rejectWifiUnavailable(message: string): Promise<never> {
     return Promise.reject(new Error(message))
   }
@@ -50,7 +62,7 @@ module node {
     throw new Error(message)
   }
 }
-import { rejectWifiUnavailable, throwWifiOptionError } from node
+import { isCapacitorNative, rejectWifiUnavailable, throwWifiOptionError } from node
 
 function normalizeListOptions(options?: ListNetworksOptions): void {
   if (options === undefined) return
@@ -127,11 +139,37 @@ export class WiFiWeb implements WiFiPlugin {
   }
 }
 
-export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClient = wifiClient()) {
+function createWifiBridge(): WiFiPlugin {
+  let cachedWeb: WiFiWeb | null = null
+  const resolveTarget = (): WiFiPlugin => {
+    if (isCapacitorNative()) return wifiPlugin()
+    if (!cachedWeb) cachedWeb = new WiFiWeb()
+    return cachedWeb
+  }
+  return {
+    checkPermissions: () => resolveTarget().checkPermissions(),
+    requestPermissions: (options) => resolveTarget().requestPermissions(options),
+    getCapabilities: () => resolveTarget().getCapabilities(),
+    openInternetPanel: () => resolveTarget().openInternetPanel(),
+    getWifiState: () => resolveTarget().getWifiState(),
+    getConnectedNetwork: () => resolveTarget().getConnectedNetwork(),
+    listAvailableNetworks: (options) => resolveTarget().listAvailableNetworks(options),
+    connectToNetwork: (options) => resolveTarget().connectToNetwork(options),
+    disconnectFromNetwork: () => resolveTarget().disconnectFromNetwork(),
+    getConnectivity: () => resolveTarget().getConnectivity(),
+    addNetworkWithApproval: (options) => resolveTarget().addNetworkWithApproval(options),
+  }
+}
+
+export const WiFi: WiFiPlugin = createWifiBridge()
+
+export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClient = wifiClient(WiFi)) {
   const receipt = try tryPromise(() => device.addNetworkWithApproval(network))
-  if (receipt.status !== "connected" && receipt.status !== "captivePortal") {
-    const disconnected = receipt.status === "declined" || receipt.status === "notConnected" || receipt.status === "wrongPassword"
-    return { receipt, report: wifiJoinReport(network.ssid, false, disconnected ? { tag: "WifiDisconnected" } : { tag: "WifiNoAnswer" }) }
+  if (receipt.status === "declined" || receipt.status === "notConnected" || receipt.status === "wrongPassword") {
+    return { receipt, report: wifiJoinReport(network.ssid, false, { tag: "WifiDisconnected" }) }
+  }
+  if (receipt.status === "unverified") {
+    return { receipt, report: wifiJoinReport(network.ssid, false, { tag: "WifiNoAnswer" }) }
   }
   const read = tryPromise(() => device.getConnectivity()) catch () => undefined
   const observed: WifiRead = read === undefined
@@ -139,7 +177,10 @@ export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClien
     : read.ssid === null
       ? { tag: "WifiDisconnected" }
       : { tag: "WifiLink", networkId: read.ssid, validated: read.validated, portal: read.captivePortal }
-  return { receipt, report: wifiJoinReport(network.ssid, false, observed) }
+  const awaitingApproval =
+    receipt.status === "savedNetwork" &&
+    !(observed.tag === "WifiLink" && observed.networkId === network.ssid)
+  return { receipt, report: wifiJoinReport(network.ssid, awaitingApproval, observed) }
 }
 
 interface WifiNetworkEntry {
@@ -152,7 +193,9 @@ interface WifiNetworkEntry {
 
 const MAX_WIFI_PROVIDER_ITEMS = 50
 
-export function createWifiNetworksProvider(deviceFactory: () => Pick<WiFiPlugin, "listAvailableNetworks"> = () => wifiPlugin()): Provider {
+export function createWifiNetworksProvider(
+  deviceFactory: () => Pick<WiFiPlugin, "listAvailableNetworks"> = () => WiFi,
+): Provider {
   return {
     name: "wifiNetworks",
     description: "Read-only nearby Wi-Fi networks (ssid, bssid, rssi dBm, frequency MHz, secured).",
@@ -162,7 +205,7 @@ export function createWifiNetworksProvider(deviceFactory: () => Pick<WiFiPlugin,
     contextGate: { anyOf: ["system"] },
     cacheStable: false,
     cacheScope: "turn",
-    get: async (_runtime: IAgentRuntime, _message: Memory, _state: State): Promise<ProviderResult> => {
+    get: async (runtime: IAgentRuntime, _message: Memory, _state: State): Promise<ProviderResult> => {
       try {
         const { networks } = await deviceFactory().listAvailableNetworks({ limit: MAX_WIFI_PROVIDER_ITEMS })
         const entries: WifiNetworkEntry[] = networks.slice(0, MAX_WIFI_PROVIDER_ITEMS).map((n: WiFiNetwork) => ({
@@ -178,6 +221,7 @@ export function createWifiNetworksProvider(deviceFactory: () => Pick<WiFiPlugin,
           data: { networks: entries, count: entries.length },
         }
       } catch (error) {
+        runtime.reportError?.("wifiNetworks.provider", error)
         const message = error instanceof Error ? error.message : String(error)
         return {
           text: JSON.stringify({ wifi_networks: { error: message } }),

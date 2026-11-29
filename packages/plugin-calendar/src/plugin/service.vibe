@@ -2,6 +2,8 @@
 import { cloudServiceType } from "@elizaos/agent-host"
 import { Service, type IAgentRuntime } from "@elizaos/core"
 import { cloudCalendar, type CloudCalendarLink, providerTimestamps, type CalendarEvent } from "@elizaos/plugin-calendar-client"
+import type { AutoJoinMachine, Event as AutoJoinMachineEvent, Rejected as AutoJoinRejected } from "../../gen/calendar__autoJoin.effect.vibe"
+import { MeetingAutoJoinTracker, type AutoJoinPolicyName, type PlannedAutoJoinTask } from "./auto-join.vibe"
 import { calendarHost, type CalendarApprovalRecord, type CalendarApprovalRow, type CalendarApprovals, type CalendarHost, type CalendarLedgerOutcome } from "./host.vibe"
 import type { CalendarAccount, CalendarProviderPort } from "./providers.vibe"
 
@@ -58,10 +60,27 @@ export class CalendarService extends Service {
   static override serviceType = calendarServiceType
   override capabilityDescription = "The owner's calendars: the resident calendar, the managed Google calendar when the agent holds the owner's cloud link, reads and ledgered changes"
   readonly host: CalendarHost | undefined
+  readonly autoJoin = new MeetingAutoJoinTracker()
 
   constructor(runtime?: IAgentRuntime, host?: CalendarHost) {
     super(runtime)
     this.host = host
+  }
+
+  getAutoJoinState(eventId: string): AutoJoinMachine {
+    return this.autoJoin.getState(eventId)
+  }
+
+  effect armAutoJoin(
+    event: CalendarEvent,
+    policy: AutoJoinPolicyName,
+    nowMs: number,
+  ): { readonly state: AutoJoinMachine; readonly tasks: readonly PlannedAutoJoinTask[] }!AutoJoinRejected {
+    return try this.autoJoin.armForEvent(event, policy, nowMs)
+  }
+
+  effect stepAutoJoin(eventId: string, event: AutoJoinMachineEvent): AutoJoinMachine!AutoJoinRejected {
+    return try this.autoJoin.stepEvent(eventId, event)
   }
 
   static override async start(runtime: IAgentRuntime): Promise<CalendarService> {

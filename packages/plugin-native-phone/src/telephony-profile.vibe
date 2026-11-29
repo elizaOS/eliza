@@ -1,0 +1,104 @@
+// spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call"; spec/nativePhone/index.md, "Opening the dialer and placing a call require different authority"
+import {
+  TELEPHONY_CALL_LOG_MAX,
+  type DialReport,
+  type PhoneClient,
+  type TelephonyCallLogEntry,
+} from "@elizaos/os-bridges"
+import { PhoneWeb, type PhoneWebPlugin } from "./web.vibe"
+
+export type PhoneCallOutcome =
+  | { readonly path: "direct" }
+  | { readonly path: "handoff"; readonly result: DialReport }
+
+export interface ProfileCallEntry extends TelephonyCallLogEntry {
+  readonly rawType: number
+  readonly phoneAccountId: string | null
+  readonly geocodedLocation: string | null
+  readonly transcription: string | null
+  readonly voicemailUri: string | null
+  readonly agentTranscript: string | null
+  readonly agentSummary: string | null
+  readonly agentTranscriptUpdatedAt: number | null
+}
+
+export type ProfileRecents =
+  | { readonly access: "granted"; readonly voiceCapable: boolean; readonly calls: ProfileCallEntry[] }
+  | { readonly access: "needed"; readonly voiceCapable: boolean }
+  | { readonly access: "absent"; readonly voiceCapable: boolean }
+
+export const Phone: PhoneWebPlugin = new PhoneWeb()
+
+let activePhoneProfile: PhoneClient | null = null
+
+export function registerTelephonyProfile(client: PhoneClient | null): void {
+  activePhoneProfile = client
+}
+
+export function telephonyProfile(): PhoneClient | null {
+  return activePhoneProfile
+}
+
+function profileEntry(row: TelephonyCallLogEntry): ProfileCallEntry {
+  return {
+    id: row.id,
+    number: row.number,
+    cachedName: row.cachedName,
+    date: row.date,
+    durationSeconds: row.durationSeconds,
+    type: row.type,
+    rawType: 0,
+    isNew: row.isNew,
+    phoneAccountId: null,
+    geocodedLocation: null,
+    transcription: null,
+    voicemailUri: null,
+    agentTranscript: null,
+    agentSummary: null,
+    agentTranscriptUpdatedAt: null,
+  }
+}
+
+export async function callFromPhone(number: string): Promise<PhoneCallOutcome> {
+  const client = telephonyProfile()
+  if (client === null) {
+    await Phone.placeCall({ number })
+    return { path: "direct" }
+  }
+  return { path: "handoff", result: await client.dial(number) }
+}
+
+export async function openDialerFromPhone(number: string): Promise<PhoneCallOutcome> {
+  const client = telephonyProfile()
+  if (client === null) {
+    await Phone.openDialer(number.length > 0 ? { number } : undefined)
+    return { path: "direct" }
+  }
+  return { path: "handoff", result: await client.dial(number) }
+}
+
+export async function loadProfileRecents(
+  client: Pick<PhoneClient, "status" | "requestAccess" | "recentCalls">,
+  options: { readonly limit?: number; readonly number?: string; readonly request?: boolean } = {},
+): Promise<ProfileRecents> {
+  let status = await client.status()
+  const voiceCapable = status.voiceCapable
+  if (status.permissions.callLog === undefined) {
+    return { access: "absent", voiceCapable }
+  }
+  if (status.permissions.callLog !== "granted" && options.request === true) {
+    status = await client.requestAccess("callLog")
+  }
+  if (status.permissions.callLog !== "granted") {
+    return { access: "needed", voiceCapable }
+  }
+  const page = await client.recentCalls({
+    limit: options.limit ?? TELEPHONY_CALL_LOG_MAX,
+    ...(options.number === undefined ? {} : { number: options.number }),
+  })
+  return {
+    access: "granted",
+    voiceCapable,
+    calls: page.calls.map(profileEntry),
+  }
+}

@@ -17,6 +17,7 @@ import {
   buildGoogleMeetCanonicalArtifact,
   cleanupExpiredGmailContent,
   confirmedMailRecipient,
+  createGoogleChatConnectorAccountProvider,
   createGoogleConnectorAccountProvider,
   createOAuthSession,
   decodeGmailPartData,
@@ -59,7 +60,7 @@ module host {
   }
 
   export interface MockGoogleApiState {
-    readonly requests: { readonly method: string; readonly path: string; readonly auth?: string; readonly ifMatch?: string; readonly body?: string }[]
+    readonly requests: { readonly method: string; readonly path: string; readonly search: string; readonly contentType?: string; readonly auth?: string; readonly ifMatch?: string; readonly body?: string }[]
     readonly events: Map<string, { id: string; etag: string; summary: string; start: { dateTime: string }; end: { dateTime: string }; extendedProperties?: { private?: Record<string, string> }; attendees?: { email: string; self?: boolean; responseStatus?: string }[] }>
     readonly chatMessages: { readonly space: string; readonly text: string }[]
     readonly revokedTokens: string[]
@@ -90,6 +91,8 @@ module host {
       state.requests.push({
         method: req.method ?? "GET",
         path,
+        search: fullUrl.search,
+        contentType: typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : undefined,
         auth: req.headers.authorization,
         ifMatch: typeof req.headers["if-match"] === "string" ? req.headers["if-match"] : undefined,
         body: rawBody.length > 0 ? rawBody : undefined,
@@ -208,9 +211,13 @@ module host {
       if (path === "/calendar/v3/freeBusy") return send(200, { timeMin: "2026-11-28T00:00:00Z", timeMax: "2026-11-29T00:00:00Z", calendars: { primary: { busy: [{ start: "2026-11-28T10:00:00Z", end: "2026-11-28T10:30:00Z" }] } } })
       if (path === "/drive/v3/files" && req.method === "GET") return send(200, { files: [{ id: "file-1", name: "Budget.xlsx", mimeType: "application/vnd.google-apps.spreadsheet", size: "128" }] })
       if (path === "/drive/v3/files" && req.method === "POST") return send(200, { id: "file-2", name: "Notes.txt", mimeType: "text/plain" })
+      if (path === "/upload/drive/v3/files" && req.method === "POST") return send(200, { id: "file-3", name: "Uploaded.txt", mimeType: "text/plain" })
       if (path === "/drive/v3/files/file-1") return send(200, { id: "file-1", name: "Budget.xlsx", mimeType: "application/vnd.google-apps.spreadsheet", size: "128" })
       if (path === "/v1/documents/doc-1") return send(200, { documentId: "doc-1", title: "Spec", body: { content: [{ paragraph: { elements: [{ textRun: { content: "Doc body" } }] } }] } })
       if (path === "/v1/documents/doc-1:batchUpdate") return send(200, {})
+      if (path === "/v4/spreadsheets/sheet-1" && req.method === "GET") {
+        return send(200, { spreadsheetId: "sheet-1", properties: { title: "Q4 Financials" } })
+      }
       if (path.startsWith("/v4/spreadsheets/sheet-1/values/")) {
         if (req.method === "PUT") return send(200, { spreadsheetId: "sheet-1", updatedRange: "A1:B1", updatedRows: 1, updatedColumns: 2, updatedCells: 2 })
         return send(200, { range: "A1:B1", values: [["Q4", "100"]] })
@@ -306,10 +313,26 @@ describe("Google Workspace parity journeys", () => {
       resolver.invalidate("work")
       await expectReject(() => resolver.resolve({ accountId: "work", requiredCapabilities: ["gmail.read"], seenEpoch: 1 }))
 
+      const composeOnlyStore = new Map<string, OauthCredentialFields>([
+        ["draft-only", { access_token: "draft-tok", scope: GOOGLE_OAUTH_SCOPES.gmail.compose }],
+      ])
+      const composeResolver = new DefaultGoogleCredentialResolver({
+        reader: { read: (id) => composeOnlyStore.get(id) },
+      })
+      assert.strictEqual((await composeResolver.resolve({ accountId: "draft-only", requiredCapabilities: ["gmail.compose"] })).accessToken, "draft-tok")
+      await expectReject(() => composeResolver.resolve({ accountId: "draft-only", requiredCapabilities: ["gmail.send"] }))
+      await expectReject(() => composeResolver.resolve({ accountId: "draft-only", requiredCapabilities: ["gmail.manage"] }))
+
+      const sharedWorkspace = new GoogleWorkspaceService(undefined, {
+        clientId: "cid-1",
+        clientSecret: "csec-1",
+        baseUrls: mock.baseUrls,
+      })
       const provider = createGoogleConnectorAccountProvider(undefined, {
         clientId: "cid-1",
         clientSecret: "csec-1",
         baseUrls: mock.baseUrls,
+        workspace: sharedWorkspace,
       })
       const started = await provider.startOAuth!({
         provider: "google",
@@ -317,6 +340,12 @@ describe("Google Workspace parity journeys", () => {
         redirectUri: "http://127.0.0.1:3000/api/connectors/google/oauth/callback",
       }, {} as never)
       assert.ok(started.authUrl.includes("code_challenge_method=S256"))
+      await expectReject(() => provider.completeOAuth!({
+        provider: "google",
+        flow: { id: "f1", provider: "google", state: "st-forged", status: "pending", redirectUri: started.redirectUri, codeVerifier: started.codeVerifier, createdAt: 1, updatedAt: 1 },
+        code: "code-123",
+        query: { code: "code-123", state: "st-forged" },
+      }, {} as never))
       const completed = await provider.completeOAuth!({
         provider: "google",
         flow: { id: "f1", provider: "google", state: "st-1", status: "pending", redirectUri: started.redirectUri, codeVerifier: started.codeVerifier, createdAt: 1, updatedAt: 1 },
@@ -325,15 +354,18 @@ describe("Google Workspace parity journeys", () => {
       }, {} as never)
       const accountId = completed.account !== undefined && "id" in completed.account ? completed.account.id : ""
       assert.strictEqual(accountId, stableGoogleConnectorAccountId("sub-owner-42"))
+      assert.strictEqual(await sharedWorkspace.getGmailHistoryId({ accountId }), "9001")
       await provider.deleteAccount!(accountId, {} as never)
       assert.deepStrictEqual(mock.state.revokedTokens, ["oauth-refresh-token"])
+      await expectReject(() => sharedWorkspace.getGmailHistoryId({ accountId }))
 
       const session = Effect.runSync(createOAuthSession())
       await Effect.runPromise(session.startOAuth(7))
-      const conn = await Effect.runPromise(session.completeOAuth(7, true, 3))
-      assert.strictEqual(await Effect.runPromise(session.authorizes(conn.activeEpoch, 1)), true)
+      const conn = await Effect.runPromise(session.completeOAuth(7, true, ["calendar.read"]))
+      assert.strictEqual(await Effect.runPromise(session.authorizes(conn.activeEpoch, ["calendar.read"])), true)
+      assert.strictEqual(await Effect.runPromise(session.authorizes(conn.activeEpoch, ["gmail.read"])), false)
       await Effect.runPromise(session.disconnect())
-      assert.strictEqual(await Effect.runPromise(session.authorizes(conn.activeEpoch, 1)), false)
+      assert.strictEqual(await Effect.runPromise(session.authorizes(conn.activeEpoch, ["calendar.read"])), false)
     } finally {
       await mock.close()
     }
@@ -384,14 +416,42 @@ describe("Google Workspace parity journeys", () => {
         subject: "Blocked",
         bodyText: "Should not send",
       }))
+      await expectReject(() => service.sendEmail({
+        accountId: "work",
+        to: [],
+        subject: "Missing",
+        bodyText: "Should not send",
+      }))
+      await expectReject(() => service.sendEmail({
+        accountId: "work",
+        to: ["alice@example.com", "bob@example.com"],
+        subject: "Ambiguous",
+        bodyText: "Should not send",
+      }))
+      await expectReject(() => service.sendEmail({
+        accountId: "work",
+        to: ["alice@example.com\r\nBcc: evil@example.com"],
+        confirmedContactEmail: "alice@example.com",
+        subject: "Blocked",
+        bodyText: "Should not send",
+      }))
       const sent = await service.sendEmail({
         accountId: "work",
         to: ["alice@example.com"],
+        cc: ["bob@example.com\r\nBcc: evil@example.com"],
         confirmedContactEmail: "alice@example.com",
-        subject: "Allowed",
+        subject: "Allowed\r\nX-Injected: bad",
         bodyText: "Hello Alice",
       })
       assert.strictEqual(sent.id, "sent-1")
+      const sendReq = mock.state.requests.find((r) => r.path === "/gmail/v1/users/me/messages/send")
+      const rawMimeSent = sendReq?.body ? decodeGmailPartData((JSON.parse(sendReq.body) as { readonly raw: string }).raw) : ""
+      assert.ok(!rawMimeSent.includes("\r\nBcc: evil@example.com"))
+      assert.ok(!rawMimeSent.includes("\r\nX-Injected: bad"))
+
+      await service.searchGmailMessages({ accountId: "work", query: "in:inbox", labelIds: ["INBOX", "IMPORTANT"] })
+      const labelReq = mock.state.requests.find((r) => r.path === "/gmail/v1/users/me/messages" && r.search.includes("labelIds=IMPORTANT"))
+      assert.isDefined(labelReq)
       const draft = await service.createGmailDraft({ accountId: "work", to: ["alice@example.com"], subject: "Draft", bodyText: "Body" })
       assert.strictEqual(draft.id, "draft-1")
       const bulk = await service.modifyGmailMessages({ accountId: "work", messageIds: ["msg-1"], operation: "markRead" })
@@ -414,7 +474,10 @@ describe("Google Workspace parity journeys", () => {
         start: "2026-11-28T14:00:00Z",
         end: "2026-11-28T15:00:00Z",
         idempotencyKey: "idem-1",
+        createMeetLink: true,
       })
+      const createEvReq = mock.state.requests.find((r) => r.path === "/calendar/v3/calendars/primary/events" && r.method === "POST")
+      assert.ok(createEvReq?.body?.includes("\"hangoutsMeet\""))
       const replayedEv = await service.createEvent({
         accountId: "work",
         summary: "Sync",
@@ -436,17 +499,28 @@ describe("Google Workspace parity journeys", () => {
 
       const files = await service.searchFiles({ accountId: "work", query: "name contains 'Budget'" })
       assert.strictEqual(files[0]?.id, "file-1")
+      const uploaded = await service.createDriveFile({ accountId: "work", name: "Uploaded.txt", mimeType: "text/plain", content: "hello drive body" })
+      assert.strictEqual(uploaded.id, "file-3")
+      const uploadReq = mock.state.requests.find((r) => r.path === "/upload/drive/v3/files")
+      assert.ok(uploadReq?.search.includes("uploadType=multipart"))
+      assert.ok(uploadReq?.body?.includes("hello drive body"))
       const doc = await service.getDocContent({ accountId: "work", documentId: "doc-1" })
       assert.strictEqual(doc.bodyText, "Doc body")
       await service.appendToDoc({ accountId: "work", documentId: "doc-1", text: "\nMore" })
       const sheet = await service.getSheetContent({ accountId: "work", spreadsheetId: "sheet-1" })
+      assert.strictEqual(sheet.title, "Q4 Financials")
       assert.deepStrictEqual(sheet.values, [["Q4", "100"]])
       const sheetUpd = await service.updateSheetCells({ accountId: "work", spreadsheetId: "sheet-1", range: "A1:B1", values: [["Q4", 200]] })
       assert.strictEqual(sheetUpd.updatedCells, 2)
 
+      const beforePeopleReqs = mock.state.requests.length
       const contacts = await service.searchContacts({ accountId: "work", query: "Alice" })
       assert.strictEqual(contacts.length, 2)
+      const peopleReqs = mock.state.requests.slice(beforePeopleReqs)
+      assert.strictEqual(peopleReqs.length, 2)
       assert.strictEqual((await service.getContact({ accountId: "work", resourceName: "people/c1" })).displayName, "Alice")
+      await expectReject(() => service.getContact({ accountId: "work", resourceName: "people/c1?fields=evil" }))
+      await expectReject(() => service.getContact({ accountId: "work", resourceName: "people/c1#frag" }))
 
       const meet = await service.createMeeting({ accountId: "work", accessType: "OPEN" })
       assert.strictEqual(meet.meetingCode, "abc-defg-hij")
@@ -482,6 +556,10 @@ describe("Google Workspace parity journeys", () => {
       assert.strictEqual(chat.verifyAndAcceptEvent({ type: "MESSAGE", appId: "chat-app-1", eventId: "ev-1", verified: true, space: { name: "spaces/other-space" } }), false)
       const chatSent = await chat.sendMessage({ spaceName: "team-space", text: "A".repeat(4500) })
       assert.strictEqual(chatSent.chunksSent, 2)
+      await expectReject(() => chat.sendMessage({ spaceName: "other-space", text: "blocked" }))
+      const chatProvider = createGoogleChatConnectorAccountProvider(undefined, { accounts: { default: { accountId: "default" } } })
+      const chatAccounts = await chatProvider.listAccounts!({} as never)
+      assert.strictEqual(chatAccounts[0]?.status, "disabled")
       assert.strictEqual(splitMessageForGoogleChat("hello").length, 1)
       assert.strictEqual((await chat.listSpaces()).length, 1)
       await chat.stop()

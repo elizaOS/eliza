@@ -1,32 +1,178 @@
 // spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current"
 import { assert, describe, it } from "@effect/vitest"
+import type { NoticeRow, NotificationsNativePlugin } from "@elizaos/os-bridges"
 import {
-  evaluateNoticeMirrorList,
-  evaluateNoticePreviewAccess,
   noticesClient,
-  notificationsPlugin,
+  readAuthorizedMirrorRows,
   resolveNoticeTap,
+  sanitizeNoticeRowPreview,
   workflowApprovalNoticeIdentity,
 } from "../src/index.vibe"
 
-describe("Native notifications (spec/nativeNotifications/index.md, \"Story: View and act on permitted notifications while the screen is current\")", () => {
-  it("Exposes bridge wrappers and enforces mirror list bounds and secret-notice preview redaction (spec/nativeNotifications/index.md, \"The mirror withholds rows when collection or the current owner's display is unavailable\")", () => {
-    assert.isFunction(noticesClient)
-    assert.isFunction(notificationsPlugin)
-    assert.isFunction(resolveNoticeTap)
-    assert.isFunction(workflowApprovalNoticeIdentity)
+module node {
+  export async function captureRejection(fn: () => Promise<unknown>): Promise<unknown> {
+    try {
+      await fn()
+      return undefined
+    } catch (error) {
+      return error
+    }
+  }
+}
+import { captureRejection } from node
 
-    const liveFence = { optedIn: true, listenerGranted: true, listenerConnected: true, paused: false, unlocked: true, foreground: true }
-    assert.strictEqual(evaluateNoticeMirrorList(liveFence, 50), "MirrorRows")
-    assert.strictEqual(evaluateNoticeMirrorList(liveFence, 100), "MirrorRows")
-    assert.strictEqual(evaluateNoticeMirrorList(liveFence, 101), "MirrorOverLimit")
-    assert.strictEqual(evaluateNoticeMirrorList({ ...liveFence, paused: true }, 10), "MirrorWithheld")
-    assert.strictEqual(evaluateNoticeMirrorList({ ...liveFence, unlocked: false }, 10), "MirrorWithheld")
+function makeNotificationsPlugin(config: {
+  readonly enabled?: boolean
+  readonly accessGranted?: boolean
+  readonly connected?: boolean
+  readonly paused?: boolean
+  readonly rows: NoticeRow[]
+}): { readonly plugin: NotificationsNativePlugin; readonly listCalls: () => number; readonly consumedTokens: string[] } {
+  let listCount = 0
+  const consumedTokens: string[] = []
+  const mirrorStatus = () => ({
+    revision: "rev-1",
+    enabled: config.enabled ?? true,
+    accessGranted: config.accessGranted ?? true,
+    connected: config.connected ?? true,
+    paused: config.paused ?? false,
+    history: false,
+    historyUnavailable: false,
+    apps: [{ packageName: "com.example.chat", label: "Chat", preview: true, available: true }],
+  })
+  const plugin: NotificationsNativePlugin = {
+    workflowPresentationCapabilities: async () => ({ canPresent: true }),
+    pendingWorkflowTap: async () => ({
+      origin: "agent:local",
+      ownerId: "org:owner",
+      agentId: "agent-1",
+      scope: "workflow",
+      token: "tap-tok-1",
+      operationId: "op-1",
+      bindingHash: "hash-1",
+      retained: true,
+      workflowId: "wf-1",
+      runId: "run-1",
+      notice: {
+        id: "n1",
+        revision: "r1",
+        source: "own",
+        appLabel: "Eliza",
+        title: "Approval needed",
+        text: "Approve action",
+      },
+    }),
+    consumeWorkflowTap: async ({ token }) => {
+      consumedTokens.push(token)
+      return {}
+    },
+    postWorkflow: async () => ({ status: "posted" }),
+    workflowReceipt: async () => ({ status: "succeeded" }),
+    noticeOwner: async () => ({ withdrawn: 0, suspended: [] }),
+    postWorkflowApproval: async () => ({ status: "posted" }),
+    resumeWorkflowApproval: async () => ({ status: "posted" }),
+    withdrawWorkflowApproval: async () => ({}),
+    status: async () => ({
+      appEnabled: true,
+      permissionGranted: true,
+      interruption: "all",
+      channels: [],
+      scope: "owner",
+    }),
+    openChannelSettings: async () => ({}),
+    crossAppStatus: async () => mirrorStatus(),
+    notificationApps: async () => ({ apps: [] }),
+    setNotificationPolicy: async () => mirrorStatus(),
+    resumeCrossApp: async () => mirrorStatus(),
+    openNotificationAccess: async () => ({}),
+    notificationHistory: async () => ({ items: [] }),
+    clearNotificationHistory: async () => ({}),
+    list: async () => {
+      listCount += 1
+      return { items: config.rows, scope: "owner" }
+    },
+    open: async () => ({}),
+    dismiss: async () => ({}),
+    clear: async ({ items }) => ({ results: items.map((item) => ({ id: item.id, status: "requested" })) }),
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+  return { plugin, listCalls: () => listCount, consumedTokens }
+}
+
+function sampleRow(id: string): NoticeRow {
+  return {
+    id,
+    revision: "r1",
+    source: "external",
+    appLabel: "Chat",
+    title: "New message",
+    text: "Secret body",
+    at: 1_700_000_000,
+    clearable: true,
+    canOpen: true,
+  }
+}
+
+describe("Native notifications (spec/nativeNotifications/index.md, \"Story: View and act on permitted notifications while the screen is current\")", () => {
+  it("Enforces mirror fences, over-limit refusal, preview redaction, and tap resolution through real noticesClient (spec/nativeNotifications/index.md, \"The mirror withholds rows when collection or the current owner's display is unavailable\")", async () => {
+    const live = makeNotificationsPlugin({ rows: [sampleRow("n1")] })
+    const liveClient = noticesClient({ plugin: live.plugin })
+    const listed = await runPromise(readAuthorizedMirrorRows(liveClient, { unlocked: true, foreground: true }))
+    assert.strictEqual(listed.items.length, 1)
+    assert.strictEqual(live.listCalls(), 1)
 
     const validAccess = { liveHandle: true, sameUser: true, signerMatches: true, ownPostingUid: true, secretNotice: false }
-    assert.strictEqual(evaluateNoticePreviewAccess(validAccess, true), true)
-    assert.strictEqual(evaluateNoticePreviewAccess(validAccess, false), false)
-    assert.strictEqual(evaluateNoticePreviewAccess({ ...validAccess, secretNotice: true }, true), false)
-    assert.strictEqual(evaluateNoticePreviewAccess({ ...validAccess, signerMatches: false }, true), false)
+    const shown = sanitizeNoticeRowPreview(listed.items[0]!, validAccess, true)
+    assert.strictEqual(shown.text, "Secret body")
+    const redactedSecret = sanitizeNoticeRowPreview(listed.items[0]!, { ...validAccess, secretNotice: true }, true)
+    assert.strictEqual(redactedSecret.text, "")
+    assert.strictEqual(redactedSecret.redacted, true)
+    const redactedDisabled = sanitizeNoticeRowPreview(listed.items[0]!, validAccess, false)
+    assert.strictEqual(redactedDisabled.text, "")
+
+    assert.isDefined(await captureRejection(() => runPromise(readAuthorizedMirrorRows(liveClient, { unlocked: false, foreground: true }))))
+    assert.strictEqual(live.listCalls(), 1)
+
+    const paused = makeNotificationsPlugin({ paused: true, rows: [sampleRow("n1")] })
+    assert.isDefined(await captureRejection(() => runPromise(readAuthorizedMirrorRows(noticesClient({ plugin: paused.plugin }), { unlocked: true, foreground: true }))))
+    assert.strictEqual(paused.listCalls(), 0)
+
+    const overLimitRows = Array.from({ length: 101 }, (_, i) => sampleRow(`n-${i}`))
+    const overLimit = makeNotificationsPlugin({ rows: overLimitRows })
+    assert.isDefined(await captureRejection(() => runPromise(readAuthorizedMirrorRows(noticesClient({ plugin: overLimit.plugin }), { unlocked: true, foreground: true }))))
+
+    const controller = new AbortController()
+    const resolved = await resolveNoticeTap<{ readonly runId: string }>({
+      pending: () => liveClient.pendingTap(),
+      binding: {
+        origin: "agent:local",
+        ownerId: "org:owner",
+        agentId: "agent-1",
+        scope: "workflow",
+        current: () => true,
+      },
+      identifiers: ["workflowId", "runId"],
+      signal: controller.signal,
+      load: async (tap) => ({ runId: String(tap.runId) }),
+    })
+    assert.strictEqual(resolved.kind, "ready")
+    if (resolved.kind === "ready") {
+      assert.strictEqual(resolved.target.runId, "run-1")
+    }
+
+    const identity = await workflowApprovalNoticeIdentity(
+      {
+        origin: "agent:local",
+        ownerId: "org:owner",
+        agentId: "agent-1",
+        scope: "workflow",
+        workflowId: "wf-1",
+        runId: "run-1",
+        versionId: "v1",
+      },
+      "proposal-1",
+    )
+    assert.isString(identity.id)
+    assert.isString(identity.bindingHash)
   })
 })

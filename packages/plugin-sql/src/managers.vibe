@@ -58,6 +58,7 @@ function wrapPgliteTx(tx: Transaction): SqlExecutor {
 
 export class PGliteClientManager implements SqlExecutor {
   private client: PGlite | null = null
+  private initializing: Promise<PGlite> | null = null
   private shuttingDown = false
   private readonly options: PGliteOptions
 
@@ -71,16 +72,25 @@ export class PGliteClientManager implements SqlExecutor {
 
   async initialize(): Promise<PGlite> {
     if (this.client) return this.client
+    if (this.initializing) return this.initializing
     const dataDir = this.options.dataDir ?? "memory://"
     const isMemory = dataDir === "memory://"
     const startParams = isMemory ? buildMemoryStartParams() : this.options.startParams
-    this.client = await PGlite.create({
+    const pending = PGlite.create({
       ...this.options,
       dataDir,
       extensions: { vector, ...(this.options.extensions ?? {}) },
       ...(startParams ? { startParams } : {}),
     })
-    return this.client
+      .then((created) => {
+        this.client = created
+        return created
+      })
+      .finally(() => {
+        if (this.initializing === pending) this.initializing = null
+      })
+    this.initializing = pending
+    return pending
   }
 
   getConnection(): PGlite | null {

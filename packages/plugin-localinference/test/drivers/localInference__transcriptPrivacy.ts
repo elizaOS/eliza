@@ -61,4 +61,4 @@ export const driver: Driver & AsyncDisposable = {
   },
 };
 
-export const options: Options = { keys: ["a", "b"], walks: 20, steps: 20 };
+export const options: Options = { keys: ["a", "b"], steps: 20 };

@@ -1,7 +1,8 @@
 // spec/nativeLocation/index.md, "Story: Use a fresh device location and stop updates when I close the view"
 import { assert, describe, it } from "@effect/vitest"
-import type { LocationClient } from "@elizaos/os-bridges"
+import type { LocationClient, LocationResult } from "@elizaos/os-bridges"
 import {
+  Location,
   LocationWeb,
   createLocationWatchHandle,
   haversineDistanceMeters,
@@ -17,43 +18,79 @@ module node {
       return error
     }
   }
+
+  export function withNavigatorPermissions<T>(
+    state: "granted" | "denied" | "prompt" | "throw",
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const host = globalThis as unknown as Record<string, unknown>
+    const prevNav = host.navigator
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        permissions: {
+          query: () => state === "throw" ? Promise.reject(new Error("unsupported")) : Promise.resolve({ state }),
+        },
+      },
+    })
+    return fn().finally(() => {
+      if (prevNav === undefined) delete host.navigator
+      else Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav })
+    })
+  }
 }
-import { captureRejection } from node
+import { captureRejection, withNavigatorPermissions } from node
 
 describe("Native location (spec/nativeLocation/index.md, \"Story: Use a fresh device location and stop updates when I close the view\")", () => {
-  it("Enforces fresh/cached fix bounds, haversine distance, LocationWeb geolocation fallback, and watch lifecycle (spec/nativeLocation/index.md, \"A fix is usable only when coordinates, accuracy and age fall within the request\")", async () => {
+  it("Enforces fresh/cached fix bounds, permission grants, full watch coordinates, permissions API, and watch lifecycle (spec/nativeLocation/index.md, \"A fix is usable only when coordinates, accuracy and age fall within the request\")", async () => {
     const now = Date.now()
-    const freshClient = {
+    const makeClient = (opts: {
+      readonly source: "fresh" | "cached"
+      readonly ageMs: number
+      readonly location: "granted" | "denied" | "prompt"
+      readonly accuracy?: "precise" | "approximate" | "none"
+    }): LocationClient => ({
       getCurrentPosition: async () => ({
         kind: "fix" as const,
-        source: "fresh" as const,
-        coords: { latitude: 40.7128, longitude: -74.006, accuracy: 12, timestamp: now - 50 },
+        source: opts.source,
+        coords: { latitude: 40.7128, longitude: -74.006, accuracy: 12, timestamp: now - opts.ageMs },
         precise: true,
       }),
-      checkPermissions: async () => ({ location: "granted" as const, coarseLocation: "granted" as const }),
-    } as unknown as LocationClient
-    const reading = await runPromise(readCurrentDeviceLocation(freshClient))
-    assert.strictEqual(reading.kind, "fix")
+      checkPermissions: async () => ({
+        location: opts.location,
+        ...(opts.accuracy ? { accuracy: opts.accuracy } : {}),
+      }),
+    } as unknown as LocationClient)
 
-    const staleCachedClient = {
-      getCurrentPosition: async () => ({
-        kind: "fix" as const,
-        source: "cached" as const,
-        coords: { latitude: 40.7128, longitude: -74.006, accuracy: 12, timestamp: now - 5000 },
-        precise: true,
-      }),
-      checkPermissions: async () => ({ location: "granted" as const, coarseLocation: "granted" as const }),
-    } as unknown as LocationClient
-    assert.isDefined(await captureRejection(() => runPromise(readCurrentDeviceLocation(staleCachedClient, { maxAge: 0 }))))
+    const preciseReading = await runPromise(readCurrentDeviceLocation(makeClient({ source: "fresh", ageMs: 50, location: "granted", accuracy: "precise" })))
+    assert.strictEqual(preciseReading.kind, "fix")
+    if (preciseReading.kind === "fix") assert.strictEqual(preciseReading.precise, true)
+
+    const approxReading = await runPromise(readCurrentDeviceLocation(makeClient({ source: "fresh", ageMs: 50, location: "granted", accuracy: "approximate" })))
+    assert.strictEqual(approxReading.kind, "fix")
+    if (approxReading.kind === "fix") assert.strictEqual(approxReading.precise, false)
+
+    assert.isDefined(await captureRejection(() => runPromise(readCurrentDeviceLocation(makeClient({ source: "fresh", ageMs: 50, location: "denied" })))))
+    assert.isDefined(await captureRejection(() => runPromise(readCurrentDeviceLocation(makeClient({ source: "cached", ageMs: 5000, location: "granted", accuracy: "precise" }), { maxAge: 0 }))))
 
     assert.isAbove(haversineDistanceMeters(40.7128, -74.006, 34.0522, -118.2437), 3_900_000)
 
     const cleared: number[] = []
     const makePos = (latitude: number, longitude: number, timestamp: number) => ({
-      coords: { latitude, longitude, accuracy: 5, altitude: null, altitudeAccuracy: null, heading: null, speed: null, toJSON: () => ({}) },
+      coords: {
+        latitude,
+        longitude,
+        accuracy: 5,
+        altitude: 42.5,
+        altitudeAccuracy: 3,
+        heading: 180,
+        speed: 4.2,
+        toJSON: () => ({}),
+      },
       timestamp,
       toJSON: () => ({}),
     } as GeolocationPosition)
+
     const fakeGeo = {
       getCurrentPosition: (ok: (pos: GeolocationPosition) => void) => {
         ok(makePos(37.7749, -122.4194, now))
@@ -69,22 +106,69 @@ describe("Native location (spec/nativeLocation/index.md, \"Story: Use a fresh de
       clearWatch: (id: number) => cleared.push(id),
     } as unknown as Geolocation
 
-    const web = new LocationWeb(fakeGeo)
-    const fixes: number[] = []
-    const errors: string[] = []
-    const listener = await web.addListener("locationChange", (res) => fixes.push(res.coords.latitude))
-    const errListener = await web.addListener("error", (err) => errors.push(err.code))
-    const pos = await web.getCurrentPosition({ accuracy: "high" })
-    assert.strictEqual(pos.coords.latitude, 37.7749)
-    const { watchId } = await web.watchPosition({ minInterval: 1000, minDistance: 100 })
-    const blankErr = await captureRejection(() => web.clearWatch({ watchId: "   " }))
-    assert.include((blankErr as Error)?.message, "Missing watchId")
-    await web.clearWatch({ watchId })
-    await listener.remove()
-    await errListener.remove()
-    assert.deepStrictEqual(cleared, [42])
-    assert.deepStrictEqual(fixes, [37.7749, 37.79])
-    assert.deepStrictEqual(errors, ["TIMEOUT"])
+    await withNavigatorPermissions("granted", async () => {
+      const web = new LocationWeb(fakeGeo)
+      assert.deepStrictEqual(await web.checkPermissions(), { location: "granted" })
+      assert.deepStrictEqual(await web.requestPermissions(), { location: "granted" })
+      assert.deepStrictEqual(await Location.checkPermissions(), { location: "granted" })
+
+      assert.isDefined(await captureRejection(() => web.getCurrentPosition({ maxAge: -1 })))
+      assert.isDefined(await captureRejection(() => web.getCurrentPosition({ timeout: 0 })))
+      assert.isDefined(await captureRejection(() => web.watchPosition({ minDistance: -1 })))
+      assert.isDefined(await captureRejection(() => web.watchPosition({ minInterval: -1 })))
+
+      const fixes: LocationResult[] = []
+      const errors: string[] = []
+      await web.addListener("locationChange", (res) => fixes.push(res))
+      await web.addListener("error", (err) => errors.push(err.code))
+
+      const pos = await web.getCurrentPosition({ accuracy: "high" })
+      assert.strictEqual(pos.coords.latitude, 37.7749)
+      assert.strictEqual(pos.coords.altitude, 42.5)
+
+      const { watchId } = await web.watchPosition({ minInterval: 1000, minDistance: 100 })
+      assert.strictEqual(web.getWatchSpecState().watching, true)
+      assert.strictEqual(web.getWatchSpecState().watchId, watchId)
+      const blankErr = await captureRejection(() => web.clearWatch({ watchId: "   " }))
+      assert.include((blankErr as Error)?.message, "Missing watchId")
+      await web.clearWatch({ watchId })
+      assert.strictEqual(web.getWatchSpecState().watching, false)
+      await web.removeAllListeners()
+
+      assert.deepStrictEqual(cleared, [42])
+      assert.deepStrictEqual(fixes.map((f) => f.coords.latitude), [37.7749, 37.79])
+      assert.strictEqual(fixes[0]?.coords.altitude, 42.5)
+      assert.strictEqual(fixes[0]?.coords.altitudeAccuracy, 3)
+      assert.strictEqual(fixes[0]?.coords.speed, 4.2)
+      assert.strictEqual(fixes[0]?.coords.heading, 180)
+      assert.deepStrictEqual(errors, ["TIMEOUT"])
+    })
+
+    await withNavigatorPermissions("denied", async () => {
+      const deniedGeo = {
+        getCurrentPosition: (_ok: unknown, fail?: (err: GeolocationPositionError) => void) => {
+          fail?.({ code: 1, message: "denied", PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 } as GeolocationPositionError)
+        },
+        watchPosition: () => 1,
+        clearWatch: () => {},
+      } as unknown as Geolocation
+      const deniedWeb = new LocationWeb(deniedGeo)
+      assert.deepStrictEqual(await deniedWeb.checkPermissions(), { location: "denied" })
+      assert.deepStrictEqual(await deniedWeb.requestPermissions(), { location: "denied" })
+    })
+
+    await withNavigatorPermissions("throw", async () => {
+      const timeoutGeo = {
+        getCurrentPosition: (_ok: unknown, fail?: (err: GeolocationPositionError) => void) => {
+          fail?.({ code: 3, message: "timeout", PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 } as GeolocationPositionError)
+        },
+        watchPosition: () => 1,
+        clearWatch: () => {},
+      } as unknown as Geolocation
+      const promptWeb = new LocationWeb(timeoutGeo)
+      assert.deepStrictEqual(await promptWeb.checkPermissions(), { location: "prompt" })
+      assert.deepStrictEqual(await promptWeb.requestPermissions(), { location: "prompt" })
+    })
 
     const handle = createLocationWatchHandle()
     assert.strictEqual(await handle.dispatch({ type: "registerWatch", watchId: "w1", grant: "PreciseLocation" }), "accepted")

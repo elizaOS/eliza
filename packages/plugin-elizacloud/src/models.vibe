@@ -45,8 +45,70 @@ import {
 import { isOpenAiVoiceAlias } from "./voice-catalog.vibe"
 
 module node {
+  import { lookup } from "node:dns/promises"
+  import { isIP } from "node:net"
   import type { IAgentRuntime } from "@elizaos/core"
   import { getEncoding, getEncodingNameForModel, type TiktokenEncoding, type TiktokenModel } from "js-tiktoken"
+
+  const MAX_MEDIA_DOWNLOAD_BYTES = 25 * 1024 * 1024
+  const MEDIA_DOWNLOAD_TIMEOUT_MS = 30_000
+  const BLOCKED_MEDIA_HOSTS = new Set(["localhost", "localhost.localdomain", "metadata.google.internal", "metadata.goog", "instance-data"])
+
+  function isPrivateIpv4(ip: string): boolean {
+    const parts = ip.split(".").map((segment) => Number(segment))
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true
+    const [a, b] = parts
+    if (a === 0 || a === 10 || a === 127) return true
+    if (a === 100 && b >= 64 && b <= 127) return true
+    if (a === 169 && b === 254) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    if (a === 198 && (b === 18 || b === 19)) return true
+    return a >= 224
+  }
+
+  function isPrivateOrBlockedIp(rawIp: string): boolean {
+    const lower = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, "")
+    const mappedV4 = lower.startsWith("::ffff:") ? lower.slice(7) : lower
+    const family = isIP(mappedV4)
+    if (family === 4) return isPrivateIpv4(mappedV4)
+    if (isIP(lower) !== 6) return true
+    if (lower === "::" || lower === "::1") return true
+    if (lower.startsWith("fc") || lower.startsWith("fd")) return true
+    return lower.startsWith("fe8") || lower.startsWith("fe9") || lower.startsWith("fea") || lower.startsWith("feb")
+  }
+
+  async function assertPublicMediaUrl(rawUrl: string): Promise<string> {
+    let parsed: URL
+    try {
+      parsed = new URL(rawUrl)
+    } catch {
+      throw new Error("Invalid media URL.")
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      throw new Error(`Unsupported media URL protocol: ${parsed.protocol}`)
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error("Media URL must not embed credentials.")
+    }
+    const hostname = parsed.hostname.toLowerCase().replace(/\.$/, "")
+    if (!hostname || BLOCKED_MEDIA_HOSTS.has(hostname) || hostname.endsWith(".local") || hostname.endsWith(".internal") || hostname.endsWith(".localhost")) {
+      throw new Error(`Blocked media host: ${hostname}`)
+    }
+    const bareHost = hostname.replace(/^\[|\]$/g, "")
+    if (isIP(bareHost) !== 0) {
+      if (isPrivateOrBlockedIp(bareHost)) throw new Error(`Blocked private media IP: ${bareHost}`)
+      return parsed.toString()
+    }
+    const resolved = await lookup(bareHost, { all: true, verbatim: true })
+    if (resolved.length === 0) throw new Error(`Could not resolve media host: ${bareHost}`)
+    for (const entry of resolved) {
+      if (isPrivateOrBlockedIp(entry.address)) {
+        throw new Error(`Media host resolved to private IP: ${entry.address}`)
+      }
+    }
+    return parsed.toString()
+  }
 
   const encodings = new Map<TiktokenEncoding, ReturnType<typeof getEncoding>>()
 
@@ -74,9 +136,43 @@ module node {
   }
 
   export async function fetchUrlBytes(url: string, signal?: AbortSignal): Promise<Uint8Array> {
-    const response = await globalThis.fetch(url, { redirect: "error", signal })
+    const safeUrl = await assertPublicMediaUrl(url)
+    const timeoutSignal = AbortSignal.timeout(MEDIA_DOWNLOAD_TIMEOUT_MS)
+    const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
+    const response = await globalThis.fetch(safeUrl, { redirect: "error", signal: combinedSignal })
     if (!response.ok) throw new Error(`Media download returned HTTP ${response.status}`)
-    return new Uint8Array(await response.arrayBuffer())
+    const declaredLength = Number(response.headers.get("content-length") ?? "0")
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_MEDIA_DOWNLOAD_BYTES) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new Error(`Media download exceeds ${MAX_MEDIA_DOWNLOAD_BYTES} byte limit`)
+    }
+    if (!response.body) {
+      const buf = new Uint8Array(await response.arrayBuffer())
+      if (buf.byteLength > MAX_MEDIA_DOWNLOAD_BYTES) {
+        throw new Error(`Media download exceeds ${MAX_MEDIA_DOWNLOAD_BYTES} byte limit`)
+      }
+      return buf
+    }
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > MAX_MEDIA_DOWNLOAD_BYTES) {
+        await reader.cancel().catch(() => undefined)
+        throw new Error(`Media download exceeds ${MAX_MEDIA_DOWNLOAD_BYTES} byte limit`)
+      }
+      chunks.push(value)
+    }
+    const combined = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      combined.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return combined
   }
 
   /** @throws {never} */
@@ -91,7 +187,7 @@ module node {
 
   interface PendingEmbedding {
     readonly controller: AbortController
-    readonly promise: Promise<number[][]>
+    promise: Promise<number[][]>
     consumers: number
     settled: boolean
   }
@@ -117,13 +213,15 @@ module node {
         controller,
         consumers: 0,
         settled: false,
-        promise: Promise.resolve().then(() => execute(controller.signal)),
+        promise: Promise.resolve([]),
       }
-      const tracked = created.promise.finally(() => {
-        created.settled = true
-        if (byKey?.get(key) === created) byKey.delete(key)
-      })
-      entry = { ...created, promise: tracked }
+      created.promise = Promise.resolve()
+        .then(() => execute(controller.signal))
+        .finally(() => {
+          created.settled = true
+          if (byKey?.get(key) === created) byKey.delete(key)
+        })
+      entry = created
       byKey.set(key, entry)
     }
     const active = entry
@@ -289,8 +387,8 @@ effect function streamChatResponse(response: Response) {
         try Queue.offer(queue, delta)
       }
     }
-    if (!done || reason !== "stop") {
-      throw new CloudApiFailure({ status: 502, code: "stream_incomplete", reason: "Eliza Cloud event stream ended before stop.", retryable: false })
+    if (!done || (reason !== "stop" && reason !== "length" && reason !== "tool_calls")) {
+      throw new CloudApiFailure({ status: 502, code: "stream_incomplete", reason: "Eliza Cloud event stream ended before completion.", retryable: false })
     }
     return { text, reason, usage }
   }
@@ -369,7 +467,7 @@ function createTextSlotHandler(slot: ModelTypeName) {
     }, { signal: params.signal })
 
     const choice = decoded.choices[0]
-    if (choice.finish_reason !== "stop" && choice.finish_reason !== "tool_calls") {
+    if (choice.finish_reason !== "stop" && choice.finish_reason !== "tool_calls" && choice.finish_reason !== "length") {
       throw new CloudApiFailure({ status: 502, code: "incomplete_completion", reason: `Eliza Cloud ended with finish_reason=${choice.finish_reason}.`, retryable: false })
     }
     const text = choice.message.content ?? ""
@@ -397,12 +495,16 @@ function fallbackZeroVector(): number[] {
   return Array.from({ length: VECTOR_DIMS.XXL }, (_item, idx) => (idx === 0 ? 0.1 : 0))
 }
 
+function spreadObject(value: object): Record<string, unknown> {
+  return { ...value }
+}
+
 export async function handleBatchTextEmbedding(runtime: IAgentRuntime, params: BatchTextEmbeddingParams): Promise<number[][]> {
   const texts = params.texts
   if (texts.length === 0) return []
   const modelId = resolveSlotModel(runtime, ModelType.TEXT_EMBEDDING_BATCH).modelId
   const cacheKey = JSON.stringify([modelId, texts])
-  const extra = params as unknown as Record<string, unknown>
+  const extra = spreadObject(params)
   const outerSignal = extra.signal instanceof AbortSignal ? extra.signal : undefined
   return coalesceEmbeddingBatch(runtime, cacheKey, outerSignal, async (signal) => {
     const raw = await runPromise(cloudJsonFetch(runtime, {
@@ -486,7 +588,7 @@ export async function handleAudioGeneration(runtime: IAgentRuntime, params: Audi
   const raw = await runPromise(cloudJsonFetch(runtime, {
     method: "POST",
     path: "/api/v1/generate-music",
-    body: { model: modelId, ...(params as unknown as Record<string, unknown>) },
+    body: { model: modelId, ...spreadObject(params) },
   }))
   return asMediaRecord(raw)
 }
@@ -496,7 +598,7 @@ export async function handleVideoGeneration(runtime: IAgentRuntime, params: Vide
   const raw = await runPromise(cloudJsonFetch(runtime, {
     method: "POST",
     path: "/api/v1/generate-video",
-    body: { model: modelId, ...(params as unknown as Record<string, unknown>) },
+    body: { model: modelId, ...spreadObject(params) },
   }))
   return asMediaRecord(raw)
 }
@@ -511,7 +613,7 @@ export async function fetchTextToSpeech(runtime: IAgentRuntime, input: TextToSpe
     throw new CloudApiFailure({ status: 400, code: "empty_tts_text", reason: "TTS text must not be empty.", retryable: false })
   }
   const voice = params.voice?.trim() || getSetting(runtime, "ELIZAOS_CLOUD_TTS_VOICE") || DEFAULT_TTS_VOICE
-  const extra = params as unknown as Record<string, unknown>
+  const extra = spreadObject(params)
   const requestedModel = typeof extra.model === "string" ? extra.model.trim() : ""
   const model = requestedModel || resolveSlotModel(runtime, ModelType.TEXT_TO_SPEECH).modelId
   const path = isOpenAiVoiceAlias(voice) ? "/api/v1/audio/speech" : "/api/elevenlabs/tts"
@@ -530,7 +632,7 @@ export async function handleTextToSpeech(runtime: IAgentRuntime, input: TextToSp
   return fetchTextToSpeech(runtime, input)
 }
 
-export async function handleTranscription(runtime: IAgentRuntime, input: TranscriptionParams | Buffer | string): Promise<string> {
+export async function handleTranscription(runtime: IAgentRuntime, input: TranscriptionParams | Uint8Array | string): Promise<string> {
   if (!isCloudSttAvailable(runtime)) {
     throw new CloudSttUnavailableError({ reason: "Eliza Cloud STT is not available." })
   }
@@ -544,7 +646,7 @@ export async function handleTranscription(runtime: IAgentRuntime, input: Transcr
     audioBytes = input
   } else {
     promptText = input.prompt
-    const record = input as unknown as Record<string, unknown>
+    const record = spreadObject(input)
     language = typeof record.language === "string" ? record.language : undefined
     const inlineAudio = record.audio
     if (inlineAudio instanceof Uint8Array) {

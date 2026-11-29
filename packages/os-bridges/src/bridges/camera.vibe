@@ -50,12 +50,608 @@ import type {
 export type * from "./definitions/camera.ts"
 
 module capacitor {
-  import { Capacitor, registerPlugin } from "@capacitor/core"
-  import type { CameraPlugin } from "./definitions/camera.ts"
+  import { Capacitor, WebPlugin, registerPlugin, type PluginListenerHandle } from "@capacitor/core"
+  import type {
+    CameraAccessPermissionStatus,
+    CameraDevice,
+    CameraDirection,
+    CameraErrorEvent,
+    CameraFrameEvent,
+    CameraPermissionStatus,
+    CameraPlugin,
+    CameraPreviewOptions,
+    CameraPreviewResult,
+    CameraSettings,
+    CaptureModeOptions,
+    PhotoCaptureOptions,
+    PhotoResult,
+    VideoCaptureOptions,
+    VideoRecordingState,
+    VideoResult,
+  } from "./definitions/camera.ts"
+
+  type CameraEventData = CameraFrameEvent | CameraErrorEvent | VideoRecordingState
+
+  const VIDEO_MIME_TYPES = [
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm",
+    "video/mp4",
+  ]
+
+  function assertPositiveFinite(value: number, name: string): void {
+    if (!Number.isFinite(value) || value <= 0) {
+      throw new Error(`${name} must be a positive finite number`)
+    }
+  }
+
+  function assertRecordingOptions(options?: VideoCaptureOptions): void {
+    if (!options) return
+    if (options.quality !== undefined && !["low", "medium", "high", "highest"].includes(options.quality)) {
+      throw new Error("quality must be one of low, medium, high, or highest")
+    }
+    if (options.maxDuration !== undefined) assertPositiveFinite(options.maxDuration, "maxDuration")
+    if (options.maxFileSize !== undefined) assertPositiveFinite(options.maxFileSize, "maxFileSize")
+    if (options.bitrate !== undefined) assertPositiveFinite(options.bitrate, "bitrate")
+    if (options.frameRate !== undefined) assertPositiveFinite(options.frameRate, "frameRate")
+  }
+
+  function inferDirection(label: string): CameraDirection {
+    const lower = label.toLowerCase()
+    if (lower.includes("front") || lower.includes("facetime") || lower.includes("user")) return "front"
+    if (lower.includes("back") || lower.includes("rear") || lower.includes("environment")) return "back"
+    return "external"
+  }
+
+  function isPermissionDeniedError(error: unknown): boolean {
+    if (typeof error !== "object" || error === null) return false
+    const code = "code" in error ? error.code : undefined
+    const name = "name" in error ? error.name : undefined
+    return code === "CAMERA_PERMISSION_DENIED" || name === "NotAllowedError" || name === "PermissionDeniedError"
+  }
+
+  export class CameraWeb extends WebPlugin implements CameraPlugin {
+    private mediaStream: MediaStream | null = null
+    private videoElement: HTMLVideoElement | null = null
+    private previewElement: HTMLElement | null = null
+    private currentDeviceId: string | null = null
+    private mediaRecorder: MediaRecorder | null = null
+    private recordedChunks: Blob[] = []
+    private recordingAudioStream: MediaStream | null = null
+    private recordingStartTime = 0
+    private pendingStopReject: ((e: unknown) => void) | null = null
+    private stopPromise: Promise<VideoResult> | null = null
+    private stopClaimed = false
+    private completedRecording: VideoResult | null = null
+    private isRecording = false
+    private isStartingRecording = false
+    private currentSettings: CameraSettings = {
+      flash: "off",
+      zoom: 1,
+      focusMode: "continuous",
+      exposureMode: "continuous",
+      exposureCompensation: 0,
+      whiteBalance: "auto",
+    }
+    private pluginListeners: Array<{ eventName: string; callback: (event: CameraEventData) => void }> = []
+
+    private getMediaDevices(): MediaDevices {
+      if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+        throw this.unimplemented("Camera media devices API is not available")
+      }
+      return navigator.mediaDevices
+    }
+
+    async getDevices(): Promise<{ devices: CameraDevice[] }> {
+      const mediaDevices = this.getMediaDevices()
+      if (!mediaDevices.enumerateDevices) {
+        throw this.unimplemented("Camera device enumeration is not available")
+      }
+      const allDevices = await mediaDevices.enumerateDevices()
+      const videoDevices = allDevices.filter((device) => device.kind === "videoinput")
+      const devices: CameraDevice[] = videoDevices.map((device, index) => ({
+        deviceId: device.deviceId,
+        label: device.label || `Camera ${index + 1}`,
+        direction: inferDirection(device.label),
+        hasFlash: false,
+        hasZoom: false,
+        maxZoom: 1,
+        supportedResolutions: [],
+        supportedFrameRates: [],
+      }))
+      return { devices }
+    }
+
+    async startPreview(options: CameraPreviewOptions): Promise<CameraPreviewResult> {
+      if (!options?.element?.appendChild) {
+        throw new Error("Preview element is required")
+      }
+      if (options.resolution) {
+        assertPositiveFinite(options.resolution.width, "resolution.width")
+        assertPositiveFinite(options.resolution.height, "resolution.height")
+      }
+      if (options.frameRate !== undefined) {
+        assertPositiveFinite(options.frameRate, "frameRate")
+      }
+      await this.stopPreview()
+      const constraints: MediaStreamConstraints = {
+        video: {
+          deviceId: options.deviceId ? { exact: options.deviceId } : undefined,
+          facingMode: options.direction === "front" ? "user" : options.direction === "external" ? undefined : "environment",
+          width: options.resolution?.width ? { ideal: options.resolution.width } : { ideal: 1920 },
+          height: options.resolution?.height ? { ideal: options.resolution.height } : { ideal: 1080 },
+          frameRate: options.frameRate ? { ideal: options.frameRate } : { ideal: 30 },
+        },
+        audio: false,
+      }
+      this.mediaStream = await this.getMediaDevices().getUserMedia(constraints)
+      this.previewElement = options.element
+      this.videoElement = document.createElement("video")
+      this.videoElement.srcObject = this.mediaStream
+      this.videoElement.autoplay = true
+      this.videoElement.playsInline = true
+      this.videoElement.muted = true
+      this.videoElement.style.width = "100%"
+      this.videoElement.style.height = "100%"
+      this.videoElement.style.objectFit = "cover"
+      const mirror = options.mirror ?? options.direction === "front"
+      if (mirror) {
+        this.videoElement.style.transform = "scaleX(-1)"
+      }
+      this.previewElement.appendChild(this.videoElement)
+      await this.videoElement.play()
+      const track = this.mediaStream.getVideoTracks()[0]
+      const settings = track?.getSettings() ?? {}
+      this.currentDeviceId = settings.deviceId || options.deviceId || ""
+      return {
+        width: settings.width || options.resolution?.width || 1920,
+        height: settings.height || options.resolution?.height || 1080,
+        deviceId: this.currentDeviceId,
+        minZoom: 1,
+        maxZoom: 1,
+        zoom: this.currentSettings.zoom,
+        hasFlash: false,
+        flash: "off",
+      }
+    }
+
+    async stopPreview(): Promise<void> {
+      if (this.isRecording || this.stopPromise) {
+        try {
+          await (this.stopPromise ?? this.beginStop(false))
+        } catch {
+          this.finalizeRecordingTeardown()
+        }
+      }
+      if (this.mediaStream) {
+        this.mediaStream.getTracks().forEach((track) => {
+          track.stop()
+        })
+        this.mediaStream = null
+      }
+      this.discardCompletedRecording()
+      this.releaseRecordingAudio()
+      if (this.videoElement) {
+        if (this.previewElement?.contains(this.videoElement)) {
+          this.previewElement.removeChild(this.videoElement)
+        }
+        this.videoElement = null
+      }
+      this.previewElement = null
+      this.currentDeviceId = null
+    }
+
+    async setCaptureMode(_options: CaptureModeOptions): Promise<void> {
+      if (!this.mediaStream) {
+        throw new Error("Preview not started")
+      }
+    }
+
+    async switchCamera(options: { direction: Exclude<CameraDirection, "external"> }): Promise<CameraPreviewResult> {
+      if (!this.previewElement) {
+        throw new Error("Preview not started")
+      }
+      return this.startPreview({
+        element: this.previewElement,
+        direction: options.direction,
+        mirror: options.direction === "front",
+      })
+    }
+
+    async capturePhoto(options?: PhotoCaptureOptions): Promise<PhotoResult> {
+      if (!this.videoElement || !this.mediaStream) {
+        throw new Error("Preview not started")
+      }
+      const track = this.mediaStream.getVideoTracks()[0]
+      const settings = track?.getSettings() ?? {}
+      const videoWidth = settings.width || this.videoElement.videoWidth
+      const videoHeight = settings.height || this.videoElement.videoHeight
+      assertPositiveFinite(videoWidth, "videoWidth")
+      assertPositiveFinite(videoHeight, "videoHeight")
+      const targetWidth = options?.width || videoWidth
+      const targetHeight = options?.height || videoHeight
+      assertPositiveFinite(targetWidth, "width")
+      assertPositiveFinite(targetHeight, "height")
+      if (options?.quality !== undefined && (!Number.isFinite(options.quality) || options.quality < 0 || options.quality > 100)) {
+        throw new Error("quality must be a finite number between 0 and 100")
+      }
+      const canvas = document.createElement("canvas")
+      canvas.width = targetWidth
+      canvas.height = targetHeight
+      const ctx = canvas.getContext("2d")
+      if (!ctx) {
+        throw new Error("Failed to get canvas context")
+      }
+      const scale = Math.max(targetWidth / videoWidth, targetHeight / videoHeight)
+      const drawWidth = videoWidth * scale
+      const drawHeight = videoHeight * scale
+      ctx.drawImage(this.videoElement, (targetWidth - drawWidth) / 2, (targetHeight - drawHeight) / 2, drawWidth, drawHeight)
+      const quality = (options?.quality ?? 90) / 100
+      const format = options?.format || "jpeg"
+      const mimeType = format === "png" ? "image/png" : format === "webp" ? "image/webp" : "image/jpeg"
+      const dataUrl = canvas.toDataURL(mimeType, quality)
+      const base64 = dataUrl.split(",")[1]
+      if (!base64) {
+        throw new Error("Failed to encode captured photo")
+      }
+      return { base64, format, width: targetWidth, height: targetHeight }
+    }
+
+    async startRecording(options?: VideoCaptureOptions): Promise<void> {
+      if (!this.mediaStream) {
+        throw new Error("Preview not started")
+      }
+      if (this.isRecording || this.isStartingRecording || this.stopPromise) {
+        throw new Error("Recording already in progress")
+      }
+      assertRecordingOptions(options)
+      this.discardCompletedRecording()
+      this.isStartingRecording = true
+      let acquiredAudioStream: MediaStream | null = null
+      try {
+        let streamToRecord = this.mediaStream
+        if (options?.audio !== false) {
+          acquiredAudioStream = await this.getMediaDevices().getUserMedia({ audio: true })
+          if (!this.mediaStream) {
+            throw new Error("Preview stopped before recording could start")
+          }
+          streamToRecord = new MediaStream([
+            ...this.mediaStream.getVideoTracks(),
+            ...acquiredAudioStream.getAudioTracks(),
+          ])
+        }
+        const mimeType = typeof MediaRecorder !== "undefined"
+          ? VIDEO_MIME_TYPES.find((candidate) => MediaRecorder.isTypeSupported(candidate)) ?? null
+          : null
+        if (!mimeType) throw new Error("No supported video mime type found")
+        const recorderOptions: MediaRecorderOptions = { mimeType }
+        if (options?.bitrate) {
+          recorderOptions.videoBitsPerSecond = options.bitrate
+        }
+        this.recordedChunks = []
+        const recorder = new MediaRecorder(streamToRecord, recorderOptions)
+        recorder.ondataavailable = (event) => {
+          if (event.data.size > 0) {
+            this.recordedChunks.push(event.data)
+          }
+          if (!this.isRecording || this.stopPromise) return
+          const duration = (Date.now() - this.recordingStartTime) / 1000
+          const fileSize = this.recordedChunks.reduce((acc, chunk) => acc + chunk.size, 0)
+          this.emitCameraEvent("recordingState", { isRecording: true, duration, fileSize })
+          const overLimit = (options?.maxDuration !== undefined && duration >= options.maxDuration)
+            || (options?.maxFileSize !== undefined && fileSize >= options.maxFileSize)
+          if (overLimit) {
+            void this.beginStop(false).catch(() => undefined)
+          }
+        }
+        recorder.onerror = (event) => {
+          this.pendingStopReject?.(new Error("Recording aborted by recorder error"))
+          this.pendingStopReject = null
+          this.finalizeRecordingTeardown()
+          const detail = "message" in event && typeof event.message === "string" && event.message ? event.message : "Unknown error"
+          this.emitCameraEvent("error", { code: "RECORDING_ERROR", message: `Recording error: ${detail}` })
+        }
+        recorder.start(1000)
+        this.mediaRecorder = recorder
+        this.recordingAudioStream = acquiredAudioStream
+        acquiredAudioStream = null
+        this.recordingStartTime = Date.now()
+        this.isRecording = true
+      } catch (err) {
+        if (acquiredAudioStream) {
+          acquiredAudioStream.getTracks().forEach((track) => {
+            track.stop()
+          })
+        }
+        throw err
+      } finally {
+        this.isStartingRecording = false
+      }
+      this.emitCameraEvent("recordingState", { isRecording: true, duration: 0, fileSize: 0 })
+    }
+
+    async stopRecording(): Promise<VideoResult> {
+      const completed = this.completedRecording
+      if (completed) {
+        this.completedRecording = null
+        return completed
+      }
+      if (this.stopPromise) {
+        this.stopClaimed = true
+        return this.stopPromise
+      }
+      if (!this.isRecording || !this.mediaRecorder) {
+        throw new Error("Not recording")
+      }
+      return this.beginStop(true)
+    }
+
+    private beginStop(claimed: boolean): Promise<VideoResult> {
+      this.stopClaimed = claimed
+      const stop = this.stopRecorder().then((video) => {
+        if (!this.stopClaimed) this.completedRecording = video
+        return video
+      })
+      this.stopPromise = stop
+      const clear = () => {
+        if (this.stopPromise === stop) this.stopPromise = null
+      }
+      stop.then(clear, clear)
+      return stop
+    }
+
+    private discardCompletedRecording(): void {
+      if (!this.completedRecording) return
+      URL.revokeObjectURL(this.completedRecording.path)
+      this.completedRecording = null
+    }
+
+    private stopRecorder(): Promise<VideoResult> {
+      return new Promise((resolve, reject) => {
+        const recorder = this.mediaRecorder
+        if (!recorder) {
+          reject(new Error("MediaRecorder not initialized"))
+          return
+        }
+        const duration = (Date.now() - this.recordingStartTime) / 1000
+        recorder.onstop = () => {
+          this.pendingStopReject = null
+          const mimeType = recorder.mimeType || "video/webm"
+          this.finalizeRecordingTeardown()
+          const blob = new Blob(this.recordedChunks, { type: mimeType })
+          const url = URL.createObjectURL(blob)
+          const video = document.createElement("video")
+          video.src = url
+          video.onloadedmetadata = () => {
+            resolve({ path: url, duration, width: video.videoWidth, height: video.videoHeight, fileSize: blob.size, mimeType })
+          }
+          video.onerror = () => {
+            resolve({ path: url, duration, width: 0, height: 0, fileSize: blob.size, mimeType })
+          }
+          this.emitCameraEvent("recordingState", { isRecording: false, duration, fileSize: blob.size })
+        }
+        try {
+          this.pendingStopReject = reject
+          recorder.stop()
+        } catch (err) {
+          this.pendingStopReject = null
+          this.finalizeRecordingTeardown()
+          reject(err)
+        }
+      })
+    }
+
+    private finalizeRecordingTeardown(): void {
+      this.isRecording = false
+      this.mediaRecorder = null
+      this.releaseRecordingAudio()
+    }
+
+    private releaseRecordingAudio(): void {
+      if (this.recordingAudioStream) {
+        this.recordingAudioStream.getTracks().forEach((track) => {
+          track.stop()
+        })
+        this.recordingAudioStream = null
+      }
+    }
+
+    async getRecordingState(): Promise<VideoRecordingState> {
+      const duration = this.isRecording ? (Date.now() - this.recordingStartTime) / 1000 : 0
+      const fileSize = this.recordedChunks.reduce((acc, chunk) => acc + chunk.size, 0)
+      return { isRecording: this.isRecording, duration, fileSize }
+    }
+
+    async getSettings(): Promise<{ settings: CameraSettings }> {
+      return { settings: { ...this.currentSettings } }
+    }
+
+    async setSettings(options: { settings: Partial<CameraSettings> }): Promise<void> {
+      if (!options?.settings || typeof options.settings !== "object") {
+        throw new Error("settings object is required")
+      }
+      if (options.settings.zoom !== undefined) {
+        this.assertValidZoom(options.settings.zoom)
+      }
+      this.currentSettings = { ...this.currentSettings, ...options.settings }
+      if (this.mediaStream && options.settings.zoom !== undefined) {
+        await this.applyZoom(options.settings.zoom)
+      }
+    }
+
+    async setZoom(options: { zoom: number }): Promise<void> {
+      this.assertValidZoom(options?.zoom)
+      await this.applyZoom(options.zoom)
+      this.currentSettings.zoom = options.zoom
+    }
+
+    private assertValidZoom(zoom: unknown): asserts zoom is number {
+      if (typeof zoom !== "number" || !Number.isFinite(zoom) || zoom <= 0) {
+        throw new Error(`Invalid zoom value: ${String(zoom)}. Must be a positive finite number.`)
+      }
+    }
+
+    private async applyZoom(zoom: number): Promise<void> {
+      if (!this.mediaStream) return
+      const track = this.mediaStream.getVideoTracks()[0]
+      if (!track) return
+      const capabilities = track.getCapabilities ? track.getCapabilities() : {}
+      const caps = capabilities as MediaTrackCapabilities & { zoom?: { min: number; max: number } }
+      if (caps.zoom) {
+        const clampedZoom = Math.max(caps.zoom.min, Math.min(caps.zoom.max, zoom))
+        await track.applyConstraints({ advanced: [{ zoom: clampedZoom } as MediaTrackConstraintSet] })
+      }
+    }
+
+    async setFocusPoint(options: { x: number; y: number }): Promise<void> {
+      if (!this.mediaStream) throw new Error("Preview not started")
+      this.assertNormalizedPoint(options, "focus point")
+      const track = this.mediaStream.getVideoTracks()[0]
+      if (!track) throw new Error("No video track available")
+      const caps = (track.getCapabilities ? track.getCapabilities() : {}) as MediaTrackCapabilities & { focusMode?: string[] }
+      if (!caps.focusMode?.includes("manual")) {
+        throw new Error("Manual focus not supported by this camera")
+      }
+      try {
+        await track.applyConstraints({
+          advanced: [{ focusMode: "manual", pointsOfInterest: [{ x: options.x, y: options.y }] } as MediaTrackConstraintSet],
+        })
+      } catch (e) {
+        throw new Error(`Failed to set focus point: ${e instanceof Error ? e.message : "unknown error"}`, { cause: e })
+      }
+    }
+
+    async setExposurePoint(options: { x: number; y: number }): Promise<void> {
+      if (!this.mediaStream) throw new Error("Preview not started")
+      this.assertNormalizedPoint(options, "exposure point")
+      const track = this.mediaStream.getVideoTracks()[0]
+      if (!track) throw new Error("No video track available")
+      const caps = (track.getCapabilities ? track.getCapabilities() : {}) as MediaTrackCapabilities & { exposureMode?: string[] }
+      if (!caps.exposureMode?.includes("manual")) {
+        throw new Error("Manual exposure not supported by this camera")
+      }
+      try {
+        await track.applyConstraints({
+          advanced: [{ exposureMode: "manual", pointsOfInterest: [{ x: options.x, y: options.y }] } as MediaTrackConstraintSet],
+        })
+      } catch (e) {
+        throw new Error(`Failed to set exposure point: ${e instanceof Error ? e.message : "unknown error"}`, { cause: e })
+      }
+    }
+
+    private assertNormalizedPoint(options: { x: number; y: number }, name: string): void {
+      if (!Number.isFinite(options?.x) || !Number.isFinite(options?.y) || options.x < 0 || options.x > 1 || options.y < 0 || options.y > 1) {
+        throw new Error(`${name} must use finite x/y values between 0 and 1`)
+      }
+    }
+
+    async checkCameraPermission(): Promise<CameraAccessPermissionStatus> {
+      try {
+        const permission = await navigator.permissions.query({ name: "camera" as PermissionName })
+        return { camera: permission.state }
+      } catch {
+        return { camera: "prompt" }
+      }
+    }
+
+    async requestCameraPermission(): Promise<CameraAccessPermissionStatus> {
+      try {
+        const stream = await this.getMediaDevices().getUserMedia({ video: true, audio: false })
+        stream.getTracks().forEach((track) => {
+          track.stop()
+        })
+        return { camera: "granted" }
+      } catch (error) {
+        if (isPermissionDeniedError(error)) return { camera: "denied" }
+        throw error
+      }
+    }
+
+    async checkPermissions(): Promise<CameraPermissionStatus> {
+      let cameraStatus: "granted" | "denied" | "prompt"
+      let microphoneStatus: "granted" | "denied" | "prompt"
+      try {
+        const cameraResult = await navigator.permissions.query({ name: "camera" as PermissionName })
+        cameraStatus = cameraResult.state
+      } catch {
+        cameraStatus = "prompt"
+      }
+      try {
+        const micResult = await navigator.permissions.query({ name: "microphone" as PermissionName })
+        microphoneStatus = micResult.state
+      } catch {
+        microphoneStatus = "prompt"
+      }
+      return { camera: cameraStatus, microphone: microphoneStatus, photos: cameraStatus }
+    }
+
+    async requestPermissions(): Promise<CameraPermissionStatus> {
+      let cameraStatus: "granted" | "denied" | "prompt"
+      let microphoneStatus: "granted" | "denied" | "prompt"
+      const mediaDevices = this.getMediaDevices()
+      try {
+        const stream = await mediaDevices.getUserMedia({ video: true, audio: true })
+        stream.getTracks().forEach((track) => {
+          track.stop()
+        })
+        cameraStatus = "granted"
+        microphoneStatus = "granted"
+      } catch {
+        try {
+          const videoStream = await mediaDevices.getUserMedia({ video: true })
+          videoStream.getTracks().forEach((track) => {
+            track.stop()
+          })
+          cameraStatus = "granted"
+        } catch {
+          cameraStatus = "denied"
+        }
+        try {
+          const audioStream = await mediaDevices.getUserMedia({ audio: true })
+          audioStream.getTracks().forEach((track) => {
+            track.stop()
+          })
+          microphoneStatus = "granted"
+        } catch {
+          microphoneStatus = "denied"
+        }
+      }
+      return { camera: cameraStatus, microphone: microphoneStatus, photos: cameraStatus }
+    }
+
+    override async addListener(eventName: "frame", listenerFunc: (event: CameraFrameEvent) => void): Promise<PluginListenerHandle>
+    override async addListener(eventName: "error", listenerFunc: (event: CameraErrorEvent) => void): Promise<PluginListenerHandle>
+    override async addListener(eventName: "recordingState", listenerFunc: (event: VideoRecordingState) => void): Promise<PluginListenerHandle>
+    override async addListener(
+      eventName: string,
+      listenerFunc: (event: never) => void,
+    ): Promise<PluginListenerHandle> {
+      const entry = { eventName, callback: listenerFunc as (event: CameraEventData) => void }
+      this.pluginListeners.push(entry)
+      return {
+        remove: async () => {
+          const index = this.pluginListeners.indexOf(entry)
+          if (index >= 0) this.pluginListeners.splice(index, 1)
+        },
+      }
+    }
+
+    override async removeAllListeners(): Promise<void> {
+      this.pluginListeners = []
+    }
+
+    private emitCameraEvent(eventName: string, data: CameraEventData): void {
+      this.pluginListeners.filter((listener) => listener.eventName === eventName).forEach((listener) => {
+        listener.callback(data)
+      })
+    }
+  }
 
   /** @throws {never} */
   export function cameraPlugin(name = "ElizaCamera"): CameraPlugin {
-    return registerPlugin<CameraPlugin>(name)
+    return registerPlugin<CameraPlugin>(name, {
+      web: () => new CameraWeb(),
+    })
   }
 
   /** @throws {never} */
@@ -68,8 +664,8 @@ module capacitor {
     return globalThis.crypto.randomUUID()
   }
 }
-import { cameraPlugin, cameraRegistered, captureOperationId } from capacitor
-export { cameraPlugin, cameraRegistered, captureOperationId }
+import { CameraWeb, cameraPlugin, cameraRegistered, captureOperationId } from capacitor
+export { CameraWeb, cameraPlugin, cameraRegistered, captureOperationId }
 
 const PLUGIN = "ElizaCamera"
 export const CAMERA_PERMISSION_DENIED = "CAMERA_PERMISSION_DENIED"
@@ -507,3 +1103,399 @@ export function scanPagesRefusal(images: readonly ScanImage[]): ScanRefusal | nu
 export function scanExportRetryable(status: string): boolean {
   return ["cancelled", "failed", "unavailable", "too-large"].includes(status)
 }
+
+module scan {
+  import type {
+    CameraKeepOutcome,
+    ScanCapture,
+    ScanDocument,
+    ScanDocumentControls,
+    ScanDocumentOptions,
+    ScanDraftPort,
+    ScanExportResult,
+    ScanImage,
+    ScanKeepPort,
+    ScanKeepState,
+    ScanPage,
+    ScanSource,
+  } from "./definitions/camera.ts"
+
+  const IMAGE_TYPES: readonly string[] = ["image/jpeg", "image/png", "image/webp"]
+  const PAGE_LIMIT = 20
+  const PAGE_BYTES_LIMIT = 16 * 1024 * 1024
+  const DOCUMENT_BYTES_LIMIT = 64 * 1024 * 1024
+  const PIXELS_LIMIT = 32_000_000
+
+  export class ScanDocumentError extends Error {}
+
+  function isAdmittedImage(image: ScanImage | undefined): image is ScanImage {
+    return image !== undefined && IMAGE_TYPES.includes(image.type) && image.size > 0 && image.size <= PAGE_BYTES_LIMIT
+  }
+
+  function isRetryableExport(status: string): boolean {
+    return ["cancelled", "failed", "unavailable", "too-large"].includes(status)
+  }
+
+  export function admitScanImage(image: ScanImage | undefined): asserts image is ScanImage {
+    if (!isAdmittedImage(image)) {
+      throw new ScanDocumentError("Choose a JPEG, PNG or WebP image up to 16 MB.")
+    }
+  }
+
+  export function admitScanDimensions(width: number, height: number): void {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 || width * height > PIXELS_LIMIT) {
+      throw new ScanDocumentError("Image dimensions are too large.")
+    }
+  }
+
+  function admitDraftPages(images: readonly ScanImage[]): void {
+    for (const image of images) admitScanImage(image)
+    if (images.length > PAGE_LIMIT) {
+      throw new ScanDocumentError("A document holds up to 20 pages.")
+    }
+    if (images.reduce((sum, image) => sum + image.size, 0) > DOCUMENT_BYTES_LIMIT) {
+      throw new ScanDocumentError("Choose pages up to 64 MB total.")
+    }
+  }
+
+  function scanControlsOf(
+    pageCount: number,
+    busy: boolean,
+    exported: boolean,
+    closed: boolean,
+    hasDrafts: boolean,
+    draftRevision: string | undefined,
+  ): ScanDocumentControls {
+    const editable = !busy && !exported && !closed
+    return {
+      addPage: editable && pageCount < PAGE_LIMIT,
+      export: editable && pageCount > 0,
+      pages: Array.from({ length: pageCount }, (_, idx) => ({
+        earlier: editable && idx > 0,
+        later: editable && idx < pageCount - 1,
+        edit: editable,
+      })),
+      saveDraft: hasDrafts && !busy && !closed && pageCount > 0,
+      loadDraft: hasDrafts && !busy && !closed,
+      deleteDraft: hasDrafts && !busy && !closed && Boolean(draftRevision),
+    }
+  }
+
+  function pageIndexOf(value: number, length: number): number {
+    if (!Number.isInteger(value) || value < 0 || value >= length) {
+      throw new ScanDocumentError("That page is no longer in the document.")
+    }
+    return value
+  }
+
+  export function createScanDocument<Image extends ScanImage, Layer = unknown>(
+    options: ScanDocumentOptions<Image, Layer> = {},
+  ): ScanDocument<Image, Layer> {
+    const controller = new AbortController()
+    let nextId = 1
+    let pages: ScanPage<Image, Layer>[] = []
+    let busy = false
+    let exported = false
+    let closed = false
+    let draftRevision: string | undefined
+    let autoSaved = false
+    let explicitlySaved = false
+    let saving: Promise<void> = Promise.resolve()
+    const { drafts } = options
+
+    const changed = () => {
+      try { options.changed?.() } catch { return }
+    }
+    const total = (except?: number) => pages.reduce((sum, page, idx) => sum + (idx === except ? 0 : page.image.size), 0)
+    if (options.first) admitScanImage(options.first)
+
+    const removeAutoDraft = async () => {
+      if (!drafts || !autoSaved || !draftRevision) return
+      const revision = draftRevision
+      await drafts.remove(revision, new AbortController().signal)
+      if (draftRevision !== revision) return
+      draftRevision = undefined
+      autoSaved = false
+      if (!closed) changed()
+    }
+
+    const autosave = () => {
+      if (!options.autosave || !drafts || closed || exported) return
+      if (!pages.length) {
+        saving = saving.then(async () => {
+          try { await removeAutoDraft() } catch { return }
+        })
+        return
+      }
+      const images = pages.map((page) => page.image)
+      const layers = pages.map((page) => page.textLayer ?? null)
+      saving = saving.then(async () => {
+        if (closed) return
+        try {
+          const draft = await drafts.save(images, draftRevision, controller.signal, layers)
+          if (closed) return
+          draftRevision = draft.revision
+          autoSaved = !explicitlySaved
+          changed()
+        } catch (error) {
+          if (!closed && !controller.signal.aborted) options.autosaveFailed?.(error)
+        }
+      })
+    }
+
+    if (options.first) {
+      pages.push({ id: nextId++, image: options.first })
+      autosave()
+    }
+
+    const settledDrafts = async () => {
+      try { await saving } catch { return }
+    }
+
+    const clearAutoDraft = async () => {
+      await settledDrafts()
+      try { await removeAutoDraft() } catch { return }
+    }
+
+    async function runExclusive<T>(
+      task: (signal: AbortSignal) => Promise<T>,
+      runOptions: { afterExport?: boolean } = {},
+    ): Promise<T | undefined> {
+      if (busy || closed || (exported && !runOptions.afterExport)) return undefined
+      busy = true
+      changed()
+      try {
+        return await task(controller.signal)
+      } finally {
+        if (!closed) {
+          busy = false
+          changed()
+        }
+      }
+    }
+
+    function put(image: Image, at?: number): ScanPage<Image, Layer> {
+      if (closed || exported) throw new ScanDocumentError("This document can no longer change.")
+      admitScanImage(image)
+      if (at === undefined && pages.length >= PAGE_LIMIT) throw new ScanDocumentError("A document holds up to 20 pages.")
+      const replaced = at === undefined ? undefined : pageIndexOf(at, pages.length)
+      if (total(replaced) + image.size > DOCUMENT_BYTES_LIMIT) throw new ScanDocumentError("Choose pages up to 64 MB total.")
+      const page: ScanPage<Image, Layer> = { id: nextId++, image }
+      if (replaced === undefined) pages.push(page)
+      else pages[replaced] = page
+      changed()
+      autosave()
+      return page
+    }
+
+    function move(at: number, delta: -1 | 1): void {
+      if (closed || exported) return
+      const from = pageIndexOf(at, pages.length)
+      const to = from + delta
+      const current = pages[from]
+      const target = pages[to]
+      if (current === undefined || target === undefined) return
+      pages[from] = target
+      pages[to] = current
+      changed()
+      autosave()
+    }
+
+    function remove(at: number): ScanPage<Image, Layer> | undefined {
+      if (closed || exported) return undefined
+      const [page] = pages.splice(pageIndexOf(at, pages.length), 1)
+      changed()
+      autosave()
+      return page
+    }
+
+    function setTextLayers(layers: readonly (Layer | null)[]): void {
+      if (closed || layers.length !== pages.length) return
+      pages = pages.map((page, idx) => ({ ...page, textLayer: layers[idx] ?? null }))
+      changed()
+      autosave()
+    }
+
+    function exportFinished(
+      status: string,
+      editable: (value: string) => boolean = (value) => isRetryableExport(value) || value === "reviewed",
+    ): void {
+      if (closed) return
+      exported = !editable(status)
+      changed()
+      if (status === "exported") void clearAutoDraft()
+    }
+
+    async function exportPages(
+      exporter: (images: Image[], layers: (Layer | null)[], signal: AbortSignal) => Promise<ScanExportResult>,
+      unconfirmed: (error: unknown) => boolean = () => false,
+    ): Promise<ScanExportResult | undefined> {
+      if (!pages.length) return undefined
+      const images = pages.map((page) => page.image)
+      const layers = pages.map((page) => page.textLayer ?? null)
+      return runExclusive(async (signal) => {
+        try {
+          const result = await exporter(images, layers, signal)
+          if (!closed) {
+            exported = !isRetryableExport(result.status)
+            if (result.status === "exported") void clearAutoDraft()
+          }
+          return result
+        } catch (error) {
+          if (!closed && unconfirmed(error)) exported = true
+          throw error
+        }
+      })
+    }
+
+    async function draftAction<T>(action: (store: ScanDraftPort<Image, Layer>) => Promise<T>): Promise<T | undefined> {
+      const store = drafts
+      if (!store) return undefined
+      return runExclusive(async () => {
+        await settledDrafts()
+        if (closed) return undefined
+        return action(store)
+      }, { afterExport: true })
+    }
+
+    return {
+      get signal() { return controller.signal },
+      snapshot: () => ({
+        pages: pages.slice(),
+        busy,
+        exported,
+        closed,
+        ...(draftRevision === undefined ? {} : { draftRevision }),
+        autoSaved,
+        controls: scanControlsOf(pages.length, busy, exported, closed, Boolean(drafts), draftRevision),
+      }),
+      pages: () => pages.slice(),
+      run: runExclusive,
+      put,
+      move,
+      remove,
+      setTextLayers,
+      exportPages,
+      exportFinished,
+      async saveDraft() {
+        const done = await draftAction(async (store) => {
+          if (!pages.length) return false
+          const draft = await store.save(pages.map((p) => p.image), draftRevision, controller.signal, pages.map((p) => p.textLayer ?? null))
+          if (closed) return false
+          draftRevision = draft.revision
+          explicitlySaved = true
+          autoSaved = false
+          return true
+        })
+        return done === true
+      },
+      async loadDraft(confirm) {
+        return draftAction(async (store) => {
+          const draft = await store.read()
+          if (closed) return undefined
+          if (!draft) return "none" as const
+          admitDraftPages(draft.pages)
+          if (pages.length && !(await confirm())) return "kept" as const
+          if (closed) return undefined
+          pages = draft.pages.map((image, idx) => ({ id: nextId++, image, textLayer: draft.textLayers?.[idx] }))
+          draftRevision = draft.revision
+          explicitlySaved = true
+          autoSaved = false
+          exported = false
+          return "loaded" as const
+        })
+      },
+      async deleteDraft(confirm) {
+        const done = await draftAction(async (store) => {
+          if (!draftRevision || !(await confirm())) return false
+          await store.remove(draftRevision, controller.signal)
+          if (closed) return false
+          draftRevision = undefined
+          explicitlySaved = false
+          autoSaved = false
+          return true
+        })
+        return done === true
+      },
+      settled: settledDrafts,
+      close() {
+        if (closed) return []
+        closed = true
+        controller.abort()
+        const open = pages
+        pages = []
+        changed()
+        return open
+      },
+    }
+  }
+
+  /** @throws {never} */
+  export function createScanCapture<Image>(
+    image: Image,
+    source: ScanSource,
+    keepPort?: ScanKeepPort<Image>,
+    changed?: () => void,
+  ): ScanCapture<Image> {
+    const controller = new AbortController()
+    let operationId = globalThis.crypto.randomUUID()
+    let state: ScanKeepState = "idle"
+    let closed = false
+    const notify = () => {
+      try {
+        changed?.()
+      } catch {
+        return
+      }
+    }
+    return {
+      image,
+      source,
+      get state() {
+        return state
+      },
+      get closed() {
+        return closed
+      },
+      get canKeep() {
+        return source === "unsaved" && Boolean(keepPort) && !closed && state !== "saved"
+      },
+      async keep() {
+        if (!keepPort || source !== "unsaved" || closed || state === "keeping" || state === "saved") return undefined
+        state = "keeping"
+        notify()
+        let outcome: CameraKeepOutcome
+        try {
+          const answer = await keepPort(image, operationId, controller.signal)
+          outcome = answer?.status === "saved" || answer?.status === "failed"
+            ? answer
+            : {
+                status: "unknown",
+                message: typeof answer?.message === "string" && answer.message
+                  ? answer.message
+                  : "Keeping this page could not be confirmed. Check the library before trying again.",
+              }
+        } catch (error) {
+          outcome = {
+            status: "unknown",
+            message: error instanceof Error && error.message
+              ? error.message
+              : "Keeping this page could not be confirmed. Check the library before trying again.",
+          }
+        }
+        state = outcome.status
+        if (outcome.status === "failed") operationId = globalThis.crypto.randomUUID()
+        notify()
+        return outcome
+      },
+      close() {
+        if (closed) return
+        closed = true
+        controller.abort()
+        notify()
+      },
+    }
+  }
+}
+import { ScanDocumentError, admitScanDimensions, admitScanImage, createScanCapture, createScanDocument } from scan
+export { ScanDocumentError, admitScanDimensions, admitScanImage, createScanCapture, createScanDocument }

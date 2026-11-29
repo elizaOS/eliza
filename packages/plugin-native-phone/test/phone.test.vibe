@@ -2,30 +2,53 @@
 import { assert, it } from "@effect/vitest"
 import type { IAgentRuntime, Memory, State } from "@elizaos/core"
 import {
+  NativePhoneRefused,
+  PHONE_VIEW_CAPABILITIES,
+  Phone,
   PhoneWeb,
+  REPLY_DRAFT_MAX,
+  REPLY_DRAFT_PATH,
   appPhonePlugin,
+  buildReplyDraftPrompt,
   calculateTwilioSmsBilling,
+  callFromPhone,
   createPhoneCallLogProvider,
+  handleReplyDraft,
+  loadProfileRecents,
+  normalizeReplyDraft,
+  openAuthorizedDialer,
+  openDialerFromPhone,
+  parseReplyDraftRequest,
+  phoneClient,
+  placeAuthorizedCall,
+  readAuthorizedCallHistory,
   readTwilioCredentialsFromEnv,
+  registerTelephonyProfile,
+  replyDraftRoute,
   sendTwilioSms,
   sendTwilioVoiceCall,
   splitTwilioSmsBody,
+  telephonyProfile,
+  type PhoneAuthority,
+  type PhoneNativePlugin,
 } from "../src/index.vibe"
 
 module node {
   import http from "node:http"
 
+  export type TwilioServerMode = "ok" | "retry429Once" | "always429" | "failSecondPart" | "server500"
+
   export interface MockTwilioServer {
     readonly baseUrl: string
     readonly requests: Array<{ readonly url: string; readonly body: string }>
-    setMode(mode: "ok" | "retry429Once" | "server500"): void
+    setMode(mode: TwilioServerMode): void
     close(): Promise<void>
   }
 
   export async function startMockTwilioServer(): Promise<MockTwilioServer> {
     const requests: Array<{ readonly url: string; readonly body: string }> = []
-    let mode: "ok" | "retry429Once" | "server500" = "ok"
-    let retryCount = 0
+    let mode: TwilioServerMode = "ok"
+    let modeCount = 0
     let seq = 1
 
     const server = http.createServer((req, res) => {
@@ -34,13 +57,13 @@ module node {
       req.on("end", () => {
         const body = Buffer.concat(chunks).toString("utf8")
         requests.push({ url: req.url ?? "", body })
-        if (mode === "retry429Once" && retryCount === 0) {
-          retryCount += 1
+        modeCount += 1
+        if ((mode === "retry429Once" && modeCount === 1) || mode === "always429") {
           res.writeHead(429, { "content-type": "application/json" })
           res.end(JSON.stringify({ message: "Too Many Requests" }))
           return
         }
-        if (mode === "server500") {
+        if (mode === "server500" || (mode === "failSecondPart" && modeCount >= 2)) {
           res.writeHead(500, { "content-type": "application/json" })
           res.end(JSON.stringify({ message: "Internal Error" }))
           return
@@ -60,7 +83,7 @@ module node {
       requests,
       setMode: (next) => {
         mode = next
-        retryCount = 0
+        modeCount = 0
       },
       close: () => new Promise<void>((resolve) => server.close(() => resolve())),
     }
@@ -68,35 +91,210 @@ module node {
 }
 import { startMockTwilioServer } from node
 
-it.effect(`Provide phone call-log context, fail closed on PhoneWeb, and send Twilio SMS/Voice over HTTP with safe retry rules (spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call"; spec/nativePhone/index.md, "Opening the dialer and placing a call require different authority")`, effect () => {
+function makePhoneNativeHarness(options: {
+  readonly callLogPermission?: "granted" | "denied"
+  readonly grantCallLogOnRequest?: boolean
+  readonly failCallLog?: boolean
+} = {}): PhoneNativePlugin {
+  let callLog = options.callLogPermission
+  const statusOf = () => ({
+    version: 2,
+    voiceCapable: true,
+    smsCapable: true,
+    permissions: {
+      contacts: "granted",
+      phoneState: "granted",
+      sms: "granted",
+      sendSms: "granted",
+      ...(callLog === undefined ? {} : { callLog }),
+    },
+    sendMode: "direct",
+    mmsSend: false,
+    roles: {
+      dialer: { available: true, held: true, eligible: true },
+      sms: { available: true, held: true, eligible: true },
+    },
+    defaultDialer: "ai.eliza",
+    defaultSms: "ai.eliza",
+    subscriptions: null,
+    defaultSmsSubscriptionId: null,
+  })
+  return {
+    imageCapability: async () => ({ version: 1, image: true, feature: "telephony" }),
+    status: async () => statusOf(),
+    requestAccess: async (req) => {
+      if (req.access === "callLog" && options.grantCallLogOnRequest === true) {
+        callLog = "granted"
+      }
+      return statusOf()
+    },
+    requestRole: async () => statusOf(),
+    listRecentCalls: async () => {
+      if (options.failCallLog === true) throw new Error("call log unavailable")
+      return {
+        calls: [
+          {
+            id: "101",
+            number: "+15550001",
+            cachedName: "Alice",
+            date: 1_700_000_000_000,
+            durationSeconds: 45,
+            type: "incoming",
+            isNew: false,
+          },
+        ],
+      }
+    },
+    dial: async () => ({ status: "handed-off", target: "dialer", handler: "ai.eliza", message: "Dialer opened" }),
+    placeCall: async () => ({ status: "placed", message: "Placed" }),
+    phoneInfo: async () => ({ access: { phoneState: true, phoneNumbers: false, deviceIdentifiers: false }, lines: [] }),
+    voicemailStatus: async () => ({ access: false, state: null }),
+    listVoicemail: async () => ({ state: "unsupported", voicemails: [] }),
+    fetchVoicemailAudio: async () => ({ status: "failed" }),
+    voicemailAudio: async () => ({ id: "1", mimeType: "audio/mpeg", size: 0, data: "" }),
+    voicemailPcm: async () => ({ mimeType: "audio/wav", sampleRateHz: 16000, durationSeconds: 0, data: "" }),
+    markVoicemailHeard: async () => ({ status: "not-found" }),
+    deleteVoicemail: async () => ({ status: "not-found" }),
+    observeVoicemail: async () => undefined,
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+}
+
+const FULL_AUTHORITY: PhoneAuthority = {
+  supported: true,
+  dialerAvailable: true,
+  telecomAvailable: true,
+  callGrant: true,
+  historyGrant: true,
+  owner: true,
+}
+
+it.effect(`Enforce PhoneWeb validation, real phoneClient authority gates, call-log provider telemetry, telephony profile handoffs, reply-draft route, and Twilio SMS/Voice retry rules (spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call"; spec/nativePhone/index.md, "Opening the dialer and placing a call require different authority")`, effect () => {
   const web = new PhoneWeb()
   const webStatus = try tryPromise(() => web.getStatus())
-  const badCall = try Effect.result(Effect.tryPromise(() => web.placeCall({ number: "" })))
-  const webCall = try Effect.result(Effect.tryPromise(() => web.placeCall({ number: "+15551234" })))
-  const badLimit = try Effect.result(Effect.tryPromise(() => web.listRecentCalls({ limit: 0 })))
+  const webRejects = try tryPromise(() => Promise.all([
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.placeCall({ number: "" })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.placeCall({ number: "+15551234" })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.openDialer({ number: "  " })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.openDialer()))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.listRecentCalls({ limit: 0 })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.listRecentCalls({ number: "" })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.listRecentCalls({ limit: 5 })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.saveCallTranscript({ callId: "", transcript: "hi" })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.saveCallTranscript({ callId: "1", transcript: "" })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.saveCallTranscript({ callId: "1", transcript: "ok" })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.checkPermissions()))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.requestPermissions()))),
+  ]))
 
-  const provider = createPhoneCallLogProvider({
-    recentCalls: async () => ({
-      calls: [{
-        id: "c1",
-        number: "+15550001",
-        cachedName: "Alice",
-        date: 1_700_000_000_000,
-        durationSeconds: 45,
-        type: "incoming",
-        isNew: false,
-      }],
-      next: null,
+  const realClient = phoneClient(makePhoneNativeHarness({ callLogPermission: "granted" }))
+  const dialReport = try openAuthorizedDialer(realClient, { authority: FULL_AUTHORITY, number: "+15550001" })
+  const placeReport = try placeAuthorizedCall(realClient, { authority: FULL_AUTHORITY, number: "+15550001" })
+  const historyPage = try readAuthorizedCallHistory(realClient, { authority: FULL_AUTHORITY, ask: { limit: 10 } })
+  const deniedCall = try Effect.result(
+    placeAuthorizedCall(realClient, {
+      authority: { ...FULL_AUTHORITY, callGrant: false },
+      number: "+15550001",
     }),
-  })
-  const providerResult = try tryPromise(() => provider.get({} as IAgentRuntime, {} as Memory, {} as State))
+  )
+  const deniedDialer = try Effect.result(
+    openAuthorizedDialer(realClient, {
+      authority: { ...FULL_AUTHORITY, dialerAvailable: false },
+      number: "+15550001",
+    }),
+  )
+
+  const reportedErrors: Array<{ readonly source: string; readonly error: unknown }> = []
+  const providerRuntime = {
+    reportError: (source: string, error: unknown) => {
+      reportedErrors.push({ source, error })
+    },
+  }
+  const okProvider = createPhoneCallLogProvider(realClient)
+  const failingProvider = createPhoneCallLogProvider(phoneClient(makePhoneNativeHarness({ callLogPermission: "granted", failCallLog: true })))
+  const providerOk = try tryPromise(() => okProvider.get(providerRuntime as IAgentRuntime, {} as Memory, {} as State))
+  const providerErr = try tryPromise(() => failingProvider.get(providerRuntime as IAgentRuntime, {} as Memory, {} as State))
+
+  const absentRecents = try tryPromise(() => loadProfileRecents(phoneClient(makePhoneNativeHarness())))
+  const neededClient = phoneClient(makePhoneNativeHarness({ callLogPermission: "denied", grantCallLogOnRequest: true }))
+  const neededRecents = try tryPromise(() => loadProfileRecents(neededClient))
+  const grantedRecents = try tryPromise(() => loadProfileRecents(neededClient, { request: true }))
+
+  registerTelephonyProfile(realClient)
+  const activeProfile = telephonyProfile()
+  const handoffCall = try tryPromise(() => callFromPhone("+15550001"))
+  const handoffDial = try tryPromise(() => openDialerFromPhone("+15550001"))
+  registerTelephonyProfile(null)
+  const directCallFailure = try Effect.result(Effect.tryPromise(() => callFromPhone("+15550001")))
+
+  const thread = try Effect.try(() => parseReplyDraftRequest({
+    participant: "Alice",
+    messages: [
+      { direction: "out", date: 1000, body: "On my way" },
+      { direction: "in", date: 2000, body: "See you at <5>?" },
+    ],
+    truncated: false,
+  }))
+  const draftPrompt = try Effect.try(() => buildReplyDraftPrompt(thread))
+  const badDraftReq = try Effect.result(Effect.try(() => parseReplyDraftRequest({ participant: "Alice", messages: [{ direction: "out", date: 1, body: "hi" }], truncated: false })))
+  const extraFieldReq = try Effect.result(Effect.try(() => parseReplyDraftRequest({ participant: null, messages: [], truncated: false, extra: 1 })))
+
+  const okController = new AbortController()
+  const okDraftRes = try tryPromise(() =>
+    handleReplyDraft({
+      body: thread,
+      signal: okController.signal,
+      runtime: { useModel: (async () => '"Sure, see you at 5!"') as unknown as IAgentRuntime["useModel"] },
+    }),
+  )
+  const shortCodeRes = try tryPromise(() =>
+    handleReplyDraft({
+      body: { participant: "445566", messages: [{ direction: "in", date: 1, body: "Code 123456" }], truncated: false },
+      signal: okController.signal,
+      runtime: { useModel: (async () => "Should not run") as unknown as IAgentRuntime["useModel"] },
+    }),
+  )
+  const noneRes = try tryPromise(() =>
+    handleReplyDraft({
+      body: thread,
+      signal: okController.signal,
+      runtime: { useModel: (async () => "NONE.") as unknown as IAgentRuntime["useModel"] },
+    }),
+  )
+  const abortedController = new AbortController()
+  abortedController.abort()
+  const abortedRes = try tryPromise(() =>
+    handleReplyDraft({
+      body: thread,
+      signal: abortedController.signal,
+      runtime: { useModel: (async () => "ignored") as unknown as IAgentRuntime["useModel"] },
+    }),
+  )
+  const modelErrRes = try tryPromise(() =>
+    handleReplyDraft({
+      body: thread,
+      signal: okController.signal,
+      runtime: { useModel: (async () => { throw new Error("provider leaked prompt") }) as unknown as IAgentRuntime["useModel"] },
+    }),
+  )
+  const badReqRes = try tryPromise(() =>
+    handleReplyDraft({
+      body: { bad: true },
+      signal: okController.signal,
+      runtime: { useModel: (async () => "ignored") as unknown as IAgentRuntime["useModel"] },
+    }),
+  )
 
   const server = try tryPromise(() => startMockTwilioServer())
   const creds = { accountSid: "AC123", authToken: "secret", fromPhoneNumber: "+15550000" }
   const longBody = `${"word ".repeat(350)}end`
   const smsOk = try tryPromise(() => sendTwilioSms({ credentials: creds, to: "+15559999", body: longBody, apiBaseUrl: server.baseUrl, baseDelayMs: 1 }))
+  try Effect.try(() => server.setMode("failSecondPart"))
+  const smsPartial = try tryPromise(() => sendTwilioSms({ credentials: creds, to: "+15559999", body: longBody, apiBaseUrl: server.baseUrl, baseDelayMs: 1 }))
   try Effect.try(() => server.setMode("retry429Once"))
   const voiceRetry = try tryPromise(() => sendTwilioVoiceCall({ credentials: creds, to: "+15559999", message: "Hi <Bob> & Co", apiBaseUrl: server.baseUrl, baseDelayMs: 1 }))
+  try Effect.try(() => server.setMode("always429"))
+  const voiceExhausted = try tryPromise(() => sendTwilioVoiceCall({ credentials: creds, to: "+15559999", message: "Rate limited", apiBaseUrl: server.baseUrl, baseDelayMs: 1 }))
   try Effect.try(() => server.setMode("server500"))
   const serverErr = try tryPromise(() => sendTwilioVoiceCall({ credentials: creds, to: "+15559999", message: "No retry", apiBaseUrl: server.baseUrl, baseDelayMs: 1 }))
   try tryPromise(() => server.close())
@@ -104,15 +302,59 @@ it.effect(`Provide phone call-log context, fail closed on PhoneWeb, and send Twi
   try Effect.try(() => {
     assert.strictEqual(appPhonePlugin.name, "@elizaos/plugin-native-phone")
     assert.strictEqual(appPhonePlugin.providers?.[0]?.name, "phoneCallLog")
+    assert.strictEqual(appPhonePlugin.routes[0]?.path, REPLY_DRAFT_PATH)
+    assert.strictEqual(appPhonePlugin.routes[0], replyDraftRoute)
+    assert.strictEqual(appPhonePlugin.app?.navTabs?.[0]?.id, "phone-companion")
+    assert.isAtLeast(PHONE_VIEW_CAPABILITIES.length, 4)
+    assert.isDefined(Phone)
     assert.isFalse(webStatus.hasTelecom)
-    assert.strictEqual(badCall._tag, "Failure")
-    assert.strictEqual(webCall._tag, "Failure")
-    assert.strictEqual(badLimit._tag, "Failure")
-    assert.strictEqual(providerResult.values?.callLogCount, 1)
-    assert.include(providerResult.text ?? "", "Alice")
+    assert.isTrue(webRejects.every((result) => result._tag === "Failure"))
+
+    assert.strictEqual(dialReport.dialStatus, "DialHandedOff")
+    assert.strictEqual(placeReport.placeStatus, "CallPlaced")
+    assert.strictEqual(historyPage.calls.length, 1)
+    assert.strictEqual(deniedCall._tag, "Failure")
+    if (deniedCall._tag === "Failure") assert.instanceOf(deniedCall.failure, NativePhoneRefused)
+    assert.strictEqual(deniedDialer._tag, "Failure")
+
+    assert.strictEqual(providerOk.values?.callLogCount, 1)
+    assert.include(providerOk.text ?? "", "Alice")
+    assert.strictEqual(providerErr.values?.callLogAvailable, false)
+    assert.strictEqual(reportedErrors.length, 1)
+    assert.strictEqual(reportedErrors[0]?.source, "phoneCallLog.provider")
+
+    assert.strictEqual(absentRecents.access, "absent")
+    assert.strictEqual(neededRecents.access, "needed")
+    assert.strictEqual(grantedRecents.access, "granted")
+    if (grantedRecents.access === "granted") {
+      assert.strictEqual(grantedRecents.calls.length, 1)
+      assert.strictEqual(grantedRecents.calls[0]?.cachedName, "Alice")
+    }
+    assert.strictEqual(activeProfile, realClient)
+    assert.strictEqual(handoffCall.path, "handoff")
+    assert.strictEqual(handoffDial.path, "handoff")
+    assert.strictEqual(directCallFailure._tag, "Failure")
+
+    assert.include(draftPrompt, "\\u003c5\\u003e")
+    assert.strictEqual(badDraftReq._tag, "Failure")
+    assert.strictEqual(extraFieldReq._tag, "Failure")
+    assert.strictEqual(normalizeReplyDraft(`"${"a".repeat(REPLY_DRAFT_MAX + 50)}"`)?.length, REPLY_DRAFT_MAX)
+    assert.strictEqual(normalizeReplyDraft(`${"a".repeat(REPLY_DRAFT_MAX - 1)}\uD83D\uDE00`)?.length, REPLY_DRAFT_MAX - 1)
+    assert.isNull(normalizeReplyDraft("NONE!"))
+    assert.deepStrictEqual(okDraftRes, { status: 200, body: { draft: "Sure, see you at 5!" } })
+    assert.deepStrictEqual(shortCodeRes, { status: 200, body: { draft: null } })
+    assert.deepStrictEqual(noneRes, { status: 200, body: { draft: null } })
+    assert.strictEqual(abortedRes.status, 499)
+    assert.strictEqual(modelErrRes.status, 503)
+    assert.strictEqual(badReqRes.status, 400)
+
     assert.isTrue(smsOk.ok)
     assert.strictEqual(smsOk.sids?.length, 2)
     assert.isAbove(smsOk.billing?.billedCost ?? 0, 0)
+    assert.isFalse(smsPartial.ok)
+    assert.isNull(smsPartial.status)
+    assert.strictEqual(smsPartial.sids?.length, 1)
+    assert.include(smsPartial.error ?? "", "part 2 of 2")
     assert.strictEqual(splitTwilioSmsBody(longBody).length, 2)
     assert.strictEqual(calculateTwilioSmsBilling(["hello"]).segments, 1)
     assert.isNull(readTwilioCredentialsFromEnv({}))
@@ -120,6 +362,9 @@ it.effect(`Provide phone call-log context, fail closed on PhoneWeb, and send Twi
     assert.isTrue(voiceRetry.ok)
     assert.strictEqual(voiceRetry.retryCount, 1)
     assert.isTrue(server.requests.some((r) => r.body.includes("Hi+%26lt%3BBob%26gt%3B+%26amp%3B+Co")))
+    assert.isFalse(voiceExhausted.ok)
+    assert.strictEqual(voiceExhausted.status, 429)
+    assert.strictEqual(voiceExhausted.retryCount, 2)
     assert.isFalse(serverErr.ok)
     assert.isTrue(serverErr.deliveryUnknown)
     assert.strictEqual(serverErr.retryCount, 0)

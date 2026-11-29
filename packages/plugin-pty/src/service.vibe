@@ -1,8 +1,11 @@
 // spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"; spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
+import { validIdleTimeoutMs } from "../gen/pty__policy.effect.vibe"
+
+export { validIdleTimeoutMs }
 
 module node {
   import { ElizaError, type IAgentRuntime, logger, Service } from "@elizaos/core"
-  import { validIdleTimeoutMs } from "../gen/pty__policy.ts"
+  import { validIdleTimeoutMs } from "./service.vibe"
   import {
     PtyConsoleBridge,
     PtySessionStore,

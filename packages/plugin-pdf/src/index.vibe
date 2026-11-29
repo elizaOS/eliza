@@ -5,7 +5,6 @@ import {
   Machine,
   machine,
   normalizedPdfLast,
-  type PdfRead,
   type PdfReadMode,
   type TextRun,
 } from "../gen/pdf.effect.vibe"
@@ -126,33 +125,6 @@ export interface PdfDocumentExtraction {
   readonly text: string
 }
 
-export interface PdfReadSession {
-  begin(kind: PdfReadMode, document: string, first: number, lastPage: number, pageCount: number, authorized: boolean): Promise<boolean>
-  record(document: string, pageNumber: number, visualSucceeded: boolean, authorized: boolean): Promise<boolean>
-  fail(): Promise<boolean>
-  cancel(): Promise<boolean>
-  publish(authorized: boolean): Promise<boolean>
-  snapshot(): Promise<PdfRead>
-}
-
-export function createPdfReadSession(): PdfReadSession {
-  const runtime = Effect.runSync(Effect.provide(Machine, machine()))
-  const dispatch = async (event: Parameters<typeof runtime.send>[0]): Promise<boolean> => {
-    const outcome = await Effect.runPromise(Effect.result(runtime.send(event)))
-    return outcome._tag === "Success"
-  }
-  return {
-    begin: (kind, document, first, lastPage, pageCount, authorized) =>
-      dispatch({ type: "beginPdfRead", kind, document, first, lastPage, pageCount, authorized }),
-    record: (document, pageNumber, visualSucceeded, authorized) =>
-      dispatch({ type: "recordPdfPage", document, pageNumber, visualSucceeded, authorized }),
-    fail: () => dispatch({ type: "failPdfRead" }),
-    cancel: () => dispatch({ type: "cancelPdfRead" }),
-    publish: (authorized) => dispatch({ type: "publishPdfRead", authorized }),
-    snapshot: () => Effect.runPromise(runtime.get()),
-  }
-}
-
 function textRun(item: unknown): TextRun[] {
   if (typeof item !== "object" || item === null || !("str" in item) || typeof item.str !== "string") return []
   return [{ letters: item.str, hardBreak: "hasEOL" in item && item.hasEOL === true }]
@@ -213,13 +185,33 @@ export function cleanUpPdfContent(content: string): string {
   return filtered.replace(/[^\S\r\n]+/g, " ").replaceAll(" \r\n", "\r\n").replaceAll(" \n", "\n").trim()
 }
 
-effect function ensureCurrent(options: PdfReadOptions) {
-  if (options.signal?.aborted) throw new PdfExtractionFailed({ reason: "PDF extraction was cancelled." })
+effect function checkAuthorized(options: PdfReadOptions) {
+  if (options.signal?.aborted) {
+    return { ok: false as const, cancelled: true, reason: "PDF extraction was cancelled.", cause: undefined as unknown }
+  }
   if (options.assertActive !== undefined) {
     const assertActive = options.assertActive
-    try tryPromise({ try: async () => { await assertActive() }, catch: (cause) => new PdfExtractionFailed({ reason: "PDF access expired.", cause }) })
+    const checked = try Effect.result(tryPromise({
+      try: async () => { await assertActive() },
+      catch: (cause) => new PdfExtractionFailed({ reason: "PDF access expired.", cause }),
+    }))
+    if (checked._tag === "Failure") {
+      return { ok: false as const, cancelled: false, reason: "PDF access expired.", cause: checked.failure.cause }
+    }
   }
-  if (options.signal?.aborted) throw new PdfExtractionFailed({ reason: "PDF extraction was cancelled." })
+  if (options.signal?.aborted) {
+    return { ok: false as const, cancelled: true, reason: "PDF extraction was cancelled.", cause: undefined as unknown }
+  }
+  return { ok: true as const }
+}
+
+function readVisionDescription(observation: unknown): string | undefined {
+  if (typeof observation === "string") return observation.trim()
+  if (typeof observation === "object" && observation !== null && "description" in observation) {
+    const desc = Object.getOwnPropertyDescriptor(observation, "description")?.value
+    if (typeof desc === "string") return desc.trim()
+  }
+  return undefined
 }
 
 effect function withPdfDocument<A, E>(bytes: Uint8Array, run: (document: Awaited<ReturnType<typeof openPdf>>) => A!E!never) {
@@ -251,7 +243,8 @@ effect function readPageViewport(page: Awaited<ReturnType<Awaited<ReturnType<typ
 }
 
 effect function extractPdf(runtime: IAgentRuntime, bytes: Uint8Array, options: PdfReadOptions, mode: PdfReadMode) {
-  try ensureCurrent(options)
+  const preAuth = try checkAuthorized(options)
+  if (!preAuth.ok) throw new PdfExtractionFailed({ reason: preAuth.reason, cause: preAuth.cause })
   return try withPdfDocument(bytes, effect (document) => {
     const pageCount = document.numPages
     const complete = mode === "CompleteDocument"
@@ -265,49 +258,119 @@ effect function extractPdf(runtime: IAgentRuntime, bytes: Uint8Array, options: P
     const documentRef = "active"
     provide machine() {
       const read = try Machine
-      try read.send({ type: "beginPdfRead", kind: mode, document: documentRef, first, lastPage: last, pageCount, authorized: true })
+      const settle = effect (cancelled: boolean) => {
+        try Effect.result(read.send(cancelled ? { type: "cancelPdfRead" } : { type: "failPdfRead" }))
+      }
+      const startAuth = try checkAuthorized(options)
+      const began = try Effect.result(read.send({
+        type: "beginPdfRead",
+        kind: mode,
+        document: documentRef,
+        first,
+        lastPage: last,
+        pageCount,
+        authorized: startAuth.ok,
+      }))
+      if (began._tag === "Failure") {
+        throw new PdfExtractionFailed({ reason: startAuth.ok ? "PDF page range is invalid." : startAuth.reason, cause: startAuth.ok ? undefined : startAuth.cause })
+      }
       for (let pageNumber = first; pageNumber <= normalizedPdfLast(last, pageCount); pageNumber++) {
-        try ensureCurrent(options)
-        const { page, parsed } = try readPageContent(document, pageNumber)
+        const pageAuth = try checkAuthorized(options)
+        if (!pageAuth.ok) {
+          try settle(pageAuth.cancelled)
+          throw new PdfExtractionFailed({ reason: pageAuth.reason, cause: pageAuth.cause })
+        }
+        const loaded = try Effect.result(readPageContent(document, pageNumber))
+        if (loaded._tag === "Failure") {
+          try settle(false)
+          throw loaded.failure
+        }
+        const { page, parsed } = loaded.success
         const nativeText = joinRuns(parsed.items.flatMap(textRun), "\n")
         const extractedPositioned = extractPositionedItems(parsed.items, pageNumber, false)
         const nativePositionedText = extractedPositioned.ok ? extractedPositioned.items : []
-        const viewport = try readPageViewport(page)
+        const vpResult = try Effect.result(readPageViewport(page))
+        if (vpResult._tag === "Failure") {
+          try settle(false)
+          throw vpResult.failure
+        }
+        const viewport = vpResult.success
         let ocrText: string | null = null
         let visionText: string | null = null
         let hasVisualContent = false
         let method: PdfCompletePageMethod = "native"
         if (complete) {
-          try ensureCurrent(options)
-          const operations = try tryPromise({
+          const opAuth = try checkAuthorized(options)
+          if (!opAuth.ok) {
+            try settle(opAuth.cancelled)
+            throw new PdfExtractionFailed({ reason: opAuth.reason, cause: opAuth.cause })
+          }
+          const opsResult = try Effect.result(tryPromise({
             try: () => page.getOperatorList(),
             catch: (cause) => new PdfExtractionFailed({ reason: "PDF page operations could not be read.", cause }),
-          })
-          hasVisualContent = operations.fnArray.some((code) => code === 83 || code === 85 || code === 86 || code === 87 || code === 88)
-          const image = try tryPromise({
+          }))
+          if (opsResult._tag === "Failure") {
+            try settle(false)
+            throw opsResult.failure
+          }
+          const operations = opsResult.success
+          hasVisualContent = operations.fnArray.some((code: number) => code === 83 || code === 85 || code === 86 || code === 87 || code === 88)
+          const imgResult = try Effect.result(tryPromise({
             try: () => renderPdfPage(document, pageNumber, scale),
             catch: (cause) => new PdfExtractionFailed({ reason: "PDF page rendering failed.", cause }),
-          })
-          if (typeof image !== "string" || !image.startsWith("data:image/")) throw new PdfExtractionFailed({ reason: "Rendered PDF page was not an image." })
-          try ensureCurrent(options)
+          }))
+          if (imgResult._tag === "Failure") {
+            try settle(false)
+            throw imgResult.failure
+          }
+          const image = imgResult.success
+          if (typeof image !== "string" || !image.startsWith("data:image/")) {
+            try settle(false)
+            throw new PdfExtractionFailed({ reason: "Rendered PDF page was not an image." })
+          }
+          const ocrAuth = try checkAuthorized(options)
+          if (!ocrAuth.ok) {
+            try settle(ocrAuth.cancelled)
+            throw new PdfExtractionFailed({ reason: ocrAuth.reason, cause: ocrAuth.cause })
+          }
           const ocrPage = options.ocrPage
           if (ocrPage !== undefined) {
-            const recognized = try tryPromise({
+            const recResult = try Effect.result(tryPromise({
               try: () => ocrPage({ pageNumber, pngBytes: pngBytes(image) }),
               catch: (cause) => new PdfExtractionFailed({ reason: "PDF page OCR failed.", cause }),
-            })
-            ocrText = recognized.trim() || null
+            }))
+            if (recResult._tag === "Failure") {
+              try settle(false)
+              throw recResult.failure
+            }
+            ocrText = recResult.success.trim() || null
           }
-          try ensureCurrent(options)
-          const observation = try tryPromise({
+          const visAuth = try checkAuthorized(options)
+          if (!visAuth.ok) {
+            try settle(visAuth.cancelled)
+            throw new PdfExtractionFailed({ reason: visAuth.reason, cause: visAuth.cause })
+          }
+          const obsResult = try Effect.result(tryPromise({
             try: (signal) => runtime.useModel(ModelType.IMAGE_DESCRIPTION, {
               imageUrl: image, signal, stream: false,
               prompt: `Transcribe all visible text on PDF page ${pageNumber} in reading order and account for the supplied text evidence. Use [BLANK PAGE] only for a visually blank page.\nNative text: ${nativeText}\nOCR: ${ocrText ?? ""}\n${options.visionPrompt ?? ""}`,
             }),
             catch: (cause) => new PdfExtractionFailed({ reason: "PDF page visual transcription failed.", cause }),
-          })
-          try ensureCurrent(options)
-          const rawVision = observation.description.trim()
+          }))
+          if (obsResult._tag === "Failure") {
+            try settle(false)
+            throw obsResult.failure
+          }
+          const postVisAuth = try checkAuthorized(options)
+          if (!postVisAuth.ok) {
+            try settle(postVisAuth.cancelled)
+            throw new PdfExtractionFailed({ reason: postVisAuth.reason, cause: postVisAuth.cause })
+          }
+          const rawVision = readVisionDescription(obsResult.success)
+          if (rawVision === undefined) {
+            try settle(false)
+            throw new PdfExtractionFailed({ reason: "PDF page visual transcription returned no text." })
+          }
           const visionBlank = rawVision === "[BLANK PAGE]"
           const classified = classifyCompletePage(
             nativeText.trim() !== "",
@@ -318,6 +381,7 @@ effect function extractPdf(runtime: IAgentRuntime, bytes: Uint8Array, options: P
             operations.fnArray.length > 0,
           )
           if (classified === "MethodConflict") {
+            try settle(false)
             throw new PdfExtractionFailed({ reason: "PDF page visual transcription conflicts with native or OCR evidence." })
           }
           visionText = visionBlank ? null : rawVision
@@ -335,15 +399,37 @@ effect function extractPdf(runtime: IAgentRuntime, bytes: Uint8Array, options: P
           hasVisualContent,
           text: [nativeText, ocrText ?? "", visionText ?? ""].filter((part) => part !== "").join("\n\n"),
         }
-        try read.send({ type: "recordPdfPage", document: documentRef, pageNumber, visualSucceeded: !complete || method !== "native", authorized: true })
+        const recAuth = try checkAuthorized(options)
+        const recorded = try Effect.result(read.send({
+          type: "recordPdfPage",
+          document: documentRef,
+          pageNumber,
+          visualSucceeded: !complete || method !== "native",
+          authorized: recAuth.ok,
+        }))
+        if (recorded._tag === "Failure") {
+          try settle(recAuth.ok ? false : recAuth.cancelled)
+          throw new PdfExtractionFailed({ reason: recAuth.ok ? "PDF page could not be recorded." : recAuth.reason, cause: recAuth.ok ? undefined : recAuth.cause })
+        }
         pages.push(result)
         if (options.onPageComplete !== undefined) {
           const onPage = options.onPageComplete
-          try tryPromise({ try: async () => { await onPage(result) }, catch: (cause) => new PdfExtractionFailed({ reason: "PDF page delivery failed.", cause }) })
+          const delivered = try Effect.result(tryPromise({
+            try: async () => { await onPage(result) },
+            catch: (cause) => new PdfExtractionFailed({ reason: "PDF page delivery failed.", cause }),
+          }))
+          if (delivered._tag === "Failure") {
+            try settle(false)
+            throw delivered.failure
+          }
         }
       }
-      try ensureCurrent(options)
-      try read.send({ type: "publishPdfRead", authorized: true })
+      const pubAuth = try checkAuthorized(options)
+      const published = try Effect.result(read.send({ type: "publishPdfRead", authorized: pubAuth.ok }))
+      if (published._tag === "Failure") {
+        try settle(pubAuth.ok ? false : pubAuth.cancelled)
+        throw new PdfExtractionFailed({ reason: pubAuth.ok ? "PDF document could not be published." : pubAuth.reason, cause: pubAuth.ok ? undefined : pubAuth.cause })
+      }
       return {
         complete: true as const,
         pageCount,
@@ -435,6 +521,11 @@ export class PdfService extends Service {
 
   static override start(runtime: IAgentRuntime): Promise<PdfService> {
     return Promise.resolve(new PdfService(runtime))
+  }
+
+  static async stop(runtime: IAgentRuntime): Promise<void> {
+    const svc = runtime.getService<PdfService>(PdfService.serviceType)
+    if (svc !== null && svc !== undefined) await svc.stop()
   }
 
   override stop(): Promise<void> {

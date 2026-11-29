@@ -114,16 +114,18 @@ export function detectCalendarConflicts(
   if (proposal !== undefined) {
     const pStart = Date.parse(proposal.startAt)
     const pEnd = Date.parse(proposal.endAt)
-    const proposed: ConflictEventSummary = {
-      id: "proposed",
-      title: proposal.title?.trim() || "Proposed event",
-      startAt: new Date(pStart).toISOString(),
-      endAt: new Date(pEnd).toISOString(),
-      calendarId: "proposal",
-    }
-    for (const item of checked) {
-      const pair = comparePair(proposed, pStart, pEnd, item.summary, item.start, item.end)
-      if (pair !== undefined) conflicts.push(pair)
+    if (Number.isFinite(pStart) && Number.isFinite(pEnd) && pEnd > pStart) {
+      const proposed: ConflictEventSummary = {
+        id: "proposed",
+        title: proposal.title?.trim() || "Proposed event",
+        startAt: new Date(pStart).toISOString(),
+        endAt: new Date(pEnd).toISOString(),
+        calendarId: "proposal",
+      }
+      for (const item of checked) {
+        const pair = comparePair(proposed, pStart, pEnd, item.summary, item.start, item.end)
+        if (pair !== undefined) conflicts.push(pair)
+      }
     }
   } else {
     for (let i = 0; i < checked.length; i += 1) {

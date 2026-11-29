@@ -16,6 +16,7 @@ export const computerCapabilitiesProvider: Provider = {
   contexts: ["admin", "automation", "browser", "files", "terminal"],
   contextGate: { anyOf: ["admin", "automation", "browser", "files", "terminal"] },
   roleGate: { minRole: "OWNER" },
+  dynamic: false,
   cacheStable: true,
   cacheScope: "agent",
   get: async (runtime: IAgentRuntime): Promise<ProviderResult> => {

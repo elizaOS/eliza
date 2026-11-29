@@ -84,39 +84,25 @@ function appPort(seen: Device): AppBlockerPlugin {
     engine: "usage-stats-overlay", capabilities: { canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true, canUnblockEarly: true, requiresFamilyControls: false, requiresUsageAccess: true, requiresOverlay: true }, blockedCount: seen.active ? (seen.blocked.at(-1)?.length ?? 0) : 0,
     blockedPackageNames: seen.active ? (seen.blocked.at(-1) ?? []) : [], endsAt: null, permissionStatus: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null,
   })
+  const grantedPermissions = async () => ({
+    status: "granted" as const,
+    canRequest: false,
+    canOpenSettings: false,
+    settingsTarget: null,
+    engine: "usage-stats-overlay" as const,
+    capabilities: {
+      canSelectApps: true,
+      canBlockApps: true,
+      canScheduleTimedBlocks: true,
+      canUnblockEarly: true,
+      requiresFamilyControls: false,
+      requiresUsageAccess: true,
+      requiresOverlay: true,
+    },
+  })
   return {
-    checkPermissions: async () => ({
-      status: "granted",
-      canRequest: false,
-      canOpenSettings: false,
-      settingsTarget: null,
-      engine: "usage-stats-overlay",
-      capabilities: {
-        canSelectApps: true,
-        canBlockApps: true,
-        canScheduleTimedBlocks: true,
-        canUnblockEarly: true,
-        requiresFamilyControls: false,
-        requiresUsageAccess: true,
-        requiresOverlay: true,
-      },
-    }),
-    requestPermissions: async () => ({
-      status: "granted",
-      canRequest: false,
-      canOpenSettings: false,
-      settingsTarget: null,
-      engine: "usage-stats-overlay",
-      capabilities: {
-        canSelectApps: true,
-        canBlockApps: true,
-        canScheduleTimedBlocks: true,
-        canUnblockEarly: true,
-        requiresFamilyControls: false,
-        requiresUsageAccess: true,
-        requiresOverlay: true,
-      },
-    }),
+    checkPermissions: grantedPermissions,
+    requestPermissions: grantedPermissions,
     getInstalledApps: async () => {
       seen.listings += 1
       if (seen.installed === undefined) throw new Error("installed apps are unavailable")

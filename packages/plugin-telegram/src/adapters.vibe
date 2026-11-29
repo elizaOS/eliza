@@ -140,9 +140,18 @@ export function registerTelegramDmSensitiveRequestAdapter(runtime: IAgentRuntime
   return true
 }
 
+export interface TelegramTriageMessage {
+  readonly id: string
+  readonly chatId: string
+  readonly text: string
+  readonly createdAt: number
+}
+
 export interface TelegramTriageAdapter {
   readonly source: "telegram"
   isAvailable(runtime: IAgentRuntime): boolean
+  listChats(runtime: IAgentRuntime): Promise<readonly string[]>
+  searchMessages(runtime: IAgentRuntime, query: string, limit?: number): Promise<readonly TelegramTriageMessage[]>
   capabilities(): {
     readonly list: boolean
     readonly search: boolean
@@ -158,20 +167,69 @@ export class TelegramMessageAdapter implements TelegramTriageAdapter {
     return runtime.getService(TELEGRAM_SERVICE_NAME) !== null && runtime.getService(TELEGRAM_SERVICE_NAME) !== undefined
   }
 
+  async listChats(runtime: IAgentRuntime): Promise<readonly string[]> {
+    const rooms = await runtime.getRooms?.(runtime.agentId)
+    if (!Array.isArray(rooms)) return []
+    const ids = new Set<string>()
+    for (const room of rooms) {
+      if (room.source === "telegram" && typeof room.channelId === "string" && room.channelId !== "") {
+        ids.add(room.channelId)
+      }
+    }
+    return [...ids].toSorted((a, b) => a.localeCompare(b))
+  }
+
+  async searchMessages(runtime: IAgentRuntime, query: string, limit = 25): Promise<readonly TelegramTriageMessage[]> {
+    const needle = query.trim().toLowerCase()
+    const memories = await runtime.getMemories?.({ tableName: "messages", agentId: runtime.agentId, count: Math.max(1, Math.min(200, limit * 4)) })
+    if (!Array.isArray(memories)) return []
+    const hits: TelegramTriageMessage[] = []
+    for (const mem of memories) {
+      if (mem.content.source !== "telegram") continue
+      const text = mem.content.text ?? ""
+      if (needle !== "" && !text.toLowerCase().includes(needle)) continue
+      hits.push({
+        id: String(mem.id ?? ""),
+        chatId: String(mem.roomId),
+        text,
+        createdAt: mem.createdAt ?? 0,
+      })
+      if (hits.length >= limit) break
+    }
+    return hits
+  }
+
   capabilities() {
     return {
-      list: false,
-      search: false,
+      list: true,
+      search: true,
       worlds: "single" as const,
       channels: "explicit" as const,
     }
   }
 }
 
+const registeredTriageAdapters = new WeakMap<IAgentRuntime, TelegramMessageAdapter>()
+
+export function getRegisteredTelegramTriageAdapter(runtime: IAgentRuntime): TelegramMessageAdapter | undefined {
+  return registeredTriageAdapters.get(runtime)
+}
+
 export function registerTelegramTriageAdapter(
-  registrar?: { readonly register: (adapter: TelegramTriageAdapter) => void },
+  runtimeOrRegistrar?: IAgentRuntime | { readonly register: (adapter: TelegramTriageAdapter) => void },
 ): TelegramMessageAdapter {
   const adapter = new TelegramMessageAdapter()
-  registrar?.register(adapter)
+  if (runtimeOrRegistrar === undefined) return adapter
+  if ("register" in runtimeOrRegistrar && typeof runtimeOrRegistrar.register === "function") {
+    runtimeOrRegistrar.register(adapter)
+    return adapter
+  }
+  const runtime = runtimeOrRegistrar as IAgentRuntime
+  registeredTriageAdapters.set(runtime, adapter)
+  const hostRegistry = (runtime.getService("TriageAdapterRegistry") ?? runtime.getService("message-triage")) as
+    | { readonly register?: (item: TelegramTriageAdapter) => void }
+    | null
+    | undefined
+  hostRegistry?.register?.(adapter)
   return adapter
 }

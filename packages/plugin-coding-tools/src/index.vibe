@@ -122,6 +122,7 @@ import {
   runGitCommand,
   type BackgroundShellPollResult,
   type BackgroundShellSessionSnapshot,
+  type BackgroundShellSpawner,
   type CommandHistoryEntry,
   type ExecAllowlistEntry,
   type ExecCommandAnalysis,
@@ -129,6 +130,7 @@ import {
   type RipgrepOptions,
   type RipgrepResult,
   type SandboxValidation,
+  type SpawnedBgChild,
   type WritableGate,
 } from "./services/services.vibe"
 import {
@@ -299,6 +301,7 @@ export type {
   ActionResultData,
   BackgroundShellPollResult,
   BackgroundShellSessionSnapshot,
+  BackgroundShellSpawner,
   CodingAgentContext,
   CodingCapturedError,
   CodingCommandResult,
@@ -328,6 +331,7 @@ export type {
   ShellOutputArtifactStream,
   ShellStreamMetrics,
   ShellVerificationReceipt,
+  SpawnedBgChild,
   ToolFailure,
   ToolFailureReason,
   ToolResult,

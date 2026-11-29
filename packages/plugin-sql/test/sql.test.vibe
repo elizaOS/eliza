@@ -266,4 +266,34 @@ describe("plugin-sql real PGlite E2E journeys", () => {
     expect(closed.closed).toBe(true)
     expect(sqlPlugin.databaseBackends).toEqual(["postgres", "pglite"])
   })
+
+  it("enforces migration checksum conflicts, immutable embedding pinning, concurrent PGlite init dedupe, and fail-closed RLS entity context", async () => {
+    const manager = new PGliteClientManager({ dataDir: "memory://" })
+    const [dbA, dbB] = await Promise.all([manager.initialize(), manager.initialize()])
+    expect(dbA).toBe(dbB)
+
+    const adapter = new PgliteDatabaseAdapter(AGENT_ID, manager)
+    await adapter.initialize()
+    await adapter.ensureEmbeddingDimension(768)
+    await adapter.ensureEmbeddingDimension(768)
+    await expect(adapter.ensureEmbeddingDimension(1536)).rejects.toThrow(/pinned/i)
+
+    const observedEntityId = await adapter.transaction(
+      async (tx) => {
+        const res = await (tx as PgliteDatabaseAdapter).sqlExecutor.query(
+          "SELECT current_setting('app.entity_id', true) AS entity_id",
+        )
+        return String(res.rows[0]?.entity_id ?? "")
+      },
+      { entityContext: ENTITY_ID },
+    )
+    expect(observedEntityId).toBe(ENTITY_ID)
+
+    await manager.query(
+      "UPDATE eliza_plugin_sql_migrations SET checksum = 'tampered-checksum' WHERE revision = 1",
+    )
+    const conflictingAdapter = new PgliteDatabaseAdapter(AGENT_ID, manager)
+    await expect(conflictingAdapter.initialize()).rejects.toThrow(/conflict/i)
+    await adapter.close()
+  })
 })

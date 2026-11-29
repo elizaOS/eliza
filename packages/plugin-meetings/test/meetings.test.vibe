@@ -4,8 +4,11 @@ import { ModelType, type IAgentRuntime, type Memory, type State } from "@elizaos
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   MEETINGS_SERVICE_TYPE,
+  MeetingJoinError,
   MeetingService,
+  MeetingTranscriptWriter,
   MeetingTransport,
+  ZoomCloudImportError,
   activeMeetingsProvider,
   captureMeeting,
   finishMeeting,
@@ -13,6 +16,7 @@ import {
   getMeetingTranscript,
   getMeetingTranscriptAction,
   handleMeetingsRoute,
+  importZoomCloudMeeting,
   isHallucination,
   joinMeetingAction,
   keepTranscriptSegment,
@@ -22,10 +26,15 @@ import {
   parseWebVtt,
   shouldEnableMeetings,
   wavToFloat32,
+  type MeetingPlatform,
+  type MeetingPlatformAdapter,
 } from "../src/index.vibe"
 
 module node {
+  import fs from "node:fs"
   import http from "node:http"
+  import os from "node:os"
+  import path from "node:path"
 
   export interface LoopbackZoomServer {
     readonly baseUrl: string
@@ -33,7 +42,7 @@ module node {
   }
 
   /** @throws {never} */
-  export async function startMockZoomServer(): Promise<LoopbackZoomServer> {
+  export async function startMockZoomServer(options: { readonly untrustedDownloadUrl?: string } = {}): Promise<LoopbackZoomServer> {
     const server = http.createServer((req, res) => {
       if (req.headers.authorization !== "Bearer valid-zoom-token") {
         res.writeHead(401, { "content-type": "application/json" })
@@ -51,7 +60,10 @@ module node {
         res.end(
           JSON.stringify({
             recording_files: [
-              { file_type: "TRANSCRIPT", download_url: `http://127.0.0.1:${addr.port}/v2/files/transcript.vtt` },
+              {
+                file_type: "TRANSCRIPT",
+                download_url: options.untrustedDownloadUrl ?? `http://127.0.0.1:${addr.port}/v2/files/transcript.vtt`,
+              },
             ],
           }),
         )
@@ -85,14 +97,55 @@ module node {
       close: () => new Promise<void>((resolve) => server.close(() => resolve())),
     }
   }
-}
-import { startMockZoomServer } from node
 
-function createRuntime(service: MeetingService, transcriptionReplies: string[] = []): IAgentRuntime {
+  /** @throws {never} */
+  export function makeTempDbPath(name: string): { readonly dir: string; readonly dbPath: string } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eliza-meetings-test-"))
+    return { dir, dbPath: path.join(dir, name) }
+  }
+
+  /** @throws {never} */
+  export function removeTempDir(dir: string): void {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+import { makeTempDbPath, removeTempDir, startMockZoomServer } from node
+
+function createTestAdapter(
+  platform: MeetingPlatform,
+  opts: { readonly admit?: boolean; readonly disclose?: boolean; readonly onLeave?: () => void } = {},
+): MeetingPlatformAdapter {
+  return {
+    platform,
+    join: async (args) => ({
+      nativeMeetingId: args.nativeMeetingId,
+      waitForAdmission: async () => opts.admit ?? true,
+      announceDisclosure: async () => opts.disclose ?? true,
+      leave: async () => {
+        opts.onLeave?.()
+      },
+    }),
+  }
+}
+
+function allTestAdapters(): ReadonlyMap<MeetingPlatform, MeetingPlatformAdapter> {
+  return new Map<MeetingPlatform, MeetingPlatformAdapter>([
+    ["google_meet", createTestAdapter("google_meet")],
+    ["teams", createTestAdapter("teams")],
+    ["zoom", createTestAdapter("zoom")],
+  ])
+}
+
+function createRuntime(
+  service: MeetingService,
+  settings: Record<string, string> = {},
+  transcriptionReplies: string[] = [],
+): IAgentRuntime {
   let idx = 0
   return {
     agentId: "agent-meet-test",
     getService: (type: string) => (type === MEETINGS_SERVICE_TYPE ? service : null),
+    getSetting: (key: string) => settings[key],
     useModel: async (modelType: string) => {
       if (modelType === ModelType.TRANSCRIPTION) {
         const next = transcriptionReplies[idx] ?? ""
@@ -115,6 +168,8 @@ function testMessage(ownerId: string, text = "join meeting"): Memory {
 describe("plugin-meetings end-to-end journeys", () => {
   it("runs JOIN_MEETING, live audio transcription with hallucination filtering, ACTIVE_MEETINGS, GET_MEETING_TRANSCRIPT, and LEAVE_MEETING", async () => {
     const service = new MeetingService(undefined, {
+      writer: new MeetingTranscriptWriter(":memory:"),
+      adapters: allTestAdapters(),
       asr: {
         transcribe: (() => {
           const replies = ["Let's review the roadmap.", "Thank you.", "Ship v4 on Friday."]
@@ -128,6 +183,9 @@ describe("plugin-meetings end-to-end journeys", () => {
 
     assert.strictEqual(meetingsPlugin.name, "@elizaos/plugin-meetings")
     assert.strictEqual(meetingsPlugin.routes.length, 6)
+    assert.strictEqual(activeMeetingsProvider.cacheStable, false)
+    assert.strictEqual(activeMeetingsProvider.cacheScope, "turn")
+    assert.ok(activeMeetingsProvider.descriptionCompressed)
     assert.strictEqual(shouldEnableMeetings({ config: { features: { meetings: true } }, isNativePlatform: false } as never), true)
     assert.strictEqual(shouldEnableMeetings({ config: { features: { meetings: true } }, isNativePlatform: true } as never), false)
 
@@ -146,6 +204,7 @@ describe("plugin-meetings end-to-end journeys", () => {
     assert.strictEqual(joined.success, true)
     assert.strictEqual(joined.effectReceipts?.[0]?.outcome, "applied")
     const sessionId = (joined.data as { sessionId: string }).sessionId
+    assert.strictEqual(service.getSessionCaptureState(sessionId)?.capturePhase, "Capturing")
 
     const dupJoin = await joinMeetingAction.handler(runtime, msg)
     assert.strictEqual(dupJoin.success, false)
@@ -174,58 +233,122 @@ describe("plugin-meetings end-to-end journeys", () => {
 
     const left = await leaveMeetingAction.handler(runtime, msg, undefined, { parameters: { sessionId } })
     assert.strictEqual(left.success, true)
+    assert.strictEqual(service.getSessionCaptureState(sessionId)?.capturePhase, "CompleteMeeting")
     await service.stop()
   })
 
-  it("serves /api/meetings routes with fail-closed per-viewer disclosure and real loopback Zoom cloud VTT import", async () => {
+  it("fails closed when no live platform adapter is registered and cleans up pipeline/transcript on denied admission or disclosure", async () => {
+    const emptyService = new MeetingService(undefined, { writer: new MeetingTranscriptWriter(":memory:") })
+    let noAdapterErr: unknown
+    try {
+      await emptyService.requestJoin({ meetingUrl: "https://meet.google.com/abc-defg-hij", ownerId: "owner-1" })
+    } catch (err) {
+      noAdapterErr = err
+    }
+    assert.ok(noAdapterErr instanceof MeetingJoinError)
+    assert.strictEqual((noAdapterErr as MeetingJoinError).code, "unsupported_platform")
+    await emptyService.stop()
+
+    let deniedLeaves = 0
+    const deniedService = new MeetingService(undefined, {
+      writer: new MeetingTranscriptWriter(":memory:"),
+      adapters: new Map<MeetingPlatform, MeetingPlatformAdapter>([
+        ["google_meet", createTestAdapter("google_meet", { admit: false, onLeave: () => { deniedLeaves += 1 } })],
+        ["zoom", createTestAdapter("zoom", { admit: true, disclose: false, onLeave: () => { deniedLeaves += 1 } })],
+      ]),
+    })
+    const denied = await deniedService.requestJoin({ meetingUrl: "https://meet.google.com/abc-defg-hij", ownerId: "owner-1" })
+    assert.strictEqual(denied.status, "failed")
+    assert.strictEqual(deniedService.getLivePipeline(denied.id), null)
+    assert.strictEqual(deniedService.getSessionCaptureState(denied.id)?.capturePhase, "FailedMeeting")
+    assert.strictEqual(deniedService.getTranscript(denied.id)?.endReason, "error")
+    assert.ok(deniedService.getTranscript(denied.id)?.finalizedAt)
+
+    const undisclosed = await deniedService.requestJoin({ meetingUrl: "https://zoom.us/j/1234567890", ownerId: "owner-1" })
+    assert.strictEqual(undisclosed.status, "failed")
+    assert.strictEqual(deniedService.getLivePipeline(undisclosed.id), null)
+    assert.strictEqual(deniedService.getSessionCaptureState(undisclosed.id)?.capturePhase, "FailedMeeting")
+    assert.ok(deniedService.getTranscript(undisclosed.id)?.finalizedAt)
+    assert.strictEqual(deniedLeaves, 2)
+    await deniedService.stop()
+  })
+
+  it("serves real /api/meetings plugin route handlers with auth, owner DELETE guard, SSRF protection, and loopback Zoom import", async () => {
     const zoomServer = await startMockZoomServer()
-    const service = new MeetingService()
+    const service = new MeetingService(undefined, {
+      writer: new MeetingTranscriptWriter(":memory:"),
+      adapters: allTestAdapters(),
+      zoomApiBaseUrl: zoomServer.baseUrl,
+      allowCustomZoomBaseUrlForTests: true,
+    })
+    const runtime = createRuntime(service)
 
-    const badJoin = await handleMeetingsRoute({
-      service,
-      method: "POST",
-      pathname: "/api/meetings",
+    const invokeRoute = async (
+      method: "GET" | "POST" | "DELETE",
+      routePath: string,
+      url: string,
+      opts: { readonly headers?: Record<string, string>; readonly body?: Record<string, unknown> } = {},
+    ) => {
+      const route = meetingsPlugin.routes.find((r) => r.type === method && r.path === routePath)
+      assert.ok(route, `route ${method} ${routePath} missing`)
+      let status = 0
+      let payload: unknown
+      await route!.handler(
+        { method, url, headers: opts.headers, body: opts.body },
+        { status: (code) => ({ json: (b) => { status = code; payload = b } }) },
+        runtime,
+      )
+      return { status, body: payload as Record<string, unknown> }
+    }
+
+    const unauth = await invokeRoute("GET", "/api/meetings", "/api/meetings")
+    assert.strictEqual(unauth.status, 401)
+
+    const badJoin = await invokeRoute("POST", "/api/meetings", "/api/meetings", {
+      headers: { "x-eliza-owner-id": "owner-1" },
       body: { meetingUrl: "http://meet.google.com/abc-defg-hij" },
-      viewer: { viewerId: "owner-1", isOwner: true },
     })
-    assert.strictEqual(badJoin?.status, 400)
+    assert.strictEqual(badJoin.status, 400)
 
-    const created = await handleMeetingsRoute({
-      service,
-      method: "POST",
-      pathname: "/api/meetings",
+    const created = await invokeRoute("POST", "/api/meetings", "/api/meetings", {
+      headers: { "x-eliza-owner-id": "owner-1" },
       body: { meetingUrl: "https://teams.microsoft.com/l/meetup-join/team-call-1" },
-      viewer: { viewerId: "owner-1", isOwner: true },
     })
-    assert.strictEqual(created?.status, 201)
-    const sessionId = (created!.body.session as { id: string }).id
+    assert.strictEqual(created.status, 201)
+    const sessionId = (created.body.session as { id: string }).id
 
-    const strangerView = await handleMeetingsRoute({
-      service,
-      method: "GET",
-      pathname: `/api/meetings/${sessionId}`,
-      viewer: { viewerId: "stranger-1", isOwner: false },
+    const strangerView = await invokeRoute("GET", "/api/meetings/:id", `/api/meetings/${sessionId}`, {
+      headers: { "x-eliza-viewer-id": "stranger-1" },
     })
-    assert.strictEqual(strangerView?.status, 200)
-    assert.strictEqual((strangerView!.body.session as { transcriptId?: string }).transcriptId, undefined)
+    assert.strictEqual(strangerView.status, 200)
+    assert.strictEqual((strangerView.body.session as { transcriptId?: string }).transcriptId, undefined)
 
-    const strangerTranscript = await handleMeetingsRoute({
-      service,
-      method: "GET",
-      pathname: `/api/meetings/${sessionId}/transcript`,
-      viewer: { viewerId: "stranger-1", isOwner: false },
+    const strangerTranscript = await invokeRoute("GET", "/api/meetings/:id/transcript", `/api/meetings/${sessionId}/transcript`, {
+      headers: { "x-eliza-viewer-id": "stranger-1" },
     })
-    assert.strictEqual(strangerTranscript?.status, 404)
+    assert.strictEqual(strangerTranscript.status, 404)
 
-    const imported = await handleMeetingsRoute({
-      service,
-      method: "POST",
-      pathname: "/api/meetings/zoom/import",
-      body: { meetingId: "987654321", accessToken: "valid-zoom-token", baseUrl: zoomServer.baseUrl },
-      viewer: { viewerId: "owner-1", isOwner: true },
+    const strangerDelete = await invokeRoute("DELETE", "/api/meetings/:id", `/api/meetings/${sessionId}`, {
+      headers: { "x-eliza-viewer-id": "stranger-1" },
     })
-    assert.strictEqual(imported?.status, 201)
-    const transcript = imported!.body.transcript as { segments: Array<{ speaker: string; words: string }> }
+    assert.strictEqual(strangerDelete.status, 403)
+
+    const crossOwnerDelete = await invokeRoute("DELETE", "/api/meetings/:id", `/api/meetings/${sessionId}`, {
+      headers: { "x-eliza-owner-id": "owner-2" },
+    })
+    assert.strictEqual(crossOwnerDelete.status, 403)
+
+    const ownerDelete = await invokeRoute("DELETE", "/api/meetings/:id", `/api/meetings/${sessionId}`, {
+      headers: { "x-eliza-owner-id": "owner-1" },
+    })
+    assert.strictEqual(ownerDelete.status, 200)
+
+    const imported = await invokeRoute("POST", "/api/meetings/zoom/import", "/api/meetings/zoom/import", {
+      headers: { "x-eliza-owner-id": "owner-1" },
+      body: { meetingId: "987654321", accessToken: "valid-zoom-token", baseUrl: "http://169.254.169.254/latest" },
+    })
+    assert.strictEqual(imported.status, 201)
+    const transcript = imported.body.transcript as { segments: Array<{ speaker: string; words: string }> }
     assert.strictEqual(transcript.segments.length, 2)
     assert.strictEqual(transcript.segments[0]!.speaker, "Jordan")
     assert.strictEqual(transcript.segments[1]!.speaker, "Riley")
@@ -234,14 +357,67 @@ describe("plugin-meetings end-to-end journeys", () => {
       service,
       method: "POST",
       pathname: "/api/meetings/zoom/import",
-      body: { meetingId: "987654321", accessToken: "bad-token", baseUrl: zoomServer.baseUrl },
+      body: { meetingId: "987654321", accessToken: "bad-token" },
       viewer: { viewerId: "owner-1", isOwner: true },
     })
     assert.strictEqual(unauthImport?.status, 401)
     assert.strictEqual(parseWebVtt("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nAlice: Hello team").length, 1)
 
+    let ssrfErr: unknown
+    try {
+      await importZoomCloudMeeting(
+        { meetingId: "987654321", accessToken: "valid-zoom-token", ownerId: "owner-1", baseUrl: "http://169.254.169.254/v2" },
+        service.writer,
+      )
+    } catch (err) {
+      ssrfErr = err
+    }
+    assert.ok(ssrfErr instanceof ZoomCloudImportError)
+    assert.strictEqual((ssrfErr as ZoomCloudImportError).code, "invalid_request")
+
+    const untrustedZoomServer = await startMockZoomServer({ untrustedDownloadUrl: "http://169.254.169.254/steal.vtt" })
+    let downloadSsrfErr: unknown
+    try {
+      await importZoomCloudMeeting(
+        { meetingId: "987654321", accessToken: "valid-zoom-token", ownerId: "owner-1", baseUrl: untrustedZoomServer.baseUrl },
+        service.writer,
+        undefined,
+        { allowCustomBaseUrl: true },
+      )
+    } catch (err) {
+      downloadSsrfErr = err
+    }
+    assert.ok(downloadSsrfErr instanceof ZoomCloudImportError)
+    assert.strictEqual((downloadSsrfErr as ZoomCloudImportError).code, "invalid_request")
+
+    await untrustedZoomServer.close()
     await service.stop()
     await zoomServer.close()
+  })
+
+  it("persists transcripts durably across MeetingService restart and disposes cleanly", async () => {
+    const tmp = makeTempDbPath("meetings.sqlite")
+    try {
+      const runtime1 = createRuntime(undefined as unknown as MeetingService, { MEETINGS_SQLITE_PATH: tmp.dbPath })
+      const service1 = new MeetingService(runtime1, { adapters: allTestAdapters() })
+      const joined = await service1.requestJoin({
+        meetingUrl: "https://meet.google.com/dur-able-123",
+        ownerId: "owner-durable",
+      })
+      const ended = await service1.leaveMeeting(joined.id, "owner_left")
+      assert.ok(ended?.transcriptId)
+      const runtimeWithSvc = createRuntime(service1, { MEETINGS_SQLITE_PATH: tmp.dbPath })
+      await meetingsPlugin.dispose(runtimeWithSvc)
+
+      const service2 = new MeetingService(runtime1)
+      const reloaded = service2.getTranscript(ended!.transcriptId!)
+      assert.ok(reloaded)
+      assert.strictEqual(reloaded?.nativeMeetingId, "dur-able-123")
+      assert.strictEqual(reloaded?.ownerId, "owner-durable")
+      await service2.stop()
+    } finally {
+      removeTempDir(tmp.dir)
+    }
   })
 
   it.effect(

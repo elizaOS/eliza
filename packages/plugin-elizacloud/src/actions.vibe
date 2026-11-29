@@ -51,6 +51,15 @@ const createdKeySchema = Schema.Struct({
   plainKey: Schema.String,
 })
 
+const agentListSchema = Schema.Struct({
+  data: Schema.Array(Schema.Struct({
+    id: Schema.String,
+    agentName: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    status: Schema.optionalKey(Schema.String),
+  })),
+})
+
 effect function readCloudPath(link: CloudLinkService, path: CloudLinkRequest["path"]) {
   const response = try tryPromise({
     try: (signal) => link.request({ method: "GET", path, signal }),
@@ -67,26 +76,51 @@ export effect function accountStatus(runtime: IAgentRuntime) {
   if (link === undefined) {
     throw new CloudAccountUnavailable({ reason: "The agent has no authenticated Cloud connection." })
   }
-  const account = try Schema.decodeUnknownEffect(profileSchema)(try readCloudPath(link, "/api/v1/user"))
+  const activeLink = link
+  const account = try Schema.decodeUnknownEffect(profileSchema)(try readCloudPath(activeLink, "/api/v1/user"))
   const accountId = account.data.id
-  const originId = String(runtime.agentId)
-  provide machine() {
-    const view = try Machine
-    try view.send({ type: "attachCloud", accountId, originId, epoch: 1, originAllowed: true })
-    if (getCloudLink(runtime) !== link) throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the account request." })
-    try view.send({ type: "observeCloud", accountId, originId, epoch: 1, observation: "ProfileSummary" })
-    const billing = try snapshotFromResponse(try readCloudPath(link, "/api/v1/billing/limits"))
-    if (getCloudLink(runtime) !== link) throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the funding request." })
-    try view.send({ type: "observeCloud", accountId, originId, epoch: 1, observation: "CreditSummary" })
+  const originId = getBaseURL(runtime)
+  const auth = runtime.getService<CloudAuthService>(CLOUD_AUTH_SERVICE_TYPE)
+
+  effect function finalizeWithObservation(recordObs: (obs: "ProfileSummary" | "CreditSummary") => void!CloudAccountUnavailable) {
+    if (getCloudLink(runtime) !== activeLink) throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the account request." })
+    try recordObs("ProfileSummary")
+    const billing = try snapshotFromResponse(try readCloudPath(activeLink, "/api/v1/billing/limits"))
+    if (getCloudLink(runtime) !== activeLink) throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the funding request." })
+    try recordObs("CreditSummary")
     const catalog = (effect {
-      return try Schema.decodeUnknownEffect(modelListSchema)(try readCloudPath(link, "/api/v1/models"))
+      return try Schema.decodeUnknownEffect(modelListSchema)(try readCloudPath(activeLink, "/api/v1/models"))
     }) catch () => undefined
-    if (getCloudLink(runtime) !== link) throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the catalog request." })
+    if (getCloudLink(runtime) !== activeLink) throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the catalog request." })
     const small = effectiveCloudModel(getSetting(runtime, "ELIZAOS_CLOUD_SMALL_MODEL"), getSetting(runtime, "SMALL_MODEL"), "gpt-4.1-mini")
     const large = effectiveCloudModel(getSetting(runtime, "ELIZAOS_CLOUD_LARGE_MODEL"), getSetting(runtime, "LARGE_MODEL"), "gpt-4.1")
     const ids = catalog ? normalizeCloudCatalogIdentifiers(catalog.data) : []
     const readiness = cloudTextReadiness(catalog === undefined ? "CatalogUnavailable" : "CatalogSnapshot", ids, small.modelId, large.modelId)
     return { accountId, credit: creditFromSnapshot(billing, try Clock.currentTimeMillis), readiness, small, large }
+  }
+
+  if (auth) {
+    const view = auth.getView()
+    if (view.link.accountId !== accountId || view.link.originId !== originId) {
+      const attached = auth.attachSession(accountId, originId, accountId)
+      if (!attached.accepted) {
+        throw new CloudAccountUnavailable({ reason: "The current Cloud origin or epoch was rejected by the account machine." })
+      }
+    }
+    return try finalizeWithObservation((obs) => effect {
+      const res = auth.recordObservation(obs)
+      if (!res.accepted) throw new CloudAccountUnavailable({ reason: `Cloud observation ${obs} refused.` })
+    })
+  }
+
+  provide machine() {
+    const view = try Machine
+    try view.send({ type: "attachCloud", accountId, originId, epoch: 1, originAllowed: true })
+    return try finalizeWithObservation((obs) => effect {
+      view.send({ type: "observeCloud", accountId, originId, epoch: 1, observation: obs }) catch effect () => {
+        throw new CloudAccountUnavailable({ reason: `Cloud observation ${obs} refused.` })
+      }
+    })
   }
 }
 
@@ -183,12 +217,25 @@ export const createCloudApiKeyAction: Action = {
     }
 
     const apiKeysUrl = resolveCloudApiKeysUrl(getBaseURL(runtime))
+    const auth = runtime.getService<CloudAuthService>(CLOUD_AUTH_SERVICE_TYPE)
     return runPromise(effect {
+      const accountId = auth?.getAccountId() || String(runtime.agentId)
+      const bindOnAuth = auth
+        ? () => {
+            const cur = auth.getKeyMintState()
+            if (cur.accountId !== accountId || cur.plainKeyRevealed) {
+              if (cur.plainKeyRevealed) auth.acknowledgePlainKeyState()
+              auth.bindKeySession(accountId, Math.max(cur.epoch + 1, auth.getEpoch(), 1))
+            }
+          }
+        : undefined
       provide keyMintMachine() {
         const session = try KeyMintMachine
-        const auth = runtime.getService<CloudAuthService>(CLOUD_AUTH_SERVICE_TYPE)
-        const accountId = auth?.getAccountId() || String(runtime.agentId)
-        try session.send({ type: "bindKeySession", accountId, epoch: Math.max(1, (auth?.getEpoch() ?? 0) + 1) })
+        if (bindOnAuth) {
+          bindOnAuth()
+        } else {
+          try session.send({ type: "bindKeySession", accountId, epoch: 1 })
+        }
         const response = (effect {
           const body = try cloudJsonFetch(runtime, {
             method: "POST",
@@ -211,7 +258,11 @@ export const createCloudApiKeyAction: Action = {
         if (response.kind === "refused") return response.result
         const created = try Schema.decodeUnknownEffect(createdKeySchema)(response.body)
         const keyId = created.apiKey.id ?? created.apiKey.name
-        try session.send({ type: "mintApiKey", keyId, sessionAuthorized: true, nameAllowed: true })
+        if (auth) {
+          auth.mintApiKeyState(keyId, true, true)
+        } else {
+          try session.send({ type: "mintApiKey", keyId, sessionAuthorized: true, nameAllowed: true })
+        }
         invalidateCloudAccountCache(runtime)
         const reply = [
           `Created Eliza Cloud API key "${created.apiKey.name}".`,
@@ -221,7 +272,11 @@ export const createCloudApiKeyAction: Action = {
           `Copy it now — shown once. Manage or revoke at ${apiKeysUrl}.`,
         ].join("\n")
         try tryPromise(async () => { await callback?.({ text: reply, actions: ["CLOUD_CREATE_API_KEY"] }) })
-        try session.send({ type: "acknowledgePlainKey" })
+        if (auth) {
+          auth.acknowledgePlainKeyState()
+        } else {
+          try session.send({ type: "acknowledgePlainKey" })
+        }
         const prefix = created.apiKey.key_prefix ?? created.plainKey.slice(0, 8)
         return {
           success: true,
@@ -229,6 +284,63 @@ export const createCloudApiKeyAction: Action = {
           userFacingText: reply,
           data: { id: keyId, name: created.apiKey.name, keyPrefix: prefix, apiKeysUrl },
         }
+      }
+    })
+  },
+}
+
+export const listCloudAgentsAction: Action = {
+  name: "CLOUD_LIST_AGENTS",
+  similes: ["MY_CLOUD_AGENTS", "SHOW_HOSTED_AGENTS", "LIST_HOSTED_AGENTS"],
+  description: "List the agents the owner has hosted on Eliza Cloud (name and status).",
+  descriptionCompressed: "List the user's hosted Eliza Cloud agents.",
+  contexts: ["cloud", "settings"],
+  contextGate: { anyOf: ["cloud", "settings"] },
+  toolSchemaStrict: true,
+  cacheStable: true,
+  parameters: [],
+  summarize: (result) => (result?.success ? (result.text ?? "Listed Eliza Cloud agents.") : undefined),
+  validate: (runtime, message) => Promise.resolve(isAccountOwner(runtime, message) && hasCloudAuth(runtime)),
+  handler: async (
+    runtime: IAgentRuntime,
+    message: Memory,
+    _state?: State,
+    _options?: HandlerOptions,
+    callback?: HandlerCallback,
+  ): Promise<ActionResult> => {
+    if (!isAccountOwner(runtime, message)) {
+      return { success: false, text: "Only the configured owner can list hosted Eliza Cloud agents." }
+    }
+    if (!hasCloudAuth(runtime)) {
+      const msg = "Not connected to Eliza Cloud."
+      await callback?.({ text: msg, actions: ["CLOUD_LIST_AGENTS"] })
+      return { success: false, text: msg, data: { reason: "not_connected" } }
+    }
+    const auth = runtime.getService<CloudAuthService>(CLOUD_AUTH_SERVICE_TYPE)
+    return runPromise(effect {
+      const raw = try cloudJsonFetch(runtime, { method: "GET", path: "/api/v1/eliza/agents", maxWarmingRetries: 1 })
+      const decoded = try Schema.decodeUnknownEffect(agentListSchema)(raw)
+      if (auth?.isAuthenticated()) auth.recordObservation("AgentInventory")
+      const agents = decoded.data.map((item) => ({
+        id: item.id,
+        name: item.agentName ?? item.name ?? item.id,
+        status: item.status ?? "unknown",
+      }))
+      if (agents.length === 0) {
+        const emptyMsg = "You don't have any agents hosted on Eliza Cloud yet."
+        try tryPromise(async () => { await callback?.({ text: emptyMsg, actions: ["CLOUD_LIST_AGENTS"] }) })
+        return { success: true, text: "User has no hosted Eliza Cloud agents.", userFacingText: emptyMsg, data: { count: 0, agents: [] } }
+      }
+      const header = agents.length === 1
+        ? "You have 1 agent hosted on Eliza Cloud:"
+        : `You have ${agents.length} agents hosted on Eliza Cloud:`
+      const reply = `${header}\n${agents.map((a) => `• ${a.name} — ${a.status}`).join("\n")}`
+      try tryPromise(async () => { await callback?.({ text: reply, actions: ["CLOUD_LIST_AGENTS"] }) })
+      return {
+        success: true,
+        text: `Listed ${agents.length} hosted Eliza Cloud agent(s).`,
+        userFacingText: reply,
+        data: { count: agents.length, agents },
       }
     })
   },

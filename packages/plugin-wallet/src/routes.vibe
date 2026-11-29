@@ -54,14 +54,32 @@ export async function handleWalletMarketOverviewRoute(options: WalletMarketOverv
   }
 }
 
-function signReviewRequired(family: "evm" | "solana", operation: string): Answer {
-  return {
-    status: 403,
-    body: {
-      error: `Direct ${family.toUpperCase()} ${operation} requires owner approval through the reviewed wallet request flow.`,
-      code: "review_required",
+function hasRequiredPayloadField(body: unknown, field: string): boolean {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return false
+  const value = (body as Record<string, unknown>)[field]
+  if (typeof value === "string") return value.trim().length > 0
+  if (Array.isArray(value)) return value.length > 0
+  return typeof value === "object" && value !== null
+}
+
+function handleSignRoute(wallet: Wallet, family: "evm" | "solana", operation: string, requiredField: string, body: unknown, signal: AbortSignal): Promise<Answer> | Answer {
+  if (!hasRequiredPayloadField(body, requiredField)) return malformed
+  return runPromise(
+    effect {
+      const status = try wallet.status()
+      if (status.custody !== "ready") {
+        return { status: 409, body: { error: "The wallet is off.", code: "refused" } satisfies WalletRefusal } satisfies Answer
+      }
+      return {
+        status: 403,
+        body: {
+          error: `Direct ${family.toUpperCase()} ${operation} requires owner approval through the reviewed wallet request flow.`,
+          code: "review_required",
+        },
+      } satisfies Answer
     },
-  }
+    { signal },
+  )
 }
 
 export function evmSignRoutes(wallet: Wallet): WalletRoute[] {
@@ -77,10 +95,10 @@ export function evmSignRoutes(wallet: Wallet): WalletRoute[] {
         signal,
       ),
     },
-    { method: "POST", path: "/wallet/evm/personal-sign", maxBodyBytes: 4096, handler: () => signReviewRequired("evm", "personal-sign") },
-    { method: "POST", path: "/wallet/evm/sign-typed-data", maxBodyBytes: 8192, handler: () => signReviewRequired("evm", "sign-typed-data") },
-    { method: "POST", path: "/wallet/evm/sign-transaction", maxBodyBytes: 8192, handler: () => signReviewRequired("evm", "sign-transaction") },
-    { method: "POST", path: "/wallet/evm/send-transaction", maxBodyBytes: 8192, handler: () => signReviewRequired("evm", "send-transaction") },
+    { method: "POST", path: "/wallet/evm/personal-sign", maxBodyBytes: 4096, handler: ({ body, signal }) => handleSignRoute(wallet, "evm", "personal-sign", "message", body, signal) },
+    { method: "POST", path: "/wallet/evm/sign-typed-data", maxBodyBytes: 8192, handler: ({ body, signal }) => handleSignRoute(wallet, "evm", "sign-typed-data", "typedData", body, signal) },
+    { method: "POST", path: "/wallet/evm/sign-transaction", maxBodyBytes: 8192, handler: ({ body, signal }) => handleSignRoute(wallet, "evm", "sign-transaction", "transaction", body, signal) },
+    { method: "POST", path: "/wallet/evm/send-transaction", maxBodyBytes: 8192, handler: ({ body, signal }) => handleSignRoute(wallet, "evm", "send-transaction", "transaction", body, signal) },
   ]
 }
 
@@ -97,10 +115,10 @@ export function solanaSignRoutes(wallet: Wallet): WalletRoute[] {
         signal,
       ),
     },
-    { method: "POST", path: "/wallet/solana/sign-message", maxBodyBytes: 4096, handler: () => signReviewRequired("solana", "sign-message") },
-    { method: "POST", path: "/wallet/solana/sign-transaction", maxBodyBytes: 8192, handler: () => signReviewRequired("solana", "sign-transaction") },
-    { method: "POST", path: "/wallet/solana/sign-all-transactions", maxBodyBytes: 16384, handler: () => signReviewRequired("solana", "sign-all-transactions") },
-    { method: "POST", path: "/wallet/solana/sign-and-send-transaction", maxBodyBytes: 8192, handler: () => signReviewRequired("solana", "sign-and-send-transaction") },
+    { method: "POST", path: "/wallet/solana/sign-message", maxBodyBytes: 4096, handler: ({ body, signal }) => handleSignRoute(wallet, "solana", "sign-message", "message", body, signal) },
+    { method: "POST", path: "/wallet/solana/sign-transaction", maxBodyBytes: 8192, handler: ({ body, signal }) => handleSignRoute(wallet, "solana", "sign-transaction", "transaction", body, signal) },
+    { method: "POST", path: "/wallet/solana/sign-all-transactions", maxBodyBytes: 16384, handler: ({ body, signal }) => handleSignRoute(wallet, "solana", "sign-all-transactions", "transactions", body, signal) },
+    { method: "POST", path: "/wallet/solana/sign-and-send-transaction", maxBodyBytes: 8192, handler: ({ body, signal }) => handleSignRoute(wallet, "solana", "sign-and-send-transaction", "transaction", body, signal) },
   ]
 }
 

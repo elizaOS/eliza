@@ -45,6 +45,7 @@ export interface MeetingParticipant {
 }
 
 export interface MeetingJoinRequest {
+  readonly sessionId?: string
   readonly platform?: MeetingPlatform
   readonly meetingUrl: string
   readonly botName?: string

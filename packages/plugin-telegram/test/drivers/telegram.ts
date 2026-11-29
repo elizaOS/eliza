@@ -1,47 +1,70 @@
 // spec/telegram/index.md, "Story: Run one Telegram long-poller for each bot credential"
+import { Telegraf } from "telegraf"
 import type { Driver } from "../../gen/telegram.conformance.ts"
 import type { Event, TelegramCaller, TelegramPoller } from "../../gen/telegram.ts"
-import { createTelegramPollerSession, type TelegramPollerSession } from "../../src/index.vibe"
+import {
+  claimTelegramPollerToken,
+  getTelegramPollerState,
+  markTelegramPollerConnected,
+  markTelegramPollerTerminated,
+  markTelegramPollerUpdate,
+  releaseTelegramPollerToken,
+  resetTelegramPollerLocksForTest,
+} from "../../src/index.vibe"
 
-const sessions = new Map<string, TelegramPollerSession>()
+const botsByKey = new Map<string, Telegraf>()
 
-function sessionFor(key: string): TelegramPollerSession {
-  const existing = sessions.get(key)
+function botFor(key: string): Telegraf {
+  const existing = botsByKey.get(key)
   if (existing !== undefined) return existing
-  const created = createTelegramPollerSession()
-  sessions.set(key, created)
+  const created = new Telegraf(`100000:${key}`)
+  botsByKey.set(key, created)
   return created
 }
 
 export const driver: Driver<TelegramPoller> = {
   reset() {
-    sessions.clear()
+    resetTelegramPollerLocksForTest()
+    botsByKey.clear()
   },
   async dispatch(key: string, event: Event, sender?: TelegramCaller) {
-    const session = sessionFor(key)
     const by: TelegramCaller = sender ?? "TelegramHost"
+    const bot = botFor(key)
     let ok = false
     switch (event.type) {
       case "claimTelegramPoller":
-        ok = await session.claim(event.claim, by)
+        try {
+          await claimTelegramPollerToken(key, {
+            mode: event.claim.mode === "TelegramStandalone" ? "standalone" : "full",
+            accountId: event.claim.accountId,
+            ownerId: event.claim.ownerId,
+            instanceId: event.claim.instanceId,
+            generation: event.claim.generation,
+            by,
+            bot,
+          })
+          ok = true
+        } catch {
+          ok = false
+        }
         break
       case "connectTelegramPoller":
-        ok = await session.connect(event.claim, event.updatedAt, by)
+        ok = await markTelegramPollerConnected(key, bot, event.updatedAt, { claim: event.claim, by })
         break
       case "observeTelegramUpdate":
-        ok = await session.observeUpdate(event.claim, event.updatedAt, by)
+        ok = await markTelegramPollerUpdate(key, bot, event.updatedAt, { claim: event.claim, by })
         break
       case "terminateTelegramPoller":
-        ok = await session.terminate(event.claim, by)
+        ok = await markTelegramPollerTerminated(key, bot, undefined, { claim: event.claim, by })
         break
       case "releaseTelegramPoller":
-        ok = await session.release(event.claim, by)
+        ok = await releaseTelegramPollerToken(key, bot, { claim: event.claim, by })
         break
     }
     return ok ? "accepted" : "refused"
   },
   async observe(key: string): Promise<TelegramPoller> {
-    return sessionFor(key).snapshot()
+    return getTelegramPollerState(key)
   },
 }
 

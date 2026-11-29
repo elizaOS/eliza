@@ -97,3 +97,96 @@ export interface ElizaAgentPlugin {
     listener: (event: AgentEvents[Name]) => void,
   ): Promise<PluginListenerHandle>;
 }
+
+export type EmbeddedAgentFailure =
+  | "payload"
+  | "storage"
+  | "config"
+  | "credential"
+  | "agent"
+  | "crashed"
+  | "runtime";
+
+export interface EmbeddedAgentStatus {
+  available: boolean;
+  state: "unavailable" | "stopped" | "starting" | "running" | "failed";
+  failure?: EmbeddedAgentFailure;
+  error?: string;
+  epoch?: number;
+  onDevice?: boolean;
+  requestBodyLimit?: number;
+}
+
+export interface EmbeddedAgentRequest {
+  method: AgentMethod;
+  path: string;
+  body?: Record<string, unknown>;
+}
+
+export interface EmbeddedAgentResponse {
+  status: number;
+  data: unknown;
+}
+
+export interface EmbeddedAgentStreamData {
+  id: string;
+  data: string;
+}
+
+export interface EmbeddedAgentStreamEnd {
+  id: string;
+  status?: number;
+  data?: unknown;
+  error?: string;
+  code?: string;
+  aborted?: boolean;
+}
+
+export interface EmbeddedAgentListener {
+  remove: () => Promise<void>;
+}
+
+export interface EmbeddedAgentPlugin {
+  getStatus(): Promise<EmbeddedAgentStatus>;
+  start(): Promise<EmbeddedAgentStatus>;
+  restart(): Promise<EmbeddedAgentStatus>;
+  stop(): Promise<EmbeddedAgentStatus>;
+  request(options: EmbeddedAgentRequest): Promise<EmbeddedAgentResponse>;
+  requestStream(options: EmbeddedAgentRequest & { id: string }): Promise<{ id: string }>;
+  abort(options: { id: string }): Promise<{ aborted: boolean }>;
+  addListener(eventName: "status", listener: (status: EmbeddedAgentStatus) => void): Promise<EmbeddedAgentListener>;
+  addListener(eventName: "streamData", listener: (event: EmbeddedAgentStreamData) => void): Promise<EmbeddedAgentListener>;
+  addListener(eventName: "streamEnd", listener: (event: EmbeddedAgentStreamEnd) => void): Promise<EmbeddedAgentListener>;
+}
+
+export interface AgentEventEnvelope {
+  readonly stream: string;
+  readonly payload: Record<string, unknown>;
+  readonly [key: string]: unknown;
+}
+
+export type AgentEventFeedEvent =
+  | { readonly subscriptionId: string; readonly type: "event"; readonly event: unknown }
+  | { readonly subscriptionId: string; readonly type: "dropped"; readonly count: number }
+  | { readonly subscriptionId: string; readonly type: "end"; readonly error?: string };
+
+export interface AgentEventFeedPlugin {
+  subscribeEvents?(options: { streams: string[]; subscriptionId: string }): Promise<{ subscriptionId: string }>;
+  unsubscribeEvents?(options: { subscriptionId: string }): Promise<unknown>;
+  addListener?(
+    eventName: "agentEvent",
+    listener: (event: AgentEventFeedEvent) => void,
+  ): Promise<PluginListenerHandle> | PluginListenerHandle;
+}
+
+export interface AgentEventHandlers {
+  onEvent: (envelope: AgentEventEnvelope) => void;
+  onDropped?: (count: number) => void;
+  onEnd?: (error?: string) => void;
+}
+
+export interface AgentEventSubscription {
+  readonly subscriptionId: string;
+  readonly ended: Promise<string | undefined>;
+  readonly close: () => Promise<void>;
+}

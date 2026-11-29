@@ -32,10 +32,16 @@ import {
   type SlackInbound,
   type SlackInstallation,
   type SlackPartReceipt,
+  type SlackSession,
 } from "../gen/slack.effect.vibe"
-import { listEnabledSlackAccounts, normalizeAccountId } from "./accounts.vibe"
+import { listEnabledSlackAccounts, normalizeAccountId, type ResolvedSlackAccount } from "./accounts.vibe"
 import { decodeSlackText, splitSlackText } from "./formatting.vibe"
-import { normalizeSlackFiles } from "./inbound-files.vibe"
+import { normalizeSlackFiles, slackFilesToMedia } from "./inbound-files.vibe"
+import {
+  SlackAccountPolicyResolver,
+  extractSlackEventWorkspace,
+  type SlackConversationKind,
+} from "./policy.vibe"
 import {
   SLACK_SERVICE_NAME,
   type ISlackService,
@@ -50,6 +56,7 @@ type WebClient = App["client"]
 const envelopeSchema = Schema.Struct({
   team_id: Schema.optionalKey(Schema.String),
   enterprise_id: Schema.optionalKey(Schema.String),
+  authorizations: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 })
 
 const slackEventSchema = Schema.Struct({
@@ -62,6 +69,9 @@ const slackEventSchema = Schema.Struct({
   thread_ts: Schema.optionalKey(Schema.String),
   channel_type: Schema.optionalKey(Schema.String),
   subtype: Schema.optionalKey(Schema.String),
+  team: Schema.optionalKey(Schema.String),
+  enterprise: Schema.optionalKey(Schema.String),
+  files: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 })
 
 schema uploadedSlackFilesSchema {
@@ -148,6 +158,8 @@ export interface SlackConnection {
   readonly groupDms: boolean
   readonly requireMention: boolean
   readonly slackApiUrl?: string
+  readonly account?: ResolvedSlackAccount
+  readonly policyResolver?: SlackAccountPolicyResolver
 }
 
 export interface SlackUploadReceipt {
@@ -246,20 +258,51 @@ export function compareSlackConnectorTargets(
 
 function kindOf(channelType: string | undefined): SlackConversation {
   if (channelType === "im") return "SlackDirect"
+  if (channelType === "app_home") return "SlackHome"
   if (channelType === "mpim") return "SlackGroupDirect"
   if (channelType === "group") return "SlackPrivate"
   if (channelType === "channel") return "SlackPublic"
   return "SlackUnknownConversation"
 }
 
+function conversationFromKind(kind: SlackConversationKind | undefined): SlackConversation {
+  if (kind === "direct_message") return "SlackDirect"
+  if (kind === "app_home") return "SlackHome"
+  if (kind === "multi_party_direct_message") return "SlackGroupDirect"
+  if (kind === "private_channel") return "SlackPrivate"
+  if (kind === "public_channel") return "SlackPublic"
+  return "SlackUnknownConversation"
+}
+
 interface SlackAccountRuntime {
   readonly runtime: IAgentRuntime
   readonly config: SlackConnection
-  readonly app: App
-  readonly writer: WebClient
-  readonly installation: SlackInstallation
+  readonly lookupChannel?: (channelId: string) => Promise<{
+    channel?: { is_im?: boolean; is_mpim?: boolean; is_private?: boolean; is_group?: boolean }
+  }>
+  readonly writer?: WebClient
+  readonly policyResolver?: SlackAccountPolicyResolver
   readonly active: Ref.Ref<boolean>
   readonly admission: Machine.Shape
+}
+
+export interface SlackInboundOptions {
+  readonly caller?: SlackCaller
+  readonly accountId?: string
+  readonly epoch?: number
+  readonly policyOverride?: SlackAdmission
+}
+
+export interface SlackRuntimeSession {
+  readonly bind: (installation: SlackInstallation, by?: SlackCaller) => void!unknown
+  readonly ingest: (
+    input: unknown,
+    requestBody: unknown,
+    options?: SlackInboundOptions,
+  ) => boolean!unknown
+  readonly send: (target: TargetInfo, content: Content) => SendHandlerOutcome!SlackRequestFailed
+  readonly getSession: () => SlackSession!never
+  readonly stop: () => void!never
 }
 
 effect function sendSlackAccountMessage(
@@ -267,8 +310,11 @@ effect function sendSlackAccountMessage(
   target: TargetInfo,
   content: Content,
 ): SendHandlerOutcome!SlackRequestFailed {
+  const currentSession = try ctx.admission.get()
+  const installation = currentSession.installation
   if (
-    (target.accountId !== undefined && target.accountId !== ctx.installation.accountId) ||
+    !ctx.writer ||
+    (target.accountId !== undefined && target.accountId !== installation.accountId) ||
     !(try Ref.get(ctx.active))
   ) {
     return {
@@ -277,6 +323,7 @@ effect function sendSlackAccountMessage(
       message: "The selected Slack account is no longer active.",
     }
   }
+  const writer = ctx.writer
   const text = content.text?.trim() ?? ""
   const attachments = content.attachments ?? []
   if (
@@ -299,7 +346,7 @@ effect function sendSlackAccountMessage(
     if (!(try Ref.get(ctx.active))) break
     const response =
       tryPromise(() =>
-        ctx.writer.chat.postMessage({
+        writer.chat.postMessage({
           channel: channelId,
           text: part,
           unfurl_links: false,
@@ -334,8 +381,8 @@ effect function sendSlackAccountMessage(
       const uploaded =
         tryPromise(() =>
           threadId
-            ? ctx.writer.files.uploadV2({ ...upload, thread_ts: threadId })
-            : ctx.writer.files.uploadV2(upload),
+            ? writer.files.uploadV2({ ...upload, thread_ts: threadId })
+            : writer.files.uploadV2(upload),
         ) catch () => undefined
       const receipt = Schema.decodeUnknownEffect(uploadedSlackFilesSchema)(uploaded) catch () => undefined
       const receiptId = receipt?.files[0]?.files[0]?.id ?? extractUploadReceipt(uploaded)?.id
@@ -370,84 +417,155 @@ effect function sendSlackAccountMessage(
       }
 }
 
-effect function handleSlackInbound(ctx: SlackAccountRuntime, input: unknown, requestBody: unknown) {
-  if (!(try Ref.get(ctx.active))) return
+effect function handleSlackInbound(
+  ctx: SlackAccountRuntime,
+  input: unknown,
+  requestBody: unknown,
+  options?: SlackInboundOptions,
+): boolean!unknown {
+  if (!(try Ref.get(ctx.active))) return false
   const body = Schema.decodeUnknownEffect(envelopeSchema)(requestBody) catch () => undefined
   const raw = Schema.decodeUnknownEffect(slackEventSchema)(input) catch () => undefined
   const messageService = ctx.runtime.messageService
   if (raw === undefined || body === undefined || (raw.subtype !== undefined && systemNotices.has(raw.subtype)) || !messageService) {
-    return
+    return false
   }
-  const lookup = kindOf(raw.channel_type)
-  const channel =
-    lookup === "SlackUnknownConversation"
-      ? tryPromise(() => ctx.app.client.conversations.info({ channel: raw.channel })) catch () => undefined
-      : undefined
-  const record = channel?.channel
-  const conversation =
-    record === undefined
-      ? lookup
-      : record.is_im
-        ? "SlackDirect"
-        : record.is_mpim
-          ? "SlackGroupDirect"
-          : record.is_private || record.is_group
-            ? "SlackPrivate"
-            : "SlackPublic"
+  const caller: SlackCaller = options?.caller ?? "SlackSocket"
+  const currentSession = try ctx.admission.get()
+  const installation = currentSession.installation
+  const workspace = extractSlackEventWorkspace(
+    requestBody !== null && typeof requestBody === "object"
+      ? { ...(requestBody as Record<string, unknown>), event: input }
+      : { event: input },
+  )
   const sender = raw.user ?? raw.bot_id ?? ""
   const text = raw.text ?? ""
+  const mentionsBot = installation.botUserId !== "" && text.includes(`<@${installation.botUserId}>`)
+  const fromBot = raw.bot_id !== undefined
+  let conversation: SlackConversation
+  let policy: SlackAdmission
+
+  if (options?.policyOverride !== undefined) {
+    conversation = kindOf(raw.channel_type)
+    policy = options.policyOverride
+  } else if (ctx.policyResolver !== undefined) {
+    const decision = try tryPromise(() =>
+      ctx.policyResolver!.authorize({
+        channelId: raw.channel,
+        channelType: raw.channel_type,
+        subtype: raw.subtype,
+        eventType: raw.type,
+        userId: sender,
+        isBotMessage: fromBot,
+        isMentioned: mentionsBot,
+        isThread: raw.thread_ts !== undefined,
+        teamId: workspace.teamId ?? body.team_id,
+        enterpriseId: workspace.enterpriseId ?? body.enterprise_id,
+      }),
+    )
+    if (decision.pairingReply && (!fromBot || ctx.config.allowBots)) {
+      sendSlackAccountMessage(
+        ctx,
+        { source: "slack", accountId: installation.accountId, channelId: raw.channel },
+        { text: decision.pairingReply },
+      ) catch () => undefined
+    }
+    conversation = conversationFromKind(decision.conversationKind)
+    policy = {
+      allowBots: decision.allowed ? (fromBot ? true : ctx.config.allowBots) : decision.reason !== "bot_not_allowed" && ctx.config.allowBots,
+      dmMode: ctx.config.dmMode,
+      dmEnabled: decision.allowed ? true : decision.reason !== "dm_disabled" && ctx.config.dmMode !== "SlackDmDisabled",
+      dmAllowlisted:
+        decision.allowed && (conversation === "SlackDirect" || conversation === "SlackHome")
+          ? true
+          : decision.reason === "dm_user_not_allowed" || decision.reason === "pairing_required"
+            ? false
+            : ctx.config.directUsers.has(sender),
+      dmPaired:
+        decision.allowed && (conversation === "SlackDirect" || conversation === "SlackHome")
+          ? true
+          : false,
+      groupDmEnabled: decision.allowed ? true : decision.reason !== "group_dm_disabled" && ctx.config.groupDms,
+      groupDmAllowed:
+        decision.allowed
+          ? true
+          : decision.reason !== "group_dm_not_allowed" && decision.reason !== "group_dm_disabled",
+      channelAllowed:
+        decision.allowed
+          ? true
+          : decision.reason !== "channel_disabled" && decision.reason !== "channel_not_allowed",
+      channelUserAllowed: decision.allowed ? true : decision.reason !== "user_not_allowed",
+      requireMention:
+        decision.allowed
+          ? raw.type === "message" && !mentionsBot
+            ? false
+            : ctx.config.requireMention
+          : decision.reason === "mention_required"
+            ? true
+            : ctx.config.requireMention,
+    }
+  } else {
+    const lookup = kindOf(raw.channel_type)
+    const channel =
+      lookup === "SlackUnknownConversation" && ctx.lookupChannel
+        ? tryPromise(() => ctx.lookupChannel!(raw.channel)) catch () => undefined
+        : undefined
+    const record = channel?.channel
+    conversation =
+      record === undefined
+        ? lookup
+        : record.is_im
+          ? "SlackDirect"
+          : record.is_mpim
+            ? "SlackGroupDirect"
+            : record.is_private || record.is_group
+              ? "SlackPrivate"
+              : "SlackPublic"
+    const pairing =
+      (conversation === "SlackDirect" || conversation === "SlackHome") &&
+      ctx.config.dmMode === "SlackDmPairing" &&
+      !ctx.config.directUsers.has(sender)
+        ? tryPromise(() => checkPairingAllowed(ctx.runtime, { channel: "slack", senderId: sender })) catch () => undefined
+        : undefined
+    if (pairing?.replyMessage && (!fromBot || ctx.config.allowBots)) {
+      sendSlackAccountMessage(
+        ctx,
+        { source: "slack", accountId: installation.accountId, channelId: raw.channel },
+        { text: pairing.replyMessage },
+      ) catch () => undefined
+    }
+    policy = {
+      allowBots: ctx.config.allowBots,
+      dmMode: ctx.config.dmMode,
+      dmEnabled: ctx.config.dmMode !== "SlackDmDisabled",
+      dmAllowlisted: ctx.config.directUsers.has(sender),
+      dmPaired: pairing?.allowed === true,
+      groupDmEnabled: ctx.config.groupDms,
+      groupDmAllowed: ctx.config.channels.size === 0 || ctx.config.channels.has(raw.channel),
+      channelAllowed: ctx.config.channels.size === 0 || ctx.config.channels.has(raw.channel),
+      channelUserAllowed: true,
+      requireMention: ctx.config.requireMention,
+    }
+  }
+
   const event: SlackInbound = {
-    eventAccount: ctx.installation.accountId,
-    eventEpoch: ctx.installation.epoch,
-    eventTeam: body.team_id ?? "",
-    eventEnterprise: body.enterprise_id ?? "",
+    eventAccount: options?.accountId ?? installation.accountId,
+    eventEpoch: options?.epoch ?? installation.epoch,
+    eventTeam: workspace.teamId ?? body.team_id ?? "",
+    eventEnterprise: workspace.enterpriseId ?? body.enterprise_id ?? "",
     channelId: raw.channel,
     messageTs: raw.ts,
     threadTs: raw.thread_ts ?? "",
     senderId: sender,
     conversation,
     eventKind: raw.type === "app_mention" ? "SlackMention" : "SlackMessage",
-    mentionsBot: text.includes(`<@${ctx.installation.botUserId}>`),
-    fromBot: raw.bot_id !== undefined,
-  }
-  if (
-    event.eventTeam !== ctx.installation.teamId ||
-    (event.eventEnterprise !== "" &&
-      ctx.installation.enterpriseId !== "" &&
-      event.eventEnterprise !== ctx.installation.enterpriseId) ||
-    sender === ctx.installation.botUserId
-  ) {
-    return
-  }
-  const pairing =
-    (conversation === "SlackDirect" || conversation === "SlackHome") &&
-    ctx.config.dmMode === "SlackDmPairing" &&
-    !ctx.config.directUsers.has(sender)
-      ? tryPromise(() => checkPairingAllowed(ctx.runtime, { channel: "slack", senderId: sender })) catch () => undefined
-      : undefined
-  if (pairing?.replyMessage && (!event.fromBot || ctx.config.allowBots)) {
-    sendSlackAccountMessage(
-      ctx,
-      { source: "slack", accountId: ctx.installation.accountId, channelId: raw.channel },
-      { text: pairing.replyMessage },
-    ) catch () => undefined
-  }
-  const policy: SlackAdmission = {
-    allowBots: ctx.config.allowBots,
-    dmMode: ctx.config.dmMode,
-    dmEnabled: ctx.config.dmMode !== "SlackDmDisabled",
-    dmAllowlisted: ctx.config.directUsers.has(sender),
-    dmPaired: pairing?.allowed === true,
-    groupDmEnabled: ctx.config.groupDms,
-    groupDmAllowed: ctx.config.channels.size === 0 || ctx.config.channels.has(raw.channel),
-    channelAllowed: ctx.config.channels.size === 0 || ctx.config.channels.has(raw.channel),
-    channelUserAllowed: true,
-    requireMention: ctx.config.requireMention,
+    mentionsBot,
+    fromBot,
   }
   const admit = { type: "claimSlack" as const, inbound: event, policy }
-  if (!enabled(try ctx.admission.get(), admit, "SlackSocket")) return
+  if (!enabled(try ctx.admission.get(), admit, caller)) return false
   const target = slackReplyTarget(event)
-  const scope = `slack:${ctx.installation.teamId}:${ctx.installation.accountId}`
+  const scope = `slack:${installation.teamId}:${installation.accountId}`
   const id = try Effect.try(() => createUniqueUuid(ctx.runtime, `${scope}:message:${raw.channel}:${raw.ts}`))
   const roomId = try Effect.try(() => createUniqueUuid(ctx.runtime, `${scope}:room:${raw.channel}:${raw.thread_ts ?? ""}`))
   const worldId = try Effect.try(() => createUniqueUuid(ctx.runtime, scope))
@@ -460,12 +578,14 @@ effect function handleSlackInbound(ctx: SlackAccountRuntime, input: unknown, req
       worldId,
       source: "slack",
       channelId: raw.channel,
-      serverId: ctx.installation.teamId,
+      serverId: installation.teamId,
       type: channelType,
       metadata: { accountId: ctx.config.accountId },
     }),
   )
   const claimToken = try Effect.try(() => nextSlackClaim())
+  const normalizedFiles = normalizeSlackFiles(raw.files)
+  const mediaAttachments = slackFilesToMedia(normalizedFiles, { channelId: raw.channel, messageTs: raw.ts })
   const memory: Memory = {
     id,
     entityId,
@@ -473,7 +593,12 @@ effect function handleSlackInbound(ctx: SlackAccountRuntime, input: unknown, req
     worldId,
     agentId: ctx.runtime.agentId,
     createdAt: Math.trunc(Number(raw.ts) * 1000),
-    content: { text: decodeSlackText(text), source: "slack", channelType },
+    content: {
+      text: decodeSlackText(text),
+      source: "slack",
+      channelType,
+      ...(mediaAttachments.length > 0 ? { attachments: mediaAttachments } : {}),
+    },
     metadata: { type: "message", slackClaimToken: claimToken },
   }
   try tryPromise(() => ctx.runtime.createMemory(memory, "messages"))
@@ -484,10 +609,10 @@ effect function handleSlackInbound(ctx: SlackAccountRuntime, input: unknown, req
     kept.metadata.slackClaimToken !== claimToken ||
     !(try Ref.get(ctx.active))
   ) {
-    return
+    return false
   }
-  const claimed = ctx.admission.send(admit, "SlackSocket") catch () => undefined
-  if (claimed === undefined) return
+  const claimed = ctx.admission.send(admit, caller) catch () => undefined
+  if (claimed === undefined) return false
   try tryPromise(() =>
     messageService.handleMessage(ctx.runtime, memory, async (reply) => {
       requireConfirmedSendHandlerDelivery(
@@ -507,6 +632,40 @@ effect function handleSlackInbound(ctx: SlackAccountRuntime, input: unknown, req
       return []
     }),
   )
+  return true
+}
+
+export effect function createSlackRuntimeSession(
+  runtime: IAgentRuntime,
+  config: SlackConnection,
+  transport?: {
+    readonly writer?: WebClient
+    readonly lookupChannel?: SlackAccountRuntime["lookupChannel"]
+    readonly policyResolver?: SlackAccountPolicyResolver
+  },
+): SlackRuntimeSession!! {
+  const state = try Ref.make(initial)
+  const active = try Ref.make(true)
+  const admission = try machineOver(() => Ref.get(state), (next) => Ref.set(state, next))
+  const ctx: SlackAccountRuntime = {
+    runtime,
+    config,
+    writer: transport?.writer,
+    lookupChannel: transport?.lookupChannel,
+    policyResolver: transport?.policyResolver ?? config.policyResolver,
+    active,
+    admission,
+  }
+  return {
+    bind: (installation, by = "SlackSocket") =>
+      effect {
+        try admission.send({ type: "bindSlack", installation }, by)
+      },
+    ingest: (input, requestBody, options) => handleSlackInbound(ctx, input, requestBody, options),
+    send: (target, content) => sendSlackAccountMessage(ctx, target, content),
+    getSession: () => admission.get(),
+    stop: () => Ref.set(active, false),
+  }
 }
 
 export effect function connectSlackAccount(runtime: IAgentRuntime, config: SlackConnection) {
@@ -542,14 +701,35 @@ export effect function connectSlackAccount(runtime: IAgentRuntime, config: Slack
     botUserId: identity.user_id,
     epoch: 1,
   }
-  const state = try Ref.make(initial)
-  const active = try Ref.make(true)
-  const admission = try machineOver(() => Ref.get(state), (next) => Ref.set(state, next))
-  try admission.send({ type: "bindSlack", installation }, "SlackSocket")
-  const ctx: SlackAccountRuntime = { runtime, config, app, writer, installation, active, admission }
-  const send = (target: TargetInfo, content: Content) => sendSlackAccountMessage(ctx, target, content)
-  app.event("message", ({ event, body }) => runPromise(handleSlackInbound(ctx, event, body)))
-  app.event("app_mention", ({ event, body }) => runPromise(handleSlackInbound(ctx, event, body)))
+  const policyResolver =
+    config.policyResolver ??
+    (config.account
+      ? try tryPromise({
+          try: () =>
+            SlackAccountPolicyResolver.create({
+              account: config.account!,
+              client: app.client,
+              workspace: {
+                teamId: installation.teamId,
+                ...(installation.enterpriseId ? { enterpriseId: installation.enterpriseId } : {}),
+                botUserId: installation.botUserId,
+              },
+              checkPairing: async (userId) => {
+                const res = await checkPairingAllowed(runtime, { channel: "slack", senderId: userId })
+                return { allowed: res.allowed, ...(res.replyMessage ? { replyMessage: res.replyMessage } : {}) }
+              },
+            }),
+          catch: () => new SlackRequestFailed({ stage: "policy" }),
+        })
+      : undefined)
+  const session = try createSlackRuntimeSession(runtime, config, {
+    writer,
+    lookupChannel: (channel) => app.client.conversations.info({ channel }),
+    policyResolver,
+  })
+  try session.bind(installation, "SlackSocket")
+  app.event("message", ({ event, body }) => runPromise(session.ingest(event, body)).then(() => undefined))
+  app.event("app_mention", ({ event, body }) => runPromise(session.ingest(event, body)).then(() => undefined))
   try tryPromise({ try: () => app.start(), catch: () => new SlackRequestFailed({ stage: "start" }) })
   try Effect.try(() =>
     runtime.registerMessageConnector({
@@ -557,16 +737,19 @@ export effect function connectSlackAccount(runtime: IAgentRuntime, config: Slack
       accountId: installation.accountId,
       accountRouting: "connector",
       label: "Slack",
-      sendHandler: (_runtime, target, content) => runPromise(send(target, content)),
+      sendHandler: (_runtime, target, content) => runPromise(session.send(target, content)),
     } as MessageConnectorRegistration),
   )
   return {
     app,
     writer,
     installation,
-    send,
+    policyResolver,
+    send: session.send,
+    ingest: session.ingest,
+    getSession: session.getSession,
     effect stop() {
-      try Ref.set(active, false)
+      try session.stop()
       try tryPromise(() => app.stop())
     },
   }
@@ -730,6 +913,7 @@ export class SlackService extends Service implements ISlackService {
                   : "SlackDmPairing",
           groupDms: account.dm?.groupEnabled === true,
           requireMention: account.requireMention ?? true,
+          account,
         }),
       )
       if (!service.app) {

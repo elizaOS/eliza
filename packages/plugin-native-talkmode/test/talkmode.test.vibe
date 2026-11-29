@@ -9,8 +9,99 @@ import {
   reduceTalkModeAudioPolicy,
 } from "../src/index.vibe"
 
+module node {
+  export interface MockUtterance {
+    text: string
+    lang: string
+    rate: number
+    volume: number
+    onstart: (() => void) | null
+    onend: (() => void) | null
+    onerror: ((ev?: { error?: string }) => void) | null
+  }
+
+  export function withTalkBrowserEnv<T>(
+    opts: { readonly speechSupported?: boolean; readonly synthesisSupported?: boolean; readonly permissionState?: "granted" | "denied" | "prompt" },
+    run: (ctx: { readonly spoken: MockUtterance[]; readonly canceled: () => number }) => Promise<T>,
+  ): Promise<T> {
+    const host = globalThis as unknown as Record<string, unknown>
+    const prevRec = host.SpeechRecognition
+    const prevUtt = host.SpeechSynthesisUtterance
+    const prevSynth = host.speechSynthesis
+    const prevNav = host.navigator
+    const spoken: MockUtterance[] = []
+    let cancelCount = 0
+
+    class FakeRec {
+      continuous = false
+      interimResults = false
+      lang = ""
+      onresult: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onend: (() => void) | null = null
+      start(): void {}
+      stop(): void {}
+    }
+
+    class FakeUtterance implements MockUtterance {
+      text: string
+      lang = "en-US"
+      rate = 1
+      volume = 1
+      onstart: (() => void) | null = null
+      onend: (() => void) | null = null
+      onerror: ((ev?: { error?: string }) => void) | null = null
+      constructor(text: string) {
+        this.text = text
+      }
+    }
+
+    if (opts.speechSupported === false) delete host.SpeechRecognition
+    else host.SpeechRecognition = FakeRec
+
+    if (opts.synthesisSupported === false) {
+      delete host.SpeechSynthesisUtterance
+      delete host.speechSynthesis
+    } else {
+      host.SpeechSynthesisUtterance = FakeUtterance
+      host.speechSynthesis = {
+        speaking: false,
+        speak(u: FakeUtterance) {
+          spoken.push(u)
+          u.onstart?.()
+        },
+        cancel() {
+          cancelCount += 1
+        },
+      }
+    }
+
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        permissions: { query: async () => ({ state: opts.permissionState ?? "granted" }) },
+        mediaDevices: {
+          getUserMedia: async () => ({ getTracks: () => [{ stop: () => undefined }] }),
+        },
+      },
+    })
+
+    return run({ spoken, canceled: () => cancelCount }).finally(() => {
+      if (prevRec === undefined) delete host.SpeechRecognition
+      else host.SpeechRecognition = prevRec
+      if (prevUtt === undefined) delete host.SpeechSynthesisUtterance
+      else host.SpeechSynthesisUtterance = prevUtt
+      if (prevSynth === undefined) delete host.speechSynthesis
+      else host.speechSynthesis = prevSynth
+      if (prevNav === undefined) delete host.navigator
+      else Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav })
+    })
+  }
+}
+import { withTalkBrowserEnv } from node
+
 describe("TalkMode voice session & volume mute policy (spec/nativeTalkmode/index.md, \"Story: Converse by voice without audio from a retired session playing or recording\")", () => {
-  it("Preserves voice capture and TTS progress while muting output audibility (spec/nativeTalkmode/audioPolicy.md, \"Output mute and volume zero change audibility without stopping capture or active TTS progress\")", async () => {
+  it("Preserves voice capture and TTS progress while muting output audibility and runs real Web Speech/TTS (spec/nativeTalkmode/audioPolicy.md, \"Output mute and volume zero change audibility without stopping capture or active TTS progress\")", async () => {
     const policy = getVolumeMutePolicy("android")
     assert.strictEqual(policy.captureContinuesWhenOutputMuted, true)
     assert.strictEqual(policy.ttsOutputChannel, "android-voice-communication")
@@ -32,17 +123,71 @@ describe("TalkMode voice session & volume mute policy (spec/nativeTalkmode/index
     state = reduceTalkModeAudioPolicy(state, { type: "tts-finished", utteranceId: "u-1" })
     assert.strictEqual(state.ttsAudibility, "not-speaking")
 
-    const web = new TalkModeWeb()
-    const states: string[] = []
-    const handle = await web.addListener("stateChange", (ev) => states.push(ev.state))
-    assert.strictEqual((await web.start({ config: { mode: "hands-free" } })).started, true)
-    const spoke = await web.speak({ text: "Hello from TalkMode" })
-    assert.strictEqual(spoke.completed, true)
-    await web.stop()
-    await handle.remove()
-    assert.include(states, "listening")
-    assert.include(states, "speaking")
-    assert.strictEqual((await web.getState()).state, "idle")
+    await withTalkBrowserEnv({ speechSupported: false, synthesisSupported: false }, async () => {
+      const noBrowser = new TalkModeWeb()
+      assert.strictEqual((await noBrowser.start()).started, false)
+      assert.deepStrictEqual(await noBrowser.speak({ text: "   " }), {
+        completed: true,
+        interrupted: false,
+        usedSystemTts: false,
+      })
+      const noTts = await noBrowser.speak({ text: "Hello" })
+      assert.strictEqual(noTts.completed, false)
+      assert.strictEqual(noTts.usedSystemTts, false)
+      assert.deepStrictEqual(await noBrowser.startAudioFrames(), {
+        started: false,
+        error: "audioFrame capture is not supported on web",
+      })
+      assert.deepStrictEqual(await noBrowser.isCapturingAudioFrames(), { capturing: false })
+      await noBrowser.stopAudioFrames()
+    })
+
+    await withTalkBrowserEnv({ permissionState: "granted" }, async ({ spoken, canceled }) => {
+      const web = new TalkModeWeb()
+      const states: string[] = []
+      const handle = await web.addListener("stateChange", (ev) => states.push(ev.state))
+      assert.deepStrictEqual(await web.checkPermissions(), { microphone: "granted", speechRecognition: "prompt" })
+      assert.deepStrictEqual(await web.requestPermissions(), { microphone: "granted", speechRecognition: "prompt" })
+
+      assert.strictEqual((await web.start({ config: { mode: "hands-free" } })).started, true)
+      assert.deepStrictEqual(await web.isEnabled(), { enabled: true })
+      await web.updateConfig({ config: { silenceWindowMs: 800 } })
+
+      const speakPromise = web.speak({ text: "Hello from TalkMode", directive: { language: "en-GB", speed: 1.25 } })
+      await Promise.resolve()
+      assert.strictEqual(spoken.length, 1)
+      assert.strictEqual(spoken[0]?.lang, "en-GB")
+      assert.strictEqual(spoken[0]?.rate, 1.25)
+      assert.deepStrictEqual(await web.isSpeaking(), { speaking: true })
+
+      assert.strictEqual(await web.setOutputMuted(true), true)
+      assert.strictEqual(web.getAudioPolicyState().ttsAudibility, "silent-by-output-policy")
+      assert.strictEqual(web.getAudioPolicyState().captureActive, true)
+
+      const interrupted = await web.stopSpeaking()
+      assert.isNumber(interrupted.interruptedAt)
+      assert.isAtLeast(canceled(), 1)
+      spoken[0]?.onend?.()
+      const spokeResult = await speakPromise
+      assert.strictEqual(spokeResult.interrupted, true)
+      assert.strictEqual(spokeResult.completed, false)
+      assert.deepStrictEqual(await web.isSpeaking(), { speaking: false })
+
+      const secondPromise = web.speak({ text: "Second reply" })
+      await Promise.resolve()
+      spoken[1]?.onend?.()
+      const secondResult = await secondPromise
+      assert.strictEqual(secondResult.completed, true)
+      assert.strictEqual(secondResult.interrupted, false)
+
+      await web.stop()
+      assert.deepStrictEqual(await web.isEnabled(), { enabled: false })
+      assert.strictEqual((await web.getState()).state, "idle")
+      await handle.remove()
+      await web.removeAllListeners()
+      assert.include(states, "listening")
+      assert.include(states, "speaking")
+    })
 
     const delivered: string[] = []
     const session = { conversationId: "c1", ownerSession: true, active: true, captureLease: true, outputFocus: true, onCall: false }
@@ -55,7 +200,6 @@ describe("TalkMode voice session & volume mute policy (spec/nativeTalkmode/index
 
   it.effect("observeTalkAudio filters audio frames by active session and valid bounds (spec/nativeTalkmode/index.md, \"Capture and playback callbacks belong to the current conversation\")", () => effect {
     const web = new TalkModeWeb()
-    try promise(() => web.startAudioFrames({ sampleRate: 16_000, frameMs: 20 }))
     const frames: number[] = []
     const session = { conversationId: "c1", ownerSession: true, active: true, captureLease: true, outputFocus: true, onCall: false }
     try Effect.scoped(effect {

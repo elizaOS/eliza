@@ -13,6 +13,8 @@ import {
   type TaskMetadata,
   type UUID,
 } from "@elizaos/core"
+import { Duration, Fiber } from "effect"
+import { Machine as FocusBlockMachine, machine as focusBlockMachine, type FocusBlock } from "../gen/blocker.effect.vibe"
 import {
   BLOCKER_LOG_PREFIX,
   SELFCONTROL_BLOCKER_SERVICE_TYPE,
@@ -20,11 +22,16 @@ import {
 } from "./types.vibe"
 
 module node {
+  import { execFile } from "node:child_process"
+  import { lookup as dnsLookup } from "node:dns/promises"
   import fs from "node:fs"
   import { isIP } from "node:net"
   import os from "node:os"
   import path from "node:path"
   import { domainToASCII } from "node:url"
+  import { promisify } from "node:util"
+
+  const execFileAsync = promisify(execFile)
 
   export function readTextFile(filePath: string): string {
     return fs.readFileSync(filePath, "utf8")
@@ -77,6 +84,115 @@ module node {
   export function currentPlatform(): string {
     return process.platform
   }
+
+  export function hasCommandOnPath(command: string, platform: string = process.platform): boolean {
+    const isWindows = platform === "win32"
+    if (path.isAbsolute(command)) {
+      return fs.existsSync(command)
+    }
+    const pathValue = process.env.PATH ?? ""
+    const delimiter = isWindows ? ";" : ":"
+    const dirs = pathValue.split(delimiter).map((d) => d.trim()).filter((d) => d.length > 0)
+    const candidates = isWindows
+      ? [command, `${command}.exe`, `${command}.cmd`, `${command}.bat`]
+      : [command]
+    return dirs.some((dir) => candidates.some((c) => fs.existsSync(path.join(dir, c))))
+  }
+
+  export function sameResolvedPath(a: string, b: string): boolean {
+    return path.resolve(a) === path.resolve(b)
+  }
+
+  export async function writeHostsWithElevation(
+    hostsFilePath: string,
+    content: string,
+    method: "osascript" | "pkexec" | "powershell" | "powershell-runas",
+  ): Promise<void> {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "eliza-hosts-"))
+    const stagedPath = path.join(tempDir, "hosts.staged")
+    try {
+      fs.writeFileSync(stagedPath, content, "utf8")
+      if (method === "osascript") {
+        const escapedSrc = stagedPath.replace(/'/g, "'\\''")
+        const escapedDst = hostsFilePath.replace(/'/g, "'\\''")
+        const shellCmd = `cp '${escapedSrc}' '${escapedDst}'`
+        await execFileAsync("osascript", [
+          "-e",
+          `do shell script ${JSON.stringify(shellCmd)} with administrator privileges`,
+        ])
+      } else if (method === "pkexec") {
+        await execFileAsync("pkexec", ["cp", stagedPath, hostsFilePath])
+      } else {
+        const workerPath = path.join(tempDir, "copy-hosts.ps1")
+        fs.writeFileSync(
+          workerPath,
+          "param([Parameter(Mandatory=$true)][string]$Source,[Parameter(Mandatory=$true)][string]$Target)\n$ErrorActionPreference='Stop'\nCopy-Item -LiteralPath $Source -Destination $Target -Force\n",
+          "utf8",
+        )
+        await execFileAsync("powershell", [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `$p = Start-Process -FilePath powershell -Verb RunAs -Wait -PassThru -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','${workerPath.replace(/'/g, "''")}','-Source','${stagedPath.replace(/'/g, "''")}','-Target','${hostsFilePath.replace(/'/g, "''")}'); exit $p.ExitCode`,
+        ])
+      }
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
+  }
+
+  export async function flushDnsCache(): Promise<void> {
+    try {
+      if (process.platform === "darwin") {
+        await execFileAsync("/usr/bin/dscacheutil", ["-flushcache"]).catch(() => undefined)
+        await execFileAsync("/usr/bin/killall", ["-HUP", "mDNSResponder"]).catch(() => undefined)
+      } else if (process.platform === "win32") {
+        await execFileAsync("ipconfig", ["/flushdns"]).catch(() => undefined)
+      } else if (hasCommandOnPath("resolvectl")) {
+        await execFileAsync("resolvectl", ["flush-caches"]).catch(() => undefined)
+      }
+    } catch {
+      return
+    }
+  }
+
+  export async function lookupSystemResolvedAddresses(
+    website: string,
+    parseDscacheutil: (stdout: string) => string[],
+  ): Promise<string[]> {
+    if (process.platform === "darwin" && fs.existsSync("/usr/bin/dscacheutil")) {
+      const parsed = await execFileAsync("/usr/bin/dscacheutil", ["-q", "host", "-a", "name", website])
+        .then((result) => parseDscacheutil(result.stdout))
+        .catch(() => [] as string[])
+      if (parsed.length > 0) return parsed
+    }
+    try {
+      const results = await dnsLookup(website, { all: true, verbatim: true })
+      return [...new Set(results.map((entry) => entry.address))]
+    } catch {
+      return []
+    }
+  }
+
+  export async function revealHostsFileInOs(hostsFilePath: string): Promise<boolean> {
+    try {
+      if (process.platform === "darwin") {
+        await execFileAsync("open", ["-R", hostsFilePath])
+        return true
+      }
+      if (process.platform === "win32") {
+        await execFileAsync("explorer.exe", [`/select,${hostsFilePath}`])
+        return true
+      }
+      if (hasCommandOnPath("xdg-open")) {
+        await execFileAsync("xdg-open", [path.dirname(hostsFilePath)])
+        return true
+      }
+      return false
+    } catch {
+      return false
+    }
+  }
 }
 
 import {
@@ -84,15 +200,21 @@ import {
   currentPlatform,
   defaultHostsFilePath,
   envHostsOverride,
+  flushDnsCache,
+  hasCommandOnPath,
   isIpLiteral,
+  lookupSystemResolvedAddresses,
   pathExists,
   readTextFile,
   resolveUserPath,
+  revealHostsFileInOs,
+  sameResolvedPath,
   toAsciiDomain,
+  writeHostsWithElevation,
   writeTextFile,
 } from node
 
-export type SelfControlElevationMethod = "osascript" | "pkexec" | "powershell"
+export type SelfControlElevationMethod = "osascript" | "pkexec" | "powershell" | "powershell-runas"
 export type SelfControlEngine = "hosts-file" | "safari-content-blocker" | "vpn-dns"
 export type SelfControlBlockMatchMode = "exact" | "subdomain"
 
@@ -100,6 +222,7 @@ export interface SelfControlPluginConfig {
   readonly hostsFilePath?: string
   readonly statusCacheTtlMs?: number
   readonly validateSystemResolution?: boolean
+  readonly resolvedAddressLookup?: (website: string) => Promise<string[]>
 }
 
 export interface SelfControlBlockPolicy {
@@ -148,6 +271,8 @@ export interface SelfControlPermissionState extends PermissionState {
   readonly requiresElevation: boolean
   readonly supportsElevationPrompt: boolean
   readonly elevationPromptMethod: SelfControlElevationMethod | null
+  readonly promptAttempted?: boolean
+  readonly promptSucceeded?: boolean
 }
 
 export interface SelfControlBlockRequest {
@@ -275,6 +400,39 @@ const MULTI_PART_SUFFIXES = new Set([
 let currentConfig: SelfControlPluginConfig = {}
 let statusCache: { readonly expiresAt: number; readonly promise: Promise<SelfControlStatus> } | undefined
 let nativeWebsiteBackend: NativeWebsiteBlockerBackend | null = null
+let activeExpiryFiber: Fiber.Fiber<void, never> | null = null
+
+export function cancelSelfControlExpiryTimer(): void {
+  const fiber = activeExpiryFiber
+  activeExpiryFiber = null
+  if (fiber !== null) {
+    Effect.runFork(Fiber.interrupt(fiber))
+  }
+}
+
+export function scheduleSelfControlExpiryTimer(
+  endsAtIso: string | null,
+  onExpire: () => Promise<void> = async () => {
+    await stopSelfControlBlock(currentConfig)
+  },
+): void {
+  cancelSelfControlExpiryTimer()
+  if (endsAtIso === null) return
+  const endsAtMs = Date.parse(endsAtIso)
+  if (!Number.isFinite(endsAtMs)) return
+  const delayMs = Math.max(0, endsAtMs - Date.now())
+  const fiber = Effect.runFork(
+    Effect.ignore(
+      effect {
+        if (delayMs > 0) {
+          try sleep(Duration.millis(delayMs))
+        }
+        try promise(onExpire)
+      },
+    ),
+  )
+  activeExpiryFiber = fiber
+}
 
 export function registerNativeWebsiteBlockerBackend(backend: NativeWebsiteBlockerBackend | null): void {
   nativeWebsiteBackend = backend
@@ -297,8 +455,6 @@ export function getSelfControlPluginConfig(): SelfControlPluginConfig {
 export function resetSelfControlStatusCache(): void {
   statusCache = undefined
 }
-
-export function cancelSelfControlExpiryTimer(): void {}
 
 export function normalizeWebsiteTarget(raw: string): string | null {
   const trimmed = raw.trim().toLowerCase()
@@ -391,25 +547,75 @@ export function isWebsiteBlockedByPolicy(
 
 export function isWebsiteBlockSinkholeAddress(address: string): boolean {
   const trimmed = address.trim().toLowerCase()
-  return trimmed === "0.0.0.0" || trimmed === "127.0.0.1" || trimmed === "::" || trimmed === "::1"
+  return (
+    trimmed === "0.0.0.0" ||
+    trimmed === "127.0.0.1" ||
+    trimmed.startsWith("127.") ||
+    trimmed === "::" ||
+    trimmed === "::1" ||
+    trimmed === "0:0:0:0:0:0:0:1"
+  )
 }
 
 export function parseResolvedAddressesFromDscacheutilOutput(output: string): string[] {
-  const addresses: string[] = []
+  const addresses = new Set<string>()
   for (const line of output.split(/\r?\n/u)) {
-    const match = /^\s*(?:ip_address|ipv6_address):\s*(\S+)\s*$/u.exec(line)
-    if (match?.[1] !== undefined) addresses.push(match[1])
+    const match = /^\s*(?:ip_address|ipv6_address):\s*(\S+)\s*$/iu.exec(line)
+    if (match?.[1] !== undefined) addresses.add(match[1])
   }
-  return addresses
+  return [...addresses]
 }
 
 export function resolveSelfControlElevationPromptMethod(
   platform: string = currentPlatform(),
 ): SelfControlElevationMethod | null {
-  if (platform === "darwin") return "osascript"
-  if (platform === "linux") return "pkexec"
-  if (platform === "win32") return "powershell"
+  if (platform === "darwin") return hasCommandOnPath("osascript", platform) ? "osascript" : null
+  if (platform === "linux") return hasCommandOnPath("pkexec", platform) ? "pkexec" : null
+  if (platform === "win32") return hasCommandOnPath("powershell", platform) ? "powershell-runas" : null
   return null
+}
+
+function shouldValidateSelfControlSystemResolution(
+  hostsFilePath: string,
+  config: SelfControlPluginConfig,
+): boolean {
+  if (config.validateSystemResolution === true) return true
+  if (config.validateSystemResolution === false) return false
+  return sameResolvedPath(hostsFilePath, defaultHostsFilePath())
+}
+
+async function findIneffectiveSelfControlTargets(
+  websites: readonly string[],
+  config: SelfControlPluginConfig,
+): Promise<string[]> {
+  const ineffective: string[] = []
+  for (const website of normalizeWebsiteTargets(websites)) {
+    const addresses = typeof config.resolvedAddressLookup === "function"
+      ? await config.resolvedAddressLookup(website)
+      : await lookupSystemResolvedAddresses(website, parseResolvedAddressesFromDscacheutilOutput)
+    if (addresses.length === 0 || addresses.some((address) => !isWebsiteBlockSinkholeAddress(address))) {
+      ineffective.push(website)
+    }
+  }
+  return ineffective
+}
+
+async function writeHostsFileContent(
+  hostsFilePath: string,
+  content: string,
+  options: { readonly allowElevationPrompt: boolean },
+): Promise<void> {
+  if (canWriteFile(hostsFilePath)) {
+    writeTextFile(hostsFilePath, content)
+    await flushDnsCache()
+    return
+  }
+  const method = resolveSelfControlElevationPromptMethod()
+  if (!options.allowElevationPrompt || method === null) {
+    throw new Error("Administrator/root permission is required to edit the hosts file.")
+  }
+  await writeHostsWithElevation(hostsFilePath, content, method)
+  await flushDnsCache()
 }
 
 function parseWebsitesParam(value: unknown): string[] {
@@ -693,11 +899,35 @@ export async function reconcileSelfControlBlockState(
     return inactiveHostsStatus(hostsFilePath, true, writable, elevationPromptMethod, permissionWarning)
   }
 
+  if (shouldValidateSelfControlSystemResolution(hostsFilePath, config)) {
+    const ineffectiveTargets = await findIneffectiveSelfControlTargets(block.websites, config)
+    if (ineffectiveTargets.length > 0) {
+      if (writable) {
+        await writeHostsFileContent(hostsFilePath, stripManagedBlock(hostsContent), { allowElevationPrompt: false })
+        resetSelfControlStatusCache()
+        return inactiveHostsStatus(
+          hostsFilePath,
+          true,
+          true,
+          elevationPromptMethod,
+          `Removed stale website block because these websites still resolved outside loopback: ${ineffectiveTargets.join(", ")}.`,
+        )
+      }
+      return inactiveHostsStatus(
+        hostsFilePath,
+        true,
+        false,
+        elevationPromptMethod,
+        "Found stale website-block entries that are not blocking traffic and require administrator/root access to remove.",
+      )
+    }
+  }
+
   if (block.endsAt !== null) {
     const endsAtMs = Date.parse(block.endsAt)
     if (Number.isFinite(endsAtMs) && endsAtMs <= Date.now()) {
       if (writable) {
-        writeTextFile(hostsFilePath, stripManagedBlock(hostsContent))
+        await writeHostsFileContent(hostsFilePath, stripManagedBlock(hostsContent), { allowElevationPrompt: false })
         resetSelfControlStatusCache()
         return inactiveHostsStatus(hostsFilePath, true, true, elevationPromptMethod)
       }
@@ -781,13 +1011,39 @@ export async function getSelfControlPermissionState(
   }
 }
 
+export async function openSelfControlPermissionSettings(
+  config: SelfControlPluginConfig = currentConfig,
+): Promise<boolean> {
+  const hostsFilePath = await resolveSelfControlHostsFilePath(config)
+  if (hostsFilePath === null) return false
+  return revealHostsFileInOs(hostsFilePath)
+}
+
 export async function requestSelfControlPermission(
   config: SelfControlPluginConfig = currentConfig,
 ): Promise<SelfControlPermissionState> {
   if (nativeWebsiteBackend !== null) {
     return nativeWebsiteBackend.requestPermission()
   }
-  return getSelfControlPermissionState(config)
+  const status = await getSelfControlStatus(config)
+  if (!status.hostsFilePath || !status.requiresElevation || !status.supportsElevationPrompt) {
+    return getSelfControlPermissionState(config)
+  }
+  try {
+    const hostsContent = readTextFile(status.hostsFilePath)
+    await writeHostsFileContent(status.hostsFilePath, hostsContent, { allowElevationPrompt: true })
+    resetSelfControlStatusCache()
+    const refreshed = await getSelfControlPermissionState(config)
+    return { ...refreshed, promptAttempted: true, promptSucceeded: true }
+  } catch (error) {
+    const refreshed = await getSelfControlPermissionState(config)
+    return {
+      ...refreshed,
+      reason: error instanceof Error ? error.message : "Could not obtain administrator/root approval.",
+      promptAttempted: true,
+      promptSucceeded: false,
+    }
+  }
 }
 
 export async function startSelfControlBlock(
@@ -806,7 +1062,8 @@ export async function startSelfControlBlock(
   if (hostsFilePath === null) {
     return { success: false, error: "Could not find the system hosts file on this machine." }
   }
-  if (!canWriteFile(hostsFilePath)) {
+  const elevationMethod = resolveSelfControlElevationPromptMethod()
+  if (!canWriteFile(hostsFilePath) && elevationMethod === null) {
     return {
       success: false,
       error: "Administrator/root permission is required to edit the hosts file.",
@@ -833,7 +1090,30 @@ export async function startSelfControlBlock(
     scheduledByAgentId: request.scheduledByAgentId ?? null,
   })
   const nextContent = cleaned.length > 0 ? `${cleaned}\n\n${managedBlock}\n` : `${managedBlock}\n`
-  writeTextFile(hostsFilePath, nextContent)
+  try {
+    await writeHostsFileContent(hostsFilePath, nextContent, { allowElevationPrompt: true })
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to update the system hosts file.",
+    }
+  }
+  if (shouldValidateSelfControlSystemResolution(hostsFilePath, config)) {
+    const ineffectiveTargets = await findIneffectiveSelfControlTargets(policy.blockedWebsites, config)
+    if (ineffectiveTargets.length > 0) {
+      await writeHostsFileContent(hostsFilePath, stripManagedBlock(readTextFile(hostsFilePath)), {
+        allowElevationPrompt: true,
+      }).catch(() => undefined)
+      resetSelfControlStatusCache()
+      return {
+        success: false,
+        error: `Website block rolled back because these websites still resolved outside loopback: ${ineffectiveTargets.join(", ")}.`,
+      }
+    }
+  }
+  scheduleSelfControlExpiryTimer(endsAt, async () => {
+    await stopSelfControlBlock(config)
+  })
   resetSelfControlStatusCache()
   const status = await reconcileSelfControlBlockState(config)
   return { success: true, endsAt, status }
@@ -843,6 +1123,7 @@ export async function stopSelfControlBlock(
   config: SelfControlPluginConfig = currentConfig,
 ): Promise<SelfControlStopResult> {
   resetSelfControlStatusCache()
+  cancelSelfControlExpiryTimer()
   if (nativeWebsiteBackend !== null) {
     return nativeWebsiteBackend.stopBlock()
   }
@@ -851,7 +1132,8 @@ export async function stopSelfControlBlock(
     const status = await reconcileSelfControlBlockState(config)
     return { success: false, error: "Could not find the system hosts file on this machine.", status }
   }
-  if (!canWriteFile(hostsFilePath)) {
+  const elevationMethod = resolveSelfControlElevationPromptMethod()
+  if (!canWriteFile(hostsFilePath) && elevationMethod === null) {
     const status = await reconcileSelfControlBlockState(config)
     return {
       success: false,
@@ -862,7 +1144,16 @@ export async function stopSelfControlBlock(
   const existing = readTextFile(hostsFilePath)
   const hadBlock = extractManagedSelfControlBlock(existing) !== null
   if (hadBlock) {
-    writeTextFile(hostsFilePath, stripManagedBlock(existing))
+    try {
+      await writeHostsFileContent(hostsFilePath, stripManagedBlock(existing), { allowElevationPrompt: true })
+    } catch (error) {
+      const status = await reconcileSelfControlBlockState(config)
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Failed to remove website block from hosts file.",
+        status,
+      }
+    }
   }
   resetSelfControlStatusCache()
   const status = await reconcileSelfControlBlockState(config)
@@ -1112,6 +1403,8 @@ export class SelfControlBlockerService extends Service {
   override capabilityDescription =
     "Local hosts-file website blocker service. Enforces scheduled website blocks and reconciles expiry."
 
+  #focusState: FocusBlock | undefined
+
   static async start(runtime: IAgentRuntime): Promise<SelfControlBlockerService> {
     logger.info(`${BLOCKER_LOG_PREFIX} starting SelfControlBlockerService`)
     registerWebsiteBlockerTaskWorker(runtime)
@@ -1120,10 +1413,63 @@ export class SelfControlBlockerService extends Service {
 
   override async stop(): Promise<void> {
     logger.info(`${BLOCKER_LOG_PREFIX} stopping SelfControlBlockerService`)
+    cancelSelfControlExpiryTimer()
   }
 
   async getStatus(): Promise<SelfControlStatus> {
     return getSelfControlStatus()
+  }
+
+  async startBlock(request: SelfControlBlockRequest): Promise<SelfControlStartResult> {
+    const ownerId = String(this.runtime.agentId)
+    const now = Date.now()
+    const deadline = request.durationMinutes !== null && request.durationMinutes > 0
+      ? now + request.durationMinutes * 60_000
+      : now + 60_000
+    const res = await startSelfControlBlock(request)
+    this.#focusState = await runPromise(
+      effect {
+        provide focusBlockMachine(this.#focusState) {
+          const gate = try FocusBlockMachine
+          const block = gate.receive(
+            {
+              type: "requestBlock",
+              ownerId,
+              blockKind: "WebsiteBlock",
+              targets: [...normalizeWebsiteTargets(request.websites)],
+              now,
+              deadline,
+            },
+            ownerId,
+          ) catch effect () => try gate.get()
+          return gate.send({ type: "observeApplied", generation: block.generation, applied: res.success }, "device") catch effect () => try gate.get()
+        }
+      },
+    )
+    return res
+  }
+
+  async stopBlock(): Promise<SelfControlStopResult> {
+    const res = await stopSelfControlBlock()
+    const current = this.#focusState
+    if (current !== undefined && current.phase === "Blocking") {
+      const ownerId = current.ownerId
+      const now = Date.now()
+      this.#focusState = await runPromise(
+        effect {
+          provide focusBlockMachine(current) {
+            const gate = try FocusBlockMachine
+            const clearing = gate.send({ type: "requestClear", generation: current.generation, now }, ownerId) catch effect () => try gate.get()
+            return gate.send({ type: "observeCleared", generation: clearing.generation, cleared: res.success }, "device") catch effect () => try gate.get()
+          }
+        },
+      )
+    }
+    return res
+  }
+
+  focusBlockState(): FocusBlock | undefined {
+    return this.#focusState
   }
 
   async reconcile(): Promise<SelfControlStatus> {

@@ -691,7 +691,7 @@ export interface IGoogleGmailService extends Service {
   sendEmail(params: GoogleSendEmailInput): Promise<{ readonly id: string; readonly threadId?: string }>
   listGmailTriageMessages(params: GoogleAccountRef & { readonly selfEmail?: string | null; readonly maxResults?: number }): Promise<GoogleGmailMessageSummary[]>
   searchGmailMessages(params: GoogleAccountRef & { readonly query: string; readonly selfEmail?: string | null; readonly maxResults?: number; readonly includeSpamTrash?: boolean; readonly labelIds?: readonly string[] }): Promise<GoogleGmailMessageSummary[]>
-  searchGmailMessagesPage(params: GoogleAccountRef & { readonly query: string; readonly selfEmail?: string | null; readonly pageToken?: string | null; readonly pageSize?: number; readonly includeSpamTrash?: boolean }): Promise<GoogleGmailSearchPage>
+  searchGmailMessagesPage(params: GoogleAccountRef & { readonly query: string; readonly selfEmail?: string | null; readonly pageToken?: string | null; readonly pageSize?: number; readonly includeSpamTrash?: boolean; readonly labelIds?: readonly string[] }): Promise<GoogleGmailSearchPage>
   getGmailMessage(params: GoogleAccountRef & { readonly messageId: string; readonly selfEmail?: string | null }): Promise<GoogleGmailMessageSummary | null>
   getGmailMessageDetail(params: GoogleAccountRef & { readonly messageId: string; readonly selfEmail?: string | null }): Promise<GoogleGmailMessageDetail | null>
   getGmailAttachment(params: GoogleAccountRef & { readonly messageId: string; readonly partId: string; readonly maxBytes: number }): Promise<GoogleGmailAttachmentContent>

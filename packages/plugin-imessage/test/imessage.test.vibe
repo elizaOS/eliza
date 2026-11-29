@@ -9,15 +9,20 @@ import {
   appleDateToJsMs,
   chatDbMessageToPublicShape,
   createIMessageConnectorAccountProvider,
+  createMacOsContactsPort,
   decodeAttributedBody,
+  getLastContactsFailure,
+  getRegisteredIMessageTriageAdapter,
   handleBlooioRequest,
   handleIMessageRoute,
   imessageDataRoutes,
   imessageDmSensitiveRequestAdapter,
+  imessageLocalRoutes,
   imessagePlugin,
   imessageSetupRoutes,
   isIMessageMentionRequired,
   isMultiAccountEnabled,
+  listAllContacts,
   listEnabledIMessageAccounts,
   listIMessageAccountIds,
   normalizeAccountId,
@@ -29,6 +34,8 @@ import {
   parseIMessageContactId,
   parseMessagesFromAppleScript,
   registerIMessageDmSensitiveRequestAdapter,
+  registerIMessageTriageAdapter,
+  renderIMessageInteractionText,
   resolveBackfillRows,
   resolveHeartbeatIntervalMs,
   resolveIMessageAccount,
@@ -38,6 +45,7 @@ import {
   verifyBlooioChannel,
   verifyBlooioSignature,
   type FullContact,
+  type IMessageMessageAdapter,
   type IMessageRouteHelpers,
   type IMessageRouteRequest,
   type IMessageRouteResponse,
@@ -586,5 +594,79 @@ describe(`iMessage plugin E2E & parity (spec/imessage/index.md, "Story: Store in
       assert.deepStrictEqual(await driver.observe("a"), expected)
     }
     assert.strictEqual(expected.committedRow, 3)
+  })
+
+  it(`Renders interaction blocks via core fallback, registers IMessageMessageAdapter, classifies macOS Contacts permission errors, and exposes LocalRoute-conformant routes (spec/imessage/index.md, "Blooio needs the signed raw body, exact configured channel and a dispatchable receipt state")`, async () => {
+    const rendered = renderIMessageInteractionText(
+      {
+        text: "Approval needed",
+        interactions: [
+          {
+            kind: "task",
+            threadId: "task-42",
+            title: "Deploy release",
+          },
+        ],
+      },
+      "https://app.eliza.local/",
+    )
+    assert.ok(rendered.includes("Approval needed"))
+    assert.ok(rendered.includes("https://app.eliza.local/orchestrator?taskId=task-42"))
+
+    const env = makeTestRuntime()
+    const triageRegistered: IMessageMessageAdapter[] = []
+    env.services.set("triage", {
+      register(adapter: IMessageMessageAdapter) {
+        triageRegistered.push(adapter)
+      },
+    })
+    await imessagePlugin.init?.({}, env.runtime)
+    try {
+      const adapter = getRegisteredIMessageTriageAdapter(env.runtime)
+      assert.ok(adapter)
+      assert.strictEqual(adapter.source, "imessage")
+      assert.strictEqual(adapter.isAvailable(env.runtime), false)
+      assert.strictEqual(triageRegistered.length, 1)
+      env.services.set("imessage", new IMessageService(env.runtime))
+      assert.strictEqual(adapter.isAvailable(env.runtime), true)
+      assert.deepStrictEqual(adapter.capabilities(), {
+        list: false,
+        search: false,
+        manage: {},
+        send: {},
+        worlds: "single",
+        channels: "implicit",
+      })
+      assert.ok(registerIMessageTriageAdapter(env.runtime).source === "imessage")
+
+      assert.ok(imessagePlugin.routes.every((r) => typeof r.method === "string" && typeof r.path === "string" && !r.path.includes(":")))
+      const statusLocal = imessageLocalRoutes(() => env.runtime).find((r) => r.path === "/api/setup/imessage/status")!
+      const statusRes = await statusLocal.handler({
+        parameters: new Map(),
+        query: new Map(),
+        headers: new Map(),
+        body: undefined,
+        signal: new AbortController().signal,
+      })
+      assert.strictEqual(statusRes.status, 200)
+      assert.strictEqual((statusRes.body as { connector: string }).connector, "imessage")
+
+      const patchLocal = imessagePlugin.routes.find((r) => r.path === "/api/imessage/contacts/{id}" && r.method === "PATCH")
+      assert.ok(patchLocal)
+    } finally {
+      await imessagePlugin.dispose?.(env.runtime)
+    }
+
+    const permPort = createMacOsContactsPort(async () => {
+      throw new Error("CONTACTS_PERMISSION_DENIED:2")
+    })
+    setNativeContactsPort(permPort)
+    try {
+      const contacts = await listAllContacts()
+      assert.deepStrictEqual(contacts, [])
+      assert.strictEqual(getLastContactsFailure(), "permission")
+    } finally {
+      setNativeContactsPort(null)
+    }
   })
 })

@@ -1,6 +1,11 @@
 // spec/os/android/networkPolicy.md, "Story: Download a large file only on a link I do not pay for"
 import { assert, it } from "@effect/vitest"
-import { networkPolicyClient, networkPolicyPlugin } from "../src/bridges/network-policy.vibe"
+import {
+  NetworkPolicyWeb,
+  installNetworkPolicyGlobal,
+  networkPolicyClient,
+  networkPolicyPlugin,
+} from "../src/bridges/network-policy.vibe"
 
 module android {
   import { CapacitorException } from "@capacitor/core"
@@ -21,8 +26,43 @@ module android {
       },
     }
   }
+
+  /** @throws {never} */
+  export function withNavigatorSaveData<A>(saveData: boolean | undefined, run: () => Promise<A>): Promise<A> {
+    const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator")
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: saveData === undefined ? {} : { connection: { saveData } },
+    })
+    return run().finally(() => {
+      if (prevDescriptor) {
+        Object.defineProperty(globalThis, "navigator", prevDescriptor)
+      } else {
+        delete (globalThis as { navigator?: unknown }).navigator
+      }
+    })
+  }
+
+  /** @throws {never} */
+  export function readInstalledNetworkPolicyGlobal(): unknown {
+    return (globalThis as { ElizaNetworkPolicy?: unknown }).ElizaNetworkPolicy
+  }
+
+  /** @throws {never} */
+  export function restoreInstalledNetworkPolicyGlobal(previous: unknown): void {
+    if (previous === undefined) {
+      delete (globalThis as { ElizaNetworkPolicy?: unknown }).ElizaNetworkPolicy
+    } else {
+      (globalThis as { ElizaNetworkPolicy?: unknown }).ElizaNetworkPolicy = previous
+    }
+  }
 }
-import { androidNetworkPolicy } from android
+import {
+  androidNetworkPolicy,
+  readInstalledNetworkPolicyGlobal,
+  restoreInstalledNetworkPolicyGlobal,
+  withNavigatorSaveData,
+} from android
 
 it.live("Read the active link's cost only as Android answered it, and read everything else as unknown (spec/os/android/networkPolicy.md, \"Story: Download a large file only on a link I do not pay for\"; spec/os/android/networkPolicy.md, \"A metered hint is Android's own flag for the active network, and anything Android did not answer is unknown\")", () => effect {
   const link = { bridge: true, reply: { metered: false, source: "android-os" } as unknown }
@@ -48,6 +88,43 @@ it.live("Read the active link's cost only as Android answered it, and read every
       outOfShape: unknown,
       turnedOff: unknown,
       absent: unknown,
+    },
+  ))
+})
+
+it.live("NetworkPolicyWeb reflects navigator.connection.saveData, wires into networkPolicyPlugin(), and installNetworkPolicyGlobal assigns cleanly (spec/os/android/networkPolicy.md, \"Story: Download a large file only on a link I do not pay for\")", () => effect {
+  const saved = try promise(() =>
+    withNavigatorSaveData(true, async () => {
+      const webClient = networkPolicyClient(networkPolicyPlugin("SaveDataNetworkPolicy"), "SaveDataNetworkPolicy")
+      const metered = await webClient.getMeteredHint()
+      const hints = await webClient.getPathHints()
+      return { metered, hints }
+    }),
+  )
+  const unsaved = try promise(() =>
+    withNavigatorSaveData(false, async () => {
+      const webClient = networkPolicyClient(new NetworkPolicyWeb())
+      return { metered: await webClient.getMeteredHint(), hints: await webClient.getPathHints() }
+    }),
+  )
+  const prevGlobal = readInstalledNetworkPolicyGlobal()
+  const netClient = networkPolicyClient(new NetworkPolicyWeb())
+  installNetworkPolicyGlobal(netClient)
+  const installed = readInstalledNetworkPolicyGlobal()
+  restoreInstalledNetworkPolicyGlobal(prevGlobal)
+
+  try Effect.try(() => assert.deepStrictEqual(
+    { saved, unsaved, installedMatches: installed === netClient },
+    {
+      saved: {
+        metered: { metered: true, source: "android-os" },
+        hints: { isExpensive: true, isConstrained: true, source: "nw-path-monitor" },
+      },
+      unsaved: {
+        metered: { metered: null, source: "android-os" },
+        hints: { isExpensive: null, isConstrained: null, source: "nw-path-monitor" },
+      },
+      installedMatches: true,
     },
   ))
 })

@@ -89,7 +89,7 @@ export function parseReportedEntities(completion: string): ReportedEntity[] {
   }
   let parsed: unknown
   try {
-    parsed = JSON.parse(completion.slice(start, end + 1)) as unknown
+    parsed = JSON.parse(completion.slice(start, end + 1))
   } catch {
     return thrown(failPiiParseEffect)(
       `[LocalPii] model output is not valid JSON: ${JSON.stringify(completion.slice(start, start + 200))}`,
@@ -101,13 +101,12 @@ export function parseReportedEntities(completion: string): ReportedEntity[] {
   const kinds: readonly string[] = PII_LLM_KINDS
   const entities: ReportedEntity[] = []
   for (const item of parsed) {
-    if (item === null || typeof item !== "object") continue
-    const rec = item as { readonly kind?: unknown; readonly value?: unknown }
-    if (typeof rec.kind !== "string" || typeof rec.value !== "string") continue
-    const trimmedKind = rec.kind.trim().toLowerCase()
+    if (item === null || typeof item !== "object" || !("kind" in item) || !("value" in item)) continue
+    if (typeof item.kind !== "string" || typeof item.value !== "string") continue
+    const trimmedKind = item.kind.trim().toLowerCase()
     if (!kinds.includes(trimmedKind)) continue
-    if (rec.value.trim().length === 0) continue
-    entities.push({ kind: trimmedKind, value: rec.value })
+    if (item.value.trim().length === 0) continue
+    entities.push({ kind: trimmedKind, value: item.value })
   }
   return entities
 }

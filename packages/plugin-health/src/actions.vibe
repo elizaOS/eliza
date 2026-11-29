@@ -460,6 +460,7 @@ export const healthProvider: Provider = {
   descriptionCompressed: "Owner health connector state and recent metrics.",
   dynamic: true,
   cacheStable: false,
+  cacheScope: "turn",
   contexts: ["health"],
   contextGate: { anyOf: ["health"] },
   roleGate: { minRole: "OWNER" },
@@ -499,6 +500,7 @@ export const healthProvider: Provider = {
 export interface HealthRouteInput {
   readonly query: ReadonlyMap<string, string>
   readonly body?: unknown
+  readonly ownerId: string
 }
 
 export interface HealthRouteReply {
@@ -506,10 +508,30 @@ export interface HealthRouteReply {
   readonly body: unknown
 }
 
+export interface HealthRouteResponse {
+  readonly status: (code: number) => { readonly json: (body: unknown) => void }
+}
+
+export interface HealthRouteRequest {
+  readonly method?: string
+  readonly url?: string
+  readonly path?: string
+  readonly query?: Readonly<Record<string, string | readonly string[] | undefined>>
+  readonly headers?: Readonly<Record<string, string | readonly string[] | undefined>>
+  readonly body?: unknown
+  readonly ownerId?: string
+  readonly isTrustedLocal?: boolean
+}
+
 export interface HealthRoute {
-  readonly method: "GET" | "POST"
+  readonly type: "GET" | "POST"
   readonly path: string
-  readonly handler: (input: HealthRouteInput) => Promise<HealthRouteReply> | HealthRouteReply
+  readonly rawPath: true
+  readonly handler: (
+    req: HealthRouteRequest,
+    res: HealthRouteResponse,
+    runtime: IAgentRuntime,
+  ) => Promise<void>
 }
 
 function parseWindowDays(raw: string | undefined, fallback: number): number | undefined {
@@ -519,48 +541,104 @@ function parseWindowDays(raw: string | undefined, fallback: number): number | un
   return sleepRegularityWindowValid(parsed) ? parsed : undefined
 }
 
-export function healthRoutes(target: () => HealthService | undefined): readonly HealthRoute[] {
+function firstHeaderValue(
+  headers: Readonly<Record<string, string | readonly string[] | undefined>> | undefined,
+  key: string,
+): string | null {
+  if (!headers) return null
+  const raw = headers[key] ?? headers[key.toLowerCase()]
+  const first = Array.isArray(raw) ? raw[0] : raw
+  return typeof first === "string" && first.trim().length > 0 ? first.trim() : null
+}
+
+function extractQueryMap(req: HealthRouteRequest): ReadonlyMap<string, string> {
+  const map = new Map<string, string>()
+  if (typeof req.url === "string" && req.url.includes("?")) {
+    const queryStr = req.url.slice(req.url.indexOf("?") + 1)
+    for (const [k, v] of new URLSearchParams(queryStr).entries()) {
+      map.set(k, v)
+    }
+  }
+  if (req.query) {
+    for (const [k, raw] of Object.entries(req.query)) {
+      const val = Array.isArray(raw) ? raw[0] : raw
+      if (typeof val === "string") map.set(k, val)
+    }
+  }
+  return map
+}
+
+function resolveAuthenticatedHealthOwner(req: HealthRouteRequest, runtime: IAgentRuntime): string | null {
+  if (typeof req.ownerId === "string" && req.ownerId.trim().length > 0) return req.ownerId.trim()
+  const headerOwner = firstHeaderValue(req.headers, "x-eliza-owner-id")
+  if (headerOwner) return headerOwner
+  if (req.isTrustedLocal === true && typeof runtime.agentId === "string" && runtime.agentId.trim().length > 0) {
+    return runtime.agentId.trim()
+  }
+  return null
+}
+
+export function healthRoutes(target?: () => HealthService | undefined): readonly HealthRoute[] {
   const route = (
-    method: "GET" | "POST",
+    type: "GET" | "POST",
     path: string,
     handle: (input: HealthRouteInput, svc: HealthService) => HealthRouteReply,
   ): HealthRoute => ({
-    method,
+    type,
     path,
-    handler: (input) => {
-      const svc = target()
-      if (svc === undefined) return { status: 503, body: { error: "HealthService is not active." } }
-      return handle(input, svc)
+    rawPath: true as const,
+    handler: async (req, res, runtime) => {
+      const svc = healthServiceOf(runtime) ?? target?.()
+      if (svc === undefined) {
+        res.status(503).json({ error: "HealthService is not active." })
+        return
+      }
+      const authOwner = resolveAuthenticatedHealthOwner(req, runtime)
+      if (!authOwner) {
+        res.status(401).json({ error: "Owner authentication is required." })
+        return
+      }
+      const query = extractQueryMap(req)
+      const requestedQueryOwner = query.get("ownerId")?.trim()
+      if (requestedQueryOwner && requestedQueryOwner !== authOwner) {
+        res.status(403).json({ error: "Forbidden: cross-owner health data access is denied." })
+        return
+      }
+      const bodyObj = typeof req.body === "object" && req.body !== null && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : undefined
+      const requestedBodyOwner = typeof bodyObj?.ownerId === "string" ? bodyObj.ownerId.trim() : ""
+      if (requestedBodyOwner && requestedBodyOwner !== authOwner) {
+        res.status(403).json({ error: "Forbidden: cannot ingest health data for another owner." })
+        return
+      }
+      const reply = handle({ query, body: req.body, ownerId: authOwner }, svc)
+      res.status(reply.status).json(reply.body)
     },
   })
 
   return [
     route("GET", "/api/lifeops/sleep/history", (input, svc) => {
-      const ownerId = input.query.get("ownerId") ?? "owner"
       const includeNaps = input.query.get("includeNaps") !== "false"
-      return { status: 200, body: { episodes: svc.store.listSleepEpisodes(ownerId, includeNaps) } }
+      return { status: 200, body: { episodes: svc.store.listSleepEpisodes(input.ownerId, includeNaps) } }
     }),
     route("GET", "/api/lifeops/sleep/regularity", (input, svc) => {
-      const ownerId = input.query.get("ownerId") ?? "owner"
       const windowDays = parseWindowDays(input.query.get("windowDays"), 14)
       if (windowDays === undefined) return { status: 400, body: { error: "windowDays must be an integer between 3 and 90" } }
-      return { status: 200, body: svc.getSleepRegularity(ownerId, windowDays) }
+      return { status: 200, body: svc.getSleepRegularity(input.ownerId, windowDays) }
     }),
     route("GET", "/api/lifeops/sleep/baseline", (input, svc) => {
-      const ownerId = input.query.get("ownerId") ?? "owner"
       const windowDays = parseWindowDays(input.query.get("windowDays"), 21)
       if (windowDays === undefined) return { status: 400, body: { error: "windowDays must be an integer between 3 and 90" } }
-      return { status: 200, body: svc.getPersonalBaseline(ownerId, windowDays) }
+      return { status: 200, body: svc.getPersonalBaseline(input.ownerId, windowDays) }
     }),
     route("GET", "/api/lifeops/health/summary", (input, svc) => {
-      const ownerId = input.query.get("ownerId") ?? "owner"
       const daysRaw = Number(input.query.get("days") ?? "7")
       const days = Number.isFinite(daysRaw) && daysRaw >= 1 && daysRaw <= 90 ? Math.round(daysRaw) : 7
-      return { status: 200, body: svc.getSummary(ownerId, days) }
+      return { status: 200, body: svc.getSummary(input.ownerId, days) }
     }),
     route("GET", "/api/lifeops/health/connectors", (input, svc) => {
-      const ownerId = input.query.get("ownerId") ?? "owner"
-      return { status: 200, body: { providers: svc.listConnectorOverviews(ownerId) } }
+      return { status: 200, body: { providers: svc.listConnectorOverviews(input.ownerId) } }
     }),
     route("POST", "/api/lifeops/health/ingest", (input, svc) => {
       const raw = typeof input.body === "object" && input.body !== null ? (input.body as Record<string, unknown>) : {}
@@ -569,11 +647,10 @@ export function healthRoutes(target: () => HealthService | undefined): readonly 
       if (!HEALTH_METRICS.includes(metric as HealthMetric) || !Number.isFinite(value)) {
         return { status: 400, body: { error: "metric and finite numeric value are required" } }
       }
-      const ownerId = typeof raw.ownerId === "string" && raw.ownerId.trim() !== "" ? raw.ownerId.trim() : "owner"
       const recordedAt = typeof raw.recordedAt === "string" && raw.recordedAt.trim() !== "" ? raw.recordedAt.trim() : new Date().toISOString()
       const sample = {
         id: typeof raw.id === "string" && raw.id.trim() !== "" ? raw.id.trim() : `ingest-${metric}-${Date.now()}`,
-        ownerId,
+        ownerId: input.ownerId,
         provider: typeof raw.provider === "string" && raw.provider.trim() !== "" ? raw.provider.trim() : "manual",
         metric: metric as HealthMetric,
         value,

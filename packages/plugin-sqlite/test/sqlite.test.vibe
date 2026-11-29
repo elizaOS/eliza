@@ -22,10 +22,39 @@ import {
   INMEMORY_FILTER_UNBOUNDED,
   MAX_INMEMORY_FILTER_DEPTH,
   openSqlite,
+  portableSQLiteDriver,
   RECORD_CODEC,
   SQLiteDatabaseAdapter,
+  SQLiteStorage,
+  SQLiteStorageBase,
   sqlitePlugin,
 } from "../src/index.vibe"
+
+module sqliteTestHelpers {
+  import { DatabaseSync } from "node:sqlite"
+  import { serialize as serializeLegacy } from "node:v8"
+
+  export function writeLegacyV1Database(filePath: string, agentId: string): void {
+    const db = new DatabaseSync(filePath)
+    try {
+      db.exec(
+        "CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT; CREATE TABLE records (collection TEXT PRIMARY KEY, id TEXT, data BLOB)",
+      )
+      db.exec("DROP TABLE records")
+      db.exec(
+        "CREATE TABLE records (collection TEXT NOT NULL, id TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY (collection, id)) STRICT;",
+      )
+      db.prepare("INSERT INTO metadata(key, value) VALUES ('agent_id', ?)").run(agentId)
+      db.prepare("INSERT INTO records(collection, id, data) VALUES ('cache', 'legacy-key', ?)").run(
+        serializeLegacy({ migrated: true, count: 7 }),
+      )
+      db.exec("PRAGMA user_version = 1")
+    } finally {
+      db.close()
+    }
+  }
+}
+import { writeLegacyV1Database } from sqliteTestHelpers
 
 let nextUuid = 1
 
@@ -368,6 +397,38 @@ it.effect(`End-to-end SQLiteDatabaseAdapter CRUD, transactions, HNSW recall, emb
         assert.isTrue(backupExists)
         assert.strictEqual(preserved, "keep-me")
       })
+
+      const legacyPath = path.join(folder, "legacy-v1.sqlite")
+      try Effect.try(() => writeLegacyV1Database(legacyPath, agentId))
+      const migrated = try Effect.try(() => new SQLiteStorage(legacyPath, agentId))
+      try ensuring(
+        Effect.tryPromise(async () => {
+          await migrated.init()
+          const entry = await migrated.get<{ migrated: boolean; count: number }>("cache", "legacy-key")
+          assert.deepStrictEqual(entry, { migrated: true, count: 7 })
+        }),
+        orDie(Effect.tryPromise(() => migrated.close())),
+      )
+
+      try Effect.try(() => {
+        assert.throws(() => new SQLiteStorageBase(path.join(folder, "portable.sqlite"), agentId, portableSQLiteDriver), /memory/i)
+      })
+      const portable = try Effect.try(() => new SQLiteStorageBase(":memory:", agentId, portableSQLiteDriver))
+      try ensuring(
+        Effect.tryPromise(async () => {
+          await portable.init()
+          await portable.set("cache", "p1", { ok: true })
+          assert.deepStrictEqual(await portable.get("cache", "p1"), { ok: true })
+          let portableBackupFailed = false
+          try {
+            await portable.backup(path.join(folder, "portable-backup.sqlite"))
+          } catch {
+            portableBackupFailed = true
+          }
+          assert.isTrue(portableBackupFailed)
+        }),
+        orDie(Effect.tryPromise(() => portable.close())),
+      )
     })
   }
 })

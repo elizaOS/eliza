@@ -1,0 +1,112 @@
+// spec/os/android/calendar.md, "Story: Read my calendar and open Android's editor"
+import type { AppleCalendarMacosBridgeCandidate } from "./definitions/apple-calendar.ts"
+
+export type * from "./definitions/apple-calendar.ts"
+
+const UNSUPPORTED_MESSAGE = "Apple Calendar is only available through the native iOS app or macOS desktop runtime."
+
+module capacitor {
+  import { WebPlugin, registerPlugin } from "@capacitor/core"
+  import type {
+    AppleCalendarBaseResult,
+    AppleCalendarCreateResult,
+    AppleCalendarDeleteEventInput,
+    AppleCalendarEventInput,
+    AppleCalendarEventResult,
+    AppleCalendarEventsResult,
+    AppleCalendarListEventsOptions,
+    AppleCalendarListResult,
+    AppleCalendarPermissionRequest,
+    AppleCalendarPermissionStatus,
+    AppleCalendarPlugin,
+    AppleCalendarUpdateEventInput,
+  } from "./definitions/apple-calendar.ts"
+
+  const unsupported = {
+    ok: false,
+    error: "not_supported",
+    message: "Apple Calendar is only available through the native iOS app or macOS desktop runtime.",
+  } as const
+
+  export class AppleCalendarWeb extends WebPlugin implements AppleCalendarPlugin {
+    /** @throws {never} */
+    async addListener(
+      _eventName: "calendarStoreChanged",
+      _listener: (event: { observedAt: string }) => void,
+    ): Promise<{ remove: () => Promise<void> }> {
+      return { remove: async () => undefined }
+    }
+
+    /** @throws {never} */
+    async checkPermissions(): Promise<AppleCalendarPermissionStatus> {
+      return {
+        calendar: "restricted",
+        canRequest: false,
+        reason: unsupported.message,
+      }
+    }
+
+    /** @throws {never} */
+    async requestPermissions(_options?: AppleCalendarPermissionRequest): Promise<AppleCalendarPermissionStatus> {
+      return this.checkPermissions()
+    }
+
+    /** @throws {never} */
+    async listCalendars(): Promise<AppleCalendarListResult> {
+      return { ...unsupported }
+    }
+
+    /** @throws {never} */
+    async listEvents(_options: AppleCalendarListEventsOptions): Promise<AppleCalendarEventsResult> {
+      return { ...unsupported }
+    }
+
+    /** @throws {never} */
+    async createEvent(_input: AppleCalendarEventInput): Promise<AppleCalendarCreateResult> {
+      return { ...unsupported }
+    }
+
+    /** @throws {never} */
+    async updateEvent(_input: AppleCalendarUpdateEventInput): Promise<AppleCalendarEventResult> {
+      return { ...unsupported }
+    }
+
+    /** @throws {never} */
+    async deleteEvent(_input: AppleCalendarDeleteEventInput): Promise<AppleCalendarBaseResult> {
+      return { ...unsupported }
+    }
+  }
+
+  /** @throws {never} */
+  export function appleCalendarPlugin(name = "AppleCalendar"): AppleCalendarPlugin {
+    return registerPlugin<AppleCalendarPlugin>(name, {
+      web: () => new AppleCalendarWeb(),
+    })
+  }
+}
+import { AppleCalendarWeb, appleCalendarPlugin } from capacitor
+export { AppleCalendarWeb, appleCalendarPlugin }
+
+export const AppleCalendar = appleCalendarPlugin()
+
+export const APPLE_CALENDAR_UNSUPPORTED_MESSAGE = UNSUPPORTED_MESSAGE
+export const APPLE_CALENDAR_MACOS_BRIDGE_DYLIB_BASENAME = "libMacWindowEffects.dylib"
+
+export function appleCalendarMacosBridgeCandidates(args?: {
+  readonly envDylibPath?: string | null
+}): AppleCalendarMacosBridgeCandidate[] {
+  return [
+    {
+      label: "ELIZA_NATIVE_PERMISSIONS_DYLIB",
+      path: args?.envDylibPath ?? "",
+    },
+    {
+      label: "local Apple permissions bridge",
+      path: `../../../packages/app/native/macos/${APPLE_CALENDAR_MACOS_BRIDGE_DYLIB_BASENAME}`,
+    },
+    {
+      label: "nested local Apple permissions bridge",
+      path: `../../../../packages/app/native/macos/${APPLE_CALENDAR_MACOS_BRIDGE_DYLIB_BASENAME}`,
+    },
+  ].filter((candidate) => candidate.path.trim().length > 0)
+}

@@ -1,5 +1,12 @@
 // spec/os/android/calendar.md, "Story: Read my calendar and open Android's editor"; spec/os/android/calendar.md, "Story: Change exactly the event I reviewed"; spec/os/android/calendar.md, "Story: Delete the event, one occurrence or the whole series as I chose"; spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
 import { assert, it } from "@effect/vitest"
+import {
+  APPLE_CALENDAR_MACOS_BRIDGE_DYLIB_BASENAME,
+  AppleCalendar,
+  AppleCalendarWeb,
+  appleCalendarMacosBridgeCandidates,
+  appleCalendarPlugin,
+} from "../../src/bridges/apple-calendar.vibe"
 import { CalendarNotAllowed, CalendarRefused, InvalidCalendarFields, InvalidCalendarRange, calendarClient } from "../../src/bridges/calendar.vibe"
 import { ReminderNotAllowed, reminderStanding, remindersClient } from "../../src/bridges/reminders.vibe"
 import type { DeletionClock } from "../../src/bridges/deletion-window.vibe"
@@ -425,6 +432,47 @@ it.live("Arm one alarm per dated reminder and change none that is being deleted 
       ],
       closed: { kind: "Stored", status: "StoredClosed", deletion: "NotDeleting" },
       writes: ["schedule fresh", "schedule posted", "cancel todo"],
+    },
+  ))
+})
+
+it.live("AppleCalendar web fallback and macOS bridge candidates match native contract (spec/os/android/calendar.md, \"Story: Read my calendar and open Android's editor\")", () => effect {
+  const web = try Effect.try(() => new AppleCalendarWeb())
+  const plugin = appleCalendarPlugin("AppleCalendarTest")
+  const perms = try promise(() => plugin.checkPermissions())
+  const requested = try promise(() => web.requestPermissions({ access: "full_access" }))
+  const calendars = try promise(() => web.listCalendars())
+  const events = try promise(() => web.listEvents({ timeMin: "2026-01-01T00:00:00Z", timeMax: "2026-01-02T00:00:00Z" }))
+  const created = try promise(() => web.createEvent({ title: "Sync", startAt: "2026-01-01T10:00:00Z", endAt: "2026-01-01T11:00:00Z" }))
+  const updated = try promise(() => web.updateEvent({ eventId: "ev-1", title: "Updated" }))
+  const deleted = try promise(() => web.deleteEvent({ eventId: "ev-1" }))
+  const handle = try promise(() => web.addListener("calendarStoreChanged", () => undefined))
+  try promise(() => handle.remove())
+  const candidatesWithEnv = appleCalendarMacosBridgeCandidates({ envDylibPath: "/opt/apple-cal.dylib" })
+  const candidatesDefault = appleCalendarMacosBridgeCandidates()
+
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      hasSingleton: typeof AppleCalendar.checkPermissions === "function",
+      perms: { calendar: perms.calendar, canRequest: perms.canRequest },
+      requested: { calendar: requested.calendar, canRequest: requested.canRequest },
+      errors: [calendars.error, events.error, created.error, updated.error, deleted.error],
+      oks: [calendars.ok, events.ok, created.ok, updated.ok, deleted.ok],
+      envCount: candidatesWithEnv.length,
+      envFirst: candidatesWithEnv[0]?.path,
+      defaultCount: candidatesDefault.length,
+      hasBasename: candidatesDefault.every((item) => item.path.endsWith(APPLE_CALENDAR_MACOS_BRIDGE_DYLIB_BASENAME)),
+    },
+    {
+      hasSingleton: true,
+      perms: { calendar: "restricted", canRequest: false },
+      requested: { calendar: "restricted", canRequest: false },
+      errors: ["not_supported", "not_supported", "not_supported", "not_supported", "not_supported"],
+      oks: [false, false, false, false, false],
+      envCount: 3,
+      envFirst: "/opt/apple-cal.dylib",
+      defaultCount: 2,
+      hasBasename: true,
     },
   ))
 })

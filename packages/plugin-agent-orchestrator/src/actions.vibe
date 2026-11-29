@@ -1094,7 +1094,7 @@ export const TASKS_SIMILES: readonly string[] = [
 export const tasksAction: Action = {
   name: "TASKS",
   description: "Orchestrate ACP coding subagents (elizaos, pi-agent, claude, codex, kimi, grok), parallel lanes, workspaces, and GitHub issues. Prefer send when a live session already owns the workdir.",
-  descriptionCompressed: "ACP coding subagents (elizaos|pi-agent|claude|codex|kimi|grok): create|spawn_agent|send|stop_agent|list_agents|cancel|history|control|share|workspace|issues.",
+  descriptionCompressed: "Orchestrate ACP coding subagents, lanes, workspaces, and issues.",
   routingHint: "Delegate multi-step coding work, parallel lanes, workspaces, or GitHub issues to TASKS; exclude personal reminders/notes.",
   similes: [...TASKS_SIMILES],
   tags: ["domain:coding", "domain:agent-orchestration", "capability:delegate", "effect:receipt-required"],
@@ -1161,12 +1161,34 @@ export const tasksAction: Action = {
   },
 }
 
+const PROMOTED_COMPRESSED_DESCRIPTIONS: Readonly<Record<TaskOp, string>> = {
+  create: "Create and run a coding task or parallel lanes.",
+  spawn_agent: "Spawn ACP coding subagent; prefer send if session exists.",
+  send: "Send follow-up instruction to a live coding subagent.",
+  stop_agent: "Stop an active coding subagent session.",
+  list_agents: "List active coding subagents and admission capacity.",
+  cancel: "Cancel a running or queued coding task or session.",
+  history: "Inspect coding task history, status, and usage.",
+  control: "Pause, resume, restart, or steer a coding task.",
+  share: "Share a coding task summary or artifacts.",
+  provision_workspace: "Provision a git workspace or worktree for coding.",
+  submit_workspace: "Commit, push, and optionally open a PR for workspace.",
+  manage_issues: "List, create, comment on, or close GitHub issues.",
+  archive: "Archive a completed or inactive coding task.",
+  reopen: "Reopen a terminal coding task for a new generation.",
+}
+
 export function buildPromotedTaskActions(): Action[] {
   const overrides: Record<string, Partial<Action>> = {
     spawn_agent: {
       description: "Delegate coding task to ACP subagent (elizaos, pi-agent, claude, codex, kimi, grok). Prefer send if an active session owns the workdir.",
-      descriptionCompressed: "Spawn ACP coding subagent; prefer send if live session exists on workdir.",
+      descriptionCompressed: PROMOTED_COMPRESSED_DESCRIPTIONS.spawn_agent,
     },
+  }
+  for (const op of SUPPORTED_OPS) {
+    if (op !== "spawn_agent") {
+      overrides[op] = { descriptionCompressed: PROMOTED_COMPRESSED_DESCRIPTIONS[op] }
+    }
   }
   const promoted = promoteSubactionsToActions(tasksAction, { overrides })
   return promoted.map((action) => {
@@ -1184,6 +1206,7 @@ export function buildPromotedTaskActions(): Action[] {
     const asyncHandoff = READ_ONLY_OPS.has(matchedOp) ? false : action.asyncHandoff
     return {
       ...action,
+      descriptionCompressed: PROMOTED_COMPRESSED_DESCRIPTIONS[matchedOp],
       modelClass,
       asyncHandoff,
       summarize: action.summarize ?? tasksAction.summarize,
@@ -1191,25 +1214,47 @@ export function buildPromotedTaskActions(): Action[] {
   })
 }
 
-export const createTaskAction = tasksAction
-export const startCodingTaskAction = tasksAction
-export const spawnAgentAction = tasksAction
-export const spawnTaskAgentAction = tasksAction
-export const sendToAgentAction = tasksAction
-export const sendToTaskAgentAction = tasksAction
-export const stopAgentAction = tasksAction
-export const stopTaskAgentAction = tasksAction
-export const listAgentsAction = tasksAction
-export const listTaskAgentsAction = tasksAction
-export const cancelTaskAction = tasksAction
-export const taskHistoryAction = tasksAction
-export const taskControlAction = tasksAction
-export const taskShareAction = tasksAction
-export const provisionWorkspaceAction = tasksAction
-export const finalizeWorkspaceAction = tasksAction
-export const manageIssuesAction = tasksAction
-export const archiveCodingTaskAction = tasksAction
-export const reopenCodingTaskAction = tasksAction
+function withPinnedTaskOp(options: Parameters<Action["handler"]>[3], op: TaskOp): Parameters<Action["handler"]>[3] {
+  const existing = paramsOf(options)
+  const hasExplicit = Boolean(
+    strParam(existing, "action")
+    ?? strParam(existing, "op")
+    ?? strParam(existing, "subaction")
+    ?? strParam(existing, "operation"),
+  )
+  if (hasExplicit) return options
+  const base = typeof options === "object" && options !== null && !Array.isArray(options) ? options : {}
+  return { ...base, parameters: { ...existing, action: op } } as Parameters<Action["handler"]>[3]
+}
+
+function pinLegacyTaskAlias(op: TaskOp): Action {
+  return {
+    ...tasksAction,
+    descriptionCompressed: PROMOTED_COMPRESSED_DESCRIPTIONS[op],
+    validate: (runtime, message, state, options) => tasksAction.validate(runtime, message, state, withPinnedTaskOp(options, op)),
+    handler: (runtime, message, state, options) => tasksAction.handler(runtime, message, state, withPinnedTaskOp(options, op)),
+  }
+}
+
+export const createTaskAction: Action = pinLegacyTaskAlias("create")
+export const startCodingTaskAction: Action = pinLegacyTaskAlias("create")
+export const spawnAgentAction: Action = pinLegacyTaskAlias("spawn_agent")
+export const spawnTaskAgentAction: Action = pinLegacyTaskAlias("spawn_agent")
+export const sendToAgentAction: Action = pinLegacyTaskAlias("send")
+export const sendToTaskAgentAction: Action = pinLegacyTaskAlias("send")
+export const stopAgentAction: Action = pinLegacyTaskAlias("stop_agent")
+export const stopTaskAgentAction: Action = pinLegacyTaskAlias("stop_agent")
+export const listAgentsAction: Action = pinLegacyTaskAlias("list_agents")
+export const listTaskAgentsAction: Action = pinLegacyTaskAlias("list_agents")
+export const cancelTaskAction: Action = pinLegacyTaskAlias("cancel")
+export const taskHistoryAction: Action = pinLegacyTaskAlias("history")
+export const taskControlAction: Action = pinLegacyTaskAlias("control")
+export const taskShareAction: Action = pinLegacyTaskAlias("share")
+export const provisionWorkspaceAction: Action = pinLegacyTaskAlias("provision_workspace")
+export const finalizeWorkspaceAction: Action = pinLegacyTaskAlias("submit_workspace")
+export const manageIssuesAction: Action = pinLegacyTaskAlias("manage_issues")
+export const archiveCodingTaskAction: Action = pinLegacyTaskAlias("archive")
+export const reopenCodingTaskAction: Action = pinLegacyTaskAlias("reopen")
 
 export const tasksSandboxStubAction: Action = {
   name: "TASKS",

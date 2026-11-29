@@ -3,7 +3,7 @@ import { cloudServiceType, deviceConversation, type AgentPlugin, type CloudLinkS
 import type { IAgentRuntime, Memory } from "@elizaos/core"
 import { MapsFailure } from "@elizaos/plugin-maps-client"
 import { createMapsPlugin } from "./plugin.vibe"
-import { conversationNavigation, mapsNavigationRelay, mapsNavigationRoute, type MapsDeviceNavigation } from "./relay.vibe"
+import { mapsNavigationPath, mapsNavigationRelay, mapsNavigationRoute, conversationNavigation, type MapsDeviceNavigation, type MapsNavigationRelay } from "./relay.vibe"
 import type { AgentSavedPlaceStore } from "./saves.vibe"
 
 type TurnNavigation = (message: Memory) => (MapsDeviceNavigation | undefined)!MapsFailure
@@ -22,14 +22,49 @@ export function registerMapsSavedPlaces(runtime: IAgentRuntime, store: AgentSave
   else savedPlaceStores.set(runtime, store)
 }
 
-const relay = runSync(mapsNavigationRelay())
+const runtimeRelays = new WeakMap<IAgentRuntime, MapsNavigationRelay>()
+const relaysByAgentId = new Map<string, MapsNavigationRelay>()
+let defaultRelay: MapsNavigationRelay | undefined
 
-effect function turnNavigation(runtime: IAgentRuntime, message: Memory): (MapsDeviceNavigation | undefined)!MapsFailure {
+function relayForRuntime(runtime: IAgentRuntime): MapsNavigationRelay {
+  const existing = runtimeRelays.get(runtime)
+  if (existing !== undefined) return existing
+  const created = runSync(mapsNavigationRelay())
+  runtimeRelays.set(runtime, created)
+  if (typeof runtime.agentId === "string" && runtime.agentId !== "") {
+    relaysByAgentId.set(runtime.agentId, created)
+  }
+  defaultRelay = created
+  return created
+}
+
+effect function turnNavigation(runtime: IAgentRuntime, message: Memory, relay: MapsNavigationRelay): (MapsDeviceNavigation | undefined)!MapsFailure {
   const room = try mapError(tryPromise(() => runtime.getRoom(message.roomId)), () => new MapsFailure({ code: "storage", message: "The conversation of this turn could not be read." }))
   const conversationId = room === null ? undefined : (try mapError(Effect.try(() => deviceConversation(room)), () => new MapsFailure({ code: "storage", message: "The conversation of this turn could not be read." })))?.id
   const turn = runtime.turnControllers.signalFor(message.roomId)
   const turnActive = () => turn !== null && !turn.aborted && runtime.turnControllers.signalFor(message.roomId) === turn
   return conversationId === undefined ? undefined : conversationNavigation(relay, conversationId, turnActive)
+}
+
+export function createMapsAgentPlugin(): AgentPlugin {
+  const relay = runSync(mapsNavigationRelay())
+  const base = createMapsPlugin({
+    cloud: (runtime) => runtime.getService<CloudLinkService>(cloudServiceType) ?? undefined,
+    navigation: (runtime, message) => navigations.get(runtime)?.(message) ?? turnNavigation(runtime, message, relay),
+    savedPlaces: (runtime) => savedPlaceStores.get(runtime),
+  })
+  return {
+    ...base,
+    routes: [mapsNavigationRoute(relay)],
+    init: async (config, runtime) => {
+      await base.init?.(config, runtime)
+      if (!navigations.has(runtime)) registerMapsNavigation(runtime, (message) => turnNavigation(runtime, message, relay))
+    },
+    dispose: async (runtime) => {
+      navigations.delete(runtime)
+      savedPlaceStores.delete(runtime)
+    },
+  }
 }
 
 const plugin = createMapsPlugin({
@@ -38,12 +73,41 @@ const plugin = createMapsPlugin({
   savedPlaces: (runtime) => savedPlaceStores.get(runtime),
 })
 
+const scopedNavigationRoute: NonNullable<AgentPlugin["routes"]>[number] = {
+  method: "POST",
+  path: mapsNavigationPath,
+  maxBodyBytes: 8192,
+  handler: (input) => {
+    const agentHeader = input.headers.get("x-eliza-agent-id")?.trim()
+    if (agentHeader !== undefined && agentHeader !== "") {
+      const scoped = relaysByAgentId.get(agentHeader)
+      if (scoped === undefined) {
+        return { status: 404, body: { error: "unknown-agent-relay" } }
+      }
+      return mapsNavigationRoute(scoped).handler(input)
+    }
+    const target = defaultRelay ?? (defaultRelay = runSync(mapsNavigationRelay()))
+    return mapsNavigationRoute(target).handler(input)
+  },
+}
+
 export const mapsPlugin: AgentPlugin = {
   ...plugin,
-  routes: [mapsNavigationRoute(relay)],
+  routes: [scopedNavigationRoute],
   init: async (config, runtime) => {
     await plugin.init?.(config, runtime)
-    if (!navigations.has(runtime)) registerMapsNavigation(runtime, (message) => turnNavigation(runtime, message))
+    const relay = relayForRuntime(runtime)
+    if (!navigations.has(runtime)) registerMapsNavigation(runtime, (message) => turnNavigation(runtime, message, relay))
+  },
+  dispose: async (runtime) => {
+    const relay = runtimeRelays.get(runtime)
+    runtimeRelays.delete(runtime)
+    if (typeof runtime.agentId === "string" && relaysByAgentId.get(runtime.agentId) === relay) {
+      relaysByAgentId.delete(runtime.agentId)
+    }
+    if (defaultRelay === relay) defaultRelay = undefined
+    navigations.delete(runtime)
+    savedPlaceStores.delete(runtime)
   },
 }
 

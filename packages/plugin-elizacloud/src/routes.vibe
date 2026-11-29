@@ -47,14 +47,19 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 }
 
+const DEFAULT_POST_MAX_BODY_BYTES = 1_048_576
+const STT_POST_MAX_BODY_BYTES = 16 * 1024 * 1024
+
 function routeWith(target: CloudRouteRuntimeTarget) {
   return (
     method: "GET" | "POST",
     path: string,
     handle: (input: RouteInput, runtime: IAgentRuntime) => Promise<RouteAnswer> | RouteAnswer,
+    maxBodyBytes?: number,
   ): LocalRoute => ({
     method,
     path,
+    ...(method === "POST" ? { maxBodyBytes: maxBodyBytes ?? DEFAULT_POST_MAX_BODY_BYTES } : {}),
     handler: async (input) => {
       const runtime = target()
       if (!runtime) return { status: 503, body: { error: "Eliza Cloud runtime is not active." } }
@@ -65,6 +70,12 @@ function routeWith(target: CloudRouteRuntimeTarget) {
       }
     },
   })
+}
+
+function sanitizeSubpath(raw: string): string | undefined {
+  const cleaned = raw.trim().replace(/^\/+/, "")
+  if (!cleaned || cleaned.includes("..") || cleaned.includes("\\")) return undefined
+  return cleaned
 }
 
 function checkFundingPermission(runtime: IAgentRuntime, requestedUrl?: string): boolean {
@@ -166,8 +177,91 @@ export function elizaCloudRoutes(target: CloudRouteRuntimeTarget): LocalRoute[] 
       const audioBase64 = typeof payload.audioBase64 === "string" ? payload.audioBase64 : ""
       if (!audioBase64) return { status: 400, body: { error: "Missing audioBase64 payload." } }
       const bytes = decodeBase64Bytes(audioBase64)
-      const text = await handleTranscription(runtime, { audioUrl: "", audio: bytes } as unknown as Parameters<typeof handleTranscription>[1])
+      const text = await handleTranscription(runtime, bytes)
       return { status: 200, body: { text } }
+    }, STT_POST_MAX_BODY_BYTES),
+    route("POST", "/api/cloud/login", async (input, runtime) => {
+      const auth = runtime.getService<CloudAuthService>(CLOUD_AUTH_SERVICE_TYPE)
+      const body = await runPromise(cloudJsonFetch(runtime, {
+        method: "POST",
+        path: "/api/v1/auth/cli-sessions",
+        body: asRecord(input.body),
+        requireKey: false,
+        maxWarmingRetries: 0,
+      }))
+      const rec = asRecord(body)
+      if (typeof rec.browserUrl === "string" && !isApprovedCloudOrigin(rec.browserUrl)) {
+        return { status: 502, body: { error: "Upstream login returned an unapproved browserUrl." } }
+      }
+      return { status: 200, body: { ...rec, epoch: auth?.getEpoch() ?? 0 } }
+    }),
+    route("GET", "/api/cloud/login/status", async (input, runtime) => {
+      const sessionId = input.query.get("sessionId")?.trim() ?? ""
+      if (!sessionId || !/^[\w-]+$/.test(sessionId)) {
+        return { status: 400, body: { error: "Valid sessionId query parameter is required." } }
+      }
+      const auth = runtime.getService<CloudAuthService>(CLOUD_AUTH_SERVICE_TYPE)
+      const capturedEpoch = auth?.getEpoch() ?? 0
+      const body = await runPromise(cloudJsonFetch(runtime, {
+        method: "GET",
+        path: `/api/v1/auth/cli-sessions/${encodeURIComponent(sessionId)}`,
+        requireKey: false,
+        maxWarmingRetries: 0,
+      }))
+      const currentEpoch = auth?.getEpoch() ?? 0
+      if (currentEpoch !== capturedEpoch) {
+        return { status: 409, body: { error: "Cloud connection state changed during login status poll.", epoch: currentEpoch } }
+      }
+      return { status: 200, body: { ...asRecord(body), epoch: currentEpoch } }
+    }),
+    route("POST", "/api/cloud/login/persist", (input, runtime) => {
+      const payload = asRecord(input.body)
+      const apiKey = typeof payload.apiKey === "string" ? payload.apiKey.trim() : ""
+      if (!apiKey) return { status: 400, body: { error: "Missing apiKey in persist payload." } }
+      const auth = runtime.getService<CloudAuthService>(CLOUD_AUTH_SERVICE_TYPE)
+      if (auth && typeof payload.epoch === "number" && payload.epoch !== auth.getEpoch()) {
+        return { status: 409, body: { error: "Stale login epoch; connection changed before persist.", epoch: auth.getEpoch() } }
+      }
+      const accountId = typeof payload.accountId === "string" && payload.accountId.trim() ? payload.accountId.trim() : "owner"
+      const orgId = typeof payload.organizationId === "string" && payload.organizationId.trim() ? payload.organizationId.trim() : accountId
+      if (auth) {
+        const res = auth.authenticateWithApiKey(apiKey, accountId, orgId)
+        if (!res.accepted) return { status: 403, body: { error: "Could not attach Cloud session for current origin." } }
+      }
+      invalidateCloudAccountCache(runtime)
+      return { status: 200, body: { persisted: true, accountId, epoch: auth?.getEpoch() ?? 1 } }
+    }),
+    route("GET", "/api/cloud/compat/{path}", async (input, runtime) => {
+      const sub = sanitizeSubpath(input.parameters.get("path") ?? "")
+      if (!sub) return { status: 400, body: { error: "Invalid compat path." } }
+      const body = await runPromise(cloudJsonFetch(runtime, { method: "GET", path: `/api/compat/${sub}`, maxWarmingRetries: 1 }))
+      return { status: 200, body: asRecord(body) }
+    }),
+    route("POST", "/api/cloud/compat/{path}", async (input, runtime) => {
+      const sub = sanitizeSubpath(input.parameters.get("path") ?? "")
+      if (!sub) return { status: 400, body: { error: "Invalid compat path." } }
+      const body = await runPromise(cloudJsonFetch(runtime, { method: "POST", path: `/api/compat/${sub}`, body: asRecord(input.body), maxWarmingRetries: 0 }))
+      return { status: 200, body: asRecord(body) }
+    }),
+    route("POST", "/api/cloud/coding-containers", async (input, runtime) => {
+      const body = await runPromise(cloudJsonFetch(runtime, { method: "POST", path: "/api/v1/coding-containers", body: asRecord(input.body), maxWarmingRetries: 0 }))
+      return { status: 200, body: asRecord(body) }
+    }),
+    route("POST", "/api/cloud/coding-containers/promotions", async (input, runtime) => {
+      const body = await runPromise(cloudJsonFetch(runtime, { method: "POST", path: "/api/v1/coding-containers/promotions", body: asRecord(input.body), maxWarmingRetries: 0 }))
+      return { status: 200, body: asRecord(body) }
+    }),
+    route("GET", "/api/cloud/coding-containers/{id}", async (input, runtime) => {
+      const id = sanitizeSubpath(input.parameters.get("id") ?? "")
+      if (!id) return { status: 400, body: { error: "Invalid coding container id." } }
+      const body = await runPromise(cloudJsonFetch(runtime, { method: "GET", path: `/api/v1/coding-containers/${encodeURIComponent(id)}`, maxWarmingRetries: 1 }))
+      return { status: 200, body: asRecord(body) }
+    }),
+    route("POST", "/api/cloud/coding-containers/{id}/sync", async (input, runtime) => {
+      const id = sanitizeSubpath(input.parameters.get("id") ?? "")
+      if (!id) return { status: 400, body: { error: "Invalid coding container id." } }
+      const body = await runPromise(cloudJsonFetch(runtime, { method: "POST", path: `/api/v1/coding-containers/${encodeURIComponent(id)}/sync`, body: asRecord(input.body), maxWarmingRetries: 0 }))
+      return { status: 200, body: asRecord(body) }
     }),
     route("GET", "/api/cloud/relay-status", async (_input, runtime) => {
       const relay = runtime.getService<CloudManagedGatewayRelayService>(CLOUD_MANAGED_GATEWAY_RELAY_SERVICE_TYPE)

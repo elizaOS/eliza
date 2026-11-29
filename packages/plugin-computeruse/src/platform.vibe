@@ -1,6 +1,10 @@
 // spec/computerUse/index.md, "Terminating an app names one exact process and never the agent itself"; spec/computerUse/index.md, "A window command acts on the matched window with the host's own tool, or fails"; spec/computerUse/observation.md, "Change detection, image attachment policy, pixel budgets, and coordinate bounds obey pure safety laws"; spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
-import { hostWindowActionSupported, killTargetAllowed } from "../gen/computerUse.effect.vibe"
-import type { HostWindowAction, HostWindowTool } from "../gen/computerUse.ts"
+import {
+  hostWindowActionSupported,
+  killTargetAllowed,
+  type HostWindowAction,
+  type HostWindowTool,
+} from "../gen/computerUse.effect.vibe"
 import { clampCoord, pointInDisplayBounds } from "../gen/computerUse__observation.effect.vibe"
 import {
   base64ToBytes,
@@ -20,7 +24,7 @@ import {
   runNativeCommandBuffer,
   runNativeCommandSync,
   spawnDetachedApp,
-} from "./platform-native.ts"
+} from "./platform-native.vibe"
 import { escapeAppleScript, safeXdotoolKey, sanitizeChildEnv, validateKeypress } from "./security.vibe"
 import type {
   DisplayDescriptor,

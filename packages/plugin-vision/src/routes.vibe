@@ -180,6 +180,53 @@ export const ocrResultRoute: VisionRoute = {
   },
 }
 
+export interface VisionLocalRouteInput {
+  readonly parameters: ReadonlyMap<string, string>
+  readonly query: ReadonlyMap<string, string>
+  readonly headers: ReadonlyMap<string, string>
+  readonly body: unknown
+  readonly rawBodyBytes?: number
+  readonly signal: AbortSignal
+}
+
+export interface VisionLocalRoute {
+  readonly method: "GET" | "POST"
+  readonly path: string
+  readonly maxBodyBytes?: number
+  readonly handler: (
+    input: VisionLocalRouteInput,
+  ) => Promise<{ readonly status: number; readonly body: object }>
+}
+
+const VISION_ROUTE_MAX_BODY_BYTES = 10 * 1024 * 1024
+
+function adaptVisionRoute(
+  route: VisionRoute,
+  getRuntime: () => IAgentRuntime | undefined,
+): VisionLocalRoute {
+  return {
+    method: route.type,
+    path: route.path,
+    ...(route.type === "POST" ? { maxBodyBytes: VISION_ROUTE_MAX_BODY_BYTES } : {}),
+    async handler(input: VisionLocalRouteInput): Promise<{ readonly status: number; readonly body: object }> {
+      const runtime = getRuntime()
+      if (!runtime) {
+        return { status: 503, body: { ok: false, error: "vision_runtime_unavailable" } }
+      }
+      const res = await route.routeHandler({ runtime, body: input.body })
+      const parsed = JSON.parse(res.body) as unknown
+      return {
+        status: res.status,
+        body: typeof parsed === "object" && parsed !== null ? parsed : { value: parsed },
+      }
+    },
+  }
+}
+
+export function visionLocalRoutes(getRuntime: () => IAgentRuntime | undefined): VisionLocalRoute[] {
+  return visionRoutes.map((route) => adaptVisionRoute(route, getRuntime))
+}
+
 export const visionRoutes: VisionRoute[] = [
   captureRequestsRoute,
   screenFrameRoute,

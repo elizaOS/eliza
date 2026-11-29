@@ -11,7 +11,7 @@ import {
 } from "@elizaos/core";
 import type { Driver, Options } from "../../gen/openai.conformance.ts";
 import type { Event, OpenAiAttempt, OpenAiEndpoint, OpenAiFailure, OpenAiRun } from "../../gen/openai.ts";
-import { handleTextSmall } from "../../src/index.vibe";
+import { handleTextEmbedding, handleTextSmall } from "../../src/index.vibe";
 
 type StreamCommand =
   | { readonly kind: "chunk"; readonly ack: PromiseWithResolvers<void> }
@@ -101,9 +101,9 @@ function makeRuntime(settings: Record<string, string>): IAgentRuntime {
   } as unknown as IAgentRuntime;
 }
 
-function writeJson(res: ServerResponse, status: number, body: unknown): void {
+function writeJson(res: ServerResponse, status: number, body: unknown, extraHeaders?: Record<string, string>): void {
   if (res.writableEnded || res.destroyed) return;
-  res.writeHead(status, { "content-type": "application/json", connection: "close" });
+  res.writeHead(status, { "content-type": "application/json", connection: "close", ...extraHeaders });
   res.end(JSON.stringify(body));
 }
 
@@ -114,14 +114,19 @@ async function ensureServer(): Promise<string> {
     req.on("data", (chunk: Buffer) => { chunks.push(chunk); });
     req.on("end", () => {
       const url = req.url ?? "";
-      const body = chunks.length > 0
-        ? (JSON.parse(Buffer.concat(chunks).toString("utf8")) as { stream?: boolean; response_format?: unknown })
-        : {};
+      const parsedBody: unknown = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+      const streamingBody = typeof parsedBody === "object" && parsedBody !== null && "stream" in parsedBody && parsedBody.stream === true;
       if (url === "/probe/v1/chat/completions") {
         const content = probeMode.shapeMatches ? JSON.stringify({ ok: true }) : "not-json";
         writeJson(res, 200, {
           choices: [{ message: { content }, finish_reason: probeMode.terminal ? "stop" : "length" }],
           usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+        });
+        return;
+      }
+      if (url === "/reject-schema/v1/chat/completions") {
+        writeJson(res, 400, {
+          error: { message: "response_format not supported by endpoint", type: "invalid_request_error" },
         });
         return;
       }
@@ -132,7 +137,7 @@ async function ensureServer(): Promise<string> {
       }
       const key = decodeURIComponent(match[2] ?? "");
       const attempt: OpenAiAttempt = match[3] === "fallback" ? "FallbackOpenAi" : "PrimaryOpenAi";
-      const streaming = body.stream === true;
+      const streaming = streamingBody;
       const slot = slotOf(key);
       let headersSent = false;
 
@@ -146,20 +151,25 @@ async function ensureServer(): Promise<string> {
             res.writeHead(499, { connection: "close" });
             res.end();
           } else {
-            res.end();
+            res.destroy();
           }
           return;
         }
         if (cmd.kind === "fail") {
           if (!headersSent) {
-            writeJson(res, cmd.retryable ? 429 : 400, {
-              error: {
-                message: cmd.retryable ? "rate limited" : "invalid request",
-                type: cmd.retryable ? "rate_limit_error" : "invalid_request_error",
+            writeJson(
+              res,
+              cmd.retryable ? 429 : 400,
+              {
+                error: {
+                  message: cmd.retryable ? "rate limited" : "invalid request",
+                  type: cmd.retryable ? "rate_limit_error" : "invalid_request_error",
+                },
               },
-            });
+              cmd.retryable ? { "retry-after": "0" } : undefined,
+            );
           } else {
-            res.end();
+            res.destroy();
           }
           return;
         }
@@ -267,15 +277,26 @@ export const driver: Driver & AsyncDisposable = {
 
     if (event.type === "beginOpenAi") {
       if (slot.state.phase !== "AwaitingOpenAi") return "refused";
-      const primaryOk = endpointSuitable(event.primary, event.needsSchema, event.needsConfidential);
-      if (!primaryOk) {
-        const badRuntime = makeRuntime({
-          OPENAI_API_KEY: event.primary.address === "" ? "" : "test-key",
-          OPENAI_BASE_URL: event.primary.address === "" ? "" : `${root}/probe/v1`,
-          OPENAI_SMALL_MODEL: event.primary.modelId,
+      const encoded = encodeURIComponent(key);
+      const primaryBase = event.primary.address === ""
+        ? ""
+        : event.needsSchema && !event.primary.acceptsSchema
+          ? `${root}/reject-schema/v1`
+          : `${root}/epoch/${runEpoch}/entity/${encoded}/primary/v1`;
+      const fallbackBase = `${root}/epoch/${runEpoch}/entity/${encoded}/fallback/v1`;
+
+      if (!event.primary.acceptsOperation) {
+        const unsupportedRt = makeRuntime({
+          ELIZA_PROVIDER: "cerebras",
+          CEREBRAS_API_KEY: "cerebras-test-key",
+          CEREBRAS_BASE_URL: primaryBase || `${root}/probe/v1`,
         });
-        if (event.primary.address === "" || event.primary.modelId === "") {
-          await handleTextSmall(badRuntime, { prompt: "refuse" }).catch(() => undefined);
+        const err = await handleTextEmbedding(unsupportedRt, "unsupported").then(
+          () => undefined,
+          (cause: unknown) => cause,
+        );
+        if (err === undefined) {
+          throw new Error("expected OpenAI shell to reject unsupported operation");
         }
         return "refused";
       }
@@ -283,26 +304,25 @@ export const driver: Driver & AsyncDisposable = {
       const fallbackEligible =
         !sameEndpoint(event.fallback, event.primary)
         && endpointSuitable(event.fallback, event.needsSchema, event.needsConfidential);
-      const encoded = encodeURIComponent(key);
-      const primaryBase = `${root}/epoch/${runEpoch}/entity/${encoded}/primary/v1`;
-      const fallbackBase = `${root}/epoch/${runEpoch}/entity/${encoded}/fallback/v1`;
       const settings: Record<string, string> = fallbackEligible
         ? {
             ELIZA_PROVIDER: "cerebras",
-            CEREBRAS_API_KEY: "cerebras-test-key",
+            CEREBRAS_API_KEY: event.primary.address === "" ? "" : "cerebras-test-key",
             CEREBRAS_BASE_URL: primaryBase,
             CEREBRAS_SMALL_MODEL: event.primary.modelId,
             OPENAI_CONFIDENTIAL: event.needsConfidential ? "true" : "false",
+            CEREBRAS_CONFIDENTIAL: event.primary.confidential ? "true" : "false",
             OPENROUTER_API_KEY: "openrouter-test-key",
             OPENROUTER_BASE_URL: fallbackBase,
             OPENROUTER_FALLBACK_MODEL: event.fallback.modelId,
             OPENROUTER_CONFIDENTIAL: event.fallback.confidential ? "true" : "false",
           }
         : {
-            OPENAI_API_KEY: "openai-test-key",
+            OPENAI_API_KEY: event.primary.address === "" ? "" : "openai-test-key",
             OPENAI_BASE_URL: primaryBase,
             OPENAI_SMALL_MODEL: event.primary.modelId,
             OPENAI_CONFIDENTIAL: event.needsConfidential ? "true" : "false",
+            OPENAI_PRIMARY_CONFIDENTIAL: event.primary.confidential ? "true" : "false",
           };
       const runtime = makeRuntime(settings);
       const controller = new AbortController();
@@ -333,13 +353,17 @@ export const driver: Driver & AsyncDisposable = {
           return handleTextSmall(runtime, params);
         }
         const approvedRoutes = [
-          {
-            id: "primary",
-            endpoint: `${primaryBase}/chat/completions`,
-            model: event.primary.modelId,
-            modelTypes: [ModelType.TEXT_SMALL],
-          },
-          ...(fallbackEligible
+          ...(event.primary.confidential
+            ? [
+                {
+                  id: "primary",
+                  endpoint: `${primaryBase}/chat/completions`,
+                  model: event.primary.modelId,
+                  modelTypes: [ModelType.TEXT_SMALL],
+                },
+              ]
+            : []),
+          ...(fallbackEligible && event.fallback.confidential
             ? [
                 {
                   id: "fallback",
@@ -477,53 +501,88 @@ export const driver: Driver & AsyncDisposable = {
         return "refused";
       }
       const failure: OpenAiFailure = event.failure;
+      const retryable = failure === "RetryableOpenAi";
       const canFailOver =
         slot.state.phase === "CallingOpenAi"
         && slot.state.attempt === "PrimaryOpenAi"
         && slot.state.fallbackEligible
-        && failure === "RetryableOpenAi";
-      if (canFailOver) {
-        let sawFallback = false;
-        let current = slot.paused;
-        slot.paused = undefined;
-        const pending = slot.pendingRun;
-        while (!sawFallback) {
-          const nextWait = Promise.withResolvers<PausedAttempt>();
-          slot.nextPaused = nextWait;
-          current.pushCommand({ kind: "fail", retryable: true });
-          const nextResult = await Promise.race([
-            nextWait.promise.then((attempt) => ({ kind: "attempt" as const, attempt })),
-            ...(pending
-              ? [
-                  pending.then(
-                    () => ({ kind: "settled" as const }),
-                    () => ({ kind: "settled" as const }),
-                  ),
-                ]
-              : []),
-          ]);
-          if (nextResult.kind !== "attempt") {
-            throw new Error("OpenAI shell ended before reaching FallbackOpenAi");
-          }
-          if (nextResult.attempt.attempt === "FallbackOpenAi") {
-            slot.paused = nextResult.attempt;
-            sawFallback = true;
-          } else {
-            current = nextResult.attempt;
-          }
-        }
-        slot.state = { ...slot.state, attempt: "FallbackOpenAi" };
-        return "accepted";
-      }
-      const paused = slot.paused;
+        && retryable;
+      let current = slot.paused;
       const pending = slot.pendingRun;
       const stream = slot.streamResult;
       slot.paused = undefined;
+
+      const settledPromise = stream
+        ? stream.text.then(
+            () => ({ kind: "settled" as const, failed: false }),
+            () => ({ kind: "settled" as const, failed: true }),
+          )
+        : pending
+          ? pending.then(
+              async (val) => {
+                if (typeof val === "object" && val !== null && "text" in val && val.text instanceof Promise) {
+                  return val.text.then(
+                    () => ({ kind: "settled" as const, failed: false }),
+                    () => ({ kind: "settled" as const, failed: true }),
+                  );
+                }
+                return { kind: "settled" as const, failed: false };
+              },
+              () => ({ kind: "settled" as const, failed: true }),
+            )
+          : Promise.resolve({ kind: "settled" as const, failed: true });
+
+      while (true) {
+        const nextWait = Promise.withResolvers<PausedAttempt>();
+        slot.nextPaused = nextWait;
+        current.pushCommand({ kind: "fail", retryable });
+        const nextResult = await Promise.race([
+          nextWait.promise.then((attempt) => ({ kind: "attempt" as const, attempt })),
+          settledPromise,
+        ]);
+        if (nextResult.kind === "attempt") {
+          if (nextResult.attempt.attempt !== slot.state.attempt) {
+            if (!canFailOver || nextResult.attempt.attempt !== "FallbackOpenAi") {
+              throw new Error("OpenAI shell illegally failed over to FallbackOpenAi");
+            }
+            slot.paused = nextResult.attempt;
+            slot.nextPaused = undefined;
+            slot.state = { ...slot.state, attempt: "FallbackOpenAi" };
+            return "accepted";
+          }
+          current = nextResult.attempt;
+          continue;
+        }
+        slot.nextPaused = undefined;
+        slot.pendingRun = undefined;
+        slot.streamResult = undefined;
+        slot.streamIterator = undefined;
+        slot.controller = undefined;
+        if (!nextResult.failed) {
+          throw new Error("expected OpenAI shell to fail");
+        }
+        if (canFailOver) {
+          throw new Error("OpenAI shell ended before reaching FallbackOpenAi");
+        }
+        slot.state = { ...slot.state, phase: "FailedOpenAi" };
+        return "accepted";
+      }
+    }
+
+    if (event.type === "cancelOpenAi") {
+      if (slot.state.phase !== "CallingOpenAi" && slot.state.phase !== "PartialOpenAi") return "refused";
+      const controller = slot.controller;
+      const paused = slot.paused;
+      const pending = slot.pendingRun;
+      const stream = slot.streamResult;
+      slot.controller = undefined;
+      slot.paused = undefined;
+      slot.nextPaused = undefined;
       slot.pendingRun = undefined;
       slot.streamResult = undefined;
       slot.streamIterator = undefined;
-      slot.controller = undefined;
-      paused.pushCommand({ kind: "fail", retryable: false });
+      controller?.abort(new Error("cancelled"));
+      paused?.pushCommand({ kind: "abort" });
       const err = stream
         ? await stream.text.then(() => undefined, (cause: unknown) => cause)
         : pending
@@ -536,15 +595,10 @@ export const driver: Driver & AsyncDisposable = {
               },
               (cause: unknown) => cause,
             )
-          : new Error("failed");
-      if (err === undefined) throw new Error("expected OpenAI shell to fail");
-      slot.state = { ...slot.state, phase: "FailedOpenAi" };
-      return "accepted";
-    }
-
-    if (event.type === "cancelOpenAi") {
-      if (slot.state.phase !== "CallingOpenAi" && slot.state.phase !== "PartialOpenAi") return "refused";
-      await cleanupSlot(slot);
+          : undefined;
+      if (err === undefined) {
+        throw new Error("expected cancelled OpenAI request to reject");
+      }
       slot.state = { ...slot.state, phase: "CancelledOpenAi" };
       return "accepted";
     }
@@ -570,4 +624,4 @@ export const driver: Driver & AsyncDisposable = {
   },
 };
 
-export const options: Options = { keys: ["a", "b"], walks: 20, steps: 20 };
+export const options: Options = { keys: ["a", "b"], steps: 20 };

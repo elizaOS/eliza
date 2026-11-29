@@ -1,5 +1,6 @@
 // spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"; spec/vision/index.md, "A subject matches the current observation and an explicit instruction"
 import {
+  ModelType,
   resolveCanonicalOwnerId,
   validateUuid,
   type Action,
@@ -137,30 +138,40 @@ effect function handleGetScreen(
   const displayId = typeof params.displayId === "number" && Number.isSafeInteger(params.displayId) && params.displayId >= 0
     ? params.displayId
     : undefined
-  const cap = service ? (try tryPromise({ try: () => service.getScreenCapture(), catch: () => new VisionRefused({ reason: "Failed to read cached screen capture." }) })) : null
-  let pngBytes: Uint8Array | null = cap?.data && cap.data.byteLength > 0 ? cap.data : null
-  let resolvedDisplayId = displayId ?? cap?.displayId
-  if (!pngBytes) {
-    const bridge = runtime.getService<ScreenCaptureBridgeService>(SCREEN_CAPTURE_BRIDGE_SERVICE_TYPE)
-    if (bridge) {
-      const frame = try tryPromise({
-        try: () => bridge.requestFrame(displayId),
-        catch: () => new VisionRefused({ reason: "Screen capture bridge failed." }),
+  if (service && !service.isSourceEnabled("ScreenSource")) {
+    throw new VisionRefused({ reason: "Screen vision is disabled in the current mode." })
+  }
+  if (service && service.getCaptureController().getState().protectedScreen) {
+    throw new VisionRefused({ reason: "The screen surface is protected and cannot be read." })
+  }
+  let pngBytes: Uint8Array | null = null
+  let resolvedDisplayId = displayId
+  const freshWindowMs = 15_000
+  if (service) {
+    const cap = try tryPromise({
+      try: () => service.getScreenCapture(),
+      catch: () => new VisionRefused({ reason: "Failed to read screen capture." }),
+    })
+    if (cap?.data && cap.data.byteLength > 0 && Date.now() - cap.timestamp <= freshWindowMs) {
+      pngBytes = cap.data
+      resolvedDisplayId = resolvedDisplayId ?? cap.displayId
+    }
+  }
+  const bridge = runtime.getService<ScreenCaptureBridgeService>(SCREEN_CAPTURE_BRIDGE_SERVICE_TYPE)
+  if (!pngBytes && bridge) {
+    const frame = try tryPromise({
+      try: () => bridge.requestFrame(displayId),
+      catch: () => new VisionRefused({ reason: "Screen capture bridge failed." }),
+    })
+    if (frame) {
+      pngBytes = try tryPromise({
+        try: () => ensurePng(frame.imageBytes, frame.format),
+        catch: () => new VisionRefused({ reason: "Failed to normalize screen capture to PNG." }),
       })
-      if (frame) {
-        pngBytes = try tryPromise({
-          try: () => ensurePng(frame.imageBytes, frame.format),
-          catch: () => new VisionRefused({ reason: "Failed to normalize screen capture to PNG." }),
-        })
-        resolvedDisplayId = frame.displayId
-      }
+      resolvedDisplayId = frame.displayId
     }
   }
   if (pngBytes && service) {
-    const state = service.getCaptureController().getState()
-    if (state.protectedScreen) {
-      throw new VisionRefused({ reason: "The screen surface is protected and cannot be read." })
-    }
     const dims = try tryPromise({
       try: () => readPngDimensions(pngBytes),
       catch: () => new VisionRefused({ reason: "Invalid screen image buffer." }),
@@ -195,6 +206,9 @@ effect function handleGetScreen(
       width: dims.width,
       height: dims.height,
     })
+    if (!recorded.accepted) {
+      throw new VisionRefused({ reason: "Screen capture was refused by the vision state machine." })
+    }
     const image = includeImage && recorded.imageDataUrl ? recorded.imageDataUrl : undefined
     return {
       success: true,
@@ -275,6 +289,9 @@ export const visionAction: Action = {
         }
         if (op === "capture") {
           if (service) {
+            if (!service.isSourceEnabled("CameraSource")) {
+              throw new VisionRefused({ reason: "Camera capture is disabled in the current vision mode." })
+            }
             const bytes = try tryPromise({
               try: () => service.captureImage(),
               catch: () => new VisionRefused({ reason: "Camera capture failed." }),
@@ -295,31 +312,108 @@ export const visionAction: Action = {
           }
         }
         const source = params.source === "screen" ? "ScreenSource" : "CameraSource"
-        const prompt = typeof params.prompt === "string" ? params.prompt : ""
+        const prompt = typeof params.prompt === "string" ? params.prompt.trim() : ""
+        const includeImage = params.includeImage === true
         if (service) {
-          const scene = try tryPromise({
-            try: () => service.getEnhancedSceneDescription(),
-            catch: () => new VisionRefused({ reason: "Failed to read scene description." }),
+          if (!service.isSourceEnabled(source)) {
+            throw new VisionRefused({
+              reason: `Visual source ${source === "ScreenSource" ? "screen" : "camera"} is disabled in the current mode.`,
+            })
+          }
+          const useCachedScene = prompt === "" && !includeImage
+          const gated = try tryPromise({
+            try: () =>
+              service.describeWithBackpressure(async () => {
+                if (useCachedScene) {
+                  const scene = await service.getEnhancedSceneDescription()
+                  if (scene) {
+                    const sourceMatches =
+                      source === "ScreenSource"
+                        ? Boolean(scene.screenCapture) || service.getVisionMode() === VisionMode.SCREEN
+                        : service.getVisionMode() !== VisionMode.SCREEN
+                    if (sourceMatches) {
+                      return {
+                        text: scene.description,
+                        data: {
+                          description: scene.description,
+                          objects: scene.objects,
+                          people: scene.people,
+                          describePaused: scene.describePaused,
+                          describePauseReason: scene.describePauseReason,
+                        },
+                      }
+                    }
+                  }
+                }
+                const frameBytes =
+                  source === "ScreenSource"
+                    ? ((await service.getScreenCapture())?.data ?? null)
+                    : await service.captureImage()
+                if (frameBytes && frameBytes.byteLength > 0) {
+                  const dataUrl = bytesToDataUrl(frameBytes)
+                  let text = ""
+                  if (typeof runtime.useModel === "function") {
+                    const described: unknown = await runtime.useModel(ModelType.IMAGE_DESCRIPTION, {
+                      imageUrl: dataUrl,
+                      prompt: prompt || "Describe the visible scene concisely.",
+                    })
+                    text =
+                      typeof described === "string"
+                        ? described.trim()
+                        : typeof described === "object" && described !== null && "description" in described && typeof described.description === "string"
+                          ? described.description.trim()
+                          : ""
+                  }
+                  if (!text) {
+                    const scene = await service.getEnhancedSceneDescription()
+                    text = scene?.description || "Captured visual frame."
+                  }
+                  const dims = await readPngDimensions(frameBytes).catch(() => ({ width: 0, height: 0 }))
+                  const recorded = service.recordCapturedFrame({
+                    source,
+                    purpose: "DescribeScene",
+                    includeImage,
+                    bytes: frameBytes,
+                    width: dims.width,
+                    height: dims.height,
+                    description: text,
+                  })
+                  if (!recorded.accepted) {
+                    return Promise.reject(new Error("Frame refused by vision state machine"))
+                  }
+                  return {
+                    text,
+                    data: {
+                      description: text,
+                      source,
+                      ...(includeImage && recorded.imageDataUrl ? { image: recorded.imageDataUrl } : {}),
+                    },
+                  }
+                }
+                const observed = await runPromise(
+                  observeVision(runtime, source, "DescribeScene", includeImage, prompt),
+                )
+                return {
+                  text: observed.text || "The source showed no readable text.",
+                  data: observed,
+                }
+              }),
+            catch: () => new VisionRefused({ reason: "Scene description failed." }),
           })
-          if (scene) {
-            return {
-              success: true,
-              text: scene.description,
-              data: {
-                description: scene.description,
-                objects: scene.objects,
-                people: scene.people,
-                describePaused: scene.describePaused,
-                describePauseReason: scene.describePauseReason,
-              },
-            }
+          if (!gated.executed) {
+            throw new VisionRefused({ reason: `Scene description paused due to backpressure (${gated.reason}).` })
+          }
+          return {
+            success: true,
+            text: gated.value.text,
+            data: gated.value.data,
           }
         }
         const observed = try observeVision(
           runtime,
           source,
           "DescribeScene",
-          params.includeImage === true,
+          includeImage,
           prompt,
         )
         return {

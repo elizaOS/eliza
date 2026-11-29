@@ -1,0 +1,565 @@
+// spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"
+module node {
+  import { readdir } from "node:fs/promises"
+
+  export async function listDirEntriesNode(dir: string): Promise<readonly { readonly name: string; readonly kind: "file" | "dir" }[]> {
+    const entries = await readdir(dir, { withFileTypes: true })
+    return entries
+      .map((entry) => ({
+        name: entry.name,
+        kind: (entry.isDirectory() ? "dir" : "file") as "file" | "dir",
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }
+}
+import { listDirEntriesNode } from node
+import type { IAgentRuntime } from "@elizaos/core"
+import { ACP_SUBPROCESS_SERVICE_TYPE, AcpService, isSessionTerminal } from "./acp.vibe"
+import { KNOWN_ADAPTER_TYPES, probeAvailableAdapters, resolveAdapterCommand, resolveCodingBackend } from "./adapters.vibe"
+import { WAVE_SUPERVISOR_SERVICE_TYPE, WaveSupervisor } from "./routing.vibe"
+import { resolveAllowedWorkdir, resolveServerAllowedWorkdirRoots, verifySessionBridgeToken } from "./security.vibe"
+import { ORCHESTRATOR_TASK_SERVICE_TYPE, OrchestratorTaskService } from "./tasks-service.vibe"
+import { DiffGateBlockedError, WorkspaceOperationError, type KnownAdapterId } from "./types.vibe"
+import { deleteBuiltApp, listBuiltApps } from "./verification.vibe"
+import { CODING_WORKSPACE_SERVICE_TYPE, CodingWorkspaceService } from "./workspace.vibe"
+
+export const DEFAULT_ORCHESTRATOR_MAX_BODY_BYTES = 262_144
+
+export interface OrchestratorRouteInput {
+  readonly method: "GET" | "POST" | "PUT" | "DELETE"
+  readonly pathname: string
+  readonly params?: Readonly<Record<string, string>>
+  readonly query?: Readonly<Record<string, string>>
+  readonly headers?: Readonly<Record<string, string | undefined>>
+  readonly body?: unknown
+}
+
+export interface OrchestratorRouteReply {
+  readonly status: number
+  readonly body: Readonly<Record<string, unknown>>
+}
+
+export interface OrchestratorPluginRoute {
+  readonly method: "GET" | "POST" | "PUT" | "DELETE"
+  readonly path: string
+  readonly maxBodyBytes?: number
+  readonly handler: (input: OrchestratorRouteInput) => Promise<OrchestratorRouteReply>
+}
+
+export type OrchestratorRuntimeTarget = () => IAgentRuntime | undefined
+
+interface CredentialRequestEntry {
+  readonly sessionId: string
+  readonly key: string
+  readonly reason: string
+  readonly requestedAt: string
+  readonly value?: string
+}
+
+const credentialStore = new Map<string, CredentialRequestEntry>()
+
+export function normalizeCodingAgentPath(pathname: string): string {
+  const cleaned = pathname.split("?")[0]?.trim() ?? ""
+  if (cleaned === "/api/task-agents" || cleaned.startsWith("/api/task-agents/")) {
+    return `/api/coding-agents${cleaned.slice("/api/task-agents".length)}`
+  }
+  return cleaned
+}
+
+function asObject(value: unknown): Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function strField(obj: Readonly<Record<string, unknown>>, key: string): string | undefined {
+  const raw = obj[key]
+  return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined
+}
+
+function headerValue(headers: Readonly<Record<string, string | undefined>> | undefined, name: string): string | undefined {
+  if (!headers) return undefined
+  const lower = name.toLowerCase()
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower && typeof v === "string") return v
+  }
+  return undefined
+}
+
+function extractBridgeToken(input: OrchestratorRouteInput): string | undefined {
+  const direct = headerValue(input.headers, "x-eliza-bridge-token")
+  if (direct?.trim()) return direct.trim()
+  const auth = headerValue(input.headers, "authorization")
+  if (auth && auth.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim()
+  return undefined
+}
+
+function getAcp(runtime: IAgentRuntime): AcpService | undefined {
+  const s: unknown = runtime.getService(ACP_SUBPROCESS_SERVICE_TYPE)
+  return s instanceof AcpService ? s : undefined
+}
+
+function getTasks(runtime: IAgentRuntime): OrchestratorTaskService | undefined {
+  const s: unknown = runtime.getService(ORCHESTRATOR_TASK_SERVICE_TYPE)
+  return s instanceof OrchestratorTaskService ? s : undefined
+}
+
+function getWorkspaces(runtime: IAgentRuntime): CodingWorkspaceService | undefined {
+  const s: unknown = runtime.getService(CODING_WORKSPACE_SERVICE_TYPE)
+  return s instanceof CodingWorkspaceService ? s : undefined
+}
+
+function getWaves(runtime: IAgentRuntime): WaveSupervisor | undefined {
+  const s: unknown = runtime.getService(WAVE_SUPERVISOR_SERVICE_TYPE)
+  return s instanceof WaveSupervisor ? s : undefined
+}
+
+function isKnownAdapter(value: string): value is KnownAdapterId {
+  return KNOWN_ADAPTER_TYPES.has(value as KnownAdapterId)
+}
+
+function workspaceFailureReply(err: unknown): OrchestratorRouteReply {
+  if (err instanceof DiffGateBlockedError) {
+    return { status: 409, body: { error: err.reasons.join("; "), code: "DIFF_GATE_BLOCKED", reasons: err.reasons } }
+  }
+  if (err instanceof WorkspaceOperationError) {
+    const status = err.code === "WORKSPACE_NOT_FOUND" || err.code === "PARENT_NOT_FOUND" ? 404 : 400
+    return { status, body: { error: err.reason, code: err.code } }
+  }
+  return { status: 500, body: { error: err instanceof Error ? err.message : String(err) } }
+}
+
+export function setBridgedCredentialForSession(sessionId: string, key: string, value: string): void {
+  const storeKey = `${sessionId}:${key}`
+  const existing = credentialStore.get(storeKey)
+  credentialStore.set(storeKey, {
+    sessionId,
+    key,
+    reason: existing?.reason ?? "operator-approved",
+    requestedAt: existing?.requestedAt ?? new Date().toISOString(),
+    value,
+  })
+}
+
+export function clearBridgedCredentials(): void {
+  credentialStore.clear()
+}
+
+function requireAuthorizedSession(input: OrchestratorRouteInput, runtime: IAgentRuntime, sessionId: string) {
+  const acp = getAcp(runtime)
+  if (!acp) return { error: { status: 503, body: { error: "ACP service is not available." } } as OrchestratorRouteReply }
+  const session = acp.getSession(sessionId)
+  if (!session) return { error: { status: 404, body: { error: `Session ${sessionId} not found.` } } as OrchestratorRouteReply }
+  const token = extractBridgeToken(input)
+  if (!verifySessionBridgeToken(token, session.metadata)) {
+    return { error: { status: 401, body: { error: "Valid session bridge token is required." } } as OrchestratorRouteReply }
+  }
+  return { session }
+}
+
+async function handleOrchestratorFamily(method: string, pathname: string, runtime: IAgentRuntime): Promise<OrchestratorRouteReply | undefined> {
+  if (method === "GET" && pathname === "/api/orchestrator/status") {
+    const acp = getAcp(runtime)
+    const tasks = getTasks(runtime)
+    const waves = getWaves(runtime)
+    return {
+      status: 200,
+      body: {
+        ready: Boolean(acp || tasks),
+        capacity: acp?.getCapacity() ?? null,
+        tasks: tasks?.getStatus() ?? null,
+        waves: waves?.getWaveStatuses() ?? [],
+        builtAppsCount: listBuiltApps().length,
+      },
+    }
+  }
+  if (method === "GET" && pathname === "/api/orchestrator/capacity") {
+    const acp = getAcp(runtime)
+    if (!acp) return { status: 503, body: { error: "ACP service is not available." } }
+    return { status: 200, body: { capacity: acp.getCapacity() } }
+  }
+  if (method === "GET" && pathname === "/api/orchestrator/accounts") {
+    const preferred = resolveCodingBackend({ runtime })?.agentType ?? "elizaos"
+    return { status: 200, body: { preferredAdapter: preferred, adapters: probeAvailableAdapters() } }
+  }
+  if (method === "GET" && pathname === "/api/orchestrator/built-apps") {
+    return { status: 200, body: { apps: listBuiltApps() } }
+  }
+  const builtAppDelete = method === "DELETE" ? /^\/api\/orchestrator\/built-apps\/([^/]+)\/([^/]+)$/u.exec(pathname) : null
+  if (builtAppDelete) {
+    const target = decodeURIComponent(builtAppDelete[1] ?? "")
+    const slug = decodeURIComponent(builtAppDelete[2] ?? "")
+    if (target !== "custom" && target !== "eliza-cloud") {
+      return { status: 400, body: { error: "Invalid built-app target." } }
+    }
+    const deleted = deleteBuiltApp(target, slug)
+    return deleted ? { status: 200, body: { deleted: true, target, slug } } : { status: 404, body: { error: "Built app not found." } }
+  }
+  return undefined
+}
+
+async function handleAgentAndBridgeFamily(
+  input: OrchestratorRouteInput,
+  pathname: string,
+  runtime: IAgentRuntime,
+): Promise<OrchestratorRouteReply | undefined> {
+  const { method } = input
+  if (method === "GET" && pathname === "/api/coding-agents/preflight") {
+    return {
+      status: 200,
+      body: {
+        adapters: probeAvailableAdapters(),
+        capacity: getAcp(runtime)?.getCapacity() ?? null,
+      },
+    }
+  }
+  const authMatch = method === "POST" ? /^\/api\/coding-agents\/auth\/([^/]+)$/u.exec(pathname) : null
+  if (authMatch) {
+    const agent = decodeURIComponent(authMatch[1] ?? "").toLowerCase()
+    if (!isKnownAdapter(agent)) {
+      return { status: 400, body: { error: `Unknown coding adapter: ${agent}` } }
+    }
+    const found = probeAvailableAdapters().find((entry) => entry.type === agent)
+    return {
+      status: 200,
+      body: {
+        agent,
+        installed: found?.installed ?? false,
+        command: resolveAdapterCommand(agent),
+      },
+    }
+  }
+  if (method === "GET" && pathname === "/api/coding-agents/metrics") {
+    const acp = getAcp(runtime)
+    const tasks = getTasks(runtime)
+    const sessions = acp?.listSessions() ?? []
+    return {
+      status: 200,
+      body: {
+        totalSessions: sessions.length,
+        activeSessions: sessions.filter((s) => !isSessionTerminal(s.status)).length,
+        capacity: acp?.getCapacity() ?? null,
+        tasks: tasks?.getStatus() ?? null,
+      },
+    }
+  }
+  if (method === "GET" && pathname === "/api/coding-agents/scratch") {
+    const ws = getWorkspaces(runtime)
+    const scratch = ws?.getWorkspaceRegistry().list().filter((r) => r.kind === "scratch") ?? []
+    return { status: 200, body: { workspaces: scratch } }
+  }
+  const scratchActionMatch = method === "POST" ? /^\/api\/coding-agents\/([^/]+)\/scratch\/(keep|clean|remove)$/u.exec(pathname) : null
+  if (scratchActionMatch) {
+    const id = decodeURIComponent(scratchActionMatch[1] ?? "")
+    const action = scratchActionMatch[2]
+    const ws = getWorkspaces(runtime)
+    if (!ws) return { status: 503, body: { error: "Workspace service is not available." } }
+    if (action === "keep") {
+      const marked = ws.getWorkspaceRegistry().markTerminal(id)
+      return marked ? { status: 200, body: { id, action, ok: true } } : { status: 404, body: { error: "Scratch workspace not found." } }
+    }
+    try {
+      const removed = await runPromise(ws.removeWorkspaceEffect(id))
+      return removed ? { status: 200, body: { id, action, removed: true } } : { status: 404, body: { error: "Scratch workspace not found." } }
+    } catch (err) {
+      return workspaceFailureReply(err)
+    }
+  }
+  if (method === "GET" && pathname === "/api/coding-agents/workspace-files") {
+    const requested = input.query?.workdir?.trim() ?? ""
+    if (!requested) return { status: 400, body: { error: "workdir query parameter is required." } }
+    const allowedRoots = resolveServerAllowedWorkdirRoots()
+    const resolved = runSync(effect {
+      const dir = resolveAllowedWorkdir(requested, allowedRoots) catch () => undefined
+      return dir
+    })
+    if (!resolved) return { status: 403, body: { error: "Requested workdir is outside allowed workspace roots." } }
+    try {
+      const entries = await listDirEntriesNode(resolved)
+      return { status: 200, body: { workdir: resolved, entries } }
+    } catch (err) {
+      return { status: 404, body: { error: err instanceof Error ? err.message : "Unable to read workspace directory." } }
+    }
+  }
+  const outputMatch = method === "GET" ? /^\/api\/coding-agents\/([^/]+)\/output$/u.exec(pathname) : null
+  if (outputMatch) {
+    const id = decodeURIComponent(outputMatch[1] ?? "")
+    const acp = getAcp(runtime)
+    if (!acp) return { status: 503, body: { error: "ACP service is not available." } }
+    const session = acp.getSession(id)
+    if (!session) return { status: 404, body: { error: `Session ${id} not found.` } }
+    const maxLinesRaw = Number(input.query?.maxLines ?? 200)
+    const maxLines = Number.isFinite(maxLinesRaw) && maxLinesRaw > 0 ? Math.min(2_000, Math.trunc(maxLinesRaw)) : 200
+    return { status: 200, body: { sessionId: id, status: session.status, output: acp.getSessionOutput(id, maxLines) } }
+  }
+  const credRequestMatch = method === "POST" ? /^\/api\/coding-agents\/([^/]+)\/credentials\/request$/u.exec(pathname) : null
+  if (credRequestMatch) {
+    const sessionId = decodeURIComponent(credRequestMatch[1] ?? "")
+    const auth = requireAuthorizedSession(input, runtime, sessionId)
+    if ("error" in auth) return auth.error
+    const body = asObject(input.body)
+    const key = strField(body, "key")
+    if (!key) return { status: 400, body: { error: "Credential key is required." } }
+    const reason = strField(body, "reason") ?? "subagent credential request"
+    const entry: CredentialRequestEntry = {
+      sessionId,
+      key,
+      reason,
+      requestedAt: new Date().toISOString(),
+    }
+    credentialStore.set(`${sessionId}:${key}`, entry)
+    return { status: 202, body: { accepted: true, sessionId, key, status: "pending" } }
+  }
+  const credGetMatch = method === "GET" ? /^\/api\/coding-agents\/([^/]+)\/credentials\/([^/]+)$/u.exec(pathname) : null
+  if (credGetMatch) {
+    const sessionId = decodeURIComponent(credGetMatch[1] ?? "")
+    const key = decodeURIComponent(credGetMatch[2] ?? "")
+    const auth = requireAuthorizedSession(input, runtime, sessionId)
+    if ("error" in auth) return auth.error
+    const entry = credentialStore.get(`${sessionId}:${key}`)
+    if (!entry) return { status: 404, body: { error: `Credential ${key} not requested for session ${sessionId}.` } }
+    if (entry.value === undefined) return { status: 202, body: { pending: true, sessionId, key } }
+    return { status: 200, body: { sessionId, key, value: entry.value } }
+  }
+  const parentCtxMatch = method === "GET" ? /^\/api\/coding-agents\/([^/]+)\/parent-context$/u.exec(pathname) : null
+  if (parentCtxMatch) {
+    const sessionId = decodeURIComponent(parentCtxMatch[1] ?? "")
+    const auth = requireAuthorizedSession(input, runtime, sessionId)
+    if ("error" in auth) return auth.error
+    const doc = getTasks(runtime)?.getTaskForSession(sessionId)
+    return {
+      status: 200,
+      body: {
+        sessionId,
+        label: auth.session.label,
+        workdir: auth.session.workdir,
+        taskId: doc?.task.id ?? auth.session.taskId ?? null,
+        title: doc?.task.title ?? null,
+        goal: doc?.task.goal ?? null,
+        acceptanceCriteria: doc?.task.acceptanceCriteria ?? [],
+        recentMessages: (doc?.messages ?? []).slice(-10),
+      },
+    }
+  }
+  return undefined
+}
+
+async function handleWorkspaceAndIssueFamily(
+  input: OrchestratorRouteInput,
+  pathname: string,
+  runtime: IAgentRuntime,
+): Promise<OrchestratorRouteReply | undefined> {
+  const { method } = input
+  const ws = getWorkspaces(runtime)
+  if (method === "POST" && pathname === "/api/workspace/provision") {
+    if (!ws) return { status: 503, body: { error: "Workspace service is not available." } }
+    const body = asObject(input.body)
+    const repo = strField(body, "repo")
+    if (!repo) return { status: 400, body: { error: "repo is required." } }
+    try {
+      const workspace = await runPromise(ws.provisionWorkspaceEffect({
+        repo,
+        baseBranch: strField(body, "baseBranch"),
+        branchName: strField(body, "branchName"),
+        useWorktree: body.useWorktree === true,
+        parentWorkspaceId: strField(body, "parentWorkspaceId"),
+        localSourcePath: strField(body, "localSourcePath"),
+      }))
+      return { status: 201, body: { workspace } }
+    } catch (err) {
+      return workspaceFailureReply(err)
+    }
+  }
+  const wsGetMatch = method === "GET" ? /^\/api\/workspace\/([^/]+)$/u.exec(pathname) : null
+  if (wsGetMatch) {
+    if (!ws) return { status: 503, body: { error: "Workspace service is not available." } }
+    const id = decodeURIComponent(wsGetMatch[1] ?? "")
+    const workspace = ws.getWorkspace(id)
+    if (!workspace) return { status: 404, body: { error: `Workspace ${id} not found.` } }
+    try {
+      const status = await runPromise(ws.getStatusEffect(id))
+      return { status: 200, body: { workspace, status } }
+    } catch (err) {
+      return workspaceFailureReply(err)
+    }
+  }
+  const wsDeleteMatch = method === "DELETE" ? /^\/api\/workspace\/([^/]+)$/u.exec(pathname) : null
+  if (wsDeleteMatch) {
+    if (!ws) return { status: 503, body: { error: "Workspace service is not available." } }
+    const id = decodeURIComponent(wsDeleteMatch[1] ?? "")
+    try {
+      const removed = await runPromise(ws.removeWorkspaceEffect(id))
+      return removed ? { status: 200, body: { deleted: true, id } } : { status: 404, body: { error: "Workspace not found." } }
+    } catch (err) {
+      return workspaceFailureReply(err)
+    }
+  }
+  const wsCommitMatch = method === "POST" ? /^\/api\/workspace\/([^/]+)\/commit$/u.exec(pathname) : null
+  if (wsCommitMatch) {
+    if (!ws) return { status: 503, body: { error: "Workspace service is not available." } }
+    const id = decodeURIComponent(wsCommitMatch[1] ?? "")
+    const message = strField(asObject(input.body), "message")
+    if (!message) return { status: 400, body: { error: "Commit message is required." } }
+    try {
+      const result = await runPromise(ws.commitEffect(id, message))
+      return { status: 200, body: result }
+    } catch (err) {
+      return workspaceFailureReply(err)
+    }
+  }
+  const wsPushMatch = method === "POST" ? /^\/api\/workspace\/([^/]+)\/push$/u.exec(pathname) : null
+  if (wsPushMatch) {
+    if (!ws) return { status: 503, body: { error: "Workspace service is not available." } }
+    const id = decodeURIComponent(wsPushMatch[1] ?? "")
+    const body = asObject(input.body)
+    try {
+      const result = await runPromise(ws.pushEffect(id, {
+        force: body.force === true,
+        setUpstream: body.setUpstream !== false,
+      }))
+      return { status: 200, body: result }
+    } catch (err) {
+      return workspaceFailureReply(err)
+    }
+  }
+  const wsPrMatch = method === "POST" ? /^\/api\/workspace\/([^/]+)\/pr$/u.exec(pathname) : null
+  if (wsPrMatch) {
+    if (!ws) return { status: 503, body: { error: "Workspace service is not available." } }
+    const id = decodeURIComponent(wsPrMatch[1] ?? "")
+    const body = asObject(input.body)
+    const title = strField(body, "title")
+    if (!title) return { status: 400, body: { error: "PR title is required." } }
+    try {
+      const pr = await runPromise(ws.createPrEffect(id, {
+        title,
+        body: strField(body, "body") ?? "",
+        baseBranch: strField(body, "baseBranch"),
+        draft: body.draft === true,
+      }))
+      return { status: 201, body: { pr } }
+    } catch (err) {
+      return workspaceFailureReply(err)
+    }
+  }
+  if (method === "GET" && pathname === "/api/issues") {
+    if (!ws) return { status: 503, body: { error: "Workspace service is not available." } }
+    const repo = input.query?.repo?.trim() ?? ""
+    if (!repo) return { status: 400, body: { error: "repo query parameter is required." } }
+    const rawState = input.query?.state
+    const state: "open" | "closed" | "all" = rawState === "closed" || rawState === "all" ? rawState : "open"
+    const labels = input.query?.labels ? input.query.labels.split(",").map((l) => l.trim()).filter(Boolean) : undefined
+    try {
+      const issues = await runPromise(ws.listIssuesEffect(repo, state, labels))
+      return { status: 200, body: { issues } }
+    } catch (err) {
+      return workspaceFailureReply(err)
+    }
+  }
+  if (method === "POST" && pathname === "/api/issues") {
+    if (!ws) return { status: 503, body: { error: "Workspace service is not available." } }
+    const body = asObject(input.body)
+    const repo = strField(body, "repo")
+    const title = strField(body, "title")
+    if (!repo || !title) return { status: 400, body: { error: "repo and title are required." } }
+    const labels = Array.isArray(body.labels) ? body.labels.filter((l): l is string => typeof l === "string") : undefined
+    try {
+      const issue = await runPromise(ws.createIssueEffect(repo, { title, body: strField(body, "body"), labels }))
+      return { status: 201, body: { issue } }
+    } catch (err) {
+      return workspaceFailureReply(err)
+    }
+  }
+  const issueGetMatch = method === "GET" ? /^\/api\/issues\/([^/]+)\/([^/]+)\/(\d+)$/u.exec(pathname) : null
+  if (issueGetMatch) {
+    if (!ws) return { status: 503, body: { error: "Workspace service is not available." } }
+    const repo = `${decodeURIComponent(issueGetMatch[1] ?? "")}/${decodeURIComponent(issueGetMatch[2] ?? "")}`
+    const issueNumber = Number(issueGetMatch[3])
+    try {
+      const issue = await runPromise(ws.getIssueEffect(repo, issueNumber))
+      return { status: 200, body: { issue } }
+    } catch (err) {
+      return workspaceFailureReply(err)
+    }
+  }
+  const issueCommentMatch = method === "POST" ? /^\/api\/issues\/([^/]+)\/([^/]+)\/(\d+)\/comments$/u.exec(pathname) : null
+  if (issueCommentMatch) {
+    if (!ws) return { status: 503, body: { error: "Workspace service is not available." } }
+    const repo = `${decodeURIComponent(issueCommentMatch[1] ?? "")}/${decodeURIComponent(issueCommentMatch[2] ?? "")}`
+    const issueNumber = Number(issueCommentMatch[3])
+    const commentBody = strField(asObject(input.body), "body")
+    if (!commentBody) return { status: 400, body: { error: "Comment body is required." } }
+    try {
+      const comment = await runPromise(ws.addIssueCommentEffect(repo, issueNumber, commentBody))
+      return { status: 201, body: { comment } }
+    } catch (err) {
+      return workspaceFailureReply(err)
+    }
+  }
+  const issueCloseMatch = method === "POST" ? /^\/api\/issues\/([^/]+)\/([^/]+)\/(\d+)\/close$/u.exec(pathname) : null
+  if (issueCloseMatch) {
+    if (!ws) return { status: 503, body: { error: "Workspace service is not available." } }
+    const repo = `${decodeURIComponent(issueCloseMatch[1] ?? "")}/${decodeURIComponent(issueCloseMatch[2] ?? "")}`
+    const issueNumber = Number(issueCloseMatch[3])
+    try {
+      const issue = await runPromise(ws.updateIssueEffect(repo, issueNumber, { state: "closed" }))
+      return { status: 200, body: { issue } }
+    } catch (err) {
+      return workspaceFailureReply(err)
+    }
+  }
+  return undefined
+}
+
+export async function handleCodingAgentRoutes(
+  input: OrchestratorRouteInput,
+  runtime: IAgentRuntime | undefined,
+): Promise<OrchestratorRouteReply | undefined> {
+  if (!runtime) {
+    return { status: 503, body: { error: "Agent orchestrator runtime is not active." } }
+  }
+  const pathname = normalizeCodingAgentPath(input.pathname)
+  return (
+    (await handleOrchestratorFamily(input.method, pathname, runtime))
+    ?? (await handleAgentAndBridgeFamily(input, pathname, runtime))
+    ?? (await handleWorkspaceAndIssueFamily(input, pathname, runtime))
+  )
+}
+
+export function createOrchestratorRoutes(target: OrchestratorRuntimeTarget): readonly OrchestratorPluginRoute[] {
+  const dispatch = async (input: OrchestratorRouteInput): Promise<OrchestratorRouteReply> =>
+    (await handleCodingAgentRoutes(input, target())) ?? { status: 404, body: { error: "Orchestrator route not found." } }
+  const route = (method: "GET" | "POST" | "PUT" | "DELETE", path: string): OrchestratorPluginRoute => ({
+    method,
+    path,
+    ...(method === "POST" || method === "PUT" ? { maxBodyBytes: DEFAULT_ORCHESTRATOR_MAX_BODY_BYTES } : {}),
+    handler: dispatch,
+  })
+  return [
+    route("GET", "/api/orchestrator/status"),
+    route("GET", "/api/orchestrator/capacity"),
+    route("GET", "/api/orchestrator/accounts"),
+    route("GET", "/api/orchestrator/built-apps"),
+    route("DELETE", "/api/orchestrator/built-apps/{target}/{slug}"),
+    route("GET", "/api/coding-agents/preflight"),
+    route("POST", "/api/coding-agents/auth/{agent}"),
+    route("GET", "/api/coding-agents/metrics"),
+    route("GET", "/api/coding-agents/scratch"),
+    route("POST", "/api/coding-agents/{id}/scratch/{action}"),
+    route("GET", "/api/coding-agents/workspace-files"),
+    route("GET", "/api/coding-agents/{id}/output"),
+    route("POST", "/api/coding-agents/{sessionId}/credentials/request"),
+    route("GET", "/api/coding-agents/{sessionId}/credentials/{key}"),
+    route("GET", "/api/coding-agents/{sessionId}/parent-context"),
+    route("POST", "/api/workspace/provision"),
+    route("GET", "/api/workspace/{id}"),
+    route("POST", "/api/workspace/{id}/commit"),
+    route("POST", "/api/workspace/{id}/push"),
+    route("POST", "/api/workspace/{id}/pr"),
+    route("DELETE", "/api/workspace/{id}"),
+    route("GET", "/api/issues"),
+    route("POST", "/api/issues"),
+    route("GET", "/api/issues/{owner}/{repo}/{number}"),
+    route("POST", "/api/issues/{owner}/{repo}/{number}/comments"),
+    route("POST", "/api/issues/{owner}/{repo}/{number}/close"),
+  ]
+}

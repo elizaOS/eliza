@@ -7,7 +7,7 @@ import {
   shouldReuseCachedPlan,
   type ImageAttachPolicy,
 } from "../gen/computerUse__observation.effect.vibe"
-import { base64ToBytes, getEnvValue, parseJsonSafe } from "./platform-native.ts"
+import { base64ToBytes, getEnvValue, parseJsonSafe } from "./platform-native.vibe"
 import { type DisplayCapture } from "./platform.vibe"
 import { BRAIN_PIXELS_PER_IMAGE_TOKEN, frameDhash, hamming, serializeSceneForPrompt } from "./scene.vibe"
 import { buildComputerUseAgentStepTrajectoryPayload } from "./security.vibe"
@@ -661,7 +661,7 @@ export function createTrajectoryMiddleware(sink: Array<Record<string, unknown>>)
             rationale: ctx.proposed.proposed.rationale.slice(0, 256),
             success: ctx.dispatchSuccess,
           }
-      sink.push(payload as unknown as Record<string, unknown>)
+      sink.push({ ...payload })
     },
   }
 }

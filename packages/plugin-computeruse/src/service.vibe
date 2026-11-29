@@ -28,7 +28,7 @@ import {
   statNativePath,
   writeNativeBytes,
   writeNativeFile,
-} from "./platform-native.ts"
+} from "./platform-native.vibe"
 import {
   captureDesktopScreenshot,
   detectDesktopControlCapabilities,
@@ -558,7 +558,7 @@ export class ComputerUseService extends Service {
     if (params.action === "batch") {
       return this.executeDesktopBatch(params, signal)
     }
-    const approvalError = await this.awaitApproval(params.action, params as unknown as Record<string, unknown>, signal)
+    const approvalError = await this.awaitApproval(params.action, { ...params }, signal)
     if (approvalError) {
       this.recordHistory(params.action, false, approvalError, approvalError)
       return { success: false, error: approvalError, errorCode: "approval_denied" }
@@ -577,7 +577,7 @@ export class ComputerUseService extends Service {
     }
     const stopOnError = params.stopOnError ?? true
     for (const step of steps) {
-      const approvalError = await this.awaitApproval(step.action, step as unknown as Record<string, unknown>, signal)
+      const approvalError = await this.awaitApproval(step.action, { ...step }, signal)
       if (approvalError) {
         return { success: false, error: approvalError, errorCode: "approval_denied" }
       }
@@ -599,6 +599,11 @@ export class ComputerUseService extends Service {
       const step = steps[i]
       if (!step) break
       const stepRes = await this.runSingleDesktopAction({ ...step, screenshotAfter: false })
+      if (signal?.aborted) {
+        this.stepBatch({ type: "abortBatch" })
+        results.push({ index: i, action: step.action, success: false, error: "cancelled" })
+        break
+      }
       results.push({
         index: i,
         action: step.action,
@@ -637,8 +642,6 @@ export class ComputerUseService extends Service {
   }
 
   private async runSingleDesktopAction(params: DesktopActionParams): Promise<ComputerActionResult> {
-    const displays = this.getDisplays()
-    const primary = getPrimaryDisplay(displays)
     try {
       switch (params.action) {
         case "screenshot": {
@@ -662,6 +665,8 @@ export class ComputerUseService extends Service {
         case "mouse_move":
         case "mouse_down":
         case "mouse_up": {
+          const displays = this.getDisplays()
+          const primary = getPrimaryDisplay(displays)
           const rawX = params.coordinate?.[0] ?? params.x
           const rawY = params.coordinate?.[1] ?? params.y
           const valid = validateCoordinate(rawX, rawY, primary.bounds.width * 4, primary.bounds.height * 4)
@@ -706,6 +711,8 @@ export class ComputerUseService extends Service {
           return { success: true, message: msg, coordinate: [global.x, global.y], cursorPosition: this.cursorPosition }
         }
         case "scroll": {
+          const displays = this.getDisplays()
+          const primary = getPrimaryDisplay(displays)
           const rawX = params.coordinate?.[0] ?? params.x ?? Math.floor(primary.bounds.width / 2)
           const rawY = params.coordinate?.[1] ?? params.y ?? Math.floor(primary.bounds.height / 2)
           const global = localToGlobalDefault(rawX, rawY, displays, params.displayId)
@@ -727,6 +734,7 @@ export class ComputerUseService extends Service {
           if (waypoints.length < 2) {
             return { success: false, error: "drag requires path (>=2 points) or startCoordinate + coordinate" }
           }
+          const displays = this.getDisplays()
           const globalPoints = waypoints.map((pt) => {
             const g = localToGlobalDefault(pt[0], pt[1], displays, params.displayId)
             return [g.x, g.y] as const
@@ -845,7 +853,7 @@ export class ComputerUseService extends Service {
   }
 
   async executeWindowAction(params: WindowActionParams, signal?: AbortSignal): Promise<WindowActionResult> {
-    const approvalError = await this.awaitApproval(params.action, params as unknown as Record<string, unknown>, signal)
+    const approvalError = await this.awaitApproval(params.action, { ...params }, signal)
     if (approvalError) {
       return { success: false, error: approvalError, errorCode: "approval_denied" }
     }
@@ -936,7 +944,7 @@ export class ComputerUseService extends Service {
       this.recordHistory("browser_execute", false, reason, reason)
       return { success: false, error: reason, errorCode: "browser_execute_disabled" }
     }
-    const approvalError = await this.awaitApproval(`browser_${params.action}`, params as unknown as Record<string, unknown>, signal)
+    const approvalError = await this.awaitApproval(`browser_${params.action}`, { ...params }, signal)
     if (approvalError) {
       return { success: false, error: approvalError, errorCode: "approval_denied" }
     }
@@ -1147,7 +1155,7 @@ export class ComputerUseService extends Service {
   }
 
   async executeFileAction(params: FileActionParams, signal?: AbortSignal): Promise<FileActionResult> {
-    const approvalError = await this.awaitApproval(`file_${params.action}`, params as unknown as Record<string, unknown>, signal)
+    const approvalError = await this.awaitApproval(`file_${params.action}`, { ...params }, signal)
     if (approvalError) {
       return { success: false, error: approvalError, errorCode: "approval_denied" }
     }
@@ -1236,7 +1244,7 @@ export class ComputerUseService extends Service {
   }
 
   async executeTerminalAction(params: TerminalActionParams, signal?: AbortSignal): Promise<TerminalActionResult> {
-    const approvalError = await this.awaitApproval(`terminal_${params.action}`, params as unknown as Record<string, unknown>, signal)
+    const approvalError = await this.awaitApproval(`terminal_${params.action}`, { ...params }, signal)
     if (approvalError) {
       return { success: false, error: approvalError, errorCode: "approval_denied" }
     }

@@ -59,6 +59,9 @@ import {
 
 module node {
   import { randomUUID } from "node:crypto"
+  import fs from "node:fs"
+  import os from "node:os"
+  import path from "node:path"
   import { DatabaseSync } from "node:sqlite"
 
   export interface SqliteStatement {
@@ -80,68 +83,81 @@ module node {
   }
 
   /** @throws {never} */
-  export function openSchedulingSqlite(path: string): SqliteDatabase {
-    try {
-      const db = new DatabaseSync(path) as unknown as Omit<SqliteDatabase, "openError">
-      db.exec(`
-        CREATE TABLE IF NOT EXISTS life_scheduled_tasks (
-          id TEXT PRIMARY KEY,
-          agent_id TEXT NOT NULL,
-          owner_id TEXT NOT NULL,
-          title TEXT NOT NULL,
-          kind TEXT NOT NULL,
-          priority TEXT NOT NULL,
-          source TEXT NOT NULL,
-          channel_key TEXT NOT NULL,
-          prompt_instructions TEXT NOT NULL DEFAULT '',
-          trigger_json TEXT NOT NULL,
-          should_fire_json TEXT,
-          completion_check_json TEXT,
-          escalation_json TEXT,
-          pipeline_json TEXT,
-          metadata_json TEXT NOT NULL DEFAULT '{}',
-          state_json TEXT NOT NULL,
-          created_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_life_scheduled_tasks_agent
-          ON life_scheduled_tasks(agent_id, owner_id);
-        CREATE TABLE IF NOT EXISTS life_scheduled_task_log (
-          id TEXT PRIMARY KEY,
-          task_id TEXT NOT NULL,
-          agent_id TEXT NOT NULL,
-          action TEXT NOT NULL,
-          from_status TEXT NOT NULL,
-          to_status TEXT NOT NULL,
-          revision INTEGER NOT NULL,
-          detail TEXT NOT NULL DEFAULT '',
-          created_at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_life_scheduled_task_log_task
-          ON life_scheduled_task_log(task_id, created_at DESC);
-        CREATE TABLE IF NOT EXISTS life_schedule_anchors (
-          task_id TEXT PRIMARY KEY,
-          anchor_task TEXT NOT NULL,
-          anchor_revision INTEGER NOT NULL,
-          anchor_occurrence INTEGER NOT NULL,
-          eligible INTEGER NOT NULL,
-          consumed INTEGER NOT NULL
-        );
-      `)
-      return {
-        openError: null,
-        exec: (sql: string) => db.exec(sql),
-        prepare: (sql: string) => db.prepare(sql),
-        close: () => db.close(),
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      return {
-        openError: message,
-        exec: () => {},
-        prepare: () => ({ all: () => [], get: () => undefined, run: () => ({ changes: 0 }) }),
-        close: () => {},
-      }
+  export function resolveDefaultSchedulingDbPath(getSetting?: (key: string) => unknown): string {
+    const readStr = (key: string): string | undefined => {
+      const fromRuntime = getSetting?.(key)
+      if (typeof fromRuntime === "string" && fromRuntime.trim().length > 0) return fromRuntime.trim()
+      const fromEnv = process.env[key]
+      return typeof fromEnv === "string" && fromEnv.trim().length > 0 ? fromEnv.trim() : undefined
+    }
+    const explicit = readStr("SCHEDULING_SQLITE_PATH")
+    if (explicit) return explicit
+    const dataDir = readStr("ELIZA_DATA_DIR") ?? readStr("PGLITE_DATA_DIR") ?? path.join(os.homedir(), ".eliza", "data")
+    return path.join(dataDir, "scheduling.sqlite")
+  }
+
+  export function openSchedulingSqlite(dbPath: string): SqliteDatabase {
+    if (dbPath !== ":memory:") {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+    }
+    const db = new DatabaseSync(dbPath)
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS life_scheduled_tasks (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        priority TEXT NOT NULL,
+        source TEXT NOT NULL,
+        channel_key TEXT NOT NULL,
+        prompt_instructions TEXT NOT NULL DEFAULT '',
+        trigger_json TEXT NOT NULL,
+        should_fire_json TEXT,
+        completion_check_json TEXT,
+        escalation_json TEXT,
+        pipeline_json TEXT,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        state_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_life_scheduled_tasks_agent
+        ON life_scheduled_tasks(agent_id, owner_id);
+      CREATE TABLE IF NOT EXISTS life_scheduled_task_log (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        from_status TEXT NOT NULL,
+        to_status TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_life_scheduled_task_log_task
+        ON life_scheduled_task_log(task_id, created_at DESC);
+      CREATE TABLE IF NOT EXISTS life_schedule_anchors (
+        task_id TEXT PRIMARY KEY,
+        anchor_task TEXT NOT NULL,
+        anchor_revision INTEGER NOT NULL,
+        anchor_occurrence INTEGER NOT NULL,
+        eligible INTEGER NOT NULL,
+        consumed INTEGER NOT NULL
+      );
+    `)
+    return {
+      openError: null,
+      exec: (sql: string) => db.exec(sql),
+      prepare: (sql: string) => {
+        const stmt = db.prepare(sql)
+        return {
+          all: (...params: unknown[]) => stmt.all(...(params as Parameters<typeof stmt.all>)),
+          get: (...params: unknown[]) => stmt.get(...(params as Parameters<typeof stmt.get>)),
+          run: (...params: unknown[]) => stmt.run(...(params as Parameters<typeof stmt.run>)),
+        }
+      },
+      close: () => db.close(),
     }
   }
 
@@ -162,7 +178,15 @@ module node {
     }
   }
 }
-import { generateId, openSchedulingSqlite, runSchedulingTx, type SqliteDatabase } from node
+import { generateId, openSchedulingSqlite, resolveDefaultSchedulingDbPath, runSchedulingTx, type SqliteDatabase } from node
+
+export { resolveDefaultSchedulingDbPath }
+
+export const schedulingDbSchema = {
+  life_scheduled_tasks: { table: "life_scheduled_tasks", schema: "app_scheduling" },
+  life_scheduled_task_log: { table: "life_scheduled_task_log", schema: "app_scheduling" },
+  life_schedule_anchors: { table: "life_schedule_anchors", schema: "app_scheduling" },
+} as const
 
 export type { SqliteDatabase }
 
@@ -307,6 +331,10 @@ export class ScheduledTaskSqliteStore {
 
   close(): void {
     this.db.close()
+  }
+
+  rawDb(): SqliteDatabase {
+    return this.db
   }
 
   upsertTask(task: ScheduledTask): ScheduledTask {
@@ -480,6 +508,7 @@ export type ScheduledTaskDispatcher = (
 
 export interface ScheduledTaskRunnerOptions {
   readonly agentId?: string
+  readonly dbPath?: string
   readonly store?: ScheduledTaskSqliteStore
   readonly gates?: TaskGateRegistry
   readonly ladders?: EscalationLadderRegistry
@@ -500,7 +529,7 @@ export class ScheduledTaskRunner {
 
   constructor(options: ScheduledTaskRunnerOptions = {}) {
     this.agentId = options.agentId ?? "agent-default"
-    this.store = options.store ?? new ScheduledTaskSqliteStore(":memory:")
+    this.store = options.store ?? new ScheduledTaskSqliteStore(options.dbPath ?? ":memory:")
     this.gates = options.gates ?? registerBuiltInGates(createTaskGateRegistry())
     this.ladders = options.ladders ?? registerDefaultEscalationLadders(createEscalationLadderRegistry())
     this.anchors = options.anchors ?? getAnchorRegistry()
@@ -928,44 +957,226 @@ export class ScheduledTaskRunner {
   }
 }
 
+const DEFAULT_TICK_INTERVAL_MS = 15_000
+
+function parseTickIntervalMs(runtime?: IAgentRuntime): number {
+  const raw = runtime?.getSetting("SCHEDULING_TICK_INTERVAL_MS")
+  if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) return Math.floor(raw)
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    const parsed = Number(raw.trim())
+    if (Number.isFinite(parsed) && parsed >= 0) return Math.floor(parsed)
+  }
+  return DEFAULT_TICK_INTERVAL_MS
+}
+
 export class ScheduledTaskRunnerService extends Service {
   static override serviceType = SCHEDULED_TASK_RUNNER_SERVICE_TYPE
-  override capabilityDescription = "SQLite-backed scheduled task runner with escalation ladders and revision CAS"
+  override capabilityDescription = "SQLite-backed scheduled task runner with escalation ladders, periodic tick loop, and revision CAS"
   readonly runner: ScheduledTaskRunner
+  private tickFiber: Fiber.Fiber<unknown, never> | null = null
+  private tickCount = 0
 
   constructor(runtime?: IAgentRuntime, runner?: ScheduledTaskRunner) {
     super(runtime)
-    this.runner = runner ?? new ScheduledTaskRunner({ agentId: runtime?.agentId ?? "agent-default" })
+    const dbPath = resolveDefaultSchedulingDbPath(runtime ? (key) => runtime.getSetting(key) : undefined)
+    this.runner =
+      runner ??
+      new ScheduledTaskRunner({
+        agentId: runtime?.agentId ?? "agent-default",
+        dbPath,
+      })
+  }
+
+  getRunner(): ScheduledTaskRunner {
+    return this.runner
   }
 
   static override async start(runtime: IAgentRuntime): Promise<ScheduledTaskRunnerService> {
-    return new ScheduledTaskRunnerService(runtime)
+    const service = new ScheduledTaskRunnerService(runtime)
+    const intervalMs = parseTickIntervalMs(runtime)
+    if (intervalMs > 0) {
+      service.startTickLoop(intervalMs)
+    }
+    return service
+  }
+
+  startTickLoop(intervalMs = DEFAULT_TICK_INTERVAL_MS): void {
+    if (this.tickFiber !== null || intervalMs <= 0) return
+    const runner = this.runner
+    const recordTick = () => {
+      this.tickCount += 1
+    }
+    const loop: never!never!never = Effect.forever(
+      effect {
+        try sleep(Duration.millis(intervalMs))
+        recordTick()
+        try Effect.result(Effect.tryPromise(() => runner.tick()))
+      },
+    )
+    this.tickFiber = Effect.runFork(loop)
+  }
+
+  getTickCount(): number {
+    return this.tickCount
+  }
+
+  isTickLoopRunning(): boolean {
+    return this.tickFiber !== null
   }
 
   override async stop(): Promise<void> {
+    const fiber = this.tickFiber
+    this.tickFiber = null
+    if (fiber !== null) {
+      await Effect.runPromise(Fiber.interrupt(fiber))
+    }
     this.runner.store.close()
   }
 }
 
+export interface SchedulingMigrationReport {
+  readonly sourcePresent: boolean
+  readonly copiedTasks: number
+}
+
+interface LegacyScheduledTaskRow {
+  readonly id?: unknown
+  readonly owner_id?: unknown
+  readonly title?: unknown
+  readonly kind?: unknown
+  readonly priority?: unknown
+  readonly channel_key?: unknown
+  readonly prompt_instructions?: unknown
+  readonly trigger_json?: unknown
+  readonly status?: unknown
+  readonly created_at?: unknown
+  readonly updated_at?: unknown
+}
+
+function readLegacyTaskRows(db: SqliteDatabase): readonly LegacyScheduledTaskRow[] | null {
+  const hasLegacy = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'legacy_life_scheduled_tasks'")
+    .get()
+  if (!hasLegacy) return null
+  return db.prepare("SELECT * FROM legacy_life_scheduled_tasks").all() as LegacyScheduledTaskRow[]
+}
+
 export class SchedulingMigrationService extends Service {
   static override serviceType = SCHEDULING_MIGRATION_SERVICE_TYPE
-  override capabilityDescription = "Ensures scheduling SQLite tables exist without altering prior tables"
+  override capabilityDescription = "Ensures scheduling SQLite tables exist and migrates prior scheduled task rows once"
+  private report: SchedulingMigrationReport = { sourcePresent: false, copiedTasks: 0 }
 
   constructor(runtime?: IAgentRuntime) {
     super(runtime)
   }
 
   static override async start(runtime: IAgentRuntime): Promise<SchedulingMigrationService> {
-    return new SchedulingMigrationService(runtime)
+    const service = new SchedulingMigrationService(runtime)
+    service.report = service.migrateFromLegacySqlite(runtime)
+    return service
   }
 
   override async stop(): Promise<void> {}
+
+  get migratedCount(): number {
+    return this.report.copiedTasks
+  }
+
+  getMigrationReport(): SchedulingMigrationReport {
+    return this.report
+  }
+
+  migrateFromLegacySqlite(runtime?: IAgentRuntime): SchedulingMigrationReport {
+    const runner = runtime ? getScheduledTaskRunner(runtime) : null
+    if (!runner) return { sourcePresent: false, copiedTasks: 0 }
+    const rawLegacyPath = runtime?.getSetting("SCHEDULING_LEGACY_SQLITE_PATH")
+    const legacyPath = typeof rawLegacyPath === "string" && rawLegacyPath.trim().length > 0 ? rawLegacyPath.trim() : null
+    const externalDb = legacyPath ? openSchedulingSqlite(legacyPath) : null
+    try {
+      const sourceDb = externalDb ?? runner.store.rawDb()
+      const rows = readLegacyTaskRows(sourceDb)
+      if (!rows) return { sourcePresent: false, copiedTasks: 0 }
+      let copied = 0
+      for (const row of rows) {
+        const id = typeof row.id === "string" && row.id.trim().length > 0 ? row.id.trim() : null
+        if (!id || runner.store.getTask(id)) continue
+        const nowIso = new Date().toISOString()
+        const parsedTrigger: ScheduledTask["trigger"] = (() => {
+          if (typeof row.trigger_json !== "string") return { kind: "manual" as const }
+          try {
+            const parsed = JSON.parse(row.trigger_json) as ScheduledTask["trigger"]
+            return parsed && typeof parsed === "object" && "kind" in parsed ? parsed : { kind: "manual" as const }
+          } catch {
+            return { kind: "manual" as const }
+          }
+        })()
+        const status: ScheduledTask["state"]["status"] =
+          row.status === "completed" ||
+          row.status === "fired" ||
+          row.status === "dismissed" ||
+          row.status === "skipped" ||
+          row.status === "acknowledged" ||
+          row.status === "failed" ||
+          row.status === "expired"
+            ? row.status
+            : "scheduled"
+        const task: ScheduledTask = {
+          id,
+          agentId: runner.agentId,
+          ownerId: typeof row.owner_id === "string" && row.owner_id.trim().length > 0 ? row.owner_id.trim() : runner.agentId,
+          title: typeof row.title === "string" && row.title.trim().length > 0 ? row.title.trim() : "Migrated task",
+          kind: typeof row.kind === "string" ? (row.kind as ScheduledTask["kind"]) : "reminder",
+          priority: typeof row.priority === "string" ? (row.priority as ScheduledTask["priority"]) : "medium",
+          source: "plugin",
+          channelKey: typeof row.channel_key === "string" && row.channel_key.trim().length > 0 ? row.channel_key.trim() : "chat",
+          promptInstructions: typeof row.prompt_instructions === "string" ? row.prompt_instructions : "",
+          trigger: parsedTrigger,
+          metadata: { migratedFromLegacy: true },
+          state: {
+            status,
+            revision: 1,
+            occurrence: 0,
+            stepIndex: 0,
+            firedAt: null,
+            nextFireAt: null,
+            snoozedUntil: null,
+            settledAt: null,
+            lastMessageId: null,
+            lastFailureReason: null,
+            appliedReceipts: {},
+          },
+          createdAt: typeof row.created_at === "string" ? row.created_at : nowIso,
+          updatedAt: typeof row.updated_at === "string" ? row.updated_at : nowIso,
+        }
+        runner.store.upsertTask(task)
+        copied += 1
+      }
+      return { sourcePresent: true, copiedTasks: copied }
+    } finally {
+      externalDb?.close()
+    }
+  }
 }
 
 export function getScheduledTaskRunner(runtime: IAgentRuntime): ScheduledTaskRunner | null {
   return runtime.getService<ScheduledTaskRunnerService>(SCHEDULED_TASK_RUNNER_SERVICE_TYPE)?.runner ?? null
 }
 
-export async function waitForScheduledTaskRunnerService(runtime: IAgentRuntime): Promise<ScheduledTaskRunnerService | null> {
+export async function waitForScheduledTaskRunnerService(
+  runtime: IAgentRuntime,
+  options: { readonly timeoutMs?: number; readonly pollIntervalMs?: number; readonly signal?: AbortSignal } = {},
+): Promise<ScheduledTaskRunnerService | null> {
+  const immediate = runtime.getService<ScheduledTaskRunnerService>(SCHEDULED_TASK_RUNNER_SERVICE_TYPE)
+  if (immediate) return immediate
+  const timeoutMs = Math.max(0, options.timeoutMs ?? 5_000)
+  const pollIntervalMs = Math.max(5, options.pollIntervalMs ?? 50)
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (options.signal?.aborted) return null
+    await Effect.runPromise(Effect.sleep(`${Math.min(pollIntervalMs, Math.max(1, deadline - Date.now()))} millis`))
+    if (options.signal?.aborted) return null
+    const found = runtime.getService<ScheduledTaskRunnerService>(SCHEDULED_TASK_RUNNER_SERVICE_TYPE)
+    if (found) return found
+  }
   return runtime.getService<ScheduledTaskRunnerService>(SCHEDULED_TASK_RUNNER_SERVICE_TYPE)
 }

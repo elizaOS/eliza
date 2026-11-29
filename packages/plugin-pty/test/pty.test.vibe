@@ -8,7 +8,6 @@ import {
   PtySessionStore,
   defaultSpawnResolver,
   formatBoundedTail,
-  isBunRuntime,
   ptyPlugin,
   ptyRoutes,
   ptySessionAction,
@@ -153,10 +152,10 @@ module node {
   }
 
   /** @throws {never} */
-  export function routeHandlerOf(routes: readonly PtyRoute[], name: string): PtyRoute["routeHandler"] {
+  export function routeHandlerOf(routes: readonly PtyRoute[], name: string): PtyRoute["handler"] {
     const route = routes.find((x) => x.name === name)
     if (!route) return () => Promise.resolve({ status: 500, body: { error: `route ${name} missing` } })
-    return route.routeHandler
+    return route.handler
   }
 
   export const fsTools = {
@@ -192,16 +191,11 @@ module node {
     bridge: { on(event: string, listener: (...args: unknown[]) => void): void },
     store: StoreType,
   ): Promise<{ captured: string; code: number | null; available: boolean; stubbornStopped: boolean }> {
-    let available = typeof (globalThis as { Bun?: unknown }).Bun !== "undefined"
-    if (!available) {
-      try {
-        await import("@lydell/node-pty")
-        available = true
-      } catch {
-        available = false
-      }
+    try {
+      await import("@lydell/node-pty")
+    } catch {
+      return { captured: "", code: null, available: false, stubbornStopped: false }
     }
-    if (!available) return { captured: "", code: null, available: false, stubbornStopped: false }
     const isWin = process.platform === "win32"
     let captured = ""
     bridge.on("session_output", (e) => {
@@ -563,6 +557,7 @@ describe("PtyService idle-timeout configuration and routes", () => {
       settings: { PTY_ELIZA_CLOUD_API_KEY: "sk-cloud", ELIZA_TERMINAL_RUN_TOKEN: "pty-secret" },
     })
     expect((await routeByName("pty-spawn-session")(makeCtx(withTok.runtime, { cwd: fsTools.cwd() }, undefined, { inProcess: false }))).status).toBe(401)
+    expect((await routeByName("pty-spawn-session")(makeCtx(withTok.runtime, { cwd: fsTools.cwd() }, undefined, { query: { terminalToken: "pty-secret", ptyToken: "pty-secret" }, inProcess: false }))).status).toBe(401)
     expect((await routeByName("pty-spawn-session")(makeCtx(withTok.runtime, { cwd: fsTools.cwd() }, undefined, { headers: { "x-eliza-terminal-token": "wrong" }, inProcess: false }))).status).toBe(401)
     const trusted = await routeByName("pty-spawn-session")(
       makeCtx(withTok.runtime, { kind: "eliza-code", cwd: fsTools.cwd(), tier: "smart" }, undefined, {
@@ -634,7 +629,7 @@ describe("PtyService idle-timeout configuration and routes", () => {
     const allowlist = makeHarness({
       settings: {
         PTY_ELIZA_CLOUD_API_KEY: "sk",
-        PTY_ALLOWED_BASE_URLS: "https://staging.example/v1",
+        PTY_ALLOWED_BASE_URLS: "not-a-valid-url, https://staging.example/v1",
         PTY_ELIZA_CLOUD_FAST_MODEL: "fast-pin",
       },
     })
@@ -724,7 +719,17 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     })
     expect(badRegex.success).toBe(false)
     expect(badRegex.text).toContain("Invalid PTY wait pattern")
+    const redosRegex = await ptySessionAction.handler(h.runtime, {} as Memory, undefined, {
+      parameters: { op: "send_wait", sessionId: info.sessionId, input: "must-not-write", pattern: "(a+)+$" },
+    })
+    expect(redosRegex.success).toBe(false)
+    expect(redosRegex.text).toContain("safety bounds")
     expect(h.fake.ptys[0].written).toEqual(["echo hi\r"])
+    expect(ptyPlugin.name).toBe("@elizaos/plugin-pty")
+    expect(ptyPlugin.autoEnable?.shouldEnable?.({ PTY_INTERACTIVE_ENABLED: "true" }, {})).toBe(true)
+    expect(ptyPlugin.autoEnable?.shouldEnable?.({ ELIZA_BUILD_VARIANT: "store", PTY_INTERACTIVE_ENABLED: "true" }, {})).toBe(false)
+    expect(ptyRoutes.find((r) => r.name === "pty-spawn-session")?.maxBodyBytes).toBe(65_536)
+    expect(ptyRoutes.find((r) => r.name === "pty-stop-session")?.path).toBe("/api/pty/sessions/{id}")
 
     expect(ptySessionAction.roleGate).toEqual({ minRole: "OWNER" })
     expect(ptySessionAction.tags).toContain("capability:execute")
@@ -767,7 +772,6 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
       assert.include(probe.captured, "PTYHELLO")
       assert.equal(probe.code, 0)
       assert.equal(probe.stubbornStopped, true)
-      assert.equal(typeof isBunRuntime(), "boolean")
     })
   })
 })

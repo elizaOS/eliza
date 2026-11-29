@@ -1,5 +1,6 @@
 // spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session"; spec/nativeSwabble/session.md, "Each wake start or device switch advances the lease generation and stop clears the active lease"
 import type { PluginListenerHandle } from "@capacitor/core"
+import { Fiber, Schedule } from "effect"
 import {
   Machine as SessionMachine,
   machine as sessionMachine,
@@ -18,6 +19,254 @@ import type {
   SwabbleTranscriptEvent,
   SwabbleWakeWordEvent,
 } from "./native-contract.vibe"
+
+module node {
+  export interface BrowserSpeechResultItem {
+    readonly transcript?: string
+    readonly confidence?: number
+  }
+
+  export interface BrowserSpeechResult {
+    readonly isFinal?: boolean
+    readonly length: number
+    readonly [index: number]: BrowserSpeechResultItem | undefined
+  }
+
+  export interface BrowserSpeechResultEvent {
+    readonly resultIndex?: number
+    readonly results: {
+      readonly length: number
+      readonly [index: number]: BrowserSpeechResult | undefined
+    }
+  }
+
+  export interface BrowserSpeechErrorEvent {
+    readonly error?: string
+    readonly message?: string
+  }
+
+  export interface BrowserSpeechRecognition {
+    continuous: boolean
+    interimResults: boolean
+    lang: string
+    onresult: ((event: BrowserSpeechResultEvent) => void) | null
+    onerror: ((event: BrowserSpeechErrorEvent) => void) | null
+    onend: (() => void) | null
+    start(): void
+    stop(): void
+  }
+
+  export type BrowserSpeechRecognitionCtor = new () => BrowserSpeechRecognition
+
+  export interface ElectrobunRendererRpc {
+    readonly request: Readonly<Record<string, ((params?: unknown) => Promise<unknown>) | undefined>>
+    readonly onMessage: (messageName: string, listener: (payload: unknown) => void) => void
+    readonly offMessage: (messageName: string, listener: (payload: unknown) => void) => void
+  }
+
+  interface MediaTrackLike {
+    stop(): void
+  }
+
+  interface MediaStreamLike {
+    getTracks(): MediaTrackLike[]
+  }
+
+  interface MediaDeviceInfoLike {
+    readonly kind?: string
+    readonly deviceId?: string
+    readonly label?: string
+  }
+
+  function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+    return typeof value === "object" && value !== null
+  }
+
+  function hostObject(): Readonly<Record<string, unknown>> {
+    return globalThis as unknown as Readonly<Record<string, unknown>>
+  }
+
+  /** @throws {never} */
+  export function detectSpeechRecognitionCtor(): BrowserSpeechRecognitionCtor | null {
+    const host = hostObject()
+    const win = isRecord(host.window) ? host.window : host
+    const standard = win.SpeechRecognition
+    if (typeof standard === "function") return standard as BrowserSpeechRecognitionCtor
+    const webkit = win.webkitSpeechRecognition
+    if (typeof webkit === "function") return webkit as BrowserSpeechRecognitionCtor
+    return null
+  }
+
+  /** @throws {never} */
+  export function getElectrobunRpc(): ElectrobunRendererRpc | null {
+    const host = hostObject()
+    const win = isRecord(host.window) ? host.window : host
+    const rpc = win.__ELIZA_ELECTROBUN_RPC__
+    if (
+      !isRecord(rpc) ||
+      !isRecord(rpc.request) ||
+      typeof rpc.onMessage !== "function" ||
+      typeof rpc.offMessage !== "function"
+    ) {
+      return null
+    }
+    return rpc as unknown as ElectrobunRendererRpc
+  }
+
+  /** @throws {never} */
+  export async function invokeElectrobunRpc(
+    rpcMethod: string,
+    params?: unknown,
+  ): Promise<{ readonly invoked: boolean; readonly value: unknown }> {
+    const rpc = getElectrobunRpc()
+    const handler = rpc?.request[rpcMethod]
+    if (typeof handler !== "function") return { invoked: false, value: undefined }
+    return { invoked: true, value: await handler(params) }
+  }
+
+  /** @throws {never} */
+  export function subscribeElectrobunEvent(
+    rpcMessage: string,
+    listener: (payload: unknown) => void,
+  ): () => void {
+    const rpc = getElectrobunRpc()
+    if (!rpc) return () => undefined
+    rpc.onMessage(rpcMessage, listener)
+    return () => {
+      rpc.offMessage(rpcMessage, listener)
+    }
+  }
+
+  /** @throws {never} */
+  export async function queryMicrophonePermission(): Promise<"granted" | "denied" | "prompt"> {
+    const host = hostObject()
+    const nav = isRecord(host.navigator) ? host.navigator : null
+    const perms = nav && isRecord(nav.permissions) ? nav.permissions : null
+    if (!perms || typeof perms.query !== "function") return "prompt"
+    try {
+      const result: unknown = await (perms.query as (desc: { name: string }) => Promise<unknown>)({ name: "microphone" })
+      if (isRecord(result) && (result.state === "granted" || result.state === "denied" || result.state === "prompt")) {
+        return result.state
+      }
+    } catch {
+      return "prompt"
+    }
+    return "prompt"
+  }
+
+  /** @throws {never} */
+  export async function requestMicrophoneStream(deviceId?: string): Promise<MediaStreamLike | null> {
+    const host = hostObject()
+    const nav = isRecord(host.navigator) ? host.navigator : null
+    const mediaDevices = nav && isRecord(nav.mediaDevices) ? nav.mediaDevices : null
+    if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") return null
+    try {
+      const audioConstraint = deviceId && deviceId !== "default" ? { deviceId: { exact: deviceId } } : true
+      const stream: unknown = await (mediaDevices.getUserMedia as (c: { audio: unknown }) => Promise<unknown>)({
+        audio: audioConstraint,
+      })
+      if (isRecord(stream) && typeof stream.getTracks === "function") {
+        return stream as unknown as MediaStreamLike
+      }
+    } catch {
+      return null
+    }
+    return null
+  }
+
+  /** @throws {never} */
+  export function stopMediaStream(stream: MediaStreamLike | null): void {
+    if (!stream) return
+    for (const track of stream.getTracks()) {
+      track.stop()
+    }
+  }
+
+  /** @throws {never} */
+  export async function enumerateAudioInputDevices(): Promise<Array<{ id: string; name: string; isDefault: boolean }>> {
+    const host = hostObject()
+    const nav = isRecord(host.navigator) ? host.navigator : null
+    const mediaDevices = nav && isRecord(nav.mediaDevices) ? nav.mediaDevices : null
+    if (!mediaDevices || typeof mediaDevices.enumerateDevices !== "function") return []
+    try {
+      const raw: unknown = await (mediaDevices.enumerateDevices as () => Promise<unknown>)()
+      if (!Array.isArray(raw)) return []
+      const inputs: Array<{ id: string; name: string; isDefault: boolean }> = []
+      for (const item of raw) {
+        if (!isRecord(item)) continue
+        const info = item as MediaDeviceInfoLike
+        if (info.kind !== "audioinput") continue
+        const id = typeof info.deviceId === "string" && info.deviceId.length > 0 ? info.deviceId : `input-${inputs.length}`
+        const name = typeof info.label === "string" && info.label.length > 0 ? info.label : `Microphone ${inputs.length + 1}`
+        inputs.push({ id, name, isDefault: id === "default" || inputs.length === 0 })
+      }
+      return inputs
+    } catch {
+      return []
+    }
+  }
+
+  export interface AudioLevelSampler {
+    sample(): { readonly level: number; readonly peak: number }
+    close(): void
+  }
+
+  /** @throws {never} */
+  export function createAudioLevelSampler(stream: MediaStreamLike | null): AudioLevelSampler | null {
+    if (!stream) return null
+    const host = hostObject()
+    const win = isRecord(host.window) ? host.window : host
+    const AudioCtx = win.AudioContext ?? win.webkitAudioContext
+    if (typeof AudioCtx !== "function") return null
+    let closed = false
+    let peak = 0
+    try {
+      const ctx = new (AudioCtx as new () => {
+        createMediaStreamSource(s: MediaStreamLike): { connect(dest: unknown): void }
+        createAnalyser(): { fftSize: number; getByteTimeDomainData(arr: Uint8Array): void }
+        close(): Promise<void>
+      })()
+      const source = ctx.createMediaStreamSource(stream)
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 256
+      source.connect(analyser)
+      const data = new Uint8Array(analyser.fftSize)
+      return {
+        sample: () => {
+          if (closed) return { level: 0, peak }
+          analyser.getByteTimeDomainData(data)
+          let sum = 0
+          for (let i = 0; i < data.length; i += 1) {
+            const normalized = ((data[i] ?? 128) - 128) / 128
+            sum += normalized * normalized
+          }
+          const rms = Math.sqrt(sum / data.length)
+          if (rms > peak) peak = rms
+          return { level: rms, peak }
+        },
+        close: () => {
+          if (closed) return
+          closed = true
+          void ctx.close().catch(() => undefined)
+        },
+      }
+    } catch {
+      return null
+    }
+  }
+}
+
+import {
+  createAudioLevelSampler,
+  detectSpeechRecognitionCtor,
+  enumerateAudioInputDevices,
+  invokeElectrobunRpc,
+  queryMicrophonePermission,
+  requestMicrophoneStream,
+  stopMediaStream,
+  subscribeElectrobunEvent,
+  type BrowserSpeechRecognition,
+} from node
 
 export interface SwabbleSessionMachineHandle {
   readonly state: () => WakeSessionState
@@ -101,55 +350,272 @@ export function matchWakeTrigger(
   return null
 }
 
-type SwabbleListenerMap = {
-  wakeWord: Set<(event: SwabbleWakeWordEvent) => void>
-  transcript: Set<(event: SwabbleTranscriptEvent) => void>
-  stateChange: Set<(event: SwabbleStateEvent) => void>
-  audioLevel: Set<(event: SwabbleAudioLevelEvent) => void>
-  error: Set<(event: SwabbleErrorEvent) => void>
+function isObjectRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null
 }
+
+function parsePermissionStatus(raw: unknown): SwabblePermissionStatus | null {
+  if (!isObjectRecord(raw)) return null
+  const mic = raw.microphone
+  const sr = raw.speechRecognition
+  if (
+    (mic === "granted" || mic === "denied" || mic === "prompt") &&
+    (sr === "granted" || sr === "denied" || sr === "prompt" || sr === "not_supported")
+  ) {
+    return { microphone: mic, speechRecognition: sr }
+  }
+  return null
+}
+
+function ignoreCaptureError(): void {}
 
 export class SwabbleWeb implements SwabblePlugin {
   private config: SwabbleConfig | null = null
   private deviceId = "default"
   private leaseSeq = 0
+  private ownerEnabled = true
+  private recognition: BrowserSpeechRecognition | null = null
+  private activeStream: Awaited<ReturnType<typeof requestMicrophoneStream>> = null
+  private stopLevelMonitor: (() => void) | null = null
+  private electrobunUnsubs: Array<() => void> = []
   private readonly session = createSwabbleSessionHandle()
-  private readonly listeners: SwabbleListenerMap = {
-    wakeWord: new Set(),
-    transcript: new Set(),
-    stateChange: new Set(),
-    audioLevel: new Set(),
-    error: new Set(),
+  private readonly wakeWordListeners = new Set<(event: SwabbleWakeWordEvent) => void>()
+  private readonly transcriptListeners = new Set<(event: SwabbleTranscriptEvent) => void>()
+  private readonly stateChangeListeners = new Set<(event: SwabbleStateEvent) => void>()
+  private readonly audioLevelListeners = new Set<(event: SwabbleAudioLevelEvent) => void>()
+  private readonly errorListeners = new Set<(event: SwabbleErrorEvent) => void>()
+
+  private teardownCapture(): void {
+    if (this.recognition) {
+      const current = this.recognition
+      this.recognition = null
+      current.onresult = null
+      current.onerror = null
+      current.onend = null
+      try {
+        current.stop()
+      } catch {
+        ignoreCaptureError()
+      }
+    }
+    if (this.stopLevelMonitor) {
+      this.stopLevelMonitor()
+      this.stopLevelMonitor = null
+    }
+    stopMediaStream(this.activeStream)
+    this.activeStream = null
+    for (const unsub of this.electrobunUnsubs) unsub()
+    this.electrobunUnsubs = []
   }
 
-  async start(options: SwabbleStartOptions): Promise<SwabbleStartResult> {
-    if (!options?.config || !Array.isArray(options.config.triggers) || options.config.triggers.length === 0) {
+  private emitState(event: SwabbleStateEvent): void {
+    for (const fn of this.stateChangeListeners) fn(event)
+  }
+
+  private emitError(event: SwabbleErrorEvent): void {
+    for (const fn of this.errorListeners) fn(event)
+  }
+
+  setOwnerEnabled(enabled: boolean): void {
+    this.ownerEnabled = enabled
+  }
+
+  async start(
+    options: SwabbleStartOptions & { readonly leaseId?: string; readonly deviceId?: string },
+  ): Promise<SwabbleStartResult> {
+    const cleanedTriggers = Array.isArray(options?.config?.triggers)
+      ? options.config.triggers.filter((t): t is string => typeof t === "string").map((t) => t.trim()).filter((t) => t.length > 0)
+      : []
+    if (!options?.config || cleanedTriggers.length === 0) {
       return { started: false, error: "At least one wake trigger is required." }
     }
-    this.config = { ...options.config, triggers: [...options.config.triggers] }
+    const targetDeviceId = options.deviceId !== undefined ? options.deviceId : this.deviceId
+    const nextConfig: SwabbleConfig = { ...options.config, triggers: cleanedTriggers }
+
+    const permissions = await this.checkPermissions()
+    const microphoneGranted = permissions.microphone !== "denied"
+    const nextLeaseId = options.leaseId !== undefined ? options.leaseId : `web-lease-${this.leaseSeq + 1}`
+
     if (this.session.state().phase !== "WakeIdle") {
-      await this.session.dispatch({ type: "stopWake" })
+      await this.stop()
     }
-    this.leaseSeq += 1
+
+    const rpcStart = await invokeElectrobunRpc("swabbleStart", { config: nextConfig })
+    if (rpcStart.invoked) {
+      const ok = isObjectRecord(rpcStart.value) && rpcStart.value.started === true
+      if (!ok) {
+        const errText = isObjectRecord(rpcStart.value) && typeof rpcStart.value.error === "string"
+          ? rpcStart.value.error
+          : "Desktop Swabble bridge refused to start."
+        return { started: false, error: errText }
+      }
+      const outcome = await this.session.dispatch({
+        type: "startWake",
+        leaseId: nextLeaseId,
+        deviceId: targetDeviceId,
+        microphoneGranted,
+        ownerEnabled: this.ownerEnabled,
+      })
+      if (outcome !== "accepted") {
+        await invokeElectrobunRpc("swabbleStop")
+        return { started: false, error: "Unable to start wake session." }
+      }
+      this.leaseSeq += 1
+      this.config = nextConfig
+      this.deviceId = targetDeviceId
+      this.electrobunUnsubs = [
+        subscribeElectrobunEvent("swabbleTranscript", (payload) => {
+          if (isObjectRecord(payload) && typeof payload.transcript === "string") {
+            this.emitTranscript({
+              transcript: payload.transcript,
+              isFinal: payload.isFinal === true,
+              segments: Array.isArray(payload.segments) ? payload.segments : [],
+              ...(typeof payload.confidence === "number" ? { confidence: payload.confidence } : {}),
+            })
+          }
+        }),
+        subscribeElectrobunEvent("swabbleAudioLevel", (payload) => {
+          if (isObjectRecord(payload) && typeof payload.level === "number" && typeof payload.peak === "number") {
+            for (const fn of this.audioLevelListeners) fn({ level: payload.level, peak: payload.peak })
+          }
+        }),
+      ]
+      this.emitState({ state: "listening" })
+      return { started: true }
+    }
+
+    const RecognitionCtor = detectSpeechRecognitionCtor()
+    if (!RecognitionCtor) {
+      return { started: false, error: "Web Speech API is not supported in this browser." }
+    }
+
     const outcome = await this.session.dispatch({
       type: "startWake",
-      leaseId: `web-lease-${this.leaseSeq}`,
-      deviceId: this.deviceId,
-      microphoneGranted: true,
-      ownerEnabled: true,
+      leaseId: nextLeaseId,
+      deviceId: targetDeviceId,
+      microphoneGranted,
+      ownerEnabled: this.ownerEnabled,
     })
     if (outcome !== "accepted") {
       return { started: false, error: "Unable to start wake session." }
     }
-    for (const fn of this.listeners.stateChange) fn({ state: "listening" })
-    return { started: true }
+    this.leaseSeq += 1
+    this.config = nextConfig
+    this.deviceId = targetDeviceId
+
+    try {
+      const recognition = new RecognitionCtor()
+      recognition.continuous = true
+      recognition.interimResults = true
+      recognition.lang = nextConfig.locale ?? "en-US"
+      const boundLeaseId = nextLeaseId
+      recognition.onresult = (event) => {
+        if (this.session.state().activeLeaseId !== boundLeaseId) return
+        const startIdx = event.resultIndex ?? 0
+        for (let i = startIdx; i < event.results.length; i += 1) {
+          const item = event.results[i]
+          const alt = item?.[0]
+          const transcript = typeof alt?.transcript === "string" ? alt.transcript : ""
+          if (!transcript) continue
+          this.emitTranscript({
+            transcript,
+            isFinal: item?.isFinal === true,
+            segments: [{ text: transcript, start: 0, duration: 0, isFinal: item?.isFinal === true }],
+            ...(typeof alt?.confidence === "number" ? { confidence: alt.confidence } : {}),
+          })
+        }
+      }
+      recognition.onerror = (event) => {
+        if (this.session.state().activeLeaseId !== boundLeaseId) return
+        const code = typeof event.error === "string" ? event.error : "recognition_error"
+        this.emitError({
+          code,
+          message: typeof event.message === "string" && event.message.length > 0 ? event.message : code,
+          recoverable: code !== "not-allowed" && code !== "service-not-allowed",
+        })
+      }
+      recognition.onend = () => {
+        if (this.recognition === recognition && this.session.state().phase === "WakeListening") {
+          try {
+            recognition.start()
+          } catch {
+            ignoreCaptureError()
+          }
+        }
+      }
+      recognition.start()
+      this.recognition = recognition
+      const stream = await requestMicrophoneStream(targetDeviceId)
+      if (this.session.state().activeLeaseId === boundLeaseId && stream) {
+        this.activeStream = stream
+        const sampler = createAudioLevelSampler(stream)
+        if (sampler) {
+          const emitSample = () => {
+            if (this.session.state().activeLeaseId !== boundLeaseId) return
+            const reading = sampler.sample()
+            for (const fn of this.audioLevelListeners) fn(reading)
+          }
+          emitSample()
+          const fiber = Effect.runFork(Effect.repeat(Effect.sync(emitSample), Schedule.spaced("100 millis")))
+          this.stopLevelMonitor = () => {
+            sampler.close()
+            Effect.runFork(Fiber.interrupt(fiber))
+          }
+        }
+      } else {
+        stopMediaStream(stream)
+      }
+      this.emitState({ state: "listening" })
+      return { started: true }
+    } catch (error) {
+      this.teardownCapture()
+      await this.session.dispatch({ type: "stopWake" })
+      const message = error instanceof Error ? error.message : "Failed to start wake recognition."
+      this.emitState({ state: "error", reason: message })
+      return { started: false, error: message }
+    }
+  }
+
+  async pause(): Promise<boolean> {
+    const outcome = await this.session.dispatch({ type: "pauseWake" })
+    if (outcome !== "accepted") return false
+    if (this.recognition) {
+      try {
+        this.recognition.stop()
+      } catch {
+        ignoreCaptureError()
+      }
+    }
+    this.emitState({ state: "idle", reason: "paused" })
+    return true
+  }
+
+  async resume(): Promise<boolean> {
+    const permissions = await this.checkPermissions()
+    const outcome = await this.session.dispatch({
+      type: "resumeWake",
+      microphoneGranted: permissions.microphone !== "denied",
+      ownerEnabled: this.ownerEnabled,
+    })
+    if (outcome !== "accepted") return false
+    if (this.recognition) {
+      try {
+        this.recognition.start()
+      } catch {
+        ignoreCaptureError()
+      }
+    }
+    this.emitState({ state: "listening" })
+    return true
   }
 
   async stop(): Promise<void> {
+    this.teardownCapture()
+    await invokeElectrobunRpc("swabbleStop")
     if (this.session.state().phase !== "WakeIdle") {
       await this.session.dispatch({ type: "stopWake" })
     }
-    for (const fn of this.listeners.stateChange) fn({ state: "idle", reason: "stopped" })
+    this.emitState({ state: "idle", reason: "stopped" })
   }
 
   async isListening(): Promise<{ listening: boolean }> {
@@ -170,32 +636,67 @@ export class SwabbleWeb implements SwabblePlugin {
       ...options.config,
       triggers: options.config.triggers ? [...options.config.triggers] : this.config.triggers,
     }
+    await invokeElectrobunRpc("swabbleUpdateConfig", { config: this.config })
   }
 
   async checkPermissions(): Promise<SwabblePermissionStatus> {
-    return { microphone: "prompt", speechRecognition: "not_supported" }
+    const rpcResult = await invokeElectrobunRpc("swabbleCheckPermissions")
+    if (rpcResult.invoked) {
+      const parsed = parsePermissionStatus(rpcResult.value)
+      if (parsed) return parsed
+    }
+    const microphone = await queryMicrophonePermission()
+    const speechRecognition = detectSpeechRecognitionCtor() ? "prompt" : "not_supported"
+    return { microphone, speechRecognition }
   }
 
   async requestPermissions(): Promise<SwabblePermissionStatus> {
-    return { microphone: "prompt", speechRecognition: "not_supported" }
+    const rpcResult = await invokeElectrobunRpc("swabbleRequestPermissions")
+    if (rpcResult.invoked) {
+      const parsed = parsePermissionStatus(rpcResult.value)
+      if (parsed) return parsed
+    }
+    const stream = await requestMicrophoneStream()
+    stopMediaStream(stream)
+    return this.checkPermissions()
   }
 
   async getAudioDevices(): Promise<{ devices: Array<{ id: string; name: string; isDefault: boolean }> }> {
-    return { devices: [{ id: this.deviceId, name: "Default Microphone", isDefault: true }] }
+    const rpcResult = await invokeElectrobunRpc("swabbleGetAudioDevices")
+    if (rpcResult.invoked && isObjectRecord(rpcResult.value) && Array.isArray(rpcResult.value.devices)) {
+      const devices: Array<{ id: string; name: string; isDefault: boolean }> = []
+      for (const entry of rpcResult.value.devices) {
+        if (isObjectRecord(entry) && typeof entry.id === "string" && typeof entry.name === "string") {
+          devices.push({ id: entry.id, name: entry.name, isDefault: entry.isDefault === true })
+        }
+      }
+      return { devices }
+    }
+    return { devices: await enumerateAudioInputDevices() }
   }
 
-  async setAudioDevice(options: { deviceId: string }): Promise<void> {
-    const nextId = options.deviceId.trim()
-    if (!nextId) return
-    this.deviceId = nextId
-    if (this.session.state().phase !== "WakeIdle") {
-      this.leaseSeq += 1
-      await this.session.dispatch({
-        type: "switchDevice",
-        nextLeaseId: `web-lease-${this.leaseSeq}`,
-        nextDeviceId: nextId,
-      })
+  async setAudioDevice(options: { deviceId: string; readonly nextLeaseId?: string }): Promise<void> {
+    await this.switchAudioDevice(options.deviceId, options.nextLeaseId)
+  }
+
+  async switchAudioDevice(deviceId: string, nextLeaseId?: string): Promise<boolean> {
+    const nextId = deviceId.trim()
+    if (!nextId) return false
+    if (this.session.state().phase === "WakeIdle") {
+      this.deviceId = nextId
+      return false
     }
+    const candidateLeaseId = nextLeaseId !== undefined ? nextLeaseId : `web-lease-${this.leaseSeq + 1}`
+    const outcome = await this.session.dispatch({
+      type: "switchDevice",
+      nextLeaseId: candidateLeaseId,
+      nextDeviceId: nextId,
+    })
+    if (outcome !== "accepted") return false
+    this.leaseSeq += 1
+    this.deviceId = nextId
+    await invokeElectrobunRpc("swabbleSetAudioDevice", { deviceId: nextId })
+    return true
   }
 
   getSessionState(): WakeSessionState {
@@ -204,7 +705,7 @@ export class SwabbleWeb implements SwabblePlugin {
 
   emitTranscript(event: SwabbleTranscriptEvent): void {
     if (this.session.state().phase !== "WakeListening") return
-    for (const fn of this.listeners.transcript) fn(event)
+    for (const fn of this.transcriptListeners) fn(event)
     if (this.config && event.transcript) {
       const matched = matchWakeTrigger(event.transcript, this.config.triggers, this.config.minCommandLength ?? 0)
       if (matched) {
@@ -212,10 +713,10 @@ export class SwabbleWeb implements SwabblePlugin {
           wakeWord: matched.wakeWord,
           command: matched.command,
           transcript: event.transcript,
-          postGap: this.config.minPostTriggerGap ?? 0,
+          postGap: -1,
           ...(event.confidence !== undefined ? { confidence: event.confidence } : {}),
         }
-        for (const fn of this.listeners.wakeWord) fn(wake)
+        for (const fn of this.wakeWordListeners) fn(wake)
       }
     }
   }
@@ -225,21 +726,49 @@ export class SwabbleWeb implements SwabblePlugin {
   addListener(eventName: "stateChange", listenerFunc: (event: SwabbleStateEvent) => void): Promise<PluginListenerHandle>
   addListener(eventName: "audioLevel", listenerFunc: (event: SwabbleAudioLevelEvent) => void): Promise<PluginListenerHandle>
   addListener(eventName: "error", listenerFunc: (event: SwabbleErrorEvent) => void): Promise<PluginListenerHandle>
-  async addListener(eventName: keyof SwabbleListenerMap, listenerFunc: (event: never) => void): Promise<PluginListenerHandle> {
-    const bucket = this.listeners[eventName] as Set<(event: never) => void>
-    bucket.add(listenerFunc)
-    return {
-      remove: async () => {
-        bucket.delete(listenerFunc)
-      },
+  async addListener(
+    eventName: "wakeWord" | "transcript" | "stateChange" | "audioLevel" | "error",
+    listenerFunc:
+      | ((event: SwabbleWakeWordEvent) => void)
+      | ((event: SwabbleTranscriptEvent) => void)
+      | ((event: SwabbleStateEvent) => void)
+      | ((event: SwabbleAudioLevelEvent) => void)
+      | ((event: SwabbleErrorEvent) => void),
+  ): Promise<PluginListenerHandle> {
+    switch (eventName) {
+      case "wakeWord": {
+        const fn = listenerFunc as (event: SwabbleWakeWordEvent) => void
+        this.wakeWordListeners.add(fn)
+        return { remove: async () => { this.wakeWordListeners.delete(fn) } }
+      }
+      case "transcript": {
+        const fn = listenerFunc as (event: SwabbleTranscriptEvent) => void
+        this.transcriptListeners.add(fn)
+        return { remove: async () => { this.transcriptListeners.delete(fn) } }
+      }
+      case "stateChange": {
+        const fn = listenerFunc as (event: SwabbleStateEvent) => void
+        this.stateChangeListeners.add(fn)
+        return { remove: async () => { this.stateChangeListeners.delete(fn) } }
+      }
+      case "audioLevel": {
+        const fn = listenerFunc as (event: SwabbleAudioLevelEvent) => void
+        this.audioLevelListeners.add(fn)
+        return { remove: async () => { this.audioLevelListeners.delete(fn) } }
+      }
+      case "error": {
+        const fn = listenerFunc as (event: SwabbleErrorEvent) => void
+        this.errorListeners.add(fn)
+        return { remove: async () => { this.errorListeners.delete(fn) } }
+      }
     }
   }
 
   async removeAllListeners(): Promise<void> {
-    this.listeners.wakeWord.clear()
-    this.listeners.transcript.clear()
-    this.listeners.stateChange.clear()
-    this.listeners.audioLevel.clear()
-    this.listeners.error.clear()
+    this.wakeWordListeners.clear()
+    this.transcriptListeners.clear()
+    this.stateChangeListeners.clear()
+    this.audioLevelListeners.clear()
+    this.errorListeners.clear()
   }
 }

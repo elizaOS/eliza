@@ -2,19 +2,9 @@
 import { Effect } from "effect";
 import type { Driver, Options } from "../../gen/googleWorkspace__oauth.conformance.ts";
 import type { WorkspaceConnection } from "../../gen/googleWorkspace__oauth.ts";
-import { createOAuthSession } from "../../src/index.vibe";
+import { GoogleWorkspaceService } from "../../src/index.vibe";
 
-type Session = Effect.Success<ReturnType<typeof createOAuthSession>>;
-
-const sessions = new Map<string, Session>();
-
-function sessionOf(key: string): Session {
-  const existing = sessions.get(key);
-  if (existing !== undefined) return existing;
-  const created = Effect.runSync(createOAuthSession());
-  sessions.set(key, created);
-  return created;
-}
+let service = new GoogleWorkspaceService();
 
 async function runTransition(work: Effect.Effect<WorkspaceConnection, unknown>): Promise<"accepted" | "refused"> {
   const result = await Effect.runPromise(Effect.result(work));
@@ -23,30 +13,29 @@ async function runTransition(work: Effect.Effect<WorkspaceConnection, unknown>):
 
 export const driver: Driver<WorkspaceConnection> = {
   reset() {
-    sessions.clear();
+    service = new GoogleWorkspaceService();
   },
   async dispatch(key, event) {
-    const session = sessionOf(key);
     switch (event.type) {
       case "startOAuth":
-        return runTransition(session.startOAuth(event.stateNonce));
+        return runTransition(service.startAccountOAuth(key, event.stateNonce));
       case "completeOAuth":
-        return runTransition(session.completeOAuth(event.stateNonce, event.hasRefresh, event.scopes));
+        return runTransition(service.completeAccountOAuth(key, event.stateNonce, event.hasRefresh, event.scopes));
       case "cancelOAuth":
-        return runTransition(session.cancelOAuth());
+        return runTransition(service.cancelAccountOAuth(key));
       case "expireAccess":
-        return runTransition(session.expireAccess());
+        return runTransition(service.expireAccountAccess(key));
       case "refreshAccess":
-        return runTransition(session.refreshAccess(event.succeeded));
+        return runTransition(service.refreshAccountAccess(key, event.succeeded));
       case "disconnect":
-        return runTransition(session.disconnect());
+        return runTransition(service.disconnectAccount(key));
       default: {
         const unreachable: never = event;
         return unreachable;
       }
     }
   },
-  observe: (key) => Effect.runPromise(sessionOf(key).state()),
+  observe: (key) => Effect.runPromise(service.accountOAuthState(key)),
 };
 
 export const options: Options<WorkspaceConnection> = { keys: ["work", "personal"] };

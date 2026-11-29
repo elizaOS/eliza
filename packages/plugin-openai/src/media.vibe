@@ -172,6 +172,7 @@ export function handleTextEmbedding(
 export interface ExtendedImageGenerationParams extends ImageGenerationParams {
   quality?: "standard" | "hd"
   style?: "vivid" | "natural"
+  signal?: AbortSignal
 }
 
 export interface ExtendedImageGenerationResult extends ImageGenerationResult {
@@ -235,7 +236,7 @@ export function handleImageGeneration(
       }
     }
     return results
-  })
+  }, { signal: params.signal })
 }
 
 export function parseImageDescriptionResponse(content: string): ImageDescriptionResult {
@@ -332,33 +333,66 @@ export function handleImageDescription(
   }, { signal })
 }
 
-interface RawResearchOutputItem {
-  id?: string
-  type: string
-  status?: string
-  action?: { type: string; query?: string; url?: string }
-  query?: string
-  results?: Array<{ file_id: string; file_name: string; score: number }>
-  code?: string
-  output?: string
-  server_label?: string
-  tool_name?: string
-  arguments?: Record<string, unknown>
-  result?: unknown
-  content?: Array<{
-    type: string
-    text: string
-    annotations?: Array<{ url: string; title: string; start_index: number; end_index: number }>
-  }>
-}
+const researchAnnotationWireSchema = Schema.Struct({
+  url: Schema.String,
+  title: Schema.String,
+  start_index: Schema.Number,
+  end_index: Schema.Number,
+})
 
-interface RawResearchResponse {
-  id?: string
-  status?: "queued" | "in_progress" | "completed" | "failed"
-  output?: RawResearchOutputItem[]
-  output_text?: string
-  error?: { message?: string; code?: string }
-}
+const researchOutputItemSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.String),
+  type: Schema.String,
+  status: Schema.optionalKey(Schema.String),
+  action: Schema.optionalKey(
+    Schema.Struct({
+      type: Schema.String,
+      query: Schema.optionalKey(Schema.String),
+      url: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  query: Schema.optionalKey(Schema.String),
+  results: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        file_id: Schema.String,
+        file_name: Schema.String,
+        score: Schema.Number,
+      }),
+    ),
+  ),
+  code: Schema.optionalKey(Schema.String),
+  output: Schema.optionalKey(Schema.String),
+  server_label: Schema.optionalKey(Schema.String),
+  tool_name: Schema.optionalKey(Schema.String),
+  arguments: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  result: Schema.optionalKey(Schema.Unknown),
+  content: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        type: Schema.String,
+        text: Schema.String,
+        annotations: Schema.optionalKey(Schema.Array(researchAnnotationWireSchema)),
+      }),
+    ),
+  ),
+})
+
+const researchResponseSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.String),
+  status: Schema.optionalKey(Schema.Literals(["queued", "in_progress", "completed", "failed"])),
+  output: Schema.optionalKey(Schema.Array(researchOutputItemSchema)),
+  output_text: Schema.optionalKey(Schema.String),
+  error: Schema.optionalKey(
+    Schema.Struct({
+      message: Schema.optionalKey(Schema.String),
+      code: Schema.optionalKey(Schema.String),
+    }),
+  ),
+})
+
+type RawResearchOutputItem = Schema.Schema.Type<typeof researchOutputItemSchema>
+const decodeResearchReply = Schema.decodeUnknownEffect(researchResponseSchema)
 
 function convertResearchTool(tool: ResearchTool): Record<string, unknown> {
   switch (tool.type) {
@@ -478,10 +512,9 @@ export function handleResearch(runtime: IAgentRuntime, params: ResearchParams): 
       timeoutMs,
       allowKeyless,
     })
-    if (typeof raw !== "object" || raw === null) {
-      throw new OpenAiFailure({ reason: "OpenAI research response had an invalid shape.", retryable: false })
+    const data = decodeResearchReply(raw) catch effect (cause) => {
+      throw new OpenAiFailure({ reason: "OpenAI research response had an invalid shape.", retryable: false, cause })
     }
-    const data = raw as RawResearchResponse
     if (data.error) {
       throw new OpenAiFailure({
         reason: `Deep research error: ${data.error.message ?? data.error.code ?? "unknown error"}`,

@@ -1,8 +1,185 @@
-// spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed"
-import { appMessagesPlugin } from "./plugin.vibe"
-export { messagesClient, messagesPlugin } from "@elizaos/os-bridges"
-export { appMessagesPlugin } from "./plugin.vibe"
-export { MessagesWeb } from "./web.vibe"
-export type { ListMessagesOptions, MessagesPermissionStatus, MessagesWebPlugin, SendSmsOptions, SendSmsResult, SmsMessageSummary } from "./web.vibe"
-export type { OperationId, ThreadId, MessageId, ThreadCursor, MessageCursor, SmsReview, DirectSmsReview, SmsReviewProblem, MmsAttachmentType, MmsAttachmentDraft, MmsReview, MmsReviewProblem, MmsAttachmentBinding, MmsBinding, SmsSendState, SendPartState, SmsSendPart, SmsSendStatus, MmsSendStatus, SmsSendResult, MmsSendResult, SendNotAttemptedReason, SmsCancelOutcome, MessageDirection, MessageStatus, DeliveryReport, MessageKind, SmsThread, SmsMessage, SmsIncompleteReason, IncompleteSmsThread, IncompleteSmsMessage, ThreadRow, MessageRow, ThreadPage, MessagePage, MessageDeleteReference, MessageDeleteStatus, MessageDeleteResult, ThreadDeleteReference, ThreadDeleteStatus, ThreadDeleteResult, StagingAnswer, SmsLatestSender, ThreadReadMark, SmsHandoffReport, MessagesNativePlugin, MessagesClient } from "@elizaos/os-bridges"
+// spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed"; spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority"
+import {
+  messagesClient,
+  messagesPlugin,
+  type DirectSmsReview,
+  type MessagesClient,
+  type OperationId,
+  type PhoneNumber,
+  type SmsReviewProblem,
+  type SmsSendResult,
+} from "@elizaos/os-bridges"
+import {
+  maySendNativeMessage,
+  nativeSendStatus,
+  type MessageAuthority,
+  type MessageKind as NativeMessageKind,
+  type MessageParts,
+  type NativeSendStatus,
+} from "../gen/nativeMessages.effect.vibe"
+import { MESSAGES_VIEW_CAPABILITIES, appMessagesPlugin, type MessagesViewCapabilityId } from "./plugin.vibe"
+import { MessagesWeb, type MessagesWebPlugin, type SendSmsResult } from "./web.vibe"
+
+export { messagesClient, messagesPlugin }
+export { MESSAGES_VIEW_CAPABILITIES, appMessagesPlugin, type MessagesViewCapabilityId }
+export { MessagesWeb }
+export type {
+  ListMessagesOptions,
+  MessagesPermissionStatus,
+  MessagesWebPlugin,
+  SendSmsOptions,
+  SendSmsResult,
+  SmsMessageSummary,
+} from "./web.vibe"
+export type {
+  DirectSmsReview,
+  DeliveryReport,
+  IncompleteSmsMessage,
+  IncompleteSmsThread,
+  MessageCursor,
+  MessageDeleteReference,
+  MessageDeleteResult,
+  MessageDeleteStatus,
+  MessageDirection,
+  MessageId,
+  MessageKind,
+  MessagePage,
+  MessageRow,
+  MessageStatus,
+  MessagesClient,
+  MessagesNativePlugin,
+  MmsAttachmentBinding,
+  MmsAttachmentDraft,
+  MmsAttachmentType,
+  MmsBinding,
+  MmsReview,
+  MmsReviewProblem,
+  MmsSendResult,
+  MmsSendStatus,
+  OperationId,
+  SendNotAttemptedReason,
+  SendPartState,
+  SmsCancelOutcome,
+  SmsHandoffReport,
+  SmsIncompleteReason,
+  SmsLatestSender,
+  SmsMessage,
+  SmsReview,
+  SmsReviewProblem,
+  SmsSendPart,
+  SmsSendResult,
+  SmsSendState,
+  SmsSendStatus,
+  SmsThread,
+  StagingAnswer,
+  ThreadCursor,
+  ThreadDeleteReference,
+  ThreadDeleteResult,
+  ThreadDeleteStatus,
+  ThreadId,
+  ThreadPage,
+  ThreadReadMark,
+  ThreadRow,
+} from "@elizaos/os-bridges"
+export type { MessageAuthority, MessageParts, NativeMessageKind, NativeSendStatus }
+
+module node {
+  import { randomUUID } from "node:crypto"
+
+  /** @throws {never} */
+  export function nextSmsOperationId(): string {
+    return `messages-${randomUUID()}`
+  }
+}
+import { nextSmsOperationId } from node
+
+export error SmsDraftRefused {
+  readonly problem: SmsReviewProblem
+}
+
+export error NativeMessageRefused {
+  readonly kind: NativeMessageKind
+}
+
+export error NativeMessageBridgeError {
+  readonly cause: unknown
+}
+
+export type MessagesSendOutcome =
+  | { readonly path: "direct"; readonly result: SendSmsResult }
+  | { readonly path: "reviewed"; readonly result: SmsSendResult }
+
+const directMessagesWeb = new MessagesWeb()
+export const Messages: MessagesWebPlugin = directMessagesWeb
+
+let activeTelephonyProfile: MessagesClient | null = null
+
+export function registerTelephonyProfile(client: MessagesClient | null): void {
+  activeTelephonyProfile = client
+}
+
+export function telephonyProfile(): MessagesClient | null {
+  return activeTelephonyProfile
+}
+
+export function summarizeSmsSendStatus(result: SmsSendResult): NativeSendStatus {
+  const expectedParts = result.parts.length
+  const appliedParts = result.parts.filter((part) => part.sent === "success").length
+  const rejectedParts = result.parts.filter((part) => part.sent === "failed").length
+  const providerAccepted =
+    result.status === "submitted" || result.status === "sent" || result.status === "delivered"
+  return nativeSendStatus({ expectedParts, appliedParts, rejectedParts, providerAccepted })
+}
+
+export effect function sendReviewedSms(
+  client: MessagesClient,
+  request: {
+    readonly authority: MessageAuthority
+    readonly review: DirectSmsReview
+    readonly operationId: OperationId
+  },
+): { readonly result: SmsSendResult; readonly status: NativeSendStatus }!(NativeMessageRefused | NativeMessageBridgeError) {
+  if (!maySendNativeMessage(request.authority, "NativeSms")) {
+    throw new NativeMessageRefused({ kind: "NativeSms" })
+  }
+  const result = try tryPromise({
+    try: () => client.sendSms(request.review, request.operationId),
+    catch: (cause) => new NativeMessageBridgeError({ cause }),
+  })
+  return { result, status: summarizeSmsSendStatus(result) }
+}
+
+const PHONE_RE = /^\+?[0-9][0-9\s().-]{1,24}$/
+const SMS_DIRECT_MAX_BODY = 1600
+
+export async function sendFromMessages(
+  address: string,
+  body: string,
+  options: { readonly subscriptionId?: number | null } = {},
+): Promise<MessagesSendOutcome> {
+  const client = telephonyProfile()
+  if (!client) {
+    return {
+      path: "direct",
+      result: await Messages.sendSms({ address, body }),
+    }
+  }
+  const trimmedAddress = address.trim()
+  if (trimmedAddress === "") throw new SmsDraftRefused({ problem: "no-recipient" })
+  if (!PHONE_RE.test(trimmedAddress)) throw new SmsDraftRefused({ problem: "invalid-recipient" })
+  if (body.trim() === "") throw new SmsDraftRefused({ problem: "empty-body" })
+  if (body.length > SMS_DIRECT_MAX_BODY) throw new SmsDraftRefused({ problem: "body-too-long" })
+
+  const status = await client.status()
+  const chosenSub = options.subscriptionId ?? status.defaultSmsSubscriptionId ?? status.subscriptions?.[0]?.id ?? null
+  if (chosenSub === null) throw new SmsDraftRefused({ problem: "sim-required" })
+  const review: DirectSmsReview = {
+    recipients: [trimmedAddress as PhoneNumber],
+    body,
+    subscriptionId: chosenSub,
+  }
+  const result = await client.sendSms(review, nextSmsOperationId() as OperationId)
+  return { path: "reviewed", result }
+}
+
 export default appMessagesPlugin

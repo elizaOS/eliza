@@ -26,7 +26,7 @@ import {
   type AgentMiddleware,
   type ComputerInterface,
 } from "./actor.vibe"
-import { utf8ByteLength } from "./platform-native.ts"
+import { utf8ByteLength } from "./platform-native.vibe"
 import { type DisplayCapture } from "./platform.vibe"
 import { COMPUTERUSE_SERVICE_TYPE, type ComputerUseService } from "./service.vibe"
 import type {
@@ -275,6 +275,7 @@ export const useComputerAction: Action = {
   contextGate: { anyOf: ["admin", "automation", "browser", "files", "screen_time", "terminal"] },
   roleGate: { minRole: "OWNER" },
   toolSchemaStrict: true,
+  cacheStable: true,
   similes: [
     "APPROVE_COMPUTER_USE",
     "CAPTURE_SCREEN",
@@ -298,8 +299,7 @@ export const useComputerAction: Action = {
   ],
   description:
     "Control the owner's desktop: screenshot, mouse, keyboard, scroll, drag, OCR/elements, launch/open/kill apps, approval resolution, or multi-step batch sequences in one turn.",
-  descriptionCompressed:
-    "Desktop: batch|screenshot|click|double|right|middle|move|down|up|type|key|scroll|drag|detect|ocr|open|launch|kill|approve",
+  descriptionCompressed: "Control desktop: screenshot, input, OCR, apps, or batch steps.",
   routingHint:
     "desktop/computer/native-app/Finder screenshots, input, or multi-step batch -> COMPUTER_USE",
   parameters: [
@@ -538,11 +538,11 @@ export const windowAction: Action = {
   roleGate: { minRole: "OWNER" },
   modelClass: "TEXT_SMALL",
   toolSchemaStrict: true,
+  cacheStable: true,
   similes: ["MANAGE_WINDOW", "USE_WINDOW", "WINDOW", "WINDOW_ACTION"],
   description:
     "Manage desktop windows: list, focus, switch, arrange, move, minimize, maximize, restore, close, or query bounds/size/position.",
-  descriptionCompressed:
-    "Window: list|focus|switch|arrange|move|minimize|maximize|restore|close|bounds|size|position",
+  descriptionCompressed: "Manage windows: list, focus, arrange, resize, minimize, close.",
   parameters: [
     {
       name: "action",
@@ -612,9 +612,10 @@ export const clipboardAction: Action = {
   roleGate: { minRole: "OWNER" },
   modelClass: "TEXT_SMALL",
   toolSchemaStrict: true,
+  cacheStable: true,
   similes: ["CLIPBOARD", "CLIPBOARD_ACTION", "READ_CLIPBOARD", "USE_CLIPBOARD", "WRITE_CLIPBOARD"],
   description: "Read or write the host system clipboard (approval-gated).",
-  descriptionCompressed: "Clipboard: read|write",
+  descriptionCompressed: "Read or write host clipboard (approval-gated).",
   parameters: [
     {
       name: "action",
@@ -900,6 +901,7 @@ export const computerUseAgentAction: Action = {
   contextGate: { anyOf: ["admin", "automation", "screen_time"] },
   roleGate: { minRole: "OWNER" },
   toolSchemaStrict: true,
+  cacheStable: true,
   similes: ["DESKTOP_AGENT", "RUN_COMPUTER_AGENT", "SCREEN_AGENT"],
   description:
     "Autonomous desktop agent loop: observes the scene with dHash deduplication and text-first grounding, plans steps, and dispatches until the goal finishes.",
@@ -915,9 +917,20 @@ export const computerUseAgentAction: Action = {
   summarize: (result) => `COMPUTER_USE_AGENT ${result?.success ? "finished" : `stopped(${result?.error ?? "err"})`}`,
   validate: async (runtime: IAgentRuntime): Promise<boolean> => getComputerUseService(runtime) !== null,
   handler: createComputerUseHandler(async ({ runtime, service, raw, signal, callback, runRelayed }) => {
-    const params = raw as unknown as ComputerUseAgentParams
-    if (!params.goal || typeof params.goal !== "string") {
+    const goal = typeof raw.goal === "string" ? raw.goal : ""
+    if (!goal) {
       return { success: false, error: "COMPUTER_USE_AGENT requires a goal string", text: "COMPUTER_USE_AGENT requires a goal string." }
+    }
+    const imagePolicy = raw.imagePolicy === "always" || raw.imagePolicy === "never" || raw.imagePolicy === "on-escalation"
+      ? raw.imagePolicy
+      : undefined
+    const params: ComputerUseAgentParams = {
+      goal,
+      ...(imagePolicy ? { imagePolicy } : {}),
+      ...(typeof raw.imageRetentionLast === "number" ? { imageRetentionLast: raw.imageRetentionLast } : {}),
+      ...(typeof raw.maxDurationMs === "number" ? { maxDurationMs: raw.maxDurationMs } : {}),
+      ...(typeof raw.maxSteps === "number" ? { maxSteps: raw.maxSteps } : {}),
+      ...(typeof raw.streamProgress === "boolean" ? { streamProgress: raw.streamProgress } : {}),
     }
     const report = await runRelayed(() => runComputerUseAgentLoop(runtime, { ...params, signal }, service, {
       onCompactStepProgress: callback ? async (content) => { await callback(content, "COMPUTER_USE_AGENT") } : undefined,

@@ -26,6 +26,7 @@ import {
   evaluateTelegramChatPolicy,
   evaluateTelegramDisposition,
   formatTelegramTaskBoard,
+  getRegisteredTelegramTriageAdapter,
   getTelegramPollerClaim,
   handleTelegramStandaloneMessage,
   listEnabledTelegramAccounts,
@@ -40,6 +41,7 @@ import {
   readTelegramAccountHistory,
   redactTelegramTokenInError,
   registerTelegramAccountAuthSession,
+  registerTelegramAccountTransportFactory,
   registerTelegramTriageAdapter,
   releaseTelegramPollerToken,
   resetTelegramPairAttemptsForTest,
@@ -167,7 +169,10 @@ module node {
       pinned,
       reactions,
       typingChats,
-      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+      close: () => new Promise<void>((resolve) => {
+        server.closeAllConnections()
+        server.close(() => resolve())
+      }),
     }
   }
 
@@ -418,12 +423,29 @@ it.effect(`Enforce allowlist/DM policies, world ownership, owner pairing rate li
   }))
   const provider = createTelegramConnectorAccountProvider(multiRuntime)
   const listedAccounts = try tryPromise(() => Promise.resolve(provider.listAccounts?.({} as never) ?? []))
-  const triageAdapter = registerTelegramTriageAdapter()
+  const triageAdapter = registerTelegramTriageAdapter(fullRuntime)
+  const storedTriage = getRegisteredTelegramTriageAdapter(fullRuntime)
   const dmAdapter = createTelegramDmSensitiveRequestAdapter()
-  const standaloneService = try tryPromise(() => TelegramStandaloneService.start(fullRuntime))
+  const statusRoute = telegramSetupRoutes.find((r) => r.path === "/api/setup/telegram/status")!
+  const statusBotRes = try tryPromise(() => statusRoute.handler(fullRuntime, { method: "GET", path: statusRoute.path }))
+
+  const factoryRuntime = makeRuntime({ settings: { TELEGRAM_APP_ID: "12345", TELEGRAM_APP_HASH: "abc123" } })
+  registerTelegramAccountTransportFactory(factoryRuntime, () => mockTransport)
+  const acctStartRoute = telegramAccountRoutes.find((r) => r.path === "/api/setup/telegram-account/start")!
+  const acctStartRes = try tryPromise(() => acctStartRoute.handler(factoryRuntime, { method: "POST", path: acctStartRoute.path, body: { phone: "+15550001111" } }))
+  try tryPromise(() => stopTelegramAccountAuthSession(factoryRuntime))
+
+  const standaloneToken = "999111:STANDALONE_POLL_TOKEN"
+  const standaloneRuntime = makeRuntime({
+    settings: { TELEGRAM_BOT_TOKEN: standaloneToken, TELEGRAM_API_ROOT: api.baseUrl, ELIZA_TELEGRAM_STANDALONE_BOT: "true" },
+  })
+  const standaloneService = try tryPromise(() => TelegramStandaloneService.start(standaloneRuntime))
+  const standaloneClaim = try tryPromise(() => getTelegramPollerClaim(standaloneToken))
+  try tryPromise(() => standaloneService.stop())
+  const standaloneAfterStop = try tryPromise(() => getTelegramPollerClaim(standaloneToken))
+
   try tryPromise(() => stopTelegramAccountAuthSession(fullRuntime))
   try tryPromise(() => Promise.resolve(telegramPlugin.dispose?.(fullRuntime)))
-  try tryPromise(() => standaloneService.stop())
   try tryPromise(() => api.close())
 
   try Effect.try(() => {
@@ -469,6 +491,14 @@ it.effect(`Enforce allowlist/DM policies, world ownership, owner pairing rate li
     assert.deepStrictEqual([standaloneOut.handled, standaloneOut.mode, standaloneReplies], [true, "reply", ["Standalone pong"]])
     assert.strictEqual(listedAccounts.length, 1)
     assert.isTrue(triageAdapter instanceof TelegramMessageAdapter && triageAdapter.isAvailable(fullRuntime))
+    assert.strictEqual(storedTriage, triageAdapter)
+    assert.deepStrictEqual(triageAdapter.capabilities(), { list: true, search: true, worlds: "single", channels: "explicit" })
+    assert.strictEqual(statusBotRes.status, 200)
+    assert.strictEqual((statusBotRes.body as { readonly detail: { readonly serviceConnected: boolean } }).detail.serviceConnected, true)
+    assert.strictEqual(acctStartRes.status, 200)
+    assert.isTrue(standaloneClaim?.connected === true)
+    assert.isUndefined(standaloneAfterStop)
+    assert.isTrue(telegramStatusProvider.dynamic === true)
     assert.isTrue(dmAdapter.supportsChannel?.("12345", fullRuntime) === true && dmAdapter.supportsChannel?.("not-numeric", fullRuntime) === false)
     assert.strictEqual(telegramPlugin.routes.length, 9)
     assert.deepStrictEqual(telegramPlugin.autoEnable?.connectorKeys, ["telegram", "telegramAccount"])

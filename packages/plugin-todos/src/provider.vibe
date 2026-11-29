@@ -27,6 +27,10 @@ export function createCurrentTodosProvider(options: CurrentTodosProviderOptions 
   return {
     name: "CURRENT_TODOS",
     description: "The user's current pending and in-progress todos.",
+    descriptionCompressed: "User's current pending and in-progress todos.",
+    dynamic: true,
+    cacheStable: false,
+    cacheScope: "turn",
     position: -5,
     contexts: [...TODOS_CONTEXTS],
     contextGate: { anyOf: [...TODOS_CONTEXTS] },

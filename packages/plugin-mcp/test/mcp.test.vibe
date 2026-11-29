@@ -369,11 +369,14 @@ describe("MCP service, compatibility, marketplace, routes and worker lifecycle (
     const rich = await startRichMcpServer()
     const registry = await startMockRegistry()
     try {
-      const settings = { servers: { demo: { type: "streamable-http" as const, url: rich.url } } }
+      const settings = { allowLoopback: true, servers: { demo: { type: "streamable-http" as const, url: rich.url } } }
       assert.strictEqual(isMcpSettings(settings), true)
       assert.isNotNull(validateMcpServerConfigSecurity({ type: "stdio", command: "bash", args: ["-c", "id"] }, false))
       assert.isNotNull(validateMcpServerConfigSecurity({ type: "http", url: "http://169.254.169.254/latest" }, false))
+      assert.isNotNull(validateMcpServerConfigSecurity({ type: "http", url: rich.url }, false))
       assert.isNull(validateMcpServerConfigSecurity({ type: "streamable-http", url: "https://mcp.example/api" }, false))
+      assert.strictEqual(mcpProvider.cacheStable, false)
+      assert.isString(mcpProvider.descriptionCompressed)
 
       const { runtime, attach } = makeMcpRuntime(settings)
       const service = await McpService.start(runtime)

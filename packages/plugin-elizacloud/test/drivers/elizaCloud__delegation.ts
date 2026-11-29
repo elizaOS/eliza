@@ -27,11 +27,34 @@ export const driver: Driver = {
     return Promise.resolve()
   },
   dispatch(key: string, event: Event) {
-    const res = forKey(key).stepMachine(event)
+    const svc = forKey(key)
+    if (event.type === "connectDelegation") {
+      const res = svc.connect(event.accountId, event.gmailConsent, event.calendarConsent, event.epoch)
+      return Promise.resolve(res.accepted ? "accepted" : "refused")
+    }
+    if (event.type === "updateConsent") {
+      const res = svc.setConsent(event.gmailConsent, event.calendarConsent)
+      return Promise.resolve(res.accepted ? "accepted" : "refused")
+    }
+    if (event.type === "activateRelay") {
+      const res = svc.activateRelay()
+      return Promise.resolve(res.accepted ? "accepted" : "refused")
+    }
+    const res = svc.disconnectChecked()
     return Promise.resolve(res.accepted ? "accepted" : "refused")
   },
   observe(key: string): Promise<DelegationRelayState> {
-    return Promise.resolve(forKey(key).getState())
+    const svc = forKey(key)
+    const state = svc.getState()
+    const canMutateGmail = svc.canExecute("gmail", true)
+    const canMutateCalendar = svc.canExecute("calendar", true)
+    if (canMutateGmail !== (state.connected && state.gmailConsent)) {
+      return Promise.reject(new Error("canExecute('gmail', true) diverged from delegation state"))
+    }
+    if (canMutateCalendar !== (state.connected && state.calendarConsent)) {
+      return Promise.reject(new Error("canExecute('calendar', true) diverged from delegation state"))
+    }
+    return Promise.resolve(state)
   },
 }
 

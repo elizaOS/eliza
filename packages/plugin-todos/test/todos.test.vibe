@@ -17,8 +17,26 @@ import {
   swapsWords,
   todoAction,
   todoRef,
+  todosDbSchema,
   todosPlugin,
 } from "../src/index.vibe"
+
+module node {
+  import fs from "node:fs"
+  import os from "node:os"
+  import path from "node:path"
+
+  /** @throws {Error} */
+  export function makeTempDataDir(): string {
+    return fs.mkdtempSync(path.join(os.tmpdir(), "eliza-todos-"))
+  }
+
+  /** @throws {Error} */
+  export function removeTempDir(dir: string): void {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+import { makeTempDataDir, removeTempDir } from node
 
 const AGENT_ID = "00000000-0000-4000-8000-000000000010" as UUID
 const USER_ID = "00000000-0000-4000-8000-000000000020" as UUID
@@ -230,5 +248,63 @@ it.effect(
       assert.strictEqual(listed.length, 1)
       assert.strictEqual(found?.value.content, "Meet Pat")
     }
+  },
+)
+
+it.effect(
+  `Durable TodosService persists todos and idempotency across restart, exposes schema/dispose/summarize/KV-cache metadata, and converges scopes across rooms (spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/store.md, "Story: Reject invalid batch writes and keep list queries bounded")`,
+  effect () => {
+    const dir = try Effect.try(() => makeTempDataDir())
+    const makeDurableRuntime = (svc: TodosService | null): IAgentRuntime =>
+      ({
+        agentId: AGENT_ID,
+        getSetting: (key: string) => (key === "ELIZA_DATA_DIR" ? dir : undefined),
+        getService: (name: string) => (name === TODOS_SERVICE_TYPE ? svc : null),
+      }) as unknown as IAgentRuntime
+
+    const firstSvc = try Effect.promise(() => TodosService.start(makeDurableRuntime(null)))
+    const firstRt = makeDurableRuntime(firstSvc)
+    const created = try Effect.promise(() =>
+      todoAction.handler(firstRt, makeMessage("durable-1", "Renew passport", USER_ID, ROOM_ID), undefined, {
+        parameters: { action: "create", content: "Renew passport" },
+      }),
+    )
+    assert.strictEqual(created.success, true)
+    assert.ok(todoAction.summarize?.(created, { action: "create" })?.includes("Renew passport"))
+    try Effect.promise(async () => {
+      await todosPlugin.dispose!(firstRt)
+    })
+
+    const secondSvc = try Effect.promise(() => TodosService.start(makeDurableRuntime(null)))
+    const secondRt = makeDurableRuntime(secondSvc)
+    const otherRoom = "00000000-0000-4000-8000-000000000099" as UUID
+    const listedAfterRestart = try Effect.promise(() =>
+      todoAction.handler(secondRt, makeMessage("durable-2", "list", USER_ID, otherRoom), undefined, {
+        parameters: { action: "list" },
+      }),
+    )
+    const rows = (listedAfterRestart.data as { todos: Array<{ content: string }> }).todos
+    assert.deepStrictEqual(
+      rows.map((r) => r.content),
+      ["Renew passport"],
+    )
+    assert.strictEqual(todoAction.summarize?.(listedAfterRestart, { action: "list" }), "TODO(list): 1 item(s)")
+    assert.strictEqual(currentTodosProvider.dynamic, true)
+    assert.strictEqual(currentTodosProvider.cacheStable, false)
+    assert.strictEqual(currentTodosProvider.cacheScope, "turn")
+    assert.ok((currentTodosProvider.descriptionCompressed ?? "").length > 0)
+    assert.strictEqual(Object.keys(todosPlugin.schema ?? {}).length, Object.keys(todosDbSchema).length)
+
+    const edgePlugin = createTodosEdgePlugin({ store: secondSvc })
+    const edgeList = try Effect.promise(() =>
+      edgePlugin.actions![0]!.handler(secondRt, makeMessage("durable-3", "list", USER_ID, otherRoom), undefined, {
+        parameters: { action: "list" },
+      }),
+    )
+    assert.strictEqual((edgeList.data as { count: number }).count, 1)
+    try Effect.promise(async () => {
+      await todosPlugin.dispose!(secondRt)
+    })
+    try Effect.try(() => removeTempDir(dir))
   },
 )

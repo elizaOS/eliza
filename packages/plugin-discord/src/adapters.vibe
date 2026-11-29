@@ -1,4 +1,5 @@
 // spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import {
   SENSITIVE_REQUEST_DISPATCH_REGISTRY_SERVICE,
   Service,
@@ -7,12 +8,14 @@ import {
   logger,
   toWellFormedUnicode,
   type Content,
+  type DeliveryResult,
   type DispatchSensitiveRequest,
   type IAgentRuntime,
   type Memory,
   type MessageConnectorQueryContext,
   type MessageConnectorTarget,
   type SendHandlerOutcome,
+  type SensitiveRequest,
   type SensitiveRequestDeliveryAdapter,
   type SensitiveRequestDispatchRegistry,
   type SetupState,
@@ -32,6 +35,202 @@ import {
 export const DISCORD_APP_URL = "https://discord.com/channels/@me"
 export const DISCORD_FACT_CACHE_TTL_MS = 60_000
 export const IPC_MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
+
+module node {
+  import fs from "node:fs"
+  import net from "node:net"
+  import os from "node:os"
+  import path from "node:path"
+  import { randomUUID } from "node:crypto"
+
+  export function encodeDiscordIpcFrame(op: number, payload: unknown): Buffer {
+    const json = Buffer.from(JSON.stringify(payload), "utf8")
+    if (json.byteLength > 8 * 1024 * 1024) {
+      throw new Error("Discord IPC payload exceeds maximum size.")
+    }
+    const header = Buffer.alloc(8)
+    header.writeInt32LE(op, 0)
+    header.writeInt32LE(json.byteLength, 4)
+    return Buffer.concat([header, json])
+  }
+
+  export function decodeDiscordIpcFrames(buffer: Buffer): { readonly frames: ReadonlyArray<{ readonly op: number; readonly data: unknown }>; readonly remaining: Buffer } {
+    const frames: Array<{ readonly op: number; readonly data: unknown }> = []
+    let offset = 0
+    while (buffer.byteLength - offset >= 8) {
+      const op = buffer.readInt32LE(offset)
+      const len = buffer.readInt32LE(offset + 4)
+      if (len < 0 || len > 8 * 1024 * 1024) {
+        throw new Error(`Invalid Discord IPC frame length: ${len}`)
+      }
+      if (buffer.byteLength - offset < 8 + len) break
+      const raw = buffer.subarray(offset + 8, offset + 8 + len).toString("utf8")
+      frames.push({ op, data: JSON.parse(raw) as unknown })
+      offset += 8 + len
+    }
+    return { frames, remaining: buffer.subarray(offset) }
+  }
+
+  export function discoverDiscordIpcSocketPath(explicitPath?: string): string | null {
+    const explicit = explicitPath?.trim()
+    if (explicit) return explicit
+    if (process.platform === "win32") return "\\\\?\\pipe\\discord-ipc-0"
+    const dirs = [process.env.XDG_RUNTIME_DIR, process.env.TMPDIR, process.env.TMP, process.env.TEMP, os.tmpdir(), "/tmp"]
+      .filter((dir): dir is string => typeof dir === "string" && dir.trim().length > 0)
+    for (const dir of dirs) {
+      for (let idx = 0; idx < 10; idx += 1) {
+        const candidate = path.join(dir, `discord-ipc-${idx}`)
+        if (fs.existsSync(candidate)) return candidate
+      }
+    }
+    return null
+  }
+
+  export interface DesktopIpcTransportHandle {
+    readonly authorize: () => Promise<{ readonly user: Record<string, unknown>; readonly scopes: readonly string[]; readonly ipcPath?: string }>
+    readonly disconnect: () => Promise<void>
+    readonly listGuilds: () => Promise<readonly { readonly id: string; readonly name: string }[]>
+    readonly listChannels: (guildId: string) => Promise<readonly { readonly id: string; readonly name: string; readonly guildId?: string }[]>
+  }
+
+  export function createDesktopIpcTransportNode(
+    clientId: string,
+    options?: { readonly ipcPath?: string; readonly scopes?: readonly string[]; readonly timeoutMs?: number },
+  ): DesktopIpcTransportHandle {
+    let socket: net.Socket | null = null
+    let pendingBuffer = Buffer.alloc(0)
+    let connectedPath: string | null = null
+    const scopes = [...(options?.scopes ?? ["rpc", "identify", "rpc.notifications.read"])]
+    const waiters = new Map<string, { readonly resolve: (data: unknown) => void; readonly reject: (err: Error) => void }>()
+    let handshakeWaiter: { readonly resolve: (data: unknown) => void; readonly reject: (err: Error) => void } | null = null
+
+    const rejectAll = (err: Error) => {
+      if (handshakeWaiter !== null) {
+        const w = handshakeWaiter
+        handshakeWaiter = null
+        w.reject(err)
+      }
+      for (const [nonce, w] of waiters.entries()) {
+        waiters.delete(nonce)
+        w.reject(err)
+      }
+    }
+
+    const closeSocket = () => {
+      const current = socket
+      socket = null
+      connectedPath = null
+      pendingBuffer = Buffer.alloc(0)
+      if (current !== null) {
+        current.removeAllListeners()
+        current.destroy()
+      }
+    }
+
+    const ensureConnected = async (): Promise<Record<string, unknown>> => {
+      if (socket !== null && !socket.destroyed) return {}
+      const ipcPath = discoverDiscordIpcSocketPath(options?.ipcPath)
+      if (ipcPath === null) {
+        throw new Error("No local Discord IPC socket found (set DISCORD_IPC_PATH or launch Discord desktop).")
+      }
+      return new Promise<Record<string, unknown>>((resolve, reject) => {
+        const conn = net.createConnection(ipcPath)
+        socket = conn
+        connectedPath = ipcPath
+        handshakeWaiter = {
+          resolve: (data) => resolve((typeof data === "object" && data !== null ? data : {}) as Record<string, unknown>),
+          reject,
+        }
+        conn.on("connect", () => {
+          conn.write(encodeDiscordIpcFrame(0, { v: 1, client_id: clientId }))
+        })
+        conn.on("data", (chunk: Buffer) => {
+          try {
+            const combined = Buffer.concat([pendingBuffer, chunk])
+            const decoded = decodeDiscordIpcFrames(combined)
+            pendingBuffer = Buffer.from(decoded.remaining)
+            for (const frame of decoded.frames) {
+              const body = (typeof frame.data === "object" && frame.data !== null ? frame.data : {}) as Record<string, unknown>
+              const nonce = typeof body.nonce === "string" ? body.nonce : undefined
+              if (nonce !== undefined && waiters.has(nonce)) {
+                const waiter = waiters.get(nonce)!
+                waiters.delete(nonce)
+                if (body.evt === "ERROR") {
+                  const errData = (typeof body.data === "object" && body.data !== null ? body.data : {}) as Record<string, unknown>
+                  waiter.reject(new Error(typeof errData.message === "string" ? errData.message : "Discord IPC error"))
+                } else {
+                  waiter.resolve(body.data)
+                }
+              } else if (handshakeWaiter !== null && (body.evt === "READY" || body.cmd === "DISPATCH")) {
+                const w = handshakeWaiter
+                handshakeWaiter = null
+                w.resolve(body.data)
+              }
+            }
+          } catch (err) {
+            rejectAll(err instanceof Error ? err : new Error(String(err)))
+            closeSocket()
+          }
+        })
+        conn.on("error", (err) => {
+          rejectAll(err)
+          closeSocket()
+        })
+        conn.on("close", () => {
+          rejectAll(new Error("Discord IPC socket closed."))
+          socket = null
+          connectedPath = null
+        })
+      })
+    }
+
+    const sendCommand = async (cmd: string, args: Record<string, unknown> = {}): Promise<unknown> => {
+      if (socket === null || socket.destroyed) {
+        await ensureConnected()
+      }
+      const conn = socket
+      if (conn === null || conn.destroyed) throw new Error("Discord IPC socket is not connected.")
+      const nonce = randomUUID()
+      return new Promise<unknown>((resolve, reject) => {
+        waiters.set(nonce, { resolve, reject })
+        conn.write(encodeDiscordIpcFrame(1, { cmd, args, nonce }))
+      })
+    }
+
+    return {
+      async authorize() {
+        const ready = await ensureConnected()
+        const readyUser = (typeof ready.user === "object" && ready.user !== null ? ready.user : undefined) as Record<string, unknown> | undefined
+        const authResp = await sendCommand("AUTHORIZE", { client_id: clientId, scopes }).catch(() => undefined)
+        const authRec = (typeof authResp === "object" && authResp !== null ? authResp : {}) as Record<string, unknown>
+        const user = (typeof authRec.user === "object" && authRec.user !== null ? authRec.user : readyUser) ?? { id: clientId }
+        return { user: user as Record<string, unknown>, scopes, ...(connectedPath ? { ipcPath: connectedPath } : {}) }
+      },
+      async disconnect() {
+        rejectAll(new Error("Discord IPC disconnected."))
+        closeSocket()
+      },
+      async listGuilds() {
+        const resp = await sendCommand("GET_GUILDS")
+        const rec = (typeof resp === "object" && resp !== null ? resp : {}) as Record<string, unknown>
+        const rawGuilds = Array.isArray(rec.guilds) ? rec.guilds : []
+        return rawGuilds
+          .filter((g): g is Record<string, unknown> => typeof g === "object" && g !== null && typeof (g as Record<string, unknown>).id === "string")
+          .map((g) => ({ id: String(g.id), name: typeof g.name === "string" ? g.name : String(g.id) }))
+      },
+      async listChannels(guildId: string) {
+        const resp = await sendCommand("GET_CHANNELS", { guild_id: guildId })
+        const rec = (typeof resp === "object" && resp !== null ? resp : {}) as Record<string, unknown>
+        const rawChannels = Array.isArray(rec.channels) ? rec.channels : []
+        return rawChannels
+          .filter((c): c is Record<string, unknown> => typeof c === "object" && c !== null && typeof (c as Record<string, unknown>).id === "string")
+          .map((c) => ({ id: String(c.id), name: typeof c.name === "string" ? c.name : String(c.id), guildId }))
+      },
+    }
+  }
+}
+import { createDesktopIpcTransportNode, decodeDiscordIpcFrames, discoverDiscordIpcSocketPath, encodeDiscordIpcFrame } from node
+export { decodeDiscordIpcFrames, discoverDiscordIpcSocketPath, encodeDiscordIpcFrame }
 
 export interface DiscordMessageRef {
   readonly id: string
@@ -64,18 +263,20 @@ interface DiscordTriageCapableService {
   readonly getClient: () => { readonly isReady: () => boolean } | null
 }
 
+function isDiscordTriageService(value: unknown): value is DiscordTriageCapableService {
+  if (typeof value !== "object" || value === null) return false
+  const rec = value as Record<string, unknown>
+  return (
+    typeof rec.fetchConnectorMessages === "function"
+    && typeof rec.listConnectorRooms === "function"
+    && typeof rec.handleSendMessage === "function"
+    && typeof rec.getClient === "function"
+  )
+}
+
 function getDiscordTriageService(runtime: IAgentRuntime): DiscordTriageCapableService | null {
-  const svc = runtime.getService(DISCORD_SERVICE_NAME) as Record<string, unknown> | null
-  if (
-    svc &&
-    typeof svc.fetchConnectorMessages === "function" &&
-    typeof svc.listConnectorRooms === "function" &&
-    typeof svc.handleSendMessage === "function" &&
-    typeof svc.getClient === "function"
-  ) {
-    return svc as unknown as DiscordTriageCapableService
-  }
-  return null
+  const svc = runtime.getService(DISCORD_SERVICE_NAME)
+  return isDiscordTriageService(svc) ? svc : null
 }
 
 function metaString(meta: Readonly<Record<string, unknown>>, key: string): string | undefined {
@@ -189,36 +390,65 @@ export class DiscordTriageAdapter {
 }
 
 let registeredTriageAdapter: DiscordTriageAdapter | null = null
+const triageAdaptersByRuntime = new WeakMap<IAgentRuntime, DiscordTriageAdapter>()
 
-export function registerDiscordTriageAdapter(): DiscordTriageAdapter {
+export function getRegisteredDiscordTriageAdapter(runtime: IAgentRuntime): DiscordTriageAdapter | undefined {
+  return triageAdaptersByRuntime.get(runtime)
+}
+
+export function registerDiscordTriageAdapter(runtime?: IAgentRuntime): DiscordTriageAdapter {
   if (!registeredTriageAdapter) registeredTriageAdapter = new DiscordTriageAdapter()
+  if (runtime !== undefined) {
+    triageAdaptersByRuntime.set(runtime, registeredTriageAdapter)
+    const hostRegistry = (runtime.getService("TriageAdapterRegistry") ?? runtime.getService("message-triage")) as
+      | { readonly register?: (adapter: DiscordTriageAdapter) => void }
+      | null
+      | undefined
+    hostRegistry?.register?.(registeredTriageAdapter)
+  }
   return registeredTriageAdapter
 }
 
-export function createDiscordDmSensitiveRequestAdapter(runtime: IAgentRuntime): SensitiveRequestDeliveryAdapter {
+type DiscordSensitiveDispatchRequest = DispatchSensitiveRequest & Partial<SensitiveRequest>
+
+export async function deliverDiscordSensitiveRequestDm(
+  runtime: IAgentRuntime,
+  request: DiscordSensitiveDispatchRequest,
+  channelId: string,
+): Promise<DeliveryResult> {
+  const service = getDiscordTriageService(runtime)
+  if (!service || !isValidSnowflake(channelId.trim())) {
+    return { delivered: false, target: "dm", channelId, error: "Discord service or numeric snowflake channelId is unavailable." }
+  }
+  const link = request.callback?.url ?? request.delivery?.linkBaseUrl
+  const reason = request.delivery?.reason ?? "Action requires confirmation."
+  const lines = ["A sensitive value is needed to continue.", reason]
+  if (link !== undefined) lines.push(link)
+  else if (request.delivery?.instruction !== undefined) lines.push(request.delivery.instruction)
+  if (request.expiresAt !== undefined) lines.push(`This request expires at ${request.expiresAt}.`)
+  const res = await service.handleSendMessage(runtime, { source: "discord", channelId: channelId.trim() }, { text: lines.join("\n"), source: "discord" })
+  if (!res) return { delivered: false, target: "dm", channelId, error: "Discord DM send returned no confirmation." }
+  if (typeof res === "object" && "kind" in res) {
+    const inspected = inspectSendHandlerResult(res)
+    return inspected.kind === "delivered"
+      ? { delivered: true, target: "dm", channelId, ...(link !== undefined ? { url: link } : {}) }
+      : { delivered: false, target: "dm", channelId, error: inspected.kind }
+  }
+  return { delivered: true, target: "dm", channelId, ...(link !== undefined ? { url: link } : {}) }
+}
+
+export function createDiscordDmSensitiveRequestAdapter(defaultRuntime?: IAgentRuntime): SensitiveRequestDeliveryAdapter {
   return {
-    target: "discord_dm" as SensitiveRequestDeliveryAdapter["target"],
-    send: async (request: DispatchSensitiveRequest) => {
-      const service = getDiscordTriageService(runtime)
-      if (!service) {
-        return { delivered: false, error: "Discord service unavailable" }
+    target: "dm",
+    supportsChannel: (channelId: string | undefined) => typeof channelId === "string" && isValidSnowflake(channelId.trim()),
+    deliver: async ({ request, channelId, runtime }) => {
+      const targetRuntime = (runtime as IAgentRuntime | undefined) ?? defaultRuntime
+      if (targetRuntime === undefined) {
+        return { delivered: false, target: "dm", channelId: channelId ?? "", error: "Discord runtime unavailable." }
       }
-      const targetChannel = (request as unknown as { readonly channelId?: string }).channelId
-      if (!targetChannel) {
-        return { delivered: false, error: "Missing Discord DM channelId for sensitive request" }
-      }
-      const text = typeof (request as unknown as { readonly prompt?: string }).prompt === "string"
-        ? (request as unknown as { readonly prompt: string }).prompt
-        : "Action requires confirmation."
-      const res = await service.handleSendMessage(runtime, { source: "discord", channelId: targetChannel }, { text, source: "discord" })
-      if (!res) return { delivered: false, error: "Discord DM send returned no confirmation" }
-      if (typeof res === "object" && "kind" in res) {
-        const inspected = inspectSendHandlerResult(res as SendHandlerOutcome)
-        return inspected.kind === "delivered" ? { delivered: true } : { delivered: false, error: inspected.kind }
-      }
-      return { delivered: true }
+      return deliverDiscordSensitiveRequestDm(targetRuntime, request as DiscordSensitiveDispatchRequest, channelId ?? "")
     },
-  } as unknown as SensitiveRequestDeliveryAdapter
+  }
 }
 
 export function registerDiscordDmSensitiveRequestAdapter(runtime: IAgentRuntime): SensitiveRequestDeliveryAdapter {
@@ -311,8 +541,28 @@ export function createDiscordTargetSource(runtime: IAgentRuntime, cache = create
   }
 }
 
+const registeredTargetSources = new WeakMap<IAgentRuntime, DiscordTargetSource>()
+
+export function getRegisteredDiscordTargetSource(runtime: IAgentRuntime): DiscordTargetSource | undefined {
+  return registeredTargetSources.get(runtime)
+}
+
 export function registerDiscordTargetSource(runtime: IAgentRuntime): DiscordTargetSource {
-  return createDiscordTargetSource(runtime)
+  const source = createDiscordTargetSource(runtime)
+  registeredTargetSources.set(runtime, source)
+  const hostRegistry = (runtime.getService("TargetSourceRegistry") ?? runtime.getService("target-sources")) as
+    | { readonly register?: (targetSource: DiscordTargetSource) => void }
+    | null
+    | undefined
+  hostRegistry?.register?.(source)
+  return source
+}
+
+export function createDiscordDesktopIpcTransport(
+  clientId: string,
+  options?: { readonly ipcPath?: string; readonly scopes?: readonly string[]; readonly timeoutMs?: number },
+): DiscordLocalTransport {
+  return createDesktopIpcTransportNode(clientId, options)
 }
 
 export interface DiscordLocalStatus {
@@ -366,7 +616,12 @@ export class DiscordLocalService extends Service {
   }
 
   static override async start(runtime: IAgentRuntime): Promise<DiscordLocalService> {
-    return new DiscordLocalService(runtime)
+    const clientId = String(runtime.getSetting("DISCORD_LOCAL_CLIENT_ID") ?? "").trim()
+    const ipcPath = String(runtime.getSetting("DISCORD_IPC_PATH") ?? "").trim()
+    const transport = clientId.length > 0 || ipcPath.length > 0
+      ? createDiscordDesktopIpcTransport(clientId || "discord-local", ...(ipcPath.length > 0 ? [{ ipcPath }] : []))
+      : undefined
+    return new DiscordLocalService(runtime, transport)
   }
 
   override async stop(): Promise<void> {
@@ -467,20 +722,22 @@ interface DiscordLocalServiceLike {
   readonly subscribeChannelMessages: (channelIds: readonly string[]) => Promise<string[]>
 }
 
+function isDiscordLocalService(value: unknown): value is DiscordLocalServiceLike {
+  if (typeof value !== "object" || value === null) return false
+  const raw = value as Record<string, unknown>
+  return (
+    typeof raw.getStatus === "function"
+    && typeof raw.authorize === "function"
+    && typeof raw.disconnectSession === "function"
+    && typeof raw.listGuilds === "function"
+    && typeof raw.listChannels === "function"
+    && typeof raw.subscribeChannelMessages === "function"
+  )
+}
+
 function resolveLocalService(runtime: IAgentRuntime): DiscordLocalServiceLike | null {
-  const raw = runtime.getService(DISCORD_LOCAL_SERVICE_NAME) as Record<string, unknown> | null
-  if (
-    raw &&
-    typeof raw.getStatus === "function" &&
-    typeof raw.authorize === "function" &&
-    typeof raw.disconnectSession === "function" &&
-    typeof raw.listGuilds === "function" &&
-    typeof raw.listChannels === "function" &&
-    typeof raw.subscribeChannelMessages === "function"
-  ) {
-    return raw as unknown as DiscordLocalServiceLike
-  }
-  return null
+  const raw = runtime.getService(DISCORD_LOCAL_SERVICE_NAME)
+  return isDiscordLocalService(raw) ? raw : null
 }
 
 function setupStateOf(detail: DiscordLocalStatus): SetupState {
@@ -569,18 +826,20 @@ interface ConnectorSetupServiceLike {
   readonly setOwnerContact: (update: { readonly source: string; readonly channelId?: string }) => boolean
 }
 
+function isConnectorSetupService(value: unknown): value is ConnectorSetupServiceLike {
+  if (typeof value !== "object" || value === null) return false
+  const svc = value as Record<string, unknown>
+  return (
+    typeof svc.getConfig === "function"
+    && typeof svc.updateConfig === "function"
+    && typeof svc.registerEscalationChannel === "function"
+    && typeof svc.setOwnerContact === "function"
+  )
+}
+
 function getConnectorSetupService(runtime: IAgentRuntime): ConnectorSetupServiceLike | null {
-  const svc = runtime.getService("connector-setup") as Record<string, unknown> | null
-  if (
-    svc &&
-    typeof svc.getConfig === "function" &&
-    typeof svc.updateConfig === "function" &&
-    typeof svc.registerEscalationChannel === "function" &&
-    typeof svc.setOwnerContact === "function"
-  ) {
-    return svc as unknown as ConnectorSetupServiceLike
-  }
-  return null
+  const svc = runtime.getService("connector-setup")
+  return isConnectorSetupService(svc) ? svc : null
 }
 
 export const discordDataRoutes: readonly DiscordRoute[] = [
@@ -737,15 +996,44 @@ export function probeDiscordCapturedPage(tabId: string, captured: {
   }
 }
 
+function resolveCdpEndpoint(env: Readonly<Record<string, string | undefined>>): string | undefined {
+  const explicit = env.ELIZA_DISCORD_CDP_URL?.trim()
+  if (explicit) return explicit.replace(/\/+$/, "")
+  const port = env.ELIZA_DISCORD_CDP_PORT?.trim()
+  if (port && /^\d+$/.test(port)) return `http://127.0.0.1:${port}`
+  return undefined
+}
+
+error CdpFetchFailed { message: string }
+
+effect function fetchCdpJson(url: string, method: "GET" | "POST" = "GET", body?: unknown): unknown!CdpFetchFailed {
+  const baseReq = HttpClientRequest.make(method)(url)
+  const req = body === undefined ? baseReq : baseReq.pipe(HttpClientRequest.bodyText(JSON.stringify(body), "application/json"))
+  const exec = Effect.provideService(HttpClient.execute(req), FetchHttpClient.RequestInit, { redirect: "error" })
+  const timed = Effect.timeoutOption(exec, Duration.millis(2_500))
+  const maybeResp = try Effect.mapError(
+    Effect.provide(timed, FetchHttpClient.layer),
+    (err) => new CdpFetchFailed({ message: err instanceof Error ? err.message : String(err) }),
+  )
+  if (Option.isNone(maybeResp)) throw new CdpFetchFailed({ message: `CDP request timed out for ${url}` })
+  const resp = maybeResp.value
+  if (resp.status < 200 || resp.status >= 300) throw new CdpFetchFailed({ message: `CDP endpoint returned HTTP ${resp.status}` })
+  return try Effect.mapError(resp.json, (err) => new CdpFetchFailed({ message: err instanceof Error ? err.message : String(err) }))
+}
+
 export async function getDiscordDesktopCdpStatus(env: Readonly<Record<string, string | undefined>> = {}): Promise<DiscordDesktopCdpStatus> {
   if (env.ELIZA_DISCORD_DESKTOP_CDP_DISABLE === "1" || env.ELIZA_DISCORD_DESKTOP_CDP_DISABLE === "true") {
     return { enabled: false, reachable: false, reason: "Desktop CDP disabled by ELIZA_DISCORD_DESKTOP_CDP_DISABLE." }
   }
-  const endpoint = env.ELIZA_DISCORD_CDP_URL?.trim()
+  const endpoint = resolveCdpEndpoint(env)
   if (!endpoint) {
     return { enabled: false, reachable: false, reason: "ELIZA_DISCORD_CDP_URL is not configured." }
   }
-  return { enabled: true, reachable: false, endpoint, reason: "No live desktop CDP session attached." }
+  const probe = await Effect.runPromise(Effect.result(fetchCdpJson(`${endpoint}/json/version`)))
+  if (probe._tag !== "Success") {
+    return { enabled: true, reachable: false, endpoint, reason: probe.failure.message }
+  }
+  return { enabled: true, reachable: true, endpoint }
 }
 
 export async function relaunchDiscordDesktopForCdp(env: Readonly<Record<string, string | undefined>> = {}): Promise<DiscordDesktopCdpStatus> {
@@ -756,12 +1044,35 @@ export async function sendDiscordViaDesktopCdp(args: {
   readonly channelId: string
   readonly text: string
   readonly env?: Readonly<Record<string, string | undefined>>
-}): Promise<{ readonly ok: boolean; readonly error?: string }> {
+}): Promise<{ readonly ok: boolean; readonly targetId?: string; readonly error?: string }> {
+  if (!isValidSnowflake(args.channelId) || args.text.trim() === "") {
+    return { ok: false, error: "Valid Discord snowflake channelId and non-empty text are required." }
+  }
   const status = await getDiscordDesktopCdpStatus(args.env)
-  if (!status.enabled || !status.reachable) {
+  if (!status.enabled || !status.reachable || status.endpoint === undefined) {
     return { ok: false, error: status.reason ?? "Discord desktop CDP is unavailable." }
   }
-  return { ok: true }
+  const targetsRes = await Effect.runPromise(Effect.result(fetchCdpJson(`${status.endpoint}/json/list`)))
+  if (targetsRes._tag !== "Success" || !Array.isArray(targetsRes.success)) {
+    return { ok: false, error: "Failed to enumerate Discord desktop CDP targets." }
+  }
+  const discordTarget = targetsRes.success.find(
+    (entry): entry is Record<string, unknown> =>
+      typeof entry === "object"
+      && entry !== null
+      && typeof (entry as Record<string, unknown>).url === "string"
+      && String((entry as Record<string, unknown>).url).includes("discord.com"),
+  )
+  if (discordTarget === undefined || typeof discordTarget.id !== "string") {
+    return { ok: false, error: "No Discord web target is open in the desktop CDP session." }
+  }
+  const dispatchRes = await Effect.runPromise(
+    Effect.result(fetchCdpJson(`${status.endpoint}/eliza/send`, "POST", { targetId: discordTarget.id, channelId: args.channelId, text: args.text })),
+  )
+  if (dispatchRes._tag !== "Success") {
+    return { ok: false, error: dispatchRes.failure.message }
+  }
+  return { ok: true, targetId: discordTarget.id }
 }
 
 export interface DiscordUserAccountScraper {
@@ -775,7 +1086,20 @@ export interface DiscordUserAccountScraper {
   readonly captureDelivery: (args: { readonly tabId: string }) => Promise<DiscordMessageSearchResult[]>
   readonly desktopCdpStatus: () => Promise<DiscordDesktopCdpStatus>
   readonly relaunchDesktopForCdp: () => Promise<DiscordDesktopCdpStatus>
-  readonly sendViaDesktopCdp: (args: { readonly channelId: string; readonly text: string }) => Promise<{ readonly ok: boolean; readonly error?: string }>
+  readonly sendViaDesktopCdp: (args: { readonly channelId: string; readonly text: string }) => Promise<{ readonly ok: boolean; readonly targetId?: string; readonly error?: string }>
+}
+
+interface WorkspaceBridgeLike {
+  openTab(input: { readonly url: string; readonly partition?: string }): { readonly id: string; readonly url: string } | undefined
+  getTab(id: string): { readonly id: string; readonly url: string; readonly snapshotText: string } | undefined
+  navigateTab(id: string, url: string): { readonly id: string; readonly url: string } | undefined
+  closeTab(id: string): boolean
+}
+
+function isWorkspaceBridge(value: unknown): value is WorkspaceBridgeLike {
+  if (typeof value !== "object" || value === null) return false
+  const rec = value as Record<string, unknown>
+  return typeof rec.openTab === "function" && typeof rec.getTab === "function" && typeof rec.navigateTab === "function" && typeof rec.closeTab === "function"
 }
 
 export class DiscordUserAccountScraperImpl extends Service implements DiscordUserAccountScraper {
@@ -783,17 +1107,44 @@ export class DiscordUserAccountScraperImpl extends Service implements DiscordUse
   override capabilityDescription = "Drives a per-account Discord web app partition for DM probing, search, and delivery capture."
 
   private readonly openTabs = new Map<string, string>()
+  private readonly envOverrides: Readonly<Record<string, string | undefined>>
+
+  constructor(runtime?: IAgentRuntime, envOverrides: Readonly<Record<string, string | undefined>> = {}) {
+    super(runtime)
+    this.envOverrides = envOverrides
+  }
 
   static override async start(runtime: IAgentRuntime): Promise<DiscordUserAccountScraperImpl> {
     return new DiscordUserAccountScraperImpl(runtime)
   }
 
   override async stop(): Promise<void> {
+    const bridge = this.workspaceBridge()
+    if (bridge !== null) {
+      for (const tabId of this.openTabs.keys()) {
+        bridge.closeTab(tabId)
+      }
+    }
     this.openTabs.clear()
   }
 
-  isWorkspaceAvailable(env: Readonly<Record<string, string | undefined>> = {}): boolean {
-    return discordBrowserWorkspaceAvailable(env)
+  private workspaceBridge(): WorkspaceBridgeLike | null {
+    const raw = this.runtime?.getService("browser")
+    return isWorkspaceBridge(raw) ? raw : null
+  }
+
+  private effectiveEnv(): Readonly<Record<string, string | undefined>> {
+    const cdpUrl = this.runtime?.getSetting("ELIZA_DISCORD_CDP_URL")
+    const cdpPort = this.runtime?.getSetting("ELIZA_DISCORD_CDP_PORT")
+    return {
+      ...(typeof cdpUrl === "string" ? { ELIZA_DISCORD_CDP_URL: cdpUrl } : {}),
+      ...(typeof cdpPort === "string" ? { ELIZA_DISCORD_CDP_PORT: cdpPort } : {}),
+      ...this.envOverrides,
+    }
+  }
+
+  isWorkspaceAvailable(env: Readonly<Record<string, string | undefined>> = this.effectiveEnv()): boolean {
+    return this.workspaceBridge() !== null || discordBrowserWorkspaceAvailable(env)
   }
 
   partitionFor(accountId?: string): string {
@@ -801,6 +1152,19 @@ export class DiscordUserAccountScraperImpl extends Service implements DiscordUse
   }
 
   async ensureTab(args: { readonly accountId?: string; readonly existingTabId?: string | null }): Promise<{ readonly tabId: string; readonly url: string }> {
+    const bridge = this.workspaceBridge()
+    if (bridge !== null) {
+      const existing = args.existingTabId?.trim() ? bridge.getTab(args.existingTabId.trim()) : undefined
+      if (existing !== undefined) {
+        this.openTabs.set(existing.id, existing.url)
+        return { tabId: existing.id, url: existing.url }
+      }
+      const opened = bridge.openTab({ url: DISCORD_APP_URL, partition: this.partitionFor(args.accountId) })
+      if (opened !== undefined) {
+        this.openTabs.set(opened.id, opened.url)
+        return { tabId: opened.id, url: opened.url }
+      }
+    }
     const tabId = args.existingTabId?.trim() || `discord-tab:${normalizeAccountId(args.accountId)}`
     const url = this.openTabs.get(tabId) ?? DISCORD_APP_URL
     this.openTabs.set(tabId, url)
@@ -808,35 +1172,85 @@ export class DiscordUserAccountScraperImpl extends Service implements DiscordUse
   }
 
   async navigateTabHome(tabId: string): Promise<void> {
+    this.workspaceBridge()?.navigateTab(tabId, DISCORD_APP_URL)
     this.openTabs.set(tabId, DISCORD_APP_URL)
   }
 
   async closeTab(tabId: string): Promise<void> {
+    this.workspaceBridge()?.closeTab(tabId)
     this.openTabs.delete(tabId)
   }
 
   async probeTab(tabId: string): Promise<DiscordTabProbe> {
-    const url = this.openTabs.get(tabId) ?? DISCORD_APP_URL
-    return { tabId, url, state: "unknown", inbox: emptyDiscordDmInboxProbe() }
+    const bridgeTab = this.workspaceBridge()?.getTab(tabId)
+    const url = bridgeTab?.url ?? this.openTabs.get(tabId) ?? DISCORD_APP_URL
+    const runtime = this.runtime
+    if (runtime !== undefined) {
+      const triage = getDiscordTriageService(runtime)
+      if (triage !== null) {
+        const rooms = await triage.listConnectorRooms({ runtime, source: "discord" })
+        const previews: DiscordVisibleDmPreview[] = rooms
+          .filter((room) => typeof room.target.channelId === "string" && room.target.channelId.length > 0)
+          .map((room) => ({ channelId: room.target.channelId!, label: room.label ?? room.target.channelId! }))
+        if (previews.length > 0) {
+          return { tabId, url, state: "authenticated", inbox: { authenticated: true, previews } }
+        }
+      }
+    }
+    if (bridgeTab !== undefined && bridgeTab.snapshotText.length > 0) {
+      const links = Array.from(bridgeTab.snapshotText.matchAll(/\/channels\/@me\/(\d{15,20})/g)).map((m) => ({ href: m[0], text: m[1] ?? "" }))
+      return probeDiscordCapturedPage(tabId, { url, hasLoginForm: /login/i.test(url), dmLinks: links })
+    }
+    return { tabId, url, state: url.includes("/login") ? "login_required" : "unknown", inbox: emptyDiscordDmInboxProbe() }
   }
 
-  async searchMessages(_args: { readonly tabId: string; readonly query: string; readonly channelId?: string }): Promise<DiscordMessageSearchResult[]> {
-    return []
+  async searchMessages(args: { readonly tabId: string; readonly query: string; readonly channelId?: string }): Promise<DiscordMessageSearchResult[]> {
+    const needle = args.query.trim().toLowerCase()
+    const runtime = this.runtime
+    const results: DiscordMessageSearchResult[] = []
+    if (runtime !== undefined) {
+      const triage = getDiscordTriageService(runtime)
+      if (triage !== null) {
+        const context: MessageConnectorQueryContext = { runtime, source: "discord" }
+        const rooms: readonly MessageConnectorTarget[] = args.channelId
+          ? [{ target: { source: "discord", channelId: args.channelId } }]
+          : await triage.listConnectorRooms(context)
+        for (const room of rooms) {
+          const chId = room.target.channelId
+          if (!chId) continue
+          const mems = await triage.fetchConnectorMessages(context, { channelId: chId, limit: 50 })
+          for (const mem of mems) {
+            const ref = mapDiscordMemoryToRef(mem)
+            if (ref === null) continue
+            if (needle === "" || ref.text.toLowerCase().includes(needle)) {
+              results.push({
+                channelId: ref.channelId,
+                messageId: ref.externalId,
+                author: ref.fromName ?? ref.fromId,
+                text: ref.text,
+                timestamp: new Date(ref.timestampMs).toISOString(),
+              })
+            }
+          }
+        }
+      }
+    }
+    return results
   }
 
-  async captureDelivery(_args: { readonly tabId: string }): Promise<DiscordMessageSearchResult[]> {
-    return []
+  async captureDelivery(args: { readonly tabId: string }): Promise<DiscordMessageSearchResult[]> {
+    return this.searchMessages({ tabId: args.tabId, query: "" })
   }
 
   desktopCdpStatus(): Promise<DiscordDesktopCdpStatus> {
-    return getDiscordDesktopCdpStatus()
+    return getDiscordDesktopCdpStatus(this.effectiveEnv())
   }
 
   relaunchDesktopForCdp(): Promise<DiscordDesktopCdpStatus> {
-    return relaunchDiscordDesktopForCdp()
+    return relaunchDiscordDesktopForCdp(this.effectiveEnv())
   }
 
-  sendViaDesktopCdp(args: { readonly channelId: string; readonly text: string }): Promise<{ readonly ok: boolean; readonly error?: string }> {
-    return sendDiscordViaDesktopCdp(args)
+  sendViaDesktopCdp(args: { readonly channelId: string; readonly text: string }): Promise<{ readonly ok: boolean; readonly targetId?: string; readonly error?: string }> {
+    return sendDiscordViaDesktopCdp({ ...args, env: this.effectiveEnv() })
   }
 }

@@ -51,29 +51,50 @@ const BlockResult = Schema.Struct({
 
 export error AppBlockSelectionRefused
 
-export interface AppBlockerSession {
+export interface AppBlockerController {
   readonly state: () => AppBlockSessionState
-  readonly start: (granted: boolean, selectedCount: number, nowMs: number, deadlineMs: number) => boolean
-  readonly stop: () => boolean
-  readonly expire: (nowMs: number) => boolean
+  readonly startBlock: (
+    options: Parameters<AppBlockerPlugin["blockApps"]>[0],
+    nowMs?: number,
+  ) => Promise<boolean>
+  readonly stopBlock: () => Promise<boolean>
+  readonly expireIfDue: (nowMs: number) => Promise<boolean>
 }
 
-export function createAppBlockerSession(): AppBlockerSession {
+export function createAppBlockerController(port: AppBlockerPlugin = AppBlocker): AppBlockerController {
   let current: AppBlockSessionState = initialSession
   return {
     state: () => current,
-    start(granted, selectedCount, nowMs, deadlineMs) {
+    async startBlock(options, nowMs = Date.now()) {
+      const status = await port.getStatus()
+      const granted = status.permissionStatus === "granted" && status.capabilities.canBlockApps
+      const installedIds = [...new Set(options.packageNames ?? [])].filter((value) => value.trim() !== "")
+      const pickedTokens = [...new Set(options.appTokens ?? [])].filter((value) => value.trim() !== "")
+      const selectedCount = installedIds.length + pickedTokens.length
+      const durationMs = options.durationMinutes == null ? 0 : Math.round(options.durationMinutes * 60000)
+      if (options.durationMinutes != null && (!Number.isSafeInteger(durationMs) || durationMs <= 0)) return false
+      const deadlineMs = durationMs === 0 ? 0 : nowMs + durationMs
       if (!canStartAppBlockSession(current, granted, selectedCount, nowMs, deadlineMs)) return false
+      const res = await port.blockApps({
+        packageNames: installedIds,
+        appTokens: pickedTokens,
+        durationMinutes: options.durationMinutes ?? null,
+      })
+      if (!res.success) return false
       current = startAppBlockSession(current, granted, selectedCount, nowMs, deadlineMs)
       return true
     },
-    stop() {
+    async stopBlock() {
       if (!canStopAppBlockSession(current)) return false
+      const res = await port.unblockApps()
+      if (!res.success) return false
       current = stopAppBlockSession(current)
       return true
     },
-    expire(nowMs) {
+    async expireIfDue(nowMs) {
       if (!canExpireAppBlockSession(current, nowMs)) return false
+      const res = await port.unblockApps()
+      if (!res.success) return false
       current = expireAppBlockSession(current, nowMs)
       return true
     },

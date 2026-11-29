@@ -1,10 +1,18 @@
 // spec/os/android/reminderAlarms.md, "Story: Finish or put off a reminder without losing track of it"; spec/os/android/reminderAlarms.md, "A snoozed reminder returns ten minutes after the tap"; spec/os/android/reminderAlarms.md, "Done moves a repeating reminder to its first repeat whose alert is still ahead, and counts the dates it skipped"; spec/os/android/reminderAlarms.md, "A reminder keeps its newest 32 finished occurrences"
+import {
+  historyLimit,
+  keepHistory,
+  reminderDecision,
+  skippedDates as specSkippedDates,
+  snoozeMillis,
+  snoozedUntil,
+} from "../../gen/os__android__reminderAlarms.effect.vibe"
 import type { AndroidReminderRecurrence } from "./definitions/reminders.ts"
 
 export type ReminderRecurrence = AndroidReminderRecurrence
 
-export const REMINDER_SNOOZE_MS = 600_000
-export const REMINDER_HISTORY_LIMIT = 32
+export const REMINDER_SNOOZE_MS = snoozeMillis
+export const REMINDER_HISTORY_LIMIT = historyLimit
 
 const DAY = 86_400_000
 const MINUTE = 60_000
@@ -14,8 +22,34 @@ module errors {
   export function raise(message: string): never {
     throw new Error(message)
   }
+
+  /** @throws {never} */
+  export function tryZoneClock(zone: string): ((instant: number) => number) | undefined {
+    try {
+      const formatter = new Intl.DateTimeFormat("en-GB", {
+        timeZone: zone,
+        calendar: "iso8601",
+        numberingSystem: "latn",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      })
+      return (instant) => {
+        const parts = Object.fromEntries(formatter.formatToParts(instant).map((part) => [part.type, part.value]))
+        return Date.parse(
+          `${String(parts.year).padStart(4, "0")}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}Z`,
+        )
+      }
+    } catch {
+      return undefined
+    }
+  }
 }
-import { raise } from errors
+import { raise, tryZoneClock } from errors
 
 function civil(date: string, time: string): number {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) {
@@ -26,27 +60,6 @@ function civil(date: string, time: string): number {
     return raise("Invalid reminder date or time.")
   }
   return value
-}
-
-function zoneClock(zone: string): (instant: number) => number {
-  const formatter = new Intl.DateTimeFormat("en-GB", {
-    timeZone: zone,
-    calendar: "iso8601",
-    numberingSystem: "latn",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  })
-  return (instant) => {
-    const parts = Object.fromEntries(formatter.formatToParts(instant).map((part) => [part.type, part.value]))
-    return Date.parse(
-      `${String(parts.year).padStart(4, "0")}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}Z`,
-    )
-  }
 }
 
 function resolveWall(wall: number, local: (instant: number) => number, allowGap: boolean): number {
@@ -77,9 +90,9 @@ function validateRule(rule: ReminderRecurrence): { readonly wall: number; readon
   ) {
     return raise("Invalid reminder repeat rule.")
   }
-  const clockAttempt = Effect.runSync(Effect.result(Effect.try(() => zoneClock(rule.zone))))
-  if (clockAttempt._tag !== "Success") return raise("Invalid reminder repeat rule.")
-  return { wall: civil(rule.date, rule.time), local: clockAttempt.success }
+  const local = tryZoneClock(rule.zone)
+  if (local === undefined) return raise("Invalid reminder repeat rule.")
+  return { wall: civil(rule.date, rule.time), local }
 }
 
 function isWeekend(day: number): boolean {
@@ -110,7 +123,7 @@ export function nextReminderOccurrence(rule: ReminderRecurrence, now: number): R
   const { wall, local } = validateRule(rule)
   if (!Number.isSafeInteger(now)) return raise("Invalid reminder clock.")
   let day = wall
-  let skippedDates = 0
+  let passedRepeats = 0
   for (let count = 0; count < MAX_REPEAT_STEPS; count++) {
     day += (rule.rule === "weekly" ? 7 : 1) * DAY
     if (rule.rule === "weekdays") {
@@ -123,10 +136,10 @@ export function nextReminderOccurrence(rule: ReminderRecurrence, now: number): R
         dueAt,
         at,
         date: new Date(day).toISOString().slice(0, 10),
-        skippedDates,
+        skippedDates: specSkippedDates(passedRepeats),
       }
     }
-    skippedDates += 1
+    passedRepeats += 1
   }
   return raise("Reminder schedule is too old. Review its date.")
 }
@@ -161,32 +174,46 @@ export interface ReminderDecisionHost {
 
 export type ReminderDecisionStatus = "completed" | "pending" | "scheduled" | "permission-denied"
 
-function assertDecidable(row: ReminderOccurrenceRow, host: ReminderDecisionHost): void {
+function assertActiveClock(row: ReminderOccurrenceRow, host: ReminderDecisionHost): void {
   if (!Number.isSafeInteger(host.now)) raise("Invalid reminder clock.")
-  if (row.undated) raise("Change undated to-dos from the to-do list.")
   if (row.status === "completed" || row.status === "cancelled") {
     raise("Reminder is no longer active.")
   }
 }
 
-export function completeReminderOccurrence(row: ReminderOccurrenceRow, host: ReminderDecisionHost): ReminderDecisionStatus {
-  assertDecidable(row, host)
-  const next = row.recurrence !== undefined ? nextReminderOccurrence(row.recurrence, host.now) : undefined
-  const occurrenceId = row.occurrenceId
-  if (typeof occurrenceId !== "string" || occurrenceId === "") {
-    return raise("Select the current reminder occurrence.")
+function tappedOf(row: ReminderOccurrenceRow, occurrenceCurrent: boolean) {
+  return {
+    occurrenceCurrent,
+    undated: Boolean(row.undated),
+    alerts: row.alertMinutes !== null,
+    scheduled: row.status === "scheduled",
+    snoozed: row.snoozedAt !== undefined,
+    repeats: row.recurrence !== undefined,
   }
-  row.history = [
-    ...(row.history ?? []),
-    {
-      occurrenceId,
-      dueAt: row.dueAt ?? row.at,
-      completedAt: host.now,
-      skippedDates: next?.skippedDates ?? 0,
-    },
-  ].slice(-REMINDER_HISTORY_LIMIT)
+}
+
+export function completeReminderOccurrence(row: ReminderOccurrenceRow, host: ReminderDecisionHost): ReminderDecisionStatus {
+  assertActiveClock(row, host)
+  const occurrenceId = row.occurrenceId
+  const occurrenceCurrent = typeof occurrenceId === "string" && occurrenceId !== ""
+  const decision = reminderDecision("ChoseDone", tappedOf(row, occurrenceCurrent))
+  if (decision === "DecisionRefused") return raise("Change undated to-dos from the to-do list.")
+  if (decision === "DecisionStale" || !occurrenceCurrent) return raise("Select the current reminder occurrence.")
+  const next = decision === "DecisionAdvanced" && row.recurrence !== undefined
+    ? nextReminderOccurrence(row.recurrence, host.now)
+    : undefined
+  const previous = row.history ?? []
+  const nextEntry: ReminderOccurrenceHistoryEntry = {
+    occurrenceId,
+    dueAt: row.dueAt ?? row.at,
+    completedAt: host.now,
+    skippedDates: next?.skippedDates ?? 0,
+  }
+  const combined = [...previous, nextEntry]
+  const kept = keepHistory(previous.map((_, index) => index), previous.length)
+  row.history = combined.slice(-kept.length)
   delete row.legacyAlarm
-  if (next !== undefined && row.recurrence !== undefined) {
+  if (decision === "DecisionAdvanced" && next !== undefined && row.recurrence !== undefined) {
     delete row.snoozedAt
     delete row.postedAt
     row.recurrence = { ...row.recurrence, date: next.date }
@@ -206,14 +233,19 @@ export function snoozeReminderOccurrence(
   row: ReminderOccurrenceRow,
   host: ReminderDecisionHost,
 ): Exclude<ReminderDecisionStatus, "completed" | "pending"> | "unchanged" {
-  assertDecidable(row, host)
-  if (row.alertMinutes === null) {
-    return raise("No-alert reminders cannot be snoozed. Edit the alert first.")
+  assertActiveClock(row, host)
+  const decision = reminderDecision("ChoseSnooze", tappedOf(row, true))
+  if (decision === "DecisionRefused") {
+    return raise(
+      row.undated
+        ? "Change undated to-dos from the to-do list."
+        : "No-alert reminders cannot be snoozed. Edit the alert first.",
+    )
   }
-  if (row.status === "scheduled" && row.snoozedAt !== undefined) {
+  if (decision === "DecisionUnchanged") {
     return "unchanged"
   }
-  row.at = host.now + REMINDER_SNOOZE_MS
+  row.at = snoozedUntil(host.now)
   row.snoozedAt = host.now
   delete row.legacyAlarm
   row.status = host.alertStatus

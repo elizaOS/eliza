@@ -39,24 +39,34 @@ const ScheduleResult = Schema.Struct({
 
 export error InvalidWakeDelay { delaySeconds: number }
 
-export interface ElizaTaskScheduleSession {
+export interface ElizaTasksScheduler {
   readonly state: () => TaskSchedule
-  readonly scheduleNext: (nowMs: number, delayMs: number, platformAccepted: boolean, alsoProcessing: boolean) => boolean
-  readonly cancelWakes: () => boolean
+  readonly scheduleNext: (
+    options?: Parameters<ElizaTasksPlugin["scheduleNext"]>[0],
+    nowMs?: number,
+  ) => Promise<boolean>
+  readonly cancelAll: () => Promise<boolean>
   readonly recordWake: (kind: WakeKind, nowMs: number, remotePushEnabled: boolean) => boolean
 }
 
-export function createElizaTaskScheduleSession(): ElizaTaskScheduleSession {
+export function createElizaTasksScheduler(port: ElizaTasksPlugin = ElizaTasks): ElizaTasksScheduler {
   let current: TaskSchedule = initial
   return {
     state: () => current,
-    scheduleNext(nowMs, delayMs, platformAccepted, alsoProcessing) {
-      if (!canScheduleNext(current, nowMs, delayMs, platformAccepted)) return false
-      current = scheduleNext(current, nowMs, delayMs, platformAccepted, alsoProcessing)
+    async scheduleNext(options, nowMs = Date.now()) {
+      const delaySec = options?.earliestBeginSec ?? 30
+      const delayMs = Math.round(delaySec * 1000)
+      if (!Number.isSafeInteger(nowMs) || !Number.isSafeInteger(delayMs) || !canScheduleNext(current, nowMs, delayMs, true)) {
+        return false
+      }
+      const res = await port.scheduleNext(options)
+      if (!canScheduleNext(current, nowMs, delayMs, res.scheduled)) return false
+      current = scheduleNext(current, nowMs, delayMs, res.scheduled, options?.alsoProcessing === true)
       return true
     },
-    cancelWakes() {
+    async cancelAll() {
       if (!canCancelWakes(current)) return false
+      await port.cancelAll()
       current = cancelWakes(current)
       return true
     },

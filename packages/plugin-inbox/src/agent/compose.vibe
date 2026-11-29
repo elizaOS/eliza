@@ -2,6 +2,7 @@
 import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type Memory } from "@elizaos/core"
 import { composeAnswer } from "../../gen/inbox__handoff.effect.vibe"
 import { canonicalUuid } from "@elizaos/plugin-inbox-client"
+import { asRecord } from "../triage/helpers.vibe"
 
 export const inboxComposeActionName = "INBOX_COMPOSE_EMAIL"
 
@@ -19,7 +20,7 @@ const address = /^[^\s@]{1,64}@[^\s@]{1,189}$/
 
 function given(options: unknown): Readonly<Record<string, unknown>> {
   const raw = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : undefined
-  return typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : {}
+  return asRecord(raw)
 }
 
 const named = (value: unknown) => Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== "" && value !== false

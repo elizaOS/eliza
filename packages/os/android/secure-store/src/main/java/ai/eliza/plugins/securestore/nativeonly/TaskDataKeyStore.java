@@ -295,7 +295,7 @@ public final class TaskDataKeyStore {
   public static final class Key implements AutoCloseable {
     public final String id;
     private byte[] bytes;
-    private Key(String id, byte[] bytes) { this.id = id; this.bytes = bytes; }
+    Key(String id, byte[] bytes) { this.id = id; this.bytes = bytes; }
     public synchronized byte[] copyBytes() {
       if (bytes == null) throw new IllegalStateException("Task key is closed");
       return bytes.clone();

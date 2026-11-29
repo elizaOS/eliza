@@ -43,6 +43,165 @@ export interface NativeContactsPort {
 
 export type ContactsFailure = "bridge_unavailable" | "native_error" | "permission" | null
 
+module node {
+  import { execFile } from "node:child_process"
+  import { promisify } from "node:util"
+
+  const execFileAsync = promisify(execFile)
+
+  export const isDarwinPlatform = (): boolean => process.platform === "darwin"
+
+  export class ContactsPermissionError extends Error {
+    override readonly name = "ContactsPermissionError"
+    readonly code = "CONTACTS_PERMISSION_DENIED" as const
+    constructor(message: string) {
+      super(message)
+    }
+  }
+
+  const JXA_PREAMBLE = [
+    'ObjC.import("Contacts");',
+    'ObjC.import("Foundation");',
+    "function checkAuth() {",
+    "  var status = $.CNContactStore.authorizationStatusForEntityType($.CNEntityTypeContacts);",
+    '  if (status !== 3) { throw new Error("CONTACTS_PERMISSION_DENIED:" + status); }',
+    "  return $.CNContactStore.alloc.init;",
+    "}",
+    "function unwrapStr(v) { return v && !v.isNil() ? ObjC.unwrap(v) : null; }",
+    "function contactToObj(c) {",
+    "  var phones = [];",
+    "  var pArr = c.phoneNumbers;",
+    "  for (var i = 0; i < pArr.count; i++) {",
+    "    var item = pArr.objectAtIndex(i);",
+    "    var val = unwrapStr(item.value.stringValue);",
+    "    if (val) phones.push({ label: unwrapStr(item.label), value: val });",
+    "  }",
+    "  var emails = [];",
+    "  var eArr = c.emailAddresses;",
+    "  for (var j = 0; j < eArr.count; j++) {",
+    "    var eItem = eArr.objectAtIndex(j);",
+    "    var eVal = unwrapStr(eItem.value);",
+    "    if (eVal) emails.push({ label: unwrapStr(eItem.label), value: eVal });",
+    "  }",
+    "  var first = unwrapStr(c.givenName) || null;",
+    "  var last = unwrapStr(c.familyName) || null;",
+    "  var org = unwrapStr(c.organizationName) || null;",
+    '  var name = [first, last].filter(Boolean).join(" ") || org || "";',
+    "  return { id: unwrapStr(c.identifier) || \"\", name: name, firstName: first, lastName: last, phones: phones, emails: emails };",
+    "}",
+  ].join("\n")
+
+  const JXA_LIST = [
+    JXA_PREAMBLE,
+    "function run() {",
+    "  var store = checkAuth();",
+    "  var keys = $([$.CNContactIdentifierKey, $.CNContactGivenNameKey, $.CNContactFamilyNameKey, $.CNContactOrganizationNameKey, $.CNContactPhoneNumbersKey, $.CNContactEmailAddressesKey]);",
+    "  var req = $.CNContactFetchRequest.alloc.initWithKeysToFetch(keys);",
+    "  var out = [];",
+    "  var err = $();",
+    "  var ok = store.enumerateContactsWithFetchRequestErrorUsingBlock(req, err, function(c) { out.push(contactToObj(c)); });",
+    '  if (!ok) { throw new Error("CONTACTS_ENUMERATE_FAILED"); }',
+    "  return JSON.stringify(out);",
+    "}",
+  ].join("\n")
+
+  const JXA_ADD = [
+    JXA_PREAMBLE,
+    "function run(argv) {",
+    "  var store = checkAuth();",
+    "  var input = JSON.parse(argv[0] || \"{}\");",
+    "  var c = $.CNMutableContact.alloc.init;",
+    "  if (input.firstName) c.givenName = $(input.firstName);",
+    "  if (input.lastName) c.familyName = $(input.lastName);",
+    "  if (Array.isArray(input.phones)) {",
+    "    var pList = [];",
+    "    for (var i = 0; i < input.phones.length; i++) {",
+    "      var p = input.phones[i];",
+    "      pList.push($.CNLabeledValue.labeledValueWithLabelValue($(p.label || $.CNLabelPhoneNumberMobile), $.CNPhoneNumber.phoneNumberWithStringValue($(p.value))));",
+    "    }",
+    "    c.phoneNumbers = $(pList);",
+    "  }",
+    "  if (Array.isArray(input.emails)) {",
+    "    var eList = [];",
+    "    for (var j = 0; j < input.emails.length; j++) {",
+    "      var e = input.emails[j];",
+    "      eList.push($.CNLabeledValue.labeledValueWithLabelValue($(e.label || $.CNLabelHome), $(e.value)));",
+    "    }",
+    "    c.emailAddresses = $(eList);",
+    "  }",
+    "  var saveReq = $.CNSaveRequest.alloc.init;",
+    "  saveReq.addContactToContainerWithIdentifier(c, $());",
+    "  var err = $();",
+    "  if (!store.executeSaveRequestError(saveReq, err)) return JSON.stringify({ id: null });",
+    "  return JSON.stringify({ id: unwrapStr(c.identifier) });",
+    "}",
+  ].join("\n")
+
+  const JXA_UPDATE = [
+    JXA_PREAMBLE,
+    "function run(argv) {",
+    "  var store = checkAuth();",
+    "  var payload = JSON.parse(argv[0] || \"{}\");",
+    "  var keys = $([$.CNContactIdentifierKey, $.CNContactGivenNameKey, $.CNContactFamilyNameKey, $.CNContactPhoneNumbersKey, $.CNContactEmailAddressesKey]);",
+    "  var err = $();",
+    "  var found = store.unifiedContactWithIdentifierKeysToFetchError($(payload.personId), keys, err);",
+    "  if (!found || found.isNil()) return JSON.stringify({ ok: false });",
+    "  var c = found.mutableCopy;",
+    "  var patch = payload.patch || {};",
+    "  if (patch.firstName !== undefined) c.givenName = $(patch.firstName || \"\");",
+    "  if (patch.lastName !== undefined) c.familyName = $(patch.lastName || \"\");",
+    "  var saveReq = $.CNSaveRequest.alloc.init;",
+    "  saveReq.updateContact(c);",
+    "  var saveErr = $();",
+    "  return JSON.stringify({ ok: Boolean(store.executeSaveRequestError(saveReq, saveErr)) });",
+    "}",
+  ].join("\n")
+
+  const JXA_DELETE = [
+    JXA_PREAMBLE,
+    "function run(argv) {",
+    "  var store = checkAuth();",
+    "  var payload = JSON.parse(argv[0] || \"{}\");",
+    "  var keys = $([$.CNContactIdentifierKey]);",
+    "  var err = $();",
+    "  var found = store.unifiedContactWithIdentifierKeysToFetchError($(payload.personId), keys, err);",
+    "  if (!found || found.isNil()) return JSON.stringify({ ok: false });",
+    "  var saveReq = $.CNSaveRequest.alloc.init;",
+    "  saveReq.deleteContact(found.mutableCopy);",
+    "  var saveErr = $();",
+    "  return JSON.stringify({ ok: Boolean(store.executeSaveRequestError(saveReq, saveErr)) });",
+    "}",
+  ].join("\n")
+
+  export async function runJxaContacts(script: string, args: readonly string[] = []): Promise<string> {
+    try {
+      const result = await execFileAsync("/usr/bin/osascript", ["-l", "JavaScript", "-e", script, "--", ...args], {
+        timeout: 15_000,
+        maxBuffer: 8 * 1024 * 1024,
+      })
+      return result.stdout.trim()
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      const stderr =
+        typeof error === "object" && error !== null && "stderr" in error && typeof error.stderr === "string"
+          ? error.stderr
+          : ""
+      if (detail.includes("CONTACTS_PERMISSION_DENIED") || stderr.includes("CONTACTS_PERMISSION_DENIED")) {
+        throw new ContactsPermissionError("macOS Contacts permission is not granted")
+      }
+      throw error
+    }
+  }
+
+  export const jxaScripts = {
+    list: JXA_LIST,
+    add: JXA_ADD,
+    update: JXA_UPDATE,
+    delete: JXA_DELETE,
+  }
+}
+import { ContactsPermissionError, isDarwinPlatform, jxaScripts, runJxaContacts } from node
+
 let activePort: NativeContactsPort | null = null
 let lastContactsFailure: ContactsFailure = null
 
@@ -80,50 +239,117 @@ export function parseContactsOutput(raw: string): ContactsMap {
   return map
 }
 
+function fullContactsToMap(contacts: readonly FullContact[]): ContactsMap {
+  const map: ContactsMap = new Map()
+  for (const contact of contacts) {
+    if (!contact.name) continue
+    for (const phone of contact.phones) {
+      const normalized = normalizeContactHandle(phone.value)
+      if (normalized && !map.has(normalized)) map.set(normalized, { name: contact.name })
+    }
+    for (const email of contact.emails) {
+      const normalized = normalizeContactHandle(email.value)
+      if (normalized && !map.has(normalized)) map.set(normalized, { name: contact.name })
+    }
+  }
+  return map
+}
+
+export function createMacOsContactsPort(
+  runner?: (script: string, args?: readonly string[]) => Promise<string>,
+): NativeContactsPort {
+  const exec = (script: string, args: readonly string[] = []): Promise<string> =>
+    runner ? runner(script, args) : runJxaContacts(script, args)
+  return {
+    async loadContacts(): Promise<ContactsMap> {
+      const contacts = await this.listAllContacts()
+      return fullContactsToMap(contacts)
+    },
+    async listAllContacts(): Promise<FullContact[]> {
+      const raw = await exec(jxaScripts.list, [])
+      if (!raw) return []
+      const parsed = JSON.parse(raw) as unknown
+      return Array.isArray(parsed) ? (parsed as FullContact[]) : []
+    },
+    async addContact(input: NewContactInput): Promise<string | null> {
+      const raw = await exec(jxaScripts.add, [JSON.stringify(input)])
+      const parsed = raw ? (JSON.parse(raw) as { id?: string | null }) : {}
+      return typeof parsed.id === "string" && parsed.id.length > 0 ? parsed.id : null
+    },
+    async updateContact(personId: string, patch: ContactPatch): Promise<boolean> {
+      const raw = await exec(jxaScripts.update, [JSON.stringify({ personId, patch })])
+      const parsed = raw ? (JSON.parse(raw) as { ok?: boolean }) : {}
+      return parsed.ok === true
+    },
+    async deleteContact(personId: string): Promise<boolean> {
+      const raw = await exec(jxaScripts.delete, [JSON.stringify({ personId })])
+      const parsed = raw ? (JSON.parse(raw) as { ok?: boolean }) : {}
+      return parsed.ok === true
+    },
+  }
+}
+
+const defaultMacOsContactsPort: NativeContactsPort = createMacOsContactsPort()
+
+function resolveContactsPort(): NativeContactsPort | null {
+  if (activePort) return activePort
+  return isDarwinPlatform() ? defaultMacOsContactsPort : null
+}
+
+function classifyContactsError(error: unknown): ContactsFailure {
+  if (error instanceof ContactsPermissionError) return "permission"
+  const message = error instanceof Error ? error.message : String(error)
+  if (message.includes("CONTACTS_PERMISSION_DENIED")) return "permission"
+  return "native_error"
+}
+
 export async function loadContacts(): Promise<ContactsMap> {
-  if (!activePort) {
+  const port = resolveContactsPort()
+  if (!port) {
     lastContactsFailure = "bridge_unavailable"
     logger.debug("[imessage] Native Contacts bridge unavailable; using raw handles")
     return new Map()
   }
   try {
-    const map = await activePort.loadContacts()
+    const map = await port.loadContacts()
     lastContactsFailure = null
     return map
   } catch (error) {
-    lastContactsFailure = "native_error"
+    lastContactsFailure = classifyContactsError(error)
     logger.warn(`[imessage] loadContacts failed: ${error instanceof Error ? error.message : String(error)}`)
     return new Map()
   }
 }
 
 export async function listAllContacts(): Promise<FullContact[]> {
-  if (!activePort) {
+  const port = resolveContactsPort()
+  if (!port) {
     lastContactsFailure = "bridge_unavailable"
     return []
   }
   try {
-    const contacts = await activePort.listAllContacts()
+    const contacts = await port.listAllContacts()
     lastContactsFailure = null
     return contacts
   } catch (error) {
-    lastContactsFailure = "native_error"
+    lastContactsFailure = classifyContactsError(error)
     logger.warn(`[imessage] listAllContacts failed: ${error instanceof Error ? error.message : String(error)}`)
     return []
   }
 }
 
 export async function addContact(input: NewContactInput): Promise<string | null> {
-  if (!activePort) {
+  const port = resolveContactsPort()
+  if (!port) {
     lastContactsFailure = "bridge_unavailable"
     return null
   }
   try {
-    const id = await activePort.addContact(input)
+    const id = await port.addContact(input)
     lastContactsFailure = id ? null : "native_error"
     return id
   } catch (error) {
-    lastContactsFailure = "native_error"
+    lastContactsFailure = classifyContactsError(error)
     logger.warn(`[imessage] addContact failed: ${error instanceof Error ? error.message : String(error)}`)
     return null
   }
@@ -140,32 +366,34 @@ export async function updateContact(personId: string, patch: ContactPatch): Prom
   ) {
     return true
   }
-  if (!activePort) {
+  const port = resolveContactsPort()
+  if (!port) {
     lastContactsFailure = "bridge_unavailable"
     return false
   }
   try {
-    const ok = await activePort.updateContact(personId, patch)
+    const ok = await port.updateContact(personId, patch)
     lastContactsFailure = ok ? null : "native_error"
     return ok
   } catch (error) {
-    lastContactsFailure = "native_error"
+    lastContactsFailure = classifyContactsError(error)
     logger.warn(`[imessage] updateContact failed: ${error instanceof Error ? error.message : String(error)}`)
     return false
   }
 }
 
 export async function deleteContact(personId: string): Promise<boolean> {
-  if (!activePort) {
+  const port = resolveContactsPort()
+  if (!port) {
     lastContactsFailure = "bridge_unavailable"
     return false
   }
   try {
-    const ok = await activePort.deleteContact(personId)
+    const ok = await port.deleteContact(personId)
     lastContactsFailure = ok ? null : "native_error"
     return ok
   } catch (error) {
-    lastContactsFailure = "native_error"
+    lastContactsFailure = classifyContactsError(error)
     logger.warn(`[imessage] deleteContact failed: ${error instanceof Error ? error.message : String(error)}`)
     return false
   }

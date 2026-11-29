@@ -9,6 +9,7 @@ import {
   ScheduledTaskRunner,
   ScheduledTaskRunnerService,
   ScheduledTaskSqliteStore,
+  SchedulingMigrationService,
   buildDailyRoutinesPack,
   buildFallbackDefaultPack,
   buildPrShepherdScheduleInput,
@@ -25,18 +26,81 @@ import {
   scheduledTasksAction,
   scheduledTasksProvider,
   schedulingPlugin,
+  waitForScheduledTaskRunnerService,
   type GitHubPrShepherdService,
   type OrchestratorTaskSubmitter,
 } from "../src/index.vibe"
 
+module node {
+  import fs from "node:fs"
+  import os from "node:os"
+  import path from "node:path"
+  import { DatabaseSync } from "node:sqlite"
+
+  /** @throws {never} */
+  export function makeTempDir(): string {
+    return fs.mkdtempSync(path.join(os.tmpdir(), "eliza-scheduling-test-"))
+  }
+
+  /** @throws {never} */
+  export function removeTempDir(dir: string): void {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+
+  /** @throws {never} */
+  export function joinPath(dir: string, file: string): string {
+    return path.join(dir, file)
+  }
+
+  export function seedLegacyScheduledTasksTable(dbPath: string): void {
+    const db = new DatabaseSync(dbPath)
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS legacy_life_scheduled_tasks (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        priority TEXT NOT NULL,
+        channel_key TEXT NOT NULL,
+        prompt_instructions TEXT NOT NULL,
+        trigger_json TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `)
+    db.prepare(
+      `INSERT INTO legacy_life_scheduled_tasks
+       (id, owner_id, title, kind, priority, channel_key, prompt_instructions, trigger_json, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      "legacy-task-1",
+      "owner-legacy",
+      "Migrated standup",
+      "reminder",
+      "high",
+      "chat",
+      "Check status",
+      JSON.stringify({ kind: "manual" }),
+      "armed",
+      "2026-01-01T00:00:00Z",
+      "2026-01-01T00:00:00Z",
+    )
+    db.close()
+  }
+}
+import { joinPath, makeTempDir, removeTempDir, seedLegacyScheduledTasksTable } from node
+
 function createRuntime(
-  runnerService: ScheduledTaskRunnerService,
+  runnerService: ScheduledTaskRunnerService | null,
   extras: Record<string, unknown> = {},
+  settings: Record<string, string> = {},
 ): IAgentRuntime {
   return {
     agentId: "agent-sched-test",
     getService: (type: string) =>
       type === SCHEDULED_TASK_RUNNER_SERVICE_TYPE ? runnerService : (extras[type] ?? null),
+    getSetting: (key: string) => settings[key],
   } as unknown as IAgentRuntime
 }
 
@@ -50,13 +114,17 @@ function testMessage(ownerId: string): Memory {
 
 describe("plugin-scheduling end-to-end journeys", () => {
   it("runs SCHEDULED_TASKS action, provider, escalation policy, gates, event bridge, and after_task chaining on real SQLite", async () => {
-    const runner = new ScheduledTaskRunner({ agentId: "agent-sched-test" })
+    const runner = new ScheduledTaskRunner({ agentId: "agent-sched-test", dbPath: ":memory:" })
     const runnerService = new ScheduledTaskRunnerService(undefined, runner)
     const runtime = createRuntime(runnerService)
     const msg = testMessage("owner-1")
 
     assert.strictEqual(schedulingPlugin.name, "@elizaos/plugin-scheduling")
     assert.strictEqual(schedulingPlugin.routes.length, 8)
+    assert.ok(schedulingPlugin.schema && Object.keys(schedulingPlugin.schema).length >= 3)
+    assert.strictEqual(scheduledTasksProvider.cacheStable, false)
+    assert.strictEqual(scheduledTasksProvider.cacheScope, "turn")
+    assert.ok(scheduledTasksProvider.descriptionCompressed)
     assert.strictEqual(await scheduledTasksAction.validate(runtime, msg), true)
     assert.strictEqual(buildSchedulingRoutes().length, 8)
     assert.strictEqual(buildFallbackDefaultPack("owner-1").length, 2)
@@ -126,33 +194,60 @@ describe("plugin-scheduling end-to-end journeys", () => {
     await runnerService.stop()
   })
 
-  it("serves HTTP scheduled-tasks routes with multi-hop X-Forwarded-Proto and idempotent verb receipts", async () => {
-    const runner = new ScheduledTaskRunner({ agentId: "agent-http" })
+  it("serves real ElizaOS plugin route handlers with owner auth (401/403), X-Forwarded-Proto, and idempotent verb receipts", async () => {
+    const runner = new ScheduledTaskRunner({ agentId: "agent-http", dbPath: ":memory:" })
+    const runnerService = new ScheduledTaskRunnerService(undefined, runner)
+    const runtime = createRuntime(runnerService)
     const handler = makeScheduledTasksRouteHandler(async () => runner)
 
     assert.strictEqual(firstForwardedProto("https, http"), "https")
     assert.strictEqual(firstForwardedProto(["https", "http"]), "https")
     assert.strictEqual(firstForwardedProto(undefined), "http")
 
-    const created = await handler({
-      method: "POST",
-      url: "/api/lifeops/scheduled-tasks",
-      headers: { host: "agent.local", "x-forwarded-proto": "https, http" },
-      body: { ownerId: "owner-http", title: "Take vitamins", trigger: { kind: "manual" } },
+    const invokeRoute = async (
+      method: "GET" | "POST" | "PATCH" | "DELETE",
+      routePath: string,
+      url: string,
+      opts: { readonly headers?: Record<string, string>; readonly body?: Record<string, unknown> } = {},
+    ) => {
+      const route = schedulingPlugin.routes.find((r) => r.type === method && r.path === routePath)
+      assert.ok(route, `route ${method} ${routePath} missing`)
+      let status = 0
+      let payload: unknown
+      await route!.handler(
+        { method, url, headers: opts.headers, body: opts.body },
+        { status: (code) => ({ json: (b) => { status = code; payload = b } }) },
+        runtime,
+      )
+      return { status, body: payload as Record<string, unknown> }
+    }
+
+    const unauth = await invokeRoute("GET", "/api/lifeops/scheduled-tasks", "/api/lifeops/scheduled-tasks")
+    assert.strictEqual(unauth.status, 401)
+
+    const created = await invokeRoute("POST", "/api/lifeops/scheduled-tasks", "/api/lifeops/scheduled-tasks", {
+      headers: { host: "agent.local", "x-forwarded-proto": "https, http", "x-eliza-owner-id": "owner-http" },
+      body: { title: "Take vitamins", trigger: { kind: "manual" } },
     })
-    assert.strictEqual(created?.status, 201)
-    const id = (created!.body.task as { id: string }).id
+    assert.strictEqual(created.status, 201)
+    const id = (created.body.task as { id: string }).id
 
-    const fired = await handler({ method: "POST", url: `/api/lifeops/scheduled-tasks/${id}/fire` })
-    assert.strictEqual(fired?.status, 200)
+    const crossOwner = await invokeRoute("GET", "/api/lifeops/scheduled-tasks/:id", `/api/lifeops/scheduled-tasks/${id}`, {
+      headers: { "x-eliza-owner-id": "other-owner" },
+    })
+    assert.strictEqual(crossOwner.status, 403)
 
-    const firstComplete = await handler({
-      method: "POST",
-      url: `/api/lifeops/scheduled-tasks/${id}/complete`,
+    const fired = await invokeRoute("POST", "/api/lifeops/scheduled-tasks/:id/fire", `/api/lifeops/scheduled-tasks/${id}/fire`, {
+      headers: { "x-eliza-owner-id": "owner-http" },
+    })
+    assert.strictEqual(fired.status, 200)
+
+    const firstComplete = await invokeRoute("POST", "/api/lifeops/scheduled-tasks/:id/:verb", `/api/lifeops/scheduled-tasks/${id}/complete`, {
+      headers: { "x-eliza-owner-id": "owner-http" },
       body: { receiptKey: "rcpt-1" },
     })
-    assert.strictEqual(firstComplete?.status, 200)
-    assert.strictEqual((firstComplete!.body as { replayed: boolean }).replayed, false)
+    assert.strictEqual(firstComplete.status, 200)
+    assert.strictEqual((firstComplete.body as { replayed: boolean }).replayed, false)
 
     const replayComplete = await handler({
       method: "POST",
@@ -162,10 +257,73 @@ describe("plugin-scheduling end-to-end journeys", () => {
     assert.strictEqual(replayComplete?.status, 200)
     assert.strictEqual((replayComplete!.body as { replayed: boolean }).replayed, true)
 
-    const logRes = await handler({ method: "GET", url: `/api/lifeops/scheduled-tasks/${id}/log` })
-    assert.strictEqual(logRes?.status, 200)
-    assert.ok(((logRes!.body.log as unknown[]) ?? []).length >= 3)
-    runner.store.close()
+    const logRes = await invokeRoute("GET", "/api/lifeops/scheduled-tasks/:id/log", `/api/lifeops/scheduled-tasks/${id}/log`, {
+      headers: { "x-eliza-owner-id": "owner-http" },
+    })
+    assert.strictEqual(logRes.status, 200)
+    assert.ok(((logRes.body.log as unknown[]) ?? []).length >= 3)
+    await runnerService.stop()
+  })
+
+  it("persists durably across restart, runs periodic Effect tick loop, migrates legacy rows, and polls waitForScheduledTaskRunnerService", async () => {
+    const tmpDir = makeTempDir()
+    const dbPath = joinPath(tmpDir, "scheduling.sqlite")
+    const legacyDbPath = joinPath(tmpDir, "legacy.sqlite")
+    try {
+      seedLegacyScheduledTasksTable(legacyDbPath)
+      const settings = {
+        SCHEDULING_SQLITE_PATH: dbPath,
+        SCHEDULING_LEGACY_SQLITE_PATH: legacyDbPath,
+        SCHEDULING_TICK_INTERVAL_MS: "25",
+      }
+      const rtBoot = createRuntime(null, {}, settings)
+      const startedService = await ScheduledTaskRunnerService.start(rtBoot)
+      const rtLive = createRuntime(startedService, {}, settings)
+
+      const migratedSvc = await SchedulingMigrationService.start(rtLive)
+      assert.strictEqual(migratedSvc.migratedCount, 1)
+      const migratedTask = await startedService.getRunner().get("legacy-task-1")
+      assert.strictEqual(migratedTask?.title, "Migrated standup")
+
+      const dueTask = await startedService.getRunner().create({
+        ownerId: "owner-tick",
+        title: "Auto-fired task",
+        trigger: { kind: "once", atIso: "2020-01-01T00:00:00Z" },
+      })
+
+      let fired = false
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const current = await startedService.getRunner().get(dueTask.id)
+        if (current?.state.status === "fired") {
+          fired = true
+          break
+        }
+        await Effect.runPromise(Effect.sleep(Duration.millis(20)))
+      }
+      assert.strictEqual(fired, true)
+
+      const waited = await waitForScheduledTaskRunnerService(rtLive, { timeoutMs: 200, pollIntervalMs: 10 })
+      assert.strictEqual(waited, startedService)
+
+      const abortController = new AbortController()
+      abortController.abort()
+      const aborted = await waitForScheduledTaskRunnerService(rtBoot, {
+        timeoutMs: 200,
+        pollIntervalMs: 10,
+        signal: abortController.signal,
+      })
+      assert.strictEqual(aborted, null)
+
+      await schedulingPlugin.dispose!(rtLive)
+
+      const restarted = await ScheduledTaskRunnerService.start(createRuntime(null, {}, { SCHEDULING_SQLITE_PATH: dbPath, SCHEDULING_TICK_INTERVAL_MS: "0" }))
+      const persisted = await restarted.getRunner().get(dueTask.id)
+      assert.strictEqual(persisted?.title, "Auto-fired task")
+      assert.strictEqual(persisted?.state.status, "fired")
+      await restarted.stop()
+    } finally {
+      removeTempDir(tmpDir)
+    }
   })
 
   it("runs PR shepherd coding-agent schedule dispatcher with pause/resume controls", async () => {
@@ -188,7 +346,7 @@ describe("plugin-scheduling end-to-end journeys", () => {
         return { id: "orch-1" }
       },
     }
-    const runner = new ScheduledTaskRunner({ agentId: "agent-pr" })
+    const runner = new ScheduledTaskRunner({ agentId: "agent-pr", dbPath: ":memory:" })
     const runnerService = new ScheduledTaskRunnerService(undefined, runner)
     const runtime = createRuntime(runnerService, {
       [GITHUB_PR_SHEPHERD_SERVICE_TYPE]: gh,

@@ -1,0 +1,35 @@
+// spec/browser/control.md, "Story: Offer only the Browser controls my phone negotiated"; spec/browser/requestGrounding.md, "Story: Open a destination stated in this message"; spec/browser/remoteControl.md, "Story: Go back, forward or reload only on the tab the turn observed"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  BROWSER_RELOAD_WITHHELD_REFUSAL,
+  NATIVE_HISTORY_SUBACTIONS,
+  browserCommandReloadRuns,
+  browserHistoryHome,
+  field,
+  isNativeHistorySubaction,
+  parseNativeHistoryCommand,
+  record,
+} from "../src/index.vibe"
+
+describe("plugin-browser-client standalone contract and grounding", () => {
+  it(`Validates native history subactions, history home arbitration, and withheld reload refusal (spec/browser/control.md, "Story: Offer only the Browser controls my phone negotiated"; spec/browser/remoteControl.md, "Story: Go back, forward or reload only on the tab the turn observed")`, () => {
+    assert.deepStrictEqual([...NATIVE_HISTORY_SUBACTIONS], ["back", "forward", "reload"])
+    assert.isTrue(isNativeHistorySubaction("back"))
+    assert.isTrue(isNativeHistorySubaction("forward"))
+    assert.isTrue(isNativeHistorySubaction("reload"))
+    assert.isFalse(isNativeHistorySubaction("eval"))
+    assert.isString(BROWSER_RELOAD_WITHHELD_REFUSAL)
+    assert.strictEqual(browserHistoryHome(undefined, true), "HistoryAsCommand")
+    assert.strictEqual(browserHistoryHome(undefined, false), "NoHistoryMove")
+    assert.isTrue(browserCommandReloadRuns("back", undefined, { ownerAskedReload: false, tabObserved: true }))
+    const withheldPage = { tabId: "t1", revision: "r1", url: "https://bank.example", title: "Bank", capturedAt: 1, withheld: "sensitive-page" as const }
+    assert.isFalse(browserCommandReloadRuns("reload", withheldPage, { ownerAskedReload: false, tabObserved: false }))
+    assert.isFalse(browserCommandReloadRuns("reload", withheldPage, { ownerAskedReload: true, tabObserved: false }))
+    assert.isTrue(browserCommandReloadRuns("reload", { tabId: "t1", revision: "r1", url: "https://example.org", title: "Example", capturedAt: 1, text: "", truncated: false }, { ownerAskedReload: true, tabObserved: true }))
+    assert.strictEqual(parseNativeHistoryCommand({ subaction: "back" }, { id: "tab-1", revision: "r1" }).ok, true)
+    assert.strictEqual(parseNativeHistoryCommand({ subaction: "eval" }).ok, false)
+    const rec = record({ a: 1 })
+    assert.strictEqual(field(rec ?? {}, "a"), 1)
+    assert.isUndefined(record("not-an-object"))
+  })
+})

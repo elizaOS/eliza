@@ -8,7 +8,7 @@ The native desktop bridge exposes system tray controls, global shortcuts, auto-l
 
 ### Desktop host state keeps opacity, shortcut counts, notifications, and lifecycle transitions bounded
 
-Creating (`createTray`) and destroying (`destroyTray`) the tray toggle `trayActive` without duplicating an existing tray. Registering (`registerShortcut`) and unregistering (`unregisterShortcut`) global shortcuts keep `shortcutCount` within `0..32`, and showing (`showNotification`) and closing (`closeNotification`) notifications keep `activeNotifications` within `0..64`. Window opacity (`setWindowOpacity`) requires `0 <= opacityHundredths <= 100`, toggling fullscreen (`setFullscreen`) clears `minimized`, toggling visibility (`setWindowVisibility`) clears `minimized` when hidden, every transition strictly increments `generation`, and `safeExternalScheme` permits only `http`, `https`, and `mailto`.
+Creating (`createTray`) and destroying (`destroyTray`) the tray toggle `trayActive` without duplicating an existing tray. Registering (`registerShortcut`) and unregistering (`unregisterShortcut`) global shortcuts keep `shortcutCount` within `0..32`, and showing (`showNotification`) and closing (`closeNotification`) notifications keep `activeNotifications` within `0..64`. Toggling auto-launch (`setAutoLaunch`) updates `autoLaunchEnabled` when it changes. Window opacity (`setWindowOpacity`) requires `0 <= opacityHundredths <= 100`. Minimizing (`minimizeWindow`) requires not already minimized and clears `fullscreen` and `maximized`, maximizing (`maximizeWindow`) requires not already maximized and clears `minimized` and `fullscreen`, unmaximizing (`unmaximizeWindow`) requires `maximized`, toggling fullscreen (`setFullscreen`) clears `minimized` and `maximized` when enabled, and toggling visibility (`setWindowVisibility`) clears `minimized` when hidden. Every transition strictly increments `generation`, and `safeExternalScheme` permits only `http`, `https`, `mailto`, and `tel`.
 
 ```quint
 type DesktopState = {
@@ -41,7 +41,7 @@ pure def validOpacity(opacityHundredths: int): bool =
   opacityHundredths >= 0 and opacityHundredths <= 100
 
 pure def safeExternalScheme(scheme: str): bool =
-  scheme == "http" or scheme == "https" or scheme == "mailto"
+  scheme == "http" or scheme == "https" or scheme == "mailto" or scheme == "tel"
 
 pure def canCreateTray(s: DesktopState): bool = not(s.trayActive)
 pure def createTray(s: DesktopState): DesktopState = {
@@ -63,6 +63,26 @@ pure def unregisterShortcut(s: DesktopState): DesktopState = {
   ...s, shortcutCount: s.shortcutCount - 1, generation: s.generation + 1,
 }
 
+pure def canSetAutoLaunch(s: DesktopState, autoLaunch: bool): bool = autoLaunch != s.autoLaunchEnabled
+pure def setAutoLaunch(s: DesktopState, autoLaunch: bool): DesktopState = {
+  ...s, autoLaunchEnabled: autoLaunch, generation: s.generation + 1,
+}
+
+pure def canMinimizeWindow(s: DesktopState): bool = not(s.minimized)
+pure def minimizeWindow(s: DesktopState): DesktopState = {
+  ...s, minimized: true, maximized: false, fullscreen: false, generation: s.generation + 1,
+}
+
+pure def canMaximizeWindow(s: DesktopState): bool = not(s.maximized)
+pure def maximizeWindow(s: DesktopState): DesktopState = {
+  ...s, maximized: true, minimized: false, fullscreen: false, generation: s.generation + 1,
+}
+
+pure def canUnmaximizeWindow(s: DesktopState): bool = s.maximized
+pure def unmaximizeWindow(s: DesktopState): DesktopState = {
+  ...s, maximized: false, generation: s.generation + 1,
+}
+
 pure def canSetWindowVisibility(s: DesktopState, visible: bool): bool = visible != s.visible
 pure def setWindowVisibility(s: DesktopState, visible: bool): DesktopState = {
   ...s,
@@ -82,6 +102,7 @@ pure def setFullscreen(s: DesktopState, flag: bool): DesktopState = {
   ...s,
   fullscreen: flag,
   minimized: if (flag) false else s.minimized,
+  maximized: if (flag) false else s.maximized,
   generation: s.generation + 1,
 }
 
@@ -103,14 +124,15 @@ pure def alwaysCountsNonnegative(s: DesktopState): bool =
   s.activeNotifications >= 0 and s.activeNotifications <= 64 and
   s.generation >= 0
 
-pure def alwaysFullscreenNotMinimized(s: DesktopState): bool =
-  s.fullscreen implies not(s.minimized)
+pure def alwaysWindowModesExclusive(s: DesktopState): bool =
+  (s.fullscreen implies not(s.minimized) and not(s.maximized)) and
+  (s.maximized implies not(s.minimized))
 
 pure def stepDesktopGenerationIncreases(before: DesktopState, after: DesktopState): bool =
   after.generation > before.generation
 
 pure def lawUnsafeExternalSchemeRejected(scheme: str): bool =
-  (scheme != "http" and scheme != "https" and scheme != "mailto") implies not(safeExternalScheme(scheme))
+  (scheme != "http" and scheme != "https" and scheme != "mailto" and scheme != "tel") implies not(safeExternalScheme(scheme))
 
 pure def sometimesTrayAndShortcutActive(s: DesktopState): bool =
   s.trayActive and s.shortcutCount >= 1
@@ -119,5 +141,5 @@ pure def sometimesNotificationShown(s: DesktopState): bool =
   s.activeNotifications >= 1
 
 pure val opacityHundredthsValues = Set(-1, 0, 50, 100, 101)
-pure val schemeValues = Set("http", "https", "mailto", "javascript", "file")
+pure val schemeValues = Set("http", "https", "mailto", "tel", "javascript", "file")
 ```

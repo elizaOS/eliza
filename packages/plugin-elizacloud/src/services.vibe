@@ -10,6 +10,12 @@ import {
   type TextReadiness,
 } from "../gen/elizaCloud.effect.vibe"
 import {
+  apply as applyKeyMint,
+  initial as initialKeyMint,
+  type Event as KeyMintEvent,
+  type KeyMintSession,
+} from "../gen/elizaCloud__apiKeys.effect.vibe"
+import {
   apply as applyDelegation,
   initial as initialDelegation,
   mayPerformGoogleAction,
@@ -43,6 +49,15 @@ export const CLOUD_AUTH_SERVICE_TYPE = "CLOUD_AUTH"
 export const CLOUD_MODEL_REGISTRY_SERVICE_TYPE = "CLOUD_MODEL_REGISTRY"
 export const CLOUD_GOOGLE_DELEGATION_SERVICE_TYPE = "CLOUD_GOOGLE_DELEGATION"
 export const CLOUD_MANAGED_GATEWAY_RELAY_SERVICE_TYPE = "CLOUD_MANAGED_GATEWAY_RELAY"
+export const CLOUD_CONTAINER_SERVICE_TYPE = "CLOUD_CONTAINER"
+
+export interface CloudTrackedContainer {
+  readonly id: string
+  readonly name: string
+  readonly status: string
+  readonly billing_status?: string
+  readonly error_message?: string | null
+}
 
 export interface CloudCatalogModel {
   readonly id: string
@@ -78,6 +93,7 @@ export class CloudAuthService extends Service {
   override capabilityDescription = "Authenticates the owner against Eliza Cloud and tracks connection epochs."
 
   private view: CloudView = initialCloudView
+  private keyMint: KeyMintSession = initialKeyMint
   private organizationId: string | undefined = undefined
   private apiKeyValue = ""
 
@@ -108,8 +124,40 @@ export class CloudAuthService extends Service {
     if (event.type === "detachCloud") {
       this.apiKeyValue = ""
       this.organizationId = undefined
+      this.clearKeySessionState()
     }
     return { accepted: true, state: this.view }
+  }
+
+  stepKeyMint(event: KeyMintEvent): { readonly accepted: boolean; readonly state: KeyMintSession } {
+    const outcome = runSync(Effect.result(applyKeyMint(this.keyMint, event)))
+    if (Result.isFailure(outcome)) {
+      return { accepted: false, state: this.keyMint }
+    }
+    this.keyMint = outcome.success
+    return { accepted: true, state: this.keyMint }
+  }
+
+  bindKeySession(accountId?: string, epoch?: number): { readonly accepted: boolean; readonly state: KeyMintSession } {
+    const resolvedAccount = (accountId ?? this.view.link.accountId) || ""
+    const resolvedEpoch = epoch ?? Math.max(this.view.link.epoch, this.keyMint.epoch + 1)
+    return this.stepKeyMint({ type: "bindKeySession", accountId: resolvedAccount, epoch: resolvedEpoch })
+  }
+
+  mintApiKeyState(keyId: string, sessionAuthorized: boolean, nameAllowed: boolean): { readonly accepted: boolean; readonly state: KeyMintSession } {
+    return this.stepKeyMint({ type: "mintApiKey", keyId, sessionAuthorized, nameAllowed })
+  }
+
+  acknowledgePlainKeyState(): { readonly accepted: boolean; readonly state: KeyMintSession } {
+    return this.stepKeyMint({ type: "acknowledgePlainKey" })
+  }
+
+  clearKeySessionState(): { readonly accepted: boolean; readonly state: KeyMintSession } {
+    return this.stepKeyMint({ type: "clearKeySession" })
+  }
+
+  getKeyMintState(): KeyMintSession {
+    return this.keyMint
   }
 
   authenticateWithApiKey(apiKey: string, accountId = "owner", organizationId?: string): { readonly accepted: boolean; readonly state: CloudView } {
@@ -123,13 +171,18 @@ export class CloudAuthService extends Service {
     return attached
   }
 
-  attachSession(accountId: string, originId: string, organizationId?: string): { readonly accepted: boolean; readonly state: CloudView } {
+  attachSession(
+    accountId: string,
+    originId: string,
+    organizationId?: string,
+    options?: { readonly epoch?: number; readonly originAllowed?: boolean },
+  ): { readonly accepted: boolean; readonly state: CloudView } {
     const stepped = this.stepMachine({
       type: "attachCloud",
       accountId,
       originId,
-      epoch: this.view.link.epoch + 1,
-      originAllowed: isApprovedCloudOrigin(originId),
+      epoch: options?.epoch ?? this.view.link.epoch + 1,
+      originAllowed: options?.originAllowed ?? isApprovedCloudOrigin(originId),
     })
     if (stepped.accepted) {
       this.organizationId = organizationId ?? accountId
@@ -137,18 +190,25 @@ export class CloudAuthService extends Service {
     return stepped
   }
 
-  recordObservation(observation: "ProfileSummary" | "CreditSummary" | "AccountKeys" | "AgentInventory"): { readonly accepted: boolean; readonly state: CloudView } {
+  recordObservation(
+    observation: "ProfileSummary" | "CreditSummary" | "AccountKeys" | "AgentInventory",
+    expected?: { readonly accountId: string; readonly originId: string; readonly epoch: number },
+  ): { readonly accepted: boolean; readonly state: CloudView } {
     return this.stepMachine({
       type: "observeCloud",
-      accountId: this.view.link.accountId,
-      originId: this.view.link.originId,
-      epoch: this.view.link.epoch,
+      accountId: expected?.accountId ?? this.view.link.accountId,
+      originId: expected?.originId ?? this.view.link.originId,
+      epoch: expected?.epoch ?? this.view.link.epoch,
       observation,
     })
   }
 
   disconnect(): CloudView {
     return this.stepMachine({ type: "detachCloud" }).state
+  }
+
+  disconnectChecked(): { readonly accepted: boolean; readonly state: CloudView } {
+    return this.stepMachine({ type: "detachCloud" })
   }
 
   isAuthenticated(): boolean {
@@ -323,11 +383,16 @@ export class CloudGoogleDelegationService extends Service {
     return { accepted: true, state: this.state }
   }
 
-  connect(accountId: string, gmailConsent: boolean, calendarConsent: boolean): { readonly accepted: boolean; readonly state: DelegationRelayState } {
+  connect(
+    accountId: string,
+    gmailConsent: boolean,
+    calendarConsent: boolean,
+    epoch?: number,
+  ): { readonly accepted: boolean; readonly state: DelegationRelayState } {
     return this.stepMachine({
       type: "connectDelegation",
       accountId,
-      epoch: this.state.epoch + 1,
+      epoch: epoch ?? this.state.epoch + 1,
       gmailConsent,
       calendarConsent,
     })
@@ -341,8 +406,16 @@ export class CloudGoogleDelegationService extends Service {
     })
   }
 
+  activateRelay(): { readonly accepted: boolean; readonly state: DelegationRelayState } {
+    return this.stepMachine({ type: "activateRelay" })
+  }
+
   disconnect(): DelegationRelayState {
     return this.stepMachine({ type: "disconnectDelegation" }).state
+  }
+
+  disconnectChecked(): { readonly accepted: boolean; readonly state: DelegationRelayState } {
+    return this.stepMachine({ type: "disconnectDelegation" })
   }
 
   getState(): DelegationRelayState {

@@ -189,6 +189,7 @@ module node {
     readonly exited: () => boolean
   }
 
+  /** @throws {never} */
   export function spawnBgShellNode(
     command: string,
     cwd: string,
@@ -345,7 +346,7 @@ import {
   type SpawnedBgChild,
 } from node
 
-export { runShellProcessNode, statPathNode, type ExecOutcome, type ExecProcessOutput, type FileStatInfo }
+export { runShellProcessNode, statPathNode, type ExecOutcome, type ExecProcessOutput, type FileStatInfo, type SpawnedBgChild }
 
 function parseCsvList(raw: string | undefined): string[] {
   if (!raw) return []
@@ -526,11 +527,7 @@ export class FileStateService extends Service {
     return meta
   }
 
-  async recordRead(conversationId: string, absPath: string, statOverride?: FileStatInfo): Promise<FileMeta> {
-    const stat = statOverride ?? (await statPathNode(absPath))
-    const revision = fileRevision(stat)
-    const map = this.convMap(conversationId)
-    const prev = map.get(absPath)
+  private nextReadSession(prev: TrackedFileEntry | undefined, revision: string): FileSession {
     let nextSession = prev ? prev.session : initialFileSession
     if (!nextSession.fileExists) {
       nextSession = canCreateNewFile(nextSession, false) ? createNewFile(nextSession, false) : initialFileSession
@@ -541,16 +538,27 @@ export class FileStateService extends Service {
     if (canReadFile(nextSession)) {
       nextSession = stepReadFile(nextSession)
     }
+    return nextSession
+  }
+
+  async recordRead(conversationId: string, absPath: string, statOverride?: FileStatInfo): Promise<FileMeta> {
+    const stat = statOverride ?? (await statPathNode(absPath))
+    const revision = fileRevision(stat)
+    const map = this.convMap(conversationId)
+    const nextSession = this.nextReadSession(map.get(absPath), revision)
     return this.saveEntry(map, absPath, stat, revision, nextSession)
   }
 
-  async recordWrite(conversationId: string, absPath: string, mode: "write" | "edit" = "write"): Promise<FileMeta> {
+  async recordWrite(conversationId: string, absPath: string, mode: "write" | "edit" | "create" = "write"): Promise<FileMeta> {
     const stat = await statPathNode(absPath)
     const revision = fileRevision(stat)
     const map = this.convMap(conversationId)
     const prev = map.get(absPath)
     let nextSession = prev ? prev.session : deleteExternally(initialFileSession)
-    if (mode === "edit" && canEditFile(nextSession, false, 1, false)) {
+    if (mode === "create") {
+      if (nextSession.fileExists) nextSession = deleteExternally(nextSession)
+      nextSession = canCreateNewFile(nextSession, false) ? createNewFile(nextSession, false) : stepReadFile(initialFileSession)
+    } else if (mode === "edit" && canEditFile(nextSession, false, 1, false)) {
       nextSession = editFile(nextSession, false, 1, false)
     } else if (canWriteExistingFile(nextSession, true, false)) {
       nextSession = writeExistingFile(nextSession, true, false)
@@ -565,6 +573,11 @@ export class FileStateService extends Service {
 
   get(conversationId: string, absPath: string): FileMeta | undefined {
     return this.sessions.get(conversationId)?.get(absPath)?.meta
+  }
+
+  getSessionState(conversationId: string, absPath: string): FileSession | undefined {
+    const session = this.sessions.get(conversationId)?.get(absPath)?.session
+    return session ? { ...session } : undefined
   }
 
   async assertWritable(conversationId: string, absPath: string): Promise<WritableGate> {
@@ -582,8 +595,10 @@ export class FileStateService extends Service {
       }
     }
     if (entry.meta.revision !== currentRevision) {
-      const staled = entry.session.fileExists ? externalModify(entry.session) : entry.session
-      this.convMap(conversationId).set(absPath, { meta: entry.meta, session: staled })
+      if (entry.session.fileExists && entry.session.lastReadRev === entry.session.currentRev) {
+        const staled = externalModify(entry.session)
+        this.convMap(conversationId).set(absPath, { meta: entry.meta, session: staled })
+      }
       return {
         ok: false,
         reason: "stale_read",
@@ -600,17 +615,7 @@ export class FileStateService extends Service {
   recordDeviceRead(conversationId: string, devicePath: string, revision: string, size: number): FileMeta {
     const key = this.deviceKey(devicePath)
     const map = this.convMap(conversationId)
-    const prev = map.get(key)
-    let nextSession = prev ? prev.session : initialFileSession
-    if (!nextSession.fileExists) {
-      nextSession = canCreateNewFile(nextSession, false) ? createNewFile(nextSession, false) : initialFileSession
-    }
-    if (prev && prev.meta.revision !== revision && nextSession.fileExists) {
-      nextSession = externalModify(nextSession)
-    }
-    if (canReadFile(nextSession)) {
-      nextSession = stepReadFile(nextSession)
-    }
+    const nextSession = this.nextReadSession(map.get(key), revision)
     return this.saveEntry(map, key, { exists: true, isFile: true, isDirectory: false, ino: 0, size, mtimeMs: 0 }, revision, nextSession)
   }
 
@@ -951,11 +956,25 @@ function appendBounded(current: string, chunk: string): { readonly buf: string; 
   return { buf: current + chunk.slice(0, room), dropped: Math.max(0, chunk.length - room) }
 }
 
+export type BackgroundShellSpawner = (
+  command: string,
+  cwd: string,
+  onStdout: (chunk: string) => void,
+  onStderr: (chunk: string) => void,
+  onExit: (code: number | null, signal: string | null) => void,
+) => SpawnedBgChild
+
 export class BackgroundShellService extends Service {
   static override serviceType = BACKGROUND_SHELL_SERVICE
   override capabilityDescription = "Manages bounded per-conversation background shell sessions with incremental output polling."
 
   private sessions = new Map<string, InternalBgSession>()
+  private readonly spawner: BackgroundShellSpawner
+
+  constructor(runtime?: IAgentRuntime, spawner: BackgroundShellSpawner = spawnBgShellNode) {
+    super(runtime)
+    this.spawner = spawner
+  }
 
   static override async start(runtime: IAgentRuntime): Promise<BackgroundShellService> {
     return new BackgroundShellService(runtime)
@@ -1005,7 +1024,7 @@ export class BackgroundShellService extends Service {
       stdoutDropped: 0,
       stderrDropped: 0,
       specState,
-      child: spawnBgShellNode(
+      child: this.spawner(
         args.command,
         args.cwd,
         (chunk) => {
@@ -1150,6 +1169,12 @@ export class BackgroundShellService extends Service {
       .filter((s) => s.conversationId === conversationId)
       .sort((a, b) => a.handle.localeCompare(b.handle))
       .map((s) => this.toSnapshot(s))
+  }
+
+  getSessionSpecState(conversationId: string, handle: string): ShellSession | undefined {
+    const found = this.lookupSession(conversationId, handle)
+    if (!found.ok) return undefined
+    return { ...found.session.specState }
   }
 
   private toSnapshot(session: InternalBgSession): BackgroundShellSessionSnapshot {

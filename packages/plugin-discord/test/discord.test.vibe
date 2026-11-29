@@ -24,17 +24,22 @@ import {
   claimDiscordTurn,
   createChannelDebouncer,
   createDiscordConnectorAccountProvider,
-  createDiscordTargetSource,
+  createDiscordDesktopIpcTransport,
+  createDiscordDmSensitiveRequestAdapter,
   createDraftStreamController,
   createInMemorySpeakerLeaseStore,
   createStatusReactionController,
   createTurnDrainRegistry,
+  decodeDiscordIpcFrames,
   discordDataRoutes,
   discordPcmToPipelineFrame,
   discordPlugin,
   discordSetupRoutes,
+  encodeDiscordIpcFrame,
   formatInboundEnvelope,
   generateInviteUrl,
+  getDiscordDesktopCdpStatus,
+  getRegisteredDiscordTargetSource,
   handleElizaPairCommand,
   isDiscordAccountDisabledByPolicy,
   isDiscordGroupAllowedByPolicy,
@@ -48,10 +53,12 @@ import {
   postDiscordPart,
   probeDiscordCapturedPage,
   readDiscordAccountPolicy,
+  registerDiscordTargetSource,
   resolveDiscordCommandAuthorized,
   resolveDiscordManageServerDestination,
   resolveDiscordShouldRequireMention,
   resolveGuildManagementGates,
+  sendDiscordViaDesktopCdp,
   validateGuildTemplate,
 } from "../src/index.vibe"
 
@@ -113,8 +120,91 @@ module node {
       return error
     }
   }
+
+  export async function startMockDiscordIpcServer(): Promise<{ readonly ipcPath: string; close(): Promise<void> }> {
+    const net = await import("node:net")
+    const fs = await import("node:fs")
+    const os = await import("node:os")
+    const path = await import("node:path")
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eliza-discord-ipc-"))
+    const ipcPath = path.join(dir, "discord-ipc-0")
+    const server = net.createServer((sock) => {
+      let buf = Buffer.alloc(0)
+      sock.on("data", (chunk: Buffer) => {
+        buf = Buffer.concat([buf, chunk])
+        while (buf.byteLength >= 8) {
+          const op = buf.readInt32LE(0)
+          const len = buf.readInt32LE(4)
+          if (buf.byteLength < 8 + len) break
+          const payload = JSON.parse(buf.subarray(8, 8 + len).toString("utf8")) as Record<string, unknown>
+          buf = buf.subarray(8 + len)
+          const reply = (body: unknown) => {
+            const raw = Buffer.from(JSON.stringify(body), "utf8")
+            const hdr = Buffer.alloc(8)
+            hdr.writeInt32LE(1, 0)
+            hdr.writeInt32LE(raw.byteLength, 4)
+            sock.write(Buffer.concat([hdr, raw]))
+          }
+          if (op === 0) {
+            reply({ cmd: "DISPATCH", evt: "READY", data: { user: { id: "123456789012345678", username: "ipc-owner" } } })
+          } else if (payload.cmd === "AUTHORIZE") {
+            reply({ cmd: "AUTHORIZE", nonce: payload.nonce, data: { user: { id: "123456789012345678", username: "ipc-owner" } } })
+          } else if (payload.cmd === "GET_GUILDS") {
+            reply({ cmd: "GET_GUILDS", nonce: payload.nonce, data: { guilds: [{ id: "123456789012345678", name: "IPC Guild" }] } })
+          } else if (payload.cmd === "GET_CHANNELS") {
+            reply({ cmd: "GET_CHANNELS", nonce: payload.nonce, data: { channels: [{ id: "223456789012345678", name: "ipc-general" }] } })
+          }
+        }
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(ipcPath, () => resolve()))
+    return {
+      ipcPath,
+      close: () => new Promise<void>((resolve) => server.close(() => {
+        fs.rmSync(dir, { recursive: true, force: true })
+        resolve()
+      })),
+    }
+  }
+
+  export async function startMockCdpServer(): Promise<{ readonly url: string; readonly sent: unknown[]; close(): Promise<void> }> {
+    const sent: unknown[] = []
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (c: Buffer) => chunks.push(c))
+      req.on("end", () => {
+        const body = Buffer.concat(chunks).toString("utf8")
+        res.writeHead(200, { "content-type": "application/json" })
+        if (req.url === "/json/version") {
+          res.end(JSON.stringify({ Browser: "Discord/1.0" }))
+          return
+        }
+        if (req.url === "/json/list") {
+          res.end(JSON.stringify([{ id: "target-1", url: "https://discord.com/channels/@me/223456789012345678" }]))
+          return
+        }
+        if (req.url === "/eliza/send") {
+          sent.push(JSON.parse(body))
+          res.end(JSON.stringify({ ok: true }))
+          return
+        }
+        res.end(JSON.stringify({ ok: false }))
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    return {
+      url: `http://127.0.0.1:${port}`,
+      sent,
+      close: () => new Promise<void>((resolve) => {
+        server.closeAllConnections()
+        server.close(() => resolve())
+      }),
+    }
+  }
 }
-import { captureThrow, discordApi, type LostAnswer } from node
+import { captureThrow, discordApi, startMockCdpServer, startMockDiscordIpcServer, type LostAnswer } from node
 
 function makeRuntime(settings: Record<string, unknown> = {}, services: Record<string, unknown> = {}): {
   readonly runtime: IAgentRuntime
@@ -351,8 +441,52 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     const draftRes = triage.createDraft({ messageId: refs[0]?.id, text: "ack" })
     assert.isNotNull(draftRes)
     assert.strictEqual((await triage.sendDraft(routeRuntime, draftRes?.draftId ?? "")).sent, true)
-    const targetSrc = createDiscordTargetSource(routeRuntime)
+    const targetSrc = registerDiscordTargetSource(routeRuntime)
+    assert.strictEqual(getRegisteredDiscordTargetSource(routeRuntime), targetSrc)
     assert.isAbove((await targetSrc.formatFacts()).length, 0)
+
+    const dmAdapter = createDiscordDmSensitiveRequestAdapter(routeRuntime)
+    assert.strictEqual(dmAdapter.target, "dm")
+    assert.strictEqual(dmAdapter.supportsChannel?.("223456789012345678", routeRuntime), true)
+    assert.strictEqual(dmAdapter.supportsChannel?.("not-snowflake", routeRuntime), false)
+    const dmRes = await dmAdapter.deliver({
+      request: { id: "sr-1", delivery: { reason: "Confirm token" } } as never,
+      channelId: "223456789012345678",
+      runtime: routeRuntime,
+    })
+    assert.strictEqual(dmRes.delivered, true)
+
+    const beforeMsgs = await discordSvc.fetchConnectorMessages({ runtime: routeRuntime, source: "discord" }, { channelId: "223456789012345678", before: "323456789012345678" })
+    assert.strictEqual(beforeMsgs.length, 0)
+    const afterMsgs = await discordSvc.fetchConnectorMessages({ runtime: routeRuntime, source: "discord" }, { channelId: "223456789012345678", after: "123456789012345678" })
+    assert.strictEqual(afterMsgs.length, 1)
+
+    const ipcFrame = encodeDiscordIpcFrame(1, { cmd: "PING" })
+    assert.strictEqual(decodeDiscordIpcFrames(ipcFrame).frames.length, 1)
+    const ipcServer = await startMockDiscordIpcServer()
+    try {
+      const liveLocalSvc = await DiscordLocalService.start(makeRuntime({ DISCORD_LOCAL_CLIENT_ID: "client-1", DISCORD_IPC_PATH: ipcServer.ipcPath }).runtime)
+      const authed = await liveLocalSvc.authorize()
+      assert.strictEqual(authed.authenticated, true)
+      assert.strictEqual((await liveLocalSvc.listGuilds())[0]?.name, "IPC Guild")
+      assert.strictEqual((await liveLocalSvc.listChannels("123456789012345678"))[0]?.name, "ipc-general")
+      await liveLocalSvc.stop()
+      const explicitTransport = createDiscordDesktopIpcTransport("client-1", { ipcPath: ipcServer.ipcPath })
+      await explicitTransport.disconnect()
+    } finally {
+      await ipcServer.close()
+    }
+
+    const cdpServer = await startMockCdpServer()
+    try {
+      const cdpStatus = await getDiscordDesktopCdpStatus({ ELIZA_DISCORD_CDP_URL: cdpServer.url })
+      assert.strictEqual(cdpStatus.reachable, true)
+      const cdpSend = await sendDiscordViaDesktopCdp({ channelId: "223456789012345678", text: "Hello CDP", env: { ELIZA_DISCORD_CDP_URL: cdpServer.url } })
+      assert.strictEqual(cdpSend.ok, true)
+      assert.strictEqual(cdpServer.sent.length, 1)
+    } finally {
+      await cdpServer.close()
+    }
 
     assert.strictEqual(canPreemptDiscordAudioLane("music", "tts"), false)
     assert.strictEqual(canPreemptDiscordAudioLane("tts", "music"), true)
@@ -375,6 +509,10 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     assert.strictEqual(probeDiscordCapturedPage("tab-1", { url: "https://discord.com/channels/@me", dmLinks: [{ href: "/channels/@me/223456789012345678", text: "Alice" }] }).state, "authenticated")
     const scraper = await DiscordUserAccountScraperImpl.start(routeRuntime)
     assert.strictEqual(scraper.partitionFor("ops"), "persist:discord-ops")
+    const probed = await scraper.probeTab("tab-live")
+    assert.strictEqual(probed.state, "authenticated")
+    const searched = await scraper.searchMessages({ tabId: "tab-live", query: "hello" })
+    assert.strictEqual(searched.length, 1)
     await scraper.stop()
     await discordSvc.stop()
   })

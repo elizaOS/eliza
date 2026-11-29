@@ -1,0 +1,252 @@
+// spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"
+import {
+  ASSISTANT_INVOCATION_VOICE_ENTRY,
+  listenerStartsVoice,
+  parseAssistantInvocation,
+  parseInvocationUnlocked,
+  type ListenerStatus,
+  type ListenerStopReceipt,
+  type SensePlugin,
+  type SenseVoiceEntryPolicy,
+} from "@elizaos/os-bridges"
+import {
+  hasDocumentSelector,
+  isDocumentHidden,
+  randomUuid,
+  sha256Hex,
+  subscribeDocumentEvent,
+  subscribeWindowEvents,
+} from "./browser-platform.ts"
+
+export const SENSE_INVOCATION_EVENT = "eliza:sense-invocation"
+export const SENSE_MODAL_SELECTOR = 'dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"]'
+export const SENSE_BRIDGE_TIMEOUT_MS = 10_000
+
+export interface SenseInvocationHost {
+  authority(): string | null
+  ready(): boolean
+  initialRestorePending?(): boolean
+  powerAccountRef?(): string | null
+  voiceActive(): boolean
+  startVoice(): void
+  subscribe?(changed: () => void): () => void
+  readonly events?: readonly string[]
+}
+
+export interface SenseInvocationController {
+  check(): void
+  dispose(): void
+}
+
+export class SenseWeb implements SensePlugin {
+  async status(): Promise<ListenerStatus> {
+    return { available: false }
+  }
+
+  async pause(): Promise<ListenerStopReceipt> {
+    return { available: false }
+  }
+
+  async turnOff(): Promise<ListenerStopReceipt> {
+    return { available: false }
+  }
+
+  async openSettings(): Promise<{ opened: boolean }> {
+    return { opened: false }
+  }
+
+  async bindInvocationSession(): Promise<void> {
+    return undefined
+  }
+
+  async takeInvocation(): Promise<unknown> {
+    return { assistant: false, invocation: null, locked: true }
+  }
+}
+
+export async function invocationSessionKey(authority: string): Promise<string> {
+  return sha256Hex(authority)
+}
+
+let invocationOperation: Promise<void> = Promise.resolve()
+let activeInvocationBinding: string | null = null
+let nextInvocationGeneration = 0
+
+function serializeInvocation<T>(run: () => Promise<T>): Promise<T> {
+  const bounded = async (): Promise<T> => {
+    const timed = await Effect.runPromise(
+      Effect.timeoutOption(Effect.tryPromise(run), `${SENSE_BRIDGE_TIMEOUT_MS} millis`),
+    )
+    if (Option.isNone(timed)) {
+      throw new Error("Sense bridge did not complete")
+    }
+    return timed.value
+  }
+  const result = invocationOperation.then(bounded, bounded)
+  invocationOperation = result.then(
+    () => undefined,
+    () => undefined,
+  )
+  return result
+}
+
+export function createSenseInvocationController(
+  native: Pick<
+    SensePlugin,
+    | "bindInvocationSession"
+    | "takeInvocation"
+    | "discardProtectedPowerInvocation"
+    | "claimProtectedPowerLaunch"
+    | "discardProtectedPowerLaunch"
+  >,
+  host: SenseInvocationHost,
+  policy: SenseVoiceEntryPolicy = ASSISTANT_INVOCATION_VOICE_ENTRY,
+): SenseInvocationController {
+  if (!policy.externalInvocation) {
+    return {
+      check(): void {},
+      dispose(): void {},
+    }
+  }
+  const bindingId = randomUuid()
+  const generation = ++nextInvocationGeneration
+  activeInvocationBinding = bindingId
+  let digestAuthority: string | null | undefined = undefined
+  let digestKey: string | null = null
+  let disposed = false
+  let checking = false
+  let dirty = false
+  let initialized = false
+  let bound: string | null = null
+  let coldLaunchAttempted = false
+
+  const current = (authority: string | null): boolean =>
+    !disposed && activeInvocationBinding === bindingId && host.authority() === authority
+
+  const runCheck = async (): Promise<void> => {
+    if (disposed) return
+    if (checking) {
+      dirty = true
+      return
+    }
+    checking = true
+    const checked = await Effect.runPromise(
+      Effect.result(
+        Effect.tryPromise(async () => {
+          const authority = host.authority()
+          const key = authority === digestAuthority
+            ? digestKey
+            : authority === null
+              ? null
+              : await invocationSessionKey(authority)
+          if (!current(authority)) return
+          digestAuthority = authority
+          digestKey = key
+          if (!initialized || bound !== key) {
+            await serializeInvocation(async () => {
+              if (current(authority)) {
+                await native.bindInvocationSession({ generation, bindingId, sessionKey: key })
+              }
+            })
+            if (!current(authority)) return
+            bound = key
+            initialized = true
+          }
+          const initialRestore = host.initialRestorePending?.() === true
+          const blocked = isDocumentHidden() || host.voiceActive() || hasDocumentSelector(SENSE_MODAL_SELECTOR)
+          if (blocked || (!initialRestore && (key === null || !host.ready()))) {
+            coldLaunchAttempted = true
+            await serializeInvocation(async () => {
+              if (current(authority)) {
+                await native.discardProtectedPowerLaunch?.({ generation, bindingId, sessionKey: key })
+              }
+            })
+          }
+          if (key === null) return
+          if (isDocumentHidden() || !host.ready() || host.voiceActive() || hasDocumentSelector(SENSE_MODAL_SELECTOR)) {
+            await serializeInvocation(async () => {
+              if (current(authority)) {
+                await native.discardProtectedPowerInvocation?.({ generation, bindingId, sessionKey: key })
+              }
+            })
+            return
+          }
+          const accountRef = host.powerAccountRef?.() ?? null
+          const receipt = await serializeInvocation(async () => {
+            if (!current(authority)) return undefined
+            if (!initialRestore && !coldLaunchAttempted && host.powerAccountRef !== undefined) {
+              coldLaunchAttempted = true
+              const launch = accountRef === null
+                ? undefined
+                : await native.claimProtectedPowerLaunch?.({ generation, bindingId, sessionKey: key, accountRef })
+              if (parseAssistantInvocation(launch) === "power") return launch
+            }
+            return current(authority)
+              ? native.takeInvocation({ generation, bindingId, sessionKey: key })
+              : undefined
+          })
+          if (
+            !current(authority)
+            || !host.ready()
+            || host.voiceActive()
+            || (host.powerAccountRef !== undefined && host.powerAccountRef() !== accountRef)
+          ) {
+            return
+          }
+          if (
+            listenerStartsVoice({
+              invocation: parseAssistantInvocation(receipt),
+              unlocked: parseInvocationUnlocked(receipt),
+              hidden: isDocumentHidden(),
+              dialogOpen: hasDocumentSelector(SENSE_MODAL_SELECTOR),
+              connectionOpen: !host.ready(),
+              voiceActive: host.voiceActive(),
+            })
+          ) {
+            host.startVoice()
+          }
+        }),
+      ),
+    )
+    checking = false
+    if (checked._tag === "Failure" && disposed) return
+    if (dirty && !disposed) {
+      dirty = false
+      void runCheck()
+    }
+  }
+
+  const changed = () => {
+    void runCheck()
+  }
+  const events = [SENSE_INVOCATION_EVENT, ...(host.events ?? [])]
+  const removeWindowEvents = subscribeWindowEvents(events, changed)
+  const removeVisibility = subscribeDocumentEvent("visibilitychange", changed)
+  const unsubscribe = host.subscribe?.(changed)
+  const pollFiber = Effect.runFork(
+    effect {
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        try Effect.sleep("100 millis")
+        if (disposed) return
+        changed()
+      }
+    },
+  )
+  changed()
+
+  return {
+    check: changed,
+    dispose(): void {
+      disposed = true
+      if (activeInvocationBinding === bindingId) activeInvocationBinding = null
+      Effect.runFork(Fiber.interrupt(pollFiber))
+      unsubscribe?.()
+      removeWindowEvents()
+      removeVisibility()
+      void serializeInvocation(async () => {
+        await native.discardProtectedPowerLaunch?.({ generation, bindingId, sessionKey: bound })
+        await native.bindInvocationSession({ generation, bindingId, sessionKey: null })
+      }).catch(() => undefined)
+    },
+  }
+}

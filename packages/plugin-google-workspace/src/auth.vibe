@@ -4,7 +4,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientResponse
 import { selectRecipient, workspaceAllowed, type GoogleScope, type MailboxClaim } from "../gen/googleWorkspace.effect.vibe"
 import { connectionAuthorizes, initial as initialConnection, machineOver, type WorkspaceConnection } from "../gen/googleWorkspace__oauth.effect.vibe"
 import { raise, readEnv } from "./boundary.vibe"
-import { scopesForGoogleCapabilities, specScopesForCapabilities, specScopesFromOAuthScopes, type GoogleCapability } from "./scopes.vibe"
+import { GOOGLE_CAPABILITY_SCOPES, scopesForGoogleCapabilities, specScopesForCapabilities, specScopesFromOAuthScopes, type GoogleCapability } from "./scopes.vibe"
 import {
   DEFAULT_GOOGLE_API_BASE_URLS,
   GoogleWorkspaceFailure,
@@ -290,6 +290,7 @@ export interface DefaultGoogleCredentialResolverOptions {
   readonly tokenEndpoint?: string
   readonly now?: () => number
   readonly refreshToken?: (refreshToken: string) => Promise<OauthCredentialFields>
+  readonly accountOwner?: (accountId: string) => string | undefined
 }
 
 export class DefaultGoogleCredentialResolver implements GoogleCredentialResolver {
@@ -299,6 +300,10 @@ export class DefaultGoogleCredentialResolver implements GoogleCredentialResolver
 
   constructor(options: DefaultGoogleCredentialResolverOptions) {
     this.options = options
+  }
+
+  currentEpoch(accountId: string): number {
+    return this.epochs.get(accountId) ?? 1
   }
 
   invalidate(accountId: string): void {
@@ -315,6 +320,15 @@ export class DefaultGoogleCredentialResolver implements GoogleCredentialResolver
         code: "GOOGLE_CREDENTIAL_EPOCH_STALE",
         context: { accountId: request.accountId, seenEpoch: request.seenEpoch, currentEpoch },
       })
+    }
+    if (request.ownerId !== undefined) {
+      const storedOwner = this.options.accountOwner?.(request.accountId)
+      if (storedOwner !== undefined && storedOwner !== request.ownerId) {
+        throw new ElizaError(`Google account "${request.accountId}" is not owned by caller "${request.ownerId}".`, {
+          code: "GOOGLE_ACCOUNT_OWNER_MISMATCH",
+          context: { accountId: request.accountId, ownerId: request.ownerId },
+        })
+      }
     }
     if (cached !== undefined && (cached.expiryDate === undefined || cached.expiryDate > now + 60_000)) {
       this.assertScopes(cached, request)
@@ -358,17 +372,43 @@ export class DefaultGoogleCredentialResolver implements GoogleCredentialResolver
   private assertScopes(client: GoogleAuthClient, request: GoogleAuthResolutionRequest): void {
     const requiredSpec = request.requiredCapabilities ? specScopesForCapabilities(request.requiredCapabilities) : []
     const grantedSpec = specScopesFromOAuthScopes(client.scopes)
-    const grantedSet = new Set<GoogleScope>(grantedSpec)
-    for (const needed of requiredSpec) {
-      if (!grantedSet.has(needed)) {
-        raise(new ElizaError(`Google account "${client.accountId}" is missing required scope "${needed}".`, {
+    if (requiredSpec.length > 0) {
+      const caller = request.ownerId ?? "owner"
+      const owner = this.options.accountOwner?.(client.accountId) ?? caller
+      const allowed = workspaceAllowed(
+        {
+          accountOwner: owner,
+          accountId: client.accountId,
+          credentialEpoch: client.epoch,
+          scopes: grantedSpec,
+          connected: true,
+        },
+        {
+          callerId: caller,
+          requestedAccount: request.accountId,
+          seenEpoch: request.seenEpoch ?? client.epoch,
+          permissions: requiredSpec,
+        },
+      )
+      if (!allowed) {
+        raise(new ElizaError(`Google account "${client.accountId}" is not authorized for the requested workspace scopes.`, {
           code: "GOOGLE_SCOPE_MISSING",
-          context: { accountId: client.accountId, missingScope: needed },
+          context: { accountId: client.accountId, requiredScopes: requiredSpec },
         }))
       }
     }
+    const grantedRaw = new Set(client.scopes)
+    for (const cap of request.requiredCapabilities ?? []) {
+      for (const needed of GOOGLE_CAPABILITY_SCOPES[cap]) {
+        if (!grantedRaw.has(needed)) {
+          raise(new ElizaError(`Google account "${client.accountId}" is missing required OAuth scope "${needed}" for capability "${cap}".`, {
+            code: "GOOGLE_SCOPE_MISSING",
+            context: { accountId: client.accountId, capability: cap, missingScope: needed },
+          }))
+        }
+      }
+    }
     if (request.requiredScopes !== undefined && request.requiredScopes.length > 0) {
-      const grantedRaw = new Set(client.scopes)
       for (const needed of request.requiredScopes) {
         if (!grantedRaw.has(needed)) {
           raise(new ElizaError(`Google account "${client.accountId}" is missing required OAuth scope.`, {
@@ -388,21 +428,21 @@ export effect function createOAuthSession() {
   return {
     state: () => Ref.get(ref),
     startOAuth: (stateNonce: number) => serialize(machine.send({ type: "startOAuth", stateNonce })),
-    completeOAuth: (stateNonce: number, hasRefresh: boolean, scopes: number) =>
-      serialize(machine.send({ type: "completeOAuth", stateNonce, hasRefresh, scopes })),
+    completeOAuth: (stateNonce: number, hasRefresh: boolean, scopes: readonly string[]) =>
+      serialize(machine.send({ type: "completeOAuth", stateNonce, hasRefresh, scopes: [...scopes] })),
     cancelOAuth: () => serialize(machine.send({ type: "cancelOAuth" })),
     expireAccess: () => serialize(machine.send({ type: "expireAccess" })),
     refreshAccess: (succeeded: boolean) => serialize(machine.send({ type: "refreshAccess", succeeded })),
     disconnect: () => serialize(machine.send({ type: "disconnect" })),
-    authorizes: (seenEpoch: number, requiredMask: number) =>
-      map(Ref.get(ref), (current) => connectionAuthorizes(current, seenEpoch, requiredMask)),
+    authorizes: (seenEpoch: number, requiredScopes: readonly string[]) =>
+      map(Ref.get(ref), (current) => connectionAuthorizes(current, seenEpoch, [...requiredScopes])),
   }
 }
 
 export interface GoogleHttpOptions {
   readonly method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE"
   readonly url: string
-  readonly query?: Readonly<Record<string, string | number | boolean | undefined>>
+  readonly query?: Readonly<Record<string, string | number | boolean | readonly string[] | undefined>>
   readonly headers?: Readonly<Record<string, string>>
   readonly body?: unknown
   readonly rawBody?: string
@@ -443,9 +483,14 @@ export class GoogleApiClientFactory {
 
   async requestWithToken<T>(accessToken: string, options: GoogleHttpOptions): Promise<T> {
     const method = options.method ?? "GET"
-    const urlParams: Record<string, string> = {}
+    const urlParams: [string, string][] = []
     for (const [key, value] of Object.entries(options.query ?? {})) {
-      if (value !== undefined) urlParams[key] = String(value)
+      if (value === undefined) continue
+      if (Array.isArray(value)) {
+        for (const item of value) urlParams.push([key, String(item)])
+      } else {
+        urlParams.push([key, String(value)])
+      }
     }
     const work = effect {
       let req = HttpClientRequest.make(method)(options.url).pipe(
@@ -488,8 +533,12 @@ export class GoogleApiClientFactory {
   }
 }
 
-export effect function queryWorkspace(principal: WorkspacePrincipal, query: WorkspaceQuery) {
-  const target = workspaceQuery(query)
+export effect function queryWorkspace(
+  principal: WorkspacePrincipal,
+  query: WorkspaceQuery,
+  baseUrlOverrides: Partial<GoogleApiBaseUrls> = {},
+) {
+  const target = workspaceQuery(query, { ...DEFAULT_GOOGLE_API_BASE_URLS, ...baseUrlOverrides })
   const credentials = try WorkspaceCredentials
   const credential = try credentials.account(principal.ownerId, principal.accountId)
   if (credential === undefined || !workspaceAllowed(credential.account, {
@@ -521,12 +570,15 @@ export function confirmedMailRecipient(claim: MailboxClaim, contactAddress: stri
   return selectRecipient(claim, contactAddress, [...new Set(exactAddresses)])
 }
 
-function workspaceQuery(query: WorkspaceQuery): { readonly scope: GoogleScope; readonly url: string; readonly parameters: Record<string, string> } {
+function workspaceQuery(
+  query: WorkspaceQuery,
+  baseUrls: GoogleApiBaseUrls,
+): { readonly scope: GoogleScope; readonly url: string; readonly parameters: Record<string, string> } {
   switch (query.kind) {
-    case "gmail": return { scope: "GmailRead", url: "https://gmail.googleapis.com/gmail/v1/users/me/messages", parameters: { q: query.query } }
-    case "calendar": return { scope: "CalendarRead", url: `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(query.calendarId)}/events`, parameters: query.updatedMin ? { updatedMin: query.updatedMin } : {} }
-    case "drive": return { scope: "DriveRead", url: "https://www.googleapis.com/drive/v3/files", parameters: { q: query.query } }
-    case "meet": return { scope: "MeetRead", url: `https://meet.googleapis.com/v2/spaces/${encodeURIComponent(query.meetingCode)}`, parameters: {} }
-    case "contacts": return { scope: "ContactsRead", url: "https://people.googleapis.com/v1/people:searchContacts", parameters: { query: query.query, readMask: "names,emailAddresses,phoneNumbers" } }
+    case "gmail": return { scope: "GmailRead", url: `${baseUrls.gmail}/gmail/v1/users/me/messages`, parameters: { q: query.query } }
+    case "calendar": return { scope: "CalendarRead", url: `${baseUrls.calendar}/calendar/v3/calendars/${encodeURIComponent(query.calendarId)}/events`, parameters: query.updatedMin ? { updatedMin: query.updatedMin } : {} }
+    case "drive": return { scope: "DriveRead", url: `${baseUrls.drive}/drive/v3/files`, parameters: { q: query.query } }
+    case "meet": return { scope: "MeetRead", url: `${baseUrls.meet}/v2/spaces/${encodeURIComponent(query.meetingCode)}`, parameters: {} }
+    case "contacts": return { scope: "ContactsRead", url: `${baseUrls.people}/v1/people:searchContacts`, parameters: { query: query.query, readMask: "names,emailAddresses,phoneNumbers" } }
   }
 }

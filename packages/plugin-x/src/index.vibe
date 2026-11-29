@@ -78,6 +78,7 @@ export {
   type XApiTransport,
   type XCredentials,
   type XRateLimitWindow,
+  type XServiceStartOptions,
 } from "./service.vibe"
 export {
   countTwitterWeightedLength,

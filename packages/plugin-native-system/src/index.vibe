@@ -1,15 +1,48 @@
-// spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"
-import { resetPlugin } from "@elizaos/os-bridges"
+// spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"; spec/nativeSystem/index.md, "Native availability and approval belong to the requested system surface"
+import {
+  resetPlugin,
+  sensePlugin,
+  systemClient,
+  systemPlugin,
+  type AndroidRoleName,
+  type LaunchTarget,
+  type RoleRequestReport,
+  type SensePlugin,
+  type SettingsHandoff,
+  type ShadeHandoff,
+  type SystemClient,
+  type SystemFacts,
+  type SystemHostPlugin,
+  type SystemPlugin,
+  type SystemSettingsPage,
+} from "@elizaos/os-bridges"
+import {
+  isSystemHandoff,
+  mayUseSystemSurface,
+  type SystemAuthority,
+  type SystemOperation,
+} from "../gen/nativeSystem.effect.vibe"
+import { SenseWeb } from "./sense.vibe"
+import { SystemWeb } from "./web.vibe"
+
 export {
   ASSISTANT_INVOCATION_VOICE_ENTRY,
   CONVERSATION_ONLY_VOICE_ENTRY,
+  CRASH_EXIT_REASONS,
+  CRASH_LOG_MAX_ENTRIES,
   DATA_RESET_UNCONFIRMED,
+  LAUNCHER_REFUSAL_CODES,
   LISTENER_STATES,
-  Sense,
-  System,
+  RENDERER_FAILURE_KINDS,
+  appKey,
+  createLauncher,
   createSystemLauncherBridge,
+  describeLauncherApps,
   deviceSetupClient,
   deviceSetupPlugin,
+  errorClassOf,
+  filterLauncherApps,
+  launcherRefusalCode,
   listenerStartsVoice,
   mobileVoiceEntryPolicy,
   parseAssistantInvocation,
@@ -19,8 +52,10 @@ export {
   resetPlugin,
   reviewDataReset,
   reviewReset,
+  sanitizeCrashEntries,
   sensePlugin,
   stopSenseListenerForChatOnly,
+  switchStatesOf,
   systemClient,
   systemPlugin,
 } from "@elizaos/os-bridges"
@@ -32,9 +67,13 @@ export {
   emptyHomePullEligible,
   emptyHomeShadePull,
   homeFits,
+  installOverflowPull,
   overflowPullDecision,
+  readPullStart,
+  requestNotificationShade,
   shadeFallback,
   shadeSurface,
+  type NotificationShadePort,
   type PullContext,
   type PullStart,
   type ShadeFallbackCopy,
@@ -45,16 +84,48 @@ export {
 export {
   SYSTEM_TILE_SETTINGS_PAGES,
   androidRoleLabel,
+  broaderPageNotice,
+  handoffGate,
   parseRoleStatuses,
   parseSystemFacts,
   settingsHandoffFallback,
   settingsPageRows,
+  switchValue,
+  systemSwitchRows,
+  tileAccessibleName,
   tileFactsFromSystemFacts,
   tileStateText,
+  type HandoffGate,
   type SystemSettingsRow,
+  type SystemSwitchRow,
   type SystemTileFacts,
   type SystemTileKey,
 } from "./settings.vibe"
+export {
+  SENSE_BRIDGE_TIMEOUT_MS,
+  SENSE_INVOCATION_EVENT,
+  SENSE_MODAL_SELECTOR,
+  SenseWeb,
+  createSenseInvocationController,
+  invocationSessionKey,
+  type SenseInvocationController,
+  type SenseInvocationHost,
+} from "./sense.vibe"
+export {
+  CRASH_LOG_RETENTION_MS,
+  describeNativeCrashEntry,
+  exportCrashLog,
+  readNativeCrashLog,
+  sanitizeCrashEntry,
+  type CrashLogPort,
+} from "./crash-log.vibe"
+export {
+  FAVORITES_KEY,
+  MAX_FAVORITES,
+  localFavorites,
+  observeLauncher,
+  type FavoritesStore,
+} from "./launcher.vibe"
 export { SystemWeb, webLocaleInfo } from "./web.vibe"
 export type {
   AndroidRoleName,
@@ -126,5 +197,119 @@ export type {
   SystemVolumeStream,
   VolumeChange,
 } from "@elizaos/os-bridges"
+export type { SystemAuthority, SystemOperation }
 
+export error SystemSurfaceRefused {
+  readonly operation: SystemOperation
+}
+
+export error SystemBridgeError {
+  readonly cause: unknown
+}
+
+function hasNativeCapacitorBridge(name: string): boolean {
+  const cap = (globalThis as { readonly Capacitor?: { readonly isPluginAvailable?: (plugin: string) => boolean } }).Capacitor
+  return typeof cap?.isPluginAvailable === "function" && cap.isPluginAvailable(name)
+}
+
+function createSystemWebHostPlugin(): SystemPlugin & SystemHostPlugin {
+  const web = new SystemWeb()
+  return {
+    listLauncherApps: () => web.listLauncherApps(),
+    launchApp: (options) => web.launchApp(options),
+    addListener: () => web.addListener(),
+    resolveDefaultApp: (options) => web.resolveDefaultApp(options),
+    openDefaultApp: (options) => web.openDefaultApp(options),
+    getStatus: () => web.getStatus(),
+    requestRole: (options) => web.requestRole(options),
+    openSettings: () => web.openSettings(),
+    openNetworkSettings: () => web.openNetworkSettings(),
+    getDeviceSettings: () => web.getDeviceSettings(),
+    setScreenBrightness: (options) => web.setScreenBrightness(options),
+    setVolume: (options) => web.setVolume(options),
+    setFlashlight: (options) => web.setFlashlight(options),
+    openWriteSettings: () => web.openWriteSettings(),
+    openDisplaySettings: () => web.openDisplaySettings(),
+    openSoundSettings: () => web.openSoundSettings(),
+    getSystemFacts: () => web.getSystemFacts(),
+    openSettingsPage: (options) => web.openSettingsPage(options),
+    openNotificationShade: () => web.openNotificationShade(),
+    getBuildInfo: () => web.getBuildInfo(),
+    getLaunchInfo: () => web.getLaunchInfo(),
+    getLocaleInfo: () => web.getLocaleInfo(),
+    openAppInfo: async () => {
+      throw new Error("App info is only available on Android.")
+    },
+    openClock: async (options) => ({ action: options.action, status: "unavailable", message: "Clock is only available on Android." }),
+    crashLog: async () => ({ entries: [], exitHistory: false }),
+    recordRendererFailure: async () => undefined,
+    clearCrashLog: async () => undefined,
+  }
+}
+
+export function createSystemBridge(name = "ElizaSystem"): SystemPlugin & SystemHostPlugin {
+  return hasNativeCapacitorBridge(name) ? systemPlugin(name) : createSystemWebHostPlugin()
+}
+
+export function createSenseBridge(name = "ElizaSense"): SensePlugin {
+  return hasNativeCapacitorBridge(name) ? sensePlugin(name) : new SenseWeb()
+}
+
+export const System: SystemClient = systemClient(createSystemBridge())
+export const Sense: SensePlugin = createSenseBridge()
 export const DataReset = resetPlugin()
+
+effect function invokeGuardedSystem<T>(
+  authority: SystemAuthority,
+  operation: SystemOperation,
+  run: () => Promise<T>,
+): { readonly value: T; readonly isHandoff: boolean }!(SystemSurfaceRefused | SystemBridgeError) {
+  if (!mayUseSystemSurface(authority, operation)) {
+    throw new SystemSurfaceRefused({ operation })
+  }
+  const value = try tryPromise({
+    try: run,
+    catch: (cause) => new SystemBridgeError({ cause }),
+  })
+  return { value, isHandoff: isSystemHandoff(operation) }
+}
+
+export effect function requestAuthorizedSystemRole(
+  client: Pick<SystemClient, "requestRole">,
+  request: { readonly authority: SystemAuthority; readonly role: AndroidRoleName },
+): { readonly report: RoleRequestReport; readonly isHandoff: boolean }!(SystemSurfaceRefused | SystemBridgeError) {
+  const result = try invokeGuardedSystem(request.authority, "RequestSystemRole", () => client.requestRole({ role: request.role }))
+  return { report: result.value, isHandoff: result.isHandoff }
+}
+
+export effect function openAuthorizedSystemSettings(
+  client: Pick<SystemClient, "openSettingsPage">,
+  request: { readonly authority: SystemAuthority; readonly page: SystemSettingsPage },
+): { readonly handoff: SettingsHandoff; readonly isHandoff: boolean }!(SystemSurfaceRefused | SystemBridgeError) {
+  const result = try invokeGuardedSystem(request.authority, "OpenSystemSettings", () => client.openSettingsPage({ page: request.page }))
+  return { handoff: result.value, isHandoff: result.isHandoff }
+}
+
+export effect function launchAuthorizedNativeApp(
+  client: Pick<SystemClient, "launchApp">,
+  request: { readonly authority: SystemAuthority; readonly target: LaunchTarget },
+): { readonly isHandoff: boolean }!(SystemSurfaceRefused | SystemBridgeError) {
+  const result = try invokeGuardedSystem(request.authority, "LaunchNativeApp", () => client.launchApp(request.target))
+  return { isHandoff: result.isHandoff }
+}
+
+export effect function openAuthorizedNotificationShade(
+  client: Pick<SystemClient, "openNotificationShade">,
+  request: { readonly authority: SystemAuthority },
+): { readonly handoff: ShadeHandoff; readonly isHandoff: boolean }!(SystemSurfaceRefused | SystemBridgeError) {
+  const result = try invokeGuardedSystem(request.authority, "ShowNotificationShade", () => client.openNotificationShade())
+  return { handoff: result.value, isHandoff: result.isHandoff }
+}
+
+export effect function readAuthorizedDeviceFacts(
+  client: Pick<SystemClient, "getSystemFacts">,
+  request: { readonly authority: SystemAuthority },
+): { readonly facts: SystemFacts; readonly isHandoff: boolean }!(SystemSurfaceRefused | SystemBridgeError) {
+  const result = try invokeGuardedSystem(request.authority, "ReadDeviceFacts", () => client.getSystemFacts())
+  return { facts: result.value, isHandoff: result.isHandoff }
+}

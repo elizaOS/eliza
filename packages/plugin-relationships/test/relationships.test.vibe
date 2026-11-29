@@ -10,11 +10,29 @@ import {
   entityAction,
   entityGraphProvider,
   foldIdentity,
+  inventoryCoreRelationships,
   mergeEntities,
   readRelationships,
   relationshipsPlugin,
   resolveIdentity,
 } from "../src/index.vibe"
+
+module node {
+  import fs from "node:fs"
+  import os from "node:os"
+  import path from "node:path"
+
+  /** @throws {Error} */
+  export function makeTempRelDir(): string {
+    return fs.mkdtempSync(path.join(os.tmpdir(), "eliza-rel-"))
+  }
+
+  /** @throws {Error} */
+  export function removeTempRelDir(dir: string): void {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+import { makeTempRelDir, removeTempRelDir } from node
 
 function createRuntime(service: KnowledgeGraphService): IAgentRuntime {
   return {
@@ -271,4 +289,53 @@ describe("plugin-relationships end-to-end journeys", () => {
       try Effect.try(() => service.db.close())
     },
   )
+
+  it("persists knowledge graph durably across restart, audits core_relationships via runtime SQL, and exposes dispose/summarize/KV-cache metadata", async () => {
+    const dir = makeTempRelDir()
+    const mkRt = (svc: KnowledgeGraphService | null, execute?: (sql: string) => Promise<unknown>): IAgentRuntime =>
+      ({
+        agentId: "agent-rel-durable",
+        getSetting: (key: string) => (key === "ELIZA_DATA_DIR" ? dir : undefined),
+        getService: (type: string) => (type === KNOWLEDGE_GRAPH_SERVICE_TYPE ? svc : null),
+        ...(execute ? { db: { execute } } : {}),
+      }) as unknown as IAgentRuntime
+
+    const firstSvc = await KnowledgeGraphService.start(mkRt(null))
+    const firstRt = mkRt(firstSvc)
+    const created = await entityAction.handler(firstRt, testMessage("tenant-durable"), undefined, {
+      parameters: { op: "create", name: "Elena Vance", kind: "person" },
+    })
+    assert.strictEqual(created.success, true)
+    assert.ok(entityAction.summarize?.(created, { op: "create" })?.includes("Elena Vance"))
+    await relationshipsPlugin.dispose!(firstRt)
+
+    const secondSvc = await KnowledgeGraphService.start(mkRt(null))
+    const secondRt = mkRt(secondSvc)
+    const listed = await entityAction.handler(secondRt, testMessage("tenant-durable"), undefined, {
+      parameters: { op: "list" },
+    })
+    assert.strictEqual((listed.data as { count: number }).count, 1)
+    assert.strictEqual(entityAction.summarize?.(listed, { op: "list" }), "KNOWLEDGE_GRAPH(list): 1 entity(ies)")
+    assert.strictEqual(entityGraphProvider.cacheStable, false)
+    assert.strictEqual(entityGraphProvider.cacheScope, "turn")
+    assert.ok((entityGraphProvider.descriptionCompressed ?? "").length > 0)
+
+    const coreInv = await inventoryCoreRelationships(async (sql) => {
+      if (sql.includes("to_regclass")) return [{ rel: "public.core_relationships" }]
+      return [{ total: 7 }]
+    })
+    assert.strictEqual(coreInv.coreRelationshipsTablePresent, true)
+    assert.strictEqual(coreInv.coreRelationshipRows, 7)
+
+    const pgRt = mkRt(secondSvc, async (sql) => {
+      if (sql.includes("public.core_relationships") && sql.includes("to_regclass")) return [{ rel: "public.core_relationships" }]
+      if (sql.includes("public.core_relationships")) return [{ total: 3 }]
+      return [{ rel: null }]
+    })
+    const auditSvc = await LegacyRelationshipsSchemaAuditService.start(pgRt)
+    assert.strictEqual(auditSvc.getCoreInventory().coreRelationshipRows, 3)
+
+    await relationshipsPlugin.dispose!(secondRt)
+    removeTempRelDir(dir)
+  })
 })

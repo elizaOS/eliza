@@ -276,7 +276,10 @@ export const getMeetingTranscriptAction: Action = {
 export const activeMeetingsProvider: Provider = {
   name: "ACTIVE_MEETINGS",
   description: "Bounded list of live meeting transcription sessions currently attended by the agent",
+  descriptionCompressed: "Active live meeting transcription sessions.",
   dynamic: true,
+  cacheStable: false,
+  cacheScope: "turn",
   contexts: [...MEETINGS_CONTEXTS],
   get: async (runtime: IAgentRuntime, _message: Memory, _state?: State): Promise<ProviderResult> => {
     const service = getMeetingService(runtime)
@@ -291,13 +294,36 @@ export const activeMeetingsProvider: Provider = {
   },
 }
 
+export interface MeetingsRouteResponse {
+  readonly status: (code: number) => { readonly json: (body: unknown) => void }
+}
+
+export interface MeetingsPluginRoute {
+  readonly type: "GET" | "POST" | "DELETE"
+  readonly path: string
+  readonly rawPath: true
+  readonly handler: (
+    req: {
+      readonly method?: string
+      readonly url?: string
+      readonly path?: string
+      readonly headers?: Readonly<Record<string, string | readonly string[] | undefined>>
+      readonly body?: unknown
+      readonly viewer?: ViewerAccessContext
+      readonly isTrustedLocal?: boolean
+    },
+    res: MeetingsRouteResponse,
+    runtime: IAgentRuntime,
+  ) => Promise<void>
+}
+
 export interface MeetingsRouteDescriptor {
   readonly type: "GET" | "POST" | "DELETE"
   readonly path: string
   readonly rawPath: true
 }
 
-export const meetingsRoutes: readonly MeetingsRouteDescriptor[] = [
+const MEETINGS_ROUTE_SPECS: readonly MeetingsRouteDescriptor[] = [
   { type: "GET", path: "/api/meetings", rawPath: true },
   { type: "POST", path: "/api/meetings", rawPath: true },
   { type: "GET", path: "/api/meetings/:id", rawPath: true },
@@ -305,6 +331,75 @@ export const meetingsRoutes: readonly MeetingsRouteDescriptor[] = [
   { type: "GET", path: "/api/meetings/:id/transcript", rawPath: true },
   { type: "POST", path: "/api/meetings/zoom/import", rawPath: true },
 ]
+
+function firstHeaderValue(
+  headers: Readonly<Record<string, string | readonly string[] | undefined>> | undefined,
+  key: string,
+): string | null {
+  if (!headers) return null
+  const raw = headers[key] ?? headers[key.toLowerCase()]
+  const first = Array.isArray(raw) ? raw[0] : raw
+  return typeof first === "string" && first.trim().length > 0 ? first.trim() : null
+}
+
+function resolveViewerFromRequest(
+  req: {
+    readonly headers?: Readonly<Record<string, string | readonly string[] | undefined>>
+    readonly viewer?: ViewerAccessContext
+    readonly isTrustedLocal?: boolean
+  },
+  runtime: IAgentRuntime,
+): ViewerAccessContext | null {
+  if (req.viewer && req.viewer.viewerId.trim().length > 0) return req.viewer
+  const headerOwner = firstHeaderValue(req.headers, "x-eliza-owner-id")
+  if (headerOwner) {
+    return { viewerId: headerOwner, isOwner: true }
+  }
+  const headerViewer = firstHeaderValue(req.headers, "x-eliza-viewer-id")
+  if (headerViewer) {
+    return { viewerId: headerViewer, isOwner: false }
+  }
+  if (req.isTrustedLocal === true && runtime.agentId) {
+    return { viewerId: runtime.agentId, isOwner: true }
+  }
+  return null
+}
+
+export const meetingsRoutes: readonly MeetingsPluginRoute[] = MEETINGS_ROUTE_SPECS.map((spec) => ({
+  type: spec.type,
+  path: spec.path,
+  rawPath: true as const,
+  handler: async (req, res, runtime) => {
+    const service = getMeetingService(runtime)
+    if (!service) {
+      res.status(503).json({ error: "MeetingService is unavailable" })
+      return
+    }
+    const viewer = resolveViewerFromRequest(req, runtime)
+    if (!viewer) {
+      res.status(401).json({ error: "Authentication is required" })
+      return
+    }
+    const rawUrl = req.url ?? req.path ?? spec.path
+    const pathname = rawUrl.split("?")[0] || spec.path
+    const body =
+      typeof req.body === "object" && req.body !== null && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : undefined
+    const response = await handleMeetingsRoute({
+      service,
+      method: req.method ?? spec.type,
+      pathname,
+      body,
+      viewer,
+    })
+    if (!response) {
+      res.status(404).json({ error: "Not found" })
+      return
+    }
+    res.status(response.status).json(response.body)
+  },
+}))
 
 const JOIN_ERROR_HTTP_STATUS: Readonly<Record<MeetingJoinErrorCode, number>> = {
   invalid_url: 400,
@@ -358,7 +453,6 @@ export async function handleMeetingsRoute(args: {
         meetingId: readString(body.meetingId) ?? "",
         accessToken: readString(body.accessToken) ?? "",
         ownerId: args.viewer?.viewerId ?? "owner",
-        baseUrl: readString(body.baseUrl),
       })
       return { status: 201, body: { transcript: imported.transcript, warnings: imported.warnings } }
     } catch (error) {
@@ -375,6 +469,11 @@ export async function handleMeetingsRoute(args: {
     return session ? { status: 200, body: { session } } : { status: 404, body: { error: "session not found" } }
   }
   if (rest.length === 1 && method === "DELETE") {
+    const existing = args.service.getSession(sessionId, args.viewer)
+    if (!existing) return { status: 404, body: { error: "session not found" } }
+    if (!args.viewer?.viewerId || existing.ownerId !== args.viewer.viewerId) {
+      return { status: 403, body: { error: "Forbidden: only the meeting owner can leave this session" } }
+    }
     const ended = await args.service.leaveMeeting(sessionId, "owner_left")
     return ended ? { status: 200, body: { session: ended } } : { status: 404, body: { error: "session not found" } }
   }

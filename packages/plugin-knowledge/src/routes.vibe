@@ -1,4 +1,5 @@
 // spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use"; spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"; spec/knowledge/index.md, "Ownership is required for changes to a document or its audience"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { resolveCanonicalOwnerId, validateUuid, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
 import {
   documentManageable,
@@ -21,13 +22,136 @@ import {
 
 module node {
   import { randomUUID } from "node:crypto"
+  import { lookup } from "node:dns/promises"
+  import { isIP } from "node:net"
 
   /** @throws {never} */
   export function nextDocumentId(): string {
     return randomUUID()
   }
+
+  /** @throws {never} */
+  export function decodeBase64Payload(raw: string): { readonly ok: true; readonly bytes: Uint8Array; readonly text: string } | { readonly ok: false; readonly error: string } {
+    const compact = raw.replace(/\s+/g, "")
+    if (compact.length === 0 || compact.length % 4 !== 0 || !/^[A-Za-z0-9+/]+=*$/.test(compact)) {
+      return { ok: false, error: "Invalid base64 document payload." }
+    }
+    const buf = Buffer.from(compact, "base64")
+    return { ok: true, bytes: buf, text: buf.toString("utf8") }
+  }
+
+  function isPrivateIpv4(ip: string): boolean {
+    const parts = ip.split(".").map((n) => Number.parseInt(n, 10))
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true
+    const [a, b, c] = parts as [number, number, number, number]
+    if (a === 0 || a === 10 || a === 127) return true
+    if (a === 100 && b >= 64 && b <= 127) return true
+    if (a === 169 && b === 254) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true
+    if (a === 192 && b === 168) return true
+    if (a === 198 && (b === 18 || b === 19)) return true
+    if (a === 198 && b === 51 && c === 100) return true
+    if (a === 203 && b === 0 && c === 113) return true
+    if (a >= 224) return true
+    return false
+  }
+
+  function isPrivateIpv6(raw: string): boolean {
+    const normalized = raw.toLowerCase().replace(/^\[|\]$/g, "").split("%")[0] ?? ""
+    if (normalized === "::" || normalized === "::1") return true
+    const mappedV4 = normalized.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)
+    if (mappedV4 !== null && mappedV4[1] !== undefined) return isPrivateIpv4(mappedV4[1])
+    const mappedHex = normalized.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/)
+    if (mappedHex !== null && mappedHex[1] !== undefined && mappedHex[2] !== undefined) {
+      const hi = Number.parseInt(mappedHex[1], 16)
+      const lo = Number.parseInt(mappedHex[2], 16)
+      return isPrivateIpv4(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`)
+    }
+    const firstHextet = normalized.split(":")[0] ?? ""
+    if (firstHextet.startsWith("fc") || firstHextet.startsWith("fd")) return true
+    if (firstHextet.startsWith("fe8") || firstHextet.startsWith("fe9") || firstHextet.startsWith("fea") || firstHextet.startsWith("feb")) return true
+    if (firstHextet.startsWith("ff")) return true
+    if (normalized.startsWith("2001:db8:")) return true
+    return false
+  }
+
+  /** @throws {never} */
+  export function isPrivateOrReservedIp(ip: string): boolean {
+    const stripped = ip.trim().replace(/^\[|\]$/g, "").split("%")[0] ?? ""
+    const kind = isIP(stripped)
+    if (kind === 4) return isPrivateIpv4(stripped)
+    if (kind === 6) return isPrivateIpv6(stripped)
+    return true
+  }
+
+  /** @throws {never} */
+  export function validateRemoteDocumentUrl(
+    rawUrl: string,
+  ): { readonly ok: true; readonly url: URL; readonly hostname: string } | { readonly ok: false; readonly error: string } {
+    let parsed: URL
+    try {
+      parsed = new URL(rawUrl)
+    } catch {
+      return { ok: false, error: "Invalid document URL." }
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return { ok: false, error: "Only http and https URLs are supported." }
+    }
+    if (parsed.username !== "" || parsed.password !== "") {
+      return { ok: false, error: "URLs with embedded credentials are not allowed." }
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "")
+    if (
+      host === ""
+      || host === "localhost"
+      || host.endsWith(".localhost")
+      || host.endsWith(".local")
+      || host.endsWith(".internal")
+      || host.endsWith(".home.arpa")
+      || host === "metadata"
+      || host === "metadata.google.internal"
+    ) {
+      return { ok: false, error: "Private, loopback, and local hostnames are blocked." }
+    }
+    if (isIP(host) !== 0 && isPrivateOrReservedIp(host)) {
+      return { ok: false, error: "Private, loopback, and link-local IP addresses are blocked." }
+    }
+    return { ok: true, url: parsed, hostname: host }
+  }
+
+  export async function verifyPublicRemoteHost(
+    hostname: string,
+  ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+    const host = hostname.toLowerCase().replace(/^\[|\]$/g, "")
+    if (isIP(host) !== 0) {
+      return isPrivateOrReservedIp(host)
+        ? { ok: false, error: "Private, loopback, and link-local IP addresses are blocked." }
+        : { ok: true }
+    }
+    try {
+      const records = await lookup(host, { all: true })
+      if (records.length === 0) return { ok: false, error: "Unable to resolve remote host." }
+      for (const rec of records) {
+        if (isPrivateOrReservedIp(rec.address)) {
+          return { ok: false, error: "Remote host resolves to a private or reserved IP address." }
+        }
+      }
+      return { ok: true }
+    } catch {
+      return { ok: false, error: "Unable to resolve remote host." }
+    }
+  }
 }
-import { nextDocumentId } from node
+import {
+  decodeBase64Payload,
+  isPrivateOrReservedIp,
+  nextDocumentId,
+  validateRemoteDocumentUrl,
+  verifyPublicRemoteHost,
+} from node
+
+export { isPrivateOrReservedIp, validateRemoteDocumentUrl }
 
 export const DOCUMENT_UPLOAD_MAX_BODY_BYTES = maxDocumentUploadBytes
 
@@ -163,6 +287,110 @@ function chunkText(text: string, maxChunk = 1000): string[] {
   return chunks
 }
 
+export interface DocumentUrlFetcherOptions {
+  readonly timeoutMs?: number
+  readonly maxBytes?: number
+  readonly allowPrivateForTest?: boolean
+}
+
+function filenameFromUrl(url: URL, contentType: string): string {
+  const seg = url.pathname.split("/").filter((s) => s.length > 0).pop()
+  if (seg !== undefined && seg.length > 0 && seg.length <= 180) return seg
+  if (contentType === "text/markdown") return "document.md"
+  if (contentType === "text/html") return "document.html"
+  if (contentType === "application/json") return "document.json"
+  return "document.txt"
+}
+
+export function createLiveDocumentUrlFetcherLayer(options?: DocumentUrlFetcherOptions): Layer.Layer<DocumentUrlFetcher> {
+  const timeoutMs = options?.timeoutMs ?? 15_000
+  const maxBytes = options?.maxBytes ?? DOCUMENT_UPLOAD_MAX_BODY_BYTES
+  const allowPrivate = options?.allowPrivateForTest === true
+  return Layer.succeed(DocumentUrlFetcher, {
+    fetch: (rawUrl) => effect {
+      let parsedUrl: URL
+      if (allowPrivate) {
+        const parsedRes = try Effect.result(Effect.try(() => new URL(rawUrl)))
+        if (parsedRes._tag !== "Success" || (parsedRes.success.protocol !== "http:" && parsedRes.success.protocol !== "https:")) {
+          throw new KnowledgeRouteFailure({ reason: "Only http and https URLs are supported." })
+        }
+        parsedUrl = parsedRes.success
+      } else {
+        const checked = validateRemoteDocumentUrl(rawUrl)
+        if (!checked.ok) throw new KnowledgeRouteFailure({ reason: checked.error })
+        const dnsCheck = try tryPromise({
+          try: () => verifyPublicRemoteHost(checked.hostname),
+          catch: () => new KnowledgeRouteFailure({ reason: "Unable to resolve remote host." }),
+        })
+        if (!dnsCheck.ok) throw new KnowledgeRouteFailure({ reason: dnsCheck.error })
+        parsedUrl = checked.url
+      }
+      const req = HttpClientRequest.get(parsedUrl.toString())
+      const exec = Effect.provideService(HttpClient.execute(req), FetchHttpClient.RequestInit, { redirect: "error" })
+      const timed = Effect.timeoutOption(exec, Duration.millis(timeoutMs))
+      const maybeResp = try Effect.mapError(
+        Effect.provide(timed, FetchHttpClient.layer),
+        (err) => new KnowledgeRouteFailure({ reason: err instanceof Error ? err.message : "Failed to fetch document URL." }),
+      )
+      if (Option.isNone(maybeResp)) {
+        throw new KnowledgeRouteFailure({ reason: `Fetching document URL timed out after ${timeoutMs}ms.` })
+      }
+      const resp = maybeResp.value
+      if (resp.status < 200 || resp.status >= 300) {
+        throw new KnowledgeRouteFailure({ reason: `Remote document returned HTTP ${resp.status}.` })
+      }
+      const rawContentType = resp.headers["content-type"] ?? "text/plain"
+      const ct = validateDocumentContentType(rawContentType)
+      if (!ct.ok) throw new KnowledgeRouteFailure({ reason: ct.error })
+      const declaredLength = resp.headers["content-length"]
+      if (declaredLength !== undefined) {
+        const parsedLen = Number.parseInt(declaredLength, 10)
+        if (Number.isFinite(parsedLen) && parsedLen > maxBytes) {
+          throw new KnowledgeRouteFailure({ reason: "Remote document exceeds 32 MB upload limit." })
+        }
+      }
+      const buffer = try Effect.mapError(
+        resp.arrayBuffer,
+        (err) => new KnowledgeRouteFailure({ reason: err instanceof Error ? err.message : "Failed to read remote document body." }),
+      )
+      if (buffer.byteLength > maxBytes) {
+        throw new KnowledgeRouteFailure({ reason: "Remote document exceeds 32 MB upload limit." })
+      }
+      const content = new TextDecoder("utf-8").decode(new Uint8Array(buffer))
+      return { content, contentType: ct.contentType, filename: filenameFromUrl(parsedUrl, ct.contentType) }
+    },
+  })
+}
+
+export const liveDocumentUrlFetcherLayer: Layer.Layer<DocumentUrlFetcher> = createLiveDocumentUrlFetcherLayer()
+
+export function createSeededKnowledgeDocument(input: {
+  readonly docId: string
+  readonly ownerId: string
+  readonly filename: string
+  readonly content: string
+  readonly contentType?: string
+  readonly source: "bundled" | "character"
+  readonly scope?: "owner" | "shared" | "public"
+  readonly audience?: readonly string[]
+  readonly tags?: readonly string[]
+  readonly textBacked?: boolean
+}): StoredKnowledgeDocument {
+  return makeStoredDocument({
+    docId: input.docId,
+    ownerId: input.ownerId,
+    filename: input.filename,
+    content: input.content,
+    contentType: input.contentType ?? "text/markdown",
+    source: input.source,
+    scope: input.scope ?? "public",
+    audience: input.audience ?? [],
+    state: "ReadyDocument",
+    tags: input.tags ?? [],
+    textBacked: input.textBacked,
+  })
+}
+
 function makeStoredDocument(input: {
   readonly docId: string
   readonly ownerId: string
@@ -174,11 +402,12 @@ function makeStoredDocument(input: {
   readonly audience: readonly string[]
   readonly state: DocumentState
   readonly tags: readonly string[]
+  readonly byteSize?: number
   readonly url?: string
   readonly textBacked?: boolean
 }): StoredKnowledgeDocument {
   const now = Date.now()
-  const byteSize = new TextEncoder().encode(input.content).byteLength
+  const byteSize = input.byteSize ?? new TextEncoder().encode(input.content).byteLength
   const memory: Memory = {
     id: input.docId as UUID,
     entityId: input.ownerId as UUID,
@@ -267,19 +496,53 @@ function parseScopeParam(raw: unknown): "owner" | "shared" | "public" | undefine
   return undefined
 }
 
+function computeUploadPayload(
+  payload: Readonly<Record<string, unknown>> | undefined,
+  explicitBytes: number | undefined,
+): { readonly ok: true; readonly content: string; readonly byteSize: number; readonly textBacked: boolean | undefined; readonly contentType: string } | { readonly ok: false; readonly status: number; readonly error: string } {
+  const ct = validateDocumentContentType(field(payload, "contentType"))
+  if (!ct.ok) return { ok: false, status: 400, error: ct.error }
+  const rawContent = strField(payload, "content") ?? ""
+  const encoding = strField(payload, "encoding")?.toLowerCase()
+  const textBackedVal = field(payload, "textBacked")
+  if (encoding === "base64") {
+    const decoded = decodeBase64Payload(rawContent)
+    if (!decoded.ok) return { ok: false, status: 400, error: decoded.error }
+    const byteSize = explicitBytes ?? decoded.bytes.byteLength
+    const inferredTextBacked = typeof textBackedVal === "boolean" ? textBackedVal : ct.contentType.startsWith("text/")
+    return {
+      ok: true,
+      content: inferredTextBacked ? decoded.text : rawContent,
+      byteSize,
+      textBacked: inferredTextBacked,
+      contentType: ct.contentType,
+    }
+  }
+  const byteSize = explicitBytes ?? new TextEncoder().encode(rawContent).byteLength
+  return {
+    ok: true,
+    content: rawContent,
+    byteSize,
+    textBacked: typeof textBackedVal === "boolean" ? textBackedVal : undefined,
+    contentType: ct.contentType,
+  }
+}
+
 function parseSingleUpload(
   repo: KnowledgeRepository,
   actorId: string,
   payload: Readonly<Record<string, unknown>> | undefined,
   explicitBytes: number | undefined,
   nextId: () => string,
-): { readonly ok: true; readonly doc: StoredKnowledgeDocument } | { readonly ok: false; readonly status: number; readonly error: string } {
-  const content = strField(payload, "content") ?? ""
-  const byteSize = explicitBytes ?? new TextEncoder().encode(content).byteLength
-  const ct = validateDocumentContentType(field(payload, "contentType"))
-  if (!ct.ok) return { ok: false, status: 400, error: ct.error }
-  if (!uploadAdmitted(byteSize, true)) {
-    const status = byteSize > DOCUMENT_UPLOAD_MAX_BODY_BYTES ? 413 : 400
+): { readonly ok: true; readonly doc: StoredKnowledgeDocument; readonly byteSize: number } | { readonly ok: false; readonly status: number; readonly error: string } {
+  const sourceRaw = strField(payload, "source")?.toLowerCase()
+  if (sourceRaw === "bundled" || sourceRaw === "seed" || sourceRaw === "character") {
+    return { ok: false, status: 403, error: "Upload requests cannot claim bundled or character provenance." }
+  }
+  const decoded = computeUploadPayload(payload, explicitBytes)
+  if (!decoded.ok) return decoded
+  if (!uploadAdmitted(decoded.byteSize, true)) {
+    const status = decoded.byteSize > DOCUMENT_UPLOAD_MAX_BODY_BYTES ? 413 : 400
     return { ok: false, status, error: status === 413 ? "Document exceeds 32 MB upload limit." : "Document content must not be empty." }
   }
   const filename = strField(payload, "filename")?.trim() || "document.txt"
@@ -288,27 +551,30 @@ function parseSingleUpload(
   const tags = strArray(field(payload, "tags"))
   const stateRaw = strField(payload, "state")
   const state: DocumentState = stateRaw === "IndexingDocument" ? "IndexingDocument" : "ReadyDocument"
-  const sourceRaw = strField(payload, "source")
   const source: DocumentProvenanceKind =
-    sourceRaw === "bundled" || sourceRaw === "character" || sourceRaw === "url" || sourceRaw === "transcript" || sourceRaw === "note"
+    sourceRaw === "url" || sourceRaw === "transcript" || sourceRaw === "note"
       ? sourceRaw
       : "uploaded"
-  const textBackedVal = field(payload, "textBacked")
+  const docId = strField(payload, "id")?.trim() || nextId()
+  if (repo.get(docId) !== undefined) {
+    return { ok: false, status: 409, error: "A document with this ID already exists." }
+  }
   const stored = makeStoredDocument({
-    docId: strField(payload, "id")?.trim() || nextId(),
+    docId,
     ownerId: actorId,
     filename,
-    content,
-    contentType: ct.contentType,
+    content: decoded.content,
+    contentType: decoded.contentType,
     source,
     scope,
     audience,
     state,
     tags,
+    byteSize: decoded.byteSize,
     url: strField(payload, "url"),
-    textBacked: typeof textBackedVal === "boolean" ? textBackedVal : undefined,
+    textBacked: decoded.textBacked,
   })
-  return { ok: true, doc: repo.upsert(stored) }
+  return { ok: true, doc: repo.upsert(stored), byteSize: decoded.byteSize }
 }
 
 function uploadResponse(
@@ -404,15 +670,41 @@ export effect function handleKnowledgeRoute(
   }
 
   if (request.method === "POST" && request.pathname === "/api/documents/bulk") {
+    if (request.bodyBytes !== undefined && request.bodyBytes > DOCUMENT_UPLOAD_MAX_BODY_BYTES) {
+      return { status: 413, body: { error: "Bulk upload exceeds 32 MB aggregate limit." } }
+    }
     const payload = asObj(request.body)
     const rawItems = field(payload, "documents")
     if (!Array.isArray(rawItems) || rawItems.length === 0) {
       return { status: 400, body: { error: "documents array is required." } }
     }
+    let aggregateBytes = 0
+    for (const rawItem of rawItems) {
+      const itemObj = asObj(rawItem)
+      const explicitItemBytes = field(itemObj, "bodyBytes")
+      const itemDecoded = computeUploadPayload(
+        itemObj,
+        typeof explicitItemBytes === "number" && Number.isFinite(explicitItemBytes) ? explicitItemBytes : undefined,
+      )
+      if (itemDecoded.ok) {
+        aggregateBytes += itemDecoded.byteSize
+      }
+      if (aggregateBytes > DOCUMENT_UPLOAD_MAX_BODY_BYTES) {
+        return { status: 413, body: { error: "Bulk upload exceeds 32 MB aggregate limit." } }
+      }
+    }
     const succeeded: PresentedDocument[] = []
     const failed: { readonly index: number; readonly error: string }[] = []
     for (let i = 0; i < rawItems.length; i++) {
-      const uploaded = parseSingleUpload(repo, viewerId, asObj(rawItems[i]), undefined, nextId)
+      const itemObj = asObj(rawItems[i])
+      const explicitItemBytes = field(itemObj, "bodyBytes")
+      const uploaded = parseSingleUpload(
+        repo,
+        viewerId,
+        itemObj,
+        typeof explicitItemBytes === "number" && Number.isFinite(explicitItemBytes) ? explicitItemBytes : undefined,
+        nextId,
+      )
       if (uploaded.ok) {
         succeeded.push(presentDocument(uploaded.doc.memory, uploaded.doc.fragments.length))
       } else {
@@ -425,8 +717,9 @@ export effect function handleKnowledgeRoute(
   if (request.method === "POST" && request.pathname === "/api/documents/url") {
     const payload = asObj(request.body)
     const rawUrl = strField(payload, "url")?.trim() ?? ""
-    if (!rawUrl.startsWith("https://") && !rawUrl.startsWith("http://")) {
-      return { status: 400, body: { error: "Only http and https URLs are supported." } }
+    const urlCheck = validateRemoteDocumentUrl(rawUrl)
+    if (!urlCheck.ok) {
+      return { status: 400, body: { error: urlCheck.error } }
     }
     const fetcher = try DocumentUrlFetcher
     const fetched = try fetcher.fetch(rawUrl)

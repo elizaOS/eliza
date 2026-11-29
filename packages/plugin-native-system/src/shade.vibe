@@ -1,4 +1,6 @@
 // spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"; spec/os/android/system.md, "The shade opens only from a focused launcher build that holds the status bar permission"
+import { attachOverflowTouchListeners, readDomPullStart } from "./browser-platform.ts"
+
 export type ShadeSurface = "android" | "simulated" | "none"
 
 export type ShadeOutcome = "opened" | "not-in-front" | "standalone" | "unsupported"
@@ -34,9 +36,16 @@ export interface ShadeHomeSelectors {
   readonly canvasWidth?: number
 }
 
+export interface NotificationShadePort {
+  openNotificationShade(): Promise<{ readonly status?: string } | undefined>
+}
+
 export const STATUS_BAND = 44
 export const SHADE_PULL_THRESHOLD = 46
 export const PULL_SLOP = 6
+
+const EDITABLE_SELECTOR =
+  'input,textarea,select,[contenteditable=""],[contenteditable="true"],[role="textbox"],[role="slider"]'
 
 export function shadeSurface(options: { readonly native: boolean; readonly simulated: boolean }): ShadeSurface {
   if (options.native) return "android"
@@ -100,6 +109,40 @@ export function overflowPullDecision(
   return dy > 0 && dy > Math.abs(dx) ? "claim" : "release"
 }
 
+export function readPullStart(
+  target: EventTarget | null,
+  selectors: Pick<ShadeHomeSelectors, "home">,
+): PullStart | null {
+  return readDomPullStart(target, selectors.home, EDITABLE_SELECTOR)
+}
+
 export function homeFits(home: { readonly scrollHeight: number; readonly clientHeight: number }): boolean {
   return home.scrollHeight <= home.clientHeight + 1
+}
+
+export function installOverflowPull(
+  eligible: () => boolean,
+  selectors: ShadeHomeSelectors,
+  root?: Document,
+): () => void {
+  return attachOverflowTouchListeners({
+    eligible,
+    selectors,
+    statusBand: STATUS_BAND,
+    editableSelector: EDITABLE_SELECTOR,
+    homeFits,
+    decide: overflowPullDecision,
+    root,
+  })
+}
+
+export async function requestNotificationShade(
+  port: NotificationShadePort,
+  copy: ShadeFallbackCopy,
+): Promise<string> {
+  const outcome = await Effect.runPromise(
+    Effect.result(Effect.tryPromise(() => port.openNotificationShade())),
+  )
+  const status = outcome._tag === "Success" ? outcome.success?.status : "unsupported"
+  return shadeFallback(status, copy)
 }

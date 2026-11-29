@@ -2,12 +2,15 @@
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import type { IAgentRuntime } from "@elizaos/core"
 import {
-  Machine,
+  canExpireGitHubDevice,
+  canObserveGitHubDevice,
   enabled,
   initial,
-  machine,
   machineOver,
+  parseEvent as parseDeviceFlowEvent,
+  parseSender as parseDeviceFlowSender,
   type Event as DeviceFlowEvent,
+  type GithubDeviceBinding,
   type GithubDeviceCaller,
   type GithubDeviceEffect,
   type GithubDeviceFlow,
@@ -34,31 +37,35 @@ export interface DeviceFlowDeps {
   readonly fetchImpl?: typeof fetch
   readonly now?: () => number
   readonly randomBytesImpl?: (size: number) => Buffer
+  readonly flowId?: string
+  readonly by?: GithubDeviceCaller
+  readonly autoExpire?: boolean
+  readonly store?: DeviceFlowStore
+  readonly slotKey?: string
 }
 
 module node {
   import { randomBytes } from "node:crypto"
-  import {
-    canExpireGitHubDevice,
-    canObserveGitHubDevice,
-    canPollGitHubDevice,
-    canStartGitHubDevice,
-    expireGitHubDevice,
-    initial,
-    observeGitHubDevice,
-    pollGitHubDevice,
-    startGitHubDevice,
-    type GithubDeviceFlow,
-    type GithubDeviceObservation,
-  } from "../gen/github__deviceFlow.effect.vibe"
-  import type { DeviceFlowDeps, DeviceFlowErrorCode, DeviceFlowPollResult, DeviceFlowStart } from "./device-flow.vibe"
-
-  const DEVICE_CODE_URL = "https://github.com/login/device/code"
-  const ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token"
-  const DEFAULT_SCOPE = "repo read:user"
+  import type { DeviceFlowErrorCode } from "./device-flow.vibe"
 
   export function freshGitHubFlowId(): string {
     return randomBytes(24).toString("base64url")
+  }
+
+  export function randomBytesDefault(size: number): Buffer {
+    return randomBytes(size)
+  }
+
+  export function defaultFetchImpl(): typeof fetch {
+    return globalThis.fetch
+  }
+
+  export function requirePayloadString(payload: Record<string, unknown>, key: string, label: string): string {
+    const value = payload[key]
+    if (typeof value !== "string" || value.trim().length === 0) {
+      throw new DeviceFlowError(`${label} response is missing ${key}`, "upstream", 502)
+    }
+    return value.trim()
   }
 
   export class DeviceFlowError extends Error {
@@ -73,27 +80,7 @@ module node {
     }
   }
 
-  interface PendingFlow {
-    readonly clientId: string
-    readonly deviceCode: string
-    state: GithubDeviceFlow
-  }
-
-  const pendingFlows = new Map<string, PendingFlow>()
-
-  function positiveNumber(value: unknown, fallback: number): number {
-    return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback
-  }
-
-  function requirePayloadString(payload: Record<string, unknown>, key: string, label: string): string {
-    const value = payload[key]
-    if (typeof value !== "string" || value.trim().length === 0) {
-      throw new DeviceFlowError(`${label} response is missing ${key}`, "upstream", 502)
-    }
-    return value.trim()
-  }
-
-  async function postForm(
+  export async function postDeviceForm(
     url: string,
     form: Record<string, string>,
     label: string,
@@ -131,172 +118,303 @@ module node {
     }
     return record
   }
-
-  function sweepExpired(nowMs: number): void {
-    for (const [flowId, flow] of pendingFlows) {
-      if (canExpireGitHubDevice(flow.state, "GitHubDeviceHost", nowMs)) {
-        pendingFlows.delete(flowId)
-      }
-    }
-  }
-
-  export async function startDeviceFlow(options: {
-    readonly clientId: string
-    readonly agentKey: string
-    readonly deps?: DeviceFlowDeps
-    readonly signal?: AbortSignal
-  }): Promise<DeviceFlowStart> {
-    const fetchImpl = options.deps?.fetchImpl ?? globalThis.fetch
-    const now = options.deps?.now ?? (() => Date.now())
-    const randomBytesImpl = options.deps?.randomBytesImpl ?? randomBytes
-
-    const payload = await postForm(
-      DEVICE_CODE_URL,
-      { client_id: options.clientId.trim(), scope: DEFAULT_SCOPE },
-      "GitHub device-code request",
-      fetchImpl,
-      options.signal,
-    )
-    if (typeof payload.error === "string") {
-      throw new DeviceFlowError(
-        `GitHub rejected the device-flow client registration (${payload.error}). Check GITHUB_OAUTH_CLIENT_ID and that the OAuth app has device flow enabled.`,
-        "owner_setup",
-        409,
-      )
-    }
-    const deviceCode = requirePayloadString(payload, "device_code", "GitHub device-code")
-    const userCode = requirePayloadString(payload, "user_code", "GitHub device-code")
-    const verificationUri = requirePayloadString(payload, "verification_uri", "GitHub device-code")
-    const intervalSeconds = positiveNumber(payload.interval, 5)
-    const expiresInSeconds = positiveNumber(payload.expires_in, 900)
-    const nowMs = now()
-    sweepExpired(nowMs)
-    const flowId = randomBytesImpl(24).toString("base64url")
-    const binding = { flowId, agentKey: options.agentKey }
-    const deadline = nowMs + expiresInSeconds * 1_000
-    if (!canStartGitHubDevice(initial, "GitHubDeviceHost", binding, nowMs, deadline, intervalSeconds)) {
-      throw new DeviceFlowError("GitHub device-flow parameters are invalid.", "upstream", 502)
-    }
-    pendingFlows.set(flowId, {
-      clientId: options.clientId.trim(),
-      deviceCode,
-      state: startGitHubDevice(initial, "GitHubDeviceHost", binding, nowMs, deadline, intervalSeconds),
-    })
-    return { flowId, userCode, verificationUri, intervalSeconds, expiresInSeconds }
-  }
-
-  export async function pollDeviceFlow(options: {
-    readonly flowId: string
-    readonly agentKey: string
-    readonly deps?: DeviceFlowDeps
-    readonly signal?: AbortSignal
-  }): Promise<DeviceFlowPollResult> {
-    const fetchImpl = options.deps?.fetchImpl ?? globalThis.fetch
-    const now = options.deps?.now ?? (() => Date.now())
-    const nowMs = now()
-    const flow = pendingFlows.get(options.flowId)
-    if (!flow || flow.state.binding.agentKey !== options.agentKey) {
-      sweepExpired(nowMs)
-      throw new DeviceFlowError("GitHub sign-in flow is unknown or expired. Start a new sign-in.", "unknown_flow", 404)
-    }
-    if (canExpireGitHubDevice(flow.state, "GitHubDeviceHost", nowMs)) {
-      flow.state = expireGitHubDevice(flow.state, "GitHubDeviceHost", nowMs)
-      pendingFlows.delete(options.flowId)
-      sweepExpired(nowMs)
-      return { status: "expired" }
-    }
-    sweepExpired(nowMs)
-    const binding = flow.state.binding
-    if (!canPollGitHubDevice(flow.state, "GitHubDeviceHost", binding, nowMs)) {
-      return {
-        status: "pending",
-        retryAfterSeconds: Math.max(1, Math.ceil((flow.state.nextPollAt - nowMs) / 1_000)),
-      }
-    }
-    flow.state = pollGitHubDevice(flow.state, "GitHubDeviceHost", binding, nowMs).state
-
-    let payload: Record<string, unknown>
-    try {
-      payload = await postForm(
-        ACCESS_TOKEN_URL,
-        {
-          client_id: flow.clientId,
-          device_code: flow.deviceCode,
-          grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-        },
-        "GitHub device-token request",
-        fetchImpl,
-        options.signal,
-      )
-    } catch (err) {
-      if (canObserveGitHubDevice(flow.state, "GitHubDeviceAdapter", binding, nowMs, "GitHubDeviceTransportFailure")) {
-        flow.state = observeGitHubDevice(flow.state, "GitHubDeviceAdapter", binding, nowMs, "GitHubDeviceTransportFailure")
-      }
-      throw err
-    }
-
-    const completeObservation = (obs: GithubDeviceObservation) => {
-      if (canObserveGitHubDevice(flow.state, "GitHubDeviceAdapter", binding, nowMs, obs)) {
-        flow.state = observeGitHubDevice(flow.state, "GitHubDeviceAdapter", binding, nowMs, obs)
-      }
-    }
-
-    if (typeof payload.access_token === "string" && payload.access_token.length > 0) {
-      completeObservation("GitHubDeviceTokenStored")
-      pendingFlows.delete(options.flowId)
-      return {
-        status: "complete",
-        token: payload.access_token,
-        scope: typeof payload.scope === "string" ? payload.scope : "",
-      }
-    }
-    const errorCode = typeof payload.error === "string" ? payload.error : ""
-    if (errorCode === "authorization_pending") {
-      completeObservation("GitHubDeviceStillPending")
-      return { status: "pending", retryAfterSeconds: flow.state.intervalSeconds }
-    }
-    if (errorCode === "slow_down") {
-      completeObservation("GitHubDeviceSlowDown")
-      return { status: "pending", retryAfterSeconds: flow.state.intervalSeconds }
-    }
-    pendingFlows.delete(options.flowId)
-    if (errorCode === "access_denied") {
-      completeObservation("GitHubDeviceAccessDenied")
-      return { status: "denied" }
-    }
-    if (errorCode === "expired_token") {
-      completeObservation("GitHubDeviceCodeExpired")
-      return { status: "expired" }
-    }
-    completeObservation("GitHubDeviceInvalid")
-    if (errorCode === "incorrect_client_credentials" || errorCode === "device_flow_disabled" || errorCode === "unsupported_grant_type") {
-      throw new DeviceFlowError(
-        `GitHub rejected the device-flow client registration (${errorCode}). Check GITHUB_OAUTH_CLIENT_ID and that the OAuth app has device flow enabled.`,
-        "owner_setup",
-        409,
-      )
-    }
-    throw new DeviceFlowError(`GitHub device sign-in failed: ${errorCode || "unknown_error"}`, "upstream", 502)
-  }
-
-  export function clearDeviceFlowsForTest(): void {
-    pendingFlows.clear()
-  }
 }
 
 import {
   DeviceFlowError,
-  clearDeviceFlowsForTest,
+  defaultFetchImpl,
   freshGitHubFlowId,
-  pollDeviceFlow,
-  startDeviceFlow,
+  postDeviceForm,
+  randomBytesDefault,
+  requirePayloadString,
 } from node
 
-export {
-  DeviceFlowError,
-  clearDeviceFlowsForTest,
-  pollDeviceFlow,
-  startDeviceFlow,
+export { DeviceFlowError, parseDeviceFlowEvent, parseDeviceFlowSender }
+
+const DEVICE_CODE_URL = "https://github.com/login/device/code"
+const ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token"
+const DEFAULT_SCOPE = "repo read:user"
+
+function createDeviceFlowMachine() {
+  return runSync(effect {
+    const ref = try Ref.make(initial)
+    return try machineOver(() => Ref.get(ref), (next) => Ref.set(ref, next))
+  })
+}
+
+type DeviceFlowMachine = ReturnType<typeof createDeviceFlowMachine>
+
+interface PendingFlowRecord {
+  clientId: string
+  deviceCode: string
+  readonly model: DeviceFlowMachine
+  lastEffects: readonly GithubDeviceEffect[]
+}
+
+function makeDeviceFlowRecord(): PendingFlowRecord {
+  return { clientId: "", deviceCode: "", model: createDeviceFlowMachine(), lastEffects: [] }
+}
+
+function sendDeviceEvent(
+  record: PendingFlowRecord,
+  event: DeviceFlowEvent,
+  by: GithubDeviceCaller,
+): { readonly accepted: boolean; readonly state: GithubDeviceFlow; readonly out: readonly GithubDeviceEffect[] } {
+  return runSync(record.model.send(event, by).pipe(
+    Effect.map((step) => {
+      record.lastEffects = step.out
+      return { accepted: true, state: step.state, out: step.out }
+    }),
+    Effect.catchTag("Rejected", () => {
+      record.lastEffects = []
+      return Effect.map(record.model.get(), (state) => ({ accepted: false, state, out: [] as readonly GithubDeviceEffect[] }))
+    }),
+  ))
+}
+
+export interface DeviceFlowStore {
+  readonly getFlowById: (flowId: string) => PendingFlowRecord | undefined
+  readonly getSlot: (slotKey: string) => PendingFlowRecord
+  readonly setFlowById: (flowId: string, record: PendingFlowRecord) => void
+  readonly deleteFlowById: (flowId: string) => void
+  readonly sweepExpired: (nowMs: number) => void
+  readonly getState: (slotOrFlowId: string) => GithubDeviceFlow
+  readonly getLastEffects: (slotOrFlowId: string) => readonly GithubDeviceEffect[]
+  readonly clear: () => void
+}
+
+export function createDeviceFlowStore(): DeviceFlowStore {
+  const flows = new Map<string, PendingFlowRecord>()
+  const slots = new Map<string, PendingFlowRecord>()
+
+  const getSlot = (slotKey: string): PendingFlowRecord => {
+    const existing = slots.get(slotKey)
+    if (existing !== undefined) return existing
+    const created = makeDeviceFlowRecord()
+    slots.set(slotKey, created)
+    return created
+  }
+
+  return {
+    getFlowById: (flowId) => flows.get(flowId),
+    getSlot,
+    setFlowById: (flowId, record) => { flows.set(flowId, record) },
+    deleteFlowById: (flowId) => { flows.delete(flowId) },
+    sweepExpired(nowMs) {
+      for (const [flowId, record] of flows) {
+        const state = runSync(record.model.get())
+        if (canExpireGitHubDevice(state, "GitHubDeviceHost", nowMs)) {
+          sendDeviceEvent(record, { type: "expireGitHubDevice", nowMs }, "GitHubDeviceHost")
+          flows.delete(flowId)
+        }
+      }
+    },
+    getState(slotOrFlowId) {
+      const record = slots.get(slotOrFlowId) ?? flows.get(slotOrFlowId)
+      return record === undefined ? initial : runSync(record.model.get())
+    },
+    getLastEffects(slotOrFlowId) {
+      const record = slots.get(slotOrFlowId) ?? flows.get(slotOrFlowId)
+      return record?.lastEffects ?? []
+    },
+    clear() {
+      flows.clear()
+      slots.clear()
+    },
+  }
+}
+
+const defaultDeviceFlowStore = createDeviceFlowStore()
+
+function readIntervalOrExpiry(value: unknown, fallback: number): number {
+  if (value === undefined || value === null) return fallback
+  return typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : fallback
+}
+
+export async function startDeviceFlow(options: {
+  readonly clientId: string
+  readonly agentKey: string
+  readonly deps?: DeviceFlowDeps
+  readonly signal?: AbortSignal
+}): Promise<DeviceFlowStart> {
+  const fetchImpl = options.deps?.fetchImpl ?? defaultFetchImpl()
+  const now = options.deps?.now ?? (() => Date.now())
+  const randomBytesImpl = options.deps?.randomBytesImpl ?? randomBytesDefault
+  const store = options.deps?.store ?? defaultDeviceFlowStore
+  const by = options.deps?.by ?? "GitHubDeviceHost"
+  const slotKey = options.deps?.slotKey
+
+  const payload = await postDeviceForm(
+    DEVICE_CODE_URL,
+    { client_id: options.clientId.trim(), scope: DEFAULT_SCOPE },
+    "GitHub device-code request",
+    fetchImpl,
+    options.signal,
+  )
+  if (typeof payload.error === "string") {
+    throw new DeviceFlowError(
+      `GitHub rejected the device-flow client registration (${payload.error}). Check GITHUB_OAUTH_CLIENT_ID and that the OAuth app has device flow enabled.`,
+      "owner_setup",
+      409,
+    )
+  }
+  const deviceCode = requirePayloadString(payload, "device_code", "GitHub device-code")
+  const userCode = requirePayloadString(payload, "user_code", "GitHub device-code")
+  const verificationUri = requirePayloadString(payload, "verification_uri", "GitHub device-code")
+  const intervalSeconds = readIntervalOrExpiry(payload.interval, 5)
+  const expiresInSeconds = readIntervalOrExpiry(payload.expires_in, 900)
+  const nowMs = now()
+  if (slotKey === undefined) store.sweepExpired(nowMs)
+  const flowId = options.deps?.flowId ?? randomBytesImpl(24).toString("base64url")
+  const binding: GithubDeviceBinding = { flowId, agentKey: options.agentKey }
+  const deadline = nowMs + expiresInSeconds * 1_000
+  const record = slotKey === undefined ? makeDeviceFlowRecord() : store.getSlot(slotKey)
+  const started = sendDeviceEvent(record, { type: "startGitHubDevice", binding, nowMs, deadline, intervalSeconds }, by)
+  if (!started.accepted) {
+    throw new DeviceFlowError("GitHub device-flow parameters are invalid.", "upstream", 502)
+  }
+  record.clientId = options.clientId.trim()
+  record.deviceCode = deviceCode
+  if (slotKey === undefined) store.setFlowById(flowId, record)
+  return { flowId, userCode, verificationUri, intervalSeconds, expiresInSeconds }
+}
+
+export async function pollDeviceFlow(options: {
+  readonly flowId: string
+  readonly agentKey: string
+  readonly deps?: DeviceFlowDeps
+  readonly signal?: AbortSignal
+}): Promise<DeviceFlowPollResult> {
+  const fetchImpl = options.deps?.fetchImpl ?? defaultFetchImpl()
+  const now = options.deps?.now ?? (() => Date.now())
+  const store = options.deps?.store ?? defaultDeviceFlowStore
+  const by = options.deps?.by ?? "GitHubDeviceHost"
+  const slotKey = options.deps?.slotKey
+  const autoExpire = options.deps?.autoExpire ?? true
+  const nowMs = now()
+
+  const record = slotKey === undefined ? store.getFlowById(options.flowId) : store.getSlot(slotKey)
+  if (record === undefined) {
+    if (slotKey === undefined) store.sweepExpired(nowMs)
+    throw new DeviceFlowError("GitHub sign-in flow is unknown or expired. Start a new sign-in.", "unknown_flow", 404)
+  }
+  const current = runSync(record.model.get())
+  const requestedBinding: GithubDeviceBinding = { flowId: options.flowId, agentKey: options.agentKey }
+
+  if (autoExpire && slotKey === undefined && current.binding.agentKey !== options.agentKey) {
+    store.sweepExpired(nowMs)
+    throw new DeviceFlowError("GitHub sign-in flow is unknown or expired. Start a new sign-in.", "unknown_flow", 404)
+  }
+  if (autoExpire && canExpireGitHubDevice(current, "GitHubDeviceHost", nowMs)) {
+    sendDeviceEvent(record, { type: "expireGitHubDevice", nowMs }, "GitHubDeviceHost")
+    if (slotKey === undefined) {
+      store.deleteFlowById(options.flowId)
+      store.sweepExpired(nowMs)
+    }
+    return { status: "expired" }
+  }
+  if (slotKey === undefined) store.sweepExpired(nowMs)
+
+  const polled = sendDeviceEvent(record, { type: "pollGitHubDevice", binding: requestedBinding, nowMs }, by)
+  if (!polled.accepted) {
+    if (slotKey !== undefined) {
+      throw new DeviceFlowError("GitHub device poll refused.", "unknown_flow", 409)
+    }
+    return {
+      status: "pending",
+      retryAfterSeconds: Math.max(1, Math.ceil((current.nextPollAt - nowMs) / 1_000)),
+    }
+  }
+
+  let payload: Record<string, unknown>
+  try {
+    payload = await postDeviceForm(
+      ACCESS_TOKEN_URL,
+      {
+        client_id: record.clientId,
+        device_code: record.deviceCode,
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      },
+      "GitHub device-token request",
+      fetchImpl,
+      options.signal,
+    )
+  } catch (err) {
+    sendDeviceEvent(record, { type: "observeGitHubDevice", binding: requestedBinding, pollAt: nowMs, observation: "GitHubDeviceTransportFailure" }, "GitHubDeviceAdapter")
+    throw err
+  }
+
+  const observe = (observation: GithubDeviceObservation) =>
+    sendDeviceEvent(record, { type: "observeGitHubDevice", binding: requestedBinding, pollAt: nowMs, observation }, "GitHubDeviceAdapter")
+
+  if (typeof payload.access_token === "string" && payload.access_token.length > 0) {
+    observe("GitHubDeviceTokenStored")
+    if (slotKey === undefined) store.deleteFlowById(options.flowId)
+    return {
+      status: "complete",
+      token: payload.access_token,
+      scope: typeof payload.scope === "string" ? payload.scope : "",
+    }
+  }
+  const errorCode = typeof payload.error === "string" ? payload.error : ""
+  if (errorCode === "authorization_pending") {
+    const next = observe("GitHubDeviceStillPending")
+    return { status: "pending", retryAfterSeconds: next.state.intervalSeconds }
+  }
+  if (errorCode === "slow_down") {
+    const next = observe("GitHubDeviceSlowDown")
+    return { status: "pending", retryAfterSeconds: next.state.intervalSeconds }
+  }
+  if (slotKey === undefined) store.deleteFlowById(options.flowId)
+  if (errorCode === "access_denied") {
+    observe("GitHubDeviceAccessDenied")
+    return { status: "denied" }
+  }
+  if (errorCode === "expired_token") {
+    observe("GitHubDeviceCodeExpired")
+    return { status: "expired" }
+  }
+  observe("GitHubDeviceInvalid")
+  if (errorCode === "incorrect_client_credentials" || errorCode === "device_flow_disabled" || errorCode === "unsupported_grant_type") {
+    throw new DeviceFlowError(
+      `GitHub rejected the device-flow client registration (${errorCode}). Check GITHUB_OAUTH_CLIENT_ID and that the OAuth app has device flow enabled.`,
+      "owner_setup",
+      409,
+    )
+  }
+  throw new DeviceFlowError(`GitHub device sign-in failed: ${errorCode || "unknown_error"}`, "upstream", 502)
+}
+
+export function expireDeviceFlow(
+  slotOrFlowId: string,
+  nowMs: number,
+  options?: { readonly by?: GithubDeviceCaller; readonly store?: DeviceFlowStore },
+): "accepted" | "refused" {
+  const store = options?.store ?? defaultDeviceFlowStore
+  const by = options?.by ?? "GitHubDeviceHost"
+  const record = store.getSlot(slotOrFlowId)
+  const result = sendDeviceEvent(record, { type: "expireGitHubDevice", nowMs }, by)
+  return result.accepted ? "accepted" : "refused"
+}
+
+export function canAcceptDeviceFlowObservation(
+  slotOrFlowId: string,
+  binding: GithubDeviceBinding,
+  pollAt: number,
+  observation: GithubDeviceObservation,
+  by: GithubDeviceCaller,
+  store: DeviceFlowStore = defaultDeviceFlowStore,
+): boolean {
+  const state = store.getState(slotOrFlowId)
+  return canObserveGitHubDevice(state, by, binding, pollAt, observation)
+}
+
+export function clearDeviceFlowLastEffects(slotKey: string, store: DeviceFlowStore = defaultDeviceFlowStore): void {
+  store.getSlot(slotKey).lastEffects = []
+}
+
+export function clearDeviceFlowsForTest(): void {
+  defaultDeviceFlowStore.clear()
 }
 
 export error GitHubDeviceConnectionFailed { stage: string }
@@ -378,17 +496,4 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
       return { status: "pending" as const, retryAfterSeconds: done.state.intervalSeconds }
     },
   }
-}
-
-import { wrapSenderMachineHandle, type SenderMachineHandle } from "./rate-limit.vibe"
-
-export type GitHubDeviceFlowMachineHandle = SenderMachineHandle<GithubDeviceFlow, DeviceFlowEvent, GithubDeviceCaller, GithubDeviceEffect>
-
-export function createGitHubDeviceFlowHandle(): GitHubDeviceFlowMachineHandle {
-  return wrapSenderMachineHandle(runSync(effect {
-    provide machine() {
-      const m = try Machine
-      return m
-    }
-  }))
 }

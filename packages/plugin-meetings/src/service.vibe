@@ -1,6 +1,12 @@
 // spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest"; spec/meetings/urlAndDisclosure.md, "Join requests require HTTPS and matching provider identity"
 import { Service, type IAgentRuntime } from "@elizaos/core"
-import type { TranscriptSegment } from "../gen/meetings.effect.vibe"
+import {
+  enabled as meetingCaptureEnabled,
+  initial as initialMeetingCapture,
+  step as stepMeetingCaptureState,
+  type MeetingCapture,
+  type TranscriptSegment,
+} from "../gen/meetings.effect.vibe"
 import {
   RuntimeModelAsrBackend,
   createMeetingTranscriptionPipeline,
@@ -11,6 +17,7 @@ import {
   MeetingTranscriptWriter,
   defaultHttpFetch,
   importZoomCloudMeeting,
+  resolveDefaultMeetingsDbPath,
   type HttpFetchLike,
 } from "./transcript-writer.vibe"
 import {
@@ -69,39 +76,23 @@ export class MeetingEventEmitter {
   }
 }
 
-export class DefaultPlatformAdapter implements MeetingPlatformAdapter {
-  readonly platform: MeetingPlatform
-
-  constructor(platform: MeetingPlatform) {
-    this.platform = platform
-  }
-
-  async join(args: {
-    readonly meetingUrl: string
-    readonly nativeMeetingId: string
-    readonly botName: string
-  }): Promise<MeetingBotSession> {
-    return {
-      nativeMeetingId: args.nativeMeetingId,
-      waitForAdmission: async () => true,
-      announceDisclosure: async () => true,
-      leave: async () => {},
-    }
-  }
-}
-
 export interface MeetingServiceDependencies {
   readonly adapters?: ReadonlyMap<MeetingPlatform, MeetingPlatformAdapter>
   readonly asr?: AsrBackend
   readonly writer?: MeetingTranscriptWriter
   readonly isNativePlatform?: boolean
   readonly fetchImpl?: HttpFetchLike
+  readonly zoomApiBaseUrl?: string
+  readonly allowCustomZoomBaseUrlForTests?: boolean
 }
 
 interface LiveSessionHandle {
   session: MeetingSession
+  capture: MeetingCapture
   readonly bot: MeetingBotSession
   readonly pipeline: MeetingPipelineInstance
+  finalizingSegments?: readonly TranscriptSegment[]
+  finalizingParticipants?: readonly MeetingSession["participants"][number][]
 }
 
 const DEFAULT_MAX_DURATION_MS = 4 * 60 * 60 * 1000
@@ -113,26 +104,34 @@ export class MeetingService extends Service {
   override capabilityDescription = "Meeting transcription bot orchestration for Google Meet, Microsoft Teams, and Zoom"
   readonly events = new MeetingEventEmitter()
   readonly writer: MeetingTranscriptWriter
-  private readonly adapters: ReadonlyMap<MeetingPlatform, MeetingPlatformAdapter>
+  private readonly adapters: Map<MeetingPlatform, MeetingPlatformAdapter>
   private readonly asr: AsrBackend | undefined
   private readonly isNativePlatform: boolean
   private readonly fetchImpl: HttpFetchLike
+  private readonly zoomApiBaseUrl: string | undefined
+  private readonly allowCustomZoomBaseUrl: boolean
   private readonly sessions = new Map<string, MeetingSession>()
+  private readonly captureStates = new Map<string, MeetingCapture>()
   private readonly liveHandles = new Map<string, LiveSessionHandle>()
 
   constructor(runtime?: IAgentRuntime, deps: MeetingServiceDependencies = {}) {
     super(runtime)
-    this.writer = deps.writer ?? new MeetingTranscriptWriter(":memory:")
-    this.adapters =
-      deps.adapters ??
-      new Map<MeetingPlatform, MeetingPlatformAdapter>([
-        ["google_meet", new DefaultPlatformAdapter("google_meet")],
-        ["teams", new DefaultPlatformAdapter("teams")],
-        ["zoom", new DefaultPlatformAdapter("zoom")],
-      ])
+    const defaultDbPath = resolveDefaultMeetingsDbPath(runtime ? (key) => runtime.getSetting(key) : undefined)
+    this.writer = deps.writer ?? new MeetingTranscriptWriter(defaultDbPath)
+    this.adapters = new Map<MeetingPlatform, MeetingPlatformAdapter>(deps.adapters ?? [])
     this.asr = deps.asr ?? (runtime ? new RuntimeModelAsrBackend(runtime) : undefined)
     this.isNativePlatform = Boolean(deps.isNativePlatform)
     this.fetchImpl = deps.fetchImpl ?? defaultHttpFetch
+    this.zoomApiBaseUrl = deps.zoomApiBaseUrl
+    this.allowCustomZoomBaseUrl = Boolean(deps.allowCustomZoomBaseUrlForTests)
+  }
+
+  registerAdapter(platform: MeetingPlatform, adapter: MeetingPlatformAdapter): void {
+    this.adapters.set(platform, adapter)
+  }
+
+  getSessionCaptureState(sessionId: string): MeetingCapture | null {
+    return this.captureStates.get(sessionId) ?? null
   }
 
   static override async start(runtime: IAgentRuntime): Promise<MeetingService> {
@@ -178,13 +177,25 @@ export class MeetingService extends Service {
 
     const adapter = this.adapters.get(parsed!.platform)
     if (!adapter) {
-      throw new MeetingJoinError({ code: "unsupported_platform", message: `no adapter registered for ${parsed!.platform}` })
+      throw new MeetingJoinError({
+        code: "unsupported_platform",
+        message: `no live platform adapter registered for ${parsed!.platform}`,
+      })
     }
 
     const nowIso = new Date().toISOString()
-    const sessionId = makeSessionId()
+    const sessionId = request.sessionId !== undefined ? request.sessionId : makeSessionId()
+    if (sessionId.length === 0) {
+      throw new MeetingJoinError({ code: "invalid_url", message: "sessionId must be non-empty" })
+    }
     const ownerId = request.ownerId?.trim() || this.runtime?.agentId || "owner"
     const botName = request.botName?.trim() || "Eliza Notetaker"
+    let capture = stepMeetingCaptureState(initialMeetingCapture, {
+      type: "requestJoin",
+      sessionKey: sessionId,
+      provider: parsed!.provider,
+    })
+    this.captureStates.set(sessionId, capture)
     const transcript = this.writer.startTranscript({
       sessionId,
       ownerId,
@@ -201,16 +212,8 @@ export class MeetingService extends Service {
       asr: asrBackend,
       language: request.language,
       onSegment: (segment) => {
-        this.writer.appendSegment(transcript.id, segment)
-        this.events.emit({ type: "segment_appended", sessionId, segment })
+        this.appendLiveSegment(sessionId, segment)
       },
-    })
-
-    const bot = await adapter.join({
-      meetingUrl: parsed!.meetingUrl,
-      nativeMeetingId: parsed!.nativeMeetingId,
-      botName,
-      sink: pipeline,
     })
 
     const baseSession = {
@@ -225,8 +228,19 @@ export class MeetingService extends Service {
       transcriptId: transcript.id,
       startedAt: nowIso,
     }
-    const failJoin = (reason: string): MeetingSession => {
+    const failJoin = async (reason: string, botToLeave?: MeetingBotSession): Promise<MeetingSession> => {
+      await pipeline.stop()
+      if (botToLeave) {
+        await botToLeave.leave().catch(() => undefined)
+      }
       const failedAt = new Date().toISOString()
+      this.writer.finalizeTranscript({
+        transcriptId: transcript.id,
+        segments: [],
+        participants: [],
+        endReason: "error",
+        nowIso: failedAt,
+      })
       const failed: MeetingSession = {
         ...baseSession,
         status: "failed",
@@ -242,13 +256,32 @@ export class MeetingService extends Service {
       return failed
     }
 
+    let bot: MeetingBotSession
+    try {
+      bot = await adapter.join({
+        meetingUrl: parsed!.meetingUrl,
+        nativeMeetingId: parsed!.nativeMeetingId,
+        botName,
+        sink: pipeline,
+      })
+    } catch (error) {
+      capture = stepMeetingCaptureState(capture, { type: "observeJoin", sessionKey: sessionId, accepted: false })
+      this.captureStates.set(sessionId, capture)
+      return failJoin(error instanceof Error ? error.message : String(error))
+    }
+
     const admitted = await bot.waitForAdmission()
-    if (!admitted) return failJoin("admission denied")
+    capture = stepMeetingCaptureState(capture, { type: "observeJoin", sessionKey: sessionId, accepted: admitted })
+    this.captureStates.set(sessionId, capture)
+    if (!admitted || capture.capturePhase !== "Admitted") {
+      return failJoin("admission denied", bot)
+    }
 
     const disclosed = await bot.announceDisclosure(`${botName} joined to transcribe this meeting.`)
-    if (!disclosed) {
-      await bot.leave()
-      return failJoin("disclosure failed")
+    capture = stepMeetingCaptureState(capture, { type: "observeDisclosure", sessionKey: sessionId, disclosed })
+    this.captureStates.set(sessionId, capture)
+    if (!disclosed || capture.capturePhase !== "Capturing") {
+      return failJoin("disclosure failed", bot)
     }
 
     const recording: MeetingSession = {
@@ -259,7 +292,7 @@ export class MeetingService extends Service {
       updatedAt: new Date().toISOString(),
     }
     this.sessions.set(sessionId, recording)
-    this.liveHandles.set(sessionId, { session: recording, bot, pipeline })
+    this.liveHandles.set(sessionId, { session: recording, capture, bot, pipeline })
     this.events.emit({ type: "session_updated", session: recording })
     return recording
   }
@@ -268,17 +301,50 @@ export class MeetingService extends Service {
     return this.liveHandles.get(sessionId)?.pipeline ?? null
   }
 
-  async leaveMeeting(sessionId: string, endReason: MeetingEndReason = "owner_left"): Promise<MeetingSession | null> {
-    const existing = this.sessions.get(sessionId)
-    if (!existing) return null
+  appendLiveSegment(sessionId: string, segment: TranscriptSegment): boolean {
+    const handle = this.liveHandles.get(sessionId)
+    if (!handle) return false
+    const appendEvent = { type: "appendSegment" as const, sessionKey: sessionId, segment }
+    if (!meetingCaptureEnabled(handle.capture, appendEvent)) return false
+    handle.capture = stepMeetingCaptureState(handle.capture, appendEvent)
+    this.captureStates.set(sessionId, handle.capture)
+    if (handle.session.transcriptId) {
+      this.writer.appendSegment(handle.session.transcriptId, segment)
+    }
+    this.events.emit({ type: "segment_appended", sessionId, segment })
+    return true
+  }
+
+  async beginLeaveMeeting(sessionId: string): Promise<MeetingCapture | null> {
     const live = this.liveHandles.get(sessionId)
-    if (!live) return existing
-    this.liveHandles.delete(sessionId)
+    if (!live) return null
+    const stopEvent = { type: "stopCapture" as const, sessionKey: sessionId }
+    if (!meetingCaptureEnabled(live.capture, stopEvent)) return null
     const segments = await live.pipeline.stop()
     const participants = live.pipeline.getParticipants()
+    live.finalizingSegments = segments
+    live.finalizingParticipants = participants
+    live.capture = stepMeetingCaptureState(live.capture, stopEvent)
+    this.captureStates.set(sessionId, live.capture)
     await live.bot.leave()
+    return live.capture
+  }
+
+  finishLeaveMeeting(
+    sessionId: string,
+    endReason: MeetingEndReason = "owner_left",
+    saved = true,
+  ): MeetingSession | null {
+    const existing = this.sessions.get(sessionId)
+    const live = this.liveHandles.get(sessionId)
+    if (!existing || !live) return null
+    const finishEvent = { type: "finishTranscript" as const, sessionKey: sessionId, saved }
+    if (!meetingCaptureEnabled(live.capture, finishEvent)) return null
+    this.liveHandles.delete(sessionId)
     const nowIso = new Date().toISOString()
-    if (existing.transcriptId) {
+    const segments = live.finalizingSegments ?? live.capture.transcript
+    const participants = live.finalizingParticipants ?? []
+    if (saved && existing.transcriptId) {
       this.writer.finalizeTranscript({
         transcriptId: existing.transcriptId,
         segments,
@@ -287,17 +353,29 @@ export class MeetingService extends Service {
         nowIso,
       })
     }
-    const completed: MeetingSession = {
+    const nextCapture = stepMeetingCaptureState(live.capture, finishEvent)
+    this.captureStates.set(sessionId, nextCapture)
+    const settled: MeetingSession = {
       ...existing,
-      status: "completed",
+      status: saved ? "completed" : "failed",
       participants,
-      endReason,
+      endReason: saved ? endReason : "error",
       updatedAt: nowIso,
       endedAt: nowIso,
     }
-    this.sessions.set(sessionId, completed)
-    this.events.emit({ type: "session_ended", session: completed })
-    return completed
+    this.sessions.set(sessionId, settled)
+    this.events.emit({ type: "session_ended", session: settled })
+    return settled
+  }
+
+  async leaveMeeting(sessionId: string, endReason: MeetingEndReason = "owner_left"): Promise<MeetingSession | null> {
+    const existing = this.sessions.get(sessionId)
+    if (!existing) return null
+    const live = this.liveHandles.get(sessionId)
+    if (!live) return existing
+    const stopping = await this.beginLeaveMeeting(sessionId)
+    if (!stopping) return existing
+    return this.finishLeaveMeeting(sessionId, endReason, true) ?? existing
   }
 
   getSession(sessionId: string, viewer?: ViewerAccessContext): MeetingSession | null {
@@ -326,7 +404,13 @@ export class MeetingService extends Service {
   }
 
   async importZoomCloud(input: ZoomCloudImportInput): Promise<ZoomCloudImportResult> {
-    return importZoomCloudMeeting(input, this.writer, this.fetchImpl)
+    const resolvedBaseUrl = this.zoomApiBaseUrl ?? input.baseUrl
+    return importZoomCloudMeeting(
+      { ...input, baseUrl: resolvedBaseUrl },
+      this.writer,
+      this.fetchImpl,
+      { allowCustomBaseUrl: this.allowCustomZoomBaseUrl },
+    )
   }
 }
 

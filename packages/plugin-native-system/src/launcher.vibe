@@ -1,0 +1,159 @@
+// spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"
+import type { Launcher, LauncherBridge } from "@elizaos/os-bridges"
+import {
+  defaultLocalStorage,
+  isDocumentHidden,
+  subscribeDocumentEvent,
+} from "./browser-platform.ts"
+
+export const FAVORITES_KEY = "eliza.launcher.favorites.v1"
+export const MAX_FAVORITES = 4096
+
+export interface FavoritesStore {
+  read(): string[] | null
+  write(keys: string[]): void
+  legacy?(): boolean
+  legacyHomeDefaults?(): boolean
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function cleanKeys(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of value) {
+    if (typeof item === "string" && item.length > 0 && item.length <= 512 && !seen.has(item)) {
+      seen.add(item)
+      out.push(item)
+      if (out.length >= MAX_FAVORITES) break
+    }
+  }
+  return out
+}
+
+function parseJsonObject(raw: string | null): Record<string, unknown> | null {
+  if (raw === null || raw.length === 0) return null
+  const parsed = Effect.runSync(Effect.result(Effect.try(() => JSON.parse(raw) as unknown)))
+  if (parsed._tag !== "Success" || !isObjectRecord(parsed.success)) return null
+  return parsed.success
+}
+
+export function localFavorites(
+  storage: () => Pick<Storage, "getItem" | "setItem"> = defaultLocalStorage,
+  options: { readonly key?: string; readonly defaultPolicy?: string } = {},
+): FavoritesStore {
+  const storageKey = options.key ?? FAVORITES_KEY
+  const readRaw = (): string | null => {
+    const read = Effect.runSync(Effect.result(Effect.try(() => storage().getItem(storageKey))))
+    return read._tag === "Success" ? read.success : null
+  }
+  const legacyDefaults = (): string[] | null => {
+    const saved = parseJsonObject(readRaw())
+    if (saved === null || saved.version !== 2) return null
+    if (Object.keys(saved).sort().join(",") !== "keys,version") return null
+    if (!Array.isArray(saved.keys) || saved.keys.length > MAX_FAVORITES) return null
+    const cleaned = cleanKeys(saved.keys)
+    return cleaned.length === saved.keys.length ? cleaned : null
+  }
+  return {
+    read(): string[] | null {
+      const read = Effect.runSync(Effect.result(Effect.try(() => storage().getItem(storageKey))))
+      if (read._tag !== "Success") return []
+      if (read.success === null) return null
+      const saved = parseJsonObject(read.success)
+      if (saved === null) return []
+      return saved.version === 1 || saved.version === 2 ? cleanKeys(saved.keys) : []
+    },
+    legacy(): boolean {
+      const saved = parseJsonObject(readRaw())
+      return saved?.version === 1
+    },
+    legacyHomeDefaults(): boolean {
+      return legacyDefaults() !== null
+    },
+    write(keys: string[]): void {
+      const original = legacyDefaults()
+      const saved = parseJsonObject(readRaw())
+      const previousDefaults = saved !== null && Array.isArray(saved.previousDefaults)
+        ? cleanKeys(saved.previousDefaults)
+        : null
+      const retained = previousDefaults ?? original
+      storage().setItem(
+        storageKey,
+        JSON.stringify({
+          version: 2,
+          keys,
+          defaultPolicy: options.defaultPolicy ?? "eliza-apps",
+          ...(retained !== null ? { previousDefaults: retained } : {}),
+        }),
+      )
+    },
+  }
+}
+
+export function observeLauncher(
+  bridge: LauncherBridge,
+  launcher: Pick<Launcher, "refresh">,
+  options: { readonly follow?: boolean } = {},
+): () => void {
+  let active = true
+  let following = false
+  let changedSinceRead = false
+  let pendingFiber: Fiber.Fiber<void, never> | null = null
+
+  const scheduleRefresh = (appsChanged: boolean) => {
+    if (!active) return
+    if (appsChanged) changedSinceRead = true
+    if (pendingFiber !== null) return
+    pendingFiber = Effect.runFork(
+      effect {
+        try Effect.sleep("120 millis")
+        pendingFiber = null
+        if (!active) return
+        const signal = changedSinceRead || !following ? "packages-changed" : "resumed"
+        changedSinceRead = false
+        try Effect.result(Effect.tryPromise(() => launcher.refresh(signal)))
+      },
+    )
+  }
+
+  const refresh = () => scheduleRefresh(false)
+  const visible = () => {
+    if (!isDocumentHidden()) refresh()
+  }
+  const removeVisibility = subscribeDocumentEvent("visibilitychange", visible)
+  const removeResume = subscribeDocumentEvent("resume", refresh)
+
+  let subscription: Promise<{ remove(): Promise<void> } | null> | null = null
+  if (options.follow !== false && bridge.addListener !== undefined) {
+    const added = Effect.runSync(
+      Effect.result(Effect.try(() => bridge.addListener?.("appsChanged", () => scheduleRefresh(true)))),
+    )
+    if (added._tag === "Success" && added.success !== undefined) {
+      subscription = Promise.resolve(added.success).then(
+        (handle) => {
+          following = active
+          return handle
+        },
+        () => null,
+      )
+    }
+  }
+
+  return () => {
+    if (!active) return
+    active = false
+    removeVisibility()
+    removeResume()
+    if (pendingFiber !== null) {
+      Effect.runFork(Fiber.interrupt(pendingFiber))
+      pendingFiber = null
+    }
+    if (subscription !== null) {
+      void subscription.then((handle) => handle?.remove()).catch(() => undefined)
+    }
+  }
+}

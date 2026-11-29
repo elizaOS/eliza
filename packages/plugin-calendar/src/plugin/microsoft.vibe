@@ -1,0 +1,553 @@
+// spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"
+import {
+  ElizaError,
+  type ConnectorAccountManager,
+  type ConnectorAccountPatch,
+  type ConnectorAccountProvider,
+  type ConnectorOAuthCallbackRequest,
+  type ConnectorOAuthCallbackResult,
+  type ConnectorOAuthStartRequest,
+  type ConnectorOAuthStartResult,
+  type FetchLike,
+  type IAgentRuntime,
+} from "@elizaos/core"
+import {
+  CalendarWriteNotAccepted,
+  CalendarWriteUnconfirmed,
+  type CalendarAttendee,
+  type CalendarEvent,
+  type CalendarEventFields,
+  type CalendarRecurrence,
+  type CalendarSourceKey,
+  type CalendarSummary,
+  type CalendarWriteScope,
+} from "@elizaos/plugin-calendar-client"
+import { CalendarSourceUnavailable, type CalendarAccount, type CalendarProviderPort } from "./providers.vibe"
+
+export const MICROSOFT_CALENDAR_PROVIDER = "microsoft" as const
+export const MICROSOFT_CALENDAR_GRANT_PREFIX = "connector-account:microsoft:"
+
+const MICROSOFT_LOGIN_ROOT = "https://login.microsoftonline.com"
+const MICROSOFT_GRAPH_ROOT = "https://graph.microsoft.com/v1.0"
+const MICROSOFT_DEFAULT_SCOPES = ["openid", "profile", "email", "offline_access", "User.Read", "Calendars.ReadWrite"] as const
+const OAUTH_FLOW_TTL_MS = 10 * 60 * 1_000
+const FORBIDDEN_CREDENTIAL_KEYS = new Set(["accesstoken", "refreshtoken", "idtoken", "tokens"])
+const SECRET_WRITER_SERVICE_TYPES = [
+  "connector_credential_store",
+  "CONNECTOR_CREDENTIAL_STORE",
+  "connectorCredentialStore",
+  "credential_store",
+  "vault",
+  "VAULT",
+] as const
+
+module node {
+  import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
+  import type { FetchLike } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function randomBase64Url(size: number): string {
+    return randomBytes(size).toString("base64url")
+  }
+
+  /** @throws {never} */
+  export function sha256Base64Url(input: string): string {
+    return createHash("sha256").update(input, "utf8").digest("base64url")
+  }
+
+  /** @throws {never} */
+  export function constantTimeEqual(left: string, right: string): boolean {
+    const a = Buffer.from(left, "utf8")
+    const b = Buffer.from(right, "utf8")
+    return a.length === b.length && timingSafeEqual(a, b)
+  }
+
+  export async function fetchJsonCheckedNode(
+    fetchImpl: FetchLike | undefined,
+    url: string,
+    init: RequestInit,
+  ): Promise<{ readonly status: number; readonly body: Record<string, unknown> }> {
+    const caller: FetchLike = fetchImpl ?? globalThis.fetch.bind(globalThis)
+    const response = await caller(url, { ...init, signal: AbortSignal.timeout(15_000) })
+    const text = await response.text()
+    let parsed: unknown = {}
+    if (text.trim().length > 0) {
+      try {
+        parsed = JSON.parse(text)
+      } catch {
+        parsed = { raw: text }
+      }
+    }
+    const body = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {}
+    return { status: response.status, body }
+  }
+}
+
+import { constantTimeEqual, fetchJsonCheckedNode, randomBase64Url, sha256Base64Url } from node
+
+export interface MicrosoftCalendarToken {
+  readonly accessToken: string
+  readonly expiresAt: number | null
+}
+
+export interface MicrosoftCalendarTokenResolver {
+  resolve(account: CalendarAccount): Promise<MicrosoftCalendarToken>
+}
+
+export interface MicrosoftConnectorAccountProviderOptions {
+  readonly fetchImpl?: FetchLike
+  readonly clientId?: string
+  readonly clientSecret?: string | null
+  readonly redirectUri?: string
+  readonly tenant?: string
+}
+
+export interface MicrosoftCalendarProviderOptions {
+  readonly tokenResolver: MicrosoftCalendarTokenResolver
+  readonly fetchImpl?: FetchLike
+  readonly graphBaseUrl?: string
+}
+
+interface SecretWriterLike {
+  put?: (args: { key: string; value: string }) => Promise<void>
+  set?: (key: string, value: string) => Promise<void>
+}
+
+function isSecretWriter(value: unknown): value is SecretWriterLike {
+  if (typeof value !== "object" || value === null) return false
+  const putOk = "put" in value && typeof value.put === "function"
+  const setOk = "set" in value && typeof value.set === "function"
+  return putOk || setOk
+}
+
+function readSettingText(runtime: IAgentRuntime, key: string): string | undefined {
+  const value = runtime.getSetting?.(key)
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined
+}
+
+function findPlaintextCredentialKey(metadata: unknown): string | undefined {
+  if (typeof metadata !== "object" || metadata === null) return undefined
+  for (const [key, value] of Object.entries(metadata)) {
+    if (FORBIDDEN_CREDENTIAL_KEYS.has(key.toLowerCase())) return key
+    if (typeof value === "object" && value !== null) {
+      const nested = findPlaintextCredentialKey(value)
+      if (nested !== undefined) return nested
+    }
+  }
+  return undefined
+}
+
+async function assertNoPlaintextCredentials(metadata: unknown): Promise<void> {
+  const key = findPlaintextCredentialKey(metadata)
+  if (key !== undefined) {
+    throw new ElizaError(`Plaintext credential key "${key}" is forbidden in Microsoft connector metadata.`, {
+      code: "MICROSOFT_PLAINTEXT_CREDENTIAL_FORBIDDEN",
+    })
+  }
+}
+
+function findDurableSecretWriter(runtime: IAgentRuntime): SecretWriterLike | undefined {
+  for (const serviceType of SECRET_WRITER_SERVICE_TYPES) {
+    const svc: unknown = runtime.getService?.(serviceType)
+    if (isSecretWriter(svc)) return svc
+  }
+  return undefined
+}
+
+export function isMicrosoftCalendarGrantId(grantId: string): boolean {
+  return grantId.startsWith(MICROSOFT_CALENDAR_GRANT_PREFIX) && grantId.length > MICROSOFT_CALENDAR_GRANT_PREFIX.length
+}
+
+export function microsoftAccountIdFromGrantId(grantId: string): string | undefined {
+  return isMicrosoftCalendarGrantId(grantId) ? grantId.slice(MICROSOFT_CALENDAR_GRANT_PREFIX.length) : undefined
+}
+
+async function resolveOAuthConfig(runtime: IAgentRuntime, opts?: MicrosoftConnectorAccountProviderOptions) {
+  const clientId = opts?.clientId ?? readSettingText(runtime, "MICROSOFT_CLIENT_ID")
+  if (!clientId) {
+    throw new ElizaError("MICROSOFT_CLIENT_ID is required to connect Microsoft Calendar.", {
+      code: "MICROSOFT_OAUTH_NOT_CONFIGURED",
+    })
+  }
+  const redirectUri = opts?.redirectUri ?? readSettingText(runtime, "MICROSOFT_REDIRECT_URI") ?? ""
+  const tenant = (opts?.tenant ?? readSettingText(runtime, "MICROSOFT_TENANT_ID") ?? "common").replace(/[^A-Za-z0-9.-]/g, "")
+  const clientSecret = opts?.clientSecret ?? readSettingText(runtime, "MICROSOFT_CLIENT_SECRET") ?? null
+  return { clientId, clientSecret, redirectUri, tenant: tenant || "common" }
+}
+
+export function createMicrosoftConnectorAccountProvider(
+  runtime: IAgentRuntime,
+  options?: MicrosoftConnectorAccountProviderOptions,
+): ConnectorAccountProvider {
+  const fetchImpl = options?.fetchImpl
+  return {
+    provider: MICROSOFT_CALENDAR_PROVIDER,
+    label: "Microsoft 365 / Outlook",
+    createAccount: async (input: ConnectorAccountPatch) => {
+      await assertNoPlaintextCredentials(input.metadata)
+      return input
+    },
+    patchAccount: async (_accountId: string, patch: ConnectorAccountPatch) => {
+      await assertNoPlaintextCredentials(patch.metadata)
+      return patch
+    },
+    startOAuth: async (request: ConnectorOAuthStartRequest): Promise<ConnectorOAuthStartResult> => {
+      const cfg = await resolveOAuthConfig(runtime, options)
+      const redirectUri = request.redirectUri ?? cfg.redirectUri
+      if (!redirectUri) {
+        throw new ElizaError("Microsoft OAuth requires a redirectUri.", { code: "MICROSOFT_REDIRECT_URI_MISSING" })
+      }
+      const codeVerifier = request.flow.codeVerifier ?? randomBase64Url(32)
+      const codeChallenge = sha256Base64Url(codeVerifier)
+      const nonce = randomBase64Url(16)
+      const scopes = request.scopes && request.scopes.length > 0 ? request.scopes : [...MICROSOFT_DEFAULT_SCOPES]
+      const params = new URLSearchParams({
+        client_id: cfg.clientId,
+        response_type: "code",
+        redirect_uri: redirectUri,
+        response_mode: "query",
+        scope: scopes.join(" "),
+        state: request.flow.state,
+        nonce,
+        code_challenge: codeChallenge,
+        code_challenge_method: "S256",
+      })
+      return {
+        authUrl: `${MICROSOFT_LOGIN_ROOT}/${encodeURIComponent(cfg.tenant)}/oauth2/v2.0/authorize?${params.toString()}`,
+        redirectUri,
+        codeVerifier,
+        expiresAt: Date.now() + OAUTH_FLOW_TTL_MS,
+        metadata: { tenant: cfg.tenant, nonce, scopes: [...scopes] },
+      }
+    },
+    completeOAuth: async (
+      request: ConnectorOAuthCallbackRequest,
+      _manager: ConnectorAccountManager,
+    ): Promise<ConnectorOAuthCallbackResult> => {
+      if (request.error) {
+        throw new ElizaError(request.errorDescription ?? request.error, { code: "MICROSOFT_OAUTH_DENIED" })
+      }
+      const returnedState = request.query.state ?? (typeof request.body?.state === "string" ? request.body.state : "")
+      if (!returnedState || !constantTimeEqual(returnedState, request.flow.state)) {
+        throw new ElizaError("Microsoft OAuth state mismatch.", { code: "MICROSOFT_OAUTH_STATE_MISMATCH" })
+      }
+      const code = request.code ?? request.query.code
+      if (!code) {
+        throw new ElizaError("Microsoft OAuth callback missing authorization code.", { code: "MICROSOFT_OAUTH_CODE_MISSING" })
+      }
+      const codeVerifier = request.flow.codeVerifier
+      if (!codeVerifier) {
+        throw new ElizaError("Microsoft OAuth flow missing PKCE codeVerifier.", { code: "MICROSOFT_PKCE_MISSING" })
+      }
+      const writer = findDurableSecretWriter(runtime)
+      if (!writer) {
+        throw new ElizaError("Durable connector credential store unavailable; refusing to persist Microsoft OAuth tokens.", {
+          code: "MICROSOFT_SECRET_STORE_UNAVAILABLE",
+        })
+      }
+      const cfg = await resolveOAuthConfig(runtime, options)
+      const redirectUri = request.flow.redirectUri ?? cfg.redirectUri
+      const form = new URLSearchParams({
+        client_id: cfg.clientId,
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri,
+        code_verifier: codeVerifier,
+      })
+      if (cfg.clientSecret) form.set("client_secret", cfg.clientSecret)
+      const tokenRes = await fetchJsonCheckedNode(
+        fetchImpl,
+        `${MICROSOFT_LOGIN_ROOT}/${encodeURIComponent(cfg.tenant)}/oauth2/v2.0/token`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+          body: form.toString(),
+        },
+      )
+      if (tokenRes.status < 200 || tokenRes.status >= 300 || typeof tokenRes.body.access_token !== "string") {
+        throw new ElizaError("Microsoft OAuth token exchange failed.", { code: "MICROSOFT_TOKEN_EXCHANGE_FAILED" })
+      }
+      const accessToken = tokenRes.body.access_token
+      const refreshToken = typeof tokenRes.body.refresh_token === "string" ? tokenRes.body.refresh_token : undefined
+      const expiresIn = typeof tokenRes.body.expires_in === "number" ? tokenRes.body.expires_in : 3600
+      const meRes = await fetchJsonCheckedNode(
+        fetchImpl,
+        `${MICROSOFT_GRAPH_ROOT}/me?$select=id,displayName,mail,userPrincipalName`,
+        { method: "GET", headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" } },
+      )
+      if (meRes.status < 200 || meRes.status >= 300 || typeof meRes.body.id !== "string") {
+        throw new ElizaError("Microsoft Graph /me identity lookup failed.", { code: "MICROSOFT_IDENTITY_FAILED" })
+      }
+      const externalId = meRes.body.id
+      const email = typeof meRes.body.mail === "string"
+        ? meRes.body.mail
+        : typeof meRes.body.userPrincipalName === "string"
+          ? meRes.body.userPrincipalName
+          : externalId
+      const displayName = typeof meRes.body.displayName === "string" ? meRes.body.displayName : email
+      const vaultRef = `microsoft:oauth:${runtime.agentId}:${externalId}`
+      const secretPayload = JSON.stringify({
+        accessToken,
+        ...(refreshToken ? { refreshToken } : {}),
+        expiresAt: Date.now() + expiresIn * 1_000,
+      })
+      if (writer.put) await writer.put({ key: vaultRef, value: secretPayload })
+      else if (writer.set) await writer.set(vaultRef, secretPayload)
+      const patch: ConnectorAccountPatch = {
+        label: displayName,
+        status: "connected",
+        externalId,
+        displayHandle: email,
+        metadata: {
+          tenant: cfg.tenant,
+          vaultRef,
+          email,
+          grantId: `${MICROSOFT_CALENDAR_GRANT_PREFIX}${externalId}`,
+        },
+      }
+      await assertNoPlaintextCredentials(patch.metadata)
+      return {
+        account: patch,
+        flow: { status: "completed" },
+      }
+    },
+  }
+}
+
+function graphString(record: Record<string, unknown>, key: string): string {
+  const val = record[key]
+  return typeof val === "string" ? val : ""
+}
+
+function graphTimestamp(raw: unknown): string {
+  if (typeof raw !== "object" || raw === null) return ""
+  const rec = raw as Record<string, unknown>
+  const dt = typeof rec.dateTime === "string" ? rec.dateTime : ""
+  if (!dt) return ""
+  const normalized = /(?:Z|[+-]\d\d:\d\d)$/.test(dt) ? dt : `${dt}Z`
+  const parsed = Date.parse(normalized)
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : ""
+}
+
+function mapGraphAttendee(raw: unknown, accountEmail: string): CalendarAttendee | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined
+  const rec = raw as Record<string, unknown>
+  const emailAddr = typeof rec.emailAddress === "object" && rec.emailAddress !== null
+    ? (rec.emailAddress as Record<string, unknown>)
+    : {}
+  const email = typeof emailAddr.address === "string" ? emailAddr.address : null
+  const displayName = typeof emailAddr.name === "string" ? emailAddr.name : null
+  const statusObj = typeof rec.status === "object" && rec.status !== null ? (rec.status as Record<string, unknown>) : {}
+  const response = typeof statusObj.response === "string" ? statusObj.response.toLowerCase() : null
+  return {
+    email,
+    displayName,
+    responseStatus: response === "tentativelyaccepted" ? "tentative" : response,
+    self: email !== null && email.toLowerCase() === accountEmail.toLowerCase(),
+    organizer: false,
+    optional: rec.type === "optional",
+  }
+}
+
+function mapGraphEvent(account: CalendarAccount, source: CalendarSourceKey, raw: Record<string, unknown>): CalendarEvent | undefined {
+  const id = graphString(raw, "id")
+  const startAt = graphTimestamp(raw.start)
+  const endAt = graphTimestamp(raw.end)
+  if (!id || !startAt || !endAt) return undefined
+  const locationObj = typeof raw.location === "object" && raw.location !== null ? (raw.location as Record<string, unknown>) : {}
+  const onlineObj = typeof raw.onlineMeeting === "object" && raw.onlineMeeting !== null ? (raw.onlineMeeting as Record<string, unknown>) : {}
+  const orgObj = typeof raw.organizer === "object" && raw.organizer !== null ? (raw.organizer as Record<string, unknown>) : null
+  const orgEmailObj = orgObj && typeof orgObj.emailAddress === "object" && orgObj.emailAddress !== null
+    ? (orgObj.emailAddress as Record<string, unknown>)
+    : null
+  const organizerEmail = typeof orgEmailObj?.address === "string" ? orgEmailObj.address : undefined
+  const attendeesRaw = Array.isArray(raw.attendees) ? raw.attendees : []
+  const attendees = attendeesRaw
+    .map((entry) => mapGraphAttendee(entry, account.accountId))
+    .filter((a): a is CalendarAttendee => a !== undefined)
+  const updatedAt = graphString(raw, "lastModifiedDateTime") || startAt
+  const changeKey = graphString(raw, "changeKey")
+  return {
+    id,
+    externalId: id,
+    agentId: account.agentId,
+    provider: MICROSOFT_CALENDAR_PROVIDER,
+    side: source.side,
+    calendarId: source.calendarId,
+    title: graphString(raw, "subject") || "(untitled)",
+    description: graphString(raw, "bodyPreview"),
+    location: typeof locationObj.displayName === "string" ? locationObj.displayName : "",
+    status: raw.isCancelled === true ? "cancelled" : "confirmed",
+    startAt,
+    endAt,
+    isAllDay: raw.isAllDay === true,
+    timezone: typeof (raw.start as Record<string, unknown> | undefined)?.timeZone === "string"
+      ? String((raw.start as Record<string, unknown>).timeZone)
+      : null,
+    htmlLink: typeof raw.webLink === "string" ? raw.webLink : null,
+    conferenceLink: typeof onlineObj.joinUrl === "string" ? onlineObj.joinUrl : null,
+    organizer: organizerEmail
+      ? { email: organizerEmail, self: organizerEmail.toLowerCase() === account.accountId.toLowerCase() }
+      : null,
+    attendees,
+    metadata: {
+      ...(changeKey ? { etag: changeKey } : {}),
+      ...(typeof raw.iCalUId === "string" ? { iCalUID: raw.iCalUId } : {}),
+      ...(raw.showAs === "free" ? { transparency: "transparent" } : {}),
+    },
+    recurringEventId: typeof raw.seriesMasterId === "string" ? raw.seriesMasterId : null,
+    syncedAt: updatedAt,
+    updatedAt,
+    connectorAccountId: account.accountId,
+    grantId: source.grantId,
+  }
+}
+
+export function microsoftCalendarProvider(options: MicrosoftCalendarProviderOptions): CalendarProviderPort {
+  const fetchImpl = options.fetchImpl
+  const baseUrl = (options.graphBaseUrl ?? MICROSOFT_GRAPH_ROOT).replace(/\/+$/, "")
+
+  async function graphRequest(
+    account: CalendarAccount,
+    method: "GET" | "POST" | "PATCH" | "DELETE",
+    pathAndQuery: string,
+    body?: Record<string, unknown>,
+  ): Promise<{ readonly status: number; readonly body: Record<string, unknown> }> {
+    const token = await options.tokenResolver.resolve(account)
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${token.accessToken}`,
+      accept: "application/json",
+    }
+    if (body !== undefined) headers["content-type"] = "application/json"
+    return fetchJsonCheckedNode(fetchImpl, `${baseUrl}${pathAndQuery}`, {
+      method,
+      headers,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    })
+  }
+
+  function buildGraphEventBody(fields: CalendarEventFields) {
+    return {
+      subject: fields.title,
+      body: { contentType: "text", content: fields.description },
+      location: { displayName: fields.location },
+      start: { dateTime: fields.startAt, timeZone: fields.timeZone || "UTC" },
+      end: { dateTime: fields.endAt, timeZone: fields.timeZone || "UTC" },
+      isAllDay: fields.isAllDay,
+    }
+  }
+
+  return {
+    provider: MICROSOFT_CALENDAR_PROVIDER,
+    recurrenceLines: false,
+    notifies: true,
+    effect sources(account) {
+      const res = try mapError(
+        tryPromise(() => graphRequest(account, "GET", "/me/calendars?$top=100")),
+        (err) => new CalendarSourceUnavailable({ provider: MICROSOFT_CALENDAR_PROVIDER, reason: String(err) }),
+      )
+      if (res.status < 200 || res.status >= 300 || !Array.isArray(res.body.value)) {
+        throw new CalendarSourceUnavailable({ provider: MICROSOFT_CALENDAR_PROVIDER, reason: `Microsoft Graph returned HTTP ${res.status}` })
+      }
+      const rows: CalendarSummary[] = []
+      for (const item of res.body.value) {
+        if (typeof item !== "object" || item === null) continue
+        const rec = item as Record<string, unknown>
+        const calendarId = graphString(rec, "id")
+        if (!calendarId) continue
+        const ownerObj = typeof rec.owner === "object" && rec.owner !== null ? (rec.owner as Record<string, unknown>) : {}
+        rows.push({
+          provider: MICROSOFT_CALENDAR_PROVIDER,
+          side: "owner",
+          grantId: `${MICROSOFT_CALENDAR_GRANT_PREFIX}${account.accountId}`,
+          connectorAccountId: account.accountId,
+          calendarId,
+          accountEmail: typeof ownerObj.address === "string" ? ownerObj.address : account.accountId,
+          summary: graphString(rec, "name") || "Calendar",
+          description: null,
+          primary: rec.isDefaultCalendar === true,
+          accessRole: rec.canEdit === true ? "owner" : "reader",
+          timeZone: null,
+          selected: true,
+          includeInFeed: true,
+        })
+      }
+      return rows
+    },
+    effect read(account, source, timeMin, timeMax) {
+      const params = new URLSearchParams({
+        startDateTime: new Date(timeMin).toISOString(),
+        endDateTime: new Date(timeMax).toISOString(),
+        $top: "250",
+      })
+      const res = try mapError(
+        tryPromise(() => graphRequest(account, "GET", `/me/calendars/${encodeURIComponent(source.calendarId)}/calendarView?${params.toString()}`)),
+        (err) => new CalendarSourceUnavailable({ provider: MICROSOFT_CALENDAR_PROVIDER, reason: String(err) }),
+      )
+      if (res.status < 200 || res.status >= 300 || !Array.isArray(res.body.value)) {
+        throw new CalendarSourceUnavailable({ provider: MICROSOFT_CALENDAR_PROVIDER, reason: `Microsoft Graph calendarView returned HTTP ${res.status}` })
+      }
+      const events = res.body.value
+        .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+        .map((item) => mapGraphEvent(account, source, item))
+        .filter((ev): ev is CalendarEvent => ev !== undefined)
+      return { events, complete: typeof res.body["@odata.nextLink"] !== "string" }
+    },
+    effect get(account, source, eventId) {
+      const res = try mapError(
+        tryPromise(() => graphRequest(account, "GET", `/me/calendars/${encodeURIComponent(source.calendarId)}/events/${encodeURIComponent(eventId)}`)),
+        (err) => new CalendarSourceUnavailable({ provider: MICROSOFT_CALENDAR_PROVIDER, reason: String(err) }),
+      )
+      if (res.status === 404) return undefined
+      if (res.status < 200 || res.status >= 300) {
+        throw new CalendarSourceUnavailable({ provider: MICROSOFT_CALENDAR_PROVIDER, reason: `Microsoft Graph get event returned HTTP ${res.status}` })
+      }
+      return mapGraphEvent(account, source, res.body)
+    },
+    effect create(account, source, fields: CalendarEventFields, _recurrence: CalendarRecurrence | null, idempotencyKey: string) {
+      const payload = {
+        ...buildGraphEventBody(fields),
+        transactionId: idempotencyKey,
+        ...(fields.attendees ? { attendees: fields.attendees.map((email) => ({ emailAddress: { address: email }, type: "required" })) } : {}),
+      }
+      const res = try mapError(
+        tryPromise(() => graphRequest(account, "POST", `/me/calendars/${encodeURIComponent(source.calendarId)}/events`, payload)),
+        (err) => new CalendarWriteUnconfirmed({ failure: { code: "MICROSOFT_WRITE_UNCONFIRMED", message: String(err), retryable: false } }),
+      )
+      if (res.status < 200 || res.status >= 300) {
+        throw new CalendarWriteNotAccepted({ failure: { code: `MICROSOFT_HTTP_${res.status}`, message: `Microsoft Graph rejected create (${res.status}).`, retryable: res.status >= 500 || res.status === 429 } })
+      }
+      const mapped = mapGraphEvent(account, source, res.body)
+      if (mapped === undefined) {
+        throw new CalendarWriteUnconfirmed({ failure: { code: "MICROSOFT_CREATE_UNREADABLE", message: "Microsoft Graph returned an unreadable event.", retryable: false } })
+      }
+      return mapped
+    },
+    effect update(account, source, eventId, _scope: CalendarWriteScope, fields: CalendarEventFields) {
+      const payload = buildGraphEventBody(fields)
+      const res = try mapError(
+        tryPromise(() => graphRequest(account, "PATCH", `/me/calendars/${encodeURIComponent(source.calendarId)}/events/${encodeURIComponent(eventId)}`, payload)),
+        (err) => new CalendarWriteUnconfirmed({ failure: { code: "MICROSOFT_WRITE_UNCONFIRMED", message: String(err), retryable: false } }),
+      )
+      if (res.status < 200 || res.status >= 300) {
+        throw new CalendarWriteNotAccepted({ failure: { code: `MICROSOFT_HTTP_${res.status}`, message: `Microsoft Graph rejected update (${res.status}).`, retryable: res.status >= 500 || res.status === 429 } })
+      }
+      const mapped = mapGraphEvent(account, source, res.body)
+      if (mapped === undefined) {
+        throw new CalendarWriteUnconfirmed({ failure: { code: "MICROSOFT_UPDATE_UNREADABLE", message: "Microsoft Graph returned an unreadable event.", retryable: false } })
+      }
+      return mapped
+    },
+    effect remove(account, source, eventId) {
+      const res = try mapError(
+        tryPromise(() => graphRequest(account, "DELETE", `/me/calendars/${encodeURIComponent(source.calendarId)}/events/${encodeURIComponent(eventId)}`)),
+        (err) => new CalendarWriteUnconfirmed({ failure: { code: "MICROSOFT_DELETE_UNCONFIRMED", message: String(err), retryable: false } }),
+      )
+      if (res.status < 200 || res.status >= 300) {
+        throw new CalendarWriteNotAccepted({ failure: { code: `MICROSOFT_HTTP_${res.status}`, message: `Microsoft Graph rejected delete (${res.status}).`, retryable: res.status >= 500 || res.status === 429 } })
+      }
+    },
+  }
+}

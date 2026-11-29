@@ -1,5 +1,46 @@
 // spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
 import { ElizaError, thrown, toWellFormedUnicode } from "@elizaos/core"
+import { Schema } from "effect"
+
+const directImageReplySchema = Schema.Struct({
+  data: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        url: Schema.optionalKey(Schema.String),
+        revised_prompt: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  ),
+})
+const decodeDirectImageReply = Schema.decodeUnknownSync(directImageReplySchema)
+
+const directVideoReplySchema = Schema.Struct({
+  data: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        url: Schema.optionalKey(Schema.String),
+        duration: Schema.optionalKey(Schema.Number),
+      }),
+    ),
+  ),
+})
+const decodeDirectVideoReply = Schema.decodeUnknownSync(directVideoReplySchema)
+
+const directVisionReplySchema = Schema.Struct({
+  choices: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        finish_reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        message: Schema.optionalKey(
+          Schema.Struct({
+            content: Schema.optionalKey(Schema.NullOr(Schema.String)),
+          }),
+        ),
+      }),
+    ),
+  ),
+})
+const decodeDirectVisionReply = Schema.decodeUnknownSync(directVisionReplySchema)
 
 export type MediaProviderResult<T> =
   | { readonly success: true; readonly data: T }
@@ -157,9 +198,7 @@ export class OpenAIImageProvider {
         const text = await response.text()
         return { success: false, error: `OpenAI error: ${text}` }
       }
-      const data = (await response.json()) as {
-        data?: Array<{ url?: string; revised_prompt?: string }>
-      }
+      const data = decodeDirectImageReply(await response.json())
       const image = data.data?.[0]
       if (!image?.url) {
         return { success: false, error: "No image returned from OpenAI" }
@@ -211,9 +250,7 @@ export class OpenAIVideoProvider {
         const text = await response.text()
         return { success: false, error: `OpenAI Sora error: ${text}` }
       }
-      const data = (await response.json()) as {
-        data?: Array<{ url?: string; duration?: number }>
-      }
+      const data = decodeDirectVideoReply(await response.json())
       const video = data.data?.[0]
       if (!video?.url) {
         return { success: false, error: "No video returned from OpenAI Sora" }
@@ -285,12 +322,7 @@ export class OpenAIVisionProvider {
         const text = await response.text()
         return { success: false, error: `OpenAI error: ${text}` }
       }
-      const data = (await response.json()) as {
-        choices?: Array<{
-          finish_reason?: string
-          message?: { content?: string }
-        }>
-      }
+      const data = decodeDirectVisionReply(await response.json())
       if (data.choices?.[0]?.finish_reason === "length") {
         return {
           success: false,

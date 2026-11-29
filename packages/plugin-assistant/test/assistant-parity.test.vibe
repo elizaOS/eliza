@@ -32,6 +32,7 @@ import {
   autonomyProvider,
   autonomyRoutes,
   classifyEmail,
+  createPersonalAssistantPlugin,
   estimateTravelTime,
   evaluateSafeArithmetic,
   factClaimsEquivalent,
@@ -277,5 +278,197 @@ describe("plugin-assistant v3 parity & Pi-agent hygiene E2E journeys", () => {
       const sorted = [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
       expect(names).toEqual(sorted)
     }
+
+    for (const provider of personalAssistantPlugin.providers ?? []) {
+      expect(provider.dynamic).toBe(true)
+      expect(provider.cacheStable).toBe(false)
+      expect(provider.cacheScope).toBe("turn")
+      expect(typeof provider.descriptionCompressed).toBe("string")
+    }
+  })
+
+  it("persists parity service state across restart, runs real autonomy fiber ticks, LLM consolidation, real handoff checkpoints, real choose scoring, and multi-agent route isolation", async () => {
+    const cache = new Map<string, unknown>()
+    const servicesA = new Map<string, unknown>()
+    let modelCalls = 0
+    const makePersistentRuntime = (agentId: UUID, services: Map<string, unknown>): IAgentRuntime =>
+      ({
+        agentId,
+        getService: <T,>(name: string) => (services.get(name) as T | undefined) ?? null,
+        getSetting: () => null,
+        getCache: <T,>(key: string) => Promise.resolve(cache.get(key) as T | undefined),
+        setCache: (key: string, value: unknown) => {
+          cache.set(key, value)
+          return Promise.resolve(true)
+        },
+        deleteCache: (key: string) => {
+          cache.delete(key)
+          return Promise.resolve(true)
+        },
+        useModel: (_type: unknown, input: { prompt?: string }) => {
+          modelCalls += 1
+          if (input?.prompt?.includes("Pick the single best option")) {
+            return Promise.resolve("Train\nFastest downtown transit option.")
+          }
+          return Promise.resolve("Owner prefers morning standups and lives in Seattle.")
+        },
+        contexts: { tryRegister: () => undefined },
+      }) as unknown as IAgentRuntime
+
+    const runtimeA = makePersistentRuntime(AGENT_ID, servicesA)
+    let tickCount = 0
+    const autonomy1 = await AutonomyService.start(runtimeA, {
+      loopDelayMs: 15,
+      thinkHandler: () => {
+        tickCount += 1
+        return Promise.resolve()
+      },
+    })
+    const pause1 = await GlobalPauseService.start(runtimeA)
+    const mem1 = await AdvancedMemoryService.start(runtimeA)
+    const exp1 = await ExperienceService.start(runtimeA)
+    const agr1 = await AgreementKnowledgeService.start(runtimeA)
+    const handoff1 = await AccountHandoffReviewService.start(runtimeA)
+    servicesA.set(ADVANCED_MEMORY_SERVICE_TYPE, mem1)
+    const firstRun1 = await FirstRunService.start(runtimeA)
+    const activity1 = await ActivityTrackerService.start(runtimeA)
+    const food1 = await FoodDomainService.start(runtimeA)
+    const family1 = await FamilyCoordinationService.start(runtimeA)
+    servicesA.set(AUTONOMY_SERVICE_TYPE, autonomy1)
+    servicesA.set(GLOBAL_PAUSE_SERVICE_TYPE, pause1)
+    servicesA.set(EXPERIENCE_SERVICE_TYPE, exp1)
+    servicesA.set(AGREEMENT_KNOWLEDGE_SERVICE_TYPE, agr1)
+    servicesA.set(ACCOUNT_HANDOFF_SERVICE_TYPE, handoff1)
+    servicesA.set(FIRST_RUN_SERVICE_TYPE, firstRun1)
+    servicesA.set(ACTIVITY_PROFILE_SERVICE_TYPE, activity1)
+    servicesA.set(FOOD_DOMAIN_SERVICE_TYPE, food1)
+    servicesA.set(FAMILY_COORDINATION_SERVICE_TYPE, family1)
+
+    autonomy1.enableAutonomy()
+    expect(autonomy1.isLoopScheduled()).toBe(true)
+    await runPromise(Effect.sleep("60 millis"))
+    await autonomy1.stop()
+    expect(tickCount).toBeGreaterThanOrEqual(1)
+    expect(autonomy1.isLoopScheduled()).toBe(false)
+    expect(autonomy1.getStatus().totalCycles).toBeGreaterThanOrEqual(1)
+
+    pause1.pause("maintenance")
+    mem1.storeMemory({ kind: "fact", text: "Owner lives in Seattle" })
+    const llmSummary = await mem1.consolidateSessionSummaryAsync()
+    expect(llmSummary?.text).toContain("Seattle")
+    expect(modelCalls).toBeGreaterThanOrEqual(1)
+    exp1.recordExperience({ domain: "travel", outcome: "positive", lesson: "Book window seat" })
+    agr1.propose({ id: "agr-1", title: "Chore split", counterparty: "Pat", pinned: true })
+    agr1.confirm("agr-1", 1)
+    handoff1.saveChoices({ previousGrantId: "grant-old", nextGrantId: "grant-new", disposition: "migrate" })
+    handoff1.deriveReview(1)
+    const executed = await handoff1.executeAllCheckpointsAsync(1)
+    expect(executed?.phase).toBe("HandoffComplete")
+    expect(executed?.checkpoints.map((c) => c.step)).toEqual([
+      "verify_grants",
+      "apply_disposition",
+      "finalize_handoff",
+    ])
+    expect(handoff1.getGrantStatus("grant-old")).toBe("migrated")
+    expect(handoff1.getGrantStatus("grant-new")).toBe("active")
+
+    firstRun1.begin()
+    firstRun1.recordAnswer("timezone", "America/Los_Angeles")
+    activity1.recordSample({ hour: 10, app: "Code", active: true })
+    food1.addMealPlan("Tuesday", "Tacos", ["tortillas", "beans"])
+    family1.submitRequest("Pat", "Pick up milk")
+
+    await Promise.all([
+      pause1.stop(),
+      mem1.stop(),
+      exp1.stop(),
+      agr1.stop(),
+      handoff1.stop(),
+      firstRun1.stop(),
+      activity1.stop(),
+      food1.stop(),
+      family1.stop(),
+    ])
+
+    const servicesRestart = new Map<string, unknown>()
+    const runtimeRestart = makePersistentRuntime(AGENT_ID, servicesRestart)
+    const mem2 = await AdvancedMemoryService.start(runtimeRestart)
+    servicesRestart.set(ADVANCED_MEMORY_SERVICE_TYPE, mem2)
+    const pause2 = await GlobalPauseService.start(runtimeRestart)
+    const autonomy2 = await AutonomyService.start(runtimeRestart, { autoSchedule: false })
+    const exp2 = await ExperienceService.start(runtimeRestart)
+    const agr2 = await AgreementKnowledgeService.start(runtimeRestart)
+    const handoff2 = await AccountHandoffReviewService.start(runtimeRestart)
+    const firstRun2 = await FirstRunService.start(runtimeRestart)
+    const activity2 = await ActivityTrackerService.start(runtimeRestart)
+    const food2 = await FoodDomainService.start(runtimeRestart)
+    const family2 = await FamilyCoordinationService.start(runtimeRestart)
+
+    expect(pause2.isPaused()).toBe(true)
+    expect(autonomy2.getStatus().totalCycles).toBeGreaterThanOrEqual(1)
+    expect(mem2.listMemories().length).toBe(1)
+    expect(mem2.getSessionSummaries().length).toBe(1)
+    expect(exp2.listExperiences().length).toBe(1)
+    expect(agr2.getPinned().length).toBe(1)
+    expect(handoff2.getGrantStatus("grant-old")).toBe("migrated")
+    expect(firstRun2.getState().answeredQuestions).toBe(1)
+    expect(activity2.getProfile().sampleCount).toBe(1)
+    expect(food2.listGroceries()).toContain("tortillas")
+    expect(family2.listRequests().length).toBe(1)
+
+    const chooseRes = await assistantUtilityAction.handler(runtimeA, makeMessage("Pick fast downtown transit"), undefined, {
+      parameters: { op: "choose", criteria: "fast downtown transit", options: ["Walk", "Train", "Ferry"] },
+    })
+    expect(chooseRes?.success).toBe(true)
+    expect((chooseRes?.data as { selected: string }).selected).toBe("Train")
+
+    const noModelRuntime = makeRuntime(servicesA)
+    const deterministicChoose = await assistantUtilityAction.handler(noModelRuntime, makeMessage("choose"), undefined, {
+      parameters: { op: "choose", criteria: "vegetarian gluten free", options: ["Steakhouse", "Vegetarian Gluten Free Cafe"] },
+    })
+    expect((deterministicChoose?.data as { selected: string }).selected).toBe("Vegetarian Gluten Free Cafe")
+
+    const agentBId = "00000000-0000-4000-8000-000000000298" as UUID
+    const servicesB = new Map<string, unknown>()
+    const runtimeB = makePersistentRuntime(agentBId, servicesB)
+    const autonomyB = new AutonomyService(runtimeB, { autoSchedule: false })
+    autonomyB.setIntervalMs(15000)
+    servicesB.set(AUTONOMY_SERVICE_TYPE, autonomyB)
+
+    const pluginA = createPersonalAssistantPlugin(() => runtimeA)
+    const pluginB = createPersonalAssistantPlugin(() => runtimeB)
+    const statusRouteA = pluginA.routes!.find((r) => r.path === "/api/personal-assistant/autonomy/status")!
+    const statusRouteB = pluginB.routes!.find((r) => r.path === "/api/personal-assistant/autonomy/status")!
+    const respA = await statusRouteA.handler(makeRouteInput())
+    const respB = await statusRouteB.handler(makeRouteInput())
+    expect((respA.body as { data: { interval: number } }).data.interval).toBe(30000)
+    expect((respB.body as { data: { interval: number } }).data.interval).toBe(15000)
+
+    const sharedPlugin = createPersonalAssistantPlugin()
+    await sharedPlugin.init?.({}, runtimeA)
+    await sharedPlugin.init?.({}, runtimeB)
+    const sharedStatus = sharedPlugin.routes!.find((r) => r.path === "/api/personal-assistant/autonomy/status")!
+    const routedA = await sharedStatus.handler({
+      ...makeRouteInput(),
+      headers: new Map([["x-agent-id", AGENT_ID]]),
+    })
+    expect(routedA.status).toBe(200)
+    expect((routedA.body as { data: { interval: number } }).data.interval).toBe(30000)
+    const unknownAgentResp = await sharedStatus.handler({
+      ...makeRouteInput(),
+      headers: new Map([["x-agent-id", "00000000-0000-4000-8000-000000000999"]]),
+    })
+    expect(unknownAgentResp.status).toBe(503)
+    await sharedPlugin.dispose?.(runtimeB)
+    const disposedAgentResp = await sharedStatus.handler({
+      ...makeRouteInput(),
+      headers: new Map([["x-eliza-agent-id", agentBId]]),
+    })
+    expect(disposedAgentResp.status).toBe(503)
+    await sharedPlugin.dispose?.(runtimeA)
+
+    expect(typeof pluginA.dispose).toBe("function")
+    await pluginA.dispose?.(runtimeA)
+    await autonomyB.stop()
   })
 })

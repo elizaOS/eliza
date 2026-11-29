@@ -95,6 +95,7 @@ export const formContextProvider: Provider = {
   name: "FORM_CONTEXT",
   description: "Provides context about active form sessions",
   descriptionCompressed: "Active form session context.",
+  dynamic: true,
   contexts: ["automation", "knowledge"],
   contextGate: { anyOf: ["automation", "knowledge"] },
   cacheStable: false,

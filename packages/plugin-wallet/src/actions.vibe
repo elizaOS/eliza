@@ -1,8 +1,25 @@
 // spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"; spec/wallet/policy.md, "Story: Enforce spend policy, slippage limits, and a tamper-evident audit chain"
-import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult } from "@elizaos/core"
-import { type BirdeyeService, type DexScreenerService, KaminoService, NewsDataService, SteerLiquidityService, TokenInfoService } from "./analytics.vibe"
-import { BridgeModule, PaymentRouter } from "./sdk.vibe"
-import { DexInteractionService, StewardTradingService, YieldOptimizationService, type LpProtocolName } from "./trading.vibe"
+import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type IAgentRuntime } from "@elizaos/core"
+import {
+  KAMINO_SERVICE_TYPE,
+  NEWS_DATA_SERVICE_TYPE,
+  STEER_SERVICE_TYPE,
+  TOKEN_INFO_SERVICE_TYPE,
+  type BirdeyeService,
+  type DexScreenerService,
+  KaminoService,
+  NewsDataService,
+  SteerLiquidityService,
+  TokenInfoService,
+} from "./analytics.vibe"
+import { BridgeModule, PaymentRouter, isStablecoin } from "./sdk.vibe"
+import {
+  DexInteractionService,
+  STEWARD_TRADING_SERVICE_TYPE,
+  StewardTradingService,
+  YieldOptimizationService,
+  type LpProtocolName,
+} from "./trading.vibe"
 
 type Params = Readonly<Record<string, unknown>>
 
@@ -19,6 +36,29 @@ function strParam(params: Params, key: string, fallback = ""): string {
 function numParam(params: Params, key: string, fallback: number): number {
   const value = params[key]
   return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
+function boolParam(params: Params, key: string): boolean | undefined {
+  const value = params[key]
+  return typeof value === "boolean" ? value : undefined
+}
+
+const LP_PROTOCOLS: ReadonlySet<string> = new Set<LpProtocolName>([
+  "uniswap-v3",
+  "aerodrome",
+  "pancakeswap-v3",
+  "raydium",
+  "orca",
+  "meteora",
+])
+
+function isLpProtocolName(value: string): value is LpProtocolName {
+  return LP_PROTOCOLS.has(value)
+}
+
+function serviceFromRuntime<T>(runtime: IAgentRuntime | undefined, type: string): T | undefined {
+  if (runtime === undefined || typeof runtime.getService !== "function") return undefined
+  return runtime.getService(type) as T | null | undefined ?? undefined
 }
 
 export interface WalletParityActionsDeps {
@@ -42,7 +82,7 @@ function strictWalletAction(spec: {
   readonly ownerOnly?: boolean
   readonly tags: string[]
   readonly parameters: NonNullable<Action["parameters"]>
-  readonly run: (params: Params) => Promise<ActionResult>
+  readonly run: (runtime: IAgentRuntime | undefined, params: Params) => Promise<ActionResult>
 }): Action {
   return {
     name: spec.name,
@@ -57,12 +97,11 @@ function strictWalletAction(spec: {
     parameters: spec.parameters,
     summarize: (result) => result?.text?.slice(0, 220) ?? "",
     validate: async () => true,
-    handler: (_runtime, _message, _state, options) => spec.run(paramsOf(options)),
+    handler: (runtime, _message, _state, options) => spec.run(runtime, paramsOf(options)),
   }
 }
 
 export function createTradeRouterAction(deps: WalletParityActionsDeps = {}): Action {
-  const trading = deps.trading ?? new StewardTradingService()
   const bridge = deps.bridge ?? new BridgeModule()
   const router = new PaymentRouter()
   return strictWalletAction({
@@ -78,10 +117,14 @@ export function createTradeRouterAction(deps: WalletParityActionsDeps = {}): Act
       { name: "destinationChain", required: false, description: "Destination chain for cross-chain bridge.", schema: { type: "string" } },
       { name: "inputToken", required: false, description: "Input token symbol or address.", schema: { type: "string" } },
       { name: "outputToken", required: false, description: "Output token symbol or address.", schema: { type: "string" } },
+      { name: "ownerConfirmed", required: false, description: "Set true only after explicit owner confirmation to execute.", schema: { type: "boolean" } },
+      { name: "simulateOnly", required: false, description: "Simulate without broadcasting when true.", schema: { type: "boolean" } },
       { name: "slippageBps", required: false, description: "Max slippage in basis points (default 50).", schema: { type: "integer", minimum: 1, maximum: 5000 } },
       { name: "subaction", required: true, description: "Trade operation to perform.", schema: { type: "string", enum: ["bridge", "evm_swap", "history", "quote", "route", "solana_swap", "swap"] } },
     ],
-    run: async (params): Promise<ActionResult> => {
+    run: async (runtime, params): Promise<ActionResult> => {
+      const trading = deps.trading ?? serviceFromRuntime<StewardTradingService>(runtime, STEWARD_TRADING_SERVICE_TYPE) ?? new StewardTradingService(runtime)
+      const tokenInfo = deps.tokenInfo ?? serviceFromRuntime<TokenInfoService>(runtime, TOKEN_INFO_SERVICE_TYPE)
       const subaction = strParam(params, "subaction")
       const chain = strParam(params, "chain", subaction === "solana_swap" ? "solana" : "base")
       const destinationChain = strParam(params, "destinationChain", chain)
@@ -114,27 +157,57 @@ export function createTradeRouterAction(deps: WalletParityActionsDeps = {}): Act
           data: { quote },
         }
       }
-      const simulated = await trading.executeQuotedSwap({
+      const qty = Number(amount)
+      if (!Number.isFinite(qty) || qty <= 0) {
+        return { success: false, text: `Invalid swap amount "${amount}".` }
+      }
+      const ownerConfirmed = boolParam(params, "ownerConfirmed") === true
+      const simulateOnly = boolParam(params, "simulateOnly") ?? !ownerConfirmed
+      let amountUsd: number | undefined
+      if (isStablecoin(inputToken)) {
+        amountUsd = qty
+      } else if (isStablecoin(outputToken) && Number.isFinite(Number(quote.expectedOutputAmount)) && Number(quote.expectedOutputAmount) > 0) {
+        amountUsd = Number(quote.expectedOutputAmount)
+      } else if (tokenInfo !== undefined) {
+        const priced = await tokenInfo.resolveTokenInfo(inputToken, chain)
+        if (priced !== null && Number.isFinite(priced.priceUsd) && priced.priceUsd > 0) {
+          amountUsd = qty * priced.priceUsd
+        }
+      }
+      if (!simulateOnly && amountUsd === undefined) {
+        return {
+          success: false,
+          text: `Unable to determine USD valuation for ${inputToken} on ${chain}; refusing unpriced execution.`,
+          data: { quote },
+        }
+      }
+      const execution = await trading.executeQuotedSwap({
         quote,
         intent: quote.intent,
-        amountUsd: Number(amount) || 1,
-        ownerConfirmed: false,
-        simulateOnly: true,
+        amountUsd: amountUsd ?? qty,
+        ownerConfirmed,
+        simulateOnly,
       })
+      if (execution.status === "refused") {
+        return {
+          success: false,
+          text: `Refused ${subaction} (${execution.idempotencyKey}): ${execution.reason ?? "policy check failed"}.`,
+          data: { quote, execution },
+        }
+      }
+      const verb = execution.status === "simulated"
+        ? `Prepared ${subaction} simulation (${execution.idempotencyKey}): expected ${execution.outputAmount ?? "0"} ${outputToken}. Confirm in wallet to execute.`
+        : `Executed ${subaction} (${execution.idempotencyKey}): status ${execution.status}, output ${execution.outputAmount ?? "0"} ${outputToken}.`
       return {
         success: true,
-        text: `Prepared ${subaction} simulation (${simulated.idempotencyKey}): expected ${simulated.outputAmount ?? "0"} ${outputToken}. Confirm in wallet to execute.`,
-        data: { quote, execution: simulated },
+        text: verb,
+        data: { quote, execution },
       }
     },
   })
 }
 
 export function createLiquidityAction(deps: WalletParityActionsDeps = {}): Action {
-  const dex = deps.dex ?? new DexInteractionService()
-  const kamino = deps.kamino ?? new KaminoService()
-  const steer = deps.steer ?? new SteerLiquidityService()
-  const optimizer = deps.yieldOptimizer ?? new YieldOptimizationService()
   return strictWalletAction({
     name: "LIQUIDITY",
     similes: ["KAMINO_POOLS", "STEER_LIQUIDITY", "OPEN_LP", "CLOSE_LP", "REPOSITION_LP"],
@@ -153,7 +226,11 @@ export function createLiquidityAction(deps: WalletParityActionsDeps = {}): Actio
       { name: "tokenB", required: false, description: "Token B symbol.", schema: { type: "string" } },
       { name: "upperTick", required: false, description: "Upper price tick.", schema: { type: "integer" } },
     ],
-    run: async (params): Promise<ActionResult> => {
+    run: async (runtime, params): Promise<ActionResult> => {
+      const dex = deps.dex ?? serviceFromRuntime<DexInteractionService>(runtime, DexInteractionService.serviceType) ?? new DexInteractionService(runtime)
+      const kamino = deps.kamino ?? serviceFromRuntime<KaminoService>(runtime, KAMINO_SERVICE_TYPE) ?? new KaminoService(runtime)
+      const steer = deps.steer ?? serviceFromRuntime<SteerLiquidityService>(runtime, STEER_SERVICE_TYPE) ?? new SteerLiquidityService(runtime)
+      const optimizer = deps.yieldOptimizer ?? serviceFromRuntime<YieldOptimizationService>(runtime, YieldOptimizationService.serviceType) ?? new YieldOptimizationService(runtime)
       const subaction = strParam(params, "subaction")
       const protocol = strParam(params, "protocol", "uniswap-v3")
       if (subaction === "pools" || subaction === "yields") {
@@ -180,8 +257,11 @@ export function createLiquidityAction(deps: WalletParityActionsDeps = {}): Actio
         const positions = dex.allPositions()
         return { success: true, text: `Open LP positions: ${positions.length}.`, data: { positions } }
       }
-      const lpProto: LpProtocolName = (protocol === "kamino" ? "raydium" : protocol === "steer" ? "aerodrome" : protocol) as LpProtocolName
-      const adapter = dex.adapter(lpProto)
+      const mapped = protocol === "kamino" ? "raydium" : protocol === "steer" ? "aerodrome" : protocol
+      if (!isLpProtocolName(mapped)) {
+        return { success: false, text: `Unsupported LP protocol "${protocol}".` }
+      }
+      const adapter = dex.adapter(mapped)
       if (subaction === "open") {
         const opened = adapter.openPosition({
           poolId: strParam(params, "poolId", "pool-default"),
@@ -207,8 +287,25 @@ export function createLiquidityAction(deps: WalletParityActionsDeps = {}): Actio
   })
 }
 
+interface TrackedProposal {
+  readonly id: string
+  readonly dao: string
+  readonly title: string
+  readonly status: string
+  readonly votes: Record<string, string>
+}
+
 export function createGovernanceAction(): Action {
-  const proposals: { readonly id: string; readonly dao: string; readonly title: string; readonly status: string; votes: Record<string, string> }[] = []
+  const byRuntime = new WeakMap<IAgentRuntime, TrackedProposal[]>()
+  const fallback: TrackedProposal[] = []
+  const listFor = (runtime: IAgentRuntime | undefined): TrackedProposal[] => {
+    if (runtime === undefined) return fallback
+    const existing = byRuntime.get(runtime)
+    if (existing !== undefined) return existing
+    const created: TrackedProposal[] = []
+    byRuntime.set(runtime, created)
+    return created
+  }
   return strictWalletAction({
     name: "WALLET_GOV",
     similes: ["DAO_VOTE", "GOVERNANCE_VOTE", "DELEGATE_VOTES"],
@@ -222,7 +319,8 @@ export function createGovernanceAction(): Action {
       { name: "subaction", required: true, description: "Governance operation.", schema: { type: "string", enum: ["delegate", "proposals", "queue", "vote"] } },
       { name: "support", required: false, description: "Vote direction.", schema: { type: "string", enum: ["abstain", "against", "for"] } },
     ],
-    run: async (params): Promise<ActionResult> => {
+    run: async (runtime, params): Promise<ActionResult> => {
+      const proposals = listFor(runtime)
       const subaction = strParam(params, "subaction")
       const dao = strParam(params, "dao", "default-dao")
       const proposalId = strParam(params, "proposalId", "prop-1")
@@ -230,7 +328,7 @@ export function createGovernanceAction(): Action {
         return { success: true, text: `Tracked governance proposals: ${proposals.length}.`, data: { proposals: [...proposals] } }
       }
       if (subaction === "queue") {
-        const entry = { id: proposalId, dao, title: `Proposal ${proposalId}`, status: "queued", votes: {} }
+        const entry: TrackedProposal = { id: proposalId, dao, title: `Proposal ${proposalId}`, status: "queued", votes: {} }
         proposals.push(entry)
         return { success: true, text: `Queued proposal ${proposalId} for ${dao} (awaits owner signature).`, data: { proposal: entry } }
       }
@@ -246,8 +344,6 @@ export function createGovernanceAction(): Action {
 }
 
 export function createTokenInfoAction(deps: WalletParityActionsDeps = {}): Action {
-  const tokenInfo = deps.tokenInfo ?? new TokenInfoService(undefined, { birdeye: deps.birdeye, dexscreener: deps.dexscreener })
-  const news = deps.news ?? new NewsDataService()
   return strictWalletAction({
     name: "TOKEN_INFO",
     similes: ["BIRDEYE_TOKEN_OVERVIEW", "BIRDEYE_TRENDING", "DEXSCREENER_SEARCH", "DEFI_NEWS", "MARKET_OVERVIEW"],
@@ -261,7 +357,11 @@ export function createTokenInfoAction(deps: WalletParityActionsDeps = {}): Actio
       { name: "query", required: false, description: "Token symbol, name, or contract/mint address.", schema: { type: "string" } },
       { name: "subaction", required: true, description: "Analytics lookup type.", schema: { type: "string", enum: ["news", "overview", "pairs", "price", "trending"] } },
     ],
-    run: async (params): Promise<ActionResult> => {
+    run: async (runtime, params): Promise<ActionResult> => {
+      const tokenInfo = deps.tokenInfo
+        ?? serviceFromRuntime<TokenInfoService>(runtime, TOKEN_INFO_SERVICE_TYPE)
+        ?? new TokenInfoService(runtime, { birdeye: deps.birdeye, dexscreener: deps.dexscreener })
+      const news = deps.news ?? serviceFromRuntime<NewsDataService>(runtime, NEWS_DATA_SERVICE_TYPE) ?? new NewsDataService(runtime)
       const subaction = strParam(params, "subaction")
       const chain = strParam(params, "chain", "solana")
       const query = strParam(params, "query")

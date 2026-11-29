@@ -8,6 +8,8 @@ import {
   identifySpeakerAction,
   manageTranscriptPrivacyAction,
   redactTranscriptAction,
+  setTranscriptPrivacyStore,
+  setVoiceProfileStore,
   shareTranscriptAction,
   startTranscriptionAction,
   stopTranscriptionAction,
@@ -17,8 +19,10 @@ import { EmbeddingRefused, embedText, embeddingsOwnedBy } from "./embeddings.vib
 import { InferenceEngine, type InstalledModel } from "./engine.vibe"
 import { openLocalModels, type LocalModelsApi } from "./models.vibe"
 import { LocalPiiRecognizerService } from "./pii.vibe"
-import { localInferenceRoutes } from "./routes.vibe"
+import { localInferenceRoutes, transcriptPrivacyRoutes } from "./routes.vibe"
 import { SpeechInputRefused, speakLocally, transcribeLocally } from "./speech.vibe"
+import { InMemoryTranscriptPrivacyStore } from "./transcript-privacy.vibe"
+import { VoiceProfileStore } from "./voice-profiles.vibe"
 
 export const localInferencePluginName = "@elizaos/plugin-local-inference"
 
@@ -86,6 +90,8 @@ export effect function localInferencePlugin(engine: InferenceEngine.Shape, host:
   if (launch.embeddings === "local" && space !== undefined && launch.embeddingDimensions !== undefined && launch.embeddingDimensions !== space.dimensions) {
     throw new ModuleRefused({ module: localInferencePluginName, reason: `the launch asks for ${launch.embeddingDimensions}-dimensional embeddings and the local model writes ${space.dimensions}` })
   }
+  const voiceProfiles = new VoiceProfileStore()
+  const transcripts = new InMemoryTranscriptPrivacyStore()
   return {
     name: localInferencePluginName,
     description: "Curated models on this device, local embeddings when the launch asks for them, transcript privacy, local PII NER, and on-device speech",
@@ -99,8 +105,15 @@ export effect function localInferencePlugin(engine: InferenceEngine.Shape, host:
       shareTranscriptAction,
       manageTranscriptPrivacyAction,
     ],
-    routes: localInferenceRoutes(models, engine),
-    init: (_config, runtime) => registerHandlers(runtime, launch, models, engine),
+    routes: [
+      ...localInferenceRoutes(models, engine),
+      ...transcriptPrivacyRoutes(transcripts),
+    ],
+    init: (_config, runtime) => {
+      setVoiceProfileStore(voiceProfiles, runtime)
+      setTranscriptPrivacyStore(transcripts, undefined, runtime)
+      registerHandlers(runtime, launch, models, engine)
+    },
     dispose: () => runPromise(models.close()),
   } satisfies AgentPlugin
 }

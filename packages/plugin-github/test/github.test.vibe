@@ -12,6 +12,7 @@ import {
   clearSavedTokenFromEnv,
   compareTriagedNotifications,
   createGitHubRestClient,
+  fetchAllUnreadNotifications,
   formatRateLimitMessage,
   githubAction,
   githubActionRun,
@@ -373,6 +374,35 @@ describe("Sign in to GitHub from the account setup screen (spec/github/deviceFlo
       assert.deepStrictEqual(done, { status: "complete", token: "gho_done", scope: "repo" })
 
       assert.strictEqual(githubPlugin.routes.length, 5)
+      assert.strictEqual(githubPlugin.connectorSources?.[0]?.source, "github")
+      assert.strictEqual(githubPlugin.autoEnable?.shouldEnable?.({ GITHUB_TOKEN: "ghp_x" }, {}), true)
+      assert.strictEqual(githubPlugin.autoEnable?.shouldEnable?.({}, {}), false)
+      assert.strictEqual(githubPlugin.actions?.length, 10)
+      for (const promoted of githubPlugin.actions ?? []) {
+        assert.isTrue(promoted.toolSchemaStrict)
+        assert.isTrue(promoted.cacheStable)
+        assert.isString(promoted.descriptionCompressed)
+        if (promoted.name !== "GITHUB") {
+          assert.isBelow((promoted.parameters ?? []).length, 10)
+        }
+      }
+      const triageAction = githubPlugin.actions?.find((a) => a.name === "GITHUB_NOTIFICATION_TRIAGE")
+      assert.deepStrictEqual((triageAction?.parameters ?? []).map((p) => p.name), ["accountId", "action", "as"])
+
+      const capped = await fetchAllUnreadNotifications({
+        listNotificationsForAuthenticatedUser: async (opts) => ({
+          data: Array.from({ length: 50 }, (_, idx) => ({
+            id: `p${opts?.page ?? 1}-${idx}`,
+            reason: "mention",
+            updated_at: "2026-01-01T00:00:00Z",
+            subject: { title: "t", type: "Issue", url: null },
+            repository: { full_name: "elizaOS/eliza", pushed_at: null },
+          })),
+        }),
+      }, 2)
+      assert.strictEqual(capped.notifications.length, 100)
+      assert.strictEqual(capped.totalUnreadIsLowerBound, true)
+
       const { runtime } = makeFullRuntime({})
       const controller = new AbortController()
       const getTokenRoute = githubRoutes.find((r) => r.type === "GET" && r.path === "/api/github/token")

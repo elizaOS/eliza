@@ -73,6 +73,10 @@ export {
   type WebsiteGoalSession,
 } from "./website-goal.vibe"
 export {
+  createBrowserRemoteControlSession,
+  type BrowserRemoteControlSession,
+} from "./remote-control.vibe"
+export {
   BROWSER_SERVICE_TYPE,
   BrowserService,
   WAIT_FOR_URL_DEFAULT_POLL_INTERVAL_MS,
@@ -82,8 +86,11 @@ export {
   browserWorkspaceRoutes,
   buildWaitForUrlPredicate,
   handleBrowserWorkspaceRoute,
+  validateWorkspaceUrl,
   waitForUrl,
   workspaceAvailable,
+  type BrowserCommandExecutor,
+  type BrowserCommandReceipt,
   type BrowserWorkspaceMode,
   type BrowserWorkspaceRoute,
   type BrowserWorkspaceRouteRequest,
@@ -96,7 +103,19 @@ export {
 } from "./workspace.vibe"
 export * from "@elizaos/plugin-browser-client"
 
-const browserActions = promoteSubactionsToActions(browserAction)
+const PROMOTED_BROWSER_SUMMARIES: Readonly<Record<string, string>> = {
+  BROWSER_BACK: "Go back on the observed device browser tab (dispatch-only).",
+  BROWSER_FORWARD: "Go forward on the observed device browser tab (dispatch-only).",
+  BROWSER_RELOAD: "Reload the observed device browser tab (dispatch-only).",
+}
+
+const browserActions = promoteSubactionsToActions(browserAction).map((action) => ({
+  ...action,
+  toolSchemaStrict: true,
+  cacheStable: true,
+  descriptionCompressed: PROMOTED_BROWSER_SUMMARIES[action.name] ?? browserAction.descriptionCompressed,
+  summarize: action.summarize ?? browserAction.summarize,
+}))
 for (const action of browserActions) {
   offeredOnlyWhere(action, historyAsCommand)
   showsApp(action, browserContext.id)

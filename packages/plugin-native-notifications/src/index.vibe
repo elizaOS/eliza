@@ -1,4 +1,5 @@
 // spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current"; spec/nativeNotifications/index.md, "The mirror withholds rows when collection or the current owner's display is unavailable"
+import type { NoticeRow, NoticesClient } from "@elizaos/os-bridges"
 import {
   mayExposeNoticePreview,
   mirrorListOutcome,
@@ -8,9 +9,17 @@ import {
 } from "../gen/nativeNotifications.effect.vibe"
 
 export {
+  ApprovalNoticeReadFailed,
+  InvalidApprovalNotice,
+  NoticeTapAborted,
+  NoticeTapReadFailed,
+  noticeOwnerFence,
+  noticeOwnerOf,
   noticesClient,
   notificationsPlugin,
   resolveNoticeTap,
+  restoreSuspendedApprovals,
+  revalidateWorkflowApprovalNotice,
   workflowApprovalNoticeIdentity,
 } from "@elizaos/os-bridges"
 export type {
@@ -44,10 +53,52 @@ export type {
 } from "@elizaos/os-bridges"
 export type { MirrorListResult, NativeNoticeFence, NoticeRowAccess }
 
-export function evaluateNoticeMirrorList(fence: NativeNoticeFence, selectedRows: number): MirrorListResult {
-  return mirrorListOutcome(fence, selectedRows)
+export error NoticeMirrorRefused {
+  readonly reason: MirrorListResult
 }
 
-export function evaluateNoticePreviewAccess(access: NoticeRowAccess, previewsEnabled: boolean): boolean {
-  return mayExposeNoticePreview(access, previewsEnabled)
+export error NoticeBridgeError {
+  readonly cause: unknown
+}
+
+export effect function readAuthorizedMirrorRows(
+  client: NoticesClient,
+  display: { readonly unlocked: boolean; readonly foreground: boolean },
+): { readonly items: NoticeRow[]; readonly scope: string }!(NoticeMirrorRefused | NoticeBridgeError) {
+  const status = try tryPromise({
+    try: () => client.mirrorStatus(),
+    catch: (cause) => new NoticeBridgeError({ cause }),
+  })
+  const fence: NativeNoticeFence = {
+    optedIn: status.enabled,
+    listenerGranted: status.accessGranted,
+    listenerConnected: status.connected,
+    paused: status.paused,
+    unlocked: display.unlocked,
+    foreground: display.foreground,
+  }
+  const precheck = mirrorListOutcome(fence, 0)
+  if (precheck !== "MirrorRows") {
+    throw new NoticeMirrorRefused({ reason: precheck })
+  }
+  const listed = try tryPromise({
+    try: () => client.list(),
+    catch: (cause) => new NoticeBridgeError({ cause }),
+  })
+  const postcheck = mirrorListOutcome(fence, listed.items.length)
+  if (postcheck !== "MirrorRows") {
+    throw new NoticeMirrorRefused({ reason: postcheck })
+  }
+  return listed
+}
+
+export function sanitizeNoticeRowPreview(
+  row: NoticeRow,
+  access: NoticeRowAccess,
+  previewsEnabled: boolean,
+): NoticeRow {
+  if (mayExposeNoticePreview(access, previewsEnabled)) {
+    return row
+  }
+  return { ...row, text: "", redacted: true }
 }

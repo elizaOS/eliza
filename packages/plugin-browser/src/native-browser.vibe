@@ -190,9 +190,16 @@ export function historyAsCommand(runtime: IAgentRuntime, message: Memory): boole
 export const browserAction: Action = {
   name: "BROWSER",
   description: `Device browser history only (${NATIVE_HISTORY_SUBACTIONS.join(", ")}; no other commands). Never opens/shows Browser (use VIEWS). Dispatch does not prove completion.`,
+  descriptionCompressed: "Device browser history (back|forward|reload); dispatch-only.",
   similes: [],
   examples: [],
   roleGate: { minRole: "OWNER" },
+  toolSchemaStrict: true,
+  cacheStable: true,
+  summarize: (result, params) => {
+    const rawOp = typeof params?.action === "string" ? params.action : "history"
+    return `BROWSER(${rawOp}): ${result?.success ? "dispatched" : "failed"}`
+  },
   validate: async (runtime, message) => historyAsCommand(runtime, message),
   parameters: [{
     name: "action",

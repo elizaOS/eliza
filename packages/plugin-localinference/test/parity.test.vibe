@@ -317,6 +317,12 @@ it.effect('Voice control, speaker identification, transcript privacy actions, me
     assert.strictEqual(validateToolArgs(redactTranscriptAction, { transcriptId: "tr-act" }).valid, true)
     assert.strictEqual(validateToolArgs(shareTranscriptAction, { transcriptId: "tr-act", grantee: "participant1", mode: "redacted" }).valid, true)
 
+    const guestMsg = { id: "m-guest", entityId: "00000000-0000-0000-0000-000000000077", roomId: "r-1", content: { text: "tamper" } } as unknown as Memory
+    const guestConsentRes = await manageTranscriptPrivacyAction.handler(runtime, guestMsg, {} as State, {
+      parameters: { transcriptId: "tr-act", consent: "ConsentGranted" },
+    })
+    assert.strictEqual(guestConsentRes?.success, false)
+
     const consentRes = await manageTranscriptPrivacyAction.handler(runtime, ownerMsg, {} as State, {
       parameters: { transcriptId: "tr-act", consent: "ConsentGranted" },
     })
@@ -330,13 +336,24 @@ it.effect('Voice control, speaker identification, transcript privacy actions, me
     })
     assert.strictEqual(shareRes?.success, true)
 
-    const routes = transcriptPrivacyRoutes(tStore)
+    const unauthRoutes = transcriptPrivacyRoutes(tStore)
+    const unauthShareRoute = unauthRoutes.find((r) => r.path.endsWith("/share"))
+    const spoofedRes = await unauthShareRoute?.handler({
+      parameters: new Map([["transcriptId", "tr-act"]]),
+      query: new Map(),
+      headers: new Map(),
+      body: { requester: "AdminRequester", redactForAll: true },
+      signal: new AbortController().signal,
+    })
+    assert.strictEqual(spoofedRes?.status, 403)
+
+    const routes = transcriptPrivacyRoutes(tStore, { resolveRequester: () => "AdminRequester" })
     const shareRoute = routes.find((r) => r.path.endsWith("/share"))
     const routeRes = await shareRoute?.handler({
       parameters: new Map([["transcriptId", "tr-act"]]),
       query: new Map(),
       headers: new Map(),
-      body: { requester: "AdminRequester", redactForAll: true },
+      body: { redactForAll: true },
       signal: new AbortController().signal,
     })
     assert.strictEqual(routeRes?.status, 200)

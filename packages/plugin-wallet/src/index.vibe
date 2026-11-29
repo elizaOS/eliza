@@ -62,6 +62,9 @@ export function walletPlugin(wallet: Wallet, ownerId: string): AgentPlugin {
     name: walletModuleName,
     description,
     contexts: ["wallet", "finance", "crypto"],
+    autoEnable: {
+      envKeys: ["EVM_PRIVATE_KEY", "SOLANA_PRIVATE_KEY", "STEWARD_API_KEY", "BIRDEYE_API_KEY", "WALLET_EVM_RPC_URL", "WALLET_SOLANA_RPC_URL"],
+    },
     services: [
       WalletBackendService,
       StewardTradingService,

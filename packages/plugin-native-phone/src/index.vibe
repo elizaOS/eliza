@@ -1,8 +1,48 @@
-// spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call"
-import { appPhonePlugin } from "./plugin.vibe"
-export { phoneClient, telephonyPlugin, TELEPHONY_CALL_LOG_MAX } from "@elizaos/os-bridges"
-export { appPhonePlugin } from "./plugin.vibe"
+// spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call"; spec/nativePhone/index.md, "Opening the dialer and placing a call require different authority"
+import {
+  phoneClient,
+  telephonyPlugin,
+  TELEPHONY_CALL_LOG_MAX,
+  type DialReport,
+  type PhoneClient,
+  type PlaceReport,
+  type RecentCallsAsk,
+  type RecentCallsPage,
+} from "@elizaos/os-bridges"
+import {
+  mayUseNativePhone,
+  type PhoneAuthority,
+  type PhoneOperation,
+} from "../gen/nativePhone.effect.vibe"
+import { PHONE_VIEW_CAPABILITIES, appPhonePlugin, type AppPhonePlugin, type PhoneViewCapabilityId } from "./plugin.vibe"
+export { phoneClient, telephonyPlugin, TELEPHONY_CALL_LOG_MAX }
+export { PHONE_VIEW_CAPABILITIES, appPhonePlugin, type AppPhonePlugin, type PhoneViewCapabilityId }
 export { createPhoneCallLogProvider, phoneCallLogProvider, type PhoneCallLogItem } from "./call-log.vibe"
+export {
+  REPLY_DRAFT_MAX,
+  REPLY_DRAFT_PATH,
+  buildReplyDraftPrompt,
+  handleReplyDraft,
+  normalizeReplyDraft,
+  parseReplyDraftRequest,
+  replyDraftRoute,
+  type ReplyDraftMessage,
+  type ReplyDraftRoute,
+  type ReplyDraftRouteContext,
+  type ReplyDraftRouteResult,
+  type ReplyDraftThread,
+} from "./reply-draft-route.vibe"
+export {
+  Phone,
+  callFromPhone,
+  loadProfileRecents,
+  openDialerFromPhone,
+  registerTelephonyProfile,
+  telephonyProfile,
+  type PhoneCallOutcome,
+  type ProfileCallEntry,
+  type ProfileRecents,
+} from "./telephony-profile.vibe"
 export {
   calculateTwilioSmsBilling,
   readTwilioCredentialsFromEnv,
@@ -22,5 +62,89 @@ export {
   type PlaceCallWebOptions,
   type SaveCallTranscriptWebOptions,
 } from "./web.vibe"
-export type { PhoneNumber, VoicemailId, TelephonyPermissionState, TelephonyRole, TelephonyAccessKind, TelephonyRoleState, TelephonySubscription, TelephonyStatus, ImageCapability, TelephonyCallType, TelephonyCallLogEntry, RecentCallsAsk, RecentCallsPage, RecentCallsRefusal, TelephonyHandoffStatus, TelephonyHandoffResult, DialReport, PlaceCallStatus, PlaceCallResult, PlaceReport, PhoneNetworkType, PhoneLine, PhoneInfo, VoicemailCarrierState, VoicemailStatus, VoicemailEntry, VoicemailList, ListedVoicemail, VoicemailListing, VoicemailFetchStatus, VoicemailAudio, VoicemailPcm, VoicemailWriteStatus, VoicemailDeletionReport, VoicemailWriteReport, VoicemailRefusalReason, PhoneNativePlugin, PhoneClient } from "@elizaos/os-bridges"
+export type {
+  PhoneNumber,
+  VoicemailId,
+  TelephonyPermissionState,
+  TelephonyRole,
+  TelephonyAccessKind,
+  TelephonyRoleState,
+  TelephonySubscription,
+  TelephonyStatus,
+  ImageCapability,
+  TelephonyCallType,
+  TelephonyCallLogEntry,
+  RecentCallsAsk,
+  RecentCallsPage,
+  RecentCallsRefusal,
+  TelephonyHandoffStatus,
+  TelephonyHandoffResult,
+  DialReport,
+  PlaceCallStatus,
+  PlaceCallResult,
+  PlaceReport,
+  PhoneNetworkType,
+  PhoneLine,
+  PhoneInfo,
+  VoicemailCarrierState,
+  VoicemailStatus,
+  VoicemailEntry,
+  VoicemailList,
+  ListedVoicemail,
+  VoicemailListing,
+  VoicemailFetchStatus,
+  VoicemailAudio,
+  VoicemailPcm,
+  VoicemailWriteStatus,
+  VoicemailDeletionReport,
+  VoicemailWriteReport,
+  VoicemailRefusalReason,
+  PhoneNativePlugin,
+  PhoneClient,
+} from "@elizaos/os-bridges"
+export type { PhoneAuthority, PhoneOperation }
+
+export error NativePhoneRefused {
+  readonly operation: PhoneOperation
+}
+
+export error NativePhoneBridgeError {
+  readonly cause: unknown
+}
+
+effect function invokeGuardedPhone<T>(
+  authority: PhoneAuthority,
+  operation: PhoneOperation,
+  run: () => Promise<T>,
+): T!(NativePhoneRefused | NativePhoneBridgeError) {
+  if (!mayUseNativePhone(authority, operation)) {
+    throw new NativePhoneRefused({ operation })
+  }
+  return try tryPromise({
+    try: run,
+    catch: (cause) => new NativePhoneBridgeError({ cause }),
+  })
+}
+
+export effect function openAuthorizedDialer(
+  client: Pick<PhoneClient, "dial">,
+  request: { readonly authority: PhoneAuthority; readonly number: string },
+): DialReport!(NativePhoneRefused | NativePhoneBridgeError) {
+  return try invokeGuardedPhone(request.authority, "OpenPhoneDialer", () => client.dial(request.number))
+}
+
+export effect function placeAuthorizedCall(
+  client: Pick<PhoneClient, "placeCall">,
+  request: { readonly authority: PhoneAuthority; readonly number: string },
+): PlaceReport!(NativePhoneRefused | NativePhoneBridgeError) {
+  return try invokeGuardedPhone(request.authority, "PlaceNativeCall", () => client.placeCall(request.number))
+}
+
+export effect function readAuthorizedCallHistory(
+  client: Pick<PhoneClient, "recentCalls">,
+  request: { readonly authority: PhoneAuthority; readonly ask?: RecentCallsAsk },
+): RecentCallsPage!(NativePhoneRefused | NativePhoneBridgeError) {
+  return try invokeGuardedPhone(request.authority, "ReadCallHistory", () => client.recentCalls(request.ask))
+}
+
 export default appPhonePlugin

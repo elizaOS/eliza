@@ -31,8 +31,6 @@ interface EntitySlot {
   confidentialDeny: PromiseWithResolvers<never> | undefined;
 }
 
-const VALID_WIDTHS = new Set([384, 512, 768, 1024, 1536, 2048, 3072]);
-
 let server: Server | undefined;
 let baseUrl = "";
 let runEpoch = 0;
@@ -137,7 +135,7 @@ async function ensureServer(): Promise<string> {
 }
 
 function isAbortError(error: unknown): boolean {
-  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ABORT_ERR";
+  return typeof error === "object" && error !== null && "code" in error && error.code === "ABORT_ERR";
 }
 
 function abortSlot(slot: EntitySlot): void {
@@ -193,14 +191,6 @@ export const driver: Driver & AsyncDisposable = {
         EMBEDDING_DIMENSIONS: String(event.width),
         EMBEDDING_FALLBACK_BASE_URL: fallbackBase,
       });
-      if (event.inputCount <= 0 || !VALID_WIDTHS.has(event.width)) {
-        try {
-          await handleTextEmbedding(runtime, event.inputCount <= 0 ? "" : "x");
-          throw new Error("expected invalid beginEmbedding input to fail");
-        } catch {
-          return "refused";
-        }
-      }
       const controller = new AbortController();
       const firstPaused = Promise.withResolvers<PausedAttempt>();
       const confidentialDeny = Promise.withResolvers<never>();
@@ -232,9 +222,11 @@ export const driver: Driver & AsyncDisposable = {
         },
       });
 
-      const texts = Array.from({ length: event.inputCount }, (_item, index) => `item-${index}`);
-      const firstText = texts[0] ?? "item-0";
-      const run = event.inputCount === 1
+      const texts = event.inputCount > 0
+        ? Array.from({ length: event.inputCount }, (_item, index) => `item-${index}`)
+        : [];
+      const firstText = texts[0] ?? "";
+      const run = event.inputCount <= 1
         ? runWithConfidentialInference(
             authority,
             { agentId: runtime.agentId, modelType: ModelType.TEXT_EMBEDDING, handler: handleTextEmbedding },
@@ -260,11 +252,12 @@ export const driver: Driver & AsyncDisposable = {
         slot.controller = undefined;
         slot.pendingRun = undefined;
         slot.nextPaused = undefined;
+        slot.confidentialDeny = undefined;
         return "refused";
       }
       slot.state = {
         phase: "Awaiting",
-        attempt: "PrimaryAttempt",
+        attempt: reached.paused.attempt,
         count: event.inputCount,
         width: event.width,
         hasFallback: event.hasFallback,
@@ -381,4 +374,4 @@ export const driver: Driver & AsyncDisposable = {
   },
 };
 
-export const options: Options = { keys: ["a", "b"], walks: 20, steps: 20 };
+export const options: Options = { keys: ["a", "b"], steps: 20 };

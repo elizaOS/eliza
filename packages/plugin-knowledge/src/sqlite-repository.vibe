@@ -1,0 +1,141 @@
+// spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use"
+import type { IAgentRuntime } from "@elizaos/core"
+import type { KnowledgeRepository, StoredKnowledgeDocument } from "./routes.vibe"
+
+module node {
+  import fs from "node:fs"
+  import os from "node:os"
+  import path from "node:path"
+  import { DatabaseSync } from "node:sqlite"
+
+  export interface SqliteStoreHandle {
+    readonly dbPath: string
+    listPayloads(): readonly string[]
+    getPayload(docId: string): string | undefined
+    putPayload(row: {
+      readonly docId: string
+      readonly ownerId: string
+      readonly scope: string
+      readonly state: string
+      readonly pinned: boolean
+      readonly payload: string
+      readonly updatedAt: number
+    }): void
+    close(): void
+  }
+
+  export function resolveSqliteFilePath(explicitPath: string | undefined, dataDir: string | undefined, agentId: string | undefined): string {
+    if (explicitPath !== undefined && explicitPath.trim() !== "") return explicitPath.trim()
+    if (dataDir !== undefined && dataDir.trim() !== "") return path.join(dataDir.trim(), "knowledge.sqlite")
+    if (agentId !== undefined && agentId.trim() !== "") {
+      return path.join(os.tmpdir(), "eliza-knowledge", `${agentId.replace(/[^a-zA-Z0-9_-]/g, "_")}.sqlite`)
+    }
+    return ":memory:"
+  }
+
+  export function openSqliteStore(dbPath: string): SqliteStoreHandle {
+    if (dbPath !== ":memory:") {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+    }
+    const db = new DatabaseSync(dbPath)
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS knowledge_documents (doc_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, scope TEXT NOT NULL, state TEXT NOT NULL, pinned INTEGER NOT NULL, payload TEXT NOT NULL, updated_at INTEGER NOT NULL)",
+    )
+    const selectAllStmt = db.prepare("SELECT payload FROM knowledge_documents ORDER BY updated_at ASC")
+    const selectOneStmt = db.prepare("SELECT payload FROM knowledge_documents WHERE doc_id = ?")
+    const upsertStmt = db.prepare(
+      "INSERT INTO knowledge_documents (doc_id, owner_id, scope, state, pinned, payload, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(doc_id) DO UPDATE SET owner_id = excluded.owner_id, scope = excluded.scope, state = excluded.state, pinned = excluded.pinned, payload = excluded.payload, updated_at = excluded.updated_at",
+    )
+    let closed = false
+    return {
+      dbPath,
+      listPayloads(): readonly string[] {
+        if (closed) return []
+        const rows = selectAllStmt.all()
+        const out: string[] = []
+        for (const row of rows) {
+          const payload = row.payload
+          if (typeof payload === "string") out.push(payload)
+        }
+        return out
+      },
+      getPayload(docId: string): string | undefined {
+        if (closed) return undefined
+        const row = selectOneStmt.get(docId)
+        return row !== undefined && typeof row.payload === "string" ? row.payload : undefined
+      },
+      putPayload(row): void {
+        if (closed) return
+        upsertStmt.run(row.docId, row.ownerId, row.scope, row.state, row.pinned ? 1 : 0, row.payload, row.updatedAt)
+      },
+      close(): void {
+        if (closed) return
+        closed = true
+        db.close()
+      },
+    }
+  }
+}
+import { openSqliteStore, resolveSqliteFilePath, type SqliteStoreHandle } from node
+
+function readSettingString(runtime: IAgentRuntime | undefined, key: string): string | undefined {
+  const value = runtime?.getSetting(key)
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+}
+
+export function resolveKnowledgeSqlitePath(runtime?: IAgentRuntime): string {
+  const explicit = readSettingString(runtime, "KNOWLEDGE_SQLITE_PATH")
+  const dataDir = readSettingString(runtime, "ELIZA_DATA_DIR") ?? readSettingString(runtime, "DATA_DIR")
+  const agentId = runtime === undefined ? undefined : String(runtime.agentId)
+  return resolveSqliteFilePath(explicit, dataDir, agentId)
+}
+
+export class SqliteKnowledgeRepository implements KnowledgeRepository {
+  private readonly handle: SqliteStoreHandle
+  readonly dbPath: string
+
+  constructor(dbPath = ":memory:") {
+    this.handle = openSqliteStore(dbPath)
+    this.dbPath = this.handle.dbPath
+  }
+
+  listAll(): readonly StoredKnowledgeDocument[] {
+    const out: StoredKnowledgeDocument[] = []
+    for (const payload of this.handle.listPayloads()) {
+      const parsed = Effect.runSync(Effect.result(Effect.try(() => JSON.parse(payload) as StoredKnowledgeDocument)))
+      if (parsed._tag === "Success") out.push(parsed.success)
+    }
+    return out
+  }
+
+  get(docId: string): StoredKnowledgeDocument | undefined {
+    const payload = this.handle.getPayload(docId)
+    if (payload === undefined) return undefined
+    const parsed = Effect.runSync(Effect.result(Effect.try(() => JSON.parse(payload) as StoredKnowledgeDocument)))
+    return parsed._tag === "Success" ? parsed.success : undefined
+  }
+
+  upsert(doc: StoredKnowledgeDocument): StoredKnowledgeDocument {
+    this.handle.putPayload({
+      docId: doc.docId,
+      ownerId: doc.documentOwner,
+      scope: doc.scope,
+      state: doc.state,
+      pinned: doc.pinned,
+      payload: JSON.stringify(doc),
+      updatedAt: Date.now(),
+    })
+    return doc
+  }
+
+  remove(docId: string): boolean {
+    const existing = this.get(docId)
+    if (existing === undefined) return false
+    this.upsert({ ...existing, state: "RemovedDocument" })
+    return true
+  }
+
+  close(): void {
+    this.handle.close()
+  }
+}

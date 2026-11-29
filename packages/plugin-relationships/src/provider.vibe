@@ -9,7 +9,10 @@ const MAX_PROVIDER_RELATIONSHIPS = 40
 export const entityGraphProvider: Provider = {
   name: ENTITY_GRAPH_PROVIDER_NAME,
   description: "Bounded summary of known entities and active relationships in the owner's knowledge graph",
+  descriptionCompressed: "Owner's known entities and active relationships.",
   dynamic: true,
+  cacheStable: false,
+  cacheScope: "turn",
   contexts: [...RELATIONSHIPS_CONTEXTS],
   get: async (runtime: IAgentRuntime, message: Memory, _state?: State): Promise<ProviderResult> => {
     const service = getKnowledgeGraphService(runtime)

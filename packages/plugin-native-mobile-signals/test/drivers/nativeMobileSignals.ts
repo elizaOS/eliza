@@ -1,32 +1,40 @@
 // spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized"
 import type { Driver } from "../../gen/nativeMobileSignals.conformance.ts"
-import { createMobileSignalsMonitorSession, type MobileSignalsMonitorSession } from "../../src/index.vibe"
+import { MobileSignalsWeb } from "../../src/index.vibe"
 
-let sessions = new Map<string, MobileSignalsMonitorSession>()
+let clients = new Map<string, MobileSignalsWeb>()
 
-function sessionFor(key: string): MobileSignalsMonitorSession {
-  let session = sessions.get(key)
-  if (!session) {
-    session = createMobileSignalsMonitorSession()
-    sessions.set(key, session)
+function clientFor(key: string): MobileSignalsWeb {
+  let client = clients.get(key)
+  if (!client) {
+    client = new MobileSignalsWeb()
+    clients.set(key, client)
   }
-  return session
+  return client
 }
 
 export const driver: Driver = {
-  reset() {
-    sessions = new Map()
+  async reset() {
+    for (const client of clients.values()) await client.stopMonitoring()
+    clients = new Map()
   },
-  dispatch(key, event) {
-    const session = sessionFor(key)
+  async dispatch(key, event) {
+    const client = clientFor(key)
+    const before = client.getMonitorSpecState()
     switch (event.type) {
-      case "startMonitoring":
-        return session.start(event.supported) ? "accepted" : "refused"
-      case "stopMonitoring":
-        return session.stop() ? "accepted" : "refused"
+      case "startMonitoring": {
+        if (before.running) return "refused"
+        const res = await client.startMonitoring({ supported: event.supported, emitInitial: false })
+        return res.enabled ? "accepted" : "refused"
+      }
+      case "stopMonitoring": {
+        if (!before.running) return "refused"
+        await client.stopMonitoring()
+        return "accepted"
+      }
     }
   },
   observe(key) {
-    return sessionFor(key).state()
+    return clientFor(key).getMonitorSpecState()
   },
 }

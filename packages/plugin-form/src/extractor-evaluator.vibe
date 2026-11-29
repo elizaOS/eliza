@@ -1,10 +1,10 @@
 // spec/form/index.md, "Each captured answer belongs to one field in the participant's current form"
 import {
   logger,
-  type Evaluator,
   type EvaluatorProcessor,
   type EventPayload,
   type IAgentRuntime,
+  type RegisteredEvaluator,
   type UUID,
 } from "@elizaos/core"
 import {
@@ -61,10 +61,34 @@ async function checkAndActivateExternalField(
   logger.info(`[FormEvaluator] Activated external field ${field}: ${activation.instructions}`)
 }
 
-const formIntentProcessor: EvaluatorProcessor<FormExtractorOutput, FormExtractorPrepared> = {
+function isFormExtractorOutput(value: unknown): value is FormExtractorOutput {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "formIntent" in value &&
+    typeof value.formIntent === "string" &&
+    "formExtractions" in value &&
+    Array.isArray(value.formExtractions)
+  )
+}
+
+function isFormExtractorPrepared(value: unknown): value is FormExtractorPrepared {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "formService" in value &&
+    "session" in value &&
+    "form" in value &&
+    "templateValues" in value &&
+    "entityId" in value
+  )
+}
+
+const formIntentProcessor: EvaluatorProcessor<unknown, unknown> = {
   name: "formIntent",
   priority: 100,
   async process({ output, prepared }) {
+    if (!isFormExtractorOutput(output) || !isFormExtractorPrepared(prepared)) return undefined
     const { formService, session, form, entityId } = prepared
     switch (output.formIntent) {
       case "submit":
@@ -100,10 +124,11 @@ const formIntentProcessor: EvaluatorProcessor<FormExtractorOutput, FormExtractor
   },
 }
 
-const formExtractionsProcessor: EvaluatorProcessor<FormExtractorOutput, FormExtractorPrepared> = {
+const formExtractionsProcessor: EvaluatorProcessor<unknown, unknown> = {
   name: "formExtractions",
   priority: 200,
   async process({ output, prepared, runtime, message }) {
+    if (!isFormExtractorOutput(output) || !isFormExtractorPrepared(prepared)) return undefined
     const { formService, session, form, entityId } = prepared
     if (output.formIntent !== "fill_form" && output.formIntent !== "other") {
       const refreshed = await formService.getActiveSession(entityId, session.roomId)
@@ -170,7 +195,7 @@ const formExtractionsProcessor: EvaluatorProcessor<FormExtractorOutput, FormExtr
   },
 }
 
-export const formEvaluator: Evaluator<FormExtractorOutput, FormExtractorPrepared> = {
+export const formEvaluator: RegisteredEvaluator = {
   name: "form_extractor",
   description: "Extracts form values + lifecycle/UX intent from user message.",
   similes: ["FORM_EXTRACTION", "FORM_HANDLER", "form_evaluator"],
@@ -199,6 +224,7 @@ export const formEvaluator: Evaluator<FormExtractorOutput, FormExtractorPrepared
     return { formService, session, form, templateValues: buildTemplateValues(session, form.controls), entityId }
   },
   prompt({ message, prepared }) {
+    if (!isFormExtractorPrepared(prepared)) return ""
     return buildFormExtractorPromptSection({
       text: message.content?.text ?? "",
       form: prepared.form,

@@ -26,6 +26,8 @@ import {
 } from "./types.vibe"
 
 module node {
+  import { lookup } from "node:dns/promises"
+  import { isIP } from "node:net"
   import { Client } from "@modelcontextprotocol/sdk/client/index.js"
   import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js"
   import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
@@ -36,6 +38,44 @@ module node {
   const ALLOWED_STDIO_COMMANDS = new Set(["npx", "node", "bun", "bunx", "deno", "python", "python3", "uvx", "uv", "docker", "podman"])
   const BLOCKED_INTERPRETER_FLAGS = new Set(["-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--loader", "--experimental-loader", "--preload", "-c", "-m", "--inspect", "--inspect-brk"])
   const BLOCKED_CONTAINER_FLAGS = new Set(["--privileged", "-v", "--volume", "--volumes-from", "--mount", "--cap-add", "--security-opt", "--pid", "--network", "--net", "--device"])
+
+  async function assertSafeOutboundUrl(rawInput: RequestInfo | URL, allowLoopback: boolean): Promise<void> {
+    const rawUrl = typeof rawInput === "string" ? rawInput : rawInput instanceof URL ? rawInput.toString() : rawInput.url
+    const parsed = URL.parse(rawUrl)
+    if (!parsed || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) {
+      throw new ElizaError("MCP outbound URL must use http or https", { code: "MCP_SSRF_BLOCKED", severity: "fatal" })
+    }
+    if (parsed.username || parsed.password) {
+      throw new ElizaError("MCP outbound URL must not include embedded credentials", { code: "MCP_SSRF_BLOCKED", severity: "fatal" })
+    }
+    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase()
+    const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "::1"
+    if (parsed.protocol === "http:" && !isLoopback && !allowLoopback) {
+      throw new ElizaError("MCP outbound URL must use HTTPS for non-loopback hosts", { code: "MCP_SSRF_BLOCKED", severity: "fatal" })
+    }
+    if (allowLoopback && isLoopback) return
+    if (isBlockedHostname(host) || isPrivateIpAddress(host)) {
+      throw new ElizaError(`MCP outbound host "${host}" is blocked by SSRF policy`, { code: "MCP_SSRF_BLOCKED", severity: "fatal" })
+    }
+    if (isIP(host) === 0) {
+      const resolved = await lookup(host, { all: true, verbatim: true })
+      if (resolved.length === 0) {
+        throw new ElizaError(`MCP outbound host "${host}" did not resolve`, { code: "MCP_SSRF_BLOCKED", severity: "fatal" })
+      }
+      for (const entry of resolved) {
+        if (isPrivateIpAddress(entry.address)) {
+          throw new ElizaError(`MCP outbound host "${host}" resolved to private IP ${entry.address}`, { code: "MCP_SSRF_BLOCKED", severity: "fatal" })
+        }
+      }
+    }
+  }
+
+  function createSsrfSafeFetch(baseFetch: typeof fetch, allowLoopback: boolean): typeof fetch {
+    return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      await assertSafeOutboundUrl(input, allowLoopback)
+      return baseFetch(input, { ...init, redirect: "error" })
+    }
+  }
 
   export function validateMcpServerConfigSecurity(config: McpServerConfig, allowLoopback = false): string | null {
     if (config.type === "stdio") {
@@ -119,10 +159,11 @@ module node {
     }
     const httpCfg = config as HttpMcpServerConfig
     const url = new URL(httpCfg.url)
-    const fetchImpl = options.fetchImpl ?? globalThis.fetch
+    const rawFetch = options.fetchImpl ?? globalThis.fetch
+    const safeFetch = createSsrfSafeFetch(rawFetch, options.allowLoopback === true)
     const transport = httpCfg.type === "sse"
-      ? new SSEClientTransport(url, { fetch: fetchImpl })
-      : new StreamableHTTPClientTransport(url, { fetch: fetchImpl })
+      ? new SSEClientTransport(url, { fetch: safeFetch })
+      : new StreamableHTTPClientTransport(url, { fetch: safeFetch })
     return { client, transport }
   }
 
@@ -134,10 +175,6 @@ module node {
     throw new Error(message)
   }
 
-  export function isTestEnv(): boolean {
-    return process.env.NODE_ENV === "test" || process.env.VITEST === "true"
-  }
-
   export function parseConfigJson(raw: string): McpServerConfig {
     return JSON.parse(raw) as McpServerConfig
   }
@@ -145,7 +182,6 @@ module node {
 
 import {
   createMcpClientAndTransport,
-  isTestEnv,
   parseConfigJson,
   readEnvMcpServers,
   throwMcpElizaError,
@@ -161,26 +197,32 @@ export function buildMcpProviderData(servers: readonly McpServerRecord[]): McpPr
   return buildMcpProviderProjection(servers) as McpProvider
 }
 
+export interface McpServiceOptions {
+  readonly allowLoopback?: boolean
+}
+
 export class McpService extends Service {
   static override readonly serviceType: string = MCP_SERVICE_NAME
   override readonly capabilityDescription = "Enables the agent to interact with MCP (Model Context Protocol) servers"
 
   private readonly connections = new Map<string, McpClientConnection>()
   private readonly connectionStates = new Map<string, ConnectionState>()
+  private readonly allowLoopbackOption: boolean
   private toolCompatibility: McpToolCompatibility | null = null
   private compatibilityInitialized = false
   private initializationPromise: Promise<void> | null = null
   private serverEpoch = 0
 
-  constructor(runtime?: IAgentRuntime) {
+  constructor(runtime?: IAgentRuntime, options: McpServiceOptions = {}) {
     super(runtime)
+    this.allowLoopbackOption = options.allowLoopback === true
     if (runtime) {
       this.initializationPromise = this.initializeMcpServers()
     }
   }
 
-  static override async start(runtime: IAgentRuntime): Promise<McpService> {
-    const service = new McpService(runtime)
+  static override async start(runtime: IAgentRuntime, options?: McpServiceOptions): Promise<McpService> {
+    const service = new McpService(runtime, options)
     if (service.initializationPromise) await service.initializationPromise
     return service
   }
@@ -225,8 +267,14 @@ export class McpService extends Service {
     return undefined
   }
 
+  private shouldAllowLoopback(): boolean {
+    if (this.allowLoopbackOption) return true
+    const configured = this.getConfiguredMcpSettings()
+    return configured?.allowLoopback === true
+  }
+
   private async updateServerConnections(serverConfigs: Readonly<Record<string, McpServerConfig>>): Promise<void> {
-    const allowLoopback = isTestEnv()
+    const allowLoopback = this.shouldAllowLoopback()
     for (const [name, config] of Object.entries(serverConfigs)) {
       const rejection = validateMcpServerConfigSecurity(config, allowLoopback)
       if (rejection) throwMcpElizaError(`MCP server "${name}" has an invalid or unsafe config`, "MCP_SERVER_CONFIG_REJECTED", { server: name, rejection })
@@ -263,7 +311,7 @@ export class McpService extends Service {
     const serialized = JSON.stringify(config)
     const state: ConnectionState = { status: "connecting", reconnectAttempts: 0, consecutivePingFailures: 0, config: serialized }
     this.connectionStates.set(name, state)
-    const { client, transport } = createMcpClientAndTransport(name, config, { allowLoopback: isTestEnv() })
+    const { client, transport } = createMcpClientAndTransport(name, config, { allowLoopback: this.shouldAllowLoopback() })
     const connection: McpClientConnection = {
       server: { name, config: serialized, status: "connecting" },
       client,

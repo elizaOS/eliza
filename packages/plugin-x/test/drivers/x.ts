@@ -3,7 +3,7 @@ import { ManagedRuntime, type Effect } from "effect"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import type { Driver, Options } from "../../gen/x.conformance.ts"
 import type { Event, XCaller, XCursor } from "../../gen/x.ts"
-import { advanceXCursorState, bindXCursor, readXCursorState, seedXCursorState } from "../../src/service.vibe"
+import { advanceXCursorState, bindXCursor, readXCursorState, seedXCursorState } from "@elizaos/plugin-x"
 
 let runtime = ManagedRuntime.make(KeyValueStore.layerMemory)
 

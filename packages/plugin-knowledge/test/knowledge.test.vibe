@@ -2,19 +2,55 @@
 import { assert, describe, it } from "@effect/vitest"
 import type { IAgentRuntime, UUID } from "@elizaos/core"
 import {
+  createLiveDocumentUrlFetcherLayer,
+  createSeededKnowledgeDocument,
   DOCUMENT_UPLOAD_MAX_BODY_BYTES,
+  documentsPlugin,
   DocumentUrlFetcher,
   handleKnowledgeRoute,
   InMemoryKnowledgeRepository,
   knowledgePlugin,
+  knowledgeRoutes,
   KnowledgeService,
   KnowledgeStore,
   listDocuments,
   pinDocument,
   readDocument,
+  SqliteKnowledgeRepository,
   type DocumentAccessContext,
   type PresentedDocument,
 } from "../src/index.vibe"
+
+module node {
+  import fs from "node:fs"
+  import http from "node:http"
+  import os from "node:os"
+  import path from "node:path"
+
+  export function makeTempDbPath(): { readonly dir: string; readonly dbPath: string; readonly cleanup: () => void } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eliza-knowledge-sqlite-"))
+    return {
+      dir,
+      dbPath: path.join(dir, "docs.sqlite"),
+      cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
+    }
+  }
+
+  export async function startLocalDocServer(): Promise<{ readonly url: string; close(): Promise<void> }> {
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/markdown; charset=utf-8" })
+      res.end("# Live Fetched Doc\nHello from HTTP.")
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    return {
+      url: `http://127.0.0.1:${port}/guide.md`,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    }
+  }
+}
+import { makeTempDbPath, startLocalDocServer } from node
 
 const OWNER_ID = "00000000-0000-4000-8000-000000000001"
 const PEER_ID = "00000000-0000-4000-8000-000000000002"
@@ -24,10 +60,11 @@ const ownerCtx: DocumentAccessContext = { requesterEntityId: OWNER_ID, role: "OW
 const peerCtx: DocumentAccessContext = { requesterEntityId: PEER_ID, role: "MEMBER", isOwner: false, source: "test" }
 const strangerCtx: DocumentAccessContext = { requesterEntityId: STRANGER_ID, role: "GUEST", isOwner: false, source: "test" }
 
-function runtimeStub(): IAgentRuntime {
+function runtimeStub(settings: Readonly<Record<string, unknown>> = {}, service?: KnowledgeService): IAgentRuntime {
   return {
     agentId: OWNER_ID as UUID,
-    getSetting: () => undefined,
+    getSetting: (key: string) => settings[key],
+    getService: (name: string) => (name === KnowledgeService.serviceType ? service ?? null : null),
   } as unknown as IAgentRuntime
 }
 
@@ -108,19 +145,47 @@ describe("plugin-knowledge end-to-end journeys", () => {
       assert.strictEqual(urlIngest.status, 201)
       const badScheme = try handleKnowledgeRoute(repo, { method: "POST", pathname: "/api/documents/url", accessContext: ownerCtx, body: { url: "file:///etc/passwd" } })
       assert.strictEqual(badScheme.status, 400)
+      const ssrfImds = try handleKnowledgeRoute(repo, { method: "POST", pathname: "/api/documents/url", accessContext: ownerCtx, body: { url: "http://169.254.169.254/latest/meta-data/" } })
+      assert.strictEqual(ssrfImds.status, 400)
+      const ssrfLoopback = try handleKnowledgeRoute(repo, { method: "POST", pathname: "/api/documents/url", accessContext: ownerCtx, body: { url: "http://127.0.0.1:8080/secret" } })
+      assert.strictEqual(ssrfLoopback.status, 400)
+      const ssrfIpv6 = try handleKnowledgeRoute(repo, { method: "POST", pathname: "/api/documents/url", accessContext: ownerCtx, body: { url: "http://[::ffff:127.0.0.1]/secret" } })
+      assert.strictEqual(ssrfIpv6.status, 400)
+      const ssrfUserinfo = try handleKnowledgeRoute(repo, { method: "POST", pathname: "/api/documents/url", accessContext: ownerCtx, body: { url: "https://user:pass@example.com/guide.md" } })
+      assert.strictEqual(ssrfUserinfo.status, 400)
     }
   })
 
-  it.effect(`Require ownership for pins, sharing, edits, and deletion; refuse bundled/character edits and oversized uploads (spec/knowledge/index.md, "Ownership is required for changes to a document or its audience")`, effect () => {
+  it.effect(`Require ownership for pins, sharing, edits, and deletion; refuse spoofed provenance, bundled/character edits, oversized single/bulk uploads; persist durably in SQLite and expose plugin routes (spec/knowledge/index.md, "Ownership is required for changes to a document or its audience")`, effect () => {
     const repo = new InMemoryKnowledgeRepository()
     const svc = new KnowledgeService(runtimeStub(), repo)
     assert.strictEqual(knowledgePlugin.name, "@elizaos/plugin-knowledge")
+    assert.strictEqual(documentsPlugin, knowledgePlugin)
+    assert.isAtLeast(knowledgePlugin.routes.length, 14)
+    assert.strictEqual(knowledgeRoutes.find((r) => r.method === "POST" && r.path === "/api/documents")?.maxBodyBytes, DOCUMENT_UPLOAD_MAX_BODY_BYTES)
+
+    repo.upsert(createSeededKnowledgeDocument({
+      docId: "d-bundled",
+      ownerId: OWNER_ID,
+      filename: "seed.md",
+      content: "seeded",
+      source: "bundled",
+      scope: "public",
+    }))
 
     const noFetcher = Layer.succeed(DocumentUrlFetcher, {
       fetch: () => effect { return { content: "", contentType: "text/plain", filename: "empty.txt" } },
     })
 
     provide noFetcher {
+      const spoofedSingle = try handleKnowledgeRoute(repo, {
+        method: "POST",
+        pathname: "/api/documents",
+        accessContext: ownerCtx,
+        body: { id: "d-spoof", filename: "fake.md", content: "spoofed", source: "bundled" },
+      })
+      assert.strictEqual(spoofedSingle.status, 403)
+
       const bulk = try handleKnowledgeRoute(repo, {
         method: "POST",
         pathname: "/api/documents/bulk",
@@ -128,12 +193,28 @@ describe("plugin-knowledge end-to-end journeys", () => {
         body: {
           documents: [
             { id: "d-edit", filename: "draft.txt", content: "v1", scope: "shared", audience: [PEER_ID] },
-            { id: "d-bundled", filename: "seed.md", content: "seeded", source: "bundled", scope: "public" },
-            { id: "d-bin", filename: "scan.pdf", content: "binary-placeholder", contentType: "application/pdf", textBacked: false },
+            { id: "d-bin", filename: "scan.pdf", content: "JVBERi0xLjQ=", encoding: "base64", contentType: "application/pdf", textBacked: false },
+            { id: "d-spoof-bulk", filename: "fake.md", content: "nope", source: "character" },
           ],
         },
       })
-      assert.strictEqual((bulk.body as { readonly succeeded: unknown[] }).succeeded.length, 3)
+      const bulkBody = bulk.body as { readonly succeeded: PresentedDocument[]; readonly failed: Array<{ readonly index: number }> }
+      assert.strictEqual(bulkBody.succeeded.length, 2)
+      assert.strictEqual(bulkBody.succeeded[1]?.fileSize, 8)
+      assert.strictEqual(bulkBody.failed.length, 1)
+
+      const bulkTooBig = try handleKnowledgeRoute(repo, {
+        method: "POST",
+        pathname: "/api/documents/bulk",
+        accessContext: ownerCtx,
+        body: {
+          documents: [
+            { filename: "part1.txt", content: "a", bodyBytes: 20 * 1024 * 1024 },
+            { filename: "part2.txt", content: "b", bodyBytes: 20 * 1024 * 1024 },
+          ],
+        },
+      })
+      assert.strictEqual(bulkTooBig.status, 413)
 
       const peerPin = try handleKnowledgeRoute(repo, { method: "PATCH", pathname: "/api/documents/d-edit/pins", accessContext: peerCtx, body: { pinned: true } })
       assert.strictEqual(peerPin.status, 403)
@@ -149,6 +230,12 @@ describe("plugin-knowledge end-to-end journeys", () => {
       assert.strictEqual(bundledEdit.status, 403)
       const bundledDelete = try handleKnowledgeRoute(repo, { method: "DELETE", pathname: "/api/documents/d-bundled", accessContext: ownerCtx })
       assert.strictEqual(bundledDelete.status, 403)
+      const hijackOwnerDoc = try handleKnowledgeRoute(repo, { method: "POST", pathname: "/api/documents", accessContext: peerCtx, body: { id: "d-edit", filename: "hijack.txt", content: "overwritten", scope: "public" } })
+      assert.strictEqual(hijackOwnerDoc.status, 409)
+      assert.strictEqual(repo.get("d-edit")?.documentOwner, OWNER_ID)
+      const hijackBundledDoc = try handleKnowledgeRoute(repo, { method: "POST", pathname: "/api/documents", accessContext: peerCtx, body: { id: "d-bundled", filename: "hijack.txt", content: "overwritten", scope: "public" } })
+      assert.strictEqual(hijackBundledDoc.status, 409)
+      assert.strictEqual((repo.get("d-bundled")?.memory.metadata as { readonly source?: string } | undefined)?.source, "bundled")
       const binEdit = try handleKnowledgeRoute(repo, { method: "PATCH", pathname: "/api/documents/d-bin", accessContext: ownerCtx, body: { text: "hacked" } })
       assert.strictEqual(binEdit.status, 403)
 
@@ -169,5 +256,38 @@ describe("plugin-knowledge end-to-end journeys", () => {
 
     const trusted = try tryPromise(() => svc.handleRoute({ method: "GET", pathname: "/api/documents", isTrustedLocal: true }))
     assert.strictEqual(trusted.status, 200)
+
+    const tempDb = try Effect.try(() => makeTempDbPath())
+    const rt1 = runtimeStub({ KNOWLEDGE_SQLITE_PATH: tempDb.dbPath })
+    const durable1 = try tryPromise(() => KnowledgeService.start(rt1))
+    assert.instanceOf(durable1.repository, SqliteKnowledgeRepository)
+    const postRoute = knowledgePlugin.routes.find((r) => r.method === "POST" && r.path === "/api/documents")!
+    const created = try tryPromise(() => postRoute.handler(runtimeStub({ KNOWLEDGE_SQLITE_PATH: tempDb.dbPath }, durable1), {
+      pathname: "/api/documents",
+      accessContext: ownerCtx,
+      body: { id: "persisted-1", filename: "restart.md", content: "survives restart" },
+    }))
+    assert.strictEqual(created.status, 201)
+    try tryPromise(() => durable1.stop())
+
+    const durable2 = try tryPromise(() => KnowledgeService.start(rt1))
+    const getRoute = knowledgePlugin.routes.find((r) => r.method === "GET" && r.path === "/api/documents/:docId")!
+    const reloaded = try tryPromise(() => getRoute.handler(runtimeStub({ KNOWLEDGE_SQLITE_PATH: tempDb.dbPath }, durable2), {
+      pathname: "/api/documents/persisted-1",
+      accessContext: ownerCtx,
+    }))
+    assert.strictEqual(reloaded.status, 200)
+    assert.strictEqual((reloaded.body as { readonly document: PresentedDocument }).document.content?.text, "survives restart")
+    try tryPromise(() => durable2.stop())
+    try Effect.try(() => tempDb.cleanup())
+
+    const localServer = try tryPromise(() => startLocalDocServer())
+    provide createLiveDocumentUrlFetcherLayer({ allowPrivateForTest: true }) {
+      const fetcher = try DocumentUrlFetcher
+      const fetchedLive = try fetcher.fetch(localServer.url)
+      assert.strictEqual(fetchedLive.filename, "guide.md")
+      assert.include(fetchedLive.content, "Live Fetched Doc")
+    }
+    try tryPromise(() => localServer.close())
   })
 })

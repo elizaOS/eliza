@@ -1,9 +1,10 @@
 // spec/imessage/index.md, "iMessage direct and group access differ, and passive connectors send no automatic reply"; spec/imessage/index.md, "The native cursor commits rows in order, with bounded persistence and attachment retries"; spec/imessage/index.md, "Blooio needs the signed raw body, exact configured channel and a dispatchable receipt state"
 import { getConnectorAccountManager, logger, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import { createIMessageConnectorAccountProvider } from "./connector-account-provider.vibe"
-import { imessageDataRoutes, imessageSetupRoutes, type IMessageRoute } from "./routes.vibe"
+import { imessageLocalRoutes, type IMessageLocalRoute } from "./routes.vibe"
 import { registerIMessageDmSensitiveRequestAdapter } from "./sensitive-request-adapter.vibe"
 import { IMessageService } from "./service.vibe"
+import { registerIMessageTriageAdapter } from "./triage-adapter.vibe"
 
 export {
   DEFAULT_ACCOUNT_ID,
@@ -69,6 +70,7 @@ export {
 export { parseIMessageContactId, type ParsedContactId } from "./contact-path.vibe"
 export {
   addContact,
+  createMacOsContactsPort,
   deleteContact,
   getLastContactsFailure,
   listAllContacts,
@@ -78,6 +80,7 @@ export {
   setNativeContactsPort,
   updateContact,
   type ContactPatch,
+  type ContactsFailure,
   type ContactsMap,
   type FullContact,
   type NativeContactsPort,
@@ -89,7 +92,10 @@ export {
   handleBlooioRequest,
   handleIMessageRoute,
   imessageDataRoutes,
+  imessageLocalRoutes,
   imessageSetupRoutes,
+  type IMessageLocalRoute,
+  type IMessageLocalRouteInput,
   type IMessageRoute,
   type IMessageRouteHelpers,
   type IMessageRouteReadJsonBodyOptions,
@@ -128,9 +134,17 @@ export {
   type IMessageAccount,
   type IMessageTransport,
 } from "./service.vibe"
+export {
+  IMessageMessageAdapter,
+  getRegisteredIMessageTriageAdapter,
+  registerIMessageTriageAdapter,
+  type IMessageTriageCapabilities,
+} from "./triage-adapter.vibe"
 export * from "./types.vibe"
 
-export type IMessagePlugin = Plugin & { readonly routes: readonly IMessageRoute[] }
+export type IMessagePlugin = Plugin & { readonly routes: readonly IMessageLocalRoute[] }
+
+let activeIMessageRuntime: IAgentRuntime | undefined = undefined
 
 function shouldEnableIMessage(
   env: Record<string, string | undefined>,
@@ -163,13 +177,14 @@ export const imessagePlugin: IMessagePlugin = {
   services: [IMessageService],
   actions: [],
   providers: [],
-  routes: [...imessageSetupRoutes, ...imessageDataRoutes],
+  routes: imessageLocalRoutes(() => activeIMessageRuntime),
   autoEnable: {
     envKeys: ["IMESSAGE_TRANSPORT", "IMESSAGE_ENABLED"],
     connectorKeys: ["imessage", "blooio"],
     shouldEnable: shouldEnableIMessage,
   },
   init: async (_config: Record<string, string>, runtime: IAgentRuntime): Promise<void> => {
+    activeIMessageRuntime = runtime
     try {
       const manager = getConnectorAccountManager(runtime)
       manager.registerProvider(createIMessageConnectorAccountProvider(runtime))
@@ -183,8 +198,10 @@ export const imessagePlugin: IMessagePlugin = {
       )
     }
     registerIMessageDmSensitiveRequestAdapter(runtime)
+    registerIMessageTriageAdapter(runtime)
   },
   dispose: async (runtime: IAgentRuntime): Promise<void> => {
+    if (activeIMessageRuntime === runtime) activeIMessageRuntime = undefined
     const svc = runtime.getService<IMessageService>(IMessageService.serviceType)
     await svc?.stop()
   },

@@ -86,11 +86,11 @@ export interface PtyRouteResult {
 }
 
 export interface PtyRoute {
-  type: "GET" | "POST" | "DELETE"
-  path: string
-  rawPath: true
-  name: string
-  routeHandler: (ctx: PtyRouteContext) => Promise<PtyRouteResult>
+  readonly method: "GET" | "POST" | "DELETE"
+  readonly path: string
+  readonly maxBodyBytes?: number
+  readonly name: string
+  readonly handler: (ctx: PtyRouteContext) => Promise<PtyRouteResult>
 }
 
 export interface PtyPlugin extends Plugin {

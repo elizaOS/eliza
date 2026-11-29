@@ -168,6 +168,7 @@ export const calendarSourcesProvider: Provider = {
   descriptionCompressed: "Connected calendar sources.",
   dynamic: true,
   cacheStable: false,
+  cacheScope: "turn",
   contexts: ["calendar"],
   contextGate: { anyOf: ["calendar"] },
   roleGate: { minRole: "OWNER" },

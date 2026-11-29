@@ -50,37 +50,3 @@ export function errorMessage(err: unknown): string {
   if (typeof err === "string") return err
   return toErrorLike(err).message ?? "unknown error"
 }
-
-export interface SenderMachineLike<S, E, C, O> {
-  get(): S!!
-  send(event: E, by: C): { readonly out: readonly O[] }!({ readonly _tag: "Rejected" })
-  receive(raw: unknown, by: C): { readonly out: readonly O[] }!({ readonly _tag: "NotAnEvent" | "Rejected" })
-}
-
-export interface SenderMachineHandle<S, E, C, O> {
-  readonly state: () => S
-  readonly lastOutput: () => readonly O[]
-  readonly dispatch: (event: E, by: C) => Promise<"accepted" | "refused">
-  readonly receive: (raw: unknown, by: C) => Promise<"accepted" | "refused">
-}
-
-export function wrapSenderMachineHandle<S, E, C, O>(created: SenderMachineLike<S, E, C, O>): SenderMachineHandle<S, E, C, O> {
-  let lastOut: readonly O[] = []
-  const runStep = (stepEffect: { readonly out: readonly O[] }!({ readonly _tag: "NotAnEvent" | "Rejected" })) =>
-    runPromise(stepEffect.pipe(
-      Effect.map((res) => {
-        lastOut = res.out
-        return "accepted" as const
-      }),
-      Effect.catch(() => {
-        lastOut = []
-        return Effect.succeed("refused" as const)
-      }),
-    ))
-  return {
-    state: () => runSync(created.get()),
-    lastOutput: () => lastOut,
-    dispatch: (event, by) => runStep(created.send(event, by)),
-    receive: (raw, by) => runStep(created.receive(raw, by)),
-  }
-}

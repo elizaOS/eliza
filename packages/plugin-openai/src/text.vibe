@@ -878,6 +878,11 @@ effect function executeTextRequest(
   const openRouterModel = getTrimmedSetting(runtime, "OPENROUTER_FALLBACK_MODEL")
   const openRouterBase = getTrimmedSetting(runtime, "OPENROUTER_BASE_URL") || "https://openrouter.ai/api/v1"
   const openRouterConfidential = getBooleanSetting(runtime, "OPENROUTER_CONFIDENTIAL", false)
+  const primaryConfidentialKey = cerebras ? "CEREBRAS_CONFIDENTIAL" : "OPENAI_PRIMARY_CONFIDENTIAL"
+  const explicitPrimaryConfidential = getTrimmedSetting(runtime, primaryConfidentialKey)
+  const primaryConfidential = explicitPrimaryConfidential !== ""
+    ? getBooleanSetting(runtime, primaryConfidentialKey, false)
+    : needsConfidential
 
   const leaseCheck = readActiveLease()
   if (!leaseCheck.ok) throw leaseCheck.error
@@ -894,7 +899,7 @@ effect function executeTextRequest(
       modelId,
       acceptsOperation: true,
       acceptsSchema: true,
-      confidential: needsConfidential,
+      confidential: primaryConfidential,
     },
     apiKey: primaryKey,
     allowKeyless: resolveAllowKeyless(runtime, baseAddress),

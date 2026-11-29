@@ -1,4 +1,5 @@
 // spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"; spec/mcp/workerLifecycle.md, "Story: Isolate untrusted MCP schema compilation and validation"
+import { Option } from "effect"
 import type { IAgentRuntime } from "@elizaos/core"
 import {
   Machine as WorkerMachine,
@@ -9,7 +10,7 @@ import {
 import {
   detectMcpModelProvider,
   getMcpJsonSchemaBudgetError,
-  validateJsonSchema,
+  type McpRuntimeModelProjection,
 } from "./protocol.vibe"
 import type { McpToolInputSchema } from "./types.vibe"
 
@@ -68,8 +69,18 @@ export interface McpActionParameter {
 
 export type McpInputSchema = McpToolInputSchema
 
+function projectRuntimeForModelDetection(runtime: IAgentRuntime): McpRuntimeModelProjection {
+  const fields: Record<string, unknown> = { ...runtime }
+  const settings = runtime.character?.settings
+  return {
+    modelProvider: fields.modelProvider,
+    model: fields.model,
+    character: settings && typeof settings === "object" ? { settings: { ...settings } } : null,
+  }
+}
+
 export function detectModelProvider(runtime: IAgentRuntime): ModelInfo {
-  const detected = detectMcpModelProvider(runtime as unknown as { modelProvider?: unknown; model?: unknown; character?: { settings?: Record<string, unknown> } })
+  const detected = detectMcpModelProvider(projectRuntimeForModelDetection(runtime))
   return {
     ...detected,
     provider: detected.provider === "unknown" || detected.provider === "bitrouter" ? "openrouter" : detected.provider,
@@ -110,10 +121,18 @@ export function createSchemaWorkerHandle(): SchemaWorkerMachineHandle {
   return wrapMcpMachineHandle(created)
 }
 
+const MODULE_META_URL = import.meta.url
+
+export interface SchemaWorkerEvaluationOptions {
+  readonly timeoutMs?: number
+}
+
 export effect function evaluateSchemaWithWorkerLifecycle(
   data: unknown,
   schema: Readonly<Record<string, unknown>>,
+  options: SchemaWorkerEvaluationOptions = {},
 ) {
+  const timeoutMs = Math.max(50, Math.min(30_000, options.timeoutMs ?? 2_000))
   provide workerMachine() {
     const worker = try WorkerMachine
     const budgetErr = try Effect.try(() => getMcpJsonSchemaBudgetError(schema))
@@ -122,16 +141,64 @@ export effect function evaluateSchemaWithWorkerLifecycle(
       try worker.send({ type: "settleWorker" })
       return { success: false as const, error: budgetErr }
     }
-    try worker.send({ type: "readyWorker" })
-    try worker.send({ type: "submitSchema" })
-    const evaluated = try Effect.try(() => validateJsonSchema(data, schema))
-    try worker.send({ type: "evaluateSchema", valid: evaluated.success })
-    try worker.send({ type: "settleWorker" })
-    return evaluated
+    const handle = try Effect.try(() => createNodeSchemaWorker(MODULE_META_URL))
+    return try ensuring(effect {
+      const readyOutcome = try Effect.timeoutOption(
+        tryPromise({
+          try: () => handle.waitReady(),
+          catch: (err) => (err instanceof Error ? err.message : String(err)),
+        }).pipe(Effect.result),
+        `${timeoutMs} millis`,
+      )
+      if (Option.isNone(readyOutcome)) {
+        try tryPromise({ try: () => handle.terminate(), catch: () => undefined })
+        try worker.send({ type: "timeoutWorker" })
+        try worker.send({ type: "settleWorker" })
+        return { success: false as const, error: `Schema validation worker timed out after ${timeoutMs}ms during startup` }
+      }
+      if (readyOutcome.value._tag === "Failure") {
+        try worker.send({ type: "failWorker" })
+        try worker.send({ type: "settleWorker" })
+        return { success: false as const, error: readyOutcome.value.failure }
+      }
+      try worker.send({ type: "readyWorker" })
+      try worker.send({ type: "submitSchema" })
+      const evalOutcome = try Effect.timeoutOption(
+        tryPromise({
+          try: () => handle.evaluate(data, schema),
+          catch: (err) => (err instanceof Error ? err.message : String(err)),
+        }).pipe(Effect.result),
+        `${timeoutMs} millis`,
+      )
+      if (Option.isNone(evalOutcome)) {
+        try tryPromise({ try: () => handle.terminate(), catch: () => undefined })
+        try worker.send({ type: "timeoutWorker" })
+        try worker.send({ type: "settleWorker" })
+        return { success: false as const, error: `Schema validation worker timed out after ${timeoutMs}ms` }
+      }
+      if (evalOutcome.value._tag === "Failure" || evalOutcome.value.success.crashed) {
+        const message = evalOutcome.value._tag === "Failure"
+          ? evalOutcome.value.failure
+          : (evalOutcome.value.success.error ?? "Schema validation worker failed")
+        try worker.send({ type: "failWorker" })
+        try worker.send({ type: "settleWorker" })
+        return { success: false as const, error: message }
+      }
+      const evaluated = evalOutcome.value.success
+      try worker.send({ type: "evaluateSchema", valid: evaluated.success })
+      try worker.send({ type: "settleWorker" })
+      return evaluated.success
+        ? { success: true as const }
+        : { success: false as const, error: evaluated.error ?? "Schema validation failed" }
+    }, effect {
+      tryPromise({ try: () => handle.terminate(), catch: () => undefined }) catch () => undefined
+    })
   }
 }
 
 module node {
+  import { createRequire } from "node:module"
+  import { Worker } from "node:worker_threads"
   import { ElizaError, type IAgentRuntime } from "@elizaos/core"
   import { assertMcpJsonSchemaBudget } from "./protocol.vibe"
   import type { JsonSchemaProperty, McpToolInputSchema } from "./types.vibe"
@@ -143,6 +210,121 @@ module node {
     type ModelInfo,
     type SchemaConstraints,
   } from "./compatibility.vibe"
+
+  let cachedAjvPath: string | undefined
+
+  function resolveAjvEntryPath(moduleUrl?: string): string {
+    if (cachedAjvPath) return cachedAjvPath
+    const req = createRequire(moduleUrl ?? `${process.cwd()}/package.json`)
+    cachedAjvPath = req.resolve("ajv")
+    return cachedAjvPath
+  }
+
+  const WORKER_SCRIPT = `
+const { parentPort, workerData } = require("node:worker_threads");
+const { Ajv } = require(workerData.ajvEntry);
+if (parentPort) {
+  parentPort.postMessage({ type: "ready" });
+  parentPort.on("message", (msg) => {
+    if (!msg || msg.type !== "evaluate") return;
+    try {
+      const ajv = new Ajv({ strict: false, allErrors: true });
+      const validate = ajv.compile(msg.schema);
+      const valid = Boolean(validate(msg.data));
+      const error = valid
+        ? undefined
+        : (validate.errors || []).map((e) => ((e.instancePath || "/") + " " + (e.message || "invalid")).trim()).join("; ");
+      parentPort.postMessage({ type: "result", success: valid, error });
+    } catch (err) {
+      parentPort.postMessage({ type: "error", error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+}
+`
+
+  export interface NodeSchemaWorkerHandle {
+    readonly waitReady: () => Promise<void>
+    readonly evaluate: (data: unknown, schema: Readonly<Record<string, unknown>>) => Promise<{ readonly success: boolean; readonly error?: string; readonly crashed?: boolean }>
+    readonly terminate: () => Promise<void>
+  }
+
+  export function createNodeSchemaWorker(moduleUrl?: string): NodeSchemaWorkerHandle {
+    const ajvEntry = resolveAjvEntryPath(moduleUrl)
+    const thread = new Worker(WORKER_SCRIPT, { eval: true, workerData: { ajvEntry } })
+    let terminated = false
+    let readyResolved = false
+    let resolveReady: (() => void) | undefined
+    let rejectReady: ((err: Error) => void) | undefined
+    const readyPromise = new Promise<void>((resolve, reject) => {
+      resolveReady = resolve
+      rejectReady = reject
+    })
+    void readyPromise.catch(() => undefined)
+    let pendingEvalResolve: ((res: { readonly success: boolean; readonly error?: string; readonly crashed?: boolean }) => void) | undefined
+
+    thread.on("message", (raw: unknown) => {
+      if (!raw || typeof raw !== "object") return
+      const msg = raw as { type?: string; success?: boolean; error?: string }
+      if (msg.type === "ready" && !readyResolved) {
+        readyResolved = true
+        resolveReady?.()
+        return
+      }
+      if (msg.type === "result" && pendingEvalResolve) {
+        const cb = pendingEvalResolve
+        pendingEvalResolve = undefined
+        cb({ success: msg.success === true, ...(msg.error ? { error: msg.error } : {}) })
+        return
+      }
+      if (msg.type === "error" && pendingEvalResolve) {
+        const cb = pendingEvalResolve
+        pendingEvalResolve = undefined
+        cb({ success: false, crashed: true, error: msg.error ?? "Worker schema error" })
+      }
+    })
+
+    thread.on("error", (err) => {
+      if (!readyResolved && !terminated) {
+        readyResolved = true
+        rejectReady?.(err instanceof Error ? err : new Error(String(err)))
+      }
+      if (pendingEvalResolve) {
+        const cb = pendingEvalResolve
+        pendingEvalResolve = undefined
+        cb({ success: false, crashed: true, error: err instanceof Error ? err.message : String(err) })
+      }
+    })
+
+    thread.on("exit", (code) => {
+      if (!readyResolved && !terminated) {
+        readyResolved = true
+        rejectReady?.(new Error(`Schema worker exited early with code ${code}`))
+      }
+      if (pendingEvalResolve) {
+        const cb = pendingEvalResolve
+        pendingEvalResolve = undefined
+        cb({ success: false, crashed: true, error: `Schema worker exited with code ${code}` })
+      }
+    })
+
+    return {
+      waitReady: () => readyPromise,
+      evaluate: (data, schema) =>
+        new Promise((resolve) => {
+          if (terminated) {
+            resolve({ success: false, crashed: true, error: "Schema worker already terminated" })
+            return
+          }
+          pendingEvalResolve = resolve
+          thread.postMessage({ type: "evaluate", data, schema })
+        }),
+      terminate: async () => {
+        if (terminated) return
+        terminated = true
+        await thread.terminate()
+      },
+    }
+  }
 
   const CONSTRAINT_KEYS = [
     "minLength", "maxLength", "pattern", "format", "enum",
@@ -439,8 +621,10 @@ import {
   OpenAIReasoningMcpCompatibility,
   convertJsonSchemaToActionParams,
   createMcpToolCompatibilitySync,
+  createNodeSchemaWorker,
   transformMcpToolSchema,
   validateParamsAgainstSchema,
+  type NodeSchemaWorkerHandle,
 } from node
 
 export {
@@ -451,6 +635,8 @@ export {
   OpenAIReasoningMcpCompatibility,
   convertJsonSchemaToActionParams,
   createMcpToolCompatibilitySync,
+  createNodeSchemaWorker,
   transformMcpToolSchema,
   validateParamsAgainstSchema,
+  type NodeSchemaWorkerHandle,
 }

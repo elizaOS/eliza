@@ -12,7 +12,14 @@ import {
 module testServer {
   import http from "node:http"
 
-  export async function startMockWebsiteBlockerServer(): Promise<{ url: string; close: () => Promise<void> }> {
+  export interface MockServerOptions {
+    readonly permissionStatus?: "granted" | "denied"
+    readonly failPutWithError?: string
+  }
+
+  export async function startMockWebsiteBlockerServer(
+    opts: MockServerOptions = {},
+  ): Promise<{ url: string; close: () => Promise<void> }> {
     let activeWebsites: string[] = []
     let active = false
     const server = http.createServer((req, res) => {
@@ -45,6 +52,11 @@ module testServer {
           return
         }
         if (req.url === "/api/website-blocker" && req.method === "PUT") {
+          if (opts.failPutWithError) {
+            res.statusCode = 403
+            res.end(JSON.stringify({ success: false, error: opts.failPutWithError }))
+            return
+          }
           active = true
           activeWebsites = body.websites ?? []
           res.end(JSON.stringify({
@@ -65,7 +77,7 @@ module testServer {
           return
         }
         if (req.url === "/api/permissions/website-blocking" || req.url === "/api/permissions/website-blocking/request") {
-          res.end(JSON.stringify({ status: "granted", canRequest: true, engine: "hosts-file" }))
+          res.end(JSON.stringify({ status: opts.permissionStatus ?? "granted", canRequest: true, engine: "hosts-file" }))
           return
         }
         if (req.url === "/api/permissions/website-blocking/open-settings") {
@@ -88,14 +100,20 @@ module testServer {
 import { startMockWebsiteBlockerServer } from testServer
 
 describe('plugin-native-websiteblocker (spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking")', () => {
-  it('normalizes hostnames, validates start options, and drives real HTTP backend + session (spec/nativeWebsiteblocker/session.md, "Story: Track an active website block session from install through removal or expiry")', async () => {
+  it('normalizes ASCII & IDN hostnames, handles API errors and offline settings, and tracks session state (spec/nativeWebsiteblocker/session.md, "Story: Track an active website block session from install through removal or expiry")', async () => {
     assert.strictEqual(normalizeWebsiteHostname("https://EXAMPLE.com/path"), "example.com")
     assert.strictEqual(normalizeWebsiteHostname("*.news.example.org."), "news.example.org")
+    assert.strictEqual(normalizeWebsiteHostname("münchen.de"), "xn--mnchen-3ya.de")
     assert.strictEqual(normalizeWebsiteHostname("javascript:alert(1)"), null)
     assert.deepStrictEqual(validateStartWebsiteBlockOptions({ websites: ["example.com"], durationMinutes: "manual" }), {
       websites: ["example.com"],
       durationMinutes: null,
     })
+
+    const offlineWeb = new WebsiteBlockerWeb()
+    const offlineSettings = await offlineWeb.openSettings()
+    assert.strictEqual(offlineSettings.opened, false)
+    assert.include(offlineSettings.reason ?? "", "API not available")
 
     const server = await startMockWebsiteBlockerServer()
     try {
@@ -103,16 +121,35 @@ describe('plugin-native-websiteblocker (spec/nativeWebsiteblocker/index.md, "Sto
       const backend = createNativeWebsiteBlockerBackend(web)
       const perm = await backend.getPermissionState()
       assert.strictEqual(perm.status, "granted")
+      const requested = await backend.requestPermission()
+      assert.strictEqual(requested.status, "granted")
+
       const started = await backend.startBlock({ websites: ["example.com"], durationMinutes: 30 })
       assert.strictEqual(started.success, true)
+      assert.strictEqual(web.getSessionState().active, true)
+      assert.strictEqual(web.getSessionState().domainCount, 1)
       assert.strictEqual((await backend.getStatus()).active, true)
+
       const stopped = await backend.stopBlock()
       assert.strictEqual(stopped.success, true)
+      assert.strictEqual(web.getSessionState().active, false)
       assert.strictEqual((await backend.getStatus()).active, false)
+
       const opened = await web.openSettings()
       assert.strictEqual(opened.opened, true)
     } finally {
       await server.close()
+    }
+
+    const errorServer = await startMockWebsiteBlockerServer({ failPutWithError: "Elevation required" })
+    try {
+      const web = new WebsiteBlockerWeb({ apiBase: errorServer.url })
+      const failed = await web.startBlock({ websites: ["example.com"], durationMinutes: 10 })
+      assert.strictEqual(failed.success, false)
+      if (!failed.success) assert.strictEqual(failed.error, "Elevation required")
+      assert.strictEqual(web.getSessionState().active, false)
+    } finally {
+      await errorServer.close()
     }
 
     const session = createWebsiteBlockerSession()
@@ -122,17 +159,29 @@ describe('plugin-native-websiteblocker (spec/nativeWebsiteblocker/index.md, "Sto
     assert.strictEqual(session.state().active, false)
   })
 
-  it.effect('enforces spec policy in applyWebsiteBlock over real loopback server (spec/nativeWebsiteblocker/index.md, "A block is authorized only by the selected engine and its normalized domain scope")', effect () => {
+  it.effect('enforces hostname normalization and permission grants in applyWebsiteBlock over real loopback server (spec/nativeWebsiteblocker/index.md, "A block is authorized only by the selected engine and its normalized domain scope")', effect () => {
     const server = try Effect.promise(() => startMockWebsiteBlockerServer())
+    const deniedServer = try Effect.promise(() => startMockWebsiteBlockerServer({ permissionStatus: "denied" }))
     try Effect.ensuring(
       effect {
         const web = new WebsiteBlockerWeb({ apiBase: server.url })
         const result = try applyWebsiteBlock({ domains: ["Example.COM", "example.com"], durationMinutes: 15 }, web)
         try Effect.try(() => assert.strictEqual(result.success, true))
-        const refused = try Effect.exit(applyWebsiteBlock({ domains: [], durationMinutes: 15 }, web))
-        try Effect.try(() => assert.strictEqual(refused._tag, "Failure"))
+
+        const emptyRefused = try Effect.exit(applyWebsiteBlock({ domains: [], durationMinutes: 15 }, web))
+        try Effect.try(() => assert.strictEqual(emptyRefused._tag, "Failure"))
+
+        const badHostRefused = try Effect.exit(applyWebsiteBlock({ domains: ["javascript:alert(1)"], durationMinutes: 15 }, web))
+        try Effect.try(() => assert.strictEqual(badHostRefused._tag, "Failure"))
+
+        const deniedWeb = new WebsiteBlockerWeb({ apiBase: deniedServer.url })
+        const deniedRefused = try Effect.exit(applyWebsiteBlock({ domains: ["example.com"], durationMinutes: 15 }, deniedWeb))
+        try Effect.try(() => assert.strictEqual(deniedRefused._tag, "Failure"))
       },
-      Effect.promise(() => server.close()),
+      Effect.promise(async () => {
+        await server.close()
+        await deniedServer.close()
+      }),
     )
   })
 })

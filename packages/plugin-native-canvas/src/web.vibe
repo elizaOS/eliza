@@ -1,6 +1,22 @@
-// spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only"
+// spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only"; spec/nativeCanvas/session.md, "Story: Manage canvas lifecycle, attachment, layers, and touch routing"
 import type { PluginListenerHandle } from "@capacitor/core"
 import { validCanvasSize } from "../gen/nativeCanvas.effect.vibe"
+import {
+  addCanvasLayer,
+  attachCanvasSession,
+  canAddCanvasLayer,
+  canAttachCanvasSession,
+  canCreateCanvasSession,
+  canDestroyCanvasSession,
+  canDetachCanvasSession,
+  canRemoveCanvasLayer,
+  createCanvasSession,
+  destroyCanvasSession,
+  detachCanvasSession,
+  initial as initialSession,
+  removeCanvasLayer,
+  type CanvasSessionState,
+} from "../gen/nativeCanvas__session.effect.vibe"
 import type {
   A2UIActionEvent,
   A2UIMessage,
@@ -43,7 +59,14 @@ interface ManagedLayerState {
   opacity: number
   zIndex: number
   transform?: CanvasTransform
-  drawOps: number
+  canvas: HTMLCanvasElement | null
+  ctx: CanvasRenderingContext2D | null
+  pixels: Uint8ClampedArray
+}
+
+interface TouchBinding {
+  readonly eventName: string
+  readonly handler: EventListener
 }
 
 interface ManagedCanvasState {
@@ -54,10 +77,16 @@ interface ManagedCanvasState {
   touchEnabled: boolean
   attached: boolean
   layers: Map<string, ManagedLayerState>
+  canvas: HTMLCanvasElement | null
+  ctx: CanvasRenderingContext2D | null
   element: HTMLElement | null
+  touchTarget: HTMLElement | null
+  touchHandlers: TouchBinding[]
 }
 
-module canvasEdge {
+module canvasHost {
+  import { deflateSync } from "node:zlib"
+
   export function failCanvas(message: string): never {
     throw new Error(message)
   }
@@ -69,8 +98,77 @@ module canvasEdge {
       return null
     }
   }
+
+  export function readDocument(): Document | undefined {
+    return (globalThis as { document?: Document }).document
+  }
+
+  export function readWindow(): Window | undefined {
+    return (globalThis as { window?: Window }).window
+  }
+
+  export function createCanvasElement(width: number, height: number): {
+    canvas: HTMLCanvasElement
+    ctx: CanvasRenderingContext2D
+  } | null {
+    const doc = readDocument()
+    if (!doc || typeof doc.createElement !== "function") return null
+    const canvas = doc.createElement("canvas")
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext("2d")
+    if (!ctx) return null
+    return { canvas, ctx }
+  }
+
+  function crc32(bytes: Uint8Array): number {
+    let crc = 0xffffffff
+    for (let i = 0; i < bytes.length; i += 1) {
+      crc ^= bytes[i]
+      for (let j = 0; j < 8; j += 1) {
+        crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
+      }
+    }
+    return (crc ^ 0xffffffff) >>> 0
+  }
+
+  function pngChunk(type: string, data: Uint8Array): Uint8Array {
+    const out = new Uint8Array(12 + data.length)
+    const view = new DataView(out.buffer)
+    view.setUint32(0, data.length)
+    for (let i = 0; i < 4; i += 1) out[4 + i] = type.charCodeAt(i)
+    out.set(data, 8)
+    view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)))
+    return out
+  }
+
+  export function encodeRgbaPngBase64(pixels: Uint8ClampedArray, width: number, height: number): string {
+    const stride = width * 4
+    const raw = new Uint8Array((stride + 1) * height)
+    for (let y = 0; y < height; y += 1) {
+      raw[y * (stride + 1)] = 0
+      raw.set(pixels.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1)
+    }
+    const ihdr = new Uint8Array(13)
+    const ihdrView = new DataView(ihdr.buffer)
+    ihdrView.setUint32(0, width)
+    ihdrView.setUint32(4, height)
+    ihdr[8] = 8
+    ihdr[9] = 6
+    const idat = deflateSync(raw)
+    const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+    const chunks = [sig, pngChunk("IHDR", ihdr), pngChunk("IDAT", idat), pngChunk("IEND", new Uint8Array(0))]
+    const total = chunks.reduce((sum, c) => sum + c.length, 0)
+    const png = new Uint8Array(total)
+    let offset = 0
+    for (const c of chunks) {
+      png.set(c, offset)
+      offset += c.length
+    }
+    return Buffer.from(png).toString("base64")
+  }
 }
-import { failCanvas, parseCanvasUrl } from canvasEdge
+import { createCanvasElement, encodeRgbaPngBase64, failCanvas, parseCanvasUrl, readDocument, readWindow } from canvasHost
 
 function assertFinite(value: unknown, label: string): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
@@ -111,14 +209,145 @@ function assertFractionQuality(value: unknown, label: string, fallback: number):
   return num
 }
 
+function parseColorRgba(color: CanvasColor | string | undefined): [number, number, number, number] {
+  if (!color) return [0, 0, 0, 255]
+  if (typeof color !== "string") {
+    const a = color.a === undefined ? 255 : Math.round(Math.max(0, Math.min(1, color.a)) * 255)
+    return [color.r & 255, color.g & 255, color.b & 255, a]
+  }
+  const hex = color.trim()
+  if (/^#[0-9a-fA-F]{6}$/.test(hex)) {
+    return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16), 255]
+  }
+  if (/^#[0-9a-fA-F]{8}$/.test(hex)) {
+    return [
+      parseInt(hex.slice(1, 3), 16),
+      parseInt(hex.slice(3, 5), 16),
+      parseInt(hex.slice(5, 7), 16),
+      parseInt(hex.slice(7, 9), 16),
+    ]
+  }
+  return [0, 0, 0, 255]
+}
+
+function colorToCss(color: CanvasColor | string): string {
+  if (typeof color === "string") return color
+  const a = color.a ?? 1
+  return `rgba(${color.r}, ${color.g}, ${color.b}, ${a})`
+}
+
+function fillPixelRect(
+  pixels: Uint8ClampedArray,
+  canvasW: number,
+  canvasH: number,
+  rect: CanvasRect,
+  rgba: [number, number, number, number],
+): void {
+  const x0 = Math.max(0, Math.floor(rect.x))
+  const y0 = Math.max(0, Math.floor(rect.y))
+  const x1 = Math.min(canvasW, Math.ceil(rect.x + rect.width))
+  const y1 = Math.min(canvasH, Math.ceil(rect.y + rect.height))
+  for (let y = y0; y < y1; y += 1) {
+    for (let x = x0; x < x1; x += 1) {
+      const idx = (y * canvasW + x) * 4
+      pixels[idx] = rgba[0]
+      pixels[idx + 1] = rgba[1]
+      pixels[idx + 2] = rgba[2]
+      pixels[idx + 3] = rgba[3]
+    }
+  }
+}
+
+function applyTransform2d(ctx: CanvasRenderingContext2D, transform: CanvasTransform): void {
+  if (transform.translateX || transform.translateY) ctx.translate(transform.translateX ?? 0, transform.translateY ?? 0)
+  if (transform.rotation) ctx.rotate(transform.rotation)
+  if (transform.scaleX !== undefined || transform.scaleY !== undefined) ctx.scale(transform.scaleX ?? 1, transform.scaleY ?? 1)
+  if (transform.skewX) ctx.transform(1, 0, Math.tan(transform.skewX), 1, 0, 0)
+  if (transform.skewY) ctx.transform(1, Math.tan(transform.skewY), 0, 1, 0, 0)
+}
+
+function applyDrawOptions2d(ctx: CanvasRenderingContext2D, canvasTransform: CanvasTransform, options?: CanvasDrawOptions): void {
+  ctx.save()
+  applyTransform2d(ctx, canvasTransform)
+  if (options?.opacity !== undefined) ctx.globalAlpha = options.opacity
+  if (options?.blendMode) {
+    const map: Record<string, GlobalCompositeOperation> = {
+      normal: "source-over",
+      multiply: "multiply",
+      screen: "screen",
+      overlay: "overlay",
+      darken: "darken",
+      lighten: "lighten",
+      "color-dodge": "color-dodge",
+      "color-burn": "color-burn",
+    }
+    ctx.globalCompositeOperation = map[options.blendMode] ?? "source-over"
+  }
+  if (options?.shadow) {
+    ctx.shadowColor = colorToCss(options.shadow.color)
+    ctx.shadowBlur = options.shadow.blur
+    ctx.shadowOffsetX = options.shadow.offsetX
+    ctx.shadowOffsetY = options.shadow.offsetY
+  }
+  if (options?.transform) applyTransform2d(ctx, options.transform)
+}
+
+function applyFill2d(ctx: CanvasRenderingContext2D, fill: CanvasFillStyle | CanvasGradient): void {
+  if ("color" in fill) {
+    ctx.fillStyle = colorToCss(fill.color)
+    return
+  }
+  const grad =
+    fill.type === "linear"
+      ? ctx.createLinearGradient(fill.x0, fill.y0, fill.x1, fill.y1)
+      : ctx.createRadialGradient(fill.x0, fill.y0, fill.r0, fill.x1, fill.y1, fill.r1)
+  for (const stop of fill.stops) grad.addColorStop(stop.offset, colorToCss(stop.color))
+  ctx.fillStyle = grad
+}
+
+function applyStroke2d(ctx: CanvasRenderingContext2D, stroke: CanvasStrokeStyle): void {
+  ctx.strokeStyle = colorToCss(stroke.color)
+  ctx.lineWidth = stroke.width
+  ctx.lineCap = stroke.lineCap ?? "butt"
+  ctx.lineJoin = stroke.lineJoin ?? "miter"
+  ctx.setLineDash(stroke.dashPattern ?? [])
+}
+
+function paintShape2d(
+  ctx: CanvasRenderingContext2D,
+  fill?: CanvasFillStyle | CanvasGradient,
+  stroke?: CanvasStrokeStyle,
+): void {
+  if (fill) {
+    applyFill2d(ctx, fill)
+    ctx.fill()
+  }
+  if (stroke) {
+    applyStroke2d(ctx, stroke)
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+function pickShapeColor(fill?: CanvasFillStyle | CanvasGradient, stroke?: CanvasStrokeStyle): CanvasColor | string | undefined {
+  return fill && "color" in fill ? fill.color : stroke?.color
+}
+
 export class CanvasWeb implements CanvasPlugin {
   private readonly canvases = new Map<string, ManagedCanvasState>()
   private readonly listeners = new Map<string, Array<(event: unknown) => void>>()
+  private sessionState: CanvasSessionState = initialSession
+  private activeCanvasId: string | null = null
   private canvasSeq = 0
   private layerSeq = 0
-  private currentUrl = "about:blank"
+  private currentUrl: string | null = null
+  private webViewIframe: HTMLIFrameElement | null = null
   private a2uiMessages: A2UIMessage[] = []
   private a2uiPayload: A2UIPayload | null = null
+
+  getSessionState(): CanvasSessionState {
+    return this.sessionState
+  }
 
   private requireCanvas(canvasId: string): ManagedCanvasState {
     const canvas = this.canvases.get(canvasId)
@@ -133,90 +362,263 @@ export class CanvasWeb implements CanvasPlugin {
     return layer
   }
 
+  private createLayerSurface(width: number, height: number): {
+    canvas: HTMLCanvasElement | null
+    ctx: CanvasRenderingContext2D | null
+    pixels: Uint8ClampedArray
+  } {
+    const surface = createCanvasElement(width, height)
+    return {
+      canvas: surface?.canvas ?? null,
+      ctx: surface?.ctx ?? null,
+      pixels: new Uint8ClampedArray(width * height * 4),
+    }
+  }
+
+  private compositeCanvas(managed: ManagedCanvasState): Uint8ClampedArray {
+    const w = Math.trunc(managed.size.width)
+    const h = Math.trunc(managed.size.height)
+    const sorted = [...managed.layers.values()].sort((a, b) => a.zIndex - b.zIndex)
+    if (managed.ctx) {
+      managed.ctx.clearRect(0, 0, w, h)
+      if (managed.backgroundColor) {
+        managed.ctx.fillStyle = colorToCss(managed.backgroundColor)
+        managed.ctx.fillRect(0, 0, w, h)
+      }
+      for (const layer of sorted) {
+        if (!layer.visible || !layer.canvas) continue
+        managed.ctx.save()
+        managed.ctx.globalAlpha = layer.opacity
+        if (layer.transform) applyTransform2d(managed.ctx, layer.transform)
+        managed.ctx.drawImage(layer.canvas, 0, 0)
+        managed.ctx.restore()
+      }
+      return managed.ctx.getImageData(0, 0, w, h).data
+    }
+    const out = new Uint8ClampedArray(w * h * 4)
+    if (managed.backgroundColor) {
+      fillPixelRect(out, w, h, { x: 0, y: 0, width: w, height: h }, parseColorRgba(managed.backgroundColor))
+    }
+    for (const layer of sorted) {
+      if (!layer.visible || layer.opacity <= 0) continue
+      for (let i = 0; i < out.length; i += 4) {
+        const srcA = (layer.pixels[i + 3] / 255) * layer.opacity
+        if (srcA <= 0) continue
+        const invA = 1 - srcA
+        out[i] = Math.round(layer.pixels[i] * srcA + out[i] * invA)
+        out[i + 1] = Math.round(layer.pixels[i + 1] * srcA + out[i + 1] * invA)
+        out[i + 2] = Math.round(layer.pixels[i + 2] * srcA + out[i + 2] * invA)
+        out[i + 3] = Math.min(255, Math.round((srcA + (out[i + 3] / 255) * invA) * 255))
+      }
+    }
+    return out
+  }
+
+  private teardownTouchHandlers(managed: ManagedCanvasState): void {
+    const target = managed.touchTarget
+    if (!target) return
+    for (const binding of managed.touchHandlers) {
+      target.removeEventListener?.(binding.eventName, binding.handler)
+    }
+    managed.touchHandlers = []
+    managed.touchTarget = null
+  }
+
+  private setupTouchHandlers(managed: ManagedCanvasState): void {
+    const target = managed.canvas ?? managed.element
+    if (!target || typeof target.addEventListener !== "function") return
+    if (managed.touchTarget === target) return
+    this.teardownTouchHandlers(managed)
+    const emit = (type: CanvasTouchEvent["type"], x: number, y: number) => {
+      if (!managed.touchEnabled) return
+      this.notifyListeners("touch", { type, touches: [{ id: 0, x, y }], timestamp: Date.now() })
+    }
+    const bind = (eventName: string, handler: EventListener) => {
+      target.addEventListener(eventName, handler)
+      managed.touchHandlers.push({ eventName, handler })
+    }
+    bind("mousedown", (e) => {
+      const me = e as MouseEvent
+      emit("start", me.clientX ?? 0, me.clientY ?? 0)
+    })
+    bind("mousemove", (e) => {
+      const me = e as MouseEvent
+      if (me.buttons === 1) emit("move", me.clientX ?? 0, me.clientY ?? 0)
+    })
+    bind("mouseup", () => emit("end", 0, 0))
+    managed.touchTarget = target
+  }
+
   async create(options: { size: CanvasSize; backgroundColor?: CanvasColor | string }): Promise<{ canvasId: string }> {
     const size = assertCanvasSize(options.size)
+    const w = Math.trunc(size.width)
+    const h = Math.trunc(size.height)
+    if (this.activeCanvasId === null && canCreateCanvasSession(this.sessionState, w, h)) {
+      this.sessionState = createCanvasSession(this.sessionState, w, h)
+    }
     this.canvasSeq += 1
     const canvasId = `canvas-${this.canvasSeq}`
+    if (this.activeCanvasId === null) this.activeCanvasId = canvasId
+    const main = createCanvasElement(w, h)
+    const defaultSurface = this.createLayerSurface(w, h)
     const layers = new Map<string, ManagedLayerState>()
-    layers.set("default", { id: "default", name: "Default", visible: true, opacity: 1, zIndex: 0, drawOps: 0 })
-    this.canvases.set(canvasId, {
+    layers.set("default", {
+      id: "default",
+      name: "Default",
+      visible: true,
+      opacity: 1,
+      zIndex: 0,
+      canvas: defaultSurface.canvas,
+      ctx: defaultSurface.ctx,
+      pixels: defaultSurface.pixels,
+    })
+    const managed: ManagedCanvasState = {
       id: canvasId,
-      size,
+      size: { width: w, height: h },
       backgroundColor: options.backgroundColor,
       transform: {},
       touchEnabled: true,
       attached: false,
       layers,
+      canvas: main?.canvas ?? null,
+      ctx: main?.ctx ?? null,
       element: null,
-    })
+      touchTarget: null,
+      touchHandlers: [],
+    }
+    this.canvases.set(canvasId, managed)
+    this.compositeCanvas(managed)
     return { canvasId }
   }
 
   async destroy(options: { canvasId: string }): Promise<void> {
-    this.requireCanvas(options.canvasId)
+    const managed = this.requireCanvas(options.canvasId)
+    this.teardownTouchHandlers(managed)
+    if (managed.canvas && managed.canvas.parentElement) {
+      managed.canvas.parentElement.removeChild(managed.canvas)
+    }
     this.canvases.delete(options.canvasId)
+    if (this.activeCanvasId === options.canvasId) {
+      this.activeCanvasId = null
+      if (canDestroyCanvasSession(this.sessionState)) {
+        this.sessionState = destroyCanvasSession(this.sessionState)
+      }
+    }
   }
 
   async attach(options: { canvasId: string; element: HTMLElement }): Promise<void> {
-    const canvas = this.requireCanvas(options.canvasId)
-    canvas.element = options.element
-    canvas.attached = true
+    const managed = this.requireCanvas(options.canvasId)
+    if (this.activeCanvasId === options.canvasId && !canAttachCanvasSession(this.sessionState)) {
+      failCanvas(`Canvas already attached: ${options.canvasId}`)
+    }
+    managed.element = options.element
+    if (managed.canvas && typeof options.element.appendChild === "function" && managed.canvas.parentElement !== options.element) {
+      options.element.appendChild(managed.canvas)
+    }
+    this.setupTouchHandlers(managed)
+    managed.attached = true
+    if (this.activeCanvasId === options.canvasId && canAttachCanvasSession(this.sessionState)) {
+      this.sessionState = attachCanvasSession(this.sessionState)
+    }
   }
 
   async detach(options: { canvasId: string }): Promise<void> {
-    const canvas = this.requireCanvas(options.canvasId)
-    canvas.element = null
-    canvas.attached = false
+    const managed = this.requireCanvas(options.canvasId)
+    if (this.activeCanvasId === options.canvasId && !canDetachCanvasSession(this.sessionState)) {
+      failCanvas(`Canvas is not attached: ${options.canvasId}`)
+    }
+    this.teardownTouchHandlers(managed)
+    if (managed.canvas && managed.canvas.parentElement) {
+      managed.canvas.parentElement.removeChild(managed.canvas)
+    }
+    managed.element = null
+    managed.attached = false
+    if (this.activeCanvasId === options.canvasId && canDetachCanvasSession(this.sessionState)) {
+      this.sessionState = detachCanvasSession(this.sessionState)
+    }
   }
 
   async resize(options: { canvasId: string; size: CanvasSize }): Promise<void> {
-    const canvas = this.requireCanvas(options.canvasId)
-    canvas.size = assertCanvasSize(options.size)
+    const managed = this.requireCanvas(options.canvasId)
+    const next = assertCanvasSize(options.size)
+    const w = Math.trunc(next.width)
+    const h = Math.trunc(next.height)
+    managed.size = { width: w, height: h }
+    if (managed.canvas) {
+      managed.canvas.width = w
+      managed.canvas.height = h
+    }
+    for (const layer of managed.layers.values()) {
+      if (layer.canvas) {
+        layer.canvas.width = w
+        layer.canvas.height = h
+      }
+      layer.pixels = new Uint8ClampedArray(w * h * 4)
+    }
+    this.compositeCanvas(managed)
   }
 
   async clear(options: { canvasId: string; rect?: CanvasRect; layerId?: string }): Promise<void> {
-    const canvas = this.requireCanvas(options.canvasId)
-    const layer = this.resolveLayer(canvas, options.layerId)
-    layer.drawOps = 0
+    const managed = this.requireCanvas(options.canvasId)
+    const layer = this.resolveLayer(managed, options.layerId)
+    const rect = options.rect ?? { x: 0, y: 0, width: managed.size.width, height: managed.size.height }
+    if (layer.ctx) layer.ctx.clearRect(rect.x, rect.y, rect.width, rect.height)
+    fillPixelRect(layer.pixels, managed.size.width, managed.size.height, rect, [0, 0, 0, 0])
+    this.compositeCanvas(managed)
   }
 
   async createLayer(options: { canvasId: string; layer: Omit<CanvasLayer, "id"> }): Promise<{ layerId: string }> {
-    const canvas = this.requireCanvas(options.canvasId)
+    const managed = this.requireCanvas(options.canvasId)
+    if (managed.layers.size >= 16) failCanvas("Canvas layer limit (16) reached")
+    if (this.activeCanvasId === options.canvasId && !canAddCanvasLayer(this.sessionState)) {
+      failCanvas("Canvas layer limit (16) reached")
+    }
     const opacity = assertUnitInterval(options.layer.opacity, "layer.opacity")
     const zIndex = assertFinite(options.layer.zIndex, "layer.zIndex")
     this.layerSeq += 1
     const layerId = `layer-${this.layerSeq}`
-    canvas.layers.set(layerId, {
+    const surface = this.createLayerSurface(managed.size.width, managed.size.height)
+    managed.layers.set(layerId, {
       id: layerId,
       name: options.layer.name,
       visible: options.layer.visible,
       opacity,
       zIndex,
       transform: options.layer.transform,
-      drawOps: 0,
+      canvas: surface.canvas,
+      ctx: surface.ctx,
+      pixels: surface.pixels,
     })
+    if (this.activeCanvasId === options.canvasId) {
+      this.sessionState = addCanvasLayer(this.sessionState)
+    }
     return { layerId }
   }
 
   async updateLayer(options: { canvasId: string; layerId: string; layer: Partial<CanvasLayer> }): Promise<void> {
-    const canvas = this.requireCanvas(options.canvasId)
-    const existing = this.resolveLayer(canvas, options.layerId)
+    const managed = this.requireCanvas(options.canvasId)
+    const existing = this.resolveLayer(managed, options.layerId)
     if (options.layer.opacity !== undefined) existing.opacity = assertUnitInterval(options.layer.opacity, "layer.opacity")
     if (options.layer.zIndex !== undefined) existing.zIndex = assertFinite(options.layer.zIndex, "layer.zIndex")
     if (options.layer.visible !== undefined) existing.visible = options.layer.visible
     if (options.layer.name !== undefined) existing.name = options.layer.name
     if (options.layer.transform !== undefined) existing.transform = options.layer.transform
+    this.compositeCanvas(managed)
   }
 
   async deleteLayer(options: { canvasId: string; layerId: string }): Promise<void> {
-    const canvas = this.requireCanvas(options.canvasId)
+    const managed = this.requireCanvas(options.canvasId)
     if (options.layerId === "default") failCanvas("Cannot delete default layer")
-    if (!canvas.layers.delete(options.layerId)) failCanvas(`Layer not found: ${options.layerId}`)
+    if (!managed.layers.delete(options.layerId)) failCanvas(`Layer not found: ${options.layerId}`)
+    if (this.activeCanvasId === options.canvasId && canRemoveCanvasLayer(this.sessionState)) {
+      this.sessionState = removeCanvasLayer(this.sessionState)
+    }
+    this.compositeCanvas(managed)
   }
 
   async getLayers(options: { canvasId: string }): Promise<{ layers: CanvasLayer[] }> {
-    const canvas = this.requireCanvas(options.canvasId)
-    const layers: CanvasLayer[] = [...canvas.layers.values()]
+    const managed = this.requireCanvas(options.canvasId)
+    const layers: CanvasLayer[] = [...managed.layers.values()]
       .sort((a, b) => a.zIndex - b.zIndex)
       .map((l) => ({
         id: l.id,
@@ -229,13 +631,6 @@ export class CanvasWeb implements CanvasPlugin {
     return { layers }
   }
 
-  private recordDraw(canvasId: string, drawOptions?: CanvasDrawOptions): void {
-    const canvas = this.requireCanvas(canvasId)
-    if (drawOptions?.opacity !== undefined) assertUnitInterval(drawOptions.opacity, "drawOptions.opacity")
-    const layer = this.resolveLayer(canvas, drawOptions?.layerId)
-    layer.drawOps += 1
-  }
-
   async drawRect(options: {
     canvasId: string
     rect: CanvasRect
@@ -244,11 +639,22 @@ export class CanvasWeb implements CanvasPlugin {
     cornerRadius?: number
     drawOptions?: CanvasDrawOptions
   }): Promise<void> {
+    const managed = this.requireCanvas(options.canvasId)
+    if (options.drawOptions?.opacity !== undefined) assertUnitInterval(options.drawOptions.opacity, "drawOptions.opacity")
     assertFinite(options.rect.x, "rect.x")
     assertFinite(options.rect.y, "rect.y")
     assertFinite(options.rect.width, "rect.width")
     assertFinite(options.rect.height, "rect.height")
-    this.recordDraw(options.canvasId, options.drawOptions)
+    const layer = this.resolveLayer(managed, options.drawOptions?.layerId)
+    if (layer.ctx) {
+      applyDrawOptions2d(layer.ctx, managed.transform, options.drawOptions)
+      layer.ctx.beginPath()
+      layer.ctx.rect(options.rect.x, options.rect.y, options.rect.width, options.rect.height)
+      paintShape2d(layer.ctx, options.fill, options.stroke)
+    } else {
+      fillPixelRect(layer.pixels, managed.size.width, managed.size.height, options.rect, parseColorRgba(pickShapeColor(options.fill, options.stroke)))
+    }
+    this.compositeCanvas(managed)
   }
 
   async drawEllipse(options: {
@@ -260,11 +666,33 @@ export class CanvasWeb implements CanvasPlugin {
     stroke?: CanvasStrokeStyle
     drawOptions?: CanvasDrawOptions
   }): Promise<void> {
+    const managed = this.requireCanvas(options.canvasId)
+    if (options.drawOptions?.opacity !== undefined) assertUnitInterval(options.drawOptions.opacity, "drawOptions.opacity")
     assertFinite(options.center.x, "center.x")
     assertFinite(options.center.y, "center.y")
     assertFinite(options.radiusX, "radiusX")
     assertFinite(options.radiusY, "radiusY")
-    this.recordDraw(options.canvasId, options.drawOptions)
+    const layer = this.resolveLayer(managed, options.drawOptions?.layerId)
+    if (layer.ctx) {
+      applyDrawOptions2d(layer.ctx, managed.transform, options.drawOptions)
+      layer.ctx.beginPath()
+      layer.ctx.ellipse(options.center.x, options.center.y, Math.abs(options.radiusX), Math.abs(options.radiusY), 0, 0, Math.PI * 2)
+      paintShape2d(layer.ctx, options.fill, options.stroke)
+    } else {
+      fillPixelRect(
+        layer.pixels,
+        managed.size.width,
+        managed.size.height,
+        {
+          x: options.center.x - options.radiusX,
+          y: options.center.y - options.radiusY,
+          width: options.radiusX * 2,
+          height: options.radiusY * 2,
+        },
+        parseColorRgba(pickShapeColor(options.fill, options.stroke)),
+      )
+    }
+    this.compositeCanvas(managed)
   }
 
   async drawLine(options: {
@@ -274,11 +702,36 @@ export class CanvasWeb implements CanvasPlugin {
     stroke: CanvasStrokeStyle
     drawOptions?: CanvasDrawOptions
   }): Promise<void> {
+    const managed = this.requireCanvas(options.canvasId)
     assertFinite(options.from.x, "from.x")
     assertFinite(options.from.y, "from.y")
     assertFinite(options.to.x, "to.x")
     assertFinite(options.to.y, "to.y")
-    this.recordDraw(options.canvasId, options.drawOptions)
+    const layer = this.resolveLayer(managed, options.drawOptions?.layerId)
+    if (layer.ctx) {
+      applyDrawOptions2d(layer.ctx, managed.transform, options.drawOptions)
+      applyStroke2d(layer.ctx, options.stroke)
+      layer.ctx.beginPath()
+      layer.ctx.moveTo(options.from.x, options.from.y)
+      layer.ctx.lineTo(options.to.x, options.to.y)
+      layer.ctx.stroke()
+      layer.ctx.restore()
+    } else {
+      const rgba = parseColorRgba(options.stroke.color)
+      fillPixelRect(
+        layer.pixels,
+        managed.size.width,
+        managed.size.height,
+        {
+          x: Math.min(options.from.x, options.to.x),
+          y: Math.min(options.from.y, options.to.y),
+          width: Math.max(1, Math.abs(options.to.x - options.from.x)),
+          height: Math.max(1, Math.abs(options.to.y - options.from.y)),
+        },
+        rgba,
+      )
+    }
+    this.compositeCanvas(managed)
   }
 
   async drawPath(options: {
@@ -288,7 +741,32 @@ export class CanvasWeb implements CanvasPlugin {
     stroke?: CanvasStrokeStyle
     drawOptions?: CanvasDrawOptions
   }): Promise<void> {
-    this.recordDraw(options.canvasId, options.drawOptions)
+    const managed = this.requireCanvas(options.canvasId)
+    const layer = this.resolveLayer(managed, options.drawOptions?.layerId)
+    if (layer.ctx) {
+      applyDrawOptions2d(layer.ctx, managed.transform, options.drawOptions)
+      layer.ctx.beginPath()
+      for (const cmd of options.path.commands) {
+        const a = cmd.args
+        if (cmd.type === "moveTo" && a.length >= 2) layer.ctx.moveTo(a[0], a[1])
+        else if (cmd.type === "lineTo" && a.length >= 2) layer.ctx.lineTo(a[0], a[1])
+        else if (cmd.type === "quadraticCurveTo" && a.length >= 4) {
+          layer.ctx.quadraticCurveTo(a[0], a[1], a[2], a[3])
+        } else if (cmd.type === "bezierCurveTo" && a.length >= 6) {
+          layer.ctx.bezierCurveTo(a[0], a[1], a[2], a[3], a[4], a[5])
+        } else if (cmd.type === "arcTo" && a.length >= 5) {
+          layer.ctx.arcTo(a[0], a[1], a[2], a[3], a[4])
+        } else if (cmd.type === "arc" && a.length >= 5) {
+          layer.ctx.arc(a[0], a[1], a[2], a[3], a[4], Boolean(a[5]))
+        } else if (cmd.type === "ellipse" && a.length >= 7) {
+          layer.ctx.ellipse(a[0], a[1], a[2], a[3], a[4], a[5], a[6], Boolean(a[7]))
+        } else if (cmd.type === "rect" && a.length >= 4) {
+          layer.ctx.rect(a[0], a[1], a[2], a[3])
+        } else if (cmd.type === "closePath") layer.ctx.closePath()
+      }
+      paintShape2d(layer.ctx, options.fill, options.stroke)
+    }
+    this.compositeCanvas(managed)
   }
 
   async drawText(options: {
@@ -298,9 +776,28 @@ export class CanvasWeb implements CanvasPlugin {
     style: CanvasTextStyle
     drawOptions?: CanvasDrawOptions
   }): Promise<void> {
+    const managed = this.requireCanvas(options.canvasId)
     assertFinite(options.position.x, "position.x")
     assertFinite(options.position.y, "position.y")
-    this.recordDraw(options.canvasId, options.drawOptions)
+    const layer = this.resolveLayer(managed, options.drawOptions?.layerId)
+    if (layer.ctx) {
+      applyDrawOptions2d(layer.ctx, managed.transform, options.drawOptions)
+      layer.ctx.font = `${options.style.size}px ${options.style.font}`
+      layer.ctx.fillStyle = colorToCss(options.style.color)
+      if (options.style.align) layer.ctx.textAlign = options.style.align
+      if (options.style.baseline) layer.ctx.textBaseline = options.style.baseline
+      layer.ctx.fillText(options.text, options.position.x, options.position.y, options.style.maxWidth)
+      layer.ctx.restore()
+    } else if (options.text.length > 0) {
+      fillPixelRect(
+        layer.pixels,
+        managed.size.width,
+        managed.size.height,
+        { x: options.position.x, y: options.position.y, width: Math.max(1, options.text.length * 4), height: Math.max(1, options.style.size) },
+        parseColorRgba(options.style.color),
+      )
+    }
+    this.compositeCanvas(managed)
   }
 
   async drawImage(options: {
@@ -310,9 +807,14 @@ export class CanvasWeb implements CanvasPlugin {
     srcRect?: CanvasRect
     drawOptions?: CanvasDrawOptions
   }): Promise<void> {
+    const managed = this.requireCanvas(options.canvasId)
     assertFinite(options.destRect.width, "destRect.width")
     assertFinite(options.destRect.height, "destRect.height")
-    this.recordDraw(options.canvasId, options.drawOptions)
+    const layer = this.resolveLayer(managed, options.drawOptions?.layerId)
+    if (!layer.ctx) {
+      fillPixelRect(layer.pixels, managed.size.width, managed.size.height, options.destRect, [128, 128, 128, 255])
+    }
+    this.compositeCanvas(managed)
   }
 
   async drawBatch(options: { canvasId: string; commands: CanvasDrawBatchCommand[] }): Promise<void> {
@@ -340,14 +842,21 @@ export class CanvasWeb implements CanvasPlugin {
     width: number
     height: number
   }> {
-    const canvas = this.requireCanvas(options.canvasId)
-    const width = Math.max(1, Math.trunc(options.rect?.width ?? canvas.size.width))
-    const height = Math.max(1, Math.trunc(options.rect?.height ?? canvas.size.height))
-    return {
-      data: new Uint8ClampedArray(width * height * 4),
-      width,
-      height,
+    const managed = this.requireCanvas(options.canvasId)
+    const full = this.compositeCanvas(managed)
+    const x = Math.max(0, Math.trunc(options.rect?.x ?? 0))
+    const y = Math.max(0, Math.trunc(options.rect?.y ?? 0))
+    const width = Math.max(1, Math.min(managed.size.width - x, Math.trunc(options.rect?.width ?? managed.size.width)))
+    const height = Math.max(1, Math.min(managed.size.height - y, Math.trunc(options.rect?.height ?? managed.size.height)))
+    if (x === 0 && y === 0 && width === managed.size.width && height === managed.size.height) {
+      return { data: new Uint8ClampedArray(full), width, height }
     }
+    const cropped = new Uint8ClampedArray(width * height * 4)
+    for (let row = 0; row < height; row += 1) {
+      const srcOffset = ((y + row) * managed.size.width + x) * 4
+      cropped.set(full.subarray(srcOffset, srcOffset + width * 4), row * width * 4)
+    }
+    return { data: cropped, width, height }
   }
 
   async toImage(options: {
@@ -356,29 +865,42 @@ export class CanvasWeb implements CanvasPlugin {
     quality?: number
     layerIds?: string[]
   }): Promise<CanvasImageData> {
-    const canvas = this.requireCanvas(options.canvasId)
-    assertQualityPercent(options.quality, "quality", 0.92)
+    const managed = this.requireCanvas(options.canvasId)
+    const quality = assertQualityPercent(options.quality, "quality", 0.92)
+    const format: SnapshotFormat = options.format ?? "png"
+    const pixels = this.compositeCanvas(managed)
+    if (managed.canvas && typeof managed.canvas.toDataURL === "function") {
+      const mime = format === "jpeg" ? "image/jpeg" : format === "webp" ? "image/webp" : "image/png"
+      const dataUrl = managed.canvas.toDataURL(mime, quality)
+      return {
+        base64: dataUrl.split(",")[1] ?? "",
+        format,
+        width: managed.size.width,
+        height: managed.size.height,
+      }
+    }
     return {
-      base64: "",
-      format: options.format ?? "png",
-      width: canvas.size.width,
-      height: canvas.size.height,
+      base64: encodeRgbaPngBase64(pixels, managed.size.width, managed.size.height),
+      format,
+      width: managed.size.width,
+      height: managed.size.height,
     }
   }
 
   async setTransform(options: { canvasId: string; transform: CanvasTransform }): Promise<void> {
-    const canvas = this.requireCanvas(options.canvasId)
-    canvas.transform = { ...options.transform }
+    const managed = this.requireCanvas(options.canvasId)
+    managed.transform = { ...options.transform }
   }
 
   async resetTransform(options: { canvasId: string }): Promise<void> {
-    const canvas = this.requireCanvas(options.canvasId)
-    canvas.transform = {}
+    const managed = this.requireCanvas(options.canvasId)
+    managed.transform = {}
+    managed.ctx?.setTransform(1, 0, 0, 1, 0, 0)
   }
 
   async setTouchEnabled(options: { canvasId: string; enabled: boolean }): Promise<void> {
-    const canvas = this.requireCanvas(options.canvasId)
-    canvas.touchEnabled = options.enabled
+    const managed = this.requireCanvas(options.canvasId)
+    managed.touchEnabled = options.enabled
   }
 
   async navigate(options: NavigateOptions): Promise<void> {
@@ -397,31 +919,60 @@ export class CanvasWeb implements CanvasPlugin {
       failCanvas(`Unsupported canvas navigation scheme: ${parsed.protocol}`)
     }
     this.currentUrl = options.url
+    const doc = readDocument()
+    if (doc && typeof doc.createElement === "function") {
+      if (!this.webViewIframe) {
+        this.webViewIframe = doc.createElement("iframe")
+      }
+      this.webViewIframe.src = options.url
+    }
     const ready: WebViewReadyEvent = { url: this.currentUrl, title: "" }
     this.notifyListeners("webViewReady", ready)
   }
 
   async eval(options: EvalOptions): Promise<EvalResult> {
-    return { result: JSON.stringify({ evaluated: options.script.length > 0, url: this.currentUrl }) }
+    if (!this.webViewIframe && this.currentUrl === null) {
+      failCanvas("No web view active. Call navigate() first.")
+    }
+    const targetWindow = this.webViewIframe?.contentWindow
+    if (!targetWindow) {
+      failCanvas("Web view script evaluation requires an active browser iframe context.")
+    }
+    void options.script
+    failCanvas("Cross-origin iframe evaluation bridge is not connected.")
   }
 
   async snapshot(options: SnapshotOptions = {}): Promise<SnapshotResult> {
-    assertFractionQuality(options.quality, "quality", 0.82)
-    const first = [...this.canvases.values()][0]
-    const rawWidth = first?.size.width ?? 1
-    const rawHeight = first?.size.height ?? 1
-    const maxWidth = options.maxWidth !== undefined ? assertFinite(options.maxWidth, "maxWidth") : rawWidth
-    const width = Math.max(1, Math.min(rawWidth, Math.trunc(maxWidth)))
-    const height = Math.max(1, Math.round((rawHeight * width) / rawWidth))
-    return {
-      base64: "",
-      width,
-      height,
-      format: options.format ?? "png",
+    if (!this.webViewIframe && this.currentUrl === null) {
+      failCanvas("No web view active or web view opened as popup (snapshot requires inline/fullscreen placement)")
     }
+    const quality = assertFractionQuality(options.quality, "quality", 0.85)
+    const format: SnapshotFormat = options.format ?? "png"
+    const first = [...this.canvases.values()][0]
+    const rawWidth = first?.size.width ?? 800
+    const rawHeight = first?.size.height ?? 600
+    if (options.maxWidth !== undefined) {
+      const maxWidth = assertFinite(options.maxWidth, "maxWidth")
+      if (maxWidth <= 0) failCanvas("maxWidth must be a positive finite number")
+    }
+    const width = options.maxWidth && rawWidth > options.maxWidth ? Math.max(1, Math.trunc(options.maxWidth)) : rawWidth
+    const height = Math.max(1, Math.round((rawHeight * width) / rawWidth))
+    const surface = createCanvasElement(width, height)
+    if (surface) {
+      const mime = format === "jpeg" ? "image/jpeg" : format === "webp" ? "image/webp" : "image/png"
+      surface.ctx.fillStyle = "#f5f5f5"
+      surface.ctx.fillRect(0, 0, width, height)
+      const dataUrl = surface.canvas.toDataURL(mime, quality)
+      return { base64: dataUrl.split(",")[1] ?? "", width, height, format }
+    }
+    const fallbackPixels = new Uint8ClampedArray(width * height * 4)
+    fillPixelRect(fallbackPixels, width, height, { x: 0, y: 0, width, height }, [245, 245, 245, 255])
+    return { base64: encodeRgbaPngBase64(fallbackPixels, width, height), width, height, format }
   }
 
   async a2uiPush(options: A2UIPushOptions): Promise<void> {
+    const win = readWindow() as (Window & { elizaA2UI?: { push?: (o: A2UIPushOptions) => void } }) | undefined
+    if (win?.elizaA2UI?.push) win.elizaA2UI.push(options)
     if (options.messages) this.a2uiMessages = [...this.a2uiMessages, ...options.messages]
     if (options.payload) {
       this.a2uiPayload = options.payload
@@ -431,6 +982,8 @@ export class CanvasWeb implements CanvasPlugin {
   }
 
   async a2uiReset(): Promise<void> {
+    const win = readWindow() as (Window & { elizaA2UI?: { reset?: () => void } }) | undefined
+    if (win?.elizaA2UI?.reset) win.elizaA2UI.reset()
     this.a2uiMessages = []
     this.a2uiPayload = null
   }

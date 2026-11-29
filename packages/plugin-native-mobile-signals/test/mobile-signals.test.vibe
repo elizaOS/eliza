@@ -2,25 +2,124 @@
 import { assert, describe, expect, it } from "@effect/vitest"
 import {
   MobileSignalsWeb,
-  __internal,
   createMobileSignalsMonitorSession,
   readMobileObservation,
+  type MobileSignalsSignal,
 } from "../src/index.vibe"
 
+module domEnv {
+  interface ListenerBucket {
+    readonly listeners: Map<string, Set<() => void>>
+    addEventListener(type: string, fn: () => void): void
+    removeEventListener(type: string, fn: () => void): void
+    dispatch(type: string): void
+  }
+
+  function makeBucket(): ListenerBucket {
+    const listeners = new Map<string, Set<() => void>>()
+    return {
+      listeners,
+      addEventListener(type, fn) {
+        const set = listeners.get(type) ?? new Set<() => void>()
+        set.add(fn)
+        listeners.set(type, set)
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn)
+      },
+      dispatch(type) {
+        for (const fn of listeners.get(type) ?? []) fn()
+      },
+    }
+  }
+
+  export function withMobileBrowserEnv<T>(
+    opts: {
+      readonly userAgent: string
+      readonly visibilityState?: "visible" | "hidden"
+      readonly hasFocus?: boolean
+      readonly battery?: { readonly charging: boolean; readonly level: number }
+    },
+    fn: (env: { readonly fireDocument: (type: string) => void; readonly fireWindow: (type: string) => void }) => Promise<T>,
+  ): Promise<T> {
+    const host = globalThis as unknown as Record<string, unknown>
+    const prevNav = host.navigator
+    const prevDoc = host.document
+    const prevWin = host.window
+    const docBucket = makeBucket()
+    const winBucket = makeBucket()
+
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        userAgent: opts.userAgent,
+        ...(opts.battery ? { getBattery: () => Promise.resolve(opts.battery) } : {}),
+      },
+    })
+    host.document = {
+      visibilityState: opts.visibilityState ?? "visible",
+      hasFocus: () => opts.hasFocus ?? true,
+      addEventListener: docBucket.addEventListener,
+      removeEventListener: docBucket.removeEventListener,
+    }
+    host.window = {
+      addEventListener: winBucket.addEventListener,
+      removeEventListener: winBucket.removeEventListener,
+    }
+
+    return fn({
+      fireDocument: (type) => docBucket.dispatch(type),
+      fireWindow: (type) => winBucket.dispatch(type),
+    }).finally(() => {
+      if (prevNav === undefined) delete host.navigator
+      else Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav })
+      if (prevDoc === undefined) delete host.document
+      else host.document = prevDoc
+      if (prevWin === undefined) delete host.window
+      else host.window = prevWin
+    })
+  }
+  export function createSignalGate(targetCount: number): {
+    readonly promise: Promise<void>
+    readonly notify: (count: number) => void
+  } {
+    let resolve!: () => void
+    const promise = new Promise<void>((res) => {
+      resolve = res
+    })
+    return {
+      promise,
+      notify: (count) => {
+        if (count >= targetCount) resolve()
+      },
+    }
+  }
+}
+import { createSignalGate, withMobileBrowserEnv } from domEnv
+
 describe('plugin-native-mobile-signals (spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized")', () => {
-  it('runs MobileSignalsWeb monitoring lifecycle and validates settings target (spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source")', async () => {
+  it('runs MobileSignalsWeb lifecycle, DOM events, battery, UA detection, and settings validation (spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source")', async () => {
     const web = new MobileSignalsWeb()
     const perms = await web.checkPermissions()
     assert.strictEqual(perms.engine, "web-fallback")
-    assert.strictEqual(__internal.buildScreenTimeStatus("none").rawUsageExportAvailable, false)
+    assert.strictEqual(perms.screenTime.rawUsageExportAvailable, false)
+    assert.strictEqual((await web.requestPermissions()).status, "not-applicable")
 
-    const emitted: string[] = []
-    const handle = await web.addListener("signal", (signal) => emitted.push(signal.source))
+    const emitted: MobileSignalsSignal[] = []
+    await web.addListener("signal", (signal) => emitted.push(signal))
     const started = await web.startMonitoring({ emitInitial: true })
     assert.strictEqual(started.enabled, true)
-    assert.deepStrictEqual(emitted, ["mobile_device", "mobile_health"])
-    await handle.remove()
+    assert.strictEqual(web.getMonitorSpecState().running, true)
+    assert.strictEqual(web.getMonitorSpecState().generation, 1)
+    assert.deepStrictEqual(emitted.map((s) => s.source), ["mobile_device", "mobile_health"])
+
+    const snap = await web.getSnapshot()
+    assert.strictEqual(snap.supported, true)
+    assert.strictEqual(snap.snapshot?.source, "mobile_device")
+
+    await web.removeAllListeners()
     assert.deepStrictEqual(await web.stopMonitoring(), { stopped: true })
+    assert.strictEqual(web.getMonitorSpecState().running, false)
 
     const opened = await web.openSettings({ target: "health" })
     assert.strictEqual(opened.opened, false)
@@ -29,17 +128,71 @@ describe('plugin-native-mobile-signals (spec/nativeMobileSignals/index.md, "Stor
     assert.strictEqual((await web.presentScreenTimeReport()).presented, false)
     assert.strictEqual((await web.scheduleBackgroundRefresh()).scheduled, false)
     assert.strictEqual((await web.cancelBackgroundRefresh()).cancelled, false)
+
+    await withMobileBrowserEnv(
+      {
+        userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
+        visibilityState: "visible",
+        hasFocus: true,
+        battery: { charging: false, level: 0.65 },
+      },
+      async ({ fireDocument, fireWindow }) => {
+        const iosWeb = new MobileSignalsWeb()
+        const events: MobileSignalsSignal[] = []
+        const gate = createSignalGate(6)
+        await iosWeb.addListener("signal", (ev) => {
+          events.push(ev)
+          gate.notify(events.length)
+        })
+        const res = await iosWeb.startMonitoring({ emitInitial: false })
+        assert.strictEqual(res.platform, "ios")
+        assert.strictEqual(res.snapshot?.onBattery, true)
+        fireDocument("visibilitychange")
+        fireWindow("focus")
+        fireWindow("blur")
+        await gate.promise
+        assert.isAtLeast(events.length, 6)
+        await iosWeb.stopMonitoring()
+      },
+    )
+
+    await withMobileBrowserEnv(
+      {
+        userAgent: "Mozilla/5.0 (Linux; Android 14)",
+        visibilityState: "hidden",
+        hasFocus: false,
+        battery: { charging: true, level: 0.9 },
+      },
+      async () => {
+        const androidWeb = new MobileSignalsWeb()
+        const androidSnap = await androidWeb.getSnapshot()
+        assert.strictEqual(androidSnap.snapshot?.platform, "android")
+        assert.strictEqual(androidSnap.snapshot?.onBattery, false)
+        assert.strictEqual(androidSnap.snapshot?.state, "background")
+      },
+    )
   })
 
-  it.effect('gates readMobileObservation by active monitor generation and grants (spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source")', effect () => {
+  it.effect('gates readMobileObservation by active monitor generation and per-signal grants (spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source")', effect () => {
     const web = new MobileSignalsWeb()
     const session = createMobileSignalsMonitorSession()
     session.start(true)
-    const grants = () => ({ deviceAllowed: true, screenTimeAllowed: false, healthAllowed: false, protectedDataAvailable: false })
-    const obs = try readMobileObservation(() => session.state(), session.state().generation, grants, web)
+    const deviceOnly = () => ({ deviceAllowed: true, screenTimeAllowed: false, healthAllowed: false, protectedDataAvailable: false })
+    const obs = try readMobileObservation(() => session.state(), session.state().generation, deviceOnly, web, "DeviceBattery")
     try Effect.try(() => assert.strictEqual(obs.source, "mobile_device"))
 
-    const stale = try Effect.exit(readMobileObservation(() => session.state(), 0, grants, web))
+    const stale = try Effect.exit(readMobileObservation(() => session.state(), 0, deviceOnly, web, "DeviceBattery"))
     try Effect.try(() => assert.strictEqual(stale._tag, "Failure"))
+
+    const deniedHealth = try Effect.exit(readMobileObservation(() => session.state(), session.state().generation, deviceOnly, web, "HealthSignal"))
+    try Effect.try(() => assert.strictEqual(deniedHealth._tag, "Failure"))
+
+    const fullGrants = () => ({ deviceAllowed: true, screenTimeAllowed: true, healthAllowed: true, protectedDataAvailable: true })
+    const healthAllowed = try readMobileObservation(() => session.state(), session.state().generation, fullGrants, web, "HealthSignal")
+    const screenTimeAllowed = try readMobileObservation(() => session.state(), session.state().generation, fullGrants, web, "ScreenTimeSignal")
+    try Effect.try(() => {
+      assert.strictEqual(healthAllowed.source, "mobile_device")
+      assert.strictEqual(screenTimeAllowed.source, "mobile_device")
+    })
   })
 })

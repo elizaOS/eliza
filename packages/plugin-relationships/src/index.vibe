@@ -13,6 +13,7 @@ import { entityAction } from "./action.vibe"
 import { LegacyRelationshipsSchemaAuditService } from "./audit.vibe"
 import { entityGraphProvider } from "./provider.vibe"
 import { KnowledgeGraphService } from "./store.vibe"
+import { KNOWLEDGE_GRAPH_SERVICE_TYPE, LEGACY_RELATIONSHIPS_AUDIT_SERVICE_TYPE } from "./types.vibe"
 
 export error RelationshipStoreFailure { reason: string }
 export error InvalidEntityMerge { tenant: string; targetId: string }
@@ -77,6 +78,10 @@ export const relationshipsPlugin: Plugin = {
   actions: [entityAction],
   providers: [entityGraphProvider],
   services: [KnowledgeGraphService, LegacyRelationshipsSchemaAuditService],
+  dispose: async (runtime) => {
+    await runtime.getService<LegacyRelationshipsSchemaAuditService>(LEGACY_RELATIONSHIPS_AUDIT_SERVICE_TYPE)?.stop()
+    await runtime.getService<KnowledgeGraphService>(KNOWLEDGE_GRAPH_SERVICE_TYPE)?.stop()
+  },
 }
 
 export default relationshipsPlugin

@@ -1,7 +1,7 @@
 // spec/notes/read.md, "Story: Search private notes and share only what I select"
-import { Deferred, Effect, Fiber } from "effect";
+import { Deferred, Effect, Exit, Fiber } from "effect";
 import type { Driver, Options } from "../../gen/notes__read.conformance.ts";
-import type { NoteRead, NoteReadPhase } from "../../gen/notes__read.ts";
+import type { NoteRead } from "../../gen/notes__read.ts";
 import { selectedNotes, type NotesAuthority, type NotesClaim, type NotesOwner, type NotesProposal, type PreparedNotesRead } from "@elizaos/plugin-notes-client";
 
 type View = Pick<NoteRead, "phase" | "generation" | "candidate" | "selected" | "receipt">;
@@ -50,13 +50,8 @@ interface Gate {
 
 interface Session {
   readonly reader: Effect.Success<ReturnType<typeof selectedNotes>>;
-  phase: NoteReadPhase;
-  generation: number;
-  candidate: number;
-  selected: number;
-  queryRevision: number;
-  receipt: number;
   docRaw: string;
+  queryRevision: number;
   reviewGate: Gate | undefined;
   prepareFiber: Fiber.Fiber<PreparedNotesRead, unknown> | undefined;
   prepared: PreparedNotesRead | undefined;
@@ -92,13 +87,8 @@ function sessionOf(key: string): Session {
   const existing = sessions.get(key);
   if (existing !== undefined) return existing;
   const created = {
-    phase: "Idle" as NoteReadPhase,
-    generation: 0,
-    candidate: 0,
-    selected: 0,
-    queryRevision: 0,
-    receipt: 0,
     docRaw: makeDocument(1),
+    queryRevision: 0,
     reviewGate: undefined as Gate | undefined,
     prepareFiber: undefined as Fiber.Fiber<PreparedNotesRead, unknown> | undefined,
     prepared: undefined as PreparedNotesRead | undefined,
@@ -129,22 +119,19 @@ export const driver: Driver<View> = {
   },
   async dispatch(key, event) {
     const session = sessionOf(key);
+    const current = Effect.runSync(session.reader.state());
     switch (event.type) {
       case "startQuery": {
-        if (session.phase === "Choosing" || session.phase === "Approved" || event.revision <= 0 || event.candidateId < 0) return "refused";
+        if (current.phase === "Choosing" || current.phase === "Approved" || event.revision <= 0 || event.candidateId < 0) return "refused";
         session.prepared = undefined;
+        session.queryRevision = event.revision;
         if (event.candidateId === 0) {
           session.docRaw = makeDocument(1);
-          const prepared = await Effect.runPromise(
-            session.reader.prepare({ type: "notes_query", query: { kind: "title", text: "NO-SUCH-NOTE" } }, PROPOSAL),
+          const outcome = await Effect.runPromise(
+            Effect.exit(session.reader.prepare({ type: "notes_query", query: { kind: "title", text: "NO-SUCH-NOTE" } }, PROPOSAL)),
           );
-          session.prepared = prepared;
-          session.generation += 1;
-          session.phase = "NoResult";
-          session.candidate = 0;
-          session.selected = 0;
-          session.queryRevision = event.revision;
-          session.receipt = 0;
+          if (Exit.isFailure(outcome)) return "refused";
+          session.prepared = outcome.value;
           return "accepted";
         }
         session.docRaw = makeDocument(event.candidateId);
@@ -154,19 +141,13 @@ export const driver: Driver<View> = {
           session.reader.prepare({ type: "notes_query", query: { kind: "title", text: `Match ${event.candidateId}` } }, PROPOSAL),
         );
         await Effect.runPromise(Deferred.await(gate.entered));
-        session.generation += 1;
-        session.phase = "Choosing";
-        session.candidate = event.candidateId;
-        session.selected = 0;
-        session.queryRevision = event.revision;
-        session.receipt = 0;
         return "accepted";
       }
       case "approveShare": {
         if (
-          session.phase !== "Choosing"
-          || event.noteId !== session.candidate
-          || event.generationId !== session.generation
+          current.phase !== "Choosing"
+          || event.noteId !== current.candidate
+          || event.generationId !== current.generation
           || event.revision !== session.queryRevision
           || session.reviewGate === undefined
           || session.prepareFiber === undefined
@@ -178,16 +159,16 @@ export const driver: Driver<View> = {
         session.reviewGate = undefined;
         session.prepareFiber = undefined;
         await Effect.runPromise(Deferred.succeed(gate.reply, true));
-        session.prepared = await Effect.runPromise(Fiber.join(fiber));
-        session.phase = "Approved";
-        session.selected = event.noteId;
+        const outcome = await Effect.runPromise(Fiber.await(fiber));
+        if (Exit.isFailure(outcome)) return "refused";
+        session.prepared = outcome.value;
         return "accepted";
       }
       case "finishShare": {
         if (
-          session.phase !== "Approved"
-          || event.noteId !== session.selected
-          || event.generationId !== session.generation
+          current.phase !== "Approved"
+          || event.noteId !== current.selected
+          || event.generationId !== current.generation
           || event.revision !== session.queryRevision
           || !event.exactFields
           || session.prepared === undefined
@@ -196,32 +177,30 @@ export const driver: Driver<View> = {
         }
         const prepared = session.prepared;
         session.prepared = undefined;
-        const receipt = await Effect.runPromise(prepared.execute(CLAIM));
-        if (receipt.kind !== "notes_query" || receipt.basis === "no-match") return "refused";
-        session.phase = "Shared";
-        session.receipt = event.noteId;
+        const outcome = await Effect.runPromise(Effect.exit(prepared.execute(CLAIM)));
+        if (Exit.isFailure(outcome) || outcome.value.kind !== "notes_query" || outcome.value.basis === "no-match") return "refused";
         return "accepted";
       }
       case "retireQuery": {
-        if (session.phase !== "Choosing" && session.phase !== "Approved") return "refused";
-        if (session.phase === "Choosing" && session.reviewGate !== undefined && session.prepareFiber !== undefined) {
+        if (current.phase === "Choosing" && session.reviewGate !== undefined && session.prepareFiber !== undefined) {
           const gate = session.reviewGate;
           const fiber = session.prepareFiber;
           session.reviewGate = undefined;
           session.prepareFiber = undefined;
           await Effect.runPromise(Deferred.succeed(gate.reply, false));
           await Effect.runPromise(Fiber.await(fiber));
-        } else if (session.phase === "Approved" && session.prepared !== undefined) {
-          const prepared = session.prepared;
-          session.prepared = undefined;
-          await Effect.runPromise(Effect.exit(prepared.execute({ ...CLAIM, attemptId: 0 })));
+          session.queryRevision = 0;
+          return "accepted";
         }
-        session.generation += 1;
-        session.phase = "Refused";
-        session.candidate = 0;
-        session.selected = 0;
+        const retired = await Effect.runPromise(session.reader.retire());
+        if (!retired) return "refused";
+        const stalePrepared = session.prepared;
+        session.prepared = undefined;
         session.queryRevision = 0;
-        session.receipt = 0;
+        if (stalePrepared !== undefined) {
+          const staleOutcome = await Effect.runPromise(Effect.exit(stalePrepared.execute(CLAIM)));
+          if (Exit.isSuccess(staleOutcome)) throw new Error("Retired prepared read unexpectedly succeeded");
+        }
         return "accepted";
       }
       default: {
@@ -231,14 +210,7 @@ export const driver: Driver<View> = {
     }
   },
   observe(key): View {
-    const session = sessionOf(key);
-    return {
-      phase: session.phase,
-      generation: session.generation,
-      candidate: session.candidate,
-      selected: session.selected,
-      receipt: session.receipt,
-    };
+    return view(Effect.runSync(sessionOf(key).reader.state()));
   },
 };
 

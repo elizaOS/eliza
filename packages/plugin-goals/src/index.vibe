@@ -13,8 +13,10 @@ import {
   GoalsCheckinService,
   GoalsMigrationService,
   GoalsService,
+  goalsDbSchema,
   type GoalsRepository,
 } from "./store.vibe"
+import { GOALS_CHECKIN_SERVICE_TYPE, GOALS_MIGRATION_SERVICE_TYPE, GOALS_SERVICE_TYPE } from "./types.vibe"
 
 export error GoalDirectoryFailed { reason: string }
 
@@ -60,6 +62,12 @@ export const goalsPlugin: Plugin = {
   description: "Owner goal definitions, semantic evaluation, links, check-in reconciliation, and carve-out migration",
   actions: [ownerGoalsAction],
   services: [GoalsService, GoalsCheckinService, GoalsMigrationService],
+  schema: { ...goalsDbSchema },
+  dispose: async (runtime) => {
+    await runtime.getService<GoalsCheckinService>(GOALS_CHECKIN_SERVICE_TYPE)?.stop()
+    await runtime.getService<GoalsMigrationService>(GOALS_MIGRATION_SERVICE_TYPE)?.stop()
+    await runtime.getService<GoalsService>(GOALS_SERVICE_TYPE)?.stop()
+  },
 }
 
 export default goalsPlugin

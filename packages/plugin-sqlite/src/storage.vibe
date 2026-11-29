@@ -32,13 +32,44 @@ module sqliteRuntime {
     }
   }
 
+  export function wrapDatabaseSync(db: DatabaseSync): SqlDatabase {
+    return {
+      exec(sql: string) {
+        db.exec(sql)
+      },
+      prepare(sql: string) {
+        const stmt = db.prepare(sql)
+        return {
+          get(...values) {
+            return stmt.get(...values) as SqlRow | undefined
+          },
+          all(...values) {
+            return stmt.all(...values) as SqlRow[]
+          },
+          run(...values) {
+            return stmt.run(...values)
+          },
+        }
+      },
+      close() {
+        db.close()
+      },
+    }
+  }
+
   export async function openNativeSqliteDatabase(path: string): Promise<SqlDatabase> {
     assertSupportedRuntime()
-    return new DatabaseSync(path) as unknown as SqlDatabase
+    return wrapDatabaseSync(new DatabaseSync(path))
   }
 
   export const nativeSQLiteDriver: SQLiteDriver = {
     supportsFileSystem: true,
+    assertSupportedRuntime,
+    open: openNativeSqliteDatabase,
+  }
+
+  export const portableSQLiteDriver: SQLiteDriver = {
+    supportsFileSystem: false,
     assertSupportedRuntime,
     open: openNativeSqliteDatabase,
   }
@@ -127,10 +158,13 @@ module sqliteRuntime {
     private readonly owner = new AsyncLocalStorage<Owner>()
     private savepoint = 0
 
+    private readonly lease: SqliteLease
+
     constructor(
       readonly path: string,
       readonly agentId: UUID,
       private readonly driver: SQLiteDriver,
+      lease?: SqliteLease,
     ) {
       driver.assertSupportedRuntime()
       if (!driver.supportsFileSystem && path !== ":memory:") {
@@ -139,6 +173,7 @@ module sqliteRuntime {
       if (path !== ":memory:" && !isAbsolute(path)) {
         throw this.failure("PATH_INVALID", "SQLite database path must be absolute")
       }
+      this.lease = lease ?? { processKey: `pid:${process.pid}`, leaseGeneration: 1 }
     }
 
     private failure(code: string, message: string, cause?: unknown): ElizaError {
@@ -232,18 +267,26 @@ module sqliteRuntime {
         throw this.failure("AGENT_BINDING_MISSING", "Existing database is missing its agent binding; restore verified metadata before opening")
       }
       const ownerState: DatabaseOwner = typeof stored === "string" ? { tag: "BoundSqlite", agent: stored } : { tag: "UnboundSqlite" }
-      const lease: SqliteLease = { processKey: "sqlite-storage", leaseGeneration: 1 }
+      const storedGenRaw = db.prepare("SELECT value FROM metadata WHERE key='lease_generation'").get()?.value
+      const storedGen = typeof storedGenRaw === "string" ? Number.parseInt(storedGenRaw, 10) : 0
+      const observedGeneration = Number.isSafeInteger(storedGen) && storedGen > 0 ? storedGen : this.lease.leaseGeneration
+      const activeLease: SqliteLease = {
+        processKey: this.lease.processKey,
+        leaseGeneration: Math.max(this.lease.leaseGeneration, observedGeneration),
+      }
+      const absolutePath = this.path === ":memory:" || isAbsolute(this.path)
       if (
-        !mayOpenSqlite(ownerState, lease, {
+        !mayOpenSqlite(ownerState, activeLease, {
           requestedAgent: this.agentId,
-          requestingProcess: lease.processKey,
-          observedGeneration: lease.leaseGeneration,
-          absolutePath: true,
+          requestingProcess: this.lease.processKey,
+          observedGeneration,
+          absolutePath,
         })
       ) {
         throw this.failure("AGENT_MISMATCH", "SQLite database belongs to a different agent")
       }
       db.prepare("INSERT OR IGNORE INTO metadata(key,value) VALUES('agent_id',?)").run(this.agentId)
+      db.prepare("INSERT OR REPLACE INTO metadata(key,value) VALUES('lease_generation',?)").run(String(activeLease.leaseGeneration))
       const codec = db.prepare("SELECT value FROM metadata WHERE key='record_codec'").get()?.value
       if (version === 2 && codec !== RECORD_CODEC) {
         throw this.failure("RECORD_CODEC_UNSUPPORTED", "Database record codec requires a compatible release")
@@ -475,12 +518,14 @@ import {
   bindSqliteOwner,
   nativeSQLiteDriver,
   openSqliteFile,
+  portableSQLiteDriver,
   sqliteOwner,
   sqliteVersion,
+  wrapDatabaseSync,
 } from sqliteRuntime
 import type { SqliteMigration } from "./types.vibe"
 
-export { SQLiteCollection, SQLiteStorage, SQLiteStorageBase, assertSupportedRuntime, nativeSQLiteDriver }
+export { SQLiteCollection, SQLiteStorage, SQLiteStorageBase, assertSupportedRuntime, nativeSQLiteDriver, portableSQLiteDriver, wrapDatabaseSync }
 
 export effect function openSqlite(path: string, agentId: string, lease: SqliteLease, migrations: readonly SqliteMigration[]) {
   const database = try Effect.try({

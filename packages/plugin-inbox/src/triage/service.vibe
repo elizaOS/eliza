@@ -9,10 +9,13 @@ import {
   type Event as TriageItemEvent,
   type InboxTriageItem,
 } from "../../gen/inbox__triage.effect.vibe"
+import { agentGmailClient } from "../agent/cloud.vibe"
+import { managedInboxRead } from "../agent/read.vibe"
 import {
   buildDeepLink,
   canExecuteUnsubscribeUrl,
   extractAsciiEmailAddress,
+  isInboxPlatform,
   parseListUnsubscribeHeaders,
   scoreInboxMessage,
   type InboxMessageRecord,
@@ -76,33 +79,256 @@ export function resetInboxFetchers(): void {
 
 module node {
   import { lookup } from "node:dns/promises"
+  import fs from "node:fs"
+  import https from "node:https"
+  import path from "node:path"
+  import { DatabaseSync } from "node:sqlite"
+  import { resolvePinnedHostnameWithPolicyEffect } from "@elizaos/core"
+  import { Effect } from "effect"
 
-  function isPrivateIp(addr: string): boolean {
-    return addr === "127.0.0.1"
-      || addr === "::1"
-      || addr.startsWith("10.")
-      || addr.startsWith("192.168.")
-      || /^172\.(1[6-9]|2\d|3[01])\./.test(addr)
-      || addr.startsWith("169.254.")
-      || /^fc00:|^fd|^fe80:/i.test(addr)
+  export interface PersistedItemRow {
+    readonly itemId: string
+    readonly status: string
+    readonly snoozeUntilMs: number
+    readonly version: number
+    readonly draftReply: string | null
   }
 
-  export async function dispatchUnsubscribeHttp(url: string, oneClick: boolean): Promise<{ readonly ok: boolean; readonly status: number }> {
-    const parsed = new URL(url)
-    const resolved = await lookup(parsed.hostname, { all: true })
-    if (resolved.length === 0 || resolved.some((entry) => isPrivateIp(entry.address))) {
-      throw new Error("ssrf_private_address_blocked")
+  export interface PersistedUnsubscribeRow {
+    readonly senderAddress: string
+    readonly executed: boolean
+    readonly status: string
+    readonly reason: string | null
+  }
+
+  export function resolveTriageDbPath(explicitPath?: string): string {
+    const trimmed = explicitPath?.trim()
+    if (trimmed) return trimmed
+    const envPath = process.env.INBOX_TRIAGE_DB_PATH?.trim()
+    if (envPath) return envPath
+    const dataDir = process.env.ELIZA_DATA_DIR?.trim()
+    if (dataDir) return path.join(dataDir, "inbox-triage.sqlite")
+    return ":memory:"
+  }
+
+  export class TriageSqliteStore {
+    private readonly db: DatabaseSync
+    private closed = false
+
+    constructor(dbPath: string) {
+      if (dbPath !== ":memory:") {
+        fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+      }
+      this.db = new DatabaseSync(dbPath)
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS inbox_triage_states (
+          item_id TEXT PRIMARY KEY,
+          status TEXT NOT NULL,
+          snooze_until_ms INTEGER NOT NULL,
+          version INTEGER NOT NULL DEFAULT 0,
+          draft_reply TEXT,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS inbox_unsubscribe_history (
+          sender_address TEXT PRIMARY KEY,
+          executed INTEGER NOT NULL,
+          status TEXT NOT NULL,
+          reason TEXT,
+          updated_at INTEGER NOT NULL
+        );
+      `)
     }
-    const response = await globalThis.fetch(url, {
-      method: oneClick ? "POST" : "GET",
-      redirect: "error",
-      signal: AbortSignal.timeout(15000),
-      ...(oneClick ? { headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "List-Unsubscribe=One-Click" } : {}),
+
+    loadItems(): readonly PersistedItemRow[] {
+      if (this.closed) return []
+      const rows = this.db.prepare("SELECT item_id, status, snooze_until_ms, version, draft_reply FROM inbox_triage_states").all()
+      const out: PersistedItemRow[] = []
+      for (const row of rows) {
+        if (
+          typeof row.item_id === "string"
+          && typeof row.status === "string"
+          && typeof row.snooze_until_ms === "number"
+        ) {
+          out.push({
+            itemId: row.item_id,
+            status: row.status,
+            snoozeUntilMs: row.snooze_until_ms,
+            version: typeof row.version === "number" ? row.version : 0,
+            draftReply: typeof row.draft_reply === "string" ? row.draft_reply : null,
+          })
+        }
+      }
+      return out
+    }
+
+    upsertItem(itemId: string, status: string, snoozeUntilMs: number, version: number, draftReply: string | null): void {
+      if (this.closed) return
+      this.db
+        .prepare(`
+          INSERT INTO inbox_triage_states (item_id, status, snooze_until_ms, version, draft_reply, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(item_id) DO UPDATE SET
+            status = excluded.status,
+            snooze_until_ms = excluded.snooze_until_ms,
+            version = excluded.version,
+            draft_reply = COALESCE(excluded.draft_reply, inbox_triage_states.draft_reply),
+            updated_at = excluded.updated_at
+        `)
+        .run(itemId, status, snoozeUntilMs, version, draftReply, Date.now())
+    }
+
+    loadUnsubscribes(): readonly PersistedUnsubscribeRow[] {
+      if (this.closed) return []
+      const rows = this.db.prepare("SELECT sender_address, executed, status, reason FROM inbox_unsubscribe_history").all()
+      const out: PersistedUnsubscribeRow[] = []
+      for (const row of rows) {
+        if (typeof row.sender_address === "string" && typeof row.status === "string") {
+          out.push({
+            senderAddress: row.sender_address,
+            executed: Number(row.executed) === 1,
+            status: row.status,
+            reason: typeof row.reason === "string" ? row.reason : null,
+          })
+        }
+      }
+      return out
+    }
+
+    upsertUnsubscribe(senderAddress: string, executed: boolean, status: string, reason: string | null): void {
+      if (this.closed) return
+      this.db
+        .prepare(`
+          INSERT INTO inbox_unsubscribe_history (sender_address, executed, status, reason, updated_at)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(sender_address) DO UPDATE SET
+            executed = excluded.executed,
+            status = excluded.status,
+            reason = excluded.reason,
+            updated_at = excluded.updated_at
+        `)
+        .run(senderAddress, executed ? 1 : 0, status, reason, Date.now())
+    }
+
+    close(): void {
+      if (this.closed) return
+      this.closed = true
+      this.db.close()
+    }
+  }
+
+  export async function dispatchUnsubscribeHttp(
+    url: string,
+    oneClick: boolean,
+  ): Promise<{ readonly ok: boolean; readonly status: number }> {
+    const parsed = new URL(url)
+    if (parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "") {
+      throw new Error("ssrf_https_required")
+    }
+    const pinned = await Effect.runPromise(
+      resolvePinnedHostnameWithPolicyEffect(parsed.hostname, {
+        lookupFn: (host, opts) => lookup(host, opts),
+      }),
+    )
+    const body = oneClick ? "List-Unsubscribe=One-Click" : ""
+    const headers: Record<string, string> = {
+      Host: parsed.host,
+      ...(oneClick
+        ? {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Content-Length": String(Buffer.byteLength(body)),
+          }
+        : {}),
+    }
+    return new Promise((resolve, reject) => {
+      const req = https.request(
+        {
+          protocol: "https:",
+          hostname: parsed.hostname,
+          port: parsed.port ? Number(parsed.port) : 443,
+          path: `${parsed.pathname}${parsed.search}`,
+          method: oneClick ? "POST" : "GET",
+          servername: parsed.hostname,
+          headers,
+          lookup: (host, opts, cb) => {
+            const lookupOpts = typeof opts === "number"
+              ? opts
+              : {
+                  ...(opts.all !== undefined ? { all: opts.all } : {}),
+                  ...(typeof opts.family === "number" ? { family: opts.family } : {}),
+                }
+            pinned.lookup(host, lookupOpts, cb)
+          },
+          timeout: 15_000,
+        },
+        (res) => {
+          const status = res.statusCode ?? 0
+          res.resume()
+          if (status >= 300 && status < 400) {
+            reject(new Error("ssrf_redirect_blocked"))
+            return
+          }
+          resolve({ ok: status >= 200 && status < 300, status })
+        },
+      )
+      req.on("timeout", () => {
+        req.destroy(new Error("unsubscribe_timeout"))
+      })
+      req.on("error", reject)
+      if (oneClick) req.write(body)
+      req.end()
     })
-    return { ok: response.ok, status: response.status }
   }
 }
-import { dispatchUnsubscribeHttp } from node
+import { dispatchUnsubscribeHttp, resolveTriageDbPath, TriageSqliteStore } from node
+
+function isTriageStatus(value: string): value is InboxTriageItem["status"] {
+  return value === "TriagePending"
+    || value === "TriageSnoozed"
+    || value === "TriageReplied"
+    || value === "TriageArchived"
+    || value === "TriageDismissed"
+}
+
+function isUnsubscribeStatus(value: string): value is UnsubscribeOutcome["status"] {
+  return value === "unsubscribed" || value === "refused" || value === "failed"
+}
+
+const runtimeTriageServices = new WeakMap<IAgentRuntime, InboxTriageService>()
+const activeTriageStack: InboxTriageService[] = []
+
+export function registerActiveTriageService(runtime: IAgentRuntime | undefined, svc: InboxTriageService): void {
+  if (runtime) runtimeTriageServices.set(runtime, svc)
+  const idx = activeTriageStack.indexOf(svc)
+  if (idx >= 0) activeTriageStack.splice(idx, 1)
+  activeTriageStack.push(svc)
+}
+
+export function unregisterActiveTriageService(runtime: IAgentRuntime | undefined, svc: InboxTriageService): void {
+  if (runtime && runtimeTriageServices.get(runtime) === svc) {
+    runtimeTriageServices.delete(runtime)
+  }
+  const idx = activeTriageStack.indexOf(svc)
+  if (idx >= 0) activeTriageStack.splice(idx, 1)
+}
+
+export function getActiveTriageService(): InboxTriageService | undefined {
+  return activeTriageStack[activeTriageStack.length - 1]
+}
+
+export function getTriageServiceForRuntime(runtime: IAgentRuntime): InboxTriageService {
+  const fromRuntime: unknown = typeof runtime.getService === "function"
+    ? runtime.getService(INBOX_TRIAGE_SERVICE_TYPE)
+    : undefined
+  if (fromRuntime instanceof InboxTriageService) {
+    registerActiveTriageService(runtime, fromRuntime)
+    return fromRuntime
+  }
+  const existing = runtimeTriageServices.get(runtime)
+  if (existing) return existing
+  const created = new InboxTriageService(runtime)
+  registerActiveTriageService(runtime, created)
+  return created
+}
 
 export class InboxTriageService extends Service {
   static override serviceType = INBOX_TRIAGE_SERVICE_TYPE
@@ -110,11 +336,49 @@ export class InboxTriageService extends Service {
 
   private readonly itemStates = new Map<string, InboxTriageItem>()
   private readonly itemsById = new Map<string, TriagedInboxItem>()
+  private readonly draftReplies = new Map<string, string>()
   private readonly unsubscribeHistory = new Map<string, UnsubscribeOutcome>()
+  private readonly store: TriageSqliteStore
   private lastSnapshot: UnifiedInboxSnapshot | undefined = undefined
 
+  constructor(runtime?: IAgentRuntime, dbPath?: string) {
+    super(runtime)
+    const configured = dbPath
+      ?? (runtime && typeof runtime.getSetting === "function"
+        ? (() => {
+            const raw = runtime.getSetting("INBOX_TRIAGE_DB_PATH")
+            return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined
+          })()
+        : undefined)
+    this.store = new TriageSqliteStore(resolveTriageDbPath(configured))
+    this.hydrateFromStore()
+  }
+
+  private hydrateFromStore(): void {
+    for (const row of this.store.loadItems()) {
+      if (isTriageStatus(row.status)) {
+        this.itemStates.set(row.itemId, { status: row.status, snoozedUntilMs: row.snoozeUntilMs, version: row.version })
+      }
+      if (row.draftReply !== null) {
+        this.draftReplies.set(row.itemId, row.draftReply)
+      }
+    }
+    for (const row of this.store.loadUnsubscribes()) {
+      if (isUnsubscribeStatus(row.status)) {
+        this.unsubscribeHistory.set(row.senderAddress, {
+          senderAddress: row.senderAddress,
+          executed: row.executed,
+          status: row.status,
+          ...(row.reason !== null ? { reason: row.reason } : {}),
+        })
+      }
+    }
+  }
+
   static override async start(runtime: IAgentRuntime): Promise<InboxTriageService> {
-    return new InboxTriageService(runtime)
+    const svc = new InboxTriageService(runtime)
+    registerActiveTriageService(runtime, svc)
+    return svc
   }
 
   stepItemMachine(id: string, event: TriageItemEvent): { readonly accepted: boolean; readonly state: InboxTriageItem } {
@@ -124,6 +388,7 @@ export class InboxTriageService extends Service {
       return { accepted: false, state: current }
     }
     this.itemStates.set(id, outcome.success)
+    this.store.upsertItem(id, outcome.success.status, outcome.success.snoozedUntilMs, outcome.success.version, this.draftReplies.get(id) ?? null)
     const existing = this.itemsById.get(id)
     if (existing) {
       this.itemsById.set(id, { ...existing, state: outcome.success })
@@ -135,15 +400,64 @@ export class InboxTriageService extends Service {
     return this.itemStates.get(id) ?? initialTriageItem
   }
 
+  getItem(id: string): TriagedInboxItem | undefined {
+    return this.itemsById.get(id)
+  }
+
+  getDraftReply(id: string): string | undefined {
+    return this.draftReplies.get(id)
+  }
+
   getLastSnapshot(): UnifiedInboxSnapshot | undefined {
     return this.lastSnapshot
   }
 
   setDraftReply(id: string, draftReply: string): boolean {
+    if (!id.trim()) return false
+    this.draftReplies.set(id, draftReply)
+    const state = this.getItemState(id)
+    this.store.upsertItem(id, state.status, state.snoozedUntilMs, state.version, draftReply)
     const existing = this.itemsById.get(id)
-    if (!existing) return false
-    this.itemsById.set(id, { ...existing, draftReply })
+    if (existing) {
+      this.itemsById.set(id, { ...existing, draftReply })
+    }
     return true
+  }
+
+  private async resolveDefaultFetchers(): Promise<InboxFetchers> {
+    const defaults: Partial<Record<InboxPlatform, InboxFetcher>> = {}
+    if (!customFetchers.gmail && this.runtime) {
+      const client = await runPromise(agentGmailClient(this.runtime))
+      if (client !== undefined) {
+        defaults.gmail = async ({ query, limit }) => {
+          const answer = await runPromise(
+            managedInboxRead(client, {
+              ...(query ? { query } : {}),
+              limit: Math.max(1, Math.min(50, limit)),
+            }),
+          )
+          if (answer.kind === "failed") {
+            throw new Error(`gmail_${answer.failure}`)
+          }
+          if (answer.kind === "refused") {
+            throw new Error(`gmail_${answer.reason}`)
+          }
+          return answer.messages.map((msg) => ({
+            id: msg.id,
+            platform: "gmail" as const,
+            threadId: msg.threadId,
+            sender: msg.from,
+            ...(msg.fromEmail ? { senderAddress: msg.fromEmail } : {}),
+            subject: msg.subject,
+            snippet: msg.snippet,
+            receivedAt: msg.receivedAt,
+            unread: msg.unread,
+            roomMeta: { threadId: msg.threadId },
+          }))
+        }
+      }
+    }
+    return { ...defaults, ...customFetchers }
   }
 
   async fetchUnified(options?: {
@@ -163,9 +477,12 @@ export class InboxTriageService extends Service {
         countsByPlatform: {},
       }
     }
-    const availablePlatforms = (Object.keys(customFetchers) as InboxPlatform[]).filter((p) => typeof customFetchers[p] === "function")
+    const effectiveFetchers = await this.resolveDefaultFetchers()
+    const availablePlatforms = Object.keys(effectiveFetchers).filter(
+      (p): p is InboxPlatform => isInboxPlatform(p) && typeof effectiveFetchers[p] === "function",
+    )
     const selected = options?.platforms && options.platforms.length > 0
-      ? options.platforms.filter((p) => typeof customFetchers[p] === "function")
+      ? options.platforms.filter((p) => typeof effectiveFetchers[p] === "function")
       : availablePlatforms
     const degraded: InboxDegradedPlatform[] = []
     const seenIds = new Set<string>()
@@ -173,7 +490,7 @@ export class InboxTriageService extends Service {
     const merged: TriagedInboxItem[] = []
 
     const results = await Promise.all(selected.map(async (platform) => {
-      const fetcher = customFetchers[platform]
+      const fetcher = effectiveFetchers[platform]
       if (!fetcher) return { platform, ok: false as const, reason: "fetcher_missing" }
       try {
         const list = await fetcher({ ...(options?.query ? { query: options.query } : {}), limit })
@@ -197,7 +514,14 @@ export class InboxTriageService extends Service {
         const score = scoreInboxMessage(msg, { ...(options?.vipSenders ? { vipSenders: options.vipSenders } : {}) })
         const deepLink = buildDeepLink(msg.platform, { messageId: msg.id, roomMeta: msg.roomMeta, worldMeta: msg.worldMeta })
         const state = this.getItemState(msg.id)
-        const triaged: TriagedInboxItem = { message: msg, score, deepLink, state }
+        const draftReply = this.draftReplies.get(msg.id)
+        const triaged: TriagedInboxItem = {
+          message: msg,
+          score,
+          deepLink,
+          state,
+          ...(draftReply !== undefined ? { draftReply } : {}),
+        }
         this.itemsById.set(msg.id, triaged)
         merged.push(triaged)
       }
@@ -279,6 +603,7 @@ export class InboxTriageService extends Service {
         reason: !request.userAuthorized ? "owner_authorization_required" : "unsafe_or_missing_https_url",
       }
       this.unsubscribeHistory.set(addr, refused)
+      if (addr) this.store.upsertUnsubscribe(addr, refused.executed, refused.status, refused.reason ?? null)
       return refused
     }
     try {
@@ -288,6 +613,7 @@ export class InboxTriageService extends Service {
         ? { senderAddress: addr, executed: true, status: "unsubscribed" }
         : { senderAddress: addr, executed: false, status: "failed", reason: `http_${res.status}` }
       this.unsubscribeHistory.set(addr, outcome)
+      this.store.upsertUnsubscribe(addr, outcome.executed, outcome.status, outcome.reason ?? null)
       return outcome
     } catch (err) {
       const failed: UnsubscribeOutcome = {
@@ -297,6 +623,7 @@ export class InboxTriageService extends Service {
         reason: err instanceof Error ? err.message : String(err),
       }
       this.unsubscribeHistory.set(addr, failed)
+      this.store.upsertUnsubscribe(addr, failed.executed, failed.status, failed.reason ?? null)
       return failed
     }
   }
@@ -306,8 +633,11 @@ export class InboxTriageService extends Service {
   }
 
   override async stop(): Promise<void> {
+    unregisterActiveTriageService(this.runtime, this)
+    this.store.close()
     this.itemStates.clear()
     this.itemsById.clear()
+    this.draftReplies.clear()
     this.unsubscribeHistory.clear()
     this.lastSnapshot = undefined
   }

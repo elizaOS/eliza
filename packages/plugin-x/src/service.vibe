@@ -1,4 +1,5 @@
 // spec/x/index.md, "X cursors compare complete decimal provider IDs and stay with the selected session"; spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"; spec/x/index.md, "The X direct-message journal retries only a confirmed transient refusal before any part was accepted"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { ApiResponseError, TwitterApi } from "twitter-api-v2"
 import {
   ChannelType,
@@ -34,10 +35,15 @@ import {
 } from "../gen/x.effect.vibe"
 import {
   normalizeXAccountId,
+  resolveDefaultXAccountId,
   resolveTwitterDmPolicy,
   validateTwitterConfig,
 } from "./environment.vibe"
-import { materializeEnvAccountIfMissing } from "./oauth.vibe"
+import {
+  OAuth2PKCEAuthProvider,
+  chooseDefaultTokenStore,
+  materializeEnvAccountIfMissing,
+} from "./oauth.vibe"
 import {
   countTwitterWeightedLength,
   extractXWriteReceiptId,
@@ -65,8 +71,27 @@ import {
   type Post,
   type SentTweet,
   type TweetThreadReceipt,
+  type TwitterConfig,
   type TwitterProfile,
 } from "./types.vibe"
+
+module node {
+  import { createHash } from "node:crypto"
+
+  /** @throws {never} */
+  export function fallbackUuidFromSeed(seed: string): string {
+    const hex = createHash("sha256").update(seed).digest("hex")
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+  }
+}
+import { fallbackUuidFromSeed } from node
+
+function deriveStableUuid(runtime: IAgentRuntime | undefined, seed: string): UUID {
+  if (runtime) {
+    return createUniqueUuid(runtime, seed) as UUID
+  }
+  return fallbackUuidFromSeed(seed) as UUID
+}
 
 export error XRequestFailed { stage: string }
 
@@ -87,6 +112,9 @@ export interface XAccount {
   readonly dmMode: XDmMode
   readonly allowedSenders: ReadonlySet<string>
   readonly pollSeconds: number
+  readonly mentionPollSeconds?: number
+  readonly timelinePollSeconds?: number
+  readonly clientFactory?: (credentials: XCredentials) => TwitterApi
 }
 
 export interface XRateLimitWindow {
@@ -390,18 +418,95 @@ effect function pollXAccountDms(ctx: XAccountRuntime) {
   }
 }
 
+effect function pollXAccountMentions(ctx: XAccountRuntime) {
+  if (xWriteDecision("XReplyToPost", ctx.config.policy) !== "XDoWrite") return
+  const page = try tryPromise(() =>
+    ctx.client.v2.userMentionTimeline(ctx.ownId, {
+      max_results: X_USER_TWEETS_MIN_RESULTS,
+      "tweet.fields": ["author_id", "created_at", "conversation_id"],
+    }),
+  )
+  const tweets = Array.isArray(page.tweets) ? page.tweets : []
+  for (const tweet of tweets) {
+    if (!(try Ref.get(ctx.active))) return
+    if (!tweet.id || tweet.author_id === ctx.ownId) continue
+    const settledKey = `${ctx.cache}/mention_settled/${tweet.id}`
+    if (try tryPromise(() => ctx.runtime.getCache<string>(settledKey))) continue
+    const sender = tweet.author_id ?? "unknown"
+    const conversation = tweet.conversation_id ?? tweet.id
+    const { id, roomId, worldId, entityId } = try Effect.try(() => ({
+      id: createUniqueUuid(ctx.runtime, `${ctx.cache}/mention/${tweet.id}`),
+      roomId: createUniqueUuid(ctx.runtime, `${ctx.cache}/mention-room/${conversation}`),
+      worldId: createUniqueUuid(ctx.runtime, `${ctx.cache}/world`),
+      entityId: createUniqueUuid(ctx.runtime, `${ctx.cache}/user/${sender}`),
+    }))
+    const createdAt = Date.parse(tweet.created_at ?? "")
+    try tryPromise(() =>
+      ctx.runtime.ensureConnection({
+        entityId,
+        roomId,
+        worldId,
+        source: "twitter",
+        channelId: conversation,
+        type: ChannelType.FEED,
+        metadata: { accountId: ctx.config.binding.accountId, tweetId: tweet.id },
+      }),
+    )
+    const incoming: Memory = {
+      id,
+      entityId,
+      roomId,
+      worldId,
+      agentId: ctx.runtime.agentId,
+      ...(Number.isFinite(createdAt) ? { createdAt } : {}),
+      content: { text: tweet.text ?? "", source: "twitter", channelType: ChannelType.FEED },
+    }
+    if (ctx.runtime.messageService) {
+      const messageService = ctx.runtime.messageService
+      try tryPromise(() =>
+        messageService.handleMessage(ctx.runtime, incoming, async (reply) => {
+          const replyText = reply.text?.trim() ?? ""
+          if (replyText && xWriteDecision("XReplyToPost", ctx.config.policy) === "XDoWrite") {
+            await ctx.client.v2.tweet({ text: replyText, reply: { in_reply_to_tweet_id: tweet.id } })
+          }
+          return []
+        }),
+      )
+    } else {
+      try tryPromise(() => ctx.runtime.createMemory(incoming, "messages"))
+    }
+    try tryPromise(() => ctx.runtime.setCache(settledKey, "processed"))
+  }
+}
+
+effect function pollXAccountTimeline(ctx: XAccountRuntime) {
+  if (xWriteDecision("XLikePost", ctx.config.policy) !== "XDoWrite") return
+  const page = try tryPromise(() =>
+    ctx.client.v2.userTimeline(ctx.ownId, {
+      max_results: X_USER_TWEETS_MIN_RESULTS,
+      "tweet.fields": ["author_id", "created_at"],
+    }),
+  )
+  const newest = Array.isArray(page.tweets) ? page.tweets[0] : undefined
+  if (newest?.id && (try Ref.get(ctx.active))) {
+    try tryPromise(() => ctx.runtime.setCache(`${ctx.cache}/timeline_cursor`, newest.id))
+  }
+}
+
 export effect function connectXAccount(runtime: IAgentRuntime, config: XAccount) {
   const credential = config.credentials
   const client = try Effect.try({
     try: () =>
-      credential.kind === "oauth2"
-        ? new TwitterApi(Redacted.value(credential.accessToken))
-        : new TwitterApi({
-            appKey: credential.appKey,
-            appSecret: Redacted.value(credential.appSecret),
-            accessToken: Redacted.value(credential.accessToken),
-            accessSecret: Redacted.value(credential.accessSecret),
-          }),
+      config.clientFactory
+        ? config.clientFactory(credential)
+        : credential.kind === "oauth2"
+          ? new TwitterApi(Redacted.value(credential.accessToken))
+          : new TwitterApi({
+              appKey: credential.appKey,
+              appSecret: Redacted.value(credential.appSecret),
+              accessToken: Redacted.value(credential.accessToken),
+              accessSecret: Redacted.value(credential.accessSecret),
+            }),
     catch: () => new XRequestFailed({ stage: "client" }),
   })
   const profile = try tryPromise({
@@ -439,10 +544,24 @@ export effect function connectXAccount(runtime: IAgentRuntime, config: XAccount)
     return result.data.id
   }
 
-  const worker = fork.detached effect {
+  const dmWorker = fork.detached effect {
     while (try Ref.get(active)) {
-      pollXAccountDms(ctx) catch () => undefined
-      try sleep(Duration.seconds(config.pollSeconds))
+      if (config.policy.directEnabled) {
+        pollXAccountDms(ctx) catch () => undefined
+      }
+      try sleep(Duration.seconds(Math.max(1, config.pollSeconds)))
+    }
+  }
+  const mentionWorker = fork.detached effect {
+    while (try Ref.get(active)) {
+      pollXAccountMentions(ctx) catch () => undefined
+      try sleep(Duration.seconds(Math.max(1, config.mentionPollSeconds ?? config.pollSeconds)))
+    }
+  }
+  const timelineWorker = fork.detached effect {
+    while (try Ref.get(active)) {
+      pollXAccountTimeline(ctx) catch () => undefined
+      try sleep(Duration.seconds(Math.max(1, config.timelinePollSeconds ?? config.pollSeconds)))
     }
   }
   try Effect.try(() =>
@@ -467,7 +586,9 @@ export effect function connectXAccount(runtime: IAgentRuntime, config: XAccount)
     publish,
     effect stop() {
       try Ref.set(active, false)
-      try Fiber.interrupt(worker)
+      try Fiber.interrupt(dmWorker)
+      try Fiber.interrupt(mentionWorker)
+      try Fiber.interrupt(timelineWorker)
     },
   }
 }
@@ -475,6 +596,7 @@ export effect function connectXAccount(runtime: IAgentRuntime, config: XAccount)
 export interface XApiTransport {
   me(): Promise<{ id: string; username: string; name: string; description?: string }>
   tweet(params: { text: string; replyToId?: string; mediaIds?: string[] }): Promise<SentTweet>
+  getTweet?(tweetId: string): Promise<{ id: string; text: string; author_id?: string; created_at?: string } | null>
   deleteTweet(tweetId: string): Promise<void>
   like(userId: string, tweetId: string): Promise<void>
   unlike(userId: string, tweetId: string): Promise<void>
@@ -505,6 +627,21 @@ function wrapTwitterApi(client: TwitterApi): XApiTransport {
       const id = await extractXWriteReceiptId(res)
       if (!id) failTwitter(TwitterErrorType.API, "X returned no usable post receipt", "X_POST_RESPONSE_INVALID")
       return { id, text: res.data?.text ?? params.text }
+    },
+    async getTweet(tweetId) {
+      try {
+        const res = await client.v2.singleTweet(tweetId, { "tweet.fields": ["author_id", "created_at"] })
+        if (!res.data?.id) return null
+        return {
+          id: res.data.id,
+          text: res.data.text,
+          author_id: res.data.author_id,
+          created_at: res.data.created_at,
+        }
+      } catch (err) {
+        if (err instanceof ApiResponseError && err.code === 404) return null
+        throw err
+      }
     },
     async deleteTweet(tweetId) {
       await client.v2.deleteTweet(tweetId)
@@ -560,17 +697,76 @@ function wrapTwitterApi(client: TwitterApi): XApiTransport {
 function toServicePost(
   row: { id: string; text: string; author_id?: string; created_at?: string },
   agentId: UUID,
+  runtime?: IAgentRuntime,
   roomId?: UUID,
 ): Post {
   return {
     id: row.id,
     agentId,
-    roomId: roomId ?? (row.id as UUID),
+    roomId: roomId ?? deriveStableUuid(runtime, `x-post-room:${row.id}`),
     userId: row.author_id ?? "",
     username: "",
     text: row.text,
     timestamp: row.created_at ? Date.parse(row.created_at) : Date.now(),
   }
+}
+
+export interface XServiceStartOptions {
+  readonly clientFactory?: (credentials: XCredentials) => TwitterApi
+  readonly oauthTokenUrl?: string
+  readonly fetchImpl?: typeof globalThis.fetch
+}
+
+function buildXWritePolicy(config: TwitterConfig): XWritePolicy {
+  return {
+    dryRun: config.TWITTER_DRY_RUN === "true",
+    postsEnabled: config.TWITTER_ENABLE_POST === "true",
+    repliesEnabled: config.TWITTER_ENABLE_REPLIES !== "false",
+    directEnabled: config.TWITTER_ENABLE_DMS !== "false",
+    timelineActionsEnabled: config.TWITTER_ENABLE_ACTIONS === "true",
+  }
+}
+
+function buildXDmMode(config: TwitterConfig): XDmMode {
+  const dmPolicy = resolveTwitterDmPolicy(config.TWITTER_DM_POLICY)
+  if (dmPolicy === "open") return "XDmOpen"
+  if (dmPolicy === "disabled") return "XDmDisabled"
+  if (dmPolicy === "allowlist") return "XDmAllowlist"
+  return "XDmPairing"
+}
+
+async function fetchBrokerBearerToken(brokerUrl: string, brokerToken: string): Promise<string> {
+  const headers: Record<string, string> = { accept: "application/json" }
+  if (brokerToken) headers.authorization = `Bearer ${brokerToken}`
+  const request = HttpClientRequest.setHeaders(HttpClientRequest.get(brokerUrl), headers)
+  const payload = await runPromise(
+    effect {
+      const response = try timeout(
+        Effect.provide(
+          Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }),
+          FetchHttpClient.layer,
+        ),
+        "15 seconds",
+      )
+      if (response.status < 200 || response.status >= 300) {
+        throw new XRequestFailed({ stage: `broker-status-${response.status}` })
+      }
+      return response.json catch () => ({})
+    },
+  )
+  const rec = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {}
+  const token =
+    typeof rec.access_token === "string"
+      ? rec.access_token.trim()
+      : typeof rec.accessToken === "string"
+        ? rec.accessToken.trim()
+        : typeof rec.token === "string"
+          ? rec.token.trim()
+          : ""
+  if (!token) {
+    failTwitter(TwitterErrorType.AUTH, "X broker response did not include an access token", "X_BROKER_TOKEN_MISSING")
+  }
+  return token
 }
 
 export class XService extends Service {
@@ -588,49 +784,81 @@ export class XService extends Service {
     if (defaultTransport) this.transports.set(DEFAULT_X_ACCOUNT_ID, defaultTransport)
   }
 
-  static override async start(runtime: IAgentRuntime): Promise<XService> {
+  static override async start(runtime: IAgentRuntime, options?: XServiceStartOptions): Promise<XService> {
     const service = new XService(runtime)
     const config = await validateTwitterConfig(runtime)
     service.authMode = config.TWITTER_AUTH_MODE
     await materializeEnvAccountIfMissing(runtime).catch(() => undefined)
-    if (
+    const accountId = resolveDefaultXAccountId(runtime)
+    const policy = buildXWritePolicy(config)
+    const dmMode = buildXDmMode(config)
+    const pollSeconds = Number(config.TWITTER_DM_POLL_INTERVAL_SECONDS) || 60
+    const mentionPollSeconds = Math.max(10, (Number(config.TWITTER_ENGAGEMENT_INTERVAL) || 30) * 60)
+    const timelinePollSeconds = Math.max(10, (Number(config.TWITTER_DISCOVERY_INTERVAL_MIN) || 15) * 60)
+
+    let binding: XSession | null = null
+    let credentials: XCredentials | null = null
+
+    if (config.TWITTER_AUTH_MODE === "oauth") {
+      const store = chooseDefaultTokenStore(runtime, accountId)
+      const oauthProvider = new OAuth2PKCEAuthProvider(
+        runtime,
+        {
+          accountId,
+          TWITTER_CLIENT_ID: config.TWITTER_CLIENT_ID || undefined,
+          TWITTER_REDIRECT_URI: config.TWITTER_REDIRECT_URI || undefined,
+          TWITTER_SCOPES: config.TWITTER_SCOPES || undefined,
+        },
+        store,
+        options?.fetchImpl,
+        undefined,
+        options?.oauthTokenUrl,
+      )
+      const storedToken = await oauthProvider.getAccessToken().catch(() => config.TWITTER_ACCESS_TOKEN.trim())
+      if (storedToken) {
+        binding = { accountId, epoch: 1, auth: "XOauth" }
+        credentials = { kind: "oauth2", accessToken: Redacted.make(storedToken) }
+      }
+    } else if (config.TWITTER_AUTH_MODE === "broker") {
+      const brokerToken = config.TWITTER_BROKER_URL
+        ? await fetchBrokerBearerToken(config.TWITTER_BROKER_URL, config.TWITTER_BROKER_TOKEN)
+        : config.TWITTER_BROKER_TOKEN.trim() || config.TWITTER_ACCESS_TOKEN.trim()
+      if (brokerToken) {
+        binding = { accountId, epoch: 1, auth: "XBroker" }
+        credentials = { kind: "oauth2", accessToken: Redacted.make(brokerToken) }
+      }
+    } else if (
       config.TWITTER_API_KEY &&
       config.TWITTER_API_SECRET_KEY &&
       config.TWITTER_ACCESS_TOKEN &&
       config.TWITTER_ACCESS_TOKEN_SECRET
     ) {
-      const dmPolicy = resolveTwitterDmPolicy(config.TWITTER_DM_POLICY)
+      binding = { accountId, epoch: 1, auth: "XEnvironment" }
+      credentials = {
+        kind: "oauth1",
+        appKey: config.TWITTER_API_KEY,
+        appSecret: Redacted.make(config.TWITTER_API_SECRET_KEY),
+        accessToken: Redacted.make(config.TWITTER_ACCESS_TOKEN),
+        accessSecret: Redacted.make(config.TWITTER_ACCESS_TOKEN_SECRET),
+      }
+    }
+
+    if (binding && credentials) {
       const connection = await runPromise(
         connectXAccount(runtime, {
-          binding: { accountId: DEFAULT_X_ACCOUNT_ID, epoch: 1, auth: "XEnvironment" },
-          credentials: {
-            kind: "oauth1",
-            appKey: config.TWITTER_API_KEY,
-            appSecret: Redacted.make(config.TWITTER_API_SECRET_KEY),
-            accessToken: Redacted.make(config.TWITTER_ACCESS_TOKEN),
-            accessSecret: Redacted.make(config.TWITTER_ACCESS_TOKEN_SECRET),
-          },
-          policy: {
-            dryRun: config.TWITTER_DRY_RUN === "true",
-            postsEnabled: config.TWITTER_ENABLE_POST === "true",
-            repliesEnabled: config.TWITTER_ENABLE_REPLIES !== "false",
-            directEnabled: config.TWITTER_ENABLE_DMS !== "false",
-            timelineActionsEnabled: config.TWITTER_ENABLE_ACTIONS === "true",
-          },
-          dmMode:
-            dmPolicy === "open"
-              ? "XDmOpen"
-              : dmPolicy === "disabled"
-                ? "XDmDisabled"
-                : dmPolicy === "allowlist"
-                  ? "XDmAllowlist"
-                  : "XDmPairing",
+          binding,
+          credentials,
+          policy,
+          dmMode,
           allowedSenders: new Set(),
-          pollSeconds: Number(config.TWITTER_DM_POLL_INTERVAL_SECONDS) || 60,
+          pollSeconds,
+          mentionPollSeconds,
+          timelinePollSeconds,
+          clientFactory: options?.clientFactory,
         }),
       )
-      service.transports.set(DEFAULT_X_ACCOUNT_ID, wrapTwitterApi(connection.client))
-      service.profiles.set(DEFAULT_X_ACCOUNT_ID, connection.profile)
+      service.transports.set(accountId, wrapTwitterApi(connection.client))
+      service.profiles.set(accountId, connection.profile)
       service.stopCallbacks.push(() => runPromise(connection.stop()))
     }
     return service
@@ -797,6 +1025,18 @@ export class XService extends Service {
     return { ok: firstId !== null, messageId: firstId }
   }
 
+  async getPostForAccount(accountId: string | undefined, postId: string): Promise<Post | null> {
+    const transport = this.requireTransport(accountId)
+    const agentId = (this.runtime?.agentId ?? "00000000-0000-0000-0000-000000000000") as UUID
+    if (typeof transport.getTweet === "function") {
+      const row = await transport.getTweet(postId)
+      return row ? toServicePost(row, agentId, this.runtime) : null
+    }
+    const feed = await this.fetchFeedForAccount(accountId, 50)
+    const found = feed.find((row) => row.id === postId)
+    return found ? toServicePost(found, agentId, this.runtime) : null
+  }
+
   async fetchDirectMessagesForAccount(
     accountId: string | undefined,
     params?: { participantId?: string; limit?: number },
@@ -809,11 +1049,13 @@ export class XService extends Service {
       .filter((event) => !params?.participantId || event.sender_id === params.participantId)
       .map((event) => {
         const createdAt = Date.parse(event.created_at ?? "")
+        const rawSender = event.sender_id ?? "unknown"
+        const rawConversation = event.dm_conversation_id ?? rawSender
         return {
-          id: (this.runtime ? createUniqueUuid(this.runtime, `x-dm:${id}:${event.id}`) : event.id) as UUID,
+          id: deriveStableUuid(this.runtime, `x-dm:${id}:${event.id}`),
           agentId,
-          entityId: (event.sender_id ?? "unknown") as UUID,
-          roomId: (event.dm_conversation_id ?? event.sender_id ?? "dm") as UUID,
+          entityId: deriveStableUuid(this.runtime, `x-user:${id}:${rawSender}`),
+          roomId: deriveStableUuid(this.runtime, `x-dm-room:${id}:${rawConversation}`),
           createdAt: Number.isFinite(createdAt) ? createdAt : Date.now(),
           content: { text: event.text ?? "", source: "twitter" },
           metadata: {
@@ -854,10 +1096,10 @@ export class XService extends Service {
         }
       },
       deletePost: async (postId: string) => this.deletePostForAccount(undefined, postId),
-      getPost: async () => null,
+      getPost: async (postId: string) => this.getPostForAccount(undefined, postId),
       getPosts: async (options: GetPostsOptions): Promise<Post[]> => {
         const rows = await this.fetchFeedForAccount(undefined, options.limit ?? 20)
-        return rows.map((row) => toServicePost(row, options.agentId, options.roomId))
+        return rows.map((row) => toServicePost(row, options.agentId, this.runtime, options.roomId))
       },
       likePost: async (postId: string) => this.likePostForAccount(undefined, postId),
       unlikePost: async (postId: string) => this.unlikePostForAccount(undefined, postId),
@@ -865,7 +1107,7 @@ export class XService extends Service {
       unrepost: async (postId: string) => this.unrepostForAccount(undefined, postId),
       getMentions: async (agentId: UUID, options?: Partial<GetPostsOptions>): Promise<Post[]> => {
         const rows = await this.getMentionsForAccount(undefined, options?.limit ?? 20)
-        return rows.map((row) => toServicePost(row, agentId, options?.roomId))
+        return rows.map((row) => toServicePost(row, agentId, this.runtime, options?.roomId))
       },
     }
   }
@@ -902,9 +1144,38 @@ export class XService extends Service {
           inReplyTo: options.replyToId,
         }
       },
-      deleteMessage: async (messageId: string) => this.deletePostForAccount(undefined, messageId),
-      getMessage: async () => null,
-      markAsRead: async () => undefined,
+      deleteMessage: async () => {
+        failTwitter(
+          TwitterErrorType.API,
+          "X API v2 does not support deleting direct messages.",
+          "X_DM_DELETE_UNSUPPORTED",
+        )
+      },
+      getMessage: async (messageId: string): Promise<Message | null> => {
+        const memories = await this.fetchDirectMessagesForAccount(undefined, { limit: 100 })
+        const match = memories.find((memory) => {
+          const full = (memory.metadata as Record<string, unknown> | undefined)?.messageIdFull
+          return String(full ?? "") === messageId || String(memory.id ?? "") === messageId
+        })
+        if (!match) return null
+        return {
+          id: String((match.metadata as Record<string, unknown> | undefined)?.messageIdFull ?? match.id),
+          agentId: (this.runtime?.agentId ?? "00000000-0000-0000-0000-000000000000") as UUID,
+          roomId: match.roomId,
+          userId: String(match.entityId),
+          username: "",
+          text: match.content.text ?? "",
+          type: MessageType.DIRECT_MESSAGE,
+          timestamp: match.createdAt ?? Date.now(),
+        }
+      },
+      markAsRead: async () => {
+        failTwitter(
+          TwitterErrorType.API,
+          "X API v2 does not expose direct-message read receipts.",
+          "X_DM_MARK_READ_UNSUPPORTED",
+        )
+      },
     }
   }
 }

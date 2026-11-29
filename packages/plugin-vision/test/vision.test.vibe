@@ -34,6 +34,8 @@ import {
   visionAction,
   visionPlugin,
   visionProvider,
+  wireComputerUseOcrBridge,
+  wireComputerUseSetOfMarksBridge,
 } from "../src/index.vibe"
 
 module visionTestImages {
@@ -352,5 +354,135 @@ describe("plugin-vision real E2E journeys", () => {
 
     await visionPlugin.dispose?.(runtime)
     registerOcrWithCoordsService(null)
+  })
+
+  it("mounts LocalRoute bridge routes, enforces mode/backpressure gating, clears cache on stop, and wires computeruse bridges", async () => {
+    expect(visionProvider.dynamic).toBe(true)
+    expect(visionProvider.cacheStable).toBe(false)
+    expect(visionProvider.cacheScope).toBe("turn")
+    expect(await visionPlugin.autoEnable?.shouldEnable?.({}, { features: { vision: true } })).toBe(true)
+    expect(await visionPlugin.autoEnable?.shouldEnable?.({}, { features: { vision: false } })).toBe(false)
+
+    const routes = visionPlugin.routes ?? []
+    expect(routes.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /api/vision/capture-requests",
+      "POST /api/vision/screen-frame",
+      "GET /api/vision/ocr-requests",
+      "POST /api/vision/ocr-result",
+    ])
+
+    const services = new Map<string, unknown>()
+    const visionService = new VisionService(undefined, { visionMode: VisionMode.SCREEN })
+    const screenBridge = new ScreenCaptureBridgeService()
+    const ocrBridge = new OcrBridgeService()
+    services.set(VisionServiceType.VISION, visionService)
+    services.set(SCREEN_CAPTURE_BRIDGE_SERVICE_TYPE, screenBridge)
+    services.set(OCR_BRIDGE_SERVICE_TYPE, ocrBridge)
+    const runtime = {
+      ...makeRuntime(services, { ELIZA_ADMIN_ENTITY_ID: OWNER_ID }),
+      useModel: () => Promise.resolve("Editor shows the Find submit button control."),
+    } as unknown as IAgentRuntime
+
+    await visionPlugin.init?.({}, runtime)
+    const pngBytes = await createSolidPng(40, 30, 80, 120, 160)
+    const pngBase64 = encodeBase64(pngBytes)
+
+    const pending = screenBridge.requestFrame(0)
+    const getCaptureReq = routes.find((r) => r.path === "/api/vision/capture-requests")!
+    const capReqRes = await getCaptureReq.handler({
+      parameters: new Map(),
+      query: new Map(),
+      headers: new Map(),
+      signal: new AbortController().signal,
+      body: undefined,
+    })
+    expect(capReqRes.status).toBe(200)
+    const reqId = ((capReqRes.body as { requests: Array<{ requestId: string }> }).requests[0]?.requestId) ?? ""
+    expect(reqId.length).toBeGreaterThan(0)
+
+    const postFrame = routes.find((r) => r.path === "/api/vision/screen-frame")!
+    const postRes = await postFrame.handler({
+      parameters: new Map(),
+      query: new Map(),
+      headers: new Map(),
+      signal: new AbortController().signal,
+      body: { requestId: reqId, base64: pngBase64, format: "png", width: 40, height: 30 },
+    })
+    expect(postRes.status).toBe(200)
+    const receivedFrame = await pending
+    expect(receivedFrame?.width).toBe(40)
+
+    visionService.setScreenAvailability(true, false)
+    visionService.recordCapturedFrame({
+      source: "ScreenSource",
+      purpose: "DescribeScene",
+      includeImage: true,
+      bytes: pngBytes,
+      width: 40,
+      height: 30,
+      description: "Editor window with submit button",
+    })
+
+    const ownerMsg = makeMessage(OWNER_ID, "describe screen")
+    await expect(
+      visionAction.handler(runtime, ownerMsg, undefined, {
+        parameters: { op: "capture" },
+      }),
+    ).rejects.toThrow()
+    expect(await visionService.captureImage()).toBeNull()
+
+    visionService.setVisionMode(VisionMode.CAMERA)
+    await expect(
+      visionAction.handler(runtime, ownerMsg, undefined, {
+        parameters: { op: "get_screen" },
+      }),
+    ).rejects.toThrow()
+
+    visionService.setVisionMode(VisionMode.SCREEN)
+    const describeCustom = await visionAction.handler(runtime, ownerMsg, undefined, {
+      parameters: { op: "describe", source: "screen", prompt: "Find submit button", includeImage: true },
+    })
+    expect(describeCustom?.success).toBe(true)
+    expect(describeCustom?.text).toContain("submit button")
+
+    visionService.getBackpressureController().setPressure("critical")
+    await expect(
+      visionAction.handler(runtime, ownerMsg, undefined, {
+        parameters: { op: "describe", source: "screen" },
+      }),
+    ).rejects.toThrow()
+    visionService.getBackpressureController().setPressure("normal")
+
+    visionService.setVisionMode(VisionMode.OFF)
+    await expect(
+      visionAction.handler(runtime, ownerMsg, undefined, {
+        parameters: { op: "describe", source: "screen" },
+      }),
+    ).rejects.toThrow()
+
+    visionService.setVisionMode(VisionMode.BOTH)
+    visionService.setCameraInfo({ id: "0", name: "TestCam", connected: true })
+    visionService.recordCapturedFrame({
+      source: "CameraSource",
+      purpose: "CameraStill",
+      includeImage: true,
+      bytes: pngBytes,
+      width: 40,
+      height: 30,
+    })
+    expect(await visionService.captureImage()).not.toBeNull()
+    await visionService.stop()
+    expect(await visionService.captureImage()).toBeNull()
+    expect(await visionService.getScreenCapture()).toBeNull()
+    expect(await visionService.getSceneDescription()).toBeNull()
+
+    let registeredOcr: unknown = null
+    let registeredSom: unknown = null
+    expect(wireComputerUseOcrBridge((bridge) => { registeredOcr = bridge })).toBe(true)
+    expect(wireComputerUseSetOfMarksBridge((provider) => { registeredSom = provider })).toBe(true)
+    expect(registeredOcr).not.toBeNull()
+    expect(registeredSom).not.toBeNull()
+
+    await visionPlugin.dispose?.(runtime)
   })
 })

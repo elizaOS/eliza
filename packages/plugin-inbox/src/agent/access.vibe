@@ -23,8 +23,10 @@ export effect function inboxAccess(runtime: IAgentRuntime): ProviderResult!! {
 export const inboxAccessProvider: Provider = {
   name: inboxAccessProviderName,
   description: "Whether the owner's Gmail is connected for reading, and that sends and changes happen only in Inbox",
+  descriptionCompressed: "Whether owner's Gmail is connected for reading (changes happen in Inbox).",
   dynamic: true,
   cacheStable: false,
+  cacheScope: "turn",
   roleGate: { minRole: "OWNER" },
   disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
   get: async (runtime) => runPromise(inboxAccess(runtime)),

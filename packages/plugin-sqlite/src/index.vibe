@@ -1,5 +1,5 @@
 // spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"
-export { BackupPublicationSession } from "./backup-publication.vibe"
+export { BackupPublicationSession, executeAtomicBackup } from "./backup-publication.vibe"
 export {
   dataContainsFilter,
   INMEMORY_FILTER_UNBOUNDED,
@@ -14,10 +14,12 @@ export {
   assertSupportedRuntime,
   nativeSQLiteDriver,
   openSqlite,
+  portableSQLiteDriver,
   SQLiteCollection,
   SqliteFailure,
   SQLiteStorage,
   SQLiteStorageBase,
+  wrapDatabaseSync,
 } from "./storage.vibe"
 export {
   COLLECTIONS,

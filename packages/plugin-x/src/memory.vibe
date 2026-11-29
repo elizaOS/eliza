@@ -390,9 +390,11 @@ function renderIdentityText(profile: TwitterProfile): string {
 export const xIdentityProvider: Provider = {
   name: "TWITTER_IDENTITY",
   description: "The agent's own X (Twitter) identity: username, screen name, bio, and nicknames.",
+  descriptionCompressed: "Agent's connected X (Twitter) username, screen name, and bio.",
   position: -10,
   dynamic: true,
   cacheStable: false,
+  cacheScope: "turn",
   get: async (runtime: IAgentRuntime, _message: Memory, _state: State): Promise<ProviderResult> => {
     const service = resolveXServiceLike(runtime)
     const profile = service?.refreshActiveProfile ? await service.refreshActiveProfile() : null

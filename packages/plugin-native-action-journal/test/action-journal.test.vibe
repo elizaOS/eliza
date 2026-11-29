@@ -1,16 +1,41 @@
 // spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"
 import { assert, describe, it } from "@effect/vitest"
 import {
+  ManagedActionJournal,
+  createActionJournalClient,
   createActionJournalMachineHandle,
+  createDeferredDeletions,
   isJournalEntry,
   nextStep,
+  registerActionJournal,
   type ActionJournalEntry,
 } from "../src/index.vibe"
+
+module node {
+  export function captureThrow(fn: () => unknown): unknown {
+    try {
+      fn()
+      return undefined
+    } catch (error) {
+      return error
+    }
+  }
+
+  export async function captureRejection(fn: () => Promise<unknown>): Promise<unknown> {
+    try {
+      await fn()
+      return undefined
+    } catch (error) {
+      return error
+    }
+  }
+}
+import { captureRejection, captureThrow } from node
 
 const HEX64 = "a".repeat(64)
 
 describe("Native action journal (spec/nativeActionJournal/index.md, \"Story: Resume an approved operation after the device restarts\")", () => {
-  it("Validates journal entries, computes recovery next steps, and preserves terminal immutability (spec/nativeActionJournal/index.md, \"Only a reservation starts applying and a terminal receipt cannot change\")", async () => {
+  it("Validates journal entries, fails closed on corrupt entries or web host, and preserves terminal immutability (spec/nativeActionJournal/index.md, \"Only a reservation starts applying and a terminal receipt cannot change\")", async () => {
     const reserved: ActionJournalEntry = {
       scope: HEX64,
       proposalId: "prop_1",
@@ -34,6 +59,20 @@ describe("Native action journal (spec/nativeActionJournal/index.md, \"Story: Res
       summary: "deleted",
       finishedAt: 1020,
     }
+    const failed: ActionJournalEntry = {
+      ...reserved,
+      phase: "terminal",
+      status: "failed",
+      summary: "provider rejected",
+      finishedAt: 1025,
+    }
+    const cancelled: ActionJournalEntry = {
+      ...reserved,
+      phase: "terminal",
+      status: "cancelled",
+      summary: "owner cancelled",
+      finishedAt: 1026,
+    }
     const unknown: ActionJournalEntry = {
       ...reserved,
       phase: "terminal",
@@ -44,21 +83,51 @@ describe("Native action journal (spec/nativeActionJournal/index.md, \"Story: Res
     assert.strictEqual(isJournalEntry(reserved), true)
     assert.strictEqual(isJournalEntry(applying), true)
     assert.strictEqual(isJournalEntry(succeeded), true)
+    assert.strictEqual(isJournalEntry(failed), true)
+    assert.strictEqual(isJournalEntry(cancelled), true)
+    assert.strictEqual(isJournalEntry(unknown), true)
     assert.strictEqual(isJournalEntry({ ...reserved, scope: "short" }), false)
     assert.strictEqual(isJournalEntry({ ...succeeded, attemptId: undefined }), false)
+    assert.strictEqual(isJournalEntry(null), false)
+    assert.strictEqual(isJournalEntry([]), false)
+
     assert.deepStrictEqual(nextStep(reserved), { kind: "dispatch" })
     assert.deepStrictEqual(nextStep(applying), { kind: "reconcile", since: 1010 })
     assert.deepStrictEqual(nextStep(unknown), { kind: "reconcile", since: 1030 })
     assert.strictEqual(nextStep(succeeded).kind, "settled")
+    assert.strictEqual(nextStep(failed).kind, "settled")
+    assert.strictEqual(nextStep(cancelled).kind, "settled")
+    assert.isDefined(captureThrow(() => nextStep({ ...reserved, phase: "corrupt" } as unknown as ActionJournalEntry)))
+
+    assert.isDefined(captureThrow(() => registerActionJournal("")))
+    assert.isDefined(captureThrow(() => registerActionJournal("123Bad")))
+    assert.isDefined(captureThrow(() => registerActionJournal("bad-name")))
+    const webPlugin = registerActionJournal("ElizaActionJournal")
+    assert.isDefined(await captureRejection(() => webPlugin.list({ scope: HEX64 })))
+    assert.isDefined(await captureRejection(() => webPlugin.get({ scope: HEX64, proposalId: "prop_1" })))
+    assert.isDefined(await captureRejection(() => webPlugin.pending()))
+
+    const client = createActionJournalClient(webPlugin)
+    assert.isDefined(await captureRejection(() => client.list(HEX64 as never)))
+    const deletions = createDeferredDeletions(webPlugin)
+    assert.isDefined(await captureRejection(() => deletions.pending()))
+
+    const managed = new ManagedActionJournal()
+    const held = { ownerScope: "owner", proposalId: "p1", operationId: "o1", operationHash: "h1", recordDigest: "r1" }
+    assert.isNull(managed.read("owner", "p1"))
+    assert.strictEqual(await managed.reserve(held), "accepted")
+    assert.isNotNull(managed.read("owner", "p1"))
+    assert.isNull(managed.read("other-owner", "p1"))
+    assert.strictEqual(await managed.markApplying("a1"), "accepted")
+    assert.strictEqual(await managed.finish({
+      reserved: held,
+      terminal: "JournalSucceeded",
+      summaryDigest: "s1",
+      resultDigest: "res1",
+    }), "accepted")
+    assert.strictEqual(await managed.markApplying("a2"), "refused")
 
     const handle = createActionJournalMachineHandle()
-    const held = { ownerScope: "owner", proposalId: "p1", operationId: "o1", operationHash: "h1", recordDigest: "r1" }
     assert.strictEqual(await handle.dispatch({ type: "reserve", held }), "accepted")
-    assert.strictEqual(await handle.dispatch({ type: "markApplying", attemptId: "a1" }), "accepted")
-    assert.strictEqual(await handle.dispatch({
-      type: "finish",
-      receipt: { reserved: held, terminal: "JournalSucceeded", summaryDigest: "s1", resultDigest: "res1" },
-    }), "accepted")
-    assert.strictEqual(await handle.dispatch({ type: "markApplying", attemptId: "a2" }), "refused")
   })
 })

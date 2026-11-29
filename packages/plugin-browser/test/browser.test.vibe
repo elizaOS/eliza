@@ -943,8 +943,26 @@ it.effect(`Manage browser workspace service, provider, strict action, waitForUrl
   const unauthRoute = handleBrowserWorkspaceRoute(service, { method: "GET", pathname: "/api/browser-workspace/tabs", isOwner: false })
   const statusRoute = handleBrowserWorkspaceRoute(service, { method: "GET", pathname: "/api/browser-workspace/status", isOwner: true })
   const openRoute = handleBrowserWorkspaceRoute(service, { method: "POST", pathname: "/api/browser-workspace/open", isOwner: true, body: { url: "https://example.org/a", title: "A" } })
-  const cmdOk = handleBrowserWorkspaceRoute(service, { method: "POST", pathname: "/api/browser-workspace/command", isOwner: true, body: { steps: [{ op: "click" }, { op: "read" }] } })
-  const cmdTooMany = handleBrowserWorkspaceRoute(service, { method: "POST", pathname: "/api/browser-workspace/command", isOwner: true, body: { steps: Array.from({ length: 300 }, () => ({ op: "click" })) } })
+  const ssrfImds = handleBrowserWorkspaceRoute(service, { method: "POST", pathname: "/api/browser-workspace/open", isOwner: true, body: { url: "http://169.254.169.254/latest/meta-data/" } })
+  const ssrfLoopback = handleBrowserWorkspaceRoute(service, { method: "POST", pathname: "/api/browser-workspace/open", isOwner: true, body: { url: "http://127.0.0.1:8080/" } })
+  const ssrfUserinfo = handleBrowserWorkspaceRoute(service, { method: "POST", pathname: "/api/browser-workspace/open", isOwner: true, body: { url: "https://user:pass@example.org/" } })
+  const cmdOk = handleBrowserWorkspaceRoute(service, {
+    method: "POST",
+    pathname: "/api/browser-workspace/command",
+    isOwner: true,
+    body: {
+      steps: [
+        { subaction: "navigate", url: "https://example.org/b" },
+        { subaction: "back" },
+        { subaction: "forward" },
+        { subaction: "fill", selector: "#email", value: "owner@example.org" },
+        { subaction: "click", selector: "#submit" },
+        { subaction: "snapshot" },
+      ],
+    },
+  })
+  const cmdTooMany = handleBrowserWorkspaceRoute(service, { method: "POST", pathname: "/api/browser-workspace/command", isOwner: true, body: { steps: Array.from({ length: 300 }, () => ({ subaction: "click", selector: "#x" })) } })
+  const nativePair = handleBrowserWorkspaceRoute(service, { method: "POST", pathname: "/api/browser-workspace/native-device/pair", isOwner: true, body: { revision: 1 } })
   const routeMissing = handleBrowserWorkspaceRoute(service, { method: "GET", pathname: "/api/browser-workspace/unknown", isOwner: true })
   const pluginStatusRoute = browserPlugin.routes.find((r) => r.path === "/api/browser-workspace/status")?.handler(runtime, { pathname: "/api/browser-workspace/status", isOwner: true })
   const closeTab = try promise(() => browserWorkspaceAction.handler(runtime, turn(browserTab), undefined, {
@@ -955,11 +973,15 @@ it.effect(`Manage browser workspace service, provider, strict action, waitForUrl
   try promise(() => Promise.resolve(browserPlugin.dispose?.(runtime)))
 
   try Effect.try(() => {
-    const paramNames = (browserWorkspaceAction.parameters ?? []).map((p) => p.name)
-    assert.deepStrictEqual(paramNames, [...paramNames].toSorted())
-    assert.isTrue(browserWorkspaceAction.toolSchemaStrict)
-    assert.isTrue(browserWorkspaceAction.cacheStable)
-    assert.isDefined(browserWorkspaceAction.descriptionCompressed)
+    for (const action of browserPlugin.actions ?? []) {
+      const pNames = (action.parameters ?? []).map((p) => p.name)
+      assert.deepStrictEqual(pNames, [...pNames].toSorted(), `${action.name} parameters must be ASCII-sorted`)
+      assert.isTrue(action.toolSchemaStrict, `${action.name} must set toolSchemaStrict`)
+      assert.isTrue(action.cacheStable, `${action.name} must set cacheStable`)
+      assert.isDefined(action.descriptionCompressed, `${action.name} must set descriptionCompressed`)
+      assert.isFunction(action.summarize, `${action.name} must set summarize`)
+    }
+    assert.isTrue(browserWorkspaceProvider.dynamic === true)
     assert.strictEqual(browserWorkspaceAction.summarize?.(opened, { action: "open" }), "BROWSER_WORKSPACE(open): ok")
     assert.isTrue(validateToolArgs(browserWorkspaceAction, { action: "list" }).valid)
     assert.isFalse(validateToolArgs(browserWorkspaceAction, { action: "bogus" }).valid)
@@ -980,10 +1002,15 @@ it.effect(`Manage browser workspace service, provider, strict action, waitForUrl
     assert.strictEqual(unauthRoute.status, 403)
     assert.strictEqual(statusRoute.status, 200)
     assert.strictEqual(openRoute.status, 201)
+    assert.strictEqual(ssrfImds.status, 400)
+    assert.strictEqual(ssrfLoopback.status, 400)
+    assert.strictEqual(ssrfUserinfo.status, 400)
     assert.strictEqual(cmdOk.status, 200)
+    assert.strictEqual((cmdOk.body as { readonly commandCount: number }).commandCount, 6)
     assert.strictEqual(cmdTooMany.status, 400)
+    assert.strictEqual(nativePair.status, 200)
     assert.strictEqual(routeMissing.status, 404)
-    assert.strictEqual(browserPlugin.routes.length, 9)
+    assert.strictEqual(browserPlugin.routes.length, 12)
     assert.strictEqual(pluginStatusRoute?.status, 200)
     assert.isTrue(closeTab.success)
     assert.deepStrictEqual([shouldEnableTrue, shouldEnableFalse], [true, false])

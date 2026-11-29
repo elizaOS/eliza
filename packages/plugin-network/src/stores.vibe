@@ -45,7 +45,7 @@ import {
 } from "./types.vibe"
 
 module node {
-  import { createHash, createHmac } from "node:crypto"
+  import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 
   export function sha256HexSync(body: string): string {
     return createHash("sha256").update(body).digest("hex")
@@ -53,6 +53,12 @@ module node {
 
   export function hmacSha256HexSync(secret: string, canonical: string): string {
     return createHmac("sha256", secret).update(canonical).digest("hex")
+  }
+
+  export function timingSafeEqualUtf8(left: string, right: string): boolean {
+    const a = Buffer.from(left, "utf8")
+    const b = Buffer.from(right, "utf8")
+    return a.length === b.length && timingSafeEqual(a, b)
   }
 
   export async function boundedJsonPost(input: {
@@ -83,7 +89,7 @@ module node {
   }
 }
 
-import { boundedJsonPost, hmacSha256HexSync, sha256HexSync } from node
+import { boundedJsonPost, hmacSha256HexSync, sha256HexSync, timingSafeEqualUtf8 } from node
 
 export async function svcCanonical(
   method: string,
@@ -138,12 +144,7 @@ export async function svcVerify(
   const now = req.nowS ?? Math.floor(Date.now() / 1000)
   if (Math.abs(now - ts) > SVC_MAX_SKEW_S) return { ok: false, reason: "stale" }
   const want = hmacSha256HexSync(secret, await svcCanonical(req.method, req.path, ts, id, req.body))
-  if (want.length !== sig.length) return { ok: false, reason: "bad_signature" }
-  let diff = 0
-  for (let i = 0; i < want.length; i += 1) {
-    diff |= want.charCodeAt(i) ^ sig.charCodeAt(i)
-  }
-  return diff === 0 ? { ok: true, id } : { ok: false, reason: "bad_signature" }
+  return timingSafeEqualUtf8(want, sig) ? { ok: true, id } : { ok: false, reason: "bad_signature" }
 }
 
 const NETWORK_APPS = new Set<string>(NETWORK_APP_IDS)

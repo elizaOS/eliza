@@ -30,7 +30,7 @@ export error ReviewResultRefused { type: string; reason: string }
 export effect function foregroundReviewResult(operation: ForegroundReviewOperation, value: unknown, claimKey: string, capabilities?: readonly string[]) {
   const checked = readOperation(operation)
   if (checked === undefined) throw new ReviewResultRefused({ type: operation.type, reason: "The operation is not well formed" })
-  const verdict = receiptOutcome(checked, { outcome: "applied", result: value }, claimKey)
+  const verdict = receiptOutcome(checked, { outcome: "applied", operationId: claimKey, result: value }, claimKey)
   if (verdict.kind === "refused") throw new ReviewResultRefused({ type: operation.type, reason: "The result does not bind to the reviewed operation" })
   const result = verdict.result
   const chosen = typeof result === "object" && result !== null && "basis" in result && result.basis === "owner-chosen" && "operation" in result ? result.operation : undefined

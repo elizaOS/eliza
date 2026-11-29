@@ -11,7 +11,7 @@ import type {
 const WEB_UNSUPPORTED_REASON = "BGTaskScheduler is iOS-only; web has no background wake path."
 
 export class ElizaTasksWeb implements ElizaTasksPlugin {
-  private readonly wakeListeners: Array<(event: ElizaTasksWakeEvent) => void> = []
+  private readonly wakeListeners = new Set<(event: ElizaTasksWakeEvent) => void>()
 
   scheduleNext(_options?: ElizaTasksScheduleOptions): Promise<ElizaTasksScheduleResult> {
     return Promise.resolve({
@@ -38,20 +38,21 @@ export class ElizaTasksWeb implements ElizaTasksPlugin {
     return Promise.resolve({ cancelled: false })
   }
 
-  async addListener(
+  addListener(
     _eventName: "wake",
     listenerFunc: (event: ElizaTasksWakeEvent) => void,
   ): Promise<PluginListenerHandle> {
-    this.wakeListeners.push(listenerFunc)
-    return {
-      remove: async () => {
-        const index = this.wakeListeners.indexOf(listenerFunc)
-        if (index >= 0) this.wakeListeners.splice(index, 1)
+    this.wakeListeners.add(listenerFunc)
+    return Promise.resolve({
+      remove: () => {
+        this.wakeListeners.delete(listenerFunc)
+        return Promise.resolve()
       },
-    }
+    })
   }
 
-  async removeAllListeners(): Promise<void> {
-    this.wakeListeners.length = 0
+  removeAllListeners(): Promise<void> {
+    this.wakeListeners.clear()
+    return Promise.resolve()
   }
 }

@@ -15,6 +15,9 @@ import {
 
 module node {
   import { randomUUID } from "node:crypto"
+  import fs from "node:fs"
+  import os from "node:os"
+  import path from "node:path"
   import { DatabaseSync } from "node:sqlite"
 
   export interface SqliteStatement {
@@ -39,15 +42,19 @@ module node {
 
   export type HttpFetchLike = (
     input: string,
-    init?: { readonly headers?: Record<string, string> },
+    init?: { readonly headers?: Record<string, string>; readonly redirect?: "error"; readonly signal?: AbortSignal },
   ) => Promise<HttpFetchResponse>
 
   /** @throws {never} */
   export function defaultHttpFetch(
     input: string,
-    init?: { readonly headers?: Record<string, string> },
+    init?: { readonly headers?: Record<string, string>; readonly redirect?: "error"; readonly signal?: AbortSignal },
   ): Promise<HttpFetchResponse> {
-    return globalThis.fetch(input, init)
+    return globalThis.fetch(input, {
+      ...init,
+      redirect: "error",
+      signal: init?.signal ?? AbortSignal.timeout(15_000),
+    })
   }
 
   /** @throws {never} */
@@ -56,43 +63,56 @@ module node {
   }
 
   /** @throws {never} */
+  export function resolveDefaultMeetingsDbPath(getSetting?: (key: string) => unknown): string {
+    const readStr = (key: string): string | undefined => {
+      const fromRuntime = getSetting?.(key)
+      if (typeof fromRuntime === "string" && fromRuntime.trim().length > 0) return fromRuntime.trim()
+      const fromEnv = process.env[key]
+      return typeof fromEnv === "string" && fromEnv.trim().length > 0 ? fromEnv.trim() : undefined
+    }
+    const explicit = readStr("MEETINGS_SQLITE_PATH")
+    if (explicit) return explicit
+    const dataDir = readStr("ELIZA_DATA_DIR") ?? readStr("PGLITE_DATA_DIR") ?? path.join(os.homedir(), ".eliza", "data")
+    return path.join(dataDir, "meetings.sqlite")
+  }
+
   export function openMeetingsSqlite(dbPath: string): SqliteDatabase {
-    try {
-      const db = new DatabaseSync(dbPath) as unknown as Omit<SqliteDatabase, "openError">
-      db.exec(`
-        CREATE TABLE IF NOT EXISTS meeting_transcripts (
-          id TEXT PRIMARY KEY,
-          session_id TEXT NOT NULL,
-          owner_id TEXT NOT NULL,
-          title TEXT NOT NULL,
-          platform TEXT NOT NULL,
-          meeting_url TEXT NOT NULL,
-          native_meeting_id TEXT NOT NULL,
-          consent_state TEXT NOT NULL,
-          scope TEXT NOT NULL DEFAULT 'owner-private',
-          segments_json TEXT NOT NULL DEFAULT '[]',
-          participants_json TEXT NOT NULL DEFAULT '[]',
-          end_reason TEXT,
-          created_at TEXT NOT NULL,
-          finalized_at TEXT
-        );
-        CREATE INDEX IF NOT EXISTS idx_meeting_transcripts_owner
-          ON meeting_transcripts(owner_id, created_at DESC);
-      `)
-      return {
-        openError: null,
-        exec: (sql: string) => db.exec(sql),
-        prepare: (sql: string) => db.prepare(sql),
-        close: () => db.close(),
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      return {
-        openError: message,
-        exec: () => {},
-        prepare: () => ({ all: () => [], get: () => undefined, run: () => ({ changes: 0 }) }),
-        close: () => {},
-      }
+    if (dbPath !== ":memory:") {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+    }
+    const db = new DatabaseSync(dbPath)
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS meeting_transcripts (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        meeting_url TEXT NOT NULL,
+        native_meeting_id TEXT NOT NULL,
+        consent_state TEXT NOT NULL,
+        scope TEXT NOT NULL DEFAULT 'owner-private',
+        segments_json TEXT NOT NULL DEFAULT '[]',
+        participants_json TEXT NOT NULL DEFAULT '[]',
+        end_reason TEXT,
+        created_at TEXT NOT NULL,
+        finalized_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_meeting_transcripts_owner
+        ON meeting_transcripts(owner_id, created_at DESC);
+    `)
+    return {
+      openError: null,
+      exec: (sql: string) => db.exec(sql),
+      prepare: (sql: string) => {
+        const stmt = db.prepare(sql)
+        return {
+          all: (...params: unknown[]) => stmt.all(...(params as Parameters<typeof stmt.all>)),
+          get: (...params: unknown[]) => stmt.get(...(params as Parameters<typeof stmt.get>)),
+          run: (...params: unknown[]) => stmt.run(...(params as Parameters<typeof stmt.run>)),
+        }
+      },
+      close: () => db.close(),
     }
   }
 }
@@ -100,12 +120,13 @@ import {
   defaultHttpFetch,
   generateId,
   openMeetingsSqlite,
+  resolveDefaultMeetingsDbPath,
   type HttpFetchLike,
   type HttpFetchResponse,
   type SqliteDatabase,
 } from node
 
-export { defaultHttpFetch, type HttpFetchLike, type HttpFetchResponse }
+export { defaultHttpFetch, resolveDefaultMeetingsDbPath, type HttpFetchLike, type HttpFetchResponse }
 
 export const TRANSCRIPTS_TABLE = "meeting_transcripts" as const
 
@@ -330,10 +351,25 @@ export function formatTranscriptPlainText(transcript: TranscriptRecord, maxSegme
   return slice.map((seg) => `[${seg.seq}] ${seg.speaker}: ${seg.words}`).join("\n")
 }
 
+function isTrustedZoomUrl(rawUrl: string, trustedBaseOrigin?: string): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    return false
+  }
+  if (parsed.username !== "" || parsed.password !== "") return false
+  if (trustedBaseOrigin && parsed.origin === trustedBaseOrigin) return true
+  if (parsed.protocol !== "https:") return false
+  const host = parsed.hostname.toLowerCase()
+  return host === "zoom.us" || host.endsWith(".zoom.us")
+}
+
 export async function importZoomCloudMeeting(
   input: ZoomCloudImportInput,
   writer: MeetingTranscriptWriter,
   fetchImpl: HttpFetchLike = defaultHttpFetch,
+  options: { readonly allowCustomBaseUrl?: boolean } = {},
 ): Promise<ZoomCloudImportResult> {
   const meetingId = input.meetingId.trim()
   const token = input.accessToken.trim()
@@ -341,8 +377,25 @@ export async function importZoomCloudMeeting(
     throw new ZoomCloudImportError({ code: "invalid_request", message: "meetingId and accessToken are required" })
   }
   const baseUrl = (input.baseUrl ?? "https://api.zoom.us/v2").replace(/\/+$/, "")
+  let parsedBase: URL
+  try {
+    parsedBase = new URL(baseUrl)
+  } catch {
+    throw new ZoomCloudImportError({ code: "invalid_request", message: "Zoom API baseUrl is invalid", status: 400 })
+  }
+  if (!options.allowCustomBaseUrl && !isTrustedZoomUrl(baseUrl)) {
+    throw new ZoomCloudImportError({
+      code: "invalid_request",
+      message: "Zoom cloud import requires an HTTPS zoom.us endpoint",
+      status: 400,
+    })
+  }
+  const trustedOrigin = options.allowCustomBaseUrl ? parsedBase.origin : undefined
   const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" }
-  const meetingResp = await fetchImpl(`${baseUrl}/meetings/${encodeURIComponent(meetingId)}`, { headers })
+  const meetingResp = await fetchImpl(`${baseUrl}/meetings/${encodeURIComponent(meetingId)}`, {
+    headers,
+    redirect: "error",
+  })
   if (meetingResp.status === 401) {
     throw new ZoomCloudImportError({ code: "revoked_access", message: "Zoom access token revoked", status: 401 })
   }
@@ -358,7 +411,10 @@ export async function importZoomCloudMeeting(
   const meetingJson = (await meetingResp.json()) as { topic?: string; join_url?: string }
   const warnings: string[] = []
   let segments: TranscriptSegment[] = []
-  const recResp = await fetchImpl(`${baseUrl}/meetings/${encodeURIComponent(meetingId)}/recordings`, { headers })
+  const recResp = await fetchImpl(`${baseUrl}/meetings/${encodeURIComponent(meetingId)}/recordings`, {
+    headers,
+    redirect: "error",
+  })
   if (recResp.ok) {
     const recJson = (await recResp.json()) as {
       recording_files?: Array<{ file_type?: string; download_url?: string }>
@@ -367,7 +423,14 @@ export async function importZoomCloudMeeting(
       (f) => f.file_type === "TRANSCRIPT" && typeof f.download_url === "string",
     )
     if (vttFile?.download_url) {
-      const vttResp = await fetchImpl(vttFile.download_url, { headers })
+      if (!isTrustedZoomUrl(vttFile.download_url, trustedOrigin)) {
+        throw new ZoomCloudImportError({
+          code: "invalid_request",
+          message: "Refused untrusted Zoom transcript download_url",
+          status: 400,
+        })
+      }
+      const vttResp = await fetchImpl(vttFile.download_url, { headers, redirect: "error" })
       if (vttResp.ok) {
         const vttText = await vttResp.text()
         const maxBytes = input.maxBytes ?? 8 * 1024 * 1024

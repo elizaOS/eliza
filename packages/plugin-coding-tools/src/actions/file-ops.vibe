@@ -694,7 +694,7 @@ export async function writeFileHandler(runtime: IAgentRuntime, message: Memory, 
 
   const committed = await commitAtomicFile(resolved, content, "write")
   if (!committed.ok) return committed.result
-  const meta = await fileState.recordWrite(conversationId, resolved, "write")
+  const meta = await fileState.recordWrite(conversationId, resolved, exists ? "write" : "create")
   const text = `Wrote ${committed.bytes} bytes to ${resolved}`
   const summary: ProviderDataRecord = { path: resolved, bytes: committed.bytes, revision: meta.revision }
   return fileMutationResult({ receipt: committed.receipt, text, content, data: summary, promptData: summary, callback })
@@ -954,8 +954,22 @@ function devicePathParts(targetPath: string): { readonly dir: string; readonly n
   return at < 0 ? { dir: ".", name: trimmed } : { dir: at === 0 ? "/" : trimmed.slice(0, at), name: trimmed.slice(at + 1) }
 }
 
+function isDeviceFilesystemBridge(value: unknown): value is DeviceFilesystemBridgeLike {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "read" in value &&
+    typeof value.read === "function" &&
+    "write" in value &&
+    typeof value.write === "function" &&
+    "list" in value &&
+    typeof value.list === "function"
+  )
+}
+
 async function deviceFileHandler(operation: string, runtime: IAgentRuntime, message: Memory, options: unknown): Promise<ActionResult> {
-  const bridge = runtime.getService("device_filesystem") as unknown as DeviceFilesystemBridgeLike | null
+  const rawBridge: unknown = runtime.getService("device_filesystem")
+  const bridge = isDeviceFilesystemBridge(rawBridge) ? rawBridge : null
   if (!bridge) return failureToActionResult({ reason: "disabled", message: "device_filesystem service unavailable" })
   const conversationId = conversationIdOf(message)
   if (!conversationId) return failureToActionResult({ reason: "missing_param", message: "no roomId" })

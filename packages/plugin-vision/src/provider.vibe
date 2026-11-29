@@ -13,7 +13,7 @@ export const visionProvider: Provider = {
   contextGate: { anyOf: ["media", "browser"] },
   cacheStable: false,
   cacheScope: "turn",
-  dynamic: false,
+  dynamic: true,
   get: async (
     runtime: IAgentRuntime,
     _message: Memory,

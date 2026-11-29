@@ -1,0 +1,86 @@
+// spec/os/build/androidHost.md, "Story: Generate my app's Android host from data"
+export type IosModuleName =
+  | "agent"
+  | "browser-surface"
+  | "bun-runtime"
+  | "calendar"
+  | "camera"
+  | "network-policy"
+  | "secure-store"
+
+export interface IosModuleDescriptor {
+  readonly module: IosModuleName
+  readonly podspecs: readonly string[]
+  readonly swiftPackage?: string
+}
+
+export const IOS_MODULES: readonly IosModuleDescriptor[] = [
+  { module: "agent", podspecs: ["ElizaosCapacitorAgent.podspec"] },
+  { module: "browser-surface", podspecs: ["ElizaosCapacitorBrowserSurface.podspec"], swiftPackage: "Package.swift" },
+  { module: "bun-runtime", podspecs: ["ElizaBunEngine.podspec", "ElizaosCapacitorBunRuntime.podspec"] },
+  { module: "calendar", podspecs: ["ElizaosCapacitorCalendar.podspec"] },
+  { module: "camera", podspecs: ["ElizaosCapacitorCamera.podspec"] },
+  { module: "network-policy", podspecs: ["ElizaosCapacitorNetworkPolicy.podspec"] },
+  { module: "secure-store", podspecs: ["ElizaosCapacitorSecureStore.podspec"] },
+]
+
+export interface ResolvedIosModule {
+  readonly module: IosModuleName
+  readonly directory: string
+  readonly podspecPaths: readonly string[]
+  readonly swiftPackagePath?: string
+}
+
+export error IosModuleManifestMissing { module: IosModuleName; missingPath: string }
+
+module node {
+  import { existsSync } from "node:fs"
+  import path from "node:path"
+
+  /** @throws {never} */
+  export function resolveExisting(root: string, relativePath: string): { readonly path: string; readonly exists: boolean } {
+    const full = path.join(root, relativePath)
+    return { path: full, exists: existsSync(full) }
+  }
+}
+import { resolveExisting } from node
+
+export effect function resolveIosModules(
+  osRoot: string,
+  selected: readonly IosModuleName[] = IOS_MODULES.map((entry) => entry.module),
+): readonly ResolvedIosModule[]!IosModuleManifestMissing {
+  const result: ResolvedIosModule[] = []
+  for (const name of selected) {
+    const descriptor = IOS_MODULES.find((entry) => entry.module === name)
+    if (descriptor === undefined) {
+      throw new IosModuleManifestMissing({ module: name, missingPath: `ios/${name}` })
+    }
+    const dir = resolveExisting(osRoot, `ios/${descriptor.module}`)
+    if (!dir.exists) {
+      throw new IosModuleManifestMissing({ module: descriptor.module, missingPath: dir.path })
+    }
+    const podspecPaths: string[] = []
+    for (const podspec of descriptor.podspecs) {
+      const checked = resolveExisting(dir.path, podspec)
+      if (!checked.exists) {
+        throw new IosModuleManifestMissing({ module: descriptor.module, missingPath: checked.path })
+      }
+      podspecPaths.push(checked.path)
+    }
+    let swiftPackagePath: string | undefined
+    if (descriptor.swiftPackage !== undefined) {
+      const checked = resolveExisting(dir.path, descriptor.swiftPackage)
+      if (!checked.exists) {
+        throw new IosModuleManifestMissing({ module: descriptor.module, missingPath: checked.path })
+      }
+      swiftPackagePath = checked.path
+    }
+    result.push({
+      module: descriptor.module,
+      directory: dir.path,
+      podspecPaths,
+      ...(swiftPackagePath === undefined ? {} : { swiftPackagePath }),
+    })
+  }
+  return result
+}

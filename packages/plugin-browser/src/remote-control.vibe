@@ -1,0 +1,40 @@
+// spec/browser/remoteControl.md, "Story: Run a command on the paired device browser and report only a verified result"; spec/browser/remoteControl.md, "A command is sent once, under the current grant, and never replayed"; spec/browser/remoteControl.md, "Only a verified completed result is success"
+import {
+  Machine,
+  machine,
+  type Event,
+  type RemoteBrowser,
+  type RemoteStatus,
+} from "../gen/browser__remoteControl.effect.vibe"
+import { openMachineSession } from "./machine-session.vibe"
+
+export interface BrowserRemoteControlSession {
+  dispatch(event: Event): Promise<boolean>
+  pairDevice(revision: number): Promise<boolean>
+  revokeDevice(): Promise<boolean>
+  dispatchCommand(revision: number): Promise<boolean>
+  acknowledgeEnqueue(persisted: boolean): Promise<boolean>
+  recoverPendingEnqueue(): Promise<boolean>
+  observeStart(verified: boolean): Promise<boolean>
+  observeResult(input: {
+    readonly reported: RemoteStatus
+    readonly envelopeVerified: boolean
+    readonly httpOk: boolean
+    readonly bodyParsed: boolean
+  }): Promise<boolean>
+  snapshot(): Promise<RemoteBrowser>
+}
+
+export function createBrowserRemoteControlSession(): BrowserRemoteControlSession {
+  const session = openMachineSession(Effect.runSync(Effect.provide(Machine, machine())))
+  return {
+    ...session,
+    pairDevice: (revision) => session.dispatch({ type: "pairDevice", revision }),
+    revokeDevice: () => session.dispatch({ type: "revokeDevice" }),
+    dispatchCommand: (revision) => session.dispatch({ type: "dispatchCommand", revision }),
+    acknowledgeEnqueue: (persisted) => session.dispatch({ type: "acknowledgeEnqueue", persisted }),
+    recoverPendingEnqueue: () => session.dispatch({ type: "recoverPendingEnqueue" }),
+    observeStart: (verified) => session.dispatch({ type: "observeStart", verified }),
+    observeResult: (input) => session.dispatch({ type: "observeResult", ...input }),
+  }
+}

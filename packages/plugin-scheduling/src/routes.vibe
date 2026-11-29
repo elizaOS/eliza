@@ -60,16 +60,49 @@ export function requestBaseUrl(headers: Readonly<Record<string, string | readonl
   return `${proto}://${host}`
 }
 
+function firstHeaderValue(
+  headers: Readonly<Record<string, string | readonly string[] | undefined>>,
+  key: string,
+): string | null {
+  const raw = headers[key] ?? headers[key.toLowerCase()]
+  const first = Array.isArray(raw) ? raw[0] : raw
+  return typeof first === "string" && first.trim().length > 0 ? first.trim() : null
+}
+
 export interface SchedulingHttpRequest {
   readonly method: string
   readonly url: string
   readonly headers?: Readonly<Record<string, string | readonly string[] | undefined>>
   readonly body?: Record<string, unknown>
+  readonly ownerId?: string
+  readonly isTrustedLocal?: boolean
 }
 
 export interface SchedulingHttpResponse {
   readonly status: number
   readonly body: Record<string, unknown>
+}
+
+export interface SchedulingRouteResponse {
+  readonly status: (code: number) => { readonly json: (body: unknown) => void }
+}
+
+export interface SchedulingPluginRoute {
+  readonly type: "GET" | "POST" | "PATCH" | "DELETE"
+  readonly path: string
+  readonly rawPath: true
+  readonly handler: (
+    req: {
+      readonly method?: string
+      readonly url?: string
+      readonly headers?: Readonly<Record<string, string | readonly string[] | undefined>>
+      readonly body?: unknown
+      readonly ownerId?: string
+      readonly isTrustedLocal?: boolean
+    },
+    res: SchedulingRouteResponse,
+    runtime: IAgentRuntime,
+  ) => Promise<void>
 }
 
 export interface ScheduledTaskFireResponse {
@@ -102,7 +135,23 @@ function decodeSegment(raw: string): string {
   }
 }
 
-export function makeScheduledTasksRouteHandler(resolveRunner: () => Promise<ScheduledTaskRunner | null>) {
+function resolveAuthenticatedOwner(
+  req: SchedulingHttpRequest,
+  fallbackTrustedOwner?: string,
+): string | null {
+  if (typeof req.ownerId === "string" && req.ownerId.trim().length > 0) return req.ownerId.trim()
+  const headerOwner = firstHeaderValue(req.headers ?? {}, "x-eliza-owner-id")
+  if (headerOwner) return headerOwner
+  if (req.isTrustedLocal === true && fallbackTrustedOwner && fallbackTrustedOwner.trim().length > 0) {
+    return fallbackTrustedOwner.trim()
+  }
+  return null
+}
+
+export function makeScheduledTasksRouteHandler(
+  resolveRunner: () => Promise<ScheduledTaskRunner | null>,
+  options: { readonly requireOwnerAuth?: boolean } = {},
+) {
   return async (req: SchedulingHttpRequest): Promise<SchedulingHttpResponse | null> => {
     const base = requestBaseUrl(req.headers ?? {})
     const parsedUrl = new URL(req.url || "/", base)
@@ -113,9 +162,15 @@ export function makeScheduledTasksRouteHandler(resolveRunner: () => Promise<Sche
     const runner = await resolveRunner()
     if (!runner) return { status: 503, body: { error: "ScheduledTaskRunner is unavailable" } }
 
+    const authOwner = resolveAuthenticatedOwner(req, runner.agentId)
+    if (options.requireOwnerAuth && !authOwner) {
+      return { status: 401, body: { error: "Owner authentication is required." } }
+    }
+
     if (pathname === prefix && method === "GET") {
       const statusParam = parsedUrl.searchParams.get("status") ?? undefined
-      const ownerId = parsedUrl.searchParams.get("ownerId") ?? undefined
+      const requestedOwner = parsedUrl.searchParams.get("ownerId") ?? undefined
+      const ownerId = options.requireOwnerAuth ? authOwner! : (authOwner ?? requestedOwner)
       const status =
         statusParam && (SCHEDULED_TASK_STATUSES as readonly string[]).includes(statusParam)
           ? (statusParam as ScheduledTaskStatus)
@@ -126,7 +181,8 @@ export function makeScheduledTasksRouteHandler(resolveRunner: () => Promise<Sche
     if (pathname === prefix && method === "POST") {
       const body = req.body ?? {}
       const title = typeof body.title === "string" ? body.title.trim() : ""
-      const ownerId = typeof body.ownerId === "string" && body.ownerId.trim() ? body.ownerId.trim() : runner.agentId
+      const bodyOwner = typeof body.ownerId === "string" && body.ownerId.trim() ? body.ownerId.trim() : runner.agentId
+      const ownerId = options.requireOwnerAuth ? authOwner! : (authOwner ?? bodyOwner)
       if (!title) return { status: 400, body: { error: "title is required" } }
       const trigger =
         body.trigger && typeof body.trigger === "object" && !Array.isArray(body.trigger)
@@ -147,9 +203,13 @@ export function makeScheduledTasksRouteHandler(resolveRunner: () => Promise<Sche
     const taskId = decodeSegment(rest[0] ?? "")
     if (!taskId) return { status: 400, body: { error: "taskId is required" } }
 
+    const existing = await runner.get(taskId)
+    if (options.requireOwnerAuth && existing && existing.ownerId !== authOwner) {
+      return { status: 403, body: { error: "Forbidden: task belongs to another owner." } }
+    }
+
     if (rest.length === 1 && method === "GET") {
-      const task = await runner.get(taskId)
-      return task ? { status: 200, body: { task } } : { status: 404, body: { error: "Task not found" } }
+      return existing ? { status: 200, body: { task: existing } } : { status: 404, body: { error: "Task not found" } }
     }
     if (rest.length === 1 && method === "PATCH") {
       const task = await runner.update(taskId, (req.body ?? {}) as Record<string, unknown>)
@@ -160,6 +220,7 @@ export function makeScheduledTasksRouteHandler(resolveRunner: () => Promise<Sche
       return deleted ? { status: 200, body: { deleted: true, id: taskId } } : { status: 404, body: { error: "Task not found" } }
     }
     if (rest.length === 2 && rest[1] === "log" && method === "GET") {
+      if (!existing) return { status: 404, body: { error: "Task not found" } }
       return { status: 200, body: { log: runner.listLog(taskId) } }
     }
     if (rest.length === 2 && rest[1] === "fire" && method === "POST") {
@@ -184,11 +245,34 @@ export function makeScheduledTasksRouteHandler(resolveRunner: () => Promise<Sche
   }
 }
 
-export function buildSchedulingRoutes() {
+export function buildSchedulingRoutes(): readonly SchedulingPluginRoute[] {
   return SCHEDULED_TASKS_ROUTE_PATHS.map((spec) => ({
     type: spec.type,
     path: spec.path,
     rawPath: true as const,
+    handler: async (req, res, runtime) => {
+      const routeHandler = makeScheduledTasksRouteHandler(
+        async () => getScheduledTaskRunner(runtime),
+        { requireOwnerAuth: true },
+      )
+      const bodyObj =
+        typeof req.body === "object" && req.body !== null && !Array.isArray(req.body)
+          ? (req.body as Record<string, unknown>)
+          : undefined
+      const response = await routeHandler({
+        method: req.method ?? spec.type,
+        url: req.url ?? spec.path,
+        headers: req.headers,
+        body: bodyObj,
+        ownerId: req.ownerId,
+        isTrustedLocal: req.isTrustedLocal,
+      })
+      if (!response) {
+        res.status(404).json({ error: "Not found" })
+        return
+      }
+      res.status(response.status).json(response.body)
+    },
   }))
 }
 
@@ -415,7 +499,10 @@ export const scheduledTasksAction: Action = {
 export const scheduledTasksProvider: Provider = {
   name: SCHEDULED_TASKS_PROVIDER_NAME,
   description: "Bounded summary of the owner's upcoming and active scheduled tasks",
+  descriptionCompressed: "Owner's upcoming and active scheduled tasks.",
   dynamic: true,
+  cacheStable: false,
+  cacheScope: "turn",
   contexts: [...SCHEDULING_CONTEXTS],
   get: async (runtime: IAgentRuntime, message: Memory, _state?: State): Promise<ProviderResult> => {
     const runner = getScheduledTaskRunner(runtime)

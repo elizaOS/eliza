@@ -15,8 +15,6 @@ import {
 } from "@elizaos/core"
 import { fetchRemoteMedia } from "@elizaos/core-node"
 import {
-  initial,
-  machineOver,
   telegramChatAdmission,
   telegramMessageDisposition,
   telegramReplyAddress,
@@ -27,9 +25,10 @@ import { MessageManager } from "./message-manager.vibe"
 import { listEnabledTelegramAccounts, normalizeTelegramAccountId, parseTelegramChatList, parseTelegramDmPolicy } from "./policy.vibe"
 import {
   claimTelegramPollerToken,
+  isTelegramPollerActive,
   markTelegramPollerConnected,
   markTelegramPollerTerminated,
-  pollerIdentity,
+  markTelegramPollerUpdate,
   preserveTelegramCancellation,
   releaseTelegramPollerToken,
 } from "./poller-lock.vibe"
@@ -37,7 +36,6 @@ import { createRuntimeMemoryBoardStore, TelegramTaskBoardManager } from "./task-
 import { TELEGRAM_OWNER_PAIRING_SERVICE_TYPE, TELEGRAM_SERVICE_NAME, TelegramRequestFailed, type TelegramConnection } from "./types.vibe"
 import type { TelegramOwnerPairingService } from "./owner-pairing.vibe"
 
-const activePollers = new Map<string, string>()
 const plainMessage = Schema.Struct({
   message_id: Schema.Int,
   date: Schema.Int,
@@ -47,6 +45,19 @@ const plainMessage = Schema.Struct({
   is_topic_message: Schema.optionalKey(Schema.Boolean),
 })
 
+function attachOwnerPairingCommand(bot: Telegraf<Context>, runtime: IAgentRuntime | undefined): void {
+  bot.command("eliza_pair", async (ctx) => {
+    const pairing = runtime?.getService(TELEGRAM_OWNER_PAIRING_SERVICE_TYPE) as TelegramOwnerPairingService | null | undefined
+    if (pairing === null || pairing === undefined) {
+      await ctx.reply("Owner pairing service is unavailable.")
+      return
+    }
+    const rawText = (ctx.message as { readonly text?: string } | undefined)?.text ?? ""
+    const code = rawText.replace(/^\/eliza_pair(?:@\S+)?\s*/i, "").trim()
+    await pairing.handlePairCommand(ctx, code)
+  })
+}
+
 export interface ConnectedTelegramAccount {
   readonly bot: Telegraf<Context>
   readonly send: (target: TargetInfo, content: Content, inReplyTo?: number) => SendHandlerOutcome!TelegramRequestFailed!never
@@ -55,34 +66,30 @@ export interface ConnectedTelegramAccount {
 
 export effect function connectTelegramAccount(runtime: IAgentRuntime, config: TelegramConnection): ConnectedTelegramAccount!(TelegramRequestFailed | unknown)!never {
   const token = Redacted.value(config.token)
-  const key = try Effect.try({ try: () => pollerIdentity(token), catch: () => new TelegramRequestFailed({ stage: "identity" }) })
-  if (activePollers.has(key.fingerprint)) throw new TelegramRequestFailed({ stage: "token-in-use" })
-  activePollers.set(key.fingerprint, key.instanceId)
-  const release = () => {
-    if (activePollers.get(key.fingerprint) === key.instanceId) activePollers.delete(key.fingerprint)
-  }
   const bot = try Effect.try({
     try: () => new Telegraf(token, config.apiRoot === undefined ? {} : { telegram: { apiRoot: config.apiRoot } }),
-    catch: () => {
-      release()
-      return new TelegramRequestFailed({ stage: "client" })
-    },
+    catch: () => new TelegramRequestFailed({ stage: "client" }),
   })
   try Effect.try({ try: () => preserveTelegramCancellation(bot.telegram), catch: () => new TelegramRequestFailed({ stage: "client" }) })
-  const current = try Ref.make(initial)
-  const poller = try machineOver(() => Ref.get(current), (next) => Ref.set(current, next))
-  const claim = { instanceId: key.instanceId, ownerId: config.ownerId, accountId: config.accountId, mode: config.mode, generation: 1 }
-  poller.send({ type: "claimTelegramPoller", claim }, "TelegramHost") catch effect (error) => {
-    release()
-    throw error
-  }
-  const identity = try tryPromise({
-    try: () => bot.telegram.getMe(),
-    catch: () => {
-      release()
-      return new TelegramRequestFailed({ stage: "identity" })
-    },
+  try tryPromise({
+    try: () => claimTelegramPollerToken(token, {
+      mode: config.mode === "TelegramStandalone" ? "standalone" : "full",
+      accountId: config.accountId,
+      ownerId: config.ownerId,
+      bot,
+    }),
+    catch: () => new TelegramRequestFailed({ stage: "token-in-use" }),
   })
+  const identityRes = try Effect.result(tryPromise({
+    try: () => bot.telegram.getMe(),
+    catch: () => new TelegramRequestFailed({ stage: "identity" }),
+  }))
+  if (identityRes._tag === "Failure") {
+    tryPromise(() => markTelegramPollerTerminated(token, bot, "getMe failed")) catch () => undefined
+    tryPromise(() => releaseTelegramPollerToken(token, bot)) catch () => undefined
+    throw identityRes.failure
+  }
+  const identity = identityRes.success
   bot.botInfo = identity
   const accountList = config.mode === "TelegramFull" ? [...config.accountChats] : []
 
@@ -91,7 +98,7 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
     const text = content.text?.trim() ?? ""
     const attachments = content.attachments ?? []
     if (
-      activePollers.get(key.fingerprint) !== key.instanceId
+      !isTelegramPollerActive(token, bot)
       || (target.accountId !== undefined && target.accountId !== config.accountId)
       || chat === undefined
       || !/^-?\d+$/.test(chat)
@@ -126,7 +133,7 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
     ]
     const ids: string[] = []
     for (const write of writes) {
-      if (activePollers.get(key.fingerprint) !== key.instanceId) break
+      if (!isTelegramPollerActive(token, bot)) break
       const response = tryPromise(write) catch () => undefined
       if (response === undefined || !Number.isSafeInteger(response.message_id) || response.message_id <= 0) break
       ids.push(String(response.message_id))
@@ -145,13 +152,13 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
   }
 
   effect function inbound(ctx: Context) {
-    if (ctx.chat === undefined || ctx.from === undefined || ctx.from.is_bot || ctx.from.id === identity.id || activePollers.get(key.fingerprint) !== key.instanceId) return
+    if (ctx.chat === undefined || ctx.from === undefined || ctx.from.is_bot || ctx.from.id === identity.id || !isTelegramPollerActive(token, bot)) return
     const row = Schema.decodeUnknownEffect(plainMessage)(ctx.message ?? ctx.channelPost) catch () => undefined
     if (row === undefined) return
     const text = (row.text ?? row.caption ?? "").trim()
     if (text === "") return
     const acceptedAt = try Clock.currentTimeMillis
-    poller.send({ type: "observeTelegramUpdate", claim, updatedAt: acceptedAt }, "TelegramHost") catch () => undefined
+    tryPromise(() => markTelegramPollerUpdate(token, bot, acceptedAt)) catch () => undefined
     const chat = String(ctx.chat.id)
     const scope = ctx.chat.type === "private" ? "TelegramDirect" : ctx.chat.type === "channel" ? "TelegramChannel" : row.is_topic_message === true ? "TelegramTopic" : "TelegramGroup"
     const policy = { accountList, globalList: config.globalChats, dmPolicy: config.dmPolicy, pairedSender: false }
@@ -190,14 +197,18 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
     }))
   }
 
+  attachOwnerPairingCommand(bot, runtime)
   bot.on("message", (ctx) => runPromise(inbound(ctx)))
   bot.on("channel_post", (ctx) => runPromise(inbound(ctx)))
   bot.catch(() => {})
   const connectedAt = try Clock.currentTimeMillis
-  try poller.send({ type: "connectTelegramPoller", claim, updatedAt: connectedAt }, "TelegramHost")
+  try tryPromise({
+    try: () => markTelegramPollerConnected(token, bot, connectedAt),
+    catch: () => new TelegramRequestFailed({ stage: "connect" }),
+  })
   const worker = fork.detached ensuring(Effect.tryPromise(() => bot.launch({ dropPendingUpdates: false })), effect {
-    poller.send({ type: "terminateTelegramPoller", claim }, "TelegramHost") catch () => undefined
-    release()
+    tryPromise(() => markTelegramPollerTerminated(token, bot)) catch () => undefined
+    tryPromise(() => releaseTelegramPollerToken(token, bot)) catch () => undefined
   })
   try Effect.try(() => runtime.registerMessageConnector({
     source: "telegram",
@@ -210,11 +221,11 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
     bot,
     send,
     effect stop() {
-      if (activePollers.get(key.fingerprint) !== key.instanceId) return
+      if (!isTelegramPollerActive(token, bot)) return
       const stop = try exit(Effect.try(() => bot.stop("agent shutdown")))
       if (!Exit.isSuccess(stop)) throw new TelegramRequestFailed({ stage: "stop-before-ready" })
       try Fiber.await(worker)
-      poller.send({ type: "releaseTelegramPoller", claim }, "TelegramHost") catch () => undefined
+      tryPromise(() => releaseTelegramPollerToken(token, bot)) catch () => undefined
     },
   }
 }
@@ -299,6 +310,7 @@ export class TelegramService extends Service {
     })
     const me = await bot.telegram.getMe()
     bot.botInfo = me
+    attachOwnerPairingCommand(bot, runtime)
     await markTelegramPollerConnected(input.token, bot)
     return this.registerManagedBot(accountId, input.token, bot, async () => {
       await markTelegramPollerTerminated(input.token, bot)
@@ -325,16 +337,6 @@ export class TelegramService extends Service {
       pin: async (chatId, messageId) => {
         await messageManager.pinMessage(chatId, messageId)
       },
-    })
-    bot.command("eliza_pair", async (ctx) => {
-      const pairing = this.runtime?.getService(TELEGRAM_OWNER_PAIRING_SERVICE_TYPE) as TelegramOwnerPairingService | null | undefined
-      if (pairing === null || pairing === undefined) {
-        await ctx.reply("Owner pairing service is unavailable.")
-        return
-      }
-      const rawText = (ctx.message as { readonly text?: string } | undefined)?.text ?? ""
-      const code = rawText.replace(/^\/eliza_pair(?:@\S+)?\s*/i, "").trim()
-      await pairing.handlePairCommand(ctx, code)
     })
     const managed: ManagedAccountBot = { accountId, token, bot, messageManager, taskBoard, stopFn }
     this.accounts.set(accountId, managed)

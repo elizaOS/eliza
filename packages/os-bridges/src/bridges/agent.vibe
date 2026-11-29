@@ -1,18 +1,289 @@
 // spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"; spec/os/agentService/channel.md, "Story: Stream a reply and stop it"; spec/os/agentService/channel.md, "Story: Receive the agent's live events for my screen"
 import { BridgeUnavailable, nativeReply, settled } from "./bridge.vibe"
-import type { AgentEvents, AgentStatus, ElizaAgentPlugin } from "./definitions/agent.ts"
+import type {
+  AgentEventEnvelope,
+  AgentEventFeedEvent,
+  AgentEventFeedPlugin,
+  AgentEventHandlers,
+  AgentEventSubscription,
+  AgentEvents,
+  AgentStatus,
+  ElizaAgentPlugin,
+} from "./definitions/agent.ts"
+
+export type * from "./definitions/agent.ts"
+
+export const EMBEDDED_AGENT_PREFIX = "/__eliza-embedded-agent"
 
 module capacitor {
-  import { registerPlugin } from "@capacitor/core"
-  import type { ElizaAgentPlugin } from "./definitions/agent.ts"
+  import { CapacitorException, ExceptionCode, registerPlugin, WebPlugin } from "@capacitor/core"
+  import type {
+    AgentAbort,
+    AgentCallId,
+    AgentRecoveryArchive,
+    AgentRecoveryReview,
+    AgentRequest,
+    AgentResponse,
+    AgentStatus,
+    AgentStreamRequest,
+    AgentSubscription,
+    ElizaAgentPlugin,
+    EmbeddedAgentPlugin,
+    EmbeddedAgentRequest,
+    EmbeddedAgentResponse,
+    EmbeddedAgentStatus,
+  } from "./definitions/agent.ts"
+
+  export class AgentWeb extends WebPlugin implements ElizaAgentPlugin {
+    private refuse<T>(method: string): Promise<T> {
+      return Promise.reject(new CapacitorException(`ElizaAgent.${method} is unavailable on web.`, ExceptionCode.Unavailable))
+    }
+
+    async getStatus(): Promise<AgentStatus> {
+      return { available: false, state: "unavailable", epoch: 0, requestBodyLimit: 0 }
+    }
+    start(): Promise<AgentStatus> { return this.refuse("start") }
+    stop(): Promise<AgentStatus> { return this.refuse("stop") }
+    restart(): Promise<AgentStatus> { return this.refuse("restart") }
+    request(_options: AgentRequest): Promise<AgentResponse> { return this.refuse("request") }
+    requestStream(_options: AgentStreamRequest): Promise<AgentCallId> { return this.refuse("requestStream") }
+    async abort(_options: AgentCallId): Promise<AgentAbort> { return { aborted: false } }
+    subscribeEvents(_options: AgentSubscription): Promise<AgentCallId> { return this.refuse("subscribeEvents") }
+    async unsubscribeEvents(_options: AgentCallId): Promise<AgentAbort> { return { aborted: false } }
+    async reviewRecovery(): Promise<AgentRecoveryReview> { return { kind: "unavailable" } }
+    async archiveRecovery(_options: { reviewToken: string }): Promise<AgentRecoveryArchive> { return { kind: "unavailable" } }
+  }
+
+  async function embeddedCall<T>(prefix: string, path: string, body?: unknown): Promise<T> {
+    const response = await fetch(`${prefix}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "Content-Type": "application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    const value: unknown = response.headers.get("content-type")?.startsWith("application/json")
+      ? await response.json()
+      : null
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      throw Object.assign(new Error("The development agent is not served on this page"), { code: "AGENT_UNAVAILABLE" })
+    }
+    if (!response.ok) {
+      const rec = value as { error?: string; code?: string }
+      throw Object.assign(new Error(rec.error ?? rec.code ?? `HTTP ${response.status}`), { code: rec.code })
+    }
+    return value as T
+  }
+
+  export class EmbeddedAgentWeb extends WebPlugin implements EmbeddedAgentPlugin {
+    private readonly streams = new Map<string, AbortController>()
+    private readonly prefix: string
+
+    constructor(prefix = "/__eliza-embedded-agent") {
+      super()
+      this.prefix = prefix
+    }
+
+    getStatus(): Promise<EmbeddedAgentStatus> { return embeddedCall<EmbeddedAgentStatus>(this.prefix, "/status") }
+    start(): Promise<EmbeddedAgentStatus> { return embeddedCall<EmbeddedAgentStatus>(this.prefix, "/start", {}) }
+    restart(): Promise<EmbeddedAgentStatus> { return embeddedCall<EmbeddedAgentStatus>(this.prefix, "/restart", {}) }
+    stop(): Promise<EmbeddedAgentStatus> { return embeddedCall<EmbeddedAgentStatus>(this.prefix, "/stop", {}) }
+    request(options: EmbeddedAgentRequest): Promise<EmbeddedAgentResponse> { return embeddedCall<EmbeddedAgentResponse>(this.prefix, "/request", options) }
+
+    async requestStream(options: EmbeddedAgentRequest & { id: string }): Promise<{ id: string }> {
+      const controller = new AbortController()
+      this.streams.set(options.id, controller)
+      void (async () => {
+        try {
+          const response = await fetch(`${this.prefix}/request-stream`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(options),
+            signal: controller.signal,
+            redirect: "error",
+          })
+          if (!response.ok || !response.body) {
+            this.notifyListeners("streamEnd", { id: options.id, status: response.status, error: response.statusText })
+            return
+          }
+          const reader = response.body.getReader()
+          const decoder = new TextDecoder()
+          for (;;) {
+            const { done, value } = await reader.read()
+            if (done) break
+            const text = decoder.decode(value, { stream: true })
+            if (text.length > 0) this.notifyListeners("streamData", { id: options.id, data: text })
+          }
+          this.notifyListeners("streamEnd", { id: options.id, status: response.status })
+        } catch (err) {
+          this.notifyListeners("streamEnd", {
+            id: options.id,
+            aborted: controller.signal.aborted,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        } finally {
+          this.streams.delete(options.id)
+        }
+      })()
+      return { id: options.id }
+    }
+
+    async abort(options: { id: string }): Promise<{ aborted: boolean }> {
+      const controller = this.streams.get(options.id)
+      if (!controller) return { aborted: false }
+      this.streams.delete(options.id)
+      controller.abort()
+      return { aborted: true }
+    }
+  }
 
   /** @throws {never} */
   export function agentPlugin(name = "ElizaAgent"): ElizaAgentPlugin {
-    return registerPlugin<ElizaAgentPlugin>(name)
+    return registerPlugin<ElizaAgentPlugin>(name, { web: () => new AgentWeb() })
+  }
+
+  /** @throws {never} */
+  export function embeddedAgentPlugin(name = "EmbeddedAgent"): EmbeddedAgentPlugin {
+    return registerPlugin<EmbeddedAgentPlugin>(name, { web: () => new EmbeddedAgentWeb() })
+  }
+
+  /** @throws {never} */
+  export function newSubscriptionId(): string {
+    return globalThis.crypto.randomUUID()
+  }
+
+  /** @throws {never} */
+  export function makeDeferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
+    let resolve!: (value: T) => void
+    const promise = new Promise<T>((res) => { resolve = res })
+    return { promise, resolve }
   }
 }
-import { agentPlugin } from capacitor
-export { agentPlugin }
+import { AgentWeb, EmbeddedAgentWeb, agentPlugin, embeddedAgentPlugin, makeDeferred, newSubscriptionId } from capacitor
+export { AgentWeb, EmbeddedAgentWeb, agentPlugin, embeddedAgentPlugin }
+
+export const EmbeddedAgent = embeddedAgentPlugin()
+
+export function supportsAgentEvents(agent: AgentEventFeedPlugin | null | undefined): boolean {
+  return (
+    agent !== null &&
+    agent !== undefined &&
+    typeof agent.subscribeEvents === "function" &&
+    typeof agent.unsubscribeEvents === "function" &&
+    typeof agent.addListener === "function"
+  )
+}
+
+function isAgentEventEnvelope(value: unknown): value is AgentEventEnvelope {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const rec = value as Record<string, unknown>
+  return (
+    typeof rec.stream === "string" &&
+    typeof rec.payload === "object" &&
+    rec.payload !== null &&
+    !Array.isArray(rec.payload)
+  )
+}
+
+export async function subscribeAgentEvents(
+  agent: AgentEventFeedPlugin,
+  options: { readonly streams: readonly string[]; readonly signal?: AbortSignal },
+  handlers: AgentEventHandlers,
+): Promise<AgentEventSubscription> {
+  if (!supportsAgentEvents(agent)) {
+    throw new Error("Agent event feed is unavailable on this platform")
+  }
+  const subscribe = agent.subscribeEvents!
+  const unsubscribe = agent.unsubscribeEvents!
+  const addListener = agent.addListener!
+  options.signal?.throwIfAborted()
+  const streams = new Set(options.streams)
+  const subscriptionId = newSubscriptionId()
+  let finished = false
+  let closing = false
+  let closePromise: Promise<void> | undefined
+  const startedDeferred = makeDeferred<void>()
+  const started = startedDeferred.promise
+  const settleStart = startedDeferred.resolve
+  let listener: { remove(): Promise<void> } | undefined
+  const endedDeferred = makeDeferred<string | undefined>()
+  const ended = endedDeferred.promise
+  const resolveEnded = endedDeferred.resolve
+  const guard = (fn: () => void) => {
+    try { fn() } catch { return }
+  }
+  const detach = () => {
+    const current = listener
+    listener = undefined
+    if (current) void current.remove().catch(() => undefined)
+  }
+  const finish = (error: string | undefined) => {
+    if (finished) return
+    finished = true
+    options.signal?.removeEventListener("abort", onAbort)
+    detach()
+    guard(() => handlers.onEnd?.(error))
+    resolveEnded(error)
+  }
+  const close = (): Promise<void> => {
+    if (closePromise) return closePromise
+    if (finished) return Promise.resolve()
+    closing = true
+    closePromise = (async () => {
+      await started
+      try {
+        await unsubscribe({ subscriptionId })
+        finish(undefined)
+      } catch (error) {
+        finish("Agent event unsubscribe failed; native cleanup is unconfirmed")
+        throw error
+      }
+    })()
+    return closePromise
+  }
+  const onAbort = () => {
+    void close().catch(() => undefined)
+  }
+  listener = await addListener("agentEvent", (event: AgentEventFeedEvent) => {
+    if (finished || !event || event.subscriptionId !== subscriptionId) return
+    if (event.type === "event") {
+      if (!closing && isAgentEventEnvelope(event.event) && streams.has(event.event.stream)) {
+        const envelope = event.event
+        guard(() => handlers.onEvent(envelope))
+      }
+      return
+    }
+    if (event.type === "dropped") {
+      if (typeof event.count === "number") {
+        const count = event.count
+        guard(() => handlers.onDropped?.(count))
+      }
+      return
+    }
+    if (event.type === "end") {
+      finish(typeof event.error === "string" ? event.error : closing ? undefined : "Agent event feed ended")
+    }
+  })
+  options.signal?.addEventListener("abort", onAbort, { once: true })
+  try {
+    options.signal?.throwIfAborted()
+    const ack = await subscribe({ streams: [...streams], subscriptionId })
+    if (ack?.subscriptionId !== subscriptionId) {
+      throw new Error("Agent event subscription identity changed")
+    }
+  } catch (error) {
+    options.signal?.removeEventListener("abort", onAbort)
+    finished = true
+    detach()
+    resolveEnded(error instanceof Error ? error.message : String(error))
+    void unsubscribe({ subscriptionId }).catch(() => undefined)
+    throw error
+  } finally {
+    settleStart()
+  }
+  if (options.signal?.aborted) await close()
+  return { subscriptionId, ended, close }
+}
 
 const PLUGIN = "ElizaAgent"
 

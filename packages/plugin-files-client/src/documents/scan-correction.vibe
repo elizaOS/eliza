@@ -126,8 +126,11 @@ function quadrilateral(points: readonly Point[], w: number, h: number): ScanCorn
   if (outline.length !== 4 || polygonArea(outline) / full < 0.9) return undefined
   let first = 0
   for (let i = 1; i < 4; i++) if (outline[i].x + outline[i].y < outline[first].x + outline[first].y) first = i
-  const corners = [...outline.slice(first), ...outline.slice(0, first)].map((p) => ({ x: p.x / (w - 1), y: p.y / (h - 1) }))
-  return scanCornersAdmitted(corners) ? corners as unknown as ScanCorners : undefined
+  const raw = [...outline.slice(first), ...outline.slice(0, first)].map((p) => ({ x: p.x / (w - 1), y: p.y / (h - 1) }))
+  const [c0, c1, c2, c3] = raw
+  if (!c0 || !c1 || !c2 || !c3) return undefined
+  const corners: ScanCorners = [c0, c1, c2, c3]
+  return scanCornersAdmitted(corners) ? corners : undefined
 }
 
 export effect function detectScanEdges(image: Blob): (ScanCorners | undefined)!ImageRefused {

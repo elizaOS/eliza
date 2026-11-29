@@ -605,9 +605,20 @@ const mapsContextDefinition: ContextDefinition = {
 }
 
 const placeParameters: NonNullable<Action["parameters"]> = [
-  { name: "query", required: false, description: "Place name/address.", schema: { type: "string" } },
   { name: "placeId", required: false, description: "Prior Maps providerPlaceId; not screen selection id (use query).", schema: { type: "string" } },
+  { name: "query", required: false, description: "Place name/address.", schema: { type: "string" } },
 ]
+
+function summarizeMapsResult(result: ActionResult | undefined): string | undefined {
+  if (!result) return undefined
+  const trimmed = typeof result.text === "string" ? result.text.trim() : ""
+  if (!trimmed) return result.success ? "Maps request completed." : "Maps request failed."
+  return trimmed.length <= 160 ? trimmed : `${trimmed.slice(0, 157)}...`
+}
+
+function nowMillis(): number {
+  return runSync(Clock.currentTimeMillis)
+}
 
 function actionOf(operation: PlaceOperation): string {
   return operation === "place" ? "MAPS_PLACE" : choiceActions[operation]
@@ -641,7 +652,7 @@ function unlistedChoice(choice: PlaceChoice, action: string): ActionResult {
 function mapsActions(ports: MapsPluginPorts): Action[] {
   const handle = (operation: PlaceOperation | undefined, work: (service: MapsService, navigation: MapsDeviceNavigation | undefined, message: Memory, params: Params, ask: Ask, runtime: IAgentRuntime) => ActionResult!Refusal): Action["handler"] =>
     (runtime, message, _state, options) => {
-      const now = Date.now()
+      const now = nowMillis()
       const given = parameters(options)
       const answer = operation === undefined ? undefined : answeredChoice(runtime, message, now, operation, given, (field) => namedFor(operation, field, given))
       if (answer?.course === "SendBackToPick") return Promise.resolve(unlistedChoice(answer.choice, operation === undefined ? "" : actionOf(operation)))
@@ -655,7 +666,7 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
       if (prepared.kind === "refused") return Promise.resolve(prepared.result)
       const { params } = prepared
       const ask: Ask = (field, choices, asked = params) => {
-        if (operation !== undefined) openChoice(runtime, message, { operation, field, options: choices, params: asked, askedAt: Date.now() })
+        if (operation !== undefined) openChoice(runtime, message, { operation, field, options: choices, params: asked, askedAt: nowMillis() })
       }
       return settle(linked(ports, runtime, effect (service) => try work(service, try ports.navigation(runtime, message), message, params, ask, runtime))).then((result) => {
         if (operation === "route" && result.success) closeChoice(runtime, message)
@@ -667,18 +678,19 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
     {
       name: "MAPS_PLACE",
       description: "Search places by name, category, address, or coordinates. Near me/nearby/nearest: useCurrentLocation. Kind near a place: kind in query, anchor in near or nearSavedPlaceId. Coords alone reverse-lookup.",
+      descriptionCompressed: "Search places by name, category, address, or coordinates.",
       similes: ["FIND_PLACE", "NEARBY", "NEAREST", "NEAR_ME"],
       tags: ["domain:maps", "capability:read"],
       roleGate: ownerOnly,
       parameters: [
-        { name: "query", required: false, description: "Place/category/address (no anchor/nearby/nearest); omit for 'where am I'.", schema: { type: "string" } },
+        { name: "latitude", required: false, description: "Owner-named lat (-90..90).", schema: { type: "number" } },
+        { name: "limit", required: false, description: "Max results (1-20).", schema: { type: "number" } },
+        { name: "longitude", required: false, description: "Owner-named lon (-180..180).", schema: { type: "number" } },
         { name: "near", required: false, description: "Anchor place/area (e.g. Ferry Building); never owner position, time, price, or home/office.", schema: { type: "string" } },
         { name: "nearSavedPlaceId", required: false, description: "Saved place id (MAPS_SAVED) to search near.", schema: { type: "string" } },
         { name: "placeId", required: false, description: "Prior Maps providerPlaceId; with screen selection handle, also set query.", schema: { type: "string" } },
+        { name: "query", required: false, description: "Place/category/address (no anchor/nearby/nearest); omit for 'where am I'.", schema: { type: "string" } },
         { name: "useCurrentLocation", required: false, description: "True for near me/nearby/nearest or 'where am I'.", schema: { type: "boolean" } },
-        { name: "latitude", required: false, description: "Owner-named lat (-90..90).", schema: { type: "number" } },
-        { name: "longitude", required: false, description: "Owner-named lon (-180..180).", schema: { type: "number" } },
-        { name: "limit", required: false, description: "Max results (1-20).", schema: { type: "number" } },
       ],
       validate: always,
       handler: handle("place", (service, _navigation, message, params, ask, runtime) => findPlaces(service, ports.savedPlaces(runtime), message, params, ask)),
@@ -686,6 +698,7 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
     {
       name: "MAPS_WHERE_AM_I",
       description: "Owner's current place from phone position (area only if rough).",
+      descriptionCompressed: "Look up owner's current place from phone position.",
       similes: ["WHERE_AM_I", "MY_LOCATION", "CURRENT_LOCATION"],
       tags: ["domain:maps", "capability:read"],
       roleGate: ownerOnly,
@@ -695,20 +708,21 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
     {
       name: "MAPS_ROUTE",
       description: "Distance, travel time, alternatives. From here: useCurrentLocation=true, omit origin. For guidance use MAPS_NAVIGATION_START.",
+      descriptionCompressed: "Compute distance, travel time, and route alternatives.",
       similes: ["HOW_FAR", "TRAVEL_TIME", "DIRECTIONS_BETWEEN"],
       tags: ["domain:maps", "capability:read"],
       roleGate: ownerOnly,
       parameters: [
-        { name: "origin", required: false, description: "Named start; never owner position (for 'from here', set useCurrentLocation and omit).", schema: { type: "string" } },
         { name: "destination", required: true, description: "Named destination, or category alone if nearest/nearby.", schema: { type: "string" } },
-        { name: "destinationNearby", required: false, description: "True if destination is a nearest/nearby category.", schema: { type: "boolean" } },
-        modeParameter,
-        { name: "originPlaceId", required: false, description: "Prior Maps providerPlaceId; not screen selection id (use origin).", schema: { type: "string" } },
-        { name: "destinationPlaceId", required: false, description: "Prior Maps providerPlaceId; not screen selection id (use destination).", schema: { type: "string" } },
-        { name: "destinationSavedPlaceId", required: false, description: "Saved place id (MAPS_SAVED).", schema: { type: "string" } },
         { name: "destinationLatitude", required: false, description: "Lat (-90..90).", schema: { type: "number" } },
         { name: "destinationLongitude", required: false, description: "Lon (-180..180).", schema: { type: "number" } },
+        { name: "destinationNearby", required: false, description: "True if destination is a nearest/nearby category.", schema: { type: "boolean" } },
+        { name: "destinationPlaceId", required: false, description: "Prior Maps providerPlaceId; not screen selection id (use destination).", schema: { type: "string" } },
+        { name: "destinationSavedPlaceId", required: false, description: "Saved place id (MAPS_SAVED).", schema: { type: "string" } },
+        { name: "origin", required: false, description: "Named start; never owner position (for 'from here', set useCurrentLocation and omit).", schema: { type: "string" } },
+        { name: "originPlaceId", required: false, description: "Prior Maps providerPlaceId; not screen selection id (use origin).", schema: { type: "string" } },
         { name: "routeIndex", required: false, description: "Alternative index (1 = recommended).", schema: { type: "number" } },
+        modeParameter,
         { name: "useCurrentLocation", required: false, description: "True if starting from owner's location.", schema: { type: "boolean" } },
       ],
       validate: always,
@@ -717,16 +731,17 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
     {
       name: "MAPS_NAVIGATION_START",
       description: "Directions from here on phone (owner starts guidance). Set useCurrentLocation for nearest/nearby category.",
+      descriptionCompressed: "Prepare directions on phone so owner can start guidance.",
       similes: ["DIRECTIONS_FROM_HERE", "TAKE_ME_TO", "GET_ME_TO", "NAVIGATE"],
       tags: ["domain:maps", "capability:device"],
       roleGate: ownerOnly,
       parameters: [
         { name: "destination", required: false, description: "Always pass destination/address/category (category alone if nearest/nearby).", schema: { type: "string" } },
-        modeParameter,
-        { name: "placeId", required: false, description: "Prior Maps providerPlaceId; not screen selection id (use destination).", schema: { type: "string" } },
-        { name: "savedPlaceId", required: false, description: "Saved place id (MAPS_SAVED).", schema: { type: "string" } },
         { name: "latitude", required: false, description: "Destination lat (-90..90).", schema: { type: "number" } },
         { name: "longitude", required: false, description: "Destination lon (-180..180).", schema: { type: "number" } },
+        { name: "placeId", required: false, description: "Prior Maps providerPlaceId; not screen selection id (use destination).", schema: { type: "string" } },
+        { name: "savedPlaceId", required: false, description: "Saved place id (MAPS_SAVED).", schema: { type: "string" } },
+        modeParameter,
         { name: "useCurrentLocation", required: false, description: "True if destination is nearest/nearby category.", schema: { type: "boolean" } },
       ],
       validate: always,
@@ -735,6 +750,7 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
     {
       name: "MAPS_NAVIGATION_REROUTE",
       description: "Reroute active phone navigation from current location.",
+      descriptionCompressed: "Reroute active phone navigation from current location.",
       tags: ["domain:maps", "capability:device"],
       roleGate: ownerOnly,
       validate: always,
@@ -743,6 +759,7 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
     {
       name: "MAPS_NAVIGATION_STOP",
       description: "Stop active phone navigation and location watch.",
+      descriptionCompressed: "Stop active phone navigation and location watch.",
       tags: ["domain:maps", "capability:device"],
       roleGate: ownerOnly,
       validate: always,
@@ -751,6 +768,7 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
     {
       name: "MAPS_SELECT",
       description: "Show a place on the phone's map (or describe if disconnected).",
+      descriptionCompressed: "Show a place on the phone map or describe it.",
       tags: ["domain:maps", "capability:device"],
       roleGate: ownerOnly,
       parameters: placeParameters,
@@ -760,12 +778,13 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
     {
       name: "MAPS_SAVE",
       description: "Save a place with the assistant under a label (idempotent).",
+      descriptionCompressed: "Save a labeled place with the assistant idempotently.",
       tags: ["domain:maps", "capability:write", "effect:idempotent", "effect:receipt-required"],
       roleGate: ownerOnly,
       parameters: [
-        ...placeParameters,
-        { name: "label", required: false, description: "Label (e.g. Work); default place name.", schema: { type: "string" } },
         { name: "idempotencyKey", required: false, description: "Idempotency retry key.", schema: { type: "string" } },
+        { name: "label", required: false, description: "Label (e.g. Work); default place name.", schema: { type: "string" } },
+        ...placeParameters,
       ],
       validate: always,
       handler: handle("save", (service, _navigation, message, params, ask, runtime) => savePlace(service, ports.savedPlaces(runtime), message, params, ask)),
@@ -773,6 +792,7 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
     {
       name: "MAPS_SHARE",
       description: "Share a place as map links (confirms with owner on a later turn).",
+      descriptionCompressed: "Share a place as map links after owner confirmation.",
       similes: ["SHARE_PLACE", "SHARE_LOCATION"],
       tags: ["domain:maps", "capability:write"],
       roleGate: ownerOnly,
@@ -783,6 +803,7 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
     {
       name: "MAPS_COVERAGE",
       description: "Cloud Maps regions, travel modes, limits, and data recipients.",
+      descriptionCompressed: "Describe Cloud Maps regions, travel modes, and limits.",
       similes: ["MAPS_REGIONS", "WHERE_MAPS_WORKS"],
       tags: ["domain:maps", "capability:read"],
       roleGate: ownerOnly,
@@ -792,19 +813,29 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
     {
       name: "MAPS_SAVED",
       description: "List assistant-saved places.",
+      descriptionCompressed: "List assistant-saved places.",
       tags: ["domain:maps", "capability:read"],
       roleGate: ownerOnly,
       validate: always,
       handler: handle(undefined, (_service, _navigation, message, _params, _ask, runtime) => listSaved(ports.savedPlaces(runtime), message)),
     },
   ]
-  return actions.map((action) => ({ ...action, contexts: [mapsContext, "general"] }))
+  return actions.map((action) => ({
+    ...action,
+    toolSchemaStrict: true,
+    cacheStable: true,
+    summarize: summarizeMapsResult,
+    contexts: [mapsContext, "general"],
+  }))
 }
 
 export const phonePositionProvider: Provider = {
   name: "MAPS_PHONE_POSITION",
   description: "Whether the phone reported a recent position with this message, which a nearby Maps search and MAPS_WHERE_AM_I use.",
+  descriptionCompressed: "Whether the phone reported a recent position for nearby Maps queries.",
   dynamic: true,
+  cacheStable: false,
+  cacheScope: "turn",
   contexts: [mapsContext],
   roleGate: ownerOnly,
   get: (_runtime, message) => runPromise(effect {
@@ -828,7 +859,7 @@ export function createMapsPlugin(ports: MapsPluginPorts): AgentPlugin {
   for (const action of actions) {
     showsApp(action, mapsContextDefinition.id)
     turnNotes.set(action, (runtime, message) => {
-      const choice = pendingChoice(runtime, message, Date.now())
+      const choice = pendingChoice(runtime, message, nowMillis())
       return choice !== undefined && choiceActions[choice.operation] === action.name ? choiceNote(choice, action.name) : undefined
     })
   }

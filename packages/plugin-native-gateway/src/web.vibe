@@ -1,5 +1,17 @@
 // spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies"
 import type { PluginListenerHandle } from "@capacitor/core"
+import { Fiber, Option } from "effect"
+import {
+  canConfirmGateway,
+  canConnectGateway,
+  canDisconnectGateway,
+  confirmGateway,
+  connectGateway,
+  disconnectGateway,
+  initial,
+  mayRouteGatewayRpc,
+  type GatewayConnection,
+} from "../gen/nativeGateway.effect.vibe"
 import type {
   GatewayConnectOptions,
   GatewayConnectResult,
@@ -16,9 +28,79 @@ import type {
 } from "./native-contract.vibe"
 
 interface PendingRequest {
-  resolve: (result: GatewaySendResult) => void
-  reject: (error: Error) => void
+  readonly resolve: (result: GatewaySendResult) => void
+  readonly reject: (error: Error) => void
+  readonly timeoutFiber?: Fiber.Fiber<void, never>
 }
+
+export interface GatewayConnectionSession {
+  readonly state: () => GatewayConnection
+  readonly connect: (endpointId: string) => boolean
+  readonly confirm: (endpointId: string, generation: number, authenticated: boolean) => boolean
+  readonly disconnect: () => boolean
+}
+
+export function createGatewayConnectionSession(): GatewayConnectionSession {
+  let current: GatewayConnection = initial
+  return {
+    state: () => current,
+    connect(endpointId) {
+      if (!canConnectGateway(current, endpointId)) return false
+      current = connectGateway(current, endpointId)
+      return true
+    },
+    confirm(endpointId, generation, authenticated) {
+      if (!canConfirmGateway(current, endpointId, generation, authenticated)) return false
+      current = confirmGateway(current, endpointId, generation, authenticated)
+      return true
+    },
+    disconnect() {
+      if (!canDisconnectGateway(current)) return false
+      current = disconnectGateway(current)
+      return true
+    },
+  }
+}
+
+const DEFAULT_CONNECT_TIMEOUT_MS = 30_000
+const DEFAULT_REQUEST_TIMEOUT_MS = 60_000
+const DEFAULT_INITIAL_BACKOFF_MS = 800
+const MAX_BACKOFF_MS = 15_000
+const RPC_METHOD_RE = /^[a-zA-Z][a-zA-Z0-9_.:-]{0,127}$/
+
+const GatewayErrorSchema = Schema.Struct({
+  code: Schema.String,
+  message: Schema.String,
+  details: Schema.optionalKey(Schema.Json),
+})
+
+const ResponseFrameSchema = Schema.Struct({
+  type: Schema.Literal("res"),
+  id: Schema.String,
+  ok: Schema.Boolean,
+  payload: Schema.optionalKey(Schema.Json),
+  error: Schema.optionalKey(GatewayErrorSchema),
+})
+
+const EventFrameSchema = Schema.Struct({
+  type: Schema.Literal("event"),
+  event: Schema.String,
+  payload: Schema.optionalKey(Schema.Json),
+  seq: Schema.optionalKey(Schema.Number),
+})
+
+const GatewayFrameSchema = Schema.Union([ResponseFrameSchema, EventFrameSchema])
+const decodeGatewayFrame = Schema.decodeUnknownOption(GatewayFrameSchema)
+
+const HandshakePayloadSchema = Schema.Struct({
+  sessionId: Schema.optionalKey(Schema.String),
+  protocol: Schema.optionalKey(Schema.Number),
+  role: Schema.optionalKey(Schema.String),
+  methods: Schema.optionalKey(Schema.Array(Schema.String)),
+  events: Schema.optionalKey(Schema.Array(Schema.String)),
+  scopes: Schema.optionalKey(Schema.Array(Schema.String)),
+})
+const decodeHandshakePayload = Schema.decodeUnknownOption(HandshakePayloadSchema)
 
 module gatewayEdge {
   import { randomUUID } from "node:crypto"
@@ -27,48 +109,98 @@ module gatewayEdge {
     throw new Error(message)
   }
 
+  /** @throws {never} */
   export function nextRequestId(): string {
     return randomUUID()
   }
 
-  export function parseJsonMessage(raw: string): Record<string, unknown> | null {
+  /** @throws {never} */
+  export function parseJsonRaw(raw: string): unknown {
     try {
-      const parsed: unknown = JSON.parse(raw)
-      return parsed !== null && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null
+      return JSON.parse(raw) as unknown
     } catch {
       return null
     }
   }
 
-  export function parseWsUrl(raw: string): string {
-    const parsed = new URL(raw)
+  export function parseWsUrl(raw: unknown): string {
+    if (typeof raw !== "string" || raw.trim().length === 0) {
+      throw new Error("url must be a non-empty WebSocket URL")
+    }
+    let parsed: URL
+    try {
+      parsed = new URL(raw)
+    } catch {
+      throw new Error("url must be a valid WebSocket URL")
+    }
     if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
       throw new Error(`Gateway URL must use ws:// or wss://: ${raw}`)
     }
     return parsed.toString()
   }
 
+  /** @throws {never} */
   export function createSocket(url: string): WebSocket {
     return new WebSocket(url)
   }
+
+  /** @throws {never} */
+  export function awaitDeferred<T>(
+    executor: (resolve: (value: T) => void, reject: (error: Error) => void) => void,
+  ): Promise<T> {
+    return new Promise<T>(executor)
+  }
 }
-import { createSocket, failGateway, nextRequestId, parseJsonMessage, parseWsUrl } from gatewayEdge
+import { awaitDeferred, createSocket, failGateway, nextRequestId, parseJsonRaw, parseWsUrl } from gatewayEdge
 
 export function assertRpcMethod(method: unknown): string {
   if (typeof method !== "string" || method.trim().length === 0) {
-    failGateway("Gateway RPC method must be a non-empty string")
+    failGateway("method must be a non-empty string")
   }
-  return method.trim()
+  const normalized = method.trim()
+  if (normalized !== method) {
+    failGateway("method must not contain leading or trailing whitespace")
+  }
+  if (!RPC_METHOD_RE.test(normalized)) {
+    failGateway("method contains invalid characters")
+  }
+  return normalized
 }
 
 const WS_CONNECTING = 0
 const WS_OPEN = 1
 
+export interface GatewaySocketLike {
+  readonly readyState: number
+  addEventListener(type: "open", listener: () => void): void
+  addEventListener(type: "message", listener: (event: { readonly data: unknown }) => void): void
+  addEventListener(type: "error", listener: () => void): void
+  addEventListener(type: "close", listener: (event: { readonly code: number; readonly reason: string }) => void): void
+  send(data: string): void
+  close(code?: number, reason?: string): void
+}
+
+export interface GatewayWebOptions {
+  readonly connectTimeoutMs?: number
+  readonly requestTimeoutMs?: number
+  readonly initialBackoffMs?: number
+  readonly createSocket?: (url: string) => GatewaySocketLike
+}
+
 export class GatewayWeb implements GatewayPlugin {
-  private ws: WebSocket | null = null
-  private readonly listeners = new Map<string, Array<(event: unknown) => void>>()
+  private ws: GatewaySocketLike | null = null
+  private readonly session = createGatewayConnectionSession()
+  private readonly connectTimeoutMs: number
+  private readonly requestTimeoutMs: number
+  private readonly initialBackoffMs: number
+  private readonly socketFactory: (url: string) => GatewaySocketLike
+  private backoffMs: number
+  private readonly gatewayEventListeners = new Set<(event: GatewayEvent) => void>()
+  private readonly stateChangeListeners = new Set<(event: GatewayStateEvent) => void>()
+  private readonly errorListeners = new Set<(event: GatewayErrorEvent) => void>()
+  private readonly discoveryListeners = new Set<(event: GatewayDiscoveryEvent) => void>()
   private options: GatewayConnectOptions | null = null
-  private closed = false
+  private closed = true
   private handshakeComplete = false
   private sessionId: string | null = null
   private protocol: number | null = null
@@ -77,6 +209,50 @@ export class GatewayWeb implements GatewayPlugin {
   private readonly pending = new Map<string, PendingRequest>()
   private connectResolve: ((result: GatewayConnectResult) => void) | null = null
   private connectReject: ((error: Error) => void) | null = null
+  private connectTimeoutFiber: Fiber.Fiber<void, never> | null = null
+  private reconnectFiber: Fiber.Fiber<void, never> | null = null
+
+  constructor(options?: GatewayWebOptions) {
+    this.connectTimeoutMs = options?.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
+    this.requestTimeoutMs = options?.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+    this.initialBackoffMs = options?.initialBackoffMs ?? DEFAULT_INITIAL_BACKOFF_MS
+    this.socketFactory = options?.createSocket ?? createSocket
+    this.backoffMs = this.initialBackoffMs
+  }
+
+  getConnectionSpecState(): GatewayConnection {
+    return this.session.state()
+  }
+
+  private cancelConnectTimeout(): void {
+    const fiber = this.connectTimeoutFiber
+    this.connectTimeoutFiber = null
+    if (fiber) Effect.runFork(Fiber.interrupt(fiber))
+  }
+
+  private cancelReconnect(): void {
+    const fiber = this.reconnectFiber
+    this.reconnectFiber = null
+    if (fiber) Effect.runFork(Fiber.interrupt(fiber))
+  }
+
+  private teardownActiveSocket(reason: string): boolean {
+    const hadActive = this.ws !== null || this.handshakeComplete || this.session.state().phase !== "NoGateway"
+    this.cancelConnectTimeout()
+    this.cancelReconnect()
+    this.handshakeComplete = false
+    const socket = this.ws
+    this.ws = null
+    this.rejectPending(new Error(reason))
+    if (socket && (socket.readyState === WS_OPEN || socket.readyState === WS_CONNECTING)) {
+      socket.close(1000, reason)
+    }
+    this.resetSession()
+    if (this.session.state().phase !== "NoGateway") {
+      this.session.disconnect()
+    }
+    return hadActive
+  }
 
   async startDiscovery(_options?: GatewayDiscoveryOptions): Promise<GatewayDiscoveryResult> {
     return { gateways: [], status: "Web platform does not support mDNS gateway discovery" }
@@ -90,145 +266,227 @@ export class GatewayWeb implements GatewayPlugin {
 
   async connect(options: GatewayConnectOptions): Promise<GatewayConnectResult> {
     const normalizedUrl = parseWsUrl(options.url)
-    await this.disconnect()
+    const hadActive = this.teardownActiveSocket("Reconnecting to gateway")
+    if (hadActive) {
+      this.notifyStateChange("disconnected", "Reconnecting to gateway")
+    }
     this.options = { ...options, url: normalizedUrl }
     this.closed = false
-    this.handshakeComplete = false
+    this.backoffMs = this.initialBackoffMs
+    if (!this.session.connect(normalizedUrl)) {
+      failGateway("Unable to start gateway connection session")
+    }
     this.notifyStateChange("connecting")
 
-    return await new Promise<GatewayConnectResult>((resolve, reject) => {
+    return await awaitDeferred<GatewayConnectResult>((resolve, reject) => {
       this.connectResolve = resolve
       this.connectReject = reject
-      const socket = createSocket(normalizedUrl)
-      this.ws = socket
+      this.establishConnection()
+    })
+  }
 
-      socket.addEventListener("open", () => {
-        if (this.ws !== socket || this.closed) return
-        const id = nextRequestId()
-        const frame = {
-          type: "req",
-          id,
-          method: "connect",
-          params: {
-            minProtocol: 3,
-            maxProtocol: 3,
-            client: {
-              id: options.clientName ?? "eliza-web",
-              version: options.clientVersion ?? "4.0.0-alpha.0",
-              platform: "web",
-              mode: "web",
-            },
-            role: options.role ?? "operator",
-            scopes: options.scopes ?? [],
-            auth: options.token || options.password ? { token: options.token, password: options.password } : undefined,
+  private establishConnection(): void {
+    if (this.closed || !this.options) return
+    const options = this.options
+    if (this.session.state().phase === "NoGateway") {
+      this.session.connect(options.url)
+    }
+    const generation = this.session.state().connectionGeneration
+    this.handshakeComplete = false
+    this.cancelConnectTimeout()
+
+    const socket = this.socketFactory(options.url)
+    this.ws = socket
+
+    this.connectTimeoutFiber = Effect.runFork(
+      Effect.sleep(`${this.connectTimeoutMs} millis`).pipe(
+        Effect.andThen(Effect.sync(() => {
+          if (this.ws !== socket || this.handshakeComplete || this.closed) return
+          this.failConnect(new Error("Gateway handshake timed out"))
+        })),
+      ),
+    )
+
+    socket.addEventListener("open", () => {
+      if (this.ws !== socket || this.closed) return
+      const id = nextRequestId()
+      const frame = {
+        type: "req",
+        id,
+        method: "connect",
+        params: {
+          minProtocol: 3,
+          maxProtocol: 3,
+          client: {
+            id: options.clientName ?? "eliza-web",
+            version: options.clientVersion ?? "4.0.0-alpha.0",
+            platform: "web",
+            mode: "web",
           },
-        }
-        this.pending.set(id, {
-          resolve: (res) => {
-            if (!res.ok) {
-              this.failConnect(new Error(res.error?.message ?? "Gateway handshake rejected"))
-              return
-            }
-            const payload = (res.payload ?? {}) as Record<string, unknown>
-            this.handshakeComplete = true
-            this.sessionId = typeof payload.sessionId === "string" ? payload.sessionId : id
-            this.protocol = typeof payload.protocol === "number" ? payload.protocol : 3
-            this.role = typeof payload.role === "string" ? payload.role : (options.role ?? "operator")
-            const okResolve = this.connectResolve
-            this.connectResolve = null
-            this.connectReject = null
-            this.notifyStateChange("connected")
-            okResolve?.({
-              connected: true,
-              sessionId: this.sessionId,
-              protocol: this.protocol,
-              role: this.role,
-              methods: Array.isArray(payload.methods) ? (payload.methods as string[]) : [],
-              events: Array.isArray(payload.events) ? (payload.events as string[]) : [],
-              scopes: Array.isArray(payload.scopes) ? (payload.scopes as string[]) : [],
-            })
-          },
-          reject: (err) => this.failConnect(err),
-        })
-        socket.send(JSON.stringify(frame))
+          role: options.role ?? "operator",
+          scopes: options.scopes ?? [],
+          auth: options.token || options.password ? { token: options.token, password: options.password } : undefined,
+        },
+      }
+      this.pending.set(id, {
+        resolve: (res) => {
+          if (this.ws !== socket || this.closed) return
+          if (!res.ok) {
+            this.failConnect(new Error(res.error?.message ?? "Gateway handshake rejected"))
+            return
+          }
+          if (!this.session.confirm(options.url, generation, true)) {
+            this.failConnect(new Error("Gateway session confirmation refused"))
+            return
+          }
+          this.cancelConnectTimeout()
+          const decodedPayload = decodeHandshakePayload(res.payload ?? {})
+          const payload = Option.isSome(decodedPayload) ? decodedPayload.value : {}
+          this.handshakeComplete = true
+          this.backoffMs = this.initialBackoffMs
+          this.sessionId = payload.sessionId ?? id
+          this.protocol = payload.protocol ?? 3
+          this.role = payload.role ?? (options.role ?? "operator")
+          const okResolve = this.connectResolve
+          this.connectResolve = null
+          this.connectReject = null
+          this.notifyStateChange("connected")
+          okResolve?.({
+            connected: true,
+            sessionId: this.sessionId,
+            protocol: this.protocol,
+            role: this.role,
+            methods: payload.methods ? [...payload.methods] : [],
+            events: payload.events ? [...payload.events] : [],
+            scopes: payload.scopes ? [...payload.scopes] : [],
+          })
+        },
+        reject: (err) => this.failConnect(err),
       })
+      socket.send(JSON.stringify(frame))
+    })
 
-      socket.addEventListener("message", (event) => {
-        if (this.ws !== socket) return
-        this.handleMessage(typeof event.data === "string" ? event.data : String(event.data))
-      })
+    socket.addEventListener("message", (event) => {
+      if (this.ws !== socket) return
+      this.handleMessage(typeof event.data === "string" ? event.data : String(event.data))
+    })
 
-      socket.addEventListener("error", () => {
-        if (this.ws !== socket) return
-        if (!this.handshakeComplete) {
-          this.failConnect(new Error("WebSocket connection error"))
-        }
-      })
+    socket.addEventListener("error", () => {
+      if (this.ws !== socket) return
+      if (!this.handshakeComplete) {
+        this.failConnect(new Error("WebSocket connection error"))
+      }
+    })
 
-      socket.addEventListener("close", (event) => {
-        if (this.ws !== socket) return
-        this.handleClose(event.code, event.reason || "Connection closed")
-      })
+    socket.addEventListener("close", (event) => {
+      if (this.ws !== socket) return
+      this.handleClose(event.code, event.reason || "Connection closed")
     })
   }
 
   private handleMessage(raw: string): void {
-    const frame = parseJsonMessage(raw)
-    if (!frame) return
-    if (frame.type === "res" && typeof frame.id === "string") {
+    const parsed = parseJsonRaw(raw)
+    const decoded = decodeGatewayFrame(parsed)
+    if (Option.isNone(decoded)) return
+    const frame = decoded.value
+    if (frame.type === "res") {
       const pending = this.pending.get(frame.id)
       if (!pending) return
       this.pending.delete(frame.id)
-      const result: GatewaySendResult = { ok: Boolean(frame.ok) }
-      if (frame.payload !== undefined) result.payload = frame.payload as JsonValue
-      if (frame.error !== undefined) result.error = frame.error as GatewaySendResult["error"]
+      if (pending.timeoutFiber) Effect.runFork(Fiber.interrupt(pending.timeoutFiber))
+      const result: GatewaySendResult = {
+        ok: frame.ok,
+        ...(frame.payload !== undefined ? { payload: frame.payload as JsonValue } : {}),
+        ...(frame.error !== undefined
+          ? {
+              error: {
+                code: frame.error.code,
+                message: frame.error.message,
+                ...(frame.error.details !== undefined ? { details: frame.error.details as JsonValue } : {}),
+              },
+            }
+          : {}),
+      }
       pending.resolve(result)
       return
     }
-    if (frame.type === "event" && typeof frame.event === "string") {
-      const seq = typeof frame.seq === "number" ? frame.seq : undefined
-      if (seq !== undefined) this.lastSeq = seq
-      const ev: GatewayEvent = {
-        event: frame.event,
-        payload: frame.payload as JsonValue | undefined,
-        seq,
-      }
-      this.notifyListeners("gatewayEvent", ev)
+    if (frame.seq !== undefined) this.lastSeq = frame.seq
+    const ev: GatewayEvent = {
+      event: frame.event,
+      ...(frame.payload !== undefined ? { payload: frame.payload as JsonValue } : {}),
+      ...(frame.seq !== undefined ? { seq: frame.seq } : {}),
     }
+    for (const fn of this.gatewayEventListeners) fn(ev)
   }
 
   private failConnect(error: Error): void {
+    this.cancelConnectTimeout()
     const reject = this.connectReject
     this.connectResolve = null
     this.connectReject = null
     const socket = this.ws
     this.ws = null
-    if (socket && socket.readyState === WS_OPEN) socket.close(1000, error.message)
+    if (socket && (socket.readyState === WS_OPEN || socket.readyState === WS_CONNECTING)) {
+      socket.close(1000, error.message)
+    }
     this.rejectPending(error)
     this.resetSession()
+    if (this.session.state().phase !== "NoGateway") {
+      this.session.disconnect()
+    }
     this.notifyStateChange("disconnected", error.message)
     reject?.(error)
   }
 
   private handleClose(code: number, reason: string): void {
     this.ws = null
+    this.cancelConnectTimeout()
     if (!this.handshakeComplete) {
       this.failConnect(new Error(`Connection failed: ${reason}`))
       return
     }
+    this.handshakeComplete = false
     this.rejectPending(new Error(`Connection closed: ${reason}`))
     this.resetSession()
-    this.notifyStateChange("disconnected", reason)
-    if (!this.closed) {
-      const errEv: GatewayErrorEvent = { message: `Connection lost: ${reason}`, code: String(code), willRetry: false }
-      this.notifyListeners("error", errEv)
+    if (this.session.state().phase !== "NoGateway") {
+      this.session.disconnect()
     }
+    if (this.closed) {
+      this.notifyStateChange("disconnected", reason)
+      return
+    }
+    this.notifyStateChange("reconnecting", reason)
+    const errEv: GatewayErrorEvent = { message: `Connection lost: ${reason}`, code: String(code), willRetry: true }
+    for (const fn of this.errorListeners) fn(errEv)
+    this.scheduleReconnect()
+  }
+
+  private scheduleReconnect(): void {
+    if (this.closed || this.reconnectFiber) return
+    const delayMs = this.backoffMs
+    this.backoffMs = Math.min(Math.round(this.backoffMs * 1.7), MAX_BACKOFF_MS)
+    this.reconnectFiber = Effect.runFork(
+      Effect.sleep(`${delayMs} millis`).pipe(
+        Effect.andThen(Effect.sync(() => {
+          this.reconnectFiber = null
+          if (this.closed) return
+          this.establishConnection()
+        })),
+      ),
+    )
   }
 
   private rejectPending(error: Error): void {
     const entries = [...this.pending.values()]
     this.pending.clear()
-    for (const entry of entries) entry.reject(error)
+    for (const entry of entries) {
+      if (entry.timeoutFiber) Effect.runFork(Fiber.interrupt(entry.timeoutFiber))
+      entry.reject(error)
+    }
+    const rejectConnect = this.connectReject
+    this.connectResolve = null
+    this.connectReject = null
+    rejectConnect?.(error)
   }
 
   private resetSession(): void {
@@ -239,35 +497,56 @@ export class GatewayWeb implements GatewayPlugin {
   }
 
   private notifyStateChange(state: GatewayStateEvent["state"], reason?: string): void {
-    this.notifyListeners("stateChange", { state, reason } satisfies GatewayStateEvent)
+    const ev: GatewayStateEvent = reason !== undefined ? { state, reason } : { state }
+    for (const fn of this.stateChangeListeners) fn(ev)
   }
 
   async disconnect(): Promise<void> {
+    const wasActive = this.teardownActiveSocket("Client disconnect")
     this.closed = true
-    this.handshakeComplete = false
-    const socket = this.ws
-    this.ws = null
-    this.rejectPending(new Error("Client disconnect"))
-    if (socket && (socket.readyState === WS_OPEN || socket.readyState === WS_CONNECTING)) {
-      socket.close(1000, "Client disconnect")
+    if (wasActive) {
+      this.notifyStateChange("disconnected", "Client disconnect")
     }
-    this.resetSession()
-    this.notifyStateChange("disconnected", "Client disconnect")
   }
 
   async isConnected(): Promise<{ connected: boolean }> {
-    return { connected: this.ws !== null && this.ws.readyState === WS_OPEN && this.handshakeComplete }
+    return {
+      connected:
+        this.ws !== null &&
+        this.ws.readyState === WS_OPEN &&
+        this.handshakeComplete &&
+        this.session.state().phase === "GatewayConnected",
+    }
   }
 
   async send(options: GatewaySendOptions): Promise<GatewaySendResult> {
     const method = assertRpcMethod(options.method)
-    if (!this.ws || this.ws.readyState !== WS_OPEN || !this.handshakeComplete) {
+    const state = this.session.state()
+    if (
+      !this.ws ||
+      this.ws.readyState !== WS_OPEN ||
+      !this.handshakeComplete ||
+      !this.options ||
+      !mayRouteGatewayRpc(state, this.options.url, state.connectionGeneration)
+    ) {
       return { ok: false, error: { code: "NOT_CONNECTED", message: "Not connected to gateway" } }
     }
     const id = nextRequestId()
-    return await new Promise<GatewaySendResult>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
-      this.ws?.send(JSON.stringify({ type: "req", id, method, params: options.params ?? {} }))
+    const socket = this.ws
+    return await awaitDeferred<GatewaySendResult>((resolve, reject) => {
+      const timeoutFiber = Effect.runFork(
+        Effect.sleep(`${this.requestTimeoutMs} millis`).pipe(
+          Effect.andThen(Effect.sync(() => {
+            if (!this.pending.delete(id)) return
+            resolve({
+              ok: false,
+              error: { code: "TIMEOUT", message: "Request timed out" },
+            })
+          })),
+        ),
+      )
+      this.pending.set(id, { resolve, reject, timeoutFiber })
+      socket.send(JSON.stringify({ type: "req", id, method, params: options.params ?? {} }))
     })
   }
 
@@ -289,32 +568,46 @@ export class GatewayWeb implements GatewayPlugin {
     return this.lastSeq
   }
 
-  private notifyListeners(eventName: string, data: unknown): void {
-    const bucket = this.listeners.get(eventName)
-    if (!bucket) return
-    for (const cb of bucket) cb(data)
-  }
-
   addListener(eventName: "gatewayEvent", listenerFunc: (event: GatewayEvent) => void): Promise<PluginListenerHandle>
   addListener(eventName: "stateChange", listenerFunc: (event: GatewayStateEvent) => void): Promise<PluginListenerHandle>
   addListener(eventName: "error", listenerFunc: (event: GatewayErrorEvent) => void): Promise<PluginListenerHandle>
   addListener(eventName: "discovery", listenerFunc: (event: GatewayDiscoveryEvent) => void): Promise<PluginListenerHandle>
-  async addListener(eventName: string, listenerFunc: (event: never) => void): Promise<PluginListenerHandle> {
-    const cb = listenerFunc as unknown as (event: unknown) => void
-    const bucket = this.listeners.get(eventName) ?? []
-    bucket.push(cb)
-    this.listeners.set(eventName, bucket)
-    return {
-      remove: async () => {
-        const list = this.listeners.get(eventName)
-        if (!list) return
-        const idx = list.indexOf(cb)
-        if (idx >= 0) list.splice(idx, 1)
-      },
+  async addListener(
+    eventName: "gatewayEvent" | "stateChange" | "error" | "discovery",
+    listenerFunc:
+      | ((event: GatewayEvent) => void)
+      | ((event: GatewayStateEvent) => void)
+      | ((event: GatewayErrorEvent) => void)
+      | ((event: GatewayDiscoveryEvent) => void),
+  ): Promise<PluginListenerHandle> {
+    switch (eventName) {
+      case "gatewayEvent": {
+        const fn = listenerFunc as (event: GatewayEvent) => void
+        this.gatewayEventListeners.add(fn)
+        return { remove: async () => { this.gatewayEventListeners.delete(fn) } }
+      }
+      case "stateChange": {
+        const fn = listenerFunc as (event: GatewayStateEvent) => void
+        this.stateChangeListeners.add(fn)
+        return { remove: async () => { this.stateChangeListeners.delete(fn) } }
+      }
+      case "error": {
+        const fn = listenerFunc as (event: GatewayErrorEvent) => void
+        this.errorListeners.add(fn)
+        return { remove: async () => { this.errorListeners.delete(fn) } }
+      }
+      case "discovery": {
+        const fn = listenerFunc as (event: GatewayDiscoveryEvent) => void
+        this.discoveryListeners.add(fn)
+        return { remove: async () => { this.discoveryListeners.delete(fn) } }
+      }
     }
   }
 
   async removeAllListeners(): Promise<void> {
-    this.listeners.clear()
+    this.gatewayEventListeners.clear()
+    this.stateChangeListeners.clear()
+    this.errorListeners.clear()
+    this.discoveryListeners.clear()
   }
 }

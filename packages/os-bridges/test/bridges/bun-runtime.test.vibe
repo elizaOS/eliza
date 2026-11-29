@@ -1,0 +1,51 @@
+// spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"
+import { assert, it } from "@effect/vitest"
+import {
+  ElizaBunRuntime,
+  ElizaBunRuntimeWeb,
+  bunRuntimePlugin,
+} from "../../src/bridges/bun-runtime.vibe"
+
+effect function rejectedMessage(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(() => call()))
+  return cause instanceof Error ? cause.message : String(cause)
+}
+
+it.live(`ElizaBunRuntimeWeb reports unavailable status and refuses native-only operations cleanly (spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows")`, () => effect {
+  const plugin = bunRuntimePlugin("TestBunRuntime")
+  const started = try promise(() => plugin.start({ engine: "bun" }))
+  const status = try promise(() => plugin.getStatus())
+  try promise(() => plugin.stop())
+  const ttsStatus = try promise(() => plugin.getLocalTtsStatus())
+  const ttsDiag = try promise(() => plugin.getLocalTtsDiagnostics({ probe: true }))
+  const sendErr = try rejectedMessage(() => plugin.sendMessage({ message: "hi" }))
+  const synthErr = try rejectedMessage(() => plugin.synthesizeLocalTts({ text: "hello" }))
+  const callErr = try rejectedMessage(() => plugin.call({ method: "ping" }))
+  const defaultStatus = try promise(() => ElizaBunRuntime.getStatus())
+  const directWeb = try promise(() => new ElizaBunRuntimeWeb().getLocalTtsStatus())
+
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      startedOk: started.ok,
+      statusReady: status.ready,
+      defaultReady: defaultStatus.ready,
+      ttsStatus: ttsStatus.status,
+      directTtsStatus: directWeb.status,
+      ttsDiagAvailable: ttsDiag.available,
+      sendUnavailable: sendErr.includes("unavailable"),
+      synthUnavailable: synthErr.includes("unavailable"),
+      callUnavailable: callErr.includes("unavailable"),
+    },
+    {
+      startedOk: false,
+      statusReady: false,
+      defaultReady: false,
+      ttsStatus: "unavailable",
+      directTtsStatus: "unavailable",
+      ttsDiagAvailable: false,
+      sendUnavailable: true,
+      synthUnavailable: true,
+      callUnavailable: true,
+    },
+  ))
+})

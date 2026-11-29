@@ -1,0 +1,56 @@
+// spec/imessage/index.md, "Story: Store incoming iMessages without sending unsolicited replies"
+import type { IAgentRuntime } from "@elizaos/core"
+import { IMESSAGE_SERVICE_NAME } from "./types.vibe"
+
+export interface IMessageTriageCapabilities {
+  readonly list: boolean
+  readonly search: boolean
+  readonly manage: Readonly<Record<string, boolean>>
+  readonly send: Readonly<Record<string, boolean>>
+  readonly worlds: "single" | "multi"
+  readonly channels: "implicit" | "explicit"
+}
+
+export class IMessageMessageAdapter {
+  readonly source = "imessage" as const
+
+  isAvailable(runtime: IAgentRuntime): boolean {
+    return runtime.getService(IMESSAGE_SERVICE_NAME) != null
+  }
+
+  capabilities(): IMessageTriageCapabilities {
+    return {
+      list: false,
+      search: false,
+      manage: {},
+      send: {},
+      worlds: "single",
+      channels: "implicit",
+    }
+  }
+}
+
+interface TriageRegistryLike {
+  register(adapter: IMessageMessageAdapter): void
+}
+
+const registeredAdapters = new WeakMap<IAgentRuntime, IMessageMessageAdapter>()
+let defaultRegisteredAdapter: IMessageMessageAdapter | null = null
+
+export function registerIMessageTriageAdapter(runtime?: IAgentRuntime): IMessageMessageAdapter {
+  const adapter = new IMessageMessageAdapter()
+  defaultRegisteredAdapter = adapter
+  if (runtime) {
+    registeredAdapters.set(runtime, adapter)
+    const triage = runtime.getService("triage") as Partial<TriageRegistryLike> | null | undefined
+    if (triage && typeof triage.register === "function") {
+      triage.register(adapter)
+    }
+  }
+  return adapter
+}
+
+export function getRegisteredIMessageTriageAdapter(runtime?: IAgentRuntime): IMessageMessageAdapter | null {
+  if (runtime) return registeredAdapters.get(runtime) ?? defaultRegisteredAdapter
+  return defaultRegisteredAdapter
+}

@@ -164,11 +164,14 @@ bridge alone, for a host that speaks and listens only through the cloud: it
 compiles local inference's `SpeechStreamBridgePlugin` and `CloudSpeechWire`
 over `voice-io`, with no inference engine, native library or model, so it
 needs only `voice-io`; such a host takes the bridge from it and does not
-enable local inference's own speech bridges.
+enable local inference's own speech bridges. `computeruse` (Android
+accessibility, usage stats, and MediaProjection capture) and `mlkittext`
+(on-device ML Kit OCR) are standalone OS Android modules with no extra OS
+module prerequisites.
 
 ```quint
 pure val osModuleNames = List("agent-service", "runtime-files", "sign-in", "secure-store", "system", "camera", "browser-surface", "calendar", "contacts", "reminders",
-  "action-journal", "notifications", "messages", "phone", "passwords", "media", "filesystem", "location", "wifi", "network-policy", "voice-io", "local-inference", "cloud-speech", "app-update")
+  "action-journal", "notifications", "messages", "phone", "passwords", "media", "filesystem", "location", "wifi", "network-policy", "voice-io", "local-inference", "cloud-speech", "app-update", "computeruse", "mlkittext")
 type OsModuleEntry = { osModule: str, sources: List[List[str]] }
 pure def builtAsProject(entry: OsModuleEntry): bool = not(entry.sources.some(s => s.nthOr(1, "") == "main"))
 pure def moduleNeeds(osModule: str): List[str] =

@@ -8,7 +8,7 @@ import { mapsChat, mapsToolCall } from "./support/cloud.ts"
 import {
   appendMapsCard, recognizedMapsCards, withoutMapsCards, cloudMaps, viewportAttribution, type CloudMapsBasemap, type MapsCloud, MapsFailure, type MapsProvider, type Place, type ProviderConfig, type Route, backgroundNavigation, deviceMapsNavigation, RelayUnavailable, withMapsNavigationRelay, type ActiveGuidance, type MapsNavigationSurface, type NavigationSnapshot, advanceStep, GuidanceSpeechStopped, navigationVoice, nativeMapsLocation, type NativeFix, type Position, usableNavigationFix, mapsObservation, routeProgress, savedPlaces,
 } from "@elizaos/plugin-maps-client"
-import { mapsPlugin } from "../src/index.vibe"
+import { createMapsAgentPlugin, mapsPlugin } from "../src/index.vibe"
 import { addressArea, createMapsPlugin, phonePositionProvider } from "../src/plugin.vibe"
 import { mapsNavigationRelay, type MapsDeviceNavigation } from "../src/relay.vibe"
 import type { AgentSavedPlaceStore } from "../src/saves.vibe"
@@ -702,7 +702,7 @@ it.live('A kind of place near me goes to the phone, a kind of place near the pla
   const { link, bodies } = linkFake()
   const plugin = createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => undefined })
   const place = plugin.actions?.find((found) => found.name === "MAPS_PLACE")
-  if (place === undefined) throw new Error("MAPS_PLACE is not registered")
+  if (place === undefined) return try Effect.try(() => assert.fail("MAPS_PLACE is not registered"))
   const run = (said: string, parameters: JsonObject) => promise(async () => await place.handler({} as IAgentRuntime, messageWith(undefined, said), undefined, { parameters }))
   const nearMe = ["find a pharmacy near me, please", "is there a pharmacy near me open now?", "find a pharmacy near us right now", "find a pharmacy near by"]
   const handed: unknown[] = []
@@ -1071,5 +1071,58 @@ it.live(`Ask for directions to the place on my phone's map: a selection handle a
     brokenSearch: [false, "Maps got an answer it couldn't use. Try again in a moment."],
     placedOtherwise: [false, false, false],
     whereAmI: [false, "Your phone didn't report a recent position with this message, so I can't tell where you are."],
+  }))
+})
+
+it.live(`mapsPlugin isolates navigation relays per runtime, refuses unknown or disposed x-eliza-agent-id headers without falling back, and createMapsAgentPlugin creates an independent relay (spec/maps/relay.md, "A queued command waits for the phone's current offer and survives a new offer it never reached")`, effect () => {
+  const r1 = { agentId: "agent-alpha", contexts: try Effect.try(() => new ContextRegistry()) } as unknown as IAgentRuntime
+  const r2 = { agentId: "agent-beta", contexts: try Effect.try(() => new ContextRegistry()) } as unknown as IAgentRuntime
+  try promise(() => Promise.resolve(mapsPlugin.init!({}, r1)))
+  try promise(() => Promise.resolve(mapsPlugin.init!({}, r2)))
+  const route = mapsPlugin.routes?.[0]
+  if (route === undefined) return try Effect.try(() => assert.fail("mapsPlugin route is not registered"))
+  const headersFor = (agentId?: string) => ({
+    get: (name: string) => (name.toLowerCase() === "x-eliza-agent-id" ? (agentId ?? null) : null),
+  })
+  const post = (agentId: string | undefined, body: JsonObject) =>
+    promise(() =>
+      Promise.resolve(
+        route.handler({
+          headers: headersFor(agentId),
+          body,
+        } as never),
+      ),
+    )
+  const convId = "11111111-1111-4111-8111-111111111111"
+  const offer1 = "22222222-2222-4222-8222-222222222222"
+  const offer2 = "33333333-3333-4333-8333-333333333333"
+  const offerBody: JsonObject = { phase: "open", conversationId: convId, offerId: offer1 }
+  const firstAlpha = try post("agent-alpha", offerBody)
+  const firstBeta = try post("agent-beta", offerBody)
+  const unknown = try post("agent-unknown", offerBody)
+  try promise(() => Promise.resolve(mapsPlugin.dispose!(r1)))
+  const afterDisposeAlpha = try post("agent-alpha", { phase: "open", conversationId: convId, offerId: offer2 })
+  const stillLiveBeta = try post("agent-beta", { phase: "open", conversationId: convId, offerId: offer2 })
+  try promise(() => Promise.resolve(mapsPlugin.dispose!(r2)))
+
+  const standalone = createMapsAgentPlugin()
+  const standaloneRoute = standalone.routes?.[0]
+  if (standaloneRoute === undefined) return try Effect.try(() => assert.fail("createMapsAgentPlugin route is not registered"))
+  const standaloneOffer = try promise(() => Promise.resolve(standaloneRoute.handler({ headers: headersFor(), body: offerBody } as never)))
+  const statusOf = (res: Response | { readonly status: number }) => res.status
+  try Effect.try(() => assert.deepStrictEqual({
+    firstAlpha: statusOf(firstAlpha),
+    firstBeta: statusOf(firstBeta),
+    unknown: statusOf(unknown),
+    afterDisposeAlpha: statusOf(afterDisposeAlpha),
+    stillLiveBeta: statusOf(stillLiveBeta),
+    standaloneOffer: statusOf(standaloneOffer),
+  }, {
+    firstAlpha: 200,
+    firstBeta: 200,
+    unknown: 404,
+    afterDisposeAlpha: 404,
+    stillLiveBeta: 200,
+    standaloneOffer: 200,
   }))
 })

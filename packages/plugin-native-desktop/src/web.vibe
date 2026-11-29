@@ -4,22 +4,30 @@ import {
   canCloseNotification,
   canCreateTray,
   canDestroyTray,
+  canMaximizeWindow,
+  canMinimizeWindow,
   canRegisterShortcut,
+  canSetAutoLaunch,
   canSetFullscreen,
   canSetWindowOpacity,
   canSetWindowVisibility,
   canShowNotification,
+  canUnmaximizeWindow,
   canUnregisterShortcut,
   closeNotification,
   createTray,
   destroyTray,
   initial,
+  maximizeWindow,
+  minimizeWindow,
   registerShortcut,
   safeExternalScheme,
+  setAutoLaunch,
   setFullscreen,
   setWindowOpacity,
   setWindowVisibility,
   showNotification,
+  unmaximizeWindow,
   unregisterShortcut,
   type DesktopState,
 } from "../gen/nativeDesktop.effect.vibe"
@@ -28,7 +36,9 @@ import type {
   DesktopPathName,
   DesktopPermissionId,
   DesktopPermissionState,
+  DesktopPermissionStatus,
   DesktopPlugin,
+  GlobalShortcutEvent,
   NotificationEvent,
   NotificationOptions,
   PowerMonitorState,
@@ -38,7 +48,6 @@ import type {
   TrayOptions,
   WindowBounds,
   WindowOptions,
-  GlobalShortcutEvent,
 } from "./native-contract.vibe"
 
 type DesktopEventData = TrayClickEvent | TrayMenuClickEvent | GlobalShortcutEvent | NotificationEvent | undefined
@@ -49,11 +58,26 @@ interface ListenerRecord {
   windowListener?: () => void
 }
 
+const BROWSER_PERMISSION_IDS = new Set<DesktopPermissionId>(["camera", "microphone", "location", "notifications"])
+
 module desktopHost {
-  export interface DesktopRpcBridge {
+  export interface ElectrobunRendererRpc {
     request?: {
       permissionsCheck?: (options: { id: string }) => Promise<unknown>
       permissionsRequest?: (options: { id: string }) => Promise<unknown>
+    }
+  }
+
+  export interface BatteryManagerLike {
+    level?: unknown
+    charging?: unknown
+  }
+
+  export interface WebNotificationCtor {
+    permission: string
+    requestPermission?: () => Promise<string>
+    new (title: string, options?: { body?: string; icon?: string; silent?: boolean }): {
+      onclick: (() => void) | null
     }
   }
 
@@ -90,9 +114,12 @@ module desktopHost {
     }
   }
 
-  export function getRpcBridge(): DesktopRpcBridge | undefined {
-    const win = (globalThis as { window?: { __ELIZA_DESKTOP_RPC__?: DesktopRpcBridge } }).window
-    return win?.__ELIZA_DESKTOP_RPC__
+  export function getRpcBridge(): ElectrobunRendererRpc | undefined {
+    const g = globalThis as {
+      window?: { __ELIZA_ELECTROBUN_RPC__?: ElectrobunRendererRpc }
+      __ELIZA_ELECTROBUN_RPC__?: ElectrobunRendererRpc
+    }
+    return g.window?.__ELIZA_ELECTROBUN_RPC__ ?? g.__ELIZA_ELECTROBUN_RPC__
   }
 
   export function readWindow(): Window | undefined {
@@ -103,11 +130,61 @@ module desktopHost {
     return (globalThis as { document?: Document }).document
   }
 
-  export function readNavigator(): Navigator | undefined {
-    return (globalThis as { navigator?: Navigator }).navigator
+  export function readNavigator(): (Navigator & { getBattery?: () => Promise<BatteryManagerLike> }) | undefined {
+    return (globalThis as { navigator?: Navigator & { getBattery?: () => Promise<BatteryManagerLike> } }).navigator
+  }
+
+  export function readNotificationCtor(): WebNotificationCtor | undefined {
+    const g = globalThis as { window?: { Notification?: WebNotificationCtor }; Notification?: WebNotificationCtor }
+    return g.window?.Notification ?? g.Notification
+  }
+
+  export function playWebBeep(): void {
+    const Ctor = (globalThis as {
+      AudioContext?: new () => {
+        currentTime: number
+        destination: unknown
+        createOscillator: () => {
+          frequency: { value: number }
+          type: string
+          connect: (target: unknown) => { connect: (dest: unknown) => void }
+          start: (t: number) => void
+          stop: (t: number) => void
+        }
+        createGain: () => {
+          gain: { setValueAtTime: (v: number, t: number) => void; exponentialRampToValueAtTime: (v: number, t: number) => void }
+        }
+      }
+    }).AudioContext
+    if (!Ctor) return
+    try {
+      const ctx = new Ctor()
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.connect(gain).connect(ctx.destination)
+      osc.frequency.value = 800
+      osc.type = "sine"
+      gain.gain.setValueAtTime(0.3, ctx.currentTime)
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.1)
+      osc.start(ctx.currentTime)
+      osc.stop(ctx.currentTime + 0.1)
+    } catch {
+      return
+    }
   }
 }
-import { detectPlatform, failDesktop, getRpcBridge, parseUrlScheme, readDocument, readNavigator, readProcessVersions, readWindow } from desktopHost
+import {
+  detectPlatform,
+  failDesktop,
+  getRpcBridge,
+  parseUrlScheme,
+  playWebBeep,
+  readDocument,
+  readNavigator,
+  readNotificationCtor,
+  readProcessVersions,
+  readWindow,
+} from desktopHost
 
 export function assertSafeExternalUrl(raw: string): string {
   const scheme = parseUrlScheme(raw)
@@ -121,6 +198,38 @@ function isDesktopPermissionState(value: unknown, id: DesktopPermissionId): valu
   if (typeof value !== "object" || value === null) return false
   const record = value as Record<string, unknown>
   return record.id === id && typeof record.status === "string" && typeof record.canRequest === "boolean" && typeof record.lastChecked === "number"
+}
+
+function mapBrowserPermission(state: string | undefined): DesktopPermissionStatus {
+  if (state === "granted") return "granted"
+  if (state === "denied") return "denied"
+  if (state === "prompt" || state === "default") return "not-determined"
+  return "not-applicable"
+}
+
+async function queryBrowserPermission(id: DesktopPermissionId): Promise<DesktopPermissionState | null> {
+  if (!BROWSER_PERMISSION_IDS.has(id)) return null
+  const platform = detectPlatform()
+  const now = Date.now()
+  if (id === "notifications") {
+    const Notif = readNotificationCtor()
+    if (Notif) {
+      const status = mapBrowserPermission(Notif.permission)
+      return { id, status, canRequest: status === "not-determined", lastChecked: now, platform }
+    }
+  }
+  const nav = readNavigator()
+  if (nav?.permissions?.query) {
+    try {
+      const name = id === "location" ? "geolocation" : id
+      const res = await nav.permissions.query({ name: name as PermissionName })
+      const status = mapBrowserPermission(res.state)
+      return { id, status, canRequest: status === "not-determined", lastChecked: now, platform }
+    } catch {
+      return null
+    }
+  }
+  return null
 }
 
 export class DesktopWeb implements DesktopPlugin {
@@ -195,7 +304,9 @@ export class DesktopWeb implements DesktopPlugin {
 
   async setAutoLaunch(options: AutoLaunchOptions): Promise<void> {
     this.autoLaunch = { enabled: options.enabled, openAsHidden: options.openAsHidden ?? false }
-    this.machineState = { ...this.machineState, autoLaunchEnabled: options.enabled }
+    if (canSetAutoLaunch(this.machineState, options.enabled)) {
+      this.machineState = setAutoLaunch(this.machineState, options.enabled)
+    }
   }
 
   async getAutoLaunchStatus(): Promise<{ enabled: boolean; openAsHidden: boolean }> {
@@ -230,18 +341,20 @@ export class DesktopWeb implements DesktopPlugin {
   }
 
   async minimizeWindow(): Promise<void> {
-    if (this.machineState.fullscreen) await this.setFullscreen({ flag: false })
-    this.machineState = { ...this.machineState, minimized: true }
+    if (!canMinimizeWindow(this.machineState)) return
+    this.machineState = minimizeWindow(this.machineState)
     this.notifyListeners("windowMinimize", undefined)
   }
 
   async maximizeWindow(): Promise<void> {
-    this.machineState = { ...this.machineState, maximized: true, minimized: false }
+    if (!canMaximizeWindow(this.machineState)) return
+    this.machineState = maximizeWindow(this.machineState)
     this.notifyListeners("windowMaximize", undefined)
   }
 
   async unmaximizeWindow(): Promise<void> {
-    this.machineState = { ...this.machineState, maximized: false }
+    if (!canUnmaximizeWindow(this.machineState)) return
+    this.machineState = unmaximizeWindow(this.machineState)
     this.notifyListeners("windowUnmaximize", undefined)
   }
 
@@ -293,6 +406,15 @@ export class DesktopWeb implements DesktopPlugin {
   }
 
   async setFullscreen(options: { flag: boolean }): Promise<void> {
+    const doc = readDocument()
+    if (doc) {
+      try {
+        if (options.flag) await doc.documentElement?.requestFullscreen?.()
+        else if (doc.fullscreenElement) await doc.exitFullscreen?.()
+      } catch {
+        void 0
+      }
+    }
     if (canSetFullscreen(this.machineState, options.flag)) {
       this.machineState = setFullscreen(this.machineState, options.flag)
     }
@@ -308,15 +430,36 @@ export class DesktopWeb implements DesktopPlugin {
     }
   }
 
-  async showNotification(options: NotificationOptions): Promise<{ id: string }> {
+  async showNotification(options: NotificationOptions): Promise<{ id: string; shown?: boolean; error?: string }> {
     if (!canShowNotification(this.machineState)) {
       failDesktop("notification limit reached")
     }
-    this.machineState = showNotification(this.machineState)
     this.notificationSeq += 1
     const id = `desktop-notification-${this.notificationSeq}`
+    const Notif = readNotificationCtor()
+    if (Notif) {
+      if (Notif.permission === "denied") {
+        return { id, shown: false, error: "Notification permission denied" }
+      }
+      if (Notif.permission !== "granted") {
+        const perm = Notif.requestPermission ? await Notif.requestPermission() : "denied"
+        if (perm !== "granted") {
+          return { id, shown: false, error: "Notification permission not granted" }
+        }
+      }
+      const instance = new Notif(options.title, {
+        body: options.body,
+        icon: options.icon,
+        silent: options.silent,
+      })
+      instance.onclick = () => this.notifyListeners("notificationClick", {})
+      this.machineState = showNotification(this.machineState)
+      this.notifications.set(id, options)
+      return { id, shown: true }
+    }
+    this.machineState = showNotification(this.machineState)
     this.notifications.set(id, options)
-    return { id }
+    return { id, shown: false, error: "Notification API not available in this browser" }
   }
 
   async closeNotification(options: { id: string }): Promise<void> {
@@ -327,9 +470,29 @@ export class DesktopWeb implements DesktopPlugin {
   }
 
   async getPowerState(): Promise<PowerMonitorState> {
+    const nav = readNavigator()
+    if (nav?.getBattery) {
+      try {
+        const battery = await nav.getBattery()
+        const level =
+          typeof battery.level === "number" && Number.isFinite(battery.level)
+            ? Math.max(0, Math.min(100, battery.level * 100))
+            : undefined
+        const charging = typeof battery.charging === "boolean" ? battery.charging : undefined
+        return {
+          onBattery: charging === undefined ? false : !charging,
+          batteryLevel: level,
+          isCharging: charging,
+          idleState: "active",
+          idleTime: 0,
+        }
+      } catch {
+        void 0
+      }
+    }
     return {
       onBattery: false,
-      idleState: "active",
+      idleState: "unknown",
       idleTime: 0,
     }
   }
@@ -337,6 +500,7 @@ export class DesktopWeb implements DesktopPlugin {
   async quit(): Promise<void> {
     await this.unregisterAllShortcuts()
     await this.destroyTray()
+    readWindow()?.close?.()
   }
 
   async relaunch(): Promise<void> {
@@ -358,8 +522,8 @@ export class DesktopWeb implements DesktopPlugin {
     return { packaged: false }
   }
 
-  async getPath(options: { name: DesktopPathName }): Promise<{ path: string }> {
-    return { path: `/${options.name}` }
+  async getPath(_options: { name: DesktopPathName }): Promise<{ path: string }> {
+    failDesktop("File system paths are not available in browser environment")
   }
 
   async writeToClipboard(options: { text?: string; html?: string; image?: string; rtf?: string }): Promise<void> {
@@ -371,15 +535,26 @@ export class DesktopWeb implements DesktopPlugin {
     }
     const nav = readNavigator()
     if (options.text !== undefined && nav?.clipboard?.writeText) {
-      await nav.clipboard.writeText(options.text)
+      try {
+        await nav.clipboard.writeText(options.text)
+      } catch {
+        void 0
+      }
     }
   }
 
   async readFromClipboard(): Promise<{ text?: string; html?: string; rtf?: string; hasImage: boolean }> {
     const nav = readNavigator()
     if (nav?.clipboard?.readText) {
-      const text = await nav.clipboard.readText()
-      return { text: text || undefined, hasImage: this.clipboard.hasImage }
+      try {
+        const text = await nav.clipboard.readText()
+        return {
+          ...this.clipboard,
+          text: text || this.clipboard.text,
+        }
+      } catch {
+        return { ...this.clipboard }
+      }
     }
     return { ...this.clipboard }
   }
@@ -388,7 +563,11 @@ export class DesktopWeb implements DesktopPlugin {
     this.clipboard = { hasImage: false }
     const nav = readNavigator()
     if (nav?.clipboard?.writeText) {
-      await nav.clipboard.writeText("")
+      try {
+        await nav.clipboard.writeText("")
+      } catch {
+        void 0
+      }
     }
   }
 
@@ -399,7 +578,9 @@ export class DesktopWeb implements DesktopPlugin {
 
   async showItemInFolder(_options: { path: string }): Promise<void> {}
 
-  async beep(): Promise<void> {}
+  async beep(): Promise<void> {
+    playWebBeep()
+  }
 
   async checkPermission(options: { id: DesktopPermissionId }): Promise<DesktopPermissionState> {
     const rpc = getRpcBridge()
@@ -407,6 +588,8 @@ export class DesktopWeb implements DesktopPlugin {
       const bridged = await rpc.request.permissionsCheck({ id: options.id })
       if (isDesktopPermissionState(bridged, options.id)) return bridged
     }
+    const browserPerm = await queryBrowserPermission(options.id)
+    if (browserPerm) return browserPerm
     return {
       id: options.id,
       status: "not-applicable",
@@ -422,6 +605,15 @@ export class DesktopWeb implements DesktopPlugin {
     if (rpc?.request?.permissionsRequest) {
       const bridged = await rpc.request.permissionsRequest({ id: options.id })
       if (isDesktopPermissionState(bridged, options.id)) return bridged
+    }
+    if (options.id === "notifications") {
+      const Notif = readNotificationCtor()
+      if (Notif?.requestPermission) {
+        const granted = await Notif.requestPermission()
+        const status = mapBrowserPermission(granted)
+        const now = Date.now()
+        return { id: options.id, status, canRequest: status === "not-determined", lastChecked: now, lastRequested: now, platform: detectPlatform() }
+      }
     }
     return await this.checkPermission({ id: options.id })
   }

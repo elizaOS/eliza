@@ -30,7 +30,16 @@ export const googlePlugin: Plugin = {
   providers: [],
   tests: [],
   autoEnable: {
-    connectorKeys: ["googlechat"],
+    envKeys: [
+      "GOOGLE_CLIENT_ID",
+      "GOOGLE_CLIENT_SECRET",
+      "GOOGLE_REDIRECT_URI",
+      "GOOGLE_CHAT_SERVICE_ACCOUNT",
+      "GOOGLE_CHAT_SERVICE_ACCOUNT_FILE",
+      "GOOGLE_CHAT_CLIENT_EMAIL",
+      "GOOGLE_CHAT_PRIVATE_KEY",
+    ],
+    connectorKeys: ["google", "googlechat", "google-chat"],
   },
   async dispose(runtime: IAgentRuntime): Promise<void> {
     const chat = runtime.getService<GoogleChatService>(GoogleChatService.serviceType)

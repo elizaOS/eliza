@@ -92,7 +92,14 @@ import {
   updateSqlOAuthFlowState,
   upsertSqlConnectorAccount,
 } from "./adapter-stores.vibe"
-import { PGliteClientManager, PostgresConnectionManager } from "./managers.vibe"
+import { classifyMigration, sqlReady, type MigrationEntry } from "../gen/sql.effect.vibe"
+import {
+  PGliteClientManager,
+  PostgresConnectionManager,
+  getOrCreatePgliteManagerForAgent,
+  type PgliteManagerCache,
+} from "./managers.vibe"
+import { normalizePgSslMode } from "./sanitize.vibe"
 import {
   SQL_SCHEMA_MIGRATIONS,
   cosineSimilarity,
@@ -109,13 +116,19 @@ import {
 function applyPatchOps(data: Record<string, unknown>, ops: readonly PatchOp[]): Record<string, unknown> {
   const next = { ...data }
   for (const op of ops) {
-    const record = op as unknown as { op?: string; path?: string; key?: string; value?: unknown }
-    const key = record.key ?? (typeof record.path === "string" ? record.path.replace(/^\//, "") : "")
-    if (!key) continue
-    if (record.op === "remove" || record.op === "delete") {
+    const key = op.path.replace(/^\//, "")
+    if (!key || key === "__proto__" || key === "prototype" || key === "constructor") continue
+    if (op.op === "remove") {
       delete next[key]
+    } else if (op.op === "increment") {
+      const base = typeof next[key] === "number" ? next[key] : 0
+      const delta = typeof op.value === "number" ? op.value : 1
+      next[key] = base + delta
+    } else if (op.op === "push") {
+      const existing = next[key]
+      next[key] = Array.isArray(existing) ? [...existing, op.value] : [op.value]
     } else {
-      next[key] = record.value
+      next[key] = op.value
     }
   }
   return next
@@ -231,6 +244,7 @@ export abstract class BaseSqlDatabaseAdapter<DB extends object = SqlExecutor> ex
   protected readonly backendKind: SqlBackend
   protected readonly lifecycle = new SqlConnectionLifecycleController()
   protected embeddingDimension = 384
+  protected embeddingDimensionPinned = false
   protected embeddingSpaceId: string | null = null
   protected readonly serverId?: UUID
 
@@ -250,20 +264,60 @@ export abstract class BaseSqlDatabaseAdapter<DB extends object = SqlExecutor> ex
   protected abstract closeBackend(): Promise<void>
   protected abstract rawConnection(): Promise<DB>
 
-  override async initialize(): Promise<void> {
-    if (this.lifecycle.getState().phase === "Ready") return
-    this.lifecycle.beginConnect(this.backendKind)
+  override async initialize(
+    config?: Record<string, string | number | boolean | null> | number,
+  ): Promise<void> {
+    const targetSchemaVersion =
+      typeof config === "number"
+        ? config
+        : typeof config?.targetSchemaVersion === "number"
+          ? config.targetSchemaVersion
+          : undefined
+    const phase = this.lifecycle.getState().phase
+    if (phase === "Ready") return
+    if (phase === "Disconnected") {
+      if (!this.lifecycle.beginConnect(this.backendKind)) {
+        throw new ElizaError("SQL adapter cannot begin connect from current state", {
+          code: "SQL_INVALID_LIFECYCLE_STATE",
+        })
+      }
+    } else if (phase !== "Connecting") {
+      throw new ElizaError(`SQL adapter cannot initialize in phase: ${phase}`, {
+        code: "SQL_INVALID_LIFECYCLE_STATE",
+      })
+    }
+    const desiredVersion = targetSchemaVersion ?? SQL_SCHEMA_MIGRATIONS.length
+    if (desiredVersion <= 0 || desiredVersion < this.lifecycle.getState().schemaVersion) {
+      throw new ElizaError(`Invalid target schema version: ${desiredVersion}`, {
+        code: "SQL_SCHEMA_VERSION_INVALID",
+      })
+    }
     try {
-      await this.sqlExecutor.exec("CREATE EXTENSION IF NOT EXISTS vector").catch(() => undefined)
+      await this.sqlExecutor.exec("CREATE EXTENSION IF NOT EXISTS vector")
+      const vectorReady = true
       await this.sqlExecutor.exec(
         "CREATE TABLE IF NOT EXISTS eliza_plugin_sql_migrations (revision integer PRIMARY KEY, checksum text NOT NULL)",
       )
-      for (const migration of SQL_SCHEMA_MIGRATIONS) {
-        const applied = await this.sqlExecutor.query(
-          "SELECT checksum FROM eliza_plugin_sql_migrations WHERE revision = $1",
-          [migration.revision],
+      const desired: MigrationEntry[] = SQL_SCHEMA_MIGRATIONS.map((m) => ({
+        revision: m.revision,
+        checksum: m.checksum,
+      }))
+      const existingRows = await this.sqlExecutor.query(
+        "SELECT revision, checksum FROM eliza_plugin_sql_migrations ORDER BY revision ASC",
+      )
+      const applied: MigrationEntry[] = existingRows.rows.map((r) => ({
+        revision: Number(r.revision),
+        checksum: String(r.checksum),
+      }))
+      const decision = classifyMigration(applied, desired)
+      if (decision === "MigrationConflict") {
+        throw new ElizaError(
+          "SQL migration ledger conflict: applied revisions or checksums do not match desired migrations",
+          { code: "SQL_MIGRATION_CONFLICT" },
         )
-        if (applied.rows.length === 0) {
+      }
+      if (decision === "MigrationPending") {
+        for (const migration of SQL_SCHEMA_MIGRATIONS.slice(applied.length)) {
           await this.sqlExecutor.exec(migration.sql)
           await this.sqlExecutor.query(
             "INSERT INTO eliza_plugin_sql_migrations (revision, checksum) VALUES ($1, $2)",
@@ -271,11 +325,30 @@ export abstract class BaseSqlDatabaseAdapter<DB extends object = SqlExecutor> ex
           )
         }
       }
+      let tenantPolicyReady = true
       if (this.backendKind === "PgBackend") {
-        await installRLSFunctions(this.sqlExecutor).catch(() => undefined)
+        await installRLSFunctions(this.sqlExecutor)
         if (this.serverId) {
-          await getOrCreateRlsServer(this.sqlExecutor, this.serverId).catch(() => undefined)
+          await getOrCreateRlsServer(this.sqlExecutor, this.serverId)
         }
+        tenantPolicyReady = true
+      }
+      const finalRows = await this.sqlExecutor.query(
+        "SELECT revision, checksum FROM eliza_plugin_sql_migrations ORDER BY revision ASC",
+      )
+      const finalApplied: MigrationEntry[] = finalRows.rows.map((r) => ({
+        revision: Number(r.revision),
+        checksum: String(r.checksum),
+      }))
+      if (!sqlReady(finalApplied, desired, vectorReady, tenantPolicyReady)) {
+        throw new ElizaError("SQL database schema is not ready after migrations", {
+          code: "SQL_SCHEMA_NOT_READY",
+        })
+      }
+      if (!this.lifecycle.completeConnect(desiredVersion)) {
+        throw new ElizaError("SQL adapter could not complete connect transition", {
+          code: "SQL_INVALID_LIFECYCLE_STATE",
+        })
       }
       const spaceRow = await this.sqlExecutor.query(
         "SELECT space_id, dimension FROM embedding_spaces WHERE agent_id = $1 LIMIT 1",
@@ -283,9 +356,15 @@ export abstract class BaseSqlDatabaseAdapter<DB extends object = SqlExecutor> ex
       )
       if (spaceRow.rows[0]) {
         this.embeddingSpaceId = spaceRow.rows[0].space_id ? String(spaceRow.rows[0].space_id) : null
-        this.embeddingDimension = Number(spaceRow.rows[0].dimension)
+        const storedDim = Number(spaceRow.rows[0].dimension)
+        if (Number.isSafeInteger(storedDim) && storedDim > 0) {
+          this.embeddingDimension = storedDim
+          this.embeddingDimensionPinned = true
+          if (storedDim === 384 || storedDim === 768 || storedDim === 1536) {
+            this.lifecycle.pinEmbeddingSpace(storedDim)
+          }
+        }
       }
-      this.lifecycle.completeConnect(SQL_SCHEMA_MIGRATIONS.length)
       this.db = await this.rawConnection()
     } catch (err) {
       this.lifecycle.failConnect()
@@ -304,8 +383,14 @@ export abstract class BaseSqlDatabaseAdapter<DB extends object = SqlExecutor> ex
   }
 
   override async close(): Promise<void> {
-    if (this.lifecycle.getState().phase === "Ready") {
+    const phase = this.lifecycle.getState().phase
+    if (phase === "Ready") {
       this.lifecycle.beginShutdown()
+    }
+    if (this.lifecycle.getState().phase !== "ShuttingDown" || this.lifecycle.getState().activeTransactions > 0) {
+      throw new ElizaError("SQL adapter cannot close while transactions are active or before shutdown", {
+        code: "SQL_CLOSE_BLOCKED",
+      })
     }
     await this.closeBackend()
     this.lifecycle.finishClose()
@@ -321,17 +406,20 @@ export abstract class BaseSqlDatabaseAdapter<DB extends object = SqlExecutor> ex
   ): Promise<T> {
     const withEntity = Boolean(options?.entityContext)
     const tracked = this.lifecycle.beginTransaction(withEntity)
+    if (!tracked) {
+      throw new ElizaError("SQL adapter cannot begin transaction in current lifecycle state", {
+        code: "SQL_TRANSACTION_REFUSED",
+      })
+    }
     try {
       return await this.sqlExecutor.transaction(async (tx) => {
         if (options?.entityContext) {
-          await tx
-            .query("SELECT set_config('app.entity_id', $1, true)", [options.entityContext])
-            .catch(() => undefined)
+          await tx.query("SELECT set_config('app.entity_id', $1, true)", [options.entityContext])
         }
         return callback(this.createTransactionAdapter(tx))
       })
     } finally {
-      if (tracked) this.lifecycle.endTransaction()
+      this.lifecycle.endTransaction()
     }
   }
 
@@ -381,10 +469,21 @@ export abstract class BaseSqlDatabaseAdapter<DB extends object = SqlExecutor> ex
         code: "SQL_EMBEDDING_DIMENSION_INVALID",
       })
     }
-    this.embeddingDimension = dimension
-    if (dimension === 384 || dimension === 768 || dimension === 1536) {
-      this.lifecycle.pinEmbeddingSpace(dimension)
+    if (this.embeddingDimensionPinned && this.embeddingDimension !== dimension) {
+      throw new ElizaError(
+        `Embedding dimension is already pinned to ${this.embeddingDimension} and cannot be changed to ${dimension}`,
+        { code: "EMBEDDING_DIMENSION_PINNED" },
+      )
     }
+    if (dimension === 384 || dimension === 768 || dimension === 1536) {
+      if (!this.lifecycle.pinEmbeddingSpace(dimension)) {
+        throw new ElizaError(`Cannot pin embedding dimension ${dimension} in current adapter state`, {
+          code: "EMBEDDING_DIMENSION_PINNED",
+        })
+      }
+    }
+    this.embeddingDimension = dimension
+    this.embeddingDimensionPinned = true
     await this.sqlExecutor.query(
       `INSERT INTO embedding_spaces (agent_id, space_id, dimension, updated_at)
        VALUES ($1, $2, $3, $4)
@@ -1044,10 +1143,11 @@ export abstract class BaseSqlDatabaseAdapter<DB extends object = SqlExecutor> ex
     })
     const offset = params.offset ?? 0
     const limit = params.limit ?? 20
-    return filtered.slice(offset, offset + limit).map((memory) => ({
+    return filtered.slice(offset, offset + limit).map((memory): MessageSearchHit => ({
       memory,
-      score: 1,
-    })) as unknown as MessageSearchHit[]
+      ftsRank: 1,
+      trigramSimilarity: 1,
+    }))
   }
 
   override async getCachedEmbeddings(params: {
@@ -1453,16 +1553,16 @@ export abstract class BaseSqlDatabaseAdapter<DB extends object = SqlExecutor> ex
 
   override async getLogInventory(params: { excludeTypes?: readonly string[] }): Promise<LogInventoryRow[]> {
     const res = await this.sqlExecutor.query(
-      "SELECT type, count(*)::int AS total, max(created_at) AS latest FROM logs GROUP BY type",
+      "SELECT id, room_id, type, created_at FROM logs ORDER BY created_at DESC",
     )
     const excluded = new Set(params.excludeTypes ?? [])
     return res.rows
       .filter((r) => !excluded.has(String(r.type)))
-      .map((r) => ({
-        type: String(r.type),
-        count: Number(r.total),
-        latestCreatedAt: new Date(Number(r.latest)),
-      })) as unknown as LogInventoryRow[]
+      .map((r): LogInventoryRow => ({
+        id: String(r.id) as UUID,
+        roomId: String(r.room_id) as UUID,
+        createdAt: new Date(Number(r.created_at)),
+      }))
   }
 
   override async getLogsByIds(logIds: UUID[]): Promise<Log[]> {
@@ -1804,17 +1904,39 @@ export class PgDatabaseAdapter extends BaseSqlDatabaseAdapter<SqlExecutor> {
   }
 }
 
+const sharedPgliteCache: PgliteManagerCache<PGliteClientManager> = {}
+const sharedPostgresManagers = new Map<string, PostgresConnectionManager>()
+
 export function createDatabaseAdapter(
   config: SqlAdapterConfig,
   agentId: UUID,
 ): PgliteDatabaseAdapter | PgDatabaseAdapter {
   if (config.postgresUrl && config.postgresUrl.trim() !== "") {
-    const manager = new PostgresConnectionManager(config.postgresUrl, {
-      serverId: config.serverId,
-      max: config.maxPoolSize,
+    const normalizedUrl = normalizePgSslMode(config.postgresUrl)
+    const poolKey = JSON.stringify({
+      url: normalizedUrl,
+      serverId: config.serverId ?? null,
+      max: config.maxPoolSize ?? 20,
     })
+    let manager = sharedPostgresManagers.get(poolKey)
+    if (!manager) {
+      manager = new PostgresConnectionManager(normalizedUrl, {
+        serverId: config.serverId,
+        max: config.maxPoolSize,
+      })
+      sharedPostgresManagers.set(poolKey, manager)
+    }
     return new PgDatabaseAdapter(agentId, manager, { serverId: config.serverId })
   }
-  const manager = new PGliteClientManager({ dataDir: config.dataDir ?? "memory://" })
+  const dataDir = config.dataDir ?? "memory://"
+  const manager =
+    dataDir === "memory://"
+      ? new PGliteClientManager({ dataDir })
+      : getOrCreatePgliteManagerForAgent(
+          sharedPgliteCache,
+          dataDir,
+          agentId,
+          () => new PGliteClientManager({ dataDir }),
+        )
   return new PgliteDatabaseAdapter(agentId, manager)
 }

@@ -36,6 +36,7 @@ export function fallbackDisposition(reply: OpenReply, viewActive: boolean): "acc
 
 export effect function filesView() {
   const view = try Ref.make<ViewFacts>({ active: false, epoch: 0, generation: 0, load: "Unread" })
+  const snapshot = try Ref.make<FileRequest>(initial)
   const shown = try Ref.make<ShownResults | undefined>(undefined)
   const request = try Ref.make<Ref.Ref<FileRequest> | undefined>(undefined)
   const serialize = (try Semaphore.make(1)).withPermits(1)
@@ -43,11 +44,12 @@ export effect function filesView() {
 
   effect function viewEvent(event: Event, allowed: (state: FileRequest) => boolean): boolean!! {
     const current = try Ref.get(request)
-    const base = current === undefined ? { ...initial, ...(try Ref.get(view)) } : try Ref.get(current)
+    const base = current === undefined ? try Ref.get(snapshot) : try Ref.get(current)
     if (!allowed(base)) return false
     const machine = try machineOver(() => succeed(base), (next) => current === undefined ? Effect.void : Ref.set(current, next))
     const next = try orDie(machine.send(event))
     try Ref.set(view, facts(next))
+    try Ref.set(snapshot, next)
     return true
   }
 
@@ -91,9 +93,13 @@ export effect function filesView() {
     try serialize(cancel())
     const mine = try Ref.make(try orDie(decodeState({ ...initial, ...(try Ref.get(view)) })))
     try Ref.set(request, mine)
+    try Ref.set(snapshot, try Ref.get(mine))
     const machine = try machineOver(() => Ref.get(mine), (next) => effect {
       try Ref.set(mine, next)
-      if ((try Ref.get(request)) === mine) try Ref.set(view, facts(next))
+      if ((try Ref.get(request)) === mine) {
+        try Ref.set(view, facts(next))
+        try Ref.set(snapshot, next)
+      }
     })
     effect function send(event: Event): FileRequest!! {
       return try serialize(Effect.catch(machine.send(event), (rejected) => Effect.succeed(rejected.state)))
@@ -124,6 +130,7 @@ export effect function filesView() {
     clearFilter: () => serialize(clearFilter()),
     shownPaths,
     shown: () => Ref.get(shown),
+    state: () => Ref.get(snapshot),
     cancel: () => serialize(cancel()),
     open,
   }

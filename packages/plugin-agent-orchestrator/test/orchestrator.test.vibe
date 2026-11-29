@@ -69,6 +69,7 @@ import type { PeerDirective } from "../gen/agentOrchestrator.effect.vibe"
 import {
   ACP_SUBPROCESS_SERVICE_TYPE,
   CODING_WORKSPACE_SERVICE_TYPE,
+  CREDENTIAL_BRIDGE_TOKEN_HASH_METADATA,
   ORCHESTRATOR_TASK_SERVICE_TYPE,
   SUB_AGENT_ROUTER_SERVICE_TYPE,
   SUBSCRIPTION_EXECUTION_AUTHORIZATION_METADATA_KEY,
@@ -100,6 +101,7 @@ import {
   captureGitBaseline,
   captureWorkspaceChangeSet,
   classifyIpLiteral,
+  clearBridgedCredentials,
   codingAgentExamplesProvider,
   codingSessionChangesProvider,
   collectFsObservedFiles,
@@ -115,7 +117,9 @@ import {
   estimateTextTokens,
   forwardableSubAgentEnv,
   generateDefaultAcceptanceCriteria,
+  handleCodingAgentRoutes,
   laneReadiness,
+  listAgentsAction,
   listBuiltApps,
   looksLikePersonalLifeOpsTask,
   mineCandidatePaths,
@@ -130,6 +134,7 @@ import {
   runFastCodeEval,
   sanitizeCompletionRelay,
   sendChildDirective,
+  setBridgedCredentialForSession,
   stripAnsi,
   stripSubscriptionApiEnvironment,
   subAgentCompletionResponseEvaluator,
@@ -755,6 +760,10 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
     assert.deepStrictEqual(codingSessionChangesProvider.contexts, ["code", "tasks", "agent_internal"])
     assert.deepStrictEqual(codingSessionChangesProvider.contextGate, { anyOf: ["code", "tasks", "agent_internal"] })
     assert.strictEqual(agentOrchestratorPlugin.services?.length, 8)
+    assert.strictEqual(agentOrchestratorPlugin.routes.length, 26)
+    assert.strictEqual(codingSessionChangesProvider.dynamic, true)
+    assert.ok((tasksAction.descriptionCompressed ?? "").length < 80)
+    assert.ok(promotedVirtuals.every((a) => typeof a.descriptionCompressed === "string" && a.descriptionCompressed.length > 0 && a.descriptionCompressed.length < 75))
     assert.strictEqual(sandboxPlugin.services?.length, 0)
     assert.strictEqual(mobilePlugin.services?.length, 0)
     assert.strictEqual(stablePrefix1, stablePrefix2)
@@ -801,5 +810,80 @@ it.effect('A create releases the slot of a lane whose session failed, reports a 
     assert.deepStrictEqual((held.promptData as { capHeldLaneIds: string[] }).capHeldLaneIds, ["lane-2"])
     assert.match(held.text ?? "", /lane-2 not launched: held by the wave's concurrency cap: 1 of 1 lanes were still active/)
     assert.deepStrictEqual(waves.getWaveStatuses(), [])
+  })
+})
+
+it.effect('Mounted orchestrator HTTP routes serve status, alias paths, credential bridge auth, parent context, and pinned legacy aliases (spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result")', effect () => {
+  const memTransport = {
+    id: "route-mem",
+    spawn(_session: SessionInfo, _env: Record<string, string>) {
+      return { ok: true, pid: 1 }
+    },
+    prompt(_session: SessionInfo, input: string) {
+      return Promise.resolve({ output: `ok:${input}`, stopReason: "end_turn" })
+    },
+    async cancel() { return },
+    async close() { return },
+  }
+  const acp = new AcpService(undefined, { transport: memTransport })
+  const tasks = new OrchestratorTaskService()
+  const ws = new CodingWorkspaceService()
+  const waves = new WaveSupervisor()
+  const runtime = makeMockRuntime({
+    [ACP_SUBPROCESS_SERVICE_TYPE]: acp,
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: tasks,
+    [CODING_WORKSPACE_SERVICE_TYPE]: ws,
+    [WAVE_SUPERVISOR_SERVICE_TYPE]: waves,
+  })
+  const plugin = createAgentOrchestratorPlugin()
+  try tryPromise(() => plugin.init?.({}, runtime) ?? Promise.resolve())
+  const workdir = try ensureTaskWorkdir("orch-test-routes")
+  const createdTask = tasks.createTask({ title: "Bridge test", goal: "Verify route auth" })
+  const spawned = try acp.spawnSessionEffect({ workdir, taskId: createdTask.task.id, label: "Ada", agentType: "elizaos" })
+  const session = acp.getSession(spawned.sessionId)!
+  const token = createCredentialBridgeToken()
+  acp.updateSessionMetadata(session.id, { [CREDENTIAL_BRIDGE_TOKEN_HASH_METADATA]: token.hash })
+  tasks.attachSession(createdTask.task.id, { id: session.id, agentType: session.agentType, label: session.label, status: session.status, workdir: session.workdir })
+  const statusRoute = plugin.routes.find((r) => r.method === "GET" && r.path === "/api/orchestrator/status")!
+  const statusReply = try tryPromise(() => statusRoute.handler({ method: "GET", pathname: "/api/orchestrator/status" }))
+  const aliasReply = try tryPromise(() => handleCodingAgentRoutes({ method: "GET", pathname: "/api/task-agents/preflight" }, runtime))
+  const unauthCred = try tryPromise(() => handleCodingAgentRoutes({
+    method: "POST",
+    pathname: `/api/coding-agents/${session.id}/credentials/request`,
+    body: { key: "GH_TOKEN", reason: "push" },
+  }, runtime))
+  const authCred = try tryPromise(() => handleCodingAgentRoutes({
+    method: "POST",
+    pathname: `/api/coding-agents/${session.id}/credentials/request`,
+    headers: { "x-eliza-bridge-token": token.token },
+    body: { key: "GH_TOKEN", reason: "push" },
+  }, runtime))
+  setBridgedCredentialForSession(session.id, "GH_TOKEN", "secret-val")
+  const fetchedCred = try tryPromise(() => handleCodingAgentRoutes({
+    method: "GET",
+    pathname: `/api/coding-agents/${session.id}/credentials/GH_TOKEN`,
+    headers: { Authorization: `Bearer ${token.token}` },
+  }, runtime))
+  const parentCtx = try tryPromise(() => handleCodingAgentRoutes({
+    method: "GET",
+    pathname: `/api/coding-agents/${session.id}/parent-context`,
+    headers: { "x-eliza-bridge-token": token.token },
+  }, runtime))
+  const pinnedList = try tryPromise(() => listAgentsAction.handler(runtime, makeMessage("list"), undefined, { parameters: {} }))
+  clearBridgedCredentials()
+  try tryPromise(() => plugin.dispose?.(runtime) ?? Promise.resolve())
+  try Effect.try(() => {
+    assert.strictEqual(statusReply.status, 200)
+    assert.strictEqual(statusReply.body.ready, true)
+    assert.strictEqual(aliasReply?.status, 200)
+    assert.strictEqual(unauthCred?.status, 401)
+    assert.strictEqual(authCred?.status, 202)
+    assert.strictEqual(fetchedCred?.status, 200)
+    assert.strictEqual(fetchedCred?.body.value, "secret-val")
+    assert.strictEqual(parentCtx?.status, 200)
+    assert.strictEqual(parentCtx?.body.taskId, createdTask.task.id)
+    assert.strictEqual(pinnedList.success, true)
+    assert.strictEqual((pinnedList.promptData as { op?: string } | undefined)?.op, "list_agents")
+    assert.ok(plugin.routes.filter((r) => r.method === "POST" || r.method === "PUT").every((r) => typeof r.maxBodyBytes === "number" && r.maxBodyBytes > 0))
   })
 })

@@ -2,14 +2,14 @@
 import { Effect } from "effect"
 import type { Driver } from "../../gen/health__lifecycle.conformance.ts"
 import type { Event, HealthConnectorState } from "../../gen/health__lifecycle.ts"
-import { HealthService } from "../../src/index.vibe"
+import { HealthService } from "@elizaos/plugin-health"
 
-let service = new HealthService()
+let service = new HealthService(undefined, { dbPath: ":memory:" })
 
 export const driver: Driver = {
   async reset() {
     await service.stop()
-    service = new HealthService()
+    service = new HealthService(undefined, { dbPath: ":memory:" })
   },
   async dispatch(key: string, event: Event) {
     const outcome = await Effect.runPromise(Effect.result(service.stepConnector(key, event)))

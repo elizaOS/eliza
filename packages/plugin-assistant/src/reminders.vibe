@@ -651,7 +651,10 @@ showsApp(ownerRemindersAction, remindersContext.id)
 export const ownerRemindersProvider: Provider = {
   name: "PERSONAL_ASSISTANT_REMINDERS",
   description: "The owner's saved reminders that have not settled, with when they come.",
+  descriptionCompressed: "Owner open reminders with due times and ids.",
   dynamic: true,
+  cacheStable: false,
+  cacheScope: "turn",
   private: true,
   get: async (runtime) => {
     const tasks = await onAgent(runtime, Effect.orElseSucceed(liveReminders(), () => []))

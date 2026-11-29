@@ -22,7 +22,15 @@ const kindNames = {
   UnavailableFailure: "unavailable", RefusedFailure: "refused", RejectedFailure: "rejected",
 } as const satisfies Record<FailureKind, GmailFailureKind>
 
-const kindOfName = new Map(Object.entries(kindNames).map(([kind, name]) => [name, kind as FailureKind]))
+const kindOfName: ReadonlyMap<GmailFailureKind, FailureKind> = new Map<GmailFailureKind, FailureKind>([
+  ["offline", "OfflineFailure"],
+  ["revoked", "RevokedFailure"],
+  ["stale", "StaleFailure"],
+  ["gone", "GoneFailure"],
+  ["unavailable", "UnavailableFailure"],
+  ["refused", "RefusedFailure"],
+  ["rejected", "RejectedFailure"],
+])
 
 const cloudCodes: ReadonlyMap<string, CloudCode> = new Map<string, CloudCode>([
   ["google_reauth_required", "ReauthCode"],

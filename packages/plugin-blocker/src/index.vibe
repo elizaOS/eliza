@@ -5,7 +5,7 @@ import { WebsiteBlocker, applyWebsiteBlock, type WebsiteBlockerPlugin } from "@e
 import { logger, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import { AppBlockerService } from "./app-blocker.vibe"
 import { appBlockerProvider, websiteBlockerProvider } from "./providers.vibe"
-import { BLOCKER_LOG_PREFIX } from "./types.vibe"
+import { BLOCKER_LOG_PREFIX, BLOCKER_SCHEMA_NAME, BLOCKER_SCHEMA_TABLES } from "./types.vibe"
 import {
   getSelfControlStatus,
   registerWebsiteBlockerTaskWorker,
@@ -33,8 +33,9 @@ export service FocusBackend {
 export function createNativeFocusBackend(app: AppBlockerPlugin = AppBlocker, website: WebsiteBlockerPlugin = WebsiteBlocker): FocusBackend.Shape {
   return {
     effect apply(block) {
-      const durationMinutes = Math.floor((block.expiry - (try Clock.currentTimeMillis)) / 60_000)
-      if (durationMinutes <= 0) return false
+      const remainingMs = block.expiry - (try Clock.currentTimeMillis)
+      if (remainingMs <= 0) return false
+      const durationMinutes = Math.ceil(remainingMs / 60_000)
       const failure = () => new FocusBackendFailed({ operation: "apply", reason: "device refused focus selection" })
       const result = block.blockKind === "ApplicationBlock"
         ? applyAppBlock({ packageNames: [...block.targets], durationMinutes }, app) catch effect () => { throw failure() }
@@ -106,6 +107,7 @@ export interface FocusRequest {
   readonly blockKind: BlockKind
   readonly targets: readonly string[]
   readonly deadline: number
+  readonly actor?: string
 }
 
 export effect function enableFocus(request: FocusRequest) {
@@ -123,37 +125,38 @@ export effect function enableFocus(request: FocusRequest) {
       targets: [...targets],
       now,
       deadline: request.deadline,
-    }, request.ownerId)
+    }, request.actor ?? request.ownerId)
     const applied = try backend.apply(block)
     return try gate.send({ type: "observeApplied", generation: block.generation, applied }, "device")
   }
 }
 
-export effect function reconcileFocus(ownerId: string, blockKind: BlockKind) {
+export effect function reconcileFocus(ownerId: string, blockKind: BlockKind, actor = "device", generation?: number) {
   const key = try blockKey(ownerId, blockKind)
   const backend = try FocusBackend
   provide stored(key) {
     const gate = try Machine
     const block = try gate.get()
+    const targetGen = generation ?? block.generation
     if (block.phase === "ApplyingBlock") {
       const applied = try backend.read(block)
-      return try gate.send({ type: "observeApplied", generation: block.generation, applied }, "device")
+      return try gate.send({ type: "observeApplied", generation: targetGen, applied }, actor)
     }
     if (block.phase === "ClearingBlock") {
       const stillBlocked = try backend.read(block)
-      return try gate.send({ type: "observeCleared", generation: block.generation, cleared: !stillBlocked }, "device")
+      return try gate.send({ type: "observeCleared", generation: targetGen, cleared: !stillBlocked }, actor)
     }
     return block
   }
 }
 
-export effect function clearFocus(ownerId: string, blockKind: BlockKind, generation: number, expired: boolean) {
+export effect function clearFocus(ownerId: string, blockKind: BlockKind, generation: number, expired: boolean, actor?: string) {
   const key = try blockKey(ownerId, blockKind)
   const now = try Clock.currentTimeMillis
   const backend = try FocusBackend
   provide stored(key) {
     const gate = try Machine
-    const block = try gate.send({ type: "requestClear", generation, now }, expired ? "scheduler" : ownerId)
+    const block = try gate.send({ type: "requestClear", generation, now }, actor ?? (expired ? "scheduler" : ownerId))
     const cleared = try backend.clear(block)
     return try gate.send({ type: "observeCleared", generation, cleared }, "device")
   }
@@ -168,8 +171,25 @@ export const blockerPlugin: Plugin = {
   name: "@elizaos/plugin-blocker",
   description:
     "Focus / distraction control — website blocking via the SelfControl-style hosts engine and native app blocking. Exposes websiteBlockerProvider + appBlockerProvider and WebsiteBlockerService + AppBlockerService.",
+  dependencies: ["@elizaos/plugin-sql"],
   providers: [websiteBlockerProvider, appBlockerProvider],
   services: [WebsiteBlockerService, AppBlockerService],
+  schema: {
+    [BLOCKER_SCHEMA_NAME]: {
+      tables: BLOCKER_SCHEMA_TABLES,
+    },
+  },
+  views: [
+    {
+      id: "focus",
+      label: "Focus",
+      description: "Website + app blocking schedule and active session controls",
+      icon: "ShieldOff",
+      path: "/focus",
+      modalities: ["gui"],
+      tags: ["focus", "blocker", "distraction-control"],
+    },
+  ],
   init: async (pluginConfig: Record<string, unknown>, runtime: IAgentRuntime) => {
     registerWebsiteBlockerTaskWorker(runtime)
     setSelfControlPluginConfig(pluginConfig as SelfControlPluginConfig)

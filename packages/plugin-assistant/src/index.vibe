@@ -2,7 +2,9 @@
 import { Service, type EvaluatorRunResult, type IAgentRuntime, type Provider, type RegisteredEvaluator } from "@elizaos/core"
 import { type AgentPlugin, registerDeviceProposalFamily } from "@elizaos/agent-host"
 import {
+  ADVANCED_MEMORY_SERVICE_TYPE,
   AdvancedMemoryService,
+  EXPERIENCE_SERVICE_TYPE,
   ExperienceService,
   factsProvider,
   linkExtractionEvaluator,
@@ -12,6 +14,8 @@ import {
   securityEvaluator,
 } from "./advanced-memory.vibe"
 import {
+  ACCOUNT_HANDOFF_SERVICE_TYPE,
+  AGREEMENT_KNOWLEDGE_SERVICE_TYPE,
   AccountHandoffReviewService,
   AgreementKnowledgeService,
   accountHandoffRoutes,
@@ -20,7 +24,9 @@ import {
   agreementRoutes,
 } from "./agreements-handoff.vibe"
 import {
+  AUTONOMY_SERVICE_TYPE,
   AutonomyService,
+  GLOBAL_PAUSE_SERVICE_TYPE,
   GlobalPauseService,
   autonomyAction,
   autonomyProvider,
@@ -36,7 +42,11 @@ import { deliverFollowupTick, followupTickCron, followupTickKind } from "./follo
 import { deliverGoalCheckin, goalCheckinKind, ownerGoalsAction, ownerGoalsProvider } from "./goals.vibe"
 import { Facts, Scheduler, onAgent, isAgentScheduledTasks, scheduledTasksServiceType, type AssistantPorts, type DeliveryAnswer, type TaskRow } from "./host.vibe"
 import {
+  ACTIVITY_PROFILE_SERVICE_TYPE,
   ActivityTrackerService,
+  FAMILY_COORDINATION_SERVICE_TYPE,
+  FIRST_RUN_SERVICE_TYPE,
+  FOOD_DOMAIN_SERVICE_TYPE,
   FamilyCoordinationService,
   FirstRunService,
   FoodDomainService,
@@ -58,6 +68,7 @@ export {
   AutonomyService,
   GLOBAL_PAUSE_SERVICE_TYPE,
   GlobalPauseService,
+  ServicePersistence,
   autonomyAction,
   autonomyProvider,
   autonomyRoutes,
@@ -101,6 +112,9 @@ export {
   type AccountHandoffRecord,
   type AgreementObligation,
   type AgreementRecord,
+  type HandoffCheckpointRecord,
+  type HandoffCheckpointStep,
+  type HandoffGrantStatus,
 } from "./agreements-handoff.vibe"
 export {
   ACTIVITY_PROFILE_SERVICE_TYPE,
@@ -162,6 +176,7 @@ export {
 
 export const personalAssistantPluginName = "@elizaos/plugin-personal-assistant"
 
+type LocalRoute = NonNullable<AgentPlugin["routes"]>[number]
 type Deliverer = (task: TaskRow) => DeliveryAnswer!unknown!AssistantPorts
 
 const deliverers: ReadonlyArray<readonly [string, Deliverer]> = [
@@ -232,7 +247,10 @@ export class PersonalAssistantEvaluators extends Service {
 const ownerClockProvider: Provider = {
   name: "PERSONAL_ASSISTANT_CLOCK",
   description: "The zone the owner's reminders and check-ins follow now.",
+  descriptionCompressed: "Owner current IANA time zone.",
   dynamic: true,
+  cacheStable: false,
+  cacheScope: "turn",
   private: true,
   get: async (runtime) => {
     const zone = await onAgent(runtime, effect { return try ownerClockAt(try Clock.currentTimeMillis) })
@@ -274,71 +292,141 @@ const ownerTimezoneEvaluator: RegisteredEvaluator = {
   }],
 }
 
-let running: IAgentRuntime | undefined
+const MANAGED_SERVICE_TYPES = [
+  "personal-assistant",
+  "personal-assistant-evaluators",
+  GLOBAL_PAUSE_SERVICE_TYPE,
+  AUTONOMY_SERVICE_TYPE,
+  ADVANCED_MEMORY_SERVICE_TYPE,
+  EXPERIENCE_SERVICE_TYPE,
+  AGREEMENT_KNOWLEDGE_SERVICE_TYPE,
+  ACCOUNT_HANDOFF_SERVICE_TYPE,
+  FIRST_RUN_SERVICE_TYPE,
+  ACTIVITY_PROFILE_SERVICE_TYPE,
+  FOOD_DOMAIN_SERVICE_TYPE,
+  FAMILY_COORDINATION_SERVICE_TYPE,
+] as const
 
-export const personalAssistantPlugin = {
-  name: personalAssistantPluginName,
-  description: "Personal assistance: reminders, time zones, check-ins, goals, to-dos and routines, kept in the owner's agent.",
-  init: async (_config: Record<string, string>, runtime: IAgentRuntime) => {
-    running = runtime
-    runtime.contexts.tryRegister(remindersContext)
-    await runPromise(registerDeviceProposalFamily(runtime, reminderProposalFamily))
-  },
-  actions: [
-    ownerRemindersAction,
-    ownerGoalsAction,
-    todosAction,
-    ownerRoutinesAction,
-    briefAction,
-    autonomyAction,
-    memoryAction,
-    agreementKnowledgeAction,
-    foodPlanningAction,
-    familyWorkflowsAction,
-    assistantUtilityAction,
-  ],
-  providers: [
-    ownerRemindersProvider,
-    ownerGoalsProvider,
-    currentTodosProvider,
-    ownerRoutinesProvider,
-    ownerClockProvider,
-    autonomyProvider,
-    longTermMemoryProvider,
-    factsProvider,
-    agreementPinsProvider,
-    firstRunProvider,
-  ],
-  evaluators: [
-    ownerTimezoneEvaluator,
-    ownerTravelEvaluator,
-    postTurnMemoryEvaluator,
-    securityEvaluator,
-    linkExtractionEvaluator,
-  ],
-  services: [
-    PersonalAssistantService,
-    PersonalAssistantEvaluators,
-    GlobalPauseService,
-    AutonomyService,
-    AdvancedMemoryService,
-    ExperienceService,
-    AgreementKnowledgeService,
-    AccountHandoffReviewService,
-    FirstRunService,
-    ActivityTrackerService,
-    FoodDomainService,
-    FamilyCoordinationService,
-  ],
-  routes: [
-    ...routineRoutes(() => running),
-    ...dossierRoutes(() => running),
-    ...checkinRoutes(() => running),
-    ...autonomyRoutes(() => running),
-    ...agreementRoutes(() => running),
-    ...accountHandoffRoutes(() => running),
-    ...lifeopsExtraRoutes(() => running),
-  ],
-} satisfies AgentPlugin
+function bindScopedRoutes(
+  resolveForHeaders: (headers: ReadonlyMap<string, string>) => IAgentRuntime | undefined,
+): LocalRoute[] {
+  const buildFor = (runtimeOf: () => IAgentRuntime | undefined): LocalRoute[] => [
+    ...routineRoutes(runtimeOf),
+    ...dossierRoutes(runtimeOf),
+    ...checkinRoutes(runtimeOf),
+    ...autonomyRoutes(runtimeOf),
+    ...agreementRoutes(runtimeOf),
+    ...accountHandoffRoutes(runtimeOf),
+    ...lifeopsExtraRoutes(runtimeOf),
+  ]
+  const templates = buildFor(() => undefined)
+  return templates.map((template, idx): LocalRoute => ({
+    method: template.method,
+    path: template.path,
+    handler: (input) => {
+      const scoped = buildFor(() => resolveForHeaders(input.headers))
+      const target = scoped[idx]
+      return target ? target.handler(input) : Promise.resolve({ status: 503, body: { error: "assistant_unavailable" } })
+    },
+  }))
+}
+
+export function createPersonalAssistantPlugin(
+  boundRuntime?: () => IAgentRuntime | undefined,
+) {
+  const runtimesById = new Map<string, IAgentRuntime>()
+  const runtimeOrder: IAgentRuntime[] = []
+
+  const resolveRuntime = (headers: ReadonlyMap<string, string>): IAgentRuntime | undefined => {
+    if (boundRuntime) return boundRuntime()
+    let requestedId: string | undefined
+    for (const [k, v] of headers) {
+      const lower = k.toLowerCase()
+      if (lower === "x-agent-id" || lower === "x-eliza-agent-id") {
+        requestedId = v.trim()
+        break
+      }
+    }
+    if (requestedId !== undefined && requestedId.length > 0) {
+      return runtimesById.get(requestedId)
+    }
+    return runtimeOrder[runtimeOrder.length - 1]
+  }
+
+  return {
+    name: personalAssistantPluginName,
+    description: "Personal assistance: reminders, time zones, check-ins, goals, to-dos and routines, kept in the owner's agent.",
+    init: async (_config: Record<string, string>, runtime: IAgentRuntime) => {
+      runtimesById.set(runtime.agentId, runtime)
+      const existingIdx = runtimeOrder.indexOf(runtime)
+      if (existingIdx >= 0) runtimeOrder.splice(existingIdx, 1)
+      runtimeOrder.push(runtime)
+      runtime.contexts.tryRegister(remindersContext)
+      await runPromise(registerDeviceProposalFamily(runtime, reminderProposalFamily))
+    },
+    dispose: async (runtime: IAgentRuntime) => {
+      if (runtimesById.get(runtime.agentId) === runtime) {
+        runtimesById.delete(runtime.agentId)
+      }
+      const idx = runtimeOrder.indexOf(runtime)
+      if (idx >= 0) runtimeOrder.splice(idx, 1)
+      for (const serviceType of MANAGED_SERVICE_TYPES) {
+        const svc = runtime.getService<Service>(serviceType)
+        if (svc && typeof svc.stop === "function") {
+          await svc.stop()
+        }
+      }
+    },
+    actions: [
+      ownerRemindersAction,
+      ownerGoalsAction,
+      todosAction,
+      ownerRoutinesAction,
+      briefAction,
+      autonomyAction,
+      memoryAction,
+      agreementKnowledgeAction,
+      foodPlanningAction,
+      familyWorkflowsAction,
+      assistantUtilityAction,
+    ],
+    providers: [
+      ownerRemindersProvider,
+      ownerGoalsProvider,
+      currentTodosProvider,
+      ownerRoutinesProvider,
+      ownerClockProvider,
+      autonomyProvider,
+      longTermMemoryProvider,
+      factsProvider,
+      agreementPinsProvider,
+      firstRunProvider,
+    ],
+    evaluators: [
+      ownerTimezoneEvaluator,
+      ownerTravelEvaluator,
+      postTurnMemoryEvaluator,
+      securityEvaluator,
+      linkExtractionEvaluator,
+    ],
+    services: [
+      PersonalAssistantService,
+      PersonalAssistantEvaluators,
+      GlobalPauseService,
+      AutonomyService,
+      AdvancedMemoryService,
+      ExperienceService,
+      AgreementKnowledgeService,
+      AccountHandoffReviewService,
+      FirstRunService,
+      ActivityTrackerService,
+      FoodDomainService,
+      FamilyCoordinationService,
+    ],
+    routes: bindScopedRoutes(resolveRuntime),
+  } satisfies AgentPlugin
+}
+
+export const personalAssistantPlugin = createPersonalAssistantPlugin()
 
 export default personalAssistantPlugin

@@ -58,6 +58,7 @@ export type McpServerConfig = StdioMcpServerConfig | HttpMcpServerConfig
 export interface McpSettings {
   readonly servers: Readonly<Record<string, McpServerConfig>>
   readonly maxRetries?: number
+  readonly allowLoopback?: boolean
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -89,7 +90,8 @@ export function isMcpSettings(value: unknown): value is McpSettings {
   if (!isPlainRecord(value) || !isPlainRecord(value.servers)) return false
   return (
     Object.values(value.servers).every((server) => isStdioConfig(server) || isHttpConfig(server)) &&
-    (value.maxRetries === undefined || typeof value.maxRetries === "number")
+    (value.maxRetries === undefined || typeof value.maxRetries === "number") &&
+    (value.allowLoopback === undefined || typeof value.allowLoopback === "boolean")
   )
 }
 

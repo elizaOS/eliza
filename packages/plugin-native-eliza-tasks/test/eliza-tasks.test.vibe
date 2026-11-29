@@ -2,12 +2,50 @@
 import { assert, describe, it } from "@effect/vitest"
 import {
   ElizaTasksWeb,
-  createElizaTaskScheduleSession,
+  createElizaTasksScheduler,
   scheduleNativeWake,
+  type ElizaTasksPlugin,
 } from "../src/index.vibe"
 
+function iosTaskPort(): { port: ElizaTasksPlugin; calls: string[] } {
+  const calls: string[] = []
+  const port: ElizaTasksPlugin = {
+    scheduleNext(options) {
+      calls.push(`schedule:${options?.earliestBeginSec ?? 30}:${Boolean(options?.alsoProcessing)}`)
+      return Promise.resolve({
+        scheduled: true,
+        identifier: options?.alsoProcessing ? "ai.eliza.tasks.processing" : "ai.eliza.tasks.refresh",
+        earliestBeginAtMs: 31_000,
+        reason: null,
+      })
+    },
+    getStatus() {
+      return Promise.resolve({
+        supported: true,
+        platform: "ios",
+        refreshScheduled: true,
+        processingScheduled: true,
+        lastWakeFiredAtMs: null,
+        lastWakeKind: null,
+        reason: null,
+      })
+    },
+    cancelAll() {
+      calls.push("cancelAll")
+      return Promise.resolve({ cancelled: true })
+    },
+    addListener() {
+      return Promise.resolve({ remove: () => Promise.resolve(undefined) })
+    },
+    removeAllListeners() {
+      return Promise.resolve(undefined)
+    },
+  }
+  return { port, calls }
+}
+
 describe('plugin-native-eliza-tasks (spec/nativeElizaTasks/index.md, "Story: Schedule a background wake without stacking duplicate requests")', () => {
-  it('returns unsupported status on web and tracks wake schedule transitions (spec/nativeElizaTasks/index.md, "A platform wake consumes its slot and a remote push needs host opt-in")', async () => {
+  it('returns unsupported status on web and drives wake schedule transitions through real port calls (spec/nativeElizaTasks/index.md, "A platform wake consumes its slot and a remote push needs host opt-in")', async () => {
     const web = new ElizaTasksWeb()
     const status = await web.getStatus()
     assert.strictEqual(status.supported, false)
@@ -16,13 +54,18 @@ describe('plugin-native-eliza-tasks (spec/nativeElizaTasks/index.md, "Story: Sch
     assert.strictEqual(scheduled.scheduled, false)
     assert.deepStrictEqual(await web.cancelAll(), { cancelled: false })
 
-    const session = createElizaTaskScheduleSession()
-    assert.strictEqual(session.scheduleNext(1000, 30000, true, true), true)
-    assert.strictEqual(session.recordWake("RefreshWake", 31000, false), true)
-    assert.strictEqual(session.recordWake("RemotePushWake", 31000, false), false)
-    assert.strictEqual(session.recordWake("RemotePushWake", 31000, true), true)
-    assert.strictEqual(session.cancelWakes(), true)
-    assert.strictEqual(session.cancelWakes(), false)
+    const webScheduler = createElizaTasksScheduler(web)
+    assert.strictEqual(await webScheduler.scheduleNext({ earliestBeginSec: 30 }, 1000), false)
+
+    const { port, calls } = iosTaskPort()
+    const scheduler = createElizaTasksScheduler(port)
+    assert.strictEqual(await scheduler.scheduleNext({ earliestBeginSec: 30, alsoProcessing: true }, 1000), true)
+    assert.strictEqual(scheduler.recordWake("RefreshWake", 31_000, false), true)
+    assert.strictEqual(scheduler.recordWake("RemotePushWake", 31_000, false), false)
+    assert.strictEqual(scheduler.recordWake("RemotePushWake", 31_000, true), true)
+    assert.strictEqual(await scheduler.cancelAll(), true)
+    assert.strictEqual(await scheduler.cancelAll(), false)
+    assert.deepStrictEqual(calls, ["schedule:30:true", "cancelAll"])
   })
 
   it.effect('validates wake delay before forwarding through scheduleNativeWake (spec/nativeElizaTasks/index.md, "Story: Schedule a background wake without stacking duplicate requests")', effect () => {

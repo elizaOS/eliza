@@ -1,19 +1,144 @@
 // spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call"
-import type { Plugin } from "@elizaos/core"
+import type { Plugin, ViewCapability } from "@elizaos/core"
 import { phoneCallLogProvider } from "./call-log.vibe"
+import { replyDraftRoute, type ReplyDraftRoute } from "./reply-draft-route.vibe"
 
-export const appPhonePlugin: Plugin = {
+export type PhoneViewCapabilityId =
+  | "phone-state"
+  | "place-call"
+  | "open-dialer"
+  | "save-call-transcript"
+
+export const PHONE_VIEW_CAPABILITIES: ViewCapability[] = [
+  {
+    id: "phone-state",
+    description: "Read Android phone status and recent calls.",
+    authority: "agent",
+    params: {
+      number: {
+        type: "string",
+        description: "Optional phone-number filter.",
+      },
+    },
+  },
+  {
+    id: "place-call",
+    description: "Place an outbound phone call.",
+    authority: "human",
+    params: {
+      number: {
+        type: "string",
+        description: "Phone number to call.",
+        required: true,
+        minLength: 1,
+      },
+    },
+  },
+  {
+    id: "open-dialer",
+    description: "Open the Android dialer, optionally with a number.",
+    authority: "human",
+    params: {
+      number: {
+        type: "string",
+        description: "Optional phone number to prefill.",
+      },
+    },
+  },
+  {
+    id: "save-call-transcript",
+    description: "Persist an agent transcript and optional summary for a call.",
+    authority: "human",
+    params: {
+      callId: {
+        type: "string",
+        description: "Call-log record identifier.",
+        required: true,
+        minLength: 1,
+      },
+      transcript: {
+        type: "string",
+        description: "Complete call transcript.",
+        required: true,
+        minLength: 1,
+      },
+      summary: {
+        type: "string",
+        description: "Optional call summary.",
+      },
+    },
+  },
+  {
+    id: "get-state",
+    description: "Inspect renderer-owned state or elements outside the complete semantic phone read.",
+    authority: "human",
+  },
+  {
+    id: "get-text",
+    description: "Inspect renderer-owned state or elements outside the complete semantic phone read.",
+    authority: "human",
+  },
+  {
+    id: "list-elements",
+    description: "Inspect renderer-owned state or elements outside the complete semantic phone read.",
+    authority: "human",
+  },
+  {
+    id: "describe-element",
+    description: "Inspect renderer-owned state or elements outside the complete semantic phone read.",
+    authority: "human",
+  },
+  {
+    id: "get-focus",
+    description: "Inspect renderer-owned state or elements outside the complete semantic phone read.",
+    authority: "human",
+  },
+  {
+    id: "get-agent-state",
+    description: "Inspect renderer-owned state or elements outside the complete semantic phone read.",
+    authority: "human",
+  },
+]
+
+export type AppPhonePlugin = Plugin & {
+  readonly routes: readonly ReplyDraftRoute[]
+}
+
+export const appPhonePlugin: AppPhonePlugin = {
   name: "@elizaos/plugin-native-phone",
-  description: "Phone overlay: Android dialer and read-only recent-calls context via phoneCallLog.",
+  description:
+    "Phone overlay: Android dialer + recent-calls context. Recent calls are surfaced read-only via the phoneCallLog provider. Outbound call placement routes through the canonical VOICE_CALL surface when a provider is wired. Also hosts the Phone Companion (Capacitor pairing + remote-session) surface.",
+  actions: [],
   providers: [phoneCallLogProvider],
+  routes: [replyDraftRoute],
   views: [
     {
       id: "phone",
       label: "Phone",
-      description: "Android dialer and recent call log bridge",
+      description: "Android dialer and recent-calls log",
+      icon: "Phone",
       path: "/phone",
       modalities: ["gui"],
+      bundlePath: "dist/views/bundle.js",
+      capabilities: PHONE_VIEW_CAPABILITIES,
       roleGate: { minRole: "ADMIN" },
+      componentExport: "PhoneView",
+      tags: ["phone", "calls", "android"],
+      responseContext: { primaryContext: "phone" },
+      visibleInManager: true,
+      nativeOs: true,
     },
   ],
+  app: {
+    navTabs: [
+      {
+        id: "phone-companion",
+        label: "Phone Companion",
+        icon: "Smartphone",
+        path: "/phone-companion",
+        tabAffinity: "phone-companion",
+        componentExport: "@elizaos/plugin-native-phone#PhoneCompanionApp",
+      },
+    ],
+  },
 }

@@ -140,6 +140,7 @@ interface NotesActionSpec {
   readonly name: string
   readonly similes?: string[]
   readonly description: string
+  readonly descriptionCompressed: string
   readonly parameters: NonNullable<Action["parameters"]>
   readonly writes?: true
   readonly run: (params: Params, message: Memory, pick: ModelPick) => ActionResult!NotesFailure
@@ -209,11 +210,22 @@ effect function keepChoice(notes: NotesCollection, cache: ChoiceCache | undefine
 
 const capabilityTags: Readonly<Record<NotesCapability, string>> = { ReadCapability: "capability:read", WriteCapability: "capability:write" }
 
+function summarizeNotesResult(result: ActionResult | undefined): string | undefined {
+  if (!result) return undefined
+  const trimmed = typeof result.text === "string" ? result.text.trim() : ""
+  if (!trimmed) return result.success ? "Notes operation completed." : "Notes operation failed."
+  return trimmed.length <= 160 ? trimmed : `${trimmed.slice(0, 157)}...`
+}
+
 function notesAction(notes: NotesCollection, spec: NotesActionSpec): Action {
   return {
     name: spec.name,
     ...(spec.similes === undefined ? {} : { similes: spec.similes }),
     description: spec.description,
+    descriptionCompressed: spec.descriptionCompressed,
+    toolSchemaStrict: true,
+    cacheStable: true,
+    summarize: summarizeNotesResult,
     parameters: spec.parameters,
     contexts: ["notes", "general"],
     roleGate: { minRole: "OWNER" },
@@ -249,11 +261,12 @@ function readAction(notes: NotesCollection): Action[] {
       name: "NOTES_LIST",
       similes: ["NOTES_SEARCH", "LIST_NOTES"],
       description: "Read saved notes (IDs, exact text, timestamps); sole store (not memory/files; context lacks timestamps). Filter dates via dateRange, never text search. Report local dates when given. Read-only; opens no view; never answers edits/deletes.",
+      descriptionCompressed: "List or filter saved notes with IDs, text, and timestamps.",
       parameters: [
         contentParameter("Title/topic filter."),
-        idParameter(),
-        { name: "latestBy", description: "Newest+ties; no default—match owner wording & state which.", required: false, schema: { type: "string", enum: ["createdAt", "updatedAt"] } },
         { name: "dateRange", description: "{field:createdAt|updatedAt,start?,end?} [start,end) offset instants.", required: false, schema: { type: "object", properties: { field: { type: "string", enum: ["createdAt", "updatedAt"] }, start: { type: "string" }, end: { type: "string" } }, required: ["field"] } },
+        { name: "latestBy", description: "Newest+ties; no default—match owner wording & state which.", required: false, schema: { type: "string", enum: ["createdAt", "updatedAt"] } },
+        idParameter(),
       ],
       run: effect (params, message) => {
         const range = params.dateRange
@@ -298,10 +311,11 @@ function readAction(notes: NotesCollection): Action[] {
       name: "NOTES_GET",
       similes: ["NOTES_GET_NOTE"],
       description: "Read one note by exactly one of noteId, title, or content. A title no saved note has reads nothing and never cites another note in its place: when one saved note's title holds those words, it names that note's noteId, which you read to answer about, show or open the note when it is plainly the note meant; before changing or deleting it, or when it may not be the one, ask the owner which note they mean. Multiple matches return candidates.",
+      descriptionCompressed: "Read one note by noteId, title, or content.",
       parameters: [
+        contentParameter("Unique text (when untitled)."),
         idParameter(),
         { name: "title", description: "Owner-named title.", required: false, schema: { type: "string", maxLength: 240 } },
-        contentParameter("Unique text (when untitled)."),
       ],
       run: effect (params, message) => {
         const title = text(params, "title")
@@ -347,11 +361,12 @@ function writeActions(notes: NotesCollection): Action[] {
       name: "NOTES_CREATE",
       writes: true,
       description: `Save a note verbatim (punctuation/whitespace/newlines); never expand, reformat, or turn prose into checklists/tasks/headings unless asked. Strip outer delimiting quotes only; ask if an unquoted trailing phrase could be an app instruction. A new checklist the owner asks for is a creation, never items added to a checklist already saved: put the title the owner gave it alone in content and the owner's items, in their order, in checklist, at most ${noteLimits.checklistItems} items of at most ${noteLimits.checklistItem} characters each. Adding an item to a named list that has no note yet (e.g. add milk to my shopping list) creates that list as a checklist: its name alone in content, the item in checklist. When the owner gave the checklist no title, ask what to call it instead of creating it. Does not open Notes.`,
+      descriptionCompressed: "Create a verbatim note or new checklist with exact items.",
       parameters: [
-        { name: "content", description: "Exact text (line 1=title) or checklist title alone.", required: true, schema: { type: "string", maxLength: 20_241 } },
         { name: "body", description: "Exact body when content is title only.", required: false, schema: { type: "string" } },
         { name: "checklist", description: "New checklist items in order (no body).", required: false, schema: { type: "array", items: { type: "string", maxLength: noteLimits.checklistItem } } },
         { name: "color", description: "", required: false, schema: { type: "string", enum: ["yellow", "green", "rose", "slate"] } },
+        { name: "content", description: "Exact text (line 1=title) or checklist title alone.", required: true, schema: { type: "string", maxLength: 20_241 } },
         { name: "creationId", description: "Idempotency ID; repeat returns same note.", required: false, schema: { type: "string", maxLength: 200 } },
       ],
       run: effect (params) => {
@@ -371,16 +386,17 @@ function writeActions(notes: NotesCollection): Action[] {
       writes: true,
       similes: ["NOTES_PATCH", "NOTES_APPEND", "NOTES_EDIT"],
       description: "Edit one note (noteId or content, not both). Pass exact noteId; if ambiguous, read via NOTES_GET/NOTES_LIST & ask—never guess noteId for shared titles, even on retry. One edit form; all except literal textEdit need fresh expectedRevision. textEdit {action:append,field:item,text} adds one list item in the note's own form, to a note the owner named, never as a new checklist the owner asked for (that is NOTES_CREATE with checklist). To take one item off a note, edit it: authoredEdit {field:checklist,action:remove,index,expectedText} for a checklist item (index and text from a read), or literal textEdit replacing that line with empty text in a plain note; never NOTES_DELETE. Prefer literal textEdit for word/phrase edits; never answer edits with a read.",
+      descriptionCompressed: "Edit one note by literal textEdit, authoredEdit, or revision-guarded replacement.",
       parameters: [
-        idParameter(),
-        contentParameter("Title/unique text to locate note."),
-        { name: "textEdit", description: "{field,oldText,newText} (unique match, no revision) or {action:append,field:body|item,text} (exact append).", required: false, schema: { type: "object", properties: { action: { type: "string", enum: ["replace", "append"] }, field: { type: "string", enum: ["title", "body", "item"] }, oldText: { type: "string" }, newText: { type: "string" }, text: { type: "string" } } } },
         { name: "authoredEdit", description: "Indexed checklist/transcript/summary/action/clip edit, checklist append, or checklist item remove {field:checklist,action:remove,index,expectedText}.", required: false, schema: { type: "object", properties: { action: { type: "string", enum: ["replace", "append", "remove"] }, field: { type: "string", enum: ["checklist", "voice-line", "voice-summary", "voice-action", "link-clip"] }, index: { type: "integer" }, expectedText: { type: "string" }, text: { type: "string" }, done: { type: "boolean" } }, required: ["field"] } },
-        { name: "replacementContent", description: "Full replacement text from read.", required: false, schema: { type: "string" } },
-        { name: "title", description: "New first-line title.", required: false, schema: { type: "string" } },
         { name: "body", description: "New body (keeps title, no leading newline).", required: false, schema: { type: "string" } },
         { name: "color", description: "", required: false, schema: { type: "string", enum: ["yellow", "green", "rose", "slate"] } },
+        contentParameter("Title/unique text to locate note."),
         revisionParameter,
+        idParameter(),
+        { name: "replacementContent", description: "Full replacement text from read.", required: false, schema: { type: "string" } },
+        { name: "textEdit", description: "{field,oldText,newText} (unique match, no revision) or {action:append,field:body|item,text} (exact append).", required: false, schema: { type: "object", properties: { action: { type: "string", enum: ["replace", "append"] }, field: { type: "string", enum: ["title", "body", "item"] }, oldText: { type: "string" }, newText: { type: "string" }, text: { type: "string" } } } },
+        { name: "title", description: "New first-line title.", required: false, schema: { type: "string" } },
       ],
       run: effect (params, _message, pick) => {
         const target = targetOf(params, "noteId", "content")
@@ -397,7 +413,8 @@ function writeActions(notes: NotesCollection): Action[] {
       name: "NOTES_DELETE",
       writes: true,
       description: "Delete a whole note, moving it to Recently deleted, only when the owner asks to delete the note itself; taking an item or line off a note is NOTES_UPDATE, never this (noteId or content, not both). Pass exact noteId; if ambiguous, read via NOTES_GET/NOTES_LIST & ask (guessed IDs for shared titles fail). content deletes only exact title matches; else returns candidates.",
-      parameters: [idParameter(), contentParameter("Exact title or text.")],
+      descriptionCompressed: "Move one whole note to Recently deleted.",
+      parameters: [contentParameter("Exact title or text."), idParameter()],
       run: effect (params, _message, pick) => {
         const target = targetOf(params, "noteId", "content")
         if (typeof target === "string") return missingTarget(target)
@@ -409,7 +426,8 @@ function writeActions(notes: NotesCollection): Action[] {
       name: "NOTES_RESTORE",
       writes: true,
       description: "Restore one deleted note unchanged from Recently deleted (noteId or content, not both).",
-      parameters: [idParameter(), contentParameter("Deleted note title/text.")],
+      descriptionCompressed: "Restore one deleted note unchanged from Recently deleted.",
+      parameters: [contentParameter("Deleted note title/text."), idParameter()],
       run: effect (params) => {
         const target = targetOf(params, "noteId", "content")
         if (typeof target === "string") return missingTarget(target)
@@ -428,10 +446,11 @@ function writeActions(notes: NotesCollection): Action[] {
       name: "NOTES_MOVE",
       writes: true,
       description: "Move one note to a device folder or remove (folder=null); folders are device-created only; text unchanged.",
+      descriptionCompressed: "Move one note to a device folder or remove it from its folder.",
       parameters: [
-        idParameter(),
         contentParameter("Note title/text."),
         { name: "folder", description: "Exact device folder name or null.", required: true, schema: { anyOf: [{ type: "string" }, { type: "null" }] } },
+        idParameter(),
       ],
       run: effect (params, message) => {
         const target = targetOf(params, "noteId", "content")
@@ -473,6 +492,8 @@ function providers(notes: NotesCollection): Provider[] {
     name: "SAVED_NOTES",
     description: "The current records of this agent's Notes collection.",
     descriptionCompressed: "this agent's Notes records",
+    cacheStable: false,
+    cacheScope: "turn",
     ...ownerNotes,
     get: (_runtime, message) => runPromise(Effect.orElseSucceed(effect {
       const snapshot = try notes.snapshot()

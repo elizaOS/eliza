@@ -72,8 +72,14 @@ public final class TaskKeyCustody {
     @Override public String toString() { return "StorageKey(epoch=" + epoch + ")"; }
   }
 
+  interface KeySlots {
+    boolean isPerSlot();
+    TaskDataKeyStore.Key read(String owner, String store) throws Exception;
+    TaskDataKeyStore.Key createIfAbsent(String owner, String store) throws Exception;
+  }
+
   private final File records;
-  private final TaskDataKeyStore keys;
+  private final KeySlots keys;
   private final String authority;
   private Account verified;
   private long lastEpoch;
@@ -84,6 +90,14 @@ public final class TaskKeyCustody {
   }
 
   TaskKeyCustody(File records, TaskDataKeyStore keys, String authority) {
+    this(records, new KeySlots() {
+      @Override public boolean isPerSlot() { return keys.isPerSlot(); }
+      @Override public TaskDataKeyStore.Key read(String owner, String store) throws Exception { return keys.read(owner, store); }
+      @Override public TaskDataKeyStore.Key createIfAbsent(String owner, String store) throws Exception { return keys.createIfAbsent(owner, store); }
+    }, authority);
+  }
+
+  TaskKeyCustody(File records, KeySlots keys, String authority) {
     if (!keys.isPerSlot()) throw new IllegalArgumentException("Task key custody requires per-slot keys");
     if (authority == null || authority.isEmpty()) throw new IllegalArgumentException("Invalid task key authority");
     this.records = Objects.requireNonNull(records);

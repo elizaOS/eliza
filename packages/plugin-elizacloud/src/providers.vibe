@@ -5,11 +5,13 @@ import { getApiKey, getBaseURL, getCloudLink, resolveCloudBillingUrl } from "./c
 import { cloudJsonFetch } from "./http.vibe"
 import {
   CLOUD_AUTH_SERVICE_TYPE,
+  CLOUD_CONTAINER_SERVICE_TYPE,
   CLOUD_MANAGED_GATEWAY_RELAY_SERVICE_TYPE,
   CLOUD_MODEL_REGISTRY_SERVICE_TYPE,
   type CloudAuthService,
   type CloudManagedGatewayRelayService,
   type CloudModelRegistryService,
+  type CloudTrackedContainer,
 } from "./services.vibe"
 
 const ACCOUNT_TTL_MS = 60000
@@ -105,6 +107,7 @@ const CLOUD_PROVIDER_GATE = {
   contexts: ["cloud", "settings", "finance"],
   contextGate: { anyOf: ["cloud", "settings", "finance"] },
   cacheStable: false,
+  cacheScope: "turn" as const,
 }
 
 async function resolveCreditSnapshot(runtime: IAgentRuntime): Promise<CloudAccountSnapshot | null> {
@@ -165,6 +168,7 @@ export const modelRegistryProvider: Provider = {
   contextGate: { anyOf: ["settings", "finance"] },
   roleGate: { minRole: "ADMIN" },
   cacheStable: false,
+  cacheScope: "turn",
   async get(runtime: IAgentRuntime, _message: Memory, _state: State): Promise<ProviderResult> {
     const registry = runtime.getService<CloudModelRegistryService>(CLOUD_MODEL_REGISTRY_SERVICE_TYPE)
     if (!registry) return { text: "" }
@@ -175,6 +179,51 @@ export const modelRegistryProvider: Provider = {
     return {
       text: `ElizaCloud: ${total} models (${providers.join(", ")})`,
       values: { cloudModelProviders: providers.join(","), cloudModelCount: total },
+    }
+  },
+}
+
+interface ContainerTrackerLike {
+  readonly getTrackedContainers?: () => ReadonlyArray<CloudTrackedContainer>
+}
+
+export const containerHealthProvider: Provider = {
+  name: "elizacloud_container_health",
+  description: "ElizaCloud container health for running hosted containers.",
+  descriptionCompressed: "ElizaCloud container health.",
+  dynamic: true,
+  position: 92,
+  private: true,
+  contexts: ["settings", "finance"],
+  contextGate: { anyOf: ["settings", "finance"] },
+  roleGate: { minRole: "ADMIN" },
+  cacheStable: false,
+  cacheScope: "turn",
+  async get(runtime: IAgentRuntime, _message: Memory, _state: State): Promise<ProviderResult> {
+    if (!isCloudSignedIn(runtime)) return { text: "" }
+    const rawSvc = runtime.getService(CLOUD_CONTAINER_SERVICE_TYPE)
+    const tracker = rawSvc && typeof rawSvc === "object" ? (rawSvc as ContainerTrackerLike) : undefined
+    const containers = typeof tracker?.getTrackedContainers === "function" ? tracker.getTrackedContainers() : []
+    const running = containers.filter((item) => item.status === "running")
+    if (running.length === 0) {
+      return { text: "No running containers.", values: { healthyContainers: 0 } }
+    }
+    const reports = running.map((item) => ({
+      id: item.id,
+      name: item.name,
+      healthy: item.status === "running" && item.billing_status === "active" && !item.error_message,
+      status: item.status,
+      billing: item.billing_status ?? "unknown",
+    }))
+    const healthy = reports.filter((item) => item.healthy).length
+    const lines = [
+      `Health: ${healthy}/${reports.length} healthy`,
+      ...reports.map((item) => `  - ${item.name}: ${item.healthy ? "OK" : "UNHEALTHY"} (status=${item.status}, billing=${item.billing})`),
+    ]
+    return {
+      text: lines.join("\n"),
+      values: { healthyContainers: healthy, unhealthyContainers: reports.length - healthy },
+      data: { reports },
     }
   },
 }

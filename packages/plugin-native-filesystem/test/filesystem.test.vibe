@@ -1,9 +1,12 @@
 // spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted"
 import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
 import {
+  DEVICE_FILESYSTEM_SERVICE_TYPE,
   DeviceFilesystemBridge,
   deviceFilesystemPlugin,
   evaluateDeviceFilesystemFence,
+  getDeviceFilesystemBridge,
   normalizeDevicePath,
 } from "../src/index.vibe"
 
@@ -12,18 +15,54 @@ module node {
   import os from "node:os"
   import path from "node:path"
 
-  export function createTempWorkspace(): { readonly root: string; readonly outsideFile: string; readonly cleanup: () => void } {
+  export function createTempWorkspace(): {
+    readonly base: string
+    readonly root: string
+    readonly outsideDir: string
+    readonly outsideFile: string
+    readonly cleanup: () => void
+  } {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "native-fs-test-"))
     const root = path.join(base, "workspace")
+    const outsideDir = path.join(base, "outside-dir")
     const outsideFile = path.join(base, "secret.txt")
     fs.mkdirSync(root, { recursive: true })
+    fs.mkdirSync(outsideDir, { recursive: true })
     fs.writeFileSync(outsideFile, "top-secret")
     fs.symlinkSync(outsideFile, path.join(root, "escape-link.txt"))
+    fs.symlinkSync(outsideDir, path.join(root, "escape-parent"))
+    fs.symlinkSync(path.join(root, "missing-internal.txt"), path.join(root, "dangling-internal.txt"))
+    fs.symlinkSync(path.join(base, "missing-outside.txt"), path.join(root, "dangling-outside.txt"))
     return {
+      base,
       root,
+      outsideDir,
       outsideFile,
       cleanup: () => fs.rmSync(base, { recursive: true, force: true }),
     }
+  }
+
+  export function withEnv<T>(patch: Readonly<Record<string, string | undefined>>, fn: () => Promise<T>): Promise<T> {
+    const saved = new Map<string, string | undefined>()
+    for (const [k, v] of Object.entries(patch)) {
+      saved.set(k, process.env[k])
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+    return fn().finally(() => {
+      for (const [k, v] of saved.entries()) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    })
+  }
+
+  export function fileExists(target: string): boolean {
+    return fs.existsSync(target)
+  }
+
+  export function joinPath(...parts: string[]): string {
+    return path.join(...parts)
   }
 
   export function captureThrow(fn: () => unknown): unknown {
@@ -44,10 +83,10 @@ module node {
     }
   }
 }
-import { captureRejection, captureThrow, createTempWorkspace } from node
+import { captureRejection, captureThrow, createTempWorkspace, fileExists, joinPath, withEnv } from node
 
 describe("Native filesystem (spec/nativeFilesystem/index.md, \"Story: Work with device files inside the directory I granted\")", () => {
-  it("Sanitizes paths, enforces root containment against symlinks, and round-trips UTF-8 and base64 files (spec/nativeFilesystem/index.md, \"A native request stays within the selected root and its operation grant\")", async () => {
+  it("Sanitizes paths, enforces real root containment against symlinks, conceals escaped links, and initializes persistent workspaces (spec/nativeFilesystem/index.md, \"A native request stays within the selected root and its operation grant\")", async () => {
     assert.strictEqual(deviceFilesystemPlugin.name, "device-filesystem")
     assert.deepStrictEqual(normalizeDevicePath("notes/./daily\\today.md"), {
       relative: "notes/daily/today.md",
@@ -71,10 +110,38 @@ describe("Native filesystem (spec/nativeFilesystem/index.md, \"Story: Work with 
       const binB64 = "AAEC/w=="
       await bridge.write("nested/bin.dat", binB64, "base64")
       assert.strictEqual(await bridge.read("nested/bin.dat", "base64"), binB64)
-      const entries = await bridge.list("nested")
-      assert.deepStrictEqual(entries.map((e) => e.name).sort(), ["bin.dat", "hello.txt"])
+      const nestedEntries = await bridge.list("nested")
+      assert.deepStrictEqual(nestedEntries.map((e) => e.name).sort(), ["bin.dat", "hello.txt"])
+
       assert.isDefined(await captureRejection(() => bridge.read("escape-link.txt")))
       assert.isDefined(await captureRejection(() => bridge.write("escape-link.txt", "overwrite")))
+      assert.isDefined(await captureRejection(() => bridge.write("escape-parent/pwn.txt", "overwrite")))
+
+      const rootEntries = await bridge.list("")
+      const rootNames = rootEntries.map((e) => e.name)
+      assert.include(rootNames, "nested")
+      assert.include(rootNames, "dangling-internal.txt")
+      assert.notInclude(rootNames, "escape-link.txt")
+      assert.notInclude(rootNames, "escape-parent")
+      assert.notInclude(rootNames, "dangling-outside.txt")
+
+      const uninitialized = new DeviceFilesystemBridge()
+      assert.isDefined(await captureRejection(() => uninitialized.read("nested/hello.txt")))
+
+      const xdgBase = joinPath(ws.base, "xdg-state")
+      await withEnv({ ELIZA_STATE_DIR: undefined, ELIZA_NAMESPACE: "test-ns", XDG_STATE_HOME: xdgBase }, async () => {
+        let registered: DeviceFilesystemBridge | null = null
+        const runtime = {
+          getSetting: () => undefined,
+          getService: (type: string) => (type === DEVICE_FILESYSTEM_SERVICE_TYPE ? registered : null),
+        } as unknown as IAgentRuntime
+        assert.isDefined(captureThrow(() => getDeviceFilesystemBridge(runtime)))
+        registered = await DeviceFilesystemBridge.start(runtime)
+        assert.strictEqual(getDeviceFilesystemBridge(runtime), registered)
+        await registered.write("persisted.txt", "durable")
+        assert.strictEqual(fileExists(joinPath(xdgBase, "test-ns", "workspace", "persisted.txt")), true)
+        await deviceFilesystemPlugin.dispose?.(runtime)
+      })
     } finally {
       ws.cleanup()
     }

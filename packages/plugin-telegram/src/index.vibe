@@ -58,7 +58,7 @@ export const telegramPlugin: TelegramPlugin = {
       getConnectorAccountManager(runtime).registerProvider(createTelegramConnectorAccountProvider(runtime))
     })))
     registerTelegramDmSensitiveRequestAdapter(runtime)
-    registerTelegramTriageAdapter()
+    registerTelegramTriageAdapter(runtime)
   },
   dispose: async (runtime) => {
     await stopTelegramAccountAuthSession(runtime)

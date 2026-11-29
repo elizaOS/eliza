@@ -1,4 +1,14 @@
 // spec/pty/policy.md, "HTTP routes enforce terminal token or trusted local access"; spec/pty/policy.md, "Scrollback and default limits are fixed, and lost scrollback is reported"; spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"; spec/pty/policy.md, "Store sessions belong to the operator, not to a self-reported client"; spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed"; spec/pty/policy.md, "Launcher Cloud authority owns or disables the Cloud tuple"
+import {
+  evaluateRouteAccess,
+  evaluateSpawnGate,
+  narrowFlag,
+  validTerminalGeometry,
+  type FlagState,
+  type SpawnKind,
+} from "../gen/pty__policy.effect.vibe"
+
+export { evaluateRouteAccess, evaluateSpawnGate, narrowFlag, validTerminalGeometry, type FlagState, type SpawnKind }
 
 module node {
   import { timingSafeEqual } from "node:crypto"
@@ -10,7 +20,7 @@ module node {
     type FlagState,
     type SpawnKind,
     validTerminalGeometry,
-  } from "../gen/pty__policy.ts"
+  } from "./routes.vibe"
   import {
     buildElizaCodeCerebrasSpec,
     ELIZA_CLOUD_DEFAULT_BASE_URL,
@@ -64,11 +74,6 @@ module node {
     return str(Array.isArray(raw) ? raw[0] : raw)
   }
 
-  function query(ctx: PtyRouteContext, name: string): string | undefined {
-    const value = ctx.query[name]
-    return str(Array.isArray(value) ? value[0] : value)
-  }
-
   function bodyToken(body: Record<string, unknown>): string | undefined {
     return str(body.terminalToken) ?? str(body.ptyToken)
   }
@@ -80,12 +85,17 @@ module node {
       .filter(Boolean)
   }
 
-  function normalizeBaseUrl(raw: string): string {
-    const url = new URL(raw)
-    url.hash = ""
-    url.search = ""
-    url.pathname = url.pathname.replace(/\/+$/, "")
-    return url.toString().replace(/\/+$/, "")
+  function tryNormalizeBaseUrl(raw: string): string | undefined {
+    try {
+      const url = new URL(raw)
+      if (url.protocol !== "https:" && url.protocol !== "http:") return undefined
+      url.hash = ""
+      url.search = ""
+      url.pathname = url.pathname.replace(/\/+$/, "")
+      return url.toString().replace(/\/+$/, "")
+    } catch {
+      return undefined
+    }
   }
 
   function allowedBaseUrls(runtime: IAgentRuntime): Set<string> {
@@ -93,13 +103,24 @@ module node {
       ...splitCsv(getStr(runtime, "PTY_ALLOWED_BASE_URLS")),
       ...splitCsv(getStr(runtime, "PTY_ELIZA_CLOUD_BASE_URL_ALLOWLIST")),
     ]
-    return new Set([ELIZA_CLOUD_DEFAULT_BASE_URL, ...configured].map((url) => normalizeBaseUrl(url)))
+    const urls = new Set<string>()
+    const defaultNormalized = tryNormalizeBaseUrl(ELIZA_CLOUD_DEFAULT_BASE_URL)
+    if (defaultNormalized !== undefined) urls.add(defaultNormalized)
+    for (const candidate of configured) {
+      const normalized = tryNormalizeBaseUrl(candidate)
+      if (normalized !== undefined) {
+        urls.add(normalized)
+      } else {
+        logger.warn(`[plugin-pty] ignoring malformed PTY_ALLOWED_BASE_URLS entry "${candidate}"`)
+      }
+    }
+    return urls
   }
 
   function resolveAllowedBaseUrl(runtime: IAgentRuntime, requested: string | undefined): string | undefined {
     if (!requested) return undefined
-    const normalized = normalizeBaseUrl(requested)
-    if (!allowedBaseUrls(runtime).has(normalized)) {
+    const normalized = tryNormalizeBaseUrl(requested)
+    if (normalized === undefined || !allowedBaseUrls(runtime).has(normalized)) {
       throw new Error(`Unsupported PTY baseUrl "${requested}". Configure PTY_ALLOWED_BASE_URLS to allow it explicitly.`)
     }
     return normalized
@@ -109,9 +130,7 @@ module node {
     return (
       header(ctx, "x-eliza-terminal-token") ??
       header(ctx, "x-pty-terminal-token") ??
-      bodyToken(body) ??
-      query(ctx, "terminalToken") ??
-      query(ctx, "ptyToken")
+      bodyToken(body)
     )
   }
 
@@ -326,32 +345,29 @@ module node {
 
   export const ptyRoutes: PtyRoute[] = [
     {
-      type: "POST",
+      method: "POST",
       path: "/api/pty/sessions",
-      rawPath: true,
+      maxBodyBytes: 65_536,
       name: "pty-spawn-session",
-      routeHandler: spawnHandler,
+      handler: spawnHandler,
     },
     {
-      type: "GET",
+      method: "GET",
       path: "/api/pty/sessions",
-      rawPath: true,
       name: "pty-list-sessions",
-      routeHandler: listHandler,
+      handler: listHandler,
     },
     {
-      type: "GET",
-      path: "/api/pty/sessions/:id/buffered-output",
-      rawPath: true,
+      method: "GET",
+      path: "/api/pty/sessions/{id}/buffered-output",
       name: "pty-buffered-output",
-      routeHandler: bufferedOutputHandler,
+      handler: bufferedOutputHandler,
     },
     {
-      type: "DELETE",
-      path: "/api/pty/sessions/:id",
-      rawPath: true,
+      method: "DELETE",
+      path: "/api/pty/sessions/{id}",
       name: "pty-stop-session",
-      routeHandler: stopHandler,
+      handler: stopHandler,
     },
   ]
 }

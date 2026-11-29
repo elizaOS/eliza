@@ -8,6 +8,8 @@ The Device Settings overlay consumes [system roles and settings](../os/android/s
 
 ### A setting write is admitted by its current capability and valid level
 
+Brightness and media, ring, or alarm volume writes are admitted only when the control is writable, its maximum level is positive, and the chosen level falls within `[0, maxLevel]` (`settingsLevelAllowed`). Opening Android's own settings surface reports `SettingsOpened` rather than `SettingApplied` (`lawSettingsHandoffIsNotApplied`). Otherwise, an unadmitted write reports `SettingDenied`, a matching readback reports `SettingApplied`, and a missing or mismatched readback reports `SettingUnconfirmed` (`settingsOutcome`).
+
 ```quint
 type SettingsControl = BrightnessControl | MediaVolumeControl | RingVolumeControl | AlarmVolumeControl
 type ControlLimit = { maxLevel: int, canWrite: bool }

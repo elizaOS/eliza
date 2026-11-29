@@ -34,6 +34,9 @@ import {
 
 module node {
   import { randomUUID } from "node:crypto"
+  import fs from "node:fs"
+  import os from "node:os"
+  import path from "node:path"
   import { DatabaseSync } from "node:sqlite"
 
   export interface SqliteStatement {
@@ -55,62 +58,75 @@ module node {
   }
 
   /** @throws {never} */
-  export function openSqlite(path: string): SqliteDatabase {
-    try {
-      const db = new DatabaseSync(path) as unknown as Omit<SqliteDatabase, "openError">
-      db.exec(`
-        CREATE TABLE IF NOT EXISTS life_goal_definitions (
-          id TEXT PRIMARY KEY,
-          agent_id TEXT NOT NULL,
-          owner_id TEXT NOT NULL,
-          title TEXT NOT NULL,
-          description TEXT NOT NULL DEFAULT '',
-          status TEXT NOT NULL DEFAULT 'active',
-          review_state TEXT NOT NULL DEFAULT 'idle',
-          cadence_json TEXT,
-          success_criteria_json TEXT,
-          metadata_json TEXT NOT NULL DEFAULT '{}',
-          dismissed_slots_json TEXT NOT NULL DEFAULT '[]',
-          created_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_life_goal_owner_status
-          ON life_goal_definitions(owner_id, status);
-        CREATE TABLE IF NOT EXISTS life_goal_links (
-          id TEXT PRIMARY KEY,
-          goal_id TEXT NOT NULL,
-          target_kind TEXT NOT NULL,
-          target_id TEXT NOT NULL,
-          created_at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_life_goal_links_goal
-          ON life_goal_links(goal_id);
-        CREATE TABLE IF NOT EXISTS life_goal_checkins (
-          id TEXT PRIMARY KEY,
-          goal_id TEXT NOT NULL,
-          owner_id TEXT NOT NULL,
-          slot INTEGER NOT NULL,
-          progress TEXT NOT NULL,
-          note TEXT NOT NULL DEFAULT '',
-          recorded_at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_life_goal_checkins_goal
-          ON life_goal_checkins(goal_id, recorded_at DESC);
-      `)
-      return {
-        openError: null,
-        exec: (sql: string) => db.exec(sql),
-        prepare: (sql: string) => db.prepare(sql),
-        close: () => db.close(),
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      return {
-        openError: message,
-        exec: () => {},
-        prepare: () => ({ all: () => [], get: () => undefined, run: () => ({ changes: 0 }) }),
-        close: () => {},
-      }
+  export function resolveDefaultGoalsDbPath(getSetting?: (key: string) => unknown): string {
+    const readStr = (key: string): string | undefined => {
+      const fromRuntime = getSetting?.(key)
+      if (typeof fromRuntime === "string" && fromRuntime.trim().length > 0) return fromRuntime.trim()
+      const fromEnv = process.env[key]
+      return typeof fromEnv === "string" && fromEnv.trim().length > 0 ? fromEnv.trim() : undefined
+    }
+    const explicit = readStr("GOALS_SQLITE_PATH")
+    if (explicit) return explicit
+    const dataDir = readStr("ELIZA_DATA_DIR") ?? readStr("PGLITE_DATA_DIR") ?? path.join(os.homedir(), ".eliza", "data")
+    return path.join(dataDir, "goals.sqlite")
+  }
+
+  export function openSqlite(dbPath: string): SqliteDatabase {
+    if (dbPath !== ":memory:") {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+    }
+    const db = new DatabaseSync(dbPath)
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS life_goal_definitions (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active',
+        review_state TEXT NOT NULL DEFAULT 'idle',
+        cadence_json TEXT,
+        success_criteria_json TEXT,
+        metadata_json TEXT NOT NULL DEFAULT '{}',
+        dismissed_slots_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_life_goal_owner_status
+        ON life_goal_definitions(owner_id, status);
+      CREATE TABLE IF NOT EXISTS life_goal_links (
+        id TEXT PRIMARY KEY,
+        goal_id TEXT NOT NULL,
+        target_kind TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_life_goal_links_goal
+        ON life_goal_links(goal_id);
+      CREATE TABLE IF NOT EXISTS life_goal_checkins (
+        id TEXT PRIMARY KEY,
+        goal_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        slot INTEGER NOT NULL,
+        progress TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        recorded_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_life_goal_checkins_goal
+        ON life_goal_checkins(goal_id, recorded_at DESC);
+    `)
+    return {
+      openError: null,
+      exec: (sql: string) => db.exec(sql),
+      prepare: (sql: string) => {
+        const stmt = db.prepare(sql)
+        return {
+          all: (...params: unknown[]) => stmt.all(...(params as Parameters<typeof stmt.all>)),
+          get: (...params: unknown[]) => stmt.get(...(params as Parameters<typeof stmt.get>)),
+          run: (...params: unknown[]) => stmt.run(...(params as Parameters<typeof stmt.run>)),
+        }
+      },
+      close: () => db.close(),
     }
   }
 
@@ -131,7 +147,15 @@ module node {
     }
   }
 }
-import { generateId, openSqlite, runInSqliteTx, type SqliteDatabase } from node
+import { generateId, openSqlite, resolveDefaultGoalsDbPath, runInSqliteTx, type SqliteDatabase } from node
+
+export { resolveDefaultGoalsDbPath }
+
+export const goalsDbSchema = {
+  life_goal_definitions: { table: "life_goal_definitions", schema: "app_goals" },
+  life_goal_links: { table: "life_goal_links", schema: "app_goals" },
+  life_goal_checkins: { table: "life_goal_checkins", schema: "app_goals" },
+} as const
 
 export const MAX_GOAL_CHECKIN_LOG = 20
 
@@ -506,7 +530,8 @@ export class GoalsService extends Service {
 
   constructor(runtime?: IAgentRuntime, repository?: GoalsRepository) {
     super(runtime)
-    this.repository = repository ?? new GoalsRepository(":memory:")
+    this.repository =
+      repository ?? new GoalsRepository(resolveDefaultGoalsDbPath(runtime ? (key) => runtime.getSetting(key) : undefined))
   }
 
   static override async start(runtime: IAgentRuntime): Promise<GoalsService> {
@@ -725,6 +750,33 @@ export class GoalsService extends Service {
   }
 }
 
+export interface GoalCheckinSchedulerLike {
+  readonly list: (filter?: { readonly ownerId?: string }) => Promise<readonly { readonly id: string; readonly metadata?: Record<string, unknown> }[]>
+  readonly create: (input: {
+    readonly ownerId: string
+    readonly ownerAgentId: string
+    readonly kind: "checkin"
+    readonly title: string
+    readonly promptInstructions: string
+    readonly trigger: { readonly kind: "once"; readonly runAt: string }
+    readonly metadata: Record<string, unknown>
+  }) => Promise<{ readonly id: string }>
+}
+
+function getGoalCheckinScheduler(runtime?: IAgentRuntime): GoalCheckinSchedulerLike | null {
+  if (!runtime) return null
+  const raw = runtime.getService("scheduled_task_runner")
+  if (!raw || typeof raw !== "object") return null
+  const candidate = raw as { readonly list?: unknown; readonly create?: unknown; readonly runner?: { readonly list?: unknown; readonly create?: unknown } }
+  if (typeof candidate.list === "function" && typeof candidate.create === "function") {
+    return candidate as unknown as GoalCheckinSchedulerLike
+  }
+  if (candidate.runner && typeof candidate.runner.list === "function" && typeof candidate.runner.create === "function") {
+    return candidate.runner as unknown as GoalCheckinSchedulerLike
+  }
+  return null
+}
+
 export class GoalsCheckinService extends Service {
   static override serviceType = GOALS_CHECKIN_SERVICE_TYPE
   override capabilityDescription = "Reconciles active goal check-in slots while honoring sticky dismissals"
@@ -737,7 +789,12 @@ export class GoalsCheckinService extends Service {
 
   static override async start(runtime: IAgentRuntime): Promise<GoalsCheckinService> {
     const goals = runtime.getService<GoalsService>(GOALS_SERVICE_TYPE) ?? undefined
-    return new GoalsCheckinService(runtime, goals)
+    const service = new GoalsCheckinService(runtime, goals)
+    const defaultOwner = runtime.getSetting("OWNER_ID")
+    if (typeof defaultOwner === "string" && defaultOwner.trim().length > 0) {
+      await service.syncCheckinSchedules(defaultOwner.trim())
+    }
+    return service
   }
 
   override async stop(): Promise<void> {}
@@ -766,12 +823,48 @@ export class GoalsCheckinService extends Service {
     }
     return pending
   }
+
+  async syncCheckinSchedules(
+    ownerId: string,
+    nowIso = new Date().toISOString(),
+  ): Promise<{ readonly pending: readonly GoalPendingCheckin[]; readonly scheduledTaskIds: readonly string[] }> {
+    const pending = this.reconcileActiveCheckins(ownerId, nowIso)
+    const scheduler = getGoalCheckinScheduler(this.runtime)
+    if (!scheduler || pending.length === 0) {
+      return { pending, scheduledTaskIds: [] }
+    }
+    const existing = await scheduler.list({ ownerId })
+    const existingKeys = new Set<string>()
+    for (const task of existing) {
+      const key = task.metadata?.goalCheckinKey
+      if (typeof key === "string") existingKeys.add(key)
+    }
+    const agentId = this.runtime ? String(this.runtime.agentId) : "agent-default"
+    const scheduledTaskIds: string[] = []
+    for (const item of pending) {
+      const goalCheckinKey = `${item.goalId}:${item.slotKey}`
+      if (existingKeys.has(goalCheckinKey)) continue
+      const created = await scheduler.create({
+        ownerId,
+        ownerAgentId: agentId,
+        kind: "checkin",
+        title: `Goal check-in: ${item.title}${item.slotLabel ? ` (${item.slotLabel})` : ""}`,
+        promptInstructions: `Check in with the owner on goal "${item.title}" (slot ${item.slotKey}).`,
+        trigger: { kind: "once", runAt: item.scheduledAt },
+        metadata: { goalId: item.goalId, slotIndex: item.slotIndex, slotKey: item.slotKey, goalCheckinKey },
+      })
+      existingKeys.add(goalCheckinKey)
+      scheduledTaskIds.push(created.id)
+    }
+    return { pending, scheduledTaskIds }
+  }
 }
 
 export class GoalsMigrationService extends Service {
   static override serviceType = GOALS_MIGRATION_SERVICE_TYPE
   override capabilityDescription = "Non-destructive app_lifeops to app_goals carve-out migration"
   private readonly goalsService: GoalsService | undefined
+  private lastStartupReport: GoalsMigrationReport | null = null
 
   constructor(runtime?: IAgentRuntime, goalsService?: GoalsService) {
     super(runtime)
@@ -780,10 +873,50 @@ export class GoalsMigrationService extends Service {
 
   static override async start(runtime: IAgentRuntime): Promise<GoalsMigrationService> {
     const goals = runtime.getService<GoalsService>(GOALS_SERVICE_TYPE) ?? undefined
-    return new GoalsMigrationService(runtime, goals)
+    const service = new GoalsMigrationService(runtime, goals)
+    service.lastStartupReport = await service.migrateFromSqliteLegacyTables()
+    return service
   }
 
   override async stop(): Promise<void> {}
+
+  getStartupReport(): GoalsMigrationReport | null {
+    return this.lastStartupReport
+  }
+
+  async migrateFromSqliteLegacyTables(): Promise<GoalsMigrationReport> {
+    const service = this.goalsService ?? this.runtime?.getService<GoalsService>(GOALS_SERVICE_TYPE)
+    if (!service) {
+      return { tables: MIGRATED_GOAL_TABLES, migratedDefinitions: 0, skippedDefinitions: 0, migratedLinks: 0, skippedLinks: 0 }
+    }
+    const db = service.repository.rawDb()
+    const tableRow = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'legacy_life_goal_definitions'")
+      .get()
+    if (!tableRow) {
+      return { tables: MIGRATED_GOAL_TABLES, migratedDefinitions: 0, skippedDefinitions: 0, migratedLinks: 0, skippedLinks: 0 }
+    }
+    const rawDefs = db.prepare("SELECT * FROM legacy_life_goal_definitions").all() as RawGoalRow[]
+    const byOwner = new Map<string, GoalDefinition[]>()
+    for (const raw of rawDefs) {
+      const def = rowToGoal(raw)
+      const list = byOwner.get(def.ownerId) ?? []
+      list.push(def)
+      byOwner.set(def.ownerId, list)
+    }
+    let migratedDefinitions = 0
+    let skippedDefinitions = 0
+    let migratedLinks = 0
+    let skippedLinks = 0
+    for (const [ownerId, defs] of byOwner.entries()) {
+      const report = await this.migrateLegacyRows({ ownerId, legacyDefinitions: defs })
+      migratedDefinitions += report.migratedDefinitions
+      skippedDefinitions += report.skippedDefinitions
+      migratedLinks += report.migratedLinks
+      skippedLinks += report.skippedLinks
+    }
+    return { tables: MIGRATED_GOAL_TABLES, migratedDefinitions, skippedDefinitions, migratedLinks, skippedLinks }
+  }
 
   async migrateLegacyRows(args: {
     readonly ownerId: string

@@ -22,6 +22,9 @@ import type {
 
 module node {
   import { createHash, randomUUID } from "node:crypto"
+  import fs from "node:fs"
+  import os from "node:os"
+  import path from "node:path"
   import { DatabaseSync } from "node:sqlite"
 
   export interface SqliteStatement {
@@ -48,27 +51,79 @@ module node {
   }
 
   /** @throws {never} */
+  export function resolveDefaultTodosDbPath(
+    getSetting?: (key: string) => unknown,
+  ): string {
+    const readStr = (key: string): string | undefined => {
+      const fromRuntime = getSetting?.(key)
+      if (typeof fromRuntime === "string" && fromRuntime.trim().length > 0) return fromRuntime.trim()
+      const fromEnv = process.env[key]
+      return typeof fromEnv === "string" && fromEnv.trim().length > 0 ? fromEnv.trim() : undefined
+    }
+    const explicit = readStr("TODOS_SQLITE_PATH")
+    if (explicit) return explicit
+    const dataDir = readStr("ELIZA_DATA_DIR") ?? readStr("PGLITE_DATA_DIR") ?? path.join(os.homedir(), ".eliza", "data")
+    return path.join(dataDir, "todos.sqlite")
+  }
+
   export function openTodoSqlite(dbPath: string): SqliteDb {
-    try {
-      const db = new DatabaseSync(dbPath) as unknown as Omit<SqliteDb, "openError">
-      return {
-        openError: null,
-        exec: (sql: string) => db.exec(sql),
-        prepare: (sql: string) => db.prepare(sql),
-        close: () => db.close(),
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      return {
-        openError: message,
-        exec: () => {},
-        prepare: () => ({ all: () => [], get: () => undefined, run: () => ({ changes: 0 }) }),
-        close: () => {},
-      }
+    if (dbPath !== ":memory:") {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+    }
+    const db = new DatabaseSync(dbPath)
+    return {
+      openError: null,
+      exec: (sql: string) => db.exec(sql),
+      prepare: (sql: string) => {
+        const stmt = db.prepare(sql)
+        return {
+          all: (...params: unknown[]) => stmt.all(...(params as Parameters<typeof stmt.all>)),
+          get: (...params: unknown[]) => stmt.get(...(params as Parameters<typeof stmt.get>)),
+          run: (...params: unknown[]) => stmt.run(...(params as Parameters<typeof stmt.run>)),
+        }
+      },
+      close: () => db.close(),
     }
   }
 }
-import { generateUuid, openTodoSqlite, sha256Hex, type SqliteDb } from node
+import { generateUuid, openTodoSqlite, resolveDefaultTodosDbPath, sha256Hex, type SqliteDb } from node
+
+export { resolveDefaultTodosDbPath }
+
+export const todosDbSchema = {
+  todos: {
+    table: "todos",
+    columns: [
+      "id",
+      "entity_id",
+      "agent_id",
+      "room_id",
+      "world_id",
+      "content",
+      "active_form",
+      "status",
+      "parent_todo_id",
+      "parent_trajectory_step_id",
+      "metadata_json",
+      "created_at",
+      "updated_at",
+      "completed_at",
+    ],
+  },
+  todoMutations: {
+    table: "todo_mutations",
+    columns: [
+      "id",
+      "agent_id",
+      "entity_id",
+      "idempotency_key",
+      "action",
+      "request_hash",
+      "result_json",
+      "created_at",
+    ],
+  },
+} as const
 
 export interface SqliteTodoStoreHandle extends RuntimeTodoStore {
   readonly close: () => void
@@ -194,57 +249,138 @@ function serializeOutcome(outcome: TodoMutationOutcome): string {
   return JSON.stringify(outcome)
 }
 
-function safeJsonParse<T>(raw: string, fallback: T): T {
+function parseRecord(raw: unknown): Record<string, unknown> | null {
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
+}
+
+function parseTodoStatus(raw: unknown): TodoStatus {
+  if (raw === "in_progress" || raw === "completed" || raw === "cancelled") return raw
+  return "pending"
+}
+
+function parseSerializedTodo(raw: unknown): SerializedTodo | null {
+  const rec = parseRecord(raw)
+  if (!rec || typeof rec.id !== "string" || typeof rec.content !== "string") return null
+  return {
+    id: rec.id,
+    entityId: typeof rec.entityId === "string" ? rec.entityId : "",
+    agentId: typeof rec.agentId === "string" ? rec.agentId : "",
+    roomId: typeof rec.roomId === "string" ? rec.roomId : null,
+    worldId: typeof rec.worldId === "string" ? rec.worldId : null,
+    content: rec.content,
+    activeForm: typeof rec.activeForm === "string" ? rec.activeForm : rec.content,
+    status: parseTodoStatus(rec.status),
+    parentTodoId: typeof rec.parentTodoId === "string" ? rec.parentTodoId : null,
+    parentTrajectoryStepId: typeof rec.parentTrajectoryStepId === "string" ? rec.parentTrajectoryStepId : null,
+    metadata: parseRecord(rec.metadata) ?? {},
+    createdAt: typeof rec.createdAt === "string" ? rec.createdAt : new Date(0).toISOString(),
+    updatedAt: typeof rec.updatedAt === "string" ? rec.updatedAt : new Date(0).toISOString(),
+    completedAt: typeof rec.completedAt === "string" ? rec.completedAt : null,
+  }
+}
+
+function parseSerializedTodoArray(raw: unknown): Todo[] {
+  if (!Array.isArray(raw)) return []
+  const items: Todo[] = []
+  for (const entry of raw) {
+    const parsed = parseSerializedTodo(entry)
+    if (parsed) items.push(deserializeTodo(parsed))
+  }
+  return items
+}
+
+function safeJsonObject(raw: string): Record<string, unknown> {
   try {
-    return JSON.parse(raw) as T
+    return parseRecord(JSON.parse(raw)) ?? {}
   } catch {
-    return fallback
+    return {}
   }
 }
 
 function deserializeOutcome(json: string): TodoMutationOutcome {
-  const parsed = safeJsonParse<Record<string, unknown>>(json, {})
-  const action = parsed.action as TodoMutationOutcome["action"]
+  const parsed = safeJsonObject(json)
+  const action = typeof parsed.action === "string" ? parsed.action : ""
   const parseMiss = (raw: unknown): TodoTargetMiss | undefined => {
-    if (typeof raw !== "object" || raw === null) return undefined
-    const rec = raw as { kind?: string; candidates?: SerializedTodo[] }
+    const rec = parseRecord(raw)
+    if (!rec) return undefined
     if (rec.kind === "ambiguous" && Array.isArray(rec.candidates)) {
-      return { kind: "ambiguous", candidates: rec.candidates.map(deserializeTodo) }
+      return { kind: "ambiguous", candidates: parseSerializedTodoArray(rec.candidates) }
     }
     return { kind: "not_found" }
   }
   if (action === "write") {
     return {
       action: "write",
-      before: ((parsed.before as SerializedTodo[]) ?? []).map(deserializeTodo),
-      after: ((parsed.after as SerializedTodo[]) ?? []).map(deserializeTodo),
+      before: parseSerializedTodoArray(parsed.before),
+      after: parseSerializedTodoArray(parsed.after),
     }
   }
   if (action === "create") {
-    return {
-      action: "create",
-      todo: deserializeTodo(parsed.todo as SerializedTodo),
-      ...(parsed.duplicate === true ? { duplicate: true } : {}),
+    const todo = parseSerializedTodo(parsed.todo)
+    if (todo) {
+      return {
+        action: "create",
+        todo: deserializeTodo(todo),
+        ...(parsed.duplicate === true ? { duplicate: true } : {}),
+      }
     }
   }
   if (action === "update" || action === "complete" || action === "cancel") {
     const miss = parseMiss(parsed.miss)
+    const todo = parseSerializedTodo(parsed.todo)
     return {
       action,
-      todo: parsed.todo ? deserializeTodo(parsed.todo as SerializedTodo) : null,
+      todo: todo ? deserializeTodo(todo) : null,
       ...(parsed.alreadySet === true ? { alreadySet: true } : {}),
       ...(miss ? { miss } : {}),
     }
   }
   if (action === "delete") {
     const miss = parseMiss(parsed.miss)
+    const deleted = parseSerializedTodo(parsed.deleted)
     return {
       action: "delete",
-      deleted: parsed.deleted ? deserializeTodo(parsed.deleted as SerializedTodo) : null,
+      deleted: deleted ? deserializeTodo(deleted) : null,
       ...(miss ? { miss } : {}),
     }
   }
-  return parsed as unknown as TodoMutationOutcome
+  return {
+    action: "clear",
+    clearedCount: typeof parsed.clearedCount === "number" ? parsed.clearedCount : 0,
+    ...(parsed.previewed === true ? { previewed: true } : {}),
+    ...(typeof parsed.previewCount === "number" ? { previewCount: parsed.previewCount } : {}),
+    ...(parsed.cancelled === true ? { cancelled: true } : {}),
+  }
+}
+
+function safeJsonStringArray(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : []
+  } catch {
+    return []
+  }
+}
+
+function readTodoDbRow(raw: unknown): TodoDbRow | null {
+  const rec = parseRecord(raw)
+  if (!rec || typeof rec.id !== "string" || typeof rec.content !== "string") return null
+  return {
+    id: rec.id,
+    entity_id: typeof rec.entity_id === "string" ? rec.entity_id : "",
+    agent_id: typeof rec.agent_id === "string" ? rec.agent_id : "",
+    room_id: typeof rec.room_id === "string" ? rec.room_id : null,
+    world_id: typeof rec.world_id === "string" ? rec.world_id : null,
+    content: rec.content,
+    active_form: typeof rec.active_form === "string" ? rec.active_form : rec.content,
+    status: typeof rec.status === "string" ? rec.status : "pending",
+    parent_todo_id: typeof rec.parent_todo_id === "string" ? rec.parent_todo_id : null,
+    parent_trajectory_step_id: typeof rec.parent_trajectory_step_id === "string" ? rec.parent_trajectory_step_id : null,
+    metadata_json: typeof rec.metadata_json === "string" ? rec.metadata_json : "{}",
+    created_at: typeof rec.created_at === "string" ? rec.created_at : new Date(0).toISOString(),
+    updated_at: typeof rec.updated_at === "string" ? rec.updated_at : new Date(0).toISOString(),
+    completed_at: typeof rec.completed_at === "string" ? rec.completed_at : null,
+  }
 }
 
 function rowToTodo(row: TodoDbRow): Todo {
@@ -256,10 +392,10 @@ function rowToTodo(row: TodoDbRow): Todo {
     worldId: row.world_id,
     content: row.content,
     activeForm: row.active_form,
-    status: row.status as TodoStatus,
+    status: parseTodoStatus(row.status),
     parentTodoId: row.parent_todo_id,
     parentTrajectoryStepId: row.parent_trajectory_step_id,
-    metadata: safeJsonParse<Record<string, unknown>>(row.metadata_json || "{}", {}),
+    metadata: safeJsonObject(row.metadata_json || "{}"),
     createdAt: new Date(row.created_at),
     updatedAt: new Date(row.updated_at),
     completedAt: row.completed_at ? new Date(row.completed_at) : null,
@@ -269,8 +405,13 @@ function rowToTodo(row: TodoDbRow): Todo {
 function listAllSync(db: SqliteDb, scope: TodoScope): Todo[] {
   const rows = db
     .prepare("SELECT * FROM todos WHERE agent_id = ? AND entity_id = ? ORDER BY created_at ASC, id ASC")
-    .all(scope.agentId, scope.entityId) as TodoDbRow[]
-  return rows.map(rowToTodo)
+    .all(scope.agentId, scope.entityId)
+  const todos: Todo[] = []
+  for (const raw of rows) {
+    const row = readTodoDbRow(raw)
+    if (row) todos.push(rowToTodo(row))
+  }
+  return todos
 }
 
 function insertTodoSync(db: SqliteDb, todo: Todo): void {
@@ -484,7 +625,7 @@ function runTargetMutation(
   if (mut.action === "clear" && mut.reply !== "affirmative") {
     return { applied: false, outcome: { action: "clear", clearedCount: 0, cancelled: true } }
   }
-  const previewIds = safeJsonParse<string[]>(previewRow.preview_ids_json, [])
+  const previewIds = safeJsonStringArray(previewRow.preview_ids_json)
   let clearedCount = 0
   for (const id of previewIds) {
     const res = db

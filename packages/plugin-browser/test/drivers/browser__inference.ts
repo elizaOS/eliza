@@ -1,46 +1,49 @@
 // spec/browser/inference.md, "Story: Send each model call through my account's route with private text removed, and drop stale results"
 import type { Driver } from "../../gen/browser__inference.conformance.ts"
 import type { Event, Inference } from "../../gen/browser__inference.ts"
-import { createBrowserInferenceSession, type BrowserInferenceSession } from "../../src/index.vibe"
+import { BrowserService } from "../../src/index.vibe"
 
-const sessions = new Map<string, BrowserInferenceSession>()
+const services = new Map<string, BrowserService>()
 
-function sessionFor(key: string): BrowserInferenceSession {
-  const existing = sessions.get(key)
+function serviceFor(key: string): BrowserService {
+  const existing = services.get(key)
   if (existing !== undefined) return existing
-  const created = createBrowserInferenceSession()
-  sessions.set(key, created)
+  const created = new BrowserService()
+  services.set(key, created)
   return created
 }
 
 export const driver: Driver<Inference> = {
-  reset() {
-    sessions.clear()
+  async reset() {
+    for (const svc of services.values()) {
+      await svc.stop()
+    }
+    services.clear()
   },
   async dispatch(key: string, event: Event) {
-    const session = sessionFor(key)
+    const inference = serviceFor(key).inference
     let ok = false
     switch (event.type) {
       case "prepareInference":
-        ok = await session.prepareInference(event.bodyId, event.accountRoute, event.content)
+        ok = await inference.prepareInference(event.bodyId, event.accountRoute, event.content)
         break
       case "sendInference":
-        ok = await session.sendInference()
+        ok = await inference.sendInference()
         break
       case "finishQuotaWait":
-        ok = await session.finishQuotaWait()
+        ok = await inference.finishQuotaWait()
         break
       case "stopInference":
-        ok = await session.stopInference()
+        ok = await inference.stopInference()
         break
       case "reportInference":
-        ok = await session.reportInference(event.reply, event.waitAcceptable, event.lookCurrent)
+        ok = await inference.reportInference(event.reply, event.waitAcceptable, event.lookCurrent)
         break
     }
     return ok ? "accepted" : "refused"
   },
   async observe(key: string): Promise<Inference> {
-    return sessionFor(key).snapshot()
+    return serviceFor(key).inference.snapshot()
   },
 }
 

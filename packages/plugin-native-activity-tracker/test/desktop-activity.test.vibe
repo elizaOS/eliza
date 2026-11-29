@@ -55,6 +55,11 @@ it.effect('Parse collector lines and track collector session lifecycle (spec/nat
     assert.strictEqual(session.observeExit(0), false)
     assert.strictEqual(session.stop(), true)
     assert.strictEqual(session.stop(), false)
+
+    const srcResolved = __internal.defaultBinaryPath("file:///tmp/pkg/src/index.vibe")
+    const distResolved = __internal.defaultBinaryPath("file:///tmp/pkg/dist/src/index.js")
+    assert.strictEqual(srcResolved, "/tmp/pkg/native/macos/activity-collector")
+    assert.strictEqual(distResolved, "/tmp/pkg/native/macos/activity-collector")
   })
 })
 
@@ -80,6 +85,34 @@ it.effect.skipIf(!isSupportedPlatform())('Start and stop callback-based activity
       assert.strictEqual(events.length, 2)
       assert.strictEqual(idles.length, 1)
     })
+
+    const stderrEvents: ActivityCollectorEvent[] = []
+    const stderrExit = try Effect.promise(() => new Promise<ActivityCollectorExit>((resolve, reject) => {
+      startActivityCollector({
+        binaryPath: "/bin/sh",
+        args: ["-c", `head -c 131072 /dev/zero | tr '\\0' 'x' >&2; echo '{"ts":1714000099000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari"}'`],
+        onEvent: (event) => stderrEvents.push(event),
+        onExit: (info) => resolve(info),
+        onFatal: (reason) => reject(new Error(reason)),
+      })
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(stderrExit.clean, true)
+      assert.strictEqual(stderrEvents.length, 1)
+      assert.strictEqual(stderrEvents[0]?.bundleId, "com.apple.Safari")
+    })
+
+    try Effect.try(() => {
+      assert.throws(() =>
+        startActivityCollector({
+          binaryPath: "/nonexistent/eliza-activity-collector-missing",
+          onEvent: () => {},
+        }),
+      )
+    })
+
+    const missingStream = try Effect.exit(Stream.runCollect(observeActivity("/nonexistent/eliza-activity-collector-missing")))
+    try Effect.try(() => assert.strictEqual(missingStream._tag, "Failure"))
 
     const fatal = try Effect.promise(() => new Promise<string>((resolve) => {
       startActivityCollector({

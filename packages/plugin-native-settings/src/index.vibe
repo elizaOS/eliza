@@ -27,8 +27,12 @@ export const DEVICE_SETTINGS_ROLES: readonly AndroidRoleName[] = [
 
 export error DeviceSettingRefused { requestedLevel: number }
 
-function observedLevel(reading: ControlReading, requestedLevel: number): boolean {
-  return reading.kind === "reported" && reading.level === requestedLevel
+function outcomeForReading(limits: ControlLimit, requestedLevel: number, reading: ControlReading): SettingsOutcome {
+  if (reading.kind === "not-allowed") {
+    return settingsOutcome({ ...limits, canWrite: false }, requestedLevel, false, false)
+  }
+  const matched = reading.kind === "reported" && reading.level === requestedLevel
+  return settingsOutcome(limits, requestedLevel, matched, false)
 }
 
 export effect function applyBrightness(requestedLevel: number, device: SystemClient = System) {
@@ -38,7 +42,7 @@ export effect function applyBrightness(requestedLevel: number, device: SystemCli
     throw new DeviceSettingRefused({ requestedLevel })
   }
   const changed = try tryPromise(() => device.setScreenBrightness({ brightness: requestedLevel / limits.maxLevel }))
-  return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), false)
+  return outcomeForReading(limits, requestedLevel, changed.reading)
 }
 
 export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: number, device: SystemClient = System) {
@@ -49,18 +53,24 @@ export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: n
     throw new DeviceSettingRefused({ requestedLevel })
   }
   const changed = try tryPromise(() => device.setVolume({ stream, volume: requestedLevel }))
-  return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), false)
+  return outcomeForReading(limits, requestedLevel, changed.reading)
 }
 
 export effect function openNativeSettingsShortcut(page: SystemSettingsPage, device: SystemClient = System) {
   const handoff = try tryPromise(() => device.openSettingsPage({ page }))
-  const outcome = settingsOutcome({ maxLevel: 255, canWrite: true }, 0, false, true)
+  const opened = handoff.outcome === "Opened"
+  const outcome = settingsOutcome({ maxLevel: 255, canWrite: opened }, 0, false, opened)
   return { handoff, outcome }
 }
 
 export effect function requestAndroidRoleShortcut(role: AndroidRoleName, device: SystemClient = System) {
   const report = try tryPromise(() => device.requestRole({ role }))
-  const outcome = settingsOutcome({ maxLevel: 255, canWrite: true }, 0, false, true)
+  const outcome =
+    report.answer === "held"
+      ? settingsOutcome({ maxLevel: 1, canWrite: true }, 1, true, false)
+      : report.answer === "not-held"
+        ? settingsOutcome({ maxLevel: 1, canWrite: true }, 1, false, false)
+        : settingsOutcome({ maxLevel: 1, canWrite: false }, 1, false, false)
   return { report, outcome }
 }
 

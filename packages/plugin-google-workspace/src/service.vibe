@@ -10,7 +10,6 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import {
   DefaultGoogleCredentialResolver,
   GoogleApiClientFactory,
-  MissingGoogleCredentialResolver,
   createOAuthSession,
   getGoogleOAuthProviderConfig,
   getGoogleOAuthProviderMetadata,
@@ -22,7 +21,7 @@ import { readEnv } from "./boundary.vibe"
 import { GoogleCalendarClient } from "./calendar.vibe"
 import { GoogleDriveClient, GoogleMeetClient, GooglePeopleClient } from "./drive-people-meet.vibe"
 import { GoogleGmailClient, createGmailMessageConnector } from "./gmail.vibe"
-import { GOOGLE_CAPABILITIES, scopeBitmask, scopesForGoogleCapabilities, specScopesFromOAuthScopes, type GoogleCapability } from "./scopes.vibe"
+import { GOOGLE_CAPABILITIES, scopesForGoogleCapabilities, type GoogleCapability } from "./scopes.vibe"
 import {
   DEFAULT_GOOGLE_API_BASE_URLS,
   GOOGLE_SERVICE_NAME,
@@ -245,6 +244,16 @@ export interface GoogleWorkspaceServiceOptions {
   readonly credentialResolver?: GoogleCredentialResolver
   readonly baseUrls?: Partial<GoogleApiBaseUrls>
   readonly httpLayer?: Layer.Layer<HttpClient.HttpClient>
+  readonly clientId?: string
+  readonly clientSecret?: string
+}
+
+type OAuthSession = Effect.Success<ReturnType<typeof createOAuthSession>>
+
+const OAUTH_CACHE_KEY_PREFIX = "google:oauth:credentials:"
+
+function isOauthCredentialFields(value: unknown): value is OauthCredentialFields {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 export class GoogleWorkspaceService extends Service implements IGoogleWorkspaceService {
@@ -256,12 +265,57 @@ export class GoogleWorkspaceService extends Service implements IGoogleWorkspaceS
   readonly drive: GoogleDriveClient
   readonly meet: GoogleMeetClient
   readonly people: GooglePeopleClient
-  readonly session = Effect.runSync(createOAuthSession())
+  private readonly sessions = new Map<string, OAuthSession>()
+  private readonly credentials = new Map<string, OauthCredentialFields>()
+  private readonly ownedResolver?: DefaultGoogleCredentialResolver
 
   constructor(runtime?: IAgentRuntime, options: GoogleWorkspaceServiceOptions = {}) {
     super(runtime)
-    const resolver = options.credentialResolver ?? {
-      resolve: (req) => Promise.reject(new MissingGoogleCredentialResolver(req.accountId)),
+    const tokenEndpoint = options.baseUrls?.oauth ? `${options.baseUrls.oauth}/token` : undefined
+    const clientId = options.clientId ?? readEnv("GOOGLE_CLIENT_ID")
+    const clientSecret = options.clientSecret ?? readEnv("GOOGLE_CLIENT_SECRET")
+    let resolver = options.credentialResolver
+    if (resolver === undefined) {
+      this.ownedResolver = new DefaultGoogleCredentialResolver({
+        reader: {
+          read: async (accountId) => this.readCredentials(accountId),
+          write: async (accountId, creds) => { await this.storeCredentials(accountId, creds) },
+          delete: async (accountId) => { await this.deleteCredentials(accountId) },
+        },
+        ...(clientId && clientSecret ? {
+          refreshToken: async (refreshToken) => {
+            const endpoint = tokenEndpoint ?? `${DEFAULT_GOOGLE_API_BASE_URLS.oauth}/token`
+            const body = new URLSearchParams({
+              grant_type: "refresh_token",
+              refresh_token: refreshToken,
+              client_id: clientId,
+              client_secret: clientSecret,
+            }).toString()
+            const raw = await runPromise(
+              Effect.provide(
+                effect {
+                  const res = Effect.provideService(HttpClient.execute(postFormRequest(endpoint, body)), FetchHttpClient.RequestInit, { redirect: "error" }) catch effect () => {
+                    throw new ElizaError("Google OAuth token refresh network error.", { code: "GOOGLE_OAUTH_REFRESH_FAILED" })
+                  }
+                  const text = res.text catch effect () => ""
+                  if (res.status < 200 || res.status >= 300) {
+                    throw new ElizaError(`Google OAuth token refresh failed (${res.status}).`, { code: "GOOGLE_OAUTH_REFRESH_FAILED" })
+                  }
+                  return try Effect.try({
+                    try: () => JSON.parse(text) as unknown,
+                    catch: () => new ElizaError("Google OAuth token refresh returned malformed JSON.", { code: "GOOGLE_OAUTH_REFRESH_FAILED" }),
+                  })
+                },
+                options.httpLayer ?? FetchHttpClient.layer,
+              ),
+            )
+            const fields: OauthCredentialFields = {}
+            mergeCredentialObject(fields, raw)
+            return fields
+          },
+        } : {}),
+      })
+      resolver = this.ownedResolver
     }
     this.factory = new GoogleApiClientFactory(resolver, {
       baseUrls: options.baseUrls,
@@ -274,11 +328,95 @@ export class GoogleWorkspaceService extends Service implements IGoogleWorkspaceS
     this.people = new GooglePeopleClient(this.factory)
   }
 
+  get session(): OAuthSession {
+    return this.sessionFor("default")
+  }
+
+  sessionFor(accountId: string): OAuthSession {
+    const existing = this.sessions.get(accountId)
+    if (existing !== undefined) return existing
+    const created = Effect.runSync(createOAuthSession())
+    this.sessions.set(accountId, created)
+    return created
+  }
+
+  bindSession(accountId: string, session: OAuthSession): void {
+    this.sessions.set(accountId, session)
+  }
+
+  async readCredentials(accountId: string): Promise<OauthCredentialFields | undefined> {
+    const inMem = this.credentials.get(accountId)
+    if (inMem !== undefined) return inMem
+    if (this.runtime !== undefined && typeof this.runtime.getCache === "function") {
+      const cached = await this.runtime.getCache<unknown>(`${OAUTH_CACHE_KEY_PREFIX}${accountId}`)
+      if (isOauthCredentialFields(cached)) {
+        const merged: OauthCredentialFields = {}
+        mergeCredentialObject(merged, cached)
+        this.credentials.set(accountId, merged)
+        return merged
+      }
+    }
+    return undefined
+  }
+
+  async storeCredentials(accountId: string, credentials: OauthCredentialFields): Promise<void> {
+    const staged: OauthCredentialFields = {}
+    mergeCredentialObject(staged, credentials)
+    this.credentials.set(accountId, staged)
+    if (this.runtime !== undefined && typeof this.runtime.setCache === "function") {
+      await this.runtime.setCache(`${OAUTH_CACHE_KEY_PREFIX}${accountId}`, staged)
+    }
+    await this.factory.resolver.invalidate?.(accountId)
+  }
+
+  async deleteCredentials(accountId: string): Promise<void> {
+    this.credentials.delete(accountId)
+    if (this.runtime !== undefined && typeof this.runtime.deleteCache === "function") {
+      await this.runtime.deleteCache(`${OAUTH_CACHE_KEY_PREFIX}${accountId}`)
+    }
+    await this.factory.resolver.invalidate?.(accountId)
+  }
+
+  startAccountOAuth(accountId: string, stateNonce: number) {
+    return this.sessionFor(accountId).startOAuth(stateNonce)
+  }
+
+  completeAccountOAuth(accountId: string, stateNonce: number, hasRefresh: boolean, scopes: readonly string[]) {
+    return this.sessionFor(accountId).completeOAuth(stateNonce, hasRefresh, scopes)
+  }
+
+  cancelAccountOAuth(accountId: string) {
+    return this.sessionFor(accountId).cancelOAuth()
+  }
+
+  expireAccountAccess(accountId: string) {
+    return this.sessionFor(accountId).expireAccess()
+  }
+
+  refreshAccountAccess(accountId: string, succeeded: boolean) {
+    return this.sessionFor(accountId).refreshAccess(succeeded)
+  }
+
+  disconnectAccount(accountId: string) {
+    return effect {
+      const next = try this.sessionFor(accountId).disconnect()
+      try promise(() => this.deleteCredentials(accountId))
+      return next
+    }
+  }
+
+  accountOAuthState(accountId: string) {
+    return this.sessionFor(accountId).state()
+  }
+
   static override async start(runtime: IAgentRuntime): Promise<Service> {
     return new GoogleWorkspaceService(runtime)
   }
 
-  override async stop(): Promise<void> {}
+  override async stop(): Promise<void> {
+    this.credentials.clear()
+    this.sessions.clear()
+  }
 
   getOAuthProviderConfig(capabilities: readonly GoogleCapability[]): GoogleOAuthProviderConfig {
     return getGoogleOAuthProviderConfig(capabilities)
@@ -295,7 +433,7 @@ export class GoogleWorkspaceService extends Service implements IGoogleWorkspaceS
   sendEmail(params: GoogleSendEmailInput) { return this.gmail.sendEmail(params) }
   listGmailTriageMessages(params: GoogleAccountRef & { readonly selfEmail?: string | null; readonly maxResults?: number }): Promise<GoogleGmailMessageSummary[]> { return this.gmail.listGmailTriageMessages(params) }
   searchGmailMessages(params: GoogleAccountRef & { readonly query: string; readonly selfEmail?: string | null; readonly maxResults?: number; readonly includeSpamTrash?: boolean; readonly labelIds?: readonly string[] }): Promise<GoogleGmailMessageSummary[]> { return this.gmail.searchGmailMessages(params) }
-  searchGmailMessagesPage(params: GoogleAccountRef & { readonly query: string; readonly selfEmail?: string | null; readonly pageToken?: string | null; readonly pageSize?: number; readonly includeSpamTrash?: boolean }): Promise<GoogleGmailSearchPage> { return this.gmail.searchGmailMessagesPage(params) }
+  searchGmailMessagesPage(params: GoogleAccountRef & { readonly query: string; readonly selfEmail?: string | null; readonly pageToken?: string | null; readonly pageSize?: number; readonly includeSpamTrash?: boolean; readonly labelIds?: readonly string[] }): Promise<GoogleGmailSearchPage> { return this.gmail.searchGmailMessagesPage(params) }
   getGmailMessage(params: GoogleAccountRef & { readonly messageId: string; readonly selfEmail?: string | null }): Promise<GoogleGmailMessageSummary | null> { return this.gmail.getGmailMessage(params) }
   getGmailMessageDetail(params: GoogleAccountRef & { readonly messageId: string; readonly selfEmail?: string | null }): Promise<GoogleGmailMessageDetail | null> { return this.gmail.getGmailMessageDetail(params) }
   getGmailAttachment(params: GoogleAccountRef & { readonly messageId: string; readonly partId: string; readonly maxBytes: number }): Promise<GoogleGmailAttachmentContent> { return this.gmail.getGmailAttachment(params) }
@@ -360,22 +498,19 @@ export function createGoogleConnectorAccountProvider(
     readonly clientSecret?: string
     readonly baseUrls?: Partial<GoogleApiBaseUrls>
     readonly httpLayer?: Layer.Layer<HttpClient.HttpClient>
+    readonly workspace?: GoogleWorkspaceService
   } = {},
 ): ConnectorAccountProvider {
-  const tokens = new Map<string, OauthCredentialFields>()
-  const resolver = new DefaultGoogleCredentialResolver({
-    reader: {
-      read: (accountId) => tokens.get(accountId),
-      write: (accountId, creds) => { tokens.set(accountId, creds) },
-      delete: (accountId) => { tokens.delete(accountId) },
-    },
-  })
-  const workspace = new GoogleWorkspaceService(runtime, {
-    credentialResolver: resolver,
+  const existingService = options.workspace ?? (runtime !== undefined && typeof runtime.getService === "function"
+    ? runtime.getService<GoogleWorkspaceService>(GOOGLE_SERVICE_NAME) ?? undefined
+    : undefined)
+  const workspace = existingService ?? new GoogleWorkspaceService(runtime, {
     baseUrls: options.baseUrls,
     httpLayer: options.httpLayer,
+    clientId: options.clientId,
+    clientSecret: options.clientSecret,
   })
-  const stateNonces = new Map<string, number>()
+  const pendingFlows = new Map<string, { readonly nonce: number; readonly flowKey: string }>()
   let nextNonce = 1
 
   return {
@@ -383,6 +518,12 @@ export function createGoogleConnectorAccountProvider(
     label: "Google Workspace",
     messageConnector: createGmailMessageConnector(workspace.gmail),
     startOAuth: async (request) => {
+      const state = request.flow.state.trim()
+      if (state.length === 0) {
+        throw new ElizaError("Google OAuth flow requires a non-empty state parameter.", {
+          code: "GOOGLE_OAUTH_STATE_INVALID",
+        })
+      }
       const clientId = options.clientId ?? readEnv("GOOGLE_CLIENT_ID") ?? ""
       const redirectUri = resolveGoogleConnectorOAuthCallbackUrl({
         redirectUri: request.redirectUri,
@@ -394,15 +535,16 @@ export function createGoogleConnectorAccountProvider(
       const { verifier, challenge } = pkcePair()
       const nonce = nextNonce
       nextNonce += 1
-      stateNonces.set(request.flow.state, nonce)
-      await runPromise(Effect.catch(workspace.session.startOAuth(nonce), () => Effect.void))
+      const flowKey = request.flow.accountId ?? `flow:${state}`
+      await runPromise(workspace.startAccountOAuth(flowKey, nonce))
+      pendingFlows.set(state, { nonce, flowKey })
       const authUrl = new URL(getGoogleOAuthProviderMetadata().authorizationEndpoint)
       authUrl.searchParams.set("client_id", clientId)
       authUrl.searchParams.set("redirect_uri", redirectUri)
       authUrl.searchParams.set("response_type", "code")
       authUrl.searchParams.set("access_type", "offline")
       authUrl.searchParams.set("prompt", "consent")
-      authUrl.searchParams.set("state", request.flow.state)
+      authUrl.searchParams.set("state", state)
       authUrl.searchParams.set("scope", scopes.join(" "))
       authUrl.searchParams.set("code_challenge", challenge)
       authUrl.searchParams.set("code_challenge_method", "S256")
@@ -413,10 +555,17 @@ export function createGoogleConnectorAccountProvider(
       }
     },
     completeOAuth: async (request) => {
-      const nonce = stateNonces.get(request.flow.state)
-      stateNonces.delete(request.flow.state)
+      const expectedState = request.flow.state.trim()
+      const returnedState = typeof request.query?.state === "string" ? request.query.state.trim() : undefined
+      const pending = pendingFlows.get(expectedState)
+      if (pending === undefined || (returnedState !== undefined && returnedState !== expectedState)) {
+        throw new ElizaError("Google OAuth callback state does not match a pending authorization flow.", {
+          code: "GOOGLE_OAUTH_STATE_MISMATCH",
+        })
+      }
+      pendingFlows.delete(expectedState)
       if (request.error || !request.code) {
-        await runPromise(Effect.catch(workspace.session.cancelOAuth(), () => Effect.void))
+        await runPromise(workspace.cancelAccountOAuth(pending.flowKey))
         throw new ElizaError(request.errorDescription ?? request.error ?? "Google OAuth callback failed.", {
           code: "GOOGLE_OAUTH_CALLBACK_FAILED",
         })
@@ -433,6 +582,13 @@ export function createGoogleConnectorAccountProvider(
         tokenEndpoint: options.baseUrls?.oauth ? `${options.baseUrls.oauth}/token` : undefined,
         httpLayer: options.httpLayer,
       })
+      const grantedScopes = (exchanged.scope ?? "").split(/\s+/).filter((s) => s.length > 0)
+      if (grantedScopes.length === 0) {
+        await runPromise(workspace.cancelAccountOAuth(pending.flowKey))
+        throw new ElizaError("Google OAuth callback granted no scopes.", {
+          code: "GOOGLE_OAUTH_SCOPES_EMPTY",
+        })
+      }
       const accessToken = exchanged.access_token ?? ""
       const userInfo = await fetchGoogleUserInfoWithFetch({
         accessToken,
@@ -440,13 +596,11 @@ export function createGoogleConnectorAccountProvider(
         httpLayer: options.httpLayer,
       })
       const accountId = request.flow.accountId ?? stableGoogleConnectorAccountId(userInfo.sub)
-      tokens.set(accountId, exchanged)
-      resolver.invalidate(accountId)
-      const grantedScopes = (exchanged.scope ?? "").split(/\s+/).filter((s) => s.length > 0)
-      const mask = Math.max(1, scopeBitmask(specScopesFromOAuthScopes(grantedScopes)))
-      if (nonce !== undefined) {
-        await runPromise(Effect.catch(workspace.session.completeOAuth(nonce, Boolean(exchanged.refresh_token), mask), () => Effect.void))
+      await runPromise(workspace.completeAccountOAuth(pending.flowKey, pending.nonce, Boolean(exchanged.refresh_token), grantedScopes))
+      if (pending.flowKey !== accountId) {
+        workspace.bindSession(accountId, workspace.sessionFor(pending.flowKey))
       }
+      await workspace.storeCredentials(accountId, exchanged)
       const now = Date.now()
       const account: ConnectorAccount = {
         id: accountId,
@@ -465,10 +619,13 @@ export function createGoogleConnectorAccountProvider(
       return { account, flow: { status: "completed", accountId } }
     },
     deleteAccount: async (accountId) => {
-      const existing = tokens.get(accountId)
-      tokens.delete(accountId)
-      resolver.invalidate(accountId)
-      await runPromise(Effect.catch(workspace.session.disconnect(), () => Effect.void))
+      const existing = await workspace.readCredentials(accountId)
+      const current = await runPromise(workspace.accountOAuthState(accountId))
+      if (current.phase === "Connected") {
+        await runPromise(workspace.disconnectAccount(accountId))
+      } else {
+        await workspace.deleteCredentials(accountId)
+      }
       const tokenToRevoke = existing?.refresh_token ?? existing?.access_token
       if (tokenToRevoke) {
         await revokeGoogleOAuthGrantWithFetch({

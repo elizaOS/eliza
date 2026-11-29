@@ -1,6 +1,22 @@
 // spec/os/agentService/inference.md, "Story: Embed, speak and transcribe on my phone through my app alone"
 import { assert, it } from "@effect/vitest"
-import { androidInferenceEngine, androidInferenceLayer, AndroidInferenceEngine, type EngineFailed, type EngineUnavailable, type InstalledModel } from "../src/inference/index.vibe"
+import {
+  CONSTRAINED_IDLE_UNLOAD_MS,
+  STANDARD_IDLE_UNLOAD_MS,
+  androidInferenceEngine,
+  androidInferenceLayer,
+  AndroidInferenceEngine,
+  classifyInferenceRamClass,
+  extractDataUrlBase64,
+  idleUnloadWindowMs,
+  normalizeVoiceNetworkPreferences,
+  parseMemAvailableMb,
+  parseMemTotalMb,
+  shouldReleaseForMemoryPressure,
+  type EngineFailed,
+  type EngineUnavailable,
+  type InstalledModel,
+} from "../src/inference/index.vibe"
 
 module host {
   import { Buffer } from "node:buffer"
@@ -162,6 +178,56 @@ it.live("Embed, speak and transcribe through the app's inference host, and read 
       absentReady: { synthesis: false, transcription: false },
       absentSpeech: "EngineUnavailable",
       absentScore: false,
+    },
+  ))
+})
+
+it.effect("Evaluate inference memory policy, voice network preferences, and data-URL base64 extraction (spec/os/agentService/inference.md, \"Story: Embed, speak and transcribe on my phone through my app alone\")", () => effect {
+  const meminfo = "MemTotal:        5976064 kB\nMemFree:          312000 kB\nMemAvailable:     600000 kB\n"
+  const totalMb = parseMemTotalMb(meminfo)
+  const availMb = parseMemAvailableMb(meminfo)
+  const ramClass = classifyInferenceRamClass(totalMb)
+  const standardClass = classifyInferenceRamClass(8192)
+  const envOverrideClass = classifyInferenceRamClass(8192, "CONSTRAINED")
+  const prefs = normalizeVoiceNetworkPreferences({
+    autoUpdateOnWifi: false,
+    quietHours: [{ start: "22:00", end: "07:00" }],
+  })
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      totalMb,
+      availMb,
+      ramClass,
+      standardClass,
+      envOverrideClass,
+      constrainedUnload: idleUnloadWindowMs("constrained"),
+      standardUnload: idleUnloadWindowMs("standard"),
+      customUnload: idleUnloadWindowMs("constrained", 0),
+      constrainedPressure: shouldReleaseForMemoryPressure("constrained", 5836, 586),
+      standardPressure: shouldReleaseForMemoryPressure("standard", 8192, 586),
+      prefs,
+      dataUrl: extractDataUrlBase64("data:image/png;base64,iVBORw0KGgo="),
+      httpUrl: extractDataUrlBase64("https://example.com/a.png"),
+    },
+    {
+      totalMb: 5836,
+      availMb: 586,
+      ramClass: "constrained",
+      standardClass: "standard",
+      envOverrideClass: "constrained",
+      constrainedUnload: CONSTRAINED_IDLE_UNLOAD_MS,
+      standardUnload: STANDARD_IDLE_UNLOAD_MS,
+      customUnload: 0,
+      constrainedPressure: true,
+      standardPressure: false,
+      prefs: {
+        autoUpdateOnWifi: false,
+        autoUpdateOnCellular: false,
+        autoUpdateOnMetered: false,
+        quietHours: [{ start: "22:00", end: "07:00" }],
+      },
+      dataUrl: "iVBORw0KGgo=",
+      httpUrl: null,
     },
   ))
 })

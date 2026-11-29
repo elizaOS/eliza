@@ -258,6 +258,7 @@ export const codingSessionChangesProvider: Provider = {
   description: "Recent git change set from the latest completed coding subagent with staleness guard and its complete diff.",
   descriptionCompressed: "Recent coding subagent file changes + full diff.",
   position: 1,
+  dynamic: true,
   contexts: ["code", "tasks", "agent_internal"],
   contextGate: { anyOf: ["code", "tasks", "agent_internal"] },
   alwaysInResponseState: true,

@@ -1,4 +1,16 @@
 // spec/nativeMedia/index.md, "Story: Review an exact device media item before sharing or changing it"; spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review"
+import type {
+  DocumentText,
+  EditReceipt,
+  MediaId,
+  MediaItem,
+  MediaRevision,
+  PermittedPhotosClient,
+  PhotoEdit,
+  PhotosClient,
+  SelectedDocumentsClient,
+  SelectionId,
+} from "@elizaos/os-bridges"
 import { mayUseMedia, type MediaFence, type MediaOperation } from "../gen/nativeMedia.effect.vibe"
 
 export {
@@ -77,12 +89,88 @@ export type {
 } from "@elizaos/os-bridges"
 export type { MediaFence, MediaOperation }
 
-export function evaluateMediaSelectionFence(
-  reviewed: MediaFence,
-  observed: MediaFence,
-  operation: MediaOperation,
-  stillPermitted: boolean,
-  ownerReviewed: boolean,
-): boolean {
-  return mayUseMedia(reviewed, observed, operation, stillPermitted, ownerReviewed)
+export error MediaSelectionRefused {
+  readonly operation: MediaOperation
+  readonly itemId: string
+}
+
+export error MediaBridgeError {
+  readonly cause: unknown
+}
+
+effect function invokeGuardedMedia<T>(
+  fence: {
+    readonly reviewed: MediaFence
+    readonly observed: MediaFence
+    readonly operation: MediaOperation
+    readonly stillPermitted: boolean
+    readonly ownerReviewed: boolean
+  },
+  call: () => Promise<T>,
+): T!(MediaSelectionRefused | MediaBridgeError) {
+  if (!mayUseMedia(fence.reviewed, fence.observed, fence.operation, fence.stillPermitted, fence.ownerReviewed)) {
+    throw new MediaSelectionRefused({ operation: fence.operation, itemId: fence.reviewed.itemId })
+  }
+  return try tryPromise({ try: call, catch: (cause) => new MediaBridgeError({ cause }) })
+}
+
+export effect function readReviewedPhoto(
+  client: PermittedPhotosClient,
+  request: {
+    readonly reviewed: MediaFence
+    readonly observed: MediaFence
+    readonly stillPermitted: boolean
+    readonly id: MediaId
+    readonly revision?: MediaRevision
+    readonly pixels?: boolean
+    readonly edge?: number
+  },
+): MediaItem!(MediaSelectionRefused | MediaBridgeError) {
+  return try invokeGuardedMedia(
+    { ...request, operation: "ReadMediaBytes", ownerReviewed: false },
+    () =>
+      client.readPermitted({
+        id: request.id,
+        ...(request.revision !== undefined ? { revision: request.revision } : {}),
+        ...(request.pixels !== undefined ? { pixels: request.pixels } : {}),
+        ...(request.edge !== undefined ? { edge: request.edge } : {}),
+      }),
+  )
+}
+
+export effect function saveReviewedPhotoEdit(
+  client: PhotosClient,
+  request: {
+    readonly reviewed: MediaFence
+    readonly observed: MediaFence
+    readonly stillPermitted: boolean
+    readonly ownerReviewed: boolean
+    readonly edit: PhotoEdit
+    readonly replace?: boolean
+  },
+): EditReceipt!(MediaSelectionRefused | MediaBridgeError) {
+  const operation: MediaOperation = request.replace === true ? "ReplaceOriginal" : "SaveEditCopy"
+  return try invokeGuardedMedia(
+    { ...request, operation },
+    () =>
+      client.saveEdit({
+        ...request.edit,
+        ...(request.replace !== undefined ? { replace: request.replace } : {}),
+      }),
+  )
+}
+
+export effect function readReviewedDocument(
+  client: SelectedDocumentsClient,
+  request: {
+    readonly reviewed: MediaFence
+    readonly observed: MediaFence
+    readonly stillPermitted: boolean
+    readonly selectionId: SelectionId
+  },
+): DocumentText!(MediaSelectionRefused | MediaBridgeError) {
+  return try invokeGuardedMedia(
+    { ...request, operation: "ReadMediaBytes", ownerReviewed: false },
+    () => client.read(request.selectionId),
+  )
 }

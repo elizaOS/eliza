@@ -1,5 +1,8 @@
 // spec/assistant/autonomy.md, "Autonomy respects enablement, global pause, interval bounds, and error ceilings"
+import * as Duration from "effect/Duration"
+import * as Fiber from "effect/Fiber"
 import {
+  ModelType,
   Service,
   type Action,
   type ActionResult,
@@ -32,6 +35,37 @@ type LocalRoute = NonNullable<AgentPlugin["routes"]>[number]
 export const AUTONOMY_SERVICE_TYPE = "autonomy"
 export const GLOBAL_PAUSE_SERVICE_TYPE = "global-pause"
 
+export class ServicePersistence<T> {
+  private pending: Promise<void> = Promise.resolve()
+
+  constructor(
+    private readonly runtime: IAgentRuntime | undefined,
+    private readonly key: string,
+  ) {}
+
+  async load(): Promise<T | undefined> {
+    if (!this.runtime || typeof this.runtime.getCache !== "function") return undefined
+    try {
+      return await this.runtime.getCache<T>(`eliza:personal-assistant:v1:${this.key}`)
+    } catch {
+      return undefined
+    }
+  }
+
+  save(snapshot: T): void {
+    if (!this.runtime || typeof this.runtime.setCache !== "function") return
+    const runtime = this.runtime
+    const fullKey = `eliza:personal-assistant:v1:${this.key}`
+    this.pending = this.pending
+      .then(() => runtime.setCache(fullKey, snapshot))
+      .then(() => undefined, () => undefined)
+  }
+
+  flush(): Promise<void> {
+    return this.pending
+  }
+}
+
 export interface AutonomyStatus {
   enabled: boolean
   running: boolean
@@ -48,6 +82,9 @@ export interface AutonomyConfig {
   intervalMs?: number
   autoStart?: boolean
   autonomousRoomId?: UUID
+  autoSchedule?: boolean
+  loopDelayMs?: number
+  thinkHandler?: () => Promise<void>
 }
 
 export interface GlobalPauseStatus {
@@ -56,7 +93,52 @@ export interface GlobalPauseStatus {
   updatedAt: number
 }
 
+interface PersistedPauseSnapshot {
+  readonly paused: boolean
+  readonly reason?: string
+  readonly updatedAt: number
+}
+
+interface PersistedAutonomySnapshot {
+  readonly state: AutonomyState
+  readonly escalations: ReadonlyArray<{ target: string; message: string; timestamp: number }>
+}
+
 const DEFAULT_AUTONOMOUS_ROOM_ID = "00000000-0000-4000-8000-00000000a001" as UUID
+
+const decodePauseSnapshot = Schema.decodeUnknownOption(
+  Schema.Struct({
+    paused: Schema.Boolean,
+    reason: Schema.optionalKey(Schema.String),
+    updatedAt: Schema.Number,
+  }),
+)
+
+const autonomyStateFields = {
+  enabled: Schema.Boolean,
+  running: Schema.Boolean,
+  thinking: Schema.Boolean,
+  globalPaused: Schema.Boolean,
+  intervalMs: Schema.Int,
+  consecutiveErrors: Schema.Int,
+  maxErrors: Schema.Int,
+  totalCycles: Schema.Int,
+}
+
+const decodeAutonomyState = Schema.decodeUnknownOption(Schema.Struct(autonomyStateFields))
+
+const decodeAutonomySnapshot = Schema.decodeUnknownOption(
+  Schema.Struct({
+    state: Schema.Struct(autonomyStateFields),
+    escalations: Schema.Array(
+      Schema.Struct({
+        target: Schema.String,
+        message: Schema.String,
+        timestamp: Schema.Number,
+      }),
+    ),
+  }),
+)
 
 export function summarizeAssistantResult(result: ActionResult | undefined, fallback: string): string | undefined {
   if (!result) return undefined
@@ -80,6 +162,13 @@ export class AutonomyController {
 
   getState(): AutonomyState {
     return this.state
+  }
+
+  restore(snapshot: AutonomyState): void {
+    const parsed = decodeAutonomyState(snapshot)
+    if (Option.isSome(parsed)) {
+      this.state = { ...parsed.value, thinking: false }
+    }
   }
 
   enable(): boolean {
@@ -130,12 +219,28 @@ export class GlobalPauseService extends Service {
   override capabilityDescription =
     "Engages or clears global pause across autonomous thinking and proactive assistant tasks."
 
+  private readonly persistence: ServicePersistence<PersistedPauseSnapshot>
   private paused = false
   private reason: string | undefined
   private updatedAt = Date.now()
 
-  static override start(runtime: IAgentRuntime): Promise<GlobalPauseService> {
-    return Promise.resolve(new GlobalPauseService(runtime))
+  constructor(runtime?: IAgentRuntime) {
+    super(runtime)
+    this.persistence = new ServicePersistence(runtime, "global-pause")
+  }
+
+  static override async start(runtime: IAgentRuntime): Promise<GlobalPauseService> {
+    const service = new GlobalPauseService(runtime)
+    const raw = await service.persistence.load()
+    const parsed = decodePauseSnapshot(raw)
+    if (Option.isSome(parsed)) {
+      service.paused = parsed.value.paused
+      service.reason = parsed.value.reason
+      service.updatedAt = parsed.value.updatedAt
+      const autonomy = runtime.getService<AutonomyService>(AUTONOMY_SERVICE_TYPE)
+      if (service.paused) autonomy?.setGlobalPause(true)
+    }
+    return service
   }
 
   isPaused(): boolean {
@@ -150,6 +255,7 @@ export class GlobalPauseService extends Service {
     this.paused = true
     this.reason = reason?.trim() || "owner_requested"
     this.updatedAt = Date.now()
+    this.persistence.save({ paused: this.paused, reason: this.reason, updatedAt: this.updatedAt })
     const autonomy = this.runtime?.getService<AutonomyService>(AUTONOMY_SERVICE_TYPE)
     autonomy?.setGlobalPause(true)
     return this.getStatus()
@@ -159,14 +265,24 @@ export class GlobalPauseService extends Service {
     this.paused = false
     this.reason = undefined
     this.updatedAt = Date.now()
+    this.persistence.save({ paused: this.paused, updatedAt: this.updatedAt })
     const autonomy = this.runtime?.getService<AutonomyService>(AUTONOMY_SERVICE_TYPE)
     autonomy?.setGlobalPause(false)
     return this.getStatus()
   }
 
-  override stop(): Promise<void> {
-    this.paused = false
-    return Promise.resolve()
+  override async stop(): Promise<void> {
+    await this.persistence.flush()
+  }
+}
+
+effect function runAutonomyLoop(
+  delayOf: () => number,
+  tick: () => Promise<void>,
+): void!never {
+  while (true) {
+    try Effect.sleep(Duration.millis(Math.max(10, delayOf())))
+    try Effect.result(Effect.tryPromise(() => tick()))
   }
 }
 
@@ -176,22 +292,98 @@ export class AutonomyService extends Service {
     "Manages bounded autonomous thinking cycles, global pause fencing, and escalation."
 
   private readonly controller = new AutonomyController()
+  private readonly persistence: ServicePersistence<PersistedAutonomySnapshot>
   private readonly autonomousRoomId: UUID
+  private readonly autoSchedule: boolean
+  private readonly loopDelayMs: number | undefined
   private readonly escalations: Array<{ target: string; message: string; timestamp: number }> = []
+  private thinkHandler: (() => Promise<void>) | undefined
+  private loopFiber: Fiber.Fiber<void, never> | null = null
 
   constructor(runtime?: IAgentRuntime, config: AutonomyConfig = {}) {
     super(runtime)
+    this.persistence = new ServicePersistence(runtime, "autonomy")
     this.autonomousRoomId = config.autonomousRoomId ?? DEFAULT_AUTONOMOUS_ROOM_ID
+    this.autoSchedule = config.autoSchedule ?? true
+    this.loopDelayMs = config.loopDelayMs
+    this.thinkHandler = config.thinkHandler
     if (typeof config.intervalMs === "number") {
       this.controller.setIntervalMs(config.intervalMs)
     }
     if (config.autoStart) {
-      this.controller.enable()
+      this.tryEnableAutonomy()
     }
   }
 
-  static override start(runtime: IAgentRuntime): Promise<AutonomyService> {
-    return Promise.resolve(new AutonomyService(runtime))
+  static override async start(runtime: IAgentRuntime, config: AutonomyConfig = {}): Promise<AutonomyService> {
+    const service = new AutonomyService(runtime, config)
+    const raw = await service.persistence.load()
+    const parsed = decodeAutonomySnapshot(raw)
+    if (Option.isSome(parsed)) {
+      service.controller.restore(parsed.value.state)
+      service.escalations.push(...parsed.value.escalations.slice(-50))
+      const pauseSvc = runtime.getService<GlobalPauseService>(GLOBAL_PAUSE_SERVICE_TYPE)
+      if (pauseSvc?.isPaused()) {
+        service.controller.setGlobalPause(true)
+      }
+      if (service.controller.getState().enabled && service.autoSchedule) {
+        service.ensureLoopRunning()
+      }
+    }
+    return service
+  }
+
+  private persist(): void {
+    this.persistence.save({
+      state: this.controller.getState(),
+      escalations: [...this.escalations],
+    })
+  }
+
+  private defaultThinkHandler(): () => Promise<void> {
+    return async () => {
+      const rt = this.runtime
+      if (!rt) return
+      const pauseSvc = rt.getService<GlobalPauseService>(GLOBAL_PAUSE_SERVICE_TYPE)
+      if (pauseSvc?.isPaused()) return
+      if (typeof rt.useModel === "function") {
+        await rt.useModel(ModelType.TEXT_SMALL, {
+          prompt: `Autonomous cycle #${this.controller.getState().totalCycles + 1} for room ${this.autonomousRoomId}: review pending assistant duties concisely.`,
+        })
+      }
+    }
+  }
+
+  private ensureLoopRunning(): void {
+    if (!this.autoSchedule || this.loopFiber !== null) return
+    const program = Effect.forkDetach(
+      runAutonomyLoop(
+        () => this.loopDelayMs ?? this.controller.getState().intervalMs,
+        async () => {
+          const st = this.controller.getState()
+          if (!st.enabled || !st.running || st.globalPaused || st.thinking) return
+          const handler = this.thinkHandler ?? this.defaultThinkHandler()
+          await this.runThinkCycle(handler)
+        },
+      ),
+    )
+    this.loopFiber = Effect.runSync(program)
+  }
+
+  private stopLoop(): void {
+    const fiber = this.loopFiber
+    this.loopFiber = null
+    if (fiber !== null) {
+      void runPromise(Fiber.interrupt(fiber))
+    }
+  }
+
+  setThinkHandler(handler: (() => Promise<void>) | undefined): void {
+    this.thinkHandler = handler
+  }
+
+  isLoopScheduled(): boolean {
+    return this.loopFiber !== null
   }
 
   getController(): AutonomyController {
@@ -213,33 +405,74 @@ export class AutonomyService extends Service {
     }
   }
 
+  tryEnableAutonomy(): boolean {
+    if (!this.controller.enable()) return false
+    this.persist()
+    this.ensureLoopRunning()
+    return true
+  }
+
+  tryDisableAutonomy(): boolean {
+    if (!this.controller.disable()) return false
+    this.stopLoop()
+    this.persist()
+    return true
+  }
+
+  trySetGlobalPause(paused: boolean): boolean {
+    if (!this.controller.setGlobalPause(paused)) return false
+    this.persist()
+    return true
+  }
+
   enableAutonomy(): AutonomyStatus {
-    this.controller.enable()
+    this.tryEnableAutonomy()
     return this.getStatus()
   }
 
   disableAutonomy(): AutonomyStatus {
-    this.controller.disable()
+    this.tryDisableAutonomy()
     return this.getStatus()
   }
 
   setGlobalPause(paused: boolean): AutonomyStatus {
-    this.controller.setGlobalPause(paused)
+    this.trySetGlobalPause(paused)
     return this.getStatus()
   }
 
   setIntervalMs(intervalMs: number): boolean {
-    return this.controller.setIntervalMs(intervalMs)
+    if (!this.controller.setIntervalMs(intervalMs)) return false
+    this.persist()
+    return true
   }
 
-  async runThinkCycle(think: () => Promise<void>): Promise<{ ran: boolean; succeeded: boolean }> {
-    if (!this.controller.startThink()) return { ran: false, succeeded: false }
+  startThinkCycle(): boolean {
+    if (!this.controller.startThink()) return false
+    this.persist()
+    return true
+  }
+
+  finishThinkSuccess(): boolean {
+    if (!this.controller.finishThinkSuccess()) return false
+    this.persist()
+    return true
+  }
+
+  finishThinkFailure(): boolean {
+    if (!this.controller.finishThinkFailure()) return false
+    this.persist()
+    return true
+  }
+
+  async runThinkCycle(think?: () => Promise<void>): Promise<{ ran: boolean; succeeded: boolean }> {
+    if (!this.startThinkCycle()) return { ran: false, succeeded: false }
+    const handler = think ?? this.thinkHandler ?? this.defaultThinkHandler()
     try {
-      await think()
-      this.controller.finishThinkSuccess()
+      await handler()
+      this.finishThinkSuccess()
       return { ran: true, succeeded: true }
     } catch {
-      this.controller.finishThinkFailure()
+      this.finishThinkFailure()
       return { ran: true, succeeded: false }
     }
   }
@@ -248,6 +481,7 @@ export class AutonomyService extends Service {
     const entry = { target, message, timestamp: Date.now() }
     this.escalations.push(entry)
     if (this.escalations.length > 50) this.escalations.splice(0, this.escalations.length - 50)
+    this.persist()
     return entry
   }
 
@@ -255,9 +489,13 @@ export class AutonomyService extends Service {
     return [...this.escalations]
   }
 
-  override stop(): Promise<void> {
-    this.controller.disable()
-    return Promise.resolve()
+  override async stop(): Promise<void> {
+    const fiber = this.loopFiber
+    this.loopFiber = null
+    if (fiber !== null) {
+      await runPromise(Fiber.interrupt(fiber))
+    }
+    await this.persistence.flush()
   }
 }
 
@@ -337,6 +575,7 @@ export const autonomyProvider: Provider = {
   descriptionCompressed: "Autonomy enabled/paused status, interval, and cycle count.",
   dynamic: true,
   cacheStable: false,
+  cacheScope: "turn",
   get: (runtime) => {
     const service = runtime.getService<AutonomyService>(AUTONOMY_SERVICE_TYPE)
     if (!service) return Promise.resolve({ text: "", data: { available: false } })

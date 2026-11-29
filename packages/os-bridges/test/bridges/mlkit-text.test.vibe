@@ -1,0 +1,14 @@
+// spec/os/android/bridge.md, "Story: Admit a bridge call only with current evidence"
+import { assert, it } from "@effect/vitest"
+import { MlKitText, MlKitTextWeb, Tesseract, mlKitTextPlugin } from "../../src/index.vibe"
+
+it.effect("MlKitTextWeb and Tesseract plugin reject on non-Android hosts (spec/os/android/bridge.md, \"Story: Admit a bridge call only with current evidence\")", effect () => {
+  const web = try Effect.try(() => new MlKitTextWeb())
+  const directError = try flip(tryPromise(() => web.recognize({ image: "data:image/png;base64,AA==" })))
+  const pluginError = try flip(tryPromise(() => mlKitTextPlugin("TesseractTest").recognize({ image: "data:image/png;base64,AA==", psm: 6 })))
+  try Effect.try(() => {
+    assert.strictEqual(MlKitText, Tesseract)
+    assert.include(String(directError.cause), "only available on Android")
+    assert.include(String(pluginError.cause), "only available on Android")
+  })
+})

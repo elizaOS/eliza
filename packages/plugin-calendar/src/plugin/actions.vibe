@@ -942,6 +942,7 @@ export const calendarProvider: Provider = {
   descriptionCompressed: "Owner's calendar events over the next 24 hours.",
   dynamic: true,
   cacheStable: false,
+  cacheScope: "turn",
   roleGate: { minRole: "OWNER" },
   disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
 

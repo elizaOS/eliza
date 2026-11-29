@@ -76,7 +76,7 @@ export class GoogleDriveClient {
   async getFile(params: GoogleAccountRef & { readonly fileId: string }): Promise<GoogleDriveFile> {
     const raw = await this.factory.requestJson<RawDriveFile>(params, ["drive.read"], {
       url: `${this.factory.baseUrls.drive}/drive/v3/files/${encodeURIComponent(params.fileId)}`,
-      query: { fields: "id,name,mimeType,size,modifiedTime,webViewLink,parents,trashed" },
+      query: { fields: "id,name,mimeType,size,modifiedTime,webViewLink,parents,trashed", supportsAllDrives: true },
       source: "drive",
     })
     return mapDriveFile(raw)
@@ -98,6 +98,8 @@ export class GoogleDriveClient {
           pageSize: params.maxResults ?? 25,
           pageToken: params.pageToken,
           fields: "nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,parents,trashed)",
+          supportsAllDrives: true,
+          includeItemsFromAllDrives: true,
         },
         source: "drive",
       },
@@ -138,6 +140,23 @@ export class GoogleDriveClient {
 
   async getSheetContent(params: GoogleAccountRef & { readonly spreadsheetId: string; readonly range?: string }): Promise<GoogleSheetContent> {
     const range = params.range ?? "A1:Z100"
+    let title = params.spreadsheetId
+    try {
+      const meta = await this.factory.requestJson<{ readonly properties?: { readonly title?: string } }>(
+        params,
+        ["drive.read"],
+        {
+          url: `${this.factory.baseUrls.sheets}/v4/spreadsheets/${encodeURIComponent(params.spreadsheetId)}`,
+          query: { fields: "properties.title" },
+          source: "sheets",
+        },
+      )
+      if (meta.properties?.title && meta.properties.title.trim().length > 0) {
+        title = meta.properties.title
+      }
+    } catch (error) {
+      if (!(error instanceof ElizaError && error.code === "GOOGLE_SHEETS_HTTP_404")) throw error
+    }
     const data = await this.factory.requestJson<{ readonly range?: string; readonly values?: readonly (readonly unknown[])[] }>(
       params,
       ["drive.read"],
@@ -148,21 +167,47 @@ export class GoogleDriveClient {
     )
     return {
       spreadsheetId: params.spreadsheetId,
-      title: params.spreadsheetId,
+      title,
       range: data.range ?? range,
       values: (data.values ?? []).map((row) => row.map((cell) => String(cell ?? ""))),
     }
   }
 
   async createDriveFile(params: GoogleDriveCreateFileInput): Promise<GoogleDriveFile> {
+    const metadata = {
+      name: params.name,
+      mimeType: params.mimeType,
+      ...(params.parentFolderId === undefined ? {} : { parents: [params.parentFolderId] }),
+    }
+    if (params.content !== undefined) {
+      const boundary = "eliza_drive_multipart_boundary_8f3b2c1a"
+      const safeMime = params.mimeType.replace(/[\r\n]+/g, " ").trim() || "text/plain"
+      const multipartBody = [
+        `--${boundary}`,
+        "Content-Type: application/json; charset=UTF-8",
+        "",
+        JSON.stringify(metadata),
+        `--${boundary}`,
+        `Content-Type: ${safeMime}`,
+        "",
+        params.content,
+        `--${boundary}--`,
+      ].join("\r\n")
+      const raw = await this.factory.requestJson<RawDriveFile>(params, ["drive.write"], {
+        method: "POST",
+        url: `${this.factory.baseUrls.drive}/upload/drive/v3/files`,
+        query: { uploadType: "multipart", supportsAllDrives: true },
+        headers: { "content-type": `multipart/related; boundary=${boundary}` },
+        rawBody: multipartBody,
+        source: "drive",
+      })
+      return mapDriveFile(raw)
+    }
     const raw = await this.factory.requestJson<RawDriveFile>(params, ["drive.write"], {
       method: "POST",
       url: `${this.factory.baseUrls.drive}/drive/v3/files`,
-      body: {
-        name: params.name,
-        mimeType: params.mimeType,
-        ...(params.parentFolderId === undefined ? {} : { parents: [params.parentFolderId] }),
-      },
+      query: { supportsAllDrives: true },
+      body: metadata,
       source: "drive",
     })
     return mapDriveFile(raw)
@@ -283,38 +328,39 @@ export class GooglePeopleClient {
       })
     }
     const pageSize = params.maxResults ?? MAX_PEOPLE_SEARCH_PAGE_SIZE
-    await this.factory.requestJson(params, ["people.read"], {
-      url: `${this.factory.baseUrls.people}/v1/people:searchContacts`,
-      query: { query: "", readMask: CONTACT_PERSON_FIELDS },
-      source: "people",
-    })
     const contactRes = await this.factory.requestJson<{ readonly results?: readonly { readonly person?: RawPerson }[] }>(params, ["people.read"], {
       url: `${this.factory.baseUrls.people}/v1/people:searchContacts`,
       query: { query, pageSize, readMask: CONTACT_PERSON_FIELDS },
       source: "people",
     })
-    const results: GooglePersonContact[] = (contactRes.results ?? [])
-      .flatMap((r) => r.person === undefined ? [] : [mapPerson(r.person, "contact", "people.searchContacts")])
+    const seen = new Set<string>()
+    const results: GooglePersonContact[] = []
+    for (const r of contactRes.results ?? []) {
+      if (r.person === undefined) continue
+      const mapped = mapPerson(r.person, "contact", "people.searchContacts")
+      if (seen.has(mapped.resourceName)) continue
+      seen.add(mapped.resourceName)
+      results.push(mapped)
+    }
     if (params.includeOtherContacts !== false) {
-      await this.factory.requestJson(params, ["people.read"], {
-        url: `${this.factory.baseUrls.people}/v1/otherContacts:search`,
-        query: { query: "", readMask: OTHER_CONTACT_READ_MASK },
-        source: "people",
-      })
       const otherRes = await this.factory.requestJson<{ readonly results?: readonly { readonly person?: RawPerson }[] }>(params, ["people.read"], {
         url: `${this.factory.baseUrls.people}/v1/otherContacts:search`,
         query: { query, pageSize, readMask: OTHER_CONTACT_READ_MASK },
         source: "people",
       })
       for (const r of otherRes.results ?? []) {
-        if (r.person !== undefined) results.push(mapPerson(r.person, "otherContact", "people.searchContacts"))
+        if (r.person === undefined) continue
+        const mapped = mapPerson(r.person, "otherContact", "people.searchContacts")
+        if (seen.has(mapped.resourceName)) continue
+        seen.add(mapped.resourceName)
+        results.push(mapped)
       }
     }
     return params.maxResults === undefined ? results : results.slice(0, params.maxResults)
   }
 
   async getContact(params: GooglePeopleGetContactInput): Promise<GooglePersonContact> {
-    if (!/^people\/[^/\s]+$/.test(params.resourceName)) {
+    if (!/^people\/[A-Za-z0-9._-]+$/.test(params.resourceName)) {
       throw new ElizaError("Google People getContact requires a canonical people/{personId} resource name.", {
         code: "GOOGLE_PEOPLE_RESOURCE_NAME_INVALID",
       })

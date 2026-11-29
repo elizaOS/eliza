@@ -425,4 +425,61 @@ describe('Complete a form across several turns (spec/form/index.md, "Story: Comp
     assert.strictEqual(await formDriver.dispatch("a", { type: "cancelForm", ownerId: "person", version: 6, at: 10 }), "refused")
     assert.deepStrictEqual(await formDriver.observe("b"), initialFormMachine)
   })
+
+  it(`Rejects all mutating FormService methods on submitted, cancelled, stashed, and expired sessions, and preserves v3 plugin metadata (spec/form/index.md, "The participant can shelve and resume an unexpired form, cancel it, or let it expire")`, async () => {
+    assert.strictEqual(formContextProvider.dynamic, true)
+    assert.deepStrictEqual(formPlugin.actions, [])
+
+    const env = makeMemoryRuntime()
+    const service = await FormService.start(env.runtime)
+    env.registerService(service)
+    service.registerControlType({
+      id: "ext_check",
+      getSubControls: () => [C.text("token").required().build()],
+      activate: async () => ({ instructions: "Verify token", reference: "ext-1" }),
+      deactivate: async () => undefined,
+    })
+    service.registerForm(
+      Form.create("guarded")
+        .name("Guarded Form")
+        .control(C.text("name").required())
+        .control(C.text("note").optional())
+        .control(C.field("ext").type("ext_check").optional())
+        .build(),
+    )
+
+    const assertAllMutationsRejected = async (session: Awaited<ReturnType<FormService["startSession"]>>) => {
+      await expect(service.updateField(session.id, ENTITY_ID, "name", "Mutated", 0.95, "manual")).rejects.toThrow()
+      await expect(service.undoLastChange(session.id, ENTITY_ID)).rejects.toThrow()
+      await expect(service.skipField(session.id, ENTITY_ID, "note")).rejects.toThrow()
+      await expect(service.confirmField(session.id, ENTITY_ID, "name", true)).rejects.toThrow()
+      await expect(service.updateSubField(session.id, ENTITY_ID, "ext", "token", "abc", 0.95)).rejects.toThrow()
+      await expect(service.activateExternalField(session.id, ENTITY_ID, "ext")).rejects.toThrow()
+      await expect(service.confirmExternalField(session.id, ENTITY_ID, "ext", "done")).rejects.toThrow()
+      await expect(service.cancelExternalField(session.id, ENTITY_ID, "ext", "abort")).rejects.toThrow()
+      await expect(service.applyAutofill(session)).rejects.toThrow()
+    }
+
+    const stashedSession = await service.startSession("guarded", ENTITY_ID, ROOM_A)
+    await service.updateField(stashedSession.id, ENTITY_ID, "name", "Ada", 0.5, "extraction")
+    await service.stash(stashedSession.id, ENTITY_ID)
+    await assertAllMutationsRejected(stashedSession)
+
+    const restored = await service.restore(stashedSession.id, ENTITY_ID, ROOM_A)
+    await service.confirmField(restored.id, ENTITY_ID, "name", true)
+    await service.submit(restored.id, ENTITY_ID)
+    await assertAllMutationsRejected(restored)
+
+    const cancelledSession = await service.startSession("guarded", ENTITY_ID, ROOM_A)
+    await service.cancel(cancelledSession.id, ENTITY_ID, true)
+    await assertAllMutationsRejected(cancelledSession)
+
+    const expiredSession = await service.startSession("guarded", ENTITY_ID, ROOM_A, {
+      expiresAt: Date.now() - 1000,
+    })
+    await assertAllMutationsRejected(expiredSession)
+    const markedExpired = await service.expireSession(expiredSession.id, ENTITY_ID)
+    assert.strictEqual(markedExpired.status, "expired")
+    await assertAllMutationsRejected(markedExpired)
+  })
 })

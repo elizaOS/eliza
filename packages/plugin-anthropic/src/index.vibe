@@ -33,7 +33,7 @@ import {
   type AnthropicFinish,
   type AnthropicOutputCap,
 } from "../gen/anthropic.effect.vibe"
-import { openCliStreamEffect, runCliWholeEffect } from "./cli.vibe"
+import { checkClaudeCliAvailableEffect, openCliStreamEffect, runCliWholeEffect } from "./cli.vibe"
 import {
   ANTHROPIC_EFFORT_LEVELS,
   DEFAULT_LARGE_MODEL,
@@ -419,6 +419,10 @@ effect function streamAnthropic(options: {
         )
       }
       if (frame.type === "error") {
+        const partialUsage = hasUsage ? normalizeAnthropicUsage(counts) : undefined
+        if (partialUsage) {
+          emitModelUsageEvent(runtime, modelType, partialUsage, modelName)
+        }
         throw formatModelError(operationName, toAnthropicStreamError(frame.error ?? frame))
       }
       if (frame.type === "message_stop") {
@@ -1227,6 +1231,24 @@ export type MediaProviderResult<T> =
   | { readonly success: true; readonly data: T }
   | { readonly success: false; readonly error: string }
 
+const modelMetaReplySchema = Schema.Struct({
+  max_tokens: Schema.optionalKey(Schema.Unknown),
+})
+const decodeModelMetaReply = Schema.decodeUnknownSync(modelMetaReplySchema)
+
+const visionReplySchema = Schema.Struct({
+  content: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        type: Schema.String,
+        text: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  ),
+  stop_reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+})
+const decodeVisionReply = Schema.decodeUnknownSync(visionReplySchema)
+
 export interface AnthropicVisionConfig {
   readonly apiKey: string
   readonly model?: string
@@ -1263,7 +1285,7 @@ export class AnthropicVisionProvider {
       const text = await response.text()
       throw new Error(`Anthropic model metadata error: ${response.status} ${text}`)
     }
-    const data = (await response.json()) as { max_tokens?: unknown }
+    const data = decodeModelMetaReply(await response.json())
     if (typeof data.max_tokens !== "number" || !Number.isSafeInteger(data.max_tokens) || data.max_tokens <= 0) {
       throw new Error(`Anthropic model metadata omitted max_tokens for ${this.#model}`)
     }
@@ -1342,10 +1364,7 @@ export class AnthropicVisionProvider {
         const text = await response.text()
         return { success: false, error: `Anthropic error: ${text}` }
       }
-      const data = (await response.json()) as {
-        content?: Array<{ type: string; text?: string }>
-        stop_reason?: string
-      }
+      const data = decodeVisionReply(await response.json())
       if (data.stop_reason === "max_tokens") {
         return {
           success: false,
@@ -1367,10 +1386,21 @@ export class AnthropicVisionProvider {
   }
 }
 
-export function initializeAnthropic(_config: PluginConfig, runtime: IAgentRuntime): void {
+export function initializeAnthropic(_config: PluginConfig | Record<string, string | undefined>, runtime: IAgentRuntime): void {
   const authMode = getAuthMode(runtime)
   if (authMode === "cli") {
-    logger.log("[Anthropic] CLI mode — using `claude -p` for all model calls")
+    void runDetached(
+      effect {
+        const available = try checkClaudeCliAvailableEffect()
+        if (available) {
+          logger.log("[Anthropic] CLI mode — using `claude -p` for all model calls")
+        } else {
+          logger.warn(
+            "[Anthropic] CLI mode enabled but `claude` command not found. Install Claude Code: https://code.claude.com",
+          )
+        }
+      },
+    )
     return
   }
   if (authMode === "oauth") {
@@ -1511,12 +1541,13 @@ export const plugin: Plugin = {
     ANTHROPIC_AUTH_MODE: env.ANTHROPIC_AUTH_MODE ?? null,
     ANTHROPIC_REASONING_SMALL_MODEL: env.ANTHROPIC_REASONING_SMALL_MODEL ?? null,
     ANTHROPIC_REASONING_LARGE_MODEL: env.ANTHROPIC_REASONING_LARGE_MODEL ?? null,
+    ANTHROPIC_IMAGE_MODEL: env.ANTHROPIC_IMAGE_MODEL ?? null,
     ANTHROPIC_TEMPERATURE_LOCKED_MODELS: env.ANTHROPIC_TEMPERATURE_LOCKED_MODELS ?? null,
     ANTHROPIC_MAX_OUTPUT_TOKENS: env.ANTHROPIC_MAX_OUTPUT_TOKENS ?? null,
     ANTHROPIC_PROMPT_CACHE_TTL: env.ANTHROPIC_PROMPT_CACHE_TTL ?? null,
   },
   init: async (config, runtime) => {
-    initializeAnthropic(config as PluginConfig, runtime)
+    initializeAnthropic(config, runtime)
   },
   modelMetadata,
   models: {

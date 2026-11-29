@@ -1,6 +1,6 @@
 // spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"
 import { logger, Service, type IAgentRuntime } from "@elizaos/core"
-import { createTodosSqliteStore, type SqliteTodoStoreHandle } from "./store.vibe"
+import { createTodosSqliteStore, resolveDefaultTodosDbPath, type SqliteTodoStoreHandle } from "./store.vibe"
 import { TODOS_LOG_PREFIX, TODOS_SERVICE_TYPE, type RuntimeTodoStore } from "./types.vibe"
 
 export class TodosService extends Service implements RuntimeTodoStore {
@@ -29,9 +29,7 @@ export class TodosService extends Service implements RuntimeTodoStore {
       this.storeHandle = null
       this.store = customStore
     } else {
-      const configuredPath = runtime?.getSetting("TODOS_SQLITE_PATH")
-      const dbPath =
-        typeof configuredPath === "string" && configuredPath.trim().length > 0 ? configuredPath.trim() : ":memory:"
+      const dbPath = resolveDefaultTodosDbPath(runtime ? (key) => runtime.getSetting(key) : undefined)
       const sqliteStore = createTodosSqliteStore(dbPath)
       this.storeHandle = sqliteStore
       this.store = sqliteStore

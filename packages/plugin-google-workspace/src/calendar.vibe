@@ -2,6 +2,14 @@
 import { ElizaError } from "@elizaos/core"
 import type { GoogleApiClientFactory } from "./auth.vibe"
 import { raise } from "./boundary.vibe"
+module node {
+  import { randomUUID } from "node:crypto"
+
+  export function randomRequestId(): string {
+    return randomUUID()
+  }
+}
+import { randomRequestId } from node
 import type {
   GoogleAccountRef,
   GoogleCalendarAttendee,
@@ -383,6 +391,14 @@ export class GoogleCalendarClient {
         ...(params.transparency === undefined ? {} : { transparency: params.transparency }),
         ...(params.visibility === undefined ? {} : { visibility: params.visibility }),
         ...(params.idempotencyKey === undefined ? {} : { extendedProperties: { private: { elizaIdempotencyKey: params.idempotencyKey } } }),
+        ...(params.createMeetLink === true ? {
+          conferenceData: {
+            createRequest: {
+              requestId: params.idempotencyKey ?? randomRequestId(),
+              conferenceSolutionKey: { type: "hangoutsMeet" },
+            },
+          },
+        } : {}),
       },
       source: "calendar",
     })

@@ -26,7 +26,7 @@ export const DEVICE_FILESYSTEM_SERVICE_TYPE = "device_filesystem"
 
 module node {
   import { constants as fsConstants } from "node:fs"
-  import { lstat, mkdir, open, readFile, readdir, realpath, stat, type FileHandle } from "node:fs/promises"
+  import { access, lstat, mkdir, open, readFile, readdir, readlink, realpath, stat, type FileHandle } from "node:fs/promises"
   import os from "node:os"
   import path from "node:path"
 
@@ -44,7 +44,58 @@ module node {
     readonly allowRoot?: boolean
   }
 
+  export interface CapacitorFilesystemModule {
+    readonly Filesystem: {
+      readFile(options: { readonly path: string; readonly directory: string; readonly encoding?: "utf8" }): Promise<{ readonly data: string }>
+      writeFile(options: { readonly path: string; readonly directory: string; readonly data: string; readonly encoding?: "utf8"; readonly recursive?: boolean }): Promise<{ readonly uri: string }>
+      readdir(options: { readonly path: string; readonly directory: string }): Promise<{ readonly files: readonly DirectoryEntry[] }>
+      mkdir(options: { readonly path: string; readonly directory: string; readonly recursive?: boolean }): Promise<void>
+    }
+    readonly Directory: {
+      readonly Documents: string
+    }
+  }
+
   const ABSOLUTE_WINDOWS = /^[a-zA-Z]:[\\/]/
+  const CAPACITOR_FILESYSTEM_SPECIFIER = "@capacitor/filesystem"
+
+  function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+    return typeof value === "object" && value !== null
+  }
+
+  export function isCapacitorNative(): boolean {
+    const host = globalThis as unknown as Readonly<Record<string, unknown>>
+    const win = isRecord(host.window) ? host.window : host
+    const cap = isRecord(win.Capacitor) ? win.Capacitor : null
+    return Boolean(cap && typeof cap.isNativePlatform === "function" && (cap.isNativePlatform as () => boolean)())
+  }
+
+  function isCapacitorFilesystemModule(value: unknown): value is CapacitorFilesystemModule {
+    if (!isRecord(value)) return false
+    const fsObj = isRecord(value.Filesystem) ? value.Filesystem : null
+    const dirObj = isRecord(value.Directory) ? value.Directory : null
+    if (!fsObj || !dirObj) return false
+    return (
+      typeof fsObj.readFile === "function" &&
+      typeof fsObj.writeFile === "function" &&
+      typeof fsObj.readdir === "function" &&
+      typeof fsObj.mkdir === "function" &&
+      typeof dirObj.Documents === "string"
+    )
+  }
+
+  export async function loadCapacitorFilesystem(): Promise<CapacitorFilesystemModule> {
+    const host = globalThis as unknown as Readonly<Record<string, unknown>>
+    const win = isRecord(host.window) ? host.window : host
+    if (isCapacitorFilesystemModule(win.__ELIZA_CAPACITOR_FILESYSTEM__)) {
+      return win.__ELIZA_CAPACITOR_FILESYSTEM__
+    }
+    const mod: unknown = await import(CAPACITOR_FILESYSTEM_SPECIFIER)
+    if (!isCapacitorFilesystemModule(mod)) {
+      throw new Error(`${DEVICE_FILESYSTEM_LOG_PREFIX} @capacitor/filesystem did not expose Filesystem/Directory`)
+    }
+    return mod
+  }
 
   export function normalizeDevicePath(input: string, options: NormalizeOptions = {}): NormalizedPath {
     if (typeof input !== "string") throw new Error("path is required")
@@ -73,30 +124,128 @@ module node {
     return typeof error === "object" && error !== null && (error as NodeJS.ErrnoException).code === code
   }
 
+  function resolveUserPath(input: string): string {
+    const trimmed = input.trim()
+    if (trimmed.startsWith("~")) {
+      return path.resolve(trimmed.replace(/^~(?=$|[\\/])/, os.homedir()))
+    }
+    return path.resolve(trimmed)
+  }
+
+  export function resolvePersistentStateDir(explicitStateDir?: string): string {
+    if (explicitStateDir && explicitStateDir.trim().length > 0) {
+      return resolveUserPath(explicitStateDir)
+    }
+    const envStateDir = process.env.ELIZA_STATE_DIR?.trim()
+    if (envStateDir) return resolveUserPath(envStateDir)
+    const namespace = process.env.ELIZA_NAMESPACE?.trim() || "eliza"
+    const xdgStateHome = process.env.XDG_STATE_HOME?.trim()
+    if (xdgStateHome) {
+      return path.isAbsolute(xdgStateHome)
+        ? path.join(xdgStateHome, namespace)
+        : path.join(os.homedir(), xdgStateHome, namespace)
+    }
+    return path.join(os.homedir(), ".local", "state", namespace)
+  }
+
   export function defaultWorkspaceRoot(stateDir?: string): string {
-    const base = stateDir && stateDir.trim().length > 0 ? stateDir : path.join(os.tmpdir(), "eliza-device-fs")
-    return path.join(base, "workspace")
+    return path.join(resolvePersistentStateDir(stateDir), "workspace")
   }
 
   export async function ensureDir(dir: string): Promise<void> {
     await mkdir(dir, { recursive: true })
   }
 
+  function isWithinPrefix(root: string, candidate: string): boolean {
+    const rootWithSep = root.endsWith(path.sep) ? root : root + path.sep
+    return candidate === root || candidate.startsWith(rootWithSep)
+  }
+
   function resolveWithinRoot(root: string, relative: string): string {
     const absolute = path.resolve(root, relative)
-    const rootWithSep = root.endsWith(path.sep) ? root : root + path.sep
-    if (absolute !== root && !absolute.startsWith(rootWithSep)) {
+    if (!isWithinPrefix(root, absolute)) {
       throw new Error(`${DEVICE_FILESYSTEM_LOG_PREFIX} resolved path escapes workspace root: ${absolute}`)
     }
     return absolute
   }
 
-  async function assertRealPathWithinRoot(root: string, targetPath: string): Promise<void> {
+  async function isRealPathInside(root: string, targetPath: string): Promise<boolean> {
     const [rootReal, targetReal] = await Promise.all([realpath(root), realpath(targetPath)])
-    const rootWithSep = rootReal.endsWith(path.sep) ? rootReal : rootReal + path.sep
-    if (targetReal !== rootReal && !targetReal.startsWith(rootWithSep)) {
+    return isWithinPrefix(rootReal, targetReal)
+  }
+
+  async function assertRealPathWithinRoot(root: string, targetPath: string): Promise<void> {
+    const inside = await isRealPathInside(root, targetPath)
+    if (!inside) {
+      const targetReal = await realpath(targetPath)
       throw new Error(`${DEVICE_FILESYSTEM_LOG_PREFIX} resolved path escapes workspace root: ${targetReal}`)
     }
+  }
+
+  async function canAccess(target: string, mode: number): Promise<boolean> {
+    try {
+      await access(target, mode)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  export interface ObservedNodeFence {
+    readonly openedRoot: boolean
+    readonly withinRoot: boolean
+    readonly noFollowTraversal: boolean
+    readonly readable: boolean
+    readonly writable: boolean
+  }
+
+  export async function inspectNodeFence(
+    root: string | null,
+    relative: string,
+    mode: "read" | "write" | "list",
+  ): Promise<ObservedNodeFence> {
+    if (!root) {
+      return { openedRoot: false, withinRoot: false, noFollowTraversal: false, readable: false, writable: false }
+    }
+    const [readable, writable] = await Promise.all([
+      canAccess(root, fsConstants.R_OK),
+      canAccess(root, fsConstants.W_OK),
+    ])
+    const absolute = path.resolve(root, relative)
+    if (!isWithinPrefix(root, absolute)) {
+      return { openedRoot: true, withinRoot: false, noFollowTraversal: false, readable, writable }
+    }
+    const segments = relative.length === 0 ? [] : relative.split("/").filter(Boolean)
+    let current = root
+    for (let i = 0; i < segments.length; i += 1) {
+      const segment = segments[i]
+      if (!segment) continue
+      const next = path.join(current, segment)
+      try {
+        const info = await lstat(next)
+        if (info.isSymbolicLink()) {
+          if (mode === "write") {
+            return { openedRoot: true, withinRoot: false, noFollowTraversal: false, readable, writable }
+          }
+          try {
+            const inside = await isRealPathInside(root, next)
+            if (!inside) {
+              return { openedRoot: true, withinRoot: false, noFollowTraversal: false, readable, writable }
+            }
+          } catch (error) {
+            if (!isCode(error, "ENOENT")) {
+              return { openedRoot: true, withinRoot: false, noFollowTraversal: false, readable, writable }
+            }
+            return { openedRoot: true, withinRoot: false, noFollowTraversal: false, readable, writable }
+          }
+        }
+      } catch (error) {
+        if (isCode(error, "ENOENT")) break
+        return { openedRoot: true, withinRoot: false, noFollowTraversal: false, readable, writable }
+      }
+      current = next
+    }
+    return { openedRoot: true, withinRoot: true, noFollowTraversal: true, readable, writable }
   }
 
   async function materializeWritableParent(root: string, absolute: string): Promise<string> {
@@ -164,20 +313,32 @@ module node {
   export async function listNodeDir(root: string, relative: string): Promise<DirectoryEntry[]> {
     const absolute = resolveWithinRoot(root, relative)
     await assertRealPathWithinRoot(root, absolute)
+    const rootReal = await realpath(root)
     const entries = await readdir(absolute, { withFileTypes: true })
     const out: DirectoryEntry[] = []
     for (const entry of entries) {
       if (entry.isDirectory()) out.push({ name: entry.name, type: "directory" })
       else if (entry.isFile()) out.push({ name: entry.name, type: "file" })
       else {
-        let type: DirectoryEntry["type"] = "file"
+        const child = path.join(absolute, entry.name)
         try {
-          const info = await stat(path.join(absolute, entry.name))
-          type = info.isDirectory() ? "directory" : "file"
+          const childReal = await realpath(child)
+          if (!isWithinPrefix(rootReal, childReal)) continue
+          const info = await stat(childReal)
+          out.push({ name: entry.name, type: info.isDirectory() ? "directory" : "file" })
         } catch (error) {
           if (!isCode(error, "ENOENT")) throw error
+          try {
+            const linkTarget = await readlink(child)
+            const resolvedLink = path.resolve(path.dirname(child), linkTarget)
+            if (!isWithinPrefix(rootReal, resolvedLink) && !isWithinPrefix(root, resolvedLink)) {
+              continue
+            }
+          } catch {
+            continue
+          }
+          out.push({ name: entry.name, type: "file" })
         }
-        out.push({ name: entry.name, type })
       }
     }
     return out
@@ -191,11 +352,15 @@ import {
   DEVICE_FILESYSTEM_LOG_PREFIX,
   defaultWorkspaceRoot,
   ensureDir,
+  inspectNodeFence,
+  isCapacitorNative,
   listNodeDir,
+  loadCapacitorFilesystem,
   normalizeDevicePath,
   readNodeFile,
   throwMissingBridge,
   writeNodeFile,
+  type CapacitorFilesystemModule,
   type DirectoryEntry,
   type FileEncoding,
   type NormalizeOptions,
@@ -222,15 +387,24 @@ export class DeviceFilesystemBridge extends Service {
   static override readonly serviceType = DEVICE_FILESYSTEM_SERVICE_TYPE
   override capabilityDescription = "Confined device filesystem bridge with path normalization and symlink-safe no-follow traversal."
 
+  private readonly useCapacitor: boolean
+  private capacitorModule: CapacitorFilesystemModule | null = null
   private nodeRoot: string | null = null
 
   constructor(runtime?: IAgentRuntime) {
     super(runtime)
+    this.useCapacitor = isCapacitorNative()
   }
 
   static override async start(runtime: IAgentRuntime): Promise<DeviceFilesystemBridge> {
     const service = new DeviceFilesystemBridge(runtime)
-    const stateDir = typeof runtime.getSetting("ELIZA_STATE_DIR") === "string" ? (runtime.getSetting("ELIZA_STATE_DIR") as string) : undefined
+    if (service.useCapacitor) {
+      service.capacitorModule = await loadCapacitorFilesystem()
+      return service
+    }
+    const stateDir = typeof runtime.getSetting("ELIZA_STATE_DIR") === "string"
+      ? (runtime.getSetting("ELIZA_STATE_DIR") as string)
+      : undefined
     const root = defaultWorkspaceRoot(stateDir)
     await ensureDir(root)
     service.nodeRoot = root
@@ -247,28 +421,61 @@ export class DeviceFilesystemBridge extends Service {
     return
   }
 
-  private requireRoot(op: FilesystemOperation): string {
-    const openedRoot = Boolean(this.nodeRoot)
-    const fence: DeviceRootFence = { openedRoot, withinRoot: true, noFollowTraversal: true, readable: true, writable: true }
-    if (!openedRoot || !evaluateDeviceFilesystemFence(fence, op) || !this.nodeRoot) {
+  private async verifyFence(relative: string, op: FilesystemOperation, mode: "read" | "write" | "list"): Promise<string> {
+    const fence = await inspectNodeFence(this.nodeRoot, relative, mode)
+    if (!fence.openedRoot || !this.nodeRoot) {
       throwMissingBridge(`${DEVICE_FILESYSTEM_LOG_PREFIX} Node backend root not initialised.`)
+    }
+    if (!evaluateDeviceFilesystemFence(fence, op)) {
+      throwMissingBridge(`${DEVICE_FILESYSTEM_LOG_PREFIX} operation denied by root fence: ${relative}`)
     }
     return this.nodeRoot
   }
 
   async read(relativePath: string, encoding: FileEncoding = "utf8"): Promise<string> {
     const { relative } = normalizeDevicePath(relativePath)
-    return readNodeFile(this.requireRoot("DeviceRead"), relative, encoding)
+    if (this.capacitorModule) {
+      const cap = this.capacitorModule
+      const result = await cap.Filesystem.readFile({
+        path: relative,
+        directory: cap.Directory.Documents,
+        ...(encoding === "utf8" ? { encoding: "utf8" } : {}),
+      })
+      return result.data
+    }
+    const root = await this.verifyFence(relative, "DeviceRead", "read")
+    return readNodeFile(root, relative, encoding)
   }
 
   async write(relativePath: string, content: string, encoding: FileEncoding = "utf8"): Promise<void> {
     const { relative } = normalizeDevicePath(relativePath)
-    await writeNodeFile(this.requireRoot("DeviceWrite"), relative, content, encoding)
+    if (this.capacitorModule) {
+      const cap = this.capacitorModule
+      await cap.Filesystem.writeFile({
+        path: relative,
+        data: content,
+        directory: cap.Directory.Documents,
+        recursive: true,
+        ...(encoding === "utf8" ? { encoding: "utf8" } : {}),
+      })
+      return
+    }
+    const root = await this.verifyFence(relative, "DeviceWrite", "write")
+    await writeNodeFile(root, relative, content, encoding)
   }
 
   async list(relativePath: string): Promise<DirectoryEntry[]> {
     const { relative } = normalizeDevicePath(relativePath, { allowRoot: true })
-    return listNodeDir(this.requireRoot("DeviceList"), relative)
+    if (this.capacitorModule) {
+      const cap = this.capacitorModule
+      const res = await cap.Filesystem.readdir({
+        path: relative,
+        directory: cap.Directory.Documents,
+      })
+      return res.files.map((file) => ({ name: file.name, type: file.type }))
+    }
+    const root = await this.verifyFence(relative, "DeviceList", "list")
+    return listNodeDir(root, relative)
   }
 }
 

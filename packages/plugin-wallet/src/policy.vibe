@@ -2,6 +2,7 @@
 import { ElizaError } from "@elizaos/core"
 import { autonomousWalletTradeAllowed, freshWalletQuote } from "../gen/wallet.effect.vibe"
 import {
+  canRecordSpend,
   initial as initialPolicy,
   machineOver,
   slippageAllowed,
@@ -180,6 +181,26 @@ export class SpendingPolicy {
     return Effect.runSync(this.session.state())
   }
 
+  canRecord(params: {
+    readonly amount: number
+    readonly slippageBps?: number
+    readonly quoteObservedAt?: number
+    readonly wallTime?: number
+  }): { readonly allowed: boolean; readonly reason?: string; readonly state: PolicyState } {
+    const slippageBps = params.slippageBps ?? 0
+    const before = this.status()
+    if (params.quoteObservedAt !== undefined && !freshWalletQuote(params.quoteObservedAt, params.wallTime ?? Date.now())) {
+      return { allowed: false, reason: "Quote is older than 60 seconds.", state: before }
+    }
+    if (!slippageAllowed(slippageBps, before.maxSlippageBps)) {
+      return { allowed: false, reason: `Slippage ${slippageBps} bps exceeds ceiling ${before.maxSlippageBps} bps.`, state: before }
+    }
+    if (!canRecordSpend(before, params.amount, slippageBps)) {
+      return { allowed: false, reason: before.paused ? "Wallet spending policy is paused." : "Operation exceeds per-tx or daily spending limits.", state: before }
+    }
+    return { allowed: true, state: before }
+  }
+
   evaluateAndRecord(params: {
     readonly actor: string
     readonly actionName: string
@@ -208,22 +229,37 @@ export class SpendingPolicy {
     return { allowed: true, state: result.success }
   }
 
-  pause(actor = "owner"): PolicyState {
-    const next = Effect.runSync(Effect.catch(this.session.pausePolicy(), () => this.session.state()))
+  tryPause(actor = "owner"): { readonly accepted: boolean; readonly state: PolicyState } {
+    const res = Effect.runSync(Effect.result(this.session.pausePolicy()))
+    if (res._tag === "Failure") return { accepted: false, state: this.status() }
     this.audit.append({ actor, kind: "policy", scope: "control", actionName: "PAUSE_POLICY", paramsHash: AUDIT_GENESIS_HASH, outcome: "executed" })
-    return next
+    return { accepted: true, state: res.success }
+  }
+
+  tryResume(actor = "owner"): { readonly accepted: boolean; readonly state: PolicyState } {
+    const res = Effect.runSync(Effect.result(this.session.resumePolicy()))
+    if (res._tag === "Failure") return { accepted: false, state: this.status() }
+    this.audit.append({ actor, kind: "policy", scope: "control", actionName: "RESUME_POLICY", paramsHash: AUDIT_GENESIS_HASH, outcome: "executed" })
+    return { accepted: true, state: res.success }
+  }
+
+  tryResetDaily(actor = "owner"): { readonly accepted: boolean; readonly state: PolicyState } {
+    const res = Effect.runSync(Effect.result(this.session.resetDailyWindow()))
+    if (res._tag === "Failure") return { accepted: false, state: this.status() }
+    this.audit.append({ actor, kind: "policy", scope: "control", actionName: "RESET_DAILY_WINDOW", paramsHash: AUDIT_GENESIS_HASH, outcome: "executed" })
+    return { accepted: true, state: res.success }
+  }
+
+  pause(actor = "owner"): PolicyState {
+    return this.tryPause(actor).state
   }
 
   resume(actor = "owner"): PolicyState {
-    const next = Effect.runSync(Effect.catch(this.session.resumePolicy(), () => this.session.state()))
-    this.audit.append({ actor, kind: "policy", scope: "control", actionName: "RESUME_POLICY", paramsHash: AUDIT_GENESIS_HASH, outcome: "executed" })
-    return next
+    return this.tryResume(actor).state
   }
 
   resetDaily(actor = "owner"): PolicyState {
-    const next = Effect.runSync(Effect.catch(this.session.resetDailyWindow(), () => this.session.state()))
-    this.audit.append({ actor, kind: "policy", scope: "control", actionName: "RESET_DAILY_WINDOW", paramsHash: AUDIT_GENESIS_HASH, outcome: "executed" })
-    return next
+    return this.tryResetDaily(actor).state
   }
 
   canAutoTrade(quoteObservedAt: number, wallTime = Date.now()): boolean {

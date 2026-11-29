@@ -1,20 +1,23 @@
 // spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation"
-import { Effect, Layer, Option } from "effect";
+import type { AppBlockerPlugin } from "@elizaos/capacitor-appblocker";
+import type { WebsiteBlockerPlugin } from "@elizaos/capacitor-websiteblocker";
+import { Effect, Layer } from "effect";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import { TestClock } from "effect/testing";
 import type { Driver, Options } from "../../gen/blocker.conformance.ts";
 import type { Event, FocusBlock } from "../../gen/blocker.ts";
 import {
   FocusBackend,
-  FocusBackendFailed,
   clearFocus,
+  createNativeFocusBackend,
   enableFocus,
   reconcileFocus,
 } from "../../src/index.vibe";
 
 interface EntitySlot {
   rawState: string | undefined;
-  readResult: boolean;
+  active: boolean;
+  targets: readonly string[];
 }
 
 const slots = new Map<string, EntitySlot>();
@@ -33,7 +36,7 @@ function initialBlock(): FocusBlock {
 function slotOf(key: string): EntitySlot {
   let slot = slots.get(key);
   if (!slot) {
-    slot = { rawState: undefined, readResult: false };
+    slot = { rawState: undefined, active: false, targets: [] };
     slots.set(key, slot);
   }
   return slot;
@@ -61,13 +64,98 @@ function makeKvLayer(slot: EntitySlot) {
   );
 }
 
-function makeBackendLayer(slot: EntitySlot) {
-  return Layer.succeed(FocusBackend, {
-    apply: () => Effect.fail(new FocusBackendFailed({ operation: "apply", reason: "awaiting device observation" })),
-    read: () => Effect.succeed(slot.readResult),
-    clear: () => Effect.fail(new FocusBackendFailed({ operation: "clear", reason: "awaiting device observation" })),
-    installedApps: () => Effect.succeed([]),
+function makeNativeBackendLayer(slot: EntitySlot) {
+  const grantedPermissions = () => Promise.resolve({
+    status: "granted" as const,
+    canRequest: false,
+    canOpenSettings: false,
+    settingsTarget: null,
+    engine: "usage-stats-overlay" as const,
+    capabilities: {
+      canSelectApps: true,
+      canBlockApps: true,
+      canScheduleTimedBlocks: true,
+      canUnblockEarly: true,
+      requiresFamilyControls: false,
+      requiresUsageAccess: true,
+      requiresOverlay: true,
+    },
   });
+  const appPlugin: AppBlockerPlugin = {
+    checkPermissions: grantedPermissions,
+    requestPermissions: grantedPermissions,
+    getInstalledApps: () => Promise.resolve({ apps: [] }),
+    selectApps: () => Promise.resolve({ cancelled: true, apps: [] }),
+    blockApps: () => Promise.reject(new Error("awaiting device observation")),
+    unblockApps: () => Promise.reject(new Error("awaiting device observation")),
+    getStatus: () => Promise.resolve({
+      status: slot.active ? "active" : "inactive",
+      available: true,
+      active: slot.active,
+      platform: "android",
+      engine: "usage-stats-overlay",
+      capabilities: {
+        canSelectApps: true,
+        canBlockApps: true,
+        canScheduleTimedBlocks: true,
+        canUnblockEarly: true,
+        requiresFamilyControls: false,
+        requiresUsageAccess: true,
+        requiresOverlay: true,
+      },
+      blockedCount: slot.active ? slot.targets.length : 0,
+      blockedPackageNames: slot.active ? [...slot.targets] : [],
+      endsAt: null,
+      permissionStatus: "granted",
+      canRequest: false,
+      canOpenSettings: false,
+      settingsTarget: null,
+    }),
+  };
+
+  const websitePlugin: WebsiteBlockerPlugin = {
+    checkPermissions: () => Promise.resolve({
+      status: "granted",
+      canRequest: false,
+      canOpenSettings: false,
+      settingsTarget: null,
+      engine: "content-blocker",
+      reason: "granted",
+    }),
+    requestPermissions: () => Promise.resolve({
+      status: "granted",
+      canRequest: false,
+      canOpenSettings: false,
+      settingsTarget: null,
+      engine: "content-blocker",
+      reason: "granted",
+    }),
+    openSettings: () => Promise.resolve({ opened: false, target: "contentBlocker", actualTarget: "contentBlocker", reason: "not-needed" }),
+    startBlock: () => Promise.reject(new Error("awaiting device observation")),
+    stopBlock: () => Promise.reject(new Error("awaiting device observation")),
+    getStatus: () => Promise.resolve({
+      status: slot.active ? "active" : "inactive",
+      available: true,
+      active: slot.active,
+      hostsFilePath: null,
+      platform: "ios",
+      engine: "content-blocker",
+      websites: slot.active ? [...slot.targets] : [],
+      requestedWebsites: slot.active ? [...slot.targets] : [],
+      blockedWebsites: slot.active ? [...slot.targets] : [],
+      allowedWebsites: [],
+      matchMode: "exact",
+      endsAt: null,
+      canUnblockEarly: true,
+      requiresElevation: false,
+      supportsElevationPrompt: false,
+      elevationPromptMethod: null,
+      permissionStatus: "granted",
+      canRequestPermission: false,
+    }),
+  };
+
+  return Layer.succeed(FocusBackend, createNativeFocusBackend(appPlugin, websitePlugin));
 }
 
 async function runWithClock<A, E>(
@@ -75,7 +163,7 @@ async function runWithClock<A, E>(
   nowMs: number,
   program: Effect.Effect<A, E, FocusBackend | KeyValueStore.KeyValueStore>,
 ): Promise<{ readonly ok: true; readonly value: A } | { readonly ok: false; readonly error: E }> {
-  const combined = Layer.mergeAll(makeKvLayer(slot), makeBackendLayer(slot), TestClock.layer());
+  const combined = Layer.mergeAll(makeKvLayer(slot), makeNativeBackendLayer(slot), TestClock.layer());
   const timed = Effect.gen(function* () {
     yield* TestClock.setTime(nowMs);
     return yield* program;
@@ -96,10 +184,9 @@ export const driver: Driver & AsyncDisposable = {
   async dispatch(key: string, event: Event, by?: unknown) {
     const slot = slotOf(key);
     const current = readSlotState(slot);
+    const actor = typeof by === "string" ? by : "";
 
     if (event.type === "requestBlock") {
-      if (typeof by !== "string" || by !== event.ownerId) return "refused";
-      if (event.ownerId === "" || event.ownerId === "device" || event.ownerId === "scheduler") return "refused";
       const before = slot.rawState;
       const result = await runWithClock(
         slot,
@@ -109,6 +196,7 @@ export const driver: Driver & AsyncDisposable = {
           blockKind: event.blockKind,
           targets: event.targets,
           deadline: event.deadline,
+          actor,
         }),
       );
       if (result.ok) return "accepted";
@@ -118,24 +206,24 @@ export const driver: Driver & AsyncDisposable = {
     }
 
     if (event.type === "observeApplied") {
-      if (by !== "device" || current.phase !== "ApplyingBlock" || event.generation !== current.generation) {
-        return "refused";
-      }
-      slot.readResult = event.applied;
-      const result = await runWithClock(slot, 0, reconcileFocus(current.ownerId, current.blockKind));
+      if (current.phase !== "ApplyingBlock") return "refused";
+      slot.active = event.applied;
+      slot.targets = event.applied ? [...current.targets] : [];
+      const result = await runWithClock(
+        slot,
+        0,
+        reconcileFocus(current.ownerId, current.blockKind, actor, event.generation),
+      );
       return result.ok ? "accepted" : "refused";
     }
 
     if (event.type === "requestClear") {
-      if (typeof by !== "string" || current.phase !== "Blocking" || event.generation !== current.generation) {
-        return "refused";
-      }
-      if (by !== current.ownerId && by !== "scheduler") return "refused";
+      if (current.ownerId === "") return "refused";
       const before = slot.rawState;
       const result = await runWithClock(
         slot,
         event.now,
-        clearFocus(current.ownerId, current.blockKind, event.generation, by === "scheduler"),
+        clearFocus(current.ownerId, current.blockKind, event.generation, actor === "scheduler", actor),
       );
       if (result.ok) return "accepted";
       const after = readSlotState(slot);
@@ -144,16 +232,17 @@ export const driver: Driver & AsyncDisposable = {
     }
 
     if (event.type === "observeCleared") {
-      if (by !== "device" || current.phase !== "ClearingBlock" || event.generation !== current.generation) {
-        return "refused";
-      }
-      slot.readResult = !event.cleared;
-      const result = await runWithClock(slot, 0, reconcileFocus(current.ownerId, current.blockKind));
+      if (current.phase !== "ClearingBlock") return "refused";
+      slot.active = !event.cleared;
+      slot.targets = event.cleared ? [] : [...current.targets];
+      const result = await runWithClock(
+        slot,
+        0,
+        reconcileFocus(current.ownerId, current.blockKind, actor, event.generation),
+      );
       return result.ok ? "accepted" : "refused";
     }
 
-    const _unused: Option.Option<never> = Option.none();
-    void _unused;
     return "refused";
   },
 
@@ -167,4 +256,4 @@ export const driver: Driver & AsyncDisposable = {
   },
 };
 
-export const options: Options = { keys: ["a", "b"], walks: 20, steps: 20 };
+export const options: Options = { keys: ["a", "b"], steps: 20 };

@@ -78,6 +78,7 @@ export const remindersPlugin: Plugin = {
   description:
     "Reminder delivery/escalation data layer owning app_reminders schema (plans, attempts, escalation states) with non-destructive one-time migration from app_lifeops.",
   services: [RemindersMigrationService],
+  schema: { ...remindersDbSchema },
 }
 
 export default remindersPlugin

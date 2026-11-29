@@ -1,7 +1,17 @@
 // spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"; spec/os/agentService/channel.md, "Story: Stream a reply and stop it"; spec/os/agentService/channel.md, "Story: Receive the agent's live events for my screen"
 import { assert, it } from "@effect/vitest"
 import { BridgeUnavailable, MalformedReply, rejectionCode } from "../../src/bridges/bridge.vibe"
-import { agentClient } from "../../src/bridges/agent.vibe"
+import {
+  AgentWeb,
+  EMBEDDED_AGENT_PREFIX,
+  EmbeddedAgentWeb,
+  agentClient,
+  agentPlugin,
+  subscribeAgentEvents,
+  supportsAgentEvents,
+  type AgentEventFeedEvent,
+  type AgentEventFeedPlugin,
+} from "../../src/bridges/agent.vibe"
 
 module android {
   import { CapacitorException } from "@capacitor/core"
@@ -174,6 +184,79 @@ it.live("Stream a reply in order, stop it once, and hear my screen's live events
       voice: { id: "voice-0001" },
       second: "rejected TopicInUse",
       heard: ["head 200", "chunk 1 aGk=", "end aborted", "event 0 voice-transcript", "event-end failed", "status starting 4"],
+    },
+  ))
+})
+
+it.live(`AgentWeb, EmbeddedAgentWeb, and subscribeAgentEvents handle web fallback and event feed lifecycle cleanly (spec/os/agentService/channel.md, "Story: Receive the agent's live events for my screen")`, () => effect {
+  const webPlugin = agentPlugin("WebElizaAgent")
+  const webStatus = try promise(() => webPlugin.getStatus())
+  const webStartErr = try refusal(() => webPlugin.start())
+  const directAbort = try promise(() => new AgentWeb().abort({ id: "none" }))
+
+  let feedListener: ((event: AgentEventFeedEvent) => void) | undefined
+  let unsubscribedId = ""
+  const feedPlugin: AgentEventFeedPlugin = {
+    subscribeEvents: async ({ subscriptionId }) => ({ subscriptionId }),
+    unsubscribeEvents: async ({ subscriptionId }) => {
+      unsubscribedId = subscriptionId
+    },
+    addListener: async (_eventName, listener) => {
+      feedListener = listener
+      return { remove: async () => { feedListener = undefined } }
+    },
+  }
+  const received: string[] = []
+  const dropped: number[] = []
+  const endedReasons: Array<string | undefined> = []
+  const sub = try promise(() =>
+    subscribeAgentEvents(
+      feedPlugin,
+      { streams: ["voice"] },
+      {
+        onEvent: (env) => { received.push(`${env.stream}:${String(env.payload.kind)}`) },
+        onDropped: (count) => { dropped.push(count) },
+        onEnd: (err) => { endedReasons.push(err) },
+      },
+    ),
+  )
+  try Effect.try(() => {
+    feedListener?.({ subscriptionId: sub.subscriptionId, type: "event", event: { stream: "voice", payload: { kind: "wake" } } })
+    feedListener?.({ subscriptionId: sub.subscriptionId, type: "event", event: { stream: "other", payload: { kind: "ignored" } } })
+    feedListener?.({ subscriptionId: sub.subscriptionId, type: "dropped", count: 2 })
+  })
+  try promise(() => sub.close())
+  const endedOutcome = try promise(() => sub.ended)
+  const embeddedAbort = try promise(() => new EmbeddedAgentWeb(EMBEDDED_AGENT_PREFIX).abort({ id: "missing" }))
+
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      webStatus,
+      webStartErr,
+      directAbort,
+      supportsFeed: supportsAgentEvents(feedPlugin),
+      supportsEmpty: supportsAgentEvents({}),
+      received,
+      dropped,
+      endedReasons,
+      endedOutcome,
+      unsubscribedMatches: unsubscribedId === sub.subscriptionId,
+      prefix: EMBEDDED_AGENT_PREFIX,
+      embeddedAbort,
+    },
+    {
+      webStatus: { available: false, state: "unavailable", epoch: 0, requestBodyLimit: 0 },
+      webStartErr: "rejected UNAVAILABLE",
+      directAbort: { aborted: false },
+      supportsFeed: true,
+      supportsEmpty: false,
+      received: ["voice:wake"],
+      dropped: [2],
+      endedReasons: [undefined],
+      endedOutcome: undefined,
+      unsubscribedMatches: true,
+      prefix: "/__eliza-embedded-agent",
+      embeddedAbort: { aborted: false },
     },
   ))
 })

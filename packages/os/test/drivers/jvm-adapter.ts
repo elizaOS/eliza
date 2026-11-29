@@ -294,7 +294,7 @@ export async function orgJsonAdapterClasspath(main: string, trees?: readonly str
 }
 
 const needsOrgJson = (main: string) =>
-  main.startsWith("ai.eliza.plugins.media.") || main.startsWith("ai.eliza.plugins.actionjournal.") || main.startsWith("ai.eliza.plugins.notifications.") || main === "ai.eliza.plugins.signin.ReadinessJourney" || main === "ai.eliza.plugins.signin.DeviceKeyJourney" || main === "ai.eliza.plugins.browsersurface.SessionRecordJourney" || main === "ai.eliza.systemupdater.JournalReplay" || main === "ai.eliza.files.StorageBrowsingCheck";
+  main.startsWith("ai.eliza.plugins.media.") || main.startsWith("ai.eliza.plugins.actionjournal.") || main.startsWith("ai.eliza.plugins.notifications.") || main === "ai.eliza.plugins.signin.ReadinessJourney" || main === "ai.eliza.plugins.signin.DeviceKeyJourney" || main === "ai.eliza.plugins.browsersurface.SessionRecordJourney" || main === "ai.eliza.systemupdater.JournalReplay" || main === "ai.eliza.files.StorageBrowsingCheck" || main === "ai.eliza.os.agent.inference.InferenceHostReplay" || main === "ai.eliza.plugins.securestore.nativeonly.TaskKeyCustodyReplay";
 
 export async function compileAdapters(): Promise<{ readonly compiled: readonly string[]; readonly failed: readonly string[] }> {
   const found = sources();

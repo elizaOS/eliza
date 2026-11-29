@@ -14,6 +14,7 @@ import {
 import {
   Machine as WatchMachine,
   machine as watchMachine,
+  mayPublishWatch,
   mayUseLocation,
   type Event as LocationWatchEvent,
   type LocationGrant,
@@ -54,15 +55,15 @@ export function createLocationWatchHandle(): LocationWatchMachineHandle {
   })
   return {
     state: () => runSync(created.get()),
-    dispatch: (event) => runPromise(created.send(event).pipe(
+    dispatch: (event) => Promise.resolve(runSync(created.send(event).pipe(
       Effect.as("accepted" as const),
       Effect.catchTag("Rejected", () => Effect.succeed("refused" as const)),
-    )),
-    receive: (raw) => runPromise(created.receive(raw).pipe(
+    ))),
+    receive: (raw) => Promise.resolve(runSync(created.receive(raw).pipe(
       Effect.as("accepted" as const),
       Effect.catchTag("NotAnEvent", () => Effect.succeed("refused" as const)),
       Effect.catchTag("Rejected", () => Effect.succeed("refused" as const)),
-    )),
+    ))),
   }
 }
 
@@ -95,40 +96,105 @@ export effect function readCurrentDeviceLocation(client: LocationClient, options
 }
 
 module node {
-  import type { LocationResult } from "@elizaos/os-bridges"
+  import type { LocationErrorEvent, LocationResult } from "@elizaos/os-bridges"
+
+  function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+    return typeof value === "object" && value !== null
+  }
+
+  function hostObject(): Readonly<Record<string, unknown>> {
+    return globalThis as unknown as Readonly<Record<string, unknown>>
+  }
+
+  /** @throws {never} */
+  export function isCapacitorNative(): boolean {
+    const host = hostObject()
+    const win = isRecord(host.window) ? host.window : host
+    const cap = isRecord(win.Capacitor) ? win.Capacitor : null
+    return Boolean(cap && typeof cap.isNativePlatform === "function" && (cap.isNativePlatform as () => boolean)())
+  }
 
   export function throwLocationInputError(message: string): never {
     throw new Error(message)
   }
 
+  /** @throws {never} */
   export function browserGeolocation(): Geolocation | null {
     const nav = (globalThis as { navigator?: { geolocation?: Geolocation } }).navigator
     return nav?.geolocation ?? null
   }
 
+  /** @throws {never} */
+  export function mapGeolocationErrorCode(code: number): LocationErrorEvent["code"] {
+    if (code === 1) return "PERMISSION_DENIED"
+    if (code === 2) return "POSITION_UNAVAILABLE"
+    if (code === 3) return "TIMEOUT"
+    return "UNKNOWN"
+  }
+
+  /** @throws {never} */
+  export function toLocationResult(pos: GeolocationPosition): LocationResult {
+    return {
+      coords: {
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        altitude: pos.coords.altitude ?? undefined,
+        accuracy: pos.coords.accuracy,
+        altitudeAccuracy: pos.coords.altitudeAccuracy ?? undefined,
+        speed: pos.coords.speed ?? undefined,
+        heading: pos.coords.heading ?? undefined,
+        timestamp: pos.timestamp,
+      },
+      cached: false,
+    }
+  }
+
   export function requestBrowserPosition(geo: Geolocation, geoOptions: PositionOptions): Promise<LocationResult> {
     return new Promise((resolve, reject) => {
       geo.getCurrentPosition(
-        (pos) => resolve({
-          coords: {
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-            altitude: pos.coords.altitude ?? undefined,
-            accuracy: pos.coords.accuracy,
-            altitudeAccuracy: pos.coords.altitudeAccuracy ?? undefined,
-            speed: pos.coords.speed ?? undefined,
-            heading: pos.coords.heading ?? undefined,
-            timestamp: pos.timestamp,
-          },
-          cached: false,
-        }),
-        (err) => reject(new Error(err.message || "Location error")),
+        (pos) => resolve(toLocationResult(pos)),
+        (err) => {
+          const code = mapGeolocationErrorCode(err.code)
+          reject(Object.assign(new Error(err.message || "Location error"), { code }))
+        },
         geoOptions,
       )
     })
   }
+
+  /** @throws {never} */
+  export async function queryGeolocationPermission(): Promise<"granted" | "denied" | "prompt"> {
+    const host = hostObject()
+    const nav = isRecord(host.navigator) ? host.navigator : null
+    const perms = nav && isRecord(nav.permissions) ? nav.permissions : null
+    if (!perms || typeof perms.query !== "function") return "prompt"
+    try {
+      const result: unknown = await (perms.query as (desc: { name: string }) => Promise<unknown>)({ name: "geolocation" })
+      if (isRecord(result) && (result.state === "granted" || result.state === "denied" || result.state === "prompt")) {
+        return result.state
+      }
+    } catch {
+      return "prompt"
+    }
+    return "prompt"
+  }
+
+  /** @throws {never} */
+  export function errorCodeOf(error: unknown): string | undefined {
+    if (!isRecord(error)) return undefined
+    return typeof error.code === "string" ? error.code : undefined
+  }
 }
-import { browserGeolocation, requestBrowserPosition, throwLocationInputError } from node
+import {
+  browserGeolocation,
+  errorCodeOf,
+  isCapacitorNative,
+  mapGeolocationErrorCode,
+  queryGeolocationPermission,
+  requestBrowserPosition,
+  throwLocationInputError,
+  toLocationResult,
+} from node
 
 export function haversineDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const r = 6_371_000
@@ -141,6 +207,7 @@ export function haversineDistanceMeters(lat1: number, lon1: number, lat2: number
 
 export class LocationWeb implements LocationPlugin {
   private readonly watches = new Map<string, number>()
+  private readonly watchMachine = createLocationWatchHandle()
   private readonly locationListeners = new Set<(location: LocationResult) => void>()
   private readonly errorListeners = new Set<(error: LocationErrorEvent) => void>()
   private watchSeq = 0
@@ -170,7 +237,9 @@ export class LocationWeb implements LocationPlugin {
     return requestBrowserPosition(this.getGeo(), this.normalizeOptions(options))
   }
 
-  async watchPosition(options?: WatchLocationOptions): Promise<{ watchId: string }> {
+  async watchPosition(
+    options?: WatchLocationOptions & { readonly watchId?: string; readonly grant?: LocationGrant },
+  ): Promise<{ watchId: string }> {
     const minDistance = options?.minDistance
     const minInterval = options?.minInterval
     if (minDistance !== undefined && (!Number.isFinite(minDistance) || minDistance < 0)) {
@@ -181,11 +250,23 @@ export class LocationWeb implements LocationPlugin {
     }
     const geo = this.getGeo()
     const geoOptions = this.normalizeOptions(options)
+    const watchId = options?.watchId !== undefined ? options.watchId : `web-watch-${this.watchSeq + 1}`
+    const grant: LocationGrant = options?.grant !== undefined
+      ? options.grant
+      : (await this.checkPermissions()).location === "denied"
+        ? "NoLocation"
+        : "PreciseLocation"
+
+    const admitted = await this.watchMachine.dispatch({ type: "registerWatch", watchId, grant })
+    if (admitted !== "accepted") {
+      throwLocationInputError("Unable to register location watch")
+    }
     this.watchSeq += 1
-    const watchId = `web-watch-${this.watchSeq}`
+
     let lastDelivered: { readonly latitude: number; readonly longitude: number; readonly timestamp: number } | null = null
     const nativeId = geo.watchPosition(
       (pos) => {
+        if (!mayPublishWatch(this.watchMachine.state(), watchId, grant)) return
         if (lastDelivered !== null) {
           if (minInterval !== undefined && pos.timestamp - lastDelivered.timestamp < minInterval) return
           if (
@@ -198,27 +279,15 @@ export class LocationWeb implements LocationPlugin {
           longitude: pos.coords.longitude,
           timestamp: pos.timestamp,
         }
-        const result: LocationResult = {
-          coords: {
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-            accuracy: pos.coords.accuracy,
-            timestamp: pos.timestamp,
-          },
-          cached: false,
-        }
+        const result = toLocationResult(pos)
         for (const fn of this.locationListeners) fn(result)
       },
       (err) => {
-        const code: LocationErrorEvent["code"] =
-          err.code === 1
-            ? "PERMISSION_DENIED"
-            : err.code === 2
-              ? "POSITION_UNAVAILABLE"
-              : err.code === 3
-                ? "TIMEOUT"
-                : "UNKNOWN"
-        const event: LocationErrorEvent = { code, message: err.message || "Location watch error" }
+        if (!mayPublishWatch(this.watchMachine.state(), watchId, grant)) return
+        const event: LocationErrorEvent = {
+          code: mapGeolocationErrorCode(err.code),
+          message: err.message || "Location watch error",
+        }
         for (const fn of this.errorListeners) fn(event)
       },
       geoOptions,
@@ -227,22 +296,54 @@ export class LocationWeb implements LocationPlugin {
     return { watchId }
   }
 
+  async clearActiveWatch(watchId: string): Promise<boolean> {
+    const admitted = await this.watchMachine.dispatch({ type: "clearWatch", watchId })
+    if (admitted !== "accepted") return false
+    const nativeId = this.watches.get(watchId)
+    if (nativeId !== undefined) {
+      this.watches.delete(watchId)
+      const geo = this.geoOverride !== undefined ? this.geoOverride : browserGeolocation()
+      geo?.clearWatch(nativeId)
+    }
+    return true
+  }
+
   async clearWatch(options: { watchId: string }): Promise<void> {
     const id = typeof options?.watchId === "string" ? options.watchId.trim() : ""
     if (!id) throwLocationInputError("Missing watchId")
-    const nativeId = this.watches.get(id)
-    if (nativeId === undefined) return
-    this.watches.delete(id)
-    const geo = this.geoOverride !== undefined ? this.geoOverride : browserGeolocation()
-    geo?.clearWatch(nativeId)
+    const clearedByMachine = await this.clearActiveWatch(id)
+    if (!clearedByMachine) {
+      const nativeId = this.watches.get(id)
+      if (nativeId !== undefined) {
+        this.watches.delete(id)
+        const geo = this.geoOverride !== undefined ? this.geoOverride : browserGeolocation()
+        geo?.clearWatch(nativeId)
+      }
+    }
+  }
+
+  getWatchSpecState(): LocationWatch {
+    return this.watchMachine.state()
+  }
+
+  receiveWatchEvent(raw: unknown): Promise<"accepted" | "refused"> {
+    return this.watchMachine.receive(raw)
   }
 
   async checkPermissions(): Promise<LocationPermissionStatus> {
-    return { location: "prompt" }
+    return { location: await queryGeolocationPermission() }
   }
 
   async requestPermissions(): Promise<LocationPermissionStatus> {
-    return { location: "prompt" }
+    try {
+      await this.getCurrentPosition({ timeout: 5000 })
+      return { location: "granted" }
+    } catch (error) {
+      if (errorCodeOf(error) === "PERMISSION_DENIED") {
+        return { location: "denied" }
+      }
+      return { location: "prompt" }
+    }
   }
 
   addListener(eventName: "locationChange", listenerFunc: (location: LocationResult) => void): Promise<{ remove: () => Promise<void> }>
@@ -267,4 +368,25 @@ export class LocationWeb implements LocationPlugin {
   }
 }
 
-export const Location = locationPlugin()
+function createLocationBridge(): LocationPlugin {
+  let cachedWeb: LocationWeb | null = null
+  const resolveTarget = (): LocationPlugin => {
+    if (isCapacitorNative()) return locationPlugin()
+    if (!cachedWeb) cachedWeb = new LocationWeb()
+    return cachedWeb
+  }
+  return {
+    getCurrentPosition: (options) => resolveTarget().getCurrentPosition(options),
+    watchPosition: (options) => resolveTarget().watchPosition(options),
+    clearWatch: (options) => resolveTarget().clearWatch(options),
+    checkPermissions: () => resolveTarget().checkPermissions(),
+    requestPermissions: () => resolveTarget().requestPermissions(),
+    addListener: ((eventName: "locationChange" | "error", listenerFunc: ((location: LocationResult) => void) | ((error: LocationErrorEvent) => void)) =>
+      eventName === "locationChange"
+        ? resolveTarget().addListener("locationChange", listenerFunc as (location: LocationResult) => void)
+        : resolveTarget().addListener("error", listenerFunc as (error: LocationErrorEvent) => void)) as LocationPlugin["addListener"],
+    removeAllListeners: () => resolveTarget().removeAllListeners(),
+  }
+}
+
+export const Location: LocationPlugin = createLocationBridge()

@@ -1,10 +1,28 @@
 // spec/os/android/secureStore.md, "Story: Persist a value without losing a newer edit"
 import { assert, it } from "@effect/vitest"
 import { MalformedReply } from "../../src/bridges/bridge.vibe"
-import { secureStoreClient } from "../../src/bridges/secure-store.vibe"
+import { ElizaSecureStoreWeb, secureStoreClient, secureStorePlugin } from "../../src/bridges/secure-store.vibe"
 
 module android {
   import type { ElizaSecureStorePlugin, ElizaSecureStoreResult } from "../../src/bridges/definitions/secure-store.ts"
+
+  /** @throws {never} */
+  export function iosKeychainSlots(): ElizaSecureStorePlugin {
+    return {
+      get: async ({ key }) => (key === "" ? { ok: false, error: "invalid_input" } : { ok: false, error: "not_found" }),
+      set: async ({ key }) => (key === "" ? { ok: false, error: "invalid_input" } : { ok: true, outcome: "Written" }),
+      remove: async () => ({ ok: true, outcome: "Removed" }),
+      compareAndExchange: async () => ({ ok: true, outcome: "Written" }),
+      status: async () => ({
+        ok: true,
+        available: true,
+        backend: "apple_keychain",
+        accessibility: "after_first_unlock_this_device_only",
+        synchronized: false,
+        accessGroup: "app_only",
+      }),
+    }
+  }
 
   /** @throws {never} */
   export function androidSlots(slots: Map<string, string>, malformed: { reply: boolean }): ElizaSecureStorePlugin {
@@ -36,7 +54,7 @@ module android {
     }
   }
 }
-import { androidSlots } from android
+import { androidSlots, iosKeychainSlots } from android
 
 effect function failure(call: () => Promise<unknown>) {
   const { cause } = try flip(tryPromise(() => call()))
@@ -57,4 +75,17 @@ it.live("Persist a value without losing a newer edit (spec/os/android/secureStor
   malformed.reply = true
   assert.strictEqual(try failure(() => store.set({ key: "draft", value: "{}" })), "malformed set")
   assert.isFalse(slots.has("draft"))
+
+  const iosStore = secureStoreClient(iosKeychainSlots(), "IosSecureStore")
+  const iosStatus = try promise(() => iosStore.status())
+  assert.strictEqual(iosStatus.backend, "apple_keychain")
+  assert.strictEqual(iosStatus.accessibility, "after_first_unlock_this_device_only")
+  assert.deepStrictEqual(try promise(() => iosStore.get({ key: "" })), { ok: false, error: "invalid_input" })
+  assert.deepStrictEqual(try promise(() => iosStore.set({ key: "", value: "x" })), { ok: false, error: "invalid_input" })
+
+  const webFallback = secureStoreClient(secureStorePlugin("WebSecureStore"), "WebSecureStore")
+  const directWebStatus = try promise(() => new ElizaSecureStoreWeb().status())
+  assert.deepStrictEqual(try promise(() => webFallback.status()), directWebStatus)
+  assert.deepStrictEqual(try promise(() => webFallback.get({ key: "k" })), { ok: false, error: "unavailable" })
+  assert.deepStrictEqual(try promise(() => webFallback.compareAndExchange({ key: "k", expected: null, value: "v" })), { ok: false, error: "unavailable" })
 })

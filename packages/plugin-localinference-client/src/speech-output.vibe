@@ -47,20 +47,38 @@ export effect function cancelReply() {
   try Effect.ignore(output.send({ type: "cancelSpeech" }))
 }
 
+const BOOTSTRAP_REQUESTS: readonly BootstrapRequest[] = ["consent", "session", "socket"]
+
+export effect function startSpeechBootstrap(protocol: { readonly http1: boolean; readonly keepAlive: boolean }) {
+  const output = try SpeechOutputMachine
+  return try output.send({ type: "startBootstrap", http1: protocol.http1, keepAlive: protocol.keepAlive })
+}
+
+export effect function sendSpeechBootstrapStep<E, R>(send: (request: BootstrapRequest, connection: Connection) => void!E!R) {
+  const output = try SpeechOutputMachine
+  const before = (try output.get()).bootstrap
+  const sent = try output.send({ type: "sendBootstrapRequest" })
+  const request = BOOTSTRAP_REQUESTS[before.stage] ?? "socket"
+  const connection: Connection = sent.bootstrap.connections > before.connections ? "open" : "reuse"
+  try send(request, connection)
+  return try orDie(output.send({ type: "completeBootstrapRequest" }))
+}
+
+export effect function stopSpeechBootstrap() {
+  const output = try SpeechOutputMachine
+  return try output.send({ type: "stopBootstrap" })
+}
+
 export effect function bootstrapStreamedSpeech<E, R>(protocol: { readonly http1: boolean; readonly keepAlive: boolean }, send: (request: BootstrapRequest, connection: Connection) => void!E!R) {
   provide machine() {
     const output = try SpeechOutputMachine
-    try orDie(output.send({ type: "startBootstrap", http1: protocol.http1, keepAlive: protocol.keepAlive }))
-    const requests: readonly BootstrapRequest[] = ["consent", "session", "socket"]
+    try orDie(startSpeechBootstrap(protocol))
     const run = effect {
-      for (const request of requests) {
-        const before = (try output.get()).bootstrap.connections
-        const sent = try orDie(output.send({ type: "sendBootstrapRequest" }))
-        try send(request, sent.bootstrap.connections > before ? "open" : "reuse")
-        try orDie(output.send({ type: "completeBootstrapRequest" }))
+      for (let i = 0; i < BOOTSTRAP_REQUESTS.length; i += 1) {
+        try orDie(sendSpeechBootstrapStep(send))
       }
     }
-    try onExit(run, (exit) => Exit.isSuccess(exit) ? Effect.void : Effect.ignore(output.send({ type: "stopBootstrap" })))
+    try onExit(run, (exit) => Exit.isSuccess(exit) ? Effect.void : Effect.ignore(stopSpeechBootstrap()))
     return (try output.get()).bootstrap.connections
   }
 }

@@ -123,6 +123,16 @@ function validateInputs(args: {
   )
 }
 
+const TwilioReceiptSchema = Schema.Struct({
+  sid: Schema.optionalKey(Schema.Unknown),
+  message: Schema.optionalKey(Schema.Unknown),
+})
+
+function decodeTwilioReceipt(value: unknown): { readonly sid?: unknown; readonly message?: unknown } | undefined {
+  const decoded = Schema.decodeUnknownOption(TwilioReceiptSchema)(value)
+  return Option.isSome(decoded) ? decoded.value : undefined
+}
+
 async function sendTwilioRequest(args: {
   readonly credentials: TwilioCredentials
   readonly path: string
@@ -166,8 +176,8 @@ async function sendTwilioRequest(args: {
     }
     const { status, bodyJson } = executed.success.value
     const responseOk = status >= 200 && status < 300
-    const validObj = bodyJson._tag === "Success" && typeof bodyJson.success === "object" && bodyJson.success !== null && !Array.isArray(bodyJson.success)
-    if (responseOk && !validObj) {
+    const parsedReceipt = bodyJson._tag === "Success" ? decodeTwilioReceipt(bodyJson.success) : undefined
+    if (responseOk && parsedReceipt === undefined) {
       return {
         ok: false,
         status,
@@ -176,7 +186,7 @@ async function sendTwilioRequest(args: {
         deliveryUnknown: true,
       }
     }
-    const data = (validObj ? bodyJson.success : {}) as { readonly sid?: unknown; readonly message?: unknown }
+    const data = parsedReceipt ?? {}
     if (!responseOk) {
       const errorMsg = typeof data.message === "string" && data.message !== "" ? data.message : `HTTP ${status}`
       lastResult = {

@@ -43,6 +43,7 @@ import {
   OpenAIReasoningMcpCompatibility,
   convertJsonSchemaToActionParams,
   createMcpToolCompatibilitySync,
+  createNodeSchemaWorker,
   createSchemaWorkerHandle,
   detectModelProvider,
   evaluateSchemaWithWorkerLifecycle,
@@ -56,7 +57,9 @@ import {
   type McpSchemaCompatibilityPolicy,
   type ModelInfo,
   type ModelProvider,
+  type NodeSchemaWorkerHandle,
   type SchemaConstraints,
+  type SchemaWorkerEvaluationOptions,
   type SchemaWorkerMachineHandle,
 } from "./compatibility.vibe"
 import {
@@ -125,7 +128,7 @@ import {
   type McpRuntimeModelProjection,
   type McpSelectionValidation,
 } from "./protocol.vibe"
-import { McpService, buildMcpProviderData, validateMcpServerConfigSecurity } from "./service.vibe"
+import { McpService, buildMcpProviderData, validateMcpServerConfigSecurity, type McpServiceOptions } from "./service.vibe"
 import {
   BACKOFF_MULTIPLIER,
   DEFAULT_MAX_RETRIES,
@@ -181,7 +184,7 @@ export service McpConnectionPolicy {
   admit(server: McpServer): (McpConnection | undefined)!McpRefused
 }
 
-effect function withClient<A, E, R>(server: McpServer, run: (client: Client) => A!E!R) {
+effect function connectAdmittedClient(server: McpServer): { readonly client: Client; readonly transport: StreamableHTTPClientTransport | StdioClientTransport }!(McpRefused | McpUnavailable)!McpConnectionPolicy {
   const policy = try McpConnectionPolicy
   const connection = try policy.admit(server)
   if (connection === undefined || !connectionAllowed(server, true) || ((server.transport === "HttpTransport") !== (connection.kind === "http"))) {
@@ -196,15 +199,34 @@ effect function withClient<A, E, R>(server: McpServer, run: (client: Client) => 
     }),
     catch: () => new McpUnavailable({ serverId: server.serverId, operation: "create transport" }),
   })
-  return try ensuring(effect {
-    try tryPromise({
-      try: () => session.client.connect(session.transport),
-      catch: () => new McpUnavailable({ serverId: server.serverId, operation: "connect" }),
-    })
-    return try run(session.client)
-  }, effect {
-    tryPromise({ try: () => session.client.close(), catch: () => undefined }) catch () => undefined
+  try tryPromise({
+    try: () => session.client.connect(session.transport),
+    catch: () => new McpUnavailable({ serverId: server.serverId, operation: "connect" }),
   })
+  return session
+}
+
+effect function resolveSingleTool(server: McpServer, client: Client, toolName: string) {
+  const listed = try tryPromise({
+    try: () => client.listTools(),
+    catch: () => new McpUnavailable({ serverId: server.serverId, operation: "list tools" }),
+  })
+  const matches = listed.tools.filter((tool) => tool.name === toolName)
+  const tool = matches[0]
+  if (matches.length !== 1 || tool === undefined) {
+    throw new McpRefused({ serverId: server.serverId, reason: "unknown or ambiguous tool" })
+  }
+  return tool
+}
+
+effect function withClient<A, E, R>(server: McpServer, run: (client: Client) => A!E!R) {
+  const session = try connectAdmittedClient(server)
+  return try ensuring(
+    run(session.client),
+    effect {
+      tryPromise({ try: () => session.client.close(), catch: () => undefined }) catch () => undefined
+    },
+  )
 }
 
 export effect function listMcpTools(server: McpServer) {
@@ -213,15 +235,50 @@ export effect function listMcpTools(server: McpServer) {
   )
 }
 
+export interface McpToolInvocationSession {
+  readonly state: () => McpInvocation
+  readonly observeCandidate: (candidate: Readonly<Record<string, unknown>>) => Promise<"accepted" | "refused">
+  readonly authorizeAndCall: () => Promise<{ readonly outcome: "accepted"; readonly result: unknown } | { readonly outcome: "refused" }>
+  readonly receiveRaw: (raw: unknown) => Promise<"accepted" | "refused">
+  readonly close: () => Promise<void>
+}
+
+export effect function openMcpToolInvocationSession(server: McpServer, toolName: string): McpToolInvocationSession!(McpRefused | McpUnavailable)!McpConnectionPolicy {
+  const session = try connectAdmittedClient(server)
+  const tool = resolveSingleTool(server, session.client, toolName) catch effect (err) => {
+    tryPromise({ try: () => session.client.close(), catch: () => undefined }) catch () => undefined
+    throw err
+  }
+  const validate = try Effect.try({
+    try: () => new Ajv({ strict: true, allErrors: false }).compile(tool.inputSchema),
+    catch: () => new McpRefused({ serverId: server.serverId, reason: "unsupported tool input schema" }),
+  })
+  const handle = createMcpInvocationHandle()
+  let lastValidCandidate: Readonly<Record<string, unknown>> | undefined
+  return {
+    state: () => handle.state(),
+    observeCandidate: async (candidate) => {
+      const valid = Boolean(validate(candidate))
+      const res = await handle.dispatch({ type: "observeArguments", valid })
+      if (res === "accepted" && valid) lastValidCandidate = { ...candidate }
+      return res
+    },
+    authorizeAndCall: async () => {
+      const res = await handle.dispatch({ type: "authorizeInvocation" })
+      if (res === "refused") return { outcome: "refused" as const }
+      const called = await session.client.callTool({ name: toolName, arguments: { ...(lastValidCandidate ?? {}) } })
+      return { outcome: "accepted" as const, result: called }
+    },
+    receiveRaw: (raw) => handle.receive(raw),
+    close: async () => {
+      await session.client.close().catch(() => undefined)
+    },
+  }
+}
+
 export effect function callMcpTool(server: McpServer, toolName: string, argumentsToTry: readonly Readonly<Record<string, unknown>>[]) {
   return try withClient(server, effect (client) => {
-    const listed = try tryPromise({
-      try: () => client.listTools(),
-      catch: () => new McpUnavailable({ serverId: server.serverId, operation: "list tools" }),
-    })
-    const matches = listed.tools.filter((tool) => tool.name === toolName)
-    const tool = matches[0]
-    if (matches.length !== 1 || tool === undefined) throw new McpRefused({ serverId: server.serverId, reason: "unknown or ambiguous tool" })
+    const tool = try resolveSingleTool(server, client, toolName)
     const validate = try Effect.try({
       try: () => new Ajv({ strict: true, allErrors: false }).compile(tool.inputSchema),
       catch: () => new McpRefused({ serverId: server.serverId, reason: "unsupported tool input schema" }),
@@ -359,12 +416,14 @@ function parameterDescription(node: unknown): string {
 export function mcpToolParameters(inputSchema: SchemaNode): ActionParameter[] {
   const properties = isSchemaNode(inputSchema.properties) ? inputSchema.properties : {}
   const required = Array.isArray(inputSchema.required) ? inputSchema.required : []
-  return Object.entries(properties).map(([name, node]) => ({
-    name,
-    description: parameterDescription(node),
-    required: required.includes(name),
-    schema: parameterShape(node, 0),
-  }))
+  return Object.entries(properties)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, node]) => ({
+      name,
+      description: parameterDescription(node),
+      required: required.includes(name),
+      schema: parameterShape(node, 0),
+    }))
 }
 
 function actionName(serverId: string, toolName: string, taken: Set<string>): string {
@@ -389,6 +448,12 @@ effect function toolResult(server: McpServer, toolName: string, parameters: Read
   } catch (failure) => ({ success: false, error: failure instanceof McpRefused ? failure.reason : `The ${server.serverId} MCP server could not run ${toolName}.` }) satisfies ActionResult
 }
 
+function compressToolDescription(serverId: string, toolName: string, rawDescription?: string): string {
+  const fallback = `Call ${toolName} on MCP server ${serverId}.`
+  const cleaned = (rawDescription ?? fallback).replace(/\s+/g, " ").trim()
+  return cleaned.length <= 70 ? cleaned : `${cleaned.slice(0, 67).trimEnd()}...`
+}
+
 export effect function mcpToolActions(server: McpServer) {
   const policy = try McpConnectionPolicy
   const listed = try listMcpTools(server)
@@ -396,8 +461,16 @@ export effect function mcpToolActions(server: McpServer) {
   return listed.tools.map((tool): Action => ({
     name: actionName(server.serverId, tool.name, taken),
     description: tool.description ?? `Call ${tool.name} on the ${server.serverId} MCP server.`,
+    descriptionCompressed: compressToolDescription(server.serverId, tool.name, tool.description),
     contexts: ["connectors"],
     roleGate: { minRole: "ADMIN" },
+    toolSchemaStrict: true,
+    cacheStable: true,
+    summarize: (result) => {
+      if (!result) return `${tool.name} completed.`
+      if (result.text) return result.text.length > 200 ? `${result.text.slice(0, 197)}...` : result.text
+      return result.success ? `${tool.name} succeeded.` : `${tool.name} failed.`
+    },
     parameters: mcpToolParameters(tool.inputSchema),
     validate: async () => true,
     handler: (_runtime, _message, _state, options) => runPromise(effect {
@@ -428,7 +501,52 @@ function withMcpContext(action: Action): Action {
   }
 }
 
-export const mcpPlugin: Plugin = {
+function refinePromotedMcpActions(actions: readonly Action[]): Action[] {
+  return actions.map((action) => {
+    if (action.name === "MCP_CALL_TOOL") {
+      const params = (action.parameters ?? [])
+        .filter((param) => param.name !== "uri")
+        .sort((a, b) => a.name.localeCompare(b.name))
+      return {
+        ...action,
+        descriptionCompressed: "Call an external MCP server tool.",
+        parameters: params,
+      }
+    }
+    if (action.name === "MCP_READ_RESOURCE") {
+      const params = (action.parameters ?? [])
+        .filter((param) => param.name !== "toolName" && param.name !== "arguments")
+        .sort((a, b) => a.name.localeCompare(b.name))
+      return {
+        ...action,
+        descriptionCompressed: "Read an external MCP server resource by URI.",
+        parameters: params,
+      }
+    }
+    return action
+  })
+}
+
+export interface McpPluginRoute {
+  readonly method: "GET" | "POST" | "PUT" | "DELETE"
+  readonly path: string
+  readonly maxBodyBytes?: number
+  readonly handler: (ctx: McpRouteContext) => Promise<boolean>
+}
+
+const dispatchMcpRoute = async (ctx: McpRouteContext): Promise<boolean> => handleMcpRoutes(ctx)
+
+export const mcpRoutes: readonly McpPluginRoute[] = [
+  { method: "GET", path: "/api/mcp/marketplace/search", handler: dispatchMcpRoute },
+  { method: "GET", path: "/api/mcp/marketplace/details/{name}", handler: dispatchMcpRoute },
+  { method: "GET", path: "/api/mcp/config", handler: dispatchMcpRoute },
+  { method: "POST", path: "/api/mcp/config/server", maxBodyBytes: 262_144, handler: dispatchMcpRoute },
+  { method: "DELETE", path: "/api/mcp/config/server/{name}", handler: dispatchMcpRoute },
+  { method: "PUT", path: "/api/mcp/config", maxBodyBytes: 262_144, handler: dispatchMcpRoute },
+  { method: "GET", path: "/api/mcp/status", handler: dispatchMcpRoute },
+]
+
+export const mcpPlugin: Plugin & { readonly routes: readonly McpPluginRoute[] } = {
   name: "@elizaos/plugin-mcp",
   description: "Plugin for connecting to MCP (Model Context Protocol) servers",
   init: async (_config: Record<string, string>, _runtime: IAgentRuntime): Promise<void> => {
@@ -439,8 +557,9 @@ export const mcpPlugin: Plugin = {
     await svc?.stop()
   },
   services: [McpService],
-  actions: [...promoteSubactionsToActions(withMcpContext(mcpAction))],
+  actions: refinePromotedMcpActions(promoteSubactionsToActions(withMcpContext(mcpAction))),
   providers: [mcpProvider],
+  routes: mcpRoutes,
 }
 
 export const plugin: Plugin = mcpPlugin
@@ -488,6 +607,7 @@ export {
   convertJsonSchemaToActionParams,
   createMcpResourceSelectionFeedback,
   createMcpToolCompatibilitySync,
+  createNodeSchemaWorker,
   createSchemaWorkerHandle,
   describeMcpResources,
   detectMcpModelProvider,
@@ -566,6 +686,7 @@ export {
   type McpRuntimeModelProjection,
   type McpSchemaCompatibilityPolicy,
   type McpSelectionValidation,
+  type McpServiceOptions,
   type McpServerConfig,
   type McpServerInfo,
   type McpServerRecord,
@@ -576,9 +697,11 @@ export {
   type McpToolResult,
   type ModelInfo,
   type ModelProvider,
+  type NodeSchemaWorkerHandle,
   type PingConfig,
   type ResourceSelection,
   type SchemaConstraints,
+  type SchemaWorkerEvaluationOptions,
   type SchemaWorkerMachineHandle,
   type StdioMcpServerConfig,
   type ToolSelectionArgument,

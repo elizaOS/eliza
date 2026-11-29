@@ -5,6 +5,7 @@ import {
   accountStatus,
   accountStatusAction,
   createCloudApiKeyAction,
+  listCloudAgentsAction,
   parseApiKeyName,
 } from "./actions.vibe"
 import {
@@ -25,8 +26,11 @@ import {
   CloudAccountUnavailable,
   CloudApiFailure,
   CloudSttUnavailableError,
+  cloudJsonFetch,
+  cloudRawFetch,
   toCloudTokenUsage,
   unavailableResearchError,
+  type CloudRequestOptions,
 } from "./http.vibe"
 import {
   fetchTextToSpeech,
@@ -54,6 +58,7 @@ import {
   cloudAccountProvider,
   cloudStatusProvider,
   connectionProvider,
+  containerHealthProvider,
   creditBalanceProvider,
   fetchCreditBalance,
   getCachedAccountSnapshot,
@@ -64,6 +69,7 @@ import {
 import { elizaCloudRoutes, type CloudRouteRuntimeTarget } from "./routes.vibe"
 import {
   CLOUD_AUTH_SERVICE_TYPE,
+  CLOUD_CONTAINER_SERVICE_TYPE,
   CLOUD_GOOGLE_DELEGATION_SERVICE_TYPE,
   CLOUD_MANAGED_GATEWAY_RELAY_SERVICE_TYPE,
   CLOUD_MODEL_REGISTRY_SERVICE_TYPE,
@@ -74,6 +80,7 @@ import {
   normalizeCloudCatalogIdentifiers,
   type CloudCatalogModel,
   type CloudTextReadinessReport,
+  type CloudTrackedContainer,
   type ModelsByProvider,
 } from "./services.vibe"
 import {
@@ -114,11 +121,23 @@ const cloudModels = {
   [ModelType.RESEARCH]: handleResearch,
 } as const
 
+function isTruthyCloudFlag(value: string | undefined): boolean {
+  if (!value) return false
+  const normalized = value.trim().toLowerCase()
+  return normalized === "1" || normalized === "true" || normalized === "yes"
+}
+
 export const plugin: AgentPlugin = {
   name: "@elizaos/plugin-elizacloud",
   description: "Owner-scoped Eliza Cloud inference, media, voice, account status, API keys, delegation, relay, and billing routes.",
-  actions: [accountStatusAction, createCloudApiKeyAction],
-  providers: [connectionProvider, cloudStatusProvider, creditBalanceProvider, modelRegistryProvider, cloudAccountProvider],
+  autoEnable: {
+    envKeys: ["ELIZAOS_CLOUD_API_KEY", "ELIZAOS_CLOUD_ENABLED"],
+    shouldEnable: (env) =>
+      (typeof env.ELIZAOS_CLOUD_API_KEY === "string" && env.ELIZAOS_CLOUD_API_KEY.trim() !== "")
+      || isTruthyCloudFlag(env.ELIZAOS_CLOUD_ENABLED),
+  },
+  actions: [accountStatusAction, createCloudApiKeyAction, listCloudAgentsAction],
+  providers: [connectionProvider, cloudStatusProvider, creditBalanceProvider, modelRegistryProvider, cloudAccountProvider, containerHealthProvider],
   services: [CloudAuthService, CloudModelRegistryService, CloudGoogleDelegationService, CloudManagedGatewayRelayService],
   models: cloudModels,
   routes: elizaCloudRoutes(() => activeRuntime),
@@ -136,6 +155,7 @@ export default plugin
 
 export {
   CLOUD_AUTH_SERVICE_TYPE,
+  CLOUD_CONTAINER_SERVICE_TYPE,
   CLOUD_GOOGLE_DELEGATION_SERVICE_TYPE,
   CLOUD_MANAGED_GATEWAY_RELAY_SERVICE_TYPE,
   CLOUD_MODEL_REGISTRY_SERVICE_TYPE,
@@ -151,8 +171,11 @@ export {
   accountStatusAction,
   clearCloudVoiceCatalogCache,
   cloudAccountProvider,
+  cloudJsonFetch,
+  cloudRawFetch,
   cloudStatusProvider,
   connectionProvider,
+  containerHealthProvider,
   createCloudApiKeyAction,
   creditBalanceProvider,
   elizaCloudRoutes,
@@ -187,6 +210,7 @@ export {
   isCloudTtsAvailable,
   isOpenAiVoiceAlias,
   isSlotServedByCloud,
+  listCloudAgentsAction,
   modelRegistryProvider,
   normalizeCloudCatalogIdentifiers,
   parseApiKeyName,
@@ -199,8 +223,10 @@ export {
   unavailableResearchError,
   type CloudAccountSnapshot,
   type CloudCatalogModel,
+  type CloudRequestOptions,
   type CloudRouteRuntimeTarget,
   type CloudTextReadinessReport,
+  type CloudTrackedContainer,
   type CloudVoiceCatalogEntry,
   type ModelsByProvider,
 }

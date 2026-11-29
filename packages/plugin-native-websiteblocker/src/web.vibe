@@ -1,5 +1,16 @@
 // spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking"
 import { WebPlugin } from "@capacitor/core"
+import { Option } from "effect"
+import {
+  canExpireWebsiteSession,
+  canStartWebsiteSession,
+  canStopWebsiteSession,
+  expireWebsiteSession,
+  initial as initialSession,
+  startWebsiteSession,
+  stopWebsiteSession,
+  type WebsiteBlockSessionState,
+} from "../gen/nativeWebsiteblocker__session.effect.vibe"
 import type {
   StartWebsiteBlockOptions,
   StartWebsiteBlockResult,
@@ -12,6 +23,134 @@ import type {
 
 const HOSTNAME_RE = /^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:[A-Za-z]{2,63}|xn--[A-Za-z0-9-]{1,59})$/
 
+export interface WebsiteBlockerSession {
+  readonly state: () => WebsiteBlockSessionState
+  readonly start: (granted: boolean, domainCount: number, nowMs: number, deadlineMs: number) => boolean
+  readonly stop: () => boolean
+  readonly expire: (nowMs: number) => boolean
+}
+
+export function createWebsiteBlockerSession(): WebsiteBlockerSession {
+  let current: WebsiteBlockSessionState = initialSession
+  return {
+    state: () => current,
+    start(granted, domainCount, nowMs, deadlineMs) {
+      if (!canStartWebsiteSession(current, granted, domainCount, nowMs, deadlineMs)) return false
+      current = startWebsiteSession(current, granted, domainCount, nowMs, deadlineMs)
+      return true
+    },
+    stop() {
+      if (!canStopWebsiteSession(current)) return false
+      current = stopWebsiteSession(current)
+      return true
+    },
+    expire(nowMs) {
+      if (!canExpireWebsiteSession(current, nowMs)) return false
+      current = expireWebsiteSession(current, nowMs)
+      return true
+    },
+  }
+}
+
+const PermissionStatusSchema = Schema.Literals(["granted", "denied", "not-determined", "not-applicable"])
+const EngineSchema = Schema.Literals(["hosts-file", "vpn-dns", "network-extension", "content-blocker"])
+const SettingsTargetSchema = Schema.Literals(["vpn", "contentBlocker", "systemSettings", "runtime"])
+const ElevationMethodSchema = Schema.NullOr(
+  Schema.Literals(["osascript", "pkexec", "powershell-runas", "vpn-consent", "system-settings"]),
+)
+
+const WebsiteBlockerStatusSchema = Schema.Struct({
+  status: Schema.Literals(["active", "inactive", "unavailable"]),
+  available: Schema.Boolean,
+  active: Schema.Boolean,
+  hostsFilePath: Schema.NullOr(Schema.String),
+  endsAt: Schema.NullOr(Schema.String),
+  websites: Schema.mutable(Schema.Array(Schema.String)),
+  requestedWebsites: Schema.mutable(Schema.Array(Schema.String)),
+  blockedWebsites: Schema.mutable(Schema.Array(Schema.String)),
+  allowedWebsites: Schema.mutable(Schema.Array(Schema.String)),
+  matchMode: Schema.Literals(["exact", "subdomain"]),
+  canUnblockEarly: Schema.Boolean,
+  requiresElevation: Schema.Boolean,
+  engine: EngineSchema,
+  platform: Schema.String,
+  supportsElevationPrompt: Schema.Boolean,
+  elevationPromptMethod: ElevationMethodSchema,
+  permissionStatus: Schema.optionalKey(PermissionStatusSchema),
+  canRequest: Schema.optionalKey(Schema.Boolean),
+  canOpenSettings: Schema.optionalKey(Schema.Boolean),
+  settingsTarget: Schema.optionalKey(Schema.NullOr(SettingsTargetSchema)),
+  canRequestPermission: Schema.optionalKey(Schema.Boolean),
+  canOpenSystemSettings: Schema.optionalKey(Schema.Boolean),
+  reason: Schema.optionalKey(Schema.String),
+})
+
+const StartBlockResultSchema = Schema.Union([
+  Schema.Struct({
+    success: Schema.Literal(true),
+    endsAt: Schema.NullOr(Schema.String),
+    request: Schema.Struct({
+      websites: Schema.mutable(Schema.Array(Schema.String)),
+      durationMinutes: Schema.NullOr(Schema.Number),
+    }),
+  }),
+  Schema.Struct({
+    success: Schema.Literal(false),
+    error: Schema.String,
+    status: Schema.optionalKey(
+      Schema.Struct({
+        active: Schema.Boolean,
+        endsAt: Schema.NullOr(Schema.String),
+        websites: Schema.mutable(Schema.Array(Schema.String)),
+        requiresElevation: Schema.Boolean,
+      }),
+    ),
+  }),
+])
+
+const StopStatusSummarySchema = Schema.Struct({
+  active: Schema.Boolean,
+  endsAt: Schema.NullOr(Schema.String),
+  websites: Schema.mutable(Schema.Array(Schema.String)),
+  canUnblockEarly: Schema.Boolean,
+  requiresElevation: Schema.Boolean,
+})
+
+const StopBlockResultSchema = Schema.Union([
+  Schema.Struct({
+    success: Schema.Literal(true),
+    removed: Schema.Boolean,
+    status: StopStatusSummarySchema,
+  }),
+  Schema.Struct({
+    success: Schema.Literal(false),
+    error: Schema.String,
+    status: Schema.optionalKey(StopStatusSummarySchema),
+  }),
+])
+
+const RawPermissionReplySchema = Schema.Struct({
+  status: PermissionStatusSchema,
+  canRequest: Schema.Boolean,
+  canOpenSettings: Schema.optionalKey(Schema.Boolean),
+  settingsTarget: Schema.optionalKey(Schema.NullOr(SettingsTargetSchema)),
+  engine: Schema.optionalKey(EngineSchema),
+  reason: Schema.optionalKey(Schema.String),
+})
+
+const OpenSettingsReplySchema = Schema.Struct({
+  opened: Schema.optionalKey(Schema.Boolean),
+  target: Schema.optionalKey(SettingsTargetSchema),
+  actualTarget: Schema.optionalKey(SettingsTargetSchema),
+  reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+})
+
+const decodeStatus = Schema.decodeUnknownOption(WebsiteBlockerStatusSchema)
+const decodeStartBlockResult = Schema.decodeUnknownOption(StartBlockResultSchema)
+const decodeStopBlockResult = Schema.decodeUnknownOption(StopBlockResultSchema)
+const decodeRawPermission = Schema.decodeUnknownOption(RawPermissionReplySchema)
+const decodeOpenSettings = Schema.decodeUnknownOption(OpenSettingsReplySchema)
+
 module webBridge {
   interface ElizaWindow extends Window {
     __ELIZAOS_APP_BOOT_CONFIG__?: { apiBase?: string }
@@ -22,6 +161,7 @@ module webBridge {
     throw new Error(message)
   }
 
+  /** @throws {never} */
   export function parseHostnameUrl(raw: string): string | null {
     try {
       return new URL(raw).hostname
@@ -30,6 +170,7 @@ module webBridge {
     }
   }
 
+  /** @throws {never} */
   export function readConfiguredApiBase(): string | undefined {
     const win = (globalThis as { window?: ElizaWindow }).window
     if (!win) return undefined
@@ -37,6 +178,7 @@ module webBridge {
     return typeof base === "string" && base.trim().length > 0 ? base.replace(/\/+$/, "") : undefined
   }
 
+  /** @throws {never} */
   export function readApiToken(): string | undefined {
     const win = (globalThis as { window?: ElizaWindow }).window
     if (!win) return undefined
@@ -44,18 +186,20 @@ module webBridge {
     return typeof token === "string" && token.trim().length > 0 ? token.trim() : undefined
   }
 
+  /** @throws {never} */
   export function canReachWindowOrigin(): boolean {
     const win = (globalThis as { window?: Window }).window
     if (!win?.location) return false
     return win.location.protocol === "http:" || win.location.protocol === "https:"
   }
 
-  export async function fetchApiJson<T>(
+  export async function fetchApiUnknown(
     url: string,
     init?: RequestInit,
     resolveFailureBody?: boolean,
-  ): Promise<T> {
-    const response = await fetch(url, init)
+    fetcher: (input: string, init?: RequestInit) => Promise<Response> = fetch,
+  ): Promise<unknown> {
+    const response = await fetcher(url, init)
     if (!response.ok) {
       if (resolveFailureBody) {
         const body: unknown = await response.json().catch(() => null)
@@ -65,15 +209,23 @@ module webBridge {
           (body as { success?: unknown }).success === false &&
           typeof (body as { error?: unknown }).error === "string"
         ) {
-          return body as T
+          return body
         }
       }
       throw new Error(`Request failed (${response.status})`)
     }
-    return (await response.json()) as T
+    return (await response.json()) as unknown
   }
 }
-import { canReachWindowOrigin, fail, fetchApiJson, parseHostnameUrl, readApiToken, readConfiguredApiBase } from webBridge
+import { canReachWindowOrigin, fail, fetchApiUnknown, parseHostnameUrl, readApiToken, readConfiguredApiBase } from webBridge
+
+function decodeOrFail<A>(decoder: (value: unknown) => Option.Option<A>, raw: unknown, label: string): A {
+  const decoded = decoder(raw)
+  if (Option.isNone(decoded)) {
+    fail(`Malformed website blocker ${label} response`)
+  }
+  return decoded.value
+}
 
 export function normalizeWebsiteHostname(value: unknown): string | null {
   if (typeof value !== "string") return null
@@ -126,32 +278,40 @@ export function validateStartWebsiteBlockOptions(options: StartWebsiteBlockOptio
   return { websites, durationMinutes }
 }
 
-interface RawPermissionReply {
-  status: WebsiteBlockerPermissionResult["status"]
-  canRequest: boolean
-  canOpenSettings?: boolean
-  settingsTarget?: WebsiteBlockerPermissionResult["settingsTarget"]
-  engine?: WebsiteBlockerPermissionResult["engine"]
-  reason?: string
-}
-
-function normalizePermissionReply(permission: RawPermissionReply): WebsiteBlockerPermissionResult {
+function normalizePermissionReply(
+  permission: typeof RawPermissionReplySchema.Type,
+): WebsiteBlockerPermissionResult {
   return {
     status: permission.status,
     canRequest: permission.canRequest,
     canOpenSettings: permission.canOpenSettings ?? true,
     settingsTarget: permission.settingsTarget ?? "runtime",
     engine: permission.engine ?? "hosts-file",
-    reason: permission.reason,
+    ...(permission.reason !== undefined ? { reason: permission.reason } : {}),
   }
+}
+
+export interface WebsiteBlockerWebOptions {
+  readonly apiBase?: string
+  readonly fetcher?: (url: string, init?: RequestInit) => Promise<Response>
+  readonly now?: () => number
 }
 
 export class WebsiteBlockerWeb extends WebPlugin implements WebsiteBlockerPlugin {
   private readonly explicitBase: string | undefined
+  private readonly fetcher: ((url: string, init?: RequestInit) => Promise<Response>) | undefined
+  private readonly now: () => number
+  private readonly session = createWebsiteBlockerSession()
 
-  constructor(options?: { apiBase?: string }) {
+  constructor(options?: WebsiteBlockerWebOptions) {
     super()
     this.explicitBase = options?.apiBase?.replace(/\/+$/, "")
+    this.fetcher = options?.fetcher
+    this.now = options?.now ?? (() => Date.now())
+  }
+
+  getSessionState(): WebsiteBlockSessionState {
+    return this.session.state()
   }
 
   private apiBase(): string {
@@ -162,40 +322,91 @@ export class WebsiteBlockerWeb extends WebPlugin implements WebsiteBlockerPlugin
     return Boolean(this.explicitBase || readConfiguredApiBase() || canReachWindowOrigin())
   }
 
-  private async requestJson<T>(pathname: string, init?: RequestInit, resolveFailureBody?: boolean): Promise<T> {
+  private async requestDecoded<A>(
+    pathname: string,
+    decoder: (value: unknown) => Option.Option<A>,
+    label: string,
+    init?: RequestInit,
+    resolveFailureBody?: boolean,
+  ): Promise<A> {
     if (!this.canReachApi()) fail("Eliza API not available")
     const token = readApiToken()
     const headers: Record<string, string> = {
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     }
-    return await fetchApiJson<T>(`${this.apiBase()}${pathname}`, { ...init, headers }, resolveFailureBody)
+    const raw = await fetchApiUnknown(`${this.apiBase()}${pathname}`, { ...init, headers }, resolveFailureBody, this.fetcher)
+    return decodeOrFail(decoder, raw, label)
   }
 
   async getStatus(): Promise<WebsiteBlockerStatus> {
-    return await this.requestJson<WebsiteBlockerStatus>("/api/website-blocker")
+    this.session.expire(this.now())
+    return await this.requestDecoded("/api/website-blocker", decodeStatus, "status")
   }
 
-  async startBlock(options: StartWebsiteBlockOptions): Promise<StartWebsiteBlockResult> {
+  async startBlock(
+    options: StartWebsiteBlockOptions & { readonly deadlineMs?: number; readonly granted?: boolean },
+  ): Promise<StartWebsiteBlockResult> {
     const body = validateStartWebsiteBlockOptions(options)
-    return await this.requestJson<StartWebsiteBlockResult>(
+    const nowMs = this.now()
+    const granted = options.granted ?? true
+    const requestedDeadline =
+      options.deadlineMs !== undefined
+        ? options.deadlineMs
+        : body.durationMinutes !== null
+          ? nowMs + body.durationMinutes * 60_000
+          : 0
+    if (options.granted === false) {
+      return { success: false, error: "Website blocking permission denied" }
+    }
+    const result = await this.requestDecoded(
       "/api/website-blocker",
+      decodeStartBlockResult,
+      "startBlock",
       { method: "PUT", body: JSON.stringify(body) },
       true,
     )
+    if (result.success) {
+      const parsedEnd = result.endsAt ? Date.parse(result.endsAt) : Number.NaN
+      const deadlineMs =
+        options.deadlineMs !== undefined
+          ? options.deadlineMs
+          : Number.isFinite(parsedEnd) && parsedEnd > nowMs
+            ? parsedEnd
+            : requestedDeadline
+      this.session.start(granted, result.request.websites.length, nowMs, deadlineMs)
+    }
+    return result
   }
 
   async stopBlock(): Promise<StopWebsiteBlockResult> {
-    return await this.requestJson<StopWebsiteBlockResult>("/api/website-blocker", { method: "DELETE" }, true)
+    const result = await this.requestDecoded(
+      "/api/website-blocker",
+      decodeStopBlockResult,
+      "stopBlock",
+      { method: "DELETE" },
+      true,
+    )
+    if (result.success && this.session.state().active) {
+      this.session.stop()
+    }
+    return result
   }
 
   async checkPermissions(): Promise<WebsiteBlockerPermissionResult> {
-    return normalizePermissionReply(await this.requestJson<RawPermissionReply>("/api/permissions/website-blocking"))
+    return normalizePermissionReply(
+      await this.requestDecoded("/api/permissions/website-blocking", decodeRawPermission, "checkPermissions"),
+    )
   }
 
   async requestPermissions(): Promise<WebsiteBlockerPermissionResult> {
     return normalizePermissionReply(
-      await this.requestJson<RawPermissionReply>("/api/permissions/website-blocking/request", { method: "POST" }),
+      await this.requestDecoded(
+        "/api/permissions/website-blocking/request",
+        decodeRawPermission,
+        "requestPermissions",
+        { method: "POST" },
+      ),
     )
   }
 
@@ -208,8 +419,10 @@ export class WebsiteBlockerWeb extends WebPlugin implements WebsiteBlockerPlugin
         reason: "Eliza API not available.",
       }
     }
-    const result = await this.requestJson<Partial<WebsiteBlockerOpenSettingsResult>>(
+    const result = await this.requestDecoded(
       "/api/permissions/website-blocking/open-settings",
+      decodeOpenSettings,
+      "openSettings",
       { method: "POST" },
     )
     return {

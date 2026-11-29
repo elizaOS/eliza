@@ -21,9 +21,50 @@ import {
 } from "../src/index.vibe"
 
 module node {
+  import { once } from "node:events"
+  import { createServer } from "node:http"
   import { createWebSearchEdgePlugin, runWebSearchEdge } from "../src/index.vibe"
 
   export const ORIGINAL_FETCH = globalThis.fetch
+
+  /** @throws {never} */
+  export function fetchUrl(url: string, init?: RequestInit): Promise<Response> {
+    return ORIGINAL_FETCH(url, init)
+  }
+
+  /** @throws {never} */
+  export async function startLoopbackMcpServer(): Promise<{
+    url: string
+    close: () => Promise<void>
+  }> {
+    const server = createServer((req, res) => {
+      let body = ""
+      req.on("data", (chunk) => {
+        body += String(chunk)
+      })
+      req.on("end", () => {
+        const parsed = JSON.parse(body) as { params?: { name?: string; arguments?: { objective?: string } } }
+        const text = JSON.stringify({
+          results: [{ url: "https://loopback.example/doc", title: "Loopback Result", text: parsed.params?.arguments?.objective ?? "ok" }],
+        })
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { content: [{ type: "text", text }] },
+          }),
+        )
+      })
+    })
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening")
+    const address = server.address() as { port: number }
+    return {
+      url: `http://127.0.0.1:${address.port}/mcp`,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    }
+  }
 
   /** @throws {never} */
   export function setGlobalFetch(impl: typeof globalThis.fetch): void {
@@ -80,11 +121,13 @@ module node {
 
 import {
   checkFallbackOptInErrors,
+  fetchUrl,
   httpResponse,
   makeAbortError,
   mcpResponse,
   restoreGlobalFetch,
   setGlobalFetch,
+  startLoopbackMcpServer,
 } from node
 
 afterEach(() => {
@@ -378,6 +421,20 @@ describe("Authorized browser-first web search", () => {
     await expect(searchAuthorizedBrowser(invalidRt, "trains")).rejects.toMatchObject({
       code: "WEB_SEARCH_BROWSER_UNAVAILABLE",
     })
+    await expect(searchAuthorizedBrowser(disabledRt, "   ")).rejects.toMatchObject({
+      code: "WEB_SEARCH_BROWSER_UNAVAILABLE",
+    })
+
+    const loopback = await startLoopbackMcpServer()
+    try {
+      const live = await searchKeylessWeb("loopback query", {
+        fetchImpl: (_input, init) => fetchUrl(loopback.url, init),
+      })
+      expect(live?.provider).toBe("parallel")
+      expect(live?.text).toContain("https://loopback.example/doc")
+    } finally {
+      await loopback.close()
+    }
   })
 
   it("opens and reads authorized browser tab, unwraps Google redirects, and never replays after dispatch failure", async () => {

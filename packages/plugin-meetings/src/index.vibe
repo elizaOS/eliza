@@ -1,13 +1,18 @@
 // spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest"; spec/meetings/urlAndDisclosure.md, "Story: Enforce HTTPS provider matching, fail-closed transcript disclosure, and clean segment admission"
 import type { IAgentRuntime, Plugin } from "@elizaos/core"
-import { Machine, stored, type MeetingProvider, type TranscriptSegment } from "../gen/meetings.effect.vibe"
+import {
+  Machine,
+  stored,
+  type MeetingProvider,
+  type TranscriptSegment,
+} from "../gen/meetings.effect.vibe"
 import {
   activeMeetingsProvider,
   getMeetingTranscriptAction,
   joinMeetingAction,
   leaveMeetingAction,
   meetingsRoutes,
-  type MeetingsRouteDescriptor,
+  type MeetingsPluginRoute,
 } from "./actions.vibe"
 import { MeetingService, getMeetingService } from "./service.vibe"
 import { shouldEnableMeetings } from "./url-and-disclosure.vibe"
@@ -80,7 +85,7 @@ effect function meetingKey(ownerId: string, sessionKey: string) {
 }
 
 export type MeetingsPlugin = Plugin & {
-  readonly routes: readonly MeetingsRouteDescriptor[]
+  readonly routes: readonly MeetingsPluginRoute[]
   readonly dispose: (runtime: IAgentRuntime) => Promise<void>
 }
 

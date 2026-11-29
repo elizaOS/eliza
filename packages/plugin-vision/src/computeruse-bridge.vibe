@@ -1,0 +1,135 @@
+// spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"
+import {
+  getOcrWithCoordsService,
+  type OcrWithCoordsResult,
+  type OcrWithCoordsService,
+} from "./ocr.vibe"
+import {
+  buildSceneSetOfMarks,
+  renderSetOfMarksOverlay,
+  type DetectedObjectLike,
+  type OcrBlockLike,
+  type SetOfMarksOptions,
+  type SomMark,
+} from "./som.vibe"
+import { readPngDimensionsOrNull } from "./ocr.vibe"
+
+export interface CoordOcrInputLike {
+  readonly displayId: string
+  readonly sourceX: number
+  readonly sourceY: number
+  readonly pngBytes: Uint8Array
+}
+
+export interface CoordOcrProviderLike {
+  readonly name: string
+  describe(input: CoordOcrInputLike): Promise<OcrWithCoordsResult>
+}
+
+export type RegisterCoordOcrProvider = (provider: CoordOcrProviderLike | null) => void
+
+export const VISION_COORD_OCR_BRIDGE_NAME = "vision-coord-ocr-bridge"
+
+export function buildVisionCoordOcrBridge(
+  resolve: () => OcrWithCoordsService | null = getOcrWithCoordsService,
+): CoordOcrProviderLike {
+  return {
+    name: VISION_COORD_OCR_BRIDGE_NAME,
+    async describe(input: CoordOcrInputLike): Promise<OcrWithCoordsResult> {
+      const service = resolve()
+      if (!service) return { blocks: [] }
+      return service.describe({
+        displayId: input.displayId,
+        sourceX: input.sourceX,
+        sourceY: input.sourceY,
+        pngBytes: input.pngBytes,
+      })
+    },
+  }
+}
+
+export function wireComputerUseOcrBridge(
+  register: RegisterCoordOcrProvider,
+  resolve?: () => OcrWithCoordsService | null,
+): boolean {
+  register(buildVisionCoordOcrBridge(resolve))
+  return true
+}
+
+export interface SetOfMarksInputLike {
+  readonly displayId: string
+  readonly sourceX: number
+  readonly sourceY: number
+  readonly pngBytes: Uint8Array
+  readonly renderOverlay?: boolean
+}
+
+export interface SetOfMarksResultLike {
+  readonly marks: readonly SomMark[]
+  readonly overlayPng?: Uint8Array
+  readonly ocrError?: string
+}
+
+export interface SetOfMarksProviderLike {
+  readonly name: string
+  detect(input: SetOfMarksInputLike): Promise<SetOfMarksResultLike>
+}
+
+export type RegisterSetOfMarksProvider = (provider: SetOfMarksProviderLike | null) => void
+
+export const VISION_SOM_BRIDGE_NAME = "vision-set-of-marks-bridge"
+
+export function buildVisionSetOfMarksProvider(options?: {
+  readonly resolveOcr?: () => OcrWithCoordsService | null
+  readonly detectObjects?: (pngBytes: Uint8Array) => Promise<readonly DetectedObjectLike[]>
+  readonly somOptions?: SetOfMarksOptions
+}): SetOfMarksProviderLike {
+  const resolveOcr = options?.resolveOcr ?? getOcrWithCoordsService
+  return {
+    name: VISION_SOM_BRIDGE_NAME,
+    async detect(input: SetOfMarksInputLike): Promise<SetOfMarksResultLike> {
+      const detections = options?.detectObjects ? await options.detectObjects(input.pngBytes) : []
+      let ocrBlocks: OcrBlockLike[] = []
+      let ocrError: string | undefined
+      const ocrService = resolveOcr()
+      if (ocrService) {
+        try {
+          const ocrResult = await ocrService.describe({
+            displayId: input.displayId,
+            sourceX: input.sourceX,
+            sourceY: input.sourceY,
+            pngBytes: input.pngBytes,
+          })
+          ocrBlocks = ocrResult.blocks.map((block) => ({
+            text: block.text,
+            bbox: [block.bbox.x, block.bbox.y, block.bbox.width, block.bbox.height] as const,
+          }))
+        } catch (err) {
+          ocrError = err instanceof Error ? err.message : String(err)
+        }
+      }
+      const marks = buildSceneSetOfMarks(detections, ocrBlocks, options?.somOptions)
+      const dims = await readPngDimensionsOrNull(input.pngBytes)
+      const overlayPng =
+        input.renderOverlay && marks.length > 0
+          ? await renderSetOfMarksOverlay(input.pngBytes, marks, {
+              width: dims?.width ?? 1280,
+              height: dims?.height ?? 720,
+            })
+          : undefined
+      return {
+        marks,
+        ...(overlayPng ? { overlayPng } : {}),
+        ...(ocrError ? { ocrError } : {}),
+      }
+    },
+  }
+}
+
+export function wireComputerUseSetOfMarksBridge(
+  register: RegisterSetOfMarksProvider,
+  options?: Parameters<typeof buildVisionSetOfMarksProvider>[0],
+): boolean {
+  register(buildVisionSetOfMarksProvider(options))
+  return true
+}

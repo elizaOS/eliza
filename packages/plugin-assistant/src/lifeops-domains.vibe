@@ -1,8 +1,13 @@
 // spec/assistant/advancedMemory.md, "Memory consolidation and first-run onboarding preserve capacity and completion invariants"
-import { Service, type Action, type IAgentRuntime, type Provider } from "@elizaos/core"
+import { ModelType, Service, type Action, type IAgentRuntime, type Provider } from "@elizaos/core"
 import type { AgentPlugin } from "@elizaos/agent-host"
-import { MemoryFirstRunController } from "./advanced-memory.vibe"
-import { readActionParameters, summarizeAssistantResult } from "./autonomy.vibe"
+import {
+  ADVANCED_MEMORY_SERVICE_TYPE,
+  type AdvancedMemoryService,
+  MemoryFirstRunController,
+  factLexicalSimilarity,
+} from "./advanced-memory.vibe"
+import { ServicePersistence, readActionParameters, summarizeAssistantResult } from "./autonomy.vibe"
 
 type LocalRoute = NonNullable<AgentPlugin["routes"]>[number]
 
@@ -182,15 +187,132 @@ export function evaluateSafeArithmetic(expression: string): number | null {
   return pos === tokens.length && result !== null && Number.isFinite(result) ? result : null
 }
 
+interface PersistedFirstRunSnapshot {
+  readonly firstRunPhase: "OnboardingNotStarted" | "OnboardingCollecting" | "OnboardingCompleted" | "OnboardingSkipped"
+  readonly answeredQuestions: number
+  readonly totalQuestions: number
+  readonly answers: ReadonlyArray<readonly [string, string]>
+}
+
+interface PersistedActivitySnapshot {
+  readonly samples: ReadonlyArray<{ hour: number; app: string; active: boolean; timestamp: number }>
+}
+
+interface PersistedFoodSnapshot {
+  readonly plans: readonly MealPlanItem[]
+  readonly groceries: readonly string[]
+  readonly seq: number
+}
+
+interface PersistedFamilySnapshot {
+  readonly requests: readonly FamilyRequestItem[]
+  readonly seq: number
+}
+
+const decodeFirstRunSnapshot = Schema.decodeUnknownOption(
+  Schema.Struct({
+    firstRunPhase: Schema.Literals([
+      "OnboardingNotStarted",
+      "OnboardingCollecting",
+      "OnboardingCompleted",
+      "OnboardingSkipped",
+    ]),
+    answeredQuestions: Schema.Int,
+    totalQuestions: Schema.Int,
+    answers: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
+  }),
+)
+
+const decodeActivitySnapshot = Schema.decodeUnknownOption(
+  Schema.Struct({
+    samples: Schema.Array(
+      Schema.Struct({
+        hour: Schema.Int,
+        app: Schema.String,
+        active: Schema.Boolean,
+        timestamp: Schema.Number,
+      }),
+    ),
+  }),
+)
+
+const decodeFoodSnapshot = Schema.decodeUnknownOption(
+  Schema.Struct({
+    plans: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        day: Schema.String,
+        meal: Schema.String,
+        ingredients: Schema.Array(Schema.String),
+      }),
+    ),
+    groceries: Schema.Array(Schema.String),
+    seq: Schema.Int,
+  }),
+)
+
+const decodeFamilySnapshot = Schema.decodeUnknownOption(
+  Schema.Struct({
+    requests: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        member: Schema.String,
+        summary: Schema.String,
+        status: Schema.Literals(["pending", "approved", "declined"]),
+        createdAt: Schema.Number,
+      }),
+    ),
+    seq: Schema.Int,
+  }),
+)
+
 export class FirstRunService extends Service {
   static override serviceType: string = FIRST_RUN_SERVICE_TYPE
   override capabilityDescription = "Tracks owner first-run onboarding questions and defaults."
 
-  private readonly controller = new MemoryFirstRunController()
+  private readonly controller: MemoryFirstRunController
+  private readonly persistence: ServicePersistence<PersistedFirstRunSnapshot>
   private readonly answers = new Map<string, string>()
 
-  static override start(runtime: IAgentRuntime): Promise<FirstRunService> {
-    return Promise.resolve(new FirstRunService(runtime))
+  constructor(runtime?: IAgentRuntime, controller?: MemoryFirstRunController) {
+    super(runtime)
+    const shared =
+      controller ??
+      runtime?.getService<AdvancedMemoryService>(ADVANCED_MEMORY_SERVICE_TYPE)?.getController() ??
+      new MemoryFirstRunController()
+    this.controller = shared
+    this.persistence = new ServicePersistence(runtime, "first-run")
+  }
+
+  static override async start(runtime: IAgentRuntime): Promise<FirstRunService> {
+    const service = new FirstRunService(runtime)
+    const raw = await service.persistence.load()
+    const parsed = decodeFirstRunSnapshot(raw)
+    if (Option.isSome(parsed)) {
+      service.controller.restoreFirstRun({
+        firstRunPhase: parsed.value.firstRunPhase,
+        answeredQuestions: parsed.value.answeredQuestions,
+        totalQuestions: parsed.value.totalQuestions,
+      })
+      for (const [k, v] of parsed.value.answers) {
+        service.answers.set(k, v)
+      }
+    }
+    return service
+  }
+
+  private persist(): void {
+    const st = this.controller.getState()
+    this.persistence.save({
+      firstRunPhase: st.firstRunPhase,
+      answeredQuestions: st.answeredQuestions,
+      totalQuestions: st.totalQuestions,
+      answers: [...this.answers.entries()],
+    })
+  }
+
+  getController(): MemoryFirstRunController {
+    return this.controller
   }
 
   getState() {
@@ -204,26 +326,33 @@ export class FirstRunService extends Service {
   }
 
   begin(): boolean {
-    return this.controller.startFirstRun()
+    if (!this.controller.startFirstRun()) return false
+    this.persist()
+    return true
   }
 
   recordAnswer(questionKey: string, answer: string): boolean {
     if (!questionKey.trim() || !answer.trim()) return false
     if (!this.controller.answerFirstRunQuestion()) return false
     this.answers.set(questionKey.trim(), answer.trim())
+    this.persist()
     return true
   }
 
   complete(): boolean {
-    return this.controller.completeFirstRun()
+    if (!this.controller.completeFirstRun()) return false
+    this.persist()
+    return true
   }
 
   skip(): boolean {
-    return this.controller.skipFirstRun()
+    if (!this.controller.skipFirstRun()) return false
+    this.persist()
+    return true
   }
 
-  override stop(): Promise<void> {
-    return Promise.resolve()
+  override async stop(): Promise<void> {
+    await this.persistence.flush()
   }
 }
 
@@ -232,10 +361,22 @@ export class ActivityTrackerService extends Service {
   override capabilityDescription =
     "Learns owner active/quiet windows and redacts sensitive window titles."
 
+  private readonly persistence: ServicePersistence<PersistedActivitySnapshot>
   private readonly samples: Array<{ hour: number; app: string; active: boolean; timestamp: number }> = []
 
-  static override start(runtime: IAgentRuntime): Promise<ActivityTrackerService> {
-    return Promise.resolve(new ActivityTrackerService(runtime))
+  constructor(runtime?: IAgentRuntime) {
+    super(runtime)
+    this.persistence = new ServicePersistence(runtime, "activity-profile")
+  }
+
+  static override async start(runtime: IAgentRuntime): Promise<ActivityTrackerService> {
+    const service = new ActivityTrackerService(runtime)
+    const raw = await service.persistence.load()
+    const parsed = decodeActivitySnapshot(raw)
+    if (Option.isSome(parsed)) {
+      service.samples.push(...parsed.value.samples.slice(-500))
+    }
+    return service
   }
 
   recordSample(input: { hour: number; app: string; active: boolean }): void {
@@ -247,6 +388,7 @@ export class ActivityTrackerService extends Service {
       timestamp: Date.now(),
     })
     if (this.samples.length > 500) this.samples.splice(0, this.samples.length - 500)
+    this.persistence.save({ samples: [...this.samples] })
   }
 
   getProfile(): { activeHours: number[]; sampleCount: number } {
@@ -260,8 +402,8 @@ export class ActivityTrackerService extends Service {
     return { activeHours, sampleCount: this.samples.length }
   }
 
-  override stop(): Promise<void> {
-    return Promise.resolve()
+  override async stop(): Promise<void> {
+    await this.persistence.flush()
   }
 }
 
@@ -276,12 +418,28 @@ export class FoodDomainService extends Service {
   static override serviceType: string = FOOD_DOMAIN_SERVICE_TYPE
   override capabilityDescription = "Manages household meal plans and grocery shopping lists."
 
+  private readonly persistence: ServicePersistence<PersistedFoodSnapshot>
   private readonly plans: MealPlanItem[] = []
   private readonly groceries = new Set<string>()
   private seq = 0
 
-  static override start(runtime: IAgentRuntime): Promise<FoodDomainService> {
-    return Promise.resolve(new FoodDomainService(runtime))
+  constructor(runtime?: IAgentRuntime) {
+    super(runtime)
+    this.persistence = new ServicePersistence(runtime, "food-domain")
+  }
+
+  static override async start(runtime: IAgentRuntime): Promise<FoodDomainService> {
+    const service = new FoodDomainService(runtime)
+    const raw = await service.persistence.load()
+    const parsed = decodeFoodSnapshot(raw)
+    if (Option.isSome(parsed)) {
+      service.plans.push(
+        ...parsed.value.plans.map((p) => ({ ...p, ingredients: [...p.ingredients] })),
+      )
+      for (const g of parsed.value.groceries) service.groceries.add(g)
+      service.seq = parsed.value.seq
+    }
+    return service
   }
 
   addMealPlan(day: string, meal: string, ingredients: readonly string[] = []): MealPlanItem {
@@ -293,6 +451,11 @@ export class FoodDomainService extends Service {
     }
     this.plans.push(item)
     for (const ing of item.ingredients) this.groceries.add(ing)
+    this.persistence.save({
+      plans: this.plans.map((p) => ({ ...p, ingredients: [...p.ingredients] })),
+      groceries: [...this.groceries],
+      seq: this.seq,
+    })
     return item
   }
 
@@ -304,8 +467,8 @@ export class FoodDomainService extends Service {
     return [...this.groceries]
   }
 
-  override stop(): Promise<void> {
-    return Promise.resolve()
+  override async stop(): Promise<void> {
+    await this.persistence.flush()
   }
 }
 
@@ -321,11 +484,28 @@ export class FamilyCoordinationService extends Service {
   static override serviceType: string = FAMILY_COORDINATION_SERVICE_TYPE
   override capabilityDescription = "Coordinates household members, intake requests, and approval decisions."
 
+  private readonly persistence: ServicePersistence<PersistedFamilySnapshot>
   private readonly requests: FamilyRequestItem[] = []
   private seq = 0
 
-  static override start(runtime: IAgentRuntime): Promise<FamilyCoordinationService> {
-    return Promise.resolve(new FamilyCoordinationService(runtime))
+  constructor(runtime?: IAgentRuntime) {
+    super(runtime)
+    this.persistence = new ServicePersistence(runtime, "family-coordination")
+  }
+
+  static override async start(runtime: IAgentRuntime): Promise<FamilyCoordinationService> {
+    const service = new FamilyCoordinationService(runtime)
+    const raw = await service.persistence.load()
+    const parsed = decodeFamilySnapshot(raw)
+    if (Option.isSome(parsed)) {
+      service.requests.push(...parsed.value.requests)
+      service.seq = parsed.value.seq
+    }
+    return service
+  }
+
+  private persist(): void {
+    this.persistence.save({ requests: [...this.requests], seq: this.seq })
   }
 
   submitRequest(member: string, summary: string): FamilyRequestItem {
@@ -337,6 +517,7 @@ export class FamilyCoordinationService extends Service {
       createdAt: Date.now(),
     }
     this.requests.push(item)
+    this.persist()
     return item
   }
 
@@ -344,6 +525,7 @@ export class FamilyCoordinationService extends Service {
     const found = this.requests.find((r) => r.id === id)
     if (!found) return null
     found.status = status
+    this.persist()
     return found
   }
 
@@ -351,8 +533,8 @@ export class FamilyCoordinationService extends Service {
     return [...this.requests]
   }
 
-  override stop(): Promise<void> {
-    return Promise.resolve()
+  override async stop(): Promise<void> {
+    await this.persistence.flush()
   }
 }
 
@@ -362,6 +544,7 @@ export const firstRunProvider: Provider = {
   descriptionCompressed: "Owner first-run onboarding phase and answer count.",
   dynamic: true,
   cacheStable: false,
+  cacheScope: "turn",
   get: (runtime) => {
     const svc = runtime.getService<FirstRunService>(FIRST_RUN_SERVICE_TYPE)
     if (!svc) return Promise.resolve({ text: "", data: { available: false } })
@@ -466,6 +649,23 @@ export const familyWorkflowsAction: Action = {
   },
 }
 
+function scoreOptionAgainstCriteria(option: string, criteria: string): number {
+  if (!criteria.trim()) return 0
+  const optLower = option.toLowerCase()
+  const critLower = criteria.toLowerCase()
+  const directBonus = critLower.includes(optLower) || optLower.includes(critLower) ? 1 : 0
+  const tokens = critLower
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 2)
+  let tokenMatches = 0
+  for (const tok of tokens) {
+    if (optLower.includes(tok)) tokenMatches += 1
+  }
+  const tokenRatio = tokens.length > 0 ? tokenMatches / tokens.length : 0
+  return Math.round((directBonus + tokenRatio + factLexicalSimilarity(option, criteria)) * 1000) / 1000
+}
+
 export const assistantUtilityAction: Action = {
   name: "ASSISTANT_UTILITY",
   similes: ["CALCULATE", "CHOICE", "NOTIFY", "RESOLVE_REFERENT", "RESOLVE_REQUEST"],
@@ -476,6 +676,7 @@ export const assistantUtilityAction: Action = {
   cacheStable: true,
   roleGate: { minRole: "OWNER" },
   parameters: [
+    { name: "criteria", description: "Selection criteria or preferences for choose.", schema: { type: "string" } },
     { name: "expression", description: "Arithmetic expression to evaluate.", schema: { type: "string" } },
     { name: "op", description: "Utility operation.", required: true, schema: { type: "string", enum: ["calculate", "choose", "classify_email", "list_packs"] } },
     { name: "options", description: "Candidate options for choose.", schema: { type: "array", items: { type: "string" } } },
@@ -483,37 +684,79 @@ export const assistantUtilityAction: Action = {
   ],
   summarize: (result) => summarizeAssistantResult(result, "Utility completed."),
   validate: () => Promise.resolve(true),
-  handler: (_runtime, _message, _state, options) => {
+  handler: async (runtime, message, _state, options) => {
     const params = readActionParameters(options)
     const op = typeof params.op === "string" ? params.op : "list_packs"
     if (op === "calculate") {
       const expr = typeof params.expression === "string" ? params.expression : ""
       const value = evaluateSafeArithmetic(expr)
-      return Promise.resolve({
+      return {
         success: value !== null,
         text: value !== null ? `${expr} = ${value}` : "Invalid arithmetic expression.",
         data: { value },
-      })
+      }
     }
     if (op === "choose") {
       const list = Array.isArray(params.options)
         ? params.options.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
         : []
-      if (list.length === 0) return Promise.resolve({ success: false, text: "Provide at least one option." })
-      const picked = list[0]
-      return Promise.resolve({ success: true, text: `Selected: ${picked}`, data: { selected: picked, options: list } })
+      if (list.length === 0) return { success: false, text: "Provide at least one option." }
+      const criteria =
+        typeof params.criteria === "string" && params.criteria.trim().length > 0
+          ? params.criteria.trim()
+          : typeof message.content.text === "string"
+            ? message.content.text.trim()
+            : ""
+      const scored = list.map((option) => ({
+        option,
+        score: scoreOptionAgainstCriteria(option, criteria),
+      }))
+      let picked = [...scored].sort((a, b) => b.score - a.score)[0]!.option
+      let rationale = criteria
+        ? `Highest criteria match for "${criteria}".`
+        : "Selected best available option."
+      if (list.length > 1 && typeof runtime.useModel === "function") {
+        try {
+          const prompt = [
+            "Pick the single best option from the list given the criteria. Reply with the exact option text on line 1, and a 1-sentence rationale on line 2.",
+            criteria ? `Criteria: ${criteria}` : "",
+            `Options: ${list.map((o, i) => `${i + 1}. ${o}`).join(" | ")}`,
+          ]
+            .filter(Boolean)
+            .join("\n")
+          const raw = await runtime.useModel(ModelType.TEXT_SMALL, { prompt })
+          if (typeof raw === "string" && raw.trim().length > 0) {
+            const lines = raw.trim().split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+            const firstLine = lines[0]?.toLowerCase() ?? ""
+            const matched = list.find(
+              (o) => firstLine === o.toLowerCase() || firstLine.includes(o.toLowerCase()),
+            )
+            if (matched) {
+              picked = matched
+              if (lines[1]) rationale = lines[1]
+            }
+          }
+        } catch {
+          rationale = criteria ? `Highest criteria match for "${criteria}".` : rationale
+        }
+      }
+      return {
+        success: true,
+        text: `Selected: ${picked} (${rationale})`,
+        data: { selected: picked, rationale, scores: scored, options: list },
+      }
     }
     if (op === "classify_email") {
       const subject = typeof params.subject === "string" ? params.subject : ""
       const result = classifyEmail({ subject })
-      return Promise.resolve({ success: true, text: `Classified as ${result.category} (${result.confidence}).`, data: { classification: result } })
+      return { success: true, text: `Classified as ${result.category} (${result.confidence}).`, data: { classification: result } }
     }
     const packs = listDefaultPacks()
-    return Promise.resolve({
+    return {
       success: true,
       text: `${packs.length} default packs available.`,
       data: { packs },
-    })
+    }
   },
 }
 

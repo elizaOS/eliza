@@ -202,12 +202,11 @@ async function ensureInfra(): Promise<string> {
         }
         const key = decodeURIComponent(sdkMatch[2] ?? "");
         const slot = slotOf(key);
-        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
-          stream?: boolean;
-          output_config?: { format?: unknown };
-        };
-        const transport: Exclude<AnthropicTransport, "RefuseAnthropic"> = body.stream === true ? "SdkStream" : "SdkWhole";
-        const expectsObject = body.output_config?.format !== undefined;
+        const parsedBody: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const streamFlag = typeof parsedBody === "object" && parsedBody !== null && "stream" in parsedBody && parsedBody.stream === true;
+        const outputConfig = typeof parsedBody === "object" && parsedBody !== null && "output_config" in parsedBody ? parsedBody.output_config : undefined;
+        const transport: Exclude<AnthropicTransport, "RefuseAnthropic"> = streamFlag ? "SdkStream" : "SdkWhole";
+        const expectsObject = typeof outputConfig === "object" && outputConfig !== null && "format" in outputConfig && outputConfig.format !== undefined;
         const decision = Promise.withResolvers<FinishDecision>();
         const paused: PausedRequest = { transport, expectsObject, decision };
         slot.paused = paused;
@@ -272,19 +271,25 @@ async function ensureInfra(): Promise<string> {
 
   cliDir = mkdtempSync(join(tmpdir(), "anthropic-cli-driver-"));
   const shimPath = join(cliDir, "claude");
-  const shimSource = `#!/usr/bin/env node
-const args = process.argv.slice(2);
-const streaming = args.includes("stream-json");
-const prompt = args[args.length - 1] ?? "";
-const match = /^epoch:(\\d+):key:([^\\s]+)$/.exec(prompt.trim());
-const epoch = match ? match[1] : "0";
-const key = match ? match[2] : "a";
-const url = "${baseUrl}/epoch/" + epoch + "/cli/" + encodeURIComponent(key) + "/" + (streaming ? "stream" : "whole");
-fetch(url).then(async (res) => {
-  const text = await res.text();
-  process.stdout.write(text);
-  process.exit(0);
-}).catch(() => process.exit(1));
+  const shimSource = `#!/bin/sh
+mode="whole"
+last=""
+for arg in "$@"; do
+  if [ "$arg" = "--version" ]; then
+    echo "claude 1.0.0"
+    exit 0
+  fi
+  if [ "$arg" = "stream-json" ]; then
+    mode="stream"
+  fi
+  last="$arg"
+done
+rest="\${last#epoch:}"
+epoch="\${rest%%:key:*}"
+key="\${rest#*:key:}"
+if [ "$epoch" = "$last" ] || [ -z "$epoch" ]; then epoch="0"; fi
+if [ "$key" = "$rest" ] || [ -z "$key" ]; then key="a"; fi
+exec /usr/bin/curl -sS "${baseUrl}/epoch/\${epoch}/cli/\${key}/\${mode}"
 `;
   writeFileSync(shimPath, shimSource, "utf8");
   chmodSync(shimPath, 0o755);
@@ -453,8 +458,30 @@ export const driver: Driver & AsyncDisposable = {
     }
 
     if (event.type === "cancelAnthropic") {
-      if (slot.state.phase !== "AnthropicRunning") return "refused";
-      await cleanupSlot(slot);
+      if (slot.state.phase !== "AnthropicRunning" || !slot.controller || !slot.pendingRun) return "refused";
+      const controller = slot.controller;
+      const paused = slot.paused;
+      const pending = slot.pendingRun;
+      slot.controller = undefined;
+      slot.paused = undefined;
+      slot.nextPaused = undefined;
+      slot.pendingRun = undefined;
+      controller.abort(new Error("cancelled"));
+      paused?.decision.resolve({ kind: "abort" });
+      const err = await pending.then(
+        async (value) => {
+          try {
+            await drainResult(value);
+            return undefined;
+          } catch (cause: unknown) {
+            return cause;
+          }
+        },
+        (cause: unknown) => cause,
+      );
+      if (err === undefined) {
+        throw new Error("expected cancelled Anthropic request to reject");
+      }
       slot.state = { ...slot.state, phase: "AnthropicCancelled" };
       return "accepted";
     }
@@ -487,4 +514,4 @@ export const driver: Driver & AsyncDisposable = {
   },
 };
 
-export const options: Options = { keys: ["a", "b"], walks: 20, steps: 20 };
+export const options: Options = { keys: ["a", "b"], steps: 20 };

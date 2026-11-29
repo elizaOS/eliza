@@ -1,5 +1,6 @@
 // spec/nativeTalkmode/index.md, "Story: Converse by voice without audio from a retired session playing or recording"; spec/nativeTalkmode/audioPolicy.md, "Story: Keep voice capture active and TTS progressing under output mute"
 import type { PluginListenerHandle } from "@capacitor/core"
+import type { TalkAudioPolicyState } from "../gen/nativeTalkmode__audioPolicy.effect.vibe"
 import type {
   AudioFrameOptions,
   AudioFrameResult,
@@ -18,67 +19,352 @@ import type {
   TalkModeStateEvent,
   TalkModeTranscriptEvent,
 } from "./native-contract.vibe"
-import { createTalkModeAudioState, reduceTalkModeAudioPolicy, type TalkModeAudioState } from "./volume-mute-policy.vibe"
+import {
+  createTalkAudioPolicyHandle,
+  normalizeOutputVolume,
+  toTalkModeAudioState,
+  type TalkModeAudioState,
+} from "./volume-mute-policy.vibe"
 
-type TalkListenerMap = {
-  stateChange: Set<(event: TalkModeStateEvent) => void>
-  transcript: Set<(event: TalkModeTranscriptEvent) => void>
-  speaking: Set<(event: TTSSpeakingEvent) => void>
-  speakComplete: Set<(event: TTSCompleteEvent) => void>
-  error: Set<(event: TalkModeErrorEvent) => void>
-  playbackStart: Set<(event: TalkModePlaybackStartEvent) => void>
-  playbackFrame: Set<(event: TalkModePlaybackFrameEvent) => void>
-  audioFrame: Set<(event: TalkModeAudioFrameEvent) => void>
+module node {
+  export interface SpeechRecognitionResultLike {
+    readonly isFinal?: boolean
+    readonly length: number
+    readonly [index: number]: { readonly transcript?: string; readonly confidence?: number } | undefined
+  }
+
+  export interface SpeechRecognitionEventLike {
+    readonly resultIndex?: number
+    readonly results: {
+      readonly length: number
+      readonly [index: number]: SpeechRecognitionResultLike | undefined
+    }
+  }
+
+  export interface SpeechRecognitionLike {
+    continuous: boolean
+    interimResults: boolean
+    lang: string
+    onresult: ((event: SpeechRecognitionEventLike) => void) | null
+    onerror: ((event: { readonly error?: string; readonly message?: string }) => void) | null
+    onend: (() => void) | null
+    start(): void
+    stop(): void
+  }
+
+  export type SpeechRecognitionCtorLike = new () => SpeechRecognitionLike
+
+  export interface SpeechUtteranceLike {
+    text: string
+    lang: string
+    rate: number
+    volume: number
+    onstart: (() => void) | null
+    onend: (() => void) | null
+    onerror: ((event?: { readonly error?: string }) => void) | null
+  }
+
+  export interface SpeechSynthesisLike {
+    readonly speaking?: boolean
+    speak(utterance: SpeechUtteranceLike): void
+    cancel(): void
+  }
+
+  function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+    return typeof value === "object" && value !== null
+  }
+
+  function hostObject(): Readonly<Record<string, unknown>> {
+    return globalThis as unknown as Readonly<Record<string, unknown>>
+  }
+
+  /** @throws {never} */
+  export function detectSpeechRecognition(): SpeechRecognitionCtorLike | null {
+    const host = hostObject()
+    const win = isRecord(host.window) ? host.window : host
+    const standard = win.SpeechRecognition
+    if (typeof standard === "function") return standard as SpeechRecognitionCtorLike
+    const webkit = win.webkitSpeechRecognition
+    if (typeof webkit === "function") return webkit as SpeechRecognitionCtorLike
+    return null
+  }
+
+  /** @throws {never} */
+  export function getSpeechSynthesis(): SpeechSynthesisLike | null {
+    const host = hostObject()
+    const win = isRecord(host.window) ? host.window : host
+    const synth = win.speechSynthesis
+    if (isRecord(synth) && typeof synth.speak === "function" && typeof synth.cancel === "function") {
+      return synth as unknown as SpeechSynthesisLike
+    }
+    return null
+  }
+
+  /** @throws {never} */
+  export function createSpeechUtterance(text: string): SpeechUtteranceLike | null {
+    const host = hostObject()
+    const win = isRecord(host.window) ? host.window : host
+    const Ctor = win.SpeechSynthesisUtterance
+    if (typeof Ctor === "function") {
+      return new (Ctor as new (t: string) => SpeechUtteranceLike)(text)
+    }
+    return null
+  }
+
+  /** @throws {never} */
+  export async function queryMicrophonePermission(): Promise<"granted" | "denied" | "prompt"> {
+    const host = hostObject()
+    const nav = isRecord(host.navigator) ? host.navigator : null
+    const perms = nav && isRecord(nav.permissions) ? nav.permissions : null
+    if (!perms || typeof perms.query !== "function") return "prompt"
+    try {
+      const result: unknown = await (perms.query as (desc: { name: string }) => Promise<unknown>)({ name: "microphone" })
+      if (isRecord(result) && (result.state === "granted" || result.state === "denied" || result.state === "prompt")) {
+        return result.state
+      }
+    } catch {
+      return "prompt"
+    }
+    return "prompt"
+  }
+
+  export interface UtteranceResult {
+    readonly completed: boolean
+    readonly interrupted: boolean
+    readonly usedSystemTts: boolean
+    readonly error?: string
+  }
+
+  /** @throws {never} */
+  export async function promptMicrophonePermission(): Promise<void> {
+    const host = hostObject()
+    const nav = isRecord(host.navigator) ? host.navigator : null
+    const mediaDevices = nav && isRecord(nav.mediaDevices) ? nav.mediaDevices : null
+    if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") return
+    try {
+      const stream: unknown = await (mediaDevices.getUserMedia as (c: { audio: boolean }) => Promise<unknown>)({ audio: true })
+      if (isRecord(stream) && typeof stream.getTracks === "function") {
+        const tracks = (stream.getTracks as () => Array<{ stop(): void }>)()
+        for (const track of tracks) track.stop()
+      }
+    } catch {
+      return
+    }
+  }
+
+  /** @throws {never} */
+  export function nowMillis(): number {
+    return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()
+  }
+
+  /** @throws {never} */
+  export function awaitUtterance(
+    synthesis: SpeechSynthesisLike,
+    utterance: SpeechUtteranceLike,
+    hooks: {
+      readonly onStart: () => void
+      readonly onDone: (interrupted: boolean, error?: string) => void
+      readonly isCancelled: () => boolean
+    },
+  ): Promise<UtteranceResult> {
+    return new Promise<UtteranceResult>((resolve) => {
+      let settled = false
+      const finish = (result: UtteranceResult) => {
+        if (settled) return
+        settled = true
+        resolve(result)
+      }
+      utterance.onstart = () => {
+        if (hooks.isCancelled()) return
+        hooks.onStart()
+      }
+      utterance.onend = () => {
+        const cancelled = hooks.isCancelled()
+        hooks.onDone(cancelled)
+        finish({ completed: !cancelled, interrupted: cancelled, usedSystemTts: true })
+      }
+      utterance.onerror = (event) => {
+        const cancelled = hooks.isCancelled()
+        const errCode = event?.error
+        const interrupted = cancelled || errCode === "interrupted" || errCode === "canceled"
+        const errMsg = !interrupted && typeof errCode === "string" ? errCode : undefined
+        hooks.onDone(interrupted, errMsg)
+        finish({
+          completed: false,
+          interrupted,
+          usedSystemTts: true,
+          ...(errMsg !== undefined ? { error: errMsg } : {}),
+        })
+      }
+      synthesis.speak(utterance)
+    })
+  }
 }
+
+import {
+  awaitUtterance,
+  createSpeechUtterance,
+  detectSpeechRecognition,
+  getSpeechSynthesis,
+  nowMillis,
+  promptMicrophonePermission,
+  queryMicrophonePermission,
+  type SpeechRecognitionLike,
+  type SpeechUtteranceLike,
+} from node
+
+function ignoreSpeechError(): void {}
 
 export class TalkModeWeb implements TalkModePlugin {
   private enabled = false
   private state: TalkModeState = "idle"
-  private statusText = "Idle"
+  private statusText = "Off"
   private config: TalkModeConfig = {}
-  private speaking = false
-  private capturing = false
+  private recognition: SpeechRecognitionLike | null = null
+  private currentUtterance: SpeechUtteranceLike | null = null
+  private activeUtterance: SpeechUtteranceLike | null = null
+  private speechStartedAtMs: number | null = null
   private utteranceSeq = 0
   private activeUtteranceId: string | null = null
-  private audioPolicy: TalkModeAudioState = createTalkModeAudioState()
-  private readonly listeners: TalkListenerMap = {
-    stateChange: new Set(),
-    transcript: new Set(),
-    speaking: new Set(),
-    speakComplete: new Set(),
-    error: new Set(),
-    playbackStart: new Set(),
-    playbackFrame: new Set(),
-    audioFrame: new Set(),
-  }
+  private pendingSpeech = new Map<SpeechUtteranceLike, { cancelled: boolean; readonly utteranceId: string }>()
+  private readonly policy = createTalkAudioPolicyHandle()
+  private exactOutputVolume = 1
+  private readonly stateChangeListeners = new Set<(event: TalkModeStateEvent) => void>()
+  private readonly transcriptListeners = new Set<(event: TalkModeTranscriptEvent) => void>()
+  private readonly speakingListeners = new Set<(event: TTSSpeakingEvent) => void>()
+  private readonly speakCompleteListeners = new Set<(event: TTSCompleteEvent) => void>()
+  private readonly errorListeners = new Set<(event: TalkModeErrorEvent) => void>()
+  private readonly playbackStartListeners = new Set<(event: TalkModePlaybackStartEvent) => void>()
+  private readonly playbackFrameListeners = new Set<(event: TalkModePlaybackFrameEvent) => void>()
+  private readonly audioFrameListeners = new Set<(event: TalkModeAudioFrameEvent) => void>()
 
   private transition(next: TalkModeState, statusText: string): void {
     const previousState = this.state
     this.state = next
     this.statusText = statusText
-    for (const fn of this.listeners.stateChange) {
+    for (const fn of this.stateChangeListeners) {
       fn({ state: next, previousState, mode: this.config.mode ?? "idle", statusText, usingSystemTts: true })
     }
   }
 
+  private cancelPendingSpeech(): void {
+    for (const outcome of this.pendingSpeech.values()) {
+      outcome.cancelled = true
+    }
+    this.pendingSpeech.clear()
+    this.currentUtterance = null
+    this.activeUtterance = null
+    this.speechStartedAtMs = null
+    getSpeechSynthesis()?.cancel()
+  }
+
   async start(options?: { config?: TalkModeConfig }): Promise<{ started: boolean; error?: string }> {
     if (options?.config) this.config = { ...this.config, ...options.config }
-    this.enabled = true
-    this.audioPolicy = reduceTalkModeAudioPolicy(this.audioPolicy, { type: "capture-started" })
-    this.transition("listening", "Listening")
-    return { started: true }
+    const RecognitionCtor = detectSpeechRecognition()
+    if (!RecognitionCtor) {
+      return { started: false, error: "Web Speech API is not supported in this browser." }
+    }
+    if (this.enabled) {
+      return { started: false, error: "TalkMode is already active." }
+    }
+    const admitted = await this.policy.dispatch({ type: "startCapture" })
+    if (admitted !== "accepted") {
+      return { started: false, error: "Capture policy refused start." }
+    }
+    try {
+      const recognition = new RecognitionCtor()
+      recognition.continuous = true
+      recognition.interimResults = true
+      recognition.lang = this.config.stt?.language ?? "en-US"
+      recognition.onresult = (event) => {
+        if (!this.enabled) return
+        const startIdx = event.resultIndex ?? 0
+        for (let i = startIdx; i < event.results.length; i += 1) {
+          const item = event.results[i]
+          const alt = item?.[0]
+          const transcript = typeof alt?.transcript === "string" ? alt.transcript : ""
+          if (!transcript) continue
+          const isFinal = item?.isFinal === true
+          for (const fn of this.transcriptListeners) {
+            fn({
+              transcript,
+              isFinal,
+              ...(this.config.mode ? { mode: this.config.mode } : {}),
+              ...(typeof alt?.confidence === "number" ? { confidence: alt.confidence } : {}),
+            })
+          }
+        }
+      }
+      recognition.onerror = (event) => {
+        const code = typeof event.error === "string" ? event.error : "recognition_error"
+        for (const fn of this.errorListeners) {
+          fn({
+            code,
+            message: typeof event.message === "string" && event.message.length > 0 ? event.message : code,
+            recoverable: code !== "not-allowed" && code !== "service-not-allowed",
+          })
+        }
+      }
+      recognition.onend = () => {
+        if (this.enabled && this.recognition === recognition) {
+          try {
+            recognition.start()
+          } catch {
+            ignoreSpeechError()
+          }
+        }
+      }
+      this.recognition = recognition
+      recognition.start()
+      this.enabled = true
+      this.transition("listening", "Listening")
+      return { started: true }
+    } catch (error) {
+      this.enabled = false
+      this.recognition = null
+      await this.policy.dispatch({ type: "stopCapture" })
+      this.transition("idle", "Off")
+      return { started: false, error: error instanceof Error ? error.message : "Failed to start" }
+    }
+  }
+
+  private teardownRecognition(): void {
+    this.enabled = false
+    if (!this.recognition) return
+    const current = this.recognition
+    this.recognition = null
+    current.onresult = null
+    current.onerror = null
+    current.onend = null
+    try {
+      current.stop()
+    } catch {
+      ignoreSpeechError()
+    }
+  }
+
+  async stopCapture(): Promise<boolean> {
+    const res = await this.policy.dispatch({ type: "stopCapture" })
+    if (res !== "accepted") return false
+    this.teardownRecognition()
+    if (this.activeUtteranceId === null) {
+      this.transition("idle", "Off")
+    }
+    return true
   }
 
   async stop(): Promise<void> {
-    this.enabled = false
-    this.speaking = false
-    this.capturing = false
-    if (this.activeUtteranceId) {
-      this.audioPolicy = reduceTalkModeAudioPolicy(this.audioPolicy, { type: "tts-finished", utteranceId: this.activeUtteranceId })
+    this.teardownRecognition()
+    this.cancelPendingSpeech()
+    if (this.activeUtteranceId !== null) {
+      const uttId = this.activeUtteranceId
       this.activeUtteranceId = null
+      await this.policy.dispatch({ type: "finishTts", utteranceId: uttId })
     }
-    this.audioPolicy = reduceTalkModeAudioPolicy(this.audioPolicy, { type: "capture-stopped" })
-    this.transition("idle", "Idle")
+    if (this.policy.state().captureActive) {
+      await this.policy.dispatch({ type: "stopCapture" })
+    }
+    this.transition("idle", "Off")
   }
 
   async isEnabled(): Promise<{ enabled: boolean }> {
@@ -93,72 +379,165 @@ export class TalkModeWeb implements TalkModePlugin {
     this.config = { ...this.config, ...options.config }
   }
 
-  async speak(options: SpeakOptions): Promise<SpeakResult> {
-    const text = options.text.trim()
-    if (!text) return { completed: false, interrupted: false, usedSystemTts: true, error: "Text is required." }
+  async speak(options: SpeakOptions & { readonly utteranceId?: string }): Promise<SpeakResult> {
+    const text = typeof options?.text === "string" ? options.text.trim() : ""
+    if (!text) {
+      return { completed: true, interrupted: false, usedSystemTts: false }
+    }
+    const synthesis = getSpeechSynthesis()
+    const utterance = synthesis ? createSpeechUtterance(text) : null
+    if (!synthesis || !utterance) {
+      return {
+        completed: false,
+        interrupted: false,
+        usedSystemTts: false,
+        error: "Speech synthesis not available",
+      }
+    }
+    const utteranceId = options.utteranceId !== undefined ? options.utteranceId : `web-utt-${this.utteranceSeq + 1}`
+    const admitted = await this.policy.dispatch({ type: "startTts", utteranceId })
+    if (admitted !== "accepted") {
+      return {
+        completed: false,
+        interrupted: false,
+        usedSystemTts: false,
+        error: "Speech policy refused utterance.",
+      }
+    }
     this.utteranceSeq += 1
-    const utteranceId = `web-utt-${this.utteranceSeq}`
     this.activeUtteranceId = utteranceId
-    this.speaking = true
-    this.audioPolicy = reduceTalkModeAudioPolicy(this.audioPolicy, { type: "tts-started", utteranceId })
+    this.currentUtterance = utterance
+    const outcome = { cancelled: false, utteranceId }
+    this.pendingSpeech.set(utterance, outcome)
+
+    utterance.lang = options.directive?.language || "en-US"
+    if (
+      typeof options.directive?.speed === "number" &&
+      Number.isFinite(options.directive.speed) &&
+      options.directive.speed > 0
+    ) {
+      utterance.rate = options.directive.speed
+    }
+    const policyState = this.policy.state()
+    utterance.volume = policyState.outputMuted ? 0 : this.exactOutputVolume
+
     this.transition("speaking", "Speaking")
-    for (const fn of this.listeners.speaking) fn({ text, isSystemTts: true })
-    for (const fn of this.listeners.playbackStart) fn({ provider: "system", sampleRate: 16_000, channels: 1 })
-    const interrupted = !this.speaking
-    this.speaking = false
-    this.audioPolicy = reduceTalkModeAudioPolicy(this.audioPolicy, { type: "tts-finished", utteranceId })
-    this.activeUtteranceId = null
-    for (const fn of this.listeners.speakComplete) fn({ completed: !interrupted })
-    if (this.enabled) this.transition("listening", "Listening")
-    return { completed: !interrupted, interrupted, usedSystemTts: true }
+    for (const fn of this.speakingListeners) fn({ text, isSystemTts: true })
+    for (const fn of this.playbackStartListeners) fn({ provider: "system", sampleRate: 16_000, channels: 1 })
+
+    return awaitUtterance(synthesis, utterance, {
+      isCancelled: () => outcome.cancelled,
+      onStart: () => {
+        if (!this.pendingSpeech.has(utterance)) return
+        this.activeUtterance = utterance
+        this.speechStartedAtMs = nowMillis()
+      },
+      onDone: (interrupted) => {
+        const stale = this.currentUtterance !== utterance
+        this.pendingSpeech.delete(utterance)
+        if (this.activeUtterance === utterance) {
+          this.activeUtterance = null
+          this.speechStartedAtMs = null
+        }
+        if (!stale) this.currentUtterance = null
+        if (this.activeUtteranceId === utteranceId) {
+          this.activeUtteranceId = null
+          void this.policy.dispatch({ type: "finishTts", utteranceId })
+        }
+        for (const fn of this.speakCompleteListeners) fn({ completed: !interrupted })
+        if (!stale) {
+          this.transition(this.enabled ? "listening" : "idle", this.enabled ? "Listening" : "Off")
+        }
+      },
+    })
+  }
+
+  async finishUtterance(utteranceId: string): Promise<boolean> {
+    const res = await this.policy.dispatch({ type: "finishTts", utteranceId })
+    if (res !== "accepted") return false
+    if (this.activeUtteranceId === utteranceId) {
+      this.activeUtteranceId = null
+      this.cancelPendingSpeech()
+      this.transition(this.enabled ? "listening" : "idle", this.enabled ? "Listening" : "Off")
+    }
+    return true
   }
 
   async stopSpeaking(): Promise<{ interruptedAt?: number }> {
-    const wasSpeaking = this.speaking
-    this.speaking = false
-    if (this.activeUtteranceId) {
-      this.audioPolicy = reduceTalkModeAudioPolicy(this.audioPolicy, { type: "tts-finished", utteranceId: this.activeUtteranceId })
+    const synthesis = getSpeechSynthesis()
+    const isActive = this.activeUtterance !== null || this.currentUtterance !== null || synthesis?.speaking === true
+    if (!isActive) return {}
+    const interruptedAt =
+      this.activeUtterance !== null && this.speechStartedAtMs !== null
+        ? Math.max(0, (nowMillis() - this.speechStartedAtMs) / 1000)
+        : undefined
+    this.cancelPendingSpeech()
+    if (this.activeUtteranceId !== null) {
+      const uttId = this.activeUtteranceId
       this.activeUtteranceId = null
+      await this.policy.dispatch({ type: "finishTts", utteranceId: uttId })
     }
-    return wasSpeaking ? { interruptedAt: 0 } : {}
+    this.transition(this.enabled ? "listening" : "idle", this.enabled ? "Listening" : "Off")
+    return interruptedAt !== undefined ? { interruptedAt } : {}
   }
 
   async isSpeaking(): Promise<{ speaking: boolean }> {
-    return { speaking: this.speaking }
+    return { speaking: this.activeUtterance !== null || this.currentUtterance !== null || (getSpeechSynthesis()?.speaking ?? false) }
   }
 
-  async checkPermissions(): Promise<TalkModePermissionStatus> {
-    return { microphone: "prompt", speechRecognition: "not_supported" }
+  async setOutputMuted(muted: boolean): Promise<boolean> {
+    const res = await this.policy.dispatch({ type: "setOutputMute", muted })
+    if (res !== "accepted") return false
+    if (this.currentUtterance) {
+      this.currentUtterance.volume = muted ? 0 : this.exactOutputVolume
+    }
+    return true
   }
 
-  async requestPermissions(): Promise<TalkModePermissionStatus> {
-    return { microphone: "prompt", speechRecognition: "not_supported" }
+  async setOutputVolumePct(volumePct: number): Promise<boolean> {
+    const res = await this.policy.dispatch({ type: "setOutputVolume", volumePct })
+    if (res !== "accepted") return false
+    this.exactOutputVolume = normalizeOutputVolume(volumePct / 100)
+    if (this.currentUtterance && !this.policy.state().outputMuted) {
+      this.currentUtterance.volume = this.exactOutputVolume
+    }
+    return true
   }
 
-  async startAudioFrames(options?: AudioFrameOptions): Promise<AudioFrameResult> {
-    const sampleRate = options?.sampleRate ?? 16_000
-    const frameMs = options?.frameMs ?? 20
-    this.capturing = true
-    this.audioPolicy = reduceTalkModeAudioPolicy(this.audioPolicy, { type: "capture-started" })
-    return { started: true, sampleRate, frameSamples: Math.max(1, Math.floor((sampleRate * frameMs) / 1000)), suspendedStt: false }
-  }
-
-  async stopAudioFrames(): Promise<void> {
-    this.capturing = false
-    this.audioPolicy = reduceTalkModeAudioPolicy(this.audioPolicy, { type: "capture-stopped" })
-  }
-
-  async isCapturingAudioFrames(): Promise<{ capturing: boolean }> {
-    return { capturing: this.capturing }
+  getPolicySpecState(): TalkAudioPolicyState {
+    return this.policy.state()
   }
 
   getAudioPolicyState(): TalkModeAudioState {
-    return this.audioPolicy
+    return toTalkModeAudioState(this.policy.state(), this.exactOutputVolume)
+  }
+
+  async checkPermissions(): Promise<TalkModePermissionStatus> {
+    const microphone = await queryMicrophonePermission()
+    const speechRecognition = detectSpeechRecognition() ? "prompt" : "not_supported"
+    return { microphone, speechRecognition }
+  }
+
+  async requestPermissions(): Promise<TalkModePermissionStatus> {
+    await promptMicrophonePermission()
+    return this.checkPermissions()
+  }
+
+  async startAudioFrames(_options?: AudioFrameOptions): Promise<AudioFrameResult> {
+    return {
+      started: false,
+      error: "audioFrame capture is not supported on web",
+    }
+  }
+
+  async stopAudioFrames(): Promise<void> {}
+
+  async isCapturingAudioFrames(): Promise<{ capturing: boolean }> {
+    return { capturing: false }
   }
 
   emitAudioFrame(frame: TalkModeAudioFrameEvent): void {
-    if (!this.capturing) return
-    for (const fn of this.listeners.audioFrame) fn(frame)
+    for (const fn of this.audioFrameListeners) fn(frame)
   }
 
   addListener(eventName: "stateChange", listenerFunc: (event: TalkModeStateEvent) => void): Promise<PluginListenerHandle>
@@ -169,24 +548,78 @@ export class TalkModeWeb implements TalkModePlugin {
   addListener(eventName: "playbackStart", listenerFunc: (event: TalkModePlaybackStartEvent) => void): Promise<PluginListenerHandle>
   addListener(eventName: "playbackFrame", listenerFunc: (event: TalkModePlaybackFrameEvent) => void): Promise<PluginListenerHandle>
   addListener(eventName: "audioFrame", listenerFunc: (event: TalkModeAudioFrameEvent) => void): Promise<PluginListenerHandle>
-  async addListener(eventName: keyof TalkListenerMap, listenerFunc: (event: never) => void): Promise<PluginListenerHandle> {
-    const bucket = this.listeners[eventName] as Set<(event: never) => void>
-    bucket.add(listenerFunc)
-    return {
-      remove: async () => {
-        bucket.delete(listenerFunc)
-      },
+  async addListener(
+    eventName:
+      | "stateChange"
+      | "transcript"
+      | "speaking"
+      | "speakComplete"
+      | "error"
+      | "playbackStart"
+      | "playbackFrame"
+      | "audioFrame",
+    listenerFunc:
+      | ((event: TalkModeStateEvent) => void)
+      | ((event: TalkModeTranscriptEvent) => void)
+      | ((event: TTSSpeakingEvent) => void)
+      | ((event: TTSCompleteEvent) => void)
+      | ((event: TalkModeErrorEvent) => void)
+      | ((event: TalkModePlaybackStartEvent) => void)
+      | ((event: TalkModePlaybackFrameEvent) => void)
+      | ((event: TalkModeAudioFrameEvent) => void),
+  ): Promise<PluginListenerHandle> {
+    switch (eventName) {
+      case "stateChange": {
+        const fn = listenerFunc as (event: TalkModeStateEvent) => void
+        this.stateChangeListeners.add(fn)
+        return { remove: async () => { this.stateChangeListeners.delete(fn) } }
+      }
+      case "transcript": {
+        const fn = listenerFunc as (event: TalkModeTranscriptEvent) => void
+        this.transcriptListeners.add(fn)
+        return { remove: async () => { this.transcriptListeners.delete(fn) } }
+      }
+      case "speaking": {
+        const fn = listenerFunc as (event: TTSSpeakingEvent) => void
+        this.speakingListeners.add(fn)
+        return { remove: async () => { this.speakingListeners.delete(fn) } }
+      }
+      case "speakComplete": {
+        const fn = listenerFunc as (event: TTSCompleteEvent) => void
+        this.speakCompleteListeners.add(fn)
+        return { remove: async () => { this.speakCompleteListeners.delete(fn) } }
+      }
+      case "error": {
+        const fn = listenerFunc as (event: TalkModeErrorEvent) => void
+        this.errorListeners.add(fn)
+        return { remove: async () => { this.errorListeners.delete(fn) } }
+      }
+      case "playbackStart": {
+        const fn = listenerFunc as (event: TalkModePlaybackStartEvent) => void
+        this.playbackStartListeners.add(fn)
+        return { remove: async () => { this.playbackStartListeners.delete(fn) } }
+      }
+      case "playbackFrame": {
+        const fn = listenerFunc as (event: TalkModePlaybackFrameEvent) => void
+        this.playbackFrameListeners.add(fn)
+        return { remove: async () => { this.playbackFrameListeners.delete(fn) } }
+      }
+      case "audioFrame": {
+        const fn = listenerFunc as (event: TalkModeAudioFrameEvent) => void
+        this.audioFrameListeners.add(fn)
+        return { remove: async () => { this.audioFrameListeners.delete(fn) } }
+      }
     }
   }
 
   async removeAllListeners(): Promise<void> {
-    this.listeners.stateChange.clear()
-    this.listeners.transcript.clear()
-    this.listeners.speaking.clear()
-    this.listeners.speakComplete.clear()
-    this.listeners.error.clear()
-    this.listeners.playbackStart.clear()
-    this.listeners.playbackFrame.clear()
-    this.listeners.audioFrame.clear()
+    this.stateChangeListeners.clear()
+    this.transcriptListeners.clear()
+    this.speakingListeners.clear()
+    this.speakCompleteListeners.clear()
+    this.errorListeners.clear()
+    this.playbackStartListeners.clear()
+    this.playbackFrameListeners.clear()
+    this.audioFrameListeners.clear()
   }
 }

@@ -629,6 +629,14 @@ export function createTodoAction(options: CreateTodoActionOptions = {}): Action 
     cacheScope: "agent",
     modelClass: "TEXT_SMALL",
     parameters: TODO_ACTION_PARAMETERS,
+    summarize: (result: ActionResult | undefined, params: Record<string, unknown>): string | undefined => {
+      if (!result) return undefined
+      const op = readString(params.action ?? params.subaction ?? params.op) ?? "todo"
+      const data = result.data as Record<string, unknown> | undefined
+      if (Array.isArray(data?.todos)) return `TODO(${op}): ${data.todos.length} item(s)`
+      if (result.text) return result.text.slice(0, 140)
+      return `TODO(${op}): ${result.success ? "ok" : "error"}`
+    },
     validate: async (runtime: IAgentRuntime) => Boolean(resolveStore(runtime)),
     handler: async (
       runtime: IAgentRuntime,
@@ -637,7 +645,9 @@ export function createTodoAction(options: CreateTodoActionOptions = {}): Action 
       handlerOptions?: HandlerOptions,
       _callback?: HandlerCallback,
     ): Promise<ActionResult> => {
-      const params = (handlerOptions?.parameters ?? {}) as TodoActionParameters
+      const rawParams = handlerOptions?.parameters
+      const params: TodoActionParameters =
+        typeof rawParams === "object" && rawParams !== null && !Array.isArray(rawParams) ? rawParams : {}
       const action = readAction(params.action ?? params.subaction ?? params.op)
       if (!action) return failure("missing_param", `action is required (one of: ${TODO_ACTIONS.join(", ")})`)
       const entityId = readString(message.entityId)

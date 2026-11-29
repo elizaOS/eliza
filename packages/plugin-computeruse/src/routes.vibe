@@ -20,14 +20,18 @@ type Answer = { readonly status: number; readonly body: object }
 
 const param = (input: RouteInput, name: string) => input.parameters.get(name) ?? ""
 
+const DEFAULT_MAX_BODY_BYTES = 262_144
+
 function routeOver(target: ComputerUseRouteTarget) {
   return (
     method: "GET" | "POST" | "DELETE",
     path: string,
     handle: (input: RouteInput, service: ComputerUseService) => Promise<Answer> | Answer,
+    maxBodyBytes = DEFAULT_MAX_BODY_BYTES,
   ): LocalRoute => ({
     method,
     path,
+    maxBodyBytes,
     handler: async (input) => {
       const service = target()
       if (!service) return { status: 503, body: { error: "ComputerUseService is starting" } }
@@ -36,8 +40,36 @@ function routeOver(target: ComputerUseRouteTarget) {
   })
 }
 
-export function computerUseRoutes(target: ComputerUseRouteTarget): LocalRoute[] {
+export interface ComputerUseRoutesOptions {
+  readonly sandboxManager?: () => SandboxRouteManager | null
+  readonly authorizeSandboxOwner?: (input: RouteInput) => boolean
+}
+
+function defaultAuthorizeSandboxOwner(input: RouteInput): boolean {
+  const ownerHeader = input.headers.get("x-eliza-owner-id")?.trim() ?? ""
+  const authHeader = input.headers.get("authorization")?.trim() ?? ""
+  return ownerHeader === LOCAL_HOST_PRINCIPAL || authHeader.startsWith("Bearer ")
+}
+
+export function computerUseRoutes(target: ComputerUseRouteTarget, options: ComputerUseRoutesOptions = {}): LocalRoute[] {
   const route = routeOver(target)
+  const sandboxManager = options.sandboxManager ?? (() => null)
+  const authorizeOwner = options.authorizeSandboxOwner ?? defaultAuthorizeSandboxOwner
+  const sandboxRoute = (method: "GET" | "POST", path: string, requireOwner = false): LocalRoute => ({
+    method,
+    path,
+    maxBodyBytes: DEFAULT_MAX_BODY_BYTES,
+    handler: async (input) => {
+      if (requireOwner && !authorizeOwner(input)) {
+        return { status: 403, body: { error: "Owner authorization is required for sandbox exec." } }
+      }
+      const body = input.body && typeof input.body === "object" && !Array.isArray(input.body)
+        ? (input.body as Record<string, unknown>)
+        : undefined
+      const reply = await handleSandboxRoute({ method, pathname: path, ...(body ? { body } : {}) }, sandboxManager())
+      return { status: reply.status, body: reply.body ?? { ok: reply.status < 400 } }
+    },
+  })
   return [
     route("GET", "/api/computer-use/apps", async (input, service) => {
       try {
@@ -152,6 +184,13 @@ export function computerUseRoutes(target: ComputerUseRouteTarget): LocalRoute[] 
       const resolution = service.resolveApproval(param(input, "id"), body.approved, body.reason)
       return resolution ? { status: 200, body: { resolution } } : { status: 404, body: { error: "Pending approval not found" } }
     }),
+    sandboxRoute("GET", "/api/sandbox/platform"),
+    sandboxRoute("GET", "/api/sandbox/status"),
+    sandboxRoute("GET", "/api/sandbox/events"),
+    sandboxRoute("POST", "/api/sandbox/start", true),
+    sandboxRoute("POST", "/api/sandbox/stop", true),
+    sandboxRoute("POST", "/api/sandbox/recover", true),
+    sandboxRoute("POST", "/api/sandbox/exec", true),
   ]
 }
 

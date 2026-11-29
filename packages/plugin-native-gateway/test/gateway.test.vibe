@@ -5,6 +5,8 @@ import {
   assertRpcMethod,
   createGatewayConnectionSession,
   openGatewaySession,
+  type GatewayErrorEvent,
+  type GatewayStateEvent,
 } from "../src/index.vibe"
 
 module wsServer {
@@ -52,8 +54,17 @@ module wsServer {
     return { messages, rest: buf.subarray(offset) }
   }
 
-  export async function startLoopbackGateway(): Promise<{ url: string; close: () => Promise<void> }> {
+  export interface LoopbackOptions {
+    readonly rejectHandshake?: boolean
+    readonly stallHandshake?: boolean
+    readonly stallMethod?: string
+  }
+
+  export async function startLoopbackGateway(
+    opts: LoopbackOptions = {},
+  ): Promise<{ url: string; dropAll: () => void; connectionCount: () => number; close: () => Promise<void> }> {
     const sockets = new Set<Duplex>()
+    let connections = 0
     const server = http.createServer((_req, res) => {
       res.statusCode = 404
       res.end()
@@ -64,6 +75,7 @@ module wsServer {
         socket.destroy()
         return
       }
+      connections += 1
       const accept = createHash("sha1").update(key + WS_GUID).digest("base64")
       socket.write([
         "HTTP/1.1 101 Switching Protocols",
@@ -82,14 +94,25 @@ module wsServer {
         for (const msg of parsed.messages) {
           const frame = JSON.parse(msg) as { id?: string; method?: string; params?: Record<string, unknown> }
           if (frame.method === "connect") {
+            if (opts.stallHandshake) continue
+            if (opts.rejectHandshake) {
+              socket.write(encodeTextFrame(JSON.stringify({
+                type: "res",
+                id: frame.id,
+                ok: false,
+                error: { code: "UNAUTHORIZED", message: "Bad token" },
+              })))
+              continue
+            }
             socket.write(encodeTextFrame(JSON.stringify({
               type: "res",
               id: frame.id,
               ok: true,
-              payload: { sessionId: "gw-sess-1", protocol: 3, role: "operator", methods: ["ping"], events: ["tick"] },
+              payload: { sessionId: `gw-sess-${connections}`, protocol: 3, role: "operator", methods: ["ping"], events: ["tick"] },
             })))
-            socket.write(encodeTextFrame(JSON.stringify({ type: "event", event: "tick", seq: 1, payload: { ok: true } })))
+            socket.write(encodeTextFrame(JSON.stringify({ type: "event", event: "tick", seq: connections, payload: { ok: true } })))
           } else {
+            if (opts.stallMethod && frame.method === opts.stallMethod) continue
             socket.write(encodeTextFrame(JSON.stringify({
               type: "res",
               id: frame.id,
@@ -106,41 +129,123 @@ module wsServer {
     const port = typeof addr === "object" && addr ? addr.port : 0
     return {
       url: `ws://127.0.0.1:${port}/`,
+      dropAll: () => {
+        for (const s of sockets) s.destroy()
+      },
+      connectionCount: () => connections,
       close: async () => {
         for (const s of sockets) s.destroy()
         await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())))
       },
     }
   }
+
+  export function createDeferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
+    let resolve!: (value: T) => void
+    const promise = new Promise<T>((res) => {
+      resolve = res
+    })
+    return { promise, resolve }
+  }
+
+  export async function captureRejection(fn: () => Promise<unknown>): Promise<unknown> {
+    try {
+      await fn()
+      return undefined
+    } catch (error) {
+      return error
+    }
+  }
 }
-import { startLoopbackGateway } from wsServer
+import { captureRejection, createDeferred, startLoopbackGateway } from wsServer
 
 describe('plugin-native-gateway (spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies")', () => {
-  it('connects, sends RPC, receives realtime events, and disconnects over real loopback WebSocket (spec/nativeGateway/index.md, "Discovery does not create a connected gateway")', async () => {
-    assert.strictEqual(assertRpcMethod(" ping "), "ping")
+  it('validates RPC methods and URLs, runs loopback RPCs/events, timeouts, handshake rejection, and reconnects (spec/nativeGateway/index.md, "Discovery does not create a connected gateway")', async () => {
+    assert.strictEqual(assertRpcMethod("ping"), "ping")
+    assert.strictEqual(assertRpcMethod("agent.chat:v1-beta_2"), "agent.chat:v1-beta_2")
+    assert.throws(() => assertRpcMethod(" ping "))
     assert.throws(() => assertRpcMethod("   "))
+    assert.throws(() => assertRpcMethod("1bad"))
+    assert.throws(() => assertRpcMethod("bad method"))
 
-    const gw = await startLoopbackGateway()
+    const gw = await startLoopbackGateway({ stallMethod: "slow.op" })
     try {
-      const web = new GatewayWeb()
+      const web = new GatewayWeb({ connectTimeoutMs: 500, requestTimeoutMs: 60, initialBackoffMs: 25 })
+      assert.isDefined(await captureRejection(() => web.connect({ url: "http://127.0.0.1:9999" })))
+      const notConnected = await web.send({ method: "ping" })
+      assert.strictEqual(notConnected.ok, false)
+      assert.strictEqual(notConnected.error?.code, "NOT_CONNECTED")
+
       const discovered = await web.startDiscovery()
       assert.deepStrictEqual(discovered.gateways, [])
+      assert.deepStrictEqual((await web.getDiscoveredGateways()).gateways, [])
+      await web.stopDiscovery()
+
+      const states: GatewayStateEvent["state"][] = []
+      const errors: GatewayErrorEvent[] = []
       const events: string[] = []
-      const handle = await web.addListener("gatewayEvent", (ev) => events.push(ev.event))
+      await web.addListener("stateChange", (ev) => states.push(ev.state))
+      await web.addListener("error", (ev) => errors.push(ev))
+      await web.addListener("gatewayEvent", (ev) => events.push(ev.event))
+
       const conn = await web.connect({ url: gw.url, token: "secret" })
       assert.strictEqual(conn.connected, true)
       assert.strictEqual(conn.sessionId, "gw-sess-1")
+      assert.deepStrictEqual(states, ["connecting", "connected"])
       assert.deepStrictEqual(await web.isConnected(), { connected: true })
+      assert.deepStrictEqual(await web.getConnectionInfo(), {
+        url: gw.url,
+        sessionId: "gw-sess-1",
+        protocol: 3,
+        role: "operator",
+      })
+
       const reply = await web.send({ method: "ping", params: { n: 1 } })
       assert.strictEqual(reply.ok, true)
       assert.deepStrictEqual(reply.payload, { echo: "ping", params: { n: 1 } })
       assert.ok(events.includes("tick"))
       assert.strictEqual(web.getLastSeq(), 1)
-      await handle.remove()
+
+      const timedOut = await web.send({ method: "slow.op" })
+      assert.strictEqual(timedOut.ok, false)
+      assert.strictEqual(timedOut.error?.code, "TIMEOUT")
+
+      const reconnected = createDeferred<void>()
+      await web.addListener("stateChange", (ev) => {
+        if (ev.state === "connected") reconnected.resolve()
+      })
+      gw.dropAll()
+      await reconnected.promise
+      assert.strictEqual(gw.connectionCount(), 2)
+      assert.ok(errors.some((e) => e.willRetry === true))
+      assert.include(states, "reconnecting")
+      assert.strictEqual((await web.getConnectionInfo()).sessionId, "gw-sess-2")
+
+      await web.removeAllListeners()
       await web.disconnect()
       assert.deepStrictEqual(await web.isConnected(), { connected: false })
     } finally {
       await gw.close()
+    }
+
+    const rejectingGw = await startLoopbackGateway({ rejectHandshake: true })
+    try {
+      const rejectWeb = new GatewayWeb({ connectTimeoutMs: 500 })
+      const err = await captureRejection(() => rejectWeb.connect({ url: rejectingGw.url }))
+      assert.include((err as Error)?.message, "Bad token")
+      assert.strictEqual(rejectWeb.getConnectionSpecState().phase, "NoGateway")
+    } finally {
+      await rejectingGw.close()
+    }
+
+    const stallingGw = await startLoopbackGateway({ stallHandshake: true })
+    try {
+      const timeoutWeb = new GatewayWeb({ connectTimeoutMs: 50 })
+      const err = await captureRejection(() => timeoutWeb.connect({ url: stallingGw.url }))
+      assert.include((err as Error)?.message, "timed out")
+      assert.strictEqual(timeoutWeb.getConnectionSpecState().phase, "NoGateway")
+    } finally {
+      await stallingGw.close()
     }
 
     const session = createGatewayConnectionSession()

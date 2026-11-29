@@ -4,14 +4,34 @@ import { ptyRoutes } from "./routes.vibe"
 import { PtyService } from "./service.vibe"
 import type { PtyPlugin } from "./types.vibe"
 
+function isFeatureEnabled(value: unknown): boolean {
+  if (value === true) return true
+  return typeof value === "object" && value !== null && (value as { enabled?: unknown }).enabled !== false
+}
+
 export const ptyPlugin: PtyPlugin = {
-  name: "pty",
+  name: "@elizaos/plugin-pty",
   description: "Interactive PTY terminal service — real CLI (eliza-code on cerebras) in the web terminal",
   services: [PtyService],
   actions: [ptySessionAction],
   routes: ptyRoutes,
   async dispose(runtime) {
     await runtime.getService<PtyService>(PtyService.serviceType)?.stop()
+  },
+  autoEnable: {
+    shouldEnable: (env, config) => {
+      if ((env.ELIZA_BUILD_VARIANT ?? "").trim().toLowerCase() === "store") return false
+      const flag = (env.PTY_INTERACTIVE_ENABLED ?? "").trim().toLowerCase()
+      if (flag === "false" || flag === "0" || flag === "off" || flag === "no") return false
+      const features = config.features as Record<string, unknown> | undefined
+      return (
+        flag === "true" ||
+        flag === "1" ||
+        isFeatureEnabled(features?.pty) ||
+        isFeatureEnabled(features?.terminal) ||
+        isFeatureEnabled(features?.["coding-agent"])
+      )
+    },
   },
 }
 
@@ -39,7 +59,6 @@ export {
   type CodexCliSpecOptions,
   type PtyVendorCliKind,
 } from "./vendor-cli-spec.vibe"
-export { bunTruePtySpawn, isBunRuntime } from "./bun-pty-spawn.vibe"
 export { PtyService, resolveIdleTimeoutMs } from "./service.vibe"
 export {
   defaultSpawnResolver,

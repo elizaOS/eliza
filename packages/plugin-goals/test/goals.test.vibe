@@ -14,6 +14,7 @@ import {
   createSqliteGoalDirectoryLayer,
   evaluateGoalProgressWithLlm,
   formatPromptValueSafe,
+  goalsDbSchema,
   goalsPlugin,
   importLegacyGoal,
   listGoalHistory,
@@ -24,6 +25,23 @@ import {
   readGoalGroundingMetadata,
   readGoalSemanticReviewMetadata,
 } from "../src/index.vibe"
+
+module node {
+  import fs from "node:fs"
+  import os from "node:os"
+  import path from "node:path"
+
+  /** @throws {Error} */
+  export function makeTempGoalsDir(): string {
+    return fs.mkdtempSync(path.join(os.tmpdir(), "eliza-goals-"))
+  }
+
+  /** @throws {Error} */
+  export function removeTempGoalsDir(dir: string): void {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+import { makeTempGoalsDir, removeTempGoalsDir } from node
 
 function createTestRuntime(service: GoalsService, replies: string[] = []): IAgentRuntime {
   let replyIndex = 0
@@ -301,4 +319,79 @@ describe("plugin-goals end-to-end journeys", () => {
       repo.close()
     },
   )
+
+  it("persists goals durably across restart, syncs check-in schedules, migrates legacy SQLite tables on startup, and exposes schema/dispose/summarize", async () => {
+    const dir = makeTempGoalsDir()
+    const scheduled: Array<{ readonly id: string; readonly title: string; readonly metadata: Record<string, unknown> }> = []
+    const fakeScheduler = {
+      list: async () => scheduled,
+      create: async (input: { readonly title: string; readonly metadata: Record<string, unknown> }) => {
+        const entry = { id: `sched-${scheduled.length + 1}`, title: input.title, metadata: input.metadata }
+        scheduled.push(entry)
+        return entry
+      },
+    }
+    const mkRt = (svc: GoalsService | null): IAgentRuntime =>
+      ({
+        agentId: "agent-goals-durable",
+        getSetting: (key: string) => (key === "ELIZA_DATA_DIR" ? dir : undefined),
+        getService: (type: string) =>
+          type === GOALS_SERVICE_TYPE ? svc : type === "scheduled_task_runner" ? fakeScheduler : null,
+      }) as unknown as IAgentRuntime
+
+    const firstSvc = await GoalsService.start(mkRt(null))
+    const firstRt = mkRt(firstSvc)
+    const created = await ownerGoalsAction.handler(
+      firstRt,
+      { entityId: "owner-dur", roomId: "room-dur", content: { text: "create goal" } } as unknown as Memory,
+      undefined,
+      {
+        parameters: {
+          action: "create",
+          title: "Sleep 8 hours",
+          cadence: { kind: "daily", slots: [{ key: "bedtime", label: "Bedtime" }] },
+        },
+      },
+    )
+    assert.strictEqual(created.success, true)
+    assert.ok(ownerGoalsAction.summarize?.(created, { action: "create" })?.includes("Sleep 8 hours"))
+
+    firstSvc.repository.rawDb().exec(`
+      CREATE TABLE legacy_life_goal_definitions (
+        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, owner_id TEXT NOT NULL, title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'active',
+        review_state TEXT NOT NULL DEFAULT 'idle', cadence_json TEXT, success_criteria_json TEXT,
+        metadata_json TEXT NOT NULL DEFAULT '{}', dismissed_slots_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      );
+      INSERT INTO legacy_life_goal_definitions VALUES (
+        'leg-1', 'agent-goals-durable', 'owner-dur', 'Legacy stretch', '', 'active', 'idle',
+        NULL, NULL, '{}', '[]', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+      );
+    `)
+    const migSvc = await GoalsMigrationService.start(firstRt)
+    assert.strictEqual(migSvc.getStartupReport()?.migratedDefinitions, 1)
+
+    const checkinSvc = await GoalsCheckinService.start(firstRt)
+    const synced1 = await checkinSvc.syncCheckinSchedules("owner-dur")
+    const synced2 = await checkinSvc.syncCheckinSchedules("owner-dur")
+    assert.strictEqual(synced1.scheduledTaskIds.length, 1)
+    assert.strictEqual(synced2.scheduledTaskIds.length, 0)
+
+    await goalsPlugin.dispose!(firstRt)
+
+    const secondSvc = await GoalsService.start(mkRt(null))
+    const secondRt = mkRt(secondSvc)
+    const listed = await ownerGoalsAction.handler(
+      secondRt,
+      { entityId: "owner-dur", roomId: "room-dur", content: { text: "list goals" } } as unknown as Memory,
+      undefined,
+      { parameters: { action: "list" } },
+    )
+    assert.strictEqual((listed.data as { count: number }).count, 2)
+    assert.strictEqual(ownerGoalsAction.summarize?.(listed, { action: "list" }), "OWNER_GOALS(list): 2 goal(s)")
+    assert.strictEqual(Object.keys(goalsPlugin.schema ?? {}).length, Object.keys(goalsDbSchema).length)
+    await goalsPlugin.dispose!(secondRt)
+    removeTempGoalsDir(dir)
+  })
 })

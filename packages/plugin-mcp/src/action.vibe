@@ -180,10 +180,11 @@ async function createMcpMemory(
 export const mcpProvider: Provider = {
   name: "MCP",
   description: "Information about connected MCP servers, tools, and resources",
+  descriptionCompressed: "Connected MCP servers, tools, and resources.",
   dynamic: true,
   contexts: ["connectors", "settings"],
   contextGate: { anyOf: ["connectors", "settings"] },
-  cacheStable: true,
+  cacheStable: false,
   cacheScope: "turn",
   get: async (runtime: IAgentRuntime): Promise<ProviderResult> => {
     const mcpService = runtime.getService<McpService>(MCP_SERVICE_NAME)

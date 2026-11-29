@@ -6,7 +6,66 @@ import { createBrowserArbitrationSession, type BrowserArbitrationSession } from 
 import { createClipboardLeaseSession, type ClipboardLeaseSession } from "./clipboard-lease.vibe"
 import { createBrowserInferenceSession, type BrowserInferenceSession } from "./inference.vibe"
 import { ManualActivityTracker } from "./manual-activity.vibe"
+import { createBrowserRemoteControlSession, type BrowserRemoteControlSession } from "./remote-control.vibe"
 import { createWebsiteGoalSession, type WebsiteGoalSession } from "./website-goal.vibe"
+
+module node {
+  import { isIP } from "node:net"
+
+  function isPrivateV4(ip: string): boolean {
+    const parts = ip.split(".").map((n) => Number.parseInt(n, 10))
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true
+    const [a, b, c] = parts as [number, number, number, number]
+    if (a === 0 || a === 10 || a === 127) return true
+    if (a === 100 && b >= 64 && b <= 127) return true
+    if (a === 169 && b === 254) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true
+    if (a === 192 && b === 168) return true
+    if (a === 198 && (b === 18 || b === 19)) return true
+    if (a === 198 && b === 51 && c === 100) return true
+    if (a === 203 && b === 0 && c === 113) return true
+    if (a >= 224) return true
+    return false
+  }
+
+  function isPrivateV6(raw: string): boolean {
+    const norm = raw.toLowerCase().replace(/^\[|\]$/g, "").split("%")[0] ?? ""
+    if (norm === "::" || norm === "::1") return true
+    const v4 = norm.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)
+    if (v4 !== null && v4[1] !== undefined) return isPrivateV4(v4[1])
+    const hex = norm.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/)
+    if (hex !== null && hex[1] !== undefined && hex[2] !== undefined) {
+      const hi = Number.parseInt(hex[1], 16)
+      const lo = Number.parseInt(hex[2], 16)
+      return isPrivateV4(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`)
+    }
+    const first = norm.split(":")[0] ?? ""
+    return first.startsWith("fc") || first.startsWith("fd") || first.startsWith("fe8") || first.startsWith("fe9") || first.startsWith("fea") || first.startsWith("feb") || first.startsWith("ff") || norm.startsWith("2001:db8:")
+  }
+
+  /** @throws {never} */
+  export function isBlockedWorkspaceHost(host: string): boolean {
+    const clean = host.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "")
+    if (
+      clean === ""
+      || clean === "localhost"
+      || clean.endsWith(".localhost")
+      || clean.endsWith(".local")
+      || clean.endsWith(".internal")
+      || clean.endsWith(".home.arpa")
+      || clean === "metadata"
+      || clean === "metadata.google.internal"
+    ) {
+      return true
+    }
+    const ipKind = isIP(clean)
+    if (ipKind === 4) return isPrivateV4(clean)
+    if (ipKind === 6) return isPrivateV6(clean)
+    return false
+  }
+}
+import { isBlockedWorkspaceHost } from node
 
 export const BROWSER_SERVICE_TYPE = "browser"
 export const WAIT_FOR_URL_DEFAULT_TIMEOUT_MS = 300_000
@@ -165,10 +224,26 @@ export async function waitForUrl(options: WaitForUrlOptions): Promise<WaitForUrl
   }
 }
 
-function isAllowedWorkspaceUrl(rawUrl: string): boolean {
+export function validateWorkspaceUrl(
+  rawUrl: string,
+): { readonly ok: true; readonly url: string } | { readonly ok: false; readonly error: string } {
   const parsed = Effect.runSync(Effect.result(Effect.try(() => new URL(rawUrl))))
-  if (parsed._tag !== "Success") return false
-  return parsed.success.protocol === "https:" || parsed.success.protocol === "http:"
+  if (parsed._tag !== "Success") return { ok: false, error: "Invalid URL." }
+  const url = parsed.success
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    return { ok: false, error: "Only http and https URLs are permitted." }
+  }
+  if (url.username !== "" || url.password !== "") {
+    return { ok: false, error: "URLs with embedded credentials are not allowed." }
+  }
+  if (isBlockedWorkspaceHost(url.hostname)) {
+    return { ok: false, error: "Private, loopback, and local hostnames are blocked." }
+  }
+  return { ok: true, url: url.toString() }
+}
+
+function isAllowedWorkspaceUrl(rawUrl: string): boolean {
+  return validateWorkspaceUrl(rawUrl).ok
 }
 
 function boundText(text: string): { readonly text: string; readonly truncated: boolean } {
@@ -176,21 +251,45 @@ function boundText(text: string): { readonly text: string; readonly truncated: b
   return { text: text.slice(0, MAX_SNAPSHOT_TEXT_CHARS), truncated: true }
 }
 
+export interface BrowserCommandReceipt {
+  readonly ok: boolean
+  readonly op: string
+  readonly tabId?: string
+  readonly url?: string
+  readonly result?: unknown
+  readonly error?: string
+}
+
+export interface BrowserCommandExecutor {
+  execute(command: Readonly<Record<string, unknown>>, tab: BrowserWorkspaceTab | undefined): BrowserCommandReceipt | undefined
+}
+
+interface InternalTabRecord {
+  tab: BrowserWorkspaceTab
+  readonly history: string[]
+  historyIndex: number
+  readonly inputs: Record<string, string>
+}
+
 export class BrowserService extends Service {
   static override serviceType = BROWSER_SERVICE_TYPE
   override capabilityDescription = "Manages browser workspace tabs, arbitration, clipboard leases, bounded inference, payment controls, and website goals."
 
   private mode: BrowserWorkspaceMode = "desktop"
-  private readonly tabs = new Map<string, BrowserWorkspaceTab>()
+  private readonly tabs = new Map<string, InternalTabRecord>()
+  private activeTabId: string | null = null
   private nextTabNumber = 1
+  private commandExecutor: BrowserCommandExecutor | null = null
   readonly arbitration: BrowserArbitrationSession = createBrowserArbitrationSession()
   readonly clipboardLease: ClipboardLeaseSession = createClipboardLeaseSession()
   readonly inference: BrowserInferenceSession = createBrowserInferenceSession()
   readonly manualActivity: ManualActivityTracker = new ManualActivityTracker()
+  readonly remoteControl: BrowserRemoteControlSession = createBrowserRemoteControlSession()
   readonly websiteGoal: WebsiteGoalSession = createWebsiteGoalSession()
 
-  constructor(runtime?: IAgentRuntime) {
+  constructor(runtime?: IAgentRuntime, executor?: BrowserCommandExecutor) {
     super(runtime)
+    this.commandExecutor = executor ?? null
   }
 
   static override start(runtime: IAgentRuntime): Promise<BrowserService> {
@@ -202,6 +301,11 @@ export class BrowserService extends Service {
     await this.inference.stopInference()
     this.manualActivity.reset()
     this.tabs.clear()
+    this.activeTabId = null
+  }
+
+  setCommandExecutor(executor: BrowserCommandExecutor | null): void {
+    this.commandExecutor = executor
   }
 
   getMode(): BrowserWorkspaceMode {
@@ -212,12 +316,16 @@ export class BrowserService extends Service {
     this.mode = mode
   }
 
+  getActiveTabId(): string | null {
+    return this.activeTabId
+  }
+
   listTabs(): readonly BrowserWorkspaceTab[] {
-    return [...this.tabs.values()]
+    return [...this.tabs.values()].map((entry) => entry.tab)
   }
 
   getTab(id: string): BrowserWorkspaceTab | undefined {
-    return this.tabs.get(id)
+    return this.tabs.get(id)?.tab
   }
 
   openTab(input: { readonly url: string; readonly title?: string; readonly show?: boolean; readonly partition?: string; readonly snapshotText?: string }): BrowserWorkspaceTab | undefined {
@@ -232,33 +340,153 @@ export class BrowserService extends Service {
       snapshotText: boundText(input.snapshotText ?? "").text,
       updatedAt: Date.now(),
     }
-    this.tabs.set(id, tab)
+    this.tabs.set(id, { tab, history: [input.url], historyIndex: 0, inputs: {} })
+    this.activeTabId = id
     return tab
   }
 
   navigateTab(id: string, url: string, snapshotText?: string): BrowserWorkspaceTab | undefined {
-    const existing = this.tabs.get(id)
-    if (existing === undefined || !isAllowedWorkspaceUrl(url)) return undefined
+    const entry = this.tabs.get(id)
+    if (entry === undefined || !isAllowedWorkspaceUrl(url)) return undefined
     const next: BrowserWorkspaceTab = {
-      ...existing,
+      ...entry.tab,
       url,
-      snapshotText: snapshotText === undefined ? existing.snapshotText : boundText(snapshotText).text,
+      snapshotText: snapshotText === undefined ? entry.tab.snapshotText : boundText(snapshotText).text,
       updatedAt: Date.now(),
     }
-    this.tabs.set(id, next)
+    entry.history.splice(entry.historyIndex + 1)
+    entry.history.push(url)
+    entry.historyIndex = entry.history.length - 1
+    entry.tab = next
+    this.activeTabId = id
     return next
   }
 
+  goBack(id: string): BrowserWorkspaceTab | undefined {
+    const entry = this.tabs.get(id)
+    if (entry === undefined || entry.historyIndex <= 0) return undefined
+    entry.historyIndex -= 1
+    const nextUrl = entry.history[entry.historyIndex] ?? entry.tab.url
+    entry.tab = { ...entry.tab, url: nextUrl, updatedAt: Date.now() }
+    return entry.tab
+  }
+
+  goForward(id: string): BrowserWorkspaceTab | undefined {
+    const entry = this.tabs.get(id)
+    if (entry === undefined || entry.historyIndex >= entry.history.length - 1) return undefined
+    entry.historyIndex += 1
+    const nextUrl = entry.history[entry.historyIndex] ?? entry.tab.url
+    entry.tab = { ...entry.tab, url: nextUrl, updatedAt: Date.now() }
+    return entry.tab
+  }
+
+  reloadTab(id: string): BrowserWorkspaceTab | undefined {
+    const entry = this.tabs.get(id)
+    if (entry === undefined) return undefined
+    entry.tab = { ...entry.tab, updatedAt: Date.now() }
+    return entry.tab
+  }
+
+  focusTab(id: string): BrowserWorkspaceTab | undefined {
+    const entry = this.tabs.get(id)
+    if (entry === undefined) return undefined
+    entry.tab = { ...entry.tab, visible: true, updatedAt: Date.now() }
+    this.activeTabId = id
+    return entry.tab
+  }
+
   setTabVisibility(id: string, visible: boolean): BrowserWorkspaceTab | undefined {
-    const existing = this.tabs.get(id)
-    if (existing === undefined) return undefined
-    const next: BrowserWorkspaceTab = { ...existing, visible, updatedAt: Date.now() }
-    this.tabs.set(id, next)
+    const entry = this.tabs.get(id)
+    if (entry === undefined) return undefined
+    const next: BrowserWorkspaceTab = { ...entry.tab, visible, updatedAt: Date.now() }
+    entry.tab = next
     return next
   }
 
   closeTab(id: string): boolean {
-    return this.tabs.delete(id)
+    const deleted = this.tabs.delete(id)
+    if (deleted && this.activeTabId === id) {
+      this.activeTabId = this.tabs.keys().next().value ?? null
+    }
+    return deleted
+  }
+
+  executeCommand(rawCommand: unknown): readonly BrowserCommandReceipt[] {
+    if (Array.isArray(rawCommand)) {
+      return rawCommand.flatMap((step) => this.executeCommand(step))
+    }
+    const obj = record(rawCommand)
+    if (obj === undefined) {
+      return [{ ok: false, op: "unknown", error: "Command payload must be an object or array." }]
+    }
+    const steps = field(obj, "steps")
+    if (Array.isArray(steps)) {
+      return steps.flatMap((step) => this.executeCommand(step))
+    }
+    const op = (strParam(obj, "subaction") ?? strParam(obj, "action") ?? strParam(obj, "type") ?? "").toLowerCase()
+    const tabId = strParam(obj, "tabId") ?? strParam(obj, "id") ?? this.activeTabId ?? undefined
+    const entry = tabId === undefined ? undefined : this.tabs.get(tabId)
+    if (this.commandExecutor !== null) {
+      const delegated = this.commandExecutor.execute(obj as Readonly<Record<string, unknown>>, entry?.tab)
+      if (delegated !== undefined) return [delegated]
+    }
+    if (op === "list") {
+      return [{ ok: true, op, result: { mode: this.mode, activeTabId: this.activeTabId, tabs: this.listTabs() } }]
+    }
+    if (op === "open") {
+      const url = strParam(obj, "url")
+      if (url === undefined) return [{ ok: false, op, error: "url is required." }]
+      const tab = this.openTab({
+        url,
+        title: strParam(obj, "title"),
+        partition: strParam(obj, "partition"),
+        show: field(obj, "show") !== false,
+      })
+      return tab === undefined
+        ? [{ ok: false, op, error: "Unsafe or invalid URL." }]
+        : [{ ok: true, op, tabId: tab.id, url: tab.url, result: { tab } }]
+    }
+    if (tabId === undefined || entry === undefined) {
+      return [{ ok: false, op: op || "unknown", error: "Target workspace tab was not found." }]
+    }
+    const tabOutcome = (tab: BrowserWorkspaceTab | undefined, error: string): readonly BrowserCommandReceipt[] =>
+      tab === undefined
+        ? [{ ok: false, op, tabId, error }]
+        : [{ ok: true, op, tabId: tab.id, url: tab.url, result: { tab } }]
+    if (op === "navigate") {
+      const url = strParam(obj, "url")
+      return url === undefined ? [{ ok: false, op, tabId, error: "url is required." }] : tabOutcome(this.navigateTab(tabId, url), "Unsafe or invalid URL.")
+    }
+    if (op === "back") return tabOutcome(this.goBack(tabId), "No previous history entry.")
+    if (op === "forward") return tabOutcome(this.goForward(tabId), "No forward history entry.")
+    if (op === "reload") return tabOutcome(this.reloadTab(tabId), "Tab not found.")
+    if (op === "focus") return tabOutcome(this.focusTab(tabId), "Tab not found.")
+    if (op === "show" || op === "hide") return tabOutcome(this.setTabVisibility(tabId, op === "show"), "Tab not found.")
+    if (op === "close") {
+      const closed = this.closeTab(tabId)
+      return [{ ok: closed, op, tabId, ...(closed ? { result: { closed: true } } : { error: "Tab not found." }) }]
+    }
+    if (op === "snapshot") {
+      const bounded = boundText(entry.tab.snapshotText)
+      return [{ ok: true, op, tabId, url: entry.tab.url, result: { id: entry.tab.id, url: entry.tab.url, title: entry.tab.title, text: bounded.text, truncated: bounded.truncated, inputs: { ...entry.inputs } } }]
+    }
+    if (op === "fill" || op === "type") {
+      const selector = strParam(obj, "selector") ?? strParam(obj, "target")
+      const rawValue = field(obj, "value") ?? field(obj, "text")
+      if (selector === undefined || typeof rawValue !== "string") {
+        return [{ ok: false, op, tabId, error: "selector and string value/text are required." }]
+      }
+      entry.inputs[selector] = op === "type" ? `${entry.inputs[selector] ?? ""}${rawValue}` : rawValue
+      entry.tab = { ...entry.tab, updatedAt: Date.now() }
+      return [{ ok: true, op, tabId, url: entry.tab.url, result: { selector, length: entry.inputs[selector].length } }]
+    }
+    if (op === "click") {
+      const selector = strParam(obj, "selector") ?? strParam(obj, "target")
+      if (selector === undefined) return [{ ok: false, op, tabId, error: "selector is required." }]
+      entry.tab = { ...entry.tab, updatedAt: Date.now() }
+      return [{ ok: true, op, tabId, url: entry.tab.url, result: { clicked: selector } }]
+    }
+    return [{ ok: false, op: op || "unknown", tabId, error: `Unsupported workspace command "${op || "unknown"}".` }]
   }
 
   getSnapshot(): BrowserWorkspaceSnapshot {
@@ -273,6 +501,7 @@ export const browserWorkspaceProvider: Provider = {
   name: "browser_workspace",
   description: "Live summary of the Eliza browser workspace — current dispatch mode and the complete open tab list.",
   descriptionCompressed: "Browser workspace mode + open tab list.",
+  dynamic: true,
   contexts: ["browser", "web"],
   contextGate: { anyOf: ["browser", "web"] },
   cacheStable: false,
@@ -465,7 +694,27 @@ export function handleBrowserWorkspaceRoute(
   if (request.method === "POST" && request.pathname === "/api/browser-workspace/command") {
     const bounds = countCommandNodes(request.body, 0)
     if (!bounds.ok) return { status: 400, body: { error: "Workspace command exceeds depth or count bounds." } }
-    return { status: 200, body: { accepted: true, commandCount: bounds.count, mode: service.getMode() } }
+    const results = service.executeCommand(request.body)
+    const allOk = results.every((entry) => entry.ok)
+    return {
+      status: allOk ? 200 : 400,
+      body: { ok: allOk, commandCount: results.length, mode: service.getMode(), results },
+    }
+  }
+  if (request.method === "GET" && request.pathname === "/api/browser-workspace/native-device/status") {
+    return {
+      status: 200,
+      body: { mode: service.getMode(), activeTabId: service.getActiveTabId(), tabCount: service.listTabs().length },
+    }
+  }
+  if (request.method === "POST" && request.pathname === "/api/browser-workspace/native-device/pair") {
+    const revision = numParam(body, "revision") ?? 1
+    void service.remoteControl.pairDevice(revision)
+    return { status: 200, body: { paired: true, revision } }
+  }
+  if (request.method === "POST" && request.pathname === "/api/browser-workspace/native-device/revoke") {
+    void service.remoteControl.revokeDevice()
+    return { status: 200, body: { paired: false } }
   }
   if (!request.pathname.startsWith("/api/browser-workspace/tabs/")) {
     return { status: 404, body: { error: "Tab route not found." } }
@@ -514,6 +763,9 @@ export const browserWorkspaceRoutes: readonly BrowserWorkspaceRoute[] = [
   makeWorkspaceRoute("GET", "/api/browser-workspace/status"),
   makeWorkspaceRoute("POST", "/api/browser-workspace/open"),
   makeWorkspaceRoute("POST", "/api/browser-workspace/command"),
+  makeWorkspaceRoute("GET", "/api/browser-workspace/native-device/status"),
+  makeWorkspaceRoute("POST", "/api/browser-workspace/native-device/pair"),
+  makeWorkspaceRoute("POST", "/api/browser-workspace/native-device/revoke"),
   makeWorkspaceRoute("DELETE", "/api/browser-workspace/tabs/:id"),
   makeWorkspaceRoute("GET", "/api/browser-workspace/tabs/:id/snapshot"),
   makeWorkspaceRoute("POST", "/api/browser-workspace/tabs/:id/navigate"),

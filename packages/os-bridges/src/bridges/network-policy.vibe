@@ -9,8 +9,8 @@ module capacitor {
   import type { NetworkPolicyPlugin } from "./definitions/network-policy.ts"
 
   /** @throws {never} */
-  export function networkPolicyPlugin(name = "ElizaNetworkPolicy"): NetworkPolicyPlugin {
-    return registerPlugin<NetworkPolicyPlugin>(name)
+  export function registerNetworkPolicy(name: string, webFactory: () => NetworkPolicyPlugin): NetworkPolicyPlugin {
+    return registerPlugin<NetworkPolicyPlugin>(name, { web: webFactory })
   }
 
   /** @throws {never} */
@@ -29,8 +29,27 @@ module capacitor {
     (globalThis as { ElizaNetworkPolicy?: NetworkPolicyPlugin }).ElizaNetworkPolicy = plugin
   }
 }
-import { assignNetworkPolicyGlobal, networkPolicyPlugin, readNavigatorSaveData } from capacitor
-export { networkPolicyPlugin }
+import { assignNetworkPolicyGlobal, readNavigatorSaveData, registerNetworkPolicy } from capacitor
+
+export class NetworkPolicyWeb implements NetworkPolicyPlugin {
+  async getMeteredHint(): Promise<MeteredHint> {
+    const saveData = readNavigatorSaveData()
+    return { metered: saveData === true ? true : null, source: "android-os" }
+  }
+
+  async getPathHints(): Promise<PathHints> {
+    const saveData = readNavigatorSaveData()
+    return {
+      isExpensive: saveData === true ? true : null,
+      isConstrained: saveData === true ? true : null,
+      source: "nw-path-monitor",
+    }
+  }
+}
+
+export function networkPolicyPlugin(name = "ElizaNetworkPolicy"): NetworkPolicyPlugin {
+  return registerNetworkPolicy(name, () => new NetworkPolicyWeb())
+}
 
 const ANSWERED: HostFacts = { foreground: true, unlocked: true, focused: true, granted: true, featurePresent: true }
 const NOT_REGISTERED = new Set(["UNIMPLEMENTED", "DISABLED"])
@@ -54,28 +73,13 @@ effect function hint(name: string, plugin: NetworkPolicyPlugin) {
 }
 
 effect function pathHints(name: string, plugin: NetworkPolicyPlugin): PathHints!! {
-  if (plugin.getPathHints === undefined) {
+  const readHints = plugin.getPathHints
+  if (readHints === undefined) {
     return { isExpensive: null, isConstrained: null, source: "nw-path-monitor" }
   }
-  const read = try result(nativeReply(name, "getPathHints", PathHint, () => plugin.getPathHints!()))
+  const read = try result(nativeReply(name, "getPathHints", PathHint, () => readHints.call(plugin)))
   if (Result.isSuccess(read)) return read.success
   return { isExpensive: null, isConstrained: null, source: "nw-path-monitor" }
-}
-
-export class NetworkPolicyWeb implements NetworkPolicyPlugin {
-  async getMeteredHint(): Promise<MeteredHint> {
-    const saveData = readNavigatorSaveData()
-    return { metered: saveData === true ? true : null, source: "android-os" }
-  }
-
-  async getPathHints(): Promise<PathHints> {
-    const saveData = readNavigatorSaveData()
-    return {
-      isExpensive: saveData === true ? true : null,
-      isConstrained: saveData === true ? true : null,
-      source: "nw-path-monitor",
-    }
-  }
 }
 
 export function networkPolicyClient(plugin: NetworkPolicyPlugin = networkPolicyPlugin(), name = "ElizaNetworkPolicy"): Required<NetworkPolicyPlugin> {

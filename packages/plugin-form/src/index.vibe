@@ -1,8 +1,7 @@
 // spec/form/index.md, "Story: Complete a form across several turns"
-import type { IAgentRuntime, Plugin, RegisteredEvaluator, ServiceClass } from "@elizaos/core"
+import type { IAgentRuntime, Plugin } from "@elizaos/core"
 import { formContextProvider } from "./context-provider.vibe"
 import { formEvaluator } from "./extractor-evaluator.vibe"
-import { formAction } from "./form-action.vibe"
 import { FormService } from "./service.vibe"
 
 export { C, ControlBuilder, Form, FormBuilder } from "./builder.vibe"
@@ -34,7 +33,7 @@ export {
   MAX_FORM_CONTROL_DEPTH,
   MAX_FORM_CONTROL_NODES,
 } from "./form-control-graph.vibe"
-export { FormConfirmationRequiredError, FormService } from "./service.vibe"
+export { FormConfirmationRequiredError, FormService, projectToMachine } from "./service.vibe"
 export {
   editForm,
   expireFormSession,
@@ -155,10 +154,10 @@ export const formPlugin: Plugin & { descriptionCompressed?: string } = {
       )
     },
   },
-  services: [FormService as unknown as ServiceClass],
+  services: [FormService],
   providers: [formContextProvider],
-  actions: [formAction],
-  evaluators: [formEvaluator as unknown as RegisteredEvaluator],
+  actions: [],
+  evaluators: [formEvaluator],
   async dispose(runtime: IAgentRuntime) {
     const service = runtime.getService<FormService>(FormService.serviceType)
     await service?.stop()

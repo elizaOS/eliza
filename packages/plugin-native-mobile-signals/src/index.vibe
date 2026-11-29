@@ -1,8 +1,17 @@
 // spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized"
 import type { MobileSignalsPlugin } from "./native-contract.vibe"
+import {
+  MobileSignalsWeb,
+  createMobileSignalsMonitorSession,
+  type MobileSignalsMonitorSession,
+} from "./web.vibe"
 
 export type * from "./native-contract.vibe"
-export { MobileSignalsWeb, __internal } from "./web.vibe"
+export {
+  MobileSignalsWeb,
+  createMobileSignalsMonitorSession,
+  type MobileSignalsMonitorSession,
+}
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -19,13 +28,9 @@ export const MobileSignals = native
 
 import { nativeReply } from "@elizaos/os-bridges"
 import {
-  canStartMonitoring,
-  canStopMonitoring,
-  initial,
   mayObserveSignal,
-  startMonitoring,
-  stopMonitoring,
   type MobileMonitor,
+  type MobileSignal,
   type SignalGrants,
 } from "../gen/nativeMobileSignals.effect.vibe"
 
@@ -40,35 +45,18 @@ const Snapshot = Schema.Struct({ supported: Schema.Boolean, snapshot: Schema.Nul
 
 export error MobileObservationRefused
 
-export interface MobileSignalsMonitorSession {
-  readonly state: () => MobileMonitor
-  readonly start: (supported: boolean) => boolean
-  readonly stop: () => boolean
-}
-
-export function createMobileSignalsMonitorSession(): MobileSignalsMonitorSession {
-  let current: MobileMonitor = initial
-  return {
-    state: () => current,
-    start(supported) {
-      if (!canStartMonitoring(current, supported)) return false
-      current = startMonitoring(current, supported)
-      return true
-    },
-    stop() {
-      if (!canStopMonitoring(current)) return false
-      current = stopMonitoring(current)
-      return true
-    },
-  }
-}
-
-export effect function readMobileObservation(monitor: () => MobileMonitor, generation: number, grants: () => SignalGrants, port: MobileSignalsPlugin = MobileSignals) {
-  if (!Number.isSafeInteger(generation) || !mayObserveSignal(monitor(), generation, grants(), "DeviceBattery")) {
+export effect function readMobileObservation(
+  monitor: () => MobileMonitor,
+  generation: number,
+  grants: () => SignalGrants,
+  port: MobileSignalsPlugin = MobileSignals,
+  signal: MobileSignal = "DeviceBattery",
+) {
+  if (!Number.isSafeInteger(generation) || !mayObserveSignal(monitor(), generation, grants(), signal)) {
     throw new MobileObservationRefused()
   }
   const state = try nativeReply("MobileSignals", "getSnapshot", Snapshot, () => port.getSnapshot())
-  if (!state.supported || state.snapshot === null || !mayObserveSignal(monitor(), generation, grants(), "DeviceBattery")) {
+  if (!state.supported || state.snapshot === null || !mayObserveSignal(monitor(), generation, grants(), signal)) {
     throw new MobileObservationRefused()
   }
   return state.snapshot

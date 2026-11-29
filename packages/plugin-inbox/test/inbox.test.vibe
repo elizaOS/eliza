@@ -27,10 +27,23 @@ import {
 } from "../src/index.vibe"
 
 module node {
+  import fs from "node:fs"
+  import os from "node:os"
+  import path from "node:path"
   import { Effect, Layer } from "effect"
   import { HttpClient, HttpClientResponse } from "effect/http"
 
   export interface BrokerSent { readonly method: string; readonly url: string; readonly authorization: string | undefined }
+
+  /** @throws {never} */
+  export function makeTempDb(): { readonly dir: string; readonly dbPath: string; readonly cleanup: () => void } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inbox-triage-"))
+    return {
+      dir,
+      dbPath: path.join(dir, "triage.sqlite"),
+      cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
+    }
+  }
 
   /** @throws {never} */
   export function brokerHttp(answer: (target: string) => Effect.Effect<{ readonly status: number; readonly body: string }>) {
@@ -43,7 +56,7 @@ module node {
     return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
   }
 }
-import { brokerHttp } from node
+import { brokerHttp, makeTempDb } from node
 
 const story = {
   grants: 'spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"',
@@ -711,12 +724,71 @@ it('Unified cross-channel inbox triage, priority scoring, anti-spoof sender extr
 
     const rDigest = await routes.find((r) => r.path === "/api/inbox/digest")!.handler(makeInput())
     assert.strictEqual(rDigest.status, 200)
-    const rState = await routes.find((r) => r.path === "/api/inbox/triage/:id/state")!.handler(makeInput({ action: "reopen" }, { id: "g-1" }))
+    const rState = await routes.find((r) => r.path === "/api/inbox/triage/{id}/state")!.handler(makeInput({ action: "reopen" }, { id: "g-1" }))
     assert.strictEqual(rState.status, 200)
     const rSubs = await routes.find((r) => r.path === "/api/inbox/subscriptions")!.handler(makeInput())
     assert.strictEqual(rSubs.status, 200)
     const rUnsubRefused = await routes.find((r) => r.path === "/api/inbox/subscriptions/unsubscribe")!.handler(makeInput({ senderAddress: "news@deals.example.com", targetUrl: "https://deals.example.com/unsub/42", userAuthorized: false }))
     assert.strictEqual(rUnsubRefused.status, 403)
+
+    const replyDraft = await inboxAction.handler(runtime, msg, emptyState, {
+      parameters: { subaction: "reply", itemId: "g-1", draftReply: "Approved, sending now." },
+    })
+    assert.strictEqual(replyDraft?.success, true)
+    assert.strictEqual(replyDraft?.values?.mode, "local-compose")
+
+    for (const unsafeUrl of [
+      "https://[::1]/unsub",
+      "https://[::ffff:127.0.0.1]/unsub",
+      "https://127.0.0.2/unsub",
+      "https://100.64.0.1/unsub",
+      "https://0.0.0.0/unsub",
+      "https://[fe80::1]/unsub",
+      "https://[fc00::1]/unsub",
+      "https://0x7f000001/unsub",
+      "https://2130706433/unsub",
+      "https://user:pass@deals.example.com/unsub",
+      "https://metadata.google.internal/computeMetadata/v1/",
+      "https://foo.localhost/unsub",
+    ]) {
+      assert.strictEqual(canExecuteUnsubscribeUrl(unsafeUrl, true), false, `Expected SSRF block for ${unsafeUrl}`)
+    }
+    assert.strictEqual(canExecuteUnsubscribeUrl("https://deals.example.com/unsub/42", true), true)
+
+    const pluginRoutes = inboxPlugin.routes ?? []
+    const lateRoute = pluginRoutes.find((r) => r.path === "/api/inbox/digest")
+    assert.ok(lateRoute)
+    await inboxPlugin.init?.({}, runtime)
+    const lateSvc = await InboxTriageService.start(runtime)
+    try {
+      const lateDigest = await lateRoute.handler(makeInput())
+      assert.strictEqual(lateDigest.status, 200)
+    } finally {
+      await lateSvc.stop()
+    }
+
+    const tempDb = makeTempDb()
+    try {
+      const durable1 = new InboxTriageService(runtime, tempDb.dbPath)
+      durable1.stepItemMachine("persisted-1", { type: "archiveItem" })
+      durable1.setDraftReply("persisted-1", "Saved reply text")
+      await durable1.unsubscribeSender({
+        senderAddress: "persist@deals.example.com",
+        targetUrl: "https://deals.example.com/unsub/99",
+        oneClick: true,
+        userAuthorized: true,
+        transport: async () => ({ ok: true, status: 200 }),
+      })
+      await durable1.stop()
+
+      const durable2 = new InboxTriageService(runtime, tempDb.dbPath)
+      assert.strictEqual(durable2.getItemState("persisted-1").status, "TriageArchived")
+      assert.strictEqual(durable2.getDraftReply("persisted-1"), "Saved reply text")
+      assert.strictEqual(durable2.getUnsubscribeOutcome("persist@deals.example.com")?.executed, true)
+      await durable2.stop()
+    } finally {
+      tempDb.cleanup()
+    }
   } finally {
     resetInboxFetchers()
     await inboxPlugin.dispose?.(runtime)

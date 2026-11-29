@@ -1,38 +1,56 @@
 // spec/assistant/autonomy.md, "Autonomy respects enablement, global pause, interval bounds, and error ceilings"
 import type { Driver } from "../../gen/assistant__autonomy.conformance.ts"
 import type { AutonomyState, Event } from "../../gen/assistant__autonomy.ts"
-import { AutonomyController } from "../../src/index.vibe"
+import { AutonomyService } from "../../src/index.vibe"
 
-const controllers = new Map<string, AutonomyController>()
+const services = new Map<string, AutonomyService>()
 
-function controllerFor(key: string): AutonomyController {
-  let controller = controllers.get(key)
-  if (!controller) {
-    controller = new AutonomyController()
-    controllers.set(key, controller)
+function serviceFor(key: string): AutonomyService {
+  let service = services.get(key)
+  if (!service) {
+    service = new AutonomyService(undefined, { autoSchedule: true })
+    services.set(key, service)
   }
-  return controller
+  return service
 }
 
-export const driver: Driver<AutonomyState> = {
+async function stopAll(): Promise<void> {
+  const running = [...services.values()]
+  services.clear()
+  await Promise.all(running.map((service) => service.stop()))
+}
+
+export const driver: Driver<AutonomyState> & AsyncDisposable = {
   reset() {
-    controllers.clear()
-    return Promise.resolve()
+    return stopAll()
   },
   dispatch(key: string, event: Event) {
-    const controller = controllerFor(key)
+    const service = serviceFor(key)
     let ok = false
-    if (event.type === "enableAutonomy") ok = controller.enable()
-    else if (event.type === "disableAutonomy") ok = controller.disable()
-    else if (event.type === "setGlobalPause") ok = controller.setGlobalPause(event.paused)
-    else if (event.type === "setIntervalMs") ok = controller.setIntervalMs(event.nextMs)
-    else if (event.type === "startThink") ok = controller.startThink()
-    else if (event.type === "finishThinkSuccess") ok = controller.finishThinkSuccess()
-    else if (event.type === "finishThinkFailure") ok = controller.finishThinkFailure()
+    if (event.type === "enableAutonomy") ok = service.tryEnableAutonomy()
+    else if (event.type === "disableAutonomy") ok = service.tryDisableAutonomy()
+    else if (event.type === "setGlobalPause") ok = service.trySetGlobalPause(event.paused)
+    else if (event.type === "setIntervalMs") ok = service.setIntervalMs(event.nextMs)
+    else if (event.type === "startThink") ok = service.startThinkCycle()
+    else if (event.type === "finishThinkSuccess") ok = service.finishThinkSuccess()
+    else if (event.type === "finishThinkFailure") ok = service.finishThinkFailure()
     return Promise.resolve(ok ? "accepted" : "refused")
   },
   observe(key: string): Promise<AutonomyState> {
-    return Promise.resolve(controllerFor(key).getState())
+    const st = serviceFor(key).getStatus()
+    return Promise.resolve({
+      enabled: st.enabled,
+      running: st.running,
+      thinking: st.thinking,
+      globalPaused: st.globalPaused,
+      intervalMs: st.interval,
+      consecutiveErrors: st.consecutiveErrors,
+      maxErrors: st.maxErrors,
+      totalCycles: st.totalCycles,
+    })
+  },
+  [Symbol.asyncDispose]() {
+    return stopAll()
   },
 }
 

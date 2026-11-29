@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { verifyWorkerArtifact, workerArtifactClosure, workerProvenance, WorkerArtifactRefused } from "../src/index.vibe"
 
 module node {
-  import { chmod, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+  import { chmod, mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
 
@@ -20,6 +20,14 @@ module node {
     }
   }
 
+  export async function removeFile(path: string): Promise<void> {
+    await rm(path, { force: true })
+  }
+
+  export async function createSymlink(target: string, linkPath: string): Promise<void> {
+    await symlink(target, linkPath)
+  }
+
   export function readText(path: string): Promise<string> {
     return readFile(path, "utf8")
   }
@@ -28,9 +36,9 @@ module node {
     return join(root, name)
   }
 }
-import { childPath, readText, scratchDir, writeFiles } from node
+import { childPath, createSymlink, readText, removeFile, scratchDir, writeFiles } from node
 
-it.live('Build, verify, stage, and install a workflow worker artifact and reject tampering (spec/workflow/worker.md, "Producer, package and installed tree must each prove their own identity")', effect () => {
+it.live('Build, verify, stage, install, reuse a workflow worker artifact and reject tampering, extra files, and symlinks (spec/workflow/worker.md, "Producer, package and installed tree must each prove their own identity")', effect () => {
   const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
   try promise(() => writeFiles(dir.path, {
     "package.json": JSON.stringify({ name: "fake-worker", type: "module" }),
@@ -52,10 +60,31 @@ it.live('Build, verify, stage, and install a workflow worker artifact and reject
   const staged = try provenance.stage(outDir, stageDir, "pkg-1", identity)
   const index = try promise(() => readText(childPath(stageDir, "files.sha256")))
   const installed = try provenance.install(stageDir, "pkg-1", index)
+  const reused = try (try workerProvenance()).reuse(outDir, identity)
+
+  try promise(() => writeFiles(outDir, { "unexpected-extra.js": "export const bad = 1\n" }))
+  const extraRefused = try Effect.flip(verifyWorkerArtifact(outDir, identity))
+  try promise(() => removeFile(childPath(outDir, "unexpected-extra.js")))
+
+  const linkPath = try Effect.try(() => childPath(outDir, "sneaky-link.js"))
+  try promise(() => createSymlink(childPath(outDir, "package.json"), linkPath))
+  const symlinkRefused = try Effect.flip(verifyWorkerArtifact(outDir, identity))
+  try promise(() => removeFile(linkPath))
+
   try promise(() => writeFiles(outDir, { "src/worker/main.js": "modified\n" }))
-  const refused = try Effect.flip(verifyWorkerArtifact(outDir, identity))
+  const tamperedRefused = try Effect.flip(verifyWorkerArtifact(outDir, identity))
   try Effect.try(() => assert.deepStrictEqual(
-    [closure.dependencies.typescript, built.phase, staged.files > 0, installed.phase, installed.enabled, refused instanceof WorkerArtifactRefused],
-    ["6.0.3", "WorkerBuilt", true, "WorkerInstalled", true, true],
+    [
+      closure.dependencies.typescript,
+      built.phase,
+      staged.files > 0,
+      installed.phase,
+      installed.enabled,
+      reused.phase,
+      extraRefused instanceof WorkerArtifactRefused,
+      symlinkRefused instanceof WorkerArtifactRefused,
+      tamperedRefused instanceof WorkerArtifactRefused,
+    ],
+    ["6.0.3", "WorkerBuilt", true, "WorkerInstalled", true, "WorkerBuilt", true, true, true],
   ))
 })

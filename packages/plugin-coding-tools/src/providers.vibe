@@ -25,6 +25,7 @@ export const availableToolsProvider: Provider = {
   name: "AVAILABLE_CODING_TOOLS",
   description: "Static catalog of native workspace coding tools.",
   descriptionCompressed: "Native coding tool catalog.",
+  dynamic: false,
   position: -10,
   contexts: [...CODING_TOOLS_CONTEXTS],
   contextGate: { anyOf: [...CODING_TOOLS_CONTEXTS] },

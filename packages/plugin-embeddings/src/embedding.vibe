@@ -121,21 +121,20 @@ module node {
     let status: number | undefined
     let current: unknown = cause
     for (let depth = 0; depth < 6 && typeof current === "object" && current !== null; depth += 1) {
-      const record = current as { code?: unknown; status?: unknown; statusCode?: unknown; cause?: unknown }
-      if (code === undefined && typeof record.code === "string" && record.code.length > 0) {
-        code = record.code
+      if (code === undefined && "code" in current && typeof current.code === "string" && current.code.length > 0) {
+        code = current.code
       }
       if (status === undefined) {
-        const candidate = typeof record.statusCode === "number"
-          ? record.statusCode
-          : typeof record.status === "number"
-            ? record.status
+        const candidate = "statusCode" in current && typeof current.statusCode === "number"
+          ? current.statusCode
+          : "status" in current && typeof current.status === "number"
+            ? current.status
             : undefined
         if (candidate !== undefined && Number.isFinite(candidate) && candidate > 0) {
           status = candidate
         }
       }
-      current = record.cause
+      current = "cause" in current ? current.cause : undefined
     }
     return { message, code, status }
   }

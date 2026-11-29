@@ -133,3 +133,66 @@ it.effect(`Schedule, stand, recur, snooze, and cap reminder history with macOS b
     assert.include(macCandidates[1]?.path ?? "", APPLE_REMINDERS_MACOS_BRIDGE_DYLIB_BASENAME)
   })
 })
+
+it.effect("Validate weekday, weekly, DST gap, invalid recurrence inputs, and no-alert snooze refusal (spec/os/android/reminderAlarms.md, \"Story: Finish or put off a reminder without losing track of it\"; spec/os/android/reminderAlarms.md, \"Done moves a repeating reminder to its first repeat whose alert is still ahead, and counts the dates it skipped\")", effect () => {
+  const fridayRule = { rule: "weekdays" as const, zone: "UTC", date: "2026-01-02", time: "09:00", leadMinutes: 0 }
+  const nextWeekday = nextReminderOccurrence(fridayRule, Date.parse("2026-01-02T09:00:00Z"))
+  const weeklyRule = { rule: "weekly" as const, zone: "UTC", date: "2026-01-05", time: "10:00", leadMinutes: 10 }
+  const nextWeekly = nextReminderOccurrence(weeklyRule, Date.parse("2026-01-05T10:00:00Z"))
+  const dstRule = { rule: "daily" as const, zone: "America/New_York", date: "2026-03-07", time: "02:30", leadMinutes: 0 }
+  const nextDst = nextReminderOccurrence(dstRule, Date.parse("2026-03-07T08:00:00Z"))
+
+  const captureError = (fn: () => unknown) => {
+    try {
+      fn()
+      return "ok"
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+  }
+
+  const weekendInitial = captureError(() =>
+    initialReminderDue({ rule: "weekdays", zone: "UTC", date: "2026-01-03", time: "09:00", leadMinutes: 0 }, Date.parse("2026-01-03T09:00:00Z")))
+  const dstGapInitial = captureError(() =>
+    initialReminderDue({ rule: "daily", zone: "America/New_York", date: "2026-03-08", time: "02:30", leadMinutes: 0 }, Date.parse("2026-03-08T07:30:00Z")))
+  const badZone = captureError(() =>
+    nextReminderOccurrence({ rule: "daily", zone: "Mars/Olympus", date: "2026-01-05", time: "09:00", leadMinutes: 0 }, Date.parse("2026-01-05T09:00:00Z")))
+  const badDate = captureError(() =>
+    nextReminderOccurrence({ rule: "daily", zone: "UTC", date: "2026-02-30", time: "09:00", leadMinutes: 0 }, Date.parse("2026-02-28T09:00:00Z")))
+  const badLead = captureError(() =>
+    nextReminderOccurrence({ rule: "daily", zone: "UTC", date: "2026-01-05", time: "09:00", leadMinutes: 20_000 }, Date.parse("2026-01-05T09:00:00Z")))
+  const noAlertSnooze = captureError(() =>
+    snoozeReminderOccurrence(
+      { status: "pending", at: Date.parse("2026-01-05T09:00:00Z"), alertMinutes: null, occurrenceId: "occ-1" },
+      { now: Date.parse("2026-01-05T09:00:00Z"), alertStatus: "scheduled", nextOccurrenceId: () => "occ-2" },
+    ))
+
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      nextWeekdayDate: nextWeekday.date,
+      nextWeeklyDate: nextWeekly.date,
+      nextWeeklySkipped: nextWeekly.skippedDates,
+      nextDstDate: nextDst.date,
+      nextDstIso: new Date(nextDst.dueAt).toISOString(),
+      weekendInitial,
+      dstGapInitial,
+      badZone,
+      badDate,
+      badLead,
+      noAlertSnooze,
+    },
+    {
+      nextWeekdayDate: "2026-01-05",
+      nextWeeklyDate: "2026-01-12",
+      nextWeeklySkipped: 0,
+      nextDstDate: "2026-03-08",
+      nextDstIso: "2026-03-08T07:00:00.000Z",
+      weekendInitial: "Choose a weekday for the first occurrence.",
+      dstGapInitial: "This local time does not exist.",
+      badZone: "Invalid reminder repeat rule.",
+      badDate: "Invalid reminder date or time.",
+      badLead: "Invalid reminder repeat rule.",
+      noAlertSnooze: "No-alert reminders cannot be snoozed. Edit the alert first.",
+    },
+  ))
+})

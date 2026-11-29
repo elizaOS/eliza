@@ -11,6 +11,8 @@ import {
 } from "./schema.vibe"
 
 module node {
+  import fs from "node:fs"
+  import path from "node:path"
   import { DatabaseSync } from "node:sqlite"
 
   export interface SqliteStatement {
@@ -26,24 +28,23 @@ module node {
     close(): void
   }
 
-  /** @throws {never} */
   export function openRawSqlite(dbPath: string): SqliteDb {
-    try {
-      const db = new DatabaseSync(dbPath) as unknown as Omit<SqliteDb, "openError">
-      return {
-        openError: null,
-        exec: (sql: string) => db.exec(sql),
-        prepare: (sql: string) => db.prepare(sql),
-        close: () => db.close(),
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      return {
-        openError: message,
-        exec: () => {},
-        prepare: () => ({ all: () => [], get: () => undefined, run: () => ({ changes: 0 }) }),
-        close: () => {},
-      }
+    if (dbPath !== ":memory:") {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+    }
+    const db = new DatabaseSync(dbPath)
+    return {
+      openError: null,
+      exec: (sql: string) => db.exec(sql),
+      prepare: (sql: string) => {
+        const stmt = db.prepare(sql)
+        return {
+          all: (...params: unknown[]) => stmt.all(...(params as Parameters<typeof stmt.all>)),
+          get: (...params: unknown[]) => stmt.get(...(params as Parameters<typeof stmt.get>)),
+          run: (...params: unknown[]) => stmt.run(...(params as Parameters<typeof stmt.run>)),
+        }
+      },
+      close: () => db.close(),
     }
   }
 }
@@ -271,6 +272,15 @@ function migrateSqliteTable(db: SqliteDb, table: MigratedReminderTable, priorPre
   return { table, outcome: "copied" }
 }
 
+function readRecord(row: unknown): Record<string, unknown> | null {
+  return typeof row === "object" && row !== null && !Array.isArray(row) ? (row as Record<string, unknown>) : null
+}
+
+function readStringField(row: Record<string, unknown>, key: string): string {
+  const value = row[key]
+  return typeof value === "string" ? value : ""
+}
+
 export function openSqliteRemindersStore(dbPath: string, priorPrefix = "legacy_"): SqliteCarveOutHandle {
   const db = openRawSqlite(dbPath)
   for (const ddl of REMINDERS_SQLITE_DDL) {
@@ -280,10 +290,13 @@ export function openSqliteRemindersStore(dbPath: string, priorPrefix = "legacy_"
     migrateSqliteTable(db, table, priorPrefix)
   const migrateAll = (): TableMigrationResult[] => MIGRATED_REMINDER_TABLES.map((table) => migrateTable(table))
   const listIdsForOwner = (ownerId: string): string[] => {
-    const rows = db
-      .prepare("SELECT reminder_id FROM reminder_deliveries WHERE owner_id = ?")
-      .all(ownerId) as Array<{ reminder_id: string }>
-    return rows.map((r) => r.reminder_id)
+    const rows = db.prepare("SELECT reminder_id FROM reminder_deliveries WHERE owner_id = ?").all(ownerId)
+    const ids: string[] = []
+    for (const raw of rows) {
+      const rec = readRecord(raw)
+      if (rec) ids.push(readStringField(rec, "reminder_id"))
+    }
+    return ids
   }
   const insertDelivery = (row: ReminderDelivery): boolean => {
     const res = db
@@ -298,22 +311,21 @@ export function openSqliteRemindersStore(dbPath: string, priorPrefix = "legacy_"
       .prepare(
         "SELECT owner_id, reminder_id, scheduled_at, escalation_at, delivery_status, attempt FROM reminder_deliveries WHERE owner_id = ? AND delivery_status IN ('ReminderPending', 'ReminderSnoozed')",
       )
-      .all(ownerId) as Array<{
-      owner_id: string
-      reminder_id: string
-      scheduled_at: number
-      escalation_at: number
-      delivery_status: string
-      attempt: number
-    }>
-    return rows.map((r) => ({
-      ownerId: r.owner_id,
-      reminderId: r.reminder_id,
-      scheduledAt: Number(r.scheduled_at),
-      escalationAt: Number(r.escalation_at),
-      deliveryStatus: decodeStatus(r.delivery_status),
-      attempt: Number(r.attempt),
-    }))
+      .all(ownerId)
+    const deliveries: ReminderDelivery[] = []
+    for (const raw of rows) {
+      const rec = readRecord(raw)
+      if (!rec) continue
+      deliveries.push({
+        ownerId: readStringField(rec, "owner_id"),
+        reminderId: readStringField(rec, "reminder_id"),
+        scheduledAt: Number(rec.scheduled_at ?? 0),
+        escalationAt: Number(rec.escalation_at ?? 0),
+        deliveryStatus: decodeStatus(readStringField(rec, "delivery_status")),
+        attempt: Number(rec.attempt ?? 0),
+      })
+    }
+    return deliveries
   }
   return {
     db,
@@ -344,8 +356,11 @@ function extractRows(result: unknown): Array<Record<string, unknown>> {
 }
 
 function runtimeCarveOutDatabase(runtime: IAgentRuntime): CarveOutDatabase | undefined {
-  const candidate = (runtime as unknown as { db?: RuntimeSqlCandidate }).db
-  if (!candidate || typeof candidate.execute !== "function") return undefined
+  if (!("db" in runtime)) return undefined
+  const rawDb = (runtime as { readonly db?: unknown }).db
+  if (typeof rawDb !== "object" || rawDb === null || !("execute" in rawDb)) return undefined
+  const candidate = rawDb as RuntimeSqlCandidate
+  if (typeof candidate.execute !== "function") return undefined
   const execFn = candidate.execute.bind(candidate)
   const execute: SqlExecutor = async (sqlText) => extractRows(await execFn(sqlText))
   const transaction =

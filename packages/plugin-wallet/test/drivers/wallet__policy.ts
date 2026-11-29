@@ -1,48 +1,54 @@
 // spec/wallet/policy.md, "Story: Enforce spend policy, slippage limits, and a tamper-evident audit chain"
-import { Effect } from "effect";
 import type { Driver, Options } from "../../gen/wallet__policy.conformance.ts";
 import type { PolicyState } from "../../gen/wallet__policy.ts";
-import { createPolicySession } from "../../src/index.vibe";
+import { SpendingPolicy } from "../../src/index.vibe";
 
-type Session = Effect.Success<ReturnType<typeof createPolicySession>>;
+const policies = new Map<string, SpendingPolicy>();
 
-const sessions = new Map<string, Session>();
-
-function sessionOf(key: string): Session {
-  const existing = sessions.get(key);
+function policyOf(key: string): SpendingPolicy {
+  const existing = policies.get(key);
   if (existing !== undefined) return existing;
-  const created = Effect.runSync(createPolicySession());
-  sessions.set(key, created);
+  const created = new SpendingPolicy();
+  policies.set(key, created);
   return created;
-}
-
-async function runTransition(work: Effect.Effect<PolicyState, unknown>): Promise<"accepted" | "refused"> {
-  const result = await Effect.runPromise(Effect.result(work));
-  return result._tag === "Success" ? "accepted" : "refused";
 }
 
 export const driver: Driver<PolicyState> = {
   reset() {
-    sessions.clear();
+    policies.clear();
   },
-  async dispatch(key, event) {
-    const session = sessionOf(key);
+  dispatch(key, event) {
+    const policy = policyOf(key);
+    let accepted: boolean;
     switch (event.type) {
       case "recordSpend":
-        return runTransition(session.recordSpend(event.amount, event.slippageBps));
+        accepted = policy.evaluateAndRecord({
+          actor: "owner",
+          actionName: "TRADE",
+          amount: event.amount,
+          slippageBps: event.slippageBps,
+        }).allowed;
+        break;
       case "resetDailyWindow":
-        return runTransition(session.resetDailyWindow());
+        accepted = policy.tryResetDaily("owner").accepted;
+        break;
       case "pausePolicy":
-        return runTransition(session.pausePolicy());
+        accepted = policy.tryPause("owner").accepted;
+        break;
       case "resumePolicy":
-        return runTransition(session.resumePolicy());
+        accepted = policy.tryResume("owner").accepted;
+        break;
       default: {
         const unreachable: never = event;
         return unreachable;
       }
     }
+    if (!policy.audit.verify()) {
+      throw new Error("SpendingPolicy audit chain failed tamper verification");
+    }
+    return accepted ? "accepted" : "refused";
   },
-  observe: (key) => Effect.runPromise(sessionOf(key).state()),
+  observe: (key) => policyOf(key).status(),
 };
 
 export const options: Options<PolicyState> = { keys: ["default", "trading"] };

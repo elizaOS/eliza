@@ -1,67 +1,289 @@
 // spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"; spec/nativeSystem/index.md, "Native availability and approval belong to the requested system surface"
 import { assert, it } from "@effect/vitest"
 import {
+  CRASH_EXIT_REASONS,
+  CRASH_LOG_MAX_ENTRIES,
   DATA_RESET_UNCONFIRMED,
   DataReset,
+  FAVORITES_KEY,
+  LAUNCHER_REFUSAL_CODES,
+  RENDERER_FAILURE_KINDS,
+  SENSE_INVOCATION_EVENT,
   Sense,
+  SenseWeb,
+  System,
+  SystemSurfaceRefused,
   SystemWeb,
   androidRoleLabel,
+  appKey,
+  broaderPageNotice,
+  createSenseInvocationController,
   defaultShadeFallbackCopy,
+  describeLauncherApps,
+  describeNativeCrashEntry,
   emptyHomePullEligible,
   emptyHomeShadePull,
+  errorClassOf,
+  exportCrashLog,
+  filterLauncherApps,
+  handoffGate,
   homeFits,
+  invocationSessionKey,
+  launchAuthorizedNativeApp,
+  launcherRefusalCode,
+  localFavorites,
+  observeLauncher,
+  openAuthorizedNotificationShade,
+  openAuthorizedSystemSettings,
   overflowPullDecision,
   parseRoleStatuses,
   parseSystemFacts,
+  readAuthorizedDeviceFacts,
+  readNativeCrashLog,
+  readPullStart,
+  requestAuthorizedSystemRole,
+  requestNotificationShade,
   reviewDataReset,
+  sanitizeCrashEntries,
+  sanitizeCrashEntry,
   settingsHandoffFallback,
   settingsPageRows,
   shadeFallback,
   shadeSurface,
+  switchStatesOf,
+  switchValue,
+  systemClient,
+  systemSwitchRows,
+  tileAccessibleName,
   tileFactsFromSystemFacts,
   tileStateText,
   webLocaleInfo,
+  type SystemAuthority,
+  type SystemHostPlugin,
+  type SystemPlugin,
 } from "../src/index.vibe"
 
-it.effect(`Enforce shade gestures, truthful system settings facts/roles, SystemWeb fallback, and Sense/DataReset re-exports (spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"; spec/nativeSystem/index.md, "Native availability and approval belong to the requested system surface")`, effect () => {
+function makeSystemNativeHarness(): SystemPlugin & SystemHostPlugin {
+  const web = new SystemWeb()
+  return {
+    listLauncherApps: () => web.listLauncherApps(),
+    launchApp: async () => undefined,
+    addListener: () => web.addListener(),
+    resolveDefaultApp: (options) => web.resolveDefaultApp(options),
+    openDefaultApp: async () => undefined,
+    getStatus: async () => ({
+      packageName: "ai.eliza",
+      roles: [
+        { role: "home", androidRole: "android.app.role.HOME", held: true, available: true, holders: ["ai.eliza"] },
+        { role: "sms", androidRole: "android.app.role.SMS", held: false, available: true, holders: ["com.other.sms"] },
+      ],
+    }),
+    requestRole: async (options) => ({ role: options.role, held: true, resultCode: -1 }),
+    openSettings: async () => undefined,
+    openNetworkSettings: async () => undefined,
+    getDeviceSettings: () => web.getDeviceSettings(),
+    setScreenBrightness: () => web.getDeviceSettings(),
+    setVolume: async (options) => ({ stream: options.stream, current: options.volume, max: 15 }),
+    setFlashlight: async (options) => ({ available: true, enabled: options.enabled }),
+    openWriteSettings: async () => undefined,
+    openDisplaySettings: async () => undefined,
+    openSoundSettings: async () => undefined,
+    getSystemFacts: async () => ({ wifiEnabled: true, wifiActive: true, batteryPercent: 84, charging: true }),
+    openSettingsPage: async (options) => ({ status: "opened", page: options.page, specific: true }),
+    openNotificationShade: async () => ({ status: "opened" }),
+    getBuildInfo: async () => ({ launcher: true, version: "1.0.0" }),
+    getLaunchInfo: async () => ({ assistant: false }),
+    getLocaleInfo: () => web.getLocaleInfo(),
+    openAppInfo: async () => undefined,
+    openClock: async (options) => ({ action: options.action, status: "opened", message: "Opened" }),
+    crashLog: async () => ({ entries: [], exitHistory: true }),
+    recordRendererFailure: async () => undefined,
+    clearCrashLog: async () => undefined,
+  }
+}
+
+const OWNER_AUTHORITY: SystemAuthority = {
+  registered: true,
+  foregroundOwner: true,
+  capabilityAllowed: true,
+  confirmedReset: true,
+}
+
+it.effect(`Enforce truthful settings wording, shade/crash/launcher/sense helpers, SystemWeb/SenseWeb fallbacks, and real systemClient authority gates (spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"; spec/nativeSystem/index.md, "Native availability and approval belong to the requested system surface")`, effect () => {
   const web = new SystemWeb()
   const apps = try tryPromise(() => web.listLauncherApps())
   const buildInfo = try tryPromise(() => web.getBuildInfo())
+  const launchInfo = try tryPromise(() => web.getLaunchInfo())
+  const statusWeb = try tryPromise(() => web.getStatus())
   const factsWeb = try tryPromise(() => web.getSystemFacts())
   const shadeOut = try tryPromise(() => web.openNotificationShade())
-  const badRole = try Effect.result(Effect.tryPromise(() => web.requestRole({ role: "home" })))
-  const badBrightness = try Effect.result(Effect.tryPromise(() => web.setScreenBrightness({ brightness: 2 })))
+  const dialResolve = try tryPromise(() => web.resolveDefaultApp({ role: "dial" }))
+  const webRejects = try tryPromise(() => Promise.all([
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.launchApp({ packageName: "" })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.launchApp({ packageName: "com.example" })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.openDefaultApp({ role: "dial" })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.openSettings()))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.openNetworkSettings()))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.openWriteSettings()))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.openDisplaySettings()))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.openSoundSettings()))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.openSettingsPage({ page: "wifi" })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.requestRole({ role: "home" })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.setScreenBrightness({ brightness: 2 })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.setScreenBrightness({ brightness: 0.5 })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.setVolume({ stream: "music", volume: -1 })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.setVolume({ stream: "music", volume: 5 })))),
+    Effect.runPromise(Effect.result(Effect.tryPromise(() => web.setFlashlight({ enabled: true })))),
+  ]))
+
+  const senseWeb = new SenseWeb()
+  const senseStatus = try tryPromise(() => senseWeb.status())
+  const sensePause = try tryPromise(() => senseWeb.pause())
+  const senseTurnOff = try tryPromise(() => senseWeb.turnOff())
+  const senseSettings = try tryPromise(() => senseWeb.openSettings())
+  const senseTake = try tryPromise(() => senseWeb.takeInvocation())
+  const defaultSystemBuild = try tryPromise(() => System.getBuildInfo())
+  const defaultSenseStatus = try tryPromise(() => Sense.status())
+  const sessionDigest = try tryPromise(() => invocationSessionKey("owner:agent:session"))
+
+  const chatOnlyController = createSenseInvocationController(
+    senseWeb,
+    { authority: () => "owner", ready: () => true, voiceActive: () => false, startVoice: () => undefined },
+    { externalInvocation: false },
+  )
+  chatOnlyController.check()
+  chatOnlyController.dispose()
+
   const resetNotice = try tryPromise(() => reviewDataReset({ review: async () => ({ status: "unavailable", message: "" }) }))
 
   const homeCtx = { launcher: true, assistant: false, screen: "home", view: null, chat: "collapsed", voice: "off", drawer: false, secure: false, shade: false }
   const pullStart = { home: true, editable: false, keyboard: false, scrolled: false }
   const copy = defaultShadeFallbackCopy("Eliza")
-  const parsedFacts = parseSystemFacts({ wifiActive: true, bluetoothEnabled: false, interruptionFilter: "priority", batteryPercent: 84, charging: true })
+  const shadeOpenedMsg = try tryPromise(() => requestNotificationShade({ openNotificationShade: async () => ({ status: "opened" }) }, copy))
+  const shadeRejectedMsg = try tryPromise(() => requestNotificationShade({ openNotificationShade: async () => { throw new Error("boom") } }, copy))
+
+  const parsedFacts = parseSystemFacts({ wifiActive: true, bluetoothEnabled: false, interruptionFilter: "priority", batteryPercent: 84, charging: true, extra: "ignored" })
   const tileFacts = tileFactsFromSystemFacts(parsedFacts, false)
-  const rows = settingsPageRows(parsedFacts)
+  const rows = systemSwitchRows(parsedFacts)
+  const compatRows = settingsPageRows(parsedFacts)
+  const unknownRows = systemSwitchRows({})
+  let clockMs = 1000
+  const gate = handoffGate(2000, () => clockMs)
+  const firstGate = gate.begin()
+  const secondGateWhileInFlight = gate.begin()
+  gate.end()
+  clockMs = 2000
+  const insideCooldown = gate.begin()
+  clockMs = 4500
+  const afterCooldown = gate.begin()
+  gate.end()
+
   const roles = parseRoleStatuses({
     roles: [
       { role: "home", androidRole: "android.app.role.HOME", held: true, available: true, holders: ["ai.eliza"] },
       { role: "sms", androidRole: "android.app.role.SMS", held: false, available: true, holders: ["com.other.sms"] },
+      { role: "dialer", androidRole: "android.app.role.DIALER", held: false, available: false, holders: [] },
       { role: "invalid", held: true, available: true, holders: [] },
     ],
   })
 
+  const now = 1_700_000_000_000
+  const crashRead = try tryPromise(() =>
+    readNativeCrashLog(
+      {
+        crashLog: async () => ({
+          exitHistory: true,
+          entries: [
+            { at: now - 1000, source: "exit", reason: "anr", process: ":bg" },
+            { at: now - 500, source: "renderer", kind: "render", errorClass: "TypeError" },
+            { at: now - 100, source: "uncaught", errorClass: "java.lang.IllegalStateException", rootClass: "java.io.IOException", thread: "main" },
+            { at: now, source: "invalid" },
+          ],
+        }),
+        recordRendererFailure: async () => undefined,
+        clearCrashLog: async () => undefined,
+      },
+      now,
+    ),
+  )
+  const emptyCrashRead = try tryPromise(() => readNativeCrashLog(null, now))
+  const exportedCrash = exportCrashLog(crashRead.entries, now)
+
+  const memStorage = new Map<string, string>()
+  const favorites = localFavorites(() => ({
+    getItem: (key) => memStorage.get(key) ?? null,
+    setItem: (key, value) => {
+      memStorage.set(key, value)
+    },
+  }))
+  const initialFav = favorites.read()
+  favorites.write(["com.example.a", "com.example.b"])
+  const savedFav = favorites.read()
+  const stopObserving = observeLauncher(
+    {
+      list: async () => ({ apps: [] }),
+      launch: async () => undefined,
+      addListener: async () => ({ remove: async () => undefined }),
+    },
+    { refresh: async () => ({ status: "ready", apps: [], views: [], dial: null, launching: null, launchError: null }) },
+  )
+  stopObserving()
+
+  const client = systemClient(makeSystemNativeHarness())
+  const roleRes = try requestAuthorizedSystemRole(client, { authority: OWNER_AUTHORITY, role: "home" })
+  const settingsRes = try openAuthorizedSystemSettings(client, { authority: OWNER_AUTHORITY, page: "wifi" })
+  const launchRes = try launchAuthorizedNativeApp(client, { authority: OWNER_AUTHORITY, target: { packageName: "com.example.app" } })
+  const shadeRes = try openAuthorizedNotificationShade(client, { authority: OWNER_AUTHORITY })
+  const factsRes = try readAuthorizedDeviceFacts(client, { authority: { ...OWNER_AUTHORITY, foregroundOwner: false } })
+  const deniedRole = try Effect.result(
+    requestAuthorizedSystemRole(client, {
+      authority: { ...OWNER_AUTHORITY, foregroundOwner: false },
+      role: "home",
+    }),
+  )
+
   try Effect.try(() => {
-    assert.isDefined(Sense)
     assert.isDefined(DataReset)
     assert.strictEqual(resetNotice.message, DATA_RESET_UNCONFIRMED)
+    assert.strictEqual(SENSE_INVOCATION_EVENT, "eliza:sense-invocation")
+    assert.strictEqual(FAVORITES_KEY, "eliza.launcher.favorites.v1")
+    assert.strictEqual(CRASH_LOG_MAX_ENTRIES, 50)
+    assert.isAbove(CRASH_EXIT_REASONS.length, 0)
+    assert.isAbove(RENDERER_FAILURE_KINDS.length, 0)
+    assert.isAbove(LAUNCHER_REFUSAL_CODES.length, 0)
+    assert.strictEqual(appKey({ packageName: "com.a", activityName: ".Main", user: "10" }), "com.a/.Main#10")
+    assert.strictEqual(launcherRefusalCode({ code: "profile-locked" }), "profile-locked")
+    assert.strictEqual(errorClassOf(new TypeError("x")), "TypeError")
+    assert.strictEqual(filterLauncherApps([{ packageName: "com.b", label: "Beta" }, { packageName: "com.a", label: "Alpha" }], "alp").length, 1)
+    assert.strictEqual(describeLauncherApps([{ packageName: "com.a", label: "Mail" }, { packageName: "com.b", label: "Mail" }]).size, 2)
+    assert.strictEqual(switchStatesOf(parsedFacts).bluetoothEnabled, "off")
+    assert.strictEqual(sanitizeCrashEntries(crashRead.entries, now).length, 3)
+
     assert.deepStrictEqual(apps, { apps: [] })
     assert.deepStrictEqual(buildInfo, { launcher: false, version: "web" })
+    assert.deepStrictEqual(launchInfo, { assistant: false })
+    assert.deepStrictEqual(statusWeb, { packageName: "web", roles: [] })
     assert.deepStrictEqual(factsWeb, {})
     assert.deepStrictEqual(shadeOut, { status: "unsupported" })
-    assert.strictEqual(badRole._tag, "Failure")
-    assert.strictEqual(badBrightness._tag, "Failure")
+    assert.deepStrictEqual(dialResolve, { role: "dial", available: false })
+    assert.isTrue(webRejects.every((result) => result._tag === "Failure"))
+    assert.deepStrictEqual(defaultSystemBuild, { launcher: false, version: "web" })
+    assert.deepStrictEqual(defaultSenseStatus, { available: false })
+    assert.deepStrictEqual(senseStatus, { available: false })
+    assert.deepStrictEqual(sensePause, { available: false })
+    assert.deepStrictEqual(senseTurnOff, { available: false })
+    assert.deepStrictEqual(senseSettings, { opened: false })
+    assert.deepStrictEqual(senseTake, { assistant: false, invocation: null, locked: true })
+    assert.strictEqual(sessionDigest.length, 64)
+
     assert.deepStrictEqual(webLocaleInfo(() => ({ locale: "en-GB", hourCycle: "h23" } as Intl.ResolvedDateTimeFormatOptions)), { locale: "en-GB", hour24: true })
     assert.strictEqual(shadeSurface({ native: true, simulated: false }), "android")
     assert.strictEqual(shadeSurface({ native: false, simulated: true }), "simulated")
     assert.strictEqual(shadeFallback("opened", copy), "")
     assert.strictEqual(shadeFallback("not-in-front", copy), copy.notInFront)
+    assert.strictEqual(shadeOpenedMsg, "")
+    assert.strictEqual(shadeRejectedMsg, copy.unavailable)
+    assert.isNull(readPullStart(null, { home: "[data-home]" }))
     assert.isTrue(emptyHomePullEligible(homeCtx))
     assert.isTrue(emptyHomeShadePull(homeCtx, pullStart, 60, 0, 80))
     assert.isFalse(emptyHomeShadePull(homeCtx, pullStart, 20, 0, 80))
@@ -69,14 +291,57 @@ it.effect(`Enforce shade gestures, truthful system settings facts/roles, SystemW
     assert.strictEqual(overflowPullDecision(true, 1, 2), "wait")
     assert.strictEqual(overflowPullDecision(false, 0, 12), "release")
     assert.isTrue(homeFits({ scrollHeight: 800, clientHeight: 800 }))
+
     assert.deepStrictEqual(tileFacts, { wifi: true, bt: false, dnd: true, torch: false })
     assert.strictEqual(tileStateText("wifi", tileFacts.wifi), "On")
-    assert.strictEqual(tileStateText("mic", undefined), "Open settings")
+    assert.strictEqual(tileStateText("torch", undefined), "Tap to switch")
+    assert.strictEqual(tileStateText("mic", undefined), "Permissions")
+    assert.strictEqual(tileStateText("wifi", undefined), "Open settings")
+    assert.strictEqual(tileAccessibleName("Wi-Fi", "wifi", true), "Wi-Fi, on, opens Android settings")
+    assert.strictEqual(tileAccessibleName("Mic", "mic", undefined), "Mic, opens Android permission settings")
+    assert.strictEqual(tileAccessibleName("Torch", "torch", false), "Torch")
+    assert.strictEqual(switchValue(undefined, "Fallback"), "Fallback")
+    assert.strictEqual(broaderPageNotice("dnd", { status: "opened", page: "dnd", specific: false }), "Opened Android priority settings. This phone has no separate Do Not Disturb page.")
+    assert.isNull(broaderPageNotice("dnd", { status: "opened", page: "dnd", specific: true }))
+    assert.isTrue(firstGate)
+    assert.isFalse(secondGateWhileInFlight)
+    assert.isFalse(insideCooldown)
+    assert.isTrue(afterCooldown)
     assert.strictEqual(rows.find((r) => r.page === "battery")?.value, "84% · charging")
-    assert.strictEqual(roles.length, 2)
+    assert.deepStrictEqual(compatRows, rows)
+    assert.strictEqual(unknownRows.find((r) => r.page === "bluetooth")?.value, "Not reported by Android")
+
+    assert.strictEqual(roles.length, 3)
     assert.strictEqual(androidRoleLabel(roles[0], { packageName: "ai.eliza", appName: "Eliza" }), "Eliza")
     assert.strictEqual(androidRoleLabel(roles[1], { packageName: "ai.eliza", appName: "Eliza" }), "Another app")
+    assert.strictEqual(androidRoleLabel(roles[2], { packageName: "ai.eliza", appName: "Eliza" }), "Not available on this device")
+    assert.strictEqual(androidRoleLabel(undefined, { packageName: "ai.eliza", appName: "Eliza" }), "Unavailable")
     assert.strictEqual(settingsHandoffFallback({ status: "opened", page: "wifi", specific: true }, "Wi-Fi"), "")
     assert.strictEqual(settingsHandoffFallback(undefined, "Wi-Fi"), "Open Android Settings for Wi-Fi.")
+
+    assert.strictEqual(crashRead.entries.length, 3)
+    assert.isTrue(crashRead.exitHistory)
+    assert.strictEqual(emptyCrashRead.entries.length, 0)
+    assert.strictEqual(exportedCrash.version, 1)
+    assert.strictEqual(exportedCrash.entries.length, 3)
+    assert.isNotNull(sanitizeCrashEntry(crashRead.entries[0], now))
+    assert.strictEqual(describeNativeCrashEntry(crashRead.entries[0]!).title, "App process stopped: anr")
+    assert.strictEqual(describeNativeCrashEntry(crashRead.entries[1]!).title, "Screen failure: render")
+    assert.include(describeNativeCrashEntry(crashRead.entries[2]!).detail, "caused by java.io.IOException")
+
+    assert.isNull(initialFav)
+    assert.deepStrictEqual(savedFav, ["com.example.a", "com.example.b"])
+
+    assert.strictEqual(roleRes.report.answer, "held")
+    assert.isTrue(roleRes.isHandoff)
+    assert.strictEqual(settingsRes.handoff.outcome, "Opened")
+    assert.isTrue(settingsRes.isHandoff)
+    assert.isTrue(launchRes.isHandoff)
+    assert.strictEqual(shadeRes.handoff.outcome, "Opened")
+    assert.isTrue(shadeRes.isHandoff)
+    assert.strictEqual(factsRes.facts.batteryPercent, 84)
+    assert.isFalse(factsRes.isHandoff)
+    assert.strictEqual(deniedRole._tag, "Failure")
+    if (deniedRole._tag === "Failure") assert.instanceOf(deniedRole.failure, SystemSurfaceRefused)
   })
 })

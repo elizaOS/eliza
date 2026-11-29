@@ -3,7 +3,8 @@ import type { Plugin } from "@elizaos/core"
 import { findOwnerTodo, listOwnerTodos, type TodoListFilter, type TodoViewRow } from "../gen/todos.effect.vibe"
 import { todoAction } from "./action.vibe"
 import { currentTodosProvider } from "./provider.vibe"
-import { TodosService } from "./service.vibe"
+import { TodosService, getTodosService } from "./service.vibe"
+import { todosDbSchema } from "./store.vibe"
 
 export error TodoStoreUnavailable { reason: string }
 export error MultipleTodoRows { ownerId: string; todoId: number }
@@ -33,6 +34,11 @@ export const todosRuntimePlugin: Plugin = {
   actions: [todoAction],
   providers: [currentTodosProvider],
   services: [TodosService],
+  schema: { ...todosDbSchema },
+  dispose: async (runtime) => {
+    const svc = getTodosService(runtime)
+    await svc?.stop()
+  },
 }
 
 export const todosPlugin: Plugin = todosRuntimePlugin

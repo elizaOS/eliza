@@ -161,7 +161,10 @@ export const todosAction: Action = {
 export const currentTodosProvider: Provider = {
   name: "CURRENT_TODOS",
   description: "The owner's open to-dos, with their t-N references.",
+  descriptionCompressed: "Owner open to-dos with t-N references.",
   dynamic: true,
+  cacheStable: false,
+  cacheScope: "turn",
   private: true,
   get: async (runtime) => {
     const list = await onAgent(runtime, Effect.orElseSucceed(currentTodos(), () => undefined))

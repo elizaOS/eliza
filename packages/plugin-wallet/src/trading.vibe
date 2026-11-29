@@ -157,16 +157,24 @@ export class StewardTradingService extends Service {
     if (!params.ownerConfirmed && !this.policy.canAutoTrade(params.quote.observedAt, now)) {
       return { idempotencyKey, quoteId: params.quote.quoteId, status: "refused", reason: "Owner confirmation required or autonomous daily cap reached." }
     }
-    const decision = this.policy.evaluateAndRecord({
-      actor: params.ownerConfirmed ? "owner" : "agent",
-      actionName: "TRADE",
-      amount: Math.max(1, Math.round(params.amountUsd)),
+    const amountRounded = Math.max(1, Math.round(params.amountUsd))
+    const preview = this.policy.canRecord({
+      amount: amountRounded,
       slippageBps: params.quote.slippageBps,
       quoteObservedAt: params.quote.observedAt,
       wallTime: now,
     })
-    if (!decision.allowed) {
-      return { idempotencyKey, quoteId: params.quote.quoteId, status: "refused", reason: decision.reason }
+    if (!preview.allowed) {
+      this.policy.audit.append({
+        actor: params.ownerConfirmed ? "owner" : "agent",
+        kind: "policy",
+        scope: "trade",
+        actionName: "TRADE",
+        paramsHash: idempotencyKey,
+        outcome: "denied",
+        failureCode: "SPEND_LIMIT_EXCEEDED",
+      })
+      return { idempotencyKey, quoteId: params.quote.quoteId, status: "refused", reason: preview.reason }
     }
     const executed = await runPromise(
       Effect.provide(
@@ -192,6 +200,14 @@ export class StewardTradingService extends Service {
         this.httpLayer,
       ),
     )
+    this.policy.evaluateAndRecord({
+      actor: params.ownerConfirmed ? "owner" : "agent",
+      actionName: "TRADE",
+      amount: amountRounded,
+      slippageBps: params.quote.slippageBps,
+      quoteObservedAt: params.quote.observedAt,
+      wallTime: now,
+    })
     const record: TradeExecutionResult = {
       idempotencyKey,
       quoteId: params.quote.quoteId,
@@ -347,6 +363,12 @@ export class BaseLpProtocolService extends Service {
     readonly upperTick: number
     readonly aprPct?: number
   }): LpPosition {
+    if (!Number.isFinite(input.liquidityUsd) || input.liquidityUsd <= 0) {
+      raise(new ElizaError("LP position liquidityUsd must be a positive number.", { code: "LP_INVALID_LIQUIDITY" }))
+    }
+    if (!Number.isFinite(input.lowerTick) || !Number.isFinite(input.upperTick) || input.lowerTick >= input.upperTick) {
+      raise(new ElizaError("LP position lowerTick must be strictly less than upperTick.", { code: "LP_INVALID_TICK_RANGE" }))
+    }
     const id = `${this.protocol}:${this.positions.size + 1}`
     const position: LpPosition = {
       id,
@@ -358,7 +380,7 @@ export class BaseLpProtocolService extends Service {
       liquidityUsd: input.liquidityUsd,
       lowerTick: input.lowerTick,
       upperTick: input.upperTick,
-      aprPct: input.aprPct ?? 12.5,
+      aprPct: input.aprPct ?? 0,
       status: "open",
     }
     this.positions.set(id, position)
@@ -374,6 +396,9 @@ export class BaseLpProtocolService extends Service {
   }
 
   reposition(positionId: string, lowerTick: number, upperTick: number): LpPosition | undefined {
+    if (!Number.isFinite(lowerTick) || !Number.isFinite(upperTick) || lowerTick >= upperTick) {
+      raise(new ElizaError("LP reposition lowerTick must be strictly less than upperTick.", { code: "LP_INVALID_TICK_RANGE" }))
+    }
     const existing = this.positions.get(positionId)
     if (existing === undefined || existing.status !== "open") return undefined
     const moved: LpPosition = { ...existing, lowerTick, upperTick }
@@ -517,14 +542,23 @@ export class VaultService extends Service {
   override async stop(): Promise<void> {}
 
   deposit(vaultId: string, amountUsd: number): number {
-    const next = (this.balances.get(vaultId) ?? 0) + Math.max(0, amountUsd)
+    if (!Number.isFinite(amountUsd) || amountUsd <= 0) {
+      raise(new ElizaError("Vault deposit amount must be a positive number.", { code: "WALLET_VAULT_INVALID_AMOUNT" }))
+    }
+    const next = (this.balances.get(vaultId) ?? 0) + amountUsd
     this.balances.set(vaultId, next)
     return next
   }
 
   withdraw(vaultId: string, amountUsd: number): number {
+    if (!Number.isFinite(amountUsd) || amountUsd <= 0) {
+      raise(new ElizaError("Vault withdrawal amount must be a positive number.", { code: "WALLET_VAULT_INVALID_AMOUNT" }))
+    }
     const current = this.balances.get(vaultId) ?? 0
-    const next = Math.max(0, current - Math.max(0, amountUsd))
+    if (amountUsd > current) {
+      raise(new ElizaError(`Vault "${vaultId}" balance (${current}) is insufficient for withdrawal (${amountUsd}).`, { code: "WALLET_VAULT_INSUFFICIENT_BALANCE" }))
+    }
+    const next = current - amountUsd
     this.balances.set(vaultId, next)
     return next
   }

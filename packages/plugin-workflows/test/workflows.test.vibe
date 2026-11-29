@@ -11,7 +11,7 @@ import {
 import { importWorkflowSource, publishWorkflowSource, SourceRefused } from "../src/worker/source.vibe"
 import { WORKFLOW_MODEL_DRAFT_STATIC_PREFIX } from "../src/worker/protocol.vibe"
 import { verifyWorkerArtifact, workerArtifactClosure, workerProvenance, WorkerArtifactRefused } from "@elizaos/plugin-workflow-worker"
-import { createWorkflowDispatchService, generatedDraftPrompt, generatedWorkflows, hostedDigests, openWorkflows, registerWorkflowDispatchService, unregisterWorkflowDispatchService, workflowPlugin, WORKFLOW_DEVICE_SERVICE, WORKFLOW_DISPATCH_SERVICE_TYPE, WORKFLOW_NATIVE_DIGEST_SERVICE, type WorkflowDevicePort, type WorkflowDraftOptions, type WorkflowHost, type WorkflowNativeDigests, type WorkflowNotice, type WorkflowSql } from "../src/index.vibe"
+import { createWorkflowDispatchService, createWorkflowPlugin, generatedDraftPrompt, generatedWorkflows, hostedDigests, openWorkflows, registerWorkflowDispatchService, unregisterWorkflowDispatchService, workflowPlugin, WORKFLOW_DEVICE_SERVICE, WORKFLOW_DISPATCH_SERVICE_TYPE, WORKFLOW_NATIVE_DIGEST_SERVICE, type WorkflowDevicePort, type WorkflowDraftOptions, type WorkflowHost, type WorkflowNativeDigests, type WorkflowNotice, type WorkflowSql } from "../src/index.vibe"
 import { inProcessWorkerPort, type WorkflowWorkerPort } from "../src/service/host.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { EARLIER_RUN_STOPPED_TEXT } from "../src/service/prior.vibe"
@@ -1189,7 +1189,7 @@ export default async function (ctx: WorkflowContext) {
     genDone: [genDone.status, genDone.output?.includes('"packedLen":120')],
     staticPrefixesMatch: prefixA === prefixB && prefixA.length > 400,
     compactedHelper: [compactedCheck.compacted, compactedCheck.retainedChars <= 200],
-    actionOpt: [workflowAction.toolSchemaStrict, workflowAction.cacheStable, paramsSorted, inputOpenObject, (workflowAction.descriptionCompressed?.length ?? 999) < 350, listResult.promptDataMode, summaryLine],
+    actionOpt: [workflowAction.toolSchemaStrict, workflowAction.cacheStable, paramsSorted, inputOpenObject, (workflowAction.descriptionCompressed?.length ?? 999) <= 80, (workflowAction.parameters ?? []).every((p) => p.description.trim().length > 0), listResult.promptDataMode, summaryLine],
     providerOpt: [workflowStatusProvider.cacheStable, workflowStatusProvider.dynamic, Boolean(statusRes.discoveryText)],
   }, {
     dagStatus: "finished",
@@ -1204,7 +1204,69 @@ export default async function (ctx: WorkflowContext) {
     genDone: ["finished", true],
     staticPrefixesMatch: true,
     compactedHelper: [true, true],
-    actionOpt: [true, true, true, true, true, "replace-data", "WORKFLOW list [ok]"],
+    actionOpt: [true, true, true, true, true, true, "replace-data", "WORKFLOW list [ok]"],
     providerOpt: [false, true, true],
+  }))
+})
+
+effect function pluginRuntime(agentId: string, sql: WorkflowSql) {
+  const contexts = try Effect.try(() => new ContextRegistry())
+  return {
+    agentId,
+    contexts,
+    adapter: {
+      transaction: (work: (tx: { getConnection(): Promise<unknown> }) => Promise<unknown>) =>
+        sql.transaction((q) => work({ getConnection: () => Promise.resolve(q) })),
+    },
+    getService: () => null,
+    getTasks: () => Promise.resolve([]),
+    createTask: () => Promise.resolve("task-1"),
+    updateTask: () => Promise.resolve(),
+    deleteTask: () => Promise.resolve(),
+    registerTaskWorker: () => undefined,
+    unregisterTaskWorker: () => undefined,
+    services: new Map(),
+  } as unknown as IAgentRuntime
+}
+
+it.live('Isolate multi-runtime workflowPlugin routes and honor autoEnable config gate (spec/workflow/index.md, "Story: Recover one reviewed run across an interrupted reply")', effect () => {
+  const dbA = try acquireRelease(promise(() => openDatabase()), (db) => promise(() => db.close()))
+  const dbB = try acquireRelease(promise(() => openDatabase()), (db) => promise(() => db.close()))
+
+  const rtA = try pluginRuntime("11111111-1111-4111-8111-111111111111", dbA.sql)
+  const rtB = try pluginRuntime("22222222-2222-4222-8222-222222222222", dbB.sql)
+  const pluginA = createWorkflowPlugin()
+  const pluginB = createWorkflowPlugin()
+
+  try promise(() => Promise.resolve(pluginA.init!({}, rtA)))
+  try promise(() => Promise.resolve(pluginB.init!({}, rtB)))
+  const statusABefore = try promise(() => call(pluginA.routes ?? [], "/api/workflow/status", undefined))
+  const statusBBefore = try promise(() => call(pluginB.routes ?? [], "/api/workflow/status", undefined))
+  try promise(() => Promise.resolve(pluginB.dispose!(rtB)))
+  const statusAAfterBDispose = try promise(() => call(pluginA.routes ?? [], "/api/workflow/status", undefined))
+  const statusBAfterBDispose = try promise(() => call(pluginB.routes ?? [], "/api/workflow/status", undefined))
+  try promise(() => Promise.resolve(pluginA.dispose!(rtA)))
+
+  const sharedA = try pluginRuntime("33333333-3333-4333-8333-333333333333", dbA.sql)
+  const sharedB = try pluginRuntime("44444444-4444-4444-8444-444444444444", dbB.sql)
+  try promise(() => Promise.resolve(workflowPlugin.init!({}, sharedA)))
+  try promise(() => Promise.resolve(workflowPlugin.init!({}, sharedB)))
+  try promise(() => Promise.resolve(workflowPlugin.dispose!(sharedB)))
+  const sharedAfterBDispose = try promise(() => call(workflowPlugin.routes ?? [], "/api/workflow/status", undefined))
+  try promise(() => Promise.resolve(workflowPlugin.dispose!(sharedA)))
+  const sharedDisposedBoth = !workflowInstances.has(sharedA) && !workflowInstances.has(sharedB)
+
+  const autoEnableDefault = try promise(() => Promise.resolve(workflowPlugin.autoEnable?.shouldEnable?.({}, {})))
+  const autoEnableDisabled = try promise(() => Promise.resolve(workflowPlugin.autoEnable?.shouldEnable?.({}, { workflow: { enabled: false } })))
+  const autoEnableEnabled = try promise(() => Promise.resolve(workflowPlugin.autoEnable?.shouldEnable?.({}, { workflow: { enabled: true } })))
+
+  try check(() => assert.deepStrictEqual({
+    isolated: [statusABefore.status, statusBBefore.status, statusAAfterBDispose.status, statusBAfterBDispose.status],
+    shared: [sharedAfterBDispose.status, sharedDisposedBoth],
+    autoEnable: [autoEnableDefault, autoEnableDisabled, autoEnableEnabled],
+  }, {
+    isolated: [200, 200, 200, 503],
+    shared: [200, true],
+    autoEnable: [true, false, true],
   }))
 })

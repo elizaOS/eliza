@@ -278,6 +278,14 @@ export const entityAction: Action = {
   validate: async (runtime: IAgentRuntime): Promise<boolean> => {
     return getKnowledgeGraphService(runtime) !== null
   },
+  summarize: (result: ActionResult | undefined, params: Record<string, unknown>): string | undefined => {
+    if (!result) return undefined
+    const op = typeof params.op === "string" ? params.op : "graph"
+    const data = result.data as Record<string, unknown> | undefined
+    if (Array.isArray(data?.entities)) return `KNOWLEDGE_GRAPH(${op}): ${data.entities.length} entity(ies)`
+    if (result.text) return result.text.slice(0, 140)
+    return `KNOWLEDGE_GRAPH(${op}): ${result.success ? "ok" : "error"}`
+  },
   handler: async (
     runtime: IAgentRuntime,
     message: Memory,

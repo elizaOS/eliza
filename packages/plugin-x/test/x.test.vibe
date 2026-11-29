@@ -63,6 +63,7 @@ module node {
   export async function startLocalXOAuthServer(): Promise<{
     tokenUrl: string
     usersMeUrl: string
+    brokerUrl: string
     refreshCount: () => number
     close: () => Promise<void>
   }> {
@@ -110,6 +111,10 @@ module node {
           )
           return
         }
+        if (url.includes("/broker/token")) {
+          res.end(JSON.stringify({ access_token: "broker-issued-token" }))
+          return
+        }
         res.writeHead(404)
         res.end()
       })
@@ -121,6 +126,7 @@ module node {
     return {
       tokenUrl: `${base}/2/oauth2/token`,
       usersMeUrl: `${base}/2/users/me`,
+      brokerUrl: `${base}/broker/token`,
       refreshCount: () => refreshes,
       close: () => new Promise<void>((resolve) => server.close(() => resolve())),
     }
@@ -388,6 +394,8 @@ describe(`X plugin E2E & parity (spec/x/index.md, "Story: Respect the X account'
     const identity = await xIdentityProvider.get(env.runtime, {} as never, {} as never)
     assert.ok(identity.text?.includes("@eliza_x"))
     assert.strictEqual(xIdentityProvider.cacheStable, false)
+    assert.strictEqual(xIdentityProvider.cacheScope, "turn")
+    assert.ok(xIdentityProvider.descriptionCompressed)
 
     service.recordRateLimit("tweets", Date.now() + 60_000, 0)
     assert.strictEqual(service.isRateLimited("tweets"), true)
@@ -421,6 +429,15 @@ describe(`X plugin E2E & parity (spec/x/index.md, "Story: Respect the X account'
       text: "Post service test",
     })
     assert.ok(createdPost.id)
+    const fetchedPost = await postSvc.getPost("502", env.runtime.agentId)
+    assert.strictEqual(fetchedPost?.text, "timeline post")
+
+    const dmMemories = await service.fetchDirectMessagesForAccount(undefined, { limit: 10 })
+    assert.strictEqual(dmMemories.length, 1)
+    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+    assert.ok(uuidPattern.test(String(dmMemories[0]!.id)))
+    assert.ok(uuidPattern.test(String(dmMemories[0]!.entityId)))
+    assert.ok(uuidPattern.test(String(dmMemories[0]!.roomId)))
 
     const msgSvc = service.createMessageService()
     const sentMsg = await msgSvc.sendMessage({
@@ -430,6 +447,18 @@ describe(`X plugin E2E & parity (spec/x/index.md, "Story: Respect the X account'
       type: MessageType.DIRECT_MESSAGE,
     })
     assert.strictEqual(sentMsg.id, "dm-1")
+    const foundDm = await msgSvc.getMessage("701", env.runtime.agentId)
+    assert.strictEqual(foundDm?.text, "hello from bob")
+
+    const actionsBeforeDelete = fake.actions.length
+    const delErr = await msgSvc.deleteMessage("701", env.runtime.agentId).catch((e: unknown) => e)
+    assert.ok(delErr instanceof TwitterError)
+    assert.strictEqual((delErr as TwitterError).code, "X_DM_DELETE_UNSUPPORTED")
+    assert.strictEqual(fake.actions.length, actionsBeforeDelete)
+
+    const readErr = await msgSvc.markAsRead(["701"], env.runtime.agentId).catch((e: unknown) => e)
+    assert.ok(readErr instanceof TwitterError)
+    assert.strictEqual((readErr as TwitterError).code, "X_DM_MARK_READ_UNSUPPORTED")
 
     const dmAdapter = new XDmAdapter()
     assert.strictEqual(dmAdapter.isAvailable(env.runtime), true)
@@ -443,6 +472,74 @@ describe(`X plugin E2E & parity (spec/x/index.md, "Story: Respect the X account'
     const sentDraft = await dmAdapter.sendDraft(env.runtime, draft.draftId)
     assert.strictEqual(sentDraft.externalId, "dm-2")
     assert.strictEqual(XPlugin.name, "@elizaos/plugin-x")
+  })
+
+  it(`Connects XService.start in oauth and broker auth modes with policy-gated polling fibers (spec/x/index.md, "X cursors compare complete decimal provider IDs and stay with the selected session")`, async () => {
+    const server = await startLocalXOAuthServer()
+    try {
+      const seenCredentials: string[] = []
+      const makeStubClient = (cred: { readonly kind: string; readonly accessToken: unknown }) => {
+        seenCredentials.push(cred.kind)
+        return {
+          v2: {
+            me: async () => ({ data: { id: "42", username: "eliza_x", name: "Eliza X" } }),
+            listDmEvents: async () => ({ events: [], done: true }),
+            userMentionTimeline: async () => ({ tweets: [] }),
+            userTimeline: async () => ({ tweets: [] }),
+            singleTweet: async (id: string) => ({ data: { id, text: "fetched tweet", author_id: "42" } }),
+          },
+        } as never
+      }
+
+      const oauthEnv = makeXRuntime({
+        TWITTER_AUTH_MODE: "oauth",
+        TWITTER_CLIENT_ID: "x-cid-1",
+        TWITTER_REDIRECT_URI: "https://app.example.com/oauth/x",
+        TWITTER_DM_POLL_INTERVAL_SECONDS: "60",
+      })
+      const oauthRuntime = Object.assign(oauthEnv.runtime, {
+        registerMessageConnector: () => undefined,
+        createMemory: async () => undefined,
+      }) as IAgentRuntime
+      const tokenStore = new RuntimeCacheTokenStore(oauthRuntime, DEFAULT_X_ACCOUNT_ID)
+      await tokenStore.save({
+        access_token: "expired-oauth-token",
+        refresh_token: "refresh-0",
+        expires_at: Date.now() - 5_000,
+      })
+      const oauthSvc = await XService.start(oauthRuntime, {
+        oauthTokenUrl: server.tokenUrl,
+        clientFactory: makeStubClient as never,
+      })
+      const oauthStatus = await oauthSvc.getAccountStatus()
+      assert.strictEqual(oauthStatus.connected, true)
+      assert.strictEqual(oauthStatus.authMode, "oauth")
+      assert.strictEqual(oauthStatus.profile?.username, "eliza_x")
+      const single = await oauthSvc.createPostService().getPost("999", oauthRuntime.agentId)
+      assert.strictEqual(single?.text, "fetched tweet")
+      await oauthSvc.stop()
+
+      const brokerEnv = makeXRuntime({
+        TWITTER_AUTH_MODE: "broker",
+        TWITTER_BROKER_URL: server.brokerUrl,
+        TWITTER_BROKER_TOKEN: "broker-secret",
+        TWITTER_DM_POLL_INTERVAL_SECONDS: "60",
+      })
+      const brokerRuntime = Object.assign(brokerEnv.runtime, {
+        registerMessageConnector: () => undefined,
+        createMemory: async () => undefined,
+      }) as IAgentRuntime
+      const brokerSvc = await XService.start(brokerRuntime, {
+        clientFactory: makeStubClient as never,
+      })
+      const brokerStatus = await brokerSvc.getAccountStatus()
+      assert.strictEqual(brokerStatus.connected, true)
+      assert.strictEqual(brokerStatus.authMode, "broker")
+      await brokerSvc.stop()
+      assert.deepStrictEqual(seenCredentials, ["oauth2", "oauth2"])
+    } finally {
+      await server.close()
+    }
   })
 
   it(`Conformance driver matches the Quint oracle across bind, seed, and advance events (spec/x/index.md, "X cursors compare complete decimal provider IDs and stay with the selected session")`, async () => {

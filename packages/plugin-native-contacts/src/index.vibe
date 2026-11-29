@@ -1,5 +1,5 @@
 // spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions"; spec/nativeContacts/index.md, "A contacts read needs a read grant and a write needs a write grant"
-import type { IAgentRuntime, Memory, Plugin, Provider, ProviderResult, State } from "@elizaos/core"
+import { ElizaError, type IAgentRuntime, type Memory, type Plugin, type Provider, type ProviderResult, type State } from "@elizaos/core"
 import {
   ADDRESS_BOOK_DEFAULT_PAGE,
   addressBookPlugin,
@@ -47,6 +47,49 @@ export type {
   ReviewedContact,
 } from "@elizaos/os-bridges"
 
+export interface ContactSummary {
+  readonly id: string
+  readonly lookupKey: string
+  readonly displayName: string
+  readonly phoneNumbers: readonly string[]
+  readonly emailAddresses: readonly string[]
+  readonly photoUri?: string
+  readonly starred: boolean
+}
+
+export interface ContactsPermissionStatus {
+  readonly contacts: "prompt" | "prompt-with-rationale" | "granted" | "denied"
+}
+
+export interface ListContactsOptions {
+  readonly query?: string
+  readonly limit?: number
+}
+
+export interface CreateContactOptions {
+  readonly displayName: string
+  readonly phoneNumber?: string
+  readonly phoneNumbers?: readonly string[]
+  readonly emailAddress?: string
+  readonly emailAddresses?: readonly string[]
+}
+
+export interface ImportVCardOptions {
+  readonly vcardText: string
+}
+
+export interface ImportedContactSummary extends ContactSummary {
+  readonly sourceName: string
+}
+
+export interface ContactsPlugin {
+  listContacts(options?: ListContactsOptions): Promise<{ readonly contacts: readonly ContactSummary[] }>
+  createContact(options: CreateContactOptions): Promise<{ readonly id: string }>
+  importVCard(options: ImportVCardOptions): Promise<{ readonly imported: readonly ImportedContactSummary[] }>
+  checkPermissions(): Promise<ContactsPermissionStatus>
+  requestPermissions(): Promise<ContactsPermissionStatus>
+}
+
 module node {
   export function rejectUnavailable(message: string): Promise<never> {
     return Promise.reject(new Error(message))
@@ -71,12 +114,16 @@ export effect function readNativeContacts(device: AddressBookClient, ask: Contac
   return page
 }
 
-export class ContactsWeb implements AddressBookNativePlugin {
+export class ContactsWeb implements AddressBookNativePlugin, ContactsPlugin {
   async status(): Promise<unknown> {
     return { available: false, readable: false, writable: false }
   }
 
-  async requestPermissions(): Promise<unknown> {
+  async checkPermissions(): Promise<ContactsPermissionStatus> {
+    return rejectUnavailable("Contacts are only available on Android.")
+  }
+
+  async requestPermissions(): Promise<ContactsPermissionStatus> {
     return rejectUnavailable("Contacts are only available on Android.")
   }
 
@@ -87,8 +134,29 @@ export class ContactsWeb implements AddressBookNativePlugin {
     return rejectUnavailable("Contacts are only available on Android.")
   }
 
+  async listContacts(options?: ListContactsOptions): Promise<{ readonly contacts: readonly ContactSummary[] }> {
+    if (options?.limit !== undefined && (!Number.isSafeInteger(options.limit) || options.limit < 1)) {
+      throwInvalidContactInput("limit must be a positive safe integer")
+    }
+    return rejectUnavailable("Contacts are only available on Android.")
+  }
+
   async create(): Promise<unknown> {
     return rejectUnavailable("Contacts are only available on Android.")
+  }
+
+  async createContact(options: CreateContactOptions): Promise<{ readonly id: string }> {
+    if (!options?.displayName || options.displayName.trim().length === 0) {
+      throwInvalidContactInput("displayName is required")
+    }
+    return rejectUnavailable("Contacts are only available on Android.")
+  }
+
+  async importVCard(options: ImportVCardOptions): Promise<{ readonly imported: readonly ImportedContactSummary[] }> {
+    if (!options?.vcardText || options.vcardText.trim().length === 0) {
+      throwInvalidContactInput("vcardText is required")
+    }
+    return rejectUnavailable("Contact imports are only available on Android.")
   }
 
   async edit(_options: { id: string; lookup: string; revision: string }): Promise<unknown> {
@@ -123,11 +191,21 @@ export interface AndroidContactEntry {
   readonly starred: boolean
 }
 
+const CONTACTS_PROVIDER_NAME = "androidContacts"
 const MAX_PROVIDER_CONTACTS = 100
 
-export function createContactsProvider(clientFactory?: (runtime: IAgentRuntime) => AddressBookClient | null): Provider {
+function defaultContactsClient(): AddressBookClient {
+  return createAddressBookClient({
+    install: "ReadOnlyInstall",
+    plugin: addressBookPlugin("ElizaContacts"),
+  })
+}
+
+export function createContactsProvider(
+  clientFactory: (runtime: IAgentRuntime) => AddressBookClient | null = () => defaultContactsClient(),
+): Provider {
   return {
-    name: "androidContacts",
+    name: CONTACTS_PROVIDER_NAME,
     description: "Read-only Android address-book contacts (id, display name, phone numbers, emails, starred) for resolving people referenced in chat.",
     descriptionCompressed: "Android contacts: id, name, phones, emails, starred.",
     dynamic: true,
@@ -138,7 +216,7 @@ export function createContactsProvider(clientFactory?: (runtime: IAgentRuntime) 
     cacheStable: false,
     get: async (runtime: IAgentRuntime, _message: Memory, _state: State): Promise<ProviderResult> => {
       try {
-        const client = clientFactory ? clientFactory(runtime) : null
+        const client = clientFactory(runtime)
         if (!client) {
           return {
             text: JSON.stringify({ android_contacts: { error: "Contacts bridge unavailable on this platform." } }),
@@ -146,7 +224,19 @@ export function createContactsProvider(clientFactory?: (runtime: IAgentRuntime) 
             data: { contacts: [], count: 0, error: "Contacts bridge unavailable on this platform." },
           }
         }
+        if (!(await client.state()).viewOpen) {
+          await client.open()
+        }
         const page = await runPromise(readNativeContacts(client, { query: "", limit: MAX_PROVIDER_CONTACTS }))
+        if (page.next !== null) {
+          throw new ElizaError(
+            "Contacts provider reached the native bridge boundary; refusing potentially incomplete planner context.",
+            {
+              code: "NATIVE_CONTACTS_PROVIDER_INCOMPLETE",
+              context: { limit: MAX_PROVIDER_CONTACTS },
+            },
+          )
+        }
         const entries: AndroidContactEntry[] = page.contacts
           .filter((row): row is Extract<typeof row, { name: string }> => !("incomplete" in row))
           .map((contact) => ({
@@ -157,12 +247,13 @@ export function createContactsProvider(clientFactory?: (runtime: IAgentRuntime) 
             starred: Boolean(contact.starred),
           }))
         return {
-          text: JSON.stringify({ android_contacts: { count: entries.length, truncated: page.next !== null, items: entries } }),
+          text: JSON.stringify({ android_contacts: { count: entries.length, items: entries } }),
           values: { contactsAvailable: entries.length > 0, contactsCount: entries.length },
-          data: { contacts: entries, count: entries.length, truncated: page.next !== null },
+          data: { contacts: entries, count: entries.length },
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
+        runtime.reportError?.(`${CONTACTS_PROVIDER_NAME}.provider`, error)
         return {
           text: JSON.stringify({ android_contacts: { error: message } }),
           values: { contactsAvailable: false, contactsCount: 0, contactsError: message },

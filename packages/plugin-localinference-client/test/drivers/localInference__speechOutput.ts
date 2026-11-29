@@ -1,13 +1,16 @@
 // spec/localInference/speechOutput.md, "Story: Speak a reply without cutting off what is playing"; spec/localInference/speechOutput.md, "Story: Start streamed speech without needless connections"
-import { Deferred, Effect, Fiber, ManagedRuntime } from "effect";
+import { Deferred, Effect, Exit, Fiber, ManagedRuntime } from "effect";
 import type { Driver, Options } from "../../gen/localInference__speechOutput.conformance.ts";
-import type { Bootstrap, Event, Playback, SpeechOutput } from "../../gen/localInference__speechOutput.ts";
+import type { Event, Playback, SpeechOutput } from "../../gen/localInference__speechOutput.ts";
+import { makeKeyedDriver, raceEntered } from "../driver-utils.ts";
 import {
   SpeechOutputMachine,
-  bootstrapStreamedSpeech,
   cancelReply,
   publishReply,
+  sendSpeechBootstrapStep,
   speechOutput,
+  startSpeechBootstrap,
+  stopSpeechBootstrap,
   type BootstrapRequest,
   type Connection,
   type PlaybackSlot,
@@ -25,17 +28,7 @@ class OutputHarness {
   playedCount = 0;
   pendingPrepare: Deferred.Deferred<string> | null = null;
   pendingPublish: Fiber.Fiber<Publication, never> | null = null;
-  bootstrap: Bootstrap = {
-    started: false,
-    stage: 0,
-    http1: false,
-    keepAlive: false,
-    connections: 0,
-    pending: false,
-    stopped: false,
-  };
-  bootstrapFiber: Fiber.Fiber<number, never> | null = null;
-  nextNotice: Deferred.Deferred<BootstrapNotice> | null = null;
+  bootstrapStepFiber: Fiber.Fiber<SpeechOutput, unknown> | null = null;
   completeGate: Deferred.Deferred<void> | null = null;
 
   private readonly slot: PlaybackSlot<string> = {
@@ -47,7 +40,7 @@ class OutputHarness {
       }),
   };
 
-  async send(event: Event): Promise<"accepted" | "refused"> {
+  async dispatch(event: Event): Promise<"accepted" | "refused"> {
     if (event.type === "admitSpeech") {
       if (this.pendingPublish !== null) {
         const res = await this.runtime.runPromise(
@@ -72,27 +65,26 @@ class OutputHarness {
     }
 
     if (event.type === "changePlayback") {
-      const current = await this.observe();
-      if (
-        current.publication.publishPhase !== "PublishIdle" &&
-        current.publication.publishPhase !== "PublishAdmitted"
-      ) {
-        return "refused";
-      }
-      this.slotPlayback = event.kind;
-      await this.runtime.runPromise(
-        Effect.gen(function* () {
-          const machine = yield* SpeechOutputMachine;
-          yield* Effect.ignore(machine.send({ type: "changePlayback", kind: event.kind }));
-        }),
+      const outcome = await this.runtime.runPromise(
+        Effect.match(
+          Effect.gen(function* () {
+            const machine = yield* SpeechOutputMachine;
+            yield* machine.send({ type: "changePlayback", kind: event.kind });
+          }),
+          { onFailure: () => "refused" as const, onSuccess: () => "accepted" as const },
+        ),
       );
-      return "accepted";
+      if (outcome === "accepted") this.slotPlayback = event.kind;
+      return outcome;
     }
 
     if (event.type === "cancelSpeech") {
-      const current = await this.observe();
+      const before = await this.observe();
       await this.runtime.runPromise(cancelReply());
-      return current.publication.publishPhase === "PublishAdmitted" ? "accepted" : "refused";
+      const after = await this.observe();
+      return before.publication.cancelRequested !== after.publication.cancelRequested || before.publication.publishPhase === "PublishAdmitted"
+        ? (before.publication.publishPhase === "PublishAdmitted" ? "accepted" : "refused")
+        : "refused";
     }
 
     if (event.type === "publishSpeech") {
@@ -107,104 +99,64 @@ class OutputHarness {
     }
 
     if (event.type === "startBootstrap") {
-      if (this.bootstrap.started) return "refused";
-      this.bootstrap = {
-        ...this.bootstrap,
-        started: true,
-        http1: event.http1,
-        keepAlive: event.keepAlive,
-      };
-      return "accepted";
+      return this.runtime.runPromise(
+        Effect.match(startSpeechBootstrap({ http1: event.http1, keepAlive: event.keepAlive }), {
+          onFailure: () => "refused" as const,
+          onSuccess: () => "accepted" as const,
+        }),
+      );
     }
 
     if (event.type === "sendBootstrapRequest") {
-      const b = this.bootstrap;
-      if (!b.started || b.stopped || b.stage >= 3 || b.pending) return "refused";
-      if (this.bootstrapFiber === null) {
-        const notice0 = await this.runtime.runPromise(Deferred.make<BootstrapNotice>());
-        const complete0 = await this.runtime.runPromise(Deferred.make<void>());
-        this.nextNotice = notice0;
-        this.completeGate = complete0;
-        const readState = () => ({ notice: this.nextNotice, gate: this.completeGate });
-        const fiber = this.runtime.runFork(
-          bootstrapStreamedSpeech(
-            { http1: b.http1, keepAlive: b.keepAlive },
-            (request, connection) =>
-              Effect.gen(function* () {
-                const { notice, gate } = readState();
-                if (notice !== null) {
-                  yield* Deferred.succeed(notice, { request, connection });
-                }
-                if (gate !== null) {
-                  yield* Deferred.await(gate);
-                }
-              }),
-          ),
-        );
-        this.bootstrapFiber = fiber;
-      }
-      const notice = this.nextNotice;
-      if (notice === null) return "refused";
-      const observed = await this.runtime.runPromise(Deferred.await(notice));
-      this.bootstrap = {
-        ...this.bootstrap,
-        pending: true,
-        connections: this.bootstrap.connections + (observed.connection === "open" ? 1 : 0),
-      };
+      const entered = await this.runtime.runPromise(Deferred.make<BootstrapNotice>());
+      const gate = await this.runtime.runPromise(Deferred.make<void>());
+      const fiber = this.runtime.runFork(
+        sendSpeechBootstrapStep((request, connection) =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(entered, { request, connection });
+            yield* Deferred.await(gate);
+          }),
+        ),
+      );
+      const outcome = await raceEntered(this.runtime, entered, fiber);
+      if (outcome === "refused") return "refused";
+      this.bootstrapStepFiber = fiber;
+      this.completeGate = gate;
       return "accepted";
     }
 
     if (event.type === "completeBootstrapRequest") {
-      const b = this.bootstrap;
-      if (!b.pending || b.stopped || this.completeGate === null) return "refused";
+      if (this.completeGate === null || this.bootstrapStepFiber === null) return "refused";
       const gate = this.completeGate;
-      if (b.stage + 1 < 3) {
-        this.nextNotice = await this.runtime.runPromise(Deferred.make<BootstrapNotice>());
-        this.completeGate = await this.runtime.runPromise(Deferred.make<void>());
-      } else {
-        this.nextNotice = null;
-        this.completeGate = null;
-      }
+      const fiber = this.bootstrapStepFiber;
+      this.completeGate = null;
+      this.bootstrapStepFiber = null;
       await this.runtime.runPromise(Deferred.succeed(gate, undefined));
-      this.bootstrap = {
-        ...this.bootstrap,
-        stage: b.stage + 1,
-        pending: false,
-      };
-      if (this.bootstrap.stage === 3 && this.bootstrapFiber !== null) {
-        await this.runtime.runPromise(Fiber.join(this.bootstrapFiber));
-        this.bootstrapFiber = null;
-      }
-      return "accepted";
+      const exit = await this.runtime.runPromise(Fiber.await(fiber));
+      return Exit.isSuccess(exit) ? "accepted" : "refused";
     }
 
-    const b = this.bootstrap;
-    if (!b.started || b.stage >= 3 || b.stopped) return "refused";
-    if (this.bootstrapFiber !== null) {
-      await this.runtime.runPromise(Fiber.interrupt(this.bootstrapFiber));
-      this.bootstrapFiber = null;
+    if (this.bootstrapStepFiber !== null) {
+      const fiber = this.bootstrapStepFiber;
+      this.bootstrapStepFiber = null;
+      this.completeGate = null;
+      await this.runtime.runPromise(Fiber.interrupt(fiber));
     }
-    this.nextNotice = null;
-    this.completeGate = null;
-    this.bootstrap = {
-      ...this.bootstrap,
-      pending: false,
-      stopped: true,
-    };
-    return "accepted";
+    return this.runtime.runPromise(
+      Effect.match(stopSpeechBootstrap(), {
+        onFailure: () => "refused" as const,
+        onSuccess: () => "accepted" as const,
+      }),
+    );
   }
 
   async observe(): Promise<SpeechOutput> {
-    const state = await this.runtime.runPromise(
+    return this.runtime.runPromise(
       Effect.gen(function* () {
         const machine = yield* SpeechOutputMachine;
         return yield* machine.get();
       }),
     );
-    return {
-      publication: state.publication,
-      bootstrap: { ...this.bootstrap },
-    };
   }
 
   async dispose(): Promise<void> {
@@ -212,47 +164,14 @@ class OutputHarness {
       await this.runtime.runPromise(Fiber.interrupt(this.pendingPublish));
       this.pendingPublish = null;
     }
-    if (this.bootstrapFiber !== null) {
-      await this.runtime.runPromise(Fiber.interrupt(this.bootstrapFiber));
-      this.bootstrapFiber = null;
+    if (this.bootstrapStepFiber !== null) {
+      await this.runtime.runPromise(Fiber.interrupt(this.bootstrapStepFiber));
+      this.bootstrapStepFiber = null;
     }
     await this.runtime.dispose();
   }
 }
 
-const harnesses = new Map<string, OutputHarness>();
+export const driver: Driver & AsyncDisposable = makeKeyedDriver(() => new OutputHarness());
 
-function harnessOf(key: string): OutputHarness {
-  let existing = harnesses.get(key);
-  if (existing === undefined) {
-    existing = new OutputHarness();
-    harnesses.set(key, existing);
-  }
-  return existing;
-}
-
-export const driver: Driver & AsyncDisposable = {
-  async reset() {
-    for (const h of harnesses.values()) {
-      await h.dispose();
-    }
-    harnesses.clear();
-  },
-
-  async dispatch(key: string, event: Event) {
-    return harnessOf(key).send(event);
-  },
-
-  async observe(key: string): Promise<SpeechOutput> {
-    return harnessOf(key).observe();
-  },
-
-  async [Symbol.asyncDispose]() {
-    for (const h of harnesses.values()) {
-      await h.dispose();
-    }
-    harnesses.clear();
-  },
-};
-
-export const options: Options = { keys: ["a", "b"], walks: 25, steps: 25 };
+export const options: Options = { keys: ["a", "b"], steps: 25 };

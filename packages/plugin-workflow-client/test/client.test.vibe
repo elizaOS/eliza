@@ -1,9 +1,189 @@
-// spec/workflow/budget.md, "Story: Compact step context, batch independent DAG steps and route fast evaluations"; spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored"
+// spec/workflow/budget.md, "Story: Compact step context, batch independent DAG steps and route fast evaluations"; spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored"; spec/workflow/intents.md, "Story: Preserve the owner’s pending action across transport uncertainty"; spec/workflow/index.md, "Story: Recover one reviewed run across an interrupted reply"
 import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
-  compactStepOutput, digestZoneNote, estimateWorkflowCostMicros, estimateWorkflowTokens, nextParallelWaveIndices, selectWorkflowModelTier,
+  WORKFLOW_OPERATION_LABELS,
+  WorkflowIntentConflict,
+  WorkflowIntentUnreadable,
+  WorkflowResponseInvalid,
+  compactStepOutput,
+  digestCron,
+  digestInbox,
+  digestOccurrenceMissed,
+  digestPhoneSpec,
+  digestSourceState,
+  digestZoneNote,
+  estimateWorkflowCostMicros,
+  estimateWorkflowTokens,
+  hostedDigestProtocol,
+  keyValueIntentBackend,
+  missedRunNowMutationId,
+  nextParallelWaveIndices,
+  selectWorkflowModelTier,
+  validateDigestSpec,
+  workflowClient,
+  workflowHttpError,
+  workflowIntentKey,
+  workflowIntentStore,
+  workflowRecovery,
   type PhoneStep,
+  type WorkflowRequest,
 } from "../src/index.vibe"
+
+module node {
+  import { once } from "node:events"
+  import { createServer } from "node:http"
+
+  export interface LoopbackWorkflowServer {
+    readonly baseUrl: string
+    readonly requests: string[]
+    close(): Promise<void>
+  }
+
+  /** @throws {never} */
+  export async function startWorkflowLoopbackServer(): Promise<LoopbackWorkflowServer> {
+    const requests: string[] = []
+    const revision = "a".repeat(64)
+    const server = createServer((req, res) => {
+      const path = req.url ?? "/"
+      requests.push(`${req.method ?? "GET"} ${path}`)
+      let body = ""
+      req.on("data", (chunk) => {
+        body += String(chunk)
+      })
+      req.on("end", () => {
+        const respond = (status: number, payload: unknown) => {
+          res.writeHead(status, { "content-type": "application/json" })
+          res.end(JSON.stringify(payload))
+        }
+        if (path === "/api/workflow/status") {
+          respond(200, {
+            engine: "eliza-typed",
+            status: "ready",
+            manualSubmissionProtocol: 1,
+            approvalReceiptProtocol: 1,
+            metadataMutationProtocol: 1,
+            lifecycleMutationProtocol: 1,
+            typedAuthoringProtocol: 1,
+            typedScheduleProtocol: 1,
+            hostedDigestProtocol: 1,
+          })
+          return
+        }
+        if (path === "/api/workflow/workflows") {
+          respond(200, {
+            workflows: [
+              {
+                id: "wf-1",
+                name: "Daily brief",
+                description: "Summarize notes",
+                active: true,
+                removed: false,
+                triggerCleanup: "complete",
+                versionId: "ver-1",
+                steps: [{ label: "Read notes" }],
+              },
+            ],
+          })
+          return
+        }
+        if (path === "/api/workflow/hosted/loops") {
+          respond(200, {
+            loops: [
+              {
+                id: "loop-1",
+                versionId: "v-1",
+                name: "Morning brief",
+                active: true,
+                removed: false,
+                sourceState: "current",
+                spec: {
+                  version: 1,
+                  template: "morning",
+                  sourceId: "src-1",
+                  sourceRevision: revision,
+                  timeZone: "UTC",
+                  localTime: "07:30",
+                  enabled: true,
+                },
+              },
+            ],
+          })
+          return
+        }
+        if (path === "/api/workflow/hosted/loops-bad") {
+          respond(200, {
+            loops: [
+              {
+                id: "loop-bad",
+                versionId: "v-1",
+                name: "Bad loop",
+                active: true,
+                removed: false,
+                spec: {
+                  version: 1,
+                  template: "morning",
+                  sourceId: "src-1",
+                  sourceRevision: "not-a-sha256",
+                  timeZone: "UTC",
+                  localTime: "07:30",
+                  enabled: true,
+                },
+              },
+            ],
+          })
+          return
+        }
+        if (path === "/api/workflow/hosted/results?clientId=client-1") {
+          respond(200, {
+            entries: [
+              {
+                cursor: 1,
+                runId: "run-1",
+                workflowId: "wf-1",
+                workflowVersionId: "ver-1",
+                templateVersion: "hosted-digest-1",
+                scheduledAt: "2026-07-01T07:30:00.000Z",
+                source: { id: "src-1" },
+                status: "finished",
+                startedAt: "2026-07-01T07:30:01.000Z",
+                completedAt: "2026-07-01T07:30:05.000Z",
+                output: "All clear",
+                error: null,
+              },
+            ],
+          })
+          return
+        }
+        if (path === "/api/workflow/hosted/results/ack") {
+          const parsed = JSON.parse(body || "{}") as { cursor?: number }
+          respond(200, { acked: parsed.cursor ?? 0 })
+          return
+        }
+        respond(404, { error: "Not found", code: "WORKFLOW_NOT_FOUND" })
+      })
+    })
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening")
+    const address = server.address() as { port: number }
+    return {
+      baseUrl: `http://127.0.0.1:${address.port}`,
+      requests,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    }
+  }
+
+  /** @throws {never} */
+  export async function postOrGetJson(baseUrl: string, path: string, body: unknown): Promise<{ status: number; data: unknown }> {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: body === undefined ? undefined : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    return { status: res.status, data: await res.json() }
+  }
+}
+import { postOrGetJson, startWorkflowLoopbackServer } from node
 
 it.effect('Compact oversized step outputs, plan parallel DAG waves without crossing barriers, and route model tiers (spec/workflow/budget.md, "Step context compaction bounds every prompt input to the configured window"; spec/workflow/budget.md, "Parallel DAG waves batch only ready non-barrier steps"; spec/workflow/budget.md, "Fast evaluations and short step drafts route to the fast model tier")', effect () => {
   const short = compactStepOutput("hello world", 500)
@@ -21,10 +201,26 @@ it.effect('Compact oversized step outputs, plan parallel DAG waves without cross
   const wave2 = nextParallelWaveIndices(steps, 2, new Set(["r1", "r2"]))
   const wave3 = nextParallelWaveIndices(steps, 4, new Set(["r1", "r2", "d1", "d2"]))
   const wave4 = nextParallelWaveIndices(steps, 5, new Set(["r1", "r2", "d1", "d2", "gate"]))
-  const note = digestZoneNote({
-    removed: false,
-    spec: { version: 1, template: "morning", sourceId: "s1", sourceRevision: "a".repeat(64), timeZone: "America/Los_Angeles", localTime: "07:30", enabled: true },
-  }, "UTC", Date.UTC(2026, 6, 1, 12, 0))
+  const spec = try validateDigestSpec({
+    version: 1,
+    template: "morning",
+    sourceId: "s1",
+    sourceRevision: "a".repeat(64),
+    timeZone: "America/Los_Angeles",
+    localTime: "07:30",
+    enabled: true,
+  })
+  const note = digestZoneNote({ removed: false, spec }, "UTC", Date.UTC(2026, 6, 1, 12, 0))
+  const phoneSpec = digestPhoneSpec(spec, {
+    id: "s1",
+    revision: "a".repeat(64),
+    kind: "notes",
+    label: "Notes",
+    text: "Daily priorities",
+    observedAt: "2026-07-01T06:00:00.000Z",
+    expiresAt: "2026-07-02T06:00:00.000Z",
+    revoked: false,
+  })
   try Effect.try(() => assert.deepStrictEqual({
     short: [short.compacted, short.text],
     compacted: [compacted.compacted, compacted.retainedChars <= 180, compacted.text.startsWith("START:"), compacted.text.endsWith(":END")],
@@ -32,6 +228,15 @@ it.effect('Compact oversized step outputs, plan parallel DAG waves without cross
     tiers: [selectWorkflowModelTier("DraftWorkflowCode", 100), selectWorkflowModelTier("FastEvaluation", 10000), selectWorkflowModelTier("ModelDraftStep", 500), selectWorkflowModelTier("ModelDraftStep", 5000)],
     tokens: [estimateWorkflowTokens(0), estimateWorkflowTokens(350), estimateWorkflowCostMicros(100, "FastEvalTier") < estimateWorkflowCostMicros(100, "LargeDraftTier")],
     zoneNote: note.includes("America/Los_Angeles"),
+    digestHelpers: [
+      digestCron(spec),
+      digestSourceState({ revoked: false, expiresAt: "2026-07-02T00:00:00.000Z" }, Date.UTC(2026, 6, 1)),
+      digestSourceState({ revoked: true, expiresAt: "2026-07-02T00:00:00.000Z" }, Date.UTC(2026, 6, 1)),
+      digestOccurrenceMissed(0, 60 * 60_000),
+      missedRunNowMutationId("run-1"),
+      phoneSpec.steps.length,
+      Object.keys(WORKFLOW_OPERATION_LABELS).length,
+    ],
   }, {
     short: [false, "hello world"],
     compacted: [true, true, true, true],
@@ -39,5 +244,125 @@ it.effect('Compact oversized step outputs, plan parallel DAG waves without cross
     tiers: ["LargeDraftTier", "FastEvalTier", "FastEvalTier", "LargeDraftTier"],
     tokens: [0, 100, true],
     zoneNote: true,
+    digestHelpers: ["30 7 * * *", "current", "revoked", true, "missed-run-now-run-1", 2, 10],
   }))
+})
+
+it.effect('Preserve pending intents through KeyValueStore backend with owner isolation, conflicts, and recovery decisions (spec/workflow/intents.md, "Story: Preserve the owner’s pending action across transport uncertainty")', effect () => {
+  const owner = { origin: "https://agent.local", ownerId: "owner-1", agentId: "agent-1" }
+  const foreignKey = workflowIntentKey({ origin: "https://agent.local", ownerId: "owner-2", agentId: "agent-1" }, "wf-1")
+  const run = effect {
+    const backend = try keyValueIntentBackend(workflowIntentKey(owner, "").slice(0, -3))
+    const changes: number[] = []
+    const store = try workflowIntentStore(owner, backend, { onChange: () => { changes.push(1) } })
+    const key = store.key("wf-1")
+    const lifecycleKey = `${store.key("wf-1")}:lifecycle`
+    const initialStale = try store.stale()
+    const initialLocked = try store.locked(key)
+    try store.load()
+    const afterLoadLocked = try store.locked(key)
+    const admitted = try store.admit(key, { kind: "run", workflowId: "wf-1" })
+    const lockedAfterAdmit = try store.locked(key)
+    const duplicate = try Effect.flip(store.admit(key, { kind: "run", workflowId: "wf-1" }))
+    const foreign = try Effect.flip(store.admit(foreignKey, { kind: "run" }))
+    try store.load()
+    const readBack = try store.read(key)
+    const lcRaw = try store.admit(lifecycleKey, { op: "remove" })
+    const pendingLc = try store.pendingLifecycle()
+    try store.acknowledge(lifecycleKey, lcRaw)
+    try store.acknowledge(key, admitted)
+    const unlockedAfterAck = try store.locked(key)
+    try store.invalidate()
+    const staleAfterInvalidate = try store.stale()
+    const decisions = [
+      workflowRecovery({ currentOwner: false, canReconcile: true, receiptValid: true, receiptRun: true, ownVersion: "v1", observedBeforeReceipt: "v1" }),
+      workflowRecovery({ currentOwner: true, canReconcile: false, receiptValid: true, receiptRun: false, ownVersion: "v1", observedBeforeReceipt: "v1" }),
+      workflowRecovery({ currentOwner: true, canReconcile: true, receiptValid: true, receiptRun: true, ownVersion: "v1", observedBeforeReceipt: "v1" }),
+      workflowRecovery({ currentOwner: true, canReconcile: true, receiptValid: true, receiptRun: false, ownVersion: "v1", observedBeforeReceipt: "v2" }),
+      workflowRecovery({ currentOwner: true, canReconcile: true, receiptValid: true, receiptRun: false, ownVersion: "v1", observedBeforeReceipt: "v1" }),
+    ]
+    return {
+      initialStale,
+      initialLocked,
+      afterLoadLocked,
+      lockedAfterAdmit,
+      duplicateIsConflict: duplicate instanceof WorkflowIntentConflict,
+      foreignIsUnreadable: foreign instanceof WorkflowIntentUnreadable,
+      readMatchesAdmitted: readBack === admitted,
+      pendingLc,
+      unlockedAfterAck,
+      staleAfterInvalidate,
+      changeCount: changes.length,
+      decisions,
+    }
+  }
+  provide KeyValueStore.layerMemory {
+    const result = try run
+    try Effect.try(() => assert.deepStrictEqual(result, {
+      initialStale: true,
+      initialLocked: true,
+      afterLoadLocked: false,
+      lockedAfterAdmit: true,
+      duplicateIsConflict: true,
+      foreignIsUnreadable: true,
+      readMatchesAdmitted: true,
+      pendingLc: ["wf-1"],
+      unlockedAfterAck: false,
+      staleAfterInvalidate: true,
+      changeCount: 4,
+      decisions: [
+        "IgnoreRetiredRecovery",
+        "PreserveUnverifiable",
+        "PublishExistingRun",
+        "ConfirmDidNotRun",
+        "OfferSameSubmission",
+      ],
+    }))
+  }
+})
+
+it.live('Exercise workflowClient and hostedDigestProtocol over a real local HTTP server and reject invalid digest loop specs (spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored"; spec/workflow/index.md, "Story: Recover one reviewed run across an interrupted reply")', effect () => {
+  const server = try acquireRelease(promise(() => startWorkflowLoopbackServer()), (s) => promise(() => s.close()))
+  const request: WorkflowRequest = (path, body) =>
+    effect {
+      const reply = try promise(() => postOrGetJson(server.baseUrl, path, body))
+      if (reply.status >= 400) throw workflowHttpError(reply.status, reply.data)
+      return reply.data
+    }
+
+  const client = workflowClient(request)
+  const status = try client.status()
+  const workflows = try client.list()
+
+  const protocol = hostedDigestProtocol(request)
+  const loops = try protocol.loops()
+  const results = try protocol.results("client-1")
+  try protocol.ack("client-1", results[0]!)
+
+  const badProtocol = hostedDigestProtocol((path, body) =>
+    request(path === "/api/workflow/hosted/loops" ? "/api/workflow/hosted/loops-bad" : path, body),
+  )
+  const badLoopsError = try Effect.flip(badProtocol.loops())
+
+  provide KeyValueStore.layerMemory {
+    const inbox = try digestInbox("client-1")
+    const inboxState = try inbox.state
+    try Effect.try(() => assert.deepStrictEqual({
+      ready: status.ready,
+      workflowNames: workflows.map((w) => w.name),
+      loopTemplates: loops.map((l) => [l.id, l.spec.template, l.spec.localTime]),
+      resultCount: results.length,
+      ackedRouteHit: server.requests.includes("POST /api/workflow/hosted/results/ack"),
+      badLoopsRejected: badLoopsError instanceof WorkflowResponseInvalid,
+      inboxStarted: inboxState.phase,
+    }, {
+      ready: true,
+      workflowNames: ["Daily brief"],
+      loopTemplates: [["loop-1", "morning", "07:30"]],
+      resultCount: 1,
+      ackedRouteHit: true,
+      badLoopsRejected: true,
+      inboxStarted: "ReadyToPoll",
+    }))
+  }
 })

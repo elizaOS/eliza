@@ -5,9 +5,9 @@ export type { ExchangeOutcome };
 
 export type ElizaSecureStoreKey = string;
 
-export type ElizaSecureStoreReadError = "not_found" | "unreadable" | "denied" | "unavailable";
+export type ElizaSecureStoreReadError = "not_found" | "unreadable" | "denied" | "unavailable" | "invalid_input";
 
-export type ElizaSecureStoreError = "conflict" | "storage_full" | "denied" | "native_error" | "unconfirmed" | "unavailable";
+export type ElizaSecureStoreError = "conflict" | "storage_full" | "denied" | "native_error" | "unconfirmed" | "unavailable" | "invalid_input";
 
 export type ElizaSecureStoreRead =
   | { readonly ok: true; readonly value: string }
@@ -21,8 +21,8 @@ export type ElizaSecureStoreStatus =
   | {
     readonly ok: true;
     readonly available: true;
-    readonly backend: "android_keystore";
-    readonly accessibility: "credential_encrypted_device_only";
+    readonly backend: "android_keystore" | "apple_keychain";
+    readonly accessibility: "credential_encrypted_device_only" | "after_first_unlock_this_device_only";
     readonly synchronized: false;
     readonly accessGroup: "app_only";
   }

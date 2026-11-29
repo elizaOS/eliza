@@ -7,8 +7,103 @@ import {
   observeWakeTranscript,
 } from "../src/index.vibe"
 
+module node {
+  export interface MockRecognitionInstance {
+    continuous: boolean
+    interimResults: boolean
+    lang: string
+    started: number
+    stopped: number
+    onresult: ((event: { resultIndex?: number; results: Array<{ isFinal?: boolean; 0: { transcript: string; confidence?: number }; length: number }> }) => void) | null
+    onerror: ((event: { error?: string; message?: string }) => void) | null
+    onend: (() => void) | null
+    start(): void
+    stop(): void
+  }
+
+  export function withBrowserSpeechEnv<T>(
+    opts: {
+      readonly permissionState?: "granted" | "denied" | "prompt"
+      readonly devices?: Array<{ kind: string; deviceId: string; label: string }>
+      readonly speechSupported?: boolean
+      readonly electrobunRpc?: {
+        readonly request: Record<string, (params?: unknown) => Promise<unknown>>
+        readonly onMessage: (name: string, fn: (payload: unknown) => void) => void
+        readonly offMessage: (name: string, fn: (payload: unknown) => void) => void
+      }
+    },
+    run: (ctx: { readonly instances: MockRecognitionInstance[]; readonly stoppedTracks: () => number }) => Promise<T>,
+  ): Promise<T> {
+    const host = globalThis as unknown as Record<string, unknown>
+    const prevSpeech = host.SpeechRecognition
+    const prevNav = host.navigator
+    const prevRpc = host.__ELIZA_ELECTROBUN_RPC__
+    const instances: MockRecognitionInstance[] = []
+    let trackStops = 0
+
+    class FakeSpeechRecognition implements MockRecognitionInstance {
+      continuous = false
+      interimResults = false
+      lang = ""
+      started = 0
+      stopped = 0
+      onresult: MockRecognitionInstance["onresult"] = null
+      onerror: MockRecognitionInstance["onerror"] = null
+      onend: MockRecognitionInstance["onend"] = null
+      constructor() {
+        instances.push(this)
+      }
+      start(): void {
+        this.started += 1
+      }
+      stop(): void {
+        this.stopped += 1
+      }
+    }
+
+    if (opts.speechSupported === false) {
+      delete host.SpeechRecognition
+    } else {
+      host.SpeechRecognition = FakeSpeechRecognition
+    }
+    if (opts.electrobunRpc) {
+      host.__ELIZA_ELECTROBUN_RPC__ = opts.electrobunRpc
+    } else {
+      delete host.__ELIZA_ELECTROBUN_RPC__
+    }
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        permissions: {
+          query: async () => ({ state: opts.permissionState ?? "granted" }),
+        },
+        mediaDevices: {
+          getUserMedia: async () => ({
+            getTracks: () => [{ stop: () => { trackStops += 1 } }],
+          }),
+          enumerateDevices: async () =>
+            opts.devices ?? [
+              { kind: "audioinput", deviceId: "mic-1", label: "USB Mic" },
+              { kind: "videoinput", deviceId: "cam-1", label: "Webcam" },
+            ],
+        },
+      },
+    })
+
+    return run({ instances, stoppedTracks: () => trackStops }).finally(() => {
+      if (prevSpeech === undefined) delete host.SpeechRecognition
+      else host.SpeechRecognition = prevSpeech
+      if (prevRpc === undefined) delete host.__ELIZA_ELECTROBUN_RPC__
+      else host.__ELIZA_ELECTROBUN_RPC__ = prevRpc
+      if (prevNav === undefined) delete host.navigator
+      else Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav })
+    })
+  }
+}
+import { withBrowserSpeechEnv } from node
+
 describe("Swabble wake detection (spec/nativeSwabble/index.md, \"Story: Listen for a wake phrase only during the current authorized session\")", () => {
-  it("Matches triggers across Unicode folds and continuous scripts, rotates leases on device switch, and discards retired callbacks (spec/nativeSwabble/session.md, \"Each wake start or device switch advances the lease generation and stop clears the active lease\")", async () => {
+  it("Matches triggers across Unicode folds, runs real Web Speech & Electrobun bridges, checks permissions/devices, and rotates leases (spec/nativeSwabble/session.md, \"Each wake start or device switch advances the lease generation and stop clears the active lease\")", async () => {
     assert.deepStrictEqual(matchWakeTrigger("Hey Eliza, turn on lights", ["hey eliza"]), {
       wakeWord: "hey eliza",
       command: "turn on lights",
@@ -26,22 +121,105 @@ describe("Swabble wake detection (spec/nativeSwabble/index.md, \"Story: Listen f
       command: "天気教えて",
     })
 
-    const web = new SwabbleWeb()
-    const wakes: string[] = []
-    const handle = await web.addListener("wakeWord", (ev) => wakes.push(ev.command))
-    const started = await web.start({ config: { triggers: ["hey eliza"], minCommandLength: 2 } })
-    assert.strictEqual(started.started, true)
-    assert.strictEqual((await web.isListening()).listening, true)
-    const firstLease = web.getSessionState().activeLeaseId
-    await web.setAudioDevice({ deviceId: "mic-usb" })
-    assert.notStrictEqual(web.getSessionState().activeLeaseId, firstLease)
-    assert.strictEqual(web.getSessionState().leaseEpoch, 2)
-    web.emitTranscript({ transcript: "hey eliza check calendar", isFinal: true, segments: [] })
-    assert.deepStrictEqual(wakes, ["check calendar"])
-    await web.stop()
-    web.emitTranscript({ transcript: "hey eliza ignored after stop", isFinal: true, segments: [] })
-    assert.deepStrictEqual(wakes, ["check calendar"])
-    await handle.remove()
+    await withBrowserSpeechEnv({ speechSupported: false }, async () => {
+      const unsupported = new SwabbleWeb()
+      assert.deepStrictEqual(await unsupported.checkPermissions(), {
+        microphone: "granted",
+        speechRecognition: "not_supported",
+      })
+      const emptyRes = await unsupported.start({ config: { triggers: ["   "] } })
+      assert.strictEqual(emptyRes.started, false)
+      const noApiRes = await unsupported.start({ config: { triggers: ["eliza"] } })
+      assert.strictEqual(noApiRes.started, false)
+    })
+
+    await withBrowserSpeechEnv({ permissionState: "denied" }, async () => {
+      const denied = new SwabbleWeb()
+      assert.deepStrictEqual(await denied.checkPermissions(), {
+        microphone: "denied",
+        speechRecognition: "prompt",
+      })
+      const deniedStart = await denied.start({ config: { triggers: ["eliza"] } })
+      assert.strictEqual(deniedStart.started, false)
+    })
+
+    await withBrowserSpeechEnv({ permissionState: "granted" }, async ({ instances, stoppedTracks }) => {
+      const web = new SwabbleWeb()
+      const perms = await web.requestPermissions()
+      assert.strictEqual(perms.microphone, "granted")
+      assert.isAtLeast(stoppedTracks(), 1)
+
+      const { devices } = await web.getAudioDevices()
+      assert.deepStrictEqual(devices, [{ id: "mic-1", name: "USB Mic", isDefault: true }])
+
+      const wakes: string[] = []
+      const errors: string[] = []
+      const handle = await web.addListener("wakeWord", (ev) => wakes.push(ev.command))
+      await web.addListener("error", (ev) => errors.push(ev.code))
+      const started = await web.start({ config: { triggers: ["hey eliza"], minCommandLength: 2 } })
+      assert.strictEqual(started.started, true)
+      assert.strictEqual(instances.length, 1)
+      assert.strictEqual(instances[0]?.started, 1)
+      assert.strictEqual((await web.isListening()).listening, true)
+
+      await web.updateConfig({ config: { triggers: ["hey eliza", "yo eliza"], locale: "en-GB" } })
+      assert.deepStrictEqual((await web.getConfig()).config?.triggers, ["hey eliza", "yo eliza"])
+
+      const firstLease = web.getSessionState().activeLeaseId
+      await web.setAudioDevice({ deviceId: "mic-usb" })
+      assert.notStrictEqual(web.getSessionState().activeLeaseId, firstLease)
+      assert.strictEqual(web.getSessionState().leaseEpoch, 2)
+
+      assert.strictEqual(await web.pause(), true)
+      assert.strictEqual((await web.isListening()).listening, false)
+      assert.strictEqual(await web.resume(), true)
+      assert.strictEqual((await web.isListening()).listening, true)
+
+      web.emitTranscript({ transcript: "yo eliza check calendar", isFinal: true, segments: [] })
+      assert.deepStrictEqual(wakes, ["check calendar"])
+
+      await web.stop()
+      assert.strictEqual(instances[0]?.stopped, 2)
+      web.emitTranscript({ transcript: "yo eliza ignored after stop", isFinal: true, segments: [] })
+      assert.deepStrictEqual(wakes, ["check calendar"])
+      await handle.remove()
+      await web.removeAllListeners()
+      assert.deepStrictEqual(errors, [])
+    })
+
+    const rpcListeners = new Map<string, Set<(payload: unknown) => void>>()
+    const rpcCalls: string[] = []
+    await withBrowserSpeechEnv({
+      speechSupported: false,
+      electrobunRpc: {
+        request: {
+          swabbleStart: async () => { rpcCalls.push("start"); return { started: true } },
+          swabbleStop: async () => { rpcCalls.push("stop"); return undefined },
+          swabbleCheckPermissions: async () => ({ microphone: "granted", speechRecognition: "granted" }),
+          swabbleGetAudioDevices: async () => ({ devices: [{ id: "desk-mic", name: "Desk Mic", isDefault: true }] }),
+        },
+        onMessage: (name, fn) => {
+          const set = rpcListeners.get(name) ?? new Set()
+          set.add(fn)
+          rpcListeners.set(name, set)
+        },
+        offMessage: (name, fn) => {
+          rpcListeners.get(name)?.delete(fn)
+        },
+      },
+    }, async () => {
+      const desktop = new SwabbleWeb()
+      const rpcWakes: string[] = []
+      await desktop.addListener("wakeWord", (ev) => rpcWakes.push(ev.command))
+      assert.strictEqual((await desktop.start({ config: { triggers: ["eliza"] } })).started, true)
+      for (const fn of rpcListeners.get("swabbleTranscript") ?? []) {
+        fn({ transcript: "eliza open notes", isFinal: true, segments: [] })
+      }
+      assert.deepStrictEqual(rpcWakes, ["open notes"])
+      assert.deepStrictEqual((await desktop.getAudioDevices()).devices, [{ id: "desk-mic", name: "Desk Mic", isDefault: true }])
+      await desktop.stop()
+      assert.deepStrictEqual(rpcCalls, ["start", "stop"])
+    })
 
     const forwarded: string[] = []
     let activeLeaseId = "lease-1"
@@ -58,17 +236,20 @@ describe("Swabble wake detection (spec/nativeSwabble/index.md, \"Story: Listen f
   })
 
   it.effect("observeWakeTranscript forwards only while the scoped lease matches (spec/nativeSwabble/index.md, \"Wake observations and transcripts are bound to a current microphone lease\")", () => effect {
-    const web = new SwabbleWeb()
-    try promise(() => web.start({ config: { triggers: ["eliza"] } }))
-    const seen: string[] = []
-    const current = { leaseId: "lease-a", enabled: true, microphoneGranted: true, ownerEnabled: true }
-    try Effect.scoped(effect {
-      try observeWakeTranscript(() => current, (ev) => seen.push(ev.transcript), web)
-      web.emitTranscript({ transcript: "hello", isFinal: true, segments: [] })
-      current.leaseId = "lease-b"
-      web.emitTranscript({ transcript: "dropped", isFinal: true, segments: [] })
-    })
-    web.emitTranscript({ transcript: "after-scope", isFinal: true, segments: [] })
-    try Effect.try(() => assert.deepStrictEqual(seen, ["hello"]))
+    try promise(() => withBrowserSpeechEnv({ permissionState: "granted" }, async () => {
+      const web = new SwabbleWeb()
+      await web.start({ config: { triggers: ["eliza"] } })
+      const seen: string[] = []
+      const current = { leaseId: "lease-a", enabled: true, microphoneGranted: true, ownerEnabled: true }
+      await runPromise(Effect.scoped(effect {
+        try observeWakeTranscript(() => current, (ev) => seen.push(ev.transcript), web)
+        web.emitTranscript({ transcript: "hello", isFinal: true, segments: [] })
+        current.leaseId = "lease-b"
+        web.emitTranscript({ transcript: "dropped", isFinal: true, segments: [] })
+      }))
+      web.emitTranscript({ transcript: "after-scope", isFinal: true, segments: [] })
+      assert.deepStrictEqual(seen, ["hello"])
+      await web.stop()
+    }))
   })
 })

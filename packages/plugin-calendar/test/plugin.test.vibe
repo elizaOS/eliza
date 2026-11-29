@@ -1089,12 +1089,23 @@ it.effect(`Detect calendar conflicts honestly, inspect calendar sources safely, 
     ["JoinAwaitingApproval", 2, "JoinArmed", "JoinDispatched", true, 3])
 
   const built = calendarPlugin()
+  const badProposal = detectCalendarConflicts([...google.events.values()], 1, 0, { title: "Bad", startAt: "not-a-date", endAt: "also-bad" })
   assert.deepStrictEqual([
+    badProposal.severity,
+    badProposal.conflicts.length,
+    calendarProvider.cacheScope,
+    calendarSourcesProvider.cacheScope,
+    typeof built.dispose,
     built.actions?.map((action) => action.name),
     built.providers?.map((provider) => provider.name),
     calendarAction.toolSchemaStrict, conflictDetectAction.toolSchemaStrict, calendarSourcesAction.toolSchemaStrict,
     calendarAction.cacheStable, conflictDetectAction.cacheStable, calendarSourcesAction.cacheStable,
   ], [
+    "none",
+    0,
+    "turn",
+    "turn",
+    "function",
     ["CALENDAR", "CONFLICT_DETECT", "CALENDAR_SOURCES"],
     ["CALENDAR_CONTEXT", "CALENDAR_SOURCES"],
     true, true, true, true, true, true,

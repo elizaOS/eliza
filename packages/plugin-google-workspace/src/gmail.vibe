@@ -380,6 +380,7 @@ interface StoredGmailContent {
   readonly segments: readonly string[]
 }
 
+const MAX_GMAIL_CONTENT_ENTRIES = 256
 const contentStore = new Map<string, StoredGmailContent>()
 
 export function requireGmailContentAuthorization(manifest: GmailContentManifest, auth: GmailContentAuthorization): void {
@@ -434,6 +435,14 @@ export function publishGmailContent(params: {
   readonly now?: number
 }): GmailContentManifest {
   const publication = buildGmailContentPublication(params)
+  if (contentStore.size >= MAX_GMAIL_CONTENT_ENTRIES && !contentStore.has(publication.manifest.reference)) {
+    cleanupExpiredGmailContent(params.now ?? Date.now())
+    while (contentStore.size >= MAX_GMAIL_CONTENT_ENTRIES) {
+      const oldest = contentStore.keys().next().value
+      if (oldest === undefined) break
+      contentStore.delete(oldest)
+    }
+  }
   contentStore.set(publication.manifest.reference, publication)
   return publication.manifest
 }
@@ -563,6 +572,11 @@ function toSummary(raw: RawGmailMessage, selfEmail?: string | null): GoogleGmail
   }
 }
 
+function sanitizeHeaderValue(value: string): string {
+  // eslint-disable-next-line no-control-regex -- Strip CR, LF, and NUL bytes to prevent MIME header injection.
+  return value.replace(/[\r\n\u0000]+/g, " ").trim()
+}
+
 function buildRawMime(params: {
   readonly to: readonly string[]
   readonly cc?: readonly string[]
@@ -572,13 +586,18 @@ function buildRawMime(params: {
   readonly inReplyTo?: string | null
   readonly references?: string | null
 }): string {
+  const cleanTo = params.to.map(sanitizeHeaderValue).filter((v) => v.length > 0)
+  const cleanCc = (params.cc ?? []).map(sanitizeHeaderValue).filter((v) => v.length > 0)
+  const cleanBcc = (params.bcc ?? []).map(sanitizeHeaderValue).filter((v) => v.length > 0)
+  const cleanInReplyTo = params.inReplyTo ? sanitizeHeaderValue(params.inReplyTo) : ""
+  const cleanReferences = params.references ? sanitizeHeaderValue(params.references) : ""
   const lines = [
-    `To: ${params.to.join(", ")}`,
-    ...(params.cc && params.cc.length > 0 ? [`Cc: ${params.cc.join(", ")}`] : []),
-    ...(params.bcc && params.bcc.length > 0 ? [`Bcc: ${params.bcc.join(", ")}`] : []),
-    `Subject: ${params.subject.replace(/[\r\n]+/g, " ")}`,
-    ...(params.inReplyTo ? [`In-Reply-To: ${params.inReplyTo}`] : []),
-    ...(params.references ? [`References: ${params.references}`] : []),
+    `To: ${cleanTo.join(", ")}`,
+    ...(cleanCc.length > 0 ? [`Cc: ${cleanCc.join(", ")}`] : []),
+    ...(cleanBcc.length > 0 ? [`Bcc: ${cleanBcc.join(", ")}`] : []),
+    `Subject: ${sanitizeHeaderValue(params.subject)}`,
+    ...(cleanInReplyTo.length > 0 ? [`In-Reply-To: ${cleanInReplyTo}`] : []),
+    ...(cleanReferences.length > 0 ? [`References: ${cleanReferences}`] : []),
     "MIME-Version: 1.0",
     "Content-Type: text/plain; charset=utf-8",
     "",
@@ -694,10 +713,15 @@ export class GoogleGmailClient {
           code: decision.tag === "AddressConflict" ? "GOOGLE_GMAIL_RECIPIENT_CONFLICT" : "GOOGLE_GMAIL_RECIPIENT_MISSING",
         })
       }
-    } else if (exactEmails.length === 1) {
+    } else {
       const decision = selectRecipient("DirectAddress", "", exactEmails)
       if (decision.tag !== "ChosenAddress") {
-        throw new ElizaError("Refused to send Gmail: missing recipient address.", { code: "GOOGLE_GMAIL_RECIPIENT_MISSING" })
+        throw new ElizaError(
+          decision.tag === "AddressConflict"
+            ? "Refused to send Gmail: multiple ambiguous direct recipients without confirmation."
+            : "Refused to send Gmail: missing recipient address.",
+          { code: decision.tag === "AddressConflict" ? "GOOGLE_GMAIL_RECIPIENT_CONFLICT" : "GOOGLE_GMAIL_RECIPIENT_MISSING" },
+        )
       }
     }
     const sent = await this.sendGmailMessage({
@@ -738,6 +762,7 @@ export class GoogleGmailClient {
     readonly pageToken?: string | null
     readonly pageSize?: number
     readonly includeSpamTrash?: boolean
+    readonly labelIds?: readonly string[]
   }): Promise<GoogleGmailSearchPage> {
     const list = await this.factory.requestJson<{
       readonly messages?: readonly { readonly id?: string; readonly threadId?: string }[]
@@ -750,6 +775,7 @@ export class GoogleGmailClient {
         maxResults: params.pageSize ?? 25,
         pageToken: params.pageToken ?? undefined,
         includeSpamTrash: params.includeSpamTrash ? "true" : undefined,
+        labelIds: params.labelIds && params.labelIds.length > 0 ? params.labelIds : undefined,
       },
       source: "gmail",
     })

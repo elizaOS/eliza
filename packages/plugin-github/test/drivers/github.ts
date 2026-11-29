@@ -1,33 +1,117 @@
 // spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository"
 import type { Driver } from "../../gen/github.conformance.ts"
 import type { Event, GitHubCaller, GitHubOperation } from "../../gen/github.ts"
-import { createGitHubOperationHandle, type GitHubOperationMachineHandle } from "../../src/index.vibe"
+import {
+  createGitHubMutationSession,
+  GitHubService,
+  type GitHubMutationSession,
+  type GitHubOctokitClient,
+} from "../../src/index.vibe"
 
-const handles = new Map<string, GitHubOperationMachineHandle>()
+interface BoundMutationHarness {
+  readonly service: GitHubService
+  readonly session: GitHubMutationSession
+  readonly dispatched: string[]
+}
 
-function forKey(key: string): GitHubOperationMachineHandle {
-  const existing = handles.get(key)
-  if (existing) return existing
-  const created = createGitHubOperationHandle()
-  handles.set(key, created)
+const sessions = new Map<string, BoundMutationHarness>()
+
+function createRecorderClient(dispatched: string[]): GitHubOctokitClient {
+  return {
+    pulls: {
+      list: () => Promise.resolve({ data: [] }),
+      createReview: (params) => {
+        dispatched.push(`review:${params.owner}/${params.repo}#${params.pull_number}`)
+        return Promise.resolve({ data: { id: 1 } })
+      },
+    },
+    search: {
+      issuesAndPullRequests: () => Promise.resolve({ data: { items: [] } }),
+    },
+    issues: {
+      get: (params) => Promise.resolve({
+        data: {
+          number: params.issue_number,
+          title: "issue",
+          state: "open",
+          html_url: `https://github.com/${params.owner}/${params.repo}/issues/${params.issue_number}`,
+        },
+      }),
+      listForRepo: () => Promise.resolve({ data: [] }),
+      create: (params) => {
+        dispatched.push(`create:${params.owner}/${params.repo}:${params.title}`)
+        return Promise.resolve({ data: { number: 1, html_url: "https://github.com/octo/projects/issues/1" } })
+      },
+      addAssignees: (params) => {
+        dispatched.push(`assign:${params.owner}/${params.repo}#${params.issue_number}`)
+        return Promise.resolve({ data: { assignees: [] } })
+      },
+      update: (params) => {
+        dispatched.push(`${params.state ?? "open"}:${params.owner}/${params.repo}#${params.issue_number}`)
+        return Promise.resolve({
+          data: {
+            number: params.issue_number,
+            title: "issue",
+            state: params.state ?? "open",
+            html_url: `https://github.com/${params.owner}/${params.repo}/issues/${params.issue_number}`,
+          },
+        })
+      },
+      createComment: (params) => {
+        dispatched.push(`comment:${params.owner}/${params.repo}#${params.issue_number}`)
+        return Promise.resolve({ data: { id: 1, html_url: "https://github.com/octo/projects/issues/1#comment-1" } })
+      },
+      addLabels: (params) => {
+        dispatched.push(`label:${params.owner}/${params.repo}#${params.issue_number}`)
+        return Promise.resolve({ data: [] })
+      },
+    },
+    activity: {
+      listNotificationsForAuthenticatedUser: () => Promise.resolve({ data: [] }),
+    },
+  }
+}
+
+function harnessFor(key: string): BoundMutationHarness {
+  const existing = sessions.get(key)
+  if (existing !== undefined) return existing
+  const dispatched: string[] = []
+  const cache = new Map<string, unknown>()
+  const service = new GitHubService()
+  service.setClientForTesting("agent", createRecorderClient(dispatched), "account")
+  const session = createGitHubMutationSession({
+    service,
+    runtime: {
+      getCache: <T>(cacheKey: string) => Promise.resolve(cache.get(cacheKey) as T | undefined),
+      setCache: (cacheKey: string, value: unknown) => {
+        cache.set(cacheKey, value)
+        return Promise.resolve(true)
+      },
+    },
+  })
+  const created: BoundMutationHarness = { service, session, dispatched }
+  sessions.set(key, created)
   return created
 }
 
 export const driver: Driver<GitHubOperation> = {
-  reset() {
-    handles.clear()
+  async reset() {
+    for (const entry of sessions.values()) {
+      await entry.service.stop()
+    }
+    sessions.clear()
   },
   dispatch(key: string, event: Event, by?: unknown) {
-    return forKey(key).dispatch(event, by as GitHubCaller)
+    return harnessFor(key).session.dispatchEvent(event, by as GitHubCaller)
   },
   observe(key: string): GitHubOperation {
-    return forKey(key).state()
+    return harnessFor(key).session.state()
   },
   observeOutput(key: string) {
-    return forKey(key).lastOutput()
+    return harnessFor(key).session.lastOutput()
   },
   receive(key: string, raw: unknown, by?: unknown) {
-    return forKey(key).receive(raw, by as GitHubCaller)
+    return harnessFor(key).session.receive(raw, by)
   },
 }
 

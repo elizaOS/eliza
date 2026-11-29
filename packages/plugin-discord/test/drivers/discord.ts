@@ -1,33 +1,34 @@
 // spec/discord/index.md, "Every accepted Discord event keeps the captured account and channel"
 import type { Driver } from "../../gen/discord.conformance.ts"
 import type { DiscordCaller, DiscordSession, Event } from "../../gen/discord.ts"
-import { createDiscordSessionHandle, type DiscordSessionMachineHandle } from "../../src/index.vibe"
+import { DiscordService } from "../../src/index.vibe"
 
-const handles = new Map<string, DiscordSessionMachineHandle>()
-
-function forKey(key: string): DiscordSessionMachineHandle {
-  const existing = handles.get(key)
-  if (existing) return existing
-  const created = createDiscordSessionHandle()
-  handles.set(key, created)
-  return created
-}
+let service = new DiscordService()
 
 export const driver: Driver<DiscordSession> = {
-  reset() {
-    handles.clear()
+  async reset() {
+    await service.stop()
+    service = new DiscordService()
   },
-  dispatch(key: string, event: Event, by?: unknown) {
-    return forKey(key).dispatch(event, by as DiscordCaller)
+  async dispatch(key: string, event: Event, by?: unknown) {
+    const sender = by as DiscordCaller
+    switch (event.type) {
+      case "connectDiscord":
+        return service.connectGatewaySession(event.accountId, sender, key)
+      case "disconnectDiscord":
+        return service.disconnectGatewaySession(sender, key)
+      case "admitDiscord":
+        return (await service.admitGatewayInbound(event.inbound, event.policy, sender, key)).outcome
+    }
   },
   observe(key: string): DiscordSession {
-    return forKey(key).state()
+    return service.getGatewaySession(key)
   },
   observeOutput(key: string) {
-    return forKey(key).lastOutput()
+    return service.getLastGatewayEffects(key)
   },
   receive(key: string, raw: unknown, by?: unknown) {
-    return forKey(key).receive(raw, by as DiscordCaller)
+    return service.receiveGatewayEvent(raw, by, key)
   },
 }
 

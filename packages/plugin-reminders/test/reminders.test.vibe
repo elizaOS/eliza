@@ -215,5 +215,20 @@ it.effect(
     const svc = try Effect.promise(() => RemindersMigrationService.start(fakeRuntime))
     assert.strictEqual(svc.getResults()[0].outcome, "already-migrated")
     try Effect.promise(() => svc.stop())
+
+    assert.strictEqual(Object.keys(remindersPlugin.schema ?? {}).length, MIGRATED_REMINDER_TABLES.length)
+
+    const { dir } = try Effect.try(() => makeTempDbPath())
+    const badOpen = try Effect.result(Effect.try(() => openSqliteRemindersStore(dir)))
+    assert.strictEqual(badOpen._tag, "Failure")
+    try Effect.try(() => removeTempDir(dir))
+
+    const failingDb: CarveOutDatabase = {
+      execute: async () => {
+        throw new Error("connection refused")
+      },
+    }
+    const failedMigration = try Effect.result(Effect.tryPromise(() => migrateReminderTables(failingDb)))
+    assert.strictEqual(failedMigration._tag, "Failure")
   },
 )

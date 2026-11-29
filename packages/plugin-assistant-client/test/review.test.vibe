@@ -1,0 +1,197 @@
+// spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"; spec/agent/deviceActions/operations.md, "Only a reversible local operation bound to the owner's current message may run without a review"
+import { assert, describe, it } from "@effect/vitest"
+import { Effect, Exit } from "effect"
+import {
+  foregroundReviewOperationAvailable,
+  foregroundReviewResult,
+  foregroundReviewTypes,
+  isForegroundReviewOperation,
+  isForegroundReviewType,
+  readForegroundReviewOperation,
+  type ForegroundReviewOperation,
+} from "../src/index.vibe"
+
+const rev = (char: string) => char.repeat(64)
+
+const calendarAvailabilityOp: ForegroundReviewOperation = {
+  type: "calendar_availability",
+  start: "2026-11-24T00:00:00.000Z",
+  end: "2026-11-25T00:00:00.000Z",
+  timeZone: "UTC",
+}
+
+const notesNamedDeleteOp: ForegroundReviewOperation = {
+  type: "notes_named",
+  action: "delete",
+  name: "Groceries",
+}
+
+const noteTarget = {
+  sourceId: "notes-1",
+  sourceRevision: rev("a"),
+  noteId: "note-1",
+  revision: rev("d"),
+}
+
+const validCalendarAvailabilityResult = {
+  version: 1,
+  kind: "calendar_availability",
+  window: {
+    start: calendarAvailabilityOp.start,
+    end: calendarAvailabilityOp.end,
+    timeZone: "UTC",
+  },
+  calendarCount: 2,
+  status: "busy",
+  busy: [
+    {
+      start: "2026-11-24T15:00:00.000Z",
+      end: "2026-11-24T16:00:00.000Z",
+      allDay: false,
+      tentative: false,
+    },
+  ],
+  transparentIgnored: 0,
+}
+
+const validNotesNamedDeleteResult = {
+  version: 1,
+  kind: "notes_named",
+  action: "delete",
+  name: "Groceries",
+  basis: "owner-chosen",
+  operation: {
+    type: "notes_delete",
+    target: noteTarget,
+  },
+  record: {
+    version: 1,
+    kind: "notes_delete",
+    sourceId: "notes-1",
+    noteId: "note-1",
+    revision: rev("d"),
+  },
+}
+
+describe(`Foreground review operations (spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold")`, () => {
+  it(`Classifies and parses only well-formed foreground review operations (spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold")`, () => {
+    assert.deepStrictEqual(foregroundReviewTypes, [
+      "calendar_availability",
+      "notes_search",
+      "notes_named",
+      "calendar_named",
+      "reminder_named",
+    ])
+    for (const type of foregroundReviewTypes) {
+      assert.strictEqual(isForegroundReviewType(type), true)
+    }
+    assert.strictEqual(isForegroundReviewType("notes_delete"), false)
+    assert.strictEqual(isForegroundReviewType("unknown_op"), false)
+    assert.strictEqual(isForegroundReviewType(42), false)
+    assert.strictEqual(isForegroundReviewType(null), false)
+
+    assert.deepStrictEqual(readForegroundReviewOperation(calendarAvailabilityOp), calendarAvailabilityOp)
+    assert.deepStrictEqual(readForegroundReviewOperation(notesNamedDeleteOp), notesNamedDeleteOp)
+    assert.strictEqual(isForegroundReviewOperation(calendarAvailabilityOp), true)
+    assert.strictEqual(isForegroundReviewOperation(notesNamedDeleteOp), true)
+
+    assert.strictEqual(readForegroundReviewOperation({ type: "notes_delete", target: noteTarget }), undefined)
+    assert.strictEqual(isForegroundReviewOperation({ type: "notes_delete", target: noteTarget }), false)
+    assert.strictEqual(
+      readForegroundReviewOperation({
+        type: "calendar_availability",
+        start: "2026-11-25T00:00:00.000Z",
+        end: "2026-11-24T00:00:00.000Z",
+        timeZone: "UTC",
+      }),
+      undefined,
+    )
+    assert.strictEqual(readForegroundReviewOperation({ type: "notes_named", action: "delete", name: "   " }), undefined)
+  })
+
+  it(`Checks capability negotiation for foreground review availability (spec/agent/deviceActions/operations.md, "Only a reversible local operation bound to the owner's current message may run without a review")`, () => {
+    assert.strictEqual(
+      foregroundReviewOperationAvailable(calendarAvailabilityOp, ["calendar.availability-read.v1"]),
+      true,
+    )
+    assert.strictEqual(foregroundReviewOperationAvailable(calendarAvailabilityOp, []), false)
+    assert.strictEqual(foregroundReviewOperationAvailable(calendarAvailabilityOp, undefined), false)
+    assert.strictEqual(
+      foregroundReviewOperationAvailable(calendarAvailabilityOp, ["notes.search.v1"]),
+      false,
+    )
+    assert.strictEqual(
+      foregroundReviewOperationAvailable(notesNamedDeleteOp, ["device.named-target.v1", "notes.local-record.v1"]),
+      true,
+    )
+    assert.strictEqual(
+      foregroundReviewOperationAvailable(notesNamedDeleteOp, ["device.named-target.v1"]),
+      false,
+    )
+  })
+
+  it.effect(`Admits valid foreground review receipts and refuses mismatched evidence or missing chosen capabilities (spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports")`, () =>
+    Effect.gen(function* () {
+      const admittedCalendar = yield* foregroundReviewResult(
+        calendarAvailabilityOp,
+        validCalendarAvailabilityResult,
+        "claim-cal-1",
+      )
+      assert.deepStrictEqual(admittedCalendar, validCalendarAvailabilityResult)
+
+      const contradictoryCalendarExit = yield* Effect.exit(
+        foregroundReviewResult(
+          calendarAvailabilityOp,
+          { ...validCalendarAvailabilityResult, status: "free" },
+          "claim-cal-2",
+        ),
+      )
+      assert.strictEqual(Exit.isFailure(contradictoryCalendarExit), true)
+
+      const malformedOpExit = yield* Effect.exit(
+        foregroundReviewResult(
+          {
+            type: "calendar_availability",
+            start: "2026-11-25T00:00:00.000Z",
+            end: "2026-11-24T00:00:00.000Z",
+            timeZone: "UTC",
+          },
+          validCalendarAvailabilityResult,
+          "claim-cal-3",
+        ),
+      )
+      assert.strictEqual(Exit.isFailure(malformedOpExit), true)
+
+      const admittedNamed = yield* foregroundReviewResult(
+        notesNamedDeleteOp,
+        validNotesNamedDeleteResult,
+        "claim-notes-1",
+        ["device.named-target.v1", "notes.local-record.v1"],
+      )
+      assert.deepStrictEqual(admittedNamed, validNotesNamedDeleteResult)
+
+      const missingChosenCapExit = yield* Effect.exit(
+        foregroundReviewResult(
+          notesNamedDeleteOp,
+          validNotesNamedDeleteResult,
+          "claim-notes-2",
+          ["device.named-target.v1"],
+        ),
+      )
+      assert.strictEqual(Exit.isFailure(missingChosenCapExit), true)
+
+      const mismatchedRecordExit = yield* Effect.exit(
+        foregroundReviewResult(
+          notesNamedDeleteOp,
+          {
+            ...validNotesNamedDeleteResult,
+            record: { ...validNotesNamedDeleteResult.record, noteId: "note-2" },
+          },
+          "claim-notes-3",
+          ["device.named-target.v1", "notes.local-record.v1"],
+        ),
+      )
+      assert.strictEqual(Exit.isFailure(mismatchedRecordExit), true)
+    }),
+  )
+})

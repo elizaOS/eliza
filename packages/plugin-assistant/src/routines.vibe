@@ -394,7 +394,10 @@ export const ownerRoutinesAction: Action = {
 export const ownerRoutinesProvider: Provider = {
   name: "PERSONAL_ASSISTANT_ROUTINES",
   description: "The owner's routines, with their status, times and ids.",
+  descriptionCompressed: "Owner routines, status, times, and ids.",
   dynamic: true,
+  cacheStable: false,
+  cacheScope: "turn",
   private: true,
   get: async (runtime) => {
     const routines = await onAgent(runtime, Effect.orElseSucceed(listRoutines(), () => []))

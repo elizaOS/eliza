@@ -14,6 +14,7 @@ import type {
   SelectAppsResult as NativeSelectAppsResult,
   UnblockAppsResult as NativeUnblockAppsResult,
 } from "@elizaos/capacitor-appblocker"
+import { installedAppId } from "../gen/blocker.effect.vibe"
 import { APP_BLOCKER_SERVICE_TYPE, BLOCKER_LOG_PREFIX } from "./types.vibe"
 
 export type AppBlockerPermissionStatus =
@@ -203,7 +204,18 @@ export async function selectAppsForBlocking(): Promise<SelectAppsResult> {
 export async function startAppBlock(options: BlockAppsOptions): Promise<BlockAppsResult> {
   invalidateStatusCache()
   try {
-    return await requirePlugin().blockApps(options)
+    const plugin = requirePlugin()
+    const installed = await plugin.getInstalledApps().then((r) => r.apps, () => [] as readonly InstalledApp[])
+    const installedFolded = installed.map((entry) => ({
+      appId: entry.packageName,
+      foldedId: entry.packageName.toLowerCase(),
+    }))
+    const canonicalPackages = (options.packageNames ?? []).map((pkg) =>
+      installedAppId(pkg, pkg.toLowerCase(), installedFolded),
+    )
+    return await plugin.blockApps(
+      options.packageNames !== undefined ? { ...options, packageNames: canonicalPackages } : options,
+    )
   } finally {
     invalidateStatusCache()
   }

@@ -176,6 +176,10 @@ export interface FormSession {
   id: string
   formId: string
   formVersion?: number
+  revision?: number
+  visibleFields?: string[]
+  requiredFields?: string[]
+  answerOrder?: string[]
   entityId: UUID
   roomId: UUID
   status: "active" | "ready" | "submitted" | "stashed" | "cancelled" | "expired"

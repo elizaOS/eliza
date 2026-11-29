@@ -139,11 +139,15 @@ module recordHelpers {
   }
 
   function appendPatchValue(target: unknown[], key: string, value: unknown): void {
-    const length = ownPatchValue(target as unknown as Record<string, unknown>, "length").value
-    if (typeof length !== "number" || !Number.isSafeInteger(length) || length < 0 || length > MAX_PATCH_ARRAY_INDEX) {
+    const length = target.length
+    if (!Number.isSafeInteger(length) || length < 0 || length > MAX_PATCH_ARRAY_INDEX) {
       throw invalidPatchPath({ key, reason: "array-length" })
     }
-    definePatchValue(target as unknown as Record<string, unknown>, String(length), value)
+    try {
+      target.push(value)
+    } catch (cause) {
+      throw invalidPatchPath({ key, reason: "write" }, cause)
+    }
   }
 
   export function applyPatchOp(target: Record<string, unknown>, op: PatchOp): void {

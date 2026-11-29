@@ -1,7 +1,8 @@
 // spec/os/browser/tabHost/document.md, "Story: Keep my tab's page and privacy stable"; spec/os/browser/tabHost/document.md, "Story: Open new tabs and other apps only when I tap"; spec/os/browser/surface/lifecycle.md, "Story: Keep each web surface owned by the current screen"; spec/os/browser/surface/lifecycle.md, "Story: Hear once when a page closed by itself, and what it shows"; spec/os/browser/surface/lifecycle.md, "Story: Make room for the keyboard"; spec/os/browser/surface/dock.md, "Story: Hide the app behind a return badge and come back"
 import { assert, it } from "@effect/vitest"
 import { BrowserTabSession, newBrowserTabId, validBrowserTabId, type BrowserTabState } from "../src/bridges/tab-host.vibe"
-import { dockState, helperEntryState, onDockNotice, onSurfaceNotice, surfacePlugin, surfaceState, surfaceStates, type DockNotice, type SurfaceNotice } from "../src/bridges/surface.vibe"
+import { BrowserSurfaceWeb, dockState, helperEntryState, onDockNotice, onSurfaceNotice, surfacePlugin, surfaceState, surfaceStates, type DockNotice, type SurfaceNotice } from "../src/bridges/surface.vibe"
+import { SubmittedNavigation } from "../src/browser/submitted-navigation.ts"
 
 module android {
   import { CapacitorException, registerPlugin, WebPlugin } from "@capacitor/core"
@@ -316,6 +317,55 @@ it.live("The dock reports its state and each helper event once, and a web host r
       ],
       refused: Array(3).fill("UNAVAILABLE: ElizaSurfaceManager is a native-only plugin: a web host has no native child web surface."),
       sameRegistration: true,
+    },
+  ))
+})
+
+it.live(`SubmittedNavigation tracks history, verdicts, allowOnce, and BrowserSurfaceWeb rejects natively without Proxy casts (spec/os/browser/address.md, "Story: Classify what I typed")`, () => effect {
+  const nav = try Effect.try(() =>
+    new SubmittedNavigation({
+      check: async (address) =>
+        address.includes("evil")
+          ? { status: "blocked", reason: "malware" }
+          : { status: "no-known-threat" },
+    }),
+  )
+  try Effect.try(() => nav.open("https://example.test/"))
+  try sleep("10 millis")
+  const afterOpen = try Effect.try(() => nav.snapshot())
+  try Effect.try(() => nav.navigate("https://evil.test/"))
+  try sleep("10 millis")
+  const afterBlocked = try Effect.try(() => nav.snapshot())
+  const wrongRev = try Effect.try(() => nav.allowOnce(afterBlocked.revision - 1))
+  const rightRev = try Effect.try(() => nav.allowOnce(afterBlocked.revision))
+  const afterAllow = try Effect.try(() => nav.snapshot())
+  const movedBack = try Effect.try(() => nav.move(0))
+  try sleep("10 millis")
+  const backSnap = try Effect.try(() => nav.snapshot())
+  const directErr = try refusal(() => new BrowserSurfaceWeb().getBrowserDockState())
+
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      openPermitted: afterOpen.permitted,
+      blockedPermitted: afterBlocked.permitted,
+      blockedStatus: afterBlocked.verdict?.status,
+      wrongRev,
+      rightRev,
+      allowPermitted: afterAllow.permitted,
+      movedBack,
+      backAddress: backSnap.address,
+      directErr,
+    },
+    {
+      openPermitted: true,
+      blockedPermitted: false,
+      blockedStatus: "blocked",
+      wrongRev: false,
+      rightRev: true,
+      allowPermitted: true,
+      movedBack: true,
+      backAddress: "https://example.test/",
+      directErr: "UNAVAILABLE: ElizaSurfaceManager is a native-only plugin: a web host has no native child web surface.",
     },
   ))
 })

@@ -258,5 +258,14 @@ export effect function selectedNotes(ports: NotesReadPorts) {
     }
   }
 
-  return { prepare: (operation: NotesReadOperation, proposal: NotesProposal) => serialize(prepare(operation, proposal)) }
+  return {
+    prepare: (operation: NotesReadOperation, proposal: NotesProposal) => serialize(prepare(operation, proposal)),
+    retire: () => serialize(effect {
+      const current = try machine.get()
+      if (!canRetireQuery(current)) return false
+      try orDie(machine.send({ type: "retireQuery" }))
+      return true
+    }),
+    state: () => Ref.get(state),
+  }
 }

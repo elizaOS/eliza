@@ -6,13 +6,12 @@ import {
   type UUID,
 } from "@elizaos/core"
 import {
-  Machine as CoordMachine,
-  machine as coordMachine,
+  parseEvent as parseCoordEvent,
   type DiscordCoordState,
   type DiscordReplyLane,
+  type DiscordTurnPhase,
   type Event as CoordEvent,
 } from "../gen/discord__coordination.effect.vibe"
-import { wrapDiscordMachineHandle, type DiscordMachineHandle } from "./types.vibe"
 
 export const DISCORD_TURN_TABLE = "discord_turns"
 export const DISCORD_TURN_MAX_ATTEMPTS = 3
@@ -48,18 +47,6 @@ export type DiscordTurnRuntime = Pick<
   IAgentRuntime,
   "agentId" | "createMemory" | "updateMemory" | "getMemoryById" | "getMemories"
 >
-
-export type DiscordCoordinationMachineHandle = DiscordMachineHandle<DiscordCoordState, CoordEvent>
-
-export function createDiscordCoordinationHandle(): DiscordCoordinationMachineHandle {
-  const created = runSync(effect {
-    provide coordMachine() {
-      const m = try CoordMachine
-      return m
-    }
-  })
-  return wrapDiscordMachineHandle(created)
-}
 
 export function discordTurnId(runtime: Pick<IAgentRuntime, "agentId">, platformMessageId: string): UUID {
   return createUniqueUuid(runtime as IAgentRuntime, `discord:turn:${platformMessageId}`)
@@ -220,6 +207,17 @@ export async function markDiscordTurnFailed(
   })
 }
 
+export async function releaseDiscordTurnForRetry(
+  runtime: DiscordTurnRuntime,
+  record: DiscordTurnRecord,
+): Promise<DiscordTurnRecord> {
+  return persistTurnUpdate(runtime, {
+    ...record,
+    state: "RECEIVED",
+    updatedAt: Date.now(),
+  })
+}
+
 export interface GroupCoordinationConfig {
   readonly enabled: boolean
   readonly trustGroupId: string
@@ -253,6 +251,12 @@ export type SpeakerLeaseClaimOutcome =
   | { readonly kind: "contended"; readonly holderToken: string }
   | { readonly kind: "budget_exhausted"; readonly lane: "human" | "bot" }
 
+export interface SpeakerLeaseUsage {
+  readonly humanSlotsUsed: number
+  readonly botSlotsUsed: number
+  readonly leaseEpoch: number
+}
+
 export interface SpeakerLeaseStore {
   readonly claim: (params: {
     readonly channelId: string
@@ -266,7 +270,9 @@ export interface SpeakerLeaseStore {
   }) => SpeakerLeaseClaimOutcome
   readonly complete: (channelId: string, edgeEpoch: string, holderToken: string, deliveredMessageId: string) => boolean
   readonly release: (channelId: string, edgeEpoch: string, holderToken: string) => boolean
-  readonly sweepExpired: (now?: number) => number
+  readonly sweepExpired: (now?: number, scope?: { readonly channelId: string; readonly edgeEpoch: string }) => number
+  readonly getActiveLease: (channelId: string, edgeEpoch: string) => SpeakerLease | undefined
+  readonly getSlotUsage: (channelId: string, edgeEpoch: string) => SpeakerLeaseUsage
   readonly listActive: () => readonly SpeakerLease[]
 }
 
@@ -274,7 +280,9 @@ export function createInMemorySpeakerLeaseStore(): SpeakerLeaseStore {
   const leases = new Map<string, SpeakerLease>()
   const botCounts = new Map<string, number>()
   const humanCounts = new Map<string, number>()
+  const epochCounts = new Map<string, number>()
   const keyOf = (channelId: string, edgeEpoch: string, lane: "human" | "bot") => `${channelId}:${edgeEpoch}:${lane}`
+  const scopeOf = (channelId: string, edgeEpoch: string) => `${channelId}:${edgeEpoch}`
 
   return {
     claim(params) {
@@ -289,10 +297,6 @@ export function createInMemorySpeakerLeaseStore(): SpeakerLeaseStore {
       if (params.lane === "bot" && used >= params.botBudget) {
         return { kind: "budget_exhausted", lane: "bot" }
       }
-      const coord = createDiscordCoordinationHandle()
-      const specLane: DiscordReplyLane = params.lane === "bot" ? "BotLane" : "HumanLane"
-      void coord.dispatch({ type: "receiveTurn" })
-      void coord.dispatch({ type: "claimLease", holder: params.holderToken, lane: specLane })
       const lease: SpeakerLease = {
         channelId: params.channelId,
         edgeEpoch: params.edgeEpoch,
@@ -304,6 +308,8 @@ export function createInMemorySpeakerLeaseStore(): SpeakerLeaseStore {
       }
       leases.set(key, lease)
       laneCounts.set(key, used + 1)
+      const scope = scopeOf(params.channelId, params.edgeEpoch)
+      epochCounts.set(scope, (epochCounts.get(scope) ?? 0) + 1)
       return { kind: "claimed", lease }
     },
     complete(channelId, edgeEpoch, holderToken, deliveredMessageId) {
@@ -324,9 +330,12 @@ export function createInMemorySpeakerLeaseStore(): SpeakerLeaseStore {
       }
       return false
     },
-    sweepExpired(now = Date.now()) {
+    sweepExpired(now = Date.now(), scope) {
       let swept = 0
       for (const [key, lease] of leases.entries()) {
+        if (scope !== undefined && (lease.channelId !== scope.channelId || lease.edgeEpoch !== scope.edgeEpoch)) {
+          continue
+        }
         if (!lease.deliveredMessageId && lease.expiresAt <= now) {
           leases.delete(key)
           swept += 1
@@ -334,6 +343,248 @@ export function createInMemorySpeakerLeaseStore(): SpeakerLeaseStore {
       }
       return swept
     },
+    getActiveLease(channelId, edgeEpoch) {
+      for (const lease of leases.values()) {
+        if (lease.channelId === channelId && lease.edgeEpoch === edgeEpoch && !lease.deliveredMessageId) {
+          return lease
+        }
+      }
+      return undefined
+    },
+    getSlotUsage(channelId, edgeEpoch) {
+      return {
+        humanSlotsUsed: humanCounts.get(keyOf(channelId, edgeEpoch, "human")) ?? 0,
+        botSlotsUsed: botCounts.get(keyOf(channelId, edgeEpoch, "bot")) ?? 0,
+        leaseEpoch: epochCounts.get(scopeOf(channelId, edgeEpoch)) ?? 0,
+      }
+    },
     listActive: () => Array.from(leases.values()),
+  }
+}
+
+export interface DiscordTurnTarget {
+  readonly channelId: string
+  readonly edgeEpoch: string
+  readonly platformMessageId: string
+  readonly entityId: UUID
+  readonly roomId: UUID
+  readonly worldId: UUID
+  readonly maxAttempts?: number
+  readonly botBudget?: number
+  readonly leaseMs?: number
+}
+
+export interface DiscordTurnCoordinator {
+  readonly receiveTurn: () => Promise<"accepted" | "refused">
+  readonly claimLease: (holder: string, lane: DiscordReplyLane) => Promise<"accepted" | "refused">
+  readonly markReplyObserved: (replyMessageId?: string) => Promise<"accepted" | "refused">
+  readonly recordReply: (holder: string, replyMessageId?: string) => Promise<"accepted" | "refused">
+  readonly reconcileReply: () => Promise<"accepted" | "refused">
+  readonly failAttempt: (holder: string, reason?: string) => Promise<"accepted" | "refused">
+  readonly expireLease: () => Promise<"accepted" | "refused">
+  readonly dispatchEvent: (event: CoordEvent) => Promise<"accepted" | "refused">
+  readonly receivePayload: (raw: unknown) => Promise<"accepted" | "refused">
+  readonly observe: () => Promise<DiscordCoordState>
+}
+
+function toCoordPhase(state: DiscordTurnState | undefined): DiscordTurnPhase {
+  switch (state) {
+    case "RECEIVED": return "TurnReceived"
+    case "DISPATCHED": return "TurnDispatched"
+    case "REPLIED": return "TurnReplied"
+    case "FAILED": return "TurnFailed"
+    default: return "TurnIdle"
+  }
+}
+
+export function createDiscordTurnCoordinator(
+  runtime: DiscordTurnRuntime,
+  leaseStore: SpeakerLeaseStore,
+  target: DiscordTurnTarget,
+): DiscordTurnCoordinator {
+  const maxAttempts = target.maxAttempts ?? DISCORD_TURN_MAX_ATTEMPTS
+  const botBudget = target.botBudget ?? DEFAULT_BOT_REPLY_BUDGET
+  const leaseMs = target.leaseMs ?? DEFAULT_SPEAKER_LEASE_MS
+  let logicalClock = 1_000
+
+  async function hasStoredReply(): Promise<boolean> {
+    const replies = await runtime.getMemories({ roomId: target.roomId, tableName: "messages", count: 50 })
+    return replies.some(
+      (m) => m.content?.inReplyTo === target.platformMessageId
+        || (m.metadata as Record<string, unknown> | undefined)?.inReplyTo === target.platformMessageId,
+    )
+  }
+
+  async function storeReplyMemory(replyMessageId: string): Promise<void> {
+    if (await hasStoredReply()) return
+    await runtime.createMemory({
+      id: createUniqueUuid(runtime as IAgentRuntime, `discord:reply:${target.platformMessageId}:${replyMessageId}`),
+      entityId: target.entityId,
+      roomId: target.roomId,
+      worldId: target.worldId,
+      agentId: runtime.agentId,
+      createdAt: logicalClock,
+      content: { text: `reply:${target.platformMessageId}`, source: "discord", inReplyTo: target.platformMessageId },
+      metadata: { type: "custom", inReplyTo: target.platformMessageId, platformMessageId: replyMessageId },
+    }, "messages")
+  }
+
+  async function finishWithoutReply(record: DiscordTurnRecord, reason: string): Promise<void> {
+    if (record.attempts >= maxAttempts) {
+      await markDiscordTurnFailed(runtime, record, reason)
+    } else {
+      await releaseDiscordTurnForRetry(runtime, record)
+    }
+  }
+
+  const coordinator: DiscordTurnCoordinator = {
+    async receiveTurn() {
+      const existing = await loadDiscordTurn(runtime, target.platformMessageId)
+      if (existing !== null) return "refused"
+      await claimDiscordTurn(runtime, {
+        entityId: target.entityId,
+        roomId: target.roomId,
+        worldId: target.worldId,
+        platformMessageId: target.platformMessageId,
+        maxAttempts,
+      })
+      return "accepted"
+    },
+    async claimLease(holder, lane) {
+      if (holder === "") return "refused"
+      const record = await loadDiscordTurn(runtime, target.platformMessageId)
+      if (record === null || record.state !== "RECEIVED" || record.attempts >= maxAttempts) return "refused"
+      if (leaseStore.getActiveLease(target.channelId, target.edgeEpoch) !== undefined) return "refused"
+      const outcome = leaseStore.claim({
+        channelId: target.channelId,
+        edgeEpoch: target.edgeEpoch,
+        lane: lane === "BotLane" ? "bot" : "human",
+        holderToken: holder,
+        inboundMessageId: target.platformMessageId,
+        botBudget,
+        leaseMs,
+        now: logicalClock,
+      })
+      if (outcome.kind !== "claimed") return "refused"
+      await markDiscordTurnDispatched(runtime, record)
+      return "accepted"
+    },
+    async markReplyObserved(replyMessageId = `reply-${target.platformMessageId}`) {
+      const record = await loadDiscordTurn(runtime, target.platformMessageId)
+      const active = leaseStore.getActiveLease(target.channelId, target.edgeEpoch)
+      if (record === null || record.state !== "DISPATCHED" || active === undefined) return "refused"
+      if (await hasStoredReply()) return "refused"
+      await storeReplyMemory(replyMessageId)
+      return "accepted"
+    },
+    async recordReply(holder, replyMessageId = `reply-${target.platformMessageId}`) {
+      if (holder === "") return "refused"
+      const record = await loadDiscordTurn(runtime, target.platformMessageId)
+      const active = leaseStore.getActiveLease(target.channelId, target.edgeEpoch)
+      if (record === null || record.state !== "DISPATCHED" || active === undefined || active.holderToken !== holder) {
+        return "refused"
+      }
+      await storeReplyMemory(replyMessageId)
+      leaseStore.complete(target.channelId, target.edgeEpoch, holder, replyMessageId)
+      leaseStore.release(target.channelId, target.edgeEpoch, holder)
+      await markDiscordTurnReplied(runtime, record, replyMessageId)
+      return "accepted"
+    },
+    async reconcileReply() {
+      const record = await loadDiscordTurn(runtime, target.platformMessageId)
+      if (record === null || (record.state !== "RECEIVED" && record.state !== "DISPATCHED")) return "refused"
+      if (!(await hasStoredReply())) return "refused"
+      const active = leaseStore.getActiveLease(target.channelId, target.edgeEpoch)
+      if (active !== undefined) {
+        leaseStore.release(target.channelId, target.edgeEpoch, active.holderToken)
+      }
+      await claimDiscordTurn(runtime, {
+        entityId: target.entityId,
+        roomId: target.roomId,
+        worldId: target.worldId,
+        platformMessageId: target.platformMessageId,
+        maxAttempts,
+      })
+      return "accepted"
+    },
+    async failAttempt(holder, reason = "attempt_failed") {
+      if (holder === "") return "refused"
+      const record = await loadDiscordTurn(runtime, target.platformMessageId)
+      const active = leaseStore.getActiveLease(target.channelId, target.edgeEpoch)
+      if (record === null || record.state !== "DISPATCHED" || active === undefined || active.holderToken !== holder) {
+        return "refused"
+      }
+      leaseStore.release(target.channelId, target.edgeEpoch, holder)
+      await finishWithoutReply(record, reason)
+      return "accepted"
+    },
+    async expireLease() {
+      const record = await loadDiscordTurn(runtime, target.platformMessageId)
+      const active = leaseStore.getActiveLease(target.channelId, target.edgeEpoch)
+      if (record === null || record.state !== "DISPATCHED" || active === undefined) return "refused"
+      logicalClock = Math.max(logicalClock, active.expiresAt)
+      leaseStore.sweepExpired(logicalClock, { channelId: target.channelId, edgeEpoch: target.edgeEpoch })
+      await finishWithoutReply(record, "lease_expired")
+      return "accepted"
+    },
+    async dispatchEvent(event) {
+      switch (event.type) {
+        case "receiveTurn": return coordinator.receiveTurn()
+        case "claimLease": return coordinator.claimLease(event.holder, event.lane)
+        case "markReplyObserved": return coordinator.markReplyObserved()
+        case "recordReply": return coordinator.recordReply(event.holder)
+        case "reconcileReply": return coordinator.reconcileReply()
+        case "failAttempt": return coordinator.failAttempt(event.holder)
+        case "expireLease": return coordinator.expireLease()
+      }
+    },
+    async receivePayload(raw) {
+      const parsed = parseCoordEvent(raw)
+      if (parsed === undefined) return "refused"
+      return coordinator.dispatchEvent(parsed)
+    },
+    async observe() {
+      const record = await loadDiscordTurn(runtime, target.platformMessageId)
+      const active = leaseStore.getActiveLease(target.channelId, target.edgeEpoch)
+      const usage = leaseStore.getSlotUsage(target.channelId, target.edgeEpoch)
+      return {
+        phase: toCoordPhase(record?.state),
+        attempts: record?.attempts ?? 0,
+        maxAttempts,
+        leaseHolder: active?.holderToken ?? "",
+        leaseEpoch: usage.leaseEpoch,
+        humanSlotsUsed: usage.humanSlotsUsed,
+        botSlotsUsed: usage.botSlotsUsed,
+        botBudget,
+        replyStored: await hasStoredReply(),
+      }
+    },
+  }
+  return coordinator
+}
+
+export async function runDiscordCoordinatedTurn(
+  runtime: DiscordTurnRuntime,
+  leaseStore: SpeakerLeaseStore,
+  target: DiscordTurnTarget,
+  holder: string,
+  lane: DiscordReplyLane,
+  execute: () => Promise<string>,
+): Promise<{ readonly status: "replied" | "reconciled" | "skipped" | "failed"; readonly state: DiscordCoordState }> {
+  const coordinator = createDiscordTurnCoordinator(runtime, leaseStore, target)
+  await coordinator.receiveTurn()
+  if ((await coordinator.reconcileReply()) === "accepted") {
+    return { status: "reconciled", state: await coordinator.observe() }
+  }
+  if ((await coordinator.claimLease(holder, lane)) !== "accepted") {
+    return { status: "skipped", state: await coordinator.observe() }
+  }
+  try {
+    const replyId = await execute()
+    await coordinator.recordReply(holder, replyId)
+    return { status: "replied", state: await coordinator.observe() }
+  } catch (err) {
+    await coordinator.failAttempt(holder, err instanceof Error ? err.message : String(err))
+    return { status: "failed", state: await coordinator.observe() }
   }
 }

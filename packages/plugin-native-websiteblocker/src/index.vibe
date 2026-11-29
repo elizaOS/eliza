@@ -1,12 +1,21 @@
 // spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking"
 import type { WebsiteBlockerPlugin } from "./native-contract.vibe"
+import {
+  WebsiteBlockerWeb,
+  createWebsiteBlockerSession,
+  normalizeWebsiteHostname,
+  validateStartWebsiteBlockOptions,
+  type WebsiteBlockerSession,
+} from "./web.vibe"
 
 export type * from "./native-contract.vibe"
 export {
   WebsiteBlockerWeb,
+  createWebsiteBlockerSession,
   normalizeWebsiteHostname,
   validateStartWebsiteBlockOptions,
-} from "./web.vibe"
+  type WebsiteBlockerSession,
+}
 export {
   createNativeWebsiteBlockerBackend,
   type BackendStartBlockResult,
@@ -33,16 +42,6 @@ export const WebsiteBlocker = native
 
 import { nativeReply } from "@elizaos/os-bridges"
 import { mayInstallWebsitePolicy, type WebsiteEngine, type WebsiteWindow } from "../gen/nativeWebsiteblocker.effect.vibe"
-import {
-  canExpireWebsiteSession,
-  canStartWebsiteSession,
-  canStopWebsiteSession,
-  expireWebsiteSession,
-  initial as initialSession,
-  startWebsiteSession,
-  stopWebsiteSession,
-  type WebsiteBlockSessionState,
-} from "../gen/nativeWebsiteblocker__session.effect.vibe"
 
 const WebPermission = Schema.Struct({
   status: Schema.Literals(["granted", "denied", "not-determined", "not-applicable"]),
@@ -65,37 +64,16 @@ const Engines = {
 
 export error WebsiteBlockSelectionRefused
 
-export interface WebsiteBlockerSession {
-  readonly state: () => WebsiteBlockSessionState
-  readonly start: (granted: boolean, domainCount: number, nowMs: number, deadlineMs: number) => boolean
-  readonly stop: () => boolean
-  readonly expire: (nowMs: number) => boolean
-}
-
-export function createWebsiteBlockerSession(): WebsiteBlockerSession {
-  let current: WebsiteBlockSessionState = initialSession
-  return {
-    state: () => current,
-    start(granted, domainCount, nowMs, deadlineMs) {
-      if (!canStartWebsiteSession(current, granted, domainCount, nowMs, deadlineMs)) return false
-      current = startWebsiteSession(current, granted, domainCount, nowMs, deadlineMs)
-      return true
-    },
-    stop() {
-      if (!canStopWebsiteSession(current)) return false
-      current = stopWebsiteSession(current)
-      return true
-    },
-    expire(nowMs) {
-      if (!canExpireWebsiteSession(current, nowMs)) return false
-      current = expireWebsiteSession(current, nowMs)
-      return true
-    },
-  }
-}
-
 export effect function applyWebsiteBlock(options: { domains: readonly string[]; durationMinutes?: number }, port: WebsiteBlockerPlugin = WebsiteBlocker) {
-  const domains = [...new Set(options.domains.map((domain) => domain.trim().toLowerCase()))].filter((domain) => domain !== "")
+  const normalized: string[] = []
+  for (const raw of options.domains) {
+    const host = normalizeWebsiteHostname(raw)
+    if (host === null) throw new WebsiteBlockSelectionRefused()
+    normalized.push(host)
+  }
+  const domains = [...new Set(normalized)]
+  if (domains.length === 0) throw new WebsiteBlockSelectionRefused()
+
   const permission = try nativeReply("ElizaWebsiteBlocker", "checkPermissions", WebPermission, () => port.checkPermissions())
   const nowMs = try Clock.currentTimeMillis
   const delta = (options.durationMinutes ?? 0) * 60000

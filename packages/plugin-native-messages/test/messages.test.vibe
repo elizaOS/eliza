@@ -1,27 +1,174 @@
 // spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed"; spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority"
 import { assert, it } from "@effect/vitest"
-import { MessagesWeb, appMessagesPlugin } from "../src/index.vibe"
+import { smsBindingHash, type ActionJournalPlugin, type MessagesNativePlugin, type OperationId, type PhoneNumber } from "@elizaos/os-bridges"
+import {
+  MESSAGES_VIEW_CAPABILITIES,
+  MessagesWeb,
+  SmsDraftRefused,
+  appMessagesPlugin,
+  messagesClient,
+  registerTelephonyProfile,
+  sendFromMessages,
+  sendReviewedSms,
+  summarizeSmsSendStatus,
+  telephonyProfile,
+} from "../src/index.vibe"
 
-it.effect(`Expose passive SMS appMessagesPlugin metadata and validate MessagesWeb fallback inputs (spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed"; spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority")`, effect () => {
+const HASH64 = "b".repeat(64)
+
+const emptyJournal: ActionJournalPlugin = {
+  reserve: async () => ({ created: false, entry: null }),
+  markApplying: async () => ({ entry: null }),
+  finish: async () => ({ entry: null }),
+  get: async () => ({ entry: null }),
+  list: async () => ({ entries: [] }),
+  pending: async () => ({ pending: [] }),
+  undo: async () => ({ status: "not-found" }),
+  dismiss: async () => ({ status: "not-found" }),
+}
+
+function makeMessagesNativePlugin(): MessagesNativePlugin {
+  return {
+    status: async () => ({
+      version: 2,
+      voiceCapable: true,
+      smsCapable: true,
+      permissions: {
+        contacts: "granted",
+        phoneState: "granted",
+        sms: "granted",
+        sendSms: "granted",
+        callLog: "granted",
+      },
+      sendMode: "direct",
+      mmsSend: false,
+      roles: {
+        dialer: { available: true, held: false, eligible: true },
+        sms: { available: true, held: false, eligible: true },
+      },
+      defaultDialer: "com.android.dialer",
+      defaultSms: "com.android.mms",
+      subscriptions: [{ id: 1, slot: 0, displayName: "SIM 1", carrierName: "Carrier", defaultSms: true, defaultVoice: true }],
+      defaultSmsSubscriptionId: 1,
+    }),
+    composeSms: async () => ({ status: "opened", handler: "com.android.mms" }),
+    listThreads: async () => ({ threads: [], next: null }),
+    listMessages: async () => ({ messages: [], next: null }),
+    latestIncomingSender: async () => ({ address: null, name: null }),
+    markThreadRead: async () => ({ marked: true }),
+    deleteMessage: async () => ({ status: "not-found" }),
+    deleteThread: async () => ({ status: "not-found" }),
+    observeMessages: async () => ({ observing: true }),
+    sendSms: async ({ operationId, recipients, body, subscriptionId }) => ({
+      kind: "sms-send",
+      operationId,
+      subscriptionId,
+      bindingHash: await smsBindingHash({
+        recipients: recipients as PhoneNumber[],
+        body,
+        subscriptionId,
+      }),
+      status: "sent",
+      parts: [
+        { index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "unknown" },
+        { index: 1, recipientIndex: 0, partIndex: 1, sent: "success", delivery: "unknown" },
+      ],
+      createdAt: 1_700_000_000,
+    }),
+    sendMms: async ({ operationId, subscriptionId }) => ({
+      kind: "mms-send",
+      operationId,
+      subscriptionId,
+      bindingHash: HASH64,
+      status: "sent",
+      createdAt: 1_700_000_000,
+    }),
+    cancelSmsReview: async () => ({ status: "cancelled" }),
+    smsSendHistory: async () => ({ sends: [] }),
+    smsSendResult: async ({ operationId }) => ({
+      kind: "sms-send",
+      operationId,
+      subscriptionId: 1,
+      bindingHash: HASH64,
+      status: "sent",
+      parts: [{ index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "unknown" }],
+      createdAt: 1_700_000_000,
+    }),
+    mmsSendResult: async ({ operationId }) => ({
+      kind: "mms-send",
+      operationId,
+      subscriptionId: 1,
+      bindingHash: HASH64,
+      status: "sent",
+      createdAt: 1_700_000_000,
+    }),
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+}
+
+it.effect(`Expose full appMessagesPlugin metadata, validate MessagesWeb limits, and enforce authority + part status through real messagesClient (spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed"; spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority")`, effect () => {
   const web = new MessagesWeb()
   const listed = try tryPromise(() => web.listMessages({ limit: 10 }))
   const perms = try tryPromise(() => web.checkPermissions())
   const reqPerms = try tryPromise(() => web.requestPermissions())
-  const badLimit = try Effect.result(Effect.tryPromise(() => web.listMessages({ limit: 0 })))
+  const zeroLimit = try Effect.result(Effect.tryPromise(() => web.listMessages({ limit: 0 })))
+  const negLimit = try Effect.result(Effect.tryPromise(() => web.listMessages({ limit: -1 })))
+  const floatLimit = try Effect.result(Effect.tryPromise(() => web.listMessages({ limit: 1.5 })))
+  const overMaxLimit = try Effect.result(Effect.tryPromise(() => web.listMessages({ limit: 2_147_483_648 })))
   const missingAddr = try Effect.result(Effect.tryPromise(() => web.sendSms({ address: "", body: "hello" })))
   const missingBody = try Effect.result(Effect.tryPromise(() => web.sendSms({ address: "+15551234", body: " " })))
   const unsupportedSend = try Effect.result(Effect.tryPromise(() => web.sendSms({ address: "+15551234", body: "hi" })))
+
+  const client = messagesClient(makeMessagesNativePlugin(), emptyJournal)
+  const review = { recipients: ["+15551234" as PhoneNumber], body: "Hello SMS", subscriptionId: 1 }
+  const fullAuthority = { canRead: true, canSend: true, ownsSmsRole: false, confirmedExactContent: true }
+  const sentOutcome = try sendReviewedSms(client, {
+    authority: fullAuthority,
+    review,
+    operationId: "op-send-1" as OperationId,
+  })
+  const unconfirmedRefused = try Effect.result(sendReviewedSms(client, {
+    authority: { ...fullAuthority, confirmedExactContent: false },
+    review,
+    operationId: "op-send-2" as OperationId,
+  }))
+
+  registerTelephonyProfile(client)
+  const profileActive = telephonyProfile()
+  const viaProfile = try tryPromise(() => sendFromMessages("+15551234", "Hello via profile"))
+  const badDraft = try Effect.result(Effect.tryPromise(() => sendFromMessages("", "Hello")))
+  registerTelephonyProfile(null)
+
+  const partialStatus = summarizeSmsSendStatus({
+    ...sentOutcome.result,
+    parts: [
+      { index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "unknown" },
+      { index: 1, recipientIndex: 0, partIndex: 1, sent: "failed", delivery: "unknown" },
+    ],
+  })
 
   try Effect.try(() => {
     assert.strictEqual(appMessagesPlugin.name, "@elizaos/plugin-native-messages")
     assert.strictEqual(appMessagesPlugin.connectorSources?.[0]?.source, "sms")
     assert.strictEqual(appMessagesPlugin.views?.[0]?.id, "messages")
+    assert.strictEqual(appMessagesPlugin.views?.[0]?.capabilities?.length, MESSAGES_VIEW_CAPABILITIES.length)
     assert.deepStrictEqual(listed, { messages: [] })
     assert.deepStrictEqual(perms, { sms: "granted" })
     assert.deepStrictEqual(reqPerms, { sms: "granted" })
-    assert.strictEqual(badLimit._tag, "Failure")
+    assert.strictEqual(zeroLimit._tag, "Failure")
+    assert.strictEqual(negLimit._tag, "Failure")
+    assert.strictEqual(floatLimit._tag, "Failure")
+    assert.strictEqual(overMaxLimit._tag, "Failure")
     assert.strictEqual(missingAddr._tag, "Failure")
     assert.strictEqual(missingBody._tag, "Failure")
     assert.strictEqual(unsupportedSend._tag, "Failure")
+
+    assert.strictEqual(sentOutcome.status, "MessageSent")
+    assert.strictEqual(unconfirmedRefused._tag, "Failure")
+    assert.strictEqual(partialStatus, "MessagePartiallySent")
+    assert.strictEqual(profileActive, client)
+    assert.strictEqual(viaProfile.path, "reviewed")
+    assert.strictEqual(badDraft._tag, "Failure")
+    assert.strictEqual(new SmsDraftRefused({ problem: "empty-body" }).problem, "empty-body")
   })
 })

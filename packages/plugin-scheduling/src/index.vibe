@@ -6,8 +6,10 @@ import { buildSchedulingRoutes, scheduledTasksAction, scheduledTasksProvider } f
 import {
   ScheduledTaskRunnerService,
   SchedulingMigrationService,
+  schedulingDbSchema,
   type ScheduledTaskSqliteStore,
 } from "./store.vibe"
+import { SCHEDULED_TASK_RUNNER_SERVICE_TYPE, SCHEDULING_MIGRATION_SERVICE_TYPE } from "./types.vibe"
 
 export error AnchorStoreUnavailable { reason: string }
 
@@ -68,6 +70,11 @@ export const schedulingPlugin: SchedulingPlugin = {
   providers: [scheduledTasksProvider],
   services: [ScheduledTaskRunnerService, SchedulingMigrationService],
   routes: buildSchedulingRoutes(),
+  schema: { ...schedulingDbSchema },
+  dispose: async (runtime) => {
+    await runtime.getService<SchedulingMigrationService>(SCHEDULING_MIGRATION_SERVICE_TYPE)?.stop()
+    await runtime.getService<ScheduledTaskRunnerService>(SCHEDULED_TASK_RUNNER_SERVICE_TYPE)?.stop()
+  },
 }
 
 export default schedulingPlugin

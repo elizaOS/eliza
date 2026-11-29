@@ -13,15 +13,18 @@ import {
   type VideoInfo,
   type VideoProcessingOptions,
 } from "@elizaos/core"
-import { Schema } from "effect"
+import { Result, Schema } from "effect"
 import {
   Machine,
+  apply as applyVideoRun,
   compactVideoDateValid,
+  initial as initialVideoRun,
   machine,
   mediaReadAllowed,
   requestedDownloadLimit,
   type Event as VideoEvent,
   type VideoInputKind,
+  type VideoJob,
   type VideoRun,
 } from "../gen/video.effect.vibe"
 import {
@@ -55,11 +58,35 @@ import {
 } from "./parse.vibe"
 
 module node {
+  import { lookup } from "node:dns/promises"
   import fs from "node:fs"
   import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises"
+  import { isIP } from "node:net"
   import { tmpdir } from "node:os"
   import path from "node:path"
+  import { isBlockedHostname, isPrivateIpAddress } from "@elizaos/core"
   import { fetchRemoteMedia, fetchWithSsrfGuard } from "@elizaos/core-node"
+
+  export async function assertSafePublicVideoUrl(rawUrl: string): Promise<URL> {
+    const parsed = URL.parse(rawUrl)
+    if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password) {
+      throw new Error("A video URL must use HTTPS without embedded credentials.")
+    }
+    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase()
+    if (!host || isBlockedHostname(host) || isPrivateIpAddress(host)) {
+      throw new Error(`Video host "${host}" is blocked by SSRF policy.`)
+    }
+    if (isIP(host) === 0) {
+      const resolved = await lookup(host, { all: true, verbatim: true })
+      if (resolved.length === 0) throw new Error(`Video host "${host}" could not be resolved.`)
+      for (const entry of resolved) {
+        if (isPrivateIpAddress(entry.address)) {
+          throw new Error(`Video host "${host}" resolved to private IP ${entry.address}.`)
+        }
+      }
+    }
+    return parsed
+  }
 
   export async function remoteMedia(url: string, limit: number, signal?: AbortSignal): Promise<Uint8Array> {
     return Uint8Array.from((await fetchRemoteMedia({ url, maxBytes: limit, signal })).buffer)
@@ -73,10 +100,6 @@ module node {
       await response.body?.cancel().catch(() => undefined)
       await release()
     }
-  }
-
-  export function ensureDirSync(dir: string): void {
-    fs.mkdirSync(dir, { recursive: true })
   }
 
   export function fileExistsSync(filePath: string): boolean {
@@ -128,8 +151,8 @@ module node {
 }
 
 import {
+  assertSafePublicVideoUrl,
   baseName,
-  ensureDirSync,
   ensureParentDir,
   fileExistsSync,
   joinPath,
@@ -173,13 +196,28 @@ async function resolveFfmpegExecutable(binaries: BinaryResolver): Promise<string
   return (await binaries.getFfmpegPath()) ?? "ffmpeg"
 }
 
-export effect function probeVideo(source: string, binaries?: BinaryResolver) {
-  const url = approvedVideoSource(source)
-  if (url === undefined || !isSupportedVideoUrl(url.href)) throw new VideoFailure({ reason: "Select a supported HTTPS video site." })
-  const resolver = binaries ?? (try Effect.try({
+effect function resolveVideoBinaries(binaries?: BinaryResolver): BinaryResolver!VideoFailure {
+  if (binaries) return binaries
+  return try Effect.try({
     try: () => BinaryResolver.instance(),
     catch: (cause) => new VideoFailure({ reason: "Video binary resolver could not be initialized.", cause }),
-  }))
+  })
+}
+
+effect function transcribeWavBytes(runtime: IAgentRuntime, audio: Uint8Array): string!VideoFailure {
+  return try tryPromise({
+    try: (signal) => runtime.useModel(ModelType.TRANSCRIPTION, { audio, audioUrl: "", mimeType: "audio/wav", signal }),
+    catch: (cause) => new VideoFailure({ reason: "The video transcription provider did not answer.", cause }),
+  })
+}
+
+export effect function probeVideo(source: string, binaries?: BinaryResolver) {
+  const url = try tryPromise({
+    try: () => assertSafePublicVideoUrl(source),
+    catch: (cause) => new VideoFailure({ reason: cause instanceof Error ? cause.message : "Select a supported HTTPS video site.", cause }),
+  })
+  if (!isSupportedVideoUrl(url.href)) throw new VideoFailure({ reason: "Select a supported HTTPS video site." })
+  const resolver = try resolveVideoBinaries(binaries)
   const raw = try tryPromise({
     try: (signal) => resolver.runYtDlp(url.href, { noPlaylist: true, noConfig: true, skipDownload: true, dumpSingleJson: true }, signal),
     catch: (cause) => new VideoFailure({ reason: "Video site metadata could not be read.", cause }),
@@ -229,13 +267,30 @@ async function convertBytesToWav(binaries: BinaryResolver, bytes: Uint8Array, si
   })
 }
 
+async function downloadSupportedAudioWav(binaries: BinaryResolver, urlHref: string, signal?: AbortSignal): Promise<Uint8Array> {
+  return withTempAudioWorkdir(async (directory) => {
+    const extracted = joinPath(directory, "extracted.wav")
+    await binaries.runYtDlp(urlHref, {
+      noPlaylist: true,
+      noConfig: true,
+      extractAudio: true,
+      audioFormat: "wav",
+      output: extracted,
+    }, signal)
+    const rawAudio = await readFileBytes(extracted)
+    if (!mediaReadAllowed({ sourceRef: urlHref, kind: "VideoPage", sourceAllowed: true }, rawAudio.byteLength)) {
+      throw new Error("Extracted video audio exceeds byte budget.")
+    }
+    return convertBytesToWav(binaries, rawAudio, signal)
+  })
+}
+
 export effect function transcribeVideo(runtime: IAgentRuntime, source: string, binaries?: BinaryResolver) {
-  const url = approvedVideoSource(source)
-  if (url === undefined) throw new VideoFailure({ reason: "A video URL must use HTTPS." })
-  const resolver = binaries ?? (try Effect.try({
-    try: () => BinaryResolver.instance(),
-    catch: (cause) => new VideoFailure({ reason: "Video binary resolver could not be initialized.", cause }),
-  }))
+  const url = try tryPromise({
+    try: () => assertSafePublicVideoUrl(source),
+    catch: (cause) => new VideoFailure({ reason: cause instanceof Error ? cause.message : "A video URL must use HTTPS.", cause }),
+  })
+  const resolver = try resolveVideoBinaries(binaries)
   provide machine() {
     const run = try Machine
     try run.send({ type: "beginVideo", sourceRef: url.href, job: "BuildTranscript", formatName: "text", sourceAllowed: true })
@@ -244,8 +299,11 @@ export effect function transcribeVideo(runtime: IAgentRuntime, source: string, b
       const metadata = try probeVideo(url.href, resolver)
       text = (extractCaption(metadata)) catch () => ""
       if (text === "") {
-        try run.send({ type: "failVideo" })
-        throw new VideoFailure({ reason: "The video page supplied no usable transcript or downloadable media." })
+        const audio = try tryPromise({
+          try: (signal) => downloadSupportedAudioWav(resolver, url.href, signal),
+          catch: (cause) => new VideoFailure({ reason: "The video page supplied no usable transcript or downloadable audio.", cause }),
+        })
+        text = try transcribeWavBytes(runtime, audio)
       }
     } else {
       const video = try readVideo(source, "DirectVideo")
@@ -253,10 +311,7 @@ export effect function transcribeVideo(runtime: IAgentRuntime, source: string, b
         try: (signal) => convertBytesToWav(resolver, video, signal),
         catch: (cause) => new VideoFailure({ reason: "The media audio could not be converted.", cause }),
       })
-      text = try tryPromise({
-        try: (signal) => runtime.useModel(ModelType.TRANSCRIPTION, { audio, audioUrl: "", mimeType: "audio/wav", signal }),
-        catch: (cause) => new VideoFailure({ reason: "The video transcription provider did not answer.", cause }),
-      })
+      text = try transcribeWavBytes(runtime, audio)
     }
     if (text.trim() === "") {
       try run.send({ type: "failVideo" })
@@ -304,6 +359,7 @@ export class VideoService extends IVideoService {
   private readonly dataDir: string
   private readonly binaries: BinaryResolver
   private processingChain: Promise<void> = Promise.resolve()
+  private lastRunState: VideoRun = initialVideoRun
 
   constructor(runtime?: IAgentRuntime, options: BinaryResolver | VideoServiceOptions = {}) {
     super(runtime)
@@ -314,7 +370,61 @@ export class VideoService extends IVideoService {
       this.binaries = options.binaries ?? BinaryResolver.instance()
       this.dataDir = options.dataDir ?? "./content_cache"
     }
-    ensureDirSync(this.dataDir)
+  }
+
+  getRunState(): VideoRun {
+    return this.lastRunState
+  }
+
+  beginTrackedRun(sourceRef: string, job: VideoJob, formatName: string, sourceAllowed: boolean): { readonly accepted: boolean; readonly state: VideoRun } {
+    const outcome = runSync(Effect.result(applyVideoRun(this.lastRunState, { type: "beginVideo", sourceRef, job, formatName, sourceAllowed })))
+    if (Result.isFailure(outcome)) return { accepted: false, state: this.lastRunState }
+    this.lastRunState = outcome.success
+    return { accepted: true, state: this.lastRunState }
+  }
+
+  publishTrackedRun(sourceRef: string, job: VideoJob, formatName: string, artifactRef: string, verified: boolean): { readonly accepted: boolean; readonly state: VideoRun } {
+    const outcome = runSync(Effect.result(applyVideoRun(this.lastRunState, { type: "publishVideo", sourceRef, job, formatName, artifactRef, verified })))
+    if (Result.isFailure(outcome)) return { accepted: false, state: this.lastRunState }
+    this.lastRunState = outcome.success
+    return { accepted: true, state: this.lastRunState }
+  }
+
+  failTrackedRun(): { readonly accepted: boolean; readonly state: VideoRun } {
+    const outcome = runSync(Effect.result(applyVideoRun(this.lastRunState, { type: "failVideo" })))
+    if (Result.isFailure(outcome)) return { accepted: false, state: this.lastRunState }
+    this.lastRunState = outcome.success
+    return { accepted: true, state: this.lastRunState }
+  }
+
+  private async runWithVideoMachine<T>(
+    sourceRef: string,
+    job: VideoJob,
+    formatName: string,
+    work: () => Promise<{ readonly value: T; readonly artifactRef: string }>,
+  ): Promise<T> {
+    const handle = createVideoRunHandle()
+    const begun = await handle.dispatch({ type: "beginVideo", sourceRef, job, formatName, sourceAllowed: true })
+    if (begun !== "accepted") {
+      this.lastRunState = handle.state()
+      throw new Error(`Video job ${job} refused for source ${sourceRef}`)
+    }
+    this.lastRunState = handle.state()
+    try {
+      const { value, artifactRef } = await work()
+      const published = await handle.dispatch({ type: "publishVideo", sourceRef, job, formatName, artifactRef, verified: true })
+      this.lastRunState = handle.state()
+      if (published !== "accepted") {
+        await handle.dispatch({ type: "failVideo" })
+        this.lastRunState = handle.state()
+        throw new Error(`Video job ${job} produced an unverified artifact`)
+      }
+      return value
+    } catch (err) {
+      await handle.dispatch({ type: "failVideo" })
+      this.lastRunState = handle.state()
+      throw err
+    }
   }
 
   static override async start(runtime: IAgentRuntime): Promise<VideoService> {
@@ -336,27 +446,33 @@ export class VideoService extends IVideoService {
   }
 
   async getVideoInfo(url: string, signal?: AbortSignal): Promise<VideoInfo> {
-    const videoInfo = await this.fetchVideoInfo(url, signal)
-    const formats = parseYtDlpFormats(videoInfo.formats)
-    return {
-      title: videoInfo.title,
-      duration: videoInfo.duration,
-      url,
-      thumbnail: videoInfo.thumbnail,
-      description: videoInfo.description,
-      uploader: videoInfo.channel,
-      viewCount: videoInfo.view_count,
-      uploadDate: parseYtDlpUploadDate(videoInfo.upload_date),
-      formats,
-    }
+    const safeUrl = await assertSafePublicVideoUrl(url)
+    return this.runWithVideoMachine(safeUrl.href, "InspectMetadata", "json", async () => {
+      const videoInfo = await this.fetchVideoInfo(safeUrl.href, signal)
+      const formats = parseYtDlpFormats(videoInfo.formats)
+      return {
+        artifactRef: `info:${stringToUuid(safeUrl.href)}`,
+        value: {
+          title: videoInfo.title,
+          duration: videoInfo.duration,
+          url: safeUrl.href,
+          thumbnail: videoInfo.thumbnail,
+          description: videoInfo.description,
+          uploader: videoInfo.channel,
+          viewCount: videoInfo.view_count,
+          uploadDate: parseYtDlpUploadDate(videoInfo.upload_date),
+          formats,
+        },
+      }
+    })
   }
 
   async getAvailableFormats(url: string, signal?: AbortSignal): Promise<VideoFormat[]> {
-    const result = await this.binaries.runYtDlp(url, {
+    const safeUrl = await assertSafePublicVideoUrl(url)
+    const result = await this.binaries.runYtDlp(safeUrl.href, {
       dumpJson: true,
       verbose: true,
       callHome: false,
-      noCheckCertificates: true,
       preferFreeFormats: true,
       youtubeSkipDashManifest: true,
       skipDownload: true,
@@ -367,99 +483,113 @@ export class VideoService extends IVideoService {
   }
 
   async downloadVideo(url: string, options?: VideoDownloadOptions): Promise<string> {
-    const videoId = stringToUuid(url)
-    const outputFile = options?.outputPath || joinPath(this.dataDir, `${videoId}.mp4`)
-    if (fileExistsSync(outputFile)) return outputFile
-    await ensureParentDir(outputFile)
-    const downloadOptions: {
-      verbose: boolean
-      output: string
-      writeInfoJson: boolean
-      format?: string
-      extractAudio?: boolean
-      audioFormat?: string
-      writeSub?: boolean
-      embedSubs?: boolean
-    } = {
-      verbose: true,
-      output: outputFile,
-      writeInfoJson: options?.writeInfoJson ?? true,
-    }
-    if (options?.format) downloadOptions.format = options.format
-    else if (options?.quality) downloadOptions.format = options.quality
-    if (options?.audioOnly) {
-      downloadOptions.extractAudio = true
-      downloadOptions.audioFormat = "mp3"
-    }
-    if (options?.videoOnly) downloadOptions.format = "bestvideo[ext=mp4]/best[ext=mp4]/best"
-    if (options?.subtitles) downloadOptions.writeSub = true
-    if (options?.embedSubs) downloadOptions.embedSubs = true
-    await this.binaries.runYtDlp(url, downloadOptions)
-    return outputFile
+    const safeUrl = await assertSafePublicVideoUrl(url)
+    const formatName = options?.audioOnly ? "mp3" : (options?.format || options?.quality || "mp4")
+    return this.runWithVideoMachine(safeUrl.href, "DownloadOriginal", formatName, async () => {
+      const videoId = stringToUuid(safeUrl.href)
+      const outputFile = options?.outputPath || joinPath(this.dataDir, `${videoId}.mp4`)
+      if (fileExistsSync(outputFile)) return { value: outputFile, artifactRef: outputFile }
+      await ensureParentDir(outputFile)
+      const downloadOptions: {
+        verbose: boolean
+        output: string
+        writeInfoJson: boolean
+        format?: string
+        extractAudio?: boolean
+        audioFormat?: string
+        writeSub?: boolean
+        embedSubs?: boolean
+      } = {
+        verbose: true,
+        output: outputFile,
+        writeInfoJson: options?.writeInfoJson ?? true,
+      }
+      if (options?.format) downloadOptions.format = options.format
+      else if (options?.quality) downloadOptions.format = options.quality
+      if (options?.audioOnly) {
+        downloadOptions.extractAudio = true
+        downloadOptions.audioFormat = "mp3"
+      }
+      if (options?.videoOnly) downloadOptions.format = "bestvideo[ext=mp4]/best[ext=mp4]/best"
+      if (options?.subtitles) downloadOptions.writeSub = true
+      if (options?.embedSubs) downloadOptions.embedSubs = true
+      await this.binaries.runYtDlp(safeUrl.href, downloadOptions)
+      return { value: outputFile, artifactRef: outputFile }
+    })
   }
 
   async downloadMedia(url: string): Promise<string> {
-    const videoId = stringToUuid(url)
-    const outputFile = joinPath(this.dataDir, `${videoId}.mp4`)
-    if (fileExistsSync(outputFile)) return outputFile
-    await ensureParentDir(outputFile)
-    await this.binaries.runYtDlp(url, {
-      verbose: true,
-      output: outputFile,
-      format: "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-      writeInfoJson: true,
+    const safeUrl = await assertSafePublicVideoUrl(url)
+    return this.runWithVideoMachine(safeUrl.href, "DownloadOriginal", "mp4", async () => {
+      const videoId = stringToUuid(safeUrl.href)
+      const outputFile = joinPath(this.dataDir, `${videoId}.mp4`)
+      if (fileExistsSync(outputFile)) return { value: outputFile, artifactRef: outputFile }
+      await ensureParentDir(outputFile)
+      await this.binaries.runYtDlp(safeUrl.href, {
+        verbose: true,
+        output: outputFile,
+        format: "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+        writeInfoJson: true,
+      })
+      return { value: outputFile, artifactRef: outputFile }
     })
-    return outputFile
   }
 
   async extractAudio(videoPath: string, outputPath?: string): Promise<string> {
-    const videoId = stringToUuid(videoPath)
-    const audioFile = outputPath || joinPath(this.dataDir, `${videoId}.mp3`)
-    if (fileExistsSync(audioFile)) return audioFile
-    await ensureParentDir(audioFile)
-    const ffmpegBin = await resolveFfmpegExecutable(this.binaries)
-    await execBinary(ffmpegBin, ["-nostdin", "-y", "-i", videoPath, "-vn", "-c:a", "libmp3lame", audioFile])
-    return audioFile
+    return this.runWithVideoMachine(videoPath, "ConvertMedia", "mp3", async () => {
+      const videoId = stringToUuid(videoPath)
+      const audioFile = outputPath || joinPath(this.dataDir, `${videoId}.mp3`)
+      if (fileExistsSync(audioFile)) return { value: audioFile, artifactRef: audioFile }
+      await ensureParentDir(audioFile)
+      const ffmpegBin = await resolveFfmpegExecutable(this.binaries)
+      await execBinary(ffmpegBin, ["-nostdin", "-y", "-protocol_whitelist", "file,pipe", "-i", videoPath, "-vn", "-c:a", "libmp3lame", audioFile])
+      return { value: audioFile, artifactRef: audioFile }
+    })
   }
 
   async getThumbnail(videoPath: string, timestamp: number = 1): Promise<string> {
-    const videoId = stringToUuid(videoPath)
-    const thumbnailFile = joinPath(this.dataDir, `${videoId}_thumb.jpg`)
-    if (fileExistsSync(thumbnailFile)) return thumbnailFile
-    await ensureParentDir(thumbnailFile)
-    const ffmpegBin = await resolveFfmpegExecutable(this.binaries)
-    await execBinary(ffmpegBin, ["-nostdin", "-y", "-ss", String(timestamp), "-i", videoPath, "-vframes", "1", "-s", "320x240", thumbnailFile])
-    return thumbnailFile
+    return this.runWithVideoMachine(videoPath, "ConvertMedia", "jpg", async () => {
+      const videoId = stringToUuid(videoPath)
+      const thumbnailFile = joinPath(this.dataDir, `${videoId}_thumb.jpg`)
+      if (fileExistsSync(thumbnailFile)) return { value: thumbnailFile, artifactRef: thumbnailFile }
+      await ensureParentDir(thumbnailFile)
+      const ffmpegBin = await resolveFfmpegExecutable(this.binaries)
+      await execBinary(ffmpegBin, ["-nostdin", "-y", "-ss", String(timestamp), "-protocol_whitelist", "file,pipe", "-i", videoPath, "-vframes", "1", "-s", "320x240", thumbnailFile])
+      return { value: thumbnailFile, artifactRef: thumbnailFile }
+    })
   }
 
   async convertVideo(videoPath: string, outputPath: string, options?: VideoProcessingOptions): Promise<string> {
-    await ensureParentDir(outputPath)
-    const ffmpegBin = await resolveFfmpegExecutable(this.binaries)
-    const args: string[] = ["-nostdin", "-y"]
-    if (options?.startTime !== undefined) args.push("-ss", String(options.startTime))
-    args.push("-i", videoPath)
-    if (options?.endTime !== undefined) args.push("-t", String(options.endTime - (options.startTime ?? 0)))
-    if (options?.outputFormat) args.push("-f", options.outputFormat)
-    if (options?.resolution) args.push("-s", options.resolution)
-    if (options?.bitrate) args.push("-b:v", options.bitrate)
-    if (options?.framerate !== undefined) args.push("-r", String(options.framerate))
-    if (options?.videoCodec) args.push("-c:v", options.videoCodec)
-    if (options?.audioCodec) args.push("-c:a", options.audioCodec)
-    args.push(outputPath)
-    await execBinary(ffmpegBin, args)
-    return outputPath
+    const formatName = options?.outputFormat || "mp4"
+    return this.runWithVideoMachine(videoPath, "ConvertMedia", formatName, async () => {
+      await ensureParentDir(outputPath)
+      const ffmpegBin = await resolveFfmpegExecutable(this.binaries)
+      const args: string[] = ["-nostdin", "-y"]
+      if (options?.startTime !== undefined) args.push("-ss", String(options.startTime))
+      args.push("-protocol_whitelist", "file,pipe", "-i", videoPath)
+      if (options?.endTime !== undefined) args.push("-t", String(options.endTime - (options.startTime ?? 0)))
+      if (options?.outputFormat) args.push("-f", options.outputFormat)
+      if (options?.resolution) args.push("-s", options.resolution)
+      if (options?.bitrate) args.push("-b:v", options.bitrate)
+      if (options?.framerate !== undefined) args.push("-r", String(options.framerate))
+      if (options?.videoCodec) args.push("-c:v", options.videoCodec)
+      if (options?.audioCodec) args.push("-c:a", options.audioCodec)
+      args.push(outputPath)
+      await execBinary(ffmpegBin, args)
+      return { value: outputPath, artifactRef: outputPath }
+    })
   }
 
   async fetchVideoInfo(url: string, signal?: AbortSignal): Promise<YtDlpMetadata> {
-    if (isDirectMp4Url(url)) {
-      const ok = await probeDirectMp4(url).catch(() => false)
-      if (ok) return { title: baseName(url), description: "", channel: "" }
+    const safeUrl = await assertSafePublicVideoUrl(url)
+    if (isDirectMp4Url(safeUrl.href)) {
+      const ok = await probeDirectMp4(safeUrl.href).catch(() => false)
+      if (ok) return { title: baseName(safeUrl.href), description: "", channel: "" }
     }
-    const result = await this.binaries.runYtDlp(url, {
+    const result = await this.binaries.runYtDlp(safeUrl.href, {
       dumpJson: true,
       verbose: true,
       callHome: false,
-      noCheckCertificates: true,
       preferFreeFormats: true,
       youtubeSkipDashManifest: true,
       writeSub: true,
@@ -477,22 +607,25 @@ export class VideoService extends IVideoService {
   }
 
   private async processVideoFromUrl(url: string, runtime: IAgentRuntime): Promise<Media> {
-    const videoUuid = stringToUuid(extractYoutubeVideoId(url))
+    const safeUrl = await assertSafePublicVideoUrl(url)
+    const videoUuid = stringToUuid(extractYoutubeVideoId(safeUrl.href))
     const key = `${this.cacheKey}/${videoUuid}`
     const cached = await runtime.getCache<Media>(key)
     if (cached) return cached
-    const videoInfo = await this.fetchVideoInfo(url)
-    const transcript = await this.getTranscript(url, videoInfo, runtime)
-    const result: Media = {
-      id: videoUuid,
-      url,
-      title: videoInfo.title,
-      source: videoInfo.channel,
-      description: videoInfo.description,
-      text: transcript,
-    }
-    await runtime.setCache(key, result)
-    return result
+    return this.runWithVideoMachine(safeUrl.href, "BuildTranscript", "text", async () => {
+      const videoInfo = await this.fetchVideoInfo(safeUrl.href)
+      const transcript = await this.getTranscript(safeUrl.href, videoInfo, runtime)
+      const result: Media = {
+        id: videoUuid,
+        url: safeUrl.href,
+        title: videoInfo.title,
+        source: videoInfo.channel,
+        description: videoInfo.description,
+        text: transcript,
+      }
+      await runtime.setCache(key, result)
+      return { value: result, artifactRef: key }
+    })
   }
 
   private async getTranscript(url: string, videoInfo: YtDlpMetadata, runtime: IAgentRuntime): Promise<string> {
@@ -503,14 +636,15 @@ export class VideoService extends IVideoService {
   }
 
   async transcribeAudio(url: string, runtime: IAgentRuntime): Promise<string> {
-    const videoId = stringToUuid(url)
+    const safeUrl = await assertSafePublicVideoUrl(url)
+    const videoId = stringToUuid(safeUrl.href)
     const mp4FilePath = joinPath(this.dataDir, `${videoId}.mp4`)
     const mp3FilePath = joinPath(this.dataDir, `${videoId}.mp3`)
     if (!fileExistsSync(mp3FilePath)) {
       if (fileExistsSync(mp4FilePath)) {
         await this.extractAudio(mp4FilePath, mp3FilePath)
       } else {
-        await this.downloadAudio(url, mp3FilePath)
+        await this.downloadAudio(safeUrl.href, mp3FilePath)
       }
     }
     const audioBuffer = readFileSyncBytes(mp3FilePath)
@@ -523,10 +657,11 @@ export class VideoService extends IVideoService {
   }
 
   private async downloadAudio(url: string, outputFile: string): Promise<string> {
+    const safeUrl = await assertSafePublicVideoUrl(url)
     await ensureParentDir(outputFile)
-    if (isDirectMp4Url(url)) {
-      const bytes = await runPromise(readVideo(url, "DirectVideo"))
-      const tempMp4 = await writeTempFile(`${stringToUuid(url)}.mp4`, bytes)
+    if (isDirectMp4Url(safeUrl.href)) {
+      const bytes = await runPromise(readVideo(safeUrl.href, "DirectVideo"))
+      const tempMp4 = await writeTempFile(`${stringToUuid(safeUrl.href)}.mp4`, bytes)
       try {
         await this.extractAudio(tempMp4, outputFile)
       } finally {
@@ -534,7 +669,7 @@ export class VideoService extends IVideoService {
       }
       return outputFile
     }
-    await this.binaries.runYtDlp(url, {
+    await this.binaries.runYtDlp(safeUrl.href, {
       verbose: true,
       extractAudio: true,
       audioFormat: "mp3",

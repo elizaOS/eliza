@@ -61,12 +61,39 @@ module visionNode {
 
   /** @throws {never} */
   export function hasDesktopCapture(): boolean {
-    return platform === "darwin"
+    return platform === "darwin" || platform === "linux" || platform === "win32"
   }
 
   /** @throws {never} */
   export function bytesToPngDataUrl(bytes: Uint8Array): string {
     return "data:image/png;base64," + Buffer.from(bytes).toString("base64")
+  }
+
+  async function captureScreenFile(file: string, limits: { signal: AbortSignal; timeout: number; maxBuffer: number }): Promise<void> {
+    if (platform === "darwin") {
+      await run("/usr/sbin/screencapture", ["-x", "-t", "png", file], limits)
+      return
+    }
+    if (platform === "win32") {
+      const script =
+        'param($out); Add-Type -AssemblyName System.Windows.Forms,System.Drawing; ' +
+        "$b = [System.Windows.Forms.SystemInformation]::VirtualScreen; " +
+        "$bmp = New-Object System.Drawing.Bitmap $b.Width,$b.Height; " +
+        "$g = [System.Drawing.Graphics]::FromImage($bmp); " +
+        "$g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size); " +
+        "$bmp.Save($out,[System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose()"
+      await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", script, file], limits)
+      return
+    }
+    try {
+      await run("scrot", [file], limits)
+    } catch {
+      try {
+        await run("grim", [file], limits)
+      } catch {
+        await run("import", ["-window", "root", file], limits)
+      }
+    }
   }
 
   export async function captureNative(
@@ -80,7 +107,7 @@ module visionNode {
     try {
       const limits = { signal, timeout: 20_000, maxBuffer: 2_097_152 }
       if (source === "ScreenSource") {
-        await run("/usr/sbin/screencapture", ["-x", "-t", "png", file], limits)
+        await captureScreenFile(file, limits)
       } else {
         const [format, input] = platform === "darwin" ? ["avfoundation", camera] : ["v4l2", camera]
         await run("ffmpeg", ["-nostdin", "-f", format, "-i", input, "-frames:v", "1", file], limits)
@@ -376,8 +403,12 @@ export class VisionService extends Service {
     if (cameraInput) {
       this.cameraInfo = { id: cameraInput, name: cameraInput, connected: true }
     }
-    this.screenConnected = hasDesktopCapture()
-    this.syncCaptureConfig(false)
+    const configuredAtInit =
+      runtime !== undefined || config.visionMode !== undefined || config.cameraName !== undefined
+    this.screenConnected = configuredAtInit ? hasDesktopCapture() : false
+    if (configuredAtInit) {
+      this.syncCaptureConfig(false)
+    }
   }
 
   static override start(runtime: IAgentRuntime): Promise<VisionService> {
@@ -447,6 +478,49 @@ export class VisionService extends Service {
 
   getBackpressureController(): DescribeBackpressureController {
     return this.backpressure
+  }
+
+  configureVision(args: {
+    mode: SpecVisionMode
+    cameraConnected: boolean
+    screenConnected: boolean
+    protectedScreen: boolean
+    revision?: number
+  }): boolean {
+    if (!this.captureController.configure(args)) return false
+    this.visionMode = fromSpecVisionMode(args.mode)
+    this.screenConnected = args.screenConnected
+    this.cameraInfo = args.cameraConnected
+      ? (this.cameraInfo ?? { id: "camera-0", name: "camera-0", connected: true })
+      : null
+    this.active = args.mode !== "VisionOff"
+    return true
+  }
+
+  requestVisionCapture(args: {
+    captureId: string
+    source: CaptureSource
+    purpose: CapturePurpose
+    includeImage: boolean
+  }): boolean {
+    return this.captureController.request(args)
+  }
+
+  acceptVisionCapture(args: {
+    captureId: string
+    source: CaptureSource
+    revision: number
+    frameRef: string
+  }): boolean {
+    return this.captureController.accept(args)
+  }
+
+  failVisionCapture(captureId: string, revision: number): boolean {
+    return this.captureController.fail(captureId, revision)
+  }
+
+  retireVisionCapture(captureId: string, revision: number): boolean {
+    return this.captureController.retire(captureId, revision)
   }
 
   getCaptureController(): VisionCaptureController {
@@ -549,7 +623,33 @@ export class VisionService extends Service {
     return { accepted: true, imageDataUrl, frameRef, revision: Number(rev) }
   }
 
+  isSourceEnabled(source: CaptureSource): boolean {
+    if (!this.active || this.visionMode === VisionMode.OFF) return false
+    if (source === "CameraSource") {
+      return this.visionMode === VisionMode.CAMERA || this.visionMode === VisionMode.BOTH
+    }
+    return this.visionMode === VisionMode.SCREEN || this.visionMode === VisionMode.BOTH
+  }
+
+  async describeWithBackpressure<T>(work: () => Promise<T>): Promise<{ executed: true; value: T } | { executed: false; reason: string }> {
+    if (!this.backpressure.acquire()) {
+      const stats = this.backpressure.getStats()
+      return { executed: false, reason: stats.pauseReason ?? "backpressure_paused" }
+    }
+    try {
+      const value = await work()
+      this.backpressure.finishSuccess()
+      return { executed: true, value }
+    } catch (error) {
+      this.backpressure.finishFailure()
+      throw error
+    }
+  }
+
   captureImage(): Promise<Uint8Array | null> {
+    if (!this.isSourceEnabled("CameraSource")) {
+      return Promise.resolve(null)
+    }
     if (this.latestCameraImage) {
       return Promise.resolve(this.latestCameraImage)
     }
@@ -575,6 +675,9 @@ export class VisionService extends Service {
   stop(): Promise<void> {
     this.active = false
     this.visionMode = VisionMode.OFF
+    this.latestCameraImage = null
+    this.latestScreenCapture = null
+    this.latestScene = null
     this.syncCaptureConfig(this.captureController.getState().protectedScreen)
     return Promise.resolve()
   }

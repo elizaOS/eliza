@@ -3,9 +3,11 @@ import {
   ChannelType,
   ContentType,
   Service,
+  buildInteractionUrlResolver,
   checkPairingAllowed,
   createUniqueUuid,
   logger,
+  renderContentInteractionsAsPlainText,
   requireConfirmedSendHandlerDelivery,
   type Content,
   type EventPayload,
@@ -152,7 +154,7 @@ const BLOOIO_WEBHOOK_PATH = "/api/imessage/webhook/blooio"
 export error IMessageUnavailable { stage: string }
 
 export type IMessageTransport =
-  | { readonly kind: "native"; readonly database?: string }
+  | { readonly kind: "native"; readonly database?: string; readonly pollIntervalMs?: number }
   | {
       readonly kind: "blooio"
       readonly channelId: string
@@ -231,8 +233,11 @@ export function resolveBackfillRows(raw: string | undefined): number {
   return backfill
 }
 
-export function renderIMessageInteractionText(content: Content, _appBaseUrl?: string): string {
-  return (content.text ?? "").trim()
+export function renderIMessageInteractionText(content: Content, appBaseUrl?: string): string {
+  return renderContentInteractionsAsPlainText(
+    content,
+    buildInteractionUrlResolver(appBaseUrl),
+  ).text.trim()
 }
 
 function normalizedConnectorHandle(value: string): string {
@@ -247,8 +252,14 @@ function normalizedConnectorHandle(value: string): string {
 }
 
 function attachmentReadFailureRowId(error: unknown): number | null {
-  if (!(error instanceof ChatDbError) || error.code !== IMESSAGE_ATTACHMENT_READ_FAILED) return null
-  const rowId = error.context?.rowId
+  const candidate =
+    error instanceof ChatDbError
+      ? error
+      : typeof error === "object" && error !== null && "cause" in error && error.cause instanceof ChatDbError
+        ? error.cause
+        : null
+  if (!candidate || candidate.code !== IMESSAGE_ATTACHMENT_READ_FAILED) return null
+  const rowId = candidate.context?.rowId
   return typeof rowId === "number" ? rowId : null
 }
 
@@ -805,10 +816,11 @@ export effect function connectIMessageAccount(
     cursor,
   }
   const worker = fork.detached effect {
-    if (native === undefined) return
+    if (native === undefined || native.pollIntervalMs === 0) return
+    const intervalMs = native.pollIntervalMs && native.pollIntervalMs > 0 ? native.pollIntervalMs : 2000
     while (try Ref.get(active)) {
       pollNativeRows(ctx, native.database) catch () => undefined
-      try sleep("2 seconds")
+      try sleep(intervalMs)
     }
   }
   const send = (target: TargetInfo, body: Content, idempotencyKey?: string) =>

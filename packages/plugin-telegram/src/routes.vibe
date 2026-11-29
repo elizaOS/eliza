@@ -1,7 +1,7 @@
 // spec/telegram/index.md, "Story: Run one Telegram long-poller for each bot credential"
 import type { IAgentRuntime, SetupState } from "@elizaos/core"
 import { Telegraf } from "telegraf"
-import type { TelegramAccountAuthSession, TelegramAccountService } from "./account-client.vibe"
+import { TelegramAccountAuthSession, type TelegramAccountService, type TelegramAccountTransport } from "./account-client.vibe"
 import { resolveTelegramAppCredentials, resolveTelegramAccount } from "./policy.vibe"
 import { getTelegramPollerClaim } from "./poller-lock.vibe"
 import { TELEGRAM_DEFAULT_API_ROOT, TELEGRAM_PERSONAL_SERVICE_TYPE, type TelegramRoute, type TelegramRouteResponse } from "./types.vibe"
@@ -34,9 +34,43 @@ function setupError(status: number, code: string, message: string): TelegramRout
 }
 
 const authSessions = new Map<IAgentRuntime, TelegramAccountAuthSession>()
+const transportFactories = new Map<IAgentRuntime, () => TelegramAccountTransport>()
 
 export function registerTelegramAccountAuthSession(runtime: IAgentRuntime, session: TelegramAccountAuthSession): void {
   authSessions.set(runtime, session)
+}
+
+export function registerTelegramAccountTransportFactory(
+  runtime: IAgentRuntime,
+  factory: () => TelegramAccountTransport,
+): void {
+  transportFactories.set(runtime, factory)
+}
+
+function resolveOrCreateAuthSession(runtime: IAgentRuntime): TelegramAccountAuthSession | undefined {
+  const existing = authSessions.get(runtime)
+  if (existing !== undefined) return existing
+  const factory = transportFactories.get(runtime)
+  if (factory !== undefined) {
+    const created = new TelegramAccountAuthSession(factory())
+    authSessions.set(runtime, created)
+    return created
+  }
+  const serviceTransport = runtime.getService("telegram-account-transport") as Partial<TelegramAccountTransport> | null | undefined
+  if (
+    serviceTransport !== null
+    && serviceTransport !== undefined
+    && typeof serviceTransport.sendCode === "function"
+    && typeof serviceTransport.signInWithCode === "function"
+    && typeof serviceTransport.signInWithPassword === "function"
+    && typeof serviceTransport.fetchHistoryPage === "function"
+    && typeof serviceTransport.disconnect === "function"
+  ) {
+    const created = new TelegramAccountAuthSession(serviceTransport as TelegramAccountTransport)
+    authSessions.set(runtime, created)
+    return created
+  }
+  return undefined
 }
 
 export async function stopTelegramAccountAuthSession(runtime?: IAgentRuntime): Promise<void> {
@@ -47,6 +81,7 @@ export async function stopTelegramAccountAuthSession(runtime?: IAgentRuntime): P
       await session.stop()
       authSessions.delete(owner)
     }
+    transportFactories.delete(owner)
   }
 }
 
@@ -183,7 +218,7 @@ export const telegramAccountRoutes: readonly TelegramRoute[] = [
       if (phone === undefined) {
         return setupError(400, "TELEGRAM_PHONE_REQUIRED", "Phone number is required.")
       }
-      const session = authSessions.get(runtime)
+      const session = resolveOrCreateAuthSession(runtime)
       if (session === undefined) {
         return setupError(503, "TELEGRAM_ACCOUNT_TRANSPORT_UNAVAILABLE", "Telegram personal account transport is not configured.")
       }

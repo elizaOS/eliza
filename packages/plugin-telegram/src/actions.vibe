@@ -113,6 +113,7 @@ export const telegramStatusProvider: Provider = {
   name: "telegram_status",
   description: "Live summary of connected Telegram bot pollers and personal account sessions.",
   descriptionCompressed: "Active Telegram bot pollers and personal session status.",
+  dynamic: true,
   contexts: ["telegram", "messaging"],
   contextGate: { anyOf: ["telegram", "messaging"] },
   cacheStable: false,

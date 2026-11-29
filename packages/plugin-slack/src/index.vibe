@@ -112,11 +112,14 @@ export {
   claimSlackMessage,
   compareSlackConnectorTargets,
   connectSlackAccount,
+  createSlackRuntimeSession,
   extractUploadReceipt,
   readSlackSession,
   slackWriteRetries,
   verifySlackSigningSecret,
   type SlackConnection,
+  type SlackInboundOptions,
+  type SlackRuntimeSession,
   type SlackUploadReceipt,
 } from "./service.vibe"
 export {

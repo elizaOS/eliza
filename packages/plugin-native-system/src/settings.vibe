@@ -21,21 +21,20 @@ export const SYSTEM_TILE_SETTINGS_PAGES: Readonly<Partial<Record<SystemTileKey, 
   mic: "privacy",
 })
 
-const BOOLEAN_FACTS = [
-  "wifiEnabled",
-  "bluetoothEnabled",
-  "airplaneMode",
-  "locationEnabled",
-  "mobileDataEnabled",
-  "adaptiveBrightness",
-  "wifiActive",
-  "cellularActive",
-  "internetValidated",
-  "charging",
-  "powerSave",
-] as const
+export interface SystemSwitchRow {
+  readonly page: SystemSettingsPage
+  readonly label: string
+  readonly value: string
+}
 
-const INTERRUPTION_FILTERS: ReadonlySet<string> = new Set(["all", "priority", "alarms", "none"])
+export type SystemSettingsRow = SystemSwitchRow
+
+export interface HandoffGate {
+  begin(): boolean
+  end(): void
+}
+
+const NOT_REPORTED = "Not reported by Android"
 
 const INTERRUPTION_LABELS: Readonly<Record<InterruptionFilter, string>> = {
   all: "Off",
@@ -44,66 +43,143 @@ const INTERRUPTION_LABELS: Readonly<Record<InterruptionFilter, string>> = {
   none: "Total silence",
 }
 
-const NOT_REPORTED = "Open settings"
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function readBoolean(input: Record<string, unknown>, key: string): boolean | undefined {
+  const value = input[key]
+  return typeof value === "boolean" ? value : undefined
+}
+
+function parseInterruptionFilter(value: unknown): InterruptionFilter | undefined {
+  if (value === "all" || value === "priority" || value === "alarms" || value === "none") {
+    return value
+  }
+  return undefined
+}
+
+function parseRoleName(value: unknown): AndroidRoleName | undefined {
+  if (value === "home" || value === "dialer" || value === "sms" || value === "assistant") {
+    return value
+  }
+  return undefined
+}
 
 export function parseSystemFacts(value: unknown): SystemFacts {
-  const input = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {}
+  if (!isObjectRecord(value)) return {}
   const facts: SystemFacts = {}
-  for (const key of BOOLEAN_FACTS) {
-    if (typeof input[key] === "boolean") facts[key] = input[key] as boolean
-  }
-  if (typeof input.interruptionFilter === "string" && INTERRUPTION_FILTERS.has(input.interruptionFilter)) {
-    facts.interruptionFilter = input.interruptionFilter as InterruptionFilter
-  }
-  if (typeof input.batteryPercent === "number" && Number.isInteger(input.batteryPercent) && input.batteryPercent >= 0 && input.batteryPercent <= 100) {
-    facts.batteryPercent = input.batteryPercent
+  const wifiEnabled = readBoolean(value, "wifiEnabled")
+  if (wifiEnabled !== undefined) facts.wifiEnabled = wifiEnabled
+  const bluetoothEnabled = readBoolean(value, "bluetoothEnabled")
+  if (bluetoothEnabled !== undefined) facts.bluetoothEnabled = bluetoothEnabled
+  const airplaneMode = readBoolean(value, "airplaneMode")
+  if (airplaneMode !== undefined) facts.airplaneMode = airplaneMode
+  const locationEnabled = readBoolean(value, "locationEnabled")
+  if (locationEnabled !== undefined) facts.locationEnabled = locationEnabled
+  const mobileDataEnabled = readBoolean(value, "mobileDataEnabled")
+  if (mobileDataEnabled !== undefined) facts.mobileDataEnabled = mobileDataEnabled
+  const adaptiveBrightness = readBoolean(value, "adaptiveBrightness")
+  if (adaptiveBrightness !== undefined) facts.adaptiveBrightness = adaptiveBrightness
+  const wifiActive = readBoolean(value, "wifiActive")
+  if (wifiActive !== undefined) facts.wifiActive = wifiActive
+  const cellularActive = readBoolean(value, "cellularActive")
+  if (cellularActive !== undefined) facts.cellularActive = cellularActive
+  const internetValidated = readBoolean(value, "internetValidated")
+  if (internetValidated !== undefined) facts.internetValidated = internetValidated
+  const charging = readBoolean(value, "charging")
+  if (charging !== undefined) facts.charging = charging
+  const powerSave = readBoolean(value, "powerSave")
+  if (powerSave !== undefined) facts.powerSave = powerSave
+
+  const filter = parseInterruptionFilter(value.interruptionFilter)
+  if (filter !== undefined) facts.interruptionFilter = filter
+  if (typeof value.batteryPercent === "number" && Number.isInteger(value.batteryPercent) && value.batteryPercent >= 0 && value.batteryPercent <= 100) {
+    facts.batteryPercent = value.batteryPercent
   }
   return facts
 }
 
 export function tileFactsFromSystemFacts(snapshot: unknown, torch?: boolean): SystemTileFacts {
   const facts: SystemTileFacts = {}
-  const value = typeof snapshot === "object" && snapshot !== null ? (snapshot as Record<string, unknown>) : {}
-  if (typeof value.wifiEnabled === "boolean") facts.wifi = value.wifiEnabled
-  else if (value.wifiActive === true) facts.wifi = true
-  if (typeof value.bluetoothEnabled === "boolean") facts.bt = value.bluetoothEnabled
-  if (typeof value.airplaneMode === "boolean") facts.plane = value.airplaneMode
-  if (typeof value.locationEnabled === "boolean") facts.loc = value.locationEnabled
-  if (value.interruptionFilter === "all") facts.dnd = false
-  else if (value.interruptionFilter === "priority" || value.interruptionFilter === "alarms" || value.interruptionFilter === "none") {
-    facts.dnd = true
+  if (isObjectRecord(snapshot)) {
+    const wifiEnabled = readBoolean(snapshot, "wifiEnabled")
+    if (wifiEnabled !== undefined) facts.wifi = wifiEnabled
+    else if (snapshot.wifiActive === true) facts.wifi = true
+    const bluetoothEnabled = readBoolean(snapshot, "bluetoothEnabled")
+    if (bluetoothEnabled !== undefined) facts.bt = bluetoothEnabled
+    const airplaneMode = readBoolean(snapshot, "airplaneMode")
+    if (airplaneMode !== undefined) facts.plane = airplaneMode
+    const locationEnabled = readBoolean(snapshot, "locationEnabled")
+    if (locationEnabled !== undefined) facts.loc = locationEnabled
+    const filter = parseInterruptionFilter(snapshot.interruptionFilter)
+    if (filter === "all") facts.dnd = false
+    else if (filter !== undefined) facts.dnd = true
   }
   if (typeof torch === "boolean") facts.torch = torch
   return facts
 }
 
 export function tileStateText(key: SystemTileKey | null, on: boolean | undefined): string {
-  if (key === "torch") return on === true ? "On" : on === false ? "Off" : "Unavailable"
-  if (key === "mic") return NOT_REPORTED
-  if (on === true) return "On"
-  if (on === false) return "Off"
-  return NOT_REPORTED
+  if (typeof on === "boolean") return on ? "On" : "Off"
+  if (key === "torch") return "Tap to switch"
+  if (key === "mic") return "Permissions"
+  return "Open settings"
 }
 
-function switchValue(value: boolean | undefined, fallback: string, labels?: { readonly on?: string; readonly off?: string }): string {
-  if (value === true) return labels?.on ?? "On"
-  if (value === false) return labels?.off ?? "Off"
-  return fallback
+export function tileAccessibleName(label: string, key: SystemTileKey | null, on: boolean | undefined): string {
+  if (key === "torch") return label
+  const state = typeof on === "boolean" ? (on ? ", on" : ", off") : ""
+  return `${label}${state}${key === "mic" ? ", opens Android permission settings" : ", opens Android settings"}`
 }
 
-export interface SystemSettingsRow {
-  readonly page: SystemSettingsPage
-  readonly label: string
-  readonly value: string
+export function switchValue(
+  on: unknown,
+  fallback: string,
+  detail?: { readonly on?: string; readonly off?: string },
+): string {
+  if (typeof on !== "boolean") return fallback
+  return on ? (detail?.on ?? "On") : (detail?.off ?? "Off")
 }
 
-export function settingsPageRows(facts: SystemFacts): SystemSettingsRow[] {
+export function broaderPageNotice(page: string, opened: unknown): string | null {
+  if (!isObjectRecord(opened) || opened.specific !== false) return null
+  if (page === "airplane" || page === "mobile") {
+    return "Opened Android network settings. This phone has no separate page for that switch."
+  }
+  if (page === "dnd") {
+    return "Opened Android priority settings. This phone has no separate Do Not Disturb page."
+  }
+  return "Opened a related Android settings page. This phone has no separate page for that setting."
+}
+
+export function handoffGate(windowMs = 2000, now: () => number = () => Date.now()): HandoffGate {
+  let last = Number.NEGATIVE_INFINITY
+  let inFlight = false
+  return {
+    begin(): boolean {
+      const at = now()
+      if (inFlight || at - last < windowMs) return false
+      inFlight = true
+      last = at
+      return true
+    },
+    end(): void {
+      inFlight = false
+      last = now()
+    },
+  }
+}
+
+export function systemSwitchRows(value: unknown): SystemSwitchRow[] {
+  const facts = parseSystemFacts(value)
+  const connectedWifi = facts.wifiActive === true
   return [
     {
       page: "wifi",
       label: "Wi-Fi",
-      value: switchValue(facts.wifiEnabled ?? (facts.wifiActive === true ? true : undefined), NOT_REPORTED, {
-        on: facts.wifiActive === true ? "On · connected" : "On",
+      value: switchValue(facts.wifiEnabled, connectedWifi ? "On · connected" : NOT_REPORTED, {
+        on: connectedWifi ? "On · connected" : "On",
       }),
     },
     {
@@ -145,24 +221,28 @@ export function settingsPageRows(facts: SystemFacts): SystemSettingsRow[] {
   ]
 }
 
-const ROLE_NAMES: ReadonlySet<AndroidRoleName> = new Set(["home", "dialer", "sms", "assistant"])
+export function settingsPageRows(facts: SystemFacts): SystemSettingsRow[] {
+  return systemSwitchRows(facts)
+}
 
 export function parseRoleStatuses(status: unknown): AndroidRoleStatus[] {
-  const rows = (status as { readonly roles?: unknown } | null | undefined)?.roles
-  if (!Array.isArray(rows)) return []
+  if (!isObjectRecord(status) || !Array.isArray(status.roles)) return []
   const out: AndroidRoleStatus[] = []
-  for (const row of rows) {
-    if (typeof row !== "object" || row === null) continue
-    const value = row as Partial<AndroidRoleStatus>
-    if (value.role === undefined || !ROLE_NAMES.has(value.role) || typeof value.held !== "boolean" || typeof value.available !== "boolean") {
+  for (const row of status.roles) {
+    if (!isObjectRecord(row)) continue
+    const role = parseRoleName(row.role)
+    if (role === undefined || typeof row.held !== "boolean" || typeof row.available !== "boolean") {
       continue
     }
+    const holders = Array.isArray(row.holders)
+      ? row.holders.filter((holder): holder is string => typeof holder === "string")
+      : []
     out.push({
-      role: value.role,
-      androidRole: typeof value.androidRole === "string" ? value.androidRole : "",
-      held: value.held,
-      available: value.available,
-      holders: Array.isArray(value.holders) ? value.holders.filter((h): h is string => typeof h === "string") : [],
+      role,
+      androidRole: typeof row.androidRole === "string" ? row.androidRole : "",
+      held: row.held,
+      available: row.available,
+      holders,
     })
   }
   return out

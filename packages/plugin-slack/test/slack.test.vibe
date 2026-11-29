@@ -1,6 +1,7 @@
 // spec/slack/index.md, "Story: Answer one Slack message through its proper installation and thread"; spec/slack/index.md, "Story: Know how much of a Slack send reached the provider"
 import { assert, describe, expect, it } from "@effect/vitest"
-import { CONNECTOR_ACCOUNT_STORAGE_SERVICE_TYPE, ConnectorAccountManager, InMemoryConnectorAccountStorage, type IAgentRuntime, type UUID } from "@elizaos/core"
+import { CONNECTOR_ACCOUNT_STORAGE_SERVICE_TYPE, ConnectorAccountManager, InMemoryConnectorAccountStorage, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
+import { Effect, Redacted } from "effect"
 import { webApi } from "@slack/bolt"
 import * as slackOracle from "../gen/slack.ts"
 import {
@@ -10,6 +11,7 @@ import {
   buildSlackMessagePermalink,
   chunkSlackText,
   createSlackConnectorAccountProvider,
+  createSlackRuntimeSession,
   decodeSlackText,
   escapeSlackMrkdwn,
   extractChannelIdFromMention,
@@ -567,6 +569,145 @@ describe(`Answer one Slack message through its proper installation and thread (s
     }
     assert.strictEqual(expected.claims.length, 1)
   })
+
+  it.effect(`Enforces SlackAccountPolicyResolver per-channel users, requireMention, slug resolution, and attaches inbound files in handleSlackInbound (spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity")`, () =>
+    Effect.gen(function* () {
+      const memories = new Map<UUID, Memory>()
+      const handled: Memory[] = []
+      const runtime = {
+        agentId: "00000000-0000-0000-0000-000000000001" as UUID,
+        getSetting: () => undefined,
+        ensureConnection: async () => undefined,
+        createMemory: async (memory: Memory) => {
+          if (memory.id && !memories.has(memory.id)) memories.set(memory.id, memory)
+          return memory.id!
+        },
+        getMemoryById: async (id: UUID) => memories.get(id) ?? null,
+        messageService: {
+          handleMessage: async (_rt: IAgentRuntime, memory: Memory) => {
+            handled.push(memory)
+            return { didRespond: false, responseContent: null, responseMessages: [] }
+          },
+        },
+      } as unknown as IAgentRuntime
+
+      const account = resolveSlackAccount(
+        {
+          getSetting: (key: string) =>
+            key === "SLACK_BOT_TOKEN"
+              ? "xoxb-policy"
+              : key === "SLACK_APP_TOKEN"
+                ? "xapp-policy"
+                : undefined,
+          character: {
+            settings: {
+              slack: {
+                groupPolicy: "allowlist",
+                requireMention: true,
+                channels: {
+                  "#ops": {
+                    allow: true,
+                    requireMention: false,
+                    users: ["id:U12345678"],
+                  },
+                },
+              },
+            },
+          },
+        } as unknown as IAgentRuntime,
+      )
+
+      const policyResolver = yield* Effect.tryPromise(() =>
+        SlackAccountPolicyResolver.create({
+          account,
+          workspace: { teamId: "T_POLICY", botUserId: "U_BOT" },
+          checkPairing: async () => ({ allowed: false }),
+          client: {
+            conversations: {
+              list: async () => ({
+                channels: [{ id: "C_OPS", name: "ops", is_channel: true }],
+              }),
+              info: async ({ channel }: { channel: string }) => ({
+                channel: { id: channel, name: "ops", is_channel: true },
+              }),
+            },
+            users: {
+              list: async () => ({ members: [] }),
+            },
+          },
+        }),
+      )
+
+      const session = yield* createSlackRuntimeSession(
+        runtime,
+        {
+          accountId: "default",
+          botToken: Redacted.make("xoxb-policy"),
+          appToken: Redacted.make("xapp-policy"),
+          channels: new Set(),
+          directUsers: new Set(),
+          allowBots: false,
+          dmMode: "SlackDmPairing",
+          groupDms: false,
+          requireMention: true,
+          account,
+          policyResolver,
+        },
+      )
+
+      yield* session.bind(
+        { accountId: "default", teamId: "T_POLICY", enterpriseId: "", botUserId: "U_BOT", epoch: 1 },
+        "SlackSocket",
+      )
+
+      const deniedUser = yield* session.ingest(
+        {
+          type: "message",
+          channel: "C_OPS",
+          channel_type: "channel",
+          ts: "1700000001.000100",
+          user: "U_OTHER",
+          text: "hello without allowlist",
+        },
+        { team_id: "T_POLICY" },
+      )
+      assert.strictEqual(deniedUser, false)
+      assert.strictEqual(handled.length, 0)
+
+      const admittedWithFile = yield* session.ingest(
+        {
+          type: "message",
+          channel: "C_OPS",
+          channel_type: "channel",
+          ts: "1700000002.000100",
+          user: "U12345678",
+          text: "deploy &amp; check",
+          files: [
+            {
+              id: "F_SPEC",
+              name: "spec.pdf",
+              title: "Spec PDF",
+              mimetype: "application/pdf",
+              filetype: "pdf",
+              size: 512,
+              url_private_download: "https://files.slack.com/files-pri/T_POLICY-F_SPEC/download/spec.pdf",
+              permalink: "https://workspace.slack.com/files/U_ALLOWED/F_SPEC/spec.pdf",
+            },
+          ],
+        },
+        { team_id: "T_POLICY" },
+      )
+      assert.strictEqual(admittedWithFile, true)
+      assert.strictEqual(handled.length, 1)
+      assert.strictEqual(handled[0]!.content.text, "deploy & check")
+      assert.strictEqual(handled[0]!.content.attachments?.length, 1)
+      assert.strictEqual(
+        handled[0]!.content.attachments?.[0]?.url,
+        "https://files.slack.com/files-pri/T_POLICY-F_SPEC/download/spec.pdf",
+      )
+      yield* session.stop()
+    }),
+  )
 })
 
 describe(`Know how much of a Slack send reached the provider (spec/slack/index.md, "Story: Know how much of a Slack send reached the provider")`, () => {

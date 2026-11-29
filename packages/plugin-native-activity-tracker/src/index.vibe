@@ -69,9 +69,17 @@ module nodeCollector {
   export const currentPlatform = platform
   export const isDarwin = platform === "darwin"
 
+  export function binaryExists(binaryPath: string): boolean {
+    return existsSync(binaryPath)
+  }
+
   export function defaultBinaryPath(metaUrl: string): string {
     const here = path.dirname(fileURLToPath(metaUrl))
-    return path.resolve(here, "..", "native", "macos", "activity-collector")
+    const direct = path.resolve(here, "..", "native", "macos", "activity-collector")
+    if (existsSync(direct)) return direct
+    const fromDist = path.resolve(here, "..", "..", "native", "macos", "activity-collector")
+    if (existsSync(fromDist)) return fromDist
+    return path.basename(path.dirname(here)) === "dist" ? fromDist : direct
   }
 
   export function raiseError(message: string): never {
@@ -98,6 +106,7 @@ module nodeCollector {
     }
     const proc = spawn(binary, [...args], { stdio: ["ignore", "pipe", "pipe"] })
     let stopped = false
+    proc.stderr.resume()
     const rl = createInterface({ input: proc.stdout })
     rl.on("line", (line) => {
       if (!stopped) onLine(line)
@@ -121,7 +130,7 @@ module nodeCollector {
     }
   }
 }
-import { currentPlatform, defaultBinaryPath, isDarwin, parseJsonUnknown, raiseError, spawnCollectorProcess } from nodeCollector
+import { binaryExists, currentPlatform, defaultBinaryPath, isDarwin, parseJsonUnknown, raiseError, spawnCollectorProcess } from nodeCollector
 
 const At = Schema.Number.check(Schema.isFinite())
 const Focus = Schema.Struct({
@@ -235,8 +244,11 @@ export function startActivityCollector(options: ActivityCollectorOptions): Activ
     raiseError(`[activity-tracker] Native collector only runs on Darwin (current platform: ${currentPlatform}).`)
   }
   const binary = options.binaryPath ?? defaultBinaryPath(import.meta.url)
+  const present = binaryExists(binary)
   const session = createCollectorSession()
-  session.start("MacCollector", true)
+  if (!session.start("MacCollector", present)) {
+    raiseError(`[activity-tracker] Collector binary not found at ${binary}.`)
+  }
   const generation = session.state().generation
 
   const spawned = spawnCollectorProcess(
@@ -281,11 +293,14 @@ export const __internal = {
   parseEventLine,
   parseCollectorLine,
   describeCollectorExit,
+  defaultBinaryPath,
   applyCollectorEvent: apply,
 }
 
 export effect function* observeActivity(binaryPath: string, args: readonly string[] = []) {
   if (!isSupportedPlatform() || binaryPath === "") throw new CollectorUnavailable({ binaryPath })
+  const present = try Effect.try({ try: () => binaryExists(binaryPath), catch: () => new CollectorUnavailable({ binaryPath }) })
+  if (!present) throw new CollectorUnavailable({ binaryPath })
   const spawner = try ChildProcessSpawner
   const child = try spawner.spawn(ChildProcess.make(binaryPath, [...args], { stdin: "ignore", stderr: "ignore" }))
   const running = startCollector(initial, "MacCollector", true)

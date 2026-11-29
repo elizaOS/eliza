@@ -2,25 +2,30 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import type { Driver } from "../../gen/sqlite__backupPublication.conformance.ts"
 import type { BackupState, Event } from "../../gen/sqlite__backupPublication.ts"
-import { BackupPublicationSession } from "../../src/index.vibe"
+import { BackupPublicationSession, wrapDatabaseSync } from "../../src/index.vibe"
 
 let rootDir: string | undefined
-const sessions = new Map<string, BackupPublicationSession>()
+const sessions = new Map<string, { session: BackupPublicationSession; db: DatabaseSync }>()
 
 function sessionFor(key: string): BackupPublicationSession {
   if (!rootDir) rootDir = mkdtempSync(join(tmpdir(), "sqlite-backup-conformance-"))
-  let session = sessions.get(key)
-  if (!session) {
-    session = new BackupPublicationSession(join(rootDir, key))
-    sessions.set(key, session)
+  let entry = sessions.get(key)
+  if (!entry) {
+    const db = new DatabaseSync(":memory:")
+    db.exec("CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    db.prepare("INSERT INTO records(id, value) VALUES (?, ?)").run(key, "live-sqlite-row")
+    entry = { session: new BackupPublicationSession(join(rootDir, key), wrapDatabaseSync(db)), db }
+    sessions.set(key, entry)
   }
-  return session
+  return entry.session
 }
 
 export const driver: Driver<BackupState> = {
   reset() {
+    for (const entry of sessions.values()) entry.db.close()
     sessions.clear()
     if (rootDir) {
       rmSync(rootDir, { recursive: true, force: true })

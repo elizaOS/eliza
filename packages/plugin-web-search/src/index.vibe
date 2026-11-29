@@ -3,8 +3,6 @@ import type { Action, Plugin } from "@elizaos/core"
 import { searchBrowserFirstWeb } from "./browser-search.vibe"
 import { createWebSearchEdgePlugin, runWebSearchWith, webSearchEdgeAction } from "./edge.vibe"
 
-export error WebSearchFailed { reason: string }
-
 export const webSearchAction: Action = {
   ...webSearchEdgeAction,
   override: true,
@@ -70,6 +68,8 @@ export {
   searchAuthorizedBrowser,
   searchAuthorizedBrowserEffect,
   searchBrowserFirstWeb,
+  startBrowserFirstSearch,
+  type BrowserFirstSearchRun,
 } from "./browser-search.vibe"
 
 export type {

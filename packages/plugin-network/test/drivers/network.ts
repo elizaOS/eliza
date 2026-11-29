@@ -6,9 +6,6 @@ import { Redacted } from "effect";
 import type { Driver, Options } from "../../gen/network.conformance.ts";
 import type {
   Availability,
-  AvailabilityCue,
-  AvailabilityRequest,
-  AvailabilityWindow,
   Event,
   MemberTurn,
   NetworkAction,
@@ -16,10 +13,11 @@ import type {
   NetworkOperation,
   NetworkOutcome,
 } from "../../gen/network.ts";
-import { createNetworkEdgePlugin, svcVerify } from "../../src/index.vibe";
+import { createNetworkEdgePlugin, isoEpochDay, svcVerify } from "../../src/index.vibe";
 
 interface PausedServiceCall {
   readonly path: "/internal/set-state" | "/internal/relay";
+  readonly payload: Readonly<Record<string, unknown>>;
   readonly respond: PromiseWithResolvers<unknown>;
 }
 
@@ -38,11 +36,18 @@ const STATE_NAME: Readonly<Record<Availability, "open" | "busy" | "traveling" | 
   TravelingAvailability: "traveling",
   PausedAvailability: "paused",
 };
+const AVAILABILITY_FROM_WIRE: Readonly<Record<string, Availability>> = {
+  open: "OpenAvailability",
+  busy: "BusyAvailability",
+  traveling: "TravelingAvailability",
+  paused: "PausedAvailability",
+};
 
 let server: Server | undefined;
 let baseUrl = "";
 let runEpoch = 0;
 const slots = new Map<string, EntitySlot>();
+let activeKeyByRequestId = new Map<string, { readonly epoch: number; readonly key: string }>();
 
 function initialOperation(): NetworkOperation {
   return {
@@ -110,61 +115,11 @@ function sameAction(a: NetworkAction, b: NetworkAction): boolean {
   return false;
 }
 
-function cueSupports(wanted: Availability, cue: AvailabilityCue): boolean {
-  if (wanted === "OpenAvailability") return cue === "OpenCue";
-  if (wanted === "TravelingAvailability") return cue === "TravelCue";
-  return cue === "BusyCue" || cue === "PauseCue";
-}
-
-function exactQuote(req: AvailabilityRequest): boolean {
-  const { bodyUnits, quoteUnits, quoteOffset } = req.words;
-  if (quoteUnits.length === 0 || quoteOffset < 0 || quoteOffset + quoteUnits.length > bodyUnits.length) {
-    return false;
-  }
-  return quoteUnits.every((unit, i) => bodyUnits[quoteOffset + i] === unit);
-}
-
-function computeWindow(req: AvailabilityRequest): AvailabilityWindow {
-  const begins = req.words.statedWindow.begins === -1 ? req.suggested.begins : req.words.statedWindow.begins;
-  const ends = req.words.statedWindow.ends === -1 ? req.suggested.ends : req.words.statedWindow.ends;
-  if (req.requested === "OpenAvailability") return { begins: -1, ends: -1 };
-  return { begins: begins === req.today ? -1 : begins, ends };
-}
-
-function requestValid(req: AvailabilityRequest): boolean {
-  const begins = req.words.statedWindow.begins === -1 ? req.suggested.begins : req.words.statedWindow.begins;
-  const ends = req.words.statedWindow.ends === -1 ? req.suggested.ends : req.words.statedWindow.ends;
-  return (
-    req.today >= 0
-    && exactQuote(req)
-    && cueSupports(req.requested, req.words.cue)
-    && (begins === -1 || begins >= req.today)
-    && (ends === -1 || ends >= req.today)
-    && (begins <= req.today || ends === -1 || begins < ends)
-  );
-}
-
-function receiptValid(operation: NetworkAction, result: NetworkOutcome): boolean {
-  if (operation.tag === "SetAvailability") {
-    if (result.tag === "AvailabilityCommitted") return result.eventId !== "";
-    return result.tag === "AvailabilityUnchanged";
-  }
-  if (result.tag === "RelayDelivered") return result.deliveryRequestId !== "";
-  return (
-    result.tag === "RelayHeld"
-    || result.tag === "RelayBlocked"
-    || result.tag === "RelayNotRequested"
-    || result.tag === "RelayUnconfirmed"
-  );
-}
-
 function writeJson(res: ServerResponse, status: number, body: unknown): void {
   if (res.writableEnded || res.destroyed) return;
   res.writeHead(status, { "content-type": "application/json", connection: "close" });
   res.end(JSON.stringify(body));
 }
-
-let activeKeyByRequestId = new Map<string, { readonly epoch: number; readonly key: string }>();
 
 async function ensureServer(): Promise<string> {
   if (server) return baseUrl;
@@ -190,9 +145,12 @@ async function ensureServer(): Promise<string> {
           writeJson(res, 404, { error: "unknown request" });
           return;
         }
+        const parsed: unknown = body.length > 0 ? JSON.parse(body) : {};
+        const payload: Readonly<Record<string, unknown>> =
+          typeof parsed === "object" && parsed !== null ? (parsed as Readonly<Record<string, unknown>>) : {};
         const slot = slotOf(entry.key);
         const respond = Promise.withResolvers<unknown>();
-        const paused: PausedServiceCall = { path: url, respond };
+        const paused: PausedServiceCall = { path: url, payload, respond };
         slot.paused = paused;
         const waiter = slot.nextPaused;
         slot.nextPaused = undefined;
@@ -251,6 +209,42 @@ function isoDateOrUndefined(epochDay: number): string | undefined {
   return epochDay < 0 ? undefined : new Date(epochDay * 86_400_000).toISOString().slice(0, 10);
 }
 
+function operationFromSetStateWire(payload: Readonly<Record<string, unknown>>): NetworkAction {
+  const rawState = typeof payload.state === "string" ? payload.state : "";
+  const availability = AVAILABILITY_FROM_WIRE[rawState];
+  if (availability === undefined) {
+    throw new Error(`unexpected wire availability state: ${rawState}`);
+  }
+  const from = typeof payload.from === "string" ? isoEpochDay(payload.from.slice(0, 10)) : -1;
+  const until = typeof payload.until === "string" ? isoEpochDay(payload.until.slice(0, 10)) : -1;
+  return { tag: "SetAvailability", availability, window: { begins: from, ends: until } };
+}
+
+async function awaitPausedDispatch(
+  slot: EntitySlot,
+  run: Promise<ActionResult | undefined>,
+  waitPaused: PromiseWithResolvers<PausedServiceCall>,
+): Promise<PausedServiceCall | undefined> {
+  void run.catch(() => undefined);
+  slot.pendingAction = run;
+  const reached = await Promise.race([
+    waitPaused.promise.then((p) => ({ ok: true as const, paused: p })),
+    run.then(() => ({ ok: false as const }), () => ({ ok: false as const })),
+  ]);
+  if (!reached.ok) {
+    slot.nextPaused = undefined;
+    slot.pendingAction = undefined;
+    return undefined;
+  }
+  return reached.paused;
+}
+
+function recordDispatched(slot: EntitySlot, turn: MemberTurn, operation: NetworkAction): "accepted" {
+  slot.state = { ...slot.state, operation, phase: "NetworkAwaitingReceipt" };
+  slot.lastOut = [{ tag: "SendNetworkRequest", turn: structuredClone(turn), operation: structuredClone(operation) }];
+  return "accepted";
+}
+
 export const driver: Driver & AsyncDisposable = {
   async reset() {
     runEpoch += 1;
@@ -282,26 +276,16 @@ export const driver: Driver & AsyncDisposable = {
     }
 
     if (event.type === "setNetworkAvailability") {
+      if (by !== "NetworkHost" || slot.state.phase !== "NetworkReady") return "refused";
       const req = event.availabilityRequest;
-      if (
-        by !== "NetworkHost"
-        || slot.state.phase !== "NetworkReady"
-        || !sameNumbers(req.words.bodyUnits, slot.state.turn.messageUnits)
-        || !requestValid(req)
-      ) {
-        return "refused";
-      }
       const turn = slot.state.turn;
-      const effective: Availability =
-        req.requested === "PausedAvailability" && req.words.cue === "BusyCue"
-          ? "BusyAvailability"
-          : req.requested;
-      const window = computeWindow(req);
-      const operation: NetworkAction = { tag: "SetAvailability", availability: effective, window };
+      if (!sameNumbers(req.words.bodyUnits, turn.messageUnits)) return "refused";
 
       const text = decodeUnits(turn.messageUnits);
       const idempotencyKey = `state:${turn.memberId}:${turn.messageId}`;
       activeKeyByRequestId.set(idempotencyKey, { epoch: runEpoch, key });
+      const effectiveBegins = req.words.statedWindow.begins >= 0 ? req.words.statedWindow.begins : req.suggested.begins;
+      const effectiveEnds = req.words.statedWindow.ends >= 0 ? req.words.statedWindow.ends : req.suggested.ends;
       const plugin = createNetworkEdgePlugin({
         service: { baseUrl: root, secret: Redacted.make(SECRET) },
         authority: {
@@ -311,6 +295,7 @@ export const driver: Driver & AsyncDisposable = {
           timeZone: "UTC",
           singlePlayer: false,
         },
+        now: () => new Date(req.today * 86_400_000),
       });
       const setStateAction = plugin.actions?.find((a) => a.name === "SET_STATE");
       if (!setStateAction) throw new Error("SET_STATE action missing");
@@ -323,39 +308,21 @@ export const driver: Driver & AsyncDisposable = {
         {} as State,
         {
           parameters: {
-            state: STATE_NAME[effective],
+            state: STATE_NAME[req.requested],
             evidence: decodeUnits(req.words.quoteUnits),
-            ...(isoDateOrUndefined(window.begins) !== undefined ? { from: isoDateOrUndefined(window.begins) } : {}),
-            ...(isoDateOrUndefined(window.ends) !== undefined ? { until: isoDateOrUndefined(window.ends) } : {}),
+            ...(isoDateOrUndefined(effectiveBegins) !== undefined ? { from: isoDateOrUndefined(effectiveBegins) } : {}),
+            ...(isoDateOrUndefined(effectiveEnds) !== undefined ? { until: isoDateOrUndefined(effectiveEnds) } : {}),
           },
         },
       );
-      void run.catch(() => undefined);
-      slot.pendingAction = run;
-      const paused = await Promise.race([
-        waitPaused.promise.then((p) => ({ ok: true as const, paused: p })),
-        run.then(() => ({ ok: false as const }), () => ({ ok: false as const })),
-      ]);
-      if (!paused.ok) {
-        slot.nextPaused = undefined;
-        slot.pendingAction = undefined;
-      }
-      slot.state = { ...slot.state, operation, phase: "NetworkAwaitingReceipt" };
-      slot.lastOut = [{ tag: "SendNetworkRequest", turn: structuredClone(turn), operation: structuredClone(operation) }];
-      return "accepted";
+      const pausedCall = await awaitPausedDispatch(slot, run, waitPaused);
+      if (!pausedCall) return "refused";
+      return recordDispatched(slot, turn, operationFromSetStateWire(pausedCall.payload));
     }
 
     if (event.type === "relayNetwork") {
+      if (by !== "NetworkHost" || slot.state.phase !== "NetworkReady") return "refused";
       const turn = slot.state.turn;
-      if (
-        by !== "NetworkHost"
-        || slot.state.phase !== "NetworkReady"
-        || turn.messageUnits.length === 0
-        || turn.messageUnits.length > 2000
-        || (event.itemId !== "" && !turn.activeItemIds.includes(event.itemId))
-      ) {
-        return "refused";
-      }
       const text = decodeUnits(turn.messageUnits);
       activeKeyByRequestId.set(turn.messageId, { epoch: runEpoch, key });
       const plugin = createNetworkEdgePlugin({
@@ -379,21 +346,14 @@ export const driver: Driver & AsyncDisposable = {
         {} as State,
         { parameters: event.itemId === "" ? {} : { itemId: event.itemId } },
       );
-      void run.catch(() => undefined);
-      slot.pendingAction = run;
-      const reached = await Promise.race([
-        waitPaused.promise.then((p) => ({ ok: true as const, paused: p })),
-        run.then(() => ({ ok: false as const }), () => ({ ok: false as const })),
-      ]);
-      if (!reached.ok) throw new Error("RELAY action did not dispatch signed HTTP request");
-      const operation: NetworkAction = {
+      const pausedCall = await awaitPausedDispatch(slot, run, waitPaused);
+      if (!pausedCall) return "refused";
+      const wireItemId = typeof pausedCall.payload.itemId === "string" ? pausedCall.payload.itemId : "";
+      return recordDispatched(slot, turn, {
         tag: "RelayToActiveItem",
-        itemId: event.itemId,
+        itemId: wireItemId,
         messageUnits: [...turn.messageUnits],
-      };
-      slot.state = { ...slot.state, operation, phase: "NetworkAwaitingReceipt" };
-      slot.lastOut = [{ tag: "SendNetworkRequest", turn: structuredClone(turn), operation: structuredClone(operation) }];
-      return "accepted";
+      });
     }
 
     if (event.type === "observeNetworkAction") {
@@ -402,24 +362,34 @@ export const driver: Driver & AsyncDisposable = {
         || slot.state.phase !== "NetworkAwaitingReceipt"
         || !sameTurn(slot.state.turn, event.turn)
         || !sameAction(slot.state.operation, event.operation)
-        || !receiptValid(event.operation, event.result)
+        || !slot.paused
+        || !slot.pendingAction
       ) {
         return "refused";
       }
+      const resultMatchesOp = event.operation.tag === "SetAvailability"
+        ? (event.result.tag === "AvailabilityCommitted" && event.result.eventId !== "")
+          || event.result.tag === "AvailabilityUnchanged"
+        : (event.result.tag === "RelayDelivered" && event.result.deliveryRequestId !== "")
+          || event.result.tag === "RelayHeld"
+          || event.result.tag === "RelayBlocked"
+          || event.result.tag === "RelayNotRequested"
+          || event.result.tag === "RelayUnconfirmed";
+      if (!resultMatchesOp) return "refused";
       const paused = slot.paused;
       const pending = slot.pendingAction;
       slot.paused = undefined;
       slot.pendingAction = undefined;
-      if (paused) {
-        paused.respond.resolve(outcomeToWire(event.operation, event.result));
-      }
-      if (pending) {
-        const res = await pending;
-        if (event.operation.tag === "RelayToActiveItem" && res !== undefined) {
-          const expectedSuccess = event.result.tag === "RelayDelivered";
-          if (res.success !== expectedSuccess) {
-            throw new Error(`RELAY result mismatch: expected success=${String(expectedSuccess)}, got ${String(res.success)}`);
-          }
+      paused.respond.resolve(outcomeToWire(event.operation, event.result));
+      const res = await pending;
+      if (event.operation.tag === "SetAvailability") {
+        if (!res?.success) {
+          throw new Error("SET_STATE failed on valid receipt");
+        }
+      } else if (res !== undefined) {
+        const expectedSuccess = event.result.tag === "RelayDelivered";
+        if (res.success !== expectedSuccess) {
+          throw new Error(`RELAY result mismatch: expected success=${String(expectedSuccess)}, got ${String(res.success)}`);
         }
       }
       slot.state = { ...slot.state, phase: "NetworkComplete", result: structuredClone(event.result) };
@@ -451,4 +421,4 @@ export const driver: Driver & AsyncDisposable = {
   },
 };
 
-export const options: Options = { keys: ["a", "b"], walks: 20, steps: 20 };
+export const options: Options = { keys: ["a", "b"], steps: 20 };

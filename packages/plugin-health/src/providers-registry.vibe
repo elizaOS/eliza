@@ -228,6 +228,8 @@ module node {
         ...headers,
       },
       body: form.toString(),
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
     })
     return readJsonResponse(res)
   }
@@ -249,22 +251,42 @@ module node {
     return work
   }
 
-  export async function fetchProviderJson(
+  export async function fetchProviderValue(
     url: string,
     accessToken: string,
-  ): Promise<{ readonly status: number; readonly json: Record<string, unknown> | undefined }> {
+    options: { readonly method?: "GET" | "POST"; readonly form?: Readonly<Record<string, string>> } = {},
+  ): Promise<{ readonly status: number; readonly data: unknown }> {
+    const method = options.method ?? "GET"
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${accessToken}`,
+      accept: "application/json",
+    }
+    let body: string | undefined
+    if (options.form) {
+      const form = new URLSearchParams()
+      for (const [k, v] of Object.entries(options.form)) {
+        form.set(k, v)
+      }
+      body = form.toString()
+      headers["content-type"] = "application/x-www-form-urlencoded"
+    }
     const res = await fetch(url, {
-      method: "GET",
-      headers: {
-        authorization: `Bearer ${accessToken}`,
-        accept: "application/json",
-      },
+      method,
+      headers,
+      body,
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
     })
-    return readJsonResponse(res)
+    const text = await res.text()
+    try {
+      return { status: res.status, data: text.trim().length > 0 ? (JSON.parse(text) as unknown) : {} }
+    } catch {
+      return { status: res.status, data: undefined }
+    }
   }
 }
 
-import { basicAuthHeader, buildAuthorizeUrl, fetchProviderJson, postOAuthForm, postOAuthFormCoalesced } from node
+import { basicAuthHeader, buildAuthorizeUrl, fetchProviderValue, postOAuthForm, postOAuthFormCoalesced } from node
 
 function dateKeyOf(iso: string): string {
   return iso.slice(0, 10)
@@ -369,6 +391,303 @@ export function normalizeProviderSyncPayload(
   }
 
   return { samples, sleepEpisodes, workouts }
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+}
+
+function asRecordList(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value)) return []
+  const out: Record<string, unknown>[] = []
+  for (const item of value) {
+    const rec = asRecord(item)
+    if (rec !== undefined) out.push(rec)
+  }
+  return out
+}
+
+function pushSample(
+  out: HealthMetricSample[],
+  args: {
+    readonly id: string
+    readonly ownerId: string
+    readonly provider: HealthConnectorKind
+    readonly metric: HealthMetricSample["metric"]
+    readonly value: number | undefined
+    readonly unit: string
+    readonly recordedAt: string
+  },
+): void {
+  if (args.value === undefined || !Number.isFinite(args.value)) return
+  out.push({
+    id: args.id,
+    ownerId: args.ownerId,
+    provider: args.provider,
+    metric: args.metric,
+    value: args.value,
+    unit: args.unit,
+    recordedAt: args.recordedAt,
+    dateKey: dateKeyOf(args.recordedAt),
+  })
+}
+
+export interface ProviderSyncRangeOptions {
+  readonly startDate?: string
+  readonly endDate?: string
+  readonly endpointPath?: string
+}
+
+function resolveDateRange(options?: ProviderSyncRangeOptions): { readonly startDate: string; readonly endDate: string } {
+  const today = new Date().toISOString().slice(0, 10)
+  const endDate = options?.endDate ?? today
+  const startDate = options?.startDate ?? endDate
+  return { startDate, endDate }
+}
+
+function normalizeOuraPayloads(
+  ownerId: string,
+  parts: {
+    readonly dailyActivity: readonly Record<string, unknown>[]
+    readonly dailyReadiness: readonly Record<string, unknown>[]
+    readonly sleep: readonly Record<string, unknown>[]
+    readonly workouts: readonly Record<string, unknown>[]
+  },
+): NormalizedProviderPayload {
+  const samples: HealthMetricSample[] = []
+  const sleepEpisodes: HealthSleepEpisode[] = []
+  const workouts: HealthWorkout[] = []
+
+  for (const day of parts.dailyActivity) {
+    const date = asString(day.day)
+    if (!date) continue
+    const at = `${date}T12:00:00.000Z`
+    const id = asString(day.id) ?? date
+    pushSample(samples, { id: `oura-${id}-steps`, ownerId, provider: "oura", metric: "steps", value: asNumber(day.steps), unit: "steps", recordedAt: at })
+    pushSample(samples, { id: `oura-${id}-calories`, ownerId, provider: "oura", metric: "calories", value: asNumber(day.total_calories) ?? asNumber(day.active_calories), unit: "kcal", recordedAt: at })
+    pushSample(samples, { id: `oura-${id}-distance`, ownerId, provider: "oura", metric: "distance_meters", value: asNumber(day.equivalent_walking_distance), unit: "m", recordedAt: at })
+  }
+  for (const readiness of parts.dailyReadiness) {
+    const date = asString(readiness.day)
+    if (!date) continue
+    const id = asString(readiness.id) ?? date
+    pushSample(samples, { id: `oura-${id}-readiness`, ownerId, provider: "oura", metric: "readiness_score", value: asNumber(readiness.score), unit: "score", recordedAt: `${date}T07:00:00.000Z` })
+  }
+  for (const entry of parts.sleep) {
+    const startAt = asString(entry.bedtime_start)
+    const endAt = asString(entry.bedtime_end)
+    if (!startAt || !endAt) continue
+    const startMs = Date.parse(startAt)
+    const endMs = Date.parse(endAt)
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) continue
+    const id = asString(entry.id) ?? `oura-sleep-${startAt}`
+    const totalSec = asNumber(entry.total_sleep_duration) ?? Math.round((endMs - startMs) / 1000)
+    const durationMinutes = Math.round(totalSec / 60)
+    sleepEpisodes.push({
+      id,
+      ownerId,
+      provider: "oura",
+      startAt,
+      endAt,
+      cycleType: asString(entry.type) === "long_sleep" ? "main" : "nap",
+      durationMinutes,
+      efficiencyPct: asNumber(entry.efficiency) ?? null,
+      stages: [],
+    })
+    pushSample(samples, { id: `oura-${id}-sleep_hours`, ownerId, provider: "oura", metric: "sleep_hours", value: Math.round((totalSec / 3600) * 100) / 100, unit: "hours", recordedAt: endAt })
+    pushSample(samples, { id: `oura-${id}-hr`, ownerId, provider: "oura", metric: "heart_rate", value: asNumber(entry.average_heart_rate), unit: "bpm", recordedAt: endAt })
+    pushSample(samples, { id: `oura-${id}-hrv`, ownerId, provider: "oura", metric: "hrv_ms", value: asNumber(entry.average_hrv), unit: "ms", recordedAt: endAt })
+  }
+  for (const w of parts.workouts) {
+    const startAt = asString(w.start_datetime)
+    const endAt = asString(w.end_datetime)
+    if (!startAt || !endAt) continue
+    const startMs = Date.parse(startAt)
+    const endMs = Date.parse(endAt)
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) continue
+    workouts.push({
+      id: asString(w.id) ?? `oura-workout-${startAt}`,
+      ownerId,
+      provider: "oura",
+      sport: asString(w.activity) ?? "workout",
+      startAt,
+      endAt,
+      durationSeconds: Math.round((endMs - startMs) / 1000),
+      distanceMeters: asNumber(w.distance) ?? null,
+      calories: asNumber(w.calories) ?? null,
+    })
+  }
+  return { samples, sleepEpisodes, workouts }
+}
+
+function normalizeFitbitPayloads(
+  ownerId: string,
+  date: string,
+  parts: {
+    readonly activity: Record<string, unknown>
+    readonly sleep: Record<string, unknown>
+    readonly heart: Record<string, unknown>
+    readonly weight: Record<string, unknown>
+  },
+): NormalizedProviderPayload {
+  const samples: HealthMetricSample[] = []
+  const sleepEpisodes: HealthSleepEpisode[] = []
+  const dayAt = `${date}T12:00:00.000Z`
+  const summary = asRecord(parts.activity.summary) ?? {}
+  const distances = asRecordList(summary.distances)
+  const totalRow = distances.find((row) => asString(row.activity) === "total")
+  const totalKm = totalRow
+    ? (asNumber(totalRow.distance) ?? 0)
+    : distances.reduce((max, row) => Math.max(max, asNumber(row.distance) ?? 0), 0)
+  pushSample(samples, { id: `fitbit-${date}-steps`, ownerId, provider: "fitbit", metric: "steps", value: asNumber(summary.steps), unit: "steps", recordedAt: dayAt })
+  const activeMin = (asNumber(summary.fairlyActiveMinutes) ?? 0) + (asNumber(summary.veryActiveMinutes) ?? 0)
+  if (activeMin > 0) {
+    pushSample(samples, { id: `fitbit-${date}-active`, ownerId, provider: "fitbit", metric: "active_minutes", value: activeMin, unit: "min", recordedAt: dayAt })
+  }
+  pushSample(samples, { id: `fitbit-${date}-calories`, ownerId, provider: "fitbit", metric: "calories", value: asNumber(summary.caloriesOut), unit: "kcal", recordedAt: dayAt })
+  if (totalKm > 0) {
+    pushSample(samples, { id: `fitbit-${date}-distance`, ownerId, provider: "fitbit", metric: "distance_meters", value: Math.round(totalKm * 1000), unit: "m", recordedAt: dayAt })
+  }
+  for (const heartEntry of asRecordList(parts.heart["activities-heart"])) {
+    const val = asRecord(heartEntry.value)
+    pushSample(samples, { id: `fitbit-${date}-rhr`, ownerId, provider: "fitbit", metric: "heart_rate", value: asNumber(val?.restingHeartRate), unit: "bpm", recordedAt: dayAt })
+  }
+  for (const log of asRecordList(parts.sleep.sleep)) {
+    const startRaw = asString(log.startTime)
+    const endRaw = asString(log.endTime)
+    if (!startRaw || !endRaw) continue
+    const startMs = Date.parse(startRaw)
+    const endMs = Date.parse(endRaw)
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) continue
+    const startAt = new Date(startMs).toISOString()
+    const endAt = new Date(endMs).toISOString()
+    const durationMinutes = Math.round((asNumber(log.minutesAsleep) ?? (endMs - startMs) / 60_000))
+    const logId = asString(log.logId) ?? `fitbit-sleep-${startAt}`
+    sleepEpisodes.push({
+      id: logId,
+      ownerId,
+      provider: "fitbit",
+      startAt,
+      endAt,
+      cycleType: log.isMainSleep === false ? "nap" : "main",
+      durationMinutes,
+      efficiencyPct: asNumber(log.efficiency) ?? null,
+      stages: [],
+    })
+    pushSample(samples, { id: `fitbit-${logId}-sleep_hours`, ownerId, provider: "fitbit", metric: "sleep_hours", value: Math.round((durationMinutes / 60) * 100) / 100, unit: "hours", recordedAt: endAt })
+  }
+  for (const w of asRecordList(parts.weight.weight)) {
+    const rawWeight = asNumber(w.weight)
+    if (rawWeight === undefined) continue
+    const unitRaw = asString(w.weightUnit)?.toLowerCase()
+    const weightKg = unitRaw === "lb" || unitRaw === "lbs" || unitRaw === "en_us"
+      ? Math.round(rawWeight * 0.45359237 * 100) / 100
+      : rawWeight
+    const logDate = asString(w.date) ?? date
+    const logTime = asString(w.time) ?? "12:00:00"
+    const recordedAt = `${logDate}T${logTime}.000Z`
+    pushSample(samples, { id: asString(w.logId) ?? `fitbit-${logDate}-weight`, ownerId, provider: "fitbit", metric: "weight_kg", value: weightKg, unit: "kg", recordedAt })
+  }
+  return { samples, sleepEpisodes, workouts: [] }
+}
+
+function normalizeStravaActivities(ownerId: string, activities: readonly Record<string, unknown>[]): NormalizedProviderPayload {
+  const samples: HealthMetricSample[] = []
+  const workouts: HealthWorkout[] = []
+  for (const act of activities) {
+    const id = asString(act.id) ?? (typeof act.id === "number" ? String(act.id) : undefined)
+    const startAt = asString(act.start_date)
+    if (!id || !startAt) continue
+    const startMs = Date.parse(startAt)
+    const durationSeconds = Math.trunc(asNumber(act.moving_time) ?? asNumber(act.elapsed_time) ?? 0)
+    if (!Number.isFinite(startMs) || durationSeconds <= 0) continue
+    const endAt = new Date(startMs + durationSeconds * 1000).toISOString()
+    const distanceMeters = asNumber(act.distance) ?? null
+    const calories = asNumber(act.calories) ?? null
+    workouts.push({
+      id: `strava-${id}`,
+      ownerId,
+      provider: "strava",
+      sport: asString(act.sport_type) ?? asString(act.type) ?? "workout",
+      startAt,
+      endAt,
+      durationSeconds,
+      distanceMeters,
+      calories,
+    })
+    pushSample(samples, { id: `strava-${id}-active`, ownerId, provider: "strava", metric: "active_minutes", value: Math.round((durationSeconds / 60) * 100) / 100, unit: "min", recordedAt: endAt })
+    pushSample(samples, { id: `strava-${id}-distance`, ownerId, provider: "strava", metric: "distance_meters", value: distanceMeters ?? undefined, unit: "m", recordedAt: endAt })
+    pushSample(samples, { id: `strava-${id}-calories`, ownerId, provider: "strava", metric: "calories", value: calories ?? undefined, unit: "kcal", recordedAt: endAt })
+    pushSample(samples, { id: `strava-${id}-hr`, ownerId, provider: "strava", metric: "heart_rate", value: asNumber(act.average_heartrate), unit: "bpm", recordedAt: endAt })
+  }
+  return { samples, sleepEpisodes: [], workouts }
+}
+
+function normalizeWithingsPayloads(
+  ownerId: string,
+  parts: {
+    readonly activities: readonly Record<string, unknown>[]
+    readonly sleepSeries: readonly Record<string, unknown>[]
+    readonly measureGrps: readonly Record<string, unknown>[]
+  },
+): NormalizedProviderPayload {
+  const samples: HealthMetricSample[] = []
+  const sleepEpisodes: HealthSleepEpisode[] = []
+  for (const act of parts.activities) {
+    const date = asString(act.date)
+    if (!date) continue
+    const at = `${date}T12:00:00.000Z`
+    pushSample(samples, { id: `withings-${date}-steps`, ownerId, provider: "withings", metric: "steps", value: asNumber(act.steps), unit: "steps", recordedAt: at })
+    const activeSec = asNumber(act.active)
+    if (activeSec !== undefined) {
+      pushSample(samples, { id: `withings-${date}-active`, ownerId, provider: "withings", metric: "active_minutes", value: Math.round((activeSec / 60) * 100) / 100, unit: "min", recordedAt: at })
+    }
+    pushSample(samples, { id: `withings-${date}-calories`, ownerId, provider: "withings", metric: "calories", value: asNumber(act.totalcalories) ?? asNumber(act.calories), unit: "kcal", recordedAt: at })
+    pushSample(samples, { id: `withings-${date}-distance`, ownerId, provider: "withings", metric: "distance_meters", value: asNumber(act.distance), unit: "m", recordedAt: at })
+  }
+  for (const s of parts.sleepSeries) {
+    const startSec = asNumber(s.startdate)
+    const endSec = asNumber(s.enddate)
+    if (startSec === undefined || endSec === undefined || endSec <= startSec) continue
+    const startAt = new Date(startSec * 1000).toISOString()
+    const endAt = new Date(endSec * 1000).toISOString()
+    const data = asRecord(s.data) ?? {}
+    const durationMinutes = Math.round((asNumber(data.total_sleep_time) ?? (endSec - startSec)) / 60)
+    const id = `withings-sleep-${startSec}`
+    sleepEpisodes.push({
+      id,
+      ownerId,
+      provider: "withings",
+      startAt,
+      endAt,
+      cycleType: "main",
+      durationMinutes,
+      efficiencyPct: asNumber(data.sleep_efficiency) ?? null,
+      stages: [],
+    })
+    pushSample(samples, { id: `${id}-sleep_hours`, ownerId, provider: "withings", metric: "sleep_hours", value: Math.round((durationMinutes / 60) * 100) / 100, unit: "hours", recordedAt: endAt })
+  }
+  for (const grp of parts.measureGrps) {
+    const grpId = asString(grp.grpid) ?? (typeof grp.grpid === "number" ? String(grp.grpid) : "grp")
+    const dateSec = asNumber(grp.date)
+    if (dateSec === undefined) continue
+    const at = new Date(dateSec * 1000).toISOString()
+    for (const m of asRecordList(grp.measures)) {
+      const mType = asNumber(m.type)
+      const val = asNumber(m.value)
+      const unitPow = asNumber(m.unit)
+      if (mType === undefined || val === undefined || unitPow === undefined) continue
+      const scaled = Math.round(val * 10 ** unitPow * 100) / 100
+      if (mType === 1) pushSample(samples, { id: `withings-${grpId}-weight`, ownerId, provider: "withings", metric: "weight_kg", value: scaled, unit: "kg", recordedAt: at })
+      if (mType === 9) pushSample(samples, { id: `withings-${grpId}-bp_dia`, ownerId, provider: "withings", metric: "blood_pressure_diastolic", value: scaled, unit: "mmHg", recordedAt: at })
+      if (mType === 10) pushSample(samples, { id: `withings-${grpId}-bp_sys`, ownerId, provider: "withings", metric: "blood_pressure_systolic", value: scaled, unit: "mmHg", recordedAt: at })
+      if (mType === 11) pushSample(samples, { id: `withings-${grpId}-hr`, ownerId, provider: "withings", metric: "heart_rate", value: scaled, unit: "bpm", recordedAt: at })
+      if (mType === 54) pushSample(samples, { id: `withings-${grpId}-spo2`, ownerId, provider: "withings", metric: "spo2_pct", value: scaled, unit: "%", recordedAt: at })
+    }
+  }
+  return { samples, sleepEpisodes, workouts: [] }
 }
 
 export class HealthOAuthManager {
@@ -542,20 +861,92 @@ export class HealthOAuthManager {
     return updated
   }
 
-  effect fetchProviderSummary(ownerId: string, provider: HealthOAuthProvider, endpointPath = "/summary"): NormalizedProviderPayload!HealthOAuthError {
+  effect fetchProviderSummary(
+    ownerId: string,
+    provider: HealthOAuthProvider,
+    options?: string | ProviderSyncRangeOptions,
+  ): NormalizedProviderPayload!HealthOAuthError {
     const token = this.getToken(ownerId, provider)
     const spec = getHealthProviderSpec(provider)
     if (token === undefined || spec === undefined) {
       throw new HealthOAuthError({ status: 401, message: `Connector ${provider} is not authorized` })
     }
-    const url = `${spec.apiBaseUrl.replace(/\/+$/u, "")}${endpointPath.startsWith("/") ? endpointPath : `/${endpointPath}`}`
-    const response = try tryPromise({
-      try: () => fetchProviderJson(url, token.accessToken),
-      catch: () => new HealthOAuthError({ status: 502, message: `Failed to fetch health data from ${provider}` }),
-    })
-    if (response.status < 200 || response.status >= 300 || response.json === undefined) {
-      throw new HealthOAuthError({ status: response.status || 502, message: `Provider ${provider} returned status ${response.status}` })
+    const base = spec.apiBaseUrl.replace(/\/+$/u, "")
+    const normalizedOpts: ProviderSyncRangeOptions =
+      typeof options === "string" ? { endpointPath: options } : (options ?? {})
+
+    const fetchJson = effect (
+      path: string,
+      reqOpts?: { readonly method?: "GET" | "POST"; readonly form?: Readonly<Record<string, string>> },
+    ): unknown!HealthOAuthError => {
+      const url = `${base}${path.startsWith("/") ? path : `/${path}`}`
+      const res = try tryPromise({
+        try: () => fetchProviderValue(url, token.accessToken, reqOpts),
+        catch: () => new HealthOAuthError({ status: 502, message: `Failed to fetch health data from ${provider}` }),
+      })
+      if (res.status < 200 || res.status >= 300 || res.data === undefined) {
+        throw new HealthOAuthError({ status: res.status || 502, message: `Provider ${provider} returned status ${res.status}` })
+      }
+      return res.data
     }
-    return normalizeProviderSyncPayload(ownerId, provider, response.json)
+
+    if (normalizedOpts.endpointPath) {
+      const data = try fetchJson(normalizedOpts.endpointPath)
+      const rec = asRecord(data)
+      if (!rec) {
+        throw new HealthOAuthError({ status: 502, message: `Provider ${provider} returned a non-object response` })
+      }
+      return normalizeProviderSyncPayload(ownerId, provider, rec)
+    }
+
+    const { startDate, endDate } = resolveDateRange(normalizedOpts)
+    if (provider === "oura") {
+      const qs = `start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}`
+      const activityJson = asRecord(try fetchJson(`/v2/usercollection/daily_activity?${qs}`)) ?? {}
+      const readinessJson = asRecord(try fetchJson(`/v2/usercollection/daily_readiness?${qs}`)) ?? {}
+      const sleepJson = asRecord(try fetchJson(`/v2/usercollection/sleep?${qs}`)) ?? {}
+      const workoutJson = asRecord(try fetchJson(`/v2/usercollection/workout?${qs}`)) ?? {}
+      return normalizeOuraPayloads(ownerId, {
+        dailyActivity: asRecordList(activityJson.data),
+        dailyReadiness: asRecordList(readinessJson.data),
+        sleep: asRecordList(sleepJson.data),
+        workouts: asRecordList(workoutJson.data),
+      })
+    }
+    if (provider === "fitbit") {
+      const d = encodeURIComponent(endDate)
+      const activity = asRecord(try fetchJson(`/1/user/-/activities/date/${d}.json`)) ?? {}
+      const sleep = asRecord(try fetchJson(`/1.2/user/-/sleep/date/${d}.json`)) ?? {}
+      const heart = asRecord(try fetchJson(`/1/user/-/activities/heart/date/${d}/1d.json`)) ?? {}
+      const weight = asRecord(try fetchJson(`/1/user/-/body/log/weight/date/${d}.json`)) ?? {}
+      return normalizeFitbitPayloads(ownerId, endDate, { activity, sleep, heart, weight })
+    }
+    if (provider === "strava") {
+      const after = Math.floor(Date.parse(`${startDate}T00:00:00.000Z`) / 1000) - 50401
+      const before = Math.floor(Date.parse(`${endDate}T23:59:59.999Z`) / 1000) + 50401
+      const raw = try fetchJson(`/athlete/activities?after=${after}&before=${before}&page=1&per_page=200`)
+      return normalizeStravaActivities(ownerId, asRecordList(raw))
+    }
+    const startYmd = startDate.replace(/-/g, "")
+    const endYmd = endDate.replace(/-/g, "")
+    const startUnix = String(Math.floor(Date.parse(`${startDate}T00:00:00.000Z`) / 1000))
+    const endUnix = String(Math.floor(Date.parse(`${endDate}T23:59:59.999Z`) / 1000))
+    const actRes = asRecord(try fetchJson("/v2/measure", {
+      method: "POST",
+      form: { action: "getactivity", startdateymd: startYmd, enddateymd: endYmd },
+    })) ?? {}
+    const sleepRes = asRecord(try fetchJson("/v2/sleep", {
+      method: "POST",
+      form: { action: "getsummary", startdateymd: startYmd, enddateymd: endYmd },
+    })) ?? {}
+    const measRes = asRecord(try fetchJson("/measure", {
+      method: "POST",
+      form: { action: "getmeas", startdate: startUnix, enddate: endUnix, meastype: "1,9,10,11,54" },
+    })) ?? {}
+    return normalizeWithingsPayloads(ownerId, {
+      activities: asRecordList(asRecord(actRes.body)?.activities),
+      sleepSeries: asRecordList(asRecord(sleepRes.body)?.series),
+      measureGrps: asRecordList(asRecord(measRes.body)?.measuregrps),
+    })
   }
 }

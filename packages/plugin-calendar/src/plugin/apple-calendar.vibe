@@ -1,0 +1,285 @@
+// spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"
+import { CalendarWriteNotAccepted, CalendarWriteUnconfirmed } from "@elizaos/plugin-calendar-client"
+import type {
+  CalendarAttendee,
+  CalendarEvent,
+  CalendarEventFields,
+  CalendarRecurrence,
+  CalendarSourceKey,
+  CalendarSummary,
+  CalendarWriteScope,
+} from "@elizaos/plugin-calendar-client"
+import { CalendarSourceUnavailable, type CalendarAccount, type CalendarProviderPort } from "./providers.vibe"
+
+export const APPLE_CALENDAR_PROVIDER = "apple_calendar" as const
+export const APPLE_CALENDAR_GRANT_ID = "apple-calendar"
+export const APPLE_CALENDAR_ACCOUNT_LABEL = "Apple Calendar"
+
+export interface NativeAppleRecurrenceRule {
+  readonly frequency?: string
+  readonly interval?: number
+  readonly occurrenceCount?: number | null
+  readonly endDate?: string | null
+}
+
+export interface NativeAppleCalendarSummary {
+  readonly calendarId?: string
+  readonly summary?: string
+  readonly description?: string | null
+  readonly primary?: boolean
+  readonly accessRole?: string
+  readonly timeZone?: string | null
+  readonly selected?: boolean
+}
+
+export interface NativeAppleCalendarEvent {
+  readonly id?: string
+  readonly externalId?: string
+  readonly calendarId?: string
+  readonly calendarSummary?: string
+  readonly title?: string
+  readonly description?: string
+  readonly location?: string
+  readonly status?: string
+  readonly availability?: "not_supported" | "busy" | "free" | "tentative" | "unavailable" | "unknown"
+  readonly startAt?: string
+  readonly endAt?: string
+  readonly isAllDay?: boolean
+  readonly timezone?: string | null
+  readonly htmlLink?: string | null
+  readonly conferenceLink?: string | null
+  readonly organizer?: Readonly<Record<string, unknown>> | null
+  readonly attendees?: readonly Partial<CalendarAttendee>[]
+  readonly iCalUID?: string | null
+  readonly originalStartAt?: string | null
+  readonly lastModifiedAt?: string | null
+  readonly recurrenceRules?: readonly NativeAppleRecurrenceRule[]
+}
+
+export type NativeApplePermissionStatus = "granted" | "write_only" | "denied" | "prompt" | "restricted"
+
+export interface AppleCalendarBridge {
+  permissionStatus(): Promise<NativeApplePermissionStatus>
+  listCalendars(): Promise<readonly NativeAppleCalendarSummary[]>
+  listEvents(input: { readonly calendarId: string; readonly timeMin: string; readonly timeMax: string }): Promise<readonly NativeAppleCalendarEvent[]>
+  getEvent(input: { readonly calendarId: string; readonly eventId: string }): Promise<NativeAppleCalendarEvent | undefined>
+  createEvent(input: { readonly calendarId: string; readonly fields: CalendarEventFields; readonly recurrence: CalendarRecurrence | null }): Promise<NativeAppleCalendarEvent>
+  updateEvent(input: { readonly calendarId: string; readonly eventId: string; readonly scope: CalendarWriteScope; readonly fields: CalendarEventFields }): Promise<NativeAppleCalendarEvent>
+  deleteEvent?(input: { readonly calendarId: string; readonly eventId: string; readonly scope: CalendarWriteScope }): Promise<void>
+}
+
+export function isAppleCalendarGrant(grantId: string | undefined | null): boolean {
+  return grantId === APPLE_CALENDAR_GRANT_ID
+}
+
+export function isAppleCalendarEvent(event: Pick<CalendarEvent, "provider">): boolean {
+  return event.provider === APPLE_CALENDAR_PROVIDER
+}
+
+export function appleRecurrenceToRrules(rules: readonly NativeAppleRecurrenceRule[] | undefined): readonly string[] | null {
+  if (!rules || rules.length === 0) return null
+  const lines: string[] = []
+  for (const rule of rules) {
+    const freq = (rule.frequency ?? "").trim().toUpperCase()
+    if (!freq) continue
+    const parts = [`FREQ=${freq}`]
+    if (typeof rule.interval === "number" && Number.isInteger(rule.interval) && rule.interval > 1) {
+      parts.push(`INTERVAL=${rule.interval}`)
+    }
+    if (typeof rule.occurrenceCount === "number" && Number.isInteger(rule.occurrenceCount) && rule.occurrenceCount > 0) {
+      parts.push(`COUNT=${rule.occurrenceCount}`)
+    } else if (typeof rule.endDate === "string" && Number.isFinite(Date.parse(rule.endDate))) {
+      const compact = new Date(Date.parse(rule.endDate)).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z")
+      parts.push(`UNTIL=${compact}`)
+    }
+    lines.push(`RRULE:${parts.join(";")}`)
+  }
+  return lines.length > 0 ? lines : null
+}
+
+export function calendarSummaryFromApple(
+  account: CalendarAccount,
+  native: NativeAppleCalendarSummary,
+): CalendarSummary | undefined {
+  const calendarId = native.calendarId?.trim()
+  if (!calendarId) return undefined
+  return {
+    provider: APPLE_CALENDAR_PROVIDER,
+    side: "owner",
+    grantId: APPLE_CALENDAR_GRANT_ID,
+    connectorAccountId: account.accountId,
+    calendarId,
+    accountEmail: null,
+    summary: native.summary?.trim() || APPLE_CALENDAR_ACCOUNT_LABEL,
+    description: native.description ?? null,
+    primary: native.primary === true,
+    accessRole: native.accessRole === "owner" || native.accessRole === "writer" ? native.accessRole : "reader",
+    timeZone: native.timeZone ?? null,
+    selected: native.selected !== false,
+    includeInFeed: native.selected !== false,
+  }
+}
+
+export function calendarEventFromApple(
+  account: CalendarAccount,
+  source: CalendarSourceKey,
+  native: NativeAppleCalendarEvent,
+): CalendarEvent | undefined {
+  const id = (native.id ?? native.externalId ?? "").trim()
+  const startAt = native.startAt && Number.isFinite(Date.parse(native.startAt)) ? new Date(Date.parse(native.startAt)).toISOString() : ""
+  const endAt = native.endAt && Number.isFinite(Date.parse(native.endAt)) ? new Date(Date.parse(native.endAt)).toISOString() : ""
+  if (!id || !startAt || !endAt) return undefined
+  const updatedAt = native.lastModifiedAt && Number.isFinite(Date.parse(native.lastModifiedAt))
+    ? new Date(Date.parse(native.lastModifiedAt)).toISOString()
+    : startAt
+  const attendees: CalendarAttendee[] = (native.attendees ?? []).map((a) => ({
+    email: a.email ?? null,
+    displayName: a.displayName ?? null,
+    responseStatus: a.responseStatus ?? null,
+    self: a.self === true,
+    organizer: a.organizer === true,
+    optional: a.optional === true,
+  }))
+  const rrules = appleRecurrenceToRrules(native.recurrenceRules)
+  return {
+    id,
+    externalId: native.externalId?.trim() || id,
+    agentId: account.agentId,
+    provider: APPLE_CALENDAR_PROVIDER,
+    side: source.side,
+    calendarId: native.calendarId?.trim() || source.calendarId,
+    title: native.title?.trim() || "(untitled)",
+    description: native.description ?? "",
+    location: native.location ?? "",
+    status: native.status ?? "confirmed",
+    startAt,
+    endAt,
+    isAllDay: native.isAllDay === true,
+    timezone: native.timezone ?? null,
+    htmlLink: native.htmlLink ?? null,
+    conferenceLink: native.conferenceLink ?? null,
+    organizer: native.organizer ?? null,
+    attendees,
+    metadata: {
+      ...(native.iCalUID ? { iCalUID: native.iCalUID } : {}),
+      ...(native.originalStartAt ? { originalStartTime: native.originalStartAt } : {}),
+      ...(native.availability === "free" ? { transparency: "transparent" } : {}),
+    },
+    ...(rrules ? { recurrence: rrules } : {}),
+    syncedAt: updatedAt,
+    updatedAt,
+    calendarSummary: native.calendarSummary ?? APPLE_CALENDAR_ACCOUNT_LABEL,
+    connectorAccountId: account.accountId,
+    grantId: source.grantId,
+  }
+}
+
+export function appleCalendarProvider(bridge?: AppleCalendarBridge): CalendarProviderPort {
+  effect function requireBridge(readRequired: boolean): AppleCalendarBridge!CalendarSourceUnavailable {
+    if (!bridge) {
+      throw new CalendarSourceUnavailable({
+        provider: APPLE_CALENDAR_PROVIDER,
+        reason: "Native Apple Calendar EventKit bridge is unavailable on this host.",
+      })
+    }
+    const status = try mapError(
+      tryPromise(() => bridge.permissionStatus()),
+      (err) => new CalendarSourceUnavailable({ provider: APPLE_CALENDAR_PROVIDER, reason: String(err) }),
+    )
+    if (readRequired && status !== "granted") {
+      throw new CalendarSourceUnavailable({
+        provider: APPLE_CALENDAR_PROVIDER,
+        reason: `Apple Calendar read access is ${status}.`,
+      })
+    }
+    if (!readRequired && status !== "granted" && status !== "write_only") {
+      throw new CalendarSourceUnavailable({
+        provider: APPLE_CALENDAR_PROVIDER,
+        reason: `Apple Calendar write access is ${status}.`,
+      })
+    }
+    return bridge
+  }
+
+  return {
+    provider: APPLE_CALENDAR_PROVIDER,
+    recurrenceLines: true,
+    notifies: false,
+    effect sources(account) {
+      const host = try requireBridge(true)
+      const listed = try mapError(
+        tryPromise(() => host.listCalendars()),
+        (err) => new CalendarSourceUnavailable({ provider: APPLE_CALENDAR_PROVIDER, reason: String(err) }),
+      )
+      return listed
+        .map((row) => calendarSummaryFromApple(account, row))
+        .filter((row): row is CalendarSummary => row !== undefined)
+    },
+    effect read(account, source, timeMin, timeMax) {
+      const host = try requireBridge(true)
+      const listed = try mapError(
+        tryPromise(() => host.listEvents({
+          calendarId: source.calendarId,
+          timeMin: new Date(timeMin).toISOString(),
+          timeMax: new Date(timeMax).toISOString(),
+        })),
+        (err) => new CalendarSourceUnavailable({ provider: APPLE_CALENDAR_PROVIDER, reason: String(err) }),
+      )
+      const events = listed
+        .map((row) => calendarEventFromApple(account, source, row))
+        .filter((row): row is CalendarEvent => row !== undefined)
+      return { events, complete: true }
+    },
+    effect get(account, source, eventId) {
+      const host = try requireBridge(true)
+      const found = try mapError(
+        tryPromise(() => host.getEvent({ calendarId: source.calendarId, eventId })),
+        (err) => new CalendarSourceUnavailable({ provider: APPLE_CALENDAR_PROVIDER, reason: String(err) }),
+      )
+      return found ? calendarEventFromApple(account, source, found) : undefined
+    },
+    effect create(account, source, fields, recurrence) {
+      const host = try mapError(
+        requireBridge(false),
+        (err) => new CalendarWriteNotAccepted({ failure: { code: "APPLE_CALENDAR_UNAVAILABLE", message: err.reason, retryable: false } }),
+      )
+      const created = try mapError(
+        tryPromise(() => host.createEvent({ calendarId: source.calendarId, fields, recurrence })),
+        (err) => new CalendarWriteUnconfirmed({ failure: { code: "APPLE_CALENDAR_CREATE_FAILED", message: String(err), retryable: false } }),
+      )
+      const mapped = calendarEventFromApple(account, source, created)
+      if (!mapped) {
+        throw new CalendarWriteUnconfirmed({ failure: { code: "APPLE_CALENDAR_CREATE_UNREADABLE", message: "Apple Calendar returned an unreadable event.", retryable: false } })
+      }
+      return mapped
+    },
+    effect update(account, source, eventId, scope, fields) {
+      const host = try mapError(
+        requireBridge(true),
+        (err) => new CalendarWriteNotAccepted({ failure: { code: "APPLE_CALENDAR_UNAVAILABLE", message: err.reason, retryable: false } }),
+      )
+      const updated = try mapError(
+        tryPromise(() => host.updateEvent({ calendarId: source.calendarId, eventId, scope, fields })),
+        (err) => new CalendarWriteUnconfirmed({ failure: { code: "APPLE_CALENDAR_UPDATE_FAILED", message: String(err), retryable: false } }),
+      )
+      const mapped = calendarEventFromApple(account, source, updated)
+      if (!mapped) {
+        throw new CalendarWriteUnconfirmed({ failure: { code: "APPLE_CALENDAR_UPDATE_UNREADABLE", message: "Apple Calendar returned an unreadable event.", retryable: false } })
+      }
+      return mapped
+    },
+    effect remove(_account, source, eventId, scope) {
+      const host = try mapError(
+        requireBridge(true),
+        (err) => new CalendarWriteNotAccepted({ failure: { code: "APPLE_CALENDAR_UNAVAILABLE", message: err.reason, retryable: false } }),
+      )
+      if (!host.deleteEvent) {
+        throw new CalendarWriteNotAccepted({ failure: { code: "APPLE_CALENDAR_DELETE_UNSUPPORTED", message: "Apple Calendar delete is unsupported by this bridge.", retryable: false } })
+      }
+      try mapError(
+        tryPromise(() => host.deleteEvent!({ calendarId: source.calendarId, eventId, scope })),
+        (err) => new CalendarWriteUnconfirmed({ failure: { code: "APPLE_CALENDAR_DELETE_FAILED", message: String(err), retryable: false } }),
+      )
+    },
+  }
+}

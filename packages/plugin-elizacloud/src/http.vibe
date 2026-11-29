@@ -1,7 +1,7 @@
 // spec/elizaCloud/inference.md, "Warming retries occur only before output is published and within the retry budget"; spec/elizaCloud/index.md, "Credential authority binds the exact owner and service origin"
 import { ElizaError, type IAgentRuntime, type TokenUsage } from "@elizaos/core"
 import { Schema } from "effect"
-import { Machine, machine, mayRetryWarming } from "../gen/elizaCloud__inference.effect.vibe"
+import { Machine, machine, mayRetryWarming, type InferenceAttempt } from "../gen/elizaCloud__inference.effect.vibe"
 import { getApiKey, getBaseURL, isApprovedCloudOrigin, resolveCloudTimeoutMs } from "./config.vibe"
 
 export error CloudAccountUnavailable { reason: string }
@@ -81,6 +81,7 @@ export interface CloudRequestOptions {
   readonly headers?: Record<string, string>
   readonly maxWarmingRetries?: number
   readonly requireKey?: boolean
+  readonly onAttemptState?: (state: InferenceAttempt) => void
 }
 
 export effect function cloudRawFetch(runtime: IAgentRuntime, options: CloudRequestOptions): Response!CloudApiFailure {
@@ -102,6 +103,7 @@ export effect function cloudRawFetch(runtime: IAgentRuntime, options: CloudReque
     let state = attempt.send({ type: "startAttempt", maxRetries }) catch effect () => {
       throw new CloudApiFailure({ status: 500, code: "attempt_rejected", reason: "Could not start Eliza Cloud attempt.", retryable: false })
     }
+    options.onAttemptState?.(state)
     while (state.phase === "AttemptRunning") {
       const isMultipart = isFormDataPayload(options.body)
       const payload = options.body === undefined
@@ -120,8 +122,13 @@ export effect function cloudRawFetch(runtime: IAgentRuntime, options: CloudReque
         catch: () => new CloudApiFailure({ status: 503, code: "network_error", reason: "Eliza Cloud endpoint could not be reached.", retryable: true }),
       })
       if (response.ok) {
-        try Effect.ignore(attempt.send({ type: "publishOutput" }))
-        try Effect.ignore(attempt.send({ type: "completeAttempt" }))
+        let next = state
+        if (response.status !== 204) {
+          next = attempt.send({ type: "publishOutput" }) catch () => state
+          options.onAttemptState?.(next)
+        }
+        const completed = attempt.send({ type: "completeAttempt" }) catch () => next
+        options.onAttemptState?.(completed)
         return response
       }
       const errorText = (tryPromise(() => response.text())) catch () => ""
@@ -130,10 +137,12 @@ export effect function cloudRawFetch(runtime: IAgentRuntime, options: CloudReque
         state = attempt.send({ type: "retryAttemptWarming" }) catch effect () => {
           throw new CloudApiFailure({ status: 503, code: "service_unavailable", reason: "Warming retry budget exhausted.", retryable: true })
         }
+        options.onAttemptState?.(state)
         try Effect.sleep("50 millis")
         continue
       }
-      try Effect.ignore(attempt.send({ type: "failAttempt" }))
+      const failed = attempt.send({ type: "failAttempt" }) catch () => state
+      options.onAttemptState?.(failed)
       throw new CloudApiFailure({
         status: response.status,
         code: warming ? "service_unavailable" : `http_${response.status}`,

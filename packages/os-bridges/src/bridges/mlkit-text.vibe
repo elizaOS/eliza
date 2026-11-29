@@ -1,0 +1,25 @@
+// spec/os/android/bridge.md, "Story: Admit a bridge call only with current evidence"
+export type * from "./definitions/mlkit-text.ts"
+
+module capacitor {
+  import { WebPlugin, registerPlugin } from "@capacitor/core"
+  import type { MlKitTextPlugin, RecognizeOptions, RecognizeResult } from "./definitions/mlkit-text.ts"
+
+  export class MlKitTextWeb extends WebPlugin implements MlKitTextPlugin {
+    async recognize(_options: RecognizeOptions): Promise<RecognizeResult> {
+      throw new Error("ML Kit text recognition is only available on Android")
+    }
+  }
+
+  /** @throws {never} */
+  export function mlKitTextPlugin(name = "Tesseract"): MlKitTextPlugin {
+    return registerPlugin<MlKitTextPlugin>(name, {
+      web: () => new MlKitTextWeb(),
+    })
+  }
+}
+import { MlKitTextWeb, mlKitTextPlugin } from capacitor
+export { MlKitTextWeb, mlKitTextPlugin }
+
+export const Tesseract = mlKitTextPlugin("Tesseract")
+export const MlKitText = Tesseract

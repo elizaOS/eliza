@@ -1,0 +1,37 @@
+// spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "A chain amount compares exactly at every digit"; spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"
+import { assert, it } from "@effect/vitest"
+import {
+  WalletAsk,
+  WalletDecision,
+  WalletSwitch,
+  atomicOf,
+  shownUnits,
+  walletPaths,
+} from "../src/index.vibe"
+
+it(`atomicOf and shownUnits preserve exact chain precision and refuse excess decimals (spec/wallet/index.md, "A chain amount compares exactly at every digit")`, () => {
+  assert.strictEqual(atomicOf("1.5", 18), "1500000000000000000")
+  assert.strictEqual(atomicOf("0.000001", 6), "1")
+  assert.strictEqual(atomicOf("0002.500", 6), "2500000")
+  assert.isUndefined(atomicOf("1.1234567", 6))
+  assert.isUndefined(atomicOf("-5", 6))
+  assert.isUndefined(atomicOf("1e6", 6))
+  assert.strictEqual(shownUnits("1500000000000000000", 18), "1.5")
+  assert.strictEqual(shownUnits("1000000", 6), "1")
+  assert.strictEqual(shownUnits("1", 6), "0.000001")
+})
+
+it(`wallet wire schemas accept valid requests and reject excess properties (spec/wallet/requests.md, "Story: Let the agent ask, and decide myself")`, () => {
+  const decodeAsk = Schema.decodeUnknownOption(WalletAsk, { onExcessProperty: "error" })
+  const decodeDecision = Schema.decodeUnknownOption(WalletDecision, { onExcessProperty: "error" })
+  const decodeSwitch = Schema.decodeUnknownOption(WalletSwitch, { onExcessProperty: "error" })
+
+  assert.isTrue(Option.isSome(decodeAsk({ family: "evm", recipient: "0xabc", amount: "1.25" })))
+  assert.isTrue(Option.isNone(decodeAsk({ family: "evm", recipient: "0xabc", amount: "1.25", extra: true })))
+  assert.isTrue(Option.isSome(decodeDecision({ decision: "decline" })))
+  assert.isTrue(Option.isSome(decodeDecision({ decision: "approve", intentId: "id-1", commitment: "c-1" })))
+  assert.isTrue(Option.isNone(decodeDecision({ decision: "approve", extra: 1 })))
+  assert.isTrue(Option.isSome(decodeSwitch({ on: true })))
+  assert.isTrue(Option.isNone(decodeSwitch({ on: "yes" })))
+  assert.strictEqual(walletPaths.wallet, "/api/wallet")
+})

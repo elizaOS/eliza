@@ -1,0 +1,69 @@
+// spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"
+import {
+  sanitizeCrashEntries,
+  type NativeCrashEntry,
+  type RendererFailureKind,
+} from "@elizaos/os-bridges"
+
+export const CRASH_LOG_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+
+export interface CrashLogPort {
+  crashLog(): Promise<{ readonly entries?: unknown; readonly exitHistory?: unknown }>
+  recordRendererFailure(input: { readonly kind: RendererFailureKind; readonly errorClass: string }): Promise<void>
+  clearCrashLog(): Promise<void>
+}
+
+export function sanitizeCrashEntry(raw: unknown, now = Date.now()): NativeCrashEntry | null {
+  const sanitized = sanitizeCrashEntries([raw], now)
+  return sanitized[0] ?? null
+}
+
+export async function readNativeCrashLog(
+  port: CrashLogPort | null | undefined,
+  now = Date.now(),
+): Promise<{ readonly entries: NativeCrashEntry[]; readonly exitHistory: boolean }> {
+  if (port === null || port === undefined) {
+    return { entries: [], exitHistory: false }
+  }
+  const result = await port.crashLog()
+  return {
+    entries: sanitizeCrashEntries(result?.entries, now),
+    exitHistory: result?.exitHistory === true,
+  }
+}
+
+export function describeNativeCrashEntry(entry: NativeCrashEntry): { readonly title: string; readonly detail: string } {
+  const where = entry.process !== undefined && entry.process !== "main" ? ` · ${entry.process} process` : ""
+  if (entry.source === "exit") {
+    return {
+      title: `App process stopped: ${entry.reason ?? "unknown"}`,
+      detail: `Reported by Android${where}`,
+    }
+  }
+  if (entry.source === "renderer") {
+    return {
+      title: `Screen failure: ${entry.kind ?? "uncaught"}`,
+      detail: entry.errorClass ?? "Error",
+    }
+  }
+  const detailParts = [
+    entry.errorClass,
+    entry.rootClass !== undefined && entry.rootClass !== entry.errorClass ? `caused by ${entry.rootClass}` : "",
+    entry.thread !== undefined ? `${entry.thread} thread` : "",
+  ].filter((part): part is string => typeof part === "string" && part.length > 0)
+  return {
+    title: "App crashed",
+    detail: detailParts.length > 0 ? detailParts.join(" · ") : "Unknown class",
+  }
+}
+
+export function exportCrashLog(
+  entries: unknown,
+  now = Date.now(),
+): { readonly version: 1; readonly exportedAt: number; readonly entries: NativeCrashEntry[] } {
+  return {
+    version: 1,
+    exportedAt: now,
+    entries: sanitizeCrashEntries(entries, now),
+  }
+}

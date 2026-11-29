@@ -1,35 +1,62 @@
 // spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only"
-import { assert, describe, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import {
   CanvasWeb,
   assertCanvasSize,
-  createCanvasLifecycleSession,
   drawCanvasLayer,
 } from "../src/index.vibe"
 
 describe('plugin-native-canvas (spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only")', () => {
-  it('manages canvas layers, drawing, snapshot, deep links, and A2UI on CanvasWeb (spec/nativeCanvas/session.md, "Story: Manage canvas lifecycle, attachment, layers, and touch routing")', async () => {
+  it('renders RGBA pixels, encodes real PNG images, enforces 16-layer bound, and validates webView eval/snapshot (spec/nativeCanvas/session.md, "Story: Manage canvas lifecycle, attachment, layers, and touch routing")', async () => {
     const web = new CanvasWeb()
     assert.deepStrictEqual(assertCanvasSize({ width: 640, height: 480 }), { width: 640, height: 480 })
     assert.throws(() => assertCanvasSize({ width: 0, height: 100 }))
 
-    const { canvasId } = await web.create({ size: { width: 320, height: 240 }, backgroundColor: "#ffffff" })
-    const { layerId } = await web.createLayer({ canvasId, layer: { name: "Overlay", visible: true, opacity: 0.5, zIndex: 2 } })
+    await expect(web.eval({ script: "1+1" })).rejects.toThrow("No web view active")
+    await expect(web.snapshot()).rejects.toThrow("No web view active")
+
+    const { canvasId } = await web.create({ size: { width: 16, height: 16 }, backgroundColor: "#ffffff" })
+    const { layerId } = await web.createLayer({ canvasId, layer: { name: "Overlay", visible: true, opacity: 1, zIndex: 2 } })
     const { layers } = await web.getLayers({ canvasId })
     assert.strictEqual(layers.length, 2)
-    await web.updateLayer({ canvasId, layerId, layer: { opacity: 0.8 } })
-    await web.drawRect({ canvasId, rect: { x: 1, y: 2, width: 10, height: 20 }, drawOptions: { layerId } })
+    await web.updateLayer({ canvasId, layerId, layer: { opacity: 1 } })
+    await web.drawRect({
+      canvasId,
+      rect: { x: 2, y: 2, width: 4, height: 4 },
+      fill: { color: "#ff0000" },
+      drawOptions: { layerId },
+    })
+
+    const pixels = await web.getPixelData({ canvasId, rect: { x: 2, y: 2, width: 1, height: 1 } })
+    assert.deepStrictEqual([...pixels.data], [255, 0, 0, 255])
+
     const img = await web.toImage({ canvasId, format: "png", quality: 90 })
-    assert.strictEqual(img.width, 320)
-    const snap = await web.snapshot({ maxWidth: 160, quality: 0.82 })
-    assert.strictEqual(snap.width, 160)
-    assert.strictEqual(snap.height, 120)
+    assert.strictEqual(img.width, 16)
+    assert.ok(img.base64.length > 20)
+    const decoded = Uint8Array.from(atob(img.base64), (ch) => ch.charCodeAt(0))
+    assert.deepStrictEqual([...decoded.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10])
+
+    const extraLayers: string[] = []
+    for (let i = 0; i < 14; i += 1) {
+      const added = await web.createLayer({ canvasId, layer: { name: `L${i}`, visible: true, opacity: 1, zIndex: i + 3 } })
+      extraLayers.push(added.layerId)
+    }
+    await expect(
+      web.createLayer({ canvasId, layer: { name: "Overflow", visible: true, opacity: 1, zIndex: 99 } }),
+    ).rejects.toThrow("layer limit")
+    for (const id of extraLayers) await web.deleteLayer({ canvasId, layerId: id })
 
     const deepLinks: string[] = []
     const dlHandle = await web.addListener("deepLink", (e) => deepLinks.push(e.path))
     await web.navigate({ url: "eliza://workspace/open?id=1" })
     await dlHandle.remove()
     assert.strictEqual(deepLinks.length, 1)
+
+    await web.navigate({ url: "https://example.com/app" })
+    const snap = await web.snapshot({ maxWidth: 8, quality: 0.82 })
+    assert.strictEqual(snap.width, 8)
+    assert.strictEqual(snap.height, 8)
+    assert.ok(snap.base64.length > 20)
 
     const actions: string[] = []
     const a2Handle = await web.addListener("a2uiAction", (e) => actions.push(e.action))
@@ -41,14 +68,7 @@ describe('plugin-native-canvas (spec/nativeCanvas/index.md, "Story: Render and i
 
     await web.deleteLayer({ canvasId, layerId })
     await web.destroy({ canvasId })
-
-    const session = createCanvasLifecycleSession()
-    assert.strictEqual(session.create(0, 100), false)
-    assert.strictEqual(session.create(320, 240), true)
-    assert.strictEqual(session.attach(), true)
-    assert.strictEqual(session.addLayer(), true)
-    assert.strictEqual(session.removeLayer(), true)
-    assert.strictEqual(session.destroy(), true)
+    assert.strictEqual(web.getSessionState().live, false)
   })
 
   it.effect('enforces live frame and target layer in drawCanvasLayer (spec/nativeCanvas/index.md, "Visual operations use live layers and input requires an attached canvas")', effect () => {

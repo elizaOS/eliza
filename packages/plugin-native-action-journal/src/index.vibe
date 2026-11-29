@@ -1,13 +1,22 @@
 // spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"; spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change"
-import type { ActionJournalEntry } from "@elizaos/os-bridges"
+import {
+  actionJournalPlugin,
+  createActionJournalClient,
+  createDeferredDeletions,
+  type ActionJournalEntry,
+  type ActionJournalPlugin,
+} from "@elizaos/os-bridges"
 import {
   Machine,
   machine,
+  mayRead,
   type Entry,
   type Event as ActionJournalEvent,
+  type Receipt,
+  type Reservation,
 } from "../gen/nativeActionJournal.effect.vibe"
 
-export { actionJournalPlugin as registerActionJournal, createActionJournalClient, createDeferredDeletions } from "@elizaos/os-bridges"
+export { createActionJournalClient, createDeferredDeletions }
 export type { ActionJournalClient, ActionJournalEntry, ActionJournalPlugin, ActionJournalTarget, JournalScope } from "@elizaos/os-bridges"
 
 export type JournalNextStep =
@@ -15,26 +24,114 @@ export type JournalNextStep =
   | { readonly kind: "reconcile"; readonly since: number | null }
   | { readonly kind: "settled"; readonly entry: ActionJournalEntry }
 
+const PLUGIN_NAME_RE = /^[A-Za-z][A-Za-z0-9]{0,63}$/
 const SCOPE_RE = /^[a-f0-9]{64}$/
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 
+const Hex64Schema = Schema.String.check(Schema.isPattern(SCOPE_RE))
+const IdSchema = Schema.String.check(Schema.isPattern(ID_RE))
+const RecordFieldsSchema = Schema.Record(Schema.String, Schema.Unknown)
+
+const BaseEntryFields = {
+  scope: Hex64Schema,
+  proposalId: IdSchema,
+  operationId: IdSchema,
+  operationHash: Hex64Schema,
+  record: RecordFieldsSchema,
+  createdAt: Schema.Number,
+}
+
+const ReservedEntrySchema = Schema.Struct({
+  ...BaseEntryFields,
+  phase: Schema.Literal("reserved"),
+  status: Schema.optionalKey(Schema.Undefined),
+})
+
+const ApplyingEntrySchema = Schema.Struct({
+  ...BaseEntryFields,
+  phase: Schema.Literal("applying"),
+  attemptId: Schema.String,
+  applyingAt: Schema.optionalKey(Schema.Number),
+  status: Schema.optionalKey(Schema.Undefined),
+})
+
+const TerminalEntrySchema = Schema.Struct({
+  ...BaseEntryFields,
+  phase: Schema.Literal("terminal"),
+  status: Schema.Literals(["succeeded", "failed", "unknown", "cancelled"]),
+  summary: Schema.String,
+  attemptId: Schema.optionalKey(Schema.String),
+  applyingAt: Schema.optionalKey(Schema.Number),
+  finishedAt: Schema.optionalKey(Schema.Number),
+  result: Schema.optionalKey(RecordFieldsSchema),
+}).check(Schema.makeFilter((entry) => entry.status !== "succeeded" || entry.attemptId !== undefined))
+
+const JournalEntrySchema = Schema.Union([ReservedEntrySchema, ApplyingEntrySchema, TerminalEntrySchema])
+const checkJournalEntry = Schema.is(JournalEntrySchema)
+
+module node {
+  function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+    return typeof value === "object" && value !== null
+  }
+
+  /** @throws {never} */
+  export function isCapacitorNative(): boolean {
+    const host = globalThis as unknown as Readonly<Record<string, unknown>>
+    const win = isRecord(host.window) ? host.window : host
+    const cap = isRecord(win.Capacitor) ? win.Capacitor : null
+    return Boolean(cap && typeof cap.isNativePlatform === "function" && (cap.isNativePlatform as () => boolean)())
+  }
+
+  export function throwJournalError(message: string): never {
+    throw new Error(message)
+  }
+
+  /** @throws {never} */
+  export function rejectUnavailable(): Promise<never> {
+    return Promise.reject(new Error("The action journal is available only in the native app."))
+  }
+}
+import { isCapacitorNative, rejectUnavailable, throwJournalError } from node
+
+export class UnavailableActionJournal implements ActionJournalPlugin {
+  reserve(): Promise<unknown> {
+    return rejectUnavailable()
+  }
+  markApplying(): Promise<unknown> {
+    return rejectUnavailable()
+  }
+  finish(): Promise<unknown> {
+    return rejectUnavailable()
+  }
+  get(): Promise<unknown> {
+    return rejectUnavailable()
+  }
+  list(): Promise<unknown> {
+    return rejectUnavailable()
+  }
+  pending(): Promise<unknown> {
+    return rejectUnavailable()
+  }
+  undo(): Promise<unknown> {
+    return rejectUnavailable()
+  }
+  dismiss(): Promise<unknown> {
+    return rejectUnavailable()
+  }
+}
+
+export function registerActionJournal<T extends ActionJournalPlugin = ActionJournalPlugin>(name: string): T {
+  if (!PLUGIN_NAME_RE.test(name)) {
+    throwJournalError("Invalid action journal plugin name")
+  }
+  if (isCapacitorNative()) {
+    return actionJournalPlugin(name) as unknown as T
+  }
+  return new UnavailableActionJournal() as unknown as T
+}
+
 export function isJournalEntry(value: unknown): value is ActionJournalEntry {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false
-  const entry = value as Record<string, unknown>
-  if (typeof entry.scope !== "string" || !SCOPE_RE.test(entry.scope)) return false
-  if (typeof entry.proposalId !== "string" || !ID_RE.test(entry.proposalId)) return false
-  if (typeof entry.operationId !== "string" || !ID_RE.test(entry.operationId)) return false
-  if (typeof entry.operationHash !== "string" || !SCOPE_RE.test(entry.operationHash)) return false
-  if (!entry.record || typeof entry.record !== "object" || Array.isArray(entry.record)) return false
-  if (typeof entry.createdAt !== "number") return false
-  if (entry.phase === "reserved") return entry.status === undefined
-  if (entry.phase === "applying") return typeof entry.attemptId === "string" && entry.status === undefined
-  if (entry.phase !== "terminal") return false
-  return (
-    ["succeeded", "failed", "unknown", "cancelled"].includes(entry.status as string) &&
-    typeof entry.summary === "string" &&
-    (entry.status !== "succeeded" || typeof entry.attemptId === "string")
-  )
+  return checkJournalEntry(value)
 }
 
 export function nextStep(entry: ActionJournalEntry): JournalNextStep {
@@ -47,7 +144,7 @@ export function nextStep(entry: ActionJournalEntry): JournalNextStep {
       ? { kind: "reconcile", since: entry.finishedAt ?? null }
       : { kind: "settled", entry }
   }
-  return { kind: "reconcile", since: null }
+  throwJournalError("Unrecognized action journal entry")
 }
 
 export interface ActionJournalMachineHandle {
@@ -65,14 +162,43 @@ export function createActionJournalMachineHandle(): ActionJournalMachineHandle {
   })
   return {
     state: () => runSync(created.get()),
-    dispatch: (event) => runPromise(created.send(event).pipe(
+    dispatch: (event) => Promise.resolve(runSync(created.send(event).pipe(
       Effect.as("accepted" as const),
       Effect.catchTag("Rejected", () => Effect.succeed("refused" as const)),
-    )),
-    receive: (raw) => runPromise(created.receive(raw).pipe(
+    ))),
+    receive: (raw) => Promise.resolve(runSync(created.receive(raw).pipe(
       Effect.as("accepted" as const),
       Effect.catchTag("NotAnEvent", () => Effect.succeed("refused" as const)),
       Effect.catchTag("Rejected", () => Effect.succeed("refused" as const)),
-    )),
+    ))),
+  }
+}
+
+export class ManagedActionJournal {
+  private readonly handle = createActionJournalMachineHandle()
+
+  state(): Entry {
+    return this.handle.state()
+  }
+
+  reserve(held: Reservation): Promise<"accepted" | "refused"> {
+    return this.handle.dispatch({ type: "reserve", held })
+  }
+
+  markApplying(attemptId: string): Promise<"accepted" | "refused"> {
+    return this.handle.dispatch({ type: "markApplying", attemptId })
+  }
+
+  finish(receipt: Receipt): Promise<"accepted" | "refused"> {
+    return this.handle.dispatch({ type: "finish", receipt })
+  }
+
+  read(ownerScope: string, proposalId: string): Entry | null {
+    const current = this.handle.state()
+    return mayRead(current, ownerScope, proposalId) ? current : null
+  }
+
+  receive(raw: unknown): Promise<"accepted" | "refused"> {
+    return this.handle.receive(raw)
   }
 }

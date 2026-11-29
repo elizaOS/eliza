@@ -17,6 +17,10 @@ function buildPdf(text: string, infoDict = "<< >>", streamOverride?: string): Ui
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     infoDict,
   ]
+  return assemblePdf(objects, "/Info 6 0 R")
+}
+
+function assemblePdf(objects: readonly string[], extraTrailer = ""): Uint8Array {
   let body = "%PDF-1.4\n"
   const offsets: number[] = [0]
   for (let i = 0; i < objects.length; i++) {
@@ -28,13 +32,34 @@ function buildPdf(text: string, infoDict = "<< >>", streamOverride?: string): Ui
   for (const offset of offsets.slice(1)) {
     body += `${String(offset).padStart(10, "0")} 00000 n \n`
   }
-  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info 6 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`
+  const trailerExtra = extraTrailer === "" ? "" : ` ${extraTrailer}`
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R${trailerExtra} >>\nstartxref\n${xrefStart}\n%%EOF\n`
   return encoder.encode(body)
 }
 
-function fakeRuntime(description = "Page transcribed."): IAgentRuntime {
+function buildMultiPagePdf(pageTexts: readonly string[]): Uint8Array {
+  const pageCount = pageTexts.length
+  const objects: string[] = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Kids [${pageTexts.map((_, i) => `${3 + i * 2} 0 R`).join(" ")}] /Count ${pageCount} >>`,
+  ]
+  const fontObjNum = 3 + pageCount * 2
+  for (let i = 0; i < pageCount; i++) {
+    const pageObjNum = 3 + i * 2
+    const contentObjNum = pageObjNum + 1
+    const escaped = pageTexts[i]!.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)")
+    const stream = `BT /F1 12 Tf 72 720 Td (${escaped}) Tj ET`
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${contentObjNum} 0 R /Resources << /Font << /F1 ${fontObjNum} 0 R >> >> >>`)
+    objects.push(`<< /Length ${byteLen(stream)} >>\nstream\n${stream}\nendstream`)
+  }
+  objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+  return assemblePdf(objects)
+}
+
+function fakeRuntime(response: unknown = { description: "Page transcribed." }): IAgentRuntime {
   return {
-    useModel: async () => ({ description }),
+    useModel: async () => response,
+    getService: () => null,
   } as unknown as IAgentRuntime
 }
 
@@ -91,7 +116,7 @@ describe("plugin-pdf end-to-end journeys", () => {
 
   it.live(`Reconcile blank visual claims and honor cancellation in complete PDF extraction (spec/pdf/index.md, "Story: Extract a complete document while my request is active"; spec/pdf/index.md, "A blank visual claim is accepted only when no contradicting text or unchecked drawing exists"; spec/pdf/index.md, "Publication needs every page and current authority")`, effect () => {
     const whitePage = buildPdf("", "<< >>", "1 1 1 rg 0 0 612 792 re f")
-    const blankService = new PdfService(fakeRuntime("[BLANK PAGE]"))
+    const blankService = new PdfService(fakeRuntime({ description: "[BLANK PAGE]" }))
 
     const acceptedBlank = try tryPromise(() => blankService.extractCompleteDocument(whitePage, { ocrPage: async () => "" }))
     assert.strictEqual(acceptedBlank.complete, true)
@@ -103,9 +128,45 @@ describe("plugin-pdf end-to-end journeys", () => {
     const rejectedWithOcrText = try Effect.result(tryPromise(() => blankService.extractCompleteDocument(whitePage, { ocrPage: async () => "Signed: A. Parent" })))
     assert.strictEqual(rejectedWithOcrText._tag, "Failure")
 
+    const visionService = new PdfService(fakeRuntime("Handwritten diagram notes"))
+    const visionDoc = try tryPromise(() => visionService.extractCompleteDocument(whitePage))
+    assert.deepStrictEqual(visionDoc.pages.map((p) => p.method), ["vision"])
+    assert.strictEqual(visionDoc.text, "Handwritten diagram notes")
+
+    const mixedPdf = buildPdf("Native invoice total 42")
+    const mixedService = new PdfService(fakeRuntime({ description: "Visual confirmation 42" }))
+    const mixedDoc = try tryPromise(() => mixedService.extractCompleteDocument(mixedPdf))
+    assert.deepStrictEqual(mixedDoc.pages.map((p) => p.method), ["native+vision"])
+
+    const badVisionService = new PdfService(fakeRuntime({}))
+    const badVisionRes = try Effect.result(tryPromise(() => badVisionService.extractCompleteDocument(mixedPdf)))
+    assert.strictEqual(badVisionRes._tag, "Failure")
+
+    const threePagePdf = buildMultiPagePdf(["Page one text", "Page two text", "Page three text"])
+    const rangeDoc = try tryPromise(() => mixedService.extractText(threePagePdf, { startPage: 2, endPage: 3 }))
+    assert.strictEqual(rangeDoc.pageCount, 3)
+    assert.deepStrictEqual(rangeDoc.pages.map((p) => p.pageNumber), [2, 3])
+    assert.strictEqual(rangeDoc.text, "Page two text\n\nPage three text")
+
+    let activeCalls = 0
+    const revoked = try Effect.result(tryPromise(() => mixedService.extractText(threePagePdf, {
+      assertActive: () => {
+        activeCalls += 1
+        return activeCalls >= 4 ? Promise.reject(new Error("revoked mid-document")) : Promise.resolve()
+      },
+    })))
+    assert.strictEqual(revoked._tag, "Failure")
+
     const controller = new AbortController()
     controller.abort()
     const cancelled = try Effect.result(tryPromise(() => blankService.extractCompleteDocument(whitePage, { signal: controller.signal })))
     assert.strictEqual(cancelled._tag, "Failure")
+
+    let stopped = false
+    const rtWithService = {
+      getService: () => ({ stop: async () => { stopped = true } }),
+    } as unknown as IAgentRuntime
+    try tryPromise(() => PdfService.stop(rtWithService))
+    assert.strictEqual(stopped, true)
   })
 })

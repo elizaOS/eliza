@@ -27,11 +27,33 @@ export const driver: Driver = {
     return Promise.resolve()
   },
   dispatch(key: string, event: Event) {
-    const res = forKey(key).stepMachine(event)
+    const svc = forKey(key)
+    if (event.type === "attachCloud") {
+      const res = svc.attachSession(event.accountId, event.originId, event.accountId, {
+        epoch: event.epoch,
+        originAllowed: event.originAllowed,
+      })
+      return Promise.resolve(res.accepted ? "accepted" : "refused")
+    }
+    if (event.type === "observeCloud") {
+      const res = svc.recordObservation(event.observation, {
+        accountId: event.accountId,
+        originId: event.originId,
+        epoch: event.epoch,
+      })
+      return Promise.resolve(res.accepted ? "accepted" : "refused")
+    }
+    const res = svc.disconnectChecked()
     return Promise.resolve(res.accepted ? "accepted" : "refused")
   },
   observe(key: string): Promise<CloudView> {
-    return Promise.resolve(forKey(key).getView())
+    const svc = forKey(key)
+    const view = svc.getView()
+    const authed = svc.isAuthenticated()
+    if ((view.link.accountId !== "") !== authed) {
+      return Promise.reject(new Error(`CloudAuthService.isAuthenticated() diverged from view: ${authed}`))
+    }
+    return Promise.resolve(view)
   },
 }
 

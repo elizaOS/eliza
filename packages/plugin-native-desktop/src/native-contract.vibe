@@ -242,7 +242,7 @@ export interface DesktopPlugin {
   setFullscreen(options: { flag: boolean }): Promise<void>
   setOpacity(options: { opacity: number }): Promise<void>
 
-  showNotification(options: NotificationOptions): Promise<{ id: string }>
+  showNotification(options: NotificationOptions): Promise<{ id: string; shown?: boolean; error?: string }>
   closeNotification(options: { id: string }): Promise<void>
 
   getPowerState(): Promise<PowerMonitorState>

@@ -11,23 +11,46 @@ import {
   type ModelTypeName,
   type TokenUsage,
 } from "@elizaos/core"
+import { Schema } from "effect"
 import { AnthropicFailed } from "./errors.vibe"
 import { emitModelUsageEvent } from "./events.vibe"
 
 export const CLAUDE_CLI_TIMEOUT_MS = 180_000
 export const CLAUDE_CLI_MAX_STDIO_BYTES = 8 * 1024 * 1024
 
-interface ClaudeCliModelUsage {
-  readonly inputTokens: number
-  readonly outputTokens: number
-}
+const claudeCliModelUsageSchema = Schema.Struct({
+  inputTokens: Schema.Number,
+  outputTokens: Schema.Number,
+})
 
-interface ClaudeCliJsonOutput {
-  readonly result?: string
-  readonly duration_ms?: number
-  readonly duration_api_ms?: number
-  readonly modelUsage?: Record<string, ClaudeCliModelUsage>
-  readonly stop_reason?: string
+type ClaudeCliModelUsage = Schema.Schema.Type<typeof claudeCliModelUsageSchema>
+
+const claudeCliJsonOutputSchema = Schema.Struct({
+  result: Schema.optionalKey(Schema.String),
+  duration_ms: Schema.optionalKey(Schema.Number),
+  duration_api_ms: Schema.optionalKey(Schema.Number),
+  modelUsage: Schema.optionalKey(Schema.Record(Schema.String, claudeCliModelUsageSchema)),
+  stop_reason: Schema.optionalKey(Schema.String),
+})
+
+const decodeClaudeCliJsonOutput = Schema.decodeUnknownSync(claudeCliJsonOutputSchema)
+
+export effect function checkClaudeCliAvailableEffect(): boolean!never {
+  const result = Effect.exit(
+    tryPromise({
+      try: (signal) =>
+        runClaudeCliWhole({
+          args: ["--version"],
+          env: buildCliEnv(1),
+          signal,
+          timeoutMs: 5_000,
+          maxBytes: 64 * 1024,
+        }),
+      catch: () => new AnthropicFailed({ reason: "claude not found" }),
+    }),
+  )
+  const exit = try result
+  return exit._tag === "Success" && exit.value.exitCode === 0
 }
 
 module node {
@@ -236,9 +259,16 @@ module node {
           const exitCode = await ended
           if (exitCode !== 0 || !completed || terminal === undefined) {
             const stderrText = Buffer.concat(stderrChunks).toString("utf-8")
-            throw new Error(
-              `[Anthropic CLI] claude -p stream failed (exit ${exitCode}): ${stderrText.slice(0, 500)}`,
-            )
+            const errFrame = {
+              type: "error",
+              error: {
+                type: "api_error",
+                message: `[Anthropic CLI] claude -p stream failed (exit ${exitCode}): ${stderrText.slice(0, 500)}`,
+              },
+            }
+            controller.enqueue(encoder.encode(`event: error\ndata: ${JSON.stringify(errFrame)}\n\n`))
+            controller.close()
+            return
           }
           controller.enqueue(encoder.encode(terminal))
           controller.close()
@@ -348,7 +378,7 @@ export effect function runCliWholeEffect(options: {
     })
   }
   const parsed = try Effect.try({
-    try: () => JSON.parse(output.stdout) as ClaudeCliJsonOutput,
+    try: () => decodeClaudeCliJsonOutput(JSON.parse(output.stdout)),
     catch: (cause) =>
       new AnthropicFailed({
         reason: `[Anthropic CLI] Failed to parse JSON. Raw: ${truncateWellFormed(toWellFormedUnicode(output.stdout), 500)}`,

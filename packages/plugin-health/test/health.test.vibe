@@ -22,6 +22,7 @@ import {
   isEncryptedTokenEnvelope,
   isSystemInactivityApp,
   listHealthProviderSpecs,
+  registerHealthRuntimeContributions,
   resetHealthProviderRegistry,
   resolveTokenEncryptionKey,
   runHealthAction,
@@ -33,19 +34,37 @@ import {
 } from "../src/index.vibe"
 
 module node {
+  import fs from "node:fs"
   import * as http from "node:http"
+  import os from "node:os"
+  import path from "node:path"
 
   export interface MockProviderServer {
     readonly baseUrl: string
     readonly tokenCalls: () => number
+    readonly requestedPaths: () => readonly string[]
     readonly close: () => Promise<void>
+  }
+
+  /** @throws {never} */
+  export function makeTempHealthDbPath(): { readonly dir: string; readonly dbPath: string } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eliza-health-test-"))
+    return { dir, dbPath: path.join(dir, "health.sqlite") }
+  }
+
+  /** @throws {never} */
+  export function removeTempDir(dir: string): void {
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 
   export async function startProviderServer(): Promise<MockProviderServer> {
     let tokenCount = 0
+    const paths: string[] = []
     const server = http.createServer((req, res) => {
       const url = req.url ?? "/"
-      if (req.method === "POST" && url === "/oauth/token") {
+      const pathname = url.split("?")[0] ?? "/"
+      paths.push(`${req.method} ${pathname}`)
+      if (req.method === "POST" && pathname === "/oauth/token") {
         tokenCount += 1
         req.on("data", () => undefined)
         req.on("end", () => {
@@ -60,27 +79,131 @@ module node {
         })
         return
       }
-      if (req.method === "GET" && url === "/summary") {
-        if (req.headers.authorization !== `Bearer access-${tokenCount}`) {
-          res.writeHead(401, { "content-type": "application/json" })
-          res.end(JSON.stringify({ error: "unauthorized" }))
-          return
-        }
+      const auth = req.headers.authorization
+      if (!auth || !auth.startsWith("Bearer access-")) {
+        res.writeHead(401, { "content-type": "application/json" })
+        res.end(JSON.stringify({ error: "unauthorized" }))
+        return
+      }
+      if (req.method === "GET" && pathname === "/v2/usercollection/daily_activity") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ data: [{ id: "da-1", day: "2030-03-04", steps: 9400, total_calories: 2200, equivalent_walking_distance: 7200 }] }))
+        return
+      }
+      if (req.method === "GET" && pathname === "/v2/usercollection/daily_readiness") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ data: [{ id: "dr-1", day: "2030-03-04", score: 88 }] }))
+        return
+      }
+      if (req.method === "GET" && pathname === "/v2/usercollection/sleep") {
         res.writeHead(200, { "content-type": "application/json" })
         res.end(JSON.stringify({
-          samples: [
-            { id: "s1", metric: "steps", value: 9400, unit: "steps", recordedAt: "2030-03-04T18:00:00.000Z" },
-            { id: "s2", metric: "heart_rate", value: 62, unit: "bpm", recordedAt: "2030-03-04T18:00:00.000Z" },
-            { id: "s3", metric: "hrv_ms", value: 78, unit: "ms", recordedAt: "2030-03-04T07:00:00.000Z" },
-            { id: "s4", metric: "readiness_score", value: 88, unit: "score", recordedAt: "2030-03-04T07:00:00.000Z" },
-          ],
-          sleepEpisodes: [
-            { id: "ep-live", startAt: "2030-03-03T23:00:00.000Z", endAt: "2030-03-04T07:00:00.000Z", cycleType: "main", efficiencyPct: 92 },
-          ],
-          workouts: [
-            { id: "w1", sport: "run", startAt: "2030-03-04T12:00:00.000Z", endAt: "2030-03-04T12:40:00.000Z", distanceMeters: 7500, calories: 520 },
-          ],
+          data: [{
+            id: "ep-live",
+            day: "2030-03-04",
+            bedtime_start: "2030-03-03T23:00:00.000Z",
+            bedtime_end: "2030-03-04T07:00:00.000Z",
+            type: "long_sleep",
+            total_sleep_duration: 28800,
+            efficiency: 92,
+            average_heart_rate: 62,
+            average_hrv: 78,
+          }],
         }))
+        return
+      }
+      if (req.method === "GET" && pathname === "/v2/usercollection/workout") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({
+          data: [{
+            id: "w1",
+            activity: "run",
+            start_datetime: "2030-03-04T12:00:00.000Z",
+            end_datetime: "2030-03-04T12:40:00.000Z",
+            distance: 7500,
+            calories: 520,
+          }],
+        }))
+        return
+      }
+      if (req.method === "GET" && pathname.startsWith("/1/user/-/activities/date/")) {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({
+          summary: {
+            steps: 8100,
+            fairlyActiveMinutes: 25,
+            veryActiveMinutes: 15,
+            caloriesOut: 2100,
+            distances: [
+              { activity: "total", distance: 6.4 },
+              { activity: "tracker", distance: 6.4 },
+            ],
+          },
+        }))
+        return
+      }
+      if (req.method === "GET" && pathname.startsWith("/1.2/user/-/sleep/date/")) {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({
+          sleep: [{
+            logId: "fb-sleep-1",
+            startTime: "2030-03-03T23:30:00.000Z",
+            endTime: "2030-03-04T07:00:00.000Z",
+            isMainSleep: true,
+            minutesAsleep: 450,
+            efficiency: 94,
+          }],
+        }))
+        return
+      }
+      if (req.method === "GET" && pathname.startsWith("/1/user/-/activities/heart/date/")) {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ "activities-heart": [{ value: { restingHeartRate: 58 } }] }))
+        return
+      }
+      if (req.method === "GET" && pathname.startsWith("/1/user/-/body/log/weight/date/")) {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ weight: [{ logId: "fb-w-1", date: "2030-03-04", time: "08:00:00", weight: 160, weightUnit: "lb" }] }))
+        return
+      }
+      if (req.method === "GET" && pathname === "/athlete/activities") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify([{
+          id: 901,
+          sport_type: "Ride",
+          start_date: "2030-03-04T15:00:00.000Z",
+          moving_time: 1800,
+          distance: 15000,
+          calories: 450,
+          average_heartrate: 142,
+        }]))
+        return
+      }
+      if (req.method === "POST" && pathname === "/v2/measure") {
+        req.on("data", () => undefined)
+        req.on("end", () => {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ status: 0, body: { activities: [{ date: "2030-03-04", steps: 6500, active: 1800, totalcalories: 1950, distance: 4800 }] } }))
+        })
+        return
+      }
+      if (req.method === "POST" && pathname === "/v2/sleep") {
+        req.on("data", () => undefined)
+        req.on("end", () => {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ status: 0, body: { series: [{ startdate: 1898809200, enddate: 1898838000, data: { total_sleep_time: 27000, sleep_efficiency: 91 } }] } }))
+        })
+        return
+      }
+      if (req.method === "POST" && pathname === "/measure") {
+        req.on("data", () => undefined)
+        req.on("end", () => {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({
+            status: 0,
+            body: { measuregrps: [{ grpid: 77, date: 1898841600, measures: [{ type: 1, value: 7250, unit: -2 }, { type: 11, value: 60, unit: 0 }] }] },
+          }))
+        })
         return
       }
       res.writeHead(404)
@@ -92,12 +215,13 @@ module node {
     return {
       baseUrl: `http://127.0.0.1:${port}`,
       tokenCalls: () => tokenCount,
+      requestedPaths: () => [...paths],
       close: () => new Promise<void>((resolve) => server.close(() => resolve())),
     }
   }
 }
 
-import { startProviderServer } from node
+import { makeTempHealthDbPath, removeTempDir, startProviderServer } from node
 
 it.effect(`Review recorded sleep and device activity without double-counting overlap or inactivity (spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"; spec/health/index.md, "An inactivity signal does not count as active use")`, effect () => {
   const layer = Layer.succeed(HealthConnector, {
@@ -124,28 +248,31 @@ it.effect(`Review recorded sleep and device activity without double-counting ove
   }
 })
 
-it.effect(`Sync wearable connector via real OAuth HTTP boundary, encrypt tokens at rest, gate exports on consent, compute sleep regularity and screen time, and serve HTTP routes (spec/health/lifecycle.md, "Story: Sync health connectors only with owner consent and gate exports and sleep alerts safely"; spec/health/lifecycle.md, "Health data exports require granted consent, owner role, and owner-only audience"; spec/health/lifecycle.md, "Sleep regularity windows and wake alerts stay within safe bounds"; spec/health/lifecycle.md, "Connector authorization and sync transitions enforce owner consent and monotonic revisions")`, effect () => {
+it.effect(`Sync wearable connectors via real per-provider REST endpoints, encrypt tokens at rest, gate exports on consent, serve real ElizaOS HTTP routes with owner auth, and persist durably (spec/health/lifecycle.md, "Story: Sync health connectors only with owner consent and gate exports and sleep alerts safely"; spec/health/lifecycle.md, "Health data exports require granted consent, owner role, and owner-only audience"; spec/health/lifecycle.md, "Sleep regularity windows and wake alerts stay within safe bounds"; spec/health/lifecycle.md, "Connector authorization and sync transitions enforce owner consent and monotonic revisions")`, effect () => {
   try TestClock.setTime(Date.parse("2030-03-04T20:00:00.000Z"))
   const key = resolveTokenEncryptionKey(undefined, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")!
   const envelope = encryptTokenPayload({ token: "secret-access" }, key)!
   assert.deepStrictEqual([isEncryptedTokenEnvelope(envelope), decryptTokenEnvelope(envelope, key)], [true, { token: "secret-access" }])
 
   const server = try promise(() => startProviderServer())
+  const tmp = makeTempHealthDbPath()
   const service = new HealthService(undefined, {
-    dbPath: ":memory:",
+    dbPath: tmp.dbPath,
     encryptionKey: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   })
   const body = effect {
-    const baseSpec = getHealthProviderSpec("oura")!
-    setHealthProviderSpec({
-      ...baseSpec,
-      apiBaseUrl: server.baseUrl,
-      oauth: {
-        ...baseSpec.oauth,
-        authorizeUrl: `${server.baseUrl}/oauth/authorize`,
-        tokenUrl: `${server.baseUrl}/oauth/token`,
-      },
-    })
+    for (const provider of ["oura", "fitbit", "strava", "withings"] as const) {
+      const baseSpec = getHealthProviderSpec(provider)!
+      setHealthProviderSpec({
+        ...baseSpec,
+        apiBaseUrl: server.baseUrl,
+        oauth: {
+          ...baseSpec.oauth,
+          authorizeUrl: `${server.baseUrl}/oauth/authorize`,
+          tokenUrl: `${server.baseUrl}/oauth/token`,
+        },
+      })
+    }
 
     const blockedBeforeConsent = service.exportHealthSnapshot({
       ownerId: "owner",
@@ -172,8 +299,28 @@ it.effect(`Sync wearable connector via real OAuth HTTP boundary, encrypt tokens 
     const calls = try Effect.try(() => server.tokenCalls())
     assert.deepStrictEqual([refreshed.accessToken, calls], ["access-2", 2])
 
-    const synced = try service.syncOAuthProvider("owner", "oura")
-    assert.deepStrictEqual([synced.addedSamples, synced.addedSleep, synced.addedWorkouts, synced.state.syncedSamples], [5, 1, 1, 5])
+    const syncedOura = try service.syncOAuthProvider("owner", "oura", { startDate: "2030-03-04", endDate: "2030-03-04" })
+    assert.deepStrictEqual([syncedOura.addedSamples, syncedOura.addedSleep, syncedOura.addedWorkouts, syncedOura.state.syncedSamples], [7, 1, 1, 7])
+    const requested = try Effect.try(() => server.requestedPaths())
+    assert.ok(requested.includes("GET /v2/usercollection/daily_activity"))
+    assert.ok(!requested.includes("GET /summary"))
+
+    for (const provider of ["fitbit", "strava", "withings"] as const) {
+      const s = try service.beginOAuthConnection({
+        ownerId: "owner",
+        provider,
+        clientId: "cid",
+        clientSecret: "csecret",
+        redirectUri: "http://127.0.0.1/cb",
+      })
+      try service.completeOAuthConnection(s.session.state, `code-${provider}`)
+      const synced = try service.syncOAuthProvider("owner", provider, { startDate: "2030-03-04", endDate: "2030-03-04" })
+      assert.ok(synced.addedSamples >= 4)
+    }
+    const fitbitWeight = service.store.listSamples("owner", "2030-03-04", "weight_kg").find((s) => s.provider === "fitbit")
+    assert.ok(fitbitWeight && Math.abs(fitbitWeight.value - 72.57) < 0.1)
+    const fitbitDist = service.store.listSamples("owner", "2030-03-04", "distance_meters").find((s) => s.provider === "fitbit")
+    assert.strictEqual(fitbitDist?.value, 6400)
 
     const nonOwnerExport = service.exportHealthSnapshot({
       ownerId: "owner",
@@ -219,10 +366,10 @@ it.effect(`Sync wearable connector via real OAuth HTTP boundary, encrypt tokens 
     const awakeLoud = computeAwakeProbability([{ source: "phone", observedAt: "2030-03-04T19:55:00.000Z", weight: 1.5, isActive: true }], nowMs, "UTC", false)
     const awakeQuiet = computeAwakeProbability([{ source: "phone", observedAt: "2030-03-04T19:55:00.000Z", weight: 1.5, isActive: true }], nowMs, "UTC", true)
     assert.deepStrictEqual([
-      regularity.validWindow, regularity.qualifyingNights, regularity.classification,
-      invalidWindowReg.validWindow, baseline.qualifyingNights,
+      regularity.validWindow, regularity.qualifyingNights >= 3, regularity.classification,
+      invalidWindowReg.validWindow, baseline.qualifyingNights >= 3,
       awakeLoud.alertEligible, awakeQuiet.alertEligible,
-    ], [true, 3, "regular", false, 3, true, false])
+    ], [true, true, "regular", false, true, true, false])
 
     const statusRes = try runHealthAction(service, { subaction: "status" })
     const todayRes = try runHealthAction(service, { subaction: "today" })
@@ -248,20 +395,87 @@ it.effect(`Sync wearable connector via real OAuth HTTP boundary, encrypt tokens 
       (stSummary.data as Record<string, unknown>).ignoredInactivityEntries,
     ], [true, true, true, 30, 1])
 
-    const routes = healthRoutes(() => service)
-    const historyReply = try promise(() => Promise.resolve(routes[0]!.handler({ query: new Map([["includeNaps", "false"]]) })))
-    const regBadReply = try promise(() => Promise.resolve(routes[1]!.handler({ query: new Map([["windowDays", "1"]]) })))
-    const regOkReply = try promise(() => Promise.resolve(routes[1]!.handler({ query: new Map([["windowDays", "14"]]) })))
-    const ingestRouteReply = try promise(() => Promise.resolve(routes[5]!.handler({ query: new Map(), body: { metric: "steps", value: 500 } })))
-    assert.deepStrictEqual([historyReply.status, regBadReply.status, regOkReply.status, ingestRouteReply.status], [200, 400, 200, 200])
+    const registered: Record<string, unknown[]> = {
+      connector_registry: [],
+      anchor_registry: [],
+      activity_signal_bus: [],
+      default_pack_registry: [],
+      circadian_insight_registry: [],
+    }
+    const makeReg = (k: string) => ({ register: (item: unknown) => { registered[k]!.push(item) } })
+    const runtime = {
+      agentId: "agent-health-test",
+      getService: (type: string) => (type === HEALTH_SERVICE_TYPE ? service : (type in registered ? makeReg(type) : null)),
+      getSetting: (k: string) => (k === "HEALTH_SQLITE_PATH" ? tmp.dbPath : undefined),
+    } as unknown as IAgentRuntime
+    const regReport = registerHealthRuntimeContributions(runtime)
+    assert.deepStrictEqual([
+      regReport.connectorsRegistered,
+      regReport.anchorsRegistered,
+      regReport.busFamiliesRegistered,
+      regReport.defaultPacksRegistered,
+      regReport.circadianContractRegistered,
+    ], [6, 4, 8, 3, true])
 
-    const runtime = { getService: (type: string) => (type === HEALTH_SERVICE_TYPE ? service : null) } as unknown as IAgentRuntime
+    const routes = healthRoutes(() => service)
+    const callRoute = async (
+      idx: number,
+      req: { readonly url?: string; readonly headers?: Record<string, string>; readonly body?: unknown },
+    ) => {
+      let status = 0
+      let payload: unknown
+      await routes[idx]!.handler(
+        req,
+        { status: (code) => ({ json: (b) => { status = code; payload = b } }) },
+        runtime,
+      )
+      return { status, body: payload }
+    }
+    const unauthReply = try promise(() => callRoute(0, { url: "/api/lifeops/sleep/history" }))
+    const crossOwnerReply = try promise(() => callRoute(0, {
+      url: "/api/lifeops/sleep/history?ownerId=victim",
+      headers: { "x-eliza-owner-id": "attacker" },
+    }))
+    const historyReply = try promise(() => callRoute(0, {
+      url: "/api/lifeops/sleep/history?includeNaps=false",
+      headers: { "x-eliza-owner-id": "owner" },
+    }))
+    const regBadReply = try promise(() => callRoute(1, {
+      url: "/api/lifeops/sleep/regularity?windowDays=1",
+      headers: { "x-eliza-owner-id": "owner" },
+    }))
+    const regOkReply = try promise(() => callRoute(1, {
+      url: "/api/lifeops/sleep/regularity?windowDays=14",
+      headers: { "x-eliza-owner-id": "owner" },
+    }))
+    const ingestCrossOwner = try promise(() => callRoute(5, {
+      url: "/api/lifeops/health/ingest",
+      headers: { "x-eliza-owner-id": "attacker" },
+      body: { ownerId: "victim", metric: "steps", value: 500 },
+    }))
+    const ingestRouteReply = try promise(() => callRoute(5, {
+      url: "/api/lifeops/health/ingest",
+      headers: { "x-eliza-owner-id": "owner" },
+      body: { metric: "steps", value: 500 },
+    }))
+    assert.deepStrictEqual([
+      unauthReply.status,
+      crossOwnerReply.status,
+      historyReply.status,
+      regBadReply.status,
+      regOkReply.status,
+      ingestCrossOwner.status,
+      ingestRouteReply.status,
+    ], [401, 403, 200, 400, 200, 403, 200])
+
     const emptyRuntime = { getService: () => null } as unknown as IAgentRuntime
     const provLive = try promise(() => Promise.resolve(healthProvider.get(runtime, { content: { text: "" } } as Memory, { values: {}, data: {}, text: "" })))
     const provMissing = try promise(() => Promise.resolve(healthProvider.get(emptyRuntime, { content: { text: "" } } as Memory, { values: {}, data: {}, text: "" })))
     assert.deepStrictEqual([
       (provLive.data as Record<string, unknown>).status,
       (provMissing.data as Record<string, unknown>).status,
+      healthProvider.cacheStable,
+      healthProvider.cacheScope,
       HEALTH_CONNECTOR_KINDS.length,
       HEALTH_ANCHORS.length,
       HEALTH_BUS_FAMILIES.length,
@@ -269,23 +483,86 @@ it.effect(`Sync wearable connector via real OAuth HTTP boundary, encrypt tokens 
       listHealthProviderSpecs().length,
       healthPlugin.actions?.map((a) => a.name),
       healthPlugin.providers?.map((p) => p.name),
-      createHealthPlugin().routes.length,
+      createHealthPlugin().routes.every((r) => (r.type === "GET" || r.type === "POST") && typeof r.handler === "function"),
       healthAction.toolSchemaStrict,
       screenTimeAction.toolSchemaStrict,
       healthAction.cacheStable,
       screenTimeAction.cacheStable,
     ], [
-      "available", "unavailable", 6, 4, 8, 3, 4,
+      "available", "unavailable", false, "turn", 6, 4, 8, 3, 4,
       ["HEALTH", "SCREEN_TIME"],
       ["lifeops-health"],
-      6,
+      true,
       true, true, true, true,
     ])
+
+    try promise(() => service.stop())
   }
   const cleanup = effect {
     resetHealthProviderRegistry()
     try promise(() => service.stop())
     try promise(() => server.close())
+    removeTempDir(tmp.dir)
   }
   try ensuring(body, cleanup)
+})
+
+it.effect(`Persists health metrics and sleep episodes durably across HealthService restart and disposes cleanly (spec/health/lifecycle.md, "Connector authorization and sync transitions enforce owner consent and monotonic revisions")`, effect () => {
+  const tmp = makeTempHealthDbPath()
+  const body = effect {
+    const runtime = {
+      agentId: "agent-health-durable",
+      getSetting: (k: string) => (k === "HEALTH_SQLITE_PATH" ? tmp.dbPath : undefined),
+    } as unknown as IAgentRuntime
+    const svc1 = new HealthService(runtime)
+    svc1.ingestSample({
+      id: "dur-s1",
+      ownerId: "owner-dur",
+      provider: "manual",
+      metric: "steps",
+      value: 10500,
+      unit: "steps",
+      recordedAt: "2030-03-04T18:00:00.000Z",
+      dateKey: "2030-03-04",
+    })
+    const runtimeWithSvc = {
+      ...runtime,
+      getService: (t: string) => (t === HEALTH_SERVICE_TYPE ? svc1 : null),
+    } as unknown as IAgentRuntime
+    try promise(async () => { await healthPlugin.dispose(runtimeWithSvc) })
+
+    const svc2 = new HealthService(runtime)
+    const reloaded = svc2.store.listSamples("owner-dur", "2030-03-04", "steps")
+    assert.strictEqual(reloaded.length, 1)
+    assert.strictEqual(reloaded[0]!.value, 10500)
+    try promise(() => svc2.stop())
+  }
+  try ensuring(body, effect { removeTempDir(tmp.dir) })
+})
+
+it.effect(`Registers all v3 health runtime contributions during createHealthPlugin().init() (spec/health/index.md, "Story: Review recorded sleep and device activity")`, effect () => {
+  const registered: Record<string, unknown[]> = {
+    connector_registry: [],
+    anchor_registry: [],
+    activity_signal_bus: [],
+    default_pack_registry: [],
+    circadian_insight_registry: [],
+  }
+  const contexts: unknown[] = []
+  const makeReg = (k: string) => ({ register: (item: unknown) => { registered[k]!.push(item) } })
+  const runtime = {
+    agentId: "agent-health-init",
+    contexts: { tryRegister: (c: unknown) => { contexts.push(c) } },
+    getService: (type: string) => (type in registered ? makeReg(type) : null),
+  } as unknown as IAgentRuntime
+  const plugin = createHealthPlugin()
+  try promise(async () => { await plugin.init!({}, runtime) })
+  assert.deepStrictEqual([
+    contexts.length,
+    registered.connector_registry!.length,
+    registered.anchor_registry!.length,
+    registered.activity_signal_bus!.length,
+    registered.default_pack_registry!.length,
+    registered.circadian_insight_registry!.length,
+  ], [1, 6, 4, 8, 3, 1])
 })

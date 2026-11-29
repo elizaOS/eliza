@@ -1,0 +1,100 @@
+// spec/os/agentService/inference.md, "Story: Embed, speak and transcribe on my phone through my app alone"
+export type InferenceRamClass = "constrained" | "standard"
+
+export const CONSTRAINED_MAX_TOTAL_RAM_MB = 7 * 1024
+export const CONSTRAINED_IDLE_UNLOAD_MS = 5 * 60_000
+export const STANDARD_IDLE_UNLOAD_MS = 30 * 60_000
+export const IDLE_UNLOAD_CHECK_INTERVAL_MS = 60_000
+export const CONSTRAINED_PRESSURE_RELEASE_FRACTION = 0.12
+export const STANDARD_PRESSURE_RELEASE_FRACTION = 0.05
+
+function parseMeminfoFieldMb(meminfoText: string, field: "MemTotal" | "MemAvailable"): number | null {
+  const match = new RegExp(`^${field}:\\s+(\\d+)\\s*kB`, "m").exec(meminfoText)
+  if (match === null || match[1] === undefined) return null
+  const kb = Number.parseInt(match[1], 10)
+  if (!Number.isFinite(kb) || kb <= 0) return null
+  return Math.round(kb / 1024)
+}
+
+export function parseMemTotalMb(meminfoText: string): number | null {
+  return parseMeminfoFieldMb(meminfoText, "MemTotal")
+}
+
+export function parseMemAvailableMb(meminfoText: string): number | null {
+  return parseMeminfoFieldMb(meminfoText, "MemAvailable")
+}
+
+export function classifyInferenceRamClass(totalRamMb: number | null, envOverride?: string): InferenceRamClass {
+  const normalized = envOverride?.trim().toLowerCase()
+  if (normalized === "constrained" || normalized === "standard") return normalized
+  if (totalRamMb === null || totalRamMb <= CONSTRAINED_MAX_TOTAL_RAM_MB) return "constrained"
+  return "standard"
+}
+
+export function idleUnloadWindowMs(ramClass: InferenceRamClass, envOverrideMs?: number): number {
+  if (envOverrideMs !== undefined && Number.isFinite(envOverrideMs) && envOverrideMs >= 0) {
+    return envOverrideMs
+  }
+  return ramClass === "constrained" ? CONSTRAINED_IDLE_UNLOAD_MS : STANDARD_IDLE_UNLOAD_MS
+}
+
+export function shouldReleaseForMemoryPressure(
+  ramClass: InferenceRamClass,
+  totalRamMb: number,
+  availableRamMb: number,
+): boolean {
+  if (!Number.isFinite(totalRamMb) || totalRamMb <= 0 || !Number.isFinite(availableRamMb) || availableRamMb < 0) {
+    return false
+  }
+  const threshold = ramClass === "constrained"
+    ? CONSTRAINED_PRESSURE_RELEASE_FRACTION
+    : STANDARD_PRESSURE_RELEASE_FRACTION
+  return availableRamMb / totalRamMb < threshold
+}
+
+export interface VoiceQuietHoursWindow {
+  readonly start: string
+  readonly end: string
+}
+
+export interface VoiceNetworkPreferences {
+  readonly autoUpdateOnWifi: boolean
+  readonly autoUpdateOnCellular: boolean
+  readonly autoUpdateOnMetered: boolean
+  readonly quietHours: readonly VoiceQuietHoursWindow[]
+}
+
+export const DEFAULT_VOICE_NETWORK_PREFERENCES: VoiceNetworkPreferences = {
+  autoUpdateOnWifi: true,
+  autoUpdateOnCellular: false,
+  autoUpdateOnMetered: false,
+  quietHours: [],
+}
+
+export function normalizeVoiceNetworkPreferences(
+  candidate: Partial<VoiceNetworkPreferences> | null | undefined,
+): VoiceNetworkPreferences {
+  const def = DEFAULT_VOICE_NETWORK_PREFERENCES
+  if (candidate === null || candidate === undefined || typeof candidate !== "object") return def
+  const quietHours = Array.isArray(candidate.quietHours)
+    ? candidate.quietHours
+        .filter((entry): entry is VoiceQuietHoursWindow =>
+          entry !== null
+          && typeof entry === "object"
+          && typeof entry.start === "string"
+          && typeof entry.end === "string")
+        .map((entry) => ({ start: entry.start, end: entry.end }))
+    : def.quietHours
+  return {
+    autoUpdateOnWifi: typeof candidate.autoUpdateOnWifi === "boolean" ? candidate.autoUpdateOnWifi : def.autoUpdateOnWifi,
+    autoUpdateOnCellular: typeof candidate.autoUpdateOnCellular === "boolean" ? candidate.autoUpdateOnCellular : def.autoUpdateOnCellular,
+    autoUpdateOnMetered: typeof candidate.autoUpdateOnMetered === "boolean" ? candidate.autoUpdateOnMetered : def.autoUpdateOnMetered,
+    quietHours,
+  }
+}
+
+export function extractDataUrlBase64(url: string): string | null {
+  if (!url.startsWith("data:")) return null
+  const comma = url.indexOf(",")
+  return comma >= 0 ? url.slice(comma + 1) : url
+}

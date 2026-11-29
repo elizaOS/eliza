@@ -28,7 +28,7 @@ import {
   buildPreview,
   buildReviewPreview,
   compareTriagedNotifications,
-  createGitHubOperationHandle,
+  createGitHubMutationSession,
   fetchAllUnreadNotifications,
   formatTriageSummary,
   githubAction,
@@ -40,7 +40,7 @@ import {
   scoreNotification,
   splitRepo,
   type GitHubIssueOpResult,
-  type GitHubOperationMachineHandle,
+  type GitHubMutationSession,
   type GitHubPrOpResult,
   type PRSummary,
   type TriagedNotification,
@@ -70,8 +70,13 @@ import {
 import {
   DeviceFlowError,
   GitHubDeviceConnectionFailed,
+  canAcceptDeviceFlowObservation,
+  clearDeviceFlowLastEffects,
   clearDeviceFlowsForTest,
-  createGitHubDeviceFlowHandle,
+  createDeviceFlowStore,
+  expireDeviceFlow,
+  parseDeviceFlowEvent,
+  parseDeviceFlowSender,
   pollDeviceFlow,
   startDeviceFlow,
   startGitHubDeviceConnection,
@@ -79,7 +84,7 @@ import {
   type DeviceFlowErrorCode,
   type DeviceFlowPollResult,
   type DeviceFlowStart,
-  type GitHubDeviceFlowMachineHandle,
+  type DeviceFlowStore,
 } from "./device-flow.vibe"
 import {
   errorMessage,
@@ -119,12 +124,49 @@ export type GitHubPlugin = Plugin & {
   readonly routes: readonly GitHubRoute[]
 }
 
+const PROMOTED_GITHUB_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  GITHUB_PR_LIST: "List GitHub pull requests by repo or author.",
+  GITHUB_PR_REVIEW: "Submit a confirmed GitHub PR review (approve|comment|request-changes).",
+  GITHUB_ISSUE_CREATE: "Create a confirmed GitHub issue in owner/name.",
+  GITHUB_ISSUE_ASSIGN: "Assign users to a confirmed GitHub issue.",
+  GITHUB_ISSUE_CLOSE: "Close a confirmed GitHub issue.",
+  GITHUB_ISSUE_REOPEN: "Reopen a confirmed GitHub issue.",
+  GITHUB_ISSUE_COMMENT: "Comment on a confirmed GitHub issue.",
+  GITHUB_ISSUE_LABEL: "Add labels to a confirmed GitHub issue.",
+  GITHUB_NOTIFICATION_TRIAGE: "Triage unread GitHub notifications sorted by priority.",
+}
+
+const promotedGitHubActions = promoteSubactionsToActions(githubAction).map((action) => ({
+  ...action,
+  toolSchemaStrict: true,
+  cacheStable: true,
+  descriptionCompressed: PROMOTED_GITHUB_DESCRIPTIONS[action.name] ?? githubAction.descriptionCompressed,
+  summarize: action.summarize ?? githubAction.summarize,
+}))
+
 export const githubPlugin: GitHubPlugin = {
   name: "@elizaos/plugin-github",
   description: "GitHub integration for pull requests, issues, and notification triage",
+  connectorSources: [
+    {
+      source: "github",
+      aliases: ["github"],
+      sourceKind: "passive",
+      isPassive: true,
+    },
+  ],
   services: [GitHubService],
-  actions: [...promoteSubactionsToActions(githubAction)],
+  actions: promotedGitHubActions,
   routes: githubRoutes,
+  autoEnable: {
+    connectorKeys: ["github"],
+    shouldEnable: (env) => Boolean(
+      env.GITHUB_TOKEN?.trim()
+      || env.GITHUB_USER_PAT?.trim()
+      || env.GITHUB_AGENT_PAT?.trim()
+      || env.GITHUB_ACCOUNTS?.trim(),
+    ),
+  },
   init: async (_config: Record<string, string>, runtime: IAgentRuntime) => {
     registerGitHubSearchCategory(runtime)
     try {
@@ -163,18 +205,21 @@ export {
   buildCredentialsFromUserResponse,
   buildPreview,
   buildReviewPreview,
+  canAcceptDeviceFlowObservation,
   clearCredentials,
+  clearDeviceFlowLastEffects,
   clearDeviceFlowsForTest,
   clearSavedTokenFromEnv,
   compareTriagedNotifications,
+  createDeviceFlowStore,
   createGitHubConnectorAccountProvider,
   createGitHubConnectorAccountProviderForTest,
-  createGitHubDeviceFlowHandle,
-  createGitHubOperationHandle,
+  createGitHubMutationSession,
   createGitHubRestClient,
   credentialRefRecordsFromMetadata,
   defaultGitHubAccountIdForRole,
   errorMessage,
+  expireDeviceFlow,
   fetchAllUnreadNotifications,
   formatRateLimitMessage,
   formatTriageSummary,
@@ -191,6 +236,8 @@ export {
   loadMetadata,
   normalizeGitHubAccountId,
   notificationTriageAction,
+  parseDeviceFlowEvent,
+  parseDeviceFlowSender,
   persistConnectorCredentialRefs,
   pollDeviceFlow,
   prOpAction,
@@ -214,6 +261,7 @@ export {
   type DeviceFlowErrorCode,
   type DeviceFlowPollResult,
   type DeviceFlowStart,
+  type DeviceFlowStore,
   type GitHubAccountConfig,
   type GitHubAccountSelection,
   type GitHubActionResult,
@@ -221,7 +269,6 @@ export {
   type GitHubAssigneesResult,
   type GitHubCredentialMetadata,
   type GitHubCredentials,
-  type GitHubDeviceFlowMachineHandle,
   type GitHubHttpError,
   type GitHubIdentity,
   type GitHubIssueCommentResult,
@@ -230,9 +277,9 @@ export {
   type GitHubIssueOpResult,
   type GitHubIssueResult,
   type GitHubLabelSummary,
+  type GitHubMutationSession,
   type GitHubNotificationSummary,
   type GitHubOctokitClient,
-  type GitHubOperationMachineHandle,
   type GitHubPrOp,
   type GitHubPrOpResult,
   type GitHubPullRequestSummary,

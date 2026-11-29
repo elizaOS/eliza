@@ -5,10 +5,13 @@ import { inboxComposeAction } from "./agent/compose.vibe"
 import { inboxContext, inboxReadAction } from "./agent/read.vibe"
 import { inboxAction, inboxActionName } from "./triage/actions.vibe"
 import {
+  INBOX_PLATFORMS,
   buildDeepLink,
   canExecuteUnsubscribeUrl,
   clearPriorityScoreCache,
   extractAsciiEmailAddress,
+  isInboxPlatform,
+  isPrivateOrReservedIp,
   isPublicHttpsHost,
   parseListUnsubscribeHeaders,
   scoreInboxMessage,
@@ -23,8 +26,12 @@ import { inboxRoutes, type InboxRouteTarget } from "./triage/routes.vibe"
 import {
   INBOX_TRIAGE_SERVICE_TYPE,
   InboxTriageService,
+  getActiveTriageService,
+  getTriageServiceForRuntime,
+  registerActiveTriageService,
   resetInboxFetchers,
   setInboxFetchers,
+  unregisterActiveTriageService,
   type EmailSubscriptionSenderSummary,
   type InboxDegradedPlatform,
   type InboxFetcher,
@@ -40,6 +47,7 @@ export { managedInboxRead, inboxReadAction, inboxReadActionName, type ManagedRea
 export { agentGmailClient, cloudLinkTransport, gmailTransportOf } from "./agent/cloud.vibe"
 export { brokerTransport } from "./agent/broker.vibe"
 export {
+  INBOX_PLATFORMS,
   INBOX_TRIAGE_SERVICE_TYPE,
   InboxTriageService,
   buildDeepLink,
@@ -47,15 +55,21 @@ export {
   clearPriorityScoreCache,
   crossChannelContextProvider,
   extractAsciiEmailAddress,
+  getActiveTriageService,
+  getTriageServiceForRuntime,
   inboxAction,
   inboxActionName,
   inboxRoutes,
   inboxTriageProvider,
+  isInboxPlatform,
+  isPrivateOrReservedIp,
   isPublicHttpsHost,
   parseListUnsubscribeHeaders,
+  registerActiveTriageService,
   resetInboxFetchers,
   scoreInboxMessage,
   setInboxFetchers,
+  unregisterActiveTriageService,
   type EmailSubscriptionSenderSummary,
   type InboxDegradedPlatform,
   type InboxFetcher,
@@ -75,25 +89,36 @@ export const inboxPluginName = "@elizaos/plugin-inbox"
 
 for (const action of [inboxReadAction, inboxComposeAction, inboxAction]) showsApp(action, inboxContext.id)
 
-let activeTriageService: InboxTriageService | undefined = undefined
-
 export const inboxPlugin: AgentPlugin = {
   name: inboxPluginName,
   description: "Reads the owner's connected Gmail fresh and bounded, triages cross-channel inbox messages with safe subscription management, hands new emails to the phone's composer, and reports Gmail access.",
   services: [InboxTriageService],
   actions: [inboxReadAction, inboxComposeAction, inboxAction],
   providers: [inboxAccessProvider, inboxTriageProvider, crossChannelContextProvider],
-  routes: inboxRoutes(() => activeTriageService),
+  routes: inboxRoutes(() => getActiveTriageService()),
+  views: [
+    {
+      id: "inbox",
+      label: "Inbox",
+      description: "Unified cross-channel inbox triage, Gmail read/compose, and subscription controls",
+      icon: "Inbox",
+      path: "/inbox",
+      modalities: ["gui"],
+      tags: ["inbox", "email", "triage"],
+    },
+  ],
   init: async (_config, runtime) => {
     runtime.contexts.tryRegister(inboxContext)
     const found: unknown = typeof runtime.getService === "function" ? runtime.getService(INBOX_TRIAGE_SERVICE_TYPE) : undefined
-    if (found instanceof InboxTriageService) activeTriageService = found
+    if (found instanceof InboxTriageService) {
+      registerActiveTriageService(runtime, found)
+    }
   },
   dispose: async (runtime) => {
     const found: unknown = typeof runtime.getService === "function" ? runtime.getService(INBOX_TRIAGE_SERVICE_TYPE) : undefined
     if (found instanceof InboxTriageService) {
       await found.stop()
-      if (activeTriageService === found) activeTriageService = undefined
+      unregisterActiveTriageService(runtime, found)
     }
   },
 }

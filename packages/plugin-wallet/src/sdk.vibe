@@ -224,15 +224,29 @@ export interface X402TransactionLog {
 
 export class X402BudgetTracker {
   private readonly budget: X402ServiceBudget
+  private readonly now: () => number
   private readonly logs: X402TransactionLog[] = []
+  private currentDay: string
   private globalSpent = 0n
   private readonly serviceSpent = new Map<string, bigint>()
 
-  constructor(budget: X402ServiceBudget) {
+  constructor(budget: X402ServiceBudget, now: () => number = () => Date.now()) {
     this.budget = budget
+    this.now = now
+    this.currentDay = new Date(this.now()).toISOString().slice(0, 10)
+  }
+
+  private rollWindowIfNeeded(): void {
+    const today = new Date(this.now()).toISOString().slice(0, 10)
+    if (today !== this.currentDay) {
+      this.currentDay = today
+      this.globalSpent = 0n
+      this.serviceSpent.clear()
+    }
   }
 
   canPay(service: string, amountAtomic: string): boolean {
+    this.rollWindowIfNeeded()
     const amountDigits = decimalDigits(amountAtomic)
     if (!validAtomicAmount(amountDigits)) return false
     const globalDayRem = toBigInt(this.budget.globalDailyAtomic) - this.globalSpent
@@ -247,6 +261,7 @@ export class X402BudgetTracker {
   }
 
   reserve(service: string, asset: string, amountAtomic: string): X402TransactionLog {
+    this.rollWindowIfNeeded()
     if (!this.canPay(service, amountAtomic)) {
       const rem = toBigInt(this.budget.serviceDailyAtomic) - (this.serviceSpent.get(service) ?? 0n)
       raise(new X402BudgetExceededError(service, amountAtomic, (rem < 0n ? 0n : rem).toString(10)))
@@ -260,7 +275,7 @@ export class X402BudgetTracker {
       asset,
       amountAtomic,
       status: "reserved",
-      createdAt: Date.now(),
+      createdAt: this.now(),
     }
     this.logs.push(entry)
     return entry
@@ -323,10 +338,17 @@ export class X402Client {
       ),
     )
     if (first.status !== 402) return { status: first.status, body: first.body }
-    const reqParsed = (first.paymentHeader ? JSON.parse(first.paymentHeader) : JSON.parse(first.body)) as {
-      readonly asset?: string
-      readonly amountAtomic?: string
-      readonly recipient?: string
+    const rawRequirement = first.paymentHeader ?? first.body
+    let reqParsed: { readonly asset?: string; readonly amountAtomic?: string; readonly recipient?: string }
+    try {
+      const decoded: unknown = JSON.parse(rawRequirement)
+      if (typeof decoded !== "object" || decoded === null || Array.isArray(decoded)) {
+        throw new X402PaymentError("x402 payment requirement must be a JSON object.", "X402_REQUIREMENT_INVALID")
+      }
+      reqParsed = decoded as { readonly asset?: string; readonly amountAtomic?: string; readonly recipient?: string }
+    } catch (error) {
+      if (error instanceof X402PaymentError) throw error
+      throw new X402PaymentError("x402 payment requirement returned malformed JSON.", "X402_REQUIREMENT_INVALID")
     }
     const asset = reqParsed.asset ?? "USDC"
     const amountAtomic = reqParsed.amountAtomic ?? "0"
@@ -339,20 +361,30 @@ export class X402Client {
       this.tracker.release(reservation.id)
       throw error
     }
-    const retry = await runPromise(
-      Effect.provide(
-        effect {
-          const req = HttpClientRequest.get(url).pipe(HttpClientRequest.setHeader("x-payment", proof))
-          const res = Effect.provideService(HttpClient.execute(req), FetchHttpClient.RequestInit, { redirect: "error" }) catch effect () => {
-            throw new X402PaymentError("x402 paid retry failed.")
-          }
-          const body = res.text catch effect () => ""
-          return { status: res.status, body }
-        },
-        this.httpLayer,
-      ),
-    )
-    if (retry.status >= 200 && retry.status < 300) this.tracker.settle(reservation.id)
+    let retry: { readonly status: number; readonly body: string }
+    try {
+      retry = await runPromise(
+        Effect.provide(
+          effect {
+            const req = HttpClientRequest.get(url).pipe(HttpClientRequest.setHeader("x-payment", proof))
+            const res = Effect.provideService(HttpClient.execute(req), FetchHttpClient.RequestInit, { redirect: "error" }) catch effect () => {
+              throw new X402PaymentError("x402 paid retry failed.")
+            }
+            const body = res.text catch effect () => ""
+            return { status: res.status, body }
+          },
+          this.httpLayer,
+        ),
+      )
+    } catch (error) {
+      this.tracker.release(reservation.id)
+      throw error
+    }
+    if (retry.status >= 200 && retry.status < 300) {
+      this.tracker.settle(reservation.id)
+    } else {
+      this.tracker.release(reservation.id)
+    }
     return { status: retry.status, body: retry.body, paymentProof: proof }
   }
 }
@@ -386,7 +418,7 @@ export class BridgeModule {
     this.httpLayer = options.httpLayer ?? FetchHttpClient.layer
   }
 
-  quoteCctp(params: { readonly sourceChain: string; readonly destinationChain: string; readonly amountAtomic: string }): BridgeQuote {
+  quoteCctp(params: { readonly sourceChain: string; readonly destinationChain: string; readonly amountAtomic: string; readonly estimatedFeeAtomic?: string }): BridgeQuote {
     if (params.sourceChain === params.destinationChain) {
       raise(new BridgeError("Source and destination chains must differ for cross-chain bridge.", "WALLET_BRIDGE_SAME_CHAIN"))
     }
@@ -398,7 +430,7 @@ export class BridgeModule {
       destinationChain: params.destinationChain,
       asset: "USDC",
       amountAtomic: params.amountAtomic,
-      estimatedFeeAtomic: "100000",
+      estimatedFeeAtomic: params.estimatedFeeAtomic ?? "0",
       protocol: "cctp",
       observedAt: Date.now(),
     }
@@ -466,6 +498,12 @@ export class MutualStakeEscrow {
   private readonly deals = new Map<string, EscrowDeal>()
 
   open(params: { readonly id: string; readonly depositor: string; readonly beneficiary: string; readonly amountAtomic: string; readonly secretPreimage: string }): EscrowDeal {
+    if (this.deals.has(params.id)) {
+      raise(new ElizaError(`Escrow "${params.id}" already exists.`, { code: "WALLET_ESCROW_EXISTS" }))
+    }
+    if (!validAtomicAmount(decimalDigits(params.amountAtomic)) || toBigInt(params.amountAtomic) <= 0n) {
+      raise(new ElizaError(`Escrow "${params.id}" requires a positive atomic amount.`, { code: "WALLET_ESCROW_INVALID_AMOUNT" }))
+    }
     const deal: EscrowDeal = {
       id: params.id,
       depositor: params.depositor,

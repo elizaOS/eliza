@@ -12,7 +12,20 @@ import type { WorkflowInstance } from "./agent.vibe"
 
 export const workflowPluginName = "@elizaos/plugin-workflow"
 
-let current: WorkflowInstance | undefined
+function latestFrom(instances: ReadonlyMap<IAgentRuntime, WorkflowInstance>): WorkflowInstance | undefined {
+  let latest: WorkflowInstance | undefined
+  for (const instance of instances.values()) latest = instance
+  return latest
+}
+
+function shouldEnableWorkflow(
+  _env: Record<string, string | undefined>,
+  config: Record<string, unknown>,
+): boolean {
+  const workflow = config.workflow
+  if (typeof workflow !== "object" || workflow === null) return true
+  return (workflow as { readonly enabled?: unknown }).enabled !== false
+}
 
 effect function open(runtime: IAgentRuntime) {
   const service = try openWorkflows(runtimeWorkflowHost(runtime))
@@ -29,29 +42,51 @@ effect function open(runtime: IAgentRuntime) {
   return instance
 }
 
-export const workflowPlugin: AgentPlugin = {
-  name: workflowPluginName,
-  description: "Reviewed typed workflows: authoring, admission by exact version, device-step approvals, local-time schedules while the agent runs, and hosted digests.",
-  actions: [workflowAction],
-  providers: [workflowStatusProvider, activeWorkflowsProvider],
-  routes: workflowRoutes(() => current),
-  init: async (_config, runtime) => {
-    runtime.contexts.tryRegister(workflowsContext)
-    const instance = await runPromise(open(runtime))
-    workflowInstances.set(runtime, instance)
-    current = instance
-    registerWorkflowDispatchService(runtime, () => workflowInstances.get(runtime)?.service)
-  },
-  dispose: async (runtime) => {
-    unregisterWorkflowDispatchService(runtime)
-    const instance = workflowInstances.get(runtime)
-    if (instance === undefined) return
-    await runPromise(instance.service.stop())
-    runtime.unregisterTaskWorker(WORKFLOW_SCHEDULE_TASK)
-    workflowInstances.delete(runtime)
-    if (current === instance) current = undefined
-  },
+function buildWorkflowPlugin(isolated: boolean): AgentPlugin {
+  const ownInstances = new Map<IAgentRuntime, WorkflowInstance>()
+  let boundRuntime: IAgentRuntime | undefined
+  const routeTarget = (): WorkflowInstance | undefined =>
+    isolated
+      ? boundRuntime === undefined
+        ? undefined
+        : ownInstances.get(boundRuntime)
+      : latestFrom(ownInstances)
+
+  return {
+    name: workflowPluginName,
+    description: "Reviewed typed workflows: authoring, admission by exact version, device-step approvals, local-time schedules while the agent runs, and hosted digests.",
+    actions: [workflowAction],
+    providers: [workflowStatusProvider, activeWorkflowsProvider],
+    routes: workflowRoutes(routeTarget),
+    autoEnable: {
+      shouldEnable: shouldEnableWorkflow,
+    },
+    init: async (_config, runtime) => {
+      runtime.contexts.tryRegister(workflowsContext)
+      const instance = await runPromise(open(runtime))
+      workflowInstances.set(runtime, instance)
+      ownInstances.set(runtime, instance)
+      if (isolated) boundRuntime = runtime
+      registerWorkflowDispatchService(runtime, () => workflowInstances.get(runtime)?.service)
+    },
+    dispose: async (runtime) => {
+      unregisterWorkflowDispatchService(runtime)
+      const instance = workflowInstances.get(runtime)
+      if (instance === undefined) return
+      await runPromise(instance.service.stop())
+      runtime.unregisterTaskWorker(WORKFLOW_SCHEDULE_TASK)
+      workflowInstances.delete(runtime)
+      ownInstances.delete(runtime)
+      if (isolated && boundRuntime === runtime) boundRuntime = undefined
+    },
+  }
 }
+
+export function createWorkflowPlugin(): AgentPlugin {
+  return buildWorkflowPlugin(true)
+}
+
+export const workflowPlugin: AgentPlugin = buildWorkflowPlugin(false)
 
 export default workflowPlugin
 export { openWorkflows, phoneWorkflowCatalog, PHONE_CATALOG_REVISION, PHONE_COMPILER_REVISION, WorkflowRefused, type WorkflowService } from "./service/workflows.vibe"

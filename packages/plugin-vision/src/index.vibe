@@ -1,5 +1,5 @@
 // spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/backpressure.md, "Scene description admits work only when memory, arbiter, concurrency, and circuit state permit"
-import type { Plugin } from "@elizaos/core"
+import type { IAgentRuntime, Plugin } from "@elizaos/core"
 import { visionAction } from "./action.vibe"
 import {
   OCR_BRIDGE_SERVICE_TYPE,
@@ -11,10 +11,26 @@ import {
   registerOcrWithCoordsService,
 } from "./ocr.vibe"
 import { visionProvider } from "./provider.vibe"
+import { visionLocalRoutes, type VisionLocalRoute } from "./routes.vibe"
 import { VisionService } from "./service.vibe"
 import { VisionServiceType } from "./types.vibe"
 
 export { visionAction } from "./action.vibe"
+export {
+  VISION_COORD_OCR_BRIDGE_NAME,
+  VISION_SOM_BRIDGE_NAME,
+  buildVisionCoordOcrBridge,
+  buildVisionSetOfMarksProvider,
+  wireComputerUseOcrBridge,
+  wireComputerUseSetOfMarksBridge,
+  type CoordOcrInputLike,
+  type CoordOcrProviderLike,
+  type RegisterCoordOcrProvider,
+  type RegisterSetOfMarksProvider,
+  type SetOfMarksInputLike,
+  type SetOfMarksProviderLike,
+  type SetOfMarksResultLike,
+} from "./computeruse-bridge.vibe"
 export {
   VISION_OPS,
   normalizeOp,
@@ -97,7 +113,10 @@ export {
   ocrRequestsRoute,
   ocrResultRoute,
   screenFrameRoute,
+  visionLocalRoutes,
   visionRoutes,
+  type VisionLocalRoute,
+  type VisionLocalRouteInput,
   type VisionRoute,
   type VisionRouteContext,
   type VisionRouteResponse,
@@ -167,7 +186,11 @@ export {
   type WorldState,
 } from "./types.vibe"
 
-export const visionPlugin: Plugin = {
+export type VisionPlugin = Plugin & { readonly routes: readonly VisionLocalRoute[] }
+
+let activeVisionRuntime: IAgentRuntime | undefined = undefined
+
+export const visionPlugin: VisionPlugin = {
   name: "@elizaos/plugin-vision",
   description:
     "Owner-authorized camera and desktop vision with OCR, tiling, Set-of-Marks grounding, entity tracking, and backpressure control.",
@@ -175,11 +198,24 @@ export const visionPlugin: Plugin = {
   services: [VisionService, ScreenCaptureBridgeService, OcrBridgeService],
   actions: [visionAction],
   providers: [visionProvider],
+  routes: visionLocalRoutes(() => activeVisionRuntime),
   autoEnable: {
     envKeys: ["VISION_MODE", "VISION_CAMERA_INPUT"],
     shouldEnable: (env, config) => {
       const mode = env.VISION_MODE?.trim().toLowerCase()
       if (mode && mode !== "off" && mode !== "false" && mode !== "0") return true
+      const features = config.features
+      if (typeof features === "object" && features !== null && "vision" in features) {
+        const visionFeature = (features as Record<string, unknown>).vision
+        if (visionFeature === true) return true
+        if (
+          typeof visionFeature === "object" &&
+          visionFeature !== null &&
+          (visionFeature as Record<string, unknown>).enabled !== false
+        ) {
+          return true
+        }
+      }
       const media = config.media
       if (typeof media === "object" && media !== null && "vision" in media) {
         const vision = (media as Record<string, unknown>).vision
@@ -191,12 +227,14 @@ export const visionPlugin: Plugin = {
       return false
     },
   },
-  init: () => {
+  init: (_config, runtime) => {
+    activeVisionRuntime = runtime
     if (!getOcrWithCoordsService()) {
       registerOcrWithCoordsService(new TesseractCoordOcrService())
     }
   },
   dispose: async (runtime) => {
+    if (activeVisionRuntime === runtime) activeVisionRuntime = undefined
     const vision = runtime.getService<VisionService>(VisionServiceType.VISION)
     await vision?.stop()
     const screenBridge = runtime.getService<ScreenCaptureBridgeService>(

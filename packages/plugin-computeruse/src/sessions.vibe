@@ -15,7 +15,7 @@ import {
   type SessionStatus as SpecSessionStatus,
   type SessionTargetKind as SpecSessionTargetKind,
 } from "../gen/computerUse__sessions.effect.vibe"
-import { nextUniqueId, sha256Hex } from "./platform-native.ts"
+import { nextUniqueId, sha256Hex } from "./platform-native.vibe"
 
 export const COMPUTER_USE_INTERACTION_CONTRACT_VERSION = "2.0.0"
 
@@ -371,6 +371,11 @@ export class ComputerUseSessionManager {
       return { accepted: false, state: record.machine }
     }
     record.machine = result.success
+    if (event.type === "openSession") {
+      record.leaseExpiresAtMs = this.now() + this.defaultLeaseTtlMs
+      record.closedAt = undefined
+      record.lastObservation = undefined
+    }
     record.updatedAt = new Date(this.now()).toISOString()
     return { accepted: true, state: record.machine }
   }

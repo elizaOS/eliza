@@ -1,0 +1,179 @@
+// spec/files/requests.md, "Story: Open the file I asked for, and only from what I was shown"; spec/files/archive.md, "Story: Download exactly the files I selected"; spec/files/library.md, "Story: Keep my browser files and change each only as I last saw it"; spec/files/scan/correction.md, "Story: Preview a perspective correction and decide whether to replace my page"; spec/files/sourceReferences.md, "Story: Keep a source link and reopen the exact document I reviewed"
+import { assert, it } from "@effect/vitest"
+import {
+  documentSourceOf,
+  fileArchive,
+  filesView,
+  FilesVolume,
+  fullPageCorners,
+  LIBRARY_ROOT,
+  LibraryFailed,
+  LibraryRefused,
+  LibraryStore,
+  libraryVolume,
+  mediaDownloads,
+  recordingSourceOf,
+  scanCornersAdmitted,
+  scanLinkReview,
+  scannedLinks,
+  sourceKeepSet,
+  summarySourceOf,
+  validateScanCorners,
+  webSourceOf,
+  type LibraryRow,
+  type OpenPorts,
+} from "../src/index.vibe"
+
+function memoryLibraryLayer(rows: Map<string, LibraryRow>) {
+  return libraryVolume().pipe(
+    Layer.provide(
+      Layer.succeed(LibraryStore, {
+        rows: () => sync(() => [...rows.values()]),
+        commit: (plan) =>
+          effect {
+            const outcome = plan([...rows.values()])
+            if (typeof outcome === "string") {
+              throw new LibraryRefused({ answer: outcome, message: outcome })
+            }
+            for (const id of outcome.remove) rows.delete(id)
+            for (const next of outcome.put) rows.set(next.id, next)
+          },
+      }),
+    ),
+  )
+}
+
+it.effect(
+  `filesView enforces active view, access, selection, cancellation, and shown path resolution (spec/files/requests.md, "Story: Open the file I asked for, and only from what I was shown")`,
+  effect () => {
+    const view = try filesView()
+    assert.strictEqual((try view.state()).phase, "RequestIdle")
+    assert.isTrue(try view.enter())
+    assert.isTrue(try view.loaded(true))
+    const shown = try view.show(
+      {},
+      {
+        entries: [{ path: "Download/invoice.pdf", name: "invoice.pdf", directory: false, mimeType: "application/pdf", size: 12, modified: 1 }],
+        complete: true,
+        empty: false,
+      },
+    )
+    assert.isDefined(shown)
+    assert.deepStrictEqual(try view.shownPaths([1]), ["Download/invoice.pdf"])
+    const ports: OpenPorts = {
+      commitView: () => sync(() => true),
+      access: () => sync(() => true),
+      select: () => sync(() => true),
+      release: () => Effect.void,
+    }
+    const opened = try view.open({ shown: 1 }, ports)
+    assert.deepStrictEqual(opened, { kind: "opened", path: "Download/invoice.pdf" })
+    assert.strictEqual((try view.state()).phase, "FileOpened")
+    assert.isTrue(try view.leave())
+    assert.isUndefined(try view.shown())
+  },
+)
+
+it.effect(
+  `libraryVolume persists files, issues reviewed identities, and moves to Trash with journal integrity (spec/files/library.md, "Story: Keep my browser files and change each only as I last saw it")`,
+  effect () => {
+    const rows = new Map<string, LibraryRow>()
+    const bytes = new TextEncoder().encode("quarterly report")
+    rows.set("doc-1", {
+      id: "doc-1",
+      parentId: LIBRARY_ROOT,
+      name: "report.txt",
+      mimeType: "text/plain",
+      directory: false,
+      size: bytes.byteLength,
+      revision: "rev-1",
+      createdAt: 100,
+      modifiedAt: 100,
+      bytes,
+    })
+    provide memoryLibraryLayer(rows) {
+      const volume = try FilesVolume
+      const listed = try volume.list("")
+      assert.strictEqual(listed.entries.length, 1)
+      assert.strictEqual(listed.entries[0]?.path, "report.txt")
+      const reviewed = try volume.reviewedIdentities(["report.txt"])
+      assert.strictEqual(reviewed.length, 1)
+      const trashed = try volume.trash({ paths: ["report.txt"], reviewed })
+      assert.strictEqual(trashed[0]?.status, "trashed")
+      const inTrash = try volume.trashList()
+      assert.strictEqual(inTrash.length, 1)
+      assert.strictEqual(inTrash[0]?.name, "report.txt")
+    }
+  },
+)
+
+it.effect(
+  `fileArchive and mediaDownloads deliver single raw media and multi-file zip archives only when reread matches (spec/files/archive.md, "Story: Download exactly the files I selected")`,
+  effect () => {
+    const bytes = new Uint8Array([1, 2, 3, 4])
+    const zip = try fileArchive([
+      { path: "a.png", bytes },
+      { path: "b.png", bytes },
+    ])
+    assert.isAbove(zip.size, bytes.byteLength * 2)
+    let deliveredName = ""
+    const downloader = try mediaDownloads({
+      read: (sources) =>
+        sync(() =>
+          sources.map((source) => ({
+            source,
+            name: `${source}.png`,
+            mimeType: "image/png",
+            bytes,
+          })),
+        ),
+      reread: () => sync(() => true),
+      ownerCurrent: () => true,
+      visible: () => true,
+      deliver: (_file, name) =>
+        sync(() => {
+          deliveredName = name
+        }),
+    })
+    const single = try downloader.download(["photo-1"])
+    assert.deepStrictEqual(single, { kind: "requested", name: "photo-1.png" })
+    assert.strictEqual(deliveredName, "photo-1.png")
+    assert.strictEqual((try downloader.state()).phase, "DownloadRequested")
+    const multi = try downloader.download(["photo-1", "photo-2"])
+    assert.deepStrictEqual(multi, { kind: "requested", name: "Download.zip" })
+  },
+)
+
+it.effect(
+  `scanCorners, scanLinks, and source references validate boundaries and refuse malformed inputs (spec/files/scan/correction.md, "Story: Preview a perspective correction and decide whether to replace my page"; spec/files/sourceReferences.md, "Story: Keep a source link and reopen the exact document I reviewed")`,
+  effect () => {
+    assert.isTrue(scanCornersAdmitted(fullPageCorners()))
+    try validateScanCorners(fullPageCorners())
+    const badCorners = try exit(validateScanCorners([{ x: 0, y: 0 }]))
+    assert.isTrue(Exit.isFailure(badCorners))
+
+    const links = try scanLinkReview((_url) => sync(() => true), () => true)
+    const updated = try links.update("See https://example.com/doc and javascript:alert(1)")
+    assert.deepStrictEqual(updated.urls, ["https://example.com/doc"])
+    assert.deepStrictEqual(scannedLinks("See https://example.com/doc"), ["https://example.com/doc"])
+    const opened = try links.open("https://example.com/doc")
+    assert.strictEqual(opened.status, "LinkOpened")
+
+    const rev = "a".repeat(64)
+    const docSrc = documentSourceOf({ version: 1, name: "report.pdf", mimeType: "application/pdf", sha256: rev, size: 128 })
+    assert.isDefined(docSrc)
+    const recSrc = recordingSourceOf({ kind: "recording", version: 1, name: "Standup", noteId: "note-1", revision: rev })
+    assert.isDefined(recSrc)
+    const webSrc = webSourceOf({ kind: "web-page", version: 1, name: "Example", url: "https://example.com" })
+    assert.isDefined(webSrc)
+    assert.isDefined(summarySourceOf(docSrc))
+    assert.isUndefined(webSourceOf({ kind: "web-page", version: 1, name: "Bad", url: "javascript:alert(1)" }))
+    const ref1 = `a1:${"1".repeat(64)}`
+    const ref2 = `a1:${"2".repeat(64)}`
+    const kept = try sourceKeepSet([ref1, ref1, ref2])
+    assert.deepStrictEqual(kept, [ref1, ref2])
+    const badKeep = try exit(sourceKeepSet(["not-a-valid-ref"]))
+    assert.isTrue(Exit.isFailure(badKeep))
+    assert.isTrue(new LibraryFailed({ message: "io" })._tag === "LibraryFailed")
+  },
+)

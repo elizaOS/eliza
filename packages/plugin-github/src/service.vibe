@@ -7,6 +7,7 @@ import {
   type GitHubAccountConfig,
   type GitHubAccountSelection,
 } from "./accounts.vibe"
+import { createDeviceFlowStore, type DeviceFlowStore } from "./device-flow.vibe"
 import {
   GITHUB_SERVICE_TYPE,
   createGitHubRestClient,
@@ -36,6 +37,7 @@ export class GitHubService extends Service implements IGitHubService {
   static override readonly serviceType = GITHUB_SERVICE_TYPE
   override readonly capabilityDescription = "GitHub REST API integration for PRs, issues, and notifications"
 
+  readonly deviceFlows: DeviceFlowStore = createDeviceFlowStore()
   private clients = new Map<string, GitHubClientRecord>()
   private readonly testClients = new Map<string, GitHubClientRecord>()
   private accountGeneration = 0
@@ -92,16 +94,24 @@ export class GitHubService extends Service implements IGitHubService {
     logger.info(`[GitHubService] configured ${this.clients.size} GitHub account(s)`)
   }
 
+  getAccount(
+    selector:
+      | GitHubIdentity
+      | { readonly as?: GitHubIdentity; readonly role?: GitHubIdentity; readonly accountId?: string },
+  ): GitHubAccountConfig | null {
+    const selection = normalizeSelector(selector)
+    return resolveGitHubAccount(
+      Array.from(this.clients.values()).map((record) => record.account),
+      selection,
+    )
+  }
+
   getOctokit(
     selector:
       | GitHubIdentity
       | { readonly as?: GitHubIdentity; readonly role?: GitHubIdentity; readonly accountId?: string },
   ): GitHubOctokitClient | null {
-    const selection = normalizeSelector(selector)
-    const account = resolveGitHubAccount(
-      Array.from(this.clients.values()).map((record) => record.account),
-      selection,
-    )
+    const account = this.getAccount(selector)
     if (!account) return null
     return this.clients.get(account.accountId)?.client ?? null
   }
@@ -123,6 +133,7 @@ export class GitHubService extends Service implements IGitHubService {
 
   override async stop(): Promise<void> {
     ++this.accountGeneration
+    this.deviceFlows.clear()
     this.testClients.clear()
     this.clients.clear()
   }

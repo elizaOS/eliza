@@ -1,49 +1,52 @@
 // spec/browser/arbitration.md, "Story: Keep task binding authority on its original browser"
 import type { Driver } from "../../gen/browser__arbitration.conformance.ts"
 import type { BrowserArbitration, Event } from "../../gen/browser__arbitration.ts"
-import { createBrowserArbitrationSession, type BrowserArbitrationSession } from "../../src/index.vibe"
+import { BrowserService } from "../../src/index.vibe"
 
-const sessions = new Map<string, BrowserArbitrationSession>()
+const services = new Map<string, BrowserService>()
 
-function sessionFor(key: string): BrowserArbitrationSession {
-  const existing = sessions.get(key)
+function serviceFor(key: string): BrowserService {
+  const existing = services.get(key)
   if (existing !== undefined) return existing
-  const created = createBrowserArbitrationSession()
-  sessions.set(key, created)
+  const created = new BrowserService()
+  services.set(key, created)
   return created
 }
 
 export const driver: Driver<BrowserArbitration> = {
-  reset() {
-    sessions.clear()
+  async reset() {
+    for (const svc of services.values()) {
+      await svc.stop()
+    }
+    services.clear()
   },
   async dispatch(key: string, event: Event) {
-    const session = sessionFor(key)
+    const arbitration = serviceFor(key).arbitration
     let ok = false
     switch (event.type) {
       case "beginBind":
-        ok = await session.beginBind(event.epoch)
+        ok = await arbitration.beginBind(event.epoch)
         break
       case "choosePeer":
-        ok = await session.choosePeer(event.active)
+        ok = await arbitration.choosePeer(event.active)
         break
       case "finishBind":
-        ok = await session.finishBind(event.peerAccepted)
+        ok = await arbitration.finishBind(event.peerAccepted)
         break
       case "otherBind":
-        ok = await session.otherBind(event.competitor)
+        ok = await arbitration.otherBind(event.competitor)
         break
       case "revokeBrowser":
-        ok = await session.revokeBrowser(event.epoch)
+        ok = await arbitration.revokeBrowser(event.epoch)
         break
       case "stopTargets":
-        ok = await session.stopTargets()
+        ok = await arbitration.stopTargets()
         break
     }
     return ok ? "accepted" : "refused"
   },
   async observe(key: string): Promise<BrowserArbitration> {
-    return sessionFor(key).snapshot()
+    return serviceFor(key).arbitration.snapshot()
   },
 }
 

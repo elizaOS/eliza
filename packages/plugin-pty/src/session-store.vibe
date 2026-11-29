@@ -1,6 +1,52 @@
 // spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"; spec/pty/policy.md, "Sessions respect capacity, unique ids, and safe stop semantics"; spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"; spec/pty/policy.md, "Scrollback and default limits are fixed, and lost scrollback is reported"; spec/pty/policy.md, "The chat action reads, waits and resizes within fixed bounds"
-import { boundedOutputSlice } from "../gen/pty__policy.effect.vibe"
+import {
+  boundedOutputSlice,
+  canStartPoolSession,
+  charsLostFromScrollback,
+  clampWaitMs,
+  defaultExitedSessionTtlMs,
+  defaultIdleTimeoutMs,
+  defaultMaxSessions,
+  initial as initialPool,
+  machine as ptyPoolMachine,
+  Machine as PtyPoolMachine,
+  scrollbackChars,
+  validTerminalGeometry,
+  type Event as PtyPoolEvent,
+  type PtyPool,
+} from "../gen/pty__policy.effect.vibe"
 import type { PtySpawn } from "./types.vibe"
+
+export {
+  canStartPoolSession,
+  charsLostFromScrollback,
+  clampWaitMs,
+  defaultExitedSessionTtlMs,
+  defaultIdleTimeoutMs,
+  defaultMaxSessions,
+  scrollbackChars,
+  validTerminalGeometry,
+  type PtyPool,
+  type PtyPoolEvent,
+}
+
+export interface PoolMachineHandle {
+  get(): PtyPool
+  send(event: PtyPoolEvent): boolean
+}
+
+export function createPoolMachineHandle(maxSessions: number): PoolMachineHandle {
+  const scope = runSync(Scope.make())
+  const ctx = runSync(Layer.buildWithScope(ptyPoolMachine({ ...initialPool, maxSessions }), scope))
+  const shape = Context.get(ctx, PtyPoolMachine)
+  return {
+    get: () => runSync(shape.get()),
+    send: (event: PtyPoolEvent) => {
+      const outcome = runSync(Effect.result(shape.send(event)))
+      return outcome._tag === "Success"
+    },
+  }
+}
 
 export type PtySpawnResolver = () => Promise<PtySpawn>
 
@@ -50,34 +96,29 @@ export function formatBoundedTail(
 }
 
 module node {
-  import {
-    charsLostFromScrollback,
-    clampWaitMs,
-    defaultExitedSessionTtlMs,
-    defaultIdleTimeoutMs,
-    defaultMaxSessions,
-    scrollbackChars,
-    validTerminalGeometry,
-  } from "../gen/pty__policy.ts"
   import { randomUUID } from "node:crypto"
   import { EventEmitter } from "node:events"
   import { promises as fs } from "node:fs"
   import path from "node:path"
   import { ElizaError, logger } from "@elizaos/core"
   import {
-    canExitPoolSession,
-    canReapPoolSession,
     canStartPoolSession,
-    canStopPoolSession,
-    exitPoolSession,
-    initial as initialPool,
-    reapPoolSession,
-    startPoolSession,
-    stopPoolSession,
+    charsLostFromScrollback,
+    clampWaitMs,
+    createPoolMachineHandle,
+    defaultExitedSessionTtlMs,
+    defaultIdleTimeoutMs,
+    defaultMaxSessions,
+    formatBoundedTail,
+    scheduleEffectTimer,
+    scrollbackChars,
+    validTerminalGeometry,
+    type PoolMachineHandle,
     type PtyPool,
-  } from "../gen/pty__policy.ts"
-  import { bunTruePtySpawn, isBunRuntime } from "./bun-pty-spawn.vibe"
-  import { formatBoundedTail, scheduleEffectTimer, type PtySessionStoreOptions, type PtySpawnResolver, type PtyTimerHandle } from "./session-store.vibe"
+    type PtySessionStoreOptions,
+    type PtySpawnResolver,
+    type PtyTimerHandle,
+  } from "./session-store.vibe"
   import type {
     BoundedOutputOptions,
     BoundedOutputResult,
@@ -213,9 +254,6 @@ module node {
   }
 
   export const defaultSpawnResolver: PtySpawnResolver = async () => {
-    if (isBunRuntime()) {
-      return bunTruePtySpawn
-    }
     const mod = (await import("@lydell/node-pty")) as {
       spawn?: PtySpawn
       default?: { spawn?: PtySpawn }
@@ -225,6 +263,66 @@ module node {
       throw new Error("PTY support unavailable: @lydell/node-pty did not expose a spawn() function.")
     }
     return spawn
+  }
+
+  const MAX_WAIT_PATTERN_CHARS = 256
+
+  function hasUnsafeRegexStructure(pattern: string): boolean {
+    if (pattern.length > MAX_WAIT_PATTERN_CHARS) return true
+    if (/\\[1-9]/.test(pattern) || /\(\?<[=!]/.test(pattern)) return true
+    const groupHasQuantifier: boolean[] = []
+    let inCharClass = false
+    for (let i = 0; i < pattern.length; i += 1) {
+      const ch = pattern[i]
+      if (ch === "\\") {
+        i += 1
+        continue
+      }
+      if (inCharClass) {
+        if (ch === "]") inCharClass = false
+        continue
+      }
+      if (ch === "[") {
+        inCharClass = true
+        continue
+      }
+      if (ch === "(") {
+        groupHasQuantifier.push(false)
+        continue
+      }
+      if (ch === ")") {
+        const innerHadQuantifier = groupHasQuantifier.pop() ?? false
+        const next = pattern[i + 1]
+        const followedByQuantifier = next === "+" || next === "*" || next === "?" || next === "{"
+        if (innerHadQuantifier && followedByQuantifier) return true
+        if (groupHasQuantifier.length > 0 && (innerHadQuantifier || followedByQuantifier)) {
+          groupHasQuantifier[groupHasQuantifier.length - 1] = true
+        }
+        continue
+      }
+      if ((ch === "+" || ch === "*" || ch === "{") && groupHasQuantifier.length > 0) {
+        groupHasQuantifier[groupHasQuantifier.length - 1] = true
+      }
+    }
+    return false
+  }
+
+  function compileSafeWaitPattern(pattern: string, sessionId: string): RegExp {
+    if (hasUnsafeRegexStructure(pattern)) {
+      throw new ElizaError(`Invalid PTY wait pattern "${pattern}": pattern exceeds safety bounds.`, {
+        code: "PTY_INVALID_PATTERN",
+        context: { sessionId, pattern },
+      })
+    }
+    try {
+      return new RegExp(pattern, "u")
+    } catch (cause) {
+      throw new ElizaError(`Invalid PTY wait pattern "${pattern}".`, {
+        code: "PTY_INVALID_PATTERN",
+        cause,
+        context: { sessionId, pattern },
+      })
+    }
   }
 
   export class PtyConsoleBridge implements ConsoleBridge {
@@ -285,7 +383,7 @@ module node {
   export class PtySessionStore {
     private readonly sessions = new Map<string, LiveSession>()
     private resolvedSpawn: PtySpawn | null = null
-    private poolState: PtyPool
+    private readonly poolMachine: PoolMachineHandle
     private readonly scheduleTimer: (delayMs: number, run: () => void) => PtyTimerHandle
 
     /** @throws {never} */
@@ -296,7 +394,7 @@ module node {
       scheduleTimer: (delayMs: number, run: () => void) => PtyTimerHandle = scheduleEffectTimer,
     ) {
       this.scheduleTimer = scheduleTimer
-      this.poolState = { ...initialPool, maxSessions: this.maxSessions }
+      this.poolMachine = createPoolMachineHandle(this.maxSessions)
       bridge.attachStore(this)
     }
 
@@ -318,7 +416,7 @@ module node {
 
     /** @throws {never} */
     getPoolState(): PtyPool {
-      return this.poolState
+      return this.poolMachine.get()
     }
 
     /** @throws {ElizaError} */
@@ -368,7 +466,7 @@ module node {
       const env = buildPtyEnv(spec.env, cwd)
       this.assertCapacity()
       const sessionId = randomUUID()
-      if (!canStartPoolSession(this.poolState, sessionId, placement.confined)) {
+      if (!canStartPoolSession(this.poolMachine.get(), sessionId, placement.confined)) {
         if (!placement.confined) throw this.outsideRoot(spec.cwd)
         throw new Error(`PTY session limit reached (${this.maxSessions}); stop a session before starting another.`)
       }
@@ -379,7 +477,10 @@ module node {
         cols: spec.cols ?? DEFAULT_COLS,
         rows: spec.rows ?? DEFAULT_ROWS,
       })
-      this.poolState = startPoolSession(this.poolState, sessionId, placement.confined)
+      if (!this.poolMachine.send({ type: "startPoolSession", sessionId, cwdConfined: placement.confined })) {
+        pty.kill()
+        throw new Error(`PTY session limit reached (${this.maxSessions}); stop a session before starting another.`)
+      }
       const info: PtySessionInfo = {
         sessionId,
         command: spec.command,
@@ -485,10 +586,9 @@ module node {
       const session = this.sessions.get(sessionId)
       if (!session) throw sessionNotFound(sessionId)
       const killSucceeded = session.info.exited || (await this.terminate(sessionId, session))
-      if (!canStopPoolSession(this.poolState, sessionId, killSucceeded)) {
+      if (!this.poolMachine.send({ type: "stopPoolSession", sessionId, killSucceeded })) {
         throw stopFailed(sessionId, session.info.pid)
       }
-      this.poolState = stopPoolSession(this.poolState, sessionId, killSucceeded)
       session.reapTimer?.cancel()
       session.idleTimer?.cancel()
       for (const disposer of session.disposers) {
@@ -552,15 +652,7 @@ module node {
       if (!session) return undefined
       let matcher: RegExp | undefined
       if (opts.pattern) {
-        try {
-          matcher = new RegExp(opts.pattern, "u")
-        } catch (cause) {
-          throw new ElizaError(`Invalid PTY wait pattern "${opts.pattern}".`, {
-            code: "PTY_INVALID_PATTERN",
-            cause,
-            context: { sessionId, pattern: opts.pattern },
-          })
-        }
+        matcher = compileSafeWaitPattern(opts.pattern, sessionId)
       }
       const startCursor = session.totalOutputChars
       if (input.length > 0) {
@@ -651,9 +743,7 @@ module node {
       session.idleTimer?.cancel()
       session.info.exited = true
       session.info.exitCode = exitCode
-      if (canExitPoolSession(this.poolState, sessionId)) {
-        this.poolState = exitPoolSession(this.poolState, sessionId)
-      }
+      this.poolMachine.send({ type: "exitPoolSession", sessionId })
       for (const waiter of session.exitWaiters.splice(0)) waiter()
       this.bridge.emitExit(sessionId, exitCode)
       logger.info(`[plugin-pty] session ${sessionId} exited (code=${exitCode ?? "null"})`)
@@ -668,9 +758,7 @@ module node {
           }
         }
         still.idleTimer?.cancel()
-        if (canReapPoolSession(this.poolState, sessionId)) {
-          this.poolState = reapPoolSession(this.poolState, sessionId)
-        }
+        this.poolMachine.send({ type: "reapPoolSession", sessionId })
         this.sessions.delete(sessionId)
       })
     }

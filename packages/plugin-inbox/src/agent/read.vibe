@@ -3,6 +3,7 @@ import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult, type C
 import { enabled, initial, machineOver, type Event, type ManagedInboxRead, type ManagedReadKind } from "../../gen/inbox__managedRead.effect.vibe"
 import { type ManagedGmailClient, classifyGmailFailure, type GmailFailureKind, type MailFailure, type GmailMessage } from "@elizaos/plugin-inbox-client"
 import { agentGmailClient, observeManagedReadGrant } from "./cloud.vibe"
+import { asRecord } from "../triage/helpers.vibe"
 
 export const inboxReadActionName = "INBOX_READ"
 
@@ -88,7 +89,7 @@ export effect function managedInboxRead(client: ManagedGmailClient, request: Man
 
 function parameters(options: unknown): ManagedReadRequest {
   const raw = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : undefined
-  const given = typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : {}
+  const given = asRecord(raw)
   return {
     ...(typeof given.query === "string" ? { query: given.query } : {}),
     ...(typeof given.limit === "number" ? { limit: given.limit } : typeof given.limit === "string" && /^\d+$/.test(given.limit) ? { limit: Number(given.limit) } : {}),

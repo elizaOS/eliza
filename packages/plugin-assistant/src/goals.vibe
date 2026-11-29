@@ -308,7 +308,10 @@ export const ownerGoalsAction: Action = {
 export const ownerGoalsProvider: Provider = {
   name: "PERSONAL_ASSISTANT_GOALS",
   description: "The owner's goals, their status, cadence and latest review state.",
+  descriptionCompressed: "Owner goals, status, cadence, and review state.",
   dynamic: true,
+  cacheStable: false,
+  cacheScope: "turn",
   private: true,
   get: async (runtime) => {
     const goals = await onAgent(runtime, Effect.orElseSucceed(listGoals(), () => []))

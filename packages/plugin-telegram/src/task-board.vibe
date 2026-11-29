@@ -184,6 +184,9 @@ export class TelegramTaskBoardManager {
         await slot.updateSlot(rev)
         return { messageId: storedId, action: "unchanged" }
       }
+      if (!isTelegramMessageMissingError(editAttempt.failure)) {
+        throw editAttempt.failure
+      }
       await this.store.forget(key)
       await slot.userDeleteMessage()
     }
@@ -199,8 +202,10 @@ export function createTelegramCompactProgressCallback(
   chatId: string,
   transport: Pick<TelegramBoardTransport, "post" | "edit">,
   threadId?: number,
+  store?: BoardMessageStore,
 ): (statusText: string) => Promise<{ readonly messageId: number; readonly action: "posted" | "edited" | "unchanged" }> {
   const slot = createTelegramSlotSession()
+  const storeKey = threadId === undefined ? `progress:${chatId}` : `progress:${chatId}:${threadId}`
   let initialized = false
   let statusMessageId: number | undefined
   let lastText = ""
@@ -215,22 +220,29 @@ export function createTelegramCompactProgressCallback(
       lastText = statusText
       textRev += 1
     }
-    if (statusMessageId !== undefined) {
-      const attempt = await Effect.runPromise(Effect.result(Effect.tryPromise(() => transport.edit(chatId, statusMessageId as number, statusText))))
+    const existingId = statusMessageId ?? (store === undefined ? undefined : await store.load(storeKey))
+    if (existingId !== undefined) {
+      statusMessageId = existingId
+      const attempt = await Effect.runPromise(Effect.result(Effect.tryPromise(() => transport.edit(chatId, existingId, statusText))))
       if (attempt._tag === "Success") {
         await slot.updateSlot(textRev)
         const status = attempt.success?.status === "unchanged" ? "unchanged" : "edited"
-        return { messageId: statusMessageId, action: status }
+        return { messageId: existingId, action: status }
       }
       if (isTelegramMessageNotModifiedError(attempt.failure)) {
         await slot.updateSlot(textRev)
-        return { messageId: statusMessageId, action: "unchanged" }
+        return { messageId: existingId, action: "unchanged" }
       }
+      if (!isTelegramMessageMissingError(attempt.failure)) {
+        throw attempt.failure
+      }
+      await store?.forget(storeKey)
       await slot.userDeleteMessage()
       statusMessageId = undefined
     }
     const postedId = await transport.post(chatId, statusText, threadId)
     statusMessageId = postedId
+    await store?.save(storeKey, postedId)
     await slot.updateSlot(textRev)
     return { messageId: postedId, action: "posted" }
   }

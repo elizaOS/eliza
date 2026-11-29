@@ -1,5 +1,13 @@
 // spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized"
 import type { PluginListenerHandle } from "@capacitor/core"
+import {
+  canStartMonitoring,
+  canStopMonitoring,
+  initial,
+  startMonitoring as specStartMonitoring,
+  stopMonitoring as specStopMonitoring,
+  type MobileMonitor,
+} from "../gen/nativeMobileSignals.effect.vibe"
 import type {
   MobileSignalsBackgroundRefreshResult,
   MobileSignalsCancelBackgroundRefreshResult,
@@ -24,6 +32,29 @@ import type {
 
 type Cleanup = () => void
 
+export interface MobileSignalsMonitorSession {
+  readonly state: () => MobileMonitor
+  readonly start: (supported: boolean) => boolean
+  readonly stop: () => boolean
+}
+
+export function createMobileSignalsMonitorSession(): MobileSignalsMonitorSession {
+  let current: MobileMonitor = initial
+  return {
+    state: () => current,
+    start(supported) {
+      if (!canStartMonitoring(current, supported)) return false
+      current = specStartMonitoring(current, supported)
+      return true
+    },
+    stop() {
+      if (!canStopMonitoring(current)) return false
+      current = specStopMonitoring(current)
+      return true
+    },
+  }
+}
+
 const SCREEN_TIME_REQUIREMENTS = {
   entitlements: {
     familyControls: "com.apple.developer.family-controls",
@@ -37,7 +68,7 @@ const SCREEN_TIME_REQUIREMENTS = {
   },
 }
 
-const SETTINGS_TARGETS = new Set<MobileSignalsSettingsTarget>([
+const SettingsTargetSchema = Schema.Literals([
   "app",
   "health",
   "healthConnect",
@@ -48,6 +79,7 @@ const SETTINGS_TARGETS = new Set<MobileSignalsSettingsTarget>([
   "localNetwork",
   "deviceSettings",
 ])
+const isSettingsTarget = Schema.is(SettingsTargetSchema)
 
 const WEB_HEALTH_REASON = "Web fallback cannot access native HealthKit or Health Connect."
 
@@ -61,18 +93,22 @@ module signalsWebEnv {
     throw new Error(message)
   }
 
+  /** @throws {never} */
   export function readNavigator(): (Navigator & { getBattery?: () => Promise<BatteryLike> }) | undefined {
     return (globalThis as { navigator?: Navigator & { getBattery?: () => Promise<BatteryLike> } }).navigator
   }
 
+  /** @throws {never} */
   export function readDocument(): Document | undefined {
     return (globalThis as { document?: Document }).document
   }
 
+  /** @throws {never} */
   export function readWindow(): Window | undefined {
     return (globalThis as { window?: Window }).window
   }
 
+  /** @throws {never} */
   export async function readBattery(): Promise<{ onBattery: boolean | null; batteryLevel: number | null; isCharging: boolean | null }> {
     const nav = readNavigator()
     if (!nav || typeof nav.getBattery !== "function") {
@@ -94,10 +130,10 @@ import { failTarget, readBattery, readDocument, readNavigator, readWindow } from
 
 function normalizeSettingsTarget(target: unknown): MobileSignalsSettingsTarget {
   if (target === undefined) return "app"
-  if (typeof target !== "string" || !SETTINGS_TARGETS.has(target as MobileSignalsSettingsTarget)) {
+  if (!isSettingsTarget(target)) {
     failTarget("target must be a valid mobile settings target")
   }
-  return target as MobileSignalsSettingsTarget
+  return target
 }
 
 function getPlatform(): MobileSignalsPlatform {
@@ -235,10 +271,13 @@ function buildPermissionStatus(): MobileSignalsPermissionStatus {
 }
 
 export class MobileSignalsWeb implements MobileSignalsPlugin {
-  private monitoring = false
-  private generation = 0
+  private readonly session = createMobileSignalsMonitorSession()
   private cleanup: Cleanup[] = []
   private readonly signalListeners: Array<(event: MobileSignalsSignal) => void> = []
+
+  getMonitorSpecState(): MobileMonitor {
+    return this.session.state()
+  }
 
   private notifyListeners(_eventName: "signal", data: MobileSignalsSignal): void {
     for (const cb of this.signalListeners) cb(data)
@@ -287,10 +326,12 @@ export class MobileSignalsWeb implements MobileSignalsPlugin {
   }
 
   private emitSignal = async (reason: string): Promise<void> => {
-    if (!this.monitoring) return
-    const gen = this.generation
+    const state = this.session.state()
+    if (!state.running) return
+    const gen = state.generation
     const snapshot = await buildSnapshot(reason)
-    if (!this.monitoring || this.generation !== gen) return
+    const after = this.session.state()
+    if (!after.running || after.generation !== gen) return
     this.notifyListeners("signal", snapshot)
     this.notifyListeners("signal", buildHealthSnapshot(reason))
   }
@@ -326,24 +367,26 @@ export class MobileSignalsWeb implements MobileSignalsPlugin {
     }
   }
 
-  async startMonitoring(options: MobileSignalsStartOptions = {}): Promise<MobileSignalsStartResult> {
-    const starting = !this.monitoring
+  async startMonitoring(
+    options: MobileSignalsStartOptions & { readonly supported?: boolean } = {},
+  ): Promise<MobileSignalsStartResult> {
+    const supported = options.supported ?? true
+    const starting = this.session.start(supported)
     if (starting) {
-      this.monitoring = true
-      this.generation += 1
       this.attachListeners()
     }
-    const gen = this.generation
+    const gen = this.session.state().generation
     const snapshot = await buildSnapshot("start")
     const healthSnapshot = buildHealthSnapshot("start")
-    const active = this.monitoring && this.generation === gen
+    const after = this.session.state()
+    const active = after.running && after.generation === gen
     if (active && starting && (options.emitInitial ?? true)) {
       this.notifyListeners("signal", snapshot)
       this.notifyListeners("signal", healthSnapshot)
     }
     return {
       enabled: active,
-      supported: true,
+      supported,
       platform: snapshot.platform,
       snapshot,
       healthSnapshot,
@@ -351,7 +394,7 @@ export class MobileSignalsWeb implements MobileSignalsPlugin {
   }
 
   async stopMonitoring(): Promise<MobileSignalsStopResult> {
-    this.monitoring = false
+    this.session.stop()
     this.clearListeners()
     return { stopped: true }
   }
@@ -377,8 +420,4 @@ export class MobileSignalsWeb implements MobileSignalsPlugin {
       reason: "Web fallback has no native background refresh task to cancel.",
     }
   }
-}
-
-export const __internal = {
-  buildScreenTimeStatus,
 }

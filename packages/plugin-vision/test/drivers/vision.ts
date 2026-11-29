@@ -1,29 +1,31 @@
 // spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"
 import type { Driver } from "../../gen/vision.conformance.ts"
 import type { Event, VisionState } from "../../gen/vision.ts"
-import { VisionCaptureController } from "../../src/index.vibe"
+import { VisionService } from "../../src/index.vibe"
 
-const controllers = new Map<string, VisionCaptureController>()
+const services = new Map<string, VisionService>()
 
-function controllerFor(key: string): VisionCaptureController {
-  let controller = controllers.get(key)
-  if (!controller) {
-    controller = new VisionCaptureController()
-    controllers.set(key, controller)
+function serviceFor(key: string): VisionService {
+  let service = services.get(key)
+  if (!service) {
+    service = new VisionService()
+    services.set(key, service)
   }
-  return controller
+  return service
 }
 
 export const driver: Driver<VisionState> = {
-  reset() {
-    controllers.clear()
-    return Promise.resolve()
+  async reset() {
+    for (const service of services.values()) {
+      await service.stop()
+    }
+    services.clear()
   },
   dispatch(key: string, event: Event) {
-    const controller = controllerFor(key)
+    const service = serviceFor(key)
     let ok = false
     if (event.type === "configureVision") {
-      ok = controller.configure({
+      ok = service.configureVision({
         mode: event.mode,
         cameraConnected: event.cameraConnected,
         screenConnected: event.screenConnected,
@@ -31,28 +33,28 @@ export const driver: Driver<VisionState> = {
         revision: event.revision,
       })
     } else if (event.type === "requestCapture") {
-      ok = controller.request({
+      ok = service.requestVisionCapture({
         captureId: event.captureId,
         source: event.source,
         purpose: event.purpose,
         includeImage: event.includeImage,
       })
     } else if (event.type === "acceptCameraOrScreen") {
-      ok = controller.accept({
+      ok = service.acceptVisionCapture({
         captureId: event.captureId,
         source: event.source,
         revision: event.revision,
         frameRef: event.frameRef,
       })
     } else if (event.type === "failCapture") {
-      ok = controller.fail(event.captureId, event.revision)
+      ok = service.failVisionCapture(event.captureId, event.revision)
     } else if (event.type === "retireCapture") {
-      ok = controller.retire(event.captureId, event.revision)
+      ok = service.retireVisionCapture(event.captureId, event.revision)
     }
     return Promise.resolve(ok ? "accepted" : "refused")
   },
   observe(key: string): Promise<VisionState> {
-    return Promise.resolve(controllerFor(key).getState())
+    return Promise.resolve(serviceFor(key).getCaptureController().getState())
   },
 }
 

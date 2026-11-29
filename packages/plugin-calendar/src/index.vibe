@@ -1,7 +1,35 @@
 // spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/reviewedReads.md, "Story: Propose on my phone only the Calendar request I made"; spec/calendar/autoJoin.md, "Story: Detect calendar conflicts honestly and schedule meeting auto-join by policy"
-import type { IAgentRuntime, Plugin } from "@elizaos/core"
+import { getConnectorAccountManager, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import { registerDeviceProposalFamily } from "@elizaos/agent-host"
 import { calendarProposalFamily } from "./plugin/device-proposals.vibe"
+import {
+  APPLE_CALENDAR_ACCOUNT_LABEL,
+  APPLE_CALENDAR_GRANT_ID,
+  APPLE_CALENDAR_PROVIDER,
+  appleCalendarProvider,
+  appleRecurrenceToRrules,
+  calendarEventFromApple,
+  calendarSummaryFromApple,
+  isAppleCalendarEvent,
+  isAppleCalendarGrant,
+  type AppleCalendarBridge,
+  type NativeAppleCalendarEvent,
+  type NativeAppleCalendarSummary,
+  type NativeApplePermissionStatus,
+  type NativeAppleRecurrenceRule,
+} from "./plugin/apple-calendar.vibe"
+import {
+  MICROSOFT_CALENDAR_GRANT_PREFIX,
+  MICROSOFT_CALENDAR_PROVIDER,
+  createMicrosoftConnectorAccountProvider,
+  isMicrosoftCalendarGrantId,
+  microsoftAccountIdFromGrantId,
+  microsoftCalendarProvider,
+  type MicrosoftCalendarProviderOptions,
+  type MicrosoftCalendarToken,
+  type MicrosoftCalendarTokenResolver,
+  type MicrosoftConnectorAccountProviderOptions,
+} from "./plugin/microsoft.vibe"
 import { calendarAction, calendarActionName, calendarAsk, calendarContext, calendarEffectReceipt, calendarProvider, runCalendarAction, type CalendarAsk } from "./plugin/actions.vibe"
 import {
   APPROVAL_OFFSET_MINUTES, AUTO_JOIN_METADATA_FLAG, JOIN_OFFSET_MINUTES, MeetingAutoJoinTracker,
@@ -50,6 +78,34 @@ export {
   type CalendarSourceOverview,
 }
 export { CalendarApprovalExecutorService, CalendarService, calendarApprovalExecutorServiceType, calendarServiceType }
+export {
+  APPLE_CALENDAR_ACCOUNT_LABEL,
+  APPLE_CALENDAR_GRANT_ID,
+  APPLE_CALENDAR_PROVIDER,
+  appleCalendarProvider,
+  appleRecurrenceToRrules,
+  calendarEventFromApple,
+  calendarSummaryFromApple,
+  isAppleCalendarEvent,
+  isAppleCalendarGrant,
+  type AppleCalendarBridge,
+  type NativeAppleCalendarEvent,
+  type NativeAppleCalendarSummary,
+  type NativeApplePermissionStatus,
+  type NativeAppleRecurrenceRule,
+}
+export {
+  MICROSOFT_CALENDAR_GRANT_PREFIX,
+  MICROSOFT_CALENDAR_PROVIDER,
+  createMicrosoftConnectorAccountProvider,
+  isMicrosoftCalendarGrantId,
+  microsoftAccountIdFromGrantId,
+  microsoftCalendarProvider,
+  type MicrosoftCalendarProviderOptions,
+  type MicrosoftCalendarToken,
+  type MicrosoftCalendarTokenResolver,
+  type MicrosoftConnectorAccountProviderOptions,
+}
 export type { CalendarEventFacts } from "./plugin/service.vibe"
 export { linkedCalendarRoutes, type LinkedRouteContext } from "./plugin/linked-routes.vibe"
 export { ResidentNeedsReview, importPriorResident } from "./plugin/providers.vibe"
@@ -81,6 +137,19 @@ export function calendarPlugin(): CalendarPlugin {
       started = runtime
       runtime.contexts.tryRegister(calendarContext)
       await runPromise(registerDeviceProposalFamily(runtime, calendarProposalFamily(runtime)))
+      try {
+        const manager = getConnectorAccountManager(runtime)
+        manager.registerProvider(createMicrosoftConnectorAccountProvider(runtime))
+      } catch {
+        void 0
+      }
+    },
+    dispose: async (runtime) => {
+      for (const serviceType of [calendarServiceType, calendarApprovalExecutorServiceType]) {
+        const svc = runtime.getService(serviceType) as { stop?: () => Promise<void> } | null
+        if (svc && typeof svc.stop === "function") await svc.stop()
+      }
+      if (started === runtime) started = undefined
     },
   }
 }

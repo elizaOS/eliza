@@ -1,7 +1,14 @@
 // spec/webSearch/index.md, "Selection binds the destination before issuing the query"; spec/webSearch/index.md, "Browser reads stay on the dispatched target profile and tab"; spec/webSearch/index.md, "A citation needs a usable web destination and a heading"
 import { isBlockedHostname, isPrivateIpAddress, type ElizaError, type IAgentRuntime } from "@elizaos/core"
-import { Machine, machine, usableCitation, type BrowserSelection } from "../gen/webSearch.effect.vibe"
 import {
+  Machine,
+  machine,
+  usableCitation,
+  type BrowserSelection,
+  type Search as WebSearchMachineState,
+} from "../gen/webSearch.effect.vibe"
+import {
+  isKeylessWebSearchUnavailableError,
   searchKeylessWeb,
   type KeylessWebSearchOptions,
   type KeylessWebSearchResult,
@@ -198,11 +205,36 @@ function extractResultLinks(page: PageFrame): Array<{ title: string; url: string
   return [...links.values()]
 }
 
-export effect function searchAuthorizedBrowserEffect(
+type WebSearchMachineHandle = Effect.Success<typeof Machine>
+
+function countKeylessHits(result: KeylessWebSearchResult | null | undefined): number {
+  if (!result) return 0
+  const trimmed = result.text.trim()
+  if (trimmed === "") return 0
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "results" in parsed &&
+      Array.isArray((parsed as { results?: unknown }).results)
+    ) {
+      return (parsed as { results: unknown[] }).results.length
+    }
+  } catch {
+    return 1
+  }
+  return 1
+}
+
+effect function runAuthorizedBrowserOnMachine(
   runtime: IAgentRuntime,
   query: string,
-  options?: SearchOptions,
+  options: SearchOptions | undefined,
+  run: WebSearchMachineHandle,
 ): (SearchResponse | null)!ElizaError {
+  const normalizedQuery = query.trim()
+  const queryUnits = [...normalizedQuery].length
   const supportsFilters = canSearchInBrowser(options)
   const saved: unknown =
     typeof runtime.getCache === "function"
@@ -213,7 +245,7 @@ export effect function searchAuthorizedBrowserEffect(
       : undefined
   const selection = resolveBrowserSelection(saved, runtime)
   const service: unknown = runtime.getService?.("browser")
-  const url = buildGoogleSearchUrl(query)
+  const url = buildGoogleSearchUrl(normalizedQuery)
   const open: Command = { subaction: "open", url: url.href }
   let target: unknown
   if (supportsFilters && selection.tag === "Ready" && isDispatcher(service)) {
@@ -233,136 +265,208 @@ export effect function searchAuthorizedBrowserEffect(
         target.supports({ subaction: "snapshot", url: url.href }),
       catch: () => makeUnavailable("Unable to verify browser target capabilities."),
     }))
-  provide machine() {
-    const run = try Machine
-    const queryUnits = [...query].length
-    const dispatched = run.send({
-      type: "dispatchSearch",
-      query,
-      queryUnits: queryUnits > 0 ? queryUnits : 1,
-      selection,
-      supportsFilters,
-      targetReady,
-    }) catch effect () => {
-      throw makeUnavailable("Browser search query could not be dispatched.")
+  const dispatched = run.send({
+    type: "dispatchSearch",
+    query: normalizedQuery,
+    queryUnits,
+    selection,
+    supportsFilters,
+    targetReady,
+  }) catch effect () => {
+    throw makeUnavailable("Browser search query could not be dispatched.")
+  }
+  const failAndThrow = (message: string, context: Record<string, unknown> = {}): never!ElizaError =>
+    effect {
+      void (run.send({ type: "failSearch" }) catch () => undefined)
+      throw makeUnavailable(message, context)
     }
-    if (dispatched.route.tag === "RefuseSearch") {
-      throw makeUnavailable(
-        "The agent's saved browser search selection is invalid. Select a connected profile in Browser settings.",
-      )
+  if (dispatched.route.tag === "RefuseSearch") {
+    throw makeUnavailable(
+      "The agent's saved browser search selection is invalid. Select a connected profile in Browser settings.",
+    )
+  }
+  if (dispatched.route.tag === "Keyless") return null
+  if (!isDispatcher(service) || !isProfileTarget(target)) return null
+  const targetId = dispatched.route.target
+  const profileId = dispatched.route.profile
+  const rawOpened = tryPromise({
+    try: () => service.execute(open, targetId),
+    catch: (cause) => makeUnavailable("The browser failed to open the search tab.", { targetId, cause }),
+  }) catch effect (err) => {
+    void (run.send({ type: "failSearch" }) catch () => undefined)
+    throw err
+  }
+  const opened = unwrapReceipt(rawOpened, targetId, profileId)
+  if (!opened) {
+    return try failAndThrow(
+      "The browser reply did not match the authorized profile. The search was not replayed.",
+      { targetId },
+    )
+  }
+  if (typeof opened.id !== "string" || !/^\d+$/.test(opened.id)) {
+    return try failAndThrow("The browser did not return the search tab identity.", { targetId })
+  }
+  const tabId = opened.id
+  run.send({ type: "openSearchTab", targetId, profileId, tabId }) catch effect () => {
+    return try failAndThrow("The browser search tab transition was refused.", { targetId, tabId })
+  }
+  const deadline = (try Clock.currentTimeMillis) + 15_000
+  let pageFrames: PageFrame[] | undefined
+  for (;;) {
+    const currentProfile = Effect.try({
+      try: () => target.getProfileId(),
+      catch: () => makeUnavailable("The authorized browser profile disconnected during search.", { targetId, tabId }),
+    }) catch effect (err) => {
+      void (run.send({ type: "failSearch" }) catch () => undefined)
+      throw err
     }
-    if (dispatched.route.tag === "Keyless") return null
-    if (!isDispatcher(service) || !isProfileTarget(target)) return null
-    const targetId = dispatched.route.target
-    const profileId = dispatched.route.profile
-    const rawOpened = try tryPromise({
-      try: () => service.execute(open, targetId),
-      catch: (cause) => makeUnavailable("The browser failed to open the search tab.", { targetId, cause }),
-    })
-    const opened = unwrapReceipt(rawOpened, targetId, profileId)
-    if (!opened) {
-      throw makeUnavailable(
+    if (currentProfile !== profileId) {
+      return try failAndThrow("The authorized browser profile disconnected during search.", { targetId, tabId })
+    }
+    const rawSnapshot = tryPromise({
+      try: () => service.execute({ subaction: "snapshot", url: url.href, id: tabId }, targetId),
+      catch: (cause) => makeUnavailable("The browser failed to snapshot the search tab.", { targetId, tabId, cause }),
+    }) catch effect (err) => {
+      void (run.send({ type: "failSearch" }) catch () => undefined)
+      throw err
+    }
+    const snapshot = unwrapReceipt(rawSnapshot, targetId, profileId)
+    if (!snapshot) {
+      return try failAndThrow(
         "The browser reply did not match the authorized profile. The search was not replayed.",
         { targetId },
       )
     }
-    if (typeof opened.id !== "string" || !/^\d+$/.test(opened.id)) {
-      throw makeUnavailable("The browser did not return the search tab identity.", { targetId })
+    if (snapshot.id !== tabId) {
+      return try failAndThrow("The browser returned a different search tab.", { targetId, tabId })
     }
-    const tabId = opened.id
-    run.send({ type: "openSearchTab", targetId, profileId, tabId }) catch effect () => {
-      throw makeUnavailable("The browser search tab transition was refused.", { targetId, tabId })
+    const parsedFrames = parseFrames(snapshot.frames)
+    if (parsedFrames === "empty") return try failAndThrow("The browser returned no search-page frames.")
+    if (parsedFrames === "incomplete") return try failAndThrow("The browser search-page snapshot was incomplete.")
+    if (parsedFrames === "invalid_links") {
+      return try failAndThrow("The browser returned invalid search-page link metadata.")
     }
-    const deadline = (try Clock.currentTimeMillis) + 15_000
-    let pageFrames: PageFrame[] | undefined
-    for (;;) {
-      const currentProfile = try Effect.try({
-        try: () => target.getProfileId(),
-        catch: () => makeUnavailable("The authorized browser profile disconnected during search.", { targetId, tabId }),
-      })
-      if (currentProfile !== profileId) {
-        throw makeUnavailable("The authorized browser profile disconnected during search.", { targetId, tabId })
-      }
-      const rawSnapshot = try tryPromise({
-        try: () => service.execute({ subaction: "snapshot", url: url.href, id: tabId }, targetId),
-        catch: (cause) => makeUnavailable("The browser failed to snapshot the search tab.", { targetId, tabId, cause }),
-      })
-      const snapshot = unwrapReceipt(rawSnapshot, targetId, profileId)
-      if (!snapshot) {
-        throw makeUnavailable(
-          "The browser reply did not match the authorized profile. The search was not replayed.",
-          { targetId },
-        )
-      }
-      if (snapshot.id !== tabId) {
-        throw makeUnavailable("The browser returned a different search tab.", { targetId, tabId })
-      }
-      const parsedFrames = parseFrames(snapshot.frames)
-      if (parsedFrames === "empty") throw makeUnavailable("The browser returned no search-page frames.")
-      if (parsedFrames === "incomplete") throw makeUnavailable("The browser search-page snapshot was incomplete.")
-      if (parsedFrames === "invalid_links") {
-        throw makeUnavailable("The browser returned invalid search-page link metadata.")
-      }
-      pageFrames = parsedFrames
-      const main = pageFrames.find((frame) => frame.frameId === 0)
-      if (!main) throw makeUnavailable("The search page's main frame is missing.", { targetId, tabId })
-      const observed = parseUrlSafe(main.url)
-      if (!observed) {
-        throw makeUnavailable("The browser returned an invalid search-page URL.", { targetId, tabId })
-      }
-      if (
-        observed.origin !== url.origin ||
-        observed.pathname !== url.pathname ||
-        observed.searchParams.get("q") !== query
-      ) {
-        throw makeUnavailable(
-          "The search tab navigated away from the requested search. Inspect that browser tab before retrying.",
-          { targetId, tabId, observedUrl: main.url },
-        )
-      }
-      if (pageFrames.every((frame) => frame.readyState === "complete")) break
-      if ((try Clock.currentTimeMillis) >= deadline) {
-        throw makeUnavailable(
-          "The browser search page did not finish loading. No fallback search was sent.",
-          { targetId, tabId },
-        )
-      }
-      try sleep("200 millis")
-    }
+    pageFrames = parsedFrames
     const main = pageFrames.find((frame) => frame.frameId === 0)
-    if (!main) throw makeUnavailable("The search page's main frame is missing.")
-    const links = extractResultLinks(main)
-    if (links.length === 0) {
-      throw makeUnavailable(
-        "The search page did not expose result links. It may need consent or a human check; inspect the same tab.",
-        { targetId, tabId, url: main.url },
+    if (!main) return try failAndThrow("The search page's main frame is missing.", { targetId, tabId })
+    const observed = parseUrlSafe(main.url)
+    if (!observed) {
+      return try failAndThrow("The browser returned an invalid search-page URL.", { targetId, tabId })
+    }
+    if (
+      observed.origin !== url.origin ||
+      observed.pathname !== url.pathname ||
+      observed.searchParams.get("q") !== normalizedQuery
+    ) {
+      return try failAndThrow(
+        "The search tab navigated away from the requested search. Inspect that browser tab before retrying.",
+        { targetId, tabId, observedUrl: main.url },
       )
     }
-    run.send({
-      type: "readSearchTab",
-      targetId,
-      profileId,
-      tabId,
-      complete: true,
-      resultCount: links.length,
-    }) catch effect () => {
-      throw makeUnavailable("The browser search completion transition was refused.", { targetId, tabId })
+    if (pageFrames.every((frame) => frame.readyState === "complete")) break
+    if ((try Clock.currentTimeMillis) >= deadline) {
+      return try failAndThrow(
+        "The browser search page did not finish loading. No fallback search was sent.",
+        { targetId, tabId },
+      )
     }
-    const text = pageFrames.map((frame) => frame.text).join("\n\n")
-    const selected = options?.limit === undefined ? links : links.slice(0, options.limit)
-    return {
-      query,
-      answer: options?.includeAnswer === false ? undefined : text,
-      images: [],
-      results: selected.map((link, index) => ({
-        ...link,
-        description: link.title,
-        content: link.title,
-        rawContent: index === 0 ? text : undefined,
-        score: 1 / (index + 1),
-      })),
-      browser: { targetId, profileId, tabId, url: main.url },
+    try sleep("200 millis")
+  }
+  const main = pageFrames.find((frame) => frame.frameId === 0)
+  if (!main) return try failAndThrow("The search page's main frame is missing.")
+  const links = extractResultLinks(main)
+  run.send({
+    type: "readSearchTab",
+    targetId,
+    profileId,
+    tabId,
+    complete: true,
+    resultCount: links.length,
+  }) catch effect () => {
+    return try failAndThrow("The browser search completion transition was refused.", { targetId, tabId })
+  }
+  if (links.length === 0) {
+    throw makeUnavailable(
+      "The search page did not expose result links. It may need consent or a human check; inspect the same tab.",
+      { targetId, tabId, url: main.url },
+    )
+  }
+  const text = pageFrames.map((frame) => frame.text).join("\n\n")
+  const selected = options?.limit === undefined ? links : links.slice(0, options.limit)
+  return {
+    query: normalizedQuery,
+    answer: options?.includeAnswer === false ? undefined : text,
+    images: [],
+    results: selected.map((link, index) => ({
+      ...link,
+      description: link.title,
+      content: link.title,
+      rawContent: index === 0 ? text : undefined,
+      score: 1 / (index + 1),
+    })),
+    browser: { targetId, profileId, tabId, url: main.url },
+  }
+}
+
+export effect function searchAuthorizedBrowserEffect(
+  runtime: IAgentRuntime,
+  query: string,
+  options?: SearchOptions,
+): (SearchResponse | null)!ElizaError {
+  provide machine() {
+    const run = try Machine
+    return try runAuthorizedBrowserOnMachine(runtime, query, options, run)
+  }
+}
+
+export interface BrowserFirstSearchRun {
+  readonly state: () => WebSearchMachineState
+  readonly result: Promise<KeylessWebSearchResult | { provider: "browser"; text: string; truncated: false } | null>
+}
+
+export function startBrowserFirstSearch(
+  runtime: IAgentRuntime,
+  query: string,
+  options: KeylessWebSearchOptions & SearchOptions = {},
+): BrowserFirstSearchRun {
+  const run = runSync(effect {
+    provide machine() {
+      const m = try Machine
+      return m
     }
+  })
+  const searchOptions: SearchOptions = {
+    offset: options.offset,
+    limit: options.limit,
+    type: options.type,
+    topic: options.topic,
+    includeAnswer: options.includeAnswer,
+    searchDepth: options.searchDepth,
+    includeImages: options.includeImages,
+    days: options.days,
+  }
+  const execution = effect {
+    const browserResult = try runAuthorizedBrowserOnMachine(runtime, query, searchOptions, run)
+    if (browserResult) {
+      return { provider: "browser" as const, text: JSON.stringify(browserResult), truncated: false as const }
+    }
+    const keyless = tryPromise({
+      try: () => searchKeylessWeb(query.trim(), options),
+      catch: (cause) =>
+        isKeylessWebSearchUnavailableError(cause)
+          ? cause
+          : makeUnavailable("Keyless web search failed.", { cause }),
+    }) catch effect (err) => {
+      void (run.send({ type: "failSearch" }) catch () => undefined)
+      throw err
+    }
+    const hits = countKeylessHits(keyless)
+    void (run.send({ type: "readKeylessSearch", resultCount: hits }) catch () => undefined)
+    return hits === 0 || !keyless ? null : keyless
+  }
+  return {
+    state: () => runSync(run.get()),
+    result: runPromise(execution),
   }
 }
 
@@ -379,7 +483,5 @@ export async function searchBrowserFirstWeb(
   query: string,
   options: KeylessWebSearchOptions = {},
 ): Promise<KeylessWebSearchResult | { provider: "browser"; text: string; truncated: false } | null> {
-  const result = await searchAuthorizedBrowser(runtime, query)
-  if (result) return { provider: "browser", text: JSON.stringify(result), truncated: false }
-  return (await searchKeylessWeb(query, options)) ?? null
+  return startBrowserFirstSearch(runtime, query, options).result
 }

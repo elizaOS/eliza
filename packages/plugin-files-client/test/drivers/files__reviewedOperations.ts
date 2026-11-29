@@ -315,14 +315,16 @@ export const driver: Driver<TrashRow> = {
   observe(key): TrashRow {
     const session = sessionOf(key)
     const stored = readTrashRows(session)
-    if (session.phase === "Visible") return { phase: "Visible", journal: false, resident: false, deletedAt: 0 }
-    if (session.phase === "Gone") return { phase: "Gone", journal: stored.journal, resident: stored.resident, deletedAt: session.deletedAt }
-    return {
-      phase: session.phase,
-      journal: stored.journal,
-      resident: stored.resident,
-      deletedAt: stored.row?.deletedAt ?? session.deletedAt,
+    if (stored.row !== undefined) {
+      return {
+        phase: stored.row.phase,
+        journal: stored.journal,
+        resident: stored.resident,
+        deletedAt: stored.row.deletedAt,
+      }
     }
+    if (session.phase === "Gone") return { phase: "Gone", journal: stored.journal, resident: stored.resident, deletedAt: session.deletedAt }
+    return { phase: "Visible", journal: stored.journal, resident: stored.resident, deletedAt: 0 }
   },
 }
 

@@ -20,6 +20,8 @@ import {
   UptoBillingPolicy,
   VaultService,
   WalletBackendService,
+  X402BudgetTracker,
+  X402PaymentError,
   YieldOptimizationService,
   _resetForTesting,
   buildWalletBalanceDeltaTaskInput,
@@ -31,6 +33,7 @@ import {
   createTradeRouterAction,
   createX402Client,
   evaluateWalletBalanceDelta,
+  evmSignRoutes,
   formatBalance,
   formatPrivateKeyPreview,
   getGlobalRegistry,
@@ -40,6 +43,7 @@ import {
   parseAmount,
   requireTradeOrderConfirmation,
   resolveWalletExportRejection,
+  solanaSignRoutes,
   toHuman,
   toRaw,
   verifyAuditLogChain,
@@ -70,7 +74,20 @@ module host {
         return send(200, { quoteId: "q-101", venueId: "jupiter", outputAmount: String(Number(body.amount) * 150), priceImpactBps: 12 })
       }
       if (path === "/v1/trade/execute" && req.method === "POST") {
+        const body = JSON.parse(rawBody) as { quoteId?: string }
+        if (body.quoteId === "q-fail") return send(500, { error: "venue_down" })
         return send(200, { txHash: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", outputAmount: "150", status: "confirmed" })
+      }
+      if (path === "/paid-malformed") {
+        res.writeHead(402, { "content-type": "text/plain" })
+        res.end("not-json-at-all")
+        return
+      }
+      if (path === "/paid-fail-after-pay") {
+        if (!req.headers["x-payment"]) {
+          return send(402, { asset: "USDC", amountAtomic: "500000", recipient: "0xmerchant" })
+        }
+        return send(502, { error: "upstream_failed" })
       }
       if (path === "/rpc" && req.method === "POST") {
         return send(200, { jsonrpc: "2.0", id: 1, result: "0x2105" })
@@ -137,6 +154,9 @@ describe("Wallet v3 parity journeys", () => {
     assert.strictEqual(stale.allowed, false)
 
     policy.pause("owner")
+    const auditBeforeDupPause = policy.audit.list().length
+    policy.pause("owner")
+    assert.strictEqual(policy.audit.list().length, auditBeforeDupPause)
     const paused = policy.evaluateAndRecord({ actor: "owner", actionName: "TRADE", amount: 10, slippageBps: 10, quoteObservedAt: now, wallTime: now })
     assert.strictEqual(paused.allowed, false)
     policy.resume("owner")
@@ -183,6 +203,17 @@ describe("Wallet v3 parity journeys", () => {
 
       const quote = await trading.quoteSwap({ chain: "solana", inputToken: "SOL", outputToken: "USDC", amount: "1", slippageBps: 50, account: "So111" })
       assert.strictEqual(quote.quoteId, "q-101")
+      const spendBeforeFailedExec = trading.policy.status().dailySpent
+      const txBeforeFailedExec = trading.policy.status().dailyTxCount
+      let failedExecCaught = false
+      try {
+        await trading.executeQuotedSwap({ quote: { ...quote, quoteId: "q-fail" }, intent: quote.intent, amountUsd: 150, ownerConfirmed: true })
+      } catch {
+        failedExecCaught = true
+      }
+      assert.strictEqual(failedExecCaught, true)
+      assert.strictEqual(trading.policy.status().dailySpent, spendBeforeFailedExec)
+      assert.strictEqual(trading.policy.status().dailyTxCount, txBeforeFailedExec)
       const executed = await trading.executeQuotedSwap({ quote, intent: quote.intent, amountUsd: 150, ownerConfirmed: true })
       assert.strictEqual(executed.status, "confirmed")
       assert.strictEqual(trading.history().length, 1)
@@ -209,6 +240,8 @@ describe("Wallet v3 parity journeys", () => {
       assert.strictEqual(buildWalletBalanceDeltaTaskInput("agent-1").intervalMs, 300_000)
 
       const lpPos = dex.adapter("uniswap-v3").openPosition({ poolId: "pool-eth-usdc", tokenA: "ETH", tokenB: "USDC", liquidityUsd: 500, lowerTick: -100, upperTick: 100 })
+      assert.strictEqual(lpPos.aprPct, 0)
+      assert.throws(() => dex.adapter("uniswap-v3").openPosition({ poolId: "bad", tokenA: "ETH", tokenB: "USDC", liquidityUsd: 500, lowerTick: 100, upperTick: -100 }))
       assert.strictEqual(dex.allPositions().length, 1)
       assert.strictEqual(dex.adapter("uniswap-v3").reposition(lpPos.id, -50, 50)?.lowerTick, -50)
       assert.strictEqual(new AerodromeLpService().protocol, "aerodrome")
@@ -216,6 +249,8 @@ describe("Wallet v3 parity journeys", () => {
       const vault = new VaultService()
       assert.strictEqual(vault.deposit("v1", 200), 200)
       assert.strictEqual(vault.withdraw("v1", 50), 150)
+      assert.throws(() => vault.withdraw("v1", 500))
+      assert.throws(() => vault.deposit("v1", -10))
 
       const x402 = createX402Client({
         budget: { globalPerRequestAtomic: "1000000", servicePerRequestAtomic: "1000000", globalDailyAtomic: "5000000", serviceDailyAtomic: "2000000" },
@@ -225,12 +260,32 @@ describe("Wallet v3 parity journeys", () => {
       assert.strictEqual(paid.status, 200)
       assert.strictEqual(paid.paymentProof, "proof-sig-1")
       assert.strictEqual(x402.tracker.history()[0]?.status, "settled")
+      let bad402Err: unknown
+      try {
+        await x402.fetchPaid(`${mock.origin}/paid-malformed`, "research-api")
+      } catch (err) {
+        bad402Err = err
+      }
+      assert.ok(bad402Err instanceof X402PaymentError)
+      const failedPaid = await x402.fetchPaid(`${mock.origin}/paid-fail-after-pay`, "research-api")
+      assert.strictEqual(failedPaid.status, 502)
+      assert.strictEqual(x402.tracker.history().at(-1)?.status, "released")
+      let fakeNow = Date.UTC(2026, 10, 28, 12, 0, 0)
+      const rolling = new X402BudgetTracker(
+        { globalPerRequestAtomic: "100", servicePerRequestAtomic: "100", globalDailyAtomic: "100", serviceDailyAtomic: "100" },
+        () => fakeNow,
+      )
+      rolling.reserve("svc", "USDC", "100")
+      assert.strictEqual(rolling.canPay("svc", "1"), false)
+      fakeNow += 86_400_000
+      assert.strictEqual(rolling.canPay("svc", "100"), true)
 
       const att = await bridge.fetchAttestation("0xhash1")
       assert.strictEqual(att.status, "complete")
       assert.strictEqual(new PaymentRouter().route({ sourceChain: "base", destinationChain: "arbitrum" }).rail, "cctp-bridge")
       const escrow = new MutualStakeEscrow()
       escrow.open({ id: "e1", depositor: "0x1", beneficiary: "0x2", amountAtomic: "100", secretPreimage: "open-sesame" })
+      assert.throws(() => escrow.open({ id: "e1", depositor: "0x1", beneficiary: "0x2", amountAtomic: "100", secretPreimage: "dup" }))
       assert.strictEqual(escrow.release("e1", "open-sesame").status, "released")
       assert.strictEqual(parseAmount("1.5", 6), 1_500_000n)
       assert.strictEqual(toHuman(toRaw("2.25", 6), 6), "2.25")
@@ -238,7 +293,20 @@ describe("Wallet v3 parity journeys", () => {
       assert.strictEqual(checkBudget("500", "1000"), true)
       assert.ok(getGlobalRegistry().find(8453, "USDC") !== undefined)
 
-      const tradeAct = createTradeRouterAction({ trading, bridge })
+      const fakeWallet = { status: () => Effect.succeed({ custody: "ready" as const, canHold: true, accounts: [] }) } as never
+      const evmSign = evmSignRoutes(fakeWallet).find((r) => r.path === "/wallet/evm/personal-sign")!
+      const solSign = solanaSignRoutes(fakeWallet).find((r) => r.path === "/wallet/solana/sign-message")!
+      const badEvmSign = await evmSign.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body: {}, signal: new AbortController().signal })
+      assert.strictEqual(badEvmSign.status, 400)
+      const okEvmSign = await evmSign.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body: { message: "hello" }, signal: new AbortController().signal })
+      assert.strictEqual(okEvmSign.status, 403)
+      const badSolSign = await solSign.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body: null, signal: new AbortController().signal })
+      assert.strictEqual(badSolSign.status, 400)
+
+      const runtimeStub = {
+        getService: (type: string) => (type === "steward_trading" ? trading : type === "token_info" ? tokenInfo : null),
+      } as never
+      const tradeAct = createTradeRouterAction({ bridge })
       const liqAct = createLiquidityAction({ dex, kamino, steer, yieldOptimizer: optimizer })
       const govAct = createGovernanceAction()
       const infoAct = createTokenInfoAction({ tokenInfo, news })
@@ -251,8 +319,11 @@ describe("Wallet v3 parity journeys", () => {
       assert.strictEqual(validateToolArgs(tradeAct, { subaction: "quote", chain: "solana", inputToken: "SOL", outputToken: "USDC", amount: "1" }).valid, true)
       assert.strictEqual(validateToolArgs(tradeAct, { subaction: "bogus" }).valid, false)
 
-      const tradeRes = await tradeAct.handler({} as never, {} as never, undefined, { parameters: { subaction: "quote", chain: "solana", inputToken: "SOL", outputToken: "USDC", amount: "1" } })
+      const tradeRes = await tradeAct.handler(runtimeStub, {} as never, undefined, { parameters: { subaction: "quote", chain: "solana", inputToken: "SOL", outputToken: "USDC", amount: "1" } })
       assert.strictEqual(tradeRes?.success, true)
+      const execTradeRes = await tradeAct.handler(runtimeStub, {} as never, undefined, { parameters: { subaction: "swap", chain: "solana", inputToken: "SOL", outputToken: "USDC", amount: "1", ownerConfirmed: true } })
+      assert.strictEqual(execTradeRes?.success, true)
+      assert.ok(execTradeRes?.text?.includes("Executed"))
       const liqRes = await liqAct.handler({} as never, {} as never, undefined, { parameters: { subaction: "pools", protocol: "kamino" } })
       assert.strictEqual(liqRes?.success, true)
       const govRes = await govAct.handler({} as never, {} as never, undefined, { parameters: { subaction: "vote", dao: "eliza", proposalId: "p1", support: "for" } })

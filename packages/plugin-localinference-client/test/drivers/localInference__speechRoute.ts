@@ -3,6 +3,7 @@ import { Deferred, Effect, Fiber, Layer, ManagedRuntime } from "effect";
 import { TestClock } from "effect/testing";
 import type { Driver, Options } from "../../gen/localInference__speechRoute.conformance.ts";
 import type { Event, SpeechFailure, SpeechRoute, SpeechRouting } from "../../gen/localInference__speechRoute.ts";
+import { makeKeyedDriver, raceEntered } from "../driver-utils.ts";
 import {
   SpeechAttemptFailed,
   SpeechRoutingMachine,
@@ -42,33 +43,29 @@ class RouteHarness {
     const before = await this.observe();
 
     if (event.type === "keyChanged") {
-      const same = JSON.stringify(before.key) === JSON.stringify(event.key);
       await this.runtime.runPromise(speechKeyChanged(event.key));
-      return same ? "refused" : "accepted";
+      const after = await this.observe();
+      return JSON.stringify(before.key) === JSON.stringify(after.key) ? "refused" : "accepted";
     }
 
     if (event.type === "limitChanged") {
-      const same = JSON.stringify(before.limit) === JSON.stringify(event.limit);
       await this.runtime.runPromise(speechLimitChanged(event.limit));
-      return same ? "refused" : "accepted";
+      const after = await this.observe();
+      return JSON.stringify(before.limit) === JSON.stringify(after.limit) ? "refused" : "accepted";
     }
 
     if (event.type === "holdLifted") {
-      const hadHold = before.hold.tag !== "NoSpeechHold";
       await this.runtime.runPromise(deviceSpeechUnavailable());
-      return hadHold ? "accepted" : "refused";
+      const after = await this.observe();
+      return before.hold.tag !== "NoSpeechHold" && after.hold.tag === "NoSpeechHold" ? "accepted" : "refused";
     }
 
     if (event.type === "beginTurn") {
       if (event.nowMs < 0) return "refused";
-      if (before.turn.tag !== "Quiet") {
-        await this.runtime.runPromise(
-          Effect.ignore(speakOnRoute(() => Effect.succeed("busy"))),
-        );
-        return "refused";
+      if (before.turn.tag === "Quiet") {
+        await this.advanceClock(event.nowMs);
+        await this.runtime.runPromise(nextSpeechRoute());
       }
-      await this.advanceClock(event.nowMs);
-      await this.runtime.runPromise(nextSpeechRoute());
       const entered = await this.runtime.runPromise(Deferred.make<ActiveAttempt>());
       this.nextAttemptGate = entered;
       const registerSlot = (slot: ActiveAttempt) => {
@@ -77,7 +74,7 @@ class RouteHarness {
         this.nextAttemptGate = null;
         return gate;
       };
-      this.turnFiber = this.runtime.runFork(
+      const fiber = this.runtime.runFork(
         speakOnRoute((route, heard) =>
           Effect.gen(function* () {
             const command = yield* Deferred.make<AttemptCommand>();
@@ -94,25 +91,36 @@ class RouteHarness {
           }),
         ),
       );
-      await this.runtime.runPromise(Deferred.await(entered));
+      const outcome = await raceEntered(this.runtime, entered, fiber);
+      if (outcome === "refused") {
+        this.nextAttemptGate = null;
+        return "refused";
+      }
+      this.turnFiber = fiber;
       return "accepted";
     }
 
     if (event.type === "audioStarted") {
       if (before.turn.tag !== "Speaking" || before.turn.audible) return "refused";
       if (before.turn.route !== event.route) {
-        await this.runtime.runPromise(
-          Effect.gen(function* () {
-            const machine = yield* SpeechRoutingMachine;
-            yield* Effect.ignore(machine.send({ type: "audioStarted", route: event.route }));
-          }),
+        return this.runtime.runPromise(
+          Effect.match(
+            Effect.gen(function* () {
+              const machine = yield* SpeechRoutingMachine;
+              yield* machine.send({ type: "audioStarted", route: event.route });
+            }),
+            { onFailure: () => "refused" as const, onSuccess: () => "accepted" as const },
+          ),
         );
-        return "refused";
       }
       const current = this.activeAttempt;
       if (current === null) return "refused";
-      await this.runtime.runPromise(Effect.ignore(current.heard()));
-      return "accepted";
+      return this.runtime.runPromise(
+        Effect.match(current.heard(), {
+          onFailure: () => "refused" as const,
+          onSuccess: () => "accepted" as const,
+        }),
+      );
     }
 
     if (event.type === "networkFailed") {
@@ -128,38 +136,28 @@ class RouteHarness {
       const fiber = this.turnFiber;
       if (current === null || fiber === null) return "refused";
       await this.advanceClock(event.nowMs);
-      const willFallback =
-        event.failure.tag !== "NoSpeech" &&
-        event.failure.tag !== "CleanupUnconfirmed" &&
-        event.failure.tag !== "RequestRefused";
-      if (willFallback) {
-        const fallbackEntered = await this.runtime.runPromise(Deferred.make<ActiveAttempt>());
-        this.nextAttemptGate = fallbackEntered;
-        await this.runtime.runPromise(
-          Deferred.succeed(current.command, { tag: "fail", failure: event.failure }),
-        );
-        await this.runtime.runPromise(Deferred.await(fallbackEntered));
-      } else {
+      const fallbackEntered = await this.runtime.runPromise(Deferred.make<ActiveAttempt>());
+      this.nextAttemptGate = fallbackEntered;
+      await this.runtime.runPromise(
+        Deferred.succeed(current.command, { tag: "fail", failure: event.failure }),
+      );
+      const outcome = await this.runtime.runPromise(
+        Effect.race(
+          Effect.map(Deferred.await(fallbackEntered), () => "fallback" as const),
+          Effect.map(Fiber.await(fiber), () => "ended" as const),
+        ),
+      );
+      if (outcome === "ended") {
+        this.nextAttemptGate = null;
         this.activeAttempt = null;
         this.turnFiber = null;
-        await this.runtime.runPromise(
-          Deferred.succeed(current.command, { tag: "fail", failure: event.failure }),
-        );
-        await this.runtime.runPromise(Effect.ignore(Fiber.join(fiber)));
       }
       return "accepted";
     }
 
     if (event.type === "speechFinished") {
       if (before.turn.tag !== "Speaking" || !before.turn.audible) return "refused";
-      const current = this.activeAttempt;
-      const fiber = this.turnFiber;
-      if (current === null || fiber === null) return "refused";
-      this.activeAttempt = null;
-      this.turnFiber = null;
-      await this.runtime.runPromise(Deferred.succeed(current.command, { tag: "finish" }));
-      await this.runtime.runPromise(Effect.ignore(Fiber.join(fiber)));
-      return "accepted";
+      return this.settleCurrentAttempt({ tag: "finish" });
     }
 
     if (event.type === "speechFailed") {
@@ -169,16 +167,7 @@ class RouteHarness {
       ) {
         return "refused";
       }
-      const current = this.activeAttempt;
-      const fiber = this.turnFiber;
-      if (current === null || fiber === null) return "refused";
-      this.activeAttempt = null;
-      this.turnFiber = null;
-      await this.runtime.runPromise(
-        Deferred.succeed(current.command, { tag: "fail", failure: { tag: "Offline" } }),
-      );
-      await this.runtime.runPromise(Effect.ignore(Fiber.join(fiber)));
-      return "accepted";
+      return this.settleCurrentAttempt({ tag: "fail", failure: { tag: "Offline" } });
     }
 
     if (before.turn.tag !== "Speaking" || this.turnFiber === null) return "refused";
@@ -186,6 +175,17 @@ class RouteHarness {
     this.activeAttempt = null;
     this.turnFiber = null;
     await this.runtime.runPromise(Fiber.interrupt(fiber));
+    return "accepted";
+  }
+
+  private async settleCurrentAttempt(command: AttemptCommand): Promise<"accepted" | "refused"> {
+    const current = this.activeAttempt;
+    const fiber = this.turnFiber;
+    if (current === null || fiber === null) return "refused";
+    this.activeAttempt = null;
+    this.turnFiber = null;
+    await this.runtime.runPromise(Deferred.succeed(current.command, command));
+    await this.runtime.runPromise(Effect.ignore(Fiber.join(fiber)));
     return "accepted";
   }
 
@@ -207,39 +207,6 @@ class RouteHarness {
   }
 }
 
-const harnesses = new Map<string, RouteHarness>();
+export const driver: Driver & AsyncDisposable = makeKeyedDriver(() => new RouteHarness());
 
-function harnessOf(key: string): RouteHarness {
-  let existing = harnesses.get(key);
-  if (existing === undefined) {
-    existing = new RouteHarness();
-    harnesses.set(key, existing);
-  }
-  return existing;
-}
-
-export const driver: Driver & AsyncDisposable = {
-  async reset() {
-    for (const h of harnesses.values()) {
-      await h.dispose();
-    }
-    harnesses.clear();
-  },
-
-  async dispatch(key: string, event: Event) {
-    return harnessOf(key).dispatch(event);
-  },
-
-  async observe(key: string): Promise<SpeechRouting> {
-    return harnessOf(key).observe();
-  },
-
-  async [Symbol.asyncDispose]() {
-    for (const h of harnesses.values()) {
-      await h.dispose();
-    }
-    harnesses.clear();
-  },
-};
-
-export const options: Options = { keys: ["a", "b"], walks: 25, steps: 25 };
+export const options: Options = { keys: ["a", "b"], steps: 25 };

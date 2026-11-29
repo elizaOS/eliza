@@ -1,13 +1,15 @@
 // spec/nativeWifi/index.md, "Story: See whether I joined the network I chose"
 import { assert, describe, it } from "@effect/vitest"
 import type { IAgentRuntime, Memory, State } from "@elizaos/core"
-import type { WiFiClient } from "@elizaos/os-bridges"
+import type { ApprovedJoinResult, ConnectivityResult, WiFiNetwork, WiFiPlugin } from "@elizaos/os-bridges"
 import {
   WIFI_APP_NAME,
+  WiFi,
   WiFiWeb,
   appWifiPlugin,
   createWifiNetworksProvider,
   joinNativeWifi,
+  wifiClient,
   wifiNetworksProvider,
 } from "../src/index.vibe"
 
@@ -23,8 +25,33 @@ module node {
 }
 import { captureRejection } from node
 
+function makeWifiPlugin(config: {
+  readonly joinStatus: ApprovedJoinResult["status"]
+  readonly connectivity?: ConnectivityResult | "throw"
+  readonly networks?: WiFiNetwork[]
+}): WiFiPlugin {
+  return {
+    checkPermissions: async () => ({ location: "granted" }),
+    requestPermissions: async () => ({ location: "granted" }),
+    getCapabilities: async () => ({ sdk: 34, approvedJoin: true, internetPanel: true }),
+    openInternetPanel: async () => undefined,
+    getWifiState: async () => ({ enabled: true, connected: true, rssi: -50 }),
+    getConnectedNetwork: async () => ({ network: null }),
+    listAvailableNetworks: async () => ({ networks: config.networks ?? [] }),
+    connectToNetwork: async () => ({ success: true }),
+    disconnectFromNetwork: async () => ({ success: true }),
+    getConnectivity: async () => {
+      if (config.connectivity === "throw" || config.connectivity === undefined) {
+        throw new Error("connectivity read failed")
+      }
+      return config.connectivity
+    },
+    addNetworkWithApproval: async () => ({ status: config.joinStatus }),
+  }
+}
+
 describe("Native Wi-Fi (spec/nativeWifi/index.md, \"Story: See whether I joined the network I chose\")", () => {
-  it("Distinguishes verified joins, captive portals, mismatched SSIDs, WiFiWeb validation, and wifiNetworksProvider (spec/nativeWifi/index.md, \"A confirmed join names the same network and Android's observed link\")", async () => {
+  it("Distinguishes verified joins, portals, pending approvals, refusals, WiFiWeb validation, and provider error reporting through real wifiClient (spec/nativeWifi/index.md, \"A confirmed join names the same network and Android's observed link\")", async () => {
     assert.strictEqual(appWifiPlugin.name, WIFI_APP_NAME)
     assert.strictEqual(wifiNetworksProvider.dynamic, true)
     assert.strictEqual(wifiNetworksProvider.cacheStable, false)
@@ -33,37 +60,89 @@ describe("Native Wi-Fi (spec/nativeWifi/index.md, \"Story: See whether I joined 
 
     const web = new WiFiWeb()
     assert.deepStrictEqual(await web.getCapabilities(), { sdk: 0, approvedJoin: false, internetPanel: false })
+    assert.deepStrictEqual(await WiFi.getCapabilities(), { sdk: 0, approvedJoin: false, internetPanel: false })
+    assert.deepStrictEqual(await web.getWifiState(), { enabled: false, connected: false, rssi: null })
+    assert.deepStrictEqual(await web.getConnectedNetwork(), { network: null })
     assert.deepStrictEqual(await web.listAvailableNetworks({ limit: 5 }), { networks: [] })
     assert.strictEqual((await web.connectToNetwork({ ssid: "HomeNet", security: "wpa2" })).success, false)
+    assert.strictEqual((await web.disconnectFromNetwork()).success, false)
+    assert.isDefined(await captureRejection(() => web.listAvailableNetworks({ maxAge: -1 })))
     assert.isDefined(await captureRejection(() => web.listAvailableNetworks({ timeout: 999_999 })))
+    assert.isDefined(await captureRejection(() => web.listAvailableNetworks({ limit: -1 })))
+    assert.isDefined(await captureRejection(() => web.listAvailableNetworks({ joinable: "yes" as never })))
     assert.isDefined(await captureRejection(() => web.connectToNetwork({ ssid: "" })))
+    assert.isDefined(await captureRejection(() => web.connectToNetwork({ ssid: "Net", security: "wep" as never })))
+    assert.isDefined(await captureRejection(() => web.checkPermissions()))
+    assert.isDefined(await captureRejection(() => web.requestPermissions()))
+    assert.isDefined(await captureRejection(() => web.openInternetPanel()))
     assert.isDefined(await captureRejection(() => web.getConnectivity()))
+    assert.isDefined(await captureRejection(() => web.addNetworkWithApproval({ ssid: "HomeNet" })))
 
-    const joinedClient = {
-      addNetworkWithApproval: async () => ({ status: "connected" as const }),
-      getConnectivity: async () => ({ ssid: "Studio5G", validated: true, captivePortal: false }),
-    } as unknown as WiFiClient
-    assert.strictEqual((await runPromise(joinNativeWifi({ ssid: "Studio5G" }, joinedClient))).report, "WifiJoined")
+    const joined = wifiClient(makeWifiPlugin({
+      joinStatus: "connected",
+      connectivity: { online: true, validated: true, captivePortal: false, ssid: "Studio5G" },
+    }))
+    assert.strictEqual((await runPromise(joinNativeWifi({ ssid: "Studio5G" }, joined))).report, "WifiJoined")
 
-    const portalClient = {
-      addNetworkWithApproval: async () => ({ status: "captivePortal" as const }),
-      getConnectivity: async () => ({ ssid: "HotelWifi", validated: false, captivePortal: true }),
-    } as unknown as WiFiClient
-    assert.strictEqual((await runPromise(joinNativeWifi({ ssid: "HotelWifi" }, portalClient))).report, "WifiNeedsPortal")
+    const portal = wifiClient(makeWifiPlugin({
+      joinStatus: "captivePortal",
+      connectivity: { online: true, validated: false, captivePortal: true, ssid: "HotelWifi" },
+    }))
+    assert.strictEqual((await runPromise(joinNativeWifi({ ssid: "HotelWifi" }, portal))).report, "WifiNeedsPortal")
 
-    const wrongSsidClient = {
-      addNetworkWithApproval: async () => ({ status: "connected" as const }),
-      getConnectivity: async () => ({ ssid: "OtherNet", validated: true, captivePortal: false }),
-    } as unknown as WiFiClient
-    assert.strictEqual((await runPromise(joinNativeWifi({ ssid: "Studio5G" }, wrongSsidClient))).report, "WifiJoinUnverified")
+    const wrongSsid = wifiClient(makeWifiPlugin({
+      joinStatus: "connected",
+      connectivity: { online: true, validated: true, captivePortal: false, ssid: "OtherNet" },
+    }))
+    assert.strictEqual((await runPromise(joinNativeWifi({ ssid: "Studio5G" }, wrongSsid))).report, "WifiJoinUnverified")
+
+    const declined = wifiClient(makeWifiPlugin({ joinStatus: "declined" }))
+    assert.strictEqual((await runPromise(joinNativeWifi({ ssid: "Studio5G" }, declined))).report, "WifiNotJoined")
+
+    const wrongPass = wifiClient(makeWifiPlugin({ joinStatus: "wrongPassword" }))
+    assert.strictEqual((await runPromise(joinNativeWifi({ ssid: "Studio5G" }, wrongPass))).report, "WifiNotJoined")
+
+    const savedPending = wifiClient(makeWifiPlugin({
+      joinStatus: "savedNetwork",
+      connectivity: { online: false, validated: false, captivePortal: false, ssid: null },
+    }))
+    assert.strictEqual((await runPromise(joinNativeWifi({ ssid: "Studio5G" }, savedPending))).report, "WifiApprovalPending")
+
+    const savedAssociated = wifiClient(makeWifiPlugin({
+      joinStatus: "savedNetwork",
+      connectivity: { online: true, validated: true, captivePortal: false, ssid: "Studio5G" },
+    }))
+    assert.strictEqual((await runPromise(joinNativeWifi({ ssid: "Studio5G" }, savedAssociated))).report, "WifiJoined")
+
+    const readFailed = wifiClient(makeWifiPlugin({ joinStatus: "connected", connectivity: "throw" }))
+    assert.strictEqual((await runPromise(joinNativeWifi({ ssid: "Studio5G" }, readFailed))).report, "WifiJoinUnverified")
+
+    const reported: Array<{ readonly source: string; readonly error: unknown }> = []
+    const runtime = {
+      reportError: (source: string, error: unknown) => {
+        reported.push({ source, error })
+      },
+    } as unknown as IAgentRuntime
 
     const provider = createWifiNetworksProvider(() => ({
       listAvailableNetworks: async () => ({
         networks: [{ ssid: "Studio5G", bssid: "00:11:22:33:44:55", rssi: -48, frequency: 5180, capabilities: "[WPA3]", secured: true, security: "wpa3" }],
       }),
     }))
-    const res = await provider.get({} as IAgentRuntime, {} as Memory, {} as State)
+    const res = await provider.get(runtime, {} as Memory, {} as State)
     assert.strictEqual(res.values?.wifiNetworksAvailable, true)
     assert.strictEqual(res.values?.wifiNetworkCount, 1)
+    assert.strictEqual(reported.length, 0)
+
+    const failingProvider = createWifiNetworksProvider(() => ({
+      listAvailableNetworks: async () => {
+        throw new Error("Wi-Fi scan denied")
+      },
+    }))
+    const errRes = await failingProvider.get(runtime, {} as Memory, {} as State)
+    assert.strictEqual(errRes.values?.wifiNetworksAvailable, false)
+    assert.include(String(errRes.values?.wifiNetworksError ?? ""), "Wi-Fi scan denied")
+    assert.strictEqual(reported.length, 1)
+    assert.strictEqual(reported[0]?.source, "wifiNetworks.provider")
   })
 })

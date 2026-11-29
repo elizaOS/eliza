@@ -163,13 +163,21 @@ public final class InferenceHost {
 
   /** Frees both contexts after any running pass on each, as an idle or memory-pressure release does. */
   public void release(String reason) {
+    releaseResident();
+    releaseEmbedding();
+    infoLog.accept("released the inference contexts: " + reason);
+  }
+
+  void releaseResident() {
     synchronized (residentLock) {
       closeResidentLocked();
     }
+  }
+
+  void releaseEmbedding() {
     synchronized (embeddingLock) {
       closeEmbeddingLocked();
     }
-    infoLog.accept("released the inference contexts: " + reason);
   }
 
   private void idleTick() {

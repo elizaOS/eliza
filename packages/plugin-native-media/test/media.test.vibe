@@ -1,28 +1,218 @@
 // spec/nativeMedia/index.md, "Story: Review an exact device media item before sharing or changing it"
 import { assert, describe, it } from "@effect/vitest"
+import type {
+  EditSessionId,
+  MediaId,
+  MediaRevision,
+  PhotosPlugin,
+  SelectedDocumentsPlugin,
+  SelectionId,
+} from "@elizaos/os-bridges"
 import {
-  deviceLibraryClient,
-  evaluateMediaSelectionFence,
   permittedPhotosClient,
   photosClient,
+  readReviewedDocument,
+  readReviewedPhoto,
+  saveReviewedPhotoEdit,
   selectedDocumentsClient,
 } from "../src/index.vibe"
 
+module node {
+  export async function captureRejection(fn: () => Promise<unknown>): Promise<unknown> {
+    try {
+      await fn()
+      return undefined
+    } catch (error) {
+      return error
+    }
+  }
+}
+import { captureRejection } from node
+
+function makePhotosPlugin(): { readonly plugin: PhotosPlugin; readonly calls: string[] } {
+  const calls: string[] = []
+  const item = {
+    id: "photo42",
+    kind: "image",
+    width: 800,
+    height: 600,
+    date: 1_700_000_000,
+    size: 4096,
+    revision: "rev-3",
+    name: "sunset.jpg",
+  }
+  const plugin: PhotosPlugin = {
+    libraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+    watchLibrary: async ({ active }) => ({ watching: active }),
+    openLibrarySettings: async () => undefined,
+    requestLibraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+    listPermitted: async () => ({ items: [item] }),
+    readPermitted: async ({ id }) => {
+      calls.push(`readPermitted:${id}`)
+      return item
+    },
+    share: async () => ({ status: "opened" }),
+    addListener: async () => ({ remove: async () => undefined }),
+    beginEdit: async () => ({
+      sessionId: "sess-1",
+      operationId: "op-1",
+      image: "data:image/jpeg;base64,AA==",
+      width: 800,
+      height: 600,
+      reduced: false,
+      maxEdge: 1600,
+      filter: "none",
+      canReplace: true,
+    }),
+    previewEdit: async () => ({
+      sessionId: "sess-1",
+      operationId: "op-1",
+      image: "data:image/jpeg;base64,AA==",
+      width: 800,
+      height: 600,
+      reduced: false,
+      maxEdge: 1600,
+      filter: "mono",
+      canReplace: true,
+    }),
+    saveEdit: async ({ sessionId, replace }) => {
+      calls.push(`saveEdit:${replace === true ? "replace" : "copy"}`)
+      return {
+        status: "saved",
+        operationId: sessionId,
+        id: "photo42",
+        replaced: replace === true,
+        revision: "rev-4",
+      }
+    },
+    editResult: async () => ({ status: "saved", operationId: "op-1", id: "photo42", revision: "rev-4" }),
+    cancelEdit: async () => undefined,
+    beginVideoEdit: async () => ({ sessionId: "vs-1", operationId: "vo-1", duration: 10, width: 1280, height: 720 }),
+    saveVideoEdit: async () => ({ status: "saved", operationId: "vo-1" }),
+    cancelVideoEdit: async () => undefined,
+    reviewRemovedVideoCopy: async () => ({ status: "saved", operationId: "vo-1" }),
+    list: async () => ({ items: [item] }),
+    thumbnails: async () => ({ items: [] }),
+    read: async () => item,
+    keepCapture: async () => ({ status: "saved", id: "photo42", revision: "rev-3" }),
+    shareMany: async () => ({ status: "opened", count: 1 }),
+    setTrashed: async () => ({ status: "trashed", id: "photo42", revision: "rev-4" }),
+    setFavorite: async () => ({ status: "favorited", id: "photo42", revision: "rev-4" }),
+    deletePermittedTrash: async () => ({ rows: [] }),
+    changeMany: async () => ({ rows: [] }),
+    summary: async () => ({ total: 1, favorites: 0, videos: 0, screenshots: 0, trashed: 0 }),
+    prepareDeleteTrash: async () => ({ confirmation: "conf-1", count: 1 }),
+    cancelDeleteTrash: async () => undefined,
+    deletePreparedTrash: async () => ({ status: "deleted", deletedIds: ["photo42"], skippedIds: [], failedIds: [] }),
+    albums: async () => ({ items: [] }),
+    changeAlbum: async () => ({ status: "saved", id: "alb-1", revision: "ar-1" }),
+  }
+  return { plugin, calls }
+}
+
+function makeSelectedDocumentsPlugin(): { readonly plugin: SelectedDocumentsPlugin; readonly calls: string[] } {
+  const calls: string[] = []
+  const plugin: SelectedDocumentsPlugin = {
+    restoreSelected: async () => ({ status: "selected", selectionId: "sel-1", name: "notes.txt" }),
+    describeSelected: async ({ selectionId }) => ({ status: "selected", selectionId, name: "notes.txt", size: 12 }),
+    renameSelected: async ({ selectionId, name }) => ({ status: "selected", selectionId, name }),
+    pdfSelected: async () => ({ status: "rendered", message: "ok", page: 1, pageCount: 2 }),
+    readSelected: async ({ selectionId }) => {
+      calls.push(`readSelected:${selectionId}`)
+      return { status: "read", message: "ok", text: "Selected body", mimeType: "text/plain", bytes: 13 }
+    },
+    openSelected: async () => ({ status: "opened", message: "ok" }),
+    shareSelected: async () => ({ status: "opened", message: "ok" }),
+    forgetSelected: async () => undefined,
+  }
+  return { plugin, calls }
+}
+
 describe("Native media (spec/nativeMedia/index.md, \"Story: Review an exact device media item before sharing or changing it\")", () => {
-  it("Exposes bridge factories and enforces revision/user/review fences on media operations (spec/nativeMedia/index.md, \"Media bytes and mutations need the same selection fence as the review\")", () => {
-    assert.isFunction(deviceLibraryClient)
-    assert.isFunction(permittedPhotosClient)
-    assert.isFunction(photosClient)
-    assert.isFunction(selectedDocumentsClient)
+  it("Enforces selection fence before invoking real photosClient, permittedPhotosClient, and selectedDocumentsClient bridges (spec/nativeMedia/index.md, \"Media bytes and mutations need the same selection fence as the review\")", async () => {
+    const photos = makePhotosPlugin()
+    const permitted = permittedPhotosClient(photos.plugin)
+    const owned = photosClient(photos.plugin)
+    const docs = makeSelectedDocumentsPlugin()
+    const selectedDocs = selectedDocumentsClient(docs.plugin)
 
     const reviewed = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
-    assert.strictEqual(evaluateMediaSelectionFence(reviewed, reviewed, "ReadMediaBytes", true, false), true)
-    assert.strictEqual(evaluateMediaSelectionFence(reviewed, reviewed, "SaveEditCopy", true, false), true)
-    assert.strictEqual(evaluateMediaSelectionFence(reviewed, reviewed, "ReplaceOriginal", true, false), false)
-    assert.strictEqual(evaluateMediaSelectionFence(reviewed, reviewed, "ReplaceOriginal", true, true), true)
-    assert.strictEqual(evaluateMediaSelectionFence(reviewed, reviewed, "PermanentlyDeleteMedia", true, false), false)
-    assert.strictEqual(evaluateMediaSelectionFence(reviewed, { ...reviewed, providerRevision: 4 }, "ReadMediaBytes", true, true), false)
-    assert.strictEqual(evaluateMediaSelectionFence(reviewed, { ...reviewed, userScope: "other" }, "PlayMedia", true, true), false)
-    assert.strictEqual(evaluateMediaSelectionFence(reviewed, reviewed, "PlayMedia", false, true), false)
+    const photoId = "photo42" as MediaId
+    const photoRev = "rev-3" as MediaRevision
+    const edit = { sessionId: "sess-1" as EditSessionId, rotation: 90, filter: "none" }
+
+    const readItem = await runPromise(readReviewedPhoto(permitted, {
+      reviewed,
+      observed: reviewed,
+      stillPermitted: true,
+      id: photoId,
+      revision: photoRev,
+    }))
+    assert.strictEqual(readItem.id, "photo42")
+    assert.strictEqual(readItem.name, "sunset.jpg")
+
+    assert.isDefined(await captureRejection(() => runPromise(readReviewedPhoto(permitted, {
+      reviewed,
+      observed: { ...reviewed, providerRevision: 4 },
+      stillPermitted: true,
+      id: photoId,
+    }))))
+    assert.isDefined(await captureRejection(() => runPromise(readReviewedPhoto(permitted, {
+      reviewed,
+      observed: reviewed,
+      stillPermitted: false,
+      id: photoId,
+    }))))
+
+    const copyReceipt = await runPromise(saveReviewedPhotoEdit(owned, {
+      reviewed,
+      observed: reviewed,
+      stillPermitted: true,
+      ownerReviewed: false,
+      edit,
+      replace: false,
+    }))
+    assert.strictEqual(copyReceipt.status, "saved")
+    assert.strictEqual(copyReceipt.replaced, false)
+
+    assert.isDefined(await captureRejection(() => runPromise(saveReviewedPhotoEdit(owned, {
+      reviewed,
+      observed: reviewed,
+      stillPermitted: true,
+      ownerReviewed: false,
+      edit,
+      replace: true,
+    }))))
+
+    const replaceReceipt = await runPromise(saveReviewedPhotoEdit(owned, {
+      reviewed,
+      observed: reviewed,
+      stillPermitted: true,
+      ownerReviewed: true,
+      edit,
+      replace: true,
+    }))
+    assert.strictEqual(replaceReceipt.status, "saved")
+    assert.strictEqual(replaceReceipt.replaced, true)
+
+    assert.deepStrictEqual(photos.calls, ["readPermitted:photo42", "saveEdit:copy", "saveEdit:replace"])
+
+    const docFence = { itemId: "sel-1", userScope: "owner", volumeId: "documents", providerRevision: 1, accessEpoch: 2 }
+    const docText = await runPromise(readReviewedDocument(selectedDocs, {
+      reviewed: docFence,
+      observed: docFence,
+      stillPermitted: true,
+      selectionId: "sel-1" as SelectionId,
+    }))
+    assert.strictEqual(docText.status, "read")
+    assert.strictEqual(docText.text, "Selected body")
+
+    assert.isDefined(await captureRejection(() => runPromise(readReviewedDocument(selectedDocs, {
+      reviewed: docFence,
+      observed: { ...docFence, userScope: "other" },
+      stillPermitted: true,
+      selectionId: "sel-1" as SelectionId,
+    }))))
+    assert.deepStrictEqual(docs.calls, ["readSelected:sel-1"])
   })
 })

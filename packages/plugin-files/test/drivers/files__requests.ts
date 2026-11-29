@@ -22,13 +22,6 @@ interface Gate {
 
 interface Session {
   readonly files: Effect.Success<ReturnType<typeof filesView>>;
-  active: boolean;
-  phase: RequestPhase;
-  cancelled: boolean;
-  opened: boolean;
-  released: boolean;
-  grantDelivered: boolean;
-  load: "Unread" | "Loading" | "Loaded" | "LoadFailed";
   commitGate: Gate | undefined;
   accessGate: Gate | undefined;
   selectGate: Gate | undefined;
@@ -49,13 +42,6 @@ function sessionOf(key: string): Session {
   if (existing !== undefined) return existing;
   const created: Session = {
     files: Effect.runSync(filesView()),
-    active: false,
-    phase: "RequestIdle",
-    cancelled: false,
-    opened: false,
-    released: false,
-    grantDelivered: false,
-    load: "Unread",
     commitGate: undefined,
     accessGate: undefined,
     selectGate: undefined,
@@ -71,14 +57,8 @@ function isPending(phase: RequestPhase): boolean {
 
 async function settleIfDone(session: Session): Promise<void> {
   if (session.fiber === undefined) return;
-  const outcome = await Effect.runPromise(Fiber.join(session.fiber));
+  await Effect.runPromise(Fiber.join(session.fiber));
   session.fiber = undefined;
-  if (outcome.kind === "opened") {
-    session.phase = "FileOpened";
-    session.opened = true;
-  } else {
-    session.phase = "RequestRefused";
-  }
 }
 
 export const driver: Driver<View> = {
@@ -87,9 +67,10 @@ export const driver: Driver<View> = {
   },
   async dispatch(key, event) {
     const session = sessionOf(key);
+    const current = Effect.runSync(session.files.state());
     switch (event.type) {
       case "beginRequest": {
-        if (session.phase !== "RequestIdle") return "refused";
+        if (current.phase !== "RequestIdle") return "refused";
         const commitGate = makeGate();
         const accessGate = makeGate();
         const selectGate = makeGate();
@@ -109,22 +90,14 @@ export const driver: Driver<View> = {
             yield* Deferred.succeed(selectGate.entered, undefined);
             return yield* Deferred.await(selectGate.reply);
           }),
-          release: () => Effect.sync(() => {
-            session.released = true;
-          }),
+          release: () => Effect.void,
         };
         session.fiber = Effect.runFork(session.files.open({ path: "Download/report.pdf" }, ports));
-        if (session.active) {
-          await Effect.runPromise(Deferred.await(accessGate.entered));
-          session.phase = "AwaitingAccess";
-        } else {
-          await Effect.runPromise(Deferred.await(commitGate.entered));
-          session.phase = "AwaitingView";
-        }
+        await Effect.runPromise(Deferred.await(current.active ? accessGate.entered : commitGate.entered));
         return "accepted";
       }
       case "commitView": {
-        if (session.phase !== "AwaitingView" || session.commitGate === undefined || session.accessGate === undefined) return "refused";
+        if (current.phase !== "AwaitingView" || session.commitGate === undefined || session.accessGate === undefined) return "refused";
         const gate = session.commitGate;
         const accessGate = session.accessGate;
         session.commitGate = undefined;
@@ -135,65 +108,48 @@ export const driver: Driver<View> = {
             session.fiber === undefined ? Effect.succeed("done" as const) : Fiber.await(session.fiber).pipe(Effect.as("done" as const)),
           ),
         );
-        if (raced === "access") {
-          session.active = true;
-          session.load = "Loading";
-          session.phase = "AwaitingAccess";
-        } else {
-          await settleIfDone(session);
-        }
+        if (raced === "done") await settleIfDone(session);
         return "accepted";
       }
       case "accessReply": {
-        if (session.phase !== "AwaitingAccess" || session.accessGate === undefined || session.selectGate === undefined) return "refused";
+        if (current.phase !== "AwaitingAccess" || session.accessGate === undefined || session.selectGate === undefined) return "refused";
         const gate = session.accessGate;
         const selectGate = session.selectGate;
         session.accessGate = undefined;
         await Effect.runPromise(Deferred.succeed(gate.reply, event.granted));
-        if (event.granted && session.active && !session.cancelled) {
+        if (event.granted && current.active && !current.cancelled) {
           const raced = await Effect.runPromise(
             Effect.raceFirst(
               Deferred.await(selectGate.entered).pipe(Effect.as("selection" as const)),
               session.fiber === undefined ? Effect.succeed("done" as const) : Fiber.await(session.fiber).pipe(Effect.as("done" as const)),
             ),
           );
-          if (raced === "selection") {
-            session.phase = "AwaitingSelection";
-          } else {
-            await settleIfDone(session);
-          }
+          if (raced === "done") await settleIfDone(session);
         } else {
           await settleIfDone(session);
         }
         return "accepted";
       }
       case "selectionReply": {
-        if (session.phase !== "AwaitingSelection" || session.selectGate === undefined) return "refused";
+        if (current.phase !== "AwaitingSelection" || session.selectGate === undefined) return "refused";
         const gate = session.selectGate;
         session.selectGate = undefined;
-        session.grantDelivered = event.granted;
         await Effect.runPromise(Deferred.succeed(gate.reply, event.granted));
         await settleIfDone(session);
         return "accepted";
       }
       case "cancelRequest": {
-        if (!isPending(session.phase) || session.cancelled) return "refused";
-        session.cancelled = true;
+        if (!isPending(current.phase) || current.cancelled) return "refused";
         await Effect.runPromise(session.files.cancel());
         return "accepted";
       }
       case "enterFiles": {
         const ok = await Effect.runPromise(session.files.enter());
-        if (!ok) return "refused";
-        session.active = true;
-        session.load = "Loading";
-        return "accepted";
+        return ok ? "accepted" : "refused";
       }
       case "leaveFiles": {
         const ok = await Effect.runPromise(session.files.leave());
-        if (!ok) return "refused";
-        session.active = false;
-        return "accepted";
+        return ok ? "accepted" : "refused";
       }
       case "replaceRows": {
         const shown = await Effect.runPromise(session.files.show({}, { entries: [], complete: true, empty: true }));
@@ -201,9 +157,7 @@ export const driver: Driver<View> = {
       }
       case "loadReply": {
         const ok = await Effect.runPromise(session.files.loaded(event.success));
-        if (!ok) return "refused";
-        session.load = event.success ? "Loaded" : "LoadFailed";
-        return "accepted";
+        return ok ? "accepted" : "refused";
       }
       default: {
         const unreachable: never = event;
@@ -211,17 +165,7 @@ export const driver: Driver<View> = {
       }
     }
   },
-  observe: (key): View => {
-    const session = sessionOf(key);
-    return {
-      phase: session.phase,
-      active: session.active,
-      cancelled: session.cancelled,
-      opened: session.opened,
-      released: session.released,
-      grantDelivered: session.grantDelivered,
-    };
-  },
+  observe: (key): View => view(Effect.runSync(sessionOf(key).files.state())),
 };
 
 export const options: Options<View> = { view, keys: ["files"] };

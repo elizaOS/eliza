@@ -33,9 +33,11 @@ export interface CameraDevice {
 }
 
 export interface CameraPreviewOptions {
+  element?: HTMLElement;
   deviceId?: string;
   direction?: CameraDirection;
   resolution?: CameraResolution;
+  frameRate?: number;
   mirror?: boolean;
   captureAspectRatio?: CameraCaptureAspectRatio;
 }
@@ -269,3 +271,69 @@ export interface ScanExportResult {
 }
 
 export type ScanRefusal = "unsupported-image" | "dimensions-too-large" | "too-many-pages" | "document-too-large";
+
+export interface ScanDocumentControls {
+  addPage: boolean;
+  export: boolean;
+  pages: {
+    earlier: boolean;
+    later: boolean;
+    edit: boolean;
+  }[];
+  saveDraft: boolean;
+  loadDraft: boolean;
+  deleteDraft: boolean;
+}
+
+export interface ScanDocumentSnapshot<Image extends ScanImage, Layer> {
+  pages: readonly ScanPage<Image, Layer>[];
+  busy: boolean;
+  exported: boolean;
+  closed: boolean;
+  draftRevision?: string;
+  autoSaved: boolean;
+  controls: ScanDocumentControls;
+}
+
+export interface ScanDocumentOptions<Image extends ScanImage, Layer> {
+  first?: Image;
+  drafts?: ScanDraftPort<Image, Layer>;
+  autosave?: boolean;
+  changed?(): void;
+  autosaveFailed?(error: unknown): void;
+}
+
+export interface ScanDocument<Image extends ScanImage, Layer> {
+  snapshot(): ScanDocumentSnapshot<Image, Layer>;
+  pages(): readonly ScanPage<Image, Layer>[];
+  readonly signal: AbortSignal;
+  run<T>(task: (signal: AbortSignal) => Promise<T>, options?: { afterExport?: boolean }): Promise<T | undefined>;
+  put(image: Image, index?: number): ScanPage<Image, Layer>;
+  move(index: number, delta: -1 | 1): void;
+  remove(index: number): ScanPage<Image, Layer> | undefined;
+  setTextLayers(layers: readonly (Layer | null)[]): void;
+  exportPages(
+    exporter: (pages: Image[], layers: (Layer | null)[], signal: AbortSignal) => Promise<ScanExportResult>,
+    unconfirmed?: (error: unknown) => boolean,
+  ): Promise<ScanExportResult | undefined>;
+  exportFinished(status: string, editable?: (status: string) => boolean): void;
+  saveDraft(): Promise<boolean>;
+  loadDraft(confirm: () => boolean | Promise<boolean>): Promise<"loaded" | "none" | "kept" | undefined>;
+  deleteDraft(confirm: () => boolean | Promise<boolean>): Promise<boolean>;
+  settled(): Promise<void>;
+  close(): readonly ScanPage<Image, Layer>[];
+}
+
+export type ScanKeepPort<Image> = (image: Image, operationId: string, signal: AbortSignal) => Promise<CameraKeepOutcome>;
+
+export type ScanKeepState = "idle" | "keeping" | "saved" | "failed" | "unknown";
+
+export interface ScanCapture<Image> {
+  readonly image: Image;
+  readonly source: ScanSource;
+  readonly state: ScanKeepState;
+  readonly closed: boolean;
+  readonly canKeep: boolean;
+  keep(): Promise<CameraKeepOutcome | undefined>;
+  close(): void;
+}

@@ -14,6 +14,7 @@ import { DEFAULT_GOOGLE_API_BASE_URLS } from "./types.vibe"
 module node {
   import { Buffer } from "node:buffer"
   import { createSign } from "node:crypto"
+  import { readFileSync } from "node:fs"
 
   export function signRs256Jwt(privateKeyPem: string, payload: Record<string, unknown>): string {
     const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" }), "utf8").toString("base64url")
@@ -25,8 +26,32 @@ module node {
     const signature = signer.sign(privateKeyPem).toString("base64url")
     return `${signingInput}.${signature}`
   }
+
+  /** @throws {never} */
+  export function readJsonFile(filePath: string): Record<string, unknown> | undefined {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"))
+      return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** @throws {never} */
+  export function parseJsonObject(raw: string): Record<string, unknown> | undefined {
+    try {
+      const parsed: unknown = JSON.parse(raw)
+      return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : undefined
+    } catch {
+      return undefined
+    }
+  }
 }
-import { signRs256Jwt } from node
+import { parseJsonObject, readJsonFile, signRs256Jwt } from node
 
 export const MAX_GOOGLE_CHAT_MESSAGE_BYTES = 4096
 export const GOOGLE_CHAT_SERVICE_NAME = "google-chat"
@@ -291,6 +316,22 @@ export function readGoogleChatAccountId(metadata: Readonly<Record<string, unknow
   return typeof raw === "string" ? normalizeGoogleChatAccountId(raw) : DEFAULT_GOOGLE_CHAT_ACCOUNT_ID
 }
 
+function loadServiceAccountFromEnv(): {
+  readonly clientEmail?: string
+  readonly privateKey?: string
+  readonly tokenUri?: string
+} {
+  const inlineJson = readEnv("GOOGLE_CHAT_SERVICE_ACCOUNT")?.trim()
+  const filePath = readEnv("GOOGLE_CHAT_SERVICE_ACCOUNT_FILE")?.trim() || readEnv("GOOGLE_APPLICATION_CREDENTIALS")?.trim()
+  const parsed = inlineJson ? parseJsonObject(inlineJson) : filePath ? readJsonFile(filePath) : undefined
+  if (parsed === undefined) return {}
+  return {
+    ...(typeof parsed.client_email === "string" ? { clientEmail: parsed.client_email } : {}),
+    ...(typeof parsed.private_key === "string" ? { privateKey: parsed.private_key } : {}),
+    ...(typeof parsed.token_uri === "string" ? { tokenUri: parsed.token_uri } : {}),
+  }
+}
+
 export function resolveGoogleChatAccountSettings(
   config: GoogleChatConfig | undefined,
   accountId?: string,
@@ -298,9 +339,10 @@ export function resolveGoogleChatAccountSettings(
 ): GoogleChatSettings {
   const resolvedId = normalizeGoogleChatAccountId(accountId ?? resolveDefaultGoogleChatAccountId(config))
   const entry = config?.accounts?.[resolvedId]
-  const serviceAccountEmail = entry?.serviceAccountEmail ?? readEnv("GOOGLE_CHAT_CLIENT_EMAIL") ?? ""
-  const privateKey = (entry?.privateKey ?? readEnv("GOOGLE_CHAT_PRIVATE_KEY") ?? "").replace(/\\n/g, "\n")
-  const tokenUri = entry?.tokenUri ?? `${baseUrlOverrides.oauth ?? DEFAULT_GOOGLE_API_BASE_URLS.oauth}/token`
+  const envAccount = loadServiceAccountFromEnv()
+  const serviceAccountEmail = entry?.serviceAccountEmail ?? envAccount.clientEmail ?? readEnv("GOOGLE_CHAT_CLIENT_EMAIL") ?? ""
+  const privateKey = (entry?.privateKey ?? envAccount.privateKey ?? readEnv("GOOGLE_CHAT_PRIVATE_KEY") ?? "").replace(/\\n/g, "\n")
+  const tokenUri = entry?.tokenUri ?? (baseUrlOverrides.oauth ? `${baseUrlOverrides.oauth}/token` : undefined) ?? envAccount.tokenUri ?? `${DEFAULT_GOOGLE_API_BASE_URLS.oauth}/token`
   const appId = entry?.appId ?? readEnv("GOOGLE_CHAT_APP_ID") ?? ""
   const allowedSpaces = (entry?.spaces ?? []).filter((s) => s.enabled !== false).map((s) => extractResourceId(s.spaceId))
   return {
@@ -422,6 +464,13 @@ export class GoogleChatService extends Service implements IGoogleChatService {
       throw new GoogleChatConfigurationError(`Invalid Google Chat space name "${options.spaceName}".`)
     }
     const settings = this.settingsFor(options.accountId)
+    const spaceId = extractResourceId(spaceName)
+    if (settings.allowedSpaces.length > 0 && !settings.allowedSpaces.includes(spaceId)) {
+      throw new GoogleChatConfigurationError(`Google Chat space "${spaceName}" is not enabled for account "${settings.accountId}".`, {
+        accountId: settings.accountId,
+        spaceName,
+      })
+    }
     const token = await this.serviceAccountToken(settings)
     const chunks = splitMessageForGoogleChat(options.text)
     let lastMessageName = ""
@@ -502,16 +551,20 @@ export function createGoogleChatConnectorAccountProvider(
     provider: GOOGLE_CHAT_PROVIDER_ID,
     label: "Google Chat",
     listAccounts: async () =>
-      listGoogleChatAccountIds(config).map((id): ConnectorAccount => ({
-        id,
-        provider: GOOGLE_CHAT_PROVIDER_ID,
-        label: `Google Chat (${id})`,
-        role: "owner",
-        purpose: ["messaging"],
-        accessGate: "owner",
-        status: "connected",
-        createdAt: now(),
-        updatedAt: now(),
-      })),
+      listGoogleChatAccountIds(config).map((id): ConnectorAccount => {
+        const settings = resolveGoogleChatAccountSettings(config, id)
+        const configured = settings.serviceAccountEmail.length > 0 && settings.privateKey.length > 0
+        return {
+          id,
+          provider: GOOGLE_CHAT_PROVIDER_ID,
+          label: `Google Chat (${id})`,
+          role: "owner",
+          purpose: ["messaging"],
+          accessGate: "owner",
+          status: configured ? "connected" : "disabled",
+          createdAt: now(),
+          updatedAt: now(),
+        }
+      }),
   }
 }

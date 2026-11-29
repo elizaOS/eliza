@@ -1,4 +1,5 @@
 // spec/discord/index.md, "Story: Manage only the Discord server I authorized"; spec/discord/index.md, "A structural server operation matches the account, guild, requester, and granted operation"
+import { ChannelType as DiscordChannelType, type Client, type Guild } from "discord.js"
 import {
   authorizeManageServerDestination,
   createUniqueUuid,
@@ -274,6 +275,217 @@ export function authorizeGuildManagementMutation(params: {
     appliedAt: Date.now(),
     ...(request.payload ? { details: request.payload } : {}),
   }
+}
+
+function payloadStr(payload: Readonly<Record<string, unknown>> | undefined, key: string): string | undefined {
+  const val = payload?.[key]
+  return typeof val === "string" && val.trim().length > 0 ? val.trim() : undefined
+}
+
+function payloadNum(payload: Readonly<Record<string, unknown>> | undefined, key: string): number | undefined {
+  const val = payload?.[key]
+  return typeof val === "number" && Number.isFinite(val) ? val : undefined
+}
+
+type CreatableGuildChannelType =
+  | DiscordChannelType.GuildText
+  | DiscordChannelType.GuildVoice
+  | DiscordChannelType.GuildAnnouncement
+  | DiscordChannelType.GuildForum
+  | DiscordChannelType.GuildCategory
+
+function discordChannelTypeFor(raw: string | undefined): CreatableGuildChannelType {
+  if (raw === "voice") return DiscordChannelType.GuildVoice
+  if (raw === "announcement") return DiscordChannelType.GuildAnnouncement
+  if (raw === "forum") return DiscordChannelType.GuildForum
+  if (raw === "category") return DiscordChannelType.GuildCategory
+  return DiscordChannelType.GuildText
+}
+
+async function requireChannel(guild: Guild, payload: Readonly<Record<string, unknown>> | undefined) {
+  const channelId = payloadStr(payload, "channelId")
+  if (!channelId || !isValidSnowflake(channelId)) throwGuildManagementError("GUILD_CHANNEL_ID_REQUIRED", "Valid channelId is required.")
+  const channel = await guild.channels.fetch(channelId)
+  if (!channel) throwGuildManagementError("GUILD_CHANNEL_NOT_FOUND", `Channel ${channelId} was not found.`)
+  return { channelId, channel }
+}
+
+async function requireRole(guild: Guild, payload: Readonly<Record<string, unknown>> | undefined) {
+  const roleId = payloadStr(payload, "roleId")
+  if (!roleId || !isValidSnowflake(roleId)) throwGuildManagementError("GUILD_ROLE_ID_REQUIRED", "Valid roleId is required.")
+  const role = await guild.roles.fetch(roleId)
+  if (!role) throwGuildManagementError("GUILD_ROLE_NOT_FOUND", `Role ${roleId} was not found.`)
+  return { roleId, role }
+}
+
+async function applyGuildMutationToClient(
+  guild: Guild,
+  request: GuildManagementRequest,
+  reason: string,
+): Promise<Readonly<Record<string, unknown>>> {
+  const payload = request.payload
+  switch (request.operation) {
+    case "create_channel": {
+      const name = payloadStr(payload, "name")
+      if (!name) throwGuildManagementError("GUILD_CHANNEL_NAME_REQUIRED", "Channel name is required.")
+      const created = await guild.channels.create({
+        name,
+        type: discordChannelTypeFor(payloadStr(payload, "type")),
+        ...(payloadStr(payload, "parentId") ? { parent: payloadStr(payload, "parentId") } : {}),
+        reason,
+      })
+      return { channelId: created.id, name: created.name }
+    }
+    case "update_channel": {
+      const { channel } = await requireChannel(guild, payload)
+      const updated = await channel.edit({
+        ...(payloadStr(payload, "name") ? { name: payloadStr(payload, "name") } : {}),
+        ...(payloadStr(payload, "topic") ? { topic: payloadStr(payload, "topic") } : {}),
+        reason,
+      })
+      return { channelId: updated.id, name: updated.name }
+    }
+    case "delete_channel": {
+      const { channelId, channel } = await requireChannel(guild, payload)
+      await channel.delete(reason)
+      return { channelId, deleted: true }
+    }
+    case "set_channel_overwrites": {
+      const { channelId, channel } = await requireChannel(guild, payload)
+      if (!("permissionOverwrites" in channel)) throwGuildManagementError("GUILD_CHANNEL_NOT_FOUND", `Channel ${channelId} does not support overwrites.`)
+      const overwrites = Array.isArray(payload?.overwrites) ? payload.overwrites : []
+      await channel.permissionOverwrites.set(overwrites as never, reason)
+      return { channelId, overwriteCount: overwrites.length }
+    }
+    case "create_role": {
+      const name = payloadStr(payload, "name")
+      if (!name) throwGuildManagementError("GUILD_ROLE_NAME_REQUIRED", "Role name is required.")
+      const created = await guild.roles.create({
+        name,
+        ...(typeof payload?.hoist === "boolean" ? { hoist: payload.hoist } : {}),
+        ...(typeof payload?.mentionable === "boolean" ? { mentionable: payload.mentionable } : {}),
+        reason,
+      })
+      return { roleId: created.id, name: created.name }
+    }
+    case "update_role": {
+      const { role } = await requireRole(guild, payload)
+      const updated = await role.edit({
+        ...(payloadStr(payload, "name") ? { name: payloadStr(payload, "name") } : {}),
+        ...(typeof payload?.hoist === "boolean" ? { hoist: payload.hoist } : {}),
+        ...(typeof payload?.mentionable === "boolean" ? { mentionable: payload.mentionable } : {}),
+        reason,
+      })
+      return { roleId: updated.id, name: updated.name }
+    }
+    case "delete_role": {
+      const { roleId, role } = await requireRole(guild, payload)
+      await role.delete(reason)
+      return { roleId, deleted: true }
+    }
+    case "assign_role":
+    case "remove_role": {
+      const userId = payloadStr(payload, "userId")
+      const roleId = payloadStr(payload, "roleId")
+      if (!userId || !isValidSnowflake(userId) || !roleId || !isValidSnowflake(roleId)) {
+        throwGuildManagementError("GUILD_MEMBER_ROLE_REQUIRED", "Valid userId and roleId are required.")
+      }
+      const member = await guild.members.fetch(userId)
+      if (request.operation === "assign_role") await member.roles.add(roleId, reason)
+      else await member.roles.remove(roleId, reason)
+      return { userId, roleId }
+    }
+    case "create_invite": {
+      const channelId = payloadStr(payload, "channelId")
+      if (!channelId || !isValidSnowflake(channelId)) throwGuildManagementError("GUILD_CHANNEL_ID_REQUIRED", "Valid channelId is required.")
+      const invite = await guild.invites.create(channelId, {
+        ...(payloadNum(payload, "maxAge") !== undefined ? { maxAge: payloadNum(payload, "maxAge") } : {}),
+        ...(payloadNum(payload, "maxUses") !== undefined ? { maxUses: payloadNum(payload, "maxUses") } : {}),
+        reason,
+      })
+      return { code: invite.code, url: invite.url }
+    }
+    case "revoke_invite": {
+      const code = payloadStr(payload, "code")
+      if (!code) throwGuildManagementError("GUILD_INVITE_CODE_REQUIRED", "Invite code is required.")
+      await guild.invites.delete(code, reason)
+      return { code, revoked: true }
+    }
+    case "kick_member": {
+      const userId = payloadStr(payload, "userId")
+      if (!userId || !isValidSnowflake(userId)) throwGuildManagementError("GUILD_USER_ID_REQUIRED", "Valid userId is required.")
+      const member = await guild.members.fetch(userId)
+      await member.kick(reason)
+      return { userId, kicked: true }
+    }
+    case "ban_member": {
+      const userId = payloadStr(payload, "userId")
+      if (!userId || !isValidSnowflake(userId)) throwGuildManagementError("GUILD_USER_ID_REQUIRED", "Valid userId is required.")
+      await guild.members.ban(userId, { reason })
+      return { userId, banned: true }
+    }
+    case "timeout_member": {
+      const userId = payloadStr(payload, "userId")
+      const durationMs = payloadNum(payload, "durationMs")
+      if (!userId || !isValidSnowflake(userId) || durationMs === undefined || durationMs < 0) {
+        throwGuildManagementError("GUILD_TIMEOUT_REQUIRED", "Valid userId and non-negative durationMs are required.")
+      }
+      const member = await guild.members.fetch(userId)
+      await member.timeout(durationMs === 0 ? null : durationMs, reason)
+      return { userId, durationMs }
+    }
+    case "apply_template": {
+      const templateId = payloadStr(payload, "templateId")
+      const template = templateId ? BUILT_IN_GUILD_TEMPLATES[templateId] : undefined
+      if (!template) throwGuildManagementError("GUILD_TEMPLATE_NOT_FOUND", `Unknown guild template "${templateId ?? ""}".`)
+      const check = validateGuildTemplate(template)
+      if (!check.valid) throwGuildManagementError("GUILD_TEMPLATE_INVALID", check.errors.join("; "))
+      const createdRoles: string[] = []
+      for (const role of template.roles) {
+        const created = await guild.roles.create({ name: role.name, hoist: role.hoist, mentionable: role.mentionable, reason })
+        createdRoles.push(created.id)
+      }
+      const categoryIds = new Map<string, string>()
+      for (const cat of template.categories) {
+        const created = await guild.channels.create({ name: cat.name, type: DiscordChannelType.GuildCategory, reason })
+        categoryIds.set(cat.key, created.id)
+      }
+      const createdChannels: string[] = []
+      for (const ch of template.channels) {
+        const created = await guild.channels.create({
+          name: ch.name,
+          type: discordChannelTypeFor(ch.type),
+          ...(ch.category && categoryIds.has(ch.category) ? { parent: categoryIds.get(ch.category) } : {}),
+          reason,
+        })
+        createdChannels.push(created.id)
+      }
+      return { templateId: template.id, createdRoles, createdChannels }
+    }
+  }
+}
+
+export async function executeGuildManagementMutation(params: {
+  readonly client: Client
+  readonly request: GuildManagementRequest
+  readonly grant: {
+    readonly accountId: string
+    readonly guildId: string
+    readonly requesterId: string
+    readonly operation: GuildManagementOperation
+  }
+  readonly gates: GuildManagementGates
+  readonly providerAllows: boolean
+}): Promise<GuildManagementReceipt> {
+  const authorized = authorizeGuildManagementMutation({
+    request: params.request,
+    grant: params.grant,
+    gates: params.gates,
+    providerAllows: params.providerAllows,
+  })
+  const guild = await params.client.guilds.fetch(params.request.guildId)
+  const details = await applyGuildMutationToClient(guild, params.request, authorized.auditReason)
+  return { ...authorized, appliedAt: Date.now(), details }
 }
 
 export interface GuildTemplateRole {

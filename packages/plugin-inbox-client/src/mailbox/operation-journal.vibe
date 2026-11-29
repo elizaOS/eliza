@@ -265,10 +265,33 @@ function projectRecord(names: Interned, saved: InboxOperationRecord | null, stat
   }
 }
 
+function asBag(value: unknown): Bag | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : null
+}
+
+function asBagList(value: unknown): readonly Bag[] | null {
+  if (!Array.isArray(value)) return null
+  const out: Bag[] = []
+  for (const item of value) {
+    const bag = asBag(item)
+    if (bag === null) return null
+    out.push(bag)
+  }
+  return out
+}
+
+function isOutgoingAttachment(value: unknown): value is OutgoingMailAttachment {
+  const bag = asBag(value)
+  return bag !== null
+    && typeof bag.name === "string"
+    && typeof bag.mimeType === "string"
+    && typeof bag.dataBase64 === "string"
+}
+
 effect function reviewedAttachments(deps: InboxOperationDependencies, saved: InboxOperationRecord, review: Bag): Checked!(MailFailure | OutgoingAttachmentsRefused) {
   const listedFiles = saved.proposal.attachments ?? []
-  if (!Array.isArray(listedFiles)) return { matches: false, checked: [] }
-  const files = listedFiles as readonly OutgoingMailAttachment[]
+  if (!Array.isArray(listedFiles) || !listedFiles.every(isOutgoingAttachment)) return { matches: false, checked: [] }
+  const files: readonly OutgoingMailAttachment[] = listedFiles
   const caps = deps.capabilities()
   try checkOutgoingAttachments(files, caps === null ? undefined : caps.attachmentPolicy)
   const checked: Omit<ReviewedMailAttachment, "text">[] = []
@@ -276,7 +299,7 @@ effect function reviewedAttachments(deps: InboxOperationDependencies, saved: Inb
     const { text: _text, ...metadata } = try deps.reviewAttachment(file)
     checked.push(metadata)
   }
-  const listed: readonly Bag[] = Array.isArray(review.attachments) ? review.attachments : []
+  const listed = asBagList(review.attachments) ?? []
   const shape = (row: Bag) => [row.name, row.mimeType, row.size, row.sha256]
   return { matches: (files.length <= 1 || Array.isArray(review.attachments)) && same(checked.map(shape), listed.map(shape)), checked }
 }
@@ -285,14 +308,15 @@ function forwardMatches(saved: InboxOperationRecord, review: Bag, localBytes: nu
   const forward = saved.proposal.forwardAttachments
   const reviewed = review.forwardedAttachments
   if (forward === undefined) return { matches: reviewed === undefined || same(reviewed, []), within: true }
-  if (typeof forward !== "object" || forward === null || saved.proposal.mode !== "forward") return { matches: false, within: false }
-  const { messageId, historyId, partIds } = forward as Bag
+  const forwardBag = asBag(forward)
+  if (forwardBag === null || saved.proposal.mode !== "forward") return { matches: false, within: false }
+  const { messageId, historyId, partIds } = forwardBag
+  const rows = asBagList(reviewed)
   if (typeof messageId !== "string" || typeof historyId !== "string" || !Array.isArray(partIds) || partIds.length === 0 ||
-    partIds.length > outgoingAttachmentLimits.maximumFiles || partIds.some((id) => typeof id !== "string") || !Array.isArray(reviewed)) {
+    partIds.length > outgoingAttachmentLimits.maximumFiles || partIds.some((id) => typeof id !== "string") || rows === null) {
     return { matches: false, within: false }
   }
-  const rows = reviewed as readonly Bag[]
-  const exact = same(rows.map((row) => row?.partId), partIds) &&
+  const exact = same(rows.map((row) => row.partId), partIds) &&
     rows.every((row) => typeof row.name === "string" && typeof row.size === "number" && typeof row.sha256 === "string" && sha.test(row.sha256))
   const total = localBytes + rows.reduce((sum, row) => sum + (typeof row.size === "number" ? row.size : 0), 0)
   return { matches: exact, within: total <= outgoingAttachmentLimits.maximumTotalBytes && localCount + rows.length <= outgoingAttachmentLimits.maximumFiles }

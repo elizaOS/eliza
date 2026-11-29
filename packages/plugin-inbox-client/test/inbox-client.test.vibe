@@ -1,0 +1,387 @@
+// spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"; spec/inbox/failures.md, "A failure is classified by the client's own refusal first, then by being offline, then by Cloud's code and status"; spec/inbox/reads.md, "Story: Read my mailbox without mixing account pages or endlessly reusing a cursor"; spec/inbox/readState.md, "Story: Change a message's read state once, and never repeat a change I did not ask for"; spec/inbox/drafts.md, "Story: Keep drafts recoverable across account switches and provider failures"; spec/inbox/backgroundNotices.md, "Story: Open the Inbox or ask about the exact notification I tapped"
+import { assert, it } from "@effect/vitest"
+import {
+  AttachmentRefused,
+  GMAIL_READ_CAPABILITY,
+  MailProtocolFailed,
+  MailUnreachable,
+  canonicalUuid,
+  classifyGmailFailure,
+  createMailBackground,
+  disconnectGmailAccount,
+  failureMayHaveLanded,
+  failureSaysNothingChanged,
+  gmailActionGrant,
+  gmailCapabilitiesFor,
+  gmailConsentCapabilities,
+  gmailGrantChange,
+  gmailGrantTier,
+  gmailReadCacheKey,
+  gmailReadable,
+  inboxAttentionFor,
+  inboxOperation,
+  linkifyMailText,
+  mailCaches,
+  mailReadStateGuard,
+  mailboxFeed,
+  managedGmailClient,
+  openNoticeTap,
+  readMailNoticeTap,
+  readSavedMailbox,
+  reviewBinding,
+  saveMailbox,
+  savedMailboxName,
+  sha256Hex,
+  type GmailAccount,
+  type GmailInboxCapabilities,
+  type GmailInboxReceipt,
+  type GmailMessage,
+  type InboxOperationStore,
+  type MailBackgroundNative,
+  type ManagedGmailTransport,
+  type SavedMailboxStore,
+} from "../src/index.vibe"
+
+const account = (overrides: Partial<GmailAccount> = {}): GmailAccount => ({
+  configured: true,
+  connected: true,
+  reason: "connected",
+  connectionId: "conn-1",
+  grantedCapabilities: [GMAIL_READ_CAPABILITY],
+  label: "owner@example.com",
+  ...overrides,
+})
+
+const message = (id: string, unread = true): GmailMessage => ({
+  id,
+  threadId: `th-${id}`,
+  subject: `Subject ${id}`,
+  from: "Alice <alice@example.com>",
+  fromEmail: "alice@example.com",
+  to: ["owner@example.com"],
+  cc: [],
+  snippet: `Snippet ${id}`,
+  receivedAt: "2026-11-28T10:00:00.000Z",
+  unread,
+  starred: false,
+  historyId: "100",
+})
+
+it.effect("Gmail grant tiers, consent upgrades, read cache keys, and failure classification match the spec (spec/inbox/grants.md, \"Story: Grant Gmail access one step at a time\")", () => effect {
+  const readOnly = account()
+  const fullModify = account({
+    grantedCapabilities: [GMAIL_READ_CAPABILITY, "google.gmail.send", "google.gmail.drafts", "google.gmail.mailbox"],
+  })
+  assert.strictEqual(gmailReadable(readOnly), true)
+  assert.strictEqual(gmailGrantTier(readOnly), "readonly")
+  assert.strictEqual(gmailGrantTier(fullModify), "modify")
+  assert.strictEqual(gmailActionGrant(readOnly, "send"), "upgrade")
+  assert.strictEqual(gmailActionGrant(fullModify, "send"), "granted")
+  assert.strictEqual(gmailCapabilitiesFor("read").includes(GMAIL_READ_CAPABILITY), true)
+  assert.strictEqual(gmailConsentCapabilities("modify", [GMAIL_READ_CAPABILITY]).includes("google.gmail.send"), true)
+
+  const keyBefore = gmailReadCacheKey("sess-1", readOnly)
+  assert.isNotNull(keyBefore)
+  const change = gmailGrantChange(
+    { sessionId: "sess-1", account: fullModify },
+    { sessionId: "sess-1", account: readOnly },
+  )
+  assert.strictEqual(change.dropReadCache, false)
+  assert.strictEqual(change.withdrawn.includes("google.gmail.send"), true)
+
+  assert.strictEqual(classifyGmailFailure(new AttachmentRefused({ detail: "bad" }), "operation", false), "refused")
+  assert.strictEqual(classifyGmailFailure(new MailUnreachable({ cause: "net" }), "read", false), "offline")
+  assert.strictEqual(classifyGmailFailure(new MailProtocolFailed({ code: "http", status: 401, reason: "google_reauth_required" }), "read", true), "revoked")
+  assert.strictEqual(classifyGmailFailure(new MailProtocolFailed({ code: "http", status: 409, reason: "stale_revision" }), "operation", true), "stale")
+  assert.strictEqual(failureMayHaveLanded("offline"), true)
+  assert.strictEqual(failureSaysNothingChanged("revoked"), true)
+
+  const disconnected = try disconnectGmailAccount(
+    {
+      disconnectGmail: () => Effect.void,
+      gmailAccounts: () => Effect.succeed([account({ connected: false })]),
+    },
+    "conn-1",
+  )
+  assert.strictEqual(disconnected.outcome, "disconnected")
+})
+
+it.effect("Managed Gmail client validates wire responses, mailbox feed tracks shifts, and saved mailbox round-trips cleanly (spec/inbox/reads.md, \"Story: Read my mailbox without mixing account pages or endlessly reusing a cursor\")", () => effect {
+  const digest = try sha256Hex("attachment-bytes")
+  const transport: ManagedGmailTransport = {
+    reviewAttachment: (file) =>
+      Effect.succeed({ name: file.name, mimeType: file.mimeType, size: 16, sha256: digest, text: "attachment-bytes" }),
+    request: (path) => {
+      if (path.includes("/gmail/search")) {
+        return Effect.succeed({
+          messages: [
+            {
+              id: "m-1",
+              threadId: "th-1",
+              subject: "Hello",
+              from: "Alice <alice@example.com>",
+              to: ["owner@example.com"],
+              cc: [],
+              snippet: "See https://example.com/doc",
+              receivedAt: "2026-11-28T10:00:00.000Z",
+              isUnread: true,
+              labels: ["INBOX", "STARRED"],
+              hasAttachments: true,
+              metadata: { historyId: "501" },
+            },
+          ],
+          syncedAt: "2026-11-28T10:01:00.000Z",
+          nextPageToken: "tok-2",
+          mailboxHistoryId: "501",
+          supportsSpamTrash: true,
+        })
+      }
+      if (path.includes("/gmail/read")) {
+        return Effect.succeed({
+          message: {
+            id: "m-1",
+            threadId: "th-1",
+            subject: "Hello",
+            from: "Alice <alice@example.com>",
+            to: ["owner@example.com"],
+            cc: [],
+            snippet: "See https://example.com/doc",
+            receivedAt: "2026-11-28T10:00:00.000Z",
+            isUnread: true,
+            labels: ["INBOX"],
+            metadata: { historyId: "501" },
+          },
+          bodyText: "Open https://example.com/doc and skip https://user:secret@bad.example/x",
+          bodyHtml: "<p>Hello</p>",
+          bodyHtmlStatus: "available",
+          attachments: [],
+          authenticationResults: "spf=pass",
+        })
+      }
+      return Effect.fail(new MailProtocolFailed({ code: "http", status: 404, reason: "not_found" }))
+    },
+  }
+
+  const client = managedGmailClient(transport)
+  const page = try client.gmailSearch("conn-1", "in:inbox", 10)
+  assert.strictEqual(page.messages.length, 1)
+  assert.strictEqual(page.messages[0]?.starred, true)
+  assert.strictEqual(page.messages[0]?.hasAttachments, true)
+
+  const read = try client.gmailRead("conn-1", "m-1")
+  assert.strictEqual(read.links.length, 1)
+  assert.strictEqual(read.links[0]?.href, "https://example.com/doc")
+  assert.strictEqual(linkifyMailText("https://user:pass@evil.example/a https://safe.example/b").length, 1)
+
+  const feed = try mailboxFeed()
+  const receipt = try feed.begin({ connectionId: "conn-1", folder: "inbox", search: "" })
+  assert.isNotNull(receipt)
+  if (receipt !== null) {
+    assert.strictEqual(try feed.accept(receipt, null, page), true)
+    const page2 = { ...page, messages: [message("m-2", false)], mailboxHistoryId: "502", nextPageToken: null }
+    assert.strictEqual(try feed.accept(receipt, "tok-2", page2), true)
+  }
+  const view = try feed.view()
+  assert.strictEqual(view.shifted, true)
+  assert.strictEqual(view.messages.length, 2)
+
+  const caches = try mailCaches()
+  const listKey = "k-inbox"
+  assert.strictEqual(
+    try caches.rememberList({
+      key: listKey,
+      account: "conn-1",
+      at: 1000,
+      firstPageRevision: "501",
+      messages: view.messages,
+      query: "in:inbox",
+      cursor: null,
+      cursors: [],
+      shifted: true,
+    }),
+    true,
+  )
+  assert.isDefined(try caches.list(listKey, 2000))
+
+  const mem = new Map<string, string>()
+  const store: SavedMailboxStore = {
+    read: (name) => Effect.sync(() => mem.get(name)),
+    compareExchange: (name, expected, next) =>
+      Effect.sync(() => {
+        if (mem.get(name) !== expected) return "conflict" as const
+        if (next === undefined) mem.delete(name)
+        else mem.set(name, next)
+        return "saved" as const
+      }),
+  }
+  const name = try savedMailboxName("owner-1", "org-1", "cred-1")
+  const saved = try saveMailbox(
+    store,
+    name,
+    {
+      version: 1,
+      owner: "owner-1",
+      accounts: [account()],
+      selected: "conn-1",
+      spamTrashSearch: true,
+      lists: (try caches.contents()).lists,
+      bodies: [],
+    },
+    1,
+    () => 1,
+  )
+  assert.strictEqual(saved, true)
+  const restored = readSavedMailbox(mem.get(name) ?? "", "owner-1", "conn-1", () => true)
+  assert.isNotNull(restored)
+  assert.strictEqual(restored?.lists.length, 1)
+  assert.strictEqual(inboxAttentionFor(view.messages, false, "conn-1", "2026-11-28T10:01:00.000Z").unread, 1)
+})
+
+it.effect("Operation journal, read-state guard, and background notice taps enforce spec safety invariants (spec/inbox/drafts.md, \"Story: Keep drafts recoverable across account switches and provider failures\")", () => effect {
+  const reviewDigest = "a".repeat(64)
+  const reqId = "11111111-2222-4333-8444-555555555555"
+  assert.strictEqual(canonicalUuid(reqId), true)
+
+  const kv = new Map<string, unknown>()
+  const opStore: InboxOperationStore = {
+    read: (key) => Effect.sync(() => kv.get(key) ?? null),
+    compareExchange: (key, expected, next) =>
+      Effect.sync(() => {
+        const cur = kv.get(key) ?? null
+        if (JSON.stringify(cur) !== JSON.stringify(expected)) return "conflict" as const
+        if (next === null) kv.delete(key)
+        else kv.set(key, next)
+        return "saved" as const
+      }),
+  }
+
+  const caps: GmailInboxCapabilities = {
+    version: 1,
+    from: "owner@example.com",
+    kinds: ["send", "draft-create", "draft-replace", "draft-delete", "archive", "unarchive", "trash", "untrash", "mark-read", "mark-unread", "star", "unstar"],
+    threads: true,
+    send: true,
+    providerDrafts: true,
+    mailboxMutations: true,
+    attachments: true,
+    providerExactlyOnce: false,
+    atomicDraftReplacement: false,
+    readState: true,
+    stars: true,
+    draftsList: true,
+    forwardAttachments: true,
+    searchTrash: true,
+    opaqueAttachments: true,
+    attachmentPolicy: { maximumOutgoing: 10, maximumBytes: 1024 * 1024, maximumTotalBytes: 1024 * 1024, mimeTypes: ["text/plain"] },
+  }
+
+  const receiptOf = (state: GmailInboxReceipt["state"]): GmailInboxReceipt => ({
+    requestId: reqId,
+    kind: "send",
+    reviewDigest,
+    state,
+    providerResult: state === "succeeded" ? { messageId: "sent-1" } : null,
+    rejectionCode: null,
+  })
+
+  const op = try inboxOperation({
+    owner: "owner-1",
+    grantId: "conn-1",
+    active: () => true,
+    capabilities: () => caps,
+    store: opStore,
+    reviewAttachment: (file) =>
+      Effect.succeed({ name: file.name, mimeType: file.mimeType, size: 4, sha256: reviewDigest, text: "test" }),
+    client: {
+      gmailPrepareOperation: (_grant, _req, proposal) =>
+        Effect.succeed({
+          receipt: receiptOf("prepared"),
+          review: { from: "owner@example.com", ...proposal },
+        }),
+      gmailDispatchOperation: () => Effect.succeed(receiptOf("succeeded")),
+      gmailOperation: () => Effect.succeed(receiptOf("succeeded")),
+    },
+  })
+
+  const proposal = { kind: "send", to: ["alice@example.com"], subject: "Hi", bodyText: "Hello Alice" }
+  const prepared = try op.prepare(proposal, { draftId: "draft-1", requestId: reqId })
+  assert.strictEqual(prepared?.phase, "review")
+  if (prepared !== null) {
+    assert.strictEqual(reviewBinding(prepared, { draftId: "draft-1", proposal }), "bound")
+    assert.strictEqual(reviewBinding(prepared, { draftId: "draft-1", proposal: { ...proposal, bodyText: "Edited" } }), "edited")
+  }
+
+  const confirmed = try op.confirm({ draftId: "draft-1", proposal })
+  assert.strictEqual(confirmed?.phase, "observed")
+  assert.strictEqual(confirmed?.receipt?.state, "succeeded")
+  try op.stop()
+
+  const guard = try mailReadStateGuard()
+  const changed = try guard.set(
+    {
+      gmailPrepareOperation: (_g, rid, p) =>
+        Effect.succeed({
+          receipt: { requestId: rid, kind: "mark-read", reviewDigest, state: "prepared", providerResult: null, rejectionCode: null },
+          review: p,
+        }),
+      gmailDispatchOperation: (_g, rid) =>
+        Effect.succeed({
+          requestId: rid,
+          kind: "mark-read",
+          reviewDigest,
+          state: "succeeded",
+          providerResult: { messageId: "m-1", unread: false, historyId: "505" },
+          rejectionCode: null,
+        }),
+    },
+    "conn-1",
+    { messageId: "m-1", expectedHistoryId: "501", unread: false },
+    true,
+  )
+  assert.strictEqual(changed.status, "changed")
+
+  let consumedToken: string | null = null
+  let openedGrant: string | null = null
+  const native: MailBackgroundNative = {
+    configure: () => Effect.succeed({ status: "watching-new-mail" }),
+    withdraw: () => Effect.void,
+    status: () => Effect.succeed({ status: "watching-new-mail" }),
+    pending: () =>
+      Effect.succeed({
+        token: "tok-1",
+        grantId: "conn-1",
+        credentialId: "cred-1",
+        userId: "user-1",
+        generation: "gen-1",
+      }),
+    releaseQuestion: () => Effect.void,
+    consume: (tok) =>
+      Effect.sync(() => {
+        consumedToken = tok
+      }),
+    notificationSettings: () => Effect.void,
+    notices: Stream.empty,
+  }
+  const background = createMailBackground({ native: () => native, available: true })
+  assert.isNotNull(readMailNoticeTap({ token: "t", grantId: "g", credentialId: "c", userId: "u", generation: "1" }))
+  const tapOutcome = try openNoticeTap({
+    background,
+    foregroundUnlocked: () => true,
+    ownerMatches: () => true,
+    scopeCurrent: () => true,
+    askReady: () => true,
+    readableGrant: () => Effect.succeed(true),
+    readMessage: () => Effect.succeed({ kind: "unavailable" }),
+    review: () => Effect.succeed({ kind: "cancelled", explicitDismissal: false }),
+    safeQuestion: () => true,
+    cancelled: () => false,
+    openInbox: (grantId) =>
+      Effect.sync(() => {
+        openedGrant = grantId
+      }),
+    compose: () => Effect.succeed(true),
+  })
+  assert.strictEqual(tapOutcome.phase, "OpenedList")
+  assert.strictEqual(consumedToken, "tok-1")
+  assert.strictEqual(openedGrant, "conn-1")
+})

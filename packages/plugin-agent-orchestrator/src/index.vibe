@@ -217,6 +217,15 @@ import {
   verifySessionBridgeToken,
 } from "./security.vibe"
 import {
+  DEFAULT_ORCHESTRATOR_MAX_BODY_BYTES,
+  clearBridgedCredentials,
+  createOrchestratorRoutes,
+  handleCodingAgentRoutes,
+  normalizeCodingAgentPath,
+  setBridgedCredentialForSession,
+  type OrchestratorPluginRoute,
+} from "./routes.vibe"
+import {
   AdmissionQueueFullError,
   ChildSessionFailure,
   DiffGateBlockedError,
@@ -249,10 +258,21 @@ export const orchestratorContext: ContextDefinition = {
 
 const runtimeCleanups = new WeakMap<object, Array<() => void>>()
 
+interface EventRegistrarRuntime {
+  registerEvent(event: string, handler: (payload: unknown) => Promise<void>): void
+}
+
+function hasRegisterEvent(runtime: IAgentRuntime): runtime is IAgentRuntime & EventRegistrarRuntime {
+  return typeof (runtime as { readonly registerEvent?: unknown }).registerEvent === "function"
+}
+
+export type AgentOrchestratorPlugin = Plugin & { readonly routes: readonly OrchestratorPluginRoute[] }
+
 export function createAgentOrchestratorPlugin(opts?: {
   readonly localCodeExecutionAllowed?: boolean
   readonly env?: Readonly<Record<string, string | undefined>>
-}): Plugin {
+}): AgentOrchestratorPlugin {
+  let activeRuntime: IAgentRuntime | undefined
   const localAllowed = opts?.localCodeExecutionAllowed !== false
   const terminalSupport = detectOrchestratorTerminalSupport(opts?.env)
   const enabled = localAllowed && terminalSupport.supported
@@ -263,6 +283,7 @@ export function createAgentOrchestratorPlugin(opts?: {
       actions: [localAllowed ? createTerminalUnsupportedTasksAction(terminalSupport) : tasksSandboxStubAction],
       providers: [],
       services: [],
+      routes: [],
     }
   }
   return {
@@ -286,21 +307,20 @@ export function createAgentOrchestratorPlugin(opts?: {
       codingAgentExamplesProvider,
       codingSessionChangesProvider,
     ],
+    routes: createOrchestratorRoutes(() => activeRuntime),
     responseHandlerEvaluators: [
       subAgentCompletionResponseEvaluator,
       subAgentFailureResponseEvaluator,
     ],
     init: async (_config, runtime: IAgentRuntime) => {
+      activeRuntime = runtime
       runtime.contexts.tryRegister(orchestratorContext)
       const cleanups: Array<() => void> = []
       const auditPath = typeof runtime.getSetting === "function"
         ? (typeof runtime.getSetting("ACP_AUDIT_LOG_PATH") === "string" ? String(runtime.getSetting("ACP_AUDIT_LOG_PATH")) : defaultAuditLogPath())
         : defaultAuditLogPath()
-      const rtEvents = runtime as unknown as {
-        registerEvent?: (event: string, handler: (payload: unknown) => Promise<void>) => void
-      }
-      if (typeof rtEvents.registerEvent === "function") {
-        rtEvents.registerEvent(TASK_AUDIT_EVENT, async (payload: unknown) => {
+      if (hasRegisterEvent(runtime)) {
+        runtime.registerEvent(TASK_AUDIT_EVENT, async (payload: unknown) => {
           const rec = typeof payload === "object" && payload !== null ? payload as Record<string, unknown> : {}
           await runPromise(effect {
             return appendAuditLine(auditPath, {
@@ -336,6 +356,7 @@ export function createAgentOrchestratorPlugin(opts?: {
       runtimeCleanups.set(runtime, cleanups)
     },
     dispose: async (runtime: IAgentRuntime) => {
+      if (activeRuntime === runtime) activeRuntime = undefined
       for (const fn of runtimeCleanups.get(runtime) ?? []) fn()
       runtimeCleanups.delete(runtime)
       const serviceTypes = [
@@ -360,7 +381,7 @@ export function createAgentOrchestratorPlugin(opts?: {
   }
 }
 
-export const agentOrchestratorPlugin: Plugin = createAgentOrchestratorPlugin()
+export const agentOrchestratorPlugin: AgentOrchestratorPlugin = createAgentOrchestratorPlugin()
 export default agentOrchestratorPlugin
 
 export {
@@ -376,6 +397,7 @@ export {
   CodingWorkspaceService,
   CuratedCodingMemoryStore,
   DEFAULT_CRITERIA_TEMPLATES,
+  DEFAULT_ORCHESTRATOR_MAX_BODY_BYTES,
   DiffGateBlockedError,
   FileTaskStore,
   IN_FLIGHT_TASK_STATUSES,
@@ -453,6 +475,7 @@ export {
   captureWorkspaceChangeSet,
   classifyIpLiteral,
   cleanForChat,
+  clearBridgedCredentials,
   codingAgentExamplesProvider,
   codingSessionChangesProvider,
   collectFsObservedFiles,
@@ -462,6 +485,7 @@ export {
   composeRoomDigest,
   createCredentialBridgeToken,
   createDeterministicLanePlan,
+  createOrchestratorRoutes,
   createSubscriptionExecutionAuthorization,
   createTaskAction,
   createTerminalUnsupportedTasksAction,
@@ -486,6 +510,7 @@ export {
   forwardableSubAgentEnv,
   generateDefaultAcceptanceCriteria,
   getAcpService,
+  handleCodingAgentRoutes,
   hashCredentialBridgeToken,
   isCloudKeyForwardingOptIn,
   isDeniedSubAgentEnvKey,
@@ -505,6 +530,7 @@ export {
   matchesCredentialBridgeToken,
   mineCandidatePaths,
   normalizeCodexSandboxMode,
+  normalizeCodingAgentPath,
   normalizeRepositoryInput,
   normalizeTaskAgentAdapter,
   normalizeTaskOp,
@@ -543,6 +569,7 @@ export {
   sendChildDirective,
   sendToAgentAction,
   sendToTaskAgentAction,
+  setBridgedCredentialForSession,
   spawnAgentAction,
   spawnTaskAgentAction,
   startCodingTaskAction,
@@ -626,3 +653,10 @@ export type {
   WorkspaceChangeSet,
   WorkspaceResult,
 } from "./types.vibe"
+
+export type {
+  OrchestratorPluginRoute,
+  OrchestratorRouteInput,
+  OrchestratorRouteReply,
+  OrchestratorRuntimeTarget,
+} from "./routes.vibe"

@@ -32,6 +32,9 @@ import {
 
 module node {
   import { randomUUID } from "node:crypto"
+  import fs from "node:fs"
+  import os from "node:os"
+  import path from "node:path"
   import { DatabaseSync } from "node:sqlite"
 
   export interface SqliteStatement {
@@ -53,60 +56,73 @@ module node {
   }
 
   /** @throws {never} */
-  export function openSqlite(path: string): SqliteDatabase {
-    try {
-      const db = new DatabaseSync(path) as unknown as Omit<SqliteDatabase, "openError">
-      db.exec(`
-        CREATE TABLE IF NOT EXISTS kg_entities (
-          id TEXT NOT NULL,
-          tenant TEXT NOT NULL,
-          kind TEXT NOT NULL DEFAULT 'person',
-          name TEXT NOT NULL,
-          aliases_json TEXT NOT NULL DEFAULT '[]',
-          identities_json TEXT NOT NULL DEFAULT '[]',
-          attributes_json TEXT NOT NULL DEFAULT '[]',
-          tags_json TEXT NOT NULL DEFAULT '[]',
-          notes TEXT NOT NULL DEFAULT '',
-          last_interaction_at TEXT,
-          created_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL,
-          PRIMARY KEY (tenant, id)
-        );
-        CREATE TABLE IF NOT EXISTS kg_relationships (
-          id TEXT NOT NULL,
-          tenant TEXT NOT NULL,
-          from_id TEXT NOT NULL,
-          to_id TEXT NOT NULL,
-          relation TEXT NOT NULL,
-          strength REAL NOT NULL DEFAULT 0.5,
-          active INTEGER NOT NULL DEFAULT 1,
-          notes TEXT NOT NULL DEFAULT '',
-          evidence_json TEXT NOT NULL DEFAULT '[]',
-          created_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL,
-          PRIMARY KEY (tenant, id)
-        );
-        CREATE INDEX IF NOT EXISTS idx_kg_relationships_endpoints
-          ON kg_relationships(tenant, from_id, to_id);
-        CREATE TABLE IF NOT EXISTS kg_revisions (
-          tenant TEXT PRIMARY KEY,
-          revision INTEGER NOT NULL DEFAULT 0
-        );
-      `)
-      return {
-        openError: null,
-        exec: (sql: string) => db.exec(sql),
-        prepare: (sql: string) => db.prepare(sql),
-        close: () => db.close(),
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      return {
-        openError: message,
-        exec: () => {},
-        prepare: () => ({ all: () => [], get: () => undefined, run: () => ({ changes: 0 }) }),
-        close: () => {},
-      }
+  export function resolveDefaultRelationshipsDbPath(getSetting?: (key: string) => unknown): string {
+    const readStr = (key: string): string | undefined => {
+      const fromRuntime = getSetting?.(key)
+      if (typeof fromRuntime === "string" && fromRuntime.trim().length > 0) return fromRuntime.trim()
+      const fromEnv = process.env[key]
+      return typeof fromEnv === "string" && fromEnv.trim().length > 0 ? fromEnv.trim() : undefined
+    }
+    const explicit = readStr("RELATIONSHIPS_SQLITE_PATH")
+    if (explicit) return explicit
+    const dataDir = readStr("ELIZA_DATA_DIR") ?? readStr("PGLITE_DATA_DIR") ?? path.join(os.homedir(), ".eliza", "data")
+    return path.join(dataDir, "relationships.sqlite")
+  }
+
+  export function openSqlite(dbPath: string): SqliteDatabase {
+    if (dbPath !== ":memory:") {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+    }
+    const db = new DatabaseSync(dbPath)
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS kg_entities (
+        id TEXT NOT NULL,
+        tenant TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'person',
+        name TEXT NOT NULL,
+        aliases_json TEXT NOT NULL DEFAULT '[]',
+        identities_json TEXT NOT NULL DEFAULT '[]',
+        attributes_json TEXT NOT NULL DEFAULT '[]',
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        notes TEXT NOT NULL DEFAULT '',
+        last_interaction_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (tenant, id)
+      );
+      CREATE TABLE IF NOT EXISTS kg_relationships (
+        id TEXT NOT NULL,
+        tenant TEXT NOT NULL,
+        from_id TEXT NOT NULL,
+        to_id TEXT NOT NULL,
+        relation TEXT NOT NULL,
+        strength REAL NOT NULL DEFAULT 0.5,
+        active INTEGER NOT NULL DEFAULT 1,
+        notes TEXT NOT NULL DEFAULT '',
+        evidence_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (tenant, id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_kg_relationships_endpoints
+        ON kg_relationships(tenant, from_id, to_id);
+      CREATE TABLE IF NOT EXISTS kg_revisions (
+        tenant TEXT PRIMARY KEY,
+        revision INTEGER NOT NULL DEFAULT 0
+      );
+    `)
+    return {
+      openError: null,
+      exec: (sql: string) => db.exec(sql),
+      prepare: (sql: string) => {
+        const stmt = db.prepare(sql)
+        return {
+          all: (...params: unknown[]) => stmt.all(...(params as Parameters<typeof stmt.all>)),
+          get: (...params: unknown[]) => stmt.get(...(params as Parameters<typeof stmt.get>)),
+          run: (...params: unknown[]) => stmt.run(...(params as Parameters<typeof stmt.run>)),
+        }
+      },
+      close: () => db.close(),
     }
   }
 
@@ -127,7 +143,9 @@ module node {
     }
   }
 }
-import { generateId, openSqlite, runInSqliteTx, type SqliteDatabase } from node
+import { generateId, openSqlite, resolveDefaultRelationshipsDbPath, runInSqliteTx, type SqliteDatabase } from node
+
+export { resolveDefaultRelationshipsDbPath }
 
 export type { SqliteDatabase }
 
@@ -447,9 +465,10 @@ export class KnowledgeGraphService extends Service {
   readonly entities: EntityStore
   readonly relationships: RelationshipStore
 
-  constructor(runtime?: IAgentRuntime, dbPath = ":memory:") {
+  constructor(runtime?: IAgentRuntime, dbPath?: string) {
     super(runtime)
-    this.db = openSqlite(dbPath)
+    const resolvedPath = dbPath ?? resolveDefaultRelationshipsDbPath(runtime ? (key) => runtime.getSetting(key) : undefined)
+    this.db = openSqlite(resolvedPath)
     this.entities = new EntityStore(this.db)
     this.relationships = new RelationshipStore(this.db)
   }

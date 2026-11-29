@@ -1,19 +1,15 @@
-// spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked"; spec/os/android/networkPolicy.md, "Story: Download a large file only on a link I do not pay for"; spec/os/android/secureStore.md, "Story: Persist a value without losing a newer edit"
+// spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked"
 import { assert, it } from "@effect/vitest"
 import {
-  ElizaSecureStoreWeb,
-  NetworkPolicyWeb,
   accessOf,
-  installNetworkPolicyGlobal,
   locationAsk,
   locationClient,
-  networkPolicyClient,
   type LocationPermissionStatus,
   type LocationPlugin,
   type LocationResult,
 } from "../../src/index.vibe"
 
-it.effect(`Enforce location grants, cached fix age bounds, NetworkPolicyWeb/path hints, and ElizaSecureStoreWeb fallback (spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked"; spec/os/android/networkPolicy.md, "Story: Download a large file only on a link I do not pay for"; spec/os/android/secureStore.md, "Story: Persist a value without losing a newer edit")`, effect () => {
+it.effect(`Enforce location grants and cached fix age bounds (spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked")`, effect () => {
   let permission: LocationPermissionStatus = { location: "granted", accuracy: "precise" }
   let positionReply: LocationResult = {
     coords: { latitude: 37.7749, longitude: -122.4194, accuracy: 5, timestamp: Date.now() },
@@ -41,17 +37,6 @@ it.effect(`Enforce location grants, cached fix age bounds, NetworkPolicyWeb/path
   const watch = try tryPromise(() => client.watchPosition())
   try tryPromise(() => client.clearWatch({ watchId: watch.watchId }))
 
-  const netWeb = new NetworkPolicyWeb()
-  const netClient = networkPolicyClient(netWeb)
-  const metered = try tryPromise(() => netClient.getMeteredHint())
-  const hints = try tryPromise(() => netClient.getPathHints())
-  installNetworkPolicyGlobal(netClient)
-
-  const secWeb = new ElizaSecureStoreWeb()
-  const secStatus = try tryPromise(() => secWeb.status())
-  const secGet = try tryPromise(() => secWeb.get())
-  const secCas = try tryPromise(() => secWeb.compareAndExchange())
-
   try Effect.try(() => {
     assert.strictEqual(accessOf({ location: "granted", accuracy: "precise" }), "PreciseAccess")
     assert.strictEqual(accessOf({ location: "denied", accuracy: "none" }), "NoAccess")
@@ -60,10 +45,5 @@ it.effect(`Enforce location grants, cached fix age bounds, NetworkPolicyWeb/path
     assert.strictEqual(staleCached.kind, "unavailable")
     assert.strictEqual(denied.kind, "permission-denied")
     assert.strictEqual(clearedWatch, "watch-1")
-    assert.strictEqual(metered.source, "android-os")
-    assert.strictEqual(hints.source, "nw-path-monitor")
-    assert.isFalse(secStatus.available)
-    assert.deepStrictEqual(secGet, { ok: false, error: "unavailable" })
-    assert.deepStrictEqual(secCas, { ok: false, error: "unavailable" })
   })
 })

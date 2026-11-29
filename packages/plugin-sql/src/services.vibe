@@ -14,9 +14,13 @@ import { nextUuid } from sqlServiceCrypto
 
 function resolveRuntimeExecutor(runtime: IAgentRuntime | undefined, explicit: SqlExecutor | null): SqlExecutor | null {
   if (explicit) return explicit
-  const adapter = (runtime as unknown as { databaseAdapter?: { sqlExecutor?: SqlExecutor } } | undefined)
-    ?.databaseAdapter
-  return adapter?.sqlExecutor ?? null
+  if (!runtime || !("databaseAdapter" in runtime)) return null
+  const candidate = Reflect.get(runtime, "databaseAdapter")
+  if (typeof candidate !== "object" || candidate === null || !("sqlExecutor" in candidate)) return null
+  const exec = Reflect.get(candidate, "sqlExecutor")
+  return typeof exec === "object" && exec !== null && "query" in exec && "exec" in exec && "transaction" in exec
+    ? (exec as SqlExecutor)
+    : null
 }
 
 export interface SessionSummaryRecord {

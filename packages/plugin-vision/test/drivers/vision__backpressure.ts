@@ -1,58 +1,114 @@
 // spec/vision/backpressure.md, "Scene description admits work only when memory, arbiter, concurrency, and circuit state permit"
 import type { Driver } from "../../gen/vision__backpressure.conformance.ts"
 import type { BackpressureState, Event } from "../../gen/vision__backpressure.ts"
-import { DescribeBackpressureController } from "../../src/index.vibe"
+import { VisionService } from "../../src/index.vibe"
 
-const controllers = new Map<string, DescribeBackpressureController>()
+interface InFlightDescribe {
+  resolve: () => void
+  reject: (err: Error) => void
+  settled: Promise<unknown>
+}
 
-function controllerFor(key: string): DescribeBackpressureController {
-  let controller = controllers.get(key)
-  if (!controller) {
-    controller = new DescribeBackpressureController()
-    controllers.set(key, controller)
+interface BackpressureSlot {
+  service: VisionService
+  inFlight: InFlightDescribe[]
+}
+
+const slots = new Map<string, BackpressureSlot>()
+
+function slotFor(key: string): BackpressureSlot {
+  let slot = slots.get(key)
+  if (!slot) {
+    slot = { service: new VisionService(), inFlight: [] }
+    slots.set(key, slot)
   }
-  return controller
+  return slot
+}
+
+async function drainSlot(slot: BackpressureSlot): Promise<void> {
+  while (slot.inFlight.length > 0) {
+    const job = slot.inFlight.pop()!
+    job.resolve()
+    await job.settled.catch(() => undefined)
+  }
 }
 
 export const driver: Driver<BackpressureState> = {
-  reset() {
-    controllers.clear()
-    return Promise.resolve()
-  },
-  dispatch(key: string, event: Event) {
-    const controller = controllerFor(key)
-    let ok = false
-    if (event.type === "setPressure") {
-      const before = controller.getSpecState().pressure
-      if (event.nextPressure !== before) {
-        controller.setPressure(
-          event.nextPressure === "PressureCritical"
-            ? "critical"
-            : event.nextPressure === "PressureElevated"
-              ? "elevated"
-              : "normal",
-        )
-        ok = true
-      }
-    } else if (event.type === "setArbiter") {
-      const before = controller.getSpecState().arbiterAllowed
-      if (event.allowed !== before) {
-        controller.setArbiterAllowed(event.allowed)
-        ok = true
-      }
-    } else if (event.type === "acquireDescribe") {
-      ok = controller.acquire()
-    } else if (event.type === "finishSuccess") {
-      ok = controller.finishSuccess()
-    } else if (event.type === "finishFailure") {
-      ok = controller.finishFailure()
-    } else if (event.type === "resetCircuit") {
-      ok = controller.resetCircuit()
+  async reset() {
+    for (const slot of slots.values()) {
+      await drainSlot(slot)
+      await slot.service.stop()
     }
-    return Promise.resolve(ok ? "accepted" : "refused")
+    slots.clear()
+  },
+  async dispatch(key: string, event: Event) {
+    const slot = slotFor(key)
+    const controller = slot.service.getBackpressureController()
+    if (event.type === "setPressure") {
+      if (event.nextPressure === controller.getSpecState().pressure) return "refused"
+      controller.setPressure(
+        event.nextPressure === "PressureCritical"
+          ? "critical"
+          : event.nextPressure === "PressureElevated"
+            ? "elevated"
+            : "normal",
+      )
+      return "accepted"
+    }
+    if (event.type === "setArbiter") {
+      if (event.allowed === controller.getSpecState().arbiterAllowed) return "refused"
+      controller.setArbiterAllowed(event.allowed)
+      return "accepted"
+    }
+    if (event.type === "acquireDescribe") {
+      let entered = false
+      let resolveJob!: () => void
+      let rejectJob!: (err: Error) => void
+      const hold = new Promise<void>((resolve, reject) => {
+        resolveJob = resolve
+        rejectJob = reject
+      })
+      let markEntered!: () => void
+      const enteredPromise = new Promise<void>((resolve) => {
+        markEntered = resolve
+      })
+      const settled = slot.service
+        .describeWithBackpressure(async () => {
+          entered = true
+          markEntered()
+          await hold
+          return "described"
+        })
+        .then((result) => {
+          if (!result.executed) markEntered()
+          return result
+        })
+      await enteredPromise
+      if (!entered) {
+        await settled
+        return "refused"
+      }
+      slot.inFlight.push({ resolve: resolveJob, reject: rejectJob, settled })
+      return "accepted"
+    }
+    if (event.type === "finishSuccess") {
+      const job = slot.inFlight.pop()
+      if (!job) return "refused"
+      job.resolve()
+      await job.settled
+      return "accepted"
+    }
+    if (event.type === "finishFailure") {
+      const job = slot.inFlight.pop()
+      if (!job) return "refused"
+      job.reject(new Error("describe_failed"))
+      await job.settled.catch(() => undefined)
+      return "accepted"
+    }
+    return controller.resetCircuit() ? "accepted" : "refused"
   },
   observe(key: string): Promise<BackpressureState> {
-    return Promise.resolve(controllerFor(key).getSpecState())
+    return Promise.resolve(slotFor(key).service.getBackpressureController().getSpecState())
   },
 }
 

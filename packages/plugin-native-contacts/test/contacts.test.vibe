@@ -1,11 +1,12 @@
 // spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions"
 import { assert, describe, it } from "@effect/vitest"
 import type { IAgentRuntime, Memory, State } from "@elizaos/core"
-import type { AddressBookClient, ContactId } from "@elizaos/os-bridges"
+import type { ActionJournalPlugin, AddressBookNativePlugin } from "@elizaos/os-bridges"
 import {
   ContactsWeb,
   appContactsPlugin,
   contactsProvider,
+  createAddressBookClient,
   createContactsProvider,
   readNativeContacts,
 } from "../src/index.vibe"
@@ -22,8 +23,60 @@ module node {
 }
 import { captureRejection } from node
 
+const emptyJournal: ActionJournalPlugin = {
+  reserve: async () => ({ created: false, entry: null }),
+  markApplying: async () => ({ entry: null }),
+  finish: async () => ({ entry: null }),
+  get: async () => ({ entry: null }),
+  list: async () => ({ entries: [] }),
+  pending: async () => ({ pending: [] }),
+  undo: async () => ({ status: "not-found" }),
+  dismiss: async () => ({ status: "not-found" }),
+}
+
+function makeNativePlugin(config: {
+  readonly available: boolean
+  readonly readable: boolean
+  readonly writable: boolean
+  readonly contacts: Array<{
+    readonly id: string
+    readonly lookup: string
+    readonly name: string
+    readonly revision: string
+    readonly phones: string[]
+    readonly emails: string[]
+    readonly starred: boolean
+  }>
+  readonly more?: boolean
+  readonly next?: string
+}): AddressBookNativePlugin {
+  return {
+    status: async () => ({
+      available: config.available,
+      readable: config.readable,
+      writable: config.writable,
+    }),
+    requestPermissions: async () => ({
+      available: config.available,
+      readable: config.readable,
+      writable: config.writable,
+    }),
+    list: async () => ({
+      contacts: config.contacts,
+      more: config.more ?? false,
+      ...(config.next !== undefined ? { next: config.next } : {}),
+    }),
+    create: async () => ({ status: "returned" }),
+    edit: async () => ({ status: "returned" }),
+    get: async () => null,
+    save: async () => ({ status: "saved", id: null, version: null }),
+    remove: async () => ({ status: "not-found" }),
+    resolveNames: async () => ({ names: [] }),
+  }
+}
+
 describe("Native contacts (spec/nativeContacts/index.md, \"Story: Read or add contacts only within my device permissions\")", () => {
-  it("Enforces read grants, bounded pages, ContactsWeb validation, and Pi-agent contactsProvider (spec/nativeContacts/index.md, \"A contacts read needs a read grant and a write needs a write grant\")", async () => {
+  it("Enforces read grants, bounded pages, incomplete-context refusal, ContactsWeb v3 surface, and default contactsProvider error reporting (spec/nativeContacts/index.md, \"A contacts read needs a read grant and a write needs a write grant\")", async () => {
     assert.strictEqual(appContactsPlugin.name, "@elizaos/plugin-native-contacts")
     assert.strictEqual(contactsProvider.dynamic, true)
     assert.strictEqual(contactsProvider.cacheStable, false)
@@ -34,28 +87,108 @@ describe("Native contacts (spec/nativeContacts/index.md, \"Story: Read or add co
     assert.deepStrictEqual(await web.status(), { available: false, readable: false, writable: false })
     assert.isDefined(await captureRejection(() => web.list({ query: "", limit: 0 })))
     assert.isDefined(await captureRejection(() => web.list({ query: "", limit: 10 })))
+    assert.isDefined(await captureRejection(() => web.listContacts({ limit: 0 })))
+    assert.isDefined(await captureRejection(() => web.listContacts({ limit: 5 })))
+    assert.isDefined(await captureRejection(() => web.create()))
+    assert.isDefined(await captureRejection(() => web.createContact({ displayName: "   " })))
+    assert.isDefined(await captureRejection(() => web.createContact({ displayName: "Alice" })))
+    assert.isDefined(await captureRejection(() => web.importVCard({ vcardText: "" })))
+    assert.isDefined(await captureRejection(() => web.importVCard({ vcardText: "BEGIN:VCARD\nEND:VCARD" })))
+    assert.isDefined(await captureRejection(() => web.edit({ id: "c1", lookup: "lk1", revision: "1" })))
+    assert.isDefined(await captureRejection(() => web.get({ id: "c1" })))
     assert.isDefined(await captureRejection(() => web.save({ displayName: "", phoneNumbers: [], emailAddresses: [] })))
+    assert.isDefined(await captureRejection(() => web.save({ displayName: "Alice", phoneNumbers: [], emailAddresses: [] })))
+    assert.isDefined(await captureRejection(() => web.remove({ id: "c1", version: "1" })))
+    assert.isDefined(await captureRejection(() => web.resolveNames({ numbers: ["+15551234"] })))
+    assert.isDefined(await captureRejection(() => web.checkPermissions()))
+    assert.isDefined(await captureRejection(() => web.requestPermissions()))
 
-    const readableClient = {
-      status: async () => ({ available: true, readable: true, writable: false }),
-      list: async () => ({
-        contacts: [{ id: "c1" as ContactId, lookup: "lk1", name: "Alice", revision: "1", phones: ["+15551234"], emails: ["a@example.com"], starred: true }],
-        next: null,
+    const readableClient = createAddressBookClient({
+      install: "ReadOnlyInstall",
+      journal: emptyJournal,
+      plugin: makeNativePlugin({
+        available: true,
+        readable: true,
+        writable: false,
+        contacts: [
+          {
+            id: "1",
+            lookup: "lk1",
+            name: "Alice",
+            revision: "1",
+            phones: ["+15551234"],
+            emails: ["a@example.com"],
+            starred: true,
+          },
+        ],
       }),
-    } as unknown as AddressBookClient
+    })
+    await readableClient.open()
 
     const page = await runPromise(readNativeContacts(readableClient, { query: "", limit: 25 }))
     assert.strictEqual(page.contacts.length, 1)
 
-    const deniedClient = {
-      status: async () => ({ available: true, readable: false, writable: true }),
-      list: async () => ({ contacts: [], next: null }),
-    } as unknown as AddressBookClient
+    const deniedClient = createAddressBookClient({
+      install: "ReadOnlyInstall",
+      journal: emptyJournal,
+      plugin: makeNativePlugin({ available: true, readable: false, writable: false, contacts: [] }),
+    })
+    await deniedClient.open()
     assert.isDefined(await captureRejection(() => runPromise(readNativeContacts(deniedClient, { query: "", limit: 25 }))))
 
+    const overflowClient = createAddressBookClient({
+      install: "ReadOnlyInstall",
+      journal: emptyJournal,
+      plugin: makeNativePlugin({
+        available: true,
+        readable: true,
+        writable: false,
+        contacts: [
+          { id: "1", lookup: "lk1", name: "Alice", revision: "1", phones: [], emails: [], starred: false },
+          { id: "2", lookup: "lk2", name: "Bob", revision: "1", phones: [], emails: [], starred: false },
+        ],
+      }),
+    })
+    await overflowClient.open()
+    assert.isDefined(await captureRejection(() => runPromise(readNativeContacts(overflowClient, { query: "", limit: 1 }))))
+
+    const reported: Array<{ readonly source: string; readonly error: unknown }> = []
+    const runtime = {
+      reportError: (source: string, error: unknown) => {
+        reported.push({ source, error })
+      },
+    } as unknown as IAgentRuntime
+
     const provider = createContactsProvider(() => readableClient)
-    const result = await provider.get({} as IAgentRuntime, {} as Memory, {} as State)
+    const result = await provider.get(runtime, {} as Memory, {} as State)
     assert.strictEqual(result.values?.contactsCount, 1)
     assert.strictEqual(result.values?.contactsAvailable, true)
+    assert.strictEqual(reported.length, 0)
+
+    const truncatedClient = createAddressBookClient({
+      install: "ReadOnlyInstall",
+      journal: emptyJournal,
+      plugin: makeNativePlugin({
+        available: true,
+        readable: true,
+        writable: false,
+        contacts: [
+          { id: "1", lookup: "lk1", name: "Alice", revision: "1", phones: [], emails: [], starred: false },
+        ],
+        more: true,
+        next: "v1.1.1.",
+      }),
+    })
+    const truncatedProvider = createContactsProvider(() => truncatedClient)
+    const truncatedResult = await truncatedProvider.get(runtime, {} as Memory, {} as State)
+    assert.strictEqual(truncatedResult.values?.contactsAvailable, false)
+    assert.include(String(truncatedResult.values?.contactsError ?? ""), "incomplete planner context")
+    assert.strictEqual(reported.length, 1)
+    assert.strictEqual(reported[0]?.source, "androidContacts.provider")
+
+    const defaultResult = await contactsProvider.get(runtime, {} as Memory, {} as State)
+    assert.strictEqual(defaultResult.values?.contactsAvailable, false)
+    assert.isString(defaultResult.values?.contactsError)
+    assert.strictEqual(reported.length, 2)
   })
 })

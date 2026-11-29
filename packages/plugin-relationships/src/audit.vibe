@@ -66,10 +66,69 @@ export function checkLegacyRelationshipsSchemaEmpty(db: SqliteDatabase): LegacyA
   return { ok: true, inventory }
 }
 
+export interface CoreRelationshipsInventory {
+  readonly coreRelationshipsTablePresent: boolean
+  readonly coreRelationshipRows: number
+}
+
+export type RuntimeSqlExecutor = (sql: string) => Promise<readonly Record<string, unknown>[]>
+
+function extractRuntimeSqlRows(raw: unknown): readonly Record<string, unknown>[] {
+  if (Array.isArray(raw)) {
+    return raw.filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null && !Array.isArray(r))
+  }
+  if (typeof raw === "object" && raw !== null && "rows" in raw) {
+    return extractRuntimeSqlRows((raw as { readonly rows: unknown }).rows)
+  }
+  return []
+}
+
+function getRuntimeSqlExecutor(runtime?: IAgentRuntime): RuntimeSqlExecutor | null {
+  if (!runtime || !("db" in runtime)) return null
+  const rawDb = (runtime as { readonly db?: unknown }).db
+  if (typeof rawDb !== "object" || rawDb === null || !("execute" in rawDb)) return null
+  const exec = (rawDb as { readonly execute?: unknown }).execute
+  if (typeof exec !== "function") return null
+  return async (sql: string) => extractRuntimeSqlRows(await (exec as (q: string) => Promise<unknown>).call(rawDb, sql))
+}
+
+export async function inventoryCoreRelationships(execute: RuntimeSqlExecutor): Promise<CoreRelationshipsInventory> {
+  const regRows = await execute("SELECT to_regclass('public.core_relationships') AS rel")
+  const relVal = regRows[0]?.rel
+  if (!relVal) return { coreRelationshipsTablePresent: false, coreRelationshipRows: 0 }
+  const countRows = await execute("SELECT COUNT(*)::int AS total FROM public.core_relationships")
+  const totalVal = countRows[0]?.total
+  return {
+    coreRelationshipsTablePresent: true,
+    coreRelationshipRows: typeof totalVal === "number" ? totalVal : Number(totalVal ?? 0),
+  }
+}
+
+export async function inventoryRuntimeLegacyRelationshipsSchema(
+  execute: RuntimeSqlExecutor,
+): Promise<LegacyRelationshipsInventory> {
+  const entReg = await execute("SELECT to_regclass('app_relationships.entities') AS rel")
+  const relReg = await execute("SELECT to_regclass('app_relationships.relationships') AS rel")
+  const entitiesPresent = Boolean(entReg[0]?.rel)
+  const relationshipsPresent = Boolean(relReg[0]?.rel)
+  const entCount = entitiesPresent
+    ? Number((await execute("SELECT COUNT(*)::int AS total FROM app_relationships.entities"))[0]?.total ?? 0)
+    : 0
+  const relCount = relationshipsPresent
+    ? Number((await execute("SELECT COUNT(*)::int AS total FROM app_relationships.relationships"))[0]?.total ?? 0)
+    : 0
+  return {
+    entityRows: entCount,
+    relationshipRows: relCount,
+    schemaPresent: entitiesPresent || relationshipsPresent,
+  }
+}
+
 export class LegacyRelationshipsSchemaAuditService extends Service {
   static override serviceType = LEGACY_RELATIONSHIPS_AUDIT_SERVICE_TYPE
-  override capabilityDescription = "Read-only startup audit for retired app_relationships schema tables"
+  override capabilityDescription = "Read-only startup audit for retired app_relationships schema tables and core_relationships inventory"
   private readonly db: SqliteDatabase | undefined
+  private coreInventory: CoreRelationshipsInventory = { coreRelationshipsTablePresent: false, coreRelationshipRows: 0 }
 
   constructor(runtime?: IAgentRuntime, db?: SqliteDatabase) {
     super(runtime)
@@ -79,7 +138,7 @@ export class LegacyRelationshipsSchemaAuditService extends Service {
   static override async start(runtime: IAgentRuntime): Promise<LegacyRelationshipsSchemaAuditService> {
     const graph = getKnowledgeGraphService(runtime)
     const service = new LegacyRelationshipsSchemaAuditService(runtime, graph?.db)
-    const res = service.audit()
+    const res = await service.auditAsync(runtime)
     if (!res.ok) {
       throw res.error
     }
@@ -88,10 +147,42 @@ export class LegacyRelationshipsSchemaAuditService extends Service {
 
   override async stop(): Promise<void> {}
 
+  getCoreInventory(): CoreRelationshipsInventory {
+    return this.coreInventory
+  }
+
   audit(): LegacyAuditResult {
     if (!this.db) {
       return { ok: true, inventory: { entityRows: 0, relationshipRows: 0, schemaPresent: false } }
     }
     return checkLegacyRelationshipsSchemaEmpty(this.db)
+  }
+
+  async auditAsync(runtime: IAgentRuntime | undefined = this.runtime): Promise<LegacyAuditResult> {
+    const sqliteRes = this.audit()
+    if (!sqliteRes.ok) return sqliteRes
+    const executor = getRuntimeSqlExecutor(runtime)
+    if (!executor) return sqliteRes
+    this.coreInventory = await inventoryCoreRelationships(executor)
+    const pgInv = await inventoryRuntimeLegacyRelationshipsSchema(executor)
+    if (!legacyAuditPasses(pgInv.entityRows, pgInv.relationshipRows)) {
+      return {
+        ok: false,
+        inventory: pgInv,
+        error: new RelationshipsServiceError({
+          status: 409,
+          message: `retired app_relationships schema contains ${pgInv.entityRows} entities and ${pgInv.relationshipRows} relationships requiring operator-approved import`,
+          code: RELATIONSHIPS_LEGACY_SCHEMA_DATA_REQUIRES_IMPORT,
+        }),
+      }
+    }
+    return {
+      ok: true,
+      inventory: {
+        entityRows: sqliteRes.inventory.entityRows + pgInv.entityRows,
+        relationshipRows: sqliteRes.inventory.relationshipRows + pgInv.relationshipRows,
+        schemaPresent: sqliteRes.inventory.schemaPresent || pgInv.schemaPresent,
+      },
+    }
   }
 }

@@ -16,6 +16,7 @@ import {
   HealthOAuthError,
   HealthOAuthManager,
   type PendingOAuthSession,
+  type ProviderSyncRangeOptions,
   type StoredHealthConnectorToken,
 } from "./providers-registry.vibe"
 import { summarizeScreenTime, type ScreenTimeEntry, type ScreenTimeSummary } from "./screen-time.vibe"
@@ -45,6 +46,9 @@ import {
 } from "./types.vibe"
 
 module node {
+  import fs from "node:fs"
+  import os from "node:os"
+  import path from "node:path"
   import { DatabaseSync } from "node:sqlite"
   import type { HealthWindow } from "../gen/health.effect.vibe"
   import type {
@@ -53,6 +57,20 @@ module node {
     HealthWorkout as WorkoutRow,
   } from "./types.vibe"
   import type { ScreenTimeEntry as ScreenRow } from "./screen-time.vibe"
+
+  /** @throws {never} */
+  export function resolveDefaultHealthDbPath(getSetting?: (key: string) => unknown): string {
+    const readStr = (key: string): string | undefined => {
+      const fromRuntime = getSetting?.(key)
+      if (typeof fromRuntime === "string" && fromRuntime.trim().length > 0) return fromRuntime.trim()
+      const fromEnv = process.env[key]
+      return typeof fromEnv === "string" && fromEnv.trim().length > 0 ? fromEnv.trim() : undefined
+    }
+    const explicit = readStr("HEALTH_SQLITE_PATH") ?? readStr("HEALTH_DB_PATH")
+    if (explicit) return explicit
+    const dataDir = readStr("ELIZA_DATA_DIR") ?? readStr("PGLITE_DATA_DIR") ?? path.join(os.homedir(), ".eliza", "data")
+    return path.join(dataDir, "health.sqlite")
+  }
 
   export const HEALTH_SQLITE_DDL = `
     CREATE TABLE IF NOT EXISTS health_samples (
@@ -114,7 +132,10 @@ module node {
     private readonly db: DatabaseSync
     private closed = false
 
-    constructor(dbPath = ":memory:") {
+    constructor(dbPath = resolveDefaultHealthDbPath()) {
+      if (dbPath !== ":memory:") {
+        fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+      }
       this.db = new DatabaseSync(dbPath)
       this.db.exec(HEALTH_SQLITE_DDL)
     }
@@ -305,8 +326,8 @@ module node {
   }
 }
 
-import { HEALTH_SQLITE_DDL, HealthSqliteStore } from node
-export { HEALTH_SQLITE_DDL, HealthSqliteStore }
+import { HEALTH_SQLITE_DDL, HealthSqliteStore, resolveDefaultHealthDbPath } from node
+export { HEALTH_SQLITE_DDL, HealthSqliteStore, resolveDefaultHealthDbPath }
 
 function dateKeyBefore(nowMs: number, daysBack: number): string {
   return new Date(nowMs - daysBack * 86_400_000).toISOString().slice(0, 10)
@@ -417,8 +438,10 @@ export class HealthService extends Service {
 
   constructor(runtime?: IAgentRuntime, options?: HealthServiceOptions) {
     super(runtime)
-    const configuredPath = options?.dbPath ?? (typeof runtime?.getSetting === "function" ? String(runtime.getSetting("HEALTH_DB_PATH") ?? "") : "")
-    this.store = new HealthSqliteStore(configuredPath !== "" ? configuredPath : ":memory:")
+    const dbPath =
+      options?.dbPath ??
+      resolveDefaultHealthDbPath(runtime && typeof runtime.getSetting === "function" ? (key) => runtime.getSetting(key) : undefined)
+    this.store = new HealthSqliteStore(dbPath)
     this.oauth = new HealthOAuthManager(options?.credentialsDir, options?.encryptionKey)
   }
 
@@ -496,10 +519,10 @@ export class HealthService extends Service {
   effect syncOAuthProvider(
     ownerId: string,
     provider: HealthOAuthProvider,
-    endpointPath = "/summary",
+    options?: string | ProviderSyncRangeOptions,
   ): { readonly addedSamples: number; readonly addedSleep: number; readonly addedWorkouts: number; readonly state: HealthConnectorState }!(Rejected | HealthOAuthError) {
     const key = `${ownerId}:${provider}`
-    const payload = try this.oauth.fetchProviderSummary(ownerId, provider, endpointPath)
+    const payload = try this.oauth.fetchProviderSummary(ownerId, provider, options)
     for (const sample of payload.samples) this.store.saveSample(sample)
     for (const ep of payload.sleepEpisodes) this.store.saveSleepEpisode(ep)
     for (const workout of payload.workouts) this.store.saveWorkout(workout)

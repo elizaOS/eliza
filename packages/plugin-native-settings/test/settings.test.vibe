@@ -1,6 +1,13 @@
 // spec/nativeSettings/index.md, "Story: Adjust the device settings from the local overlay"
 import { assert, describe, it } from "@effect/vitest"
-import type { SystemClient } from "@elizaos/os-bridges"
+import type {
+  AndroidRoleName,
+  DeviceSettingsStatus,
+  SystemHostPlugin,
+  SystemPlugin,
+  SystemSettingsPage,
+  SystemVolumeStream,
+} from "@elizaos/os-bridges"
 import {
   DEVICE_SETTINGS_APP_NAME,
   DEVICE_SETTINGS_ROLES,
@@ -9,6 +16,7 @@ import {
   applyVolume,
   openNativeSettingsShortcut,
   requestAndroidRoleShortcut,
+  systemClient,
 } from "../src/index.vibe"
 
 module node {
@@ -20,37 +28,152 @@ module node {
       return error
     }
   }
+
+  export function codedError(message: string, code: string): Error {
+    return Object.assign(new Error(message), { code })
+  }
 }
-import { captureRejection } from node
+import { captureRejection, codedError } from node
+
+function makeSystemPlugin(config: {
+  readonly canWriteSettings?: boolean
+  readonly revokeWriteOnSecondRead?: boolean
+  readonly brightnessReply?: "match" | "mismatch" | "failed"
+  readonly volumeReply?: "match" | "mismatch" | "failed"
+  readonly openSettingsOutcome?: "open" | "refuse"
+  readonly roleOutcome?: "held" | "not-held" | "not-offered" | "unavailable"
+}): SystemPlugin & SystemHostPlugin {
+  let currentBrightness = 0.5
+  let settingsReads = 0
+  const volumes = [{ stream: "music" as const, current: 5, max: 15 }]
+  const baseSettings = (): DeviceSettingsStatus => {
+    settingsReads += 1
+    const canWrite = config.revokeWriteOnSecondRead === true
+      ? settingsReads <= 1
+      : (config.canWriteSettings ?? true)
+    return {
+      brightness: currentBrightness,
+      brightnessMode: "manual",
+      canWriteSettings: canWrite,
+      volumes: volumes.map((v) => ({ ...v })),
+    }
+  }
+  return {
+    listLauncherApps: async () => ({ apps: [] }),
+    launchApp: async () => undefined,
+    addListener: async () => ({ remove: async () => undefined }),
+    resolveDefaultApp: async ({ role }) => ({ role, available: false }),
+    openDefaultApp: async () => undefined,
+    getStatus: async () => {
+      const available = config.roleOutcome !== "not-offered" && config.roleOutcome !== "unavailable"
+      const held = config.roleOutcome !== "not-held" && available
+      return {
+        packageName: "ai.eliza.test",
+        roles: (["assistant", "dialer", "sms", "home"] as const).map((role) => ({
+          role,
+          androidRole: `android.app.role.${role.toUpperCase()}`,
+          held,
+          holders: held ? ["ai.eliza.test"] : [],
+          available,
+        })),
+      }
+    },
+    requestRole: async ({ role }: { role: AndroidRoleName }) => {
+      if (config.roleOutcome === "unavailable") {
+        throw codedError("Role unavailable", "UNAVAILABLE")
+      }
+      if (config.roleOutcome === "not-offered") {
+        throw codedError("Role not offered", "NOT_OFFERED")
+      }
+      const held = config.roleOutcome !== "not-held"
+      return { role, held, resultCode: held ? -1 : 0 }
+    },
+    openSettings: async () => undefined,
+    openNetworkSettings: async () => undefined,
+    getDeviceSettings: async () => baseSettings(),
+    setScreenBrightness: async ({ brightness }: { brightness: number }) => {
+      if (config.brightnessReply === "failed") {
+        throw codedError("Transient error", "FAILED")
+      }
+      currentBrightness = config.brightnessReply === "mismatch" ? 0.1 : brightness
+      return baseSettings()
+    },
+    setVolume: async ({ stream, volume }: { stream: SystemVolumeStream; volume: number }) => {
+      if (config.volumeReply === "failed") {
+        throw codedError("Audio manager failed", "FAILED")
+      }
+      const applied = config.volumeReply === "mismatch" ? 0 : volume
+      return { stream, current: applied, max: 15 }
+    },
+    setFlashlight: async ({ enabled }) => ({ available: false, enabled }),
+    openWriteSettings: async () => undefined,
+    openDisplaySettings: async () => undefined,
+    openSoundSettings: async () => undefined,
+    getSystemFacts: async () => ({}),
+    openSettingsPage: async ({ page }: { page: SystemSettingsPage }) => {
+      if (config.openSettingsOutcome === "refuse") {
+        throw codedError("No settings handler", "UNSUPPORTED")
+      }
+      return { status: "opened", page, specific: true }
+    },
+    openNotificationShade: async () => ({ status: "opened" }),
+    getBuildInfo: async () => ({ launcher: false, version: "4.0.0" }),
+    getLaunchInfo: async () => ({ assistant: false }),
+    getLocaleInfo: async () => ({ locale: "en-US", hour24: false }),
+    openAppInfo: async () => undefined,
+    openClock: async () => ({ status: "opened" as const, action: "show" as const, message: "ok" }),
+    crashLog: async () => ({ entries: [] }),
+    recordRendererFailure: async () => undefined,
+    clearCrashLog: async () => undefined,
+  }
+}
 
 describe("Native settings (spec/nativeSettings/index.md, \"Story: Adjust the device settings from the local overlay\")", () => {
-  it("Enforces brightness/volume bounds, readback verification, and native handoff outcomes (spec/nativeSettings/index.md, \"A setting write is admitted by its current capability and valid level\")", async () => {
+  it("Enforces brightness/volume bounds, readback outcomes, and truthful native handoff/role results through real systemClient (spec/nativeSettings/index.md, \"A setting write is admitted by its current capability and valid level\")", async () => {
     assert.strictEqual(appDeviceSettingsPlugin.name, DEVICE_SETTINGS_APP_NAME)
     assert.include(DEVICE_SETTINGS_ROLES, "assistant")
 
-    const device = {
-      getDeviceSettings: async () => ({
-        canWriteSettings: true,
-        volumes: [{ stream: "music" as const, current: 5, min: 0, max: 15 }],
-      }),
-      setScreenBrightness: async ({ brightness }: { brightness: number }) => ({
-        reading: { kind: "reported" as const, level: Math.round(brightness * 255) },
-      }),
-      setVolume: async ({ volume }: { volume: number }) => ({
-        reading: { kind: "reported" as const, level: volume },
-      }),
-      openSettingsPage: async () => ({ kind: "opened" as const }),
-      requestRole: async () => ({ kind: "requested" as const }),
-    } as unknown as SystemClient
+    const okDevice = systemClient(makeSystemPlugin({}))
+    assert.strictEqual(await runPromise(applyBrightness(128, okDevice)), "SettingApplied")
+    assert.strictEqual(await runPromise(applyVolume("music", 10, okDevice)), "SettingApplied")
+    assert.isDefined(await captureRejection(() => runPromise(applyBrightness(300, okDevice))))
+    assert.isDefined(await captureRejection(() => runPromise(applyBrightness(-1, okDevice))))
+    assert.isDefined(await captureRejection(() => runPromise(applyVolume("music", 20, okDevice))))
+    assert.isDefined(await captureRejection(() => runPromise(applyVolume("alarm", 5, okDevice))))
 
-    assert.strictEqual(await runPromise(applyBrightness(128, device)), "SettingApplied")
-    assert.strictEqual(await runPromise(applyVolume("music", 10, device)), "SettingApplied")
-    assert.isDefined(await captureRejection(() => runPromise(applyBrightness(300, device))))
-    assert.isDefined(await captureRejection(() => runPromise(applyVolume("music", 20, device))))
+    const settingsOpened = await runPromise(openNativeSettingsShortcut("display", okDevice))
+    assert.strictEqual(settingsOpened.handoff.outcome, "Opened")
+    assert.strictEqual(settingsOpened.outcome, "SettingsOpened")
 
-    const settingsResult = await runPromise(openNativeSettingsShortcut("display", device))
-    assert.strictEqual(settingsResult.outcome, "SettingsOpened")
-    const roleResult = await runPromise(requestAndroidRoleShortcut("assistant", device))
-    assert.strictEqual(roleResult.outcome, "SettingsOpened")
+    const roleHeld = await runPromise(requestAndroidRoleShortcut("assistant", okDevice))
+    assert.strictEqual(roleHeld.report.answer, "held")
+    assert.strictEqual(roleHeld.outcome, "SettingApplied")
+
+    const readOnlyDevice = systemClient(makeSystemPlugin({ canWriteSettings: false }))
+    assert.isDefined(await captureRejection(() => runPromise(applyBrightness(100, readOnlyDevice))))
+
+    const unconfirmedDevice = systemClient(makeSystemPlugin({ brightnessReply: "mismatch", volumeReply: "mismatch" }))
+    assert.strictEqual(await runPromise(applyBrightness(200, unconfirmedDevice)), "SettingUnconfirmed")
+    assert.strictEqual(await runPromise(applyVolume("music", 12, unconfirmedDevice)), "SettingUnconfirmed")
+
+    const revokedWriteDevice = systemClient(makeSystemPlugin({ revokeWriteOnSecondRead: true }))
+    assert.strictEqual(await runPromise(applyBrightness(200, revokedWriteDevice)), "SettingDenied")
+
+    const failedWriteDevice = systemClient(makeSystemPlugin({ brightnessReply: "failed", volumeReply: "failed" }))
+    assert.strictEqual(await runPromise(applyBrightness(200, failedWriteDevice)), "SettingUnconfirmed")
+    assert.strictEqual(await runPromise(applyVolume("music", 12, failedWriteDevice)), "SettingUnconfirmed")
+
+    const refusedHandoffDevice = systemClient(makeSystemPlugin({ openSettingsOutcome: "refuse", roleOutcome: "unavailable" }))
+    const settingsRefused = await runPromise(openNativeSettingsShortcut("display", refusedHandoffDevice))
+    assert.strictEqual(settingsRefused.handoff.outcome, "Refused")
+    assert.strictEqual(settingsRefused.outcome, "SettingDenied")
+
+    const roleUnavailable = await runPromise(requestAndroidRoleShortcut("assistant", refusedHandoffDevice))
+    assert.strictEqual(roleUnavailable.outcome, "SettingDenied")
+
+    const roleNotHeldDevice = systemClient(makeSystemPlugin({ roleOutcome: "not-held" }))
+    const roleNotHeld = await runPromise(requestAndroidRoleShortcut("dialer", roleNotHeldDevice))
+    assert.strictEqual(roleNotHeld.report.answer, "not-held")
+    assert.strictEqual(roleNotHeld.outcome, "SettingUnconfirmed")
   })
 })

@@ -259,17 +259,20 @@ export const driver: Driver<TrashRow> = {
         return "accepted";
       }
       case "completePrune": {
-        if (session.phase !== "Expiring" || session.pruneInfoGate === undefined) return "refused";
-        const infoGate = session.pruneInfoGate;
+        if (session.phase !== "Expiring") return "refused";
+        let infoGate = session.pruneInfoGate;
+        if (infoGate === undefined) {
+          infoGate = makeGate();
+          session.pruneInfoGate = infoGate;
+          session.pruneFiber = Effect.runFork(onClock(session, session.volume.trashList()));
+          await Effect.runPromise(Deferred.await(infoGate.entered));
+        }
         session.pruneInfoGate = undefined;
         await Effect.runPromise(Deferred.succeed(infoGate.reply, event.writeAcknowledged));
         if (session.pruneFiber !== undefined) await Effect.runPromise(Fiber.await(session.pruneFiber));
         session.pruneFiber = undefined;
         if (event.writeAcknowledged) {
           session.phase = "Gone";
-        } else {
-          const retryInfoGate = makeGate();
-          session.pruneInfoGate = retryInfoGate;
         }
         return "accepted";
       }
@@ -282,14 +285,16 @@ export const driver: Driver<TrashRow> = {
   observe(key): TrashRow {
     const session = sessionOf(key);
     const disk = readTrashFiles(session);
-    if (session.phase === "Visible") return { phase: "Visible", journal: false, resident: false, deletedAt: 0 };
+    if (disk.row !== undefined) {
+      return {
+        phase: disk.row.phase,
+        journal: disk.journal,
+        resident: disk.resident,
+        deletedAt: disk.row.deletedAt,
+      };
+    }
     if (session.phase === "Gone") return { phase: "Gone", journal: disk.journal, resident: disk.resident, deletedAt: session.deletedAt };
-    return {
-      phase: session.phase,
-      journal: disk.journal,
-      resident: disk.resident,
-      deletedAt: disk.row?.deletedAt ?? session.deletedAt,
-    };
+    return { phase: "Visible", journal: disk.journal, resident: disk.resident, deletedAt: 0 };
   },
 };
 

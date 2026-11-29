@@ -21,16 +21,16 @@ import {
 } from "@elizaos/core"
 import { fetchRemoteMedia } from "@elizaos/core-node"
 import {
-  Machine,
   discordStalenessDecision,
   initial,
-  machine,
   machineOver,
+  parseEvent as parseDiscordSessionEvent,
+  parseSender as parseDiscordSessionSender,
   type DiscordCaller,
   type DiscordEffect,
+  type DiscordInbound,
   type DiscordPolicy,
   type DiscordSession,
-  type Event as DiscordSessionEvent,
 } from "../gen/discord.effect.vibe"
 import {
   DEFAULT_ACCOUNT_ID,
@@ -89,17 +89,24 @@ import {
   DiscordUserAccountScraperImpl,
   IPC_MAX_PAYLOAD_BYTES,
   buildDiscordProbeScript,
+  createDiscordDesktopIpcTransport,
   createDiscordDmSensitiveRequestAdapter,
   createDiscordSourceCache,
   createDiscordTargetSource,
+  decodeDiscordIpcFrames,
+  deliverDiscordSensitiveRequestDm,
   discordBrowserWorkspaceAvailable,
   discordDataRoutes,
   discordSetupRoutes,
   discordUserAccountPartitionFor,
+  discoverDiscordIpcSocketPath,
   emptyDiscordDmInboxProbe,
+  encodeDiscordIpcFrame,
   fetchDiscordEnumeration,
   formatDiscordEnumerationAsFacts,
   getDiscordDesktopCdpStatus,
+  getRegisteredDiscordTargetSource,
+  getRegisteredDiscordTriageAdapter,
   mapDiscordMemoryToRef,
   probeDiscordCapturedPage,
   probeDiscordDocumentState,
@@ -178,7 +185,7 @@ import {
   DISCORD_TURN_TABLE,
   MAX_LEASE_GENERATIONS,
   claimDiscordTurn,
-  createDiscordCoordinationHandle,
+  createDiscordTurnCoordinator,
   createInMemorySpeakerLeaseStore,
   discordTurnId,
   getGroupCoordinationConfig,
@@ -187,14 +194,18 @@ import {
   markDiscordTurnDispatched,
   markDiscordTurnFailed,
   markDiscordTurnReplied,
-  type DiscordCoordinationMachineHandle,
+  releaseDiscordTurnForRetry,
+  runDiscordCoordinatedTurn,
+  type DiscordTurnCoordinator,
   type DiscordTurnRecord,
   type DiscordTurnRuntime,
   type DiscordTurnState,
+  type DiscordTurnTarget,
   type GroupCoordinationConfig,
   type SpeakerLease,
   type SpeakerLeaseClaimOutcome,
   type SpeakerLeaseStore,
+  type SpeakerLeaseUsage,
 } from "./coordination.vibe"
 import {
   BUILT_IN_GUILD_TEMPLATES,
@@ -203,6 +214,7 @@ import {
   GuildManagementError,
   OPERATION_GATES,
   authorizeGuildManagementMutation,
+  executeGuildManagementMutation,
   normalizeGuildManagementOperation,
   renderTemplateString,
   resolveDiscordManageServerDestination,
@@ -368,7 +380,6 @@ import {
   shouldEnable,
   snowflakeBefore,
   validateDiscordConfig,
-  wrapDiscordSenderMachineHandle,
   type AuditInfo,
   type ChannelPermissionsChangedPayload,
   type DiscordAccountConfig,
@@ -384,7 +395,6 @@ import {
   type DiscordGuildEntry,
   type DiscordIntentsConfig,
   type DiscordListenChannelPayload,
-  type DiscordMachineHandle,
   type DiscordMessageReceivedPayload,
   type DiscordMessageSentPayload,
   type DiscordNotInChannelsPayload,
@@ -392,7 +402,6 @@ import {
   type DiscordReactionNotificationMode,
   type DiscordReactionPayload,
   type DiscordSchemaTableDescriptor,
-  type DiscordSenderMachineHandle,
   type DiscordServerPayload,
   type DiscordUserJoinedPayload,
   type DiscordUserLeftPayload,
@@ -454,21 +463,23 @@ export interface DiscordConnection {
 
 export error DiscordRequestFailed { stage: string }
 
-export type DiscordSessionMachineHandle = DiscordSenderMachineHandle<
-  DiscordSession,
-  DiscordSessionEvent,
-  DiscordCaller,
-  DiscordEffect
->
-
-export function createDiscordSessionHandle(): DiscordSessionMachineHandle {
-  const created = runSync(effect {
-    provide machine() {
-      const m = try Machine
-      return m
-    }
+function createAdmissionMachine() {
+  return runSync(effect {
+    const state = try Ref.make(initial)
+    return try machineOver(() => Ref.get(state), (next) => Ref.set(state, next))
   })
-  return wrapDiscordSenderMachineHandle(created)
+}
+
+type GatewayAdmissionMachine = ReturnType<typeof createAdmissionMachine>
+
+interface GatewaySessionSlot {
+  readonly admission: GatewayAdmissionMachine
+  lastEffects: readonly DiscordEffect[]
+  readonly admittedTurns: DiscordInbound[]
+}
+
+function makeGatewaySessionSlot(): GatewaySessionSlot {
+  return { admission: createAdmissionMachine(), lastEffects: [], admittedTurns: [] }
 }
 
 export effect function postDiscordPart(channel: SendableChannels, part: string, files: readonly AttachmentPayload[]) {
@@ -484,7 +495,7 @@ export effect function postDiscordPart(channel: SendableChannels, part: string, 
   return answer === undefined || answer.id === "" ? undefined : answer.id
 }
 
-export effect function connectDiscordAccount(runtime: IAgentRuntime, config: DiscordConnection) {
+export effect function connectDiscordAccount(runtime: IAgentRuntime, config: DiscordConnection, service?: DiscordService) {
   const client = try Effect.try({
     try: () => new Client({
       intents: [
@@ -497,14 +508,18 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
     }),
     catch: () => new DiscordRequestFailed({ stage: "client" }),
   })
-  const state = try Ref.make(initial)
-  const admission = try machineOver(() => Ref.get(state), (next) => Ref.set(state, next))
-  const epoch = (try admission.send({ type: "connectDiscord", accountId: config.accountId }, "DiscordGateway")).state.epoch
+  const gateway = service ?? runtime.getService<DiscordService>(DISCORD_SERVICE_NAME) ?? new DiscordService(runtime)
+  const connected = try tryPromise({
+    try: () => gateway.connectGatewaySession(config.accountId, "DiscordGateway", config.accountId),
+    catch: () => new DiscordRequestFailed({ stage: "connect" }),
+  })
+  if (connected !== "accepted") throw new DiscordRequestFailed({ stage: "connect" })
+  const epoch = gateway.getGatewaySession(config.accountId).epoch
   const sequence = new Map<string, number>()
 
   effect function send(target: TargetInfo, content: Content): SendHandlerOutcome!DiscordRequestFailed {
     const channelId = target.threadId ?? target.channelId
-    if (channelId === undefined || (target.accountId !== undefined && target.accountId !== config.accountId) || !(try admission.get()).connected) {
+    if (channelId === undefined || (target.accountId !== undefined && target.accountId !== config.accountId) || !gateway.getGatewaySession(config.accountId).connected) {
       return { kind: "not_delivered", code: "DISCORD_INVALID_TARGET", message: "The selected Discord account or channel is unavailable." }
     }
     const text = content.text?.trim() ?? ""
@@ -521,13 +536,13 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
       files.push({ attachment: media.buffer, name: media.fileName ?? attachment.filename ?? "attachment" })
     }
     const channel = try tryPromise({ try: () => client.channels.fetch(channelId), catch: () => new DiscordRequestFailed({ stage: "channel" }) })
-    if (!channel?.isSendable() || !(try admission.get()).connected) {
+    if (!channel?.isSendable() || !gateway.getGatewaySession(config.accountId).connected) {
       return { kind: "not_delivered", code: "DISCORD_CHANNEL_UNAVAILABLE", message: "The selected Discord channel does not accept messages." }
     }
     const parts = text === "" ? [""] : try Effect.try({ try: () => chunkText(text, 2000), catch: () => new DiscordRequestFailed({ stage: "text" }) })
     const ids: string[] = []
     for (const [index, part] of parts.entries()) {
-      if (!(try admission.get()).connected) break
+      if (!gateway.getGatewaySession(config.accountId).connected) break
       const id = try postDiscordPart(channel, part, index === 0 ? files : [])
       if (id === undefined) break
       ids.push(id)
@@ -574,22 +589,18 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
       guildAddressing: "DiscordDefaultMention",
       botAutoThread: config.allowAutoThreads && thread?.ownerId === bot.id,
     }
-    const accepted = admission.send({
-      type: "admitDiscord",
-      inbound: {
-        accountId: config.accountId,
-        epoch,
-        channelId: message.channelId,
-        messageId: message.id,
-        senderId: message.author.id,
-        scope: thread !== undefined ? "DiscordThread" : message.guildId === null ? "DiscordDirect" : "DiscordGuild",
-        inboundKind: "DiscordMessage",
-        mentioned: message.mentions.users.has(bot.id),
-        commandAllowed: false,
-      },
-      policy,
-    }, "DiscordGateway") catch () => undefined
-    if (accepted === undefined) return
+    const admitted = tryPromise(() => gateway.admitGatewayInbound({
+      accountId: config.accountId,
+      epoch,
+      channelId: message.channelId,
+      messageId: message.id,
+      senderId: message.author.id,
+      scope: thread !== undefined ? "DiscordThread" : message.guildId === null ? "DiscordDirect" : "DiscordGuild",
+      inboundKind: "DiscordMessage",
+      mentioned: message.mentions.users.has(bot.id),
+      commandAllowed: false,
+    }, policy, "DiscordGateway", config.accountId)) catch () => undefined
+    if (admitted === undefined || admitted.outcome !== "accepted") return
     const scope = `discord:${config.accountId}`
     const id = try Effect.try(() => createUniqueUuid(runtime, `${scope}:message:${message.id}`))
     const entityId = try Effect.try(() => createUniqueUuid(runtime, `${scope}:user:${message.author.id}`))
@@ -659,7 +670,7 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
     client,
     send,
     effect stop() {
-      admission.send({ type: "disconnectDiscord" }, "DiscordGateway") catch () => undefined
+      tryPromise(() => gateway.disconnectGatewaySession("DiscordGateway", config.accountId)) catch () => undefined
       try tryPromise({ try: () => client.destroy(), catch: () => new DiscordRequestFailed({ stage: "stop" }) })
     },
   }
@@ -682,6 +693,7 @@ export class DiscordService extends Service {
   private readonly sendHandlers = new Map<string, (target: TargetInfo, content: Content) => Promise<SendHandlerOutcome>>()
   private readonly knownRooms = new Map<string, MessageConnectorTarget>()
   private readonly recentChannelMemories = new Map<string, Memory[]>()
+  private readonly gatewaySessions = new Map<string, GatewaySessionSlot>()
 
   constructor(runtime?: IAgentRuntime) {
     super(runtime)
@@ -719,7 +731,7 @@ export class DiscordService extends Service {
         replyMode: "DiscordTagStale",
         replyThreshold: 3,
         allowAutoThreads: false,
-      }))
+      }, service))
       service.pool.set(account.accountId, connection.client, connection.client.isReady(), connection.client.user?.id)
       service.sendHandlers.set(account.accountId, (target, content) => runPromise(connection.send(target, content)))
       service.closeHandlers.push(() => runPromise(connection.stop()))
@@ -747,7 +759,23 @@ export class DiscordService extends Service {
   }
 
   async listConnectorRooms(_context: MessageConnectorQueryContext): Promise<MessageConnectorTarget[]> {
-    return Array.from(this.knownRooms.values())
+    const merged = new Map<string, MessageConnectorTarget>(this.knownRooms)
+    const client = this.pool.getClient()
+    if (client !== null) {
+      for (const guild of client.guilds.cache.values()) {
+        for (const channel of guild.channels.cache.values()) {
+          if (!channel.isTextBased()) continue
+          if (!merged.has(channel.id)) {
+            merged.set(channel.id, {
+              target: { source: "discord", channelId: channel.id, serverId: guild.id },
+              label: "name" in channel && typeof channel.name === "string" ? channel.name : channel.id,
+              metadata: { serverName: guild.name },
+            })
+          }
+        }
+      }
+    }
+    return Array.from(merged.values())
   }
 
   async fetchConnectorMessages(
@@ -756,9 +784,53 @@ export class DiscordService extends Service {
   ): Promise<Memory[]> {
     const channelId = params.channelId ?? params.target?.channelId
     if (!channelId) return []
+    const limit = Math.max(1, Math.min(100, params.limit ?? 25))
+    const beforeId = params.before && isValidSnowflake(params.before) ? BigInt(params.before) : undefined
+    const afterId = params.after && isValidSnowflake(params.after) ? BigInt(params.after) : undefined
+    const client = this.pool.getClient(params.target?.accountId)
+    if (client !== null && isValidSnowflake(channelId)) {
+      const fetched = await Effect.runPromise(Effect.result(Effect.tryPromise(async () => {
+        const channel = await client.channels.fetch(channelId)
+        if (channel === null || !channel.isTextBased() || !("messages" in channel)) return null
+        const batch = await channel.messages.fetch({
+          limit,
+          ...(params.before ? { before: params.before } : {}),
+          ...(params.after ? { after: params.after } : {}),
+        })
+        const roomId = createUniqueUuid(this.runtime, `discord:channel:${channelId}`)
+        const worldId = createUniqueUuid(this.runtime, `discord:world:${"guildId" in channel && typeof channel.guildId === "string" ? channel.guildId : channelId}`)
+        return Array.from(batch.values()).map((msg): Memory => ({
+          id: createUniqueUuid(this.runtime, `discord:message:${channelId}:${msg.id}`),
+          entityId: createUniqueUuid(this.runtime, `discord:user:${msg.author.id}`),
+          roomId,
+          worldId,
+          agentId: this.runtime.agentId,
+          createdAt: msg.createdTimestamp,
+          content: { text: msg.content, source: "discord" },
+          metadata: {
+            type: "custom",
+            discordMessageId: msg.id,
+            discordChannelId: channelId,
+            fromId: msg.author.id,
+            fromName: msg.author.username,
+          },
+        }))
+      })))
+      if (fetched._tag === "Success" && fetched.success !== null) {
+        return fetched.success
+      }
+    }
     const stored = this.recentChannelMemories.get(channelId) ?? []
-    const limit = Math.max(1, params.limit ?? 25)
-    return stored.slice(-limit)
+    const filtered = stored.filter((mem) => {
+      const meta = (mem.metadata ?? {}) as Record<string, unknown>
+      const rawId = typeof meta.discordMessageId === "string" ? meta.discordMessageId : typeof meta.platformMessageId === "string" ? meta.platformMessageId : undefined
+      if (!rawId || !isValidSnowflake(rawId)) return beforeId === undefined && afterId === undefined
+      const idNum = BigInt(rawId)
+      if (beforeId !== undefined && idNum >= beforeId) return false
+      if (afterId !== undefined && idNum <= afterId) return false
+      return true
+    })
+    return filtered.slice(-limit)
   }
 
   async handleSendMessage(
@@ -781,6 +853,104 @@ export class DiscordService extends Service {
     return resolveDiscordManageServerDestination(this.runtime, params, normalizeAccountId(accountId))
   }
 
+  private getGatewaySlot(sessionKey = DEFAULT_ACCOUNT_ID): GatewaySessionSlot {
+    const existing = this.gatewaySessions.get(sessionKey)
+    if (existing !== undefined) return existing
+    const created = makeGatewaySessionSlot()
+    this.gatewaySessions.set(sessionKey, created)
+    return created
+  }
+
+  async connectGatewaySession(
+    accountId: string,
+    by: DiscordCaller = "DiscordGateway",
+    sessionKey = DEFAULT_ACCOUNT_ID,
+  ): Promise<"accepted" | "refused"> {
+    const slot = this.getGatewaySlot(sessionKey)
+    return runPromise(slot.admission.send({ type: "connectDiscord", accountId }, by).pipe(
+      Effect.map((step) => {
+        slot.lastEffects = step.out
+        return "accepted" as const
+      }),
+      Effect.catchTag("Rejected", () => {
+        slot.lastEffects = []
+        return Effect.succeed("refused" as const)
+      }),
+    ))
+  }
+
+  async disconnectGatewaySession(
+    by: DiscordCaller = "DiscordGateway",
+    sessionKey = DEFAULT_ACCOUNT_ID,
+  ): Promise<"accepted" | "refused"> {
+    const slot = this.getGatewaySlot(sessionKey)
+    return runPromise(slot.admission.send({ type: "disconnectDiscord" }, by).pipe(
+      Effect.map((step) => {
+        slot.lastEffects = step.out
+        this.sendHandlers.delete(sessionKey)
+        return "accepted" as const
+      }),
+      Effect.catchTag("Rejected", () => {
+        slot.lastEffects = []
+        return Effect.succeed("refused" as const)
+      }),
+    ))
+  }
+
+  async admitGatewayInbound(
+    inbound: DiscordInbound,
+    policy: DiscordPolicy,
+    by: DiscordCaller = "DiscordGateway",
+    sessionKey = DEFAULT_ACCOUNT_ID,
+  ): Promise<{ readonly outcome: "accepted" | "refused"; readonly effects: readonly DiscordEffect[] }> {
+    const slot = this.getGatewaySlot(sessionKey)
+    return runPromise(slot.admission.send({ type: "admitDiscord", inbound, policy }, by).pipe(
+      Effect.map((step) => {
+        slot.lastEffects = step.out
+        slot.admittedTurns.push(inbound)
+        return { outcome: "accepted" as const, effects: step.out }
+      }),
+      Effect.catchTag("Rejected", () => {
+        slot.lastEffects = []
+        return Effect.succeed({ outcome: "refused" as const, effects: [] as readonly DiscordEffect[] })
+      }),
+    ))
+  }
+
+  async receiveGatewayEvent(
+    raw: unknown,
+    by?: unknown,
+    sessionKey = DEFAULT_ACCOUNT_ID,
+  ): Promise<"accepted" | "refused"> {
+    const slot = this.getGatewaySlot(sessionKey)
+    const parsedEvent = parseDiscordSessionEvent(raw)
+    const parsedSender = parseDiscordSessionSender(by)
+    if (parsedEvent === undefined || parsedSender === undefined) {
+      slot.lastEffects = []
+      return "refused"
+    }
+    switch (parsedEvent.type) {
+      case "connectDiscord":
+        return this.connectGatewaySession(parsedEvent.accountId, parsedSender, sessionKey)
+      case "disconnectDiscord":
+        return this.disconnectGatewaySession(parsedSender, sessionKey)
+      case "admitDiscord":
+        return (await this.admitGatewayInbound(parsedEvent.inbound, parsedEvent.policy, parsedSender, sessionKey)).outcome
+    }
+  }
+
+  getGatewaySession(sessionKey = DEFAULT_ACCOUNT_ID): DiscordSession {
+    return runSync(this.getGatewaySlot(sessionKey).admission.get())
+  }
+
+  getLastGatewayEffects(sessionKey = DEFAULT_ACCOUNT_ID): readonly DiscordEffect[] {
+    return this.getGatewaySlot(sessionKey).lastEffects
+  }
+
+  createTurnCoordinator(runtime: DiscordTurnRuntime, target: DiscordTurnTarget): DiscordTurnCoordinator {
+    return createDiscordTurnCoordinator(runtime, this.speakerLeases, target)
+  }
+
   override async stop(): Promise<void> {
     await this.drainRegistry.drain(DISCORD_SHUTDOWN_DRAIN_TIMEOUT_MS)
     const closers = [...this.closeHandlers]
@@ -788,6 +958,10 @@ export class DiscordService extends Service {
     for (const close of closers) {
       await close().catch(() => undefined)
     }
+    for (const sessionKey of this.gatewaySessions.keys()) {
+      await this.disconnectGatewaySession("DiscordGateway", sessionKey)
+    }
+    this.gatewaySessions.clear()
     await this.pool.destroyAll()
     this.voiceTargets.clear()
   }
@@ -830,12 +1004,18 @@ export const discordPlugin: DiscordPlugin = {
       logger.warn({ src: "plugin:discord", err: err instanceof Error ? err.message : String(err) }, "Failed to register Discord provider with ConnectorAccountManager")
     }
     registerDiscordDmSensitiveRequestAdapter(runtime)
-    registerDiscordTriageAdapter()
+    registerDiscordTriageAdapter(runtime)
     registerDiscordTargetSource(runtime)
   },
   async dispose(runtime: IAgentRuntime) {
     const svc = runtime.getService<DiscordService>(DISCORD_SERVICE_NAME)
     await svc?.stop()
+    const localSvc = runtime.getService<DiscordLocalService>(DISCORD_LOCAL_SERVICE_NAME)
+    await localSvc?.stop()
+    const pairingSvc = runtime.getService<DiscordOwnerPairingServiceImpl>(DISCORD_OWNER_PAIRING_SERVICE_TYPE)
+    await pairingSvc?.stop()
+    const scraperSvc = runtime.getService<DiscordUserAccountScraperImpl>(DISCORD_USER_ACCOUNT_SCRAPER_SERVICE_TYPE)
+    await scraperSvc?.stop()
   },
 }
 
@@ -935,16 +1115,19 @@ export {
   createChannelDebouncer,
   createCommandArgs,
   createDiscordConnectorAccountProvider,
-  createDiscordCoordinationHandle,
+  createDiscordDesktopIpcTransport,
   createDiscordDmSensitiveRequestAdapter,
   createDiscordSourceCache,
   createDiscordTargetSource,
+  createDiscordTurnCoordinator,
   createDraftStreamController,
   createInMemorySpeakerLeaseStore,
   createStatusReactionController,
   createTurnDrainRegistry,
   createTypingController,
   decodeCommandArgValue,
+  decodeDiscordIpcFrames,
+  deliverDiscordSensitiveRequestDm,
   diffMemberRoles,
   diffOverwrites,
   diffRolePermissions,
@@ -960,9 +1143,12 @@ export {
   discordTokenFingerprint,
   discordTurnId,
   discordUserAccountPartitionFor,
+  discoverDiscordIpcSocketPath,
   emptyDiscordDmInboxProbe,
   encodeCommandArgValue,
+  encodeDiscordIpcFrame,
   escapeDiscordMarkdown,
+  executeGuildManagementMutation,
   extractAllChannelMentions,
   extractAllRoleMentions,
   extractAllUserMentions,
@@ -982,6 +1168,8 @@ export {
   formatDiscordUserTag,
   formatInboundEnvelope,
   formatMessageReactionEmoji,
+  getRegisteredDiscordTargetSource,
+  getRegisteredDiscordTriageAdapter,
   generateAllInviteUrls,
   generateInviteUrl,
   getDiscordAudioLaneConfig,
@@ -1047,10 +1235,12 @@ export {
   registerDiscordTriageAdapter,
   registerSlashCommands,
   relaunchDiscordDesktopForCdp,
+  releaseDiscordTurnForRetry,
   removeCommand,
   renderDiscordInteractions,
   renderTemplateString,
   resampleLinear,
+  runDiscordCoordinatedTurn,
   resolveDefaultDiscordAccountId,
   resolveDiscordAccount,
   resolveDiscordAllowListMatch,
@@ -1119,7 +1309,6 @@ export {
   type DiscordChannelConfig,
   type DiscordChannelConfigResolved,
   type DiscordConfig,
-  type DiscordCoordinationMachineHandle,
   type DiscordDesktopCdpStatus,
   type DiscordDisabledAccountPolicy,
   type DiscordDmAccessResult,
@@ -1144,7 +1333,6 @@ export {
   type DiscordLocalGuildSummary,
   type DiscordLocalStatus,
   type DiscordLocalTransport,
-  type DiscordMachineHandle,
   type DiscordMessageCoalesceConfig,
   type DiscordMessageMetadata,
   type DiscordMessageReceivedPayload,
@@ -1166,7 +1354,6 @@ export {
   type DiscordRouteRequest,
   type DiscordRouteResponse,
   type DiscordSchemaTableDescriptor,
-  type DiscordSenderMachineHandle,
   type DiscordServerPayload,
   type DiscordSourceCache,
   type DiscordStalenessBehavior,
@@ -1177,10 +1364,12 @@ export {
   type DiscordTargetSource,
   type DiscordTokenResolution,
   type DiscordTokenSource,
+  type DiscordTurnCoordinator,
   type DiscordTurnDrainRegistry,
   type DiscordTurnRecord,
   type DiscordTurnRuntime,
   type DiscordTurnState,
+  type DiscordTurnTarget,
   type DiscordUserAccountScraper,
   type DiscordUserJoinedPayload,
   type DiscordUserLeftPayload,
@@ -1219,6 +1408,7 @@ export {
   type SpeakerLease,
   type SpeakerLeaseClaimOutcome,
   type SpeakerLeaseStore,
+  type SpeakerLeaseUsage,
   type StatusReactionController,
   type StatusReactionScope,
   type TypingController,

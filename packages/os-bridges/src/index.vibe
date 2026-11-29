@@ -1,11 +1,14 @@
 // spec/os/android/bridge.md, "Story: Admit a bridge call only with current evidence"; spec/os/browser/address.md, "Story: Classify what I typed"; spec/os/browser/address.md, "Story: Share only plain web addresses"
 export * from "./browser/address.ts"
 export { browserAddressInput, refusalReason } from "./browser/address-input.ts"
+export * from "./browser/submitted-navigation.ts"
 
 export * from "./bridges/bridge.vibe"
 export * from "./bridges/action-journal.vibe"
 export * from "./bridges/agent.vibe"
+export * from "./bridges/apple-calendar.vibe"
 export * from "./bridges/browsing-session.vibe"
+export * from "./bridges/bun-runtime.vibe"
 export * from "./bridges/calendar.vibe"
 export * from "./bridges/camera.vibe"
 export * from "./bridges/cloud.vibe"
@@ -16,6 +19,7 @@ export * from "./bridges/files.vibe"
 export * from "./bridges/location.vibe"
 export * from "./bridges/media.vibe"
 export * from "./bridges/messages.vibe"
+export * from "./bridges/mlkit-text.vibe"
 export * from "./bridges/network-policy.vibe"
 export {
   ApprovalNoticeReadFailed,
@@ -122,7 +126,9 @@ export type {
   TerminalEntry,
 } from "./bridges/definitions/action-journal.ts"
 export * from "./bridges/definitions/agent.ts"
+export * from "./bridges/definitions/apple-calendar.ts"
 export * from "./bridges/definitions/browser-surface.ts"
+export * from "./bridges/definitions/bun-runtime.ts"
 export * from "./bridges/definitions/calendar.ts"
 export * from "./bridges/definitions/camera.ts"
 export type {
@@ -183,6 +189,7 @@ export type {
   VideoEdit,
 } from "./bridges/definitions/media.ts"
 export * from "./bridges/definitions/messages.ts"
+export * from "./bridges/definitions/mlkit-text.ts"
 export type { OperationId } from "./bridges/definitions/messages.ts"
 export * from "./bridges/definitions/network-policy.ts"
 export * from "./bridges/definitions/notices.ts"

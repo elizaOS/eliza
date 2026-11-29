@@ -126,7 +126,7 @@ type ProfileOne = typeof ProfileOneSchema.Type
 type RawField = { readonly name: string; readonly type: string; readonly value: unknown }
 
 export type OsModuleName = "agent-service" | "runtime-files" | "sign-in" | "secure-store" | "system" | "camera" | "browser-surface" | "calendar" | "contacts" | "reminders"
-  | "action-journal" | "notifications" | "messages" | "phone" | "passwords" | "media" | "filesystem" | "location" | "wifi" | "network-policy" | "voice-io" | "local-inference" | "cloud-speech" | "app-update"
+  | "action-journal" | "notifications" | "messages" | "phone" | "passwords" | "media" | "filesystem" | "location" | "wifi" | "network-policy" | "voice-io" | "local-inference" | "cloud-speech" | "app-update" | "computeruse" | "mlkittext"
 export type SourceKind = "java" | "kotlin" | "assets" | "res" | "jniLibs"
 export type HostRootName = "consumer" | "dependencies"
 
@@ -392,6 +392,8 @@ const UPSTREAM_TABLE: readonly ModuleRoot[] = [
     ["plugins/plugin-native-secure-store/android", "secure-store", true],
     ["plugins/plugin-local-inference/native/android/cloud-speech-bridge", "cloud-speech", false],
     ["plugins/plugin-local-inference/native/android", "local-inference", true],
+    ["plugins/plugin-native-inference/android/computeruse", "computeruse", true],
+    ["plugins/plugin-native-inference/android/mlkittext", "mlkittext", true],
     ["packages/app/platforms/android/app/src/main/elizavoice-jni", "local-inference", false],
   ] as const).map(([prefix, movedTo, keepsPath]) => ({ prefix: prefix.split("/"), movedTo, keepsPath })),
   ...["action-journal", "browser-surface", "calendar", "camera", "contacts", "filesystem", "location", "media", "messages", "notifications", "passwords", "phone", "reminders", "system", "wifi", "network-policy"]

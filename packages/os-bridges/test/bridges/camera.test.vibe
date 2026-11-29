@@ -1,10 +1,16 @@
 // spec/os/android/camera.md, "Story: See the live view I opened"; spec/os/android/camera.md, "Story: Capture with the camera only from the live view"
 import { assert, it } from "@effect/vitest"
 import {
+  CameraWeb,
+  ScanDocumentError,
+  admitScanDimensions,
+  admitScanImage,
   cameraAccessDenied,
   cameraClient,
   cameraPlugin,
   createCameraSession,
+  createScanCapture,
+  createScanDocument,
   keepCapture,
   scanDimensionsAdmitted,
   scanExportRetryable,
@@ -497,6 +503,152 @@ it.live("While a recording runs, only one zoom or torch change runs at a time (s
       settledAfterStop: "stale",
       zoom: 3,
       adopted: 2,
+    },
+  ))
+})
+
+it.live("CameraWeb settings, ScanDocument autosave CAS, and ScanCapture idempotent Keep (spec/os/android/camera.md, \"Story: Capture with the camera only from the live view\")", () => effect {
+  const web = try Effect.try(() => new CameraWeb())
+  const initialSettings = try promise(() => web.getSettings())
+  try promise(() => web.setZoom({ zoom: 2.5 }))
+  const updatedSettings = try promise(() => web.getSettings())
+  const badZoom = try refusal(() => web.setZoom({ zoom: 0 }))
+  const listener = try promise(() => web.addListener("error", () => undefined))
+  try promise(() => listener.remove())
+  try promise(() => web.removeAllListeners())
+  const recordingState = try promise(() => web.getRecordingState())
+  const perm = try promise(() => web.checkCameraPermission())
+
+  let draftRev = 0
+  let storedDraft: { revision: string; pages: Array<{ type: string; size: number }>; textLayers: Array<string | null> } | undefined
+  const revisionsPassed: Array<string | undefined> = []
+  const removedRevisions: string[] = []
+  const drafts = {
+    save: async (pages: Array<{ type: string; size: number }>, revision: string | undefined, _signal: AbortSignal, layers: Array<string | null>) => {
+      revisionsPassed.push(revision)
+      draftRev += 1
+      const nextRev = `rev-${draftRev}`
+      storedDraft = { revision: nextRev, pages: pages.slice(), textLayers: layers.slice() }
+      return { revision: nextRev }
+    },
+    read: async () => storedDraft,
+    remove: async (revision: string) => {
+      removedRevisions.push(revision)
+      if (storedDraft?.revision === revision) storedDraft = undefined
+    },
+  }
+
+  const p1 = { type: "image/jpeg", size: 1000 }
+  const p2 = { type: "image/png", size: 2000 }
+  const badImageError = try Effect.try(() => {
+    try {
+      admitScanImage({ type: "image/gif", size: 10 })
+      return "ok"
+    } catch (error) {
+      return error instanceof ScanDocumentError ? "ScanDocumentError" : "other"
+    }
+  })
+  const badDimError = try Effect.try(() => {
+    try {
+      admitScanDimensions(10_000, 10_000)
+      return "ok"
+    } catch (error) {
+      return error instanceof ScanDocumentError ? "ScanDocumentError" : "other"
+    }
+  })
+
+  const doc = try Effect.try(() => createScanDocument<typeof p1, string>({ first: p1, drafts, autosave: true }))
+  try promise(() => doc.settled())
+  const secondPage = try Effect.try(() => doc.put(p2))
+  try promise(() => doc.settled())
+  try Effect.try(() => doc.move(1, -1))
+  try Effect.try(() => doc.setTextLayers(["second", "first"]))
+  try promise(() => doc.settled())
+  const retryExport = try promise(() => doc.exportPages(async () => ({ status: "cancelled", message: "cancelled" })))
+  const editableAfterRetry = !(try Effect.try(() => doc.snapshot())).exported
+  const okExport = try promise(() => doc.exportPages(async () => ({ status: "exported", message: "saved" })))
+  try promise(() => doc.settled())
+  const afterExport = try Effect.try(() => doc.snapshot())
+  const closedPages = try Effect.try(() => doc.close())
+
+  const doc2 = try Effect.try(() => createScanDocument<typeof p1, string>({ drafts }))
+  const savedExplicit = try promise(() => {
+    doc2.put(p1)
+    return doc2.saveDraft()
+  })
+  const doc3 = try Effect.try(() => createScanDocument<typeof p1, string>({ drafts }))
+  const loaded = try promise(() => doc3.loadDraft(() => true))
+  const deleted = try promise(() => doc3.deleteDraft(() => true))
+  try Effect.try(() => doc2.close())
+  try Effect.try(() => doc3.close())
+
+  const seenOpIds: string[] = []
+  let attempt = 0
+  const capture = createScanCapture(p1, "unsaved", async (_img, opId) => {
+    seenOpIds.push(opId)
+    attempt += 1
+    if (attempt === 1) throw new Error("network dropped")
+    if (attempt === 2) return { status: "failed", message: "rejected" }
+    return { status: "saved", id: "media-9" }
+  })
+  const keepUnknown = try promise(() => capture.keep())
+  const keepFailed = try promise(() => capture.keep())
+  const keepSaved = try promise(() => capture.keep())
+  const keepAfterSaved = try promise(() => capture.keep())
+  try Effect.try(() => capture.close())
+
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      initialZoom: initialSettings.settings.zoom,
+      updatedZoom: updatedSettings.settings.zoom,
+      hasBadZoomError: typeof badZoom === "string" && badZoom.includes("Invalid zoom"),
+      recordingState,
+      perm: perm.camera,
+      badImageError,
+      badDimError,
+      secondPageId: secondPage.id,
+      revisionsPassed,
+      retryStatus: retryExport?.status,
+      editableAfterRetry,
+      okStatus: okExport?.status,
+      exportedAfterOk: afterExport.exported,
+      removedAutoDraft: removedRevisions.length >= 1,
+      closedCount: closedPages.length,
+      savedExplicit,
+      loaded,
+      deleted,
+      unknownStatus: keepUnknown?.status,
+      failedStatus: keepFailed?.status,
+      savedStatus: keepSaved?.status,
+      keepAfterSaved,
+      reusedOpIdOnUnknown: seenOpIds[0] === seenOpIds[1],
+      rotatedOpIdAfterFail: seenOpIds[1] !== seenOpIds[2],
+    },
+    {
+      initialZoom: 1,
+      updatedZoom: 2.5,
+      hasBadZoomError: true,
+      recordingState: { isRecording: false, duration: 0, fileSize: 0 },
+      perm: "prompt",
+      badImageError: "ScanDocumentError",
+      badDimError: "ScanDocumentError",
+      secondPageId: 2,
+      revisionsPassed: [undefined, "rev-1", "rev-2", "rev-3", undefined],
+      retryStatus: "cancelled",
+      editableAfterRetry: true,
+      okStatus: "exported",
+      exportedAfterOk: true,
+      removedAutoDraft: true,
+      closedCount: 2,
+      savedExplicit: true,
+      loaded: "loaded",
+      deleted: true,
+      unknownStatus: "unknown",
+      failedStatus: "failed",
+      savedStatus: "saved",
+      keepAfterSaved: undefined,
+      reusedOpIdOnUnknown: true,
+      rotatedOpIdAfterFail: true,
     },
   ))
 })

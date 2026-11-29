@@ -1,6 +1,7 @@
 // spec/os/build/androidHost.md, "Story: Generate my app's Android host from data"; spec/os/build/androidHost.md, "Story: Keep my schema-1 profile readable through one fixed map"
 import { assert, it } from "@effect/vitest"
 import { admitHostProfile, type AndroidHostProfile, type HostRefusal, type HostSetting, type HostSource } from "../src/build/android-host-profile.vibe"
+import { IOS_MODULES, resolveIosModules } from "../src/build/ios-modules.vibe"
 
 const OS = "/work/app/vendor/eliza/packages/os"
 const SETTING: HostSetting = {
@@ -299,4 +300,38 @@ it.effect("Keep my schema-1 profile readable through one fixed map: profiles sha
     versioned: "FieldDropped",
     unmapped: "The schema-1 upstream source lies in no os module: packages/app/scripts/voice/qualify/app/src/androidTest/assets",
   }))
+})
+
+it.effect("Admit computeruse and mlkittext OS Android modules and verify all iOS plugin manifests on disk (spec/os/build/androidHost.md, \"Story: Generate my app's Android host from data\"; spec/os/build/androidHost.md, \"An os module comes from the closed list once, whole or as a subset of its main or androidTest sources, with the os modules it needs\")", () => effect {
+  const admitted = try admitHostProfile(
+    defined({
+      ...PROFILE,
+      agent: undefined,
+      agentService: undefined,
+      nativeLibraries: undefined,
+      osModules: [{ module: "computeruse" }, { module: "mlkittext" }],
+    }),
+    SETTING,
+  )
+  const osPackageRoot = new URL("..", import.meta.url).pathname.replace(/\/$/, "")
+  const iosResolved = try resolveIosModules(osPackageRoot)
+  const missingResult = try Effect.result(resolveIosModules("/nonexistent-os-root", ["camera"]))
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      projects: admitted.osModules.map((entry) => entry.project),
+      iosCount: iosResolved.length,
+      iosNames: iosResolved.map((entry) => entry.module),
+      hasBrowserSwiftPackage: iosResolved.find((entry) => entry.module === "browser-surface")?.swiftPackagePath?.endsWith("Package.swift"),
+      bunPodspecs: iosResolved.find((entry) => entry.module === "bun-runtime")?.podspecPaths.length,
+      missingTag: missingResult._tag === "Failure" ? missingResult.failure._tag : "Unexpected",
+    },
+    {
+      projects: ["eliza-computeruse", "eliza-mlkittext"],
+      iosCount: IOS_MODULES.length,
+      iosNames: ["agent", "browser-surface", "bun-runtime", "calendar", "camera", "network-policy", "secure-store"],
+      hasBrowserSwiftPackage: true,
+      bunPodspecs: 2,
+      missingTag: "IosModuleManifestMissing",
+    },
+  ))
 })

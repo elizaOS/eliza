@@ -82,8 +82,10 @@ function makeVoiceControlAction(config: {
     descriptionCompressed: config.descriptionCompressed,
     toolSchemaStrict: true,
     cacheStable: true,
+    roleGate: { minRole: "OWNER" },
     parameters: [],
-    validate: async (runtime) => runtime.getService(ServiceType.AGENT_EVENT) !== null,
+    validate: async (runtime, message) =>
+      runtime.getService(ServiceType.AGENT_EVENT) !== null && (await hasRoleAccess(runtime, message, "OWNER")),
     handler: async (
       runtime: IAgentRuntime,
       _message: Memory,
@@ -137,28 +139,55 @@ function nonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null
 }
 
-let sharedVoiceProfileStore = new VoiceProfileStore()
-let sharedTranscriptStore = new InMemoryTranscriptPrivacyStore()
-let sharedAudioRedactionPort: AudioRedactionPort | undefined
+const voiceProfileStores = new WeakMap<IAgentRuntime, VoiceProfileStore>()
+const transcriptPrivacyStores = new WeakMap<IAgentRuntime, InMemoryTranscriptPrivacyStore>()
+const audioRedactionPorts = new WeakMap<IAgentRuntime, AudioRedactionPort>()
+let fallbackVoiceProfileStore = new VoiceProfileStore()
+let fallbackTranscriptStore = new InMemoryTranscriptPrivacyStore()
+let fallbackAudioRedactionPort: AudioRedactionPort | undefined
 
-export function setVoiceProfileStore(store: VoiceProfileStore): void {
-  sharedVoiceProfileStore = store
+export function setVoiceProfileStore(store: VoiceProfileStore, runtime?: IAgentRuntime): void {
+  if (runtime !== undefined) {
+    voiceProfileStores.set(runtime, store)
+    return
+  }
+  fallbackVoiceProfileStore = store
 }
 
-export function getVoiceProfileStore(): VoiceProfileStore {
-  return sharedVoiceProfileStore
+export function getVoiceProfileStore(runtime?: IAgentRuntime): VoiceProfileStore {
+  if (runtime !== undefined) {
+    return voiceProfileStores.get(runtime) ?? fallbackVoiceProfileStore
+  }
+  return fallbackVoiceProfileStore
 }
 
 export function setTranscriptPrivacyStore(
   store: InMemoryTranscriptPrivacyStore,
   audioPort?: AudioRedactionPort,
+  runtime?: IAgentRuntime,
 ): void {
-  sharedTranscriptStore = store
-  sharedAudioRedactionPort = audioPort
+  if (runtime !== undefined) {
+    transcriptPrivacyStores.set(runtime, store)
+    if (audioPort !== undefined) {
+      audioRedactionPorts.set(runtime, audioPort)
+    } else {
+      audioRedactionPorts.delete(runtime)
+    }
+    return
+  }
+  fallbackTranscriptStore = store
+  fallbackAudioRedactionPort = audioPort
 }
 
-export function getTranscriptPrivacyStore(): InMemoryTranscriptPrivacyStore {
-  return sharedTranscriptStore
+export function getTranscriptPrivacyStore(runtime?: IAgentRuntime): InMemoryTranscriptPrivacyStore {
+  if (runtime !== undefined) {
+    return transcriptPrivacyStores.get(runtime) ?? fallbackTranscriptStore
+  }
+  return fallbackTranscriptStore
+}
+
+function getAudioRedactionPort(runtime: IAgentRuntime): AudioRedactionPort | undefined {
+  return audioRedactionPorts.get(runtime) ?? fallbackAudioRedactionPort
 }
 
 export const identifySpeakerAction: Action = {
@@ -175,11 +204,12 @@ export const identifySpeakerAction: Action = {
   ],
   validate: async (runtime, message) => hasRoleAccess(runtime, message, "OWNER"),
   handler: async (
-    _runtime: IAgentRuntime,
+    runtime: IAgentRuntime,
     message: Memory,
     _state?: unknown,
     options?: unknown,
   ): Promise<ActionResult> => {
+    const store = getVoiceProfileStore(runtime)
     const params = readParams(options)
     const messageText = typeof message.content?.text === "string" ? message.content.text : ""
     const name = nonEmptyString(params.name) ?? extractSpeakerName(messageText)
@@ -189,12 +219,12 @@ export const identifySpeakerAction: Action = {
     const explicitId = nonEmptyString(params.profileId)
     const target =
       explicitId !== null
-        ? sharedVoiceProfileStore.get(explicitId)
-        : sharedVoiceProfileStore.mostRecentUnbound()
+        ? store.get(explicitId)
+        : store.mostRecentUnbound()
     if (target === null) {
       return { success: false, text: "No matching unidentified voice profile found." }
     }
-    const bound = sharedVoiceProfileStore.bindEntity(target.profileId, `speaker:${name.toLowerCase()}`, name)
+    const bound = store.bindEntity(target.profileId, `speaker:${name.toLowerCase()}`, name)
     return {
       success: bound !== null,
       text: bound !== null ? `Identified speaker ${name} (${bound.profileId}).` : "Could not bind voice profile.",
@@ -244,7 +274,8 @@ async function resolveTranscriptActionInput(
   if (transcriptId === null) {
     return { ok: false, failure: { success: false, text: "transcriptId is required." } }
   }
-  const existing = sharedTranscriptStore.get(transcriptId)
+  const store = getTranscriptPrivacyStore(runtime)
+  const existing = store.get(transcriptId)
   if (existing === null) {
     return { ok: false, failure: { success: false, text: `Transcript ${transcriptId} not found.` } }
   }
@@ -260,23 +291,29 @@ const TRANSCRIPT_ID_PARAM = {
   schema: { type: "string" },
 } as const
 
+const TRANSCRIPT_ACTION_DEFAULTS = {
+  toolSchemaStrict: true,
+  cacheStable: true,
+  roleGate: { minRole: "GUEST" as const },
+  validate: async (runtime: IAgentRuntime, message: Memory) => hasRoleAccess(runtime, message, "GUEST"),
+} as const
+
 export const redactTranscriptAction: Action = {
+  ...TRANSCRIPT_ACTION_DEFAULTS,
   name: "REDACT_TRANSCRIPT",
   description: "Create a PII-redacted variant of a recorded transcript without altering the original.",
   descriptionCompressed: "Create PII-redacted transcript variant.",
-  toolSchemaStrict: true,
-  cacheStable: true,
   parameters: [TRANSCRIPT_ID_PARAM],
-  validate: async () => true,
   handler: async (runtime, message, _state, options): Promise<ActionResult> => {
     const resolved = await resolveTranscriptActionInput(runtime, message, options)
     if (!resolved.ok) return resolved.failure
+    const store = getTranscriptPrivacyStore(runtime)
     const outcome = await runOutcome(
-      sharedTranscriptStore.redact(
+      store.redact(
         resolved.transcriptId,
         resolved.requester,
         resolved.piiTerms,
-        sharedAudioRedactionPort,
+        getAudioRedactionPort(runtime),
       ),
     )
     if (!outcome.ok) {
@@ -296,25 +333,25 @@ export const redactTranscriptAction: Action = {
 }
 
 export const shareTranscriptAction: Action = {
+  ...TRANSCRIPT_ACTION_DEFAULTS,
   name: "SHARE_TRANSCRIPT",
   description: "Share a transcript (full or redacted) with a grantee or whole meeting as consent allows.",
   descriptionCompressed: "Share transcript per capture consent.",
-  toolSchemaStrict: true,
-  cacheStable: true,
   parameters: [
     { name: "grantee", description: "Recipient identifier", schema: { type: "string" } },
     { name: "mode", description: "Share mode", schema: { type: "string", enum: ["full", "redacted"] } },
     { name: "redactForAll", description: "Admin-only redacted share with whole meeting", schema: { type: "boolean" } },
     TRANSCRIPT_ID_PARAM,
   ],
-  validate: async () => true,
   handler: async (runtime, message, _state, options): Promise<ActionResult> => {
     const resolved = await resolveTranscriptActionInput(runtime, message, options)
     if (!resolved.ok) return resolved.failure
+    const store = getTranscriptPrivacyStore(runtime)
+    const audioPort = getAudioRedactionPort(runtime)
     const { params, transcriptId, requester, piiTerms } = resolved
     if (params.redactForAll === true) {
       const outcome = await runOutcome(
-        sharedTranscriptStore.redactForAll(transcriptId, requester, piiTerms, sharedAudioRedactionPort),
+        store.redactForAll(transcriptId, requester, piiTerms, audioPort),
       )
       if (!outcome.ok) {
         return { success: false, text: "Meeting-wide share was refused by transcript privacy rules." }
@@ -329,7 +366,7 @@ export const shareTranscriptAction: Action = {
     if (grantee === null) return { success: false, text: "grantee is required when redactForAll is not set." }
     const mode: ShareMode = params.mode === "full" ? "FullShare" : "RedactedShare"
     const outcome = await runOutcome(
-      sharedTranscriptStore.share(transcriptId, requester, grantee, mode, piiTerms, sharedAudioRedactionPort),
+      store.share(transcriptId, requester, grantee, mode, piiTerms, audioPort),
     )
     if (!outcome.ok) {
       return { success: false, text: "Transcript share was refused by consent or role rules." }
@@ -344,36 +381,43 @@ export const shareTranscriptAction: Action = {
 }
 
 export const manageTranscriptPrivacyAction: Action = {
+  ...TRANSCRIPT_ACTION_DEFAULTS,
   name: "MANAGE_TRANSCRIPT_PRIVACY",
   description: "Record capture consent or update artifact sharing visibility for a transcript.",
   descriptionCompressed: "Manage transcript consent and visibility.",
-  toolSchemaStrict: true,
-  cacheStable: true,
   parameters: [
     {
       name: "consent",
       description: "One-time capture consent",
       schema: { type: "string", enum: ["ConsentGranted", "ConsentNotRequired", "ConsentDenied", "ConsentUnknown"] },
     },
-    { name: "transcriptId", description: "Transcript identifier", required: true, schema: { type: "string" } },
+    TRANSCRIPT_ID_PARAM,
     {
       name: "visibility",
       description: "Transcript artifact visibility",
       schema: { type: "string", enum: ["owner_private", "disabled", "restricted", "shared"] },
     },
   ],
-  validate: async () => true,
-  handler: async (_runtime, _message, _state, options): Promise<ActionResult> => {
+  handler: async (runtime, message, _state, options): Promise<ActionResult> => {
     const params = readParams(options)
     const transcriptId = nonEmptyString(params.transcriptId)
     if (transcriptId === null) return { success: false, text: "transcriptId is required." }
+    const store = getTranscriptPrivacyStore(runtime)
+    const existing = store.get(transcriptId)
+    if (existing === null) {
+      return { success: false, text: `Transcript ${transcriptId} not found.` }
+    }
+    const requester = await resolveRequester(runtime, message, existing)
+    if (requester === "OtherRequester") {
+      return { success: false, text: "Only the transcript owner or an admin may update transcript privacy." }
+    }
     if (
       params.consent === "ConsentGranted" ||
       params.consent === "ConsentNotRequired" ||
       params.consent === "ConsentDenied" ||
       params.consent === "ConsentUnknown"
     ) {
-      const outcome = await runOutcome(sharedTranscriptStore.recordConsent(transcriptId, params.consent))
+      const outcome = await runOutcome(store.recordConsent(transcriptId, params.consent))
       if (!outcome.ok) {
         return { success: false, text: "Capture consent could not be recorded." }
       }
@@ -390,7 +434,7 @@ export const manageTranscriptPrivacyAction: Action = {
       params.visibility === "shared"
     ) {
       const outcome = await runOutcome(
-        sharedTranscriptStore.updateArtifactSharing(transcriptId, { transcript: params.visibility }),
+        store.updateArtifactSharing(transcriptId, { transcript: params.visibility }),
       )
       if (!outcome.ok) {
         return { success: false, text: "Artifact visibility change requires matching share grants." }

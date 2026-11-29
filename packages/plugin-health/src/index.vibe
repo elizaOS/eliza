@@ -25,9 +25,17 @@ import {
   type HealthRoute,
   type HealthRouteInput,
   type HealthRouteReply,
+  type HealthRouteRequest,
+  type HealthRouteResponse,
 } from "./actions.vibe"
-import { HealthService } from "./store.vibe"
-import { HEALTH_PLUGIN_NAME } from "./types.vibe"
+import { HEALTH_DEFAULT_PACKS, type ActivitySignalSample, type CircadianInsight } from "./sleep.vibe"
+import { HealthService, resolveDefaultHealthDbPath } from "./store.vibe"
+import {
+  HEALTH_ANCHORS,
+  HEALTH_BUS_FAMILIES,
+  HEALTH_CONNECTOR_KINDS,
+  HEALTH_PLUGIN_NAME,
+} from "./types.vibe"
 
 export {
   healthAction,
@@ -37,6 +45,7 @@ export {
   healthProviderName,
   healthRoutes,
   healthServiceOf,
+  resolveDefaultHealthDbPath,
   runHealthAction,
   runScreenTimeAction,
   screenTimeAction,
@@ -44,6 +53,8 @@ export {
   type HealthRoute,
   type HealthRouteInput,
   type HealthRouteReply,
+  type HealthRouteRequest,
+  type HealthRouteResponse,
 }
 export {
   decryptTokenEnvelope,
@@ -69,6 +80,7 @@ export {
   type HealthProviderSpec,
   type NormalizedProviderPayload,
   type PendingOAuthSession,
+  type ProviderSyncRangeOptions,
   type StoredHealthConnectorToken,
 } from "./providers-registry.vibe"
 export {
@@ -157,7 +169,72 @@ export function screenSignalIsActive(signal: ScreenSignal) {
   return countsAsScreenUse(signal)
 }
 
-export type HealthPlugin = Plugin & { readonly routes: readonly HealthRoute[] }
+export interface HealthCircadianInsightContract {
+  readonly getInsight: (
+    ownerId: string,
+    signals: readonly ActivitySignalSample[],
+    nowMs?: number,
+    timezone?: string,
+    quietHours?: boolean,
+  ) => CircadianInsight | null
+}
+
+export interface HealthRuntimeRegistrationReport {
+  readonly connectorsRegistered: number
+  readonly anchorsRegistered: number
+  readonly busFamiliesRegistered: number
+  readonly defaultPacksRegistered: number
+  readonly circadianContractRegistered: boolean
+}
+
+export function registerHealthRuntimeContributions(runtime: IAgentRuntime): HealthRuntimeRegistrationReport {
+  const registryLike = (serviceName: string) =>
+    (typeof runtime.getService === "function" ? runtime.getService(serviceName) : null) as {
+      register?: (item: unknown) => void
+      registerAll?: (items: readonly unknown[]) => void
+    } | null
+  const registerItems = (serviceName: string, items: readonly unknown[]): number => {
+    const reg = registryLike(serviceName)
+    if (!reg) return 0
+    if (typeof reg.registerAll === "function") {
+      reg.registerAll(items)
+      return items.length
+    }
+    if (typeof reg.register === "function") {
+      for (const item of items) reg.register(item)
+      return items.length
+    }
+    return 0
+  }
+  const connectorsRegistered = registerItems("connector_registry", HEALTH_CONNECTOR_KINDS)
+  const anchorsRegistered = registerItems("anchor_registry", HEALTH_ANCHORS)
+  const busFamiliesRegistered = registerItems("activity_signal_bus", HEALTH_BUS_FAMILIES)
+  const defaultPacksRegistered = registerItems("default_pack_registry", HEALTH_DEFAULT_PACKS)
+  const circadianContract: HealthCircadianInsightContract = {
+    getInsight: (ownerId, signals, nowMs, timezone, quietHours) => {
+      const svc = healthServiceOf(runtime)
+      return svc ? svc.getCircadianInsight(ownerId, signals, nowMs, timezone, quietHours) : null
+    },
+  }
+  const circadianRegistry = registryLike("circadian_insight_registry")
+  let circadianContractRegistered = false
+  if (circadianRegistry && typeof circadianRegistry.register === "function") {
+    circadianRegistry.register(circadianContract)
+    circadianContractRegistered = true
+  }
+  return {
+    connectorsRegistered,
+    anchorsRegistered,
+    busFamiliesRegistered,
+    defaultPacksRegistered,
+    circadianContractRegistered,
+  }
+}
+
+export type HealthPlugin = Plugin & {
+  readonly routes: readonly HealthRoute[]
+  readonly dispose: (runtime?: IAgentRuntime) => Promise<void>
+}
 
 export function createHealthPlugin(): HealthPlugin {
   let startedRuntime: IAgentRuntime | undefined
@@ -174,9 +251,10 @@ export function createHealthPlugin(): HealthPlugin {
       if (runtime.contexts && typeof runtime.contexts.tryRegister === "function") {
         runtime.contexts.tryRegister(healthContext)
       }
+      registerHealthRuntimeContributions(runtime)
     },
-    dispose: async () => {
-      const svc = activeService()
+    dispose: async (runtime?: IAgentRuntime) => {
+      const svc = (runtime ? healthServiceOf(runtime) : undefined) ?? activeService()
       startedRuntime = undefined
       if (svc !== undefined) await svc.stop()
     },

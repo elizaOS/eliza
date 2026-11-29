@@ -49,8 +49,6 @@ module node {
   import { createHash } from "node:crypto"
   import { constants as fsConstants, createWriteStream, promises as fsp } from "node:fs"
   import path from "node:path"
-  import { Readable } from "node:stream"
-  import { pipeline } from "node:stream/promises"
   import { promisify } from "node:util"
   import { toWellFormedUnicode, truncateWellFormed } from "@elizaos/core"
   import { resolveStateDir } from "@elizaos/core-node"
@@ -201,6 +199,39 @@ module node {
     throw new Error(`SHA2-256SUMS missing entry for ${assetName}`)
   }
 
+  const MAX_RELEASE_METADATA_BYTES = 2 * 1024 * 1024
+  const MAX_YTDLP_BINARY_BYTES = 100 * 1024 * 1024
+  const METADATA_FETCH_TIMEOUT_MS = 30_000
+  const BINARY_DOWNLOAD_TIMEOUT_MS = 120_000
+
+  async function readBoundedText(response: Response, maxBytes: number, label: string): Promise<string> {
+    const declared = Number(response.headers.get("content-length") ?? "0")
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new Error(`${label} exceeds ${maxBytes} byte limit`)
+    }
+    if (!response.body) {
+      const text = await response.text()
+      if (Buffer.byteLength(text, "utf8") > maxBytes) throw new Error(`${label} exceeds ${maxBytes} byte limit`)
+      return text
+    }
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        throw new Error(`${label} exceeds ${maxBytes} byte limit`)
+      }
+      chunks.push(value)
+    }
+    const combined = Buffer.concat(chunks)
+    return combined.toString("utf8")
+  }
+
   async function downloadAndInstallAtomically(
     fetchImpl: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
     url: string,
@@ -210,16 +241,38 @@ module node {
   ): Promise<void> {
     await fsp.mkdir(binariesDir, { recursive: true })
     const tmpPath = `${destPath}.tmp.${process.pid}.${Date.now()}`
-    const response = await fetchImpl(url)
+    const response = await fetchImpl(url, { signal: AbortSignal.timeout(BINARY_DOWNLOAD_TIMEOUT_MS), redirect: "follow" })
     if (!response.ok || !response.body) throw new Error(`yt-dlp binary fetch failed: ${response.status} ${response.statusText}`)
-    const nodeStream = Readable.fromWeb(response.body as unknown as Parameters<typeof Readable.fromWeb>[0])
-    await pipeline(nodeStream, createWriteStream(tmpPath))
+    const declared = Number(response.headers.get("content-length") ?? "0")
+    if (Number.isFinite(declared) && declared > MAX_YTDLP_BINARY_BYTES) {
+      await response.body.cancel().catch(() => undefined)
+      throw new Error(`yt-dlp binary exceeds ${MAX_YTDLP_BINARY_BYTES} byte limit`)
+    }
+    const reader = response.body.getReader()
     const hash = createHash("sha256")
-    const fd = await fsp.open(tmpPath, "r")
+    const out = createWriteStream(tmpPath)
+    let total = 0
     try {
-      for await (const chunk of fd.createReadStream()) hash.update(chunk as Buffer)
-    } finally {
-      await fd.close()
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        total += value.byteLength
+        if (total > MAX_YTDLP_BINARY_BYTES) {
+          await reader.cancel().catch(() => undefined)
+          throw new Error(`yt-dlp binary exceeds ${MAX_YTDLP_BINARY_BYTES} byte limit`)
+        }
+        hash.update(value)
+        await new Promise<void>((resolve, reject) => {
+          out.write(value, (err) => (err ? reject(err) : resolve()))
+        })
+      }
+      await new Promise<void>((resolve, reject) => {
+        out.end((err?: Error | null) => (err ? reject(err) : resolve()))
+      })
+    } catch (err) {
+      out.destroy()
+      await fsp.unlink(tmpPath).catch(() => undefined)
+      throw err
     }
     const actualSha = hash.digest("hex")
     if (actualSha !== expectedSha) {
@@ -420,17 +473,24 @@ module node {
     }
 
     async downloadYtDlp(): Promise<YtDlpMeta> {
-      const releaseRes = await this.fetchImpl(this.releaseUrl, { headers: { Accept: "application/vnd.github+json" } })
+      const releaseRes = await this.fetchImpl(this.releaseUrl, {
+        headers: { Accept: "application/vnd.github+json" },
+        signal: AbortSignal.timeout(METADATA_FETCH_TIMEOUT_MS),
+      })
       if (!releaseRes.ok) throw new Error(`yt-dlp release fetch failed: ${releaseRes.status} ${releaseRes.statusText}`)
-      const release = (await releaseRes.json()) as GitHubRelease
+      const releaseText = await readBoundedText(releaseRes, MAX_RELEASE_METADATA_BYTES, "yt-dlp release metadata")
+      const release = JSON.parse(releaseText) as GitHubRelease
       const assetName = ytDlpAssetName()
       const asset = release.assets.find((candidate) => candidate.name === assetName)
       if (!asset) throw new Error(`yt-dlp release ${release.tag_name} has no asset named '${assetName}'`)
       const sumsAsset = release.assets.find((candidate) => candidate.name === "SHA2-256SUMS")
       if (!sumsAsset) throw new Error(`yt-dlp release ${release.tag_name} has no SHA2-256SUMS asset`)
-      const sumsRes = await this.fetchImpl(sumsAsset.browser_download_url)
+      const sumsRes = await this.fetchImpl(sumsAsset.browser_download_url, {
+        signal: AbortSignal.timeout(METADATA_FETCH_TIMEOUT_MS),
+      })
       if (!sumsRes.ok) throw new Error(`SHA2-256SUMS fetch failed: ${sumsRes.status} ${sumsRes.statusText}`)
-      const expectedSha = parseSha256Sums(await sumsRes.text(), assetName)
+      const sumsText = await readBoundedText(sumsRes, MAX_RELEASE_METADATA_BYTES, "yt-dlp SHA2-256SUMS")
+      const expectedSha = parseSha256Sums(sumsText, assetName)
       await downloadAndInstallAtomically(this.fetchImpl, asset.browser_download_url, this.binariesDir, this.cachedYtDlpPath, expectedSha)
       const meta: YtDlpMeta = { version: release.tag_name, sha256: expectedSha, assetName, downloadedAt: this.now(), lastUpdateAttemptedAt: this.now() }
       await this.writeMeta(meta)

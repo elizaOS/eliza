@@ -1,5 +1,15 @@
 // spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
-import { commandExists, fetchJsonOverHttp, getEnvValue, runNativeCommand } from "./platform-native.ts"
+import {
+  commandExists,
+  currentArch,
+  currentPlatform,
+  fetchJsonOverHttp,
+  getEnvValue,
+  runNativeCommand,
+  spawnManagedProcess,
+  statNativePath,
+  type ManagedProcessHandle,
+} from "./platform-native.vibe"
 import type { FileActionResult, ProcessInfo, ScreenRegion, TerminalActionResult, WindowInfo } from "./types.vibe"
 
 export type ScrollDirection = "up" | "down" | "left" | "right"
@@ -140,23 +150,24 @@ export class DockerBackend implements SandboxBackend {
 abstract class ManagedRpcSandboxBackend implements SandboxBackend {
   abstract readonly name: string
   protected readonly transport: RemoteGuestTransport
-  private running = false
+  protected proc: ManagedProcessHandle | undefined = undefined
 
   constructor(options: { readonly rpcUrl?: string; readonly transport?: RemoteGuestTransport } = {}) {
     this.transport = options.transport ?? new HttpGuestTransport(options.rpcUrl)
   }
 
-  async start(): Promise<void> {
-    this.running = true
-  }
+  abstract start(): Promise<void>
 
   async stop(): Promise<void> {
-    this.running = false
+    if (!this.proc) return
+    const active = this.proc
+    this.proc = undefined
+    await active.stop()
   }
 
   async invoke<TResult>(op: SandboxOp): Promise<TResult> {
-    if (!this.running) {
-      throw new SandboxBackendUnavailableError({ backend: this.name, reason: `${this.name} sandbox is not started` })
+    if (!this.proc || !this.proc.isRunning()) {
+      throw new SandboxBackendUnavailableError({ backend: this.name, reason: `${this.name} sandbox process is not running` })
     }
     const response = await this.transport.send<TResult>(sandboxOpToRpc(op))
     if (!response.ok) {
@@ -169,30 +180,79 @@ abstract class ManagedRpcSandboxBackend implements SandboxBackend {
 export interface QemuBackendOptions {
   readonly rpcUrl?: string
   readonly transport?: RemoteGuestTransport
+  readonly binary?: string
+  readonly imagePath?: string
+  readonly extraArgs?: readonly string[]
 }
 
 export class QEMUBackend extends ManagedRpcSandboxBackend {
   readonly name = "qemu"
+  private readonly binary: string
+  private readonly imagePath: string
+  private readonly extraArgs: readonly string[]
 
   constructor(options: QemuBackendOptions = {}) {
     super(options)
+    this.binary = options.binary ?? (currentArch() === "arm64" ? "qemu-system-aarch64" : "qemu-system-x86_64")
+    this.imagePath = (options.imagePath ?? getEnvValue("COMPUTERUSE_QEMU_IMAGE") ?? "").trim()
+    this.extraArgs = options.extraArgs ?? ["-nographic", "-m", "2048"]
+  }
+
+  async start(): Promise<void> {
+    if (this.proc?.isRunning()) return
+    if (!commandExists(this.binary)) {
+      throw new SandboxBackendUnavailableError({ backend: "qemu", reason: `${this.binary} binary is not available on PATH` })
+    }
+    if (!this.imagePath) {
+      throw new SandboxBackendUnavailableError({ backend: "qemu", reason: "QEMU disk image path is required (imagePath or COMPUTERUSE_QEMU_IMAGE)" })
+    }
+    const stat = await statNativePath(this.imagePath)
+    if (!stat.exists || stat.isDirectory) {
+      throw new SandboxBackendUnavailableError({ backend: "qemu", reason: `QEMU disk image not found: ${this.imagePath}` })
+    }
+    try {
+      this.proc = await spawnManagedProcess(this.binary, [...this.extraArgs, "-drive", `file=${this.imagePath},format=qcow2`])
+    } catch (err) {
+      throw new SandboxBackendUnavailableError({ backend: "qemu", reason: err instanceof Error ? err.message : String(err) })
+    }
   }
 }
 
 export interface WsbBackendOptions {
   readonly rpcUrl?: string
   readonly transport?: RemoteGuestTransport
+  readonly configPath?: string
 }
 
 export function isWindowsSandboxAvailable(): boolean {
-  return commandExists("WindowsSandbox.exe")
+  return currentPlatform() === "win32" && commandExists("WindowsSandbox.exe")
 }
 
 export class WSBBackend extends ManagedRpcSandboxBackend {
   readonly name = "wsb"
+  private readonly configPath: string
 
   constructor(options: WsbBackendOptions = {}) {
     super(options)
+    this.configPath = (options.configPath ?? getEnvValue("COMPUTERUSE_WSB_CONFIG") ?? "").trim()
+  }
+
+  async start(): Promise<void> {
+    if (this.proc?.isRunning()) return
+    if (!isWindowsSandboxAvailable()) {
+      throw new SandboxBackendUnavailableError({ backend: "wsb", reason: "WindowsSandbox.exe is unavailable on this platform" })
+    }
+    if (this.configPath) {
+      const stat = await statNativePath(this.configPath)
+      if (!stat.exists || stat.isDirectory) {
+        throw new SandboxBackendUnavailableError({ backend: "wsb", reason: `Windows Sandbox config not found: ${this.configPath}` })
+      }
+    }
+    try {
+      this.proc = await spawnManagedProcess("WindowsSandbox.exe", this.configPath ? [this.configPath] : [])
+    } catch (err) {
+      throw new SandboxBackendUnavailableError({ backend: "wsb", reason: err instanceof Error ? err.message : String(err) })
+    }
   }
 }
 

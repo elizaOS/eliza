@@ -6,34 +6,77 @@ export type * from "./definitions/surface.ts"
 
 module capacitor {
   import { CapacitorException, ExceptionCode, registerPlugin, WebPlugin } from "@capacitor/core"
-  import type { ElizaSurfaceManagerPlugin } from "./definitions/surface.ts"
+  import type {
+    BrowserDockState,
+    CreateSurfaceOptions,
+    ElizaSurfaceManagerPlugin,
+    NativePageRead,
+    NavigateOptions,
+    PresentSurfaceOptions,
+    ReconcileOwnerOptions,
+    SetBoundsOptions,
+    SetOcclusionRectsOptions,
+    SitePermissionAnswer,
+    SurfaceIdOptions,
+    SurfaceOwnerOptions,
+    SurfaceState,
+    SurfaceStateList,
+  } from "./definitions/surface.ts"
 
   const UNAVAILABLE = "ElizaSurfaceManager is a native-only plugin: a web host has no native child web surface."
   const registered = new Map<string, ElizaSurfaceManagerPlugin>()
 
-  /** @throws {never} */
-  function webSurface(): ElizaSurfaceManagerPlugin {
-    const web = new WebPlugin()
-    const refuse = () => Promise.reject(new CapacitorException(UNAVAILABLE, ExceptionCode.Unavailable))
-    return new Proxy(web, {
-      get: (target, key) => {
-        if (key === "then") return undefined
-        if (key === "addListener") return target.addListener.bind(target)
-        if (key === "removeAllListeners") return target.removeAllListeners.bind(target)
-        return refuse
-      },
-    }) as unknown as ElizaSurfaceManagerPlugin
+  export class BrowserSurfaceWeb extends WebPlugin implements ElizaSurfaceManagerPlugin {
+    private refuse<T>(): Promise<T> {
+      return Promise.reject(new CapacitorException(UNAVAILABLE, ExceptionCode.Unavailable))
+    }
+
+    getBrowserHelperEntryState() { return this.refuse<{ permissionGranted: boolean; visible: boolean; fullScreen: boolean }>() }
+    requestBrowserHelperEntryPermission() { return this.refuse<{ status: "dispatched" }>() }
+    hideBrowserDockWithEntry(_options: { label: string; description: string }) { return this.refuse<{ status: "requested" }>() }
+    restoreBrowserDockFromEntry() { return this.refuse<{ status: "requested" }>() }
+    setBrowserDockVisible(_options: { visible: boolean }) { return this.refuse<{ status: "requested" }>() }
+    openDockedBrowser(_options: { url: string; panelWidthDp?: number }) { return this.refuse<{ packageName: "org.chromium.chrome" | "ai.elizaos.chromium"; status: "dispatched" }>() }
+    getBrowserDockState() { return this.refuse<BrowserDockState>() }
+    presentBrowser() { return this.refuse<{ packageName: "org.chromium.chrome" | "ai.elizaos.chromium" }>() }
+    openBrowser(_options: { url: string }) { return this.refuse<{ packageName: "org.chromium.chrome" | "ai.elizaos.chromium"; engine: "chromium"; surface: "custom-tab" }>() }
+    createSurface(_options: CreateSurfaceOptions) { return this.refuse<void>() }
+    setBounds(_options: SetBoundsOptions) { return this.refuse<void>() }
+    setOcclusionRects(_options: SetOcclusionRectsOptions) { return this.refuse<void>() }
+    navigate(_options: NavigateOptions) { return this.refuse<void>() }
+    reloadSurface(_options: SurfaceIdOptions) { return this.refuse<void>() }
+    stopLoading(_options: SurfaceIdOptions) { return this.refuse<void>() }
+    goBack(_options: SurfaceIdOptions) { return this.refuse<void>() }
+    goForward(_options: SurfaceIdOptions) { return this.refuse<void>() }
+    answerDialog(_options: SurfaceIdOptions & { dialogId: string; accept: boolean; text?: string }) { return this.refuse<void>() }
+    answerFileChooser(_options: SurfaceIdOptions & { requestId: string; open: boolean }) { return this.refuse<void>() }
+    answerSitePermission(_options: SurfaceIdOptions & { requestId: string; grant: boolean }) { return this.refuse<SitePermissionAnswer>() }
+    saveDownload(_options: SurfaceIdOptions & { requestId: string }) { return this.refuse<void>() }
+    openIdentityProvider(_options: SurfaceIdOptions & { requestId: string }) { return this.refuse<{ status: "dispatched" }>() }
+    openExternalLink(_options: SurfaceIdOptions & { url: string }) { return this.refuse<{ status: "dispatched" }>() }
+    purgeProfiles(_options: SurfaceOwnerOptions & ({ profileKey: string; idleMs?: never; all?: never } | { idleMs: number; profileKey?: never; all?: never } | { all: true; profileKey?: never; idleMs?: never })) { return this.refuse<{ purged: number; clean?: boolean }>() }
+    observeHistory(_options: SurfaceIdOptions) { return this.refuse<{ destinations: Array<{ reference: string; direction: "back" | "forward"; url: string; title: string }> }>() }
+    navigateHistory(_options: SurfaceIdOptions & { reference: string }) { return this.refuse<{ documentId: string; frameScope: "main"; result: { dispatched: true; requiresReadback: true } }>() }
+    controlPage(_options: Parameters<ElizaSurfaceManagerPlugin["controlPage"]>[0]) { return this.refuse<{ documentId: string; frameScope: "main"; result: Record<string, unknown> }>() }
+    readPage(_options: SurfaceIdOptions & { selector?: string }) { return this.refuse<NativePageRead>() }
+    presentSurface(_options: PresentSurfaceOptions) { return this.refuse<void>() }
+    pauseSurface(_options: SurfaceIdOptions) { return this.refuse<void>() }
+    resumeSurface(_options: SurfaceIdOptions) { return this.refuse<void>() }
+    destroySurface(_options: SurfaceIdOptions) { return this.refuse<void>() }
+    getSurfaceState(_options: SurfaceIdOptions) { return this.refuse<SurfaceState>() }
+    listSurfaceStates(_options: SurfaceOwnerOptions) { return this.refuse<SurfaceStateList>() }
+    reconcileOwner(_options: ReconcileOwnerOptions) { return this.refuse<void>() }
   }
 
   /** @throws {never} */
   export function surfacePlugin(name = "ElizaSurfaceManager"): ElizaSurfaceManagerPlugin {
-    const plugin = registered.get(name) ?? registerPlugin<ElizaSurfaceManagerPlugin>(name, { web: webSurface })
+    const plugin = registered.get(name) ?? registerPlugin<ElizaSurfaceManagerPlugin>(name, { web: () => new BrowserSurfaceWeb() })
     registered.set(name, plugin)
     return plugin
   }
 }
-import { surfacePlugin } from capacitor
-export { surfacePlugin }
+import { BrowserSurfaceWeb, surfacePlugin } from capacitor
+export { BrowserSurfaceWeb, surfacePlugin }
 
 export type SurfaceNotice =
   | { readonly kind: "navigation-changed"; readonly event: NavigationChangedEvent }
