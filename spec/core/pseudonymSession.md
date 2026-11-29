@@ -1,6 +1,6 @@
 # Per-turn pseudonym namespace
 
-Per-turn pseudonyms of `security/pii-pseudonymizer.ts`: exact real-value and surrogate maps, normalized collision sets, retired surrogates, the learned corpus and lazily rebuilt replacers. Inputs are canonical case-folded strings. Corpus substrings are the complete substring closure of the accumulated lowercased source. The shell supplies the span decomposition, which splits out every current or retired surrogate and classifies the rest as punctuation/whitespace or real text, and candidate generation, whose output must satisfy the collision guard.
+Per-turn pseudonyms of `packages/core/src/security/pii-pseudonymizer.vibe`: exact real-value and surrogate maps, normalized collision sets, retired surrogates, the learned corpus and lazily rebuilt replacers. Inputs are canonical case-folded strings. Corpus substrings are the complete substring closure of the accumulated lowercased source. The shell supplies the span decomposition, which splits out every current or retired surrogate and classifies the rest as punctuation/whitespace or real text, and candidate generation, whose output must satisfy the collision guard.
 
 ## Story: Keep substitutions reversible across repeated model calls
 
