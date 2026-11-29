@@ -853,6 +853,17 @@ it('Wire strict gating inspects objects nested in combinator and definition subs
   assert.strictEqual(isWireStrictSchema(wrap({ if: unclosedObject, then: closedObject })), false)
   assert.strictEqual(isWireStrictSchema(wrap({ type: "array", items: { anyOf: [unclosedObject] } })), false)
 
+  const sharedDag = { type: "object", additionalProperties: false, properties: { x: closedObject, y: closedObject }, required: ["x", "y"] }
+  assert.strictEqual(isWireStrictSchema(sharedDag), true)
+
+  const cyclic: Record<string, unknown> = { type: "object", additionalProperties: false, properties: {}, required: ["self"] }
+  cyclic.properties = { self: cyclic }
+  assert.strictEqual(isWireStrictSchema(cyclic), false)
+
+  const cyclicCombinator: Record<string, unknown> = { type: "object", additionalProperties: false, properties: { a: { type: "string" } }, required: ["a"] }
+  cyclicCombinator.anyOf = [cyclicCombinator]
+  assert.strictEqual(isWireStrictSchema(cyclicCombinator), false)
+
   const srv = await startOpenAiTestServer((req, res) => {
     res.writeHead(200, { "content-type": "application/json" })
     res.end(JSON.stringify({
