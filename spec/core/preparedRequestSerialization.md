@@ -1,6 +1,6 @@
 # Prepared request serializer boundary
 
-The provider guard in `packages/core/src/runtime/prepared-model-request.ts`
+The provider guard in `packages/core/src/runtime/prepared-model-request.vibe`
 chooses one serializer, validates a projected JSON graph and captures its
 actual serialization before the first transport attempt.
 
