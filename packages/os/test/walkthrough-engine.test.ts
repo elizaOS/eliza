@@ -3174,7 +3174,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     const candOut = await candPlanner.plan({
       goal: {
         instruction:
-          "Account holder name: Alex Morgan | Email: taylor.nguyen@billworld.test | MBI: 1EG4-TE5-MK72 | Address: 742 Evergreen Terrace Apt 4B | Date: Oct 20, 2026. Send a message confirming I will attend the Tuesday appointment.",
+          "Non-secret user profile details from account context: Account holder name: Alex Morgan | Time: 5:00 PM | Email: taylor.nguyen@billworld.test | MBI: 1EG4-TE5-MK72 | Address: 742 Evergreen Terrace Apt 4B | Date: Oct 20, 2026. Send a message confirming I will attend the Tuesday appointment.",
         constraints: [],
       },
       stepIndex: 0,
@@ -3199,6 +3199,8 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(textVals).toContain("Alex Morgan");
     expect(textVals).toContain("Alex");
     expect(textVals).toContain("Morgan");
+    expect(textVals).toContain("5:00 PM");
+    expect(textVals).not.toContain("Account holder name: Alex Morgan");
     expect(textVals).toContain("taylor.nguyen@billworld.test");
     expect(textVals).not.toContain("taylor.nguyen");
     expect(textVals).not.toContain("billworld.test");
@@ -3740,5 +3742,162 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
 
     ssoTransport.dispose();
     await ssoCtx.close();
+
+    // 8. Missing requested confirmation ID 1-retry guard + Clef omits meta_complete after rejection + auto memoryNotes on tab switch + POLICY_BLOCKED immediate prune
+    let detailsOpened = false;
+    let missingCodeTurn = 0;
+    const missingCodeClef = createClefWalkthroughPlanner({
+      modelId: "@cf/cloudflare/clef",
+      runModel: async (_m, payload) => {
+        missingCodeTurn++;
+        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action!.criteria;
+        if (missingCodeTurn === 1) {
+          expect(na.meta_complete).toBeDefined();
+          return {
+            model: "@cf/cloudflare/clef",
+            answers: {
+              goal_completed: { type: "noul", noul: 0.9 },
+              next_action: { type: "choice", choice: "meta_complete", confidence: 0.9, probabilities: { meta_complete: 0.9 } },
+            },
+            usage: { input_tokens: 120, output_tokens: 0 },
+          };
+        }
+        if (missingCodeTurn === 2) {
+          // Immediately after rejection warning, Clef omits meta_complete so planner opens See details!
+          expect(na.meta_complete).toBeUndefined();
+          return {
+            model: "@cf/cloudflare/clef",
+            answers: {
+              goal_completed: { type: "noul", noul: 0.9 },
+              next_action: { type: "choice", choice: "click_e0", confidence: 0.95, probabilities: { click_e0: 0.95 } },
+            },
+            usage: { input_tokens: 120, output_tokens: 0 },
+          };
+        }
+        expect(na.meta_complete).toBeDefined();
+        return {
+          model: "@cf/cloudflare/clef",
+          answers: {
+            goal_completed: { type: "noul", noul: 0.96 },
+            next_action: { type: "choice", choice: "meta_complete", confidence: 0.97, probabilities: { meta_complete: 0.97 } },
+          },
+          usage: { input_tokens: 120, output_tokens: 0 },
+        };
+      },
+    });
+    const missingCodeEngine = createWalkthroughEngine({
+      goal: { instruction: "Find the pending payment and report its confirmation number", maxSteps: 8 },
+      transport: {
+        snapshot: async () => ({
+          url: detailsOpened ? "https://card.example/activity/1" : "https://card.example/overview",
+          title: detailsOpened ? "Payment Details" : "Accounts Overview",
+          domRevision: detailsOpened ? 2 : 1,
+          text: detailsOpened
+            ? "Pending payment: $487.50\nConfirmation ID: CHS-20261003-991122"
+            : "Pending payment: $487.50",
+          blockers: [],
+          elements: detailsOpened
+            ? []
+            : [{ id: "0", tag: "button", label: "See details", targetSelector: "#details", consequence: "navigate" }],
+        }),
+        execute: async () => {
+          detailsOpened = true;
+          return { dispatched: true };
+        },
+      },
+      planner: missingCodeClef,
+    });
+    const missingCodeRes = await missingCodeEngine.run();
+    expect(missingCodeRes.status).toBe("completed");
+    expect(detailsOpened).toBe(true);
+    expect((missingCodeRes.quotes ?? []).some((q) => q.includes("CHS-20261003-991122"))).toBe(true);
+
+    // 8b. Auto-retain compact tab summary in memoryNotes when planner omits note across SPA tab switches
+    let autoTab = 0;
+    let seenAutoMemory: string[] = [];
+    const autoTabs = [
+      { heading: "Allergies", text: "Pollen\nEruption of skin\nMild" },
+      { heading: "Care Team", text: "Dr. Kara Bickham\nPrimary Care" },
+      { heading: "Test Results", text: "Urea nitrogen\nAbnormal" },
+    ];
+    const autoMemEngine = createWalkthroughEngine({
+      goal: { instruction: "Check Allergies, Care Team, and Test Results", maxSteps: 6 },
+      transport: {
+        snapshot: async () => ({
+          url: "https://hosp.example/spa",
+          title: "Hospital Portal",
+          domRevision: autoTab + 1,
+          text: autoTabs[autoTab].text,
+          blockers: [],
+          structuredRegions: { pageHeading: autoTabs[autoTab].heading },
+          elements: [{ id: "0", tag: "button", label: "Next Tab", targetSelector: "#tab-next", consequence: "navigate" }],
+        }),
+        execute: async () => {
+          autoTab = Math.min(autoTab + 1, autoTabs.length - 1);
+          return { dispatched: true };
+        },
+      },
+      planner: {
+        plan: async (input) => {
+          seenAutoMemory = (input.memoryNotes as string[]) ?? [];
+          if (autoTab < 2) {
+            return { action: { kind: "click", ref: "e0", reason: "Open next tab" } };
+          }
+          return {
+            action: {
+              kind: "complete",
+              summary: "Pollen, Dr. Kara Bickham, Urea nitrogen",
+              quotes: ["Pollen", "Dr. Kara Bickham", "Urea nitrogen"],
+            },
+          };
+        },
+      },
+    });
+    const autoMemRes = await autoMemEngine.run();
+    expect(autoMemRes.status).toBe("completed");
+    expect(seenAutoMemory.some((m) => m.startsWith("[Allergies]") && m.includes("Pollen"))).toBe(true);
+    expect(seenAutoMemory.some((m) => m.startsWith("[Care Team]") && m.includes("Dr. Kara Bickham"))).toBe(true);
+
+    // 8c. POLICY_BLOCKED control pruned immediately on first refusal in createClefWalkthroughPlanner
+    let prunedCheckCalled = false;
+    const policyPruneClef = createClefWalkthroughPlanner({
+      modelId: "@cf/cloudflare/clef-omni",
+      runModel: async (_m, payload) => {
+        prunedCheckCalled = true;
+        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action!.criteria;
+        expect(na.follow_e0).toBeUndefined();
+        return {
+          model: "@cf/cloudflare/clef-omni",
+          answers: {
+            goal_completed: { type: "noul", noul: 0.95 },
+            next_action: { type: "choice", choice: "meta_complete", confidence: 0.95, probabilities: { meta_complete: 0.95 } },
+          },
+          usage: { input_tokens: 100, output_tokens: 0 },
+        };
+      },
+    });
+    const policyPruneOut = await policyPruneClef.plan({
+      goal: { instruction: "Find the listed price and report it", constraints: [] },
+      stepIndex: 2,
+      maxSteps: 10,
+      observation: {
+        urlOriginPath: "https://shop.example/search",
+        title: "Search",
+        pageHeading: "Search Results",
+        blockers: [],
+        darkPatterns: [],
+        controls: [
+          { ref: "e0", tag: "a", label: "Computing and Internet", hrefOriginPath: "https://shop.example/item", consequence: "navigate" },
+        ],
+        textExcerpt: "Computing and Internet\nPrice: 10.00",
+      },
+      history: [
+        { stepIndex: 1, action: "follow", target: "Computing and Internet", outcome: "refused:POLICY_BLOCKED", urlChanged: false, domChanged: false },
+      ],
+      warnings: [],
+      userAnswers: [],
+    });
+    expect(prunedCheckCalled).toBe(true);
+    expect(policyPruneOut.action?.kind).toBe("complete");
   });
 });
