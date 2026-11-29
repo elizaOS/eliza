@@ -1043,3 +1043,47 @@ it.effect('A batch READ records as read only the files whose content it showed a
     }),
   )
 })
+
+it.effect('Nested shell option operands and git global value flags cannot bypass forbidden or destructive command policy (spec/codingTools/shellSession.md, "Destructive commands require a bound, unexpired, single-use confirmation challenge"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy")', effect () => {
+  const forbiddenNested = [
+    "sh -c -- 'rm -rf /'",
+    "sh -c -e 'rm -rf /'",
+    "bash -c -o errexit 'rm -rf /'",
+    "sh -c -o errexit -- 'rm -rf /'",
+    "su --command 'rm -rf /' root",
+    "su --command='rm -rf /' root",
+    "fish --command='rm -rf /'",
+  ]
+  const destructiveForms = [
+    "sh -c -- 'rm -rf /tmp/work'",
+    "bash -c -e 'rm -rf /tmp/work'",
+    "bash -c -o errexit 'rm -rf /tmp/work'",
+    "ash -c 'rm -rf /tmp/work'",
+    "mksh -c 'rm -rf /tmp/work'",
+    "fish -c 'rm -rf /tmp/work'",
+    "su --command 'rm -rf /tmp/work' root",
+    "git --git-dir /tmp/repo reset --hard",
+    "git --work-tree /tmp/repo clean -fd",
+    "git --namespace ns push --force origin main",
+    "git --config-env user.name=NAME reset --hard",
+  ]
+  const safeForms = [
+    "bash ./script.sh -c 'rm -rf /'",
+    "git --git-dir /tmp/repo status",
+    "git --work-tree /tmp/repo log -n 1",
+  ]
+  try check(() => {
+    assert.deepEqual(
+      forbiddenNested.map((cmd) => isForbiddenCommand(cmd) !== undefined),
+      forbiddenNested.map(() => true),
+    )
+    assert.deepEqual(
+      destructiveForms.map((cmd) => classifyDestructiveCommand(cmd).destructive),
+      destructiveForms.map(() => true),
+    )
+    assert.deepEqual(
+      safeForms.map((cmd) => [isForbiddenCommand(cmd) === undefined, classifyDestructiveCommand(cmd).destructive]),
+      safeForms.map(() => [true, false]),
+    )
+  })
+})
