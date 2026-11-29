@@ -25,7 +25,7 @@ Samples from any number of chunks are written in order with no second
 float buffer. A sample is clamped to full scale; a negative one scales by
 32,768 and a positive one by 32,767, rounded to the nearest whole value; a
 sample that is not a finite number is silence. The sample rate is a whole
-number from 8,000 to 48,000.
+number from 8,000 to 48,000. Bytes given to the encoder must hold a whole number of samples: an odd total byte length refuses with `WavBytesRefused`.
 
 ```quint
 type SampleValue = FiniteSample({ micro: int }) | NonFiniteSample
@@ -33,6 +33,7 @@ pure val fullScale = 1000000
 pure val wavHeaderBytes = 44
 pure def wavRateAccepted(rate: int): bool = rate >= 8000 and rate <= 48000
 pure def wavByteLength(sampleCount: int): int = wavHeaderBytes + 2 * sampleCount
+pure def wavBytesAccepted(totalBytes: int): bool = totalBytes % 2 == 0
 pure def floorRatio(n: int, d: int): int = if (d <= 0) 0 else if (n >= 0 or n % d == 0) n / d else n / d - 1
 pure def pcm16OfMicro(micro: int): int = {
   val c = if (micro > fullScale) fullScale else if (micro < -fullScale) -fullScale else micro
@@ -43,6 +44,7 @@ pure val microValues = Set(-2000000, -1000000, -999999, -500000, -15, -1, 0, 1, 
 pure def lawPcm16StaysInRange(micro: int): bool = pcm16OfMicro(micro) >= -32768 and pcm16OfMicro(micro) <= 32767
 pure def lawPcm16KeepsTheSign(micro: int): bool = (micro > 0 implies pcm16OfMicro(micro) >= 0) and (micro < 0 implies pcm16OfMicro(micro) <= 0)
 pure def lawFullScaleReachesTheLimits(micro: int): bool = (micro >= fullScale implies pcm16OfMicro(micro) == 32767) and (micro <= -fullScale implies pcm16OfMicro(micro) == -32768)
+pure def lawAcceptedBytesHoldWholeSamples(totalBytes: int): bool = wavBytesAccepted(totalBytes) implies (totalBytes / 2) * 2 == totalBytes
 ```
 
 ### The capture keeps a bounded prefix in arrival order while the meter keeps counting
