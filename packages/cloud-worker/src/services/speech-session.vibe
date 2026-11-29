@@ -285,7 +285,7 @@ export effect function admitWindow(id: string, window: number): WindowAdmission!
   return try admissionOf(store.transaction((tx) => admitIn(tx, id, window, rates)))
 }
 
-export effect function openFirstWindow(id: string): WindowAdmission!SessionFailure!(Store | Deployment) {
+effect function openFirstWindow(id: string): WindowAdmission!SessionFailure!(Store | Deployment) {
   const store = try Store
   const rates = try speechRates()
   return try admissionOf(store.transaction(effect (tx: Tx) => {
