@@ -116,6 +116,15 @@ export function redactSensitiveText(input, extraSecrets = []) {
   );
   // US SSN format NNN-NN-NNNN
   out = out.replace(/\b\d{3}-\d{2}-\d{4}\b/g, "[redacted-ssn]");
+  // CMS Medicare Beneficiary Identifier (11-char MBI format, hyphenated or compact)
+  out = out.replace(
+    /\b[1-9][AC-HJKMNP-RT-Y][0-9AC-HJKMNP-RT-Y]\d-?[AC-HJKMNP-RT-Y][0-9AC-HJKMNP-RT-Y]\d-?[AC-HJKMNP-RT-Y]{2}\d{2}\b/gi,
+    "[redacted-gov-id]",
+  );
+  out = out.replace(
+    /(?<=\b(?:medicare(?:\s+beneficiary)?\s+(?:id|number)|mbi)\s*(?:is\s+|[:=#]\s*))(?:[A-Z0-9]{4}-?[A-Z0-9]{3}-?[A-Z0-9]{4})\b/gi,
+    "[redacted-gov-id]",
+  );
   // Luhn-valid 13-19 digit payment card numbers (with optional spaces or hyphens),
   // excluding alphanumeric/hyphen-prefixed reference/confirmation IDs (e.g. CHS-20261003-831633).
   out = out.replace(
