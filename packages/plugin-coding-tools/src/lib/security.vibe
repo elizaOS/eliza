@@ -621,6 +621,7 @@ function nestedShellScripts(tokens: readonly string[]): string[] {
         } else if (ch === "O" && !inlineO) {
           extraArgs += 1
         } else if (head === "mksh" && arg.startsWith("-") && ch === "T") {
+          if (j + 1 < flags.length) break
           extraArgs += 1
         } else if (arg.startsWith("-") && ch === "c") {
           sawC = true
