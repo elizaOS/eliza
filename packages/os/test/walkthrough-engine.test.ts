@@ -1,13 +1,19 @@
 // spec/os/browser/pageCommands.md, "Story: Run a website task step only on the page it was planned for"; spec/os/browser/surface/commands.md, "Reading needs the shown, loaded page, and a paused page is never driven or observed"
 import { readFileSync } from "node:fs";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser, type CDPSession, type Page } from "playwright";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   classifyActionConsequence,
   COMMIT_CONTROL,
   dismissBlockerCommand,
   pageCommand,
+  type PageCommandHost,
 } from "../browser/src/page-command.mjs";
+import {
+  pageGuidance,
+  walkthroughGuidanceHud,
+  type PageGuidanceHost,
+} from "../browser/src/page-guidance.mjs";
 import {
   classifyElementConsequence,
   createClefDecisionRouter,
@@ -30,12 +36,15 @@ import {
 const portal = "https://secure.portal.example";
 const paySub = "https://pay.portal.example";
 const untrusted = "https://evil.example";
+const embedHost = "https://host.app.example";
 
 const readPageSource = readFileSync(
   new URL("../android/browser-surface/resources/read-page.js", import.meta.url),
   "utf8",
 );
 const pageCommandSource = pageCommand.toString();
+const pageGuidanceSource = pageGuidance.toString();
+const walkthroughGuidanceHudSource = walkthroughGuidanceHud.toString();
 
 let browser: Browser | undefined;
 let page: Page;
@@ -317,6 +326,78 @@ const fixtures: Record<string, string> = {
         location.hash = "#confirmed";
       });
     </script>
+  </body></html>`,
+
+  [`${embedHost}/embed-host`]: `<!doctype html><html lang="en"><body>
+    <main>
+      <h1>Grace Desktop Host</h1>
+      <iframe id="child-frame" name="child-frame" src="${portal}/embedded-root" style="width:1000px;height:640px;border:0"></iframe>
+    </main>
+  </body></html>`,
+
+  [`${portal}/embedded-root`]: `<!doctype html><html lang="en"><body>
+    <main>
+      <h1>Embedded Billing Portal</h1>
+      <form id="embed-form">
+        <label for="embed-note">Payment memo</label>
+        <input id="embed-note" type="text">
+        <button type="button" id="embed-stage-btn" onclick="document.getElementById('embed-status').textContent='Staged:' + document.getElementById('embed-note').value">Continue</button>
+      </form>
+      <p id="embed-status">Idle</p>
+      <iframe id="grandchild-frame" name="grandchild-frame" src="${paySub}/embedded-grandchild" style="width:480px;height:200px;border:1px solid #ccc"></iframe>
+    </main>
+  </body></html>`,
+
+  [`${paySub}/embedded-grandchild`]: `<!doctype html><html lang="en"><body>
+    <main>
+      <h1>Nested Grandchild Frame</h1>
+      <label for="gc-input">Grandchild note</label>
+      <input id="gc-input" type="text">
+      <button type="button" id="gc-btn" onclick="document.getElementById('gc-status').textContent='Clicked'">Grandchild continue</button>
+      <p id="gc-status">Untouched</p>
+    </main>
+  </body></html>`,
+
+  [`${embedHost}/embed-statement-host`]: `<!doctype html><html lang="en"><body>
+    <main>
+      <h1>Grace Statement Host</h1>
+      <iframe id="statement-child" name="statement-child" src="${portal}/embedded-statement" style="width:1000px;height:600px;border:0"></iframe>
+    </main>
+  </body></html>`,
+
+  [`${portal}/embedded-statement`]: `<!doctype html><html lang="en"><body>
+    <main>
+      <h1>Monthly Statement</h1>
+      <section aria-label="Account summary">
+        <h2>Rewards Card</h2>
+        <p>Statement balance: $482.15</p>
+        <p>Due date: Nov 30, 2026</p>
+      </section>
+    </main>
+  </body></html>`,
+
+  [`${embedHost}/embed-statement-grandchild-host`]: `<!doctype html><html lang="en"><body>
+    <main>
+      <h1>Grace Nested Statement Host</h1>
+      <iframe id="stmt-parent" name="stmt-parent" src="${portal}/embedded-statement-parent" style="width:1000px;height:600px;border:0"></iframe>
+    </main>
+  </body></html>`,
+
+  [`${portal}/embedded-statement-parent`]: `<!doctype html><html lang="en"><body>
+    <main>
+      <h1>Wrapper Frame</h1>
+      <iframe id="stmt-grandchild" name="stmt-grandchild" src="${paySub}/embedded-statement-grandchild" style="width:800px;height:400px;border:0"></iframe>
+    </main>
+  </body></html>`,
+
+  [`${paySub}/embedded-statement-grandchild`]: `<!doctype html><html lang="en"><body>
+    <main>
+      <h1>Grandchild Statement</h1>
+      <section aria-label="Nested summary">
+        <h2>Nested Account</h2>
+        <p>Statement balance: $99.00</p>
+      </section>
+    </main>
   </body></html>`,
 };
 
@@ -4439,5 +4520,612 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(twoStepDlRes.status).toBe("completed");
     expect(policyExpanded).toBe(true);
     expect(twoStepDlCount).toBe(1);
+  });
+});
+
+interface CdpFrameTreeNode {
+  readonly frame: {
+    readonly id: string;
+    readonly name?: string;
+    readonly url: string;
+  };
+  readonly childFrames?: readonly CdpFrameTreeNode[];
+}
+
+const findCdpFrameIdByName = (
+  node: CdpFrameTreeNode,
+  name: string,
+): string | null => {
+  if (node.frame.name === name) return node.frame.id;
+  for (const child of node.childFrames ?? []) {
+    const match = findCdpFrameIdByName(child, name);
+    if (match) return match;
+  }
+  return null;
+};
+
+const evalInIsolatedWorld = async <T = unknown>(
+  cdp: CDPSession,
+  contextId: number,
+  expression: string,
+): Promise<T> => {
+  const evaluated = (await cdp.send("Runtime.evaluate", {
+    contextId,
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+  })) as {
+    readonly result?: { readonly value?: T };
+    readonly exceptionDetails?: {
+      readonly text?: string;
+      readonly exception?: { readonly description?: string };
+    };
+  };
+  if (evaluated.exceptionDetails) {
+    throw new Error(
+      evaluated.exceptionDetails.exception?.description ??
+        evaluated.exceptionDetails.text ??
+        "Isolated world evaluation failed",
+    );
+  }
+  return evaluated.result?.value as T;
+};
+
+describe('Host-only embeddedRoot opt-in for direct child cross-origin iframes (spec/os/browser/pageCommands.md, "The peer takes only the fixed page commands, and a request needs a live binding and its scope")', () => {
+  it("allows direct child cross-origin iframe in CDP isolated world with { embeddedRoot: true }, denies when omitted or in grandchild, and leaks zero __eliza* globals", async () => {
+    const p = await ensureBrowser();
+    const embeddedHost: PageCommandHost & PageGuidanceHost = {
+      embeddedRoot: true,
+    };
+    const cdp = await p.context().newCDPSession(p);
+    try {
+      await p.goto(`${embedHost}/embed-host`, { waitUntil: "networkidle" });
+
+      const { frameTree } = (await cdp.send("Page.getFrameTree")) as {
+        readonly frameTree: CdpFrameTreeNode;
+      };
+      const childFrameId = findCdpFrameIdByName(frameTree, "child-frame");
+      const grandchildFrameId = findCdpFrameIdByName(
+        frameTree,
+        "grandchild-frame",
+      );
+      expect(childFrameId).toBeTruthy();
+      expect(grandchildFrameId).toBeTruthy();
+
+      const { executionContextId: childWorldId } = await cdp.send(
+        "Page.createIsolatedWorld",
+        {
+          frameId: childFrameId!,
+          worldName: "grace-embed-root-child",
+        },
+      );
+      const { executionContextId: grandchildWorldId } = await cdp.send(
+        "Page.createIsolatedWorld",
+        {
+          frameId: grandchildFrameId!,
+          worldName: "grace-embed-root-grandchild",
+        },
+      );
+
+      const installIsolated = `
+        globalThis.__elizaTestPageCommand = (${pageCommandSource});
+        globalThis.__elizaTestPageGuidance = (${pageGuidanceSource});
+        globalThis.__elizaTestWalkthroughHud = (${walkthroughGuidanceHudSource});
+        ({
+          isTop: window === window.top,
+          parentIsTop: Boolean(window.top) && window.parent === window.top,
+          origin: location.origin,
+        })
+      `;
+      const childMeta = await evalInIsolatedWorld<{
+        isTop: boolean;
+        parentIsTop: boolean;
+        origin: string;
+      }>(cdp, childWorldId, installIsolated);
+      expect(childMeta).toEqual({
+        isTop: false,
+        parentIsTop: true,
+        origin: portal,
+      });
+
+      const grandchildMeta = await evalInIsolatedWorld<{
+        isTop: boolean;
+        parentIsTop: boolean;
+        origin: string;
+      }>(cdp, grandchildWorldId, installIsolated);
+      expect(grandchildMeta).toEqual({
+        isTop: false,
+        parentIsTop: false,
+        origin: paySub,
+      });
+
+      const runCmd = async (
+        worldId: number,
+        cmd: Record<string, unknown> | null,
+        sid: string | null | undefined,
+        validateOnly = false,
+        hostArg: unknown = undefined,
+      ) =>
+        evalInIsolatedWorld<Record<string, unknown> | undefined>(
+          cdp,
+          worldId,
+          `globalThis.__elizaTestPageCommand(${JSON.stringify(cmd)}, ${sid === undefined ? "undefined" : JSON.stringify(sid)}, ${validateOnly ? "true" : "false"}, ${hostArg === undefined ? "undefined" : JSON.stringify(hostArg)})`,
+        );
+
+      const runGuide = async (
+        worldId: number,
+        req: Record<string, unknown>,
+        hostArg: unknown = undefined,
+      ) =>
+        evalInIsolatedWorld<Record<string, unknown>>(
+          cdp,
+          worldId,
+          `globalThis.__elizaTestPageGuidance(${JSON.stringify(req)}, ${hostArg === undefined ? "undefined" : JSON.stringify(hostArg)})`,
+        );
+
+      const runHud = async (
+        worldId: number,
+        req: Record<string, unknown>,
+        hostArg: unknown = undefined,
+      ) =>
+        evalInIsolatedWorld<Record<string, unknown>>(
+          cdp,
+          worldId,
+          `globalThis.__elizaTestWalkthroughHud(${JSON.stringify(req)}, ${hostArg === undefined ? "undefined" : JSON.stringify(hostArg)})`,
+        );
+
+      const fillPolicy = makePolicy(portal, "#embed-note", "fill");
+      const clickPolicy = makePolicy(portal, "#embed-stage-btn", "click");
+
+      const deniedPolicySnap = await runCmd(
+        childWorldId,
+        { subaction: "snapshot", taskPolicy: fillPolicy },
+        "child-denied-policy",
+      );
+      expect(deniedPolicySnap?.error).toMatchObject({ kind: "POLICY_BLOCKED" });
+
+      const rawChildSnap = await runCmd(
+        childWorldId,
+        { subaction: "snapshot" },
+        "child-raw-1",
+      );
+      const rawChildEls = (rawChildSnap?.elements ?? []) as Array<
+        Record<string, unknown>
+      >;
+      const rawInput = rawChildEls.find((e) => e.targetSelector === "#embed-note");
+      const rawBtn = rawChildEls.find((e) => e.targetSelector === "#embed-stage-btn");
+      expect(rawInput?.id).toBeTruthy();
+      expect(rawBtn?.id).toBeTruthy();
+
+      const deniedFill = await runCmd(
+        childWorldId,
+        {
+          subaction: "fill",
+          snapshotId: "child-raw-1",
+          nodeId: rawInput!.id,
+          text: "Blocked",
+          taskPolicy: fillPolicy,
+        },
+        null,
+      );
+      expect(deniedFill?.error).toMatchObject({ kind: "POLICY_BLOCKED" });
+
+      const deniedClick = await runCmd(
+        childWorldId,
+        {
+          subaction: "click",
+          snapshotId: "child-raw-1",
+          nodeId: rawBtn!.id,
+          taskPolicy: clickPolicy,
+        },
+        null,
+      );
+      expect(deniedClick?.error).toMatchObject({ kind: "POLICY_BLOCKED" });
+
+      const deniedGuide = await runGuide(childWorldId, {
+        kind: "show",
+        id: "guide-denied",
+        snapshotId: "child-raw-1",
+        nodeId: rawBtn!.id,
+        origin: portal,
+        expiresAt: Date.now() + 30_000,
+        text: "Should be blocked without embeddedRoot",
+      });
+      expect(deniedGuide).toEqual({ visible: false, reason: "invalid-context" });
+
+      const deniedHud = await runHud(childWorldId, {
+        kind: "show",
+        targetNodeId: rawBtn!.id,
+        narration: "Should be blocked without embeddedRoot",
+      });
+      expect(deniedHud).toEqual({ visible: false });
+
+      const invalidHostNull = await runCmd(
+        childWorldId,
+        { subaction: "snapshot" },
+        "bad-host-null",
+        false,
+        null,
+      );
+      expect(invalidHostNull?.error).toMatchObject({ kind: "INVALID_REQUEST" });
+
+      const invalidHostScopeNull = await runCmd(
+        childWorldId,
+        { subaction: "snapshot" },
+        "bad-host-scope",
+        false,
+        { scope: null },
+      );
+      expect(invalidHostScopeNull?.error).toMatchObject({
+        kind: "INVALID_REQUEST",
+      });
+
+      const invalidHostFlag = await runCmd(
+        childWorldId,
+        { subaction: "snapshot" },
+        "bad-host-flag",
+        false,
+        { embeddedRoot: "true" },
+      );
+      expect(invalidHostFlag?.error).toMatchObject({ kind: "INVALID_REQUEST" });
+
+      const invalidGuideHost = await runGuide(
+        childWorldId,
+        {
+          kind: "show",
+          id: "guide-bad-host",
+          snapshotId: "child-raw-1",
+          nodeId: rawBtn!.id,
+          origin: portal,
+          expiresAt: Date.now() + 30_000,
+          text: "Invalid host option",
+        },
+        { embeddedRoot: "true" },
+      );
+      expect(invalidGuideHost).toEqual({
+        visible: false,
+        reason: "invalid-context",
+      });
+
+      const invalidHudHost = await runHud(
+        childWorldId,
+        { kind: "show", targetNodeId: rawBtn!.id, narration: "Invalid host" },
+        { embeddedRoot: "true" },
+      );
+      expect(invalidHudHost).toEqual({ visible: false });
+
+      const initResult = await runCmd(
+        childWorldId,
+        null,
+        undefined,
+        false,
+        embeddedHost,
+      );
+      expect(initResult).toBeUndefined();
+
+      const allowedSnap = await runCmd(
+        childWorldId,
+        { subaction: "snapshot", taskPolicy: fillPolicy },
+        "child-embed-1",
+        false,
+        embeddedHost,
+      );
+      expect(allowedSnap?.error).toBeUndefined();
+      expect(allowedSnap?.complete).toBe(true);
+      const embedEls = (allowedSnap?.elements ?? []) as Array<
+        Record<string, unknown>
+      >;
+      const embedInput = embedEls.find((e) => e.targetSelector === "#embed-note");
+      const embedBtn = embedEls.find((e) => e.targetSelector === "#embed-stage-btn");
+      expect(embedInput?.id).toBeTruthy();
+      expect(embedBtn?.id).toBeTruthy();
+
+      const shownGuide = await runGuide(
+        childWorldId,
+        {
+          kind: "show",
+          id: "guide-embed-1",
+          snapshotId: "child-embed-1",
+          nodeId: embedBtn!.id,
+          origin: portal,
+          expiresAt: Date.now() + 30_000,
+          text: "Continue to payment",
+        },
+        embeddedHost,
+      );
+      expect(shownGuide).toMatchObject({
+        accepted: true,
+        dismissed: false,
+        placement: "in-view",
+      });
+
+      const guideDomState = await evalInIsolatedWorld<{
+        mounted: boolean;
+        hasRing: boolean;
+      }>(
+        cdp,
+        childWorldId,
+        `({
+          mounted: Boolean(globalThis.__elizaPageGuidanceV1?.host?.isConnected),
+          hasRing: Boolean(globalThis.__elizaPageGuidanceV1?.shadow?.querySelector(".ring")),
+        })`,
+      );
+      expect(guideDomState).toEqual({ mounted: true, hasRing: true });
+
+      const shownHud = await runHud(
+        childWorldId,
+        {
+          kind: "show",
+          targetNodeId: embedBtn!.id,
+          narration: "Step 1: Add memo and continue",
+          actionTag: "Continue",
+        },
+        embeddedHost,
+      );
+      expect(shownHud).toMatchObject({ visible: true, highlighted: true });
+
+      const childFrame = p.frame({ name: "child-frame" });
+      expect(childFrame).toBeTruthy();
+      const childMainWorldLeak = await childFrame!.evaluate(() => ({
+        windowKeys: Object.getOwnPropertyNames(window).filter((k) =>
+          k.startsWith("__eliza"),
+        ),
+        globalKeys: Object.getOwnPropertyNames(globalThis).filter((k) =>
+          k.startsWith("__eliza"),
+        ),
+        hudShadowExposed:
+          document.querySelector("[data-eliza-guidance-hud]")?.shadowRoot ??
+          null,
+      }));
+      expect(childMainWorldLeak).toEqual({
+        windowKeys: [],
+        globalKeys: [],
+        hudShadowExposed: null,
+      });
+
+      const fillResult = await runCmd(
+        childWorldId,
+        {
+          subaction: "fill",
+          snapshotId: "child-embed-1",
+          nodeId: embedInput!.id,
+          text: "Oct bill",
+          taskPolicy: fillPolicy,
+        },
+        null,
+        false,
+        embeddedHost,
+      );
+      expect(fillResult?.error).toBeUndefined();
+      expect(fillResult?.dispatched).toBe(true);
+
+      const allowedSnap2 = await runCmd(
+        childWorldId,
+        { subaction: "snapshot", taskPolicy: clickPolicy },
+        "child-embed-2",
+        false,
+        embeddedHost,
+      );
+      expect(allowedSnap2?.error).toBeUndefined();
+      const embedBtn2 = (
+        (allowedSnap2?.elements ?? []) as Array<Record<string, unknown>>
+      ).find((e) => e.targetSelector === "#embed-stage-btn");
+      expect(embedBtn2?.id).toBeTruthy();
+
+      const clickResult = await runCmd(
+        childWorldId,
+        {
+          subaction: "click",
+          snapshotId: "child-embed-2",
+          nodeId: embedBtn2!.id,
+          taskPolicy: clickPolicy,
+        },
+        null,
+        false,
+        embeddedHost,
+      );
+      expect(clickResult?.error).toBeUndefined();
+      expect(clickResult?.dispatched).toBe(true);
+
+      const childDomAfter = await childFrame!.evaluate(() => ({
+        note: (document.getElementById("embed-note") as HTMLInputElement).value,
+        status: document.getElementById("embed-status")?.textContent,
+      }));
+      expect(childDomAfter).toEqual({
+        note: "Oct bill",
+        status: "Staged:Oct bill",
+      });
+
+      await runGuide(childWorldId, { kind: "hide" });
+      await runHud(childWorldId, { kind: "hide" });
+
+      const gcFillPolicy = makePolicy(paySub, "#gc-input", "fill");
+      const gcClickPolicy = makePolicy(paySub, "#gc-btn", "click");
+
+      const gcDeniedPolicySnap = await runCmd(
+        grandchildWorldId,
+        { subaction: "snapshot", taskPolicy: gcClickPolicy },
+        "gc-denied-policy",
+        false,
+        embeddedHost,
+      );
+      expect(gcDeniedPolicySnap?.error).toMatchObject({
+        kind: "POLICY_BLOCKED",
+      });
+
+      const gcRawSnap = await runCmd(
+        grandchildWorldId,
+        { subaction: "snapshot" },
+        "gc-raw-1",
+        false,
+        embeddedHost,
+      );
+      const gcEls = (gcRawSnap?.elements ?? []) as Array<
+        Record<string, unknown>
+      >;
+      const gcInput = gcEls.find((e) => e.targetSelector === "#gc-input");
+      const gcBtn = gcEls.find((e) => e.targetSelector === "#gc-btn");
+      expect(gcInput?.id).toBeTruthy();
+      expect(gcBtn?.id).toBeTruthy();
+
+      const gcDeniedFill = await runCmd(
+        grandchildWorldId,
+        {
+          subaction: "fill",
+          snapshotId: "gc-raw-1",
+          nodeId: gcInput!.id,
+          text: "Should block",
+          taskPolicy: gcFillPolicy,
+        },
+        null,
+        false,
+        embeddedHost,
+      );
+      expect(gcDeniedFill?.error).toMatchObject({ kind: "POLICY_BLOCKED" });
+
+      const gcDeniedClick = await runCmd(
+        grandchildWorldId,
+        {
+          subaction: "click",
+          snapshotId: "gc-raw-1",
+          nodeId: gcBtn!.id,
+          taskPolicy: gcClickPolicy,
+        },
+        null,
+        false,
+        embeddedHost,
+      );
+      expect(gcDeniedClick?.error).toMatchObject({ kind: "POLICY_BLOCKED" });
+
+      const gcDeniedGuide = await runGuide(
+        grandchildWorldId,
+        {
+          kind: "show",
+          id: "gc-guide-denied",
+          snapshotId: "gc-raw-1",
+          nodeId: gcBtn!.id,
+          origin: paySub,
+          expiresAt: Date.now() + 30_000,
+          text: "Must not render in grandchild",
+        },
+        embeddedHost,
+      );
+      expect(gcDeniedGuide).toEqual({
+        visible: false,
+        reason: "invalid-context",
+      });
+
+      const gcDeniedHud = await runHud(
+        grandchildWorldId,
+        {
+          kind: "show",
+          targetNodeId: gcBtn!.id,
+          narration: "Must not render HUD in grandchild",
+        },
+        embeddedHost,
+      );
+      expect(gcDeniedHud).toEqual({ visible: false });
+
+      const grandchildFrame = p.frame({ name: "grandchild-frame" });
+      expect(grandchildFrame).toBeTruthy();
+      const gcStateAfter = await grandchildFrame!.evaluate(() => ({
+        input: (document.getElementById("gc-input") as HTMLInputElement).value,
+        status: document.getElementById("gc-status")?.textContent,
+        elizaKeys: Object.getOwnPropertyNames(window).filter((k) =>
+          k.startsWith("__eliza"),
+        ),
+      }));
+      expect(gcStateAfter).toEqual({
+        input: "",
+        status: "Untouched",
+        elizaKeys: [],
+      });
+
+      const hostMainWorldLeak = await p.evaluate(() =>
+        Object.getOwnPropertyNames(window).filter((k) =>
+          k.startsWith("__eliza"),
+        ),
+      );
+      expect(hostMainWorldLeak).toEqual([]);
+
+      await p.goto(`${embedHost}/embed-statement-host`, {
+        waitUntil: "networkidle",
+      });
+      const stmtTree = (await cdp.send("Page.getFrameTree")) as {
+        readonly frameTree: CdpFrameTreeNode;
+      };
+      const stmtChildId = findCdpFrameIdByName(
+        stmtTree.frameTree,
+        "statement-child",
+      );
+      expect(stmtChildId).toBeTruthy();
+      const { executionContextId: stmtChildWorldId } = await cdp.send(
+        "Page.createIsolatedWorld",
+        {
+          frameId: stmtChildId!,
+          worldName: "grace-embed-stmt-child",
+        },
+      );
+      await evalInIsolatedWorld(cdp, stmtChildWorldId, installIsolated);
+
+      const stmtWithoutFlag = await runCmd(
+        stmtChildWorldId,
+        { subaction: "snapshot", statementRegions: true },
+        "stmt-child-no-flag",
+      );
+      expect(stmtWithoutFlag?.statementRegions).toEqual({
+        complete: false,
+        regions: [],
+      });
+
+      const stmtWithFlag = await runCmd(
+        stmtChildWorldId,
+        { subaction: "snapshot", statementRegions: true },
+        "stmt-child-with-flag",
+        false,
+        embeddedHost,
+      );
+      const childRegions = stmtWithFlag?.statementRegions as {
+        readonly complete: boolean;
+        readonly regions: readonly Record<string, unknown>[];
+      };
+      expect(childRegions.complete).toBe(true);
+      expect(childRegions.regions.length).toBeGreaterThan(0);
+      expect(JSON.stringify(childRegions.regions)).toContain("$482.15");
+
+      await p.goto(`${embedHost}/embed-statement-grandchild-host`, {
+        waitUntil: "networkidle",
+      });
+      const gcStmtTree = (await cdp.send("Page.getFrameTree")) as {
+        readonly frameTree: CdpFrameTreeNode;
+      };
+      const gcStmtId = findCdpFrameIdByName(
+        gcStmtTree.frameTree,
+        "stmt-grandchild",
+      );
+      expect(gcStmtId).toBeTruthy();
+      const { executionContextId: gcStmtWorldId } = await cdp.send(
+        "Page.createIsolatedWorld",
+        {
+          frameId: gcStmtId!,
+          worldName: "grace-embed-stmt-grandchild",
+        },
+      );
+      await evalInIsolatedWorld(cdp, gcStmtWorldId, installIsolated);
+
+      const gcStmtWithFlag = await runCmd(
+        gcStmtWorldId,
+        { subaction: "snapshot", statementRegions: true },
+        "stmt-gc-with-flag",
+        false,
+        embeddedHost,
+      );
+      expect(gcStmtWithFlag?.statementRegions).toEqual({
+        complete: false,
+        regions: [],
+      });
+    } finally {
+      await cdp.detach();
+    }
   });
 });

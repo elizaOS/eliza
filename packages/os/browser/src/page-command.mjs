@@ -23,18 +23,22 @@ export const ACTION_CONSEQUENCE_ORDER = Object.freeze([
  * native surface run it in an isolated world and keep its state on that
  * world's `globalThis`.
  *
- * `host` is optional. A trusted host that must run this function in the
- * page's own world (for example a development preview with no isolated
- * world) passes `{ scope, ownedHosts }`:
- * - `scope` is an object that the host makes and keeps in its own closure.
- *   The state of this function (snapshot elements, page observation, effect
- *   watch and spent commit grants) is kept on it, not on `globalThis`, so
- *   page script cannot read or replace it. The host can find the element of a
- *   snapshot id at `scope.__elizaBrowserControlV1.nodes.get(id).node` until
- *   the next effect.
+ * `host` is optional. A trusted host can pass `{ scope, ownedHosts, embeddedRoot }`:
+ * - `scope` (optional) is an object that a host running in the page's own world
+ *   (for example a development preview with no isolated world) makes and keeps
+ *   in its own closure. The state of this function (snapshot elements, page
+ *   observation, effect watch and spent commit grants) is kept on it instead of
+ *   `globalThis`, so page script cannot read or replace it. The host can find
+ *   the element of a snapshot id at `scope.__elizaBrowserControlV1.nodes.get(id).node`
+ *   until the next effect. When omitted, state stays on `globalThis`.
  * - `ownedHosts` (optional) is a WeakSet of elements that the host draws on
  *   the page itself. Blockers ignore them, and adding or removing one does not
  *   make a snapshot stale. It is read when this document is first observed.
+ * - `embeddedRoot` (optional boolean) lets a trusted host running in an isolated
+ *   world inside a direct child iframe (`window.parent === window.top`) treat
+ *   that iframe as the embedded page root while still rejecting nested
+ *   grandchild frames (`window.parent !== window.top`). Omitted or `false`
+ *   requires `window === window.top`.
  * A scope does not protect the browser's own objects: page script in the same
  * world can still replace them. Where an isolated world exists, use it.
  * Page guidance keeps its state on `globalThis`, so with a scope a task
@@ -57,9 +61,13 @@ export function pageCommand(
   if (
     host !== undefined &&
     (!host ||
-      typeof host.scope !== "object" ||
-      host.scope === null ||
-      (host.ownedHosts !== undefined && !(host.ownedHosts instanceof WeakSet)))
+      typeof host !== "object" ||
+      Array.isArray(host) ||
+      (host.scope !== undefined &&
+        (typeof host.scope !== "object" || host.scope === null)) ||
+      (host.ownedHosts !== undefined && !(host.ownedHosts instanceof WeakSet)) ||
+      (host.embeddedRoot !== undefined &&
+        typeof host.embeddedRoot !== "boolean"))
   )
     return {
       error: {
@@ -75,10 +83,14 @@ export function pageCommand(
           "The browser stopped waiting for this action before it ran; it was not performed.",
       },
     };
-  const store = host === undefined ? globalThis : host.scope;
+  const store = host?.scope ?? globalThis;
+  const isRoot =
+    host?.embeddedRoot === true
+      ? Boolean(window.top) && window.parent === window.top
+      : window === window.top;
   if (
     policy &&
-    (window !== window.top ||
+    (!isRoot ||
       location.origin !== policy.origin ||
       Date.now() >= policy.expiresAt)
   )
@@ -2112,7 +2124,7 @@ export function pageCommand(
       const incomplete = { complete: false, regions: [] };
       if (
         policy ||
-        window !== window.top ||
+        !isRoot ||
         document.readyState !== "complete" ||
         blockers.some(({ kind, covers, overlay }) =>
           kind === "captcha" || covers !== "partial" ||
