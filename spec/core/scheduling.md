@@ -1,6 +1,6 @@
 # Task scheduling and retirement
 
-Task scheduling and retirement for one task, one service registration and its current query, from `services/task.ts`, `services/task-scheduler.ts`, `types/task.ts` and `utils/task-scheduling.ts`. Multiple runners and detached generations are [query drain](./queryDrain.md) and the [process scheduler](./processScheduler.md).
+Task scheduling and retirement for one task, one service registration and its current query, from `packages/core/src/services/task.vibe`, `packages/core/src/services/task-scheduler.vibe`, `packages/core/src/types/task.vibe` and `packages/core/src/utils/task-scheduling.vibe`. Multiple runners and detached generations are [query drain](./queryDrain.md) and the [process scheduler](./processScheduler.md).
 
 ## Story: Execute due work within its owning agent
 
