@@ -1,6 +1,6 @@
 # Cancellable semaphore ownership
 
-A cancellable semaphore from `utils/task-scheduling.ts`: a configured positive permit count limits concurrency without limiting caller identities.
+A cancellable semaphore from `packages/core/src/utils/task-scheduling.vibe`: a configured positive permit count limits concurrency without limiting caller identities.
 
 ## Story: Acquire cancellable capacity
 
