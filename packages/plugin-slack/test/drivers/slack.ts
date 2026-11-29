@@ -2,7 +2,7 @@
 import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
 import { Effect, Redacted } from "effect"
 import type { Driver, Options } from "../../gen/slack.conformance.ts"
-import { initial, type Event, type SlackCaller, type SlackConversation, type SlackSession } from "../../gen/slack.ts"
+import type { Event, SlackCaller, SlackConversation, SlackSession } from "../../gen/slack.ts"
 import { createSlackRuntimeSession, type SlackRuntimeSession } from "../../src/service.vibe"
 
 const AGENT_ID: UUID = "00000000-0000-0000-0000-000000000001"
@@ -112,8 +112,7 @@ export const driver: Driver = {
     }
   },
   async observe(key: string): Promise<SlackSession> {
-    const session = sessions.get(key)
-    if (!session) return initial
+    const session = await getSession(key)
     return Effect.runPromise(session.getSession())
   },
 }

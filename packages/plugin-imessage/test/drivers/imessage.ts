@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import type { Driver, Options } from "../../gen/imessage.conformance.ts"
-import { initial, type Event, type IMessageCursor } from "../../gen/imessage.ts"
+import type { Event, IMessageCursor } from "../../gen/imessage.ts"
 import { connectIMessageAccount, type ConnectedIMessageAccount } from "../../src/service.vibe"
 
 const AGENT_ID: UUID = "00000000-0000-0000-0000-000000000001"
@@ -190,8 +190,7 @@ export const driver: Driver & AsyncDisposable = {
     }
   },
   async observe(key: string): Promise<IMessageCursor> {
-    const slot = slots.get(key)
-    if (!slot?.account) return initial
-    return Effect.runPromise(slot.account.getCursor())
+    const { account } = await ensureConnected(key)
+    return Effect.runPromise(account.getCursor())
   },
 }

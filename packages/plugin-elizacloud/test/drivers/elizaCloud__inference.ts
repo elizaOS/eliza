@@ -3,8 +3,15 @@ import http from "node:http"
 import { Deferred, Effect, Fiber } from "effect"
 import type { IAgentRuntime, UUID } from "@elizaos/core"
 import type { Driver } from "../../gen/elizaCloud__inference.conformance.ts"
-import { initial, type Event, type InferenceAttempt } from "../../gen/elizaCloud__inference.ts"
+import type { Event, InferenceAttempt } from "../../gen/elizaCloud__inference.ts"
 import { cloudRawFetch } from "../../src/index.vibe"
+
+const INITIAL_ATTEMPT: InferenceAttempt = {
+  phase: "AttemptIdle",
+  retries: 0,
+  maxRetries: 2,
+  outputPublished: false,
+}
 
 const AGENT_ID = "00000000-0000-0000-0000-000000000001" as UUID
 
@@ -79,7 +86,7 @@ async function getHarness(key: string): Promise<KeyHarness> {
   } as unknown as IAgentRuntime
   const h: KeyHarness = {
     runtime,
-    state: initial,
+    state: INITIAL_ATTEMPT,
     fiber: undefined,
     reqReached: undefined,
     reqDecision: undefined,

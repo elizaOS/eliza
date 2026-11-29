@@ -1,7 +1,7 @@
 // spec/form/index.md, "Story: Complete a form across several turns"
 import type { Component, IAgentRuntime, UUID } from "@elizaos/core"
 import type { Driver, Options } from "../../gen/form.conformance.ts"
-import { initial, type Event, type FormSession as FormMachineState } from "../../gen/form.ts"
+import type { Event, FormSession as FormMachineState } from "../../gen/form.ts"
 import { C, Form, FormService } from "../../src/index.vibe"
 
 const AGENT_ID: UUID = "00000000-0000-0000-0000-000000000001"
@@ -161,9 +161,8 @@ export const driver: Driver = {
     }
   },
   async observe(key: string): Promise<FormMachineState> {
-    const slot = slots.get(key)
-    if (!slot || slot.ownerId === null) return initial
-    return slot.service.getSessionState(key, slot.ownerId)
+    const slot = await getSlot(key)
+    return slot.service.getSessionState(key, slot.ownerId ?? AGENT_ID)
   },
 }
 

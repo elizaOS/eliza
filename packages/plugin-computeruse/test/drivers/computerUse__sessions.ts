@@ -1,13 +1,24 @@
 // spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"
 import { Deferred, Effect } from "effect"
 import type { Driver } from "../../gen/computerUse__sessions.conformance.ts"
-import { initial, type Event, type SessionMachine, type SessionTargetKind } from "../../gen/computerUse__sessions.ts"
+import type { Event, SessionMachine, SessionTargetKind } from "../../gen/computerUse__sessions.ts"
 import {
   ComputerUseSessionManager,
   LOCAL_HOST_PRINCIPAL,
   toSurface,
   type ComputerUseSessionTargetKind,
 } from "../../src/sessions.vibe"
+
+const INITIAL_SESSION: SessionMachine = {
+  status: "Closed",
+  targetKind: "HostTarget",
+  epoch: 0,
+  sequence: 0,
+  leaseActive: false,
+  observationSeq: 0,
+  activeActionSeq: 0,
+  closedCount: 0,
+}
 
 interface ActionHandle {
   readonly gate: Deferred.Deferred<void>
@@ -68,7 +79,7 @@ export const driver: Driver & AsyncDisposable = {
   async dispatch(key: string, event: Event) {
     const st = getKeyState(key)
     const id = st.sessionId
-    const cur = id ? st.manager.getMachineState(id) ?? initial : initial
+    const cur = id ? st.manager.getMachineState(id) ?? INITIAL_SESSION : INITIAL_SESSION
 
     if (event.type === "openSession") {
       if (cur.status !== "Closed") return "refused"
@@ -177,8 +188,8 @@ export const driver: Driver & AsyncDisposable = {
   },
   observe(key: string): Promise<SessionMachine> {
     const st = getKeyState(key)
-    if (!st.sessionId) return Promise.resolve(initial)
-    return Promise.resolve(st.manager.getMachineState(st.sessionId) ?? initial)
+    if (!st.sessionId) return Promise.resolve(INITIAL_SESSION)
+    return Promise.resolve(st.manager.getMachineState(st.sessionId) ?? INITIAL_SESSION)
   },
   async [Symbol.asyncDispose]() {
     await this.reset()

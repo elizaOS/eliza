@@ -1,7 +1,7 @@
 // spec/sql/connectionLifecycle.md, "Adapter lifecycle transitions preserve transaction, RLS, schema, and embedding invariants"
 import type { UUID } from "@elizaos/core"
 import type { Driver } from "../../gen/sql__connectionLifecycle.conformance.ts"
-import { initial, type ConnectionState, type Event } from "../../gen/sql__connectionLifecycle.ts"
+import type { ConnectionState, Event } from "../../gen/sql__connectionLifecycle.ts"
 import {
   PGliteClientManager,
   PgDatabaseAdapter,
@@ -203,8 +203,8 @@ export const driver: Driver<ConnectionState> & AsyncDisposable = {
     }
   },
   observe(key: string): Promise<ConnectionState> {
-    const adapter = slots.get(key)?.adapter
-    return Promise.resolve(adapter ? adapter.getLifecycleController().getState() : initial)
+    const adapter = slots.get(key)?.adapter ?? makeAdapter(key, "PgliteBackend")
+    return Promise.resolve(adapter.getLifecycleController().getState())
   },
   async [Symbol.asyncDispose]() {
     for (const slot of slots.values()) {
