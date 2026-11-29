@@ -1,6 +1,6 @@
 # Shared provider promise and native completion
 
-The two promises inside one shared execution of `runtime/provider-execution.ts`: the provider's native work and the execution's abort. [Provider executions](./index.md) own pooling, callers and cache cleanup, and the [waiter promises](./waiter.md) deliver the published outcome to each caller. References denote the original result, thrown error or signal reason. The host supplies their identities and schedules the actual promise reactions, so each transition here is one reaction the host delivered; the empty reference is a nullish reason, and a non-nullish reason such as the empty string has its own identity.
+The two promises inside one shared execution of `packages/core/src/runtime/provider-execution.vibe`: the provider's native work and the execution's abort. [Provider executions](./index.md) own pooling, callers and cache cleanup, and the [waiter promises](./waiter.md) deliver the published outcome to each caller. References denote the original result, thrown error or signal reason. The host supplies their identities and schedules the actual promise reactions, so each transition here is one reaction the host delivered; the empty reference is a nullish reason, and a non-nullish reason such as the empty string has its own identity.
 
 ## Story: Release an aborted execution while observing native work
 
