@@ -1563,6 +1563,16 @@ const CONFIRMATION_OR_DONE_PATTERN =
 const CONFIRMATION_TEXT_PATTERN =
   /\b(?:confirmation|receipt|thank you|order confirmed|payment submitted|payment scheduled|appointment confirmed|successfully (?:submitted|scheduled|enrolled|cancelled|canceled|updated|completed))\b/i;
 
+const hasConfirmationCode = (text) =>
+  typeof text === "string" &&
+  (/\b[A-Z]{2,8}-\d{2,}[A-Z0-9-]*\b/.test(text) ||
+    /\b(?:confirmation|receipt|reference|order|booking)\s*(?:number|code|id|#)\s*:?\s*#?(?=[A-Z0-9-]*\d)[A-Z0-9-]{4,}\b/i.test(
+      text,
+    ) ||
+    /\b(?:confirmation|receipt|reference)\s*:\s*#?(?=[A-Z0-9-]*\d)[A-Z0-9-]{4,}\b/i.test(
+      text,
+    ));
+
 /**
  * Optional bounded decision-model client talking to Clef's `/api/v1/decisions`
  * endpoint for fast link/choice disambiguation without invoking a large LLM.
@@ -2193,13 +2203,19 @@ const extractGoalCandidates = (input) => {
   const NON_PERSON_NAME_KEY =
     /\b(?:company|business|organization|org|merchant|plan|street|file|host|domain|portal|product|item|bank|network|drug|medication|provider|facility|hospital|clinic|service)\s+name\b/i;
   for (const segment of combined.split(/[\r\n|]+/)) {
-    for (const m of segment.matchAll(
-      /\b([A-Za-z][A-Za-z0-9 _-]{1,28})\s*[:=]\s*([^\n,;()|]{1,80})/g,
-    )) {
-      const k = m[1].trim();
+    const parts = segment.split(/(?::(?!\d|\/\/)|=)/);
+    for (let i = 0; i < parts.length - 1; i++) {
+      const left = parts[i];
+      const right = parts[i + 1];
+      if (i + 1 < parts.length - 1 && !/[,;()]/.test(right)) continue;
+      const keyMatch = /([A-Za-z][A-Za-z0-9 _-]{0,28})\s*$/.exec(left);
+      if (!keyMatch) continue;
+      const k = keyMatch[1].trim();
       const tailKey = k.split(/\s+/).slice(-2).join(" ");
       if (SECRET_FIELD_KEY.test(tailKey)) continue;
-      const val = m[2].replace(/[.!?]+$/, "").trim();
+      const rawVal = right.split(/[,;()]/)[0] ?? "";
+      const val = rawVal.replace(/[.!?]+$/, "").trim();
+      if (!val || val.length > 80) continue;
       add(val);
       if (PERSON_NAME_KEY.test(k) && !NON_PERSON_NAME_KEY.test(k)) {
         const words = val.split(/\s+/).filter(Boolean);
@@ -2546,6 +2562,26 @@ export function createClefWalkthroughPlanner({
         (attemptsByUrlAction.get(attemptKeyOf(kind, control)) ?? 0) >= 2;
       const selectUrlKey = (control) =>
         `${currentUrlPath}|${control.ref}|${control.label ?? ""}`;
+      let sinceNavIdx = 0;
+      for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i]?.urlChanged === true) {
+          sinceNavIdx = i + 1;
+          break;
+        }
+      }
+      const refusedOnCurrentPage = new Set(
+        history
+          .slice(sinceNavIdx)
+          .filter(
+            (h) =>
+              typeof h?.outcome === "string" &&
+              h.outcome.startsWith("refused:") &&
+              h.target,
+          )
+          .map((h) => `${h.action}|${h.target}`),
+      );
+      const isRefusedOnCurrentPage = (kind, control) =>
+        Boolean(control?.label && refusedOnCurrentPage.has(`${kind}|${control.label}`));
 
       for (const c of controls) {
         if (!c || c.disabled) continue;
@@ -2594,10 +2630,11 @@ export function createClefWalkthroughPlanner({
           const opts = (Array.isArray(c.options) ? c.options : []).filter(
             (o) => !o.disabled && o.label,
           );
-          // Prune <select> refs already selected on the current urlOriginPath or attempted >= 2x
+          // Prune <select> refs already selected on the current urlOriginPath, refused, or attempted >= 2x
           if (
             selectedByUrl.has(selectUrlKey(c)) ||
             (c.hasInput === true && recentlyFilledLabels.has(c.label)) ||
+            isRefusedOnCurrentPage("select", c) ||
             isOverAttempted("select", c)
           ) {
             continue;
@@ -2636,9 +2673,10 @@ export function createClefWalkthroughPlanner({
           c.role === "textbox" ||
           c.role === "searchbox";
         if (isTextInput) {
-          // Rule (b): omit already-filled inputs just filled on this page or attempted >= 2x
+          // Rule (b): omit already-filled inputs just filled on this page, refused, or attempted >= 2x
           if (
             (c.hasInput === true && recentlyFilledLabels.has(c.label)) ||
+            isRefusedOnCurrentPage("fill", c) ||
             isOverAttempted("fill", c)
           ) {
             continue;
@@ -2693,7 +2731,7 @@ export function createClefWalkthroughPlanner({
         // Standard clickable button / link / checkbox / radio / summary
         const isLink = c.tag === "a" && typeof c.hrefOriginPath === "string";
         const clickKind = isLink ? "follow" : "click";
-        if (isOverAttempted(clickKind, c)) continue;
+        if (isRefusedOnCurrentPage(clickKind, c) || isOverAttempted(clickKind, c)) continue;
         const key = `${clickKind}_${c.ref}`;
         const isSubmitBtn =
           (c.tag === "input" && ["submit", "image"].includes(String(c.type ?? "").toLowerCase())) ||
@@ -2733,13 +2771,19 @@ export function createClefWalkthroughPlanner({
         questionCount++;
       }
 
+      const stepWarningsList = Array.isArray(input?.warnings) ? input.warnings : [];
+      const completionJustRejected = stepWarningsList.some(
+        (w) => typeof w === "string" && /Completion rejected:/i.test(w),
+      );
       // Rule (c): include dismiss_blocker ONLY when an autoDismissible blocker exists
       if (blockers.some((b) => b.autoDismissible === true)) {
         nextActionCriteria.meta_dismiss_blocker =
           "Safely dismiss the auto-dismissible blocker or upsell modal.";
       }
-      nextActionCriteria.meta_complete =
-        "The goal is accomplished — either confirmation/receipt is visible OR all requested read-only information/facts are now visible on screen (finish and report them without making further changes).";
+      if (!completionJustRejected) {
+        nextActionCriteria.meta_complete =
+          "The goal is accomplished — either confirmation/receipt is visible OR all requested read-only information/facts are now visible on screen (finish and report them without making further changes).";
+      }
       nextActionCriteria.meta_scroll_down =
         "Scroll down to reveal additional controls or details.";
       const canOfferGoBack =
@@ -2749,7 +2793,6 @@ export function createClefWalkthroughPlanner({
       if (canOfferGoBack) {
         nextActionCriteria.meta_go_back = "Go back to the previous page.";
       }
-      const stepWarningsList = Array.isArray(input?.warnings) ? input.warnings : [];
       if (
         blockers.length > 0 ||
         stepWarningsList.length > 0 ||
@@ -2937,9 +2980,10 @@ export function createClefWalkthroughPlanner({
         ) ||
         CONFIRMATION_TEXT_PATTERN.test(String(obs.textExcerpt ?? "").slice(0, 600));
       if (
-        activeKey === "meta_complete" ||
-        (activeKey === "meta_block" && doneProb >= 0.5) ||
-        (doneProb >= completionThreshold && hasConfirmationSignal)
+        !completionJustRejected &&
+        (activeKey === "meta_complete" ||
+          (activeKey === "meta_block" && doneProb >= 0.5) ||
+          (doneProb >= completionThreshold && hasConfirmationSignal))
       ) {
         const factAns = answers.answer_fact;
         const factIdx =
@@ -3823,8 +3867,10 @@ export function createWalkthroughEngine({
       history.push({
         stepIndex,
         action: actionKind,
-        target: redactSensitiveText(targetElement?.label || ""),
+        target: redact(targetElement?.label || ""),
         outcome: `refused:${kind}`,
+        urlChanged: false,
+        domChanged: false,
       });
       const telemetryEvent = await emitTelemetry({
         plannerActionKind: actionKind,
@@ -3929,6 +3975,46 @@ export function createWalkthroughEngine({
       for (const k of [...actionAttempts.keys()]) {
         if (k.startsWith(clickPrefix) || k.startsWith(followPrefix)) {
           actionAttempts.delete(k);
+        }
+      }
+    }
+
+    const viewLabelOf = (obs) => {
+      if (!obs || typeof obs !== "object") return "";
+      const h1 = obs.pageHeading ? normalizeWhitespace(String(obs.pageHeading)) : "";
+      const sub = (Array.isArray(obs.headings) ? obs.headings : []).find(
+        (h) => h?.text && normalizeWhitespace(String(h.text)).toLowerCase() !== h1.toLowerCase(),
+      )?.text;
+      return sub ? `${h1 ? `${h1} / ` : ""}${normalizeWhitespace(String(sub))}` : h1;
+    };
+    const beforeObs = beforeSanitized?.observation;
+    const afterObs = afterSanitized?.observation;
+    const beforeViewLabel = viewLabelOf(beforeObs);
+    const afterViewLabel = viewLabelOf(afterObs);
+    const switchedView =
+      urlChanged ||
+      (Boolean(beforeViewLabel) &&
+        Boolean(afterViewLabel) &&
+        beforeViewLabel !== afterViewLabel);
+    if (
+      !note &&
+      (actionKind === "click" || actionKind === "follow") &&
+      switchedView &&
+      !beforeSanitized?.hasPaymentCredentialField &&
+      !(Array.isArray(beforeObs?.controls) && beforeObs.controls.some((c) => c.sensitive))
+    ) {
+      const heading = beforeObs?.pageHeading || beforeObs?.title || null;
+      const headingNorm = heading ? normalizeWhitespace(String(heading)).toLowerCase() : "";
+      const prefixTag = heading ? `[${redact(String(heading)).slice(0, 60)}] ` : null;
+      const alreadyHasHeadingNote =
+        prefixTag !== null && memoryNotes.some((n) => n.startsWith(prefixTag));
+      if (!alreadyHasHeadingNote) {
+        const lines = extractNonNavFactLines(beforeObs).filter(
+          (l) => l.toLowerCase() !== headingNorm,
+        );
+        const autoSummary = redact(lines.slice(0, 4).join(" · ")).slice(0, 140).trim();
+        if (autoSummary.length >= 4) {
+          recordMemoryNote(autoSummary, heading);
         }
       }
     }
@@ -4380,6 +4466,59 @@ export function createWalkthroughEngine({
         });
         stepIndex++;
         return { status: "continue", phase: "verifying", stepIndex, telemetryEvent, state: getState() };
+      }
+      const goalWantsConfirmationCode = goalMentions(
+        goal,
+        /\b(?:confirmation|receipt|reference)\s+(?:number|code|id|#)\b/i,
+      );
+      if (goalWantsConfirmationCode && unverifiedCompletionRetries < 1) {
+        const factsHasCode = Boolean(
+          action.extractedFacts &&
+            Object.entries(action.extractedFacts).some(
+              ([k, v]) =>
+                /(?:confirm|receipt|ref|order|booking)/i.test(k) &&
+                typeof v === "string" &&
+                /\d/.test(v.trim()) &&
+                v.trim().length >= 3,
+            ),
+        );
+        const quotesText = (action.quotes ?? []).join(" ");
+        const currentPageText = [
+          obs.title ?? "",
+          obs.pageHeading ?? "",
+          obs.textExcerpt ?? "",
+          ...(Array.isArray(obs.cards)
+            ? obs.cards.flatMap((c) => [c.heading ?? "", ...(c.textLines ?? [])])
+            : []),
+          ...(Array.isArray(obs.tables)
+            ? obs.tables.flatMap((t) => (t.rows ?? []).flatMap((r) => r.cells ?? []))
+            : []),
+        ].join(" ");
+        const hasNavControl = (Array.isArray(obs.controls) ? obs.controls : []).some(
+          (c) => !c.disabled && ["a", "button"].includes(String(c.tag ?? "").toLowerCase()),
+        );
+        if (
+          !factsHasCode &&
+          !hasConfirmationCode(quotesText) &&
+          !hasConfirmationCode(currentPageText) &&
+          hasNavControl
+        ) {
+          unverifiedCompletionRetries++;
+          warnings.push(
+            "Completion rejected: the goal asks for a confirmation/reference/receipt number, but no confirmation code is visible on this page yet. Open the relevant details, activity, or confirmation link/button to locate the confirmation number before emitting complete.",
+          );
+          const telemetryEvent = await emitTelemetry({
+            plannerActionKind: "complete",
+            gateVerdict: "blocked_policy",
+            readbackVerified: false,
+            latencyMs: plannerLatencyMs,
+            tokenUsage,
+            narration: "Looking for confirmation number in details…",
+            detail: "missing-requested-confirmation-id",
+          });
+          stepIndex++;
+          return { status: "continue", phase: "verifying", stepIndex, telemetryEvent, state: getState() };
+        }
       }
       const quoteCheck = verifyCompletionQuotes(
         action.quotes,
