@@ -3,14 +3,14 @@ import type { Memory } from "../types/memory.vibe"
 
 const DOCUMENT_AUGMENTATION_PREFIX = "Answer the user request using the contextual documents"
 
-const USER_REQUEST_WRAPPER = /<user_request>([\s\S]*?)<\/user_request>/i
+const USER_REQUEST_WRAPPER = /<user_request>([\s\S]*?)<\/user_request>/gi
 const LANGUAGE_INSTRUCTION_SUFFIX = /\[language instruction:[^\]]*\]\s*$/i
 
 export function extractUserText(raw: string): string {
   let text = raw
   if (hasDocumentAugmentationEnvelope(text)) {
-    const match = text.match(USER_REQUEST_WRAPPER)
-    const captured = match?.[1]?.trim()
+    const matches = [...text.matchAll(USER_REQUEST_WRAPPER)]
+    const captured = matches.at(-1)?.[1]?.trim()
     if (captured) {
       text = captured
     }
