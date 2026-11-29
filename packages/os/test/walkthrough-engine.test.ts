@@ -4072,49 +4072,325 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(searchCheckCalled).toBe(true);
     expect(searchGuardOut.action).toMatchObject({ kind: "click", ref: "e1" });
 
-    // 10. follow on same-origin non-commit <a> with targetSelector: null falls back to click by nodeId, and missing-requested-download allows 2 retries (expand section -> click download)
-    let executedSubaction = "";
-    let nullSelVisited = false;
-    const nullSelEngine = createWalkthroughEngine({
-      goal: { instruction: "Open the item page and verify details", maxSteps: 6 },
+    // 10. Verifier #144 regressions:
+    //     (a) click on untrusted <a href> triggers NeedsUntrustedOriginApproval AND is cancelled by page-command.mjs;
+    //     (b) follow on targetSelector: null same-origin <a> executes under FULL taskPolicy (nodeId+snapshotId) without firing onclick;
+    //     (c) multi-tenant suffixes (workers.dev, s3.amazonaws.com) blocked even with allowSameSiteSubdomains=true & transport defaults allowSameSiteSubdomains=false;
+    //     (d) quoted passwords, space-separated OTP/PIN/verification codes, and options.redactSecrets redacted everywhere incl. request_host_port;
+    //     (e) reused Clef planner resets per-run state at stepIndex=0 & history=[];
+    //     (f) readOnly date inputs emit select / mode:"select", non-date readOnly inputs skipped, and transport visualGuidance.goalSummary takes precedence!
+    // 10a. Untrusted origin click on <a> triggers NeedsUntrustedOriginApproval in createWalkthroughEngine
+    let untrustedClickHandoff = "";
+    const untrustedClickEngine = createWalkthroughEngine({
+      goal: { instruction: "Click link", maxSteps: 4 },
+      options: { redactSecrets: ["CustomSecret-77!"] },
       transport: {
         snapshot: async () => ({
-          url: nullSelVisited ? "https://shop.example/item" : "https://shop.example/search",
-          title: nullSelVisited ? "Item" : "Search",
-          domRevision: nullSelVisited ? 2 : 1,
-          text: nullSelVisited ? "Item Price: $10.00" : "Search Results",
+          url: "https://app.example/home",
+          title: "Home",
+          domRevision: 1,
+          text: "Home",
           blockers: [],
-          elements: nullSelVisited
-            ? []
-            : [
-                {
-                  id: "31",
-                  tag: "a",
-                  label: "Computing and Internet",
-                  href: "https://shop.example/item",
-                  targetSelector: null,
-                  consequence: "navigate",
-                },
-              ],
+          elements: [
+            {
+              id: "1",
+              tag: "a",
+              label: "External CustomSecret-77!",
+              href: "https://evil.example/steal",
+              targetSelector: "#ext",
+              consequence: "navigate",
+            },
+          ],
         }),
-        execute: async (cmd) => {
-          executedSubaction = String(cmd.subaction ?? "");
-          nullSelVisited = true;
-          return { dispatched: true };
-        },
+        execute: async () => ({ dispatched: true }),
       },
       planner: {
-        plan: async () =>
-          nullSelVisited
-            ? { action: { kind: "complete", summary: "Price $10.00", quotes: ["Item Price: $10.00"] } }
-            : { action: { kind: "follow", ref: "e0", reason: "Open product link" } },
+        plan: async () => ({
+          action: { kind: "click", ref: "e0", reason: "Click external link" },
+        }),
       },
     });
-    const nullSelRes = await nullSelEngine.run();
-    expect(nullSelRes.status).toBe("completed");
-    expect(executedSubaction).toBe("click");
+    const ucPause = await untrustedClickEngine.step();
+    expect(ucPause.status).toBe("paused");
+    untrustedClickHandoff = ucPause.handoff?.kind ?? "";
+    expect(untrustedClickHandoff).toBe("NeedsUntrustedOriginApproval");
+    expect(String(ucPause.handoff?.targetLabel ?? "")).not.toContain("CustomSecret-77!");
 
-    // 10b. Two-step missing-download guard: retry #1 expands collapsed policy, retry #2 clicks Download PDF!
+    // 10b. Real Chromium: follow on targetSelector: null <a> runs under full taskPolicy without executing onclick,
+    //      click on untrusted <a href> is blocked by page-command.mjs, AND default allowSameSiteSubdomains=false blocks subdomain redirect!
+    await ensureBrowser();
+    const secOrigin = "https://app.workers.dev";
+    const evilTenant = "https://evil.workers.dev";
+    const subHost = "https://sub.app-tenant.example";
+    const mainHost = "https://www.app-tenant.example";
+    const secCtx = await browser!.newContext({ viewport: { width: 1280, height: 800 } });
+    await secCtx.route("**/*", (route) => {
+      const u = new URL(route.request().url());
+      if (u.origin === secOrigin && u.pathname === "/item") {
+        return route.fulfill({
+          status: 200,
+          contentType: "text/html; charset=utf-8",
+          body: "<!doctype html><body><main><h1>Item Page</h1><p>Price: $10.00</p></main></body>",
+        });
+      }
+      if (u.origin === secOrigin) {
+        return route.fulfill({
+          status: 200,
+          contentType: "text/html; charset=utf-8",
+          body: `<!doctype html><body><main>
+            <h1>Search</h1>
+            <div><a href="/item" onclick="window.__onclickFired = true">Product A</a><a href="/item" onclick="window.__onclickFired = true">Product A</a></div>
+            <a id="evil-a" href="${evilTenant}/steal">Evil Tenant</a>
+          </main></body>`,
+        });
+      }
+      if (u.origin === mainHost) {
+        return route.fulfill({
+          status: 200,
+          contentType: "text/html; charset=utf-8",
+          body: `<!doctype html><body><main>
+            <button type="button" id="sub-go" onclick="location.href='${subHost}/x'">Subdomain Go</button>
+          </main></body>`,
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        body: "<!doctype html><body><main><h1>Other</h1></main></body>",
+      });
+    });
+    const secPage = await secCtx.newPage();
+    const secTransport = createPlaywrightWalkthroughTransport(secPage, {
+      allowSameSiteSubdomains: true,
+      settleMs: 10,
+      networkIdleTimeoutMs: 500,
+      networkQuietMs: 30,
+    });
+    await secTransport.navigate!(`${secOrigin}/search`);
+    const dupSnap = await secTransport.snapshot();
+    // Click on untrusted cross-tenant <a> (evil.workers.dev from app.workers.dev even with allowSameSiteSubdomains=true!) MUST be blocked!
+    const evilA = (dupSnap.elements as Record<string, unknown>[]).find(
+      (e) => e.targetSelector === "#evil-a",
+    )!;
+    const evilAPolicy = {
+      origin: secOrigin,
+      allowedOrigins: [secOrigin],
+      allowSameSiteSubdomains: true,
+      maxConsequence: "stage",
+      expiresAt: Date.now() + 60_000,
+      guidanceScope: "evil-a-1",
+      expectedSelector: "#evil-a",
+      targets: [{ selector: "#evil-a", action: "click" }],
+    };
+    await secTransport.execute({
+      subaction: "click",
+      snapshotId: dupSnap.snapshotId,
+      nodeId: evilA.id,
+      expectedSelector: "#evil-a",
+      taskPolicy: evilAPolicy,
+    });
+    const afterEvilA = await secTransport.snapshot({ taskPolicy: evilAPolicy });
+    expect(new URL(String(afterEvilA.url)).origin).toBe(secOrigin);
+    expect(afterEvilA.effectViolation).toBe("navigation");
+
+    // Follow on same-origin <a> with targetSelector === null (forced via omitted expectedSelector) succeeds with FULL taskPolicy and NEVER runs onclick!
+    const prodA = (afterEvilA.elements as Record<string, unknown>[]).find(
+      (e) => e.label === "Product A",
+    )!;
+    const followNullRes = await secTransport.execute({
+      subaction: "follow",
+      snapshotId: afterEvilA.snapshotId,
+      nodeId: prodA.id,
+    });
+    expect(followNullRes.error).toBeUndefined();
+    const afterFollowItem = await secTransport.snapshot();
+    expect(String(afterFollowItem.url)).toBe(`${secOrigin}/item`);
+    expect(await secPage.evaluate(() => (window as unknown as { __onclickFired?: boolean }).__onclickFired === true)).toBe(false);
+    secTransport.dispose();
+
+    // Default createPlaywrightWalkthroughTransport has allowSameSiteSubdomains = false (subdomain redirect blocked by default)
+    const defaultSubTransport = createPlaywrightWalkthroughTransport(secPage, {
+      settleMs: 10,
+      networkIdleTimeoutMs: 300,
+      networkQuietMs: 30,
+    });
+    await defaultSubTransport.navigate!(`${mainHost}/home`);
+    const defSnap = await defaultSubTransport.snapshot();
+    const subGoBtn = (defSnap.elements as Record<string, unknown>[]).find(
+      (e) => e.targetSelector === "#sub-go",
+    )!;
+    await defaultSubTransport.execute({
+      subaction: "click",
+      snapshotId: defSnap.snapshotId,
+      nodeId: subGoBtn.id,
+      expectedSelector: "#sub-go",
+    });
+    expect(new URL(secPage.url()).origin).toBe(mainHost);
+    defaultSubTransport.dispose();
+    await secCtx.close();
+
+    // 10c. Multi-tenant public suffixes & credentialed URL checks in isOriginAllowed
+    expect(
+      isOriginAllowed("https://evil.workers.dev/x", {
+        currentOrigin: "https://app.workers.dev",
+        allowSameSiteSubdomains: true,
+      }),
+    ).toBe(false);
+    expect(
+      isOriginAllowed("https://evil.s3.amazonaws.com/x", {
+        currentOrigin: "https://app.s3.amazonaws.com",
+        allowSameSiteSubdomains: true,
+      }),
+    ).toBe(false);
+    expect(
+      isOriginAllowed("https://user:pass@app.example/x", {
+        currentOrigin: "https://app.example",
+      }),
+    ).toBe(false);
+
+    // 10d. Quoted passwords, space-separated OTP/PIN/verification codes, and request_host_port payload redaction
+    expect(
+      redactSensitiveText(
+        'Use password "Billworld-2026!" with OTP 482910, verification code 992014, PIN 1234, CVV 345 (Password field is empty, PIN is required)',
+      ),
+    ).toBe(
+      "Use password [redacted-secret] with OTP [redacted-secret], verification code [redacted-secret], PIN [redacted-secret], CVV [redacted-secret] (Password field is empty, PIN is required)",
+    );
+    const portRedactEngine = createWalkthroughEngine({
+      goal: { instruction: "Upload doc", maxSteps: 4 },
+      options: { redactSecrets: ["TopSecret-55!"] },
+      transport: {
+        snapshot: async () => ({
+          url: "https://portal.example/upload",
+          title: "Upload",
+          domRevision: 1,
+          text: "Upload",
+          blockers: [],
+          elements: [],
+        }),
+        execute: async () => ({ dispatched: true }),
+      },
+      planner: {
+        plan: async () => ({
+          action: {
+            kind: "request_host_port",
+            port: "file_upload",
+            payload: { note: "Contains TopSecret-55! and OTP 482910" },
+            reason: "Upload TopSecret-55!",
+          },
+        }),
+      },
+    });
+    const prStep = await portRedactEngine.step();
+    expect(prStep.status).toBe("paused");
+    expect(JSON.stringify(prStep.handoff)).not.toContain("TopSecret-55!");
+    expect(JSON.stringify(prStep.handoff)).not.toContain("482910");
+
+    // 10e. Cross-run Clef planner reset at stepIndex === 0 && history.length === 0 + readOnly datepicker emits select & non-date readOnly skipped
+    let run2SawSelect = false;
+    let roDateOutCriteria: Record<string, string> = {};
+    const reusableClef = createClefWalkthroughPlanner({
+      modelId: "@cf/cloudflare/clef",
+      runModel: async (_m, payload) => {
+        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action!.criteria;
+        roDateOutCriteria = na;
+        if (na.select_e0) run2SawSelect = true;
+        return {
+          model: "@cf/cloudflare/clef",
+          answers: {
+            goal_completed: { type: "noul", noul: 0.05 },
+            next_action: {
+              type: "choice",
+              choice: na.select_e0 ? "select_e0" : "fill_e1",
+              confidence: 0.9,
+              probabilities: { [na.select_e0 ? "select_e0" : "fill_e1"]: 0.9 },
+            },
+            ...(na.select_e0 ? { sel_e0: { type: "choice", choice: "opt_1", confidence: 0.9, probabilities: { opt_1: 0.9 } } } : {}),
+            ...(na.fill_e1 ? { fill_e1: { type: "choice", choice: "val_0", confidence: 0.9, probabilities: { val_0: 0.9 } } } : {}),
+          },
+          usage: { input_tokens: 100, output_tokens: 0 },
+        };
+      },
+    });
+    const reuseObs = {
+      urlOriginPath: "https://clinic.example/form",
+      title: "Form",
+      pageHeading: "Book",
+      blockers: [],
+      darkPatterns: [],
+      controls: [
+        { ref: "e0", tag: "select", label: "Facility", selectedLabel: "Tokyo", options: [{ label: "Tokyo", selected: true }, { label: "Seoul" }], consequence: "stage" },
+        { ref: "e1", tag: "input", type: "text", label: "Effective date", readOnly: true, hasInput: false, consequence: "stage" },
+        { ref: "e2", tag: "input", type: "text", label: "Locked Account ID", readOnly: true, hasInput: true, consequence: "stage" },
+      ],
+      textExcerpt: "Book",
+    };
+    // Run 1 selects e0
+    await reusableClef.plan({
+      goal: { instruction: "Book at Seoul on Oct 20, 2026", constraints: [] },
+      stepIndex: 0,
+      maxSteps: 10,
+      observation: reuseObs,
+      history: [],
+      warnings: [],
+      userAnswers: [],
+    });
+    // Mid-run step 1: e0 pruned, non-date readOnly e2 skipped, readOnly datepicker e1 emits select!
+    const midRo = await reusableClef.plan({
+      goal: { instruction: "Book at Seoul on Oct 20, 2026", constraints: [] },
+      stepIndex: 1,
+      maxSteps: 10,
+      observation: reuseObs,
+      history: [{ stepIndex: 0, action: "select", target: "Facility", outcome: "dispatched", urlChanged: false, domChanged: true }],
+      warnings: [],
+      userAnswers: [],
+    });
+    expect(roDateOutCriteria.select_e0).toBeUndefined();
+    expect(roDateOutCriteria.fill_e2).toBeUndefined();
+    expect(midRo.action).toMatchObject({ kind: "select", ref: "e1", text: "2026-10-20" });
+    // Run 2 (stepIndex: 0, history: []): state reset so e0 is offered again!
+    run2SawSelect = false;
+    await reusableClef.plan({
+      goal: { instruction: "Book at Seoul on Oct 20, 2026", constraints: [] },
+      stepIndex: 0,
+      maxSteps: 10,
+      observation: reuseObs,
+      history: [],
+      warnings: [],
+      userAnswers: [],
+    });
+    expect(run2SawSelect).toBe(true);
+
+    // 10f. Transport visualGuidance.goalSummary takes precedence over cue.goalSummary
+    let seenHudGoalSummary = "";
+    const hudGoalTransport = createPlaywrightWalkthroughTransport(
+      {
+        url: () => "https://portal.example/pay",
+        evaluate: (async (_fn: unknown, arg: unknown) => {
+          const arr = arg as [string, Record<string, unknown>];
+          if (arr?.[1]?.kind === "show") seenHudGoalSummary = String(arr[1].goalSummary ?? "");
+          return { ok: true };
+        }) as never,
+        goto: async () => {},
+        goBack: async () => {},
+      },
+      {
+        settleMs: 0,
+        networkIdleTimeoutMs: 0,
+        visualGuidance: { enabled: true, goalSummary: "Calm Custom Summary", actionPauseMs: 0 },
+      },
+    );
+    await hudGoalTransport.showGuidance!({
+      phase: "acting",
+      stepIndex: 0,
+      maxSteps: 5,
+      goalSummary: "Raw noisy instruction",
+      narration: "Working",
+    });
+    expect(seenHudGoalSummary).toBe("Calm Custom Summary");
+    hudGoalTransport.dispose();
+
+    // 10g. Two-step missing-download guard: retry #1 expands collapsed policy, retry #2 clicks Download PDF!
     let policyExpanded = false;
     let twoStepDlCount = 0;
     let twoStepTurn = 0;

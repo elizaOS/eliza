@@ -102,6 +102,7 @@ export function pageCommand(
     policy?.commitGrant &&
     ["click", "fill", "select"].includes(command.subaction) &&
     typeof policy.commitGrant.grantId === "string" &&
+    typeof policy.expectedSelector === "string" &&
     policy.commitGrant.selector === policy.expectedSelector &&
     Date.now() < policy.commitGrant.expiresAt &&
     !(
@@ -707,7 +708,24 @@ export function pageCommand(
     "com.cn",
     "co.kr",
     "com.tw",
+    "workers.dev",
+    "pages.dev",
+    "github.io",
+    "gitlab.io",
+    "vercel.app",
+    "netlify.app",
+    "appspot.com",
+    "herokuapp.com",
+    "cloudfront.net",
+    "azurewebsites.net",
+    "firebaseapp.com",
+    "web.app",
+    "fly.dev",
+    "onrender.com",
+    "railway.app",
+    "amazonaws.com",
   ]);
+  const THREE_LABEL_PUBLIC_SUFFIXES = new Set(["s3.amazonaws.com"]);
   const isLoopbackHost = (host) =>
     host === "localhost" || host === "127.0.0.1" || host === "[::1]";
   const registrableSiteOf = (host) => {
@@ -715,6 +733,11 @@ export function pageCommand(
     if (!clean || /^[\d.]+$/.test(clean) || clean.includes(":")) return null;
     const labels = clean.split(".").filter(Boolean);
     if (labels.length < 2) return null;
+    if (labels.length >= 3) {
+      const lastThree = labels.slice(-3).join(".");
+      if (THREE_LABEL_PUBLIC_SUFFIXES.has(lastThree))
+        return labels.length >= 4 ? labels.slice(-4).join(".") : null;
+    }
     const lastTwo = labels.slice(-2).join(".");
     if (TWO_LABEL_PUBLIC_SUFFIXES.has(lastTwo))
       return labels.length >= 3 ? labels.slice(-3).join(".") : null;
@@ -3122,11 +3145,22 @@ export function pageCommand(
             ? "fill-code"
             : command.subaction;
         if (target.action !== permission) return false;
-        try {
-          return named(target.selector) === node;
-        } catch {
-          return false;
+        if (typeof target.selector === "string" && target.selector.length > 0) {
+          try {
+            return named(target.selector) === node;
+          } catch {
+            return false;
+          }
         }
+        return (
+          policy.expectedSelector === undefined &&
+          typeof target.nodeId === "string" &&
+          target.nodeId === String(command.nodeId) &&
+          typeof target.snapshotId === "string" &&
+          target.snapshotId === String(command.snapshotId) &&
+          recorded !== undefined &&
+          recorded.node === node
+        );
       })
     )
       return denied();
@@ -3808,8 +3842,8 @@ export function pageCommand(
     const isPermittedNavigationOrigin = (url) => {
       try {
         const dest = new URL(url, location.href);
-        if (dest.origin === location.origin) return true;
         if (dest.username || dest.password) return false;
+        if (dest.origin === location.origin) return true;
         const policyUrl = new URL(policy.origin || location.origin);
         const protocolOk =
           dest.protocol === "https:" ||
@@ -4045,7 +4079,8 @@ export function pageCommand(
           (event.userInitiated && (!formLoad || byPerson(performance.now()))) ||
           (anchor &&
             !event.formData &&
-            event.destination.url === anchor.href) ||
+            event.destination.url === anchor.href &&
+            isPermittedNavigationOrigin(anchor.href)) ||
           personForms.has(event.sourceElement?.form ?? event.sourceElement)
         )
           return;
