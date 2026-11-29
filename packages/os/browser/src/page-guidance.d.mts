@@ -1,4 +1,8 @@
-export function pageGuidance(request: unknown): unknown;
+export interface PageGuidanceHost {
+  readonly embeddedRoot?: boolean;
+}
+
+export function pageGuidance(request: unknown, host?: PageGuidanceHost): unknown;
 
 export interface WalkthroughGuidanceHudRequest {
   readonly kind: "show" | "hide";
@@ -20,7 +24,10 @@ export interface WalkthroughGuidanceHudRequest {
   readonly ripple?: boolean;
 }
 
-export function walkthroughGuidanceHud(request: WalkthroughGuidanceHudRequest | unknown): {
+export function walkthroughGuidanceHud(
+  request: WalkthroughGuidanceHudRequest | unknown,
+  host?: PageGuidanceHost,
+): {
   readonly visible: boolean;
   readonly highlighted?: boolean;
   readonly position?: "bottom" | "top";

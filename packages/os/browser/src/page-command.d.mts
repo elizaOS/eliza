@@ -44,9 +44,15 @@ export interface BlockerDismissalPlan {
   };
 }
 
+export interface PageCommandHost {
+  readonly scope?: Record<string, unknown>;
+  readonly ownedHosts?: WeakSet<object>;
+  readonly embeddedRoot?: boolean;
+}
+
 export const COMMIT_CONTROL: RegExp;
 export const ACTION_CONSEQUENCE_ORDER: readonly ActionConsequence[];
-export function pageCommand(command: unknown, snapshotId?: unknown, validateOnly?: boolean, host?: unknown): unknown;
+export function pageCommand(command: unknown, snapshotId?: unknown, validateOnly?: boolean, host?: PageCommandHost): unknown;
 export function blockerSelectors(blockers: unknown, prefix: string): unknown[];
 export function classifyActionConsequence(target?: ConsequenceTargetDescriptor, context?: ConsequenceContext): ConsequenceClassification;
 export function dismissBlockerCommand(snapshot: unknown, options?: { readonly frameId?: number; readonly preferReject?: boolean }): BlockerDismissalPlan | null;
