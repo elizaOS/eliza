@@ -1,6 +1,6 @@
 # Shared provider executions
 
-One execution domain's provider work. The provider registry supplies complete authorized inputs; equivalent keyed reads share work, while explicit refresh and unkeyed reads own independent work. [Provider executions](./index.md) compose these units. Source: `runtime/provider-execution.ts`.
+One execution domain's provider work. The provider registry supplies complete authorized inputs; equivalent keyed reads share work, while explicit refresh and unkeyed reads own independent work. [Provider executions](./index.md) compose these units. Source: `packages/core/src/runtime/provider-execution.vibe`.
 
 ## Story: Share provider work without sharing cancellation
 
