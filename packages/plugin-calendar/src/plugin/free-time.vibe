@@ -27,16 +27,19 @@ function civilDate(instant: string): LocalDate | undefined {
 }
 
 function occupied(event: CalendarEvent, timeZone: string): TimeWindow | undefined {
-  if (!event.isAllDay) {
-    const begin = Date.parse(event.startAt)
-    const finish = Date.parse(event.endAt)
-    return Number.isFinite(begin) && Number.isFinite(finish) ? { begin, finish } : undefined
-  }
+  const start = Date.parse(event.startAt)
+  const end = Date.parse(event.endAt)
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return undefined
+  if (!event.isAllDay) return { begin: start, finish: end }
   const first = civilDate(event.startAt)
   const last = civilDate(event.endAt)
   if (first === undefined || last === undefined) return undefined
   const begin = startOfCivilDay(first, timeZone)
-  const finish = startOfCivilDay(Date.parse(event.endAt) > Date.parse(event.startAt) ? last : addDaysToLocalDate(first, 1), timeZone)
+  const sameDay = last.year === first.year && last.month === first.month && last.day === first.day
+  const exclusiveEnd = end <= start || sameDay
+    ? addDaysToLocalDate(first, 1)
+    : ((end % dayMs) + dayMs) % dayMs === 0 ? last : addDaysToLocalDate(last, 1)
+  const finish = startOfCivilDay(exclusiveEnd, timeZone)
   return begin === undefined || finish === undefined ? undefined : { begin, finish }
 }
 
