@@ -788,11 +788,13 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   const thursday = try said("slot-18", "Move Thursday's standup to 3pm, just this one", { ...standup, startAt: "2030-03-07T15:00", endAt: "2030-03-07T15:15", recurrenceScope: "instance", statedClock: "start" })
   const anyDay = try said("slot-19", "Move just this one standup to 4pm", { ...standup, startAt: "2030-03-04T16:00", endAt: "2030-03-04T16:15", recurrenceScope: "instance", statedClock: "start" })
   const anyScope = try said("slot-20", "Rename standup to Sync", { ...standup, title: "Sync" })
+  const weekOn = try said("slot-20a", "Rename the standup a week from Wednesday to Retro, just this one", { ...standup, title: "Retro", recurrenceScope: "instance" })
+  const awayFor = try said("slot-20b", "Rename the standup on my first day out for a week from Wednesday to Away, just this one", { ...standup, title: "Away", recurrenceScope: "instance" })
   const saturday = try said("slot-21", "Cancel Saturday's standup", { subaction: "delete_event", query: "standup" })
   const tomorrow = try said("slot-22", "Move Dentist tomorrow at 10am", { subaction: "update_event", query: "dentist", startAt: "2030-03-02T10:00", endAt: "2030-03-02T11:00", statedClock: "start" })
   const absent = try run("slot-23", { subaction: "update_event", query: "plumber", title: "Plumber, moved" })
-  assert.deepStrictEqual([span(thursday), at(anyDay.data, "candidates", "length"), at(anyScope.data, "missing"), at(anyScope.data, "startAt"), saturday.success, at(saturday.data, "candidates", "length"), span(tomorrow), at(absent.data, "code")],
-    [["2030-03-07T23:00:00.000Z", "2030-03-07T23:15:00.000Z"], 5, ["recurrenceScope"], "2030-03-04T16:00:00.000Z", false, 5, ["2030-03-02T18:00:00.000Z", "2030-03-02T19:00:00.000Z"], "CALENDAR_TARGET_NOT_FOUND"])
+  assert.deepStrictEqual([span(thursday), at(anyDay.data, "candidates", "length"), at(anyScope.data, "missing"), at(anyScope.data, "startAt"), span(weekOn), span(awayFor), saturday.success, at(saturday.data, "candidates", "length"), span(tomorrow), at(absent.data, "code")],
+    [["2030-03-07T23:00:00.000Z", "2030-03-07T23:15:00.000Z"], 5, ["recurrenceScope"], "2030-03-04T16:00:00.000Z", ["2030-03-13T15:00:00.000Z", "2030-03-13T15:15:00.000Z"], ["2030-03-06T16:00:00.000Z", "2030-03-06T16:15:00.000Z"], false, 5, ["2030-03-02T18:00:00.000Z", "2030-03-02T19:00:00.000Z"], "CALENDAR_TARGET_NOT_FOUND"])
 
   const google = googleCalendar()
   google.health.widestDays = 200
