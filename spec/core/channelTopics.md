@@ -1,6 +1,6 @@
 # Channel-topic service retirement
 
-Source: `services/channel-topics.ts`, its lifecycle and durable/local separation. Each room owns the exact call identities, read/write inputs and results, and local/durable LRU lists. Hydration occupies that queue, so a cold read orders with writes in its room while another room can progress independently.
+Source: `packages/core/src/services/channel-topics.vibe`, its lifecycle and durable/local separation. Each room owns the exact call identities, read/write inputs and results, and local/durable LRU lists. Hydration occupies that queue, so a cold read orders with writes in its room while another room can progress independently.
 
 ## Story: Replace a topic service after its admitted work settles
 
