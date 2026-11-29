@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { formatByteSize } from "../src/utils/format-bytes.vibe"
+
+it("formatByteSize does not round up across a unit boundary (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.strictEqual(formatByteSize(1024 ** 4 - 1), "1024.0 GB")
+  assert.strictEqual(formatByteSize(1024 ** 4), "1.0 TB")
+  assert.strictEqual(formatByteSize(1024 ** 3 - 1), "1024.0 MB")
+  assert.strictEqual(formatByteSize(1024 ** 3), "1.0 GB")
+})

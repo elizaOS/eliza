@@ -33,13 +33,9 @@ export function formatByteSize(
     { size: 1024 ** 2, suffix: "MB", precision: mbPrecision },
     { size: 1024, suffix: "KB", precision: kbPrecision },
   ]
-  for (const [index, unit] of units.entries()) {
+  for (const unit of units) {
     if (bytes < unit.size) continue
     const rounded = (bytes / unit.size).toFixed(unit.precision)
-    const larger = units[index - 1]
-    if (larger && Number(rounded) >= 1024) {
-      return `${(bytes / larger.size).toFixed(larger.precision)} ${larger.suffix}`
-    }
     return `${rounded} ${unit.suffix}`
   }
   return `${bytes} B`
