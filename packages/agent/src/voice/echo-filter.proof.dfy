@@ -17,6 +17,24 @@ lemma overlapPercent_ensures(count: int, words: int)
   }
 }
 
+lemma MulLe(a: int, b: int, c: int)
+  requires a <= b
+  requires c > 0
+  ensures a * c <= b * c
+  decreases b - a
+{
+  hide *;
+  if a < b {
+    MulLe(a, b - 1, c);
+    calc {
+      a * c;
+      <= (b - 1) * c;
+      <= (b - 1) * c + c;
+      == b * c;
+    }
+  }
+}
+
 lemma EchoOverlapThreshold(numerator: int, words: int, threshold: int)
   requires words > 0
   ensures (numerator / words >= threshold) == (numerator >= threshold * words)
@@ -27,11 +45,15 @@ lemma EchoOverlapThreshold(numerator: int, words: int, threshold: int)
   assert numerator == quotient * words + remainder;
   assert 0 <= remainder < words;
   if quotient >= threshold {
-    assert (quotient - threshold) * words >= 0;
-    assert quotient * words == threshold * words + (quotient - threshold) * words;
+    MulLe(threshold, quotient, words);
   } else {
-    assert (threshold - quotient - 1) * words >= 0;
-    assert threshold * words == (quotient + 1) * words + (threshold - quotient - 1) * words;
-    assert numerator < (quotient + 1) * words;
+    MulLe(quotient + 1, threshold, words);
+    calc {
+      numerator;
+      == quotient * words + remainder;
+      < quotient * words + words;
+      == (quotient + 1) * words;
+      <= threshold * words;
+    }
   }
 }
