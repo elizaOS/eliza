@@ -506,21 +506,48 @@ function tokenizeLoosely(segment: string): string[] {
   return splitShellArgs(segment) ?? segment.split(/\s+/).map((t) => t.replace(/["'\\]/g, "")).filter((t) => t.length > 0)
 }
 
-const POSIX_SHELL_VALUE_FLAGS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file"])
+const POSIX_SHELL_VALUE_FLAGS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file", "--emulate"])
 const FISH_VALUE_FLAGS = new Set(["-f", "--features", "-d", "--debug", "-o", "--debug-output", "-p", "--profile", "--profile-startup"])
+const SU_VALUE_FLAGS = new Set(["-w", "--whitelist-environment", "-g", "--group", "-G", "--supp-group", "-s", "--shell"])
 
 function nestedShellScripts(tokens: readonly string[]): string[] {
   const head = commandBaseName(tokens[0] ?? "")
   if (!NESTED_SHELLS.has(head)) return []
   const args = tokens.slice(1)
   if (head === "su") {
+    let targetShell = "sh"
+    let sawUser = false
     for (let i = 0; i < args.length; i += 1) {
       const arg = args[i]
-      if (arg === "--") break
-      if (arg === "-c" || arg === "--command" || /^-[a-zA-Z]*c$/.test(arg)) {
+      if (arg === "--") {
+        let rest = args.slice(i + 1)
+        if (!sawUser) {
+          if (rest[0] === "-") rest = rest.slice(1)
+          rest = rest.slice(1)
+        }
+        return rest.length > 0 ? nestedShellScripts([targetShell, ...rest]) : []
+      }
+      if (arg === "-c" || arg === "--command" || arg === "--session-command" || /^-[a-zA-Z]*c$/.test(arg)) {
         return args[i + 1] !== undefined ? [args[i + 1]] : []
       }
       if (arg.startsWith("--command=")) return [arg.slice("--command=".length)]
+      if (arg.startsWith("--session-command=")) return [arg.slice("--session-command=".length)]
+      if (arg === "-s" || arg === "--shell") {
+        const nextShell = commandBaseName(args[i + 1] ?? "")
+        if (NESTED_SHELLS.has(nextShell) && nextShell !== "su") targetShell = nextShell
+        i += 1
+        continue
+      }
+      if (arg.startsWith("--shell=")) {
+        const nextShell = commandBaseName(arg.slice("--shell=".length))
+        if (NESTED_SHELLS.has(nextShell) && nextShell !== "su") targetShell = nextShell
+        continue
+      }
+      if (SU_VALUE_FLAGS.has(arg)) {
+        i += 1
+        continue
+      }
+      if (arg !== "-" && !arg.startsWith("-")) sawUser = true
     }
     return []
   }
@@ -536,7 +563,7 @@ function nestedShellScripts(tokens: readonly string[]): string[] {
       } else if (arg === "--command" || arg === "--init-command" || /^-[a-zA-Z]*[cC][a-zA-Z]*$/.test(arg)) {
         if (args[i + 1] !== undefined) scripts.push(args[i + 1])
         i += 1
-      } else if (FISH_VALUE_FLAGS.has(arg)) {
+      } else if (FISH_VALUE_FLAGS.has(arg) || /^-[a-zA-Z]*[dopf]$/.test(arg)) {
         i += 1
       }
     }
@@ -555,19 +582,16 @@ function nestedShellScripts(tokens: readonly string[]): string[] {
       i += POSIX_SHELL_VALUE_FLAGS.has(arg) ? 2 : 1
       continue
     }
-    let takesNext = POSIX_SHELL_VALUE_FLAGS.has(arg)
+    let extraArgs = 0
     if (/^[-+][a-zA-Z]+$/.test(arg)) {
       const flags = arg.slice(1)
-      for (let j = 0; j < flags.length; j += 1) {
-        const ch = flags[j]
-        if (ch === "o" || ch === "O") {
-          takesNext = j === flags.length - 1
-          break
-        }
-        if (arg.startsWith("-") && ch === "c") sawC = true
+      for (const ch of flags) {
+        if (ch === "o" || ch === "O") extraArgs += 1
+        else if (head === "mksh" && arg.startsWith("-") && ch === "T") extraArgs += 1
+        else if (arg.startsWith("-") && ch === "c") sawC = true
       }
     }
-    i += takesNext ? 2 : 1
+    i += 1 + extraArgs
   }
   return sawC && args[i] !== undefined ? [args[i]] : []
 }
