@@ -631,7 +631,7 @@ it.effect(`An international call prefix is not counted in a dial number's 15 dig
       forModel: "The owner wrote a phone number this request cannot read as one dial number. No proposal was created; nothing was saved or changed. Ask the owner to type the number again with digits only.",
       forOwner: "I couldn't read that as one phone number, so I didn't save it. Nothing was saved. Type the number again with digits only, like 4155550100.",
     },
-  })))
+  }))
 })
 it.effect(`A text keeps the recipient's name when the words to send are inside it (${telephony}, "A proposed contact name is one the owner wrote as whole words, outside the text to send")`, effect () => {
   const named = (query: string, body: string) => ({ type: "sms_compose", target: { kind: "contact", query }, body }) as DeviceOperation
