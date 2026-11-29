@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Application;
 import android.app.KeyguardManager;
+import android.content.Intent;
 import android.graphics.Typeface;
 import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
@@ -18,8 +19,12 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.ActivityResultRegistryOwner;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 public final class WalletKeyDialog {
@@ -65,6 +70,7 @@ public final class WalletKeyDialog {
     private Stage stage = Stage.AUTHENTICATING;
     private Consumer<String> answer;
     private AutoCloseable observation;
+    private ActivityResultLauncher<Intent> deviceCredential;
     private AlertDialog dialog;
     private TextView value;
     private long shownAt;
@@ -79,19 +85,18 @@ public final class WalletKeyDialog {
       observation = AgentService.observe(() -> main.post(() -> { if (!ownerCurrent()) close("cancelled"); }));
       main.postDelayed(deadline, AUTHENTICATION_TIMEOUT);
       try {
-        BiometricPrompt.Builder prompt = new BiometricPrompt.Builder(activity)
-          .setTitle(activity.getString(R.string.eliza_wallet_export_prompt))
-          .setSubtitle(activity.getString(R.string.eliza_wallet_export_target, target.family().label, target.address()));
-        if (Build.VERSION.SDK_INT >= 30) {
-          prompt.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
-        } else {
-          prompt.setDeviceCredentialAllowed(true);
+        String title = activity.getString(R.string.eliza_wallet_export_prompt);
+        String detail = activity.getString(R.string.eliza_wallet_export_target, target.family().label, target.address());
+        if (Build.VERSION.SDK_INT < 30) {
+          promptScreenLock(title, detail);
+          return;
         }
+        BiometricPrompt.Builder prompt = new BiometricPrompt.Builder(activity)
+          .setTitle(title).setSubtitle(detail)
+          .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
         prompt.build().authenticate(cancellation, activity.getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
           @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
-            if (active != Attempt.this || stage != Stage.AUTHENTICATING) return;
-            stage = Stage.WAITING_FOR_FOREGROUND;
-            afterAuthentication();
+            authenticated();
           }
 
           @Override public void onAuthenticationError(int code, CharSequence message) {
@@ -102,6 +107,23 @@ public final class WalletKeyDialog {
       } catch (RuntimeException unavailable) {
         close("unavailable");
       }
+    }
+
+    private void promptScreenLock(String title, String detail) {
+      Intent confirm = lock.createConfirmDeviceCredentialIntent(title, detail);
+      if (confirm == null || !(activity instanceof ActivityResultRegistryOwner caller)) { close("unavailable"); return; }
+      deviceCredential = caller.getActivityResultRegistry().register("eliza-wallet-" + UUID.randomUUID(),
+        new ActivityResultContracts.StartActivityForResult(), result -> {
+          if (result.getResultCode() == Activity.RESULT_OK) authenticated();
+          else close("cancelled");
+        });
+      deviceCredential.launch(confirm);
+    }
+
+    private void authenticated() {
+      if (active != this || stage != Stage.AUTHENTICATING) return;
+      stage = Stage.WAITING_FOR_FOREGROUND;
+      afterAuthentication();
     }
 
     private boolean ownerCurrent() { return owner.equals(AgentService.walletExportOwner()); }
@@ -178,6 +200,7 @@ public final class WalletKeyDialog {
       main.removeCallbacks(deadline);
       main.removeCallbacks(watch);
       cancellation.cancel();
+      if (deviceCredential != null) deviceCredential.unregister();
       activity.getApplication().unregisterActivityLifecycleCallbacks(this);
       if (observation != null) try { observation.close(); } catch (Exception ignored) { }
       if (value != null) value.setText("");

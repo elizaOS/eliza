@@ -12,6 +12,7 @@ dependencies {
  api project(':eliza-runtime-files')
  if (rootProject.findProject(':capacitor-android') != null) {
   implementation project(':capacitor-android')
+  implementation "androidx.activity:activity:${rootProject.ext.has('androidxActivityVersion') ? rootProject.ext.androidxActivityVersion : '1.10.1'}"
   implementation "androidx.appcompat:appcompat:${rootProject.ext.has('androidxAppCompatVersion') ? rootProject.ext.androidxAppCompatVersion : '1.7.1'}"
  }
  testImplementation 'junit:junit:4.13.2'
