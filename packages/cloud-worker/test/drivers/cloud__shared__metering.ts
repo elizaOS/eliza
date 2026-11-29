@@ -4,7 +4,7 @@ import type { Driver, Options } from "../../gen/cloud__shared__metering.conforma
 import type { Event, FundingLane, Hold } from "../../gen/cloud__shared__metering.ts";
 import type { HoldKey } from "../../gen/cloud__shared__types.ts";
 import { addCredits, readFunds, stepFunds } from "../../src/billing/funds.vibe";
-import { holdRows, markDispatched, periodRows, renderHoldKey, reserve, settle, sweepHolds, type Settlement } from "../../src/shared/metering.vibe";
+import { holdRows, markDispatched, periodRows, reserve, settle, sweepHolds, type Settlement } from "../../src/shared/metering.vibe";
 import { loadRow, stepRow } from "../../src/store/rows.vibe";
 import { ledger, within, type Settled } from "../support/ledger.ts";
 
@@ -13,8 +13,8 @@ const periodEnd = 10 ** 13;
 const holds = new Map<string, { readonly key: HoldKey; readonly rendered: string }>();
 let requests = 0;
 
-const owner = (key: string) => ({ organizationId: `org-${key}`, userId: `user-${key}` });
-const rendered = (key: string) => holds.get(key)?.rendered ?? `org-${key}/no-hold`;
+const owner = { organizationId: "c1", userId: "user-a" };
+const rendered = (key: string) => holds.get(key)?.rendered ?? `${owner.organizationId}/no-hold`;
 
 const must = <A>(what: string, done: Settled<A>): A => {
   if (done.kind === "failed") throw new Error(`${what} failed with ${done.tag}`, { cause: done.error });
@@ -26,8 +26,8 @@ const refusedWhen = (done: Settled<unknown>, tags: ReadonlyArray<string>): "refu
   throw new Error(`the cloud failed with ${done.kind === "failed" ? done.tag : "nothing"}`, { cause: done.kind === "failed" ? done.error : undefined });
 };
 
-async function fundOrganization(key: string, lane: FundingLane, allowanceAvailable: number, creditAvailable: number) {
-  const organizationId = owner(key).organizationId;
+async function fundOrganization(lane: FundingLane, allowanceAvailable: number, creditAvailable: number) {
+  const { organizationId } = owner;
   await cloud.sql("DELETE FROM grants WHERE organization_id = $1", [organizationId]);
   await cloud.sql("DELETE FROM allowance_periods WHERE organization_id = $1", [organizationId]);
   await cloud.sql("DELETE FROM credit_entries WHERE organization_id = $1", [organizationId]);
@@ -53,8 +53,8 @@ async function fundOrganization(key: string, lane: FundingLane, allowanceAvailab
   }
 }
 
-async function freeCredits(key: string, creditFree: number) {
-  const organizationId = owner(key).organizationId;
+async function freeCredits(creditFree: number) {
+  const { organizationId } = owner;
   const funds = must("reading funds", await cloud.run(within((tx) => readFunds(tx, organizationId, false))));
   const free = funds.creditBalance - funds.creditHeld;
   if (creditFree > free) must("adding credits", await cloud.run(addCredits({ organizationId, amount: creditFree - free, requestKey: `free-${++requests}` })));
@@ -75,11 +75,11 @@ async function dispatch(key: string, event: Event) {
   switch (event.type) {
     case "reserve": {
       const known = holds.get(key);
-      if (known === undefined) await fundOrganization(key, event.lane, event.allowanceAvailable, event.creditAvailable);
+      if (known === undefined) await fundOrganization(event.lane, event.allowanceAvailable, event.creditAvailable);
       cloud.at(event.now);
-      const done = await cloud.run(reserve(owner(key), known?.key ?? event.key, event.quote));
+      const done = await cloud.run(reserve(owner, known?.key ?? event.key, event.quote));
       if (done.kind === "failed") return refusedWhen(done, ["Refused", "Rejected"]);
-      holds.set(key, { key: known?.key ?? event.key, rendered: renderHoldKey(owner(key), known?.key ?? event.key) });
+      holds.set(key, { key: done.value.hold.key, rendered: done.value.key });
       return done.value.replayed ? "refused" : "accepted";
     }
     case "markDispatched": {
@@ -88,7 +88,7 @@ async function dispatch(key: string, event: Event) {
       return done.kind === "done" ? "accepted" : refusedWhen(done, ["Rejected", "HoldUnknown"]);
     }
     case "settleKnown": {
-      if (holds.has(key)) await freeCredits(key, event.creditFree);
+      if (holds.has(key)) await freeCredits(event.creditFree);
       return settleOnce(key, { kind: "known", actual: event.actual });
     }
     case "settleUnknown":
@@ -111,7 +111,7 @@ async function dispatch(key: string, event: Event) {
 export const driver: Driver & AsyncDisposable = {
   reset: async () => {
     holds.clear();
-    await cloud.reset(options.keys?.map((key) => owner(key).organizationId) ?? []);
+    await cloud.reset([owner.organizationId]);
   },
   dispatch,
   observe: observeHold,

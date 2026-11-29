@@ -581,7 +581,12 @@
         "@elizaos/plugin-x#build",
         "@elizaos/plugin-x#typecheck"
       ],
-      "cache": false
+      "cache": false,
+      "passThroughEnv": [
+        "ANDROID_HOME",
+        "ANDROID_SDK_ROOT",
+        "JAVA_HOME"
+      ]
     },
     "//#lint:js": {
       "dependsOn": [
