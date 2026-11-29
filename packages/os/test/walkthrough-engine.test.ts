@@ -3174,7 +3174,7 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     const candOut = await candPlanner.plan({
       goal: {
         instruction:
-          "Non-secret user profile details from account context: Account holder name: Alex Morgan | Time: 5:00 PM | Email: taylor.nguyen@billworld.test | MBI: 1EG4-TE5-MK72 | Address: 742 Evergreen Terrace Apt 4B | Date: Oct 20, 2026. Send a message confirming I will attend the Tuesday appointment.",
+          "Non-secret user profile details from account context: Account holder name: Alex Morgan | Time: 5:00 PM | Email: taylor.nguyen@billworld.test | Policy ID: AB12-CD3-EF45 | MBI: 1EG4-TE5-MK72 | Address: 742 Evergreen Terrace Apt 4B | Date: Oct 20, 2026. Send a message confirming I will attend the Tuesday appointment.",
         constraints: [],
       },
       stepIndex: 0,
@@ -3204,7 +3204,11 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(textVals).toContain("taylor.nguyen@billworld.test");
     expect(textVals).not.toContain("taylor.nguyen");
     expect(textVals).not.toContain("billworld.test");
-    expect(textVals).toContain("1EG4-TE5-MK72");
+    expect(textVals).toContain("AB12-CD3-EF45");
+    expect(textVals).not.toContain("1EG4-TE5-MK72");
+    expect(redactSensitiveText("Enter MBI 1EG4-TE5-MK72 or compact 1EG4TE5MK72 (ref CHS-20261003-551122)")).toBe(
+      "Enter MBI [redacted-gov-id] or compact [redacted-gov-id] (ref CHS-20261003-551122)",
+    );
     expect(textVals).toContain("742 Evergreen Terrace Apt 4B");
     expect(textVals).toContain("Oct 20, 2026");
     expect(textVals).toContain("2026-10-20");
