@@ -1,6 +1,6 @@
 # Room queue observers and idle waiters
 
-Room queue observation in `runtime/room-handler-queue.ts`: one [room lease queue](./concurrency.md), the RoomQueue object identities, quiescence promises and the live telemetry listener set. Listener invocation is synchronous and may reenter admission only after the original slot is reserved.
+Room queue observation in `packages/core/src/runtime/room-handler-queue.vibe`: one [room lease queue](./concurrency.md), the RoomQueue object identities, quiescence promises and the live telemetry listener set. Listener invocation is synchronous and may reenter admission only after the original slot is reserved.
 
 ## Story: Observe and drain room queues without racing their owners
 
