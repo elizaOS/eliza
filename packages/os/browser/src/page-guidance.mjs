@@ -1,5 +1,5 @@
 /** Fixed isolated-world renderer. Call only from the trusted browser task host. */
-export function pageGuidance(request) {
+export function pageGuidance(request, hostOptions = undefined) {
   const key = "__elizaPageGuidanceV1";
   const previous = globalThis[key];
   if (!request || typeof request !== "object") {
@@ -39,6 +39,18 @@ export function pageGuidance(request) {
     previous?.destroy();
     return { visible: false, reason };
   };
+  const invalidHost =
+    hostOptions !== undefined &&
+    (!hostOptions ||
+      typeof hostOptions !== "object" ||
+      Array.isArray(hostOptions) ||
+      (hostOptions.embeddedRoot !== undefined &&
+        typeof hostOptions.embeddedRoot !== "boolean"));
+  const isRoot =
+    !invalidHost &&
+    (hostOptions?.embeddedRoot === true
+      ? Boolean(window.top) && window.parent === window.top
+      : window === window.top);
   const answers = request.answers ?? [];
   const keepClear = request.keepClear ?? [];
   if (
@@ -53,7 +65,7 @@ export function pageGuidance(request) {
         request.action,
       )) ||
     (request.restore !== undefined && typeof request.restore !== "boolean") ||
-    window !== window.top ||
+    !isRoot ||
     request.origin !== location.origin ||
     typeof request.id !== "string" ||
     !request.id ||
@@ -881,7 +893,7 @@ export function pageGuidance(request) {
  * Registered in `monitor.ownedHosts` and `__elizaWalkthroughHudHostsV1` so
  * `pageCommand` snapshots, blockers, and DOM-revision tracking never see it.
  */
-export function walkthroughGuidanceHud(request) {
+export function walkthroughGuidanceHud(request, hostOptions = undefined) {
   const hudKey = "__elizaWalkthroughHudV1";
   const hostsKey = "__elizaWalkthroughHudHostsV1";
   const existing = globalThis[hudKey];
@@ -900,7 +912,19 @@ export function walkthroughGuidanceHud(request) {
     destroyExisting();
     return { visible: false };
   }
-  if (request.kind !== "show" || window !== window.top) {
+  const invalidHost =
+    hostOptions !== undefined &&
+    (!hostOptions ||
+      typeof hostOptions !== "object" ||
+      Array.isArray(hostOptions) ||
+      (hostOptions.embeddedRoot !== undefined &&
+        typeof hostOptions.embeddedRoot !== "boolean"));
+  const isRoot =
+    !invalidHost &&
+    (hostOptions?.embeddedRoot === true
+      ? Boolean(window.top) && window.parent === window.top
+      : window === window.top);
+  if (request.kind !== "show" || !isRoot) {
     return { visible: false };
   }
 
