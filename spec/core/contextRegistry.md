@@ -1,6 +1,6 @@
 # Atomic context taxonomy
 
-`runtime/context-registry.ts` owns the context definition graph. The registry stores normalized IDs, parents, subcontexts and aliases in insertion order. The normalization boundary is exact: trim, lowercase, replace each whitespace/hyphen run with `_`; list normalization expands the six finance/crypto aliases in `runtime/context-normalization.ts` and removes duplicates preserving first occurrence. The graph model consumes those canonical records. Other definition properties are retained as immutable `body` data.
+`packages/core/src/runtime/context-registry.vibe` owns the context definition graph. The registry stores normalized IDs, parents, subcontexts and aliases in insertion order. The normalization boundary is exact: trim, lowercase, replace each whitespace/hyphen run with `_`; list normalization expands the six finance/crypto aliases in `packages/core/src/runtime/context-normalization.vibe` and removes duplicates preserving first occurrence. The graph model consumes those canonical records. Other definition properties are retained as immutable `body` data.
 
 ## Story: Register an internally consistent context graph
 
