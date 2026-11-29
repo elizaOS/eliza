@@ -8,6 +8,7 @@ import {
   runWithStreamingContext,
   type GenerateTextResult,
   type IAgentRuntime,
+  type JSONSchema,
   type TextStreamResult,
 } from "@elizaos/core"
 import { installNodeRuntimeAdapters } from "@elizaos/core-node"
@@ -40,6 +41,8 @@ import {
   resolveWireProviderExtraFields,
   shouldEnable,
 } from "../src/index.vibe"
+
+import { normalizeWireTools } from "../src/schema.vibe"
 
 module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
@@ -916,4 +919,41 @@ it('Wire strict gating inspects objects nested in combinator and definition subs
   } finally {
     await srv.stop()
   }
+})
+
+it.effect('Wire strict gating checks nullable object/array types, tuple items, and schema dependencies (spec/openai/index.md, "Tools are sent strict only when every tool in the request is strict")', effect () => {
+  const closed: JSONSchema = { type: "object", additionalProperties: false, properties: { id: { type: "string" } }, required: ["id"] }
+  const open: JSONSchema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] }
+  const box = (field: JSONSchema): JSONSchema => ({ type: "object", additionalProperties: false, properties: { item: field }, required: ["item"] })
+
+  assert.deepStrictEqual([
+    isWireStrictSchema({ type: ["object", "null"] }),
+    isWireStrictSchema({ type: ["object", "null"], additionalProperties: false, properties: { id: { type: "string" } }, required: ["id"] }),
+    isWireStrictSchema(box({ type: ["array", "null"], items: open } as unknown as JSONSchema)),
+    isWireStrictSchema(box({ type: ["array", "null"], items: closed } as unknown as JSONSchema)),
+    isWireStrictSchema(box({ items: open })),
+    isWireStrictSchema(box({ type: "array", items: [closed, open] } as unknown as JSONSchema)),
+    isWireStrictSchema(box({ type: "array", items: [closed, { type: "string" }] } as unknown as JSONSchema)),
+    isWireStrictSchema([closed]),
+    isWireStrictSchema({ ...closed, dependencies: { id: open } }),
+    isWireStrictSchema({ ...closed, dependencies: { id: ["other"] } }),
+  ], [false, true, false, true, false, false, true, false, false, true])
+
+  const mixedBatch = try normalizeWireTools([
+    { name: "KEEP", description: "Keep", strict: true, parameters: closed },
+    { name: "LIST", description: "List", strict: true, parameters: box({ type: ["array", "null"], items: open } as unknown as JSONSchema) },
+  ], false)
+  const strictBatch = try normalizeWireTools([
+    { name: "KEEP", description: "Keep", strict: true, parameters: closed },
+    { name: "LIST", description: "List", strict: true, parameters: box({ type: ["array", "null"], items: closed } as unknown as JSONSchema) },
+  ], false)
+
+  assert.deepStrictEqual(
+    mixedBatch.tools?.map((entry) => [entry.function.name, entry.function.strict]),
+    [["KEEP", undefined], ["LIST", undefined]],
+  )
+  assert.deepStrictEqual(
+    strictBatch.tools?.map((entry) => [entry.function.name, entry.function.strict]),
+    [["KEEP", true], ["LIST", true]],
+  )
 })
