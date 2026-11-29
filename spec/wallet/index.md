@@ -169,7 +169,9 @@ released. The shell atomically computes the remaining room from committed
 and in-flight reservations inside one transaction or the on-chain
 policy boundary. Compare that room, both per-request caps, and the amount
 without converting to floating point. An unresolved submission keeps
-its reservation.
+its reservation. Separately, autonomous wallet trades are admitted only
+when policy allows them, fewer than 25 autonomous trades have been
+counted today, and the quote is still fresh.
 
 ```quint
 type RemainingSpendRoom = { globalRequest: List[int], serviceRequest: List[int], globalDay: List[int], serviceDay: List[int] }

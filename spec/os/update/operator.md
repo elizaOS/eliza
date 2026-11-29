@@ -305,9 +305,10 @@ pure val weight_fallback = 8
 pure val weight_fallbackEnded = 8
 ```
 
-### A release is retained as known-good only from an admitted release-keys record with no placeholder, whose target files and image are the bytes it names
+### A release is retained as known-good only from an admitted release-keys record with no placeholder, whose target files and vbmeta match the record
 
-Retention copies the record, target files and image into a new read-only
+Retention verifies the target files digest and image vbmeta digest against
+the record, then copies the record, target files and image into a new read-only
 directory, re-hashed before every recovery plan. The plan unlocks the
 bootloader and erases user data, so the shell prints it and never runs it.
 

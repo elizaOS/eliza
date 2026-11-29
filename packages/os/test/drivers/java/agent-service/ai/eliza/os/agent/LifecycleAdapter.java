@@ -21,10 +21,18 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalLong;
+import java.util.Properties;
+import java.util.Set;
 
 public final class LifecycleAdapter {
   private static final BigDecimal SAFE = BigDecimal.valueOf(9_007_199_254_740_991L);
   private static final String ACCOUNT = "account-a";
+
+  private record Account(String userId, String organizationId) {
+    static final Account NONE = new Account("", "");
+    boolean named() { return !userId.isEmpty() && !organizationId.isEmpty(); }
+    String key() { return named() ? userId + "\0" + organizationId : null; }
+  }
 
   private static final class HoldSyncUnavailable extends IOException {
     HoldSyncUnavailable() { super("The update hold directory sync is unavailable"); }
@@ -39,34 +47,105 @@ public final class LifecycleAdapter {
   private final ChildJournal journal;
   private final Path directory;
   private final Path stagedHold;
+  private final Path fixtureFile;
+  private final boolean specMode;
   private AgentPolicy policy;
   private boolean reopening;
   private boolean holdSyncBlocked;
+  private boolean failJournalWrite;
+  private boolean failJournalSync;
+  private boolean epochUnconfirmed;
+  private HealthPolicy.HealthWatch watch = HealthPolicy.HealthWatch.FRESH;
+  private Account activeAccount = Account.NONE;
+  private Account launchedAccount = Account.NONE;
+  private long readyEpoch;
+  private long tokens;
+  private int livePid;
+  private long liveStartTime;
 
-  private LifecycleAdapter(Path directory, boolean reopening) throws IOException {
+  private LifecycleAdapter(Path directory, boolean reopening, boolean specMode) throws IOException {
     this.directory = directory;
     this.reopening = reopening;
+    this.specMode = specMode;
     stagedHold = directory.resolve("hold.next");
+    fixtureFile = directory.resolve("fixture.state");
     updateHold = new UpdateHoldFile(directory, path -> {
       if (holdSyncBlocked) throw new HoldSyncUnavailable();
       syncDirectory(path);
     });
     journal = new ChildJournal(directory.resolve("child"), new ChildJournal.Processes() {
-      @Override public OptionalLong startTime(int pid) throws IOException { throw new IOException("The portable fixture does not observe child processes"); }
-      @Override public void kill(int pid) throws IOException { throw new IOException("The portable fixture does not stop child processes"); }
-    }, LifecycleAdapter::syncDirectory);
-    policy = readPolicy(reopening ? null : ACCOUNT);
+      @Override public OptionalLong startTime(int pid) {
+        return pid == livePid && liveStartTime > 0 ? OptionalLong.of(liveStartTime) : OptionalLong.empty();
+      }
+      @Override public void kill(int pid) {
+        if (pid == livePid) { livePid = 0; liveStartTime = 0; }
+      }
+    }, path -> {
+      if (failJournalSync) throw new IOException("The launch epoch directory sync failed");
+      syncDirectory(path);
+    });
+    policy = reopening ? restoreSpecPolicy() : readPolicy(specMode ? null : ACCOUNT);
+  }
+
+  private void reserveLaunch(long epoch) throws IOException {
+    if (failJournalWrite) throw new IOException("The launch epoch write failed");
+    journal.reserveLaunch(epoch);
   }
 
   private AgentPolicy readPolicy(String account) throws IOException {
     ChildJournal.LaunchState launch = journal.restoreLaunch();
-    return new AgentPolicy(account, updateHold.held(), launch.epoch(), launch.staleEpoch(), journal::reserveLaunch);
+    return new AgentPolicy(account, updateHold.held(), launch.epoch(), launch.staleEpoch(), this::reserveLaunch);
+  }
+
+  private AgentPolicy restoreSpecPolicy() throws IOException {
+    Properties props = new Properties();
+    if (Files.exists(fixtureFile)) {
+      try (var in = Files.newInputStream(fixtureFile)) { props.load(in); }
+    }
+    holdSyncBlocked = Boolean.parseBoolean(props.getProperty("holdSyncBlocked", "false"));
+    int attempt = Integer.parseInt(props.getProperty("attempt", "0"));
+    boolean credentialHeld = Boolean.parseBoolean(props.getProperty("credentialHeld", "false"));
+    long credentialVersion = Long.parseLong(props.getProperty("credentialVersion", "0"));
+    long delivered = Long.parseLong(props.getProperty("delivered", "0"));
+    readyEpoch = Long.parseLong(props.getProperty("readyEpoch", "0"));
+    tokens = Long.parseLong(props.getProperty("tokens", "0"));
+    activeAccount = new Account(props.getProperty("activeUser", ""), props.getProperty("activeOrg", ""));
+    launchedAccount = new Account(props.getProperty("launchedUser", ""), props.getProperty("launchedOrg", ""));
+    watch = HealthPolicy.HealthWatch.FRESH;
+    epochUnconfirmed = false;
+    ChildJournal.LaunchState launch = journal.restoreLaunch();
+    AgentPolicy.UpdateTarget held;
+    if (holdSyncBlocked) {
+      long targetCode = Long.parseLong(props.getProperty("holdTargetCode", "0"));
+      held = targetCode >= 1 ? artifactCode(targetCode) : null;
+    } else {
+      held = updateHold.held();
+    }
+    return new AgentPolicy(activeAccount.key(), held, launch.epoch(), launch.staleEpoch(), attempt,
+      credentialHeld, credentialVersion, delivered, this::reserveLaunch);
+  }
+
+  private void saveFixture(AgentPolicy.State live) throws IOException {
+    Properties props = new Properties();
+    props.setProperty("holdSyncBlocked", Boolean.toString(holdSyncBlocked));
+    props.setProperty("holdTargetCode", live.hold() == null ? "0" : Long.toString(live.hold().code()));
+    props.setProperty("attempt", Integer.toString(live.attempt()));
+    props.setProperty("credentialHeld", Boolean.toString(live.credentialHeld()));
+    props.setProperty("credentialVersion", Long.toString(live.credentialVersion()));
+    props.setProperty("delivered", Long.toString(live.delivered()));
+    props.setProperty("readyEpoch", Long.toString(readyEpoch));
+    props.setProperty("tokens", Long.toString(tokens));
+    props.setProperty("activeUser", activeAccount.userId());
+    props.setProperty("activeOrg", activeAccount.organizationId());
+    props.setProperty("launchedUser", launchedAccount.userId());
+    props.setProperty("launchedOrg", launchedAccount.organizationId());
+    try (var out = Files.newOutputStream(fixtureFile)) { props.store(out, null); }
   }
 
   private static Path disposableDirectory() throws IOException {
     Path directory = Files.createTempDirectory("agent-lifecycle-");
     directory.toFile().deleteOnExit();
-    for (String name : List.of("hold", "hold.next", "child", "child.epoch"))
+    for (String name : List.of("hold", "hold.next", "child", "child.epoch", "fixture.state"))
       directory.resolve(name).toFile().deleteOnExit();
     return directory;
   }
@@ -77,9 +156,9 @@ public final class LifecycleAdapter {
 
   public static void main(String[] args) throws Exception {
     LifecycleAdapter adapter;
-    if (args.length == 0) adapter = new LifecycleAdapter(disposableDirectory(), false);
+    if (args.length == 0) adapter = new LifecycleAdapter(disposableDirectory(), false, false);
     else if (args.length == 2 && List.of("fresh", "reopen").contains(args[1]))
-      adapter = new LifecycleAdapter(Path.of(args[0]), "reopen".equals(args[1]));
+      adapter = new LifecycleAdapter(Path.of(args[0]), "reopen".equals(args[1]), true);
     else throw new IllegalArgumentException("Expected a fixture directory and mode");
     BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
     PrintStream output = new PrintStream(System.out, true, StandardCharsets.UTF_8);
@@ -96,10 +175,22 @@ public final class LifecycleAdapter {
       if (reopening) reopening = false;
       else {
         holdSyncBlocked = false;
-        if (updateHold.held() != null) updateHold.save(null);
+        failJournalWrite = false;
+        failJournalSync = false;
+        epochUnconfirmed = false;
+        watch = HealthPolicy.HealthWatch.FRESH;
+        activeAccount = Account.NONE;
+        launchedAccount = Account.NONE;
+        readyEpoch = 0;
+        tokens = 0;
+        livePid = 0;
+        liveStartTime = 0;
+        Files.deleteIfExists(directory.resolve("hold"));
+        Files.deleteIfExists(directory.resolve("hold.next"));
         Files.deleteIfExists(directory.resolve("child"));
         Files.deleteIfExists(directory.resolve("child.epoch"));
-        policy = readPolicy(ACCOUNT);
+        Files.deleteIfExists(fixtureFile);
+        policy = readPolicy(specMode ? null : ACCOUNT);
       }
       return "{\"state\":" + state(policy.state()) + ",\"out\":[]}";
     }
@@ -108,31 +199,323 @@ public final class LifecycleAdapter {
     AgentPolicy.Step step;
     try {
       Map<String, Object> fields = object(event);
-      step = switch (text(fields.get("type"))) {
-        case "holdWriteFailed" -> observeFailedAcquire(artifact(fields.get("target")), flag(fields.get("absenceConfirmed")));
-        case "observeHoldGrant" -> observeHoldGrant(flag(fields.get("grantSaved")));
-        case "processRestarted" -> prepareRecreation(fields);
-        case "releaseUpdateFailed" -> {
-          AgentPolicy.ReleaseUpdate release = releaseEvent(fields, false);
-          yield observeStagedWriteFailure(() -> updateHold.release(policy, release));
-        }
-        default -> apply(decode(fields, direct));
-      };
+      step = specMode ? handleSpecEvent(fields) : handleLegacyEvent(fields, direct);
     }
     catch (IllegalArgumentException | ArithmeticException malformed) { step = new AgentPolicy.Step(false, policy.state(), List.of()); }
     return "{\"outcome\":\"" + (step.accepted() ? "accepted" : "refused") + "\",\"state\":" + state(step.state()) + ",\"out\":" + effects(step.effects()) + "}";
   }
 
-  private AgentPolicy.Step prepareRecreation(Map<String, Object> event) throws IOException {
+  private AgentPolicy.Step handleLegacyEvent(Map<String, Object> fields, boolean direct) throws IOException {
+    return switch (text(fields.get("type"))) {
+      case "holdWriteFailed" -> observeFailedAcquire(artifact(fields.get("target")), flag(fields.get("absenceConfirmed")));
+      case "observeHoldGrant" -> observeHoldGrant(flag(fields.get("grantSaved")));
+      case "processRestarted" -> prepareLegacyRecreation(fields);
+      case "releaseUpdateFailed" -> {
+        AgentPolicy.ReleaseUpdate release = releaseEvent(fields, false);
+        yield observeStagedWriteFailure(() -> updateHold.release(policy, release));
+      }
+      default -> applyLegacy(decodeLegacy(fields, direct));
+    };
+  }
+
+  private AgentPolicy.Step handleSpecEvent(Map<String, Object> fields) throws IOException {
+    String type = text(fields.get("type"));
+    AgentPolicy.State live = policy.state();
+    return switch (type) {
+      case "start" -> {
+        exactKeys(fields, "type");
+        AgentPolicy.Step step = policy.step(new AgentPolicy.Start());
+        if (step.accepted() && hasCheck(step.effects())) {
+          watch = HealthPolicy.HealthWatch.FRESH;
+          epochUnconfirmed = false;
+        }
+        yield step;
+      }
+      case "launchEpochWriteFailed" -> {
+        exactKeys(fields, "type", "request", "syncUnconfirmed");
+        yield handleLaunchEpochWriteFailed(object(fields.get("request")), flag(fields.get("syncUnconfirmed")));
+      }
+      case "reapStale" -> {
+        exactKeys(fields, "type");
+        if (live.staleEpoch() == 0) yield refused(live);
+        journal.clear(live.staleEpoch());
+        yield policy.step(new AgentPolicy.StaleChildReaped(live.staleEpoch()));
+      }
+      case "refuse" -> {
+        exactKeys(fields, "type", "cause");
+        AgentPolicy.Cause cause = named(AgentPolicy.Cause.values(), fields.get("cause"));
+        if (live.phase() != AgentPolicy.Phase.CHECKING || live.staleEpoch() != 0 || cause == AgentPolicy.Cause.AGENT
+            || (cause == AgentPolicy.Cause.CREDENTIAL && live.credentialHeld()))
+          yield refused(live);
+        if (cause == AgentPolicy.Cause.RUNTIME) yield policy.step(new AgentPolicy.FailUnclassified("a start check failed"));
+        if (cause == AgentPolicy.Cause.STORAGE && !live.reaped()) policy.step(new AgentPolicy.ReapStale());
+        yield policy.step(new AgentPolicy.Refuse(cause, "a start check refused"));
+      }
+      case "spawn" -> {
+        exactKeys(fields, "type", "ok");
+        boolean ok = flag(fields.get("ok"));
+        if (live.phase() != AgentPolicy.Phase.CHECKING || live.staleEpoch() != 0 || !live.credentialHeld()) yield refused(live);
+        if (!ok) yield policy.step(new AgentPolicy.SpawnFailed("the agent could not be spawned"));
+        if (!live.reaped()) policy.step(new AgentPolicy.ReapStale());
+        if (!policy.state().hookRan()) policy.step(new AgentPolicy.LaunchHook(false, ""));
+        int pid = 100 + Math.toIntExact(live.epoch());
+        livePid = pid;
+        liveStartTime = 1_000L + live.epoch();
+        journal.record(pid, live.epoch());
+        AgentPolicy.Step step = policy.step(new AgentPolicy.Spawned());
+        if (step.accepted()) launchedAccount = activeAccount;
+        yield step;
+      }
+      case "observeReady" -> {
+        exactKeys(fields, "type", "reply");
+        HealthPolicy.ProbeReply reply = probeReply(fields.get("reply"));
+        if (live.phase() != AgentPolicy.Phase.SPAWNED || HealthPolicy.classify(reply, live.epoch()) != HealthPolicy.Probe.OK)
+          yield refused(live);
+        AgentPolicy.Step step = policy.step(new AgentPolicy.ObserveReady(live.epoch()));
+        if (step.accepted()) {
+          readyEpoch = live.epoch();
+          watch = HealthPolicy.HealthWatch.FRESH;
+        }
+        yield step;
+      }
+      case "readinessTimedOut" -> {
+        exactKeys(fields, "type");
+        yield policy.step(new AgentPolicy.ReadyTimeout());
+      }
+      case "stop" -> {
+        exactKeys(fields, "type");
+        yield policy.step(new AgentPolicy.Stop());
+      }
+      case "observeExit" -> {
+        exactKeys(fields, "type", "code");
+        int code = Math.toIntExact(whole(fields.get("code")));
+        if (!childOwned(live)) yield refused(live);
+        journal.clear(live.epoch());
+        livePid = 0;
+        liveStartTime = 0;
+        AgentPolicy.Step step = policy.step(new AgentPolicy.ObserveExit(code));
+        if (step.accepted() && hasCheck(step.effects())) {
+          watch = HealthPolicy.HealthWatch.FRESH;
+          epochUnconfirmed = false;
+        }
+        yield step;
+      }
+      case "processRestarted" -> {
+        exactKeys(fields, "type");
+        yield prepareSpecRecreation(false);
+      }
+      case "processRestartedWithReservedEpoch" -> {
+        exactKeys(fields, "type");
+        if (!epochUnconfirmed) yield refused(live);
+        yield prepareSpecRecreation(true);
+      }
+      case "observeHealth" -> {
+        exactKeys(fields, "type", "observed");
+        HealthPolicy.Observation observed = observation(fields.get("observed"));
+        if (live.phase() != AgentPolicy.Phase.RUNNING
+            || HealthPolicy.verdict(watch, observed, live.epoch()) != HealthPolicy.Verdict.KEEP_RUNNING)
+          yield refused(live);
+        watch = HealthPolicy.afterObservation(watch, observed, live.epoch());
+        yield new AgentPolicy.Step(true, live, List.of());
+      }
+      case "restartUnhealthy" -> {
+        exactKeys(fields, "type", "observed");
+        HealthPolicy.Observation observed = observation(fields.get("observed"));
+        if (live.phase() != AgentPolicy.Phase.RUNNING
+            || HealthPolicy.verdict(watch, observed, live.epoch()) != HealthPolicy.Verdict.RESTART)
+          yield refused(live);
+        watch = HealthPolicy.HealthWatch.FRESH;
+        yield policy.step(new AgentPolicy.RestartUnhealthy());
+      }
+      case "stableRun" -> {
+        exactKeys(fields, "type");
+        yield policy.step(new AgentPolicy.StableReset());
+      }
+      case "credentialArrived" -> {
+        exactKeys(fields, "type", "version", "account");
+        long version = whole(fields.get("version"));
+        Account account = readAccount(fields.get("account"));
+        if (live.credentialHeld() || version <= live.credentialVersion() || !account.named()) yield refused(live);
+        AgentPolicy.Step step = policy.step(new AgentPolicy.CredentialArrived(version, account.key()));
+        if (step.accepted()) {
+          activeAccount = account;
+          if (hasCheck(step.effects())) {
+            watch = HealthPolicy.HealthWatch.FRESH;
+            epochUnconfirmed = false;
+          }
+        }
+        yield step;
+      }
+      case "credentialWithdrawn" -> {
+        exactKeys(fields, "type");
+        AgentPolicy.Step step = policy.step(new AgentPolicy.SignedOut());
+        if (step.accepted()) activeAccount = Account.NONE;
+        yield step;
+      }
+      case "accountChanged" -> {
+        exactKeys(fields, "type", "version", "account");
+        long version = whole(fields.get("version"));
+        Account account = readAccount(fields.get("account"));
+        if (!live.credentialHeld() || !account.named() || account.equals(activeAccount) || version <= live.credentialVersion())
+          yield refused(live);
+        AgentPolicy.Step step = policy.step(new AgentPolicy.AccountChanged(account.key(), version));
+        if (step.accepted()) activeAccount = account;
+        yield step;
+      }
+      case "brokerReplaced" -> {
+        exactKeys(fields, "type");
+        yield policy.step(new AgentPolicy.BrokerReplaced());
+      }
+      case "credentialReplaced" -> {
+        exactKeys(fields, "type", "version");
+        long version = whole(fields.get("version"));
+        if (!live.credentialHeld() || version <= live.credentialVersion()) yield refused(live);
+        yield policy.step(new AgentPolicy.CredentialReplaced(version));
+      }
+      case "reviewRecovery" -> {
+        exactKeys(fields, "type", "focused");
+        boolean focused = flag(fields.get("focused"));
+        if (!focused || live.phase() != AgentPolicy.Phase.FAILED || live.failure() != AgentPolicy.Cause.STORAGE
+            || live.staleEpoch() != 0 || (live.recovery() != null && live.recovery().archiving()))
+          yield refused(live);
+        tokens++;
+        yield policy.step(new AgentPolicy.ReviewRecovery(true, Long.toString(tokens)));
+      }
+      case "archiveRecovery" -> {
+        exactKeys(fields, "type", "token");
+        long tok = whole(fields.get("token"));
+        yield policy.step(new AgentPolicy.ArchiveRecovery(new AgentPolicy.RecoveryToken(live.epoch(), Long.toString(tok))));
+      }
+      case "archiveFinished" -> {
+        exactKeys(fields, "type", "token", "archiveSucceeded");
+        long tok = whole(fields.get("token"));
+        yield policy.step(new AgentPolicy.ArchiveFinished(new AgentPolicy.RecoveryToken(live.epoch(), Long.toString(tok)), flag(fields.get("archiveSucceeded"))));
+      }
+      case "holdForUpdate" -> {
+        exactKeys(fields, "type", "target");
+        yield updateHold.acquire(policy, journal, artifact(fields.get("target")));
+      }
+      case "holdWriteFailed" -> {
+        exactKeys(fields, "type", "target", "absenceConfirmed");
+        yield observeFailedAcquire(artifact(fields.get("target")), flag(fields.get("absenceConfirmed")));
+      }
+      case "observeHoldGrant" -> {
+        exactKeys(fields, "type", "grantSaved");
+        yield observeHoldGrant(flag(fields.get("grantSaved")));
+      }
+      case "releaseUpdate" -> {
+        exactKeys(fields, "type", "result");
+        yield releaseHold(releaseEvent(fields, false));
+      }
+      case "releaseUpdateFailed" -> {
+        exactKeys(fields, "type", "result");
+        AgentPolicy.ReleaseUpdate release = releaseEvent(fields, false);
+        yield observeStagedWriteFailure(() -> updateHold.release(policy, release));
+      }
+      default -> throw new IllegalArgumentException("not an event of the agent service");
+    };
+  }
+
+  private AgentPolicy.Step handleLaunchEpochWriteFailed(Map<String, Object> request, boolean syncUnconfirmed) throws IOException {
+    AgentPolicy.State live = policy.state();
+    String tag = text(request.get("tag"));
+    AgentPolicy.Event inner;
+    Account nextAccount = null;
+    boolean clearsChild = false;
+    switch (tag) {
+      case "StartRequested" -> {
+        exactKeys(request, "tag");
+        boolean storageFailed = live.phase() == AgentPolicy.Phase.FAILED && live.failure() == AgentPolicy.Cause.STORAGE;
+        if (live.hold() != null || storageFailed
+            || (live.phase() != AgentPolicy.Phase.STOPPED && live.phase() != AgentPolicy.Phase.FAILED))
+          return refused(live);
+        inner = new AgentPolicy.Start();
+      }
+      case "ExitObserved" -> {
+        exactKeys(request, "tag", "code");
+        int code = Math.toIntExact(whole(request.get("code")));
+        if (!childOwned(live)) return refused(live);
+        boolean wouldCheck = switch (live.phase()) {
+          case SPAWNED -> AgentPolicy.exitClass(code) != AgentPolicy.ExitClass.CONFIG && AgentPolicy.exitClass(code) != AgentPolicy.ExitClass.STORAGE;
+          case RUNNING -> true;
+          case STOPPING -> live.afterExit() == AgentPolicy.AfterExit.START || live.afterExit() == AgentPolicy.AfterExit.RESTART;
+          default -> false;
+        };
+        if (!wouldCheck) return refused(live);
+        inner = new AgentPolicy.ObserveExit(code);
+        clearsChild = true;
+      }
+      case "CredentialObserved" -> {
+        exactKeys(request, "tag", "version", "account");
+        long version = whole(request.get("version"));
+        Account account = readAccount(request.get("account"));
+        if (live.credentialHeld() || version <= live.credentialVersion() || !account.named()
+            || live.phase() != AgentPolicy.Phase.FAILED || live.failure() != AgentPolicy.Cause.CREDENTIAL || live.hold() != null)
+          return refused(live);
+        inner = new AgentPolicy.CredentialArrived(version, account.key());
+        nextAccount = account;
+      }
+      default -> throw new IllegalArgumentException("not a launch request");
+    }
+    if (clearsChild) {
+      journal.clear(live.epoch());
+      livePid = 0;
+      liveStartTime = 0;
+    }
+    failJournalWrite = !syncUnconfirmed;
+    failJournalSync = syncUnconfirmed;
+    try {
+      AgentPolicy.Step step = policy.step(inner);
+      if (!step.accepted()) return step;
+      if (nextAccount != null) activeAccount = nextAccount;
+      epochUnconfirmed = epochUnconfirmed || syncUnconfirmed;
+      return new AgentPolicy.Step(true, step.state(), List.of());
+    } finally {
+      failJournalWrite = false;
+      failJournalSync = false;
+    }
+  }
+
+  private AgentPolicy.Step prepareSpecRecreation(boolean keepReservedEpoch) throws IOException {
+    AgentPolicy.State live = policy.state();
+    if (!keepReservedEpoch && epochUnconfirmed) {
+      Path epochFile = directory.resolve("child.epoch");
+      Files.writeString(epochFile, live.epoch() + "\n", StandardCharsets.US_ASCII);
+      Path childFile = directory.resolve("child");
+      if (Files.exists(childFile)) {
+        String[] parts = Files.readString(childFile, StandardCharsets.US_ASCII).trim().split(" ");
+        if (parts.length == 3 && "0".equals(parts[1]) && Long.parseLong(parts[0]) > live.epoch())
+          Files.writeString(childFile, live.epoch() + " 0 -1\n", StandardCharsets.US_ASCII);
+      }
+      syncDirectory(directory);
+    }
+    saveFixture(live);
+    return new AgentPolicy.Step(true, live, List.of());
+  }
+
+  private AgentPolicy.Step prepareLegacyRecreation(Map<String, Object> event) throws IOException {
     AgentPolicy.State live = policy.state();
     if (event.size() != 1 || holdSyncBlocked || live.child() || live.credentialHeld() || live.credentialVersion() != 0
         || live.attempt() != 0 || live.delivered() != 0)
-      return new AgentPolicy.Step(false, live, List.of());
+      return refused(live);
     ChildJournal.LaunchState saved = journal.restoreLaunch();
-    if (saved.staleEpoch() != 0) return new AgentPolicy.Step(false, live, List.of());
+    if (saved.staleEpoch() != 0) return refused(live);
     if (saved.epoch() != live.epoch() || !Objects.equals(updateHold.held(), live.hold()))
       throw new IOException("The saved lifecycle facts differ from the live policy");
     return new AgentPolicy.Step(true, live, List.of());
+  }
+
+  private static AgentPolicy.Step refused(AgentPolicy.State state) {
+    return new AgentPolicy.Step(false, state, List.of());
+  }
+
+  private static boolean childOwned(AgentPolicy.State s) {
+    return s.phase() == AgentPolicy.Phase.SPAWNED || s.phase() == AgentPolicy.Phase.RUNNING || s.phase() == AgentPolicy.Phase.STOPPING;
+  }
+
+  private static boolean hasCheck(List<AgentPolicy.Effect> effects) {
+    for (AgentPolicy.Effect effect : effects) if (effect instanceof AgentPolicy.Check) return true;
+    return false;
   }
 
   private AgentPolicy.Step observeStagedWriteFailure(HoldStep step) throws IOException {
@@ -174,8 +557,15 @@ public final class LifecycleAdapter {
 
   private AgentPolicy.Step observeHoldGrant(boolean grantSaved) throws IOException {
     AgentPolicy.State live = policy.state();
-    if (!grantSaved || !holdSyncBlocked || live.phase() != AgentPolicy.Phase.STOPPED || live.hold() == null)
-      return new AgentPolicy.Step(false, live, List.of());
+    if (!holdSyncBlocked || live.phase() != AgentPolicy.Phase.STOPPED || live.hold() == null)
+      return refused(live);
+    if (!grantSaved) {
+      if (!specMode) return refused(live);
+      holdSyncBlocked = false;
+      Files.deleteIfExists(directory.resolve("hold"));
+      syncDirectory(directory);
+      return policy.step(new AgentPolicy.ReleaseUpdate(0, null, true));
+    }
     holdSyncBlocked = false;
     boolean confirmed = false;
     try {
@@ -187,7 +577,7 @@ public final class LifecycleAdapter {
     }
   }
 
-  private AgentPolicy.Step apply(AgentPolicy.Event event) throws IOException {
+  private AgentPolicy.Step applyLegacy(AgentPolicy.Event event) throws IOException {
     if (event instanceof AgentPolicy.HoldForUpdate hold) return updateHold.acquire(policy, journal, hold.target());
     if (event instanceof AgentPolicy.ReleaseUpdate release) return releaseHold(release);
     return policy.step(event);
@@ -206,16 +596,16 @@ public final class LifecycleAdapter {
     }
   }
 
-  private AgentPolicy.Event decode(Map<String, Object> event, boolean direct) {
+  private AgentPolicy.Event decodeLegacy(Map<String, Object> event, boolean direct) {
     return switch (text(event.get("type"))) {
       case "start" -> new AgentPolicy.Start();
       case "stop" -> new AgentPolicy.Stop();
       case "reapStale" -> new AgentPolicy.ReapStale();
       case "launchHook" -> new AgentPolicy.LaunchHook(flag(event.get("refused")), "the launch hook refused");
       case "refuse" -> new AgentPolicy.Refuse(named(AgentPolicy.Cause.values(), event.get("cause")), "a start check refused");
-      case "spawn" -> spawnEvent(event, direct);
+      case "spawn" -> spawnLegacyEvent(event, direct);
       case "spawnFailed" -> new AgentPolicy.SpawnFailed("the agent could not be spawned");
-      case "observeReady" -> readyEvent(event, direct);
+      case "observeReady" -> readyLegacyEvent(event, direct);
       case "readinessTimedOut" -> new AgentPolicy.ReadyTimeout();
       case "timeout" -> {
         if (!direct) throw new IllegalArgumentException("not an event of the agent service");
@@ -242,7 +632,10 @@ public final class LifecycleAdapter {
   }
 
   private static AgentPolicy.UpdateTarget artifact(Object value) {
-    long code = whole(value);
+    return artifactCode(whole(value));
+  }
+
+  private static AgentPolicy.UpdateTarget artifactCode(long code) {
     try {
       byte[] digest = MessageDigest.getInstance("SHA-256").digest(("artifact:" + code).getBytes(StandardCharsets.UTF_8));
       return new AgentPolicy.UpdateTarget(code, HexFormat.of().formatHex(digest));
@@ -254,8 +647,12 @@ public final class LifecycleAdapter {
       return new AgentPolicy.ReleaseUpdate(whole(event.get("installedCode")), text(event.get("installedDigest")), flag(event.get("attemptEnded")));
     Map<String, Object> result = object(event.get("result"));
     return switch (text(result.get("tag"))) {
-      case "AttemptEnded" -> new AgentPolicy.ReleaseUpdate(0, null, true);
+      case "AttemptEnded" -> {
+        exactKeys(result, "tag");
+        yield new AgentPolicy.ReleaseUpdate(0, null, true);
+      }
       case "Installed" -> {
+        exactKeys(result, "tag", "artifact");
         AgentPolicy.UpdateTarget installed = artifact(result.get("artifact"));
         yield new AgentPolicy.ReleaseUpdate(installed.code(), installed.digest(), false);
       }
@@ -263,34 +660,91 @@ public final class LifecycleAdapter {
     };
   }
 
-  private AgentPolicy.Event spawnEvent(Map<String, Object> event, boolean direct) {
+  private AgentPolicy.Event spawnLegacyEvent(Map<String, Object> event, boolean direct) {
     if ((direct && !event.containsKey("ok")) || flag(event.get("ok"))) return new AgentPolicy.Spawned();
     AgentPolicy.State state = policy.state();
     if (!state.reaped() || !state.hookRan()) throw new IllegalArgumentException("the launch prechecks did not complete");
     return new AgentPolicy.SpawnFailed("the agent could not be spawned");
   }
 
-  private AgentPolicy.ObserveReady readyEvent(Map<String, Object> event, boolean direct) {
+  private AgentPolicy.ObserveReady readyLegacyEvent(Map<String, Object> event, boolean direct) {
     if (direct && !event.containsKey("reply")) return new AgentPolicy.ObserveReady(whole(event.get("epoch")));
-    Map<String, Object> wire = object(event.get("reply"));
-    HealthPolicy.ProbeReply reply = switch (text(wire.get("tag"))) {
-      case "Answered" -> new HealthPolicy.Answered(Math.toIntExact(whole(wire.get("status"))), healthBody(wire.get("body")));
-      case "Unanswered" -> new HealthPolicy.Unanswered(flag(wire.get("childAlive")), flag(wire.get("socketAccepts")));
-      default -> throw new IllegalArgumentException("not a probe reply");
-    };
+    HealthPolicy.ProbeReply reply = probeReply(event.get("reply"));
     if (HealthPolicy.classify(reply, policy.state().epoch()) == HealthPolicy.Probe.OK && reply instanceof HealthPolicy.Answered answered)
       return new AgentPolicy.ObserveReady(answered.body().epoch());
     throw new IllegalArgumentException("the current launch did not report readiness");
   }
 
+  private static HealthPolicy.ProbeReply probeReply(Object value) {
+    Map<String, Object> wire = object(value);
+    return switch (text(wire.get("tag"))) {
+      case "Answered" -> {
+        exactKeys(wire, "tag", "status", "body");
+        yield new HealthPolicy.Answered(Math.toIntExact(whole(wire.get("status"))), healthBody(wire.get("body")));
+      }
+      case "Unanswered" -> {
+        exactKeys(wire, "tag", "childAlive", "socketAccepts");
+        yield new HealthPolicy.Unanswered(flag(wire.get("childAlive")), flag(wire.get("socketAccepts")));
+      }
+      default -> throw new IllegalArgumentException("not a probe reply");
+    };
+  }
+
   private static HealthPolicy.HealthBody healthBody(Object value) {
     Map<String, Object> body = object(value);
     return switch (text(body.get("tag"))) {
-      case "Unparsed" -> null;
-      case "Parsed" -> new HealthPolicy.HealthBody(flag(body.get("ready")), text(body.get("runtime")),
-        text(body.get("agentState")), whole(body.get("epoch")));
+      case "Unparsed" -> {
+        exactKeys(body, "tag");
+        yield null;
+      }
+      case "Parsed" -> {
+        exactKeys(body, "tag", "ready", "runtime", "agentState", "epoch");
+        yield new HealthPolicy.HealthBody(flag(body.get("ready")), text(body.get("runtime")),
+          text(body.get("agentState")), whole(body.get("epoch")));
+      }
       default -> throw new IllegalArgumentException("not a health body");
     };
+  }
+
+  private static HealthPolicy.Observation observation(Object value) {
+    Map<String, Object> wire = object(value);
+    return switch (text(wire.get("tag"))) {
+      case "Probed" -> {
+        exactKeys(wire, "tag", "reply");
+        yield new HealthPolicy.Probed(probeReply(wire.get("reply")));
+      }
+      case "ConnectChecked" -> {
+        exactKeys(wire, "tag", "refused", "child");
+        yield new HealthPolicy.ConnectChecked(flag(wire.get("refused")), journaledChild(wire.get("child")));
+      }
+      default -> throw new IllegalArgumentException("not a health observation");
+    };
+  }
+
+  private static HealthPolicy.JournaledChild journaledChild(Object value) {
+    Map<String, Object> wire = object(value);
+    return switch (text(wire.get("tag"))) {
+      case "NoJournal" -> {
+        exactKeys(wire, "tag");
+        yield null;
+      }
+      case "Journaled" -> {
+        exactKeys(wire, "tag", "childEpoch", "alive");
+        yield new HealthPolicy.JournaledChild(whole(wire.get("childEpoch")), flag(wire.get("alive")));
+      }
+      default -> throw new IllegalArgumentException("not a journaled child");
+    };
+  }
+
+  private static Account readAccount(Object value) {
+    Map<String, Object> wire = object(value);
+    exactKeys(wire, "userId", "organizationId");
+    return new Account(text(wire.get("userId")), text(wire.get("organizationId")));
+  }
+
+  private static void exactKeys(Map<String, Object> map, String... expected) {
+    if (!map.keySet().containsAll(Set.of(expected)))
+      throw new IllegalArgumentException("missing keys");
   }
 
   private String state(AgentPolicy.State s) throws IOException {
@@ -312,10 +766,23 @@ public final class LifecycleAdapter {
       case STATUS -> "StatusChannel";
       case ALERTS -> "AlertsChannel";
     };
-    return "{\"phase\":" + phase + ",\"notice\":" + quote(notice) + ",\"epoch\":" + s.epoch() + ",\"attempt\":" + s.attempt() + ",\"child\":" + s.child()
+    String base = "{\"phase\":" + phase + ",\"notice\":" + quote(notice) + ",\"epoch\":" + s.epoch() + ",\"attempt\":" + s.attempt() + ",\"child\":" + s.child()
       + ",\"reaped\":" + s.reaped() + ",\"hookRan\":" + s.hookRan() + ",\"credentialHeld\":" + s.credentialHeld()
       + ",\"credentialVersion\":" + s.credentialVersion() + ",\"delivered\":" + s.delivered() + ",\"account\":" + quote(s.account())
-      + ",\"afterExit\":" + afterExit + ",\"hold\":" + hold(s.hold()) + ",\"recovery\":" + recovery + "}";
+      + ",\"afterExit\":" + afterExit + ",\"hold\":" + hold(s.hold()) + ",\"recovery\":" + recovery;
+    if (!specMode) return base + "}";
+    return base
+      + ",\"staleEpoch\":" + s.staleEpoch()
+      + ",\"readyEpoch\":" + readyEpoch
+      + ",\"activeAccount\":" + accountJson(activeAccount)
+      + ",\"launchedAccount\":" + accountJson(launchedAccount)
+      + ",\"watch\":{\"strikes\":" + watch.strikes() + ",\"busyTicks\":" + watch.busyTicks() + ",\"refusals\":" + watch.refusals() + "}"
+      + ",\"tokens\":" + tokens
+      + ",\"epochUnconfirmed\":" + epochUnconfirmed + "}";
+  }
+
+  private static String accountJson(Account account) {
+    return "{\"userId\":" + quote(account.userId()) + ",\"organizationId\":" + quote(account.organizationId()) + "}";
   }
 
   private String hold(AgentPolicy.UpdateTarget target) throws IOException {

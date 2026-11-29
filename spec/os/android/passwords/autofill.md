@@ -167,17 +167,21 @@ Settings), begins a new challenge generation; while one is pending another
 is refused as busy. Only the pending generation's own answer can grant, and
 the grant then ends on expiry, on its owner's lock, or on the next
 challenge. A failed prompt ends its picker and returns its save review to
-the owner's choice.
+the owner's choice. An answer after the picker's offer expires ends that
+picker and leaves no grant for it.
 
 ```quint
 pure def canBeginOtherUnlock(s: NativeAutofill): bool = s.grant.phase != GrantChallenging
 pure def beginOtherUnlock(s: NativeAutofill): NativeAutofill = { ...s, grant: { phase: GrantChallenging, generation: s.grant.generation + 1 } }
 pure def canAnswerPrompt(s: NativeAutofill, ticket: int, accepted: bool): bool = s.grant.phase == GrantChallenging and grantOwnedBy(s.grant, ticket)
-pure def answerPrompt(s: NativeAutofill, ticket: int, accepted: bool): NativeAutofill =
-  { ...s, grant: { ...s.grant, phase: if (accepted) GrantLive else GrantIdle },
-    fill: if (not(accepted) and s.fill.ticket == ticket) noFill else s.fill,
+pure def answerPrompt(s: NativeAutofill, ticket: int, accepted: bool): NativeAutofill = {
+  val ownsFill = s.fill.ticket == ticket
+  val granted = accepted and (not(ownsFill) or fresh(s.fill.created, s.elapsed, fillWindow))
+  { ...s, grant: { ...s.grant, phase: if (granted) GrantLive else GrantIdle },
+    fill: if (not(granted) and ownsFill) noFill else s.fill,
     review: if (s.review.phase == ReviewUnlocking and s.review.ticket == ticket)
       (if (accepted) { ...s.review, phase: ReviewWriting } else { ...s.review, phase: Reviewing, ticket: 0 }) else s.review }
+}
 pure def canExpireGrant(s: NativeAutofill): bool = s.grant.phase == GrantLive
 pure def expireGrant(s: NativeAutofill): NativeAutofill = { ...s, grant: { ...s.grant, phase: GrantIdle } }
 pure val ticketValues = Set(1, 2, 3)
@@ -200,8 +204,8 @@ pure def stepOnlyThePendingChallengeGrants(before: NativeAutofill, via: str, aft
 A save capture holds the facet proved at capture time: the exact origin, or
 the app's package with its current signer. A new capture replaces the
 pending one, not an open review. Opening the review takes the token once,
-even when the capture is older than 300,000 elapsed milliseconds, and then
-opens nothing. One review is open at a time, and its facet does not change
+even when the capture is 300,000 elapsed milliseconds old or older, and
+then opens nothing. One review is open at a time, and its facet does not change
 until it closes. A write updates the first entry with that facet and the
 same username, keeping its label and bindings, or creates an entry bound
 only to that facet; its admission and result are one event. Closing the

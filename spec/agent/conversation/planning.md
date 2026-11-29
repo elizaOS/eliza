@@ -33,9 +33,10 @@ unexpected argument, or an action whose own check declines the message,
 
 ### A turn offers the model only registered actions the launch allows, and plans at most eight steps
 
-The message service's own `REPLY`, `IGNORE` and `NONE` are never offered
-as tools; a `REPLY` call the model makes anyway ends planning with its
-text, and an owner turn always ends with one reply. A step whose model
+The message service's own `REPLY`, `IGNORE`, `NONE` and `RESTORE_CONTEXT`
+are never offered as tools through this filter (`RESTORE_CONTEXT` is offered
+separately below); a `REPLY` call the model makes anyway ends planning with
+its text, and an owner turn always ends with one reply. A step whose model
 call returns no tool call ends planning with that text.
 
 Every other registered action the launch allows is offered whatever the
@@ -74,17 +75,52 @@ pure def lawAnAnswerWithoutToolsEndsPlanning(taken: int, terminal: bool): bool =
 
 ### Every offered action's parameters name the fields the action reads
 
-The runtime checks a call's arguments against each parameter's schema, and
-an object parameter that names no fields accepts no keys at all. So every
-object an action's parameters hold, at any depth, names the fields the
-action's own code reads, or says it takes any keys (a workflow's run input,
-keyed by that workflow's own input names). An array names what it holds. An action with no parameters takes none. No
-key of a representative argument, every field named, is refused by the
-runtime's check as unexpected. The `cue` field every offered tool carries
-(below) is the planner's own, not the action's: it is taken off each call
-before the call's arguments are checked, the action runs or the action's
-arguments are recorded; the step's record keeps it apart, as its own first
-argument (below).
+The runtime checks a call's arguments against each parameter's schema.
+Every object an action's parameters hold, at any depth, names the fields
+the action reads or is offered as taking additional keys. For example, a
+workflow's run input can take keys named by the workflow. The offered
+shape must explicitly allow keys if it names none. A schema for additional
+properties admits any extra name and checks each value against that schema.
+The laws below cover admission of names. At argument validation, Core's
+[action schema](../../core/actionPlanning.md) defaults to allowing keys on a
+schema that names no fields and leaves that choice unspecified.
+An array names what it holds. An action with no declared parameters accepts
+every submitted argument key when `allowAdditionalParameters` is explicitly
+true. With the option unset or false, it accepts no argument keys.
+The runtime never refuses a named field of a representative argument as
+an unexpected key. The `cue` field every offered tool carries (below)
+belongs to the planner. The planner removes it before checking, running
+or recording the action's arguments. The step's record keeps it apart as
+its own first argument (below).
+
+```quint
+import actionPlanning as AP from "../../core/actionPlanning"
+type OfferedArgumentShape = OfferedObject({ namedFieldCount: int, extraKeys: AP::ExtraKeysChoice }) | OfferedArray({ hasItemSchema: bool })
+pure def argumentShapeNamesContents(shape: OfferedArgumentShape): bool = match shape {
+  | OfferedObject(o) => o.namedFieldCount > 0 or o.extraKeys == AP::ExtraKeysAllowed
+  | OfferedArray(a) => a.hasItemSchema
+}
+pure def checkedArgumentKeys(namedFields: Set[str], submittedFields: Set[str], extraKeys: AP::ExtraKeysChoice): Set[str] =
+  if (AP::acceptsExtraKeys(namedFields.size(), extraKeys)) submittedFields else submittedFields.intersect(namedFields)
+pure def actionArgumentKeys(submittedFields: Set[str]): Set[str] = submittedFields.exclude(Set("cue"))
+pure val namedFieldsValues = Set(Set(), Set("operation"), Set("operation", "input"))
+pure val submittedFieldsValues = Set(Set(), Set("cue"), Set("cue", "input"), Set("operation", "input", "other"))
+pure val extraKeysValues = Set(AP::ExtraKeysUnset, AP::ExtraKeysAllowed, AP::ExtraKeysRefused)
+pure def lawAnUnnamedObjectMustExplicitlyAllowKeys(extraKeys: AP::ExtraKeysChoice): bool =
+  argumentShapeNamesContents(OfferedObject({ namedFieldCount: 0, extraKeys: extraKeys })) == (extraKeys == AP::ExtraKeysAllowed)
+pure def lawAnArrayNamesItsItems(hasItemSchema: bool): bool =
+  argumentShapeNamesContents(OfferedArray({ hasItemSchema: hasItemSchema })) == hasItemSchema
+pure def lawNamedFieldsAreNeverUnexpected(namedFields: Set[str], submittedFields: Set[str], extraKeys: AP::ExtraKeysChoice): bool =
+  submittedFields.intersect(namedFields).subseteq(checkedArgumentKeys(namedFields, submittedFields, extraKeys))
+pure def lawAnActionWithoutParametersUsesAdditionalKeysSetting(submittedFields: Set[str], allowAdditionalParameters: bool): bool = {
+  val extraKeys = if (allowAdditionalParameters) AP::ExtraKeysAllowed else AP::ExtraKeysRefused
+  val checked = checkedArgumentKeys(Set(), submittedFields, extraKeys)
+  if (allowAdditionalParameters) checked.subseteq(submittedFields) and submittedFields.subseteq(checked) else checked.size() == 0
+}
+pure def lawOnlyTheCueIsRemovedFromActionFields(submittedFields: Set[str]): bool =
+  not(actionArgumentKeys(submittedFields).contains("cue")) and
+  submittedFields.forall(key => key != "cue" implies actionArgumentKeys(submittedFields).contains(key))
+```
 
 ### Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history
 
@@ -992,8 +1028,8 @@ confirms the destination (`Maps is open.`). Any question or lookup gets its
 cue, even one about what is on the screen. The cue is left empty, with the
 work still done, when the person asked for silence; later tool calls carry
 an empty cue. The rule tells the model to write no text beside tool calls,
-which is never heard. A response with no tool call carries no cue field, so
-it is always the reply. When no offered tool can do what was asked,
+which is never heard. A response with no tool call carries no cue field;
+its text is read using the reply rules below. When no offered tool can do what was asked,
 the model calls none and says plainly, in its own words, that it can't.
 The same rule asks the model to say that something was saved, sent,
 opened or changed only when a tool result of this turn shows it.
@@ -1369,8 +1405,9 @@ given (a note, a page, a tool result or an earlier message), so none of it
 was sent and none of it ran, to answer the person's latest message in its
 own words or make the call with an offered tool. Both say never to
 repeat the agent host's notes, and, if the person asked for a tool result
-as it is, to give that result again as it was. A
-response after the re-ask, or when the re-ask is spent or no step is left,
+as it is, to give that result again as it was. A qualifying call still runs
+after the re-ask while free tool choice remains; a response that does not
+run as a call after the re-ask, or when the re-ask is spent or no step is left,
 and every other response, including an object naming an offered tool by
 its only key whose arguments do not fit, is read as written (the cue rule
 above): a JSON object that names no offered tool and copies none of the

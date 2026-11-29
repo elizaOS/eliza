@@ -127,8 +127,9 @@ pure def lawOnlyADeliveryThatNeverLeftIsTriedAgain(ending: DeliveryEnd): bool = 
 ## Story: Chase me about my reminders only as hard as I asked
 
 > As an owner, I want to say how persistently my reminders and routines
-> follow up, for all of them or for one, to still get each first alert,
-> and to be chased less while I have stopped answering.
+> follow up, for all of them or for one, while keeping each reminder's
+> first delivery choice intact and being chased less while I have stopped
+> answering.
 
 ### A reminder's own intensity wins over the owner's, and an unset one is normal
 
@@ -152,9 +153,9 @@ pure def lawAnUnsetIntensityIsNormal(owners: ReminderIntensity): bool =
 
 ### Intensity shapes only the follow-ups: minimal drops them, persistent adds one, and high priority only keeps them for a high-priority reminder
 
-A reminder's first alert always comes. Minimal schedules no follow-up, and
-high priority only schedules them only for a reminder the owner said was
-high priority. Persistent adds one more nudge in the conversation an hour
+Intensity leaves the reminder's first delivery choice in place. Minimal
+schedules no follow-up, and high priority only schedules them for a
+reminder the owner said was high priority. Persistent adds one more nudge in the conversation an hour
 after the plan's last step, or an hour after the reminder fired when it
 has none. Normal keeps the plan, and every intensity keeps its quiet hours.
 A routine has no plan of its own, so only persistent gives it a nudge, an

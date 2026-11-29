@@ -132,11 +132,13 @@ Android drops alarms and notices at a reboot, and the owner can dismiss a
 notice. Recovery never writes the row, so the occurrence, the revision and
 the tap stay the same. It removes the alarm and notice of a reminder being
 deleted, arms a scheduled one again under the same capability check, and
-posts the notice of a posted one again once per boot. The boot marker
-advances only when that notice was posted again, so a notice that could not
-be posted, because notices are refused or the post failed, is retried at
-the next recovery. Each reminder is recovered on its own, so one damaged
-record does not stop the others.
+posts the notice of a posted one again once per boot (the model tracks one
+reminder; on Android, a single store-wide boot marker means a partial sweep
+failure can re-post already-restored notices under the same ID and route on
+the next sweep). The boot marker advances only when posting succeeded, so a
+notice that could not be posted, because notices are refused or the post
+failed, is retried at the next recovery. Each reminder is recovered on its
+own, so one damaged record does not stop the others.
 
 ```quint
 pure def reboot(s: ReminderAlarm): ReminderAlarm = { ...s, alarm: NoAlarm, noticeShown: false, boot: s.boot + 1 }

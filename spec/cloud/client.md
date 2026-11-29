@@ -103,9 +103,10 @@ and confirmation use a signed session. Their handlers apply the
 or a recent step-up for later changes. A sign-in
 route marked `Public` carries its proof in the body (code, verifier,
 challenge or refresh token, or a device lease's refresh as its bearer).
-`Mail` is Google mail and calendar: it admits a session or the tablet's
-device lease and refuses the device key, so the native shell sends it with
-the lease's access token. `SessionFamily` is logout: the handler checks
+`Mail` covers Google mail and calendar read, status, and account routes: it
+admits a session or the tablet's device lease and refuses the device key, so
+the native shell sends it with the lease's access token (Google write routes
+require `Session`, while native connect and inbox arrival use `KeyOrSession`). `SessionFamily` is logout: the handler checks
 the presented access or refresh digest for the family it will end. The
 speech socket carries the session token in its `hello`. Routes the cloud
 calls itself, provider callbacks, the payment
@@ -161,7 +162,7 @@ pure val signInRoutes: List[DeviceRoute] = List(
   route(Post, api(List("app-auth", "mobile", "lease")), Public),
   route(Delete, api(List("app-auth", "mobile", "lease")), Public),
   route(Post, api(List("app-auth", "mobile", "renew")), Public),
-  route(Delete, api(List("api-keys", "current")), KeyOrSession))
+  keyed(Delete, api(List("api-keys", "current")), Set(renewedCredential)))
 pure val billingRoutes: List[DeviceRoute] = List(
   route(Get, api(List("subscriptions", "plans")), Public),
   route(Get, api(List("subscription", "entitlement-keys")), Public),

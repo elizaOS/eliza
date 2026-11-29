@@ -111,10 +111,14 @@ pure def sometimesHandedOff(j: Journal): bool = j.phase == Committing
 
 A readback counts only for this plan and session. The expected identity
 installed confirms it; an identity that is neither expected nor previous,
-a blocked session or a stalled one waits in support; a session still listed
-keeps waiting and remembers the strongest report; a gone session settles
-by its report. A gone session with no report waits once as an unknown
-outcome; the shell abandons it after its qualified wait (15 minutes).
+a blocked session or a stalled one waits in support. For a candidate
+install, a session still listed keeps waiting and remembers the strongest
+report, a gone session settles by its report, and a gone session with no
+report waits once as an unknown outcome (the shell abandons it after its
+qualified wait of 15 minutes). During recovery, a listed session does not
+record reports and a gone session never enters unknown outcome: from
+`Recovering` it settles directly to `RecoveryFailed` (releasing the hold),
+and if already in `Support` it makes no change.
 
 ```quint
 type SessionStatus = SessionListed | SessionBlocked | SessionGone

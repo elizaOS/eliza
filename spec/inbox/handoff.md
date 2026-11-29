@@ -50,12 +50,14 @@ pure def lawOldReviewExpires(reviewedAt: int, now: int, unchanged: bool): bool =
 ### An agent's new email reaches only the requesting phone's composer
 
 An owner's request for a new email to explicit recipients, made from a
-phone whose composer can take it, answers with the draft for that composer
-and the identity of the request; no provider draft is made and no chat
-confirmation is armed. A thread, channel or another world, or a request
-naming an account, sender, copies, attachments or a send time, is sent to
-Inbox instead, and a request not from the current owner turn hands nothing
-off.
+phone whose composer can take it while a Gmail source is active, answers
+with the draft for that composer and the identity of the request; no
+provider draft is made and no chat confirmation is armed. When the current
+owner turn has both a Gmail source and an available composer, a thread,
+channel or another world, or a request naming an account, sender, copies,
+attachments or a send time, is sent to Inbox instead; without an active
+Gmail source, an available composer, or the current owner turn, nothing is
+offered.
 
 ```quint
 type ComposeRequest = { ownerTurn: bool, composerAvailable: bool, gmailSource: bool, threaded: bool, richerFields: bool }

@@ -95,9 +95,10 @@ pure val eval_witness_sometimesApiReturnsNoHits = (("dispatchSearch", "train sch
 
 The adapter normalizes redirects on the search page into destinations and
 parses each URL. A usable citation has a nonempty heading, uses HTTP or
-HTTPS, carries no URL credentials, and does not address the search UI
-itself. The public evidence adapter also excludes private destinations.
-Public evidence is scoped to the exact result record that reported a URL.
+HTTPS, carries no URL credentials, does not address the search UI
+itself, and excludes private destinations. Source-bound public evidence
+is scoped to the exact result record that reported a URL, requires
+nonempty result text, and stays within 1 to 512 visited provider nodes.
 Preserve page text when an individual link is unusable.
 
 ```quint

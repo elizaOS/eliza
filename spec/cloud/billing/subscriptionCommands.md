@@ -93,11 +93,13 @@ pure val dueNowCentsValues = Set(0, 4667)
 pure def sometimesQuoteExpiredUnconfirmed(c: Command): bool = c.phase == Quoted and nowOf(c) >= c.quote.expiresAt
 ```
 
-### An upgrade quote moves up a plan and adds exactly the allowance difference left in the period; a downgrade or undo takes effect at the period end
+### An upgrade quote moves up a plan and adds exactly the allowance difference left in the period; a downgrade takes effect at the period end and an undo quotes the renewal time
 
-The quote is good for 60 seconds, and never past the period end. Its
-allowance adjustment is `upgradeAdjustment` of `allowance.md` at the
-proration instant, and zero for a downgrade or an undo.
+The quote is good for at most 60 seconds, and never past the period end.
+An undo clears cancellation when applied while its quote's `effectiveAt`
+names the renewal time (`periodEnd`). Its allowance adjustment is
+`upgradeAdjustment` of `allowance.md` at the proration instant, and zero
+for a downgrade or an undo.
 
 ```quint
 pure def quoteFits(kind: Sub::CommandKind, q: QuoteTerms): bool =

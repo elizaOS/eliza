@@ -35,10 +35,11 @@ exactly `acceptedFields`, passed to the provider as sent: an agent's planning
 turn, with its sampling settings, its function tools and tool choice, the
 assistant's earlier tool calls and their tool results, and a
 `prompt_cache_key` of at most 1,024 characters that keeps one
-conversation's turns on the provider's prompt cache. Another field is
-refused `400 invalid_request` with reason `unsupported_field`, and so are
-empty `messages` and an image part with neither a URL nor a data URL (an
-unknown part kind fails the schema the same way). The model is the one
+conversation's turns on the provider's prompt cache. An unlisted top-level
+field is refused `400 invalid_request` with reason `unsupported_field`;
+empty `messages` and an image part with neither a URL nor a data URL are
+refused `400 invalid_request` (an unknown part kind fails the schema the
+same way). The model is the one
 `Mo::chooseModel` gives. `funding` is read in the hold's transaction: the
 allowance as `E::meteredAllowance` gives it and the free credit balance. A
 request refused at the ingress limit or at authentication is answered before
@@ -448,10 +449,11 @@ pure def lawOnlyAFailedStreamSendsAnError(deltas: List[int], ending: StreamEndin
 
 ### Reading the provider's stream yields the same events however its bytes were split
 
-The cloud reads the provider's lines for usage and delivered characters: a
-line feed ends a line, carriage returns are dropped, and a non-empty line is
-one event. `src/services/sse.ts` holds this law as its `//@` contract, on
-code points decoded at UTF-8 boundaries.
+The model below captures chunk-boundary invariance for line framing (a line
+feed ends a line, carriage returns are dropped, and a non-empty line is one
+event). `src/services/sse.ts` holds its `//@` contract for full byte-level
+SSE framing (`CR`/`LF`/`CRLF`, `data:` fields, blank-line dispatch, EOF
+flush) and UTF-8 chunk-boundary invariance.
 
 ```quint
 type SseReader = { fragment: List[int], events: List[int] }

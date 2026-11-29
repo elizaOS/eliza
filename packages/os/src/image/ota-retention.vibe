@@ -1,4 +1,4 @@
-// spec/os/update/operator.md, "A release is retained as known-good only from an admitted release-keys record with no placeholder, whose target files and image are the bytes it names"
+// spec/os/update/operator.md, "A release is retained as known-good only from an admitted release-keys record with no placeholder, whose target files and vbmeta match the record"
 import { retentionAdmitted, type BuildKeys } from "../../gen/os__update__operator.effect.vibe"
 import type { ReleaseChannel } from "../../gen/os__image__signing.effect.vibe"
 import { parseDigest } from "./apk.vibe"

@@ -12,7 +12,7 @@ no output limit, so an answer is never cut short.
 The scheduled-task runner, the agent's approvals and the device's native
 reminders are owned elsewhere ([agent scheduled tasks](../agent/schedule/scheduledTasks.md),
 [device action custody](../agent/deviceActions/execution.md),
-[device reminder alarms](../os/android/deepLinks.md)); the specs here say what
+[device reminder alarms](../os/android/reminderAlarms.md)); the specs here say what
 the assistant asks of them and what it keeps itself. Guided bill evidence
 belongs to this package. Household, family, travel, health and blocking
 services belong to their domain owners.

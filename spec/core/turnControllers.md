@@ -10,7 +10,7 @@ The source is [turn-controller.ts](https://github.com/elizaOS/eliza/blob/72fed7e
 
 ### Independent turns retain controller identity until their own cleanup
 
-Active room order follows Map insertion order. A completed or rejected function still owns its registration until its terminal telemetry dispatch returns. Cleanup removes only that invocation; a newer turn in the same room remains. A fulfilled function emits completed even if its signal was aborted. A rejected function preserves the original error and selects aborted-cleanup only when its signal was aborted. A turn started while the registry is closed starts aborted with the closing reason. Turns start while the stack is empty or from the top callback; they return and clean up only when the synchronous stack is empty.
+Active room order follows Map insertion order. A completed or rejected function still owns its registration until its terminal telemetry dispatch returns. Cleanup removes only that invocation; a newer turn in the same room remains. A fulfilled function emits completed even if its signal was aborted. A rejected function preserves the original error and selects aborted-cleanup only when its signal was aborted. A turn started while the registry is closed starts aborted with the closing reason. Turns start while the stack is empty or from the top callback; a turn returns on an empty stack and cleans up when its cleanup frame is the only frame left.
 
 ```quint
 type TurnPhase = RunningTurn | TurnReturned | TurnDetached
@@ -296,8 +296,8 @@ pure def sometimesNestedListenerEmission(s: Turns): bool = s.frames.select(f => 
 Turn identities, notice identities and room-array groups are each issued
 once, and every turn keeps the room array it started in after it detaches.
 A room has at most one live array. Every frame on the stack belongs to an
-unfinished notice, a returned turn awaiting cleanup, or a scan within its
-array.
+unfinished notice, a global abort across captured room arrays, a room-abort
+scan or return within its array, or a returned turn awaiting cleanup.
 
 Without these facts the first notice published into an empty history
 could take identity zero, which means no notice, and a callback could
