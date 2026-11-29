@@ -378,6 +378,14 @@ function longFlagMatches(token: string, flag: string): boolean {
   return lower === flag || (lower.length >= 3 && flag.startsWith(lower))
 }
 
+function longFlagNameMatches(token: string, flag: string): boolean {
+  return longFlagMatches(token.split("=")[0], flag)
+}
+
+function isSplitStringFlag(token: string): boolean {
+  return token === "-S" || longFlagNameMatches(token, "--split-string")
+}
+
 function longFlagAlias(head: string, flag: string): string | undefined {
   const table = Object.hasOwn(LONG_FLAG_ALIASES, head) ? LONG_FLAG_ALIASES[head] : undefined
   if (!table) return undefined
@@ -528,10 +536,11 @@ function commandTokenLists(command: string, depth = 0): string[][] {
   const lists: string[][] = []
   for (const segment of splitForbiddenSegments(command)) {
     const raw = tokenizeLoosely(segment)
-    const split = raw.findIndex((t) => t === "-S" || t.startsWith("--split-string"))
+    const split = raw.findIndex((t) => isSplitStringFlag(t))
     if (split !== -1 && raw.slice(0, split).some((t) => commandBaseName(t) === "env")) {
       const flag = raw[split] ?? ""
-      const inline = flag.startsWith("--split-string=") ? flag.slice("--split-string=".length) : raw.slice(split + 1).join(" ")
+      const eq = flag.indexOf("=")
+      const inline = eq !== -1 ? flag.slice(eq + 1) : raw.slice(split + 1).join(" ")
       lists.push(...commandTokenLists(inline, depth + 1))
       continue
     }
@@ -603,7 +612,7 @@ const STDIN_DATA_SINKS = new Set([
 const SHELL_SYNTAX = /[;&|<>`$(){}[\]*?!#~=\\\n\r]/
 
 function readsPatternFile(args: readonly string[]): boolean {
-  return args.some((a) => a === "-f" || a.startsWith("--file") || /^-[A-Za-z]*f/.test(a))
+  return args.some((a) => a === "-f" || a.startsWith("--file") || longFlagNameMatches(a, "--file") || /^-[A-Za-z]*f/.test(a))
 }
 
 export function classifyStdinTarget(command: string): StdinTarget {
@@ -773,7 +782,7 @@ function unwrapCommand(tokens: readonly string[]): { readonly ok: true; readonly
     const wrapper = commandBaseName(tokens[idx] ?? "")
     const valueFlags = Object.hasOwn(WRAPPER_VALUE_FLAGS, wrapper) ? WRAPPER_VALUE_FLAGS[wrapper] : undefined
     if (!valueFlags) return { ok: true, tokens: tokens.slice(idx) }
-    if (wrapper === "env" && tokens.slice(idx + 1).some((t) => t === "-S" || t.startsWith("--split-string"))) {
+    if (wrapper === "env" && tokens.slice(idx + 1).some((t) => isSplitStringFlag(t))) {
       return { ok: false, reason: "env -S command strings require confirmation" }
     }
     if (wrapper === "command" && tokens.slice(idx + 1).some((t) => t === "-v" || t === "-V")) return { ok: true, tokens: [] }
@@ -821,9 +830,9 @@ function classifyGit(args: readonly string[]): string | undefined {
   }
   if (sub === "branch" && (hasShortFlag("D") || (hasLongFlag("--delete") && hasLongFlag("--force")))) return "git branch -D deletes an unmerged branch"
   if (sub === "checkout" && (hasShortFlag("f") || hasLongFlag("--force") || rest.includes("--") || rest.includes("."))) return "git checkout discards working tree changes"
-  if (sub === "restore" && !(rest.includes("--staged") && !rest.includes("--worktree"))) return "git restore discards working tree changes"
+  if (sub === "restore" && !(hasLongFlag("--staged") && !hasLongFlag("--worktree"))) return "git restore discards working tree changes"
   if (sub === "stash" && (rest[0] === "drop" || rest[0] === "clear")) return "git stash drop/clear deletes stashed work"
-  if (sub === "worktree" && rest[0] === "remove" && (rest.includes("-f") || rest.includes("--force"))) return "git worktree remove --force deletes uncommitted work"
+  if (sub === "worktree" && rest[0] === "remove" && (rest.includes("-f") || hasLongFlag("--force"))) return "git worktree remove --force deletes uncommitted work"
   if (sub === "update-ref" && rest.includes("-d")) return "git update-ref -d deletes a ref"
   if (sub === "filter-branch" || sub === "filter-repo") return "git history rewrite"
   return undefined
