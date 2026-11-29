@@ -506,22 +506,41 @@ function tokenizeLoosely(segment: string): string[] {
   return splitShellArgs(segment) ?? segment.split(/\s+/).map((t) => t.replace(/["'\\]/g, "")).filter((t) => t.length > 0)
 }
 
-const NESTED_SHELL_VALUE_FLAGS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file", "-C", "--init-command"])
+const POSIX_SHELL_VALUE_FLAGS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file"])
+const FISH_VALUE_FLAGS = new Set(["-f", "--features", "-d", "--debug", "-o", "--debug-output", "-p", "--profile", "--profile-startup"])
 
-function nestedShellScript(tokens: readonly string[]): string | undefined {
+function nestedShellScripts(tokens: readonly string[]): string[] {
   const head = commandBaseName(tokens[0] ?? "")
-  if (!NESTED_SHELLS.has(head)) return undefined
+  if (!NESTED_SHELLS.has(head)) return []
   const args = tokens.slice(1)
-  if (head === "su" || head === "fish") {
+  if (head === "su") {
     for (let i = 0; i < args.length; i += 1) {
       const arg = args[i]
       if (arg === "--") break
-      if (arg === "-c" || arg === "--command" || (head === "su" && /^-[a-zA-Z]*c$/.test(arg))) {
-        return args[i + 1]
+      if (arg === "-c" || arg === "--command" || /^-[a-zA-Z]*c$/.test(arg)) {
+        return args[i + 1] !== undefined ? [args[i + 1]] : []
       }
-      if (arg.startsWith("--command=")) return arg.slice("--command=".length)
+      if (arg.startsWith("--command=")) return [arg.slice("--command=".length)]
     }
-    return undefined
+    return []
+  }
+  if (head === "fish") {
+    const scripts: string[] = []
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i]
+      if (arg === "--" || arg === "-" || !arg.startsWith("-")) break
+      if (arg.startsWith("--command=")) {
+        scripts.push(arg.slice("--command=".length))
+      } else if (arg.startsWith("--init-command=")) {
+        scripts.push(arg.slice("--init-command=".length))
+      } else if (arg === "--command" || arg === "--init-command" || /^-[a-zA-Z]*[cC][a-zA-Z]*$/.test(arg)) {
+        if (args[i + 1] !== undefined) scripts.push(args[i + 1])
+        i += 1
+      } else if (FISH_VALUE_FLAGS.has(arg)) {
+        i += 1
+      }
+    }
+    return scripts
   }
   let sawC = false
   let i = 0
@@ -532,10 +551,25 @@ function nestedShellScript(tokens: readonly string[]): string | undefined {
       break
     }
     if (arg === "-" || (!arg.startsWith("-") && !arg.startsWith("+"))) break
-    if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg)) sawC = true
-    i += NESTED_SHELL_VALUE_FLAGS.has(arg) ? 2 : 1
+    if (arg.startsWith("--")) {
+      i += POSIX_SHELL_VALUE_FLAGS.has(arg) ? 2 : 1
+      continue
+    }
+    let takesNext = POSIX_SHELL_VALUE_FLAGS.has(arg)
+    if (/^[-+][a-zA-Z]+$/.test(arg)) {
+      const flags = arg.slice(1)
+      for (let j = 0; j < flags.length; j += 1) {
+        const ch = flags[j]
+        if (ch === "o" || ch === "O") {
+          takesNext = j === flags.length - 1
+          break
+        }
+        if (arg.startsWith("-") && ch === "c") sawC = true
+      }
+    }
+    i += takesNext ? 2 : 1
   }
-  return sawC ? args[i] : undefined
+  return sawC && args[i] !== undefined ? [args[i]] : []
 }
 
 function commandTokenLists(command: string, depth = 0): string[][] {
@@ -556,8 +590,9 @@ function commandTokenLists(command: string, depth = 0): string[][] {
     lists.push(tokens)
     const head = commandBaseName(tokens[0])
     const args = tokens.slice(1)
-    const nested = nestedShellScript(tokens)
-    if (nested !== undefined) lists.push(...commandTokenLists(nested, depth + 1))
+    for (const nested of nestedShellScripts(tokens)) {
+      lists.push(...commandTokenLists(nested, depth + 1))
+    }
     if (head === "eval" && args.length > 0) lists.push(...commandTokenLists(args.join(" "), depth + 1))
     if (head === "find") {
       const execTokens = findExecCommand(args)
@@ -898,8 +933,7 @@ function classifyTokens(raw: readonly string[], segment: string, dialect: ShellD
     const reason = classifyGit(args)
     if (reason) return { destructive: true, reason, targets: args }
   }
-  const nested = nestedShellScript(tokens)
-  if (typeof nested === "string") {
+  for (const nested of nestedShellScripts(tokens)) {
     const inner = classifyDestructiveCommand(nested, "posix")
     if (inner.destructive) return inner
   }
