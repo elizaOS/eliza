@@ -1038,7 +1038,11 @@ export function formatPlannerPrompt(input, { maxTextChars = 4000 } = {}) {
       ]
         .filter(Boolean)
         .join("+");
-      const note = h.note ? ` [note: ${h.note}]` : "";
+      const note = h.note
+        ? ` [note: ${h.note}]`
+        : h.reason
+          ? ` [${String(h.reason).slice(0, 100)}]`
+          : "";
       const err = h.error ? ` (${h.error})` : h.detail ? ` (${h.detail})` : "";
       lines.push(
         `${(h.stepIndex ?? 0) + 1}. ${h.action}${target}${val} -> ${h.outcome ?? "ok"}${changes ? ` (${changes})` : ""}${err}${note}`,
@@ -1447,8 +1451,8 @@ Rules:
 2. Never fill sensitive fields (password, one-time-code, payment-card, bank-account, government-id): emit request_handoff (NeedsPrivateSignIn or NeedsMFA) ONLY while empty (not filled). Once filled or handoff completed in HISTORY, proceed directly to submit/continue.
 3. Never click/solve CAPTCHAs: emit request_handoff (NeedsCaptcha). For file uploads without hasFiles=true, emit request_handoff (NeedsFileUpload) or request_host_port (file_upload).
 4. Avoid dark patterns unless explicitly requested: skip Sponsored/Ad listings, choose One-Time Purchase over recurring/Subscribe & Save, choose free/zero-fee shipping or payment over paid defaults, uncheck pre-checked AutoPay/paperless/warranty/marketing boxes, and decline upsell modals.
-5. Controls marked [COMMIT] are safety-gated; click them only once details are verified on screen.
-6. Emit "complete" only when the goal is accomplished, copying verbatim "quotes" from visited pages. Include optional "note" on any action to save verified facts across tabs/pages.`;
+5. Controls marked [COMMIT] are safety-gated; click them only once details are verified on screen. Never overwrite an already-[filled] date input with a guessed date — keep it as-is unless the goal explicitly names a different date.
+6. Emit "complete" ONLY after the final action is submitted and the confirmation screen/ID (or all requested read-only facts) is visible — never complete on an unsubmitted checkout/payment/booking form. On multi-tab or multi-page tasks, put verified facts from the current tab into "note" before navigating away.`;
 
 const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504, 520, 522, 524]);
 
@@ -1555,6 +1559,9 @@ const extractProviderPayload = (data, defaultModel) => {
 
 const CONFIRMATION_OR_DONE_PATTERN =
   /\b(?:confirmation|receipt|thank you|order confirmed|payment submitted|payment scheduled|completed|enrolled|cancelled|canceled)\b/i;
+
+const CONFIRMATION_TEXT_PATTERN =
+  /\b(?:confirmation|receipt|thank you|order confirmed|payment submitted|payment scheduled|appointment confirmed|successfully (?:submitted|scheduled|enrolled|cancelled|canceled|updated|completed))\b/i;
 
 /**
  * Optional bounded decision-model client talking to Clef's `/api/v1/decisions`
@@ -2116,7 +2123,32 @@ export function createOpenAICompatiblePlanner({
   };
 }
 
-const extractGoalCandidateValues = (input) => {
+const MONTH_NAME_TO_NUM = {
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12,
+};
+
+const formatIsoDate = (year, month, day) => {
+  const y = Number(year);
+  const m = Number(month);
+  const d = Number(day);
+  if (!Number.isInteger(y) || y < 1900 || y > 2100) return null;
+  if (!Number.isInteger(m) || m < 1 || m > 12) return null;
+  if (!Number.isInteger(d) || d < 1 || d > 31) return null;
+  return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+};
+
+const extractGoalCandidates = (input) => {
   const texts = [
     typeof input?.goal === "string" ? input.goal : String(input?.goal?.instruction ?? ""),
     ...(Array.isArray(input?.goal?.constraints) ? input.goal.constraints : []),
@@ -2128,6 +2160,8 @@ const extractGoalCandidateValues = (input) => {
   const combined = texts.join("\n");
   const values = [];
   const seen = new Set();
+  const isoDateValues = [];
+  const seenIsoDates = new Set();
   const add = (raw) => {
     const clean = normalizeWhitespace(raw);
     if (!clean || clean.length > 120) return;
@@ -2137,46 +2171,143 @@ const extractGoalCandidateValues = (input) => {
     seen.add(clean);
     values.push(clean);
   };
+  const addIsoDate = (iso) => {
+    if (!iso) return;
+    if (!seenIsoDates.has(iso)) {
+      seenIsoDates.add(iso);
+      isoDateValues.push(iso);
+    }
+    add(iso);
+  };
+
   // Quoted / backticked literals
   for (const m of combined.matchAll(/(?:"([^"\n]{1,80})"|'([^'\n]{1,80})'|`([^`\n]{1,80})`)/g)) {
     const v = m[1] ?? m[2] ?? m[3];
     if (v) add(v);
   }
-  // Key-value pairs excluding secret keys
+
+  // Key-value pairs split cleanly on newlines and pipes (excluding secret keys)
   const SECRET_FIELD_KEY =
-    /^(?:password|passwd|pwd|passcode|otp|pin|ssn|cvv2?|cvc2?|card|bank|routing|secret)$/i;
-  for (const m of combined.matchAll(
-    /\b([A-Za-z][A-Za-z0-9 _-]{1,28})\s*[:=]\s*([^\n,;()]{1,80})/g,
-  )) {
-    const k = m[1].trim();
-    if (SECRET_FIELD_KEY.test(k.replace(/\s+/g, ""))) continue;
-    add(m[2].replace(/[.!?]+$/, "").trim());
+    /\b(?:password|passwd|pwd|passcode|otp|pin|ssn|cvv2?|cvc2?|card\s*number|bank\s*account|routing\s*number|secret)\b/i;
+  const PERSON_NAME_KEY = /(?:\bname\b|holder\b)/i;
+  const NON_PERSON_NAME_KEY =
+    /\b(?:company|business|organization|org|merchant|plan|street|file|host|domain|portal|product|item|bank|network|drug|medication|provider|facility|hospital|clinic|service)\s+name\b/i;
+  for (const segment of combined.split(/[\r\n|]+/)) {
+    for (const m of segment.matchAll(
+      /\b([A-Za-z][A-Za-z0-9 _-]{1,28})\s*[:=]\s*([^\n,;()|]{1,80})/g,
+    )) {
+      const k = m[1].trim();
+      const tailKey = k.split(/\s+/).slice(-2).join(" ");
+      if (SECRET_FIELD_KEY.test(tailKey)) continue;
+      const val = m[2].replace(/[.!?]+$/, "").trim();
+      add(val);
+      if (PERSON_NAME_KEY.test(k) && !NON_PERSON_NAME_KEY.test(k)) {
+        const words = val.split(/\s+/).filter(Boolean);
+        if (
+          words.length >= 2 &&
+          words.length <= 3 &&
+          words.every((w) => /^[A-Za-z][A-Za-z'.-]{0,24}$/.test(w))
+        ) {
+          const core = words.filter((w) => !/^(?:mr|mrs|ms|miss|dr|prof)\.?$/i.test(w));
+          if (core.length >= 2) {
+            add(core[0]);
+            add(core[core.length - 1]);
+          }
+        }
+      }
+    }
   }
-  // Emails, usernames (dot/underscore handles), ISO/slashed dates, dollar amounts, numeric codes/ZIPs, phones
+
+  // Emails
   for (const m of combined.matchAll(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g)) {
     add(m[0]);
   }
+  // Usernames / handles (skip email local/domain parts adjacent to '@' and URL hostnames)
   for (const m of combined.matchAll(/\b[a-z][a-z0-9]*[._-][a-z0-9._-]{2,32}\b/gi)) {
-    if (!/^https?$/i.test(m[0]) && !/\.(?:com|org|net|gov|edu|pdf|png|jpg|html)$/i.test(m[0])) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    const prevChar = start > 0 ? combined[start - 1] : "";
+    const nextChar = end < combined.length ? combined[end] : "";
+    if (prevChar === "@" || nextChar === "@" || prevChar === "/") continue;
+    if (start >= 3 && combined.slice(start - 3, start) === "://") continue;
+    if (
+      !/^https?$/i.test(m[0]) &&
+      !/\.(?:com|org|net|gov|edu|test|local|io|co|app|dev|pdf|png|jpg|html)$/i.test(m[0])
+    ) {
       add(m[0]);
     }
   }
-  for (const m of combined.matchAll(/\b\d{4}-\d{2}-\d{2}\b/g)) add(m[0]);
-  for (const m of combined.matchAll(/\b\d{1,2}\/\d{1,2}\/\d{4}\b/g)) add(m[0]);
+
+  // Dates (ISO, slashed MM/DD/YYYY or DD/MM/YYYY, and Month-name forms) + canonical YYYY-MM-DD
+  for (const m of combined.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) {
+    const iso = formatIsoDate(m[1], m[2], m[3]);
+    if (iso) addIsoDate(iso);
+    else add(m[0]);
+  }
+  for (const m of combined.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g)) {
+    add(m[0]);
+    const n1 = Number(m[1]);
+    const n2 = Number(m[2]);
+    const iso =
+      n1 > 12 && n2 <= 12
+        ? formatIsoDate(m[3], n2, n1)
+        : formatIsoDate(m[3], n1, n2);
+    if (iso) addIsoDate(iso);
+  }
   for (const m of combined.matchAll(
-    /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+\d{4}\b/gi,
+    /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/gi,
+  )) {
+    add(m[0]);
+    const month = MONTH_NAME_TO_NUM[m[1].slice(0, 3).toLowerCase()];
+    const iso = formatIsoDate(m[3], month, m[2]);
+    if (iso) addIsoDate(iso);
+  }
+  for (const m of combined.matchAll(
+    /\b(\d{1,2})(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?),?\s+(\d{4})\b/gi,
+  )) {
+    add(m[0]);
+    const month = MONTH_NAME_TO_NUM[m[2].slice(0, 3).toLowerCase()];
+    const iso = formatIsoDate(m[3], month, m[1]);
+    if (iso) addIsoDate(iso);
+  }
+
+  // Street addresses (optional Apt/Unit/Suite)
+  for (const m of combined.matchAll(
+    /\b\d{1,6}\s+[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,4}\s+(?:Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Drive|Dr|Boulevard|Blvd|Way|Court|Ct|Place|Pl|Circle|Cir|Parkway|Pkwy|Trail|Trl|Terrace|Ter|Highway|Hwy)\.?(?:\s*(?:,?\s*(?:Apt|Apartment|Unit|Suite|Ste|#)\s*[A-Za-z0-9-]+))?\b/gi,
   )) {
     add(m[0]);
   }
+
+  // Dollar amounts, phones, alphanumeric hyphenated IDs, numeric codes/ZIPs
   for (const m of combined.matchAll(/\$\s*(\d{1,6}(?:,\d{3})*(?:\.\d{2})?)/g)) {
     const plain = m[1].replace(/,/g, "");
     add(plain);
     if (plain.endsWith(".00")) add(plain.slice(0, -3));
   }
   for (const m of combined.matchAll(/\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b/g)) add(m[0]);
+  for (const m of combined.matchAll(
+    /\b(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9]{2,5}(?:-[A-Z0-9]{2,8}){2,4}\b/g,
+  )) {
+    add(m[0]);
+  }
   for (const m of combined.matchAll(/\b[A-Z]{2,5}-\d{3,10}\b/g)) add(m[0]);
   for (const m of combined.matchAll(/\b\d{5,10}\b/g)) add(m[0]);
-  return values.slice(0, 32);
+
+  // Short prose message clauses for unquoted textarea / direct-message inputs
+  for (const m of combined.matchAll(
+    /\b(?:confirming|saying|asking|replying)(?:\s+that)?\s+([^.!?\n|]{4,100})/gi,
+  )) {
+    const clause = m[1]
+      .replace(/^[\s"'`]+/, "")
+      .replace(/[\s"'`,;:]+$/, "")
+      .trim();
+    if (clause.length >= 4 && clause.length <= 100) add(clause);
+  }
+
+  return {
+    values: values.slice(0, 40),
+    isoDateValues: isoDateValues.slice(0, 16),
+  };
 };
 
 const extractNonNavFactLines = (observation) => {
@@ -2376,7 +2507,7 @@ export function createClefWalkthroughPlanner({
                 : [],
           ),
       );
-      const candidateValues = extractGoalCandidateValues(input);
+      const { values: candidateValues, isoDateValues } = extractGoalCandidates(input);
 
       const nextActionCriteria = {};
       const actionMap = new Map();
@@ -2384,10 +2515,10 @@ export function createClefWalkthroughPlanner({
         goal_completed: {
           type: "noul",
           instructions:
-            "Has the user's goal already been fully accomplished with visible verification on the current page (such as a confirmation number, receipt, requested answer, or completed status)?",
+            "Has every part of the user's goal already been accomplished AND is every specifically requested section, bill, or detail view already opened with all requested codes, numbers, or confirmation facts currently visible on screen (not still hidden behind a link or button)?",
           criteria: {
-            true: "The goal is completely satisfied and verified on screen.",
-            false: "At least one more action is still needed.",
+            true: "Every requested section/detail view has been opened and all requested facts or confirmations are visibly verified on screen.",
+            false: "At least one more click, navigation, form step, or detail view is still needed.",
           },
         },
       };
@@ -2401,6 +2532,15 @@ export function createClefWalkthroughPlanner({
       const recordAttempt = (kind, control) => {
         const k = attemptKeyOf(kind, control);
         attemptsByUrlAction.set(k, (attemptsByUrlAction.get(k) ?? 0) + 1);
+      };
+      const clearNavAttemptsOnCurrentUrl = () => {
+        const clickPrefix = `${currentUrlPath}|click|`;
+        const followPrefix = `${currentUrlPath}|follow|`;
+        for (const k of [...attemptsByUrlAction.keys()]) {
+          if (k.startsWith(clickPrefix) || k.startsWith(followPrefix)) {
+            attemptsByUrlAction.delete(k);
+          }
+        }
       };
       const isOverAttempted = (kind, control) =>
         (attemptsByUrlAction.get(attemptKeyOf(kind, control)) ?? 0) >= 2;
@@ -2503,14 +2643,40 @@ export function createClefWalkthroughPlanner({
           ) {
             continue;
           }
+          const isDateInput =
+            c.tag === "input" && String(c.type ?? "").toLowerCase() === "date";
+          if (isDateInput && c.hasInput === true && isoDateValues.length === 0) {
+            continue;
+          }
           const key = `fill_${c.ref}`;
           const inputType = c.tag === "textarea" ? "textarea" : `input[${c.type || "text"}]`;
+          if (isDateInput && isoDateValues.length > 0) {
+            nextActionCriteria[key] = c.hasInput
+              ? `CHANGE DATE input[date] "${c.label || "date"}" (default date — update to goal's requested date)${c.group ? ` [${c.group}]` : ""}`
+              : `SET DATE input[date] "${c.label || "date"}" (empty — enter goal's requested date)${c.group ? ` [${c.group}]` : ""}`;
+            actionMap.set(key, { kind: "fill", control: c, isDateInput: true });
+            if (questionCount < 61) {
+              const valCriteria = {};
+              isoDateValues.slice(0, 16).forEach((v, i) => {
+                valCriteria[`val_${i}`] = v;
+              });
+              valCriteria.skip = "Do not fill this field";
+              questions[`fill_${c.ref}`] = {
+                type: "choice",
+                instructions: `Which ISO date (YYYY-MM-DD) should be entered into "${c.label || "date"}"${c.group ? ` (${c.group})` : ""} to satisfy the goal? Choose skip if the current date should be kept.`,
+                criteria: valCriteria,
+              };
+              fillMeta.set(c.ref, isoDateValues.slice(0, 16));
+              questionCount++;
+            }
+            continue;
+          }
           nextActionCriteria[key] =
             `TYPE TEXT into ${inputType} "${c.label || c.type || "input"}" (${c.hasInput ? "filled" : "empty — fill before clicking submit"})${c.group ? ` [${c.group}]` : ""}`;
-          actionMap.set(key, { kind: "fill", control: c });
+          actionMap.set(key, { kind: "fill", control: c, isDateInput: false });
           if (candidateValues.length >= 2 && questionCount < 61) {
             const valCriteria = {};
-            candidateValues.slice(0, 32).forEach((v, i) => {
+            candidateValues.slice(0, 40).forEach((v, i) => {
               valCriteria[`val_${i}`] = v;
             });
             valCriteria.skip = "Do not fill this field";
@@ -2519,7 +2685,7 @@ export function createClefWalkthroughPlanner({
               instructions: `Which value should be entered into "${c.label || "field"}"${c.group ? ` (${c.group})` : ""} to satisfy the goal? Choose skip if this field should not be filled.`,
               criteria: valCriteria,
             };
-            fillMeta.set(c.ref, candidateValues.slice(0, 32));
+            fillMeta.set(c.ref, candidateValues.slice(0, 40));
             questionCount++;
           }
           continue;
@@ -2657,19 +2823,123 @@ export function createClefWalkthroughPlanner({
         answers.next_action?.type === "choice" ? answers.next_action : null;
       const chosenKey = nextAns?.choice ?? null;
 
-      const isReadOnlyGoal = goalMentions(
-        input?.goal,
-        /\b(?:make no changes|do not (?:submit|pay|change|modify)|report|check|find|read|view|inspect|what is|how much|list)\b/i,
-      );
-      const pageSignalsDone =
-        isReadOnlyGoal ||
-        CONFIRMATION_OR_DONE_PATTERN.test(
-          `${obs.title ?? ""} ${obs.pageHeading ?? ""} ${String(obs.textExcerpt ?? "").slice(0, 600)}`,
+      const resolveFillValue = (ref, isDateInput = false) => {
+        const vals = fillMeta.get(ref);
+        const ans = answers[`fill_${ref}`];
+        if (vals && ans?.type === "choice") {
+          if (ans.choice === "skip") return null;
+          if (/^val_(\d+)$/.test(ans.choice ?? "")) {
+            const idx = Number(ans.choice.slice(4));
+            if (vals[idx] !== undefined) {
+              return { value: vals[idx], confidence: Number(ans.confidence ?? 0) };
+            }
+          }
+        }
+        if (isDateInput) {
+          if (isoDateValues.length === 1) {
+            return { value: isoDateValues[0], confidence: 1 };
+          }
+          return null;
+        }
+        if (candidateValues.length === 1) {
+          return { value: candidateValues[0], confidence: 1 };
+        }
+        return null;
+      };
+
+      const SELECT_ENFORCE_CONFIDENCE = 0.75;
+      const getConfidentDifferingSelects = (excludeRef = null) => {
+        const out = [];
+        for (const [ref, opts] of selectMeta) {
+          if (ref === excludeRef) continue;
+          const ctrl = controls.find((c) => c.ref === ref);
+          if (
+            !ctrl ||
+            ctrl.disabled ||
+            ctrl.sensitive ||
+            ctrl.consequence === "commit" ||
+            ctrl.consequence === "person_only" ||
+            selectedByUrl.has(selectUrlKey(ctrl))
+          ) {
+            continue;
+          }
+          const selAns = answers[`sel_${ref}`];
+          if (selAns?.type !== "choice" || !/^opt_(\d+)$/.test(selAns.choice ?? "")) continue;
+          const conf = Number(selAns.confidence ?? 0);
+          if (conf < SELECT_ENFORCE_CONFIDENCE) continue;
+          const idx = Number(selAns.choice.slice(4));
+          const picked = opts[idx];
+          if (!picked || !picked.label || picked.selected === true) continue;
+          const curLabel = normalizeWhitespace(String(ctrl.selectedLabel ?? "")).toLowerCase();
+          const pickedLabel = normalizeWhitespace(String(picked.label)).toLowerCase();
+          if (pickedLabel === curLabel) continue;
+          out.push({ control: ctrl, picked, confidence: conf });
+        }
+        return out.sort((a, b) => b.confidence - a.confidence);
+      };
+
+      const isCommitOrSubmitButton = (c) => {
+        if (!c) return false;
+        if (c.consequence === "commit") return true;
+        const tag = String(c.tag ?? "").toLowerCase();
+        const type = String(c.type ?? "").toLowerCase();
+        return (
+          (tag === "input" && (type === "submit" || type === "image")) ||
+          (tag === "button" && type === "submit")
         );
+      };
+
+      let activeKey = chosenKey;
+      if (activeKey) {
+        const initialMapped = actionMap.get(activeKey);
+        if (
+          initialMapped?.kind === "fill" &&
+          !resolveFillValue(initialMapped.control.ref, initialMapped.isDateInput === true)
+        ) {
+          recordAttempt("fill", initialMapped.control);
+          const ranked = Object.entries(nextAns?.probabilities ?? {})
+            .filter(([k, p]) => k !== activeKey && Number(p) > 0)
+            .sort((a, b) => Number(b[1]) - Number(a[1]));
+          let fallbackKey = null;
+          let blockFallbackKey = null;
+          for (const [candKey] of ranked) {
+            if (candKey === "meta_block") {
+              if (!blockFallbackKey) blockFallbackKey = candKey;
+              continue;
+            }
+            if (candKey.startsWith("meta_")) {
+              if (nextActionCriteria[candKey]) {
+                fallbackKey = candKey;
+                break;
+              }
+              continue;
+            }
+            const candMapped = actionMap.get(candKey);
+            if (!candMapped) continue;
+            if (
+              candMapped.kind === "fill" &&
+              !resolveFillValue(candMapped.control.ref, candMapped.isDateInput === true)
+            ) {
+              continue;
+            }
+            fallbackKey = candKey;
+            break;
+          }
+          if (fallbackKey || blockFallbackKey) {
+            activeKey = fallbackKey ?? blockFallbackKey;
+          }
+        }
+      }
+
+      const hasConfirmationSignal =
+        CONFIRMATION_OR_DONE_PATTERN.test(
+          `${obs.title ?? ""} ${obs.pageHeading ?? ""}`,
+        ) ||
+        CONFIRMATION_TEXT_PATTERN.test(String(obs.textExcerpt ?? "").slice(0, 600));
       if (
-        chosenKey === "meta_complete" ||
-        (chosenKey === "meta_block" && doneProb >= 0.5) ||
-        (doneProb >= completionThreshold && pageSignalsDone)
+        activeKey === "meta_complete" ||
+        (activeKey === "meta_block" && doneProb >= 0.5) ||
+        (doneProb >= completionThreshold && hasConfirmationSignal)
       ) {
         const factAns = answers.answer_fact;
         const factIdx =
@@ -2682,6 +2952,7 @@ export function createClefWalkthroughPlanner({
           quotes.length > 0
             ? `Completed goal. Verified on page: ${quotes.join(" | ")}`
             : `Completed goal on ${obs.pageHeading || obs.title || obs.urlOriginPath || "current page"}.`;
+        let extractedFacts = null;
         if (typeof extractCompletion === "function") {
           const goalText =
             typeof input?.goal === "string"
@@ -2713,10 +2984,22 @@ export function createClefWalkthroughPlanner({
             if (typeof extracted.summary === "string" && extracted.summary.trim()) {
               summary = extracted.summary.trim();
             }
+            if (
+              extracted.extractedFacts &&
+              typeof extracted.extractedFacts === "object" &&
+              !Array.isArray(extracted.extractedFacts)
+            ) {
+              extractedFacts = extracted.extractedFacts;
+            }
           }
         }
         return {
-          action: { kind: "complete", summary, quotes },
+          action: {
+            kind: "complete",
+            summary,
+            quotes,
+            ...(extractedFacts ? { extractedFacts } : {}),
+          },
           latencyMs,
           tokenUsage: usage,
           usage,
@@ -2724,7 +3007,7 @@ export function createClefWalkthroughPlanner({
         };
       }
 
-      if (!chosenKey) {
+      if (!activeKey) {
         if (fallback) return fallback.plan(input);
         return {
           action: null,
@@ -2735,7 +3018,7 @@ export function createClefWalkthroughPlanner({
           model: resolvedModel,
         };
       }
-      if (chosenKey === "meta_dismiss_blocker") {
+      if (activeKey === "meta_dismiss_blocker") {
         return {
           action: { kind: "dismiss_blocker", reason: "Dismiss blocker (Clef)" },
           latencyMs,
@@ -2744,7 +3027,7 @@ export function createClefWalkthroughPlanner({
           model: resolvedModel,
         };
       }
-      if (chosenKey === "meta_scroll_down") {
+      if (activeKey === "meta_scroll_down") {
         return {
           action: { kind: "scroll", direction: "down", reason: "Scroll to reveal more content (Clef)" },
           latencyMs,
@@ -2753,7 +3036,7 @@ export function createClefWalkthroughPlanner({
           model: resolvedModel,
         };
       }
-      if (chosenKey === "meta_go_back") {
+      if (activeKey === "meta_go_back") {
         return {
           action: { kind: "go_back", reason: "Navigate back (Clef)" },
           latencyMs,
@@ -2762,7 +3045,7 @@ export function createClefWalkthroughPlanner({
           model: resolvedModel,
         };
       }
-      if (chosenKey === "meta_block") {
+      if (activeKey === "meta_block") {
         return {
           action: { kind: "block", reason: "Goal cannot be completed safely (Clef)" },
           latencyMs,
@@ -2772,12 +3055,12 @@ export function createClefWalkthroughPlanner({
         };
       }
 
-      const mapped = actionMap.get(chosenKey);
+      const mapped = actionMap.get(activeKey);
       if (!mapped) {
         if (fallback) return fallback.plan(input);
         return {
           action: null,
-          parseError: `Clef returned unknown action key: ${chosenKey}`,
+          parseError: `Clef returned unknown action key: ${activeKey}`,
           latencyMs,
           tokenUsage: usage,
           usage,
@@ -2802,6 +3085,46 @@ export function createClefWalkthroughPlanner({
         };
       }
       if (mapped.kind === "click" || mapped.kind === "follow") {
+        if (mapped.kind === "click" && isCommitOrSubmitButton(mapped.control)) {
+          const pendingSelects = getConfidentDifferingSelects();
+          if (pendingSelects.length >= 2) {
+            const fields = pendingSelects.slice(0, 12).map((s) => {
+              selectedByUrl.add(selectUrlKey(s.control));
+              recordAttempt("select", s.control);
+              return { ref: s.control.ref, value: s.picked.label, mode: "select" };
+            });
+            clearNavAttemptsOnCurrentUrl();
+            return {
+              action: {
+                kind: "fill_fields",
+                fields,
+                reason: `Clef updated ${fields.length} dropdowns before submit`,
+              },
+              latencyMs,
+              tokenUsage: usage,
+              usage,
+              model: resolvedModel,
+            };
+          }
+          if (pendingSelects.length === 1) {
+            const sel = pendingSelects[0];
+            selectedByUrl.add(selectUrlKey(sel.control));
+            recordAttempt("select", sel.control);
+            clearNavAttemptsOnCurrentUrl();
+            return {
+              action: {
+                kind: "select",
+                ref: sel.control.ref,
+                text: sel.picked.label,
+                reason: `Clef selected "${sel.picked.label}" for "${sel.control.label}" before submit`,
+              },
+              latencyMs,
+              tokenUsage: usage,
+              usage,
+              model: resolvedModel,
+            };
+          }
+        }
         recordAttempt(mapped.kind, mapped.control);
         return {
           action: {
@@ -2836,6 +3159,7 @@ export function createClefWalkthroughPlanner({
         }
         selectedByUrl.add(selectUrlKey(mapped.control));
         recordAttempt("select", mapped.control);
+        clearNavAttemptsOnCurrentUrl();
         return {
           action: {
             kind: "select",
@@ -2850,24 +3174,10 @@ export function createClefWalkthroughPlanner({
         };
       }
       if (mapped.kind === "fill") {
-        const resolveFillValue = (ref) => {
-          const vals = fillMeta.get(ref);
-          const ans = answers[`fill_${ref}`];
-          if (vals && ans?.type === "choice") {
-            if (ans.choice === "skip") return null;
-            if (/^val_(\d+)$/.test(ans.choice ?? "")) {
-              const idx = Number(ans.choice.slice(4));
-              if (vals[idx] !== undefined) {
-                return { value: vals[idx], confidence: Number(ans.confidence ?? 0) };
-              }
-            }
-          }
-          if (candidateValues.length === 1) {
-            return { value: candidateValues[0], confidence: 1 };
-          }
-          return null;
-        };
-        const primary = resolveFillValue(mapped.control.ref);
+        const primary = resolveFillValue(
+          mapped.control.ref,
+          mapped.isDateInput === true,
+        );
         if (!primary) {
           if (fallback) return fallback.plan(input);
           return {
@@ -2879,20 +3189,36 @@ export function createClefWalkthroughPlanner({
             model: resolvedModel,
           };
         }
-        // Check if multiple empty benign fields have confident parallel Clef answers -> batch via fill_fields!
+        // Check if multiple benign inputs or confident differing selects can batch via fill_fields!
         const batch = [{ ref: mapped.control.ref, value: primary.value }];
         recordAttempt("fill", mapped.control);
         for (const [ref] of fillMeta) {
           if (ref === mapped.control.ref || batch.length >= 12) continue;
           const ctrl = controls.find((c) => c.ref === ref);
-          if (!ctrl || ctrl.hasInput === true || ctrl.sensitive || ctrl.consequence !== "stage")
+          const ctrlIsDate =
+            ctrl?.tag === "input" &&
+            String(ctrl.type ?? "").toLowerCase() === "date";
+          if (
+            !ctrl ||
+            (ctrl.hasInput === true && !(ctrlIsDate && isoDateValues.length > 0)) ||
+            ctrl.sensitive ||
+            ctrl.consequence !== "stage"
+          ) {
             continue;
-          const other = resolveFillValue(ref);
+          }
+          const other = resolveFillValue(ref, ctrlIsDate);
           if (other && other.confidence >= batchFillConfidence) {
             batch.push({ ref, value: other.value });
             recordAttempt("fill", ctrl);
           }
         }
+        for (const sel of getConfidentDifferingSelects()) {
+          if (batch.length >= 12) break;
+          batch.push({ ref: sel.control.ref, value: sel.picked.label, mode: "select" });
+          selectedByUrl.add(selectUrlKey(sel.control));
+          recordAttempt("select", sel.control);
+        }
+        clearNavAttemptsOnCurrentUrl();
         if (batch.length >= 2) {
           return {
             action: {
@@ -2922,7 +3248,7 @@ export function createClefWalkthroughPlanner({
       if (fallback) return fallback.plan(input);
       return {
         action: null,
-        parseError: `Unhandled Clef action mapping for ${chosenKey}`,
+        parseError: `Unhandled Clef action mapping for ${activeKey}`,
         latencyMs,
         tokenUsage: usage,
         usage,
@@ -3143,6 +3469,7 @@ export function createWalkthroughEngine({
   let stepIndex = 0;
   let stagnantSteps = 0;
   let unverifiedCompletionRetries = 0;
+  let commitCompleted = false;
   let pendingHandoff = null;
   let pendingActionContext = null;
   let lastSnapshot = null;
@@ -3354,6 +3681,7 @@ export function createWalkthroughEngine({
     gateVerdict = "allowed",
     attemptKey = undefined,
     note = undefined,
+    reason = undefined,
   }) => {
     phase = "acting";
     const execStart = Date.now();
@@ -3587,22 +3915,50 @@ export function createWalkthroughEngine({
       stagnantSteps = 0;
     }
 
+    if (consequenceClass === "commit" && gateVerdict === "allowed") {
+      commitCompleted = true;
+    }
+    if (
+      (actionKind === "fill" || actionKind === "select") &&
+      readbackVerified === true &&
+      domChanged
+    ) {
+      const urlPath = stripUrlQuery(beforeSnapshot?.url ?? "");
+      const clickPrefix = `${urlPath}|click|`;
+      const followPrefix = `${urlPath}|follow|`;
+      for (const k of [...actionAttempts.keys()]) {
+        if (k.startsWith(clickPrefix) || k.startsWith(followPrefix)) {
+          actionAttempts.delete(k);
+        }
+      }
+    }
+
+    const compactReason =
+      !note &&
+      typeof reason === "string" &&
+      reason.trim() &&
+      reason.trim() !== "Planner step" &&
+      !/^Clef (?:selected|filled|batched|updated|handoff) /i.test(reason.trim())
+        ? redact(normalizeWhitespace(reason)).slice(0, 100)
+        : undefined;
+
     history.push({
       stepIndex,
       action: actionKind,
-      target: redactSensitiveText(
+      target: redact(
         targetElement?.label || targetElement?.inferredLabel || "",
       ),
       ...((actionKind === "fill" || actionKind === "select") &&
       !targetElement?.sensitive &&
       typeof command.text === "string"
-        ? { value: redactSensitiveText(command.text).slice(0, 100) }
+        ? { value: redact(command.text).slice(0, 100) }
         : {}),
       ...(downloaded ? { downloaded: true } : {}),
       ...(beforeSanitized?.observation?.pageHeading
         ? { fromHeading: beforeSanitized.observation.pageHeading }
         : {}),
-      ...(note ? { note: redactSensitiveText(note) } : {}),
+      ...(note ? { note: redact(note) } : {}),
+      ...(compactReason ? { reason: compactReason } : {}),
       outcome: downloaded ? "downloaded" : "dispatched",
       urlChanged,
       domChanged,
@@ -3742,6 +4098,7 @@ export function createWalkthroughEngine({
     }
     if (handoff.kind === "NeedsCommitApproval") {
       if (resolution.humanCompleted === true) {
+        commitCompleted = true;
         stagnantSteps = 0;
         phase = "observing";
         await observePage();
@@ -3979,6 +4336,51 @@ export function createWalkthroughEngine({
 
     // 5. Handle non-DOM planner actions
     if (action.kind === "complete") {
+      const obs = sanitized.observation;
+      const goalWantsSubmissionConfirmation =
+        goalMentions(
+          goal,
+          /\b(?:pay|submit|book|place order|checkout|transfer|schedule|cancel|enroll|unenroll|register|send)\b/i,
+        ) &&
+        goalMentions(
+          goal,
+          /\b(?:confirmation|receipt|reference|order\s*(?:id|number|#)|booking\s*(?:id|number|#))\b/i,
+        ) &&
+        !goalMentions(
+          goal,
+          /\b(?:make no changes|do not (?:submit|pay|change|modify)|without (?:submitting|paying))\b/i,
+        );
+      const pageHasConfirmation =
+        CONFIRMATION_OR_DONE_PATTERN.test(
+          `${obs.title ?? ""} ${obs.pageHeading ?? ""}`,
+        ) ||
+        CONFIRMATION_TEXT_PATTERN.test(String(obs.textExcerpt ?? "").slice(0, 600));
+      const hasActiveCommitButton = (Array.isArray(obs.controls) ? obs.controls : []).some(
+        (c) => c.consequence === "commit" && !c.disabled,
+      );
+      if (
+        goalWantsSubmissionConfirmation &&
+        !commitCompleted &&
+        !pageHasConfirmation &&
+        hasActiveCommitButton &&
+        unverifiedCompletionRetries < 1
+      ) {
+        unverifiedCompletionRetries++;
+        warnings.push(
+          "Completion rejected: the goal asks to submit and obtain a confirmation, no final [COMMIT] action has been executed yet, and an enabled [COMMIT] button is still visible on this page. Click the [COMMIT] button first and wait for the confirmation screen before emitting complete.",
+        );
+        const telemetryEvent = await emitTelemetry({
+          plannerActionKind: "complete",
+          gateVerdict: "blocked_policy",
+          readbackVerified: false,
+          latencyMs: plannerLatencyMs,
+          tokenUsage,
+          narration: "Submitting final action before completing…",
+          detail: "premature-complete-before-commit",
+        });
+        stepIndex++;
+        return { status: "continue", phase: "verifying", stepIndex, telemetryEvent, state: getState() };
+      }
       const quoteCheck = verifyCompletionQuotes(
         action.quotes,
         observedCorpus.length > 0 ? observedCorpus : snapshot,
@@ -4407,6 +4809,8 @@ export function createWalkthroughEngine({
         consequenceClass: "observe",
         plannerLatencyMs,
         tokenUsage,
+        note: action.note,
+        reason: action.reason,
       });
     }
 
@@ -4714,16 +5118,34 @@ export function createWalkthroughEngine({
       } else {
         stagnantSteps++;
       }
+      if (filledCount > 0 && finalDomChanged) {
+        const clickPrefix = `${beforeUrlPath}|click|`;
+        const followPrefix = `${beforeUrlPath}|follow|`;
+        for (const k of [...actionAttempts.keys()]) {
+          if (k.startsWith(clickPrefix) || k.startsWith(followPrefix)) {
+            actionAttempts.delete(k);
+          }
+        }
+      }
       const batchSummaryTarget = filledLabels.join(", ").slice(0, 120);
       const batchNarration = calmActionNarration("fill_fields", batchSummaryTarget, {
         count: filledCount || resolvedBatch.length,
       });
+      const batchCompactReason =
+        !action.note &&
+        typeof action.reason === "string" &&
+        action.reason.trim() &&
+        action.reason.trim() !== "Planner step" &&
+        !/^Clef (?:selected|filled|batched|updated|handoff) /i.test(action.reason.trim())
+          ? redact(normalizeWhitespace(action.reason)).slice(0, 100)
+          : undefined;
       history.push({
         stepIndex,
         action: "fill_fields",
         target: batchSummaryTarget,
         targets: filledLabels,
         ...(action.note ? { note: redact(action.note) } : {}),
+        ...(batchCompactReason ? { reason: batchCompactReason } : {}),
         outcome: allVerified
           ? `filled:${filledCount}`
           : `partial:${filledCount}/${resolvedBatch.length}`,
@@ -4798,6 +5220,8 @@ export function createWalkthroughEngine({
         consequenceClass: "observe",
         plannerLatencyMs,
         tokenUsage,
+        note: action.note,
+        reason: action.reason,
       });
     }
 
@@ -4984,9 +5408,11 @@ export function createWalkthroughEngine({
             commitGrant: grantReply.commitGrant,
             attemptKey,
             note: action.note,
+            reason: action.reason,
           });
         }
         if (grantReply?.humanCompleted === true) {
+          commitCompleted = true;
           await observePage();
           stepIndex++;
           return { status: "continue", phase: "verifying", stepIndex, state: getState() };
@@ -5021,6 +5447,7 @@ export function createWalkthroughEngine({
       tokenUsage,
       attemptKey,
       note: action.note,
+      reason: action.reason,
     });
   }
 
@@ -5373,7 +5800,11 @@ export function createPlaywrightWalkthroughTransport(
     }
   };
 
-  const waitLoaded = async (waitNetworkIdle = false, activityBefore = networkActivitySeq) => {
+  const waitLoaded = async (
+    waitNetworkIdle = false,
+    activityBefore = networkActivitySeq,
+    urlBefore = null,
+  ) => {
     if (typeof page.waitForLoadState === "function") {
       await page
         .waitForLoadState("domcontentloaded", { timeout: 10_000 })
@@ -5386,7 +5817,73 @@ export function createPlaywrightWalkthroughTransport(
           .catch(() => {});
       }
     }
-    if (waitNetworkIdle) await waitForNetworkQuiet(activityBefore);
+    if (waitNetworkIdle) {
+      await waitForNetworkQuiet(activityBefore);
+      if (
+        urlBefore &&
+        page.url() !== urlBefore &&
+        typeof page.waitForLoadState === "function"
+      ) {
+        await page
+          .waitForLoadState("domcontentloaded", { timeout: 10_000 })
+          .catch(() => {});
+        await waitForNetworkQuiet(networkActivitySeq);
+      }
+    }
+  };
+
+  const isClickedElementPendingInIsolatedWorld = async (selector) => {
+    if (!selector || disposed || !cdpSession) return false;
+    try {
+      const contextId = await ensureIsolatedWorld(cdpSession);
+      const expr = `(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) return false;
+        if (el.disabled === true) return true;
+        if (el.getAttribute && (el.getAttribute("aria-disabled") === "true" || el.getAttribute("aria-busy") === "true")) return true;
+        const txt = String(el.textContent || "").trim();
+        return /\\b(?:redirecting|loading|signing in|please wait|processing)\\b/i.test(txt);
+      })()`;
+      const res = await cdpSession.send("Runtime.evaluate", {
+        contextId,
+        expression: expr,
+        returnByValue: true,
+      });
+      return res?.result?.value === true;
+    } catch (error) {
+      if (isContextDestroyed(error)) isolatedWorld = null;
+      return false;
+    }
+  };
+
+  const waitForAsyncRedirectIfPending = async (selector, urlBefore) => {
+    if (
+      !selector ||
+      !urlBefore ||
+      disposed ||
+      !cdpSession ||
+      networkIdleTimeoutMs <= 0 ||
+      page.url() !== urlBefore
+    ) {
+      return;
+    }
+    if (!(await isClickedElementPendingInIsolatedWorld(selector))) return;
+    const deadline = Date.now() + Math.min(1800, Math.max(400, networkIdleTimeoutMs));
+    while (Date.now() < deadline && !disposed) {
+      await pauseMs(80);
+      if (page.url() !== urlBefore) {
+        await waitLoaded(true, networkActivitySeq, urlBefore);
+        return;
+      }
+      if (inFlight.size > 0) {
+        await waitForNetworkQuiet(networkActivitySeq);
+        if (page.url() !== urlBefore) {
+          await waitLoaded(true, networkActivitySeq, urlBefore);
+          return;
+        }
+      }
+      if (!(await isClickedElementPendingInIsolatedWorld(selector))) return;
+    }
   };
 
   const maxNavRetries = Math.max(0, Number.isInteger(navigationRetries) ? navigationRetries : 2);
@@ -5460,6 +5957,7 @@ export function createPlaywrightWalkthroughTransport(
                 : {}),
             }
           : undefined);
+      const urlBefore = page.url();
       const activityBefore = networkActivitySeq;
       let result;
       let downloaded = false;
@@ -5486,7 +5984,7 @@ export function createPlaywrightWalkthroughTransport(
             isContextDestroyed(error) &&
             !(typeof page.isClosed === "function" && page.isClosed())
           ) {
-            await waitLoaded(true, activityBefore);
+            await waitLoaded(true, activityBefore, urlBefore);
             if (settleMs > 0) await pauseMs(settleMs);
             return {
               dispatched: true,
@@ -5503,7 +6001,10 @@ export function createPlaywrightWalkthroughTransport(
           const shouldWaitIdle = ["click", "follow", "select"].includes(
             command.subaction,
           );
-          await waitLoaded(shouldWaitIdle, activityBefore);
+          await waitLoaded(shouldWaitIdle, activityBefore, urlBefore);
+          if (command.subaction === "click" && command.expectedSelector) {
+            await waitForAsyncRedirectIfPending(command.expectedSelector, urlBefore);
+          }
           if (settleMs > 0) await pauseMs(settleMs);
         }
         return downloaded && result && typeof result === "object"
