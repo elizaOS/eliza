@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { assert, it } from "@effect/vitest"
 import type { ActionResult, IAgentRuntime, Memory, ProviderResult, State, UUID } from "@elizaos/core"
 import type { WalletDecided, WalletHoldings, WalletOperation, WalletRequestRow, WalletReview, WalletStatus } from "@elizaos/plugin-wallet-client"
+import { WalletNativeExported, walletPaths, type WalletNativeExport } from "@elizaos/plugin-wallet-client"
 import type { ModuleContext } from "@elizaos/agent-host"
 import { openWallet, walletModule, walletPlugin, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
@@ -16,6 +17,33 @@ const AGENT = "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d"
 const CLOSED = "This decision no longer matches an open review for the authenticated owner."
 const OFF = "The wallet is off."
 const AMOUNT = "1000000000000000"
+
+module node {
+  import { Redacted } from "effect"
+  import { Keypair } from "@solana/web3.js"
+  import { Wallet as EvmWallet } from "ethers"
+  import type { WalletNativeExported } from "@elizaos/plugin-wallet-client"
+
+  export function rederived(key: WalletNativeExported): string | undefined {
+    const privateKey = Redacted.value(key.privateKey)
+    if (key.family === "evm") return new EvmWallet(privateKey).address
+    const bytes: unknown = JSON.parse(privateKey)
+    if (!Array.isArray(bytes) || bytes.length !== 64 || !bytes.every((byte: unknown) => typeof byte === "number" && Number.isInteger(byte) && byte >= 0 && byte <= 255)) return undefined
+    return Keypair.fromSecretKey(Uint8Array.from(bytes)).publicKey.toBase58()
+  }
+}
+import { rederived } from node
+
+effect function reveal(routes: readonly WalletRoute[], body: WalletNativeExport) {
+  const endpoint = routes.find((entry) => entry.method === "POST" && entry.path === walletPaths.nativeExport)
+  if (endpoint === undefined) return { status: 404, noStore: false, address: undefined }
+  const response = try promise(() => Promise.resolve(endpoint.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body, signal: new AbortController().signal })))
+  if (!("headers" in response)) return { status: response.status, noStore: false, address: undefined }
+  const bodyValue = try promise(() => response.json())
+  const key = Option.getOrUndefined(Schema.decodeUnknownOption(WalletNativeExported)(bodyValue))
+  const address = key === undefined ? undefined : (Effect.try(() => rederived(key)) catch () => undefined)
+  return { status: response.status, noStore: response.headers.get("cache-control") === "no-store", address }
+}
 
 interface World {
   readonly chain: Chain
@@ -167,6 +195,34 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
       hosted: [1, 1, 9],
       unopened: { status: { custody: "unavailable", canHold: false, accounts: [] }, holdings: 404, actions: 0 },
     }))
+  }
+})
+
+it.live('Recover the exact native account after an authorized export (spec/wallet/custody.md, "A held key is revealed only for the exact account on a fresh native approval")', () => effect {
+  provide NodeServices.layer {
+    const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
+    const chain = try acquireRelease(promise(() => startChain()), (running) => promise(() => running.close()))
+    const host = hostOver(files, chain)
+    const wallet = try openWallet(host)
+    const held = try wallet.create()
+    const native = try openWallet({ ...host, authorizeExport: (claim) => claim.proof === "native-approved" })
+    const routes = walletPlugin(native, OWNER).routes ?? []
+    const publicRoutes = walletPlugin(wallet, OWNER).routes ?? []
+    for (const account of held.accounts) {
+      const claim = { family: account.family, address: account.address, requestId: "test-owner", expiresAt: 20_000, proof: "native-approved" }
+      const hidden = try reveal(publicRoutes, claim)
+      const unauthenticated = try reveal(routes, { ...claim, proof: "wrong" })
+      const unrelated = try reveal(routes, { ...claim, address: "unrelated" })
+      const exported = try reveal(routes, claim)
+      try Effect.try(() => assert.deepStrictEqual([hidden, unauthenticated, unrelated, exported], [
+        { status: 404, noStore: false, address: undefined },
+        { status: 409, noStore: true, address: undefined },
+        { status: 409, noStore: true, address: undefined },
+        { status: 200, noStore: true, address: account.address },
+      ]))
+    }
+    const resumed = try native.status()
+    try Effect.try(() => assert.deepStrictEqual(resumed, held))
   }
 })
 

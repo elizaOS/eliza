@@ -48,6 +48,7 @@ export const walletModule: ModuleFactory<FileSystem.FileSystem | Path.Path> = ef
       return typeof value === "string" ? value.trim() : ""
     },
     ownerPresent: () => Promise.resolve(true),
+    ...(context.authorizeWalletExport === undefined ? {} : { authorizeExport: context.authorizeWalletExport }),
   }
   const wallet = openWallet(host) catch () => undefined
   return { name: walletModuleName, plugin: wallet === undefined ? unopenedPlugin : walletPlugin(wallet, context.ownerEntityId) } satisfies AgentModule

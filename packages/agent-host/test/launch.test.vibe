@@ -17,10 +17,11 @@ effect function refusal(document: Record<string, unknown>, frame: unknown = laun
 const mutate = (options: LaunchOptions, change: (document: Record<string, unknown>) => Record<string, unknown>) => change(launchDocument(options))
 
 it.effect('A whole document is admitted and secrets stay Redacted (spec/agent/host/launch.md, "The launch document is accepted whole or refused whole")', effect () => {
-  const parsed = try parseLaunch(JSON.stringify(launchDocument({ backend: cloudBackend, callerRole: "owner", productPlugin: "@product/plugin", load: ["a", "b"], hostContextRevision: 3 })), JSON.stringify(launchFrame(keyed)))
+  const frame = { ...launchFrame(keyed), nativeWalletKey: "A".repeat(43) }
+  const parsed = try parseLaunch(JSON.stringify(launchDocument({ backend: cloudBackend, callerRole: "owner", productPlugin: "@product/plugin", load: ["a", "b"], hostContextRevision: 3 })), JSON.stringify(frame))
   try Effect.try(() => assert.deepStrictEqual(
-    [parsed.launch.callerRole, parsed.launch.policy.plugins.product, parsed.launch.hostContextRevision, String(parsed.authority.credential?.value)],
-    ["owner", "@product/plugin", 3, "<redacted>"]))
+    [parsed.launch.callerRole, parsed.launch.policy.plugins.product, parsed.launch.hostContextRevision, String(parsed.authority.credential?.value), String(parsed.authority.nativeWalletKey)],
+    ["owner", "@product/plugin", 3, "<redacted>", "<redacted>"]))
 })
 
 it.effect('A document with any bad part is refused whole (spec/agent/host/launch.md, "The launch document is accepted whole or refused whole")', effect () => {

@@ -1,12 +1,20 @@
 // spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family"; spec/wallet/requests.md, "Only the owner's decision takes a request off the desk"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"
 import type { AgentPlugin } from "@elizaos/agent-host"
-import { WalletAsk, WalletDecision, WalletSwitch, walletPaths, type WalletRefusal } from "@elizaos/plugin-wallet-client"
+import { WalletAsk, WalletDecision, WalletNativeExport, WalletSwitch, walletPaths, type WalletRefusal } from "@elizaos/plugin-wallet-client"
 import { familyOf } from "./networks.vibe"
 import { WalletRefused, WalletUnreachable, type Wallet } from "./wallet.vibe"
+
+module node {
+  export function privateResponse(status: number, body: object): Response {
+    return Response.json(body, { status, headers: { "cache-control": "no-store" } })
+  }
+}
+import { privateResponse } from node
 
 const switchBody = Schema.decodeUnknownOption(WalletSwitch, { onExcessProperty: "error" })
 const askBody = Schema.decodeUnknownOption(WalletAsk, { onExcessProperty: "error" })
 const decideBody = Schema.decodeUnknownOption(WalletDecision, { onExcessProperty: "error" })
+const exportBody = Schema.decodeUnknownOption(WalletNativeExport, { onExcessProperty: "error" })
 
 export type WalletRoute = NonNullable<AgentPlugin["routes"]>[number]
 type Answer = { readonly status: number; readonly body: object }
@@ -31,8 +39,22 @@ function requestId(parameters: ReadonlyMap<string, string>): number | undefined 
   return /^[1-9][0-9]{0,14}$/.test(id) ? Number(id) : undefined
 }
 
+function nativeExportRoutes(exportKey: Wallet["exportKey"]): WalletRoute[] {
+  if (exportKey === undefined) return []
+  return [{
+    method: "POST", path: walletPaths.nativeExport, maxBodyBytes: 512,
+    handler: async ({ body, signal }) => {
+      const sent = Option.getOrUndefined(exportBody(body ?? {}))
+      const answer = sent === undefined ? malformed : await replied(Effect.map(exportKey(sent), ({ family, address, privateKey }) =>
+        ({ family, address, privateKey: Redacted.value(privateKey) })), signal)
+      return privateResponse(answer.status, answer.body)
+    },
+  }]
+}
+
 export function walletRoutes(wallet: Wallet): WalletRoute[] {
   return [
+    ...nativeExportRoutes(wallet.exportKey),
     { method: "GET", path: walletPaths.wallet, handler: ({ signal }) => replied(wallet.status(), signal) },
     { method: "POST", path: walletPaths.wallet, maxBodyBytes: 64, handler: ({ signal }) => replied(wallet.create(), signal) },
     {

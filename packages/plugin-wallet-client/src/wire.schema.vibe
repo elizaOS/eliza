@@ -20,6 +20,23 @@ export schema WalletStatus {
   readonly accounts: readonly WalletAccount[]
 }
 
+// spec/wallet/custody.md, "A held key is revealed only for the exact account on a fresh native approval"
+export schema WalletNativeExport {
+  readonly family: WalletFamilyName
+  readonly address: string
+  readonly requestId: string
+  readonly expiresAt: number
+  readonly proof: string
+}
+
+const NativePrivateKey = Schema.RedactedFromValue(Schema.String)
+
+export schema WalletNativeExported {
+  readonly family: WalletFamilyName
+  readonly address: string
+  readonly privateKey: NativePrivateKey
+}
+
 export schema WalletHolding {
   readonly family: WalletFamilyName
   readonly chainId: string
@@ -127,6 +144,7 @@ export schema WalletRefusal {
 
 export const walletPaths = {
   wallet: "/api/wallet",
+  nativeExport: "/api/wallet/native-export",
   switch: "/api/wallet/switch",
   holdings: "/api/wallet/holdings",
   activity: "/api/wallet/activity",

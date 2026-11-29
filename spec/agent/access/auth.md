@@ -89,6 +89,19 @@ type AuthStatus = { authenticated: bool, serverInstanceId: str }
 pure def authStatus(caller: Caller, serverInstanceId: str): AuthStatus = { authenticated: caller == Root, serverInstanceId: serverInstanceId }
 ```
 
+### A wallet key export carries one fresh native approval for this launch and address
+
+Only an owner launch with a storage key and a local socket can authorize a
+wallet key export. Native owner authentication precedes a proof bound to a
+separate launch key, the epoch, owner account, chain family, address,
+request ID and expiry. The agent consumes a valid approval once and refuses
+one that expires or is more than 30 seconds ahead of its last observed time.
+
+```quint
+pure def nativeWalletExportCurrent(expiresAt: int, now: int, used: bool): bool =
+  not(used) and now < expiresAt and expiresAt - now <= 30000
+```
+
 ### The Root caller is the local owner of this agent
 
 `GET /api/auth/me` is Root-only and answers

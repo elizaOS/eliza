@@ -159,6 +159,10 @@ module node {
     return getAddressFromPublicKey((await createKeyPairFromPrivateKeyBytes(seed)).publicKey)
   }
 
+  export function solanaKeypairText(seed: Uint8Array, account: string): string {
+    return JSON.stringify(Array.from(seed).concat(Array.from(getAddressEncoder().encode(address(account)))))
+  }
+
   export async function openSolanaAccount(network: WalletNetwork, account: string): Promise<ChainAccount> {
     return (await connect(network, addressOf(account))).account
   }
@@ -188,4 +192,4 @@ module node {
     }
   }
 }
-export { openSolanaAccount, openSolanaSigner, solanaAccountOf } from node
+export { openSolanaAccount, openSolanaSigner, solanaAccountOf, solanaKeypairText } from node

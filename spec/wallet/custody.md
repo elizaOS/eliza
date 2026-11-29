@@ -2,13 +2,15 @@
 
 The wallet's keys are made on the device that runs the agent and stay
 there. This model holds which accounts the wallet has and whether the
-owner has it switched on. The keys are sealed beside it and never enter a
-model, a route, a log or the agent's context.
+owner has it switched on. The keys are sealed beside it and stay out of the
+model, logs, the renderer and the agent's context. A native presentation can
+reveal the selected account's key after fresh owner authentication.
 
 ## Story: Hold my own keys on my device
 
 > As the owner, I want my wallet made on my device and sealed there, so
-> that nobody, the agent included, can read, replace or export my keys.
+> that I can back up a key when I authenticate on the device and nobody else
+> can read or change one.
 
 ### Only the owner makes the wallet, once, with an account for each family
 
@@ -16,8 +18,8 @@ Making a wallet draws one EVM key and one Solana key from the system's
 random source and seals both under the launch's storage key before either
 address is shown. A host that gave no storage key holds no wallet. The
 agent, a route caller without the owner's launch, and a second request
-cannot make one. Once made, the accounts never change: no route imports,
-replaces or exports a key.
+cannot make one. Once made, the accounts never change. Import and replacement
+are unavailable.
 
 ```quint
 type Party = Owner | Agent
@@ -68,4 +70,18 @@ pure def heldAccountsMatch(c: Custody, evm: str, solana: str): bool =
   c.held and c.evmAccount == evm and c.solanaAccount == solana
 
 pure def reviewedSenderMatches(reviewed: str, signer: str): bool = reviewed != "" and reviewed == signer
+```
+
+### A held key is revealed only for the exact account on a fresh native approval
+
+A verified, one-use native approval allows the wallet to show the requested
+account's private key while that wallet serves and its sealed keys match its
+held accounts. Ethereum exports the 32-byte scalar in hex. Solana exports the
+64-byte CLI keypair as a JSON array. Only the supervising native presentation
+gets the result. The operation neither creates nor changes a wallet.
+
+```quint
+pure def nativeExportAllowed(c: Custody, approved: bool, family: str, address: str): bool =
+  approved and walletServes(c) and address != "" and
+    ((family == "evm" and address == c.evmAccount) or (family == "solana" and address == c.solanaAccount))
 ```
