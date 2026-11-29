@@ -1,6 +1,6 @@
 # Retire approval work only after admitted reads settle
 
-Source `services/approval.ts:153-209,470-503,663-725` uses the same `RuntimeRetirement` instance for approval work and independent reads. This composition owns the [approval service](./approvalService.md) and its [retirement tracker](./retirementTracker.md), rather than equating an empty pending-approval map with storage quiescence. Work already owned by an approval record remains subject to that component's claim/delete barriers; independent read promises use the tracker directly.
+Source `packages/core/src/services/approval.vibe` uses the same `RuntimeRetirement` instance for approval work and independent reads. This composition owns the [approval service](./approvalService.md) and its [retirement tracker](./retirementTracker.md), rather than equating an empty pending-approval map with storage quiescence. Work already owned by an approval record remains subject to that component's claim/delete barriers; independent read promises use the tracker directly.
 
 ## Story: Stop waits for approvals and their independent queries
 

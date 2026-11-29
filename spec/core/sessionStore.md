@@ -1,6 +1,6 @@
 # Atomic multi-session interaction store
 
-The source is `messaging/interaction-sessions.ts`. The store owns the reference-keyed map of sessions and the FIFO tail of atomic operations; each row adds to [the session protocol](./sessions.md) its trusted context bindings, authorization decision, revision and commit and completion times. Reference collation for listing is a host locale-comparison boundary that supplies the complete eligible set in order.
+The source is `packages/core/src/messaging/interaction-sessions.vibe`. The store owns the reference-keyed map of sessions and the FIFO tail of atomic operations; each row adds to [the session protocol](./sessions.md) its trusted context bindings, authorization decision, revision and commit and completion times. Reference collation for listing is a host locale-comparison boundary that supplies the complete eligible set in order.
 
 ## Story: Serialize independent sessions without sharing authority
 

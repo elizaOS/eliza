@@ -1,6 +1,6 @@
 # Shared scheduler ownership
 
-`services/task-scheduler.ts` has one timer and one attached tick, with detached database awaits that can outlive adapter or service replacement. This spec composes the [timer and process callbacks](./processScheduler.md) with [query and dispatch ownership](./queryDrain.md). It preserves both canonical owners and adds only a lineage link from each real tick to its captured query.
+`packages/core/src/services/task-scheduler.vibe` has one timer and one attached tick, with detached database awaits that can outlive adapter or service replacement. This spec composes the [timer and process callbacks](./processScheduler.md) with [query and dispatch ownership](./queryDrain.md). It preserves both canonical owners and adds only a lineage link from each real tick to its captured query.
 
 ## Story: Replace scheduler storage while process tasks and safely owned queries continue
 

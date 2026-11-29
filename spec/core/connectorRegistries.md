@@ -1,6 +1,6 @@
 # Target source and interaction profile registries
 
-`connectors/target-sources.ts` stores platform enumerators by their exact supplied platform key. `messaging/interaction-profiles.ts` stores canonical capability profiles by profile ID and rejects conflicting canonical fingerprints. They are separate registry instances with different collision policies.
+`packages/core/src/connectors/target-sources.vibe` stores platform enumerators by their exact supplied platform key. `packages/core/src/messaging/interaction-profiles.vibe` stores canonical capability profiles by profile ID and rejects conflicting canonical fingerprints. They are separate registry instances with different collision policies.
 
 ## Story: Register targets and stable capability profiles
 

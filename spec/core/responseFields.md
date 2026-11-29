@@ -1,6 +1,6 @@
 # Response-field registry and dispatch
 
-Structured response fields of `runtime/response-handler-fields.ts`: which lines are outer fields, registration, schema caching, activation, parsing and ordered handlers. Ordinary parse, activation and handler failures are recorded and siblings continue; `TurnAbortedError` escapes at once. Field traces and `fieldErrors` expose the failures to the caller.
+Structured response fields of `packages/core/src/runtime/response-handler-fields.vibe`: which lines are outer fields, registration, schema caching, activation, parsing and ordered handlers. Ordinary parse, activation and handler failures are recorded and siblings continue; `TurnAbortedError` escapes at once. Field traces and `fieldErrors` expose the failures to the caller.
 
 ## Story: Parse outer fields only
 

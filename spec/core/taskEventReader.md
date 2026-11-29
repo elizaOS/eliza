@@ -1,6 +1,6 @@
 # Paged task event observation
 
-`messaging/task-events.ts` owns a reusable read-only polling reader. It never dispatches or replays task actions. Events enter this model after the schema decoder, a lexical boundary, has checked field names, opaque reference grammar and canonical HTTPS origins; event kind, status and operation relationships, history merging, cursors and reader state are modeled here.
+`packages/core/src/messaging/task-events.vibe` owns a reusable read-only polling reader. It never dispatches or replays task actions. Events enter this model after the schema decoder, a lexical boundary, has checked field names, opaque reference grammar and canonical HTTPS origins; event kind, status and operation relationships, history merging, cursors and reader state are modeled here.
 
 The immutable polling interval is checked when the reader is constructed (see the polling interval rule below), so the model below starts from a constructed reader.
 

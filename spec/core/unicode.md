@@ -1,6 +1,6 @@
 # Unicode byte lengths and boundaries
 
-Source `utils/unicode.ts` defines UTF-8 byte counting, lone-surrogate sanitation, prefix and suffix boundaries, and deep payload sanitation. The model represents a JavaScript string as its exact UTF-16 code-unit sequence. Converting a JavaScript string to that sequence is an exact codec at the shell boundary.
+Source `packages/core/src/utils/unicode.vibe` defines UTF-8 byte counting, lone-surrogate sanitation, prefix and suffix boundaries, and deep payload sanitation. The model represents a JavaScript string as its exact UTF-16 code-unit sequence. Converting a JavaScript string to that sequence is an exact codec at the shell boundary.
 
 ## Story: Preserve Unicode in provider requests and diagnostics
 

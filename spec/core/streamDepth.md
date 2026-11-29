@@ -1,6 +1,6 @@
 # Nested stream-chunk delivery depth
 
-The process-shared `elizaos.modelStreamChunkDeliveryDepth` AsyncLocalStorage in `streaming-context.ts` stores a numeric depth independently from streaming manager identity. `runInsideModelStreamChunkDelivery` increments the current depth for the callback's continuation and restores the parent on return or throw. Continuations created inside retain the inherited depth.
+The process-shared `elizaos.modelStreamChunkDeliveryDepth` AsyncLocalStorage in `packages/core/src/streaming-context.vibe` stores a numeric depth independently from streaming manager identity. `runInsideModelStreamChunkDelivery` increments the current depth for the callback's continuation and restores the parent on return or throw. Continuations created inside retain the inherited depth.
 
 ## Story: Avoid duplicate hooks for one delivered model chunk
 

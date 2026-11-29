@@ -1,6 +1,6 @@
 # Action settlement with concrete receipt bindings
 
-Sources are `packages/core/src/runtime/action-handler-settlement.ts:195-260,300-570`, `runtime/effect-delivery.ts` and `types/effects.ts:575-677`. This composition uses the settlement machine for the serialized callback queue and the receipt module's committed-evidence predicate. Queue processing, actual callback invocation and confirmation are separate facts.
+Sources are `packages/core/src/runtime/action-handler-settlement.vibe`, `packages/core/src/runtime/effect-delivery.vibe` and `packages/core/src/types/effects.vibe`. This composition uses the settlement machine for the serialized callback queue and the receipt module's committed-evidence predicate. Queue processing, actual callback invocation and confirmation are separate facts.
 
 ## Story: Drain action callbacks with exact receipt evidence
 

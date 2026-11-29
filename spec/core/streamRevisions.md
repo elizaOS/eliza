@@ -1,6 +1,6 @@
 # Stream revision allocation
 
-Source `utils/streaming.ts` allocates a process-local revision when an extractor is constructed or reset. All extractor instances share this sequence.
+Source `packages/core/src/utils/streaming.vibe` allocates a process-local revision when an extractor is constructed or reset. All extractor instances share this sequence.
 
 ## Story: Distinguish a new stream attempt from prior chunks
 

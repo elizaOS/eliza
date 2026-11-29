@@ -1,6 +1,6 @@
 # Plugin registration and ownership
 
-Plugin ownership is bound to runtime and object identity. Register, rollback, unload, reload and successor connector ownership are separate transitions. Sources: `plugin-lifecycle.ts`, `types/plugin.ts`.
+Plugin ownership is bound to runtime and object identity. Register, rollback, unload, reload and successor connector ownership are separate transitions. Sources: `packages/core/src/plugin-lifecycle.vibe`, `packages/core/src/types/plugin.vibe`.
 
 ## Story: Load and roll back a plugin
 

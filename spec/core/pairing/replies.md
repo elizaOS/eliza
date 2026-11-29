@@ -1,6 +1,6 @@
 # Pairing reply retention
 
-The process-local reply throttle of `services/pairing.ts`: the last reply time for each channel/sender tuple of one agent, independent of the durable request table.
+The process-local reply throttle of `packages/core/src/services/pairing.vibe`: the last reply time for each channel/sender tuple of one agent, independent of the durable request table.
 
 ## Story: Suppress repeated pairing replies within the retained TTL
 

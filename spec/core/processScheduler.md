@@ -1,6 +1,6 @@
 # Shared scheduler timer and host process tasks
 
-The one process timer of `services/task-scheduler.ts`, shared by database queue ticks and registered host tasks: its active-tick identity and named process-task callbacks. Query ownership and generation fences are [query drain](./queryDrain.md).
+The one process timer of `packages/core/src/services/task-scheduler.vibe`, shared by database queue ticks and registered host tasks: its active-tick identity and named process-task callbacks. Query ownership and generation fences are [query drain](./queryDrain.md).
 
 ## Story: Reuse one timer and drain the exact disposed task
 

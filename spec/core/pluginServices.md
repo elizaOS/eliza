@@ -1,6 +1,6 @@
 # Plugin registration epochs and service ownership
 
-Each registration epoch of a plugin name keeps its own [lifecycle](./plugins.md) and owns the [service instances](./serviceInstances.md) it declares; a name can be registered again after its previous epoch retires. Sources: `plugin-lifecycle.ts`, `runtime/service-lifecycle.ts`.
+Each registration epoch of a plugin name keeps its own [lifecycle](./plugins.md) and owns the [service instances](./serviceInstances.md) it declares; a name can be registered again after its previous epoch retires. Sources: `packages/core/src/plugin-lifecycle.vibe`, `packages/core/src/runtime/service-lifecycle.vibe`.
 
 ## Story: Retry and reload plugins without losing epoch ownership
 

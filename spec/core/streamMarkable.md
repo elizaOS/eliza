@@ -1,6 +1,6 @@
 # Passthrough and markable streaming
 
-Source `utils/streaming.ts` exports `PassthroughExtractor`, `MarkableExtractor`, `createStreamingRetryState` and `createStreamingContext`. Text is represented here by UTF-16 units. The passthrough and markable extractors return the complete supplied chunk. The wrapping streaming context suppresses dispatch after completion.
+Source `packages/core/src/utils/streaming.vibe` exports `PassthroughExtractor`, `MarkableExtractor`, `createStreamingRetryState` and `createStreamingContext`. Text is represented here by UTF-16 units. The passthrough and markable extractors return the complete supplied chunk. The wrapping streaming context suppresses dispatch after completion.
 
 ## Story: Track completion and retry text without changing a chunk
 

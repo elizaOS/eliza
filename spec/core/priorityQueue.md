@@ -1,6 +1,6 @@
 # Priority queue ordering and pressure
 
-Priority decides dequeue order, and `maxSize` is a pressure threshold, not a hard capacity, unless the installed pressure callback rejects admission. Source: `utils/batch-queue.ts`.
+Priority decides dequeue order, and `maxSize` is a pressure threshold, not a hard capacity, unless the installed pressure callback rejects admission. Source: `packages/core/src/utils/batch-queue.vibe`.
 
 ## Story: Enqueue and drain ordered work
 

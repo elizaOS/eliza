@@ -1,6 +1,6 @@
 # Durable interaction sessions
 
-The source is `messaging/interaction-sessions.ts`. A session authorizes one external invocation under a claim identity, response digest, owner binding, lease and absolute expiry. Claim, commit, invocation, completion and reconciliation are distinct transitions. A committed session remains recoverable after process loss and never returns to claimable pending state.
+The source is `packages/core/src/messaging/interaction-sessions.vibe`. A session authorizes one external invocation under a claim identity, response digest, owner binding, lease and absolute expiry. Claim, commit, invocation, completion and reconciliation are distinct transitions. A committed session remains recoverable after process loss and never returns to claimable pending state.
 
 ## Story: Retry an interaction without repeating its external effect
 

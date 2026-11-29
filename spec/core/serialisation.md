@@ -1,6 +1,6 @@
 # Serialized asynchronous work
 
-The source is `createSerialise` in `utils/task-scheduling.ts`. Invocation appends synchronously to the promise chain. Callback settlement releases the successor for both success and failure.
+The source is `createSerialise` in `packages/core/src/utils/task-scheduling.vibe`. Invocation appends synchronously to the promise chain. Callback settlement releases the successor for both success and failure.
 
 ## Story: Execute queued asynchronous callbacks in invocation order
 

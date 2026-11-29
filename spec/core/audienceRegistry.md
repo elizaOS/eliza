@@ -1,6 +1,6 @@
 # Shared delivery audience bindings
 
-The source is `packages/core/src/security/trusted-delivery-audience.ts:182-187,348-435,609-688,810-842`. This registry owns the process-wide attestation sequence, WeakMap binding objects and independent message suppression carriers. Each binding embeds [the audience record and lease protocol](./trustedAudience.md). Ordinary spreads copy the binding and any already-attached suppression carrier; JSON drops both. Reattestation replaces the mapped record, while an outstanding callback retains its old record. Runtime, binding, carrier and callback identities denote exact host objects, never payload labels.
+The source is `packages/core/src/security/trusted-delivery-audience.vibe`. This registry owns the process-wide attestation sequence, WeakMap binding objects and independent message suppression carriers. Each binding embeds [the audience record and lease protocol](./trustedAudience.md). Ordinary spreads copy the binding and any already-attached suppression carrier; JSON drops both. Reattestation replaces the mapped record, while an outstanding callback retains its old record. Runtime, binding, carrier and callback identities denote exact host objects, never payload labels.
 
 ## Story: Keep audience authority isolated while allowing exact in-process aliases
 

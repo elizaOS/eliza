@@ -1,6 +1,6 @@
 # Canonical JSON value traversal
 
-Source `canonical-json.ts` preserves existing digest bytes while guarding reflection, recursive depth, total visits and outputCount characters. `CanonicalJsonOptions` retains caller-selected sparse-hole rendering and the typed `onUnbounded` callback. `stableJsonString` returns absence for an invisible root value, while `canonicalJsonString` renders it as null.
+Source `packages/core/src/canonical-json.vibe` preserves existing digest bytes while guarding reflection, recursive depth, total visits and outputCount characters. `CanonicalJsonOptions` retains caller-selected sparse-hole rendering and the typed `onUnbounded` callback. `stableJsonString` returns absence for an invisible root value, while `canonicalJsonString` renders it as null.
 
 ## Story: Hash the same snapshot safely and deterministically
 

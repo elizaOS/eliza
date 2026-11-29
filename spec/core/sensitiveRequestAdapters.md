@@ -1,6 +1,6 @@
 # Sensitive-request delivery adapter registry
 
-The source is `sensitive-request-dispatch.ts`. A runtime service maps each delivery target to an insertion-ordered list of adapters. Targets are opaque names that hosts choose, such as a direct message or an authenticated link; core attaches no meaning to them. Adapter object identities are distinct from equal serialized fields. This internal connector registration API grants no delivery success or user authority.
+The source is `packages/core/src/sensitive-request-dispatch.vibe`. A runtime service maps each delivery target to an insertion-ordered list of adapters. Targets are opaque names that hosts choose, such as a direct message or an authenticated link; core attaches no meaning to them. Adapter object identities are distinct from equal serialized fields. This internal connector registration API grants no delivery success or user authority.
 
 ## Story: Resolve the correct connector while retaining registration order
 

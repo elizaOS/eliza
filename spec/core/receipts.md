@@ -1,6 +1,6 @@
 # Effect receipts and delivery settlement
 
-Effect receipts and delivery settlement, from `types/effects.ts`, `runtime/effect-delivery.ts` and `runtime/action-handler-settlement.ts`. Receipts keep stable IDs, operation, resource and child references, idempotency identity, observation times, outcome-specific proof and rollback links; boundary decoding checks these shapes and rejects conflicting duplicate IDs. The machine follows one receipt and its exact reply through settlement, and [receipt bindings](./receiptBindings.md) own binding identity.
+Effect receipts and delivery settlement, from `packages/core/src/types/effects.vibe`, `packages/core/src/runtime/effect-delivery.vibe` and `packages/core/src/runtime/action-handler-settlement.vibe`. Receipts keep stable IDs, operation, resource and child references, idempotency identity, observation times, outcome-specific proof and rollback links; boundary decoding checks these shapes and rejects conflicting duplicate IDs. The machine follows one receipt and its exact reply through settlement, and [receipt bindings](./receiptBindings.md) own binding identity.
 
 ## Story: Confirm only a committed requested effect
 

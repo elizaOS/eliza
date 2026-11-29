@@ -1,6 +1,6 @@
 # Terminal run ownership
 
-Sources are `runtime/run-terminal-owner.ts`, `types/effects.ts` and `services/post-delivery-task-tracker.ts`. One owner retains every pending child promise, the merged normalized receipt records, the first complete terminal request and its task identity. Each delivery-dependent child captures its own room-settlement promise identity, so later room-boundary replacement cannot retarget it. New child tracking after request reports `RUN_TASK_AFTER_TERMINAL` and returns a fulfilled no-op without invoking the child.
+Sources are `packages/core/src/runtime/run-terminal-owner.vibe`, `packages/core/src/types/effects.vibe` and `packages/core/src/services/post-delivery-task-tracker.vibe`. One owner retains every pending child promise, the merged normalized receipt records, the first complete terminal request and its task identity. Each delivery-dependent child captures its own room-settlement promise identity, so later room-boundary replacement cannot retarget it. New child tracking after request reports `RUN_TASK_AFTER_TERMINAL` and returns a fulfilled no-op without invoking the child.
 
 ## Story: Finalize one run after all admitted child work
 

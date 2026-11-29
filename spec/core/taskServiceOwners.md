@@ -1,6 +1,6 @@
 # Task service operation and timer ownership
 
-`services/task.ts` owns a local timer, active tick promise, pending admission promises, per-task execution counts, orphan quarantine set and scheduler drain. Per-task schedule/bookkeeping values are specified in [scheduling](./scheduling.md), and daemon query ownership in [queryDrain](./queryDrain.md). This spec keeps the service's distinct concurrent operations instead of projecting all of them onto one task.
+`packages/core/src/services/task.vibe` owns a local timer, active tick promise, pending admission promises, per-task execution counts, orphan quarantine set and scheduler drain. Per-task schedule/bookkeeping values are specified in [scheduling](./scheduling.md), and daemon query ownership in [queryDrain](./queryDrain.md). This spec keeps the service's distinct concurrent operations instead of projecting all of them onto one task.
 
 ## Story: Stop admission synchronously and drain every admitted task operation
 

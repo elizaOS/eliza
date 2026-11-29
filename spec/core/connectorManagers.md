@@ -1,6 +1,6 @@
 # Connector manager registry
 
-Source `connectors/account-manager.ts` resolves one manager per actual runtime object, with a separate standalone singleton. A registered native or duck-compatible service takes precedence over the per-runtime cache. Supplying storage updates a native service or a cached or newly constructed manager; a duck-compatible service is returned without that override. Each manager retains a stable storage facade and its own provider registry. Account status and policy decisions are [account values](./accountValues.md).
+Source `packages/core/src/connectors/account-manager.vibe` resolves one manager per actual runtime object, with a separate standalone singleton. A registered native or duck-compatible service takes precedence over the per-runtime cache. Supplying storage updates a native service or a cached or newly constructed manager; a duck-compatible service is returned without that override. Each manager retains a stable storage facade and its own provider registry. Account status and policy decisions are [account values](./accountValues.md).
 
 ## Story: Resolve account providers through the correct manager
 

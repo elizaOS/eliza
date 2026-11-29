@@ -1,6 +1,6 @@
 # Reusable repeat-task drain lifecycle
 
-`utils/task-scheduling.ts` owns `TaskDrain.intervalMs`, `taskId`, and `disposed`. Callback/configuration references are immutable constructor inputs. A task matches only the captured agent, both queue/repeat tags, and every configured metadata key by strict value identity. The existing task query preserves its returned order; the first matching row wins and duplicate deletion uses all-settled semantics.
+`packages/core/src/utils/task-scheduling.vibe` owns `TaskDrain.intervalMs`, `taskId`, and `disposed`. Callback/configuration references are immutable constructor inputs. A task matches only the captured agent, both queue/repeat tags, and every configured metadata key by strict value identity. The existing task query preserves its returned order; the first matching row wins and duplicate deletion uses all-settled semantics.
 
 ## Story: Reconcile a reusable drain and retire its persisted task
 

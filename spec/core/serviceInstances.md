@@ -1,6 +1,6 @@
 # Service instances attempts and eager retries
 
-Sources are `runtime/service-lifecycle.ts` and `plugin-lifecycle.ts`. This identity model refines the class-level lifecycle: every start promise, returned instance and shared stop promise has its own identity. Successful instance publication precedes the awaited service-started observer; a throwing send-handler registration can leave a published instance even though the start attempt rejects.
+Sources are `packages/core/src/runtime/service-lifecycle.vibe` and `packages/core/src/plugin-lifecycle.vibe`. This identity model refines the class-level lifecycle: every start promise, returned instance and shared stop promise has its own identity. Successful instance publication precedes the awaited service-started observer; a throwing send-handler registration can leave a published instance even though the start attempt rejects.
 
 ## Story: Share starts and stop each returned object once
 

@@ -1,6 +1,6 @@
 # Confirmation replies
 
-Source: `utils/confirmation.ts`. The tokenizer must retain the source's English, Spanish, French, German, Korean, Chinese and Japanese word-boundary behavior, including scripts without spaces.
+Source: `packages/core/src/utils/confirmation.vibe`. The tokenizer must retain the source's English, Spanish, French, German, Korean, Chinese and Japanese word-boundary behavior, including scripts without spaces.
 
 ## Story: Settle an explicit confirmation from the user's reply
 

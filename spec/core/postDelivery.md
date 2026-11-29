@@ -1,6 +1,6 @@
 # Post-delivery task ownership and quarantine
 
-Post-delivery work stays tracked until its original promise settles. Runtime quarantine is permanent and requests cooperative cancellation while keeping pending entries. Source: `services/post-delivery-task-tracker.ts`.
+Post-delivery work stays tracked until its original promise settles. Runtime quarantine is permanent and requests cooperative cancellation while keeping pending entries. Source: `packages/core/src/services/post-delivery-task-tracker.vibe`.
 
 ## Story: Track detached work under runtime and room ownership
 

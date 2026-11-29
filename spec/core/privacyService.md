@@ -1,6 +1,6 @@
 # PII service queue and promise ownership
 
-The PII scrub service of `services/pii-scrub.ts`: the [batch queue](./batchQueue.md), every content/ruleset job, the shared committed-marker set and the lazy start and stop promises. Each job embeds one [PII scrub](./privacy.md) settlement. The per-item processor permits two simultaneous jobs, including two initial misses for one key. Keys stand for complete content/ruleset identity, never raw private text.
+The PII scrub service of `packages/core/src/services/pii-scrub.vibe`: the [batch queue](./batchQueue.md), every content/ruleset job, the shared committed-marker set and the lazy start and stop promises. Each job embeds one [PII scrub](./privacy.md) settlement. The per-item processor permits two simultaneous jobs, including two initial misses for one key. Keys stand for complete content/ruleset identity, never raw private text.
 
 ## Story: Share service startup while keeping independent scrub attempts
 

@@ -1,6 +1,6 @@
 # Retirement promise identities and failures
 
-Retirement promise identities of `runtime/retirement.ts`: pending work, before-close classification, append-only failure records and the run-admission generation. Rejecting a run records no failure by itself; callers call `recordFailure`.
+Retirement promise identities of `packages/core/src/runtime/retirement.vibe`: pending work, before-close classification, append-only failure records and the run-admission generation. Rejecting a run records no failure by itself; callers call `recordFailure`.
 
 ## Story: Drain every owned retirement operation and report retained failures
 

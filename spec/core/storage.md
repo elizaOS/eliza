@@ -1,6 +1,6 @@
 # Persistence and immutable source publication
 
-Sources are `database.ts`, `types/database.ts`, `types/environment.ts`, `types/memory.ts`, `database/document-source-segments.ts`, `database/world-metadata-cas.ts`, and `database/cache-cas.ts`. Concrete adapters own transactions and durable I/O. The replacement preserves batch-first CRUD for agents, entities, components, worlds, rooms, participants, relationships, memories, logs, tasks, pairing and connector accounts. Optional unsupported capabilities retain observable failure outcomes. The model below specifies publication and query consistency shared by those records.
+Sources are `packages/core/src/database.vibe`, `packages/core/src/types/database.vibe`, `packages/core/src/types/environment.vibe`, `packages/core/src/types/memory.vibe`, `packages/core/src/database/document-source-segments.vibe`, `packages/core/src/database/world-metadata-cas.vibe`, and `packages/core/src/database/cache-cas.vibe`. Concrete adapters own transactions and durable I/O. The replacement preserves batch-first CRUD for agents, entities, components, worlds, rooms, participants, relationships, memories, logs, tasks, pairing and connector accounts. Optional unsupported capabilities retain observable failure outcomes. The model below specifies publication and query consistency shared by those records.
 
 ## Story: Publish complete immutable source revisions
 
