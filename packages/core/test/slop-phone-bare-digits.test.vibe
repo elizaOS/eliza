@@ -1,0 +1,13 @@
+// spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
+import { assert, it } from "@effect/vitest"
+import { findPhoneSpans } from "../src/security/phone-spans.vibe"
+
+it('A bare ten-digit run is a phone number, not an unrecognised digit string (spec/core/secretSession.md, "A map coordinate never becomes a contact reference")', () => {
+  const found = findPhoneSpans("Call 4155550100 now")
+  assert.deepStrictEqual(found.map((span) => span.value), ["4155550100"])
+})
+
+it('A bare ten-digit run after a latitude key stays a map coordinate (spec/core/secretSession.md, "A map coordinate never becomes a contact reference")', () => {
+  assert.deepStrictEqual(findPhoneSpans("lat: 4155550100"), [])
+  assert.deepStrictEqual(findPhoneSpans("Call 4155550100 now").map((span) => span.value), ["4155550100"])
+})
