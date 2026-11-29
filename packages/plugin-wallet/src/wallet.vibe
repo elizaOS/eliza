@@ -5,13 +5,13 @@ import {
   type WalletAccount, type WalletDecided, type WalletDecision, type WalletFamilyName, type WalletHolding, type WalletHoldings, type WalletOperation,
   type WalletQuote, type WalletRequestRow, type WalletReview, type WalletStatus,
 } from "@elizaos/plugin-wallet-client"
-import { Machine as CustodyMachine, stored as storedCustody, walletServes, type Custody } from "../gen/wallet__custody.effect.vibe"
+import { heldAccountsMatch, Machine as CustodyMachine, reviewedSenderMatches, stored as storedCustody, walletServes, type Custody } from "../gen/wallet__custody.effect.vibe"
 import { Machine as DeskMachine, stored as storedDesk, type Asker, type TransferRequest } from "../gen/wallet__requests.effect.vibe"
 import { Machine, atMostAtomic, machine, parseState, validAtomicAmount, walletObservationMatches, type WalletFamily, type WalletIntent, type WalletRun } from "../gen/wallet.effect.vibe"
 import { assetId, type AssetTransfer, type ChainAccount, type ChainSigner, type TransferQuote, type WalletAsset } from "./chain.vibe"
 import { evmAccountOf, evmSigns, newEvmKey, openEvmAccount, openEvmSigner } from "./evm.vibe"
 import { OperationOutcome, OperationTerms, claimDispatch, listJournal, openJournal, readJournalRow, reserveWalletSigning, walletDigest, walletJournalDirectory, writeJournalRow, type JournalRows } from "./journal.vibe"
-import { newSolanaSeed, openKeystore } from "./keystore.vibe"
+import { newSolanaSeed, openKeystore, type WalletKeys } from "./keystore.vibe"
 import { allowedRecipients, familyNames, networkPlan, type NetworkPlan, type Setting } from "./networks.vibe"
 import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "./solana.vibe"
 
@@ -145,33 +145,49 @@ effect function walletCustody(host: WalletHost) {
     return state
   }
 
-  function statusOf(state: Custody): WalletStatus {
+  effect function accountsFor(keys: WalletKeys) {
+    return {
+      evmAccount: try checked(() => evmAccountOf(keys.evmKey), "The sealed wallet keys are not readable."),
+      solanaAccount: try reach(() => solanaAccountOf(keys.solanaSeed)),
+    }
+  }
+
+  // spec/wallet/custody.md, "The wallet can sign only when its opened keys match the held accounts"
+  effect function openedKeys(state: Custody) {
+    const keys = try tryPromise({ try: () => keystore.read(), catch: () => new WalletRefused({ reason: "The wallet's sealed keys cannot be opened on this launch." }) })
+    if (keys === undefined) throw new WalletRefused({ reason: "The wallet's keys are not on this device." })
+    const { evmAccount, solanaAccount } = try accountsFor(keys)
+    if (!heldAccountsMatch(state, evmAccount, solanaAccount)) throw new WalletRefused({ reason: "The wallet's keys do not match its held accounts." })
+    return keys
+  }
+
+  effect function statusOf(state: Custody): WalletStatus!! {
+    const canReadKeys = keystore.seals && walletServes(state) && (openedKeys(state) catch () => undefined) !== undefined
     const accounts = !state.held ? [] : families.map((family): WalletAccount => {
       const net = networkPlan(host.setting, family)
       const evm = family === "EvmWallet"
       return {
         family: familyNames[family], address: accountOf(state, family), connected: net !== undefined,
         chainId: net?.chainId ?? "", network: net?.label ?? "", nativeSymbol: evm ? "ETH" : "SOL", nativeDecimals: evm ? 18 : 9,
-        canSend: net !== undefined && state.on && keystore.seals && (!evm || evmSigns(net.chainId, net.rpc)),
+        canSend: net !== undefined && canReadKeys && (!evm || evmSigns(net.chainId, net.rpc)),
       }
     })
-    return { custody: !state.held ? "none" : !keystore.seals ? "unavailable" : state.on ? "ready" : "off", canHold: keystore.seals, accounts }
+    return { custody: !state.held ? "none" : !state.on ? "off" : canReadKeys ? "ready" : "unavailable", canHold: keystore.seals, accounts }
   }
 
   effect function status() {
-    return statusOf(try custody.get())
+    return try statusOf(try custody.get())
   }
 
   effect function create() {
     return try turn(effect {
       try present()
       const state = try custody.get()
-      if (state.held) return statusOf(state)
+      if (state.held) return try statusOf(state)
       if (!keystore.seals) throw new WalletRefused({ reason: "This device gave no storage key to seal a wallet under." })
       const keys = try reach(async () => (await keystore.read()) ?? keystore.keep({ evmKey: newEvmKey(), solanaSeed: newSolanaSeed() }))
-      const evmAccount = try checked(() => evmAccountOf(keys.evmKey), "The sealed wallet keys are not readable.")
-      const solanaAccount = try reach(() => solanaAccountOf(keys.solanaSeed))
-      return statusOf(try allowed(custody.send({ type: "adopt", evmAccount, solanaAccount, sealed: true }, "Owner"), "This wallet was already made."))
+      const accounts = try accountsFor(keys)
+      return try statusOf(try allowed(custody.send({ type: "adopt", ...accounts, sealed: true }, "Owner"), "This wallet was already made."))
     })
   }
 
@@ -180,10 +196,10 @@ effect function walletCustody(host: WalletHost) {
       try present()
       const state = try custody.get()
       if (!state.held) throw new WalletRefused({ reason: "There is no wallet on this device yet." })
-      if (state.on === wanted) return statusOf(state)
+      if (state.on === wanted) return try statusOf(state)
       reviews.clear()
       read.holdings = undefined
-      return statusOf(try allowed(custody.send({ type: "switchWallet", wanted }, "Owner"), "Only the owner switches the wallet."))
+      return try statusOf(try allowed(custody.send({ type: "switchWallet", wanted }, "Owner"), "Only the owner switches the wallet."))
     })
   }
 
@@ -198,9 +214,10 @@ effect function walletCustody(host: WalletHost) {
     return try reach(() => net.family === "EvmWallet" ? openEvmAccount(net, address) : openSolanaAccount(net, address))
   }
 
-  effect function signer(net: NetworkPlan): ChainSigner!(WalletRefused | WalletUnreachable) {
-    const keys = try tryPromise({ try: () => keystore.read(), catch: () => new WalletRefused({ reason: "The wallet's sealed keys cannot be opened on this launch." }) })
-    if (keys === undefined) throw new WalletRefused({ reason: "The wallet's keys are not on this device." })
+  effect function signer(net: NetworkPlan, sender: string): ChainSigner!(WalletRefused | WalletUnreachable) {
+    const state = try serving()
+    if (!reviewedSenderMatches(sender, accountOf(state, net.family))) throw new WalletRefused({ reason: "The requested sender is no longer held by the wallet." })
+    const keys = try openedKeys(state)
     return try reach(() => net.family === "EvmWallet" ? openEvmSigner(net, keys.evmKey) : openSolanaSigner(net, keys.solanaSeed))
   }
 
@@ -320,7 +337,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
   effect function review(id: number) {
     return try turn(effect {
       try present()
-      try serving()
+      const state = try serving()
       const request = try waiting(id)
       const intentId = try intentOf(request)
       if (try reserved(intentId)) {
@@ -328,7 +345,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
         throw new WalletRefused({ reason: "That request was already decided." })
       }
       const net = try planOf(request.family)
-      const chain = try signer(net)
+      const chain = try signer(net, accountOf(state, net.family))
       return try ensuring(effect {
         if (!chain.supportsSigning) throw new WalletRefused({ reason: "This network has no supported fee policy for sending." })
         const terms = try termsOf(net, chain, request.assetId, request.recipient, request.amount)
@@ -427,7 +444,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
         throw new WalletRefused({ reason: closedReview })
       }
       reviews.delete(id)
-      const chain = try signer(open.net)
+      const chain = try signer(open.net, open.run.intent.account)
       read.holdings = undefined
       const leaveOnceReserved = ignore(effect { if (try reserved(open.run.intent.intentId)) try leave(id) })
       return try ensuring(ensuring(submit(open, chain), sync(() => chain.close())), leaveOnceReserved)
@@ -514,7 +531,7 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
     const state = try custody.get()
     if (!walletServes(state)) return undefined
     return {
-      status: statusOf(state),
+      status: try statusOf(state),
       holdings: holdings() catch (): WalletHoldings | undefined => undefined,
       requests: (try desk.get()).waiting.map(rowOf),
       operations: (journaled(state) catch (): WalletOperation[] => []).slice(0, 5),

@@ -128,6 +128,8 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
     const offeredOn = [try offered(wallet, OWNER), try offered(wallet, STRANGER)]
     const hosted = (try walletModule(launched(files, chain))).plugin
     const viaModule = (try called<WalletStatus>(hosted.routes ?? [], "GET", "/api/wallet")).body
+    const otherKey = try openWallet({ ...hostOver(files, chain), storageKey: new Uint8Array(32).fill(19) })
+    const wrongKey = (try called<WalletStatus>(walletPlugin(otherKey, OWNER).routes ?? [], "GET", "/api/wallet")).body
     try sync(() => files.tearCustody())
     const torn = (try walletModule(launched(files, chain))).plugin
     const unopened = {
@@ -140,6 +142,7 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
       custody: first.custody,
       accounts: first.accounts.map((account) => ({ family: account.family, connected: account.connected, network: account.network, canSend: account.canSend, held: account.address !== "" })),
       same: [second, reopened, on, viaModule].map((status) => status.accounts.map((account) => account.address)),
+      wrongKey: { custody: wrongKey.custody, accounts: wrongKey.accounts.map((account) => ({ address: account.address, canSend: account.canSend })) },
       sealed: { marked: sealed.startsWith("wallet-keys-v1."), plain: /[{}":,]/.test(sealed) },
       off: { custody: off.custody, canSend: off.accounts.map((account) => account.canSend) },
       whileOff,
@@ -155,6 +158,7 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
         { family: "solana", connected: false, network: "", canSend: false, held: true },
       ],
       same: [0, 1, 2, 3].map(() => [evm?.address, first.accounts.find((account) => account.family === "solana")?.address]),
+      wrongKey: { custody: "unavailable", accounts: first.accounts.map((account) => ({ address: account.address, canSend: false })) },
       sealed: { marked: true, plain: false },
       off: { custody: "off", canSend: [false, false] },
       whileOff: { holdings: OFF, asked: OFF, offered: false, told: {} },

@@ -55,3 +55,17 @@ pure def lawOnlyTheOwnerSwitchesTheWallet(c: Custody, wanted: bool, by: Party): 
 pure def sometimesTheWalletIsOff(c: Custody): bool = c.held and not(c.on)
 pure val eval_witness_sometimesTheWalletIsOff = (("adopt", "0xA1", "So1", true, Owner), ("switchWallet", false, Owner))
 ```
+
+### The wallet can sign only when its opened keys match the held accounts
+
+When the launch key cannot open the sealed record, or the record opens to
+different addresses, the wallet does not offer signing. It may still show
+its held public addresses and read their balances while switched on. Before
+signing an approved transfer, the signer must belong to the reviewed sender.
+
+```quint
+pure def heldAccountsMatch(c: Custody, evm: str, solana: str): bool =
+  c.held and c.evmAccount == evm and c.solanaAccount == solana
+
+pure def reviewedSenderMatches(reviewed: str, signer: str): bool = reviewed != "" and reviewed == signer
+```
