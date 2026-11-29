@@ -17,9 +17,16 @@ const token = /(?:^|[\s([{"'])((?:https?:\/\/|www\.)[^\s<>"'`]+)/gi
 const closers: readonly (readonly [string, string])[] = [[")", "("], ["]", "["], ["}", "{"]]
 
 function trimmed(raw: string): string {
-  let text = raw.replace(/[.,;]+$/, "")
-  for (const [close, open] of closers) {
-    while (text.endsWith(close) && text.split(close).length > text.split(open).length) text = text.slice(0, -1)
+  let text = raw
+  while (text.length > 0) {
+    const withoutPunctuation = text.replace(/[.,;]+$/, "")
+    if (withoutPunctuation !== text) {
+      text = withoutPunctuation
+      continue
+    }
+    const closer = closers.find(([close, open]) => text.endsWith(close) && text.split(close).length > text.split(open).length)
+    if (closer === undefined) break
+    text = text.slice(0, -1)
   }
   return text
 }
