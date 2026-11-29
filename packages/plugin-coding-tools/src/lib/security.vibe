@@ -507,8 +507,14 @@ function tokenizeLoosely(segment: string): string[] {
 }
 
 const POSIX_SHELL_VALUE_FLAGS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file", "--emulate"])
+const INLINE_O_SHELLS = new Set(["zsh", "ksh", "mksh"])
 const FISH_VALUE_FLAGS = new Set(["-f", "--features", "-d", "--debug", "-o", "--debug-output", "-p", "--profile", "--profile-startup"])
-const SU_VALUE_FLAGS = new Set(["-w", "--whitelist-environment", "-g", "--group", "-G", "--supp-group", "-s", "--shell"])
+const SU_LONG_VALUE_FLAGS = new Set(["--whitelist-environment", "--group", "--supp-group"])
+
+function setTargetShell(current: string, value: string): string {
+  const nextShell = commandBaseName(value)
+  return NESTED_SHELLS.has(nextShell) && nextShell !== "su" ? nextShell : current
+}
 
 function nestedShellScripts(tokens: readonly string[]): string[] {
   const head = commandBaseName(tokens[0] ?? "")
@@ -527,24 +533,45 @@ function nestedShellScripts(tokens: readonly string[]): string[] {
         }
         return rest.length > 0 ? nestedShellScripts([targetShell, ...rest]) : []
       }
-      if (arg === "-c" || arg === "--command" || arg === "--session-command" || /^-[a-zA-Z]*c$/.test(arg)) {
+      if (arg === "--command" || arg === "--session-command") {
         return args[i + 1] !== undefined ? [args[i + 1]] : []
       }
       if (arg.startsWith("--command=")) return [arg.slice("--command=".length)]
       if (arg.startsWith("--session-command=")) return [arg.slice("--session-command=".length)]
-      if (arg === "-s" || arg === "--shell") {
-        const nextShell = commandBaseName(args[i + 1] ?? "")
-        if (NESTED_SHELLS.has(nextShell) && nextShell !== "su") targetShell = nextShell
+      if (arg === "--shell") {
+        targetShell = setTargetShell(targetShell, args[i + 1] ?? "")
         i += 1
         continue
       }
       if (arg.startsWith("--shell=")) {
-        const nextShell = commandBaseName(arg.slice("--shell=".length))
-        if (NESTED_SHELLS.has(nextShell) && nextShell !== "su") targetShell = nextShell
+        targetShell = setTargetShell(targetShell, arg.slice("--shell=".length))
         continue
       }
-      if (SU_VALUE_FLAGS.has(arg)) {
+      if (SU_LONG_VALUE_FLAGS.has(arg)) {
         i += 1
+        continue
+      }
+      if (arg.startsWith("-") && !arg.startsWith("--") && arg.length > 1) {
+        for (let j = 1; j < arg.length; j += 1) {
+          const ch = arg[j]
+          if (ch === "c") {
+            if (j + 1 < arg.length) return [arg.slice(j + 1)]
+            return args[i + 1] !== undefined ? [args[i + 1]] : []
+          }
+          if (ch === "s") {
+            if (j + 1 < arg.length) {
+              targetShell = setTargetShell(targetShell, arg.slice(j + 1))
+            } else {
+              targetShell = setTargetShell(targetShell, args[i + 1] ?? "")
+              i += 1
+            }
+            break
+          }
+          if (ch === "w" || ch === "g" || ch === "G") {
+            if (j + 1 === arg.length) i += 1
+            break
+          }
+        }
         continue
       }
       if (arg !== "-" && !arg.startsWith("-")) sawUser = true
@@ -583,12 +610,21 @@ function nestedShellScripts(tokens: readonly string[]): string[] {
       continue
     }
     let extraArgs = 0
-    if (/^[-+][a-zA-Z]+$/.test(arg)) {
+    if (/^[-+][a-zA-Z]/.test(arg)) {
       const flags = arg.slice(1)
-      for (const ch of flags) {
-        if (ch === "o" || ch === "O") extraArgs += 1
-        else if (head === "mksh" && arg.startsWith("-") && ch === "T") extraArgs += 1
-        else if (arg.startsWith("-") && ch === "c") sawC = true
+      const inlineO = INLINE_O_SHELLS.has(head)
+      for (let j = 0; j < flags.length; j += 1) {
+        const ch = flags[j]
+        if (ch === "o") {
+          if (inlineO && j + 1 < flags.length) break
+          extraArgs += 1
+        } else if (ch === "O" && !inlineO) {
+          extraArgs += 1
+        } else if (head === "mksh" && arg.startsWith("-") && ch === "T") {
+          extraArgs += 1
+        } else if (arg.startsWith("-") && ch === "c") {
+          sawC = true
+        }
       }
     }
     i += 1 + extraArgs
