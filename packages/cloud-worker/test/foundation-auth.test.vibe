@@ -1131,15 +1131,12 @@ describe("Speech session funding (spec/cloud/services/speechRelay.md, \"Story: S
         try session(cloud, owner, tokens[index] ?? "", { live: true, epoch: 0, authAt: now, accessExpiresAt: now + 30 * minuteMs, refreshExpiresAt: now + 30 * 24 * 60 * minuteMs, stepUpAt: now, mfaAt: now }, now)
         try cloud.inside(addCredits({ organizationId: `org-${owner}`, amount: index === 0 ? 10_000_000 : 10_000, requestKey: `speech-credit-${owner}` }))
       }
-      const Consent = Schema.Struct({ consentNonce: Schema.String, expiresAt: Schema.String })
       const Minted = Schema.Struct({ sessionId: Schema.String, token: Schema.String, expiresAt: Schema.String })
       const mint = (token: string) => effect {
-        const consentAnswer = try cloud.call("/api/v1/voice/speech/consent", token, { json: {} })
-        const consent = try Schema.decodeUnknownEffect(Consent)(consentAnswer.body)
-        const answer = try cloud.call("/api/v1/voice/speech/session", token, { json: { consentNonce: consent.consentNonce } })
+        const unconsented = try cloud.call("/api/v1/voice/speech/session", token, { json: { consent: false } })
+        const answer = try cloud.call("/api/v1/voice/speech/session", token, { json: { consent: true } })
         const minted = try Schema.decodeUnknownEffect(Minted)(answer.body)
-        const replay = try cloud.call("/api/v1/voice/speech/session", token, { json: { consentNonce: consent.consentNonce } })
-        try check(() => assert.deepStrictEqual([consentAnswer.status, Date.parse(consent.expiresAt), answer.status, Date.parse(minted.expiresAt), replay.status], [200, now + 5 * minuteMs, 200, now + minuteMs, 403]))
+        try check(() => assert.deepStrictEqual([unconsented.status, answer.status, Date.parse(minted.expiresAt)], [403, 200, now + minuteMs]))
         return minted
       }
       const first = try mint(tokens[0] ?? "")

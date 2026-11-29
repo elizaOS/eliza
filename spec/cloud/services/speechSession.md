@@ -7,30 +7,34 @@ the last receipt of its last window. The wire on its one socket is
 [the plan catalog's](../billing/plans.md). The device side is
 `spec/os/voice/cloudSpeech.md`.
 
-The routes are `POST /api/v1/voice/speech/consent`, `POST
-/api/v1/voice/speech/session`, `GET /api/v1/voice/speech/ws?sessionId=`
-and `POST /api/v1/voice/speech/session/:id/revoke`. JSON, the token, its
+The routes are `POST /api/v1/voice/speech/session`, `GET
+/api/v1/voice/speech/ws?sessionId=` and `POST
+/api/v1/voice/speech/session/:id/revoke`. The session request carries the
+consent itself, so starting speech costs one authenticated request. JSON, the token, its
 digest, the socket, the provider calls and the database stay in
 `packages/cloud-worker/src/services/speech-session.vibe`. One session is one row of
 `speech_sessions`; the shell loads it, steps it with the generated adapter
 and writes it back by compare-and-set, in the same transaction as the
 window's holds and the day's usage.
 
-The consent and mint routes time their phases, by name and duration only,
-never by account or content: `speech_identity_rate` (request
-authentication and the plan's rate limit, until the route begins),
-`speech_consent_write` (a consent's insert) and, for a mint,
-`speech_consent_consume` (the one transaction that consumes the consent and
-records the session). In production each phase is logged as it ends,
-`cloud_speech_phase_v1` with the route, the request id, the duration and
-whether the phase returned or threw; in staging an answer carries its
-phases in `Server-Timing` instead.
+The session route and the relay time their phases, by name and duration
+only, never by account or content. The session route has
+`speech_identity_rate` (request authentication and the plan's rate limit,
+until the route begins) and `speech_consent_mint` (the one transaction that
+records the consent and the session). The relay, under the upgrade's request
+id, has `speech_socket_claim` (accepting the socket), `speech_token_check`
+(the hello's token), `speech_first_window` (the one transaction that admits
+window 1 and marks its holds dispatched) and `speech_stt_connect` and
+`speech_tts_connect` (each provider link it opens). In production each phase
+is logged as it ends, `cloud_speech_phase_v1` with the route, the request id,
+the duration and whether the phase returned or threw; in staging an HTTP
+answer carries its phases in `Server-Timing` instead.
 
 ## Story: Start speech only from a consent I gave
 
-> As a person, I want a speech session to start only from a fresh consent I
-> gave with my own credential, once, so that nobody can start listening for
-> me by sending a session request alone.
+> As a person, I want a speech session to start only from a request that
+> states the consent I gave, with my own credential, once, so that nobody can
+> start listening for me without my consent.
 
 ### Consent, mint and revoke admit a live device key or session of an active account
 
@@ -47,9 +51,10 @@ pure val speechRouteClass: Ra::RouteClass = Ra::KeyOrSessionRoute
 
 ### A consent lasts five minutes and belongs to the account and credential that asked for it
 
-The answer is `{consentNonce, expiresAt}`: a fresh UUID and an ISO time.
-The nonce names this session's row; only the credential that asked can
-spend it.
+The session request's body is `{"consent": true}`. The cloud records the
+consent under a fresh UUID with the account and credential that sent it, and
+spends it in the same transaction that mints the session, so no consent is
+ever left waiting to be spent.
 
 ```quint
 pure val consentLifetime: Millis = 5 * millisPerMinute
@@ -72,16 +77,16 @@ pure val nowValues = Set(0, 50000, 55000, 60000, 110000, 170000, 400000)
 
 ### A session is minted once, only by the credential that consented, before the consent expires, and only while the day's speech is left
 
-Minting spends the consent and answers `{version: 1, sessionId, token,
+Minting spends that consent and answers `{version: 1, sessionId, token,
 expiresAt, wsUrl}` with the header `X-Eliza-Speech-Extend: 1`. The token is
 32 random bytes as 43 unpadded base64url characters with no prefix, which
 devices check before they open the socket, and only its digest is kept;
 `wsUrl` is `wss://<api host>/api/v1/voice/speech/ws?sessionId=<id>`. The
 deadline is one minute away, or the credential's expiry (the `expiresAt` of
-`requestAuth`'s `Caller`) if that is sooner. A missing, foreign, spent or
-expired consent is `403 speech_consent_required`; a day with too little
-realtime speech left for the first window is `402 allowance_exhausted`
-with `resetsAt`, and the consent stays unspent.
+`requestAuth`'s `Caller`) if that is sooner. A request that does not state
+consent is `403 speech_consent_required`; a day with too little realtime
+speech left for the first window is `402 allowance_exhausted` with
+`resetsAt`, and no consent is recorded.
 
 ```quint
 type Verdict = Granted | Declined({ refusal: Refusal })
@@ -181,8 +186,9 @@ pure val pcmBytesValues = Set(0, 1920000, 1920032)
 ### A window is admitted only when the day has room for it and both its holds are funded
 
 The day is checked first: no room is `allowance_exhausted`, an unfunded
-hold is `insufficient_credits`. Window 1 is admitted after the hello; its
-refusal ends the session before audio. Later windows renew 10 s or less
+hold is `insufficient_credits`. Window 1 is admitted after the hello, in
+the same transaction that marks its holds dispatched; its refusal ends the
+session before audio. Later windows renew 10 s or less
 before the deadline, only for a hello with `extend` and at most 10 in all;
 a renewed window ends one window after it is renewed, never past the
 credential, and is funded for that span; the relay then sends `extended`. A

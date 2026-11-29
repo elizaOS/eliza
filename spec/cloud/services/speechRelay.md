@@ -375,14 +375,14 @@ pure def lawTheListeningLinkThatClosesBeforeConnectedIsAnOutage(r: Relay): bool 
 ## Story: Start speech only from a consent I gave
 
 > As a person, I want a speech session to spend a fresh consent for my own
-> current credential once, so that nobody can start listening for me by
-> sending a session request alone.
+> current credential once, so that nobody can start listening for me
+> without my consent.
 
 ### Consent lasts five minutes, is bound to its account and credential, and is consumed atomically before a session is minted
 
-The consent row belongs to the signed-in account and credential. Minting
-checks that binding, its expiry and unused status in the same transaction
-that inserts the session. A refused or failed mint rolls the consumption
+The consent row belongs to the signed-in account and credential. The
+session request that states the consent records it and spends it in the same
+transaction that inserts the session. A refused or failed mint rolls the consumption
 back. The session model starts unminted; that state never stands for consent.
 The initial window lives at most one minute and never past the credential.
 Only a digest of the newly drawn session token is stored.
@@ -448,6 +448,9 @@ no usage row exists. An unsettled, current window can be retried while the
 session is active and before its deadline without reserving or counting it
 again. An expired or settled window cannot be reopened. A failed admission
 rolls back its own funding; it never releases another attempt's holds.
+Window 1's admission and the dispatch of its holds commit in one
+transaction, before either provider link opens; a renewed window is admitted
+ahead and dispatched when it begins to serve.
 
 The first window ends at the session's deadline. A later window ends one
 window after the moment it is admitted, never past the credential, so a

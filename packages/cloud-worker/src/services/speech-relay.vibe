@@ -8,7 +8,7 @@ import { readDevice, validUplink, writeRelay, type RelayWire } from "@elizaos/cl
 import { refused, type Refused } from "../http/refusal.vibe"
 import type { CloudContext, Route, RouteContext } from "../http/routes.vibe"
 import { openStt, openTts, realtimeOpenBudget, type CloseCode, type SpeechWriteFailure, type SttEdge, type SttLink, type TtsEdge, type TtsLink } from "../providers/speech.vibe"
-import { relaySession } from "./speech-session.vibe"
+import { phaseLogOf, relaySession, timedPhase, type PhaseLog } from "./speech-session.vibe"
 
 export type Failure = { readonly _tag: string }
 
@@ -29,6 +29,7 @@ export type SessionEnd = "SessionOver" | "CredentialRefused"
 export interface RelaySession {
   readonly openSocket: (sessionId: string) => void!Refused!CloudContext
   readonly tokenMatches: (sessionId: string, token: string) => boolean!Failure!CloudContext
+  readonly openFirstWindow: (sessionId: string) => WindowAdmission!Failure!CloudContext
   readonly admitWindow: (sessionId: string, window: number) => WindowAdmission!Failure!CloudContext
   readonly dispatchWindow: (sessionId: string, window: number) => void!Failure!CloudContext
   readonly settleWindow: (sessionId: string, window: number, usage: WindowUsage) => void!Failure!CloudContext
@@ -81,6 +82,7 @@ interface SttConnection {
 }
 
 interface Shell {
+  readonly phases: PhaseLog
   relay: Relay
   readonly windows: Window[]
   current: number
@@ -311,7 +313,7 @@ effect function deviceFrame(shell: Shell, ports: RelayPorts, sessionId: string, 
     return { kind: "handled", opens: false }
   }
   const tokenMatches = frame.kind === "hello" && before.phase === "RelayAwaitingHello"
-    ? ports.session.tokenMatches(sessionId, frame.token) catch () => false
+    ? timedPhase(shell.phases, "speech_token_check", ports.session.tokenMatches(sessionId, frame.token)) catch () => false
     : false
   const answer = relayStep(before, inputOf(frame, tokenMatches))
   const result = deviceEffects(shell, ports, sessionId, arrivals, before, answer.relay, frame) catch (failure): DeviceOutage => ({ kind: "failed", failure })
@@ -352,7 +354,7 @@ effect function pump<A>(sessionId: string, arrivals: Arrivals, link: ProviderLin
 effect function sttLink(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals): SttConnection!Failure!(Scope.Scope | CloudContext) {
   const open = shell.stt
   if (open !== undefined) return open
-  const link = try ports.links.openStt()
+  const link = try timedPhase(shell.phases, "speech_stt_connect", ports.links.openStt())
   const stt: SttConnection = { link, lastAudioWindow: undefined, turnOpen: false }
   shell.stt = stt
   fork.scoped pump(sessionId, arrivals, "ListeningLink", link, link.edges, (edge) => ({ kind: "stt", edge }))
@@ -362,23 +364,20 @@ effect function sttLink(shell: Shell, ports: RelayPorts, sessionId: string, arri
 effect function ttsLink(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals): TtsLink!Failure!(Scope.Scope | CloudContext) {
   const open = shell.tts
   if (open !== undefined) return open
-  const tts = try ports.links.openTts()
+  const tts = try timedPhase(shell.phases, "speech_tts_connect", ports.links.openTts())
   shell.tts = tts
   fork.scoped pump(sessionId, arrivals, "SpeakingLink", tts, tts.edges, (edge) => ({ kind: "tts", edge }))
   return tts
 }
 
 effect function openProviders(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals) {
-  const admission = try ports.session.admitWindow(sessionId, 1)
+  const admission = try timedPhase(shell.phases, "speech_first_window", ports.session.openFirstWindow(sessionId))
   if (admission.kind === "short") {
     try Queue.offer(arrivals, { kind: "edge", input: { tag: "FundingRefused", funding: admission.shortfall } })
     return
   }
-  const window = openWindow(1, admission.expiresAt)
-  shell.windows.push(window)
+  shell.windows.push({ ...openWindow(1, admission.expiresAt), dispatched: true })
   shell.current = 1
-  try ports.session.dispatchWindow(sessionId, 1)
-  window.dispatched = true
   try Effect.all([sttLink(shell, ports, sessionId, arrivals), ttsLink(shell, ports, sessionId, arrivals)], { concurrency: "unbounded" })
   try Queue.offer(arrivals, { kind: "opened" })
 }
@@ -576,9 +575,9 @@ effect function settleAll(shell: Shell, ports: RelayPorts, sessionId: string) {
   }
 }
 
-effect function serve(ports: RelayPorts, sessionId: string, socket: Socket.Socket) {
+effect function serve(ports: RelayPorts, sessionId: string, socket: Socket.Socket, phases: PhaseLog) {
   const shell: Shell = {
-    relay: relayAtUpgrade, windows: [], current: 0, refusal: undefined, stt: undefined, tts: undefined,
+    phases, relay: relayAtUpgrade, windows: [], current: 0, refusal: undefined, stt: undefined, tts: undefined,
     transcripts: [], spoken: new Set(), ttsUncertain: false,
     graceful: false, queued: 0, gone: false, renewal: undefined, settling: undefined
   }
@@ -636,12 +635,13 @@ effect function serve(ports: RelayPorts, sessionId: string, socket: Socket.Socke
 effect function relay(ports: RelayPorts, context: RouteContext): HttpServerResponse.HttpServerResponse!Refused!CloudContext {
   const sessionId = context.query.get("sessionId") ?? ""
   if (sessionId === "" || (context.request.headers.upgrade ?? "").toLowerCase() !== "websocket") throw refused("InvalidRequest")
-  try ports.session.openSocket(sessionId)
+  const phases = phaseLogOf(context, "speech-relay")
+  try timedPhase(phases, "speech_socket_claim", ports.session.openSocket(sessionId))
   const socket = context.request.upgrade catch effect () => {
     ports.session.retire(sessionId) catch () => undefined
     throw refused("InvalidRequest")
   }
-  try scoped(serve(ports, sessionId, socket))
+  try scoped(serve(ports, sessionId, socket, phases))
   return HttpServerResponse.empty()
 }
 

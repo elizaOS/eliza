@@ -1635,8 +1635,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const { speech, cloud } = try relayCloud({ sendSttConnected: false })
     const caller = try signedCaller(cloud, "startup-close")
     try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: "startup-close-funding" }))
-    const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string; readonly expiresAt: string }
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
     try sync(() => socket.send({ t: "hello", token: session.token, errorReasons: true, extend: true }))
@@ -1657,8 +1656,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const caller = try signedCaller(cloud, "talker")
     const reservedPerWindow = reservedFor(60 * 100) + reservedFor(4096 * 30)
     try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * reservedPerWindow + 1_000, requestKey: "talk-funding" }))
-    const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string; readonly expiresAt: string; readonly wsUrl: string }
     const mintedAt = Date.parse(session.expiresAt) - 60_000
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
@@ -1707,14 +1705,13 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const now = try Clock.currentTimeMillis
     const today = try Effect.try(() => utcDayStart(now))
     try sql(cloud, "INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1, $2, $3, $4)", [spender.userId, today, realtimeSpeechPerDay, now])
-    const spentConsent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: spender.headers })
-    const spent = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (spentConsent.body as { readonly consentNonce: string }).consentNonce }, headers: spender.headers })
+    const spent = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: spender.headers })
 
     const shown = (seen: ReadonlyArray<Received>) => seen.map((received) => received.kind === "text" ? received.frame : received.kind === "binary" ? { audio: received.bytes.length, head: Array.from(received.bytes.subarray(0, 9)) } : { close: received.code })
     try check(() => assert.deepStrictEqual(
       {
         minted: [minted.status, minted.headers["x-eliza-speech-extend"], session.wsUrl.endsWith(`/api/v1/voice/speech/ws?sessionId=${session.sessionId}`), /^[A-Za-z0-9_-]{43}$/.test(session.token)],
-        phases: [consent.headers["server-timing"], minted.headers["server-timing"]].map((value) => (value ?? "").split(", ").map((entry) => entry.replace(/;dur=\d+$/, ""))),
+        phases: [minted.headers["server-timing"]].map((value) => (value ?? "").split(", ").map((entry) => entry.replace(/;dur=\d+$/, ""))),
         second: [second.status, (second.body as { readonly error?: string }).error],
         opened: shown(opened),
         heard: shown(heard),
@@ -1729,7 +1726,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
       },
       {
         minted: [200, "1", true, true],
-        phases: [["speech_identity_rate", "speech_consent_write"], ["speech_identity_rate", "speech_consent_consume"]],
+        phases: [["speech_identity_rate", "speech_consent_mint"]],
         second: [410, "session_closed"],
         opened: [
           { t: "ready", version: 1, sampleRate: 16_000, channels: 1, expiresAt: session.expiresAt },
@@ -1765,8 +1762,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const { cloud } = try relayCloud()
     const caller = try signedCaller(cloud, "stopper")
     try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 4 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: "stop-funding" }))
-    const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string }
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
     try sync(() => socket.send({ t: "hello", token: session.token, errorReasons: true, extend: true }))
@@ -1787,8 +1783,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const { speech, cloud } = try relayCloud()
     const caller = try signedCaller(cloud, "closed-first-write")
     try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: "closed-first-write-funding" }))
-    const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string }
     const gate = try acquireRelease(sync(() => holdFirstTtsClose(cloud.fakes.url)), (held) => sync(held.restore))
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
@@ -1845,8 +1840,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const talk = effect (who: string) => {
       const caller = try signedCaller(cloud, who)
       try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: `${who}-funding` }))
-      const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-      const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+      const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
       const session = minted.body as { readonly sessionId: string; readonly token: string; readonly expiresAt: string }
       const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
       try sync(() => socket.send({ t: "hello", token: session.token, errorReasons: true, extend: true }))
@@ -1969,8 +1963,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
       amount: reservedFor(60 * 100) + reservedFor(4096 * 30),
       requestKey: "interrupted-listener-funding"
     }))
-    const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string }
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
     try sync(() => {
