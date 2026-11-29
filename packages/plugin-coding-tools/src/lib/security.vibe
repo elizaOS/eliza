@@ -536,8 +536,9 @@ function commandTokenLists(command: string, depth = 0): string[][] {
   const lists: string[][] = []
   for (const segment of splitForbiddenSegments(command)) {
     const raw = tokenizeLoosely(segment)
-    const split = raw.findIndex((t) => isSplitStringFlag(t))
-    if (split !== -1 && raw.slice(0, split).some((t) => commandBaseName(t) === "env")) {
+    const envIndex = raw.findIndex((t) => commandBaseName(t) === "env")
+    const split = envIndex === -1 ? -1 : envSplitStringIndex(raw, envIndex)
+    if (split !== -1) {
       const flag = raw[split] ?? ""
       const eq = flag.indexOf("=")
       const inline = eq !== -1 ? flag.slice(eq + 1) : raw.slice(split + 1).join(" ")
@@ -775,6 +776,23 @@ function commandBaseName(token: string): string {
   return (token.split("/").pop() ?? "").toLowerCase()
 }
 
+function envSplitStringIndex(tokens: readonly string[], envIndex: number): number {
+  const valueFlags = WRAPPER_VALUE_FLAGS.env
+  let idx = envIndex + 1
+  while (idx < tokens.length) {
+    const token = tokens[idx]
+    if (token === "--") return -1
+    if (isSplitStringFlag(token)) return idx
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) {
+      idx += 1
+      continue
+    }
+    if (!token.startsWith("-")) return -1
+    idx += valueFlags.has(token) ? 2 : 1
+  }
+  return -1
+}
+
 function unwrapCommand(tokens: readonly string[]): { readonly ok: true; readonly tokens: readonly string[] } | { readonly ok: false; readonly reason: string } {
   let idx = 0
   for (;;) {
@@ -782,7 +800,7 @@ function unwrapCommand(tokens: readonly string[]): { readonly ok: true; readonly
     const wrapper = commandBaseName(tokens[idx] ?? "")
     const valueFlags = Object.hasOwn(WRAPPER_VALUE_FLAGS, wrapper) ? WRAPPER_VALUE_FLAGS[wrapper] : undefined
     if (!valueFlags) return { ok: true, tokens: tokens.slice(idx) }
-    if (wrapper === "env" && tokens.slice(idx + 1).some((t) => isSplitStringFlag(t))) {
+    if (wrapper === "env" && envSplitStringIndex(tokens, idx) !== -1) {
       return { ok: false, reason: "env -S command strings require confirmation" }
     }
     if (wrapper === "command" && tokens.slice(idx + 1).some((t) => t === "-v" || t === "-V")) return { ok: true, tokens: [] }

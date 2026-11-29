@@ -870,6 +870,8 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     "env -S 'rm -rf /'",
     "env --split 'rm -rf /'",
     "env --sp='rm -rf /'",
+    "env sh -c 'rm -rf /' --sp",
+    "env rm -rf / --sp",
     "r\\\nm -rf /",
     "eval rm -rf /",
     "rm${IFS}-rf${IFS}/",
@@ -884,7 +886,7 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     "chmod -R 777 /..",
     "dd if=/dev/./zero of=/dev/sda",
   ]
-  const allowedForms = ["ls /", "echo \"rm -rf /\"", "echo \"rm${IFS}-rf${IFS}/\"", "rm -rf ./build", "rm -rf ../build", "rm -rf a/../build", "git status", "grep -r shutdown src"]
+  const allowedForms = ["ls /", "echo \"rm -rf /\"", "echo \"rm${IFS}-rf${IFS}/\"", "rm -rf ./build", "rm -rf ../build", "rm -rf a/../build", "git status", "grep -r shutdown src", "env echo --sp"]
   try check(() => {
     for (const command of forbiddenForms) assert.notEqual(isForbiddenCommand(command), undefined, command)
     for (const command of allowedForms) assert.equal(isForbiddenCommand(command), undefined, command)
@@ -900,6 +902,8 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
       assert.equal(classifyDestructiveCommand(command).destructive, true, command)
     }
     assert.equal(classifyDestructiveCommand("git restore --staged file.txt").destructive, false)
+    assert.equal(classifyDestructiveCommand("env echo --sp").destructive, false)
+    assert.equal(classifyDestructiveCommand("env rm --for /tmp/x --sp").reason, "recursive or forced file deletion (rm)")
     for (const command of ["cat", "head -n 1", "wc -l", "sort -u", "grep -i needle", "jq .items", "base64 -d", "gzip -c"]) {
       assert.equal(classifyStdinTarget(command), "StdinData", command)
     }
