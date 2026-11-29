@@ -606,7 +606,7 @@ export function wordsInWords(value: string, text: string): boolean {
 }
 
 const zoneTerms = /\b(?:time\s*zones?|utc|gmt)\b/iu
-const zoneNames = /\b(?:[ECMPA][SD]T|AK[SD]T|HST|BST|IST|[CEW]ES?T|[CEW]EDT|JST|KST|HKT|SGT|A[ECW][SD]T|NZ[SD]T|MSK)\b|\b[A-Z][A-Za-z_]+\/[A-Z][A-Za-z_]+\b|(?<=\S\s+)[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+time\b|(?:\d|[ap]\.?m\.?)\s*[+−]\d{1,2}(?::?\d{2})?\b|\d(?::\d{2})?\s*Z\b/u
+const zoneNames = /\b(?:[ECMPA][SD]T|AK[SD]T|HST|BST|IST|[CEW]ES?T|[CEW]EDT|JST|KST|HKT|SGT|A[ECW][SD]T|NZ[SD]T|MSK)\b|(?:\d(?:\s*[aApP]\.?[mM]\.?)?|[aApP]\.?[mM]\.?)\s*[ECMP]T\b|\b[ECMP]T\s+time\b|\b[A-Z][A-Za-z_]+\/[A-Z][A-Za-z_]+\b|(?<=\S\s+)[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+time\b|(?:\d|[aApP]\.?[mM]\.?)\s*[+−]\d{1,2}(?::?\d{2})?\b|\d(?::\d{2})?\s*Z\b/u
 
 export function namesAZone(text: string): boolean {
   return zoneTerms.test(text) || zoneNames.test(text)
@@ -639,7 +639,7 @@ const cityZones = zoneCities()
 const ianaName = /\b([A-Z][A-Za-z_]+(?:\/[A-Z][A-Za-z_-]+){1,2})\b/u
 const offsetZone = /\b(?:UTC|GMT)\s*([+−-])\s*(\d{1,2})(?::?(\d{2}))?\b/iu
 const cityTime = /(?<=\S\s+)([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+time\b/u
-const abbreviation = /(?:\d|[ap]\.?m\.?)\s*([A-Z]{1,5})\b|\b([A-Z]{2,5})\s+time\b/u
+const abbreviation = /(?:\d(?:\s*[aApP]\.?[mM]\.?)?|[aApP]\.?[mM]\.?)\s*([A-Z]{1,5})\b|\b([A-Z]{2,5})\s+time\b/gu
 
 export function zoneNamedIn(text: string): NamedZone {
   if (!namesAZone(text)) return { kind: "none" }
@@ -654,8 +654,7 @@ export function zoneNamedIn(text: string): NamedZone {
   const city = cityTime.exec(text)?.[1]?.toLowerCase()
   const cityZone = city === undefined ? undefined : cityZones[city]
   if (cityZone !== undefined) return { kind: "zone", zone: cityZone }
-  const short = abbreviation.exec(text)
-  const named = short === null ? undefined : singleZoneAbbreviations[short[1] ?? short[2] ?? ""]
+  const named = [...text.matchAll(abbreviation)].map((short) => singleZoneAbbreviations[short[1] ?? short[2] ?? ""]).find((zone) => zone !== undefined)
   if (named !== undefined) return { kind: "zone", zone: named }
   return /\b(?:utc|gmt)\b/iu.test(text) ? { kind: "zone", zone: "UTC" } : { kind: "unknown" }
 }

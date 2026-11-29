@@ -4,7 +4,7 @@ import type { IAgentRuntime, UUID } from "@elizaos/core"
 import { negotiation, readOperation, validate } from "@elizaos/agent"
 import type { DeviceTurn } from "@elizaos/agent-host"
 import { calendarProposalFamily } from "../src/plugin/device-proposals.vibe"
-import { createNeedsConfirmation, createTimeZone, createYear, createdUtcInstant, displayDay, displayWallTime, buildUtcDateFromLocalParts, requestTimeZone, startOfCivilDay, CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, NamedReadRefused, executeNamedCalendarRead, namedReadWindow, reviewedReadsMachine, type NamedCalendarReadContext, type NamedCalendarReadProvider } from "@elizaos/plugin-calendar-client"
+import { createNeedsConfirmation, createTimeZone, createYear, createdUtcInstant, displayDay, displayWallTime, buildUtcDateFromLocalParts, namesAZone, requestTimeZone, startOfCivilDay, zoneNamedIn, CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, NamedReadRefused, executeNamedCalendarRead, namedReadWindow, reviewedReadsMachine, type NamedCalendarReadContext, type NamedCalendarReadProvider } from "@elizaos/plugin-calendar-client"
 
 const selected = { kind: "calendar-event", accountId: "device-home", sourceRevision: "a".repeat(64), id: "evt-1", revision: "b".repeat(64) }
 const context: NamedCalendarReadContext = { view: "calendar", owner: "alice", selectedObject: selected }
@@ -92,6 +92,39 @@ it.effect('See and create times in the zone I am asking about (spec/calendar/rea
   const now = new Date("2026-06-01T12:00:00.000Z")
   assert.deepStrictEqual([createNeedsConfirmation("2026-01-01T10:00:00.000Z", now, "UTC"), createNeedsConfirmation("2026-06-02T10:00:00.000Z", now, "UTC"),
     createNeedsConfirmation("2025-12-31T10:00:00.000Z", now, "UTC")], [true, false, true])
+  assert.deepStrictEqual([
+    zoneNamedIn("Schedule a sync at 3pm ET"),
+    zoneNamedIn("Schedule a sync at 3 PM EST"),
+    zoneNamedIn("Schedule a sync at 3PM ET"),
+    zoneNamedIn("Schedule a sync at 10:30 AM PT"),
+    zoneNamedIn("Schedule a sync at 2 p.m. CT"),
+    zoneNamedIn("Schedule a sync at 9 AM MT"),
+    zoneNamedIn("Schedule a sync at 9 AM JST"),
+    zoneNamedIn("Room 4B call at 3 PM EST"),
+    zoneNamedIn("Schedule a sync in ET time"),
+    zoneNamedIn("Book my PT session at 10am"),
+    zoneNamedIn("Schedule my CT scan at 2pm"),
+    zoneNamedIn("Watch ET tonight at 8pm"),
+    zoneNamedIn("Schedule a call at 3 PM"),
+    zoneNamedIn("Schedule a call at 3 PM IST"),
+    namesAZone("Schedule a sync at 3 PM +09:00"),
+  ], [
+    { kind: "zone", zone: "America/New_York" },
+    { kind: "zone", zone: "America/New_York" },
+    { kind: "zone", zone: "America/New_York" },
+    { kind: "zone", zone: "America/Los_Angeles" },
+    { kind: "zone", zone: "America/Chicago" },
+    { kind: "zone", zone: "America/Denver" },
+    { kind: "zone", zone: "Asia/Tokyo" },
+    { kind: "zone", zone: "America/New_York" },
+    { kind: "zone", zone: "America/New_York" },
+    { kind: "none" },
+    { kind: "none" },
+    { kind: "none" },
+    { kind: "none" },
+    { kind: "unknown" },
+    true,
+  ])
 })
 
 const phoneCapabilities = ["calendar.local-event.v1", "calendar.create.v1", "calendar.next-read.v1", "calendar.availability-read.v1", "calendar.named-read.v1", "device.named-target.v1"]
