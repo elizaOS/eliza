@@ -3899,5 +3899,173 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     });
     expect(prunedCheckCalled).toBe(true);
     expect(policyPruneOut.action?.kind).toBe("complete");
+
+    // 9. Comma-separated US address component splitting + pre-filled input update before submit on update goals + missing-download guard + no complete right after unsubmitted fill
+    let addrCriteria: Record<string, string> = {};
+    let addrNa: Record<string, string> = {};
+    const updateClef = createClefWalkthroughPlanner({
+      modelId: "@cf/cloudflare/clef",
+      runModel: async (_m, payload) => {
+        const qs = payload.questions as Record<string, { criteria: Record<string, string> }>;
+        addrNa = qs.next_action!.criteria;
+        addrCriteria = qs.fill_e0!.criteria;
+        const streetKey = Object.entries(qs.fill_e0!.criteria).find(([, v]) => v === "1048 Maple St")![0];
+        const cityKey = Object.entries(qs.fill_e1!.criteria).find(([, v]) => v === "Columbus")![0];
+        return {
+          model: "@cf/cloudflare/clef",
+          answers: {
+            goal_completed: { type: "noul", noul: 0.05 },
+            next_action: { type: "choice", choice: "click_e2", confidence: 0.9, probabilities: { click_e2: 0.9 } },
+            fill_e0: { type: "choice", choice: streetKey, confidence: 0.92, probabilities: { [streetKey]: 0.92 } },
+            fill_e1: { type: "choice", choice: cityKey, confidence: 0.91, probabilities: { [cityKey]: 0.91 } },
+          },
+          usage: { input_tokens: 130, output_tokens: 0 },
+        };
+      },
+    });
+    const updateOut = await updateClef.plan({
+      goal: { instruction: "Update mailing address to 1048 Maple St, Apt 4B, Columbus, OH 43215 and save", constraints: [] },
+      stepIndex: 0,
+      maxSteps: 10,
+      observation: {
+        urlOriginPath: "https://medicare.example/profile",
+        title: "Profile",
+        pageHeading: "Mailing Address",
+        blockers: [],
+        darkPatterns: [],
+        controls: [
+          { ref: "e0", tag: "input", type: "text", label: "Street Address", hasInput: true, consequence: "stage" },
+          { ref: "e1", tag: "input", type: "text", label: "City", hasInput: true, consequence: "stage" },
+          { ref: "e2", tag: "button", type: "submit", label: "Save Address", consequence: "commit" },
+        ],
+        textExcerpt: "Mailing Address",
+      },
+      history: [],
+      warnings: [],
+      userAnswers: [],
+    });
+    const addrVals = Object.values(addrCriteria);
+    expect(addrVals).toContain("1048 Maple St");
+    expect(addrVals).toContain("Apt 4B");
+    expect(addrVals).toContain("Columbus");
+    expect(addrVals).toContain("OH");
+    expect(addrVals).toContain("43215");
+    expect(addrNa.fill_e0).toContain("pre-filled — update if goal specifies a new value");
+    expect(updateOut.action).toMatchObject({
+      kind: "fill_fields",
+      fields: [
+        { ref: "e0", value: "1048 Maple St" },
+        { ref: "e1", value: "Columbus" },
+      ],
+    });
+
+    // 9b. Missing requested download 1-retry guard + Clef suppresses meta_complete right after unsubmitted search fill
+    let dlCount = 0;
+    let dlTurn = 0;
+    const dlClef = createClefWalkthroughPlanner({
+      modelId: "@cf/cloudflare/clef-omni",
+      runModel: async (_m, payload) => {
+        dlTurn++;
+        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action!.criteria;
+        if (dlTurn === 1) {
+          return {
+            model: "@cf/cloudflare/clef-omni",
+            answers: {
+              goal_completed: { type: "noul", noul: 0.92 },
+              next_action: { type: "choice", choice: "meta_complete", confidence: 0.9, probabilities: { meta_complete: 0.9 } },
+            },
+            usage: { input_tokens: 100, output_tokens: 0 },
+          };
+        }
+        if (dlTurn === 2) {
+          expect(na.meta_complete).toBeUndefined();
+          return {
+            model: "@cf/cloudflare/clef-omni",
+            answers: {
+              goal_completed: { type: "noul", noul: 0.92 },
+              next_action: { type: "choice", choice: "click_e0", confidence: 0.94, probabilities: { click_e0: 0.94 } },
+            },
+            usage: { input_tokens: 100, output_tokens: 0 },
+          };
+        }
+        return {
+          model: "@cf/cloudflare/clef-omni",
+          answers: {
+            goal_completed: { type: "noul", noul: 0.96 },
+            next_action: { type: "choice", choice: "meta_complete", confidence: 0.96, probabilities: { meta_complete: 0.96 } },
+          },
+          usage: { input_tokens: 100, output_tokens: 0 },
+        };
+      },
+    });
+    const dlEngine = createWalkthroughEngine({
+      goal: { instruction: "Download the policy declarations PDF", maxSteps: 8 },
+      transport: {
+        snapshot: async () => ({
+          url: "https://ins.example/policies",
+          title: "Policies",
+          domRevision: dlCount + 1,
+          text: dlCount > 0 ? "Policy PDF downloaded" : "Homeowners Policy",
+          blockers: [],
+          elements: [
+            { id: "0", tag: "button", label: "Download Policy PDF", targetSelector: "#dl", consequence: "navigate" },
+          ],
+        }),
+        execute: async () => {
+          dlCount++;
+          return { dispatched: true, downloaded: true };
+        },
+      },
+      planner: dlClef,
+      ports: {
+        observeDownload: async () => ({ ok: true, count: dlCount }),
+      },
+    });
+    const dlRes = await dlEngine.run();
+    expect(dlRes.status).toBe("completed");
+    expect(dlCount).toBe(1);
+
+    // 9c. Right after filling a search box (urlChanged: false) with an active submit button, Clef omits meta_complete so Search is submitted first!
+    let searchCheckCalled = false;
+    const searchGuardClef = createClefWalkthroughPlanner({
+      modelId: "@cf/cloudflare/clef-omni",
+      runModel: async (_m, payload) => {
+        searchCheckCalled = true;
+        const na = (payload.questions as Record<string, { criteria: Record<string, string> }>).next_action!.criteria;
+        expect(na.meta_complete).toBeUndefined();
+        return {
+          model: "@cf/cloudflare/clef-omni",
+          answers: {
+            goal_completed: { type: "noul", noul: 0.91 },
+            next_action: { type: "choice", choice: "click_e1", confidence: 0.95, probabilities: { click_e1: 0.95 } },
+          },
+          usage: { input_tokens: 100, output_tokens: 0 },
+        };
+      },
+    });
+    const searchGuardOut = await searchGuardClef.plan({
+      goal: { instruction: 'Search for "Computing and Internet" and report price', constraints: [] },
+      stepIndex: 5,
+      maxSteps: 10,
+      observation: {
+        urlOriginPath: "https://shop.example/",
+        title: "Shop",
+        pageHeading: "Store",
+        blockers: [],
+        darkPatterns: [],
+        controls: [
+          { ref: "e0", tag: "input", type: "text", label: "Search store", hasInput: true, consequence: "stage" },
+          { ref: "e1", tag: "input", type: "submit", label: "Search", consequence: "navigate" },
+        ],
+        textExcerpt: "Store",
+      },
+      history: [
+        { stepIndex: 4, action: "fill", target: "Search store", outcome: "dispatched", urlChanged: false, domChanged: true, readbackVerified: true },
+      ],
+      warnings: [],
+      userAnswers: [],
+    });
+    expect(searchCheckCalled).toBe(true);
+    expect(searchGuardOut.action).toMatchObject({ kind: "click", ref: "e1" });
   });
 });
