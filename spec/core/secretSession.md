@@ -1,6 +1,6 @@
 # Secret placeholder session
 
-Secret placeholders of `security/secret-swap.ts`. One session owns a fresh nonce and a bijection from exact secret values to placeholders; compiled replacement and containment patterns are caches of those values. `SecretText.characters` is the code-point sequence of `value`, and the input boundary supplies Unicode letter/number/underscore and whitespace classes and UTF-16 widths. A placeholder is distinct from a [pseudonym](./pseudonymSession.md) and is restored only at authorized local boundaries.
+Secret placeholders of `packages/core/src/security/secret-swap.vibe`. One session owns a fresh nonce and a bijection from exact secret values to placeholders; compiled replacement and containment patterns are caches of those values. `SecretText.characters` is the code-point sequence of `value`, and the input boundary supplies Unicode letter/number/underscore and whitespace classes and UTF-16 widths. A placeholder is distinct from a [pseudonym](./pseudonymSession.md) and is restored only at authorized local boundaries.
 
 ## Story: Restore known placeholders while keeping credentials out of replies
 
