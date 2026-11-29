@@ -15,9 +15,12 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
@@ -90,6 +93,28 @@ public final class NativeHeadersJourney {
       new Route(Method.POST, Delivery.STREAMED, path, List.of(), null))));
   }
 
+  private static void wallet(AgentChannel channel, ChannelPolicy policy, Agent agent) throws Exception {
+    var pieces = List.of(new Piece("api"), new Piece("wallet"), new Piece("native-export"));
+    var routes = List.of(new Group(List.of(List.of("api", "wallet")), "", List.of(
+      new Route(Method.POST, Delivery.BUFFERED, pieces, List.of(), 1024L))));
+    policy.loadRoutes(CallerKind.RENDERER, routes);
+    policy.loadRoutes(CallerKind.NATIVE, routes);
+    byte[] fixtureKey = new byte[32];
+    Arrays.fill(fixtureKey, (byte) 7);
+    String frameKey = Base64.getUrlEncoder().withoutPadding().encodeToString(fixtureKey);
+    WalletExportRequest.Owner owner = new WalletExportRequest.Owner(3, new AgentCredentials.Account("owner-user", "owner-org"));
+    WalletExportRequest.Target target = WalletExportRequest.Target.parse("evm", "0x" + "A".repeat(40));
+    byte[] request = WalletExportRequest.authorize(owner, target, frameKey, UUID.fromString("b9faa1ab-338f-49f4-a9b4-3615880a290f"), 20_000);
+    int before = agent.frames.size();
+    emit("wallet-renderer", answered(channel.request(CallerKind.RENDERER, "POST", ChannelPolicy.WALLET_EXPORT_PATH, request)));
+    emit("wallet-renderer-frames", agent.frames.size() - before);
+    emit("wallet-native", answered(channel.request(CallerKind.NATIVE, "POST", ChannelPolicy.WALLET_EXPORT_PATH, request)));
+    emit("wallet-native-proof", json(() -> {
+      byte[] wire = Base64.getDecoder().decode(agent.last().getJSONObject("payload").getString("bodyBase64"));
+      return new JSONObject(new String(wire, StandardCharsets.UTF_8)).getString("proof");
+    }));
+  }
+
   private static Object headersOf(JSONObject frame) {
     return frame == null ? null : json(() -> frame.getJSONObject("payload").getJSONObject("headers"));
   }
@@ -155,6 +180,7 @@ public final class NativeHeadersJourney {
 
     emit("null-headers-status", answered(channel.request(CallerKind.NATIVE, "POST", PROPOSALS, body, null)));
     emit("null-headers", headersOf(agent.last()));
+    wallet(channel, policy, agent);
     System.exit(0);
   }
 }

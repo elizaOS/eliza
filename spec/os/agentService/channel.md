@@ -98,6 +98,8 @@ already pending is `IdInUse`; then the caller kind's gate decides, and its
 last, the call's headers decide (next rule). A refused call opens no
 connection. A streamed request matches only a streaming route and a plain one
 only a route that does not stream; that is the gate's rule.
+After checking the launch and call ID, the channel refuses the native Wallet
+export path to the renderer even when its list would otherwise admit it.
 
 ```quint
 pure def launchEpoch(launch: Launch): int = match launch { | Serving(l) => l.epoch | NotServing => 0 }
@@ -107,7 +109,7 @@ pure def refusalOf(s: AgentChannel, kind: CallerKind, id: str, request: Routes::
   val a = Routes::admission(Routes::served(gateOf(kind, s).table), request)
   if (s.launch == NotServing) List(NotReady)
   else if (id == "" or idPending(s, id)) List(IdInUse)
-  else if (a == Routes::RouteRefused) List(RouteRefused)
+  else if (a == Routes::RouteRefused or (kind == Renderer and request.segments.map(segment => segment.text) == List("api", "wallet", "native-export"))) List(RouteRefused)
   else if (a == Routes::TooLarge) List(TooLarge)
   else headerRefusal(headers)
 }

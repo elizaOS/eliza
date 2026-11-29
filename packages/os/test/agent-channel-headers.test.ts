@@ -60,4 +60,13 @@ describe.skipIf(skipped !== null)(`Only the device headers and client id the run
     expect(steps.get("refused-stream-outcome")).toBe("ROUTE_REFUSED");
     expect(steps.get("refused-frames-sent")).toBe(0);
   });
+
+  it('carries a Wallet export proof only to the native caller\'s socket (spec/os/agentService/channel.md, "A call is refused before any I/O unless the agent is serving, its id is free and its list admits it")', () => {
+    expect(Object.fromEntries([...steps].filter(([step]) => step.startsWith("wallet-")))).toEqual({
+      "wallet-renderer": "ROUTE_REFUSED",
+      "wallet-renderer-frames": 0,
+      "wallet-native": 201,
+      "wallet-native-proof": "bfafb550430aac97032382144252743cad00b51a38d76bad79ad1aea8eeb8cbb",
+    });
+  });
 });

@@ -14,6 +14,8 @@ import java.util.regex.Pattern;
 public final class ChannelPolicy {
   public static final int FEED_LIMIT = 2;
   public static final int HEADER_COUNT_LIMIT = 16, HEADER_BYTES_LIMIT = 8192;
+  static final String WALLET_EXPORT_PATH = "/api/wallet/native-export";
+  private static final List<String> WALLET_EXPORT_SEGMENTS = List.of(WALLET_EXPORT_PATH.substring(1).split("/"));
   private static final Pattern HEADER_NAME = Pattern.compile("^[A-Za-z0-9-]+$");
   private static final Pattern DEVICE_HEADER = Pattern.compile("^x-eliza-device-(?:[a-z0-9]+-)*([a-z0-9]+)$");
   private static final Pattern PRINTABLE = Pattern.compile("^[\\x20-\\x7e]*$");
@@ -111,11 +113,16 @@ public final class ChannelPolicy {
     RouteGate.Admission admission = gate(kind).admit(request);
     FailCode refusal = !serving ? FailCode.NOT_READY
       : idTaken(id) ? FailCode.ID_IN_USE
-      : admission.verdict() == RouteGate.Verdict.ROUTE_REFUSED ? FailCode.ROUTE_REFUSED
+      : admission.verdict() == RouteGate.Verdict.ROUTE_REFUSED || (kind == CallerKind.RENDERER && walletExport(request)) ? FailCode.ROUTE_REFUSED
       : admission.verdict() == RouteGate.Verdict.TOO_LARGE ? FailCode.TOO_LARGE
       : headerRefusal(headers);
     if (refusal != null) return emit(List.of(new Refused(id, refusal)));
     return admitEntry(id, owner, request.delivery() == RouteGate.Delivery.STREAMED ? Mode.STREAM : Mode.PLAIN);
+  }
+
+  private static boolean walletExport(RouteGate.Request request) {
+    return request.segments().size() == WALLET_EXPORT_SEGMENTS.size()
+      && request.segments().stream().map(RouteGate.Segment::text).toList().equals(WALLET_EXPORT_SEGMENTS);
   }
 
   public static List<Header> headers(Map<String, ?> raw) {
