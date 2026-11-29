@@ -1,0 +1,13 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { stripAugmentationForPersistence } from "../src/utils/message-text.vibe"
+
+type Msg = Parameters<typeof stripAugmentationForPersistence>[0]
+
+it('Persistence strips the document envelope from currentMessageText user text', () => {
+  const envelope = "Answer the user request using the contextual documents\n<user_request>hello there</user_request>"
+  const before = { content: { currentMessageText: envelope } } as unknown as Msg
+  const after = stripAugmentationForPersistence(before)
+  const stored = (after.content as { currentMessageText?: string }).currentMessageText
+  assert.strictEqual(stored, "hello there")
+})

@@ -66,23 +66,26 @@ export function stripAugmentationForPersistence<
     }
     message = { ...message, content }
   }
-  const rendered = (content as { text?: unknown }).text
-  if (
-    typeof rendered !== "string"
-    || (!hasDocumentAugmentationEnvelope(rendered)
-      && !LANGUAGE_INSTRUCTION_SUFFIX.test(rendered))
-  ) {
-    return message
+  const renderedText = (content as Record<string, unknown>).text
+  const renderedConnector = (content as Record<string, unknown>).currentMessageText
+  let nextContent: Record<string, unknown> | undefined
+  for (const [field, rendered] of [
+    ["text", renderedText],
+    ["currentMessageText", renderedConnector],
+  ] as const) {
+    if (
+      typeof rendered !== "string"
+      || (!hasDocumentAugmentationEnvelope(rendered)
+        && !LANGUAGE_INSTRUCTION_SUFFIX.test(rendered))
+    ) {
+      continue
+    }
+    const clean = extractUserText(rendered)
+    if (clean === rendered) continue
+    nextContent = { ...(nextContent ?? content as Record<string, unknown>), [field]: clean }
   }
-  const clean = extractUserText(rendered)
-  if (clean === rendered) return message
-  return {
-    ...message,
-    content: {
-      ...(content as Record<string, unknown>),
-      text: clean,
-    },
-  } as T
+  if (!nextContent) return message
+  return { ...message, content: nextContent } as T
 }
 
 const USER_REQUEST_BLOCK = /<user_request>\n?([\s\S]*?)\n?<\/user_request>\s*$/
