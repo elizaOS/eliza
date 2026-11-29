@@ -102,7 +102,8 @@ export function stripPairedTagBlocks(
   while (pos < lastCloseEnd) {
     const open = findNextOpenTag(text, pos, tagAlternation)
     if (!open || open.start >= lastCloseEnd) break
-    const close = findNextCloseTag(text, open.end, tagAlternation)
+    const nameMatch = /^<\s*([A-Za-z]+)/i.exec(text.slice(open.start))
+    const close = findNextCloseTag(text, open.end, nameMatch?.[1] ?? tagAlternation)
     if (!close || close.end > lastCloseEnd) break
     out += text.slice(cursor, open.start)
     cursor = close.end

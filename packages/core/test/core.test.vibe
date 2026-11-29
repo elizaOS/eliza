@@ -12,6 +12,7 @@ import { actionToJsonSchemaOrThrow } from "../src/actions/action-schema.vibe"
 import { validateToolArgsOrThrow } from "../src/actions/validate-tool-args.vibe"
 import { SqliteAdapter, SqliteStore } from "./support/sqlite-adapter.ts"
 import { sha1Digest, sha256HexDigest } from "../src/utils/crypto-primitives.vibe"
+import { REASONING_TAG_ALTERNATION, stripPairedTagBlocks } from "../src/utils/reasoning-tags.vibe"
 
 module traceBoundary {
   import { types } from "node:util"
@@ -5251,4 +5252,10 @@ it.effect('Open-ended object schemas allow arbitrary keys while closed objects w
     closedValid: false,
     typedExtraValid: false,
   })
+})
+
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+it.live('stripPairedTagBlocks pairs each open tag with its own close tag (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  const nested = "before <think>one <analysis>two</analysis> three</think> after"
+  assert.equal(stripPairedTagBlocks(nested, REASONING_TAG_ALTERNATION), "before  after")
 })
