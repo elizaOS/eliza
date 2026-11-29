@@ -5,7 +5,7 @@ import {
 } from "../../../../gen/agent__deviceActions__telephony.effect.vibe"
 import { smsComposeTarget, type DeviceOperation } from "@elizaos/agent"
 import type { Grounding, SwappedValue } from "../family.vibe"
-import { dialForms, samePhoneNumber, writesUnreadableNumber, writtenPhoneNumbers } from "./dial-number.vibe"
+import { dialForms, samePhoneNumber, writesOverlongNumber, writesUnreadableNumber, writtenPhoneNumbers } from "./dial-number.vibe"
 import { writesContactName } from "./names.vibe"
 import { emergencyServicesRequest, namesEmergencyService, type PhoneTarget } from "./request.vibe"
 import { spokenPhoneNumbers } from "./spoken-number.vibe"
@@ -170,7 +170,7 @@ function ownPart<T extends Values>(values: T | undefined, owner: ValueOwner): Ow
 
 function contactGrounded(operation: ContactValues, text: string, references: readonly SwappedPhoneReference[]): TargetGrounding {
   const [written, spoken] = ownerTiers(text)
-  const owner: ValueOwner = { numbers: written.length + spoken.length > 0 ? [written, spoken] : undefined, emails: writtenEmailAddresses(text), references, text }
+  const owner: ValueOwner = { numbers: written.length + spoken.length > 0 || writesOverlongNumber(text) ? [written, spoken] : undefined, emails: writtenEmailAddresses(text), references, text }
   if (operation.type === "contact_create") {
     const contact = ownValues(operation.contact, owner)
     return contact.ok ? decided("TargetGrounded", { ...operation, contact: contact.value }) : contact.refused
@@ -242,7 +242,7 @@ function modelText({ verdict, references }: Refused, contactChange: boolean): st
   const nothingRan = contactChange ? "nothing was saved or changed" : "nothing was called or sent"
   switch (verdict) {
     case "EmergencyDial": return "The owner asked for emergency services, and this phone cannot open its keypad. No proposal was created; nothing was called. Tell the owner to dial their local emergency number on the phone's own dialer now."
-    case "NumberUnreadable": return `The owner wrote a phone number this request cannot read as one dial number (mixed or unusual separators). No proposal was created; ${nothingRan}. Ask the owner to type the number again with digits only.`
+    case "NumberUnreadable": return `The owner wrote a phone number this request cannot read as one dial number. No proposal was created; ${nothingRan}. Ask the owner to type the number again with digits only.`
     case "RecipientForm": return `This phone cannot take ${contactChange ? "the contact" : "the recipient"} the owner wrote in this form. No proposal was created; ${nothingRan}.`
     case "ContactNotWritten": return `The current original request does not name this contact. Use only the name the owner wrote in this message. No proposal was created; ${nothingRan}.`
     case "EmailNotWritten": return `The current original request does not contain this email address. Use only an email address the owner wrote in this message. No proposal was created; ${nothingRan}.`
