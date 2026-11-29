@@ -373,9 +373,19 @@ const LONG_FLAG_ALIASES: Readonly<Record<string, Readonly<Record<string, string>
 
 const NESTED_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "fish", "su"])
 
+function longFlagMatches(token: string, flag: string): boolean {
+  const lower = token.toLowerCase()
+  return lower === flag || (lower.length >= 3 && flag.startsWith(lower))
+}
+
 function longFlagAlias(head: string, flag: string): string | undefined {
   const table = Object.hasOwn(LONG_FLAG_ALIASES, head) ? LONG_FLAG_ALIASES[head] : undefined
-  return table && Object.hasOwn(table, flag) ? table[flag] : undefined
+  if (!table) return undefined
+  const letters = new Set<string>()
+  for (const [name, letter] of Object.entries(table)) {
+    if (longFlagMatches(flag, name)) letters.add(letter)
+  }
+  return letters.size === 1 ? [...letters][0] : undefined
 }
 
 function normalizeShortFlag(head: string, letter: string): string {
@@ -561,7 +571,7 @@ function tokensMatchRule(tokens: readonly string[], rule: ForbiddenRule): boolea
     }
   }
   for (const flag of rule.flags) if (!flags.has(flag)) return false
-  for (const flag of rule.longFlags) if (!longFlags.has(flag)) return false
+  for (const flag of rule.longFlags) if (![...longFlags].some((t) => longFlagMatches(t, flag))) return false
   return rule.args.every((arg) =>
     positionals.some((p) => p === arg || (arg.includes("=") && p.startsWith(arg))),
   )
@@ -796,20 +806,21 @@ function gitSubcommand(args: readonly string[]): { readonly sub: string; readonl
 function classifyGit(args: readonly string[]): string | undefined {
   const { sub, rest } = gitSubcommand(args)
   const hasShortFlag = (flag: string) => rest.some((a) => /^-[A-Za-z]+$/.test(a) && a.includes(flag))
-  if (sub === "reset" && rest.includes("--hard")) return "git reset --hard discards uncommitted work"
-  if (sub === "clean" && (hasShortFlag("f") || rest.includes("--force"))) return "git clean removes untracked files"
+  const hasLongFlag = (flag: string) => rest.some((a) => longFlagMatches(a, flag))
+  if (sub === "reset" && hasLongFlag("--hard")) return "git reset --hard discards uncommitted work"
+  if (sub === "clean" && (hasShortFlag("f") || hasLongFlag("--force"))) return "git clean removes untracked files"
   if (sub === "push") {
     const positional = rest.filter((a) => !a.startsWith("-"))
     if (
       hasShortFlag("f") || hasShortFlag("d") ||
-      rest.some((a) => a.startsWith("--force") || a === "--mirror" || a === "--delete" || a === "--prune") ||
+      rest.some((a) => a.startsWith("--force") || longFlagMatches(a, "--force") || longFlagMatches(a, "--mirror") || longFlagMatches(a, "--delete") || longFlagMatches(a, "--prune")) ||
       positional.slice(1).some((ref) => ref.startsWith("+") || ref.startsWith(":"))
     ) {
       return "git push that forces, deletes, or mirrors remote refs rewrites remote history"
     }
   }
-  if (sub === "branch" && (hasShortFlag("D") || (rest.includes("--delete") && rest.includes("--force")))) return "git branch -D deletes an unmerged branch"
-  if (sub === "checkout" && (hasShortFlag("f") || rest.includes("--force") || rest.includes("--") || rest.includes("."))) return "git checkout discards working tree changes"
+  if (sub === "branch" && (hasShortFlag("D") || (hasLongFlag("--delete") && hasLongFlag("--force")))) return "git branch -D deletes an unmerged branch"
+  if (sub === "checkout" && (hasShortFlag("f") || hasLongFlag("--force") || rest.includes("--") || rest.includes("."))) return "git checkout discards working tree changes"
   if (sub === "restore" && !(rest.includes("--staged") && !rest.includes("--worktree"))) return "git restore discards working tree changes"
   if (sub === "stash" && (rest[0] === "drop" || rest[0] === "clear")) return "git stash drop/clear deletes stashed work"
   if (sub === "worktree" && rest[0] === "remove" && (rest.includes("-f") || rest.includes("--force"))) return "git worktree remove --force deletes uncommitted work"
@@ -838,8 +849,8 @@ function classifyTokens(raw: readonly string[], segment: string, dialect: ShellD
     return { destructive: true, reason: `destructive binary '${head}'`, targets: args }
   }
   if (head === "rm") {
-    const hasRecursive = args.some((a) => a === "--recursive" || /^-[a-zA-Z]*[rR][a-zA-Z]*$/.test(a))
-    const hasForce = args.some((a) => a === "--force" || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(a))
+    const hasRecursive = args.some((a) => longFlagMatches(a, "--recursive") || /^-[a-zA-Z]*[rR][a-zA-Z]*$/.test(a))
+    const hasForce = args.some((a) => longFlagMatches(a, "--force") || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(a))
     const targets = args.filter((a) => !a.startsWith("-"))
     if (hasRecursive || (hasForce && targets.length > 0)) {
       return { destructive: true, reason: "recursive or forced file deletion (rm)", targets }

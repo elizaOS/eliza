@@ -848,6 +848,8 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     "rm -rf /",
     "rm -r -f /",
     "rm --recursive --force /",
+    "rm --rec --for /",
+    "rm --r --f /",
     "\"rm\" -rf /",
     "r\\m -fr //",
     "rm -rf /*",
@@ -875,6 +877,7 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     "rm -rf /../",
     "rm -rf /./",
     "chmod -R 777 /",
+    "chmod --rec 777 /",
     "chmod -R 0777 /",
     "chmod -R 777 /..",
     "dd if=/dev/./zero of=/dev/sda",
@@ -889,6 +892,9 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
       assert.equal(classifyDestructiveCommand(command).destructive, true, command)
     }
     for (const command of ["rm${IFS}-rf${IFS}/", "rm$IFS-rf$IFS/", "shred${IFS}/dev/sda"]) {
+      assert.equal(classifyDestructiveCommand(command).destructive, true, command)
+    }
+    for (const command of ["rm --rec --for /tmp/x", "rm --for /tmp/x", "git reset --ha HEAD", "git clean --for", "git push --for origin main"]) {
       assert.equal(classifyDestructiveCommand(command).destructive, true, command)
     }
     for (const command of ["cat", "head -n 1", "wc -l", "sort -u", "grep -i needle", "jq .items", "base64 -d", "gzip -c"]) {
