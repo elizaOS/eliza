@@ -3591,6 +3591,7 @@ export function createWalkthroughEngine({
   let stepIndex = 0;
   let stagnantSteps = 0;
   let unverifiedCompletionRetries = 0;
+  let missingDownloadRetries = 0;
   let commitCompleted = false;
   let pendingHandoff = null;
   let pendingActionContext = null;
@@ -4609,7 +4610,7 @@ export function createWalkthroughEngine({
         goalWantsDownload &&
         !anyHistoryDownload &&
         typeof ports.observeDownload === "function" &&
-        unverifiedCompletionRetries < 1
+        missingDownloadRetries < 2
       ) {
         const obsDl = await ports.observeDownload({}).catch(() => null);
         const downloadCount =
@@ -4628,7 +4629,7 @@ export function createWalkthroughEngine({
               )),
         );
         if (downloadCount === 0 && hasDownloadOrExpandable) {
-          unverifiedCompletionRetries++;
+          missingDownloadRetries++;
           warnings.push(
             "Completion rejected: the goal asks to download a file, but 0 downloads have been recorded yet. Expand the relevant section or click the download link/button before emitting complete.",
           );
@@ -5636,7 +5637,13 @@ export function createWalkthroughEngine({
       return { status: "continue", phase: "verifying", stepIndex, telemetryEvent, state: getState() };
     }
 
-    const command = buildCommandForElement(snapshot, targetElement, action.kind, {
+    const effectiveSubaction =
+      action.kind === "follow" &&
+      !targetElement.targetSelector &&
+      classified.consequenceClass !== "commit"
+        ? "click"
+        : action.kind;
+    const command = buildCommandForElement(snapshot, targetElement, effectiveSubaction, {
       ...(action.kind === "fill" || action.kind === "select"
         ? { text: action.text }
         : {}),

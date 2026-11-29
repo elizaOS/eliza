@@ -4067,5 +4067,97 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     });
     expect(searchCheckCalled).toBe(true);
     expect(searchGuardOut.action).toMatchObject({ kind: "click", ref: "e1" });
+
+    // 10. follow on same-origin non-commit <a> with targetSelector: null falls back to click by nodeId, and missing-requested-download allows 2 retries (expand section -> click download)
+    let executedSubaction = "";
+    let nullSelVisited = false;
+    const nullSelEngine = createWalkthroughEngine({
+      goal: { instruction: "Open the item page and verify details", maxSteps: 6 },
+      transport: {
+        snapshot: async () => ({
+          url: nullSelVisited ? "https://shop.example/item" : "https://shop.example/search",
+          title: nullSelVisited ? "Item" : "Search",
+          domRevision: nullSelVisited ? 2 : 1,
+          text: nullSelVisited ? "Item Price: $10.00" : "Search Results",
+          blockers: [],
+          elements: nullSelVisited
+            ? []
+            : [
+                {
+                  id: "31",
+                  tag: "a",
+                  label: "Computing and Internet",
+                  href: "https://shop.example/item",
+                  targetSelector: null,
+                  consequence: "navigate",
+                },
+              ],
+        }),
+        execute: async (cmd) => {
+          executedSubaction = String(cmd.subaction ?? "");
+          nullSelVisited = true;
+          return { dispatched: true };
+        },
+      },
+      planner: {
+        plan: async () =>
+          nullSelVisited
+            ? { action: { kind: "complete", summary: "Price $10.00", quotes: ["Item Price: $10.00"] } }
+            : { action: { kind: "follow", ref: "e0", reason: "Open product link" } },
+      },
+    });
+    const nullSelRes = await nullSelEngine.run();
+    expect(nullSelRes.status).toBe("completed");
+    expect(executedSubaction).toBe("click");
+
+    // 10b. Two-step missing-download guard: retry #1 expands collapsed policy, retry #2 clicks Download PDF!
+    let policyExpanded = false;
+    let twoStepDlCount = 0;
+    let twoStepTurn = 0;
+    const twoStepDlEngine = createWalkthroughEngine({
+      goal: { instruction: "Download the Auto Policy Declarations PDF", maxSteps: 8 },
+      transport: {
+        snapshot: async () => ({
+          url: "https://ins.example/policies",
+          title: "Policies",
+          domRevision: (policyExpanded ? 2 : 1) + twoStepDlCount,
+          text: twoStepDlCount > 0 ? "Auto Policy PDF Downloaded" : "Auto Policy Overview",
+          blockers: [],
+          elements: policyExpanded
+            ? [{ id: "1", tag: "button", label: "Download Auto Policy Declarations PDF", targetSelector: "#dl-auto", consequence: "navigate" }]
+            : [{ id: "0", tag: "summary", label: "Auto Policy", expanded: false, targetSelector: "#sum-auto", consequence: "observe" }],
+        }),
+        execute: async (cmd) => {
+          if (cmd.expectedSelector === "#sum-auto") {
+            policyExpanded = true;
+            return { dispatched: true };
+          }
+          twoStepDlCount++;
+          return { dispatched: true, downloaded: true };
+        },
+      },
+      planner: {
+        plan: async () => {
+          twoStepTurn++;
+          if (twoStepTurn === 1 || twoStepTurn === 3) {
+            return { action: { kind: "complete", summary: "Early complete", quotes: ["Auto Policy Overview"] } };
+          }
+          if (twoStepTurn === 2) {
+            return { action: { kind: "click", ref: "e0", reason: "Expand Auto Policy" } };
+          }
+          if (twoStepTurn === 4) {
+            return { action: { kind: "click", ref: "e0", reason: "Download PDF" } };
+          }
+          return { action: { kind: "complete", summary: "Downloaded PDF", quotes: ["Auto Policy PDF Downloaded"] } };
+        },
+      },
+      ports: {
+        observeDownload: async () => ({ ok: true, count: twoStepDlCount }),
+      },
+    });
+    const twoStepDlRes = await twoStepDlEngine.run();
+    expect(twoStepDlRes.status).toBe("completed");
+    expect(policyExpanded).toBe(true);
+    expect(twoStepDlCount).toBe(1);
   });
 });
