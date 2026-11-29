@@ -337,6 +337,7 @@ it.effect(`Ask when I am free and get openings from my real calendar (spec/calen
     row("holiday-inclusive", "2030-03-08T00:00:00.000Z", "2030-03-08T23:59:59.999Z", { isAllDay: true }),
     row("retreat-inclusive", "2030-03-11T00:00:00.000Z", "2030-03-12T23:59:59.000Z", { isAllDay: true }),
     row("point-day", "2030-03-14T00:00:00.000Z", "2030-03-14T00:00:00.000Z", { isAllDay: true }),
+    row("local-midnight", "2030-03-15T08:00:00.000Z", "2030-03-16T08:00:00.000Z", { isAllDay: true }),
   ]) google.events.set(event.id, event)
   const zone = "America/Los_Angeles"
   const asked = (text: string, parameters: Record<string, unknown>) => runCalendarAction(host, { by: "owner-entity", conversation: "room:owner", id: text, text }, { timeZone: zone, ...parameters })
@@ -369,16 +370,22 @@ it.effect(`Ask when I am free and get openings from my real calendar (spec/calen
   const retreatSecondDay = try asked("Is Tuesday morning free?", { subaction: "check_availability", timeMin: "2030-03-12T09:00:00-07:00", timeMax: "2030-03-12T10:00:00-07:00" })
   const retreatNextDay = try asked("Is Wednesday morning free?", { subaction: "check_availability", timeMin: "2030-03-13T09:00:00-07:00", timeMax: "2030-03-13T10:00:00-07:00" })
   const pointDayFree = try asked("Is Thursday morning free?", { subaction: "check_availability", timeMin: "2030-03-14T09:00:00-07:00", timeMax: "2030-03-14T10:00:00-07:00" })
+  const localMidnightBusy = try asked("Is Friday morning next week free?", { subaction: "check_availability", timeMin: "2030-03-15T09:00:00-07:00", timeMax: "2030-03-15T10:00:00-07:00" })
+  const localMidnightNextFree = try asked("Is Saturday morning next week free?", { subaction: "check_availability", timeMin: "2030-03-16T09:00:00-07:00", timeMax: "2030-03-16T10:00:00-07:00" })
   assert.deepStrictEqual([
     [at(fridayInclusive.data, "isFree"), at(fridayInclusive.data, "conflicts")],
     [at(retreatSecondDay.data, "isFree"), at(retreatSecondDay.data, "conflicts")],
     [at(retreatNextDay.data, "isFree"), at(retreatNextDay.data, "conflicts")],
     [at(pointDayFree.data, "isFree"), at(pointDayFree.data, "conflicts")],
+    [at(localMidnightBusy.data, "isFree"), at(localMidnightBusy.data, "conflicts")],
+    [at(localMidnightNextFree.data, "isFree"), at(localMidnightNextFree.data, "conflicts")],
   ], [
     [false, [{ startAt: "2030-03-08T08:00:00.000Z", endAt: "2030-03-09T08:00:00.000Z" }]],
     [false, [{ startAt: "2030-03-11T07:00:00.000Z", endAt: "2030-03-13T07:00:00.000Z" }]],
     [true, []],
     [false, [{ startAt: "2030-03-14T07:00:00.000Z", endAt: "2030-03-15T07:00:00.000Z" }]],
+    [false, [{ startAt: "2030-03-15T07:00:00.000Z", endAt: "2030-03-16T07:00:00.000Z" }]],
+    [true, []],
   ])
   const described = (name: string) => calendarAction.parameters?.find((parameter) => parameter.name === name)?.description ?? ""
   assert.deepStrictEqual([

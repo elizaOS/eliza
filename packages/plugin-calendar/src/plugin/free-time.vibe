@@ -35,10 +35,7 @@ function occupied(event: CalendarEvent, timeZone: string): TimeWindow | undefine
   const last = civilDate(event.endAt)
   if (first === undefined || last === undefined) return undefined
   const begin = startOfCivilDay(first, timeZone)
-  const sameDay = last.year === first.year && last.month === first.month && last.day === first.day
-  const exclusiveEnd = end <= start || sameDay
-    ? addDaysToLocalDate(first, 1)
-    : ((end % dayMs) + dayMs) % dayMs === 0 ? last : addDaysToLocalDate(last, 1)
+  const exclusiveEnd = end > start && (end - start) % dayMs === 0 ? last : addDaysToLocalDate(last, 1)
   const finish = startOfCivilDay(exclusiveEnd, timeZone)
   return begin === undefined || finish === undefined ? undefined : { begin, finish }
 }
