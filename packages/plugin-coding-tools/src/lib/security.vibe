@@ -383,7 +383,18 @@ function longFlagNameMatches(token: string, flag: string): boolean {
 }
 
 function isSplitStringFlag(token: string): boolean {
-  return token === "-S" || longFlagNameMatches(token, "--split-string")
+  return token === "-S" || /^-[A-Za-z0]*S$/.test(token) || longFlagNameMatches(token, "--split-string")
+}
+
+function envOptionConsumesValue(token: string): boolean {
+  if (token.startsWith("--")) {
+    if (token.includes("=")) return false
+    return longFlagMatches(token, "--unset") || longFlagMatches(token, "--chdir")
+  }
+  const cluster = token.slice(1)
+  if (!/^[A-Za-z0]+$/.test(cluster)) return false
+  const last = cluster[cluster.length - 1]
+  return last === "u" || last === "C"
 }
 
 function longFlagAlias(head: string, flag: string): string | undefined {
@@ -777,7 +788,6 @@ function commandBaseName(token: string): string {
 }
 
 function envSplitStringIndex(tokens: readonly string[], envIndex: number): number {
-  const valueFlags = WRAPPER_VALUE_FLAGS.env
   let idx = envIndex + 1
   while (idx < tokens.length) {
     const token = tokens[idx]
@@ -787,8 +797,8 @@ function envSplitStringIndex(tokens: readonly string[], envIndex: number): numbe
       idx += 1
       continue
     }
-    if (!token.startsWith("-")) return -1
-    idx += valueFlags.has(token) ? 2 : 1
+    if (!token.startsWith("-") || token === "-") return -1
+    idx += envOptionConsumesValue(token) ? 2 : 1
   }
   return -1
 }
@@ -816,7 +826,7 @@ function unwrapCommand(tokens: readonly string[]): { readonly ok: true; readonly
         continue
       }
       if (!token.startsWith("-") || token === "-") break
-      idx += valueFlags.has(token) ? 2 : 1
+      idx += (wrapper === "env" ? envOptionConsumesValue(token) : valueFlags.has(token)) ? 2 : 1
     }
     idx += WRAPPER_POSITIONALS[wrapper] ?? 0
   }

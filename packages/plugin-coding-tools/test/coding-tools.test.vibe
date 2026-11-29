@@ -871,6 +871,11 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     "env --split 'rm -rf /'",
     "env --sp='rm -rf /'",
     "env sh -c 'rm -rf /' --sp",
+    "env -iu X -S 'rm -rf /'",
+    "env --uns X -S 'rm -rf /'",
+    "env --ch /tmp -S 'rm -rf /'",
+    "env FOO=1 -S 'rm -rf /'",
+    "env -iS 'rm -rf /'",
     "env rm -rf / --sp",
     "r\\\nm -rf /",
     "eval rm -rf /",
@@ -886,7 +891,7 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     "chmod -R 777 /..",
     "dd if=/dev/./zero of=/dev/sda",
   ]
-  const allowedForms = ["ls /", "echo \"rm -rf /\"", "echo \"rm${IFS}-rf${IFS}/\"", "rm -rf ./build", "rm -rf ../build", "rm -rf a/../build", "git status", "grep -r shutdown src", "env echo --sp"]
+  const allowedForms = ["ls /", "echo \"rm -rf /\"", "echo \"rm${IFS}-rf${IFS}/\"", "rm -rf ./build", "rm -rf ../build", "rm -rf a/../build", "git status", "grep -r shutdown src", "env echo --sp", "env -iu X echo hi"]
   try check(() => {
     for (const command of forbiddenForms) assert.notEqual(isForbiddenCommand(command), undefined, command)
     for (const command of allowedForms) assert.equal(isForbiddenCommand(command), undefined, command)
@@ -898,7 +903,7 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     for (const command of ["rm${IFS}-rf${IFS}/", "rm$IFS-rf$IFS/", "shred${IFS}/dev/sda"]) {
       assert.equal(classifyDestructiveCommand(command).destructive, true, command)
     }
-    for (const command of ["rm --rec --for /tmp/x", "rm --for /tmp/x", "git reset --ha HEAD", "git clean --for", "git push --for origin main", "git restore --staged --work file.txt", "git worktree remove --for ../wt", "env --split 'rm -rf /'"]) {
+    for (const command of ["rm --rec --for /tmp/x", "rm --for /tmp/x", "git reset --ha HEAD", "git clean --for", "git push --for origin main", "git restore --staged --work file.txt", "git worktree remove --for ../wt", "env --split 'rm -rf /'", "env -iu X -S 'git reset --hard'", "env --uns X -S 'git reset --hard'"]) {
       assert.equal(classifyDestructiveCommand(command).destructive, true, command)
     }
     assert.equal(classifyDestructiveCommand("git restore --staged file.txt").destructive, false)
