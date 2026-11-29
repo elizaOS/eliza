@@ -93,3 +93,15 @@ it.live(`A segment is recognised once with its speech end, audio outside it neve
     fifth: [429, "LIVE_ASR_SESSIONS_FULL"],
   }))
 }, 120_000)
+
+it.live(`A frame whose declared samples disagree with its PCM bytes is refused 400 and changes no session (${rule})`, effect () => {
+  const heard: Uint8Array[] = []
+  const plugin = recognizerPlugin(async () => {}, heard)
+  const agent = try startInProcess({ launch: { load: [plugin.name] }, bundled: new Map<string, AgentPlugin>([[plugin.name, plugin]]) })
+  const mismatch = try post(agent, { sessionId: "s-mismatch", frames: [{ pcm16: Base64.encode(new Uint8Array(200)), sampleRate: 16_000, channels: 1, samples: 160, timestamp: 0 }] })
+  const after = try post(agent, { sessionId: "s-mismatch", frames: [] })
+  try Effect.try(() => assert.deepStrictEqual(
+    [mismatch.status, (mismatch.body as { error?: string }).error, after.status, (after.body as { framesReceived?: number }).framesReceived],
+    [400, "expected 100 samples; got 160 samples", 200, 0],
+  ))
+}, 120_000)
