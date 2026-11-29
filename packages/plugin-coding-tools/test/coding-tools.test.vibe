@@ -876,6 +876,12 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     "env --ch /tmp -S 'rm -rf /'",
     "env FOO=1 -S 'rm -rf /'",
     "env -iS 'rm -rf /'",
+    "env -uLC -S 'rm -rf /'",
+    "env -uXu -S 'rm -rf /'",
+    "env -iuLC -S 'rm -rf /'",
+    "env -uLC rm -rf /",
+    "env -iu X rm -rf /",
+    "env --uns X rm -rf /",
     "env rm -rf / --sp",
     "r\\\nm -rf /",
     "eval rm -rf /",
@@ -903,7 +909,7 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     for (const command of ["rm${IFS}-rf${IFS}/", "rm$IFS-rf$IFS/", "shred${IFS}/dev/sda"]) {
       assert.equal(classifyDestructiveCommand(command).destructive, true, command)
     }
-    for (const command of ["rm --rec --for /tmp/x", "rm --for /tmp/x", "git reset --ha HEAD", "git clean --for", "git push --for origin main", "git restore --staged --work file.txt", "git worktree remove --for ../wt", "env --split 'rm -rf /'", "env -iu X -S 'git reset --hard'", "env --uns X -S 'git reset --hard'"]) {
+    for (const command of ["rm --rec --for /tmp/x", "rm --for /tmp/x", "git reset --ha HEAD", "git clean --for", "git push --for origin main", "git restore --staged --work file.txt", "git worktree remove --for ../wt", "env --split 'rm -rf /'", "env -iu X -S 'git reset --hard'", "env --uns X -S 'git reset --hard'", "env -uLC -S 'git reset --hard'"]) {
       assert.equal(classifyDestructiveCommand(command).destructive, true, command)
     }
     assert.equal(classifyDestructiveCommand("git restore --staged file.txt").destructive, false)

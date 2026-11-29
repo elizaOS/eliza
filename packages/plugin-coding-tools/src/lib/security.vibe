@@ -393,8 +393,8 @@ function envOptionConsumesValue(token: string): boolean {
   }
   const cluster = token.slice(1)
   if (!/^[A-Za-z0]+$/.test(cluster)) return false
-  const last = cluster[cluster.length - 1]
-  return last === "u" || last === "C"
+  const firstValue = cluster.search(/[uC]/)
+  return firstValue !== -1 && firstValue === cluster.length - 1
 }
 
 function longFlagAlias(head: string, flag: string): string | undefined {
