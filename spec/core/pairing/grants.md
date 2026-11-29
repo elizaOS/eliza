@@ -1,6 +1,6 @@
 # Canonical pairing grant identities
 
-Allowlist grants written and read back by `services/pairing.ts`. The candidate key is the deterministic UUID of the JSON tuple `["allowlist", agentId, channel, senderId]`; hashing, timestamp conversion and database conformance are boundaries the shell supplies.
+Allowlist grants written and read back by `packages/core/src/services/pairing.vibe`. The candidate key is the deterministic UUID of the JSON tuple `["allowlist", agentId, channel, senderId]`; hashing, timestamp conversion and database conformance are boundaries the shell supplies.
 
 ## Story: Receive the actual stored grant identity
 
