@@ -26,8 +26,9 @@ const recipientRefusalCodes = new Set([136, 150, 349])
 export function xDmRefusal(issue: unknown): "XDmExplicitPermanentRefusal" | "XDmExplicitTransientRefusal" | "XDmOutcomeUnknown" {
   if (!(issue instanceof ApiResponseError) || issue.code < 400 || issue.code >= 500) return "XDmOutcomeUnknown"
   if ([401, 402, 408, 429].includes(issue.code)) return "XDmExplicitTransientRefusal"
-  const entries = issue.data.errors ?? []
-  const texts = [issue.data.type, issue.data.title, issue.data.detail, ...entries.flatMap(entry => "code" in entry ? [entry.message] : [entry.type, entry.title, entry.detail])].filter(text => typeof text === "string")
+  const data = typeof issue.data === "object" && issue.data !== null ? issue.data : {}
+  const entries = Array.isArray(data.errors) ? data.errors : []
+  const texts = [data.type, data.title, data.detail, ...entries.flatMap(entry => "code" in entry ? [entry.message] : [entry.type, entry.title, entry.detail])].filter(text => typeof text === "string")
   if (texts.some(text => appRefusal.test(text))) return "XDmExplicitTransientRefusal"
   if (issue.code !== 403) return "XDmExplicitPermanentRefusal"
   return entries.some(entry => "code" in entry && recipientRefusalCodes.has(entry.code)) || texts.some(text => recipientRefusal.test(text)) ? "XDmExplicitPermanentRefusal" : "XDmExplicitTransientRefusal"

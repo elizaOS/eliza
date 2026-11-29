@@ -37,7 +37,8 @@ describe("Send one X direct message without replaying text the provider may have
       xDmRefusal(refusal(403)),
       xDmRefusal(refusal(403, { title: "Client Forbidden", detail: "You must use keys and tokens from a developer App attached to a Project.", type: "https://api.twitter.com/2/problems/client-forbidden" })),
       xDmRefusal(refusal(403, { errors: [{ code: 349, message: "usage-capped" }] })),
-    ], ["XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal"])
+      xDmRefusal(refusal(403, "<html>Forbidden</html>" as unknown as Parameters<typeof refusal>[1])),
+    ], ["XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal", "XDmExplicitTransientRefusal"])
   })
 
   it("A failure without a provider answer keeps the no-replay barrier (spec/x/index.md, \"The X direct-message journal retries only a confirmed transient refusal before any part was accepted\")", () => {
