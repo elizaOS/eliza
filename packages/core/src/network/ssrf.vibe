@@ -51,9 +51,47 @@ export function normalizeHostLike(hostname: string): string {
   return normalized
 }
 
+function isIpv6LoopbackHextets(hextets: readonly number[]): boolean {
+  return hextets[0] === 0 && hextets[1] === 0 && hextets[2] === 0 && hextets[3] === 0
+    && hextets[4] === 0 && hextets[5] === 0 && hextets[6] === 0 && hextets[7] === 1
+}
+
+function countZeroHextets(segment: string): number | null {
+  if (!segment) return 0
+  const parts = segment.split(":")
+  for (const part of parts) {
+    if (!/^0{1,4}$/.test(part)) return null
+  }
+  return parts.length
+}
+
+function extractMappedIpv4Tail(normalized: string): string | null {
+  const match = /^([0:]*:)ffff:(.+)$/i.exec(normalized)
+  if (!match?.[1] || !match[2]) return null
+  const prefix = match[1]
+  if (prefix === "::") return match[2]
+  if (prefix.endsWith("::")) {
+    const before = prefix.slice(0, -2)
+    if (before.includes("::")) return null
+    const zeros = countZeroHextets(before)
+    return zeros !== null && zeros >= 1 && zeros <= 4 ? match[2] : null
+  }
+  const halves = prefix.slice(0, -1).split("::")
+  if (halves.length > 2) return null
+  const head = countZeroHextets(halves[0] ?? "")
+  if (head === null) return null
+  if (halves.length === 1) return head === 5 ? match[2] : null
+  const tail = countZeroHextets(halves[1] ?? "")
+  return tail !== null && head + tail <= 4 ? match[2] : null
+}
+
 export function isLoopbackHost(hostname: string): boolean {
   const normalized = normalizeIpForPolicy(hostname)
   if (normalized === "localhost" || normalized === "::1") return true
+  if (normalized.includes(":")) {
+    const hextets = parseIpv6Hextets(normalized)
+    if (hextets && isIpv6LoopbackHextets(hextets)) return true
+  }
 
   const mapped = normalized.startsWith("::ffff:")
     ? parseIpv4FromMappedIpv6(normalized.slice("::ffff:".length))
@@ -64,9 +102,8 @@ export function isLoopbackHost(hostname: string): boolean {
 
 export function normalizeIpForPolicy(address: string): string {
   const normalized = normalizeHostLike(address).split("%")[0]
-  const mappedMatch = /^(?:::ffff:|(?:0{1,4}:){5}ffff:)(.+)$/i.exec(normalized)
-  if (!mappedMatch?.[1]) return normalized
-  const rawMapped = mappedMatch[1]
+  const rawMapped = extractMappedIpv4Tail(normalized)
+  if (!rawMapped) return normalized
   const mapped = rawMapped.includes(".")
     ? (parseIpv4Loose(rawMapped) ?? parseIpv4(rawMapped))
     : parseIpv4FromMappedIpv6(rawMapped)
