@@ -1,6 +1,6 @@
 # Pairing admission across senders
 
-Admission of pending pairing requests in `services/pairing.ts`. One runtime serializes the read/check/write sequence across its requests, and the pending limit applies to each channel independently. External writers are an adapter concurrency boundary; metadata is an optional detached string-key/value object, and JavaScript property order and Date/UUID codecs are conformance boundaries.
+Admission of pending pairing requests in `packages/core/src/services/pairing.vibe`. One runtime serializes the read/check/write sequence across its requests, and the pending limit applies to each channel independently. External writers are an adapter concurrency boundary; metadata is an optional detached string-key/value object, and JavaScript property order and Date/UUID codecs are conformance boundaries.
 
 ## Story: Admit pending pairing requests without evicting existing senders
 
