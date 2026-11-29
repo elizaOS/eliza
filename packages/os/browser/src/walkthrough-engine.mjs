@@ -62,7 +62,24 @@ const TWO_LABEL_SUFFIXES = new Set([
   "com.cn",
   "co.kr",
   "com.tw",
+  "workers.dev",
+  "pages.dev",
+  "github.io",
+  "gitlab.io",
+  "vercel.app",
+  "netlify.app",
+  "appspot.com",
+  "herokuapp.com",
+  "cloudfront.net",
+  "azurewebsites.net",
+  "firebaseapp.com",
+  "web.app",
+  "fly.dev",
+  "onrender.com",
+  "railway.app",
+  "amazonaws.com",
 ]);
+const THREE_LABEL_SUFFIXES = new Set(["s3.amazonaws.com"]);
 
 const SECRET_QUERY_KEY =
   /^(?:token|access_token|id_token|refresh_token|api_key|apikey|key|secret|password|passwd|pwd|pass|code|otp|auth|session|sid|ssn|cvv|cvc|pin)$/i;
@@ -109,9 +126,15 @@ export function redactSensitiveText(input, extraSecrets = []) {
     "[redacted-secret]",
   );
   // Mixed-character credential token immediately following "password " / "passcode "
-  // (e.g. "the password SamplePass-99!"), without touching plain English words like "field" or "empty".
+  // (quoted or unquoted, e.g. `password "SamplePass-99!"` or `the password SamplePass-99!`),
+  // without touching plain English words like "field" or "empty".
   out = out.replace(
-    /(?<=\b(?:password|passcode)\s+(?:is\s+)?)(?=[A-Za-z0-9!@#$%^&*_.-]*\d)(?=[A-Za-z0-9!@#$%^&*_.-]*[A-Za-z!@#$%^&*_-])[A-Za-z0-9!@#$%^&*_.-]{6,}/gi,
+    /(?<=\b(?:password|passcode)\s+(?:is\s+)?)(?:"(?=[A-Za-z0-9!@#$%^&*_.-]*\d)(?=[A-Za-z0-9!@#$%^&*_.-]*[A-Za-z!@#$%^&*_-])[^"\s]{6,}"|'(?=[A-Za-z0-9!@#$%^&*_.-]*\d)(?=[A-Za-z0-9!@#$%^&*_.-]*[A-Za-z!@#$%^&*_-])[^'\s]{6,}'|(?=[A-Za-z0-9!@#$%^&*_.-]*\d)(?=[A-Za-z0-9!@#$%^&*_.-]*[A-Za-z!@#$%^&*_-])[A-Za-z0-9!@#$%^&*_.-]{6,})/gi,
+    "[redacted-secret]",
+  );
+  // Space-separated OTP / PIN / verification code / CVV values (quoted or unquoted)
+  out = out.replace(
+    /(?<=\b(?:otp|pin|passcode|verification\s+code|one[- ]time\s+code|security\s+code|cvv2?|cvc2?)\s+(?:is\s+)?)(?:"(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{3,12}"|'(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{3,12}'|(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{3,12}\b)/gi,
     "[redacted-secret]",
   );
   // US SSN format NNN-NN-NNNN
@@ -179,6 +202,11 @@ const registrableSiteOf = (host) => {
   if (!clean || /^[\d.]+$/.test(clean) || clean.includes(":")) return null;
   const labels = clean.split(".").filter(Boolean);
   if (labels.length < 2) return null;
+  if (labels.length >= 3) {
+    const lastThree = labels.slice(-3).join(".");
+    if (THREE_LABEL_SUFFIXES.has(lastThree))
+      return labels.length >= 4 ? labels.slice(-4).join(".") : null;
+  }
   const lastTwo = labels.slice(-2).join(".");
   if (TWO_LABEL_SUFFIXES.has(lastTwo))
     return labels.length >= 3 ? labels.slice(-3).join(".") : null;
@@ -2517,6 +2545,10 @@ export function createClefWalkthroughPlanner({
       const blockers = Array.isArray(obs.blockers) ? obs.blockers : [];
       const darkPatterns = Array.isArray(obs.darkPatterns) ? obs.darkPatterns : [];
       const history = Array.isArray(input?.history) ? input.history : [];
+      if ((input?.stepIndex ?? 0) === 0 && history.length === 0) {
+        selectedByUrl.clear();
+        attemptsByUrlAction.clear();
+      }
       const lastStep = history.at(-1) ?? null;
 
       const darkPatternByRef = new Map();
@@ -2708,16 +2740,27 @@ export function createClefWalkthroughPlanner({
           c.role === "textbox" ||
           c.role === "searchbox";
         if (isTextInput) {
+          const isReadOnlyDateInput =
+            c.readOnly === true &&
+            c.tag === "input" &&
+            (String(c.type ?? "").toLowerCase() === "date" ||
+              /\b(?:dd\/mm\/yyyy|mm\/dd\/yyyy|yyyy-mm-dd|date|calendar)\b/i.test(
+                String(c.label ?? ""),
+              ));
+          if (c.readOnly === true && !isReadOnlyDateInput) {
+            continue;
+          }
           // Rule (b): omit already-filled inputs just filled on this page, refused, or attempted >= 2x
           if (
             (c.hasInput === true && recentlyFilledLabels.has(c.label)) ||
-            isRefusedOnCurrentPage("fill", c) ||
-            isOverAttempted("fill", c)
+            isRefusedOnCurrentPage(isReadOnlyDateInput ? "select" : "fill", c) ||
+            isOverAttempted(isReadOnlyDateInput ? "select" : "fill", c)
           ) {
             continue;
           }
           const isDateInput =
-            c.tag === "input" && String(c.type ?? "").toLowerCase() === "date";
+            isReadOnlyDateInput ||
+            (c.tag === "input" && String(c.type ?? "").toLowerCase() === "date");
           if (isDateInput && c.hasInput === true && isoDateValues.length === 0) {
             continue;
           }
@@ -2727,7 +2770,12 @@ export function createClefWalkthroughPlanner({
             nextActionCriteria[key] = c.hasInput
               ? `CHANGE DATE input[date] "${c.label || "date"}" (default date — update to goal's requested date)${c.group ? ` [${c.group}]` : ""}`
               : `SET DATE input[date] "${c.label || "date"}" (empty — enter goal's requested date)${c.group ? ` [${c.group}]` : ""}`;
-            actionMap.set(key, { kind: "fill", control: c, isDateInput: true });
+            actionMap.set(key, {
+              kind: "fill",
+              control: c,
+              isDateInput: true,
+              useSelectMode: isReadOnlyDateInput,
+            });
             if (questionCount < 61) {
               const valCriteria = {};
               isoDateValues.slice(0, 16).forEach((v, i) => {
@@ -2987,11 +3035,17 @@ export function createClefWalkthroughPlanner({
             continue;
           }
           const ctrlIsDate =
-            ctrl.tag === "input" &&
-            String(ctrl.type ?? "").toLowerCase() === "date";
+            ctrl.readOnly === true ||
+            (ctrl.tag === "input" &&
+              String(ctrl.type ?? "").toLowerCase() === "date");
           const picked = resolveFillValue(ref, ctrlIsDate);
           if (!picked || picked.confidence < SELECT_ENFORCE_CONFIDENCE) continue;
-          out.push({ control: ctrl, value: picked.value, confidence: picked.confidence });
+          out.push({
+            control: ctrl,
+            value: picked.value,
+            confidence: picked.confidence,
+            useSelectMode: ctrl.readOnly === true,
+          });
         }
         return out.sort((a, b) => b.confidence - a.confidence);
       };
@@ -3198,9 +3252,11 @@ export function createClefWalkthroughPlanner({
           const pendingSelects = getConfidentDifferingSelects();
           const pendingFields = [
             ...pendingFills.map((f) => ({
-              kind: "fill",
+              kind: f.useSelectMode ? "select" : "fill",
               control: f.control,
-              entry: { ref: f.control.ref, value: f.value },
+              entry: f.useSelectMode
+                ? { ref: f.control.ref, value: f.value, mode: "select" }
+                : { ref: f.control.ref, value: f.value },
             })),
             ...pendingSelects.map((s) => ({
               kind: "select",
@@ -3321,14 +3377,20 @@ export function createClefWalkthroughPlanner({
           };
         }
         // Check if multiple benign inputs or confident differing selects can batch via fill_fields!
-        const batch = [{ ref: mapped.control.ref, value: primary.value }];
-        recordAttempt("fill", mapped.control);
+        const primarySelectMode = mapped.useSelectMode === true || mapped.control.readOnly === true;
+        const batch = [
+          primarySelectMode
+            ? { ref: mapped.control.ref, value: primary.value, mode: "select" }
+            : { ref: mapped.control.ref, value: primary.value },
+        ];
+        recordAttempt(primarySelectMode ? "select" : "fill", mapped.control);
         for (const [ref] of fillMeta) {
           if (ref === mapped.control.ref || batch.length >= 12) continue;
           const ctrl = controls.find((c) => c.ref === ref);
           const ctrlIsDate =
-            ctrl?.tag === "input" &&
-            String(ctrl.type ?? "").toLowerCase() === "date";
+            ctrl?.readOnly === true ||
+            (ctrl?.tag === "input" &&
+              String(ctrl.type ?? "").toLowerCase() === "date");
           if (
             !ctrl ||
             (ctrl.hasInput === true && !(ctrlIsDate && isoDateValues.length > 0) && !isUpdateGoal) ||
@@ -3339,8 +3401,13 @@ export function createClefWalkthroughPlanner({
           }
           const other = resolveFillValue(ref, ctrlIsDate);
           if (other && other.confidence >= batchFillConfidence) {
-            batch.push({ ref, value: other.value });
-            recordAttempt("fill", ctrl);
+            const otherSelectMode = ctrl.readOnly === true;
+            batch.push(
+              otherSelectMode
+                ? { ref, value: other.value, mode: "select" }
+                : { ref, value: other.value },
+            );
+            recordAttempt(otherSelectMode ? "select" : "fill", ctrl);
           }
         }
         for (const sel of getConfidentDifferingSelects()) {
@@ -3365,10 +3432,10 @@ export function createClefWalkthroughPlanner({
         }
         return {
           action: {
-            kind: "fill",
+            kind: primarySelectMode ? "select" : "fill",
             ref: mapped.control.ref,
             text: primary.value,
-            reason: `Clef filled "${mapped.control.label || mapped.control.ref}"`,
+            reason: `Clef ${primarySelectMode ? "selected" : "filled"} "${mapped.control.label || mapped.control.ref}"`,
           },
           latencyMs,
           tokenUsage: usage,
@@ -3592,6 +3659,7 @@ export function createWalkthroughEngine({
     ...(Array.isArray(vgConfig.redactSecrets) ? vgConfig.redactSecrets : []),
   ];
   const redact = (value) => redactSensitiveText(value, redactSecrets);
+  const redactObj = (value) => redactDeep(value, redactSecrets);
   const goalCaption = redact(
     vgConfig.goalSummary || goal.instruction,
   ).slice(0, 140);
@@ -3859,9 +3927,9 @@ export function createWalkthroughEngine({
         history.push({
           stepIndex,
           action: actionKind,
-          target: redactSensitiveText(activeTarget?.label || activeTarget?.inferredLabel || ""),
+          target: redact(activeTarget?.label || activeTarget?.inferredLabel || ""),
           outcome: "error",
-          error: redactSensitiveText(msg),
+          error: redact(msg),
         });
         const telemetryEvent = await emitTelemetry({
           plannerActionKind: actionKind,
@@ -3931,12 +3999,12 @@ export function createWalkthroughEngine({
           if (prev > 0) actionAttempts.set(attemptKey, prev - 1);
         }
         warnings.push(
-          `The page updated while executing ${actionKind} on "${redactSensitiveText(targetElement?.label || "")}" (STALE_REF). A fresh snapshot has been observed; choose the updated ref if still needed.`,
+          `The page updated while executing ${actionKind} on "${redact(targetElement?.label || "")}" (STALE_REF). A fresh snapshot has been observed; choose the updated ref if still needed.`,
         );
         history.push({
           stepIndex,
           action: actionKind,
-          target: redactSensitiveText(targetElement?.label || ""),
+          target: redact(targetElement?.label || ""),
           outcome: "stale_ref",
         });
         const telemetryEvent = await emitTelemetry({
@@ -4043,7 +4111,7 @@ export function createWalkthroughEngine({
     ) {
       stagnantSteps++;
       warnings.push(
-        `Previous ${actionKind} on "${redactSensitiveText(targetElement?.label || "")}" produced no observable page change.`,
+        `Previous ${actionKind} on "${redact(targetElement?.label || "")}" produced no observable page change.`,
       );
     } else {
       stagnantSteps = 0;
@@ -4186,7 +4254,7 @@ export function createWalkthroughEngine({
     pendingActionContext = null;
 
     if (resolution.kind === "cancelled" || resolution.kind === "rejected") {
-      const reason = redactSensitiveText(
+      const reason = redact(
         resolution.reason || `Handoff ${handoff.kind} was ${resolution.kind}.`,
       );
       if (handoff.kind === "NeedsCommitApproval") {
@@ -4209,7 +4277,7 @@ export function createWalkthroughEngine({
       history.push({
         stepIndex,
         action: "handoff:NeedsUntrustedOriginApproval",
-        target: redactSensitiveText(handoff.targetOrigin || handoff.summary || ""),
+        target: redact(handoff.targetOrigin || handoff.summary || ""),
         outcome: "approved",
       });
       stepIndex++;
@@ -4218,7 +4286,7 @@ export function createWalkthroughEngine({
     }
     if (handoff.kind === "NeedsUserDisambiguation") {
       const answerText = resolution.answer
-        ? redactSensitiveText(String(resolution.answer))
+        ? redact(String(resolution.answer))
         : "Proceed with goal";
       userAnswers.push({
         question: handoff.summary,
@@ -4230,7 +4298,7 @@ export function createWalkthroughEngine({
       history.push({
         stepIndex,
         action: "handoff:NeedsUserDisambiguation",
-        target: redactSensitiveText(handoff.summary).slice(0, 120),
+        target: redact(handoff.summary).slice(0, 120),
         outcome: "answered",
       });
       stepIndex++;
@@ -4262,7 +4330,7 @@ export function createWalkthroughEngine({
       history.push({
         stepIndex,
         action: `handoff:${handoff.kind}`,
-        target: redactSensitiveText(
+        target: redact(
           handoff.targetLabel || handoff.summary || "",
         ).slice(0, 120),
         outcome: "human_completed",
@@ -4279,7 +4347,7 @@ export function createWalkthroughEngine({
         history.push({
           stepIndex,
           action: actionCtx?.actionKind ?? "commit",
-          target: redactSensitiveText(actionCtx?.targetElement?.label ?? ""),
+          target: redact(actionCtx?.targetElement?.label ?? ""),
           outcome: "human_completed",
         });
         stepIndex++;
@@ -4375,7 +4443,7 @@ export function createWalkthroughEngine({
           kind: "NeedsCaptcha",
           summary:
             "A human verification challenge (CAPTCHA) is blocking this page. Please complete it to continue.",
-          text: redactSensitiveText(captchaBlocker.text ?? ""),
+          text: redact(captchaBlocker.text ?? ""),
         },
         null,
         { consequenceClass: "person_only" },
@@ -4393,7 +4461,7 @@ export function createWalkthroughEngine({
           summary:
             "This page requires you to sign in privately before the walkthrough can continue.",
           urlOriginPath: stripUrlQuery(currentUrl),
-          text: redactSensitiveText(loginBlocker.text ?? ""),
+          text: redact(loginBlocker.text ?? ""),
         },
         null,
         { consequenceClass: "person_only" },
@@ -4837,14 +4905,14 @@ export function createWalkthroughEngine({
       return pauseForHandoff(
         {
           kind: action.handoffKind,
-          summary: redactSensitiveText(action.summary),
+          summary: redact(action.summary),
           ...(targetElement?.label
-            ? { targetLabel: redactSensitiveText(targetElement.label) }
+            ? { targetLabel: redact(targetElement.label) }
             : {}),
           ...(targetElement?.targetSelector
             ? { targetSelector: targetElement.targetSelector }
             : {}),
-          ...(action.details ? { details: redactDeep(action.details) } : {}),
+          ...(action.details ? { details: redactObj(action.details) } : {}),
         },
         null,
         {
@@ -4896,8 +4964,8 @@ export function createWalkthroughEngine({
       return pauseForHandoff(
         {
           kind: "NeedsUserDisambiguation",
-          summary: redactSensitiveText(action.question),
-          options: action.options.map((opt) => redactSensitiveText(String(opt))),
+          summary: redact(action.question),
+          options: action.options.map((opt) => redact(String(opt))),
         },
         null,
         {
@@ -4922,8 +4990,8 @@ export function createWalkthroughEngine({
           return pauseForHandoff(
             {
               kind: "NeedsFileUpload",
-              summary: redactSensitiveText(action.reason),
-              details: action.payload,
+              summary: redact(action.reason),
+              details: redactObj(action.payload),
             },
             null,
             {
@@ -4945,7 +5013,7 @@ export function createWalkthroughEngine({
         if (typeof portResult.count === "number") parts.push(`count=${portResult.count}`);
         if (Array.isArray(portResult.downloads)) parts.push(`downloads=${portResult.downloads.length}`);
         if (typeof portResult.message === "string" && portResult.message.trim())
-          parts.push(redactSensitiveText(portResult.message.trim()).slice(0, 120));
+          parts.push(redact(portResult.message.trim()).slice(0, 120));
         return parts.length > 0 ? parts.join(", ") : undefined;
       })();
       if (portResult?.ok === false) {
@@ -5520,7 +5588,7 @@ export function createWalkthroughEngine({
     const attempts = actionAttempts.get(attemptKey) ?? 0;
     if (attempts >= maxRepeatedActionAttempts) {
       warnings.push(
-        `Blocked repeating "${action.kind}" on "${redactSensitiveText(targetElement.label || "")}" (already tried ${attempts} times). Try a different approach, scroll, or ask the user.`,
+        `Blocked repeating "${action.kind}" on "${redact(targetElement.label || "")}" (already tried ${attempts} times). Try a different approach, scroll, or ask the user.`,
       );
       const telemetryEvent = await emitTelemetry({
         plannerActionKind: action.kind,
@@ -5546,8 +5614,8 @@ export function createWalkthroughEngine({
       return { status: "continue", phase: "verifying", stepIndex, telemetryEvent, state: getState() };
     }
 
-    // Origin check on follow
-    if (action.kind === "follow" && targetElement.href) {
+    // Origin check on follow and click over links carrying an href
+    if ((action.kind === "follow" || action.kind === "click") && targetElement.href) {
       const originAllowed = isOriginAllowed(targetElement.href, {
         currentOrigin: currentUrl ? new URL(currentUrl).origin : undefined,
         allowedOrigins: [...allowedOrigins],
@@ -5566,11 +5634,11 @@ export function createWalkthroughEngine({
             kind: "NeedsUntrustedOriginApproval",
             summary: `This link goes to a different website (${destOrigin}). Approve before navigating.`,
             targetOrigin: destOrigin,
-            targetLabel: redactSensitiveText(targetElement.label ?? ""),
+            targetLabel: redact(targetElement.label ?? ""),
           },
           null,
           {
-            plannerActionKind: "follow",
+            plannerActionKind: action.kind,
             targetLabel: targetElement.label ?? null,
             consequenceClass: "commit",
             latencyMs: plannerLatencyMs,
@@ -5590,7 +5658,7 @@ export function createWalkthroughEngine({
       return pauseForHandoff(
         {
           kind: classified.handoffKind ?? "NeedsPrivateSignIn",
-          summary: `The control "${redactSensitiveText(targetElement.label || targetElement.inferredLabel || "sensitive field")}" requires direct user input.`,
+          summary: `The control "${redact(targetElement.label || targetElement.inferredLabel || "sensitive field")}" requires direct user input.`,
           targetSelector: targetElement.targetSelector ?? null,
           ...(targetElement.fileInput ? { fileInput: targetElement.fileInput } : {}),
         },
@@ -5646,13 +5714,7 @@ export function createWalkthroughEngine({
       return { status: "continue", phase: "verifying", stepIndex, telemetryEvent, state: getState() };
     }
 
-    const effectiveSubaction =
-      action.kind === "follow" &&
-      !targetElement.targetSelector &&
-      classified.consequenceClass !== "commit"
-        ? "click"
-        : action.kind;
-    const command = buildCommandForElement(snapshot, targetElement, effectiveSubaction, {
+    const command = buildCommandForElement(snapshot, targetElement, action.kind, {
       ...(action.kind === "fill" || action.kind === "select"
         ? { text: action.text }
         : {}),
@@ -5662,7 +5724,7 @@ export function createWalkthroughEngine({
     if (classified.consequenceClass === "commit" && requireApprovalForCommit) {
       const reviewDetails = {
         actionKind: action.kind,
-        targetLabel: redactSensitiveText(
+        targetLabel: redact(
           targetElement.label || targetElement.inferredLabel || "",
         ),
         targetSelector: targetElement.targetSelector ?? null,
@@ -5670,7 +5732,7 @@ export function createWalkthroughEngine({
         pageHeading: sanitized.observation.pageHeading,
         reasons: classified.reasons,
         darkPatterns: sanitized.observation.darkPatterns,
-        plannerReason: redactSensitiveText(action.reason),
+        plannerReason: redact(action.reason),
       };
       if (typeof ports.issueCommitGrant === "function") {
         const grantReply = await ports.issueCommitGrant(reviewDetails);
@@ -5804,7 +5866,7 @@ export function createPlaywrightWalkthroughTransport(
   page,
   {
     allowedOrigins = [],
-    allowSameSiteSubdomains = true,
+    allowSameSiteSubdomains = false,
     allowNewTabFollow = true,
     maxConsequence = "stage",
     useTaskPolicy = true,
@@ -6217,9 +6279,17 @@ export function createPlaywrightWalkthroughTransport(
         command.protectedValueKind === "verification-code"
           ? "fill-code"
           : command.subaction;
+      const hasSelectorTarget =
+        typeof command.expectedSelector === "string" &&
+        command.expectedSelector.length > 0;
+      const hasNodeTarget =
+        command.nodeId !== undefined &&
+        command.nodeId !== null &&
+        typeof command.snapshotId === "string" &&
+        command.snapshotId.length > 0;
       const taskPolicy =
         command.taskPolicy ??
-        (useTaskPolicy && command.expectedSelector
+        (useTaskPolicy && (hasSelectorTarget || hasNodeTarget)
           ? {
               origin,
               allowedOrigins: [...new Set([origin, ...allowedOrigins])],
@@ -6228,10 +6298,22 @@ export function createPlaywrightWalkthroughTransport(
               maxConsequence,
               expiresAt: Date.now() + 60_000,
               guidanceScope: String(seq),
-              expectedSelector: command.expectedSelector,
-              targets: [
-                { selector: command.expectedSelector, action: permission },
-              ],
+              ...(hasSelectorTarget
+                ? {
+                    expectedSelector: command.expectedSelector,
+                    targets: [
+                      { selector: command.expectedSelector, action: permission },
+                    ],
+                  }
+                : {
+                    targets: [
+                      {
+                        nodeId: String(command.nodeId),
+                        snapshotId: command.snapshotId,
+                        action: permission,
+                      },
+                    ],
+                  }),
               ...(command.commitGrant
                 ? { commitGrant: command.commitGrant }
                 : {}),
@@ -6349,7 +6431,7 @@ export function createPlaywrightWalkthroughTransport(
               kind: "show",
               assistantName: vg.assistantName,
               goalSummary: redactSensitiveText(
-                cue?.goalSummary || vg.goalSummary || "",
+                vg.goalSummary || cue?.goalSummary || "",
                 vg.redactSecrets,
               ),
               stepIndex: cue?.stepIndex ?? 0,
