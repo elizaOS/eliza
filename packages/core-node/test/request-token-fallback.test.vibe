@@ -1,0 +1,56 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { getProvidedApiToken } from "../src/index.vibe"
+
+it.effect("getProvidedApiToken skips blank fallback headers and blank leading array values (spec/core/privacy.md, \"Story: Publish scrub completion only after durable privacy work\")", effect () => {
+  assert.deepStrictEqual({
+    blankPrimaryFallbackToApiKey: getProvidedApiToken({
+      headers: {
+        "x-eliza-token": "",
+        "x-api-key": "api-key-1",
+      },
+    }),
+    whitespacePrimaryFallbackToElizaos: getProvidedApiToken({
+      headers: {
+        "x-eliza-token": "   ",
+        "x-elizaos-token": " elizaos-tok-2 ",
+      },
+    }),
+    blankArrayPrimaryFallbackToApiToken: getProvidedApiToken({
+      headers: {
+        "x-eliza-token": ["", "   "],
+        "x-api-token": "api-tok-3",
+      },
+    }),
+    multiValuePrimaryLeadingBlank: getProvidedApiToken({
+      headers: {
+        "x-eliza-token": ["", "eliza-tok-4"],
+      },
+    }),
+    multiValueApiKeyLeadingBlank: getProvidedApiToken({
+      headers: {
+        "x-api-key": ["   ", "api-key-5"],
+      },
+    }),
+    standardBearer: getProvidedApiToken({
+      headers: {
+        authorization: "Bearer standard-6",
+      },
+    }),
+    allBlank: getProvidedApiToken({
+      headers: {
+        authorization: "   ",
+        "x-eliza-token": "",
+        "x-api-key": "  ",
+      },
+    }),
+  }, {
+    blankPrimaryFallbackToApiKey: "api-key-1",
+    whitespacePrimaryFallbackToElizaos: "elizaos-tok-2",
+    blankArrayPrimaryFallbackToApiToken: "api-tok-3",
+    multiValuePrimaryLeadingBlank: "eliza-tok-4",
+    multiValueApiKeyLeadingBlank: "api-key-5",
+    standardBearer: "standard-6",
+    allBlank: null,
+  })
+})
