@@ -11,7 +11,25 @@ export const noteLimits = { title: 240, body: 20_001, content: 20_241, trash: 10
 
 export const NoteId = Schema.String.check(Schema.isPattern(noteIdPattern))
 
-export const Instant = Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/))
+function sampled<Wire extends Schema.Constraint, Seed extends Schema.Constraint>(wire: Wire, seed: Seed, build: (value: Seed["Type"]) => Wire["Type"]) {
+  const domain = Schema.declare(Schema.is(Schema.toType(wire)), {
+    toCodecArbitrary: () => Schema.link<Wire["Type"]>()(seed, { decode: SchemaGetter.transform(build), encode: SchemaGetter.forbiddenEncoding }),
+  })
+  return Schema.decodeTo(domain)(wire)
+}
+
+const lastInstant = Date.parse("9999-12-31T23:59:59.999Z")
+
+function validUtcInstant(value: string): boolean {
+  const stamp = Date.parse(value)
+  return Number.isFinite(stamp) && new Date(stamp).toISOString().replace(".000Z", "Z") === value.replace(".000Z", "Z")
+}
+
+export const Instant = sampled(
+  Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/), Schema.makeFilter(validUtcInstant)),
+  Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: lastInstant })),
+  (millis) => new Date(millis).toISOString(),
+)
 
 export const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
@@ -38,13 +56,6 @@ function sampledFormat({ kind, folderId, title, entries }: typeof FormatSeed.Typ
 export const Format = Schema.declare((value: unknown): value is NoteFormat => parseNoteFormat(value) !== undefined, {
   toCodecArbitrary: () => Schema.link<NoteFormat>()(FormatSeed, { decode: SchemaGetter.transform(sampledFormat), encode: SchemaGetter.forbiddenEncoding }),
 })
-
-function sampled<Wire extends Schema.Constraint, Seed extends Schema.Constraint>(wire: Wire, seed: Seed, build: (value: Seed["Type"]) => Wire["Type"]) {
-  const domain = Schema.declare(Schema.is(Schema.toType(wire)), {
-    toCodecArbitrary: () => Schema.link<Wire["Type"]>()(seed, { decode: SchemaGetter.transform(build), encode: SchemaGetter.forbiddenEncoding }),
-  })
-  return Schema.decodeTo(domain)(wire)
-}
 
 const NoteWire = Schema.Struct({
   id: NoteId,
