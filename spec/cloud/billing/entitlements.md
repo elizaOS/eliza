@@ -148,7 +148,7 @@ pure def fundsAllowance(p: Policy): bool = isPaid(p.planKey) and (p.source == Fr
 pure def laneOf(p: Policy): M::FundingLane = if (fundsAllowance(p)) M::AllowanceThenCredits else M::CreditsOnly
 pure def inferenceLaneOf(p: Policy): M::FundingLane = if (p.sponsoredInference) M::SponsoredInference else laneOf(p)
 pure def serviceFundingLane(a: PolicyAnswer, service: MeteredService): M::FundingLane = match a {
-  | PolicyOf(x) => if (service == MeteredInference) inferenceLaneOf(x.policy) else laneOf(x.policy)
+  | PolicyOf(x) => accountServiceLane(x.policy, service, false)
   | PolicyUnavailable => M::Refused
 }
 pure def fundingLane(a: PolicyAnswer): M::FundingLane = serviceFundingLane(a, MeteredInference)
@@ -160,6 +160,29 @@ pure def lawOnlyAnUnreadablePolicyFundsNothing(read: PolicyRead, now: Millis): b
 pure def lawALapsedSubscriptionKeepsItsPlanButSpendsOnlyCredits(subscription: Sub::Subscription, grants: List[HeldGrant], now: Millis): bool =
   (subscription.status == Sub::PastDue or subscription.status == Sub::Unpaid) implies
     (policyFrom(subscription, grants, now).planKey == subscription.planKey and laneOf(policyFrom(subscription, grants, now)) == M::CreditsOnly)
+```
+
+### A personal complimentary compute grant funds only its verified owner’s inference and speech
+
+An operator may grant lifetime compute at zero account cost to one active
+account with a verified email address. The account claims a pending email
+assignment at the first eligible authenticated billing or compute lookup
+after the recipient verifies the address. Its ordinary plan, Maps funding, subscription and allowance stay
+independent. Revocation ends the grant and erasure removes the assignment.
+The caller’s billing view shows lifetime complimentary compute even when its
+ordinary plan is free. The account's approval governs the organization and
+speech-day exceptions in `billing/plans`. The funding lane records who paid
+for each dispatched call.
+
+```quint
+pure def accountServiceLane(p: Policy, service: MeteredService, complimentary: bool): M::FundingLane =
+  if (service == MeteredInference) (if (complimentary) M::SponsoredInference else inferenceLaneOf(p))
+  else if (service == MeteredSpeech and complimentary) M::SponsoredSpeech
+  else laneOf(p)
+pure def lawAPersonalGrantSponsorsBothComputeServices(p: Policy): bool =
+  accountServiceLane(p, MeteredInference, true) == M::SponsoredInference and accountServiceLane(p, MeteredSpeech, true) == M::SponsoredSpeech
+pure def lawPersonalComputePreservesMaps(p: Policy, complimentary: bool): bool =
+  accountServiceLane(p, MeteredMaps, complimentary) == laneOf(p)
 ```
 
 ### The entitlement states the plan, its end, the enabled services and the current allowance, and expires within 30 minutes, capped at each stated whole-second end above iat

@@ -141,7 +141,8 @@ pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance
 
 The database holds allowance and credits before the cache admits an
 account-funded call. Sponsored inference and speech still use dispatch receipts,
-without reserving either source from the account.
+without reserving either source from the account. They use the same open
+funding generation as account-funded calls.
 Each organization has one active funding lease shared by all its
 credentials. The cache allocates the allowance first for eligible calls,
 keeps every live reservation, and deducts settled charges from those same
@@ -184,7 +185,6 @@ pure def validFundingEscrow(escrow: FundingEscrow): bool =
   validEscrowBucket(escrow.allowance) and validEscrowBucket(escrow.credit)
 pure def escrowOffers(escrow: FundingEscrow, lane: FundingLane, quote: Micros, now: Millis): bool =
   escrow.phase == OpenEscrow and now < escrow.expiresAt and validFundingEscrow(escrow) and
-    (lane == AllowanceThenCredits or lane == CreditsOnly) and
     fundable(lane, quote, escrowRemaining(escrow.allowance), escrowRemaining(escrow.credit))
 pure def escrowReserve(escrow: FundingEscrow, lane: FundingLane, quote: Micros): FundingEscrow = {
   val a = escrowRemaining(escrow.allowance)
@@ -337,10 +337,13 @@ after database admission uses a fresh durable cache that imports from the
 reconciled ledger.
 
 The shell commits `markDispatched` before the first provider byte; a crash
-before that commit leaves a hold that was never dispatched. Standalone services check
-standing (credential live, account active, lane unchanged) just before
-marking dispatch and release the hold when standing is lost. Cache-backed
-services use the standing and lane in the grant observed for this request.
+before that commit leaves a hold that was never dispatched. Standalone chat
+and batch speech recheck the credential and account, then check the funding
+lane and mark dispatch under the same organization lock used to revoke its
+grant. They release the hold when standing is lost. A realtime window locks
+the organization when admitting the window and captures both directions'
+funding then. Cache-backed services use the standing and lane in the grant
+observed for this request.
 
 ```quint
 pure def canMarkDispatched(h: Hold, now: Millis): bool = h.phase == Reserved and now >= h.since
