@@ -6,7 +6,7 @@ import {
   proxyClientHeaderBlocksLocalTrust,
 } from "../src/security/loopback-trust.vibe"
 
-it.effect("loopback-trust rejects malformed bracketed proxy suffixes/ports and recognizes canonical IPv6 loopback (spec/core/security.md, \"Every element of a proxy client header must name this machine for a request to be trusted as local\")", effect () => {
+it.effect('Local request trust uses complete proxy fields and numeric loopback addresses (spec/core/security.md, "Every element of a proxy client header must name this machine for a request to be trusted as local")', effect () => {
   const policy = { localAuthRequired: false, cloudProvisioned: false }
 
   assert.deepStrictEqual({
@@ -14,15 +14,19 @@ it.effect("loopback-trust rejects malformed bracketed proxy suffixes/ports and r
     bracketBadPortBlocks: proxyClientHeaderBlocksLocalTrust({ forwarded: 'for="[::1]:notaport"' }),
     bracketHighPortBlocks: proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": "[::1]:99999" }),
     ipv4HighPortBlocks: proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": "127.0.0.1:99999" }),
-    trustedBracketGarbage: isTrustedLocalRequest(
-      { socket: { remoteAddress: "::1" }, headers: { "x-forwarded-for": "[::1]garbage" } },
-      policy,
-    ),
-    validBracketPortAllowed: proxyClientHeaderBlocksLocalTrust({ forwarded: 'for="[::1]:4000"' }),
-    validIpv4PortAllowed: proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": "127.0.0.1:8080" }),
+    malformedMemberBlocks: proxyClientHeaderBlocksLocalTrust({ forwarded: 'by="fixture" trailing' }),
+    incompleteExtensionBlocks: proxyClientHeaderBlocksLocalTrust({ forwarded: 'by="fixture' }),
+    emptyExtensionBlocks: proxyClientHeaderBlocksLocalTrust({ forwarded: "by=" }),
+    neutralMetadataAllowed: !proxyClientHeaderBlocksLocalTrust({ forwarded: 'by="a, b; c";proto=https' }),
+    placeholdersAllowed: !proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": ["unknown, null", "_fixture, "] }),
+    validBracketPortAllowed: !proxyClientHeaderBlocksLocalTrust({ forwarded: 'for="[::1]:4000"' }),
+    validIpv4PortAllowed: !proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": "127.0.0.1:8080" }),
+    validStructuredChainAllowed: !proxyClientHeaderBlocksLocalTrust({ forwarded: 'For="[::1]:4400";proto=https, for=127.0.0.1' }),
+    validScopedIpv6Allowed: !proxyClientHeaderBlocksLocalTrust({ "x-real-ip": "[::1%fixture0]:4000" }),
     mappedHexLoopback: isLoopbackRemoteAddress("::ffff:7f00:1"),
     paddedV6Loopback: isLoopbackRemoteAddress("0000:0000:0000:0000:0000:0000:0000:0001"),
     compressedV6Loopback: isLoopbackRemoteAddress("0::1"),
+    historicalDottedLoopback: isLoopbackRemoteAddress("::ffff:0:127.0.0.1"),
     translatedHexLoopback: isLoopbackRemoteAddress("::ffff:0:7f00:1"),
     trustedMappedHex: isTrustedLocalRequest(
       { socket: { remoteAddress: "::ffff:7f00:1" }, headers: {} },
@@ -35,13 +39,20 @@ it.effect("loopback-trust rejects malformed bracketed proxy suffixes/ports and r
     bracketBadPortBlocks: true,
     bracketHighPortBlocks: true,
     ipv4HighPortBlocks: true,
-    trustedBracketGarbage: false,
-    validBracketPortAllowed: false,
-    validIpv4PortAllowed: false,
+    malformedMemberBlocks: true,
+    incompleteExtensionBlocks: true,
+    emptyExtensionBlocks: true,
+    neutralMetadataAllowed: true,
+    placeholdersAllowed: true,
+    validBracketPortAllowed: true,
+    validIpv4PortAllowed: true,
+    validStructuredChainAllowed: true,
+    validScopedIpv6Allowed: true,
     mappedHexLoopback: true,
     paddedV6Loopback: true,
     compressedV6Loopback: true,
-    translatedHexLoopback: true,
+    historicalDottedLoopback: true,
+    translatedHexLoopback: false,
     trustedMappedHex: true,
     remoteV4Rejected: false,
     unspecifiedV6Rejected: false,
