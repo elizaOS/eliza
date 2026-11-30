@@ -245,6 +245,9 @@ pure def sometimesDispatched(h: Hold): bool = h.phase == Dispatched
 `creditFree` is the credit balance not held by any hold at settlement. A
 dispatched call is never released: a refusal or terminal error after dispatch
 settles as a known outcome at its observed price, 0 when nothing was served.
+The cached worker uses idle leased credits when it records the outcome.
+If any measured cost remains, the ledger can collect it from credits outside
+the lease that are still free when the receipt is committed.
 For sponsored inference, the deployment pays the observed price in full,
 including any overage.
 

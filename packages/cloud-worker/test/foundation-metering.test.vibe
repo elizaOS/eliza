@@ -89,8 +89,8 @@ describe("WP0 Foundation: metering and funds", () => {
         leaseId: prepared.id, sequence: 1, owner, admittedAt: prepared.issuedAt,
         hold: { key: holdKey(organizationId, "inference-paid"), phase: "Settled", basis: "Measured", sponsored: false,
           quote: 10_000_000, reserved: 15_000_000, fromAllowance: 15_000_000, fromCredits: 0,
-          charged: 16_000_000, uncollected: 0, since: prepared.expiresAt },
-        settlement: { kind: "known", actual: 16_000_000 }
+          charged: 16_000_000, uncollected: 1_000_000, since: prepared.expiresAt },
+        settlement: { kind: "known", actual: 17_000_000 }
       }
       const stillPrepared = try failureOf(applyFundingReceipt(receipt))
       const legacyAdmission = try failureOf(reserve(owner, holdKey(organizationId, "legacy"), 1))
@@ -98,9 +98,10 @@ describe("WP0 Foundation: metering and funds", () => {
       const activated = try activateFundingLease(activation)
       const activatedAgain = try activateFundingLease(activation)
       const otherActivation = try failureOf(activateFundingLease({ ...activation, activationNonce: "cache-instance-2" }))
+      try addCredits({ organizationId, amount: 500_000, requestKey: "lease-overage-top-up" })
       try applyFundingReceipt(receipt)
       const duplicate = try applyFundingReceipt(receipt)
-      const changed = try failureOf(applyFundingReceipt({ ...receipt, settlement: { kind: "known", actual: 17_000_000 } }))
+      const changed = try failureOf(applyFundingReceipt({ ...receipt, settlement: { kind: "known", actual: 18_000_000 } }))
       const entitled = try reserve(owner, receipt.hold.key, receipt.hold.quote)
       const fence = { ...activation, fenceThrough: 2 }
       const otherFence = try failureOf(fenceFundingLease({ ...fence, activationNonce: "cache-instance-2" }))
@@ -109,7 +110,7 @@ describe("WP0 Foundation: metering and funds", () => {
       const early = try failureOf(releaseFundingLease(release))
       try applyFundingReceipt({ ...receipt, sequence: 2, settlement: { kind: "release" }, hold: {
         ...receipt.hold, key: holdKey(organizationId, "inference-not-sent"), phase: "Released", basis: "NotCharged",
-        quote: 1_000_000, reserved: 1_500_000, fromAllowance: 1_500_000, charged: 0, since: prepared.issuedAt
+        quote: 1_000_000, reserved: 1_500_000, fromAllowance: 1_500_000, charged: 0, uncollected: 0, since: prepared.issuedAt
       } })
       const wrongRefund = try failureOf(releaseFundingLease({ ...release, remainingCreditMicros: 5_000_000 }))
       const released = try releaseFundingLease(release)
@@ -133,7 +134,7 @@ describe("WP0 Foundation: metering and funds", () => {
         try releaseFundingLease({ ...closed, remainingAllowanceMicros: 10_000_000, remainingCreditMicros: 4_000_000 })
         return [replacement.id, replacement.allowanceMicros, replacement.creditMicros, stillOpen.id, stillOpen.phase]
       }, Clock.Clock, clock.clock)
-      const usage = try numbers(cloud, "SELECT quote, charged, from_allowance, from_credits, outcome FROM usage_records WHERE organization_id = $1 ORDER BY charged DESC", [organizationId])
+      const usage = try numbers(cloud, "SELECT quote, charged, from_allowance, from_credits, uncollected, outcome FROM usage_records WHERE organization_id = $1 ORDER BY charged DESC", [organizationId])
       const balances = try numbers(cloud, `SELECT p.state->'available' AS allowance, p.state->'reserved' AS allowance_held,
         f.state->'creditBalance' AS credits, f.state->'creditHeld' AS credits_held FROM allowance_periods p JOIN funds f ON f.key = p.organization_id WHERE p.key = $1`, [period])
       try check(() => assert.deepStrictEqual({
@@ -146,10 +147,10 @@ describe("WP0 Foundation: metering and funds", () => {
       }, {
         prepared: ["prepared", prepared.id, period, 25_000_000, 5_000_000],
         refusals: Array(7).fill("FundingLeaseConflict"), legacy: "service_unavailable",
-        terminal: ["open", activation.activationNonce, 16_000_000, true, "released", "released", 2],
+        terminal: ["open", activation.activationNonce, 16_500_000, true, "released", "released", 2],
         abandoned: ["prepared", "released", abandoned.activationNonce],
         afterCrash: ["replacement", 10_000_000, 4_000_000, "replacement", "open"],
-        usage: [[10_000_000, 16_000_000, 15_000_000, 1_000_000, "known"], [1_000_000, 0, 0, 0, "released"]],
+        usage: [[10_000_000, 16_500_000, 15_000_000, 1_500_000, 500_000, "known"], [1_000_000, 0, 0, 0, 0, "released"]],
         balances: [[10_000_000, 0, 4_000_000, 0]]
       }))
     }

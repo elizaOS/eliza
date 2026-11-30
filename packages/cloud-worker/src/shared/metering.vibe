@@ -478,11 +478,11 @@ export effect function renewFundingLease(input: LeaseOwner & { readonly activati
   })
 }
 
-effect function terminalOf({ hold, admittedAt, settlement }: FundingReceipt) {
+effect function terminalOf({ hold, admittedAt, settlement }: FundingReceipt, extraCredits = 0) {
   const reserved = try apply(initial, { type: "reserve", key: hold.key, quote: hold.quote, lane: "AllowanceThenCredits",
     allowanceAvailable: hold.fromAllowance, creditAvailable: hold.fromCredits, now: admittedAt })
   const before = settlement.kind === "release" ? reserved : try apply(reserved, { type: "markDispatched", now: hold.since })
-  return try apply(before, settleEvent(settlement, Math.max(0, hold.charged - hold.reserved)))
+  return try apply(before, settleEvent(settlement, Math.max(0, hold.charged - hold.reserved) + extraCredits))
 }
 
 export effect function applyFundingReceipt(receipt: FundingReceipt) {
@@ -508,18 +508,21 @@ export effect function applyFundingReceipt(receipt: FundingReceipt) {
     }
     const fromAllowance = allowanceCharge(hold)
     const fromCredits = creditCharge(hold)
+    const extraCredits = settlement.kind === "known" && hold.uncollected > 0
+      ? Math.min(hold.uncollected, creditAvailable(try readFunds(tx, owner.organizationId))) : 0
+    const settled = extraCredits > 0 ? try terminalOf(receipt, extraCredits) : hold
     const row: HoldRow = { ...owner, service: serviceName(hold.key.service), period: hold.fromAllowance > 0 ? lease.allowancePeriod ?? undefined : undefined, createdAt: admittedAt }
     try tx.query(
       `INSERT INTO holds (key, state, revision, organization_id, user_id, service, phase, allowance_period, created_at, dispatched_at, updated_at)
        VALUES ($1, $2::jsonb, 1, $3, $4, $5, $6, $7, $8, $9, $10)`,
-      [key, JSON.stringify(holdRows.encodeState(hold)), row.organizationId, row.userId, row.service, wireName(hold.phase), row.period ?? null, admittedAt, hold.phase === "Settled" ? hold.since : 0, now]
+      [key, JSON.stringify(holdRows.encodeState(settled)), row.organizationId, row.userId, row.service, wireName(settled.phase), row.period ?? null, admittedAt, settled.phase === "Settled" ? settled.since : 0, now]
     )
     if (row.period !== undefined && fromAllowance > 0) try stepPeriod(tx, row.period, { type: "settleHold", held: fromAllowance, used: fromAllowance, now }, now)
-    if (fromCredits > 0) try stepFunds(tx, owner.organizationId, { type: "settleCredits", fromCredits, charged: fromCredits }, now, key)
-    try writeUsage(tx, key, row, hold, settlement, now)
+    if (fromCredits + extraCredits > 0) try stepFunds(tx, owner.organizationId, { type: "settleCredits", fromCredits, charged: creditCharge(settled) }, now, key)
+    try writeUsage(tx, key, row, settled, settlement, now)
     try tx.query("INSERT INTO metering_lease_receipts (lease_id, sequence, hold_key, digest) VALUES ($1, $2, $3, $4)", [leaseId, sequence, key, digest])
     try advanceFundingLease(tx, leaseId, sequence, fromAllowance, fromCredits)
-    return hold
+    return settled
   })
 }
 
