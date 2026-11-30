@@ -1579,6 +1579,36 @@ it.effect(`A standalone answer to a date question is judged on the phone's clock
   try Effect.try(() => assert.deepStrictEqual([wrong?.fixed, wrong?.note.includes("The clock reads "), wrong?.note.includes(clock.reading)], [`It's ${clock.reading}.`, true, true]))
 })
 
+it.effect(`A standalone answer to a time question is judged on the phone's clock at a fixed instant: a 24-hour afternoon clock is read as itself and kept, a numeric zone offset is not read as a clock, a time within the clock's tolerance or across midnight is kept, a later time or another weekday is asked for again, and a reply that is not a standalone answer to a time question is not judged (${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort")`, effect () => {
+  const phone = { id: "00000000-0000-4000-8000-000000000031" as UUID, content: { text: "What time is it?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } } as unknown as Memory
+  const judged = (reply: string, at: string, request = "What time is it?") => ungroundedTimeReply(reply, request, turnClock(phone, "America/New_York", true, Date.parse(at)))
+  const afternoon = "2030-03-04T06:09:00.000Z"
+  const morning = "2030-03-04T01:09:00.000Z"
+  const beforeMidnight = "2030-03-04T14:59:00.000Z"
+  const asked = (reply: string, at: string, request?: string) => judged(reply, at, request) !== undefined
+  try Effect.try(() => assert.deepStrictEqual([
+    asked("It's 3:09 PM GMT+9.", afternoon),
+    asked("It's 15:09 GMT+9.", afternoon),
+    asked("It's 15:09:00 GMT+09:00.", afternoon),
+    asked("It's 15:19 GMT+9.", afternoon),
+    asked("It's 15:20 GMT+9.", afternoon),
+    asked("It's 16:09 GMT+9.", afternoon),
+    asked("It's Monday, March 4 at 15:09 GMT+9.", afternoon),
+    asked("It's Monday, March 4, 2030 at 15:09 GMT+9.", afternoon),
+    asked("It's Tuesday, March 4 at 15:09 GMT+9.", afternoon),
+    asked("It's 10:09 GMT+09:00.", morning),
+    asked("It's 11:09 GMT+09:00.", morning),
+    asked("It's 22:09 GMT+09:00.", morning),
+    asked("It's 00:05 GMT+9.", beforeMidnight),
+    asked("It's 00:16 GMT+9.", beforeMidnight),
+    asked("It's 15:09 GMT+9 in Tokyo.", afternoon),
+    asked("It's 16:09 GMT+9.", afternoon, "What's on my calendar?"),
+  ], [false, false, false, false, true, true, false, false, true, false, true, true, false, true, false, false]))
+  const clock = turnClock(phone, "America/New_York", true, Date.parse(afternoon))
+  const wrong = ungroundedTimeReply("It's 16:09 GMT+9.", "What time is it?", clock)
+  try Effect.try(() => assert.deepStrictEqual([wrong?.fixed, wrong?.note.includes("The clock reads "), wrong?.note.includes(clock.reading)], [`It's ${clock.reading}.`, true, true]))
+})
+
 it.live(`A current-time question hears the phone's clock, else the owner's launch zone, an answer the clock observed is the model's own, a date the clock did not observe is asked for once more and replaced by its reading only when that answer is still wrong, and what the person said earlier is read with its minute on that clock (${planning}, "Each turn's model sees the clock of the phone's zone, else the launch zone, else the host's, and it is the owner's local time only from the phone or, for the owner, the launch"; ${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort"; ${planning}, "What the person said earlier reaches the model with the minute it was said, on the turn's clock"; spec/core/context.md, "A message's stamp is its local date and minute, with the year only when it is not the newest year and an offset only when the minute alone names no one instant")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const agent = try startInProcess({
@@ -1603,6 +1633,13 @@ it.live(`A current-time question hears the phone's clock, else the owner's launc
   try Effect.sync(() => cloud.script(text(`It's ${awayTokyo.weekday}, ${awayTokyo.monthDay} at 5 PM GMT+9.`), text(`[answer] It's ${awayTokyo.weekday}.`)))
   const { answer: invented, calls: inventedCalls } = try callsFor({ text: "What time is it now?", metadata: tokyo })
   const inventedNote = lastTurnPrompt(cloud)
+  const tokyoClock = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date())
+  const [tokyoHour, tokyoMinute] = tokyoClock.split(":")
+  const wrongHour = String((Number(tokyoHour) + 1) % 24).padStart(2, "0")
+  try Effect.sync(() => cloud.script(text(`It's ${today.tokyo.weekday}, ${today.tokyo.monthDay} at ${wrongHour}:${tokyoMinute} GMT+09:00.`), text(`[answer] It's ${today.tokyo.weekday}, ${today.tokyo.monthDay}.`)))
+  const { answer: twentyFourHour, calls: twentyFourHourCalls } = try callsFor({ text: "What time is it now?", metadata: tokyo })
+  try Effect.sync(() => cloud.script(text(`It's ${today.tokyo.weekday}, ${today.tokyo.monthDay} at ${tokyoClock} GMT+09:00.`)))
+  const { answer: twentyFourHourObserved, calls: twentyFourHourObservedCalls } = try callsFor({ text: "What time is it now?", metadata: tokyo })
   const dated = [
     ["New Year's Eve.", "2025-01-01T04:30:00.000Z"], ["Spring.", "2025-03-09T07:30:00.000Z"], ["First 1:30.", "2025-11-02T05:30:00.000Z"],
     ["Second 1:30.", "2025-11-02T06:30:00.000Z"], ["After.", "2025-11-02T07:30:00.000Z"], ["Before midnight.", "2025-11-20T04:59:59.999Z"],
@@ -1627,6 +1664,8 @@ it.live(`A current-time question hears the phone's clock, else the owner's launc
     observed: [observed.text, observedCalls],
     invented: /^It's .+ GMT\+9\.$/.test(invented.text) && invented.text.includes(today.tokyo.monthDay),
     inventedCalls,
+    twentyFourHour: [twentyFourHour.text, twentyFourHourCalls],
+    twentyFourHourObserved: [twentyFourHourObserved.text, twentyFourHourObservedCalls],
     inventedNote: inventedNote.includes("the reply stated one this turn's clock did not observe. The clock reads ") && inventedNote.includes(today.tokyo.monthDay),
     phoneClock: phonePrompt.includes(`Local date: ${today.tokyo.date} (Asia/Tokyo). `),
     phoneDays: phonePrompt.includes(`Today in Asia/Tokyo is ${today.tokyo.weekday} ${today.tokyo.date}. Next 7 days: ${[1, 2, 3, 4, 5, 6, 7].map((ahead) => localDay("Asia/Tokyo", ahead)).map(({ weekday, date }) => `${weekday} ${date}`).join(", ")}.`),
@@ -1644,6 +1683,8 @@ it.live(`A current-time question hears the phone's clock, else the owner's launc
     invented: true,
     inventedCalls: 2,
     inventedNote: true,
+    twentyFourHour: [`It's ${today.tokyo.weekday}, ${today.tokyo.monthDay}.`, 2],
+    twentyFourHourObserved: [`It's ${today.tokyo.weekday}, ${today.tokyo.monthDay} at ${tokyoClock} GMT+09:00.`, 1],
     phoneClock: true,
     phoneDays: true,
     clause: [`It's ${awayTokyo.weekday}.`, 1],
