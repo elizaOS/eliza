@@ -5402,6 +5402,8 @@ it.effect('Clean reasoning and tool markup from a model reply (spec/core/protoco
     stripReasoningBlocks("before <think>one</thinking> middle <analysis>two</reasoning> after"),
     stripReasoningBlocks("draft text</analysis> after"),
     sanitizeOutboundText("before <tool_call>one <tool_call>two</tool_call> three</tool_call> after"),
-  ], ["before  after", "before  after", "before  after", "before  middle  after", "after", "before  after"])
+    stripReasoningBlocks("<think/>Visible answer<think>hidden</think>"),
+    stripReasoningBlocks("Hello <think /> world"),
+  ], ["before  after", "before  after", "before  after", "before  middle  after", "after", "before  after", "<think/>Visible answer", "Hello <think /> world"])
   assert.strictEqual(stripReasoningBlocks("before <think>one <analysis>two</thinking> unclosed draft"), "before")
 })
