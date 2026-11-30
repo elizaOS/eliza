@@ -25,13 +25,13 @@ allowanceAvailable)`, `allowanceCharge` and `creditCharge`.
 
 ### A hold reserves half again the quote, capped at what the funding lane offers
 
-The quote is the service's estimate in µUSD, 0 or more. The hold is 150 % of
-it and at least 1 µUSD (develop's `COST_BUFFER` and `MIN_RESERVATION`), but
-never more than the lane offers, so a call the account can pay at its quote
-still runs; a free call on an empty lane holds 0. `billing/entitlements` chooses the
-lane and passes it in. Sponsored inference holds its buffered provider quote
-against the deployment with no account funding requirement. `Refused` means
-the plan could not be read and funds nothing.
+The quote is the service's estimate in µUSD, 0 or more. The buffered quote
+is 150 % of that estimate, rounded down, with a minimum of 1 µUSD.
+`billing/entitlements` chooses the funding lane. An account-funded hold
+reserves the smaller of the buffered quote and the available funds, so a
+free call on an empty account holds 0. Sponsored inference reserves the
+whole buffered quote against the deployment. `Refused` means the plan
+could not be read and funds nothing.
 
 ```quint
 import types.* from "./types"
@@ -97,10 +97,11 @@ This is the one replay policy. The shell loads the key's row in the same
 transaction and passes `initial` for an unknown key. A known key answers its
 hold whatever its funding now when `sameRequest` (the stored request digest
 matches; inference always passes true, D16), else `409 idempotency_conflict`.
-A fresh key is refused `402 insufficient_credits` when the lane offers less
-than the quote, and `503 service_unavailable` when the plan is unreadable or
-an amount is negative (a cloud fault, not a lack of money). No row is written
-for a refusal.
+A fresh key is refused `503 service_unavailable` when the plan is unreadable
+or an amount is negative. Otherwise an account-funded request is refused
+`402 insufficient_credits` if its available funds fall below the quote.
+Sponsored inference admits the quote even when both account balances are
+zero. No row is written for a refusal.
 
 ```quint
 type Admission = AdmitHold | ReplayHold | RefuseHold({ code: RefusalCode })

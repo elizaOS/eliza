@@ -133,11 +133,12 @@ pure def lawMintRunsOnlyForABatchThatFits(accepted: bool, identity: StoreIdentit
 ### Assignment schedules a sponsored offer even before the intended account exists
 
 `grants assign --email <address> --family <family>` schedules one offer
-identified by the exact verified Gmail address and family. The command
-returns pending or activates it immediately when the address belongs to an
-eligible active account. It returns an existing offer on repeat, and creates
-no user, session or bearer code. `billing/grantCodes` owns the offer terms
-and redemption.
+identified by the Gmail address and family. An offer waits for verified
+sign-in or activates immediately for an eligible active account. The command
+reports when a paid plan or a prior grant in the family blocks the claim,
+or when the assignment has retired. A repeat uses the same offer. Assignment
+creates no user, session or bearer code. `billing/grantCodes` owns the offer
+terms and redemption.
 
 ```quint
 pure def lawAssignmentDoesNotRequireAnExistingAccount(accepted: bool, identity: StoreIdentity, account: A::AccountStatus): bool =

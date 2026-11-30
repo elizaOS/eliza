@@ -22,7 +22,7 @@ answer is `Cache-Control: no-store`.
 ## Story: Answer a chat completion once and charge it once
 
 > As the developer of an agent's cloud provider, I want each chat completion
-> admitted only when my account can pay for it, sent to the provider once
+> admitted only when my account or its sponsor can pay for it, sent to the provider once
 > and charged once for what it used, so that a refused, cancelled or failed
 > call never costs more than it should.
 
@@ -158,8 +158,9 @@ when the caller set one, and for a call that set none the smaller of the cap
 and `uncappedHoldTokens` (500, develop's `DEFAULT_OUTPUT_TOKENS`). An uncapped
 call is mostly a short agent turn, so holding the model's full maximum would
 hold far more than it spends and refuse a funded account that still has a few
-cents; settlement charges what was used, beyond the hold from free credits
-([metering](../shared/metering.md)). A
+cents. For account-funded calls, free credits cover usage beyond the hold
+up to the available balance. For sponsored inference, the deployment pays
+the full usage cost ([metering](../shared/metering.md)). A
 model with no configured maximum requires a caller cap. An uncapped request
 for it is refused `400 model_unavailable` before any hold or provider call.
 A side that is negative or over `Mo::maxTokensPerSide` is refused
