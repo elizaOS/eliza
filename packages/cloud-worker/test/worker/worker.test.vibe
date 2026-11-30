@@ -390,13 +390,20 @@ module cachedJourney {
         assert.equal(repeats.rows[0]?.charged, 0)
         assert.ok((repeats.rows[0]?.sponsored ?? 0) > 0)
 
-        const consent = await call("voice/speech/consent", json({}))
-        assert.equal(consent.status, 200, await consent.clone().text())
-        const { consentNonce } = Schema.decodeUnknownSync(Schema.Struct({ consentNonce: Schema.String }))(await consent.json())
-        const minted = await call("voice/speech/session", json({ consentNonce }))
-        assert.equal(minted.status, 200, await minted.clone().text())
-        const ticket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))(await minted.json())
-        await drain()
+        const mintSpeechTicket = async (authorization: string) => {
+          const post = (path: string, body: unknown) => call("voice/speech/" + path, {
+            method: "POST", headers: { authorization, "content-type": "application/json" }, body: JSON.stringify(body)
+          })
+          const consent = await post("consent", {})
+          assert.equal(consent.status, 200, await consent.clone().text())
+          const { consentNonce } = Schema.decodeUnknownSync(Schema.Struct({ consentNonce: Schema.String }))(await consent.json())
+          const minted = await post("session", { consentNonce })
+          assert.equal(minted.status, 200, await minted.clone().text())
+          const ticket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))(await minted.json())
+          await drain()
+          return ticket
+        }
+        const ticket = await mintSpeechTicket(bearer.authorization)
         const socket = await openSpeechRelay(ticket.sessionId)
         const commands: string[] = []
         const stopped = Promise.withResolvers<void>()
@@ -457,6 +464,35 @@ module cachedJourney {
             assert.equal(refused.status, deadline === "credential" ? 401 : 503)
             assert.match(await refused.text(), deadline === "credential" ? /credential_expired/ : /service_unavailable/)
           })
+        }
+        const unfunded = await Effect.runPromise(signInWithProof(database.db, {
+          provider: "email", subject: "unfunded@example.test", email: "unfunded@example.test"
+        }).pipe(Effect.provide(SecureRandom.layerWebCrypto)))
+        const authorization = "Bearer " + unfunded.access
+        const unfundedCredential = inferenceCredential(authorization)
+        assert.ok(unfundedCredential)
+        await runtime.lookup(unfundedCredential, true)
+        await drain()
+        for (const fullDay of [false, true]) {
+          const ticket = await mintSpeechTicket(authorization)
+          if (fullDay) {
+            const now = Date.now()
+            await database.db.query("INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1,$2,$3,$4)", [unfunded.account.id, utcDayStart(now), realtimeSpeechPerDay, now])
+            await runtime.lookup(unfundedCredential, true)
+            await drain()
+          }
+          const socket = await openSpeechRelay(ticket.sessionId)
+          try {
+            socket.send({ t: "hello", token: ticket.token, errorReasons: true })
+            const ended = await socket.until((frame) => frame.kind === "close")
+            assert.deepEqual(ended, [
+              { kind: "text", frame: { t: "error", code: "unavailable", reason: fullDay ? "allowance_exhausted" : "insufficient_credits" } },
+              { kind: "close", code: 4402 }
+            ])
+          } finally {
+            socket.close()
+            await drain()
+          }
         }
         return
       }
@@ -685,4 +721,4 @@ import { useCachedServices } from cachedJourney
 
 it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once")', () => tryPromise(() => useCachedServices(false)), 180_000)
 
-it.live('Chat and batch speech deliver first and final bytes, and a realtime window delivers transcript and audio, with one account read while cache writes are held (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => tryPromise(() => useCachedServices(true)), 180_000)
+it.live('Chat and batch speech deliver first and final bytes, and a realtime window delivers transcript and audio, with one account read while cache writes are held (spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => tryPromise(() => useCachedServices(true)), 180_000)

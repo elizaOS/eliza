@@ -754,16 +754,16 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
     if (afterWindow) {
       if (!socket || socket.status !== "claimed") throw refused("SessionClosed")
       if (grant.allowanceAvailable === undefined || grant.creditAvailable === undefined || grant.speechUsedToday === undefined) throw refused("ServiceUnavailable")
+      const prior = grant.speechUsageDay === day ? grant.speechUsedToday : 0
+      const used = Math.max(prior, socket.used, localUsage?.day === day ? localUsage.used : 0)
+      if (!realtimeSpeechAdmits(used, windowLength, grant.complimentaryCompute === true)) {
+        return { kind: "short", shortfall: "AllowanceShort" } satisfies WindowAdmission
+      }
       const quote = quoteOf("Transcribe", rates) + quoteOf("Synthesize", rates)
       const funding = admission(emptyHold, true, access.grant.speech, quote, grant.allowanceAvailable, grant.creditAvailable)
       if (funding.tag === "RefuseHold") {
         if (funding.code === "InsufficientCredits") return { kind: "short", shortfall: "CreditsShort" } satisfies WindowAdmission
         throw refused(funding.code)
-      }
-      const prior = grant.speechUsageDay === day ? grant.speechUsedToday : 0
-      const used = Math.max(prior, socket.used, localUsage?.day === day ? localUsage.used : 0)
-      if (!realtimeSpeechAdmits(used, windowLength, grant.complimentaryCompute === true)) {
-        return { kind: "short", shortfall: "AllowanceShort" } satisfies WindowAdmission
       }
       state = try apply(state, { type: "admitWindow", window, expiresAt, now, funded: true, allowanceAvailable: true })
       localUsage = { day, used: used + windowLength }
