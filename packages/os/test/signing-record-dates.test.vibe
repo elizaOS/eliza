@@ -1,6 +1,9 @@
 // spec/os/image/signing.md, "The release record binds the target files, the signed outputs and the certificates by digest and carries no key material"
 import { assert, it } from "@effect/vitest"
-import { releaseChannel, releaseRecordProblems } from "../src/image/signing-record.vibe"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { projectRelease } from "../src/image/ota-records.vibe"
+import { loadReleaseRecord, releaseChannel, releaseRecordProblems } from "../src/image/signing-record.vibe"
+import { scratch } from "./support/scratch.vibe"
 
 const digestA = "a".repeat(64)
 const digestB = "b".repeat(64)
@@ -8,7 +11,7 @@ const digestC = "c".repeat(64)
 const digestD = "d".repeat(64)
 const digestE = "e".repeat(64)
 
-function sampleRecord(securityPatch: string, vendorSecurityPatch: string | null = null) {
+function sampleRecord(securityPatch: string, vendorSecurityPatch?: string | null) {
   const fingerprint = "eliza/example_device:16/BP2A.260305.001/1:user/release-keys"
   const dateUtc = "1772668800"
   return {
@@ -25,7 +28,7 @@ function sampleRecord(securityPatch: string, vendorSecurityPatch: string | null 
       androidRelease: "16",
       sdk: "36",
       securityPatch,
-      vendorSecurityPatch,
+      ...(vendorSecurityPatch === undefined ? {} : { vendorSecurityPatch }),
       dateUtc,
     },
     artifacts: {
@@ -49,33 +52,45 @@ function sampleRecord(securityPatch: string, vendorSecurityPatch: string | null 
   }
 }
 
-it.effect('releaseRecordProblems rejects impossible Gregorian calendar dates in securityPatch and vendorSecurityPatch (spec/os/image/signing.md, "The release record binds the target files, the signed outputs and the certificates by digest and carries no key material")', effect () => {
-  const { model: channel } = try releaseChannel({
-    schema: 1,
-    channel: "stable",
-    product: "eliza_phone",
-    device: "example_device",
-    otaCertificateSha256: digestA,
-    avbPublicKeySha256: digestB,
-    downgradeAllowed: false,
-    recovery: { stockFactoryImage: { filename: "factory.zip", sha256: digestE } },
-  })
+it.effect('Read release records for the enrolled channel, preserving older patch dates and refusing impossible dates (spec/os/image/signing.md, "The release record binds the target files, the signed outputs and the certificates by digest and carries no key material"; spec/os/update/operator.md, "A candidate is admitted only from a signed record of the channel, with the same OTA certificate and AVB key, its build date as post-timestamp and no lower rollback index")', effect () => {
+  provide NodeServices.layer {
+    const { model: channel } = try releaseChannel({
+      schema: 1,
+      channel: "stable",
+      product: "eliza_phone",
+      device: "example_device",
+      otaCertificateSha256: digestA,
+      avbPublicKeySha256: digestB,
+      downgradeAllowed: false,
+      recovery: { stockFactoryImage: { filename: "factory.zip", sha256: digestE } },
+    })
+    const files = try FileSystem.FileSystem
+    const root = try scratch("release-patches")
+    const file = `${root}/release.json`
+    const open = (value: ReturnType<typeof sampleRecord>) => effect {
+      try files.writeFileString(file, JSON.stringify(value))
+      return try loadReleaseRecord(file, channel)
+    }
+    for (const [written, patch] of [["2026-03-05", 20260305], ["2024-02-29", 20240229], ["2000-02-29", 20000229]] as const) {
+      const value = sampleRecord(written, written)
+      const loaded = try open(value)
+      const { release } = try projectRelease(loaded.record)
+      assert.deepStrictEqual([try releaseRecordProblems(value, channel), release.securityPatch, release.vendorPatch], [[], patch, patch])
+    }
+    for (const vendor of [undefined, null]) {
+      const loaded = try open(sampleRecord("2024-02-29", vendor))
+      const { release } = try projectRelease(loaded.record)
+      assert.deepStrictEqual([loaded.record.build.vendorSecurityPatch, release.vendorPatch], [vendor, 0])
+    }
+    const foreign = { ...sampleRecord("2024-02-29"), certificates: { releasekey: digestE } }
+    assert.strictEqual((try Effect.result(open(foreign)))._tag, "Failure")
 
-  for (const valid of ["2026-03-05", "2024-02-29", "2000-02-29"]) {
-    assert.deepStrictEqual(try releaseRecordProblems(sampleRecord(valid, valid), channel), [], `expected valid date ${valid}`)
-  }
-
-  const invalid = ["2026-02-30", "2026-02-29", "2100-02-29", "2026-04-31", "2026-13-01", "2026-00-10", "0000-01-01"]
-  for (const bad of invalid) {
-    assert.deepStrictEqual(
-      try releaseRecordProblems(sampleRecord(bad, null), channel),
-      ["The release record is missing, invalid, or makes an evidence claim"],
-      `expected securityPatch=${bad} to be rejected`,
-    )
-    assert.deepStrictEqual(
-      try releaseRecordProblems(sampleRecord("2026-03-05", bad), channel),
-      ["The release record is missing, invalid, or makes an evidence claim"],
-      `expected vendorSecurityPatch=${bad} to be rejected`,
-    )
+    const invalid = ["2026-02-30", "2026-02-29", "2100-02-29", "2026-04-31", "2026-13-01", "2026-00-10", "0000-01-01"]
+    for (const bad of invalid) {
+      for (const value of [sampleRecord(bad, null), sampleRecord("2026-03-05", bad)]) {
+        assert.strictEqual((try Effect.result(open(value)))._tag, "Failure", JSON.stringify(value.build))
+        assert.deepStrictEqual(try releaseRecordProblems(value, channel), ["The release record is missing, invalid, or makes an evidence claim"])
+      }
+    }
   }
 })

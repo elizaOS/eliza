@@ -3,7 +3,7 @@ import { recordAdmitted, rollbackNotLower, startsFromInstalled, stockPlanAdmitte
 import { parseDigest } from "./apk.vibe"
 import { archiveEntries } from "./signing-archive.vibe"
 import { readSigningJson } from "./signing-keys.vibe"
-import { loadReleaseRecord, releaseArtifact, releaseChannel, type ReleaseRecord } from "./signing-record.vibe"
+import { loadReleaseRecord, patchLevel, releaseArtifact, releaseChannel, type ReleaseRecord } from "./signing-record.vibe"
 
 export error OtaRefused { reason: string }
 
@@ -20,18 +20,6 @@ const decodeFactory = Schema.decodeUnknownEffect(factorySchema)
 function exactNumber(value: string): number {
   const number = Number(value)
   return Number.isSafeInteger(number) && number >= 0 && String(number) === value ? number : -1
-}
-
-export function patchLevel(value: string | null | undefined): number {
-  if (value === undefined || value === null || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return 0
-  const [yearText, monthText, dayText] = value.split("-")
-  const year = Number(yearText)
-  const month = Number(monthText)
-  const day = Number(dayText)
-  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
-  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-  if (year === 0 || month < 1 || month > 12 || day < 1 || day > (days[month - 1] ?? 0)) return 0
-  return year * 10_000 + month * 100 + day
 }
 
 export effect function projectRelease(record: ReleaseRecord) {

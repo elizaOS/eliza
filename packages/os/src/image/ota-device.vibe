@@ -2,7 +2,8 @@
 import { updatedSlot, type DeviceObservation, type Slot, type SlotReading, type SnapshotStatus } from "../../gen/os__update__operator.effect.vibe"
 import type { BootState } from "../../gen/os__image__verification.effect.vibe"
 import { adbSerial, captureCommand, type AdbSerial } from "./device.vibe"
-import { loadFactoryLock, patchLevel } from "./ota-records.vibe"
+import { loadFactoryLock } from "./ota-records.vibe"
+import { patchLevel } from "./signing-record.vibe"
 
 export interface DeviceTools {
   readonly serial: AdbSerial

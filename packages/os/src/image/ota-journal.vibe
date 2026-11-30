@@ -5,7 +5,8 @@ import {
 } from "../../gen/os__update__operator.effect.vibe"
 import type { BootState } from "../../gen/os__image__verification.effect.vibe"
 import { acquireDeviceLease, HELD_FOR_THE_RUN, legacyInstallLockPath, markDeviceLeaseForWrites, settleDeviceLease, writeDurableDeviceState, type AdbSerial } from "./device.vibe"
-import { OtaRefused, patchLevel } from "./ota-records.vibe"
+import { OtaRefused } from "./ota-records.vibe"
+import { patchLevel } from "./signing-record.vibe"
 import { readSigningJson } from "./signing-keys.vibe"
 
 const digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
