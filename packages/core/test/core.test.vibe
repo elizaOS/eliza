@@ -4525,6 +4525,8 @@ it.live("Retain recent diagnostics and redact secrets in log listeners (spec/cor
   const proseBeforeFlag = "'password': 'say \"hi\" next --password 'C:\\dir\\'"
   const redactedProseBeforeFlag = "'password': 'say \"hi\" next --password '***'"
   const quotedBeforeMarkup = ['<arg password="my secret"/>', 'set password="my pass word"> out', 'cmd --password "my secret"`']
+  const trailingMarkup = '<arg password="toy phrase "/>'
+  const redactedTrailingMarkup = '<arg password="***"/>'
   log.info("first")
   log.warn({ apiKey: "sk-j12-in-process-0123456789" }, "second")
   log.warn("Could not use Bearer sample/token~endingToken==.")
@@ -4534,12 +4536,13 @@ it.live("Retain recent diagnostics and redact secrets in log listeners (spec/cor
   log.warn(serializedCredential)
   log.warn(quotedEdgeCases)
   log.warn(compactEscapes)
+  log.warn(trailingMarkup)
   removeLogListener(listener)
   log.info("third")
-  const recent = recentLogs().split("\n").slice(-10).map((line) => line.replace(time, "<time>"))
+  const recent = recentLogs().split("\n").slice(-11).map((line) => line.replace(time, "<time>"))
   try Effect.try(() => assert.deepStrictEqual({ heard, recent, text: redactSensitiveText(hyphenEndedKeys), quoted: redactSensitiveText(quotedSecrets), serialized: redactSensitiveText(serializedCredential), edgeCases: redactSensitiveText(quotedEdgeCases), multiline: redactSensitiveText(multilineQuotedSecret), prose: redactSensitiveText(proseBeforeFlag), compact: redactSensitiveText(compactEscapes), markup: quotedBeforeMarkup.map((line) => redactSensitiveText(line)) }, {
-    heard: [[30, "#j12  first"], [40, "#j12  second (apiKey=[REDACTED])"], [40, "#j12  Could not use Bearer sample…en==."], [30, `#j12  ${buildLabels}`], [40, "#j12  keys AIzaSy…123- 123456…678-"], [40, "#j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word"], [40, `#j12  ${redactedCredential}`], [40, `#j12  ${redactedEdgeCases}`], [40, `#j12  ${redactedCompactEscapes}`]],
-    recent: ["<time> info #j12  first", "<time> warn #j12  second (apiKey=[REDACTED])", "<time> warn #j12  Could not use Bearer sample…en==.", `<time> info #j12  ${buildLabels}`, "<time> warn #j12  keys AIzaSy…123- 123456…678-", "<time> warn #j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word", `<time> warn #j12  ${redactedCredential}`, `<time> warn #j12  ${redactedEdgeCases}`, `<time> warn #j12  ${redactedCompactEscapes}`, "<time> info #j12  third"],
+    heard: [[30, "#j12  first"], [40, "#j12  second (apiKey=[REDACTED])"], [40, "#j12  Could not use Bearer sample…en==."], [30, `#j12  ${buildLabels}`], [40, "#j12  keys AIzaSy…123- 123456…678-"], [40, "#j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word"], [40, `#j12  ${redactedCredential}`], [40, `#j12  ${redactedEdgeCases}`], [40, `#j12  ${redactedCompactEscapes}`], [40, `#j12  ${redactedTrailingMarkup}`]],
+    recent: ["<time> info #j12  first", "<time> warn #j12  second (apiKey=[REDACTED])", "<time> warn #j12  Could not use Bearer sample…en==.", `<time> info #j12  ${buildLabels}`, "<time> warn #j12  keys AIzaSy…123- 123456…678-", "<time> warn #j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word", `<time> warn #j12  ${redactedCredential}`, `<time> warn #j12  ${redactedEdgeCases}`, `<time> warn #j12  ${redactedCompactEscapes}`, `<time> warn #j12  ${redactedTrailingMarkup}`, "<time> info #j12  third"],
     text: "keys AIzaSy…123- 123456…678-",
     quoted: "passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word",
     serialized: redactedCredential,
@@ -4561,9 +4564,7 @@ it("Redact multi-word quoted values followed by characters outside the closing d
     ['password="demo\\"ok"x', 'password="***"x'],
     ['--password "abc\\"def ghi"x', '--password "***"x'],
     ["password: 'two words' --password \"three words\"/>", "password: '***' --password \"***\"/>"],
-    // An apostrophe inside a single-quoted value does not close it.
     ["password='it's two words'", "password='***'"],
-    // A contraction closes no value, so prose stays intact; a suffix after the text still closes one.
     ["password: 'cause I forgot, it's fine", "password: 'cause I forgot, it's fine"],
     ["secret: 'two words's", "secret: '***'s"],
   ]

@@ -100,29 +100,15 @@ const HTTP_AUTH_PARAM_LIST_PATTERN =
 const HTTP_TOKEN68_PATTERN = String.raw`[A-Za-z0-9._~+/\-]+={0,}`
 
 const DOUBLE_QUOTED_VALUE_CHAR_PATTERN = String.raw`[^"\\\r\n]|\\.`
-// An apostrophe followed by an English contraction suffix (`it's`, `don't`, `we'll`) and a
-// word boundary belongs to a single-quoted value instead of closing it, so prose such as
-// `password: 'cause I forgot, it's fine` has no quoted value to mask.
 const CONTRACTION_APOSTROPHE_PATTERN = String.raw`'(?:[sdmt]|ll|re|ve)\b`
 const SINGLE_QUOTED_VALUE_CHAR_PATTERN = String.raw`[^'\\\r\n]|\\.|${CONTRACTION_APOSTROPHE_PATTERN}`
 const SINGLE_QUOTED_FALLBACK_VALUE_CHAR_PATTERN = String.raw`[^"'\s]|${CONTRACTION_APOSTROPHE_PATTERN}`
 const SINGLE_QUOTED_MULTILINE_FALLBACK_VALUE_CHAR_PATTERN = String.raw`[^'"\\]|${CONTRACTION_APOSTROPHE_PATTERN}`
 const MULTILINE_VALUE_CHAR_PATTERN = String.raw`[\r\n]|\\[\r\n\u2028\u2029]`
 const SENSITIVE_KEY_PATTERN = String.raw`(?:password|passwd|passphrase|mnemonic|seed|credential|secret|token|api[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bot[_-]?token|session[_-]?key|private[_-]?key|client[_-]?secret|seed[_-]?phrase)`
-// A quoted span ending in `--password ` or `password: ` is prose in front of a nested
-// assignment (`'say "hi" next --password 'C:\dir\'`). Declining it lets the nested
-// assignment's own pattern mask the real value instead of swallowing the prose.
-// The lookbehind runs once per closing quote, after the quote matched, so backtracking
-// through an unclosed value stays linear.
 const SENSITIVE_KEY_TAIL_PATTERN = String.raw`(?:^|[^A-Za-z0-9_-])(?:--?(?:[a-z0-9]+[_-])*${SENSITIVE_KEY_PATTERN}\b\s*[=:]?\s*|(?:[a-z0-9]+[_-])*${SENSITIVE_KEY_PATTERN}\b\s*[=:]\s*)["']`
-const QUOTED_VALUE_END_PATTERN = String.raw`(?=[\s,.;:!?"')\]}&|\u2013\u2014]|$)`
-// A closing quote followed by a delimiter always ends the value. Without one, the span is
-// still a value (`password="two words"/>`) unless it ends in whitespace or in a sensitive
-// key, which marks prose such as `the token: "abc then later "quoted" text`.
+const QUOTED_VALUE_END_PATTERN = String.raw`(?=[\s,.;:!?"')\]}&|/<>#+\`\u2013\u2014]|$)`
 const QUOTED_VALUE_CLOSE_PATTERN = String.raw`(?:(?:${QUOTED_VALUE_END_PATTERN})|(?<!${SENSITIVE_KEY_TAIL_PATTERN})(?<!\s["']))`
-// Only a single quote can sit inside a contraction. When a closing single quote is followed by
-// a contraction suffix and a sentence delimiter (`it's fine`), it is an apostrophe rather than
-// the end of a value; a suffix at the end of the text (`'two words's`) still closes the value.
 const SINGLE_QUOTED_VALUE_CLOSE_PATTERN = String.raw`${QUOTED_VALUE_CLOSE_PATTERN}(?!(?:[sdmt]|ll|re|ve)(?=[\s,.;:!?]))`
 const QUOTED_VALUE_FALLBACK_PATTERN = String.raw`(?:"([^"'\s]+)"${QUOTED_VALUE_CLOSE_PATTERN}|'((?:${SINGLE_QUOTED_FALLBACK_VALUE_CHAR_PATTERN})+)'${SINGLE_QUOTED_VALUE_CLOSE_PATTERN})`
 const QUOTED_VALUE_PATTERN = String.raw`(?:"((?:${DOUBLE_QUOTED_VALUE_CHAR_PATTERN})+)"${QUOTED_VALUE_CLOSE_PATTERN}|'((?:${SINGLE_QUOTED_VALUE_CHAR_PATTERN})+)'${SINGLE_QUOTED_VALUE_CLOSE_PATTERN}|${QUOTED_VALUE_FALLBACK_PATTERN})`
