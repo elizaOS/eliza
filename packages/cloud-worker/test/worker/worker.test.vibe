@@ -10,6 +10,7 @@ import { speechFake, spokenTranscript, synthesizedAudio } from "../support/fake-
 import { recordingForm } from "../support/recording.ts"
 import { grantComplimentaryCompute, signedCaller } from "../support/caller.vibe"
 import { addCredits } from "../../src/billing/funds.vibe"
+import { readPolicy } from "../../src/billing/policy.vibe"
 import { check, fakeServer } from "../support/cloud.vibe"
 import { serveDatabase, isolatedDatabaseProbe } from "../support/database.ts"
 import { stripeCatalog } from "../support/fakes.ts"
@@ -191,7 +192,9 @@ it.live("Use a prepaid completion once during a database outage and settle when 
   const peer = try Effect.provide(effect {
     const store = try Store
     const signed = try signedCaller({ store }, "ordinary-peer")
-    try store.transaction((tx) => tx.query("UPDATE accounts SET organization_id=$1 WHERE key=$2", [complimentary.organizationId,signed.userId]))
+    const now = try Clock.currentTimeMillis
+    const foreign = try store.transaction((tx) => readPolicy(tx,complimentary.organizationId,now,signed.userId))
+    try check(() => assert.equal(foreign.complimentaryCompute,false))
     return signed
   }, db)
   const peerRequest = () => request(peer.userId,streamKey,false,peer)
@@ -199,7 +202,7 @@ it.live("Use a prepaid completion once during a database outage and settle when 
   try promise(() => coldPeer.text())
   try drain()
   const currentMinute = Math.floor((try Clock.currentTimeMillis) / 60_000)
-  const peerRate = `{admission:${testDatabaseIdentity}}:rate:${complimentary.organizationId}:chat:${currentMinute}`
+  const peerRate = `{admission:${testDatabaseIdentity}}:rate:${peer.organizationId}:chat:${currentMinute}`
   try promise(() => cache.command("SET",peerRate,10000,"PX",60000))
   const limitedPeer = try promise(() => worker.fetch(peerRequest(),env,lifetime))
   try promise(() => limitedPeer.text())
