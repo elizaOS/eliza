@@ -14,7 +14,8 @@ import { loadRow, machineRows, stepRow, type RowConflict, type RowCorrupt } from
 import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
 import { inspectKey } from "../native-clients/grants.vibe"
 
-import { cachedGrantRefusal, inferenceCredential } from "./inference-admission.vibe"
+import { cachedProviderInputAllowed, observeProviderCredential, type ProviderObservation } from "../../gen/cloud__identity__requestAuth.effect.vibe"
+import { cachedGrantExpiry, cachedGrantRefusal, inferenceCredential } from "./inference-admission.vibe"
 import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainKey, type InferenceCache } from "./inference-cache.vibe"
 import { dispatchCachedSpeechWindow, finishInference, reserveCachedSpeechWindow, type CachedInference } from "./inference-metering.vibe"
 import type { InferenceRuntime } from "./inference-runtime.vibe"
@@ -700,15 +701,23 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
   let ticket: SpeechTicket | undefined
   let state = initial
   const windows = new Map<number, { access: CachedInference; rates: Rates; holds: WindowHolds; dispatched: boolean }>()
+  let providerObservation: ProviderObservation = { tag: "WaitingProviderObservation" }
   const standing = (opened: SpeechTicket) => effect {
     const decision = try tryPromise({ try: () => runtime.lookup(opened.credential), catch: () => refused("ServiceUnavailable") })
-    if (decision.kind === "denied") throw new Refused({ refusal: decision.refusal })
-    if (decision.grant.caller.userId !== opened.userId || decision.grant.caller.organizationId !== opened.organizationId) throw refused("AuthenticationRequired", "CredentialRevoked")
+    if (decision.kind === "denied") {
+      providerObservation = { tag: "RefusedProviderObservation" }
+      throw new Refused({ refusal: decision.refusal })
+    }
+    if (decision.grant.caller.userId !== opened.userId || decision.grant.caller.organizationId !== opened.organizationId) {
+      providerObservation = { tag: "RefusedProviderObservation" }
+      throw refused("AuthenticationRequired", "CredentialRevoked")
+    }
+    providerObservation = observeProviderCredential(providerObservation, decision.grant.checkedAt, cachedGrantExpiry(decision.grant))
     return { grant: decision.grant, cache, background: runtime.background } satisfies CachedInference
   }
   const beforeProviderStart = (window: number) => effect {
     const known = windows.get(window)
-    if (!known?.dispatched) throw refused("SessionClosed")
+    if (!known?.dispatched || providerObservation.tag === "RefusedProviderObservation") throw refused("SessionClosed")
     const denied = cachedGrantRefusal(known.access.grant, try Clock.currentTimeMillis)
     if (denied !== undefined) throw denied
   }
@@ -759,6 +768,9 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       try beforeProviderStart(window)
     },
     beforeProviderStart,
+    providerInputAllowed: () => effect {
+      return cachedProviderInputAllowed(providerObservation, try Clock.currentTimeMillis)
+    },
     settleWindow: (_id, window, usage) => effect {
       const known = windows.get(window)
       if (!known) return
@@ -898,6 +910,7 @@ export const relaySession: RelaySession = {
   admitWindow,
   dispatchWindow: (id, window) => dispatchWindow(id, window),
   beforeProviderStart: () => Effect.void,
+  providerInputAllowed: () => Effect.succeed(true),
   settleWindow: (id, window, usage) => Effect.asVoid(settleWindow(id, window, usage)),
   retire: (id) => Effect.asVoid(retire(id, "Stopped")),
   ended: sessionEnding
