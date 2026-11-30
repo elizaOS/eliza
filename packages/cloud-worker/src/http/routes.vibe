@@ -28,7 +28,7 @@ export interface RouteContext {
   readonly now: number
 }
 
-export type Handler = (context: RouteContext) => HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!CloudContext
+export type Handler = (context: RouteContext) => HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!(CloudContext | Scope.Scope)
 
 export interface Route {
   readonly method: Method
