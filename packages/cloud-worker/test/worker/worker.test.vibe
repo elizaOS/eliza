@@ -523,7 +523,8 @@ module cachedJourney {
         releaseWrites.resolve()
         await durableChat
       }
-      const { cache: ledger } = await Effect.runPromise(computeRuntime(env, keepWorking(lifetime)))
+      const durableRuntime = await Effect.runPromise(computeRuntime(env, keepWorking(lifetime)))
+      const ledger = durableRuntime.cache
       const archiveKey = (organization: string, service: "inference" | "speech") =>
         `${ledger.prefix}legacy:replay:${encodeURIComponent(organization)}:${service}`
       const archive = (organization: string, service: "inference" | "speech", id: string, state: string) =>
@@ -733,6 +734,8 @@ module cachedJourney {
       const { authorizeUrl } = Schema.decodeUnknownSync(Schema.Struct({ authorizeUrl: Schema.String }))(await connected.json())
       const authorization = new URL(authorizeUrl)
       assert.deepEqual([authorization.hostname, authorization.searchParams.get("login_hint")], ["accounts.google.com", "fast@example.test"])
+      await durableRuntime.lookup(credential, true)
+      await drain()
       const mapRequest = () => ({ ...json({ query: "Brandenburger Tor" }),
         headers: { ...bearer, "content-type": "application/json", "idempotency-key": "cached-map-1" } })
       const place = await call("maps/geocode", mapRequest(), env)
