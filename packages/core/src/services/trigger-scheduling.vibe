@@ -351,9 +351,8 @@ export function computeNextCronRunAtMs(
   return null
 }
 
-const OFFSETLESS_ISO_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?|24:00(?::00(?:\.0+)?)?)$/
-const ISO_DATE_PREFIX = /^([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?:$|[Tt\s](.*))$/
-const ISO_TIME_SUFFIX = /^(?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?|24:00(?::00(?:\.0+)?)?)(?:[Zz]|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?$/
+const OFFSETLESS_ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/
+const ISO_DATE_PREFIX = /^\s*([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?!\d)/
 
 function validIsoCalendarDay(yearText: string, monthText: string, dayText: string): boolean {
   const yearInGregorianCycle = 2000 + Number(yearText) % 400
@@ -370,10 +369,9 @@ effect function resolveScheduledAtIsoInTimeZone(
   timezone: string,
 ): string!InvalidTimeZone {
   const trimmed = scheduledAtIso.trim()
-  const match = OFFSETLESS_ISO_DATE_TIME.exec(trimmed)
-  if (!match || !validIsoCalendarDay(match[1], match[2], match[3])) return scheduledAtIso
-  const wallMs = Date.parse(`${trimmed}Z`)
-  if (!Number.isFinite(wallMs)) return scheduledAtIso
+  if (!OFFSETLESS_ISO_DATE_TIME.test(trimmed)) return scheduledAtIso
+  const wallMs = parseScheduledAtIso(`${trimmed}Z`)
+  if (wallMs === null) return scheduledAtIso
   const formatter = buildTzFormatter(timezone)
   if (!formatter) throw new InvalidTimeZone({ message: `Invalid time zone: ${timezone}` })
 
@@ -392,13 +390,9 @@ effect function resolveScheduledAtIsoInTimeZone(
 export const resolveScheduledAtIsoInTimeZoneOrThrow = thrown(failingAs(RangeError, resolveScheduledAtIsoInTimeZone))
 
 export function parseScheduledAtIso(scheduledAtIso: string): number | null {
-  const trimmed = scheduledAtIso.trim()
-  const prefix = ISO_DATE_PREFIX.exec(trimmed)
-  if (prefix !== null) {
-    if (!validIsoCalendarDay(prefix[1], prefix[2], prefix[3])) return null
-    if (prefix[4] !== undefined && !ISO_TIME_SUFFIX.test(prefix[4])) return null
-  }
-  const timestamp = Date.parse(trimmed)
+  const prefix = ISO_DATE_PREFIX.exec(scheduledAtIso)
+  if (prefix !== null && !validIsoCalendarDay(prefix[1], prefix[2], prefix[3])) return null
+  const timestamp = Date.parse(scheduledAtIso)
   if (!Number.isFinite(timestamp)) return null
   return timestamp
 }
