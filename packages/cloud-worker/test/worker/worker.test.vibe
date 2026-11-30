@@ -395,6 +395,10 @@ module cachedJourney {
         assert.equal(Number(usage.rows[0]?.used_ms), realtimeSpeechPerDay + windowLength)
       }, { timeout: 45_000, interval: 1000 })
       await ledger.command(["DEL", ...targetRates])
+      const sponsoredMap = await call("maps/geocode", { ...mapRequest(), headers: {
+        authorization: "Bearer " + target.access, "content-type": "application/json", "idempotency-key": "complimentary-maps"
+      } }, env)
+      assert.equal(sponsoredMap.status, 402, await sponsoredMap.text())
       const revoked = await operator(["grants", "revoke", "--grant-id", grantId, "--reason", "End hosted access"])
       assert.equal(revoked.kind, "done")
       const next = await signIn()
