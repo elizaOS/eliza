@@ -32,7 +32,7 @@ runs:
     - id: setup-pnpm
       uses: pnpm/action-setup@v6
     - name: Install Redis for Cloud Worker integration tests
-      if: inputs.verification == 'true' && (inputs.job == 'verify' || startsWith(inputs.job, 'test') || startsWith(inputs.job, 'check'))
+      if: inputs.job == 'test-deploy' || (inputs.verification == 'true' && (inputs.job == 'verify' || startsWith(inputs.job, 'test') || startsWith(inputs.job, 'check')))
       shell: bash
       run: |
         if ! command -v redis-server >/dev/null || ! command -v redis-cli >/dev/null; then
