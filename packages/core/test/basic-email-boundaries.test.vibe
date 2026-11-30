@@ -1,0 +1,45 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import {
+  basicEmailValid,
+  findBasicEmailSpans,
+  redactBasicEmails,
+} from "../src/security/basic-email.vibe"
+import { detectPii } from "../src/security/pii-detectors.vibe"
+
+it.effect("basicEmailValid rejects leading, trailing, and consecutive dots or malformed domain labels", effect () => {
+  assert.strictEqual(basicEmailValid("alice@example.com"), true)
+  assert.strictEqual(basicEmailValid("alice.smith+tag@sub.example.co.uk"), true)
+
+  assert.strictEqual(basicEmailValid("alice@example..com"), false)
+  assert.strictEqual(basicEmailValid("alice@.example.com"), false)
+  assert.strictEqual(basicEmailValid("alice@example.com."), false)
+  assert.strictEqual(basicEmailValid("alice@..a"), false)
+  assert.strictEqual(basicEmailValid("alice@-example.com"), false)
+  assert.strictEqual(basicEmailValid("alice@example-.com"), false)
+  assert.strictEqual(basicEmailValid(".alice@example.com"), false)
+  assert.strictEqual(basicEmailValid("alice.@example.com"), false)
+  assert.strictEqual(basicEmailValid("alice..bob@example.com"), false)
+})
+
+it.effect("findBasicEmailSpans and detectPii trim leading dot/slash punctuation and ignore malformed domains", effect () => {
+  const urlText = "Visit https://alice@example.com/profile for details"
+  assert.deepEqual(
+    findBasicEmailSpans(urlText).map((s) => s.value),
+    ["alice@example.com"],
+  )
+  assert.strictEqual(
+    redactBasicEmails(urlText),
+    "Visit https://[EMAIL]/profile for details",
+  )
+
+  const ellipsisText = "Reach out...alice@example.com or ignore foo@bar..baz and bar@.example.com"
+  assert.deepEqual(
+    findBasicEmailSpans(ellipsisText).map((s) => s.value),
+    ["alice@example.com"],
+  )
+  assert.deepEqual(
+    detectPii(ellipsisText).filter((m) => m.kind === "email").map((m) => m.value),
+    ["alice@example.com"],
+  )
+})
