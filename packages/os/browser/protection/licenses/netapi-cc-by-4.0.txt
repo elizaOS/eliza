@@ -1,9 +1,0 @@
-NetAPI Compromised Domains
-https://netapi.com/compromised-urls/
-
-Copyright (c) NetAPI. Licensed under the Creative Commons
-Attribution 4.0 International License (CC BY 4.0).
-https://creativecommons.org/licenses/by/4.0/
-
-Eliza retains entries categorized as confirmed by CERT Polska,
-normalizes hostnames, and removes duplicate entries before use.

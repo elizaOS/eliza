@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { chromium } from "playwright";
 import { expect, it } from "vitest";
 import { buildBrowserProtection, warningCopy } from "../browser/protection/build.mjs";
-import { createWebsiteReputation, type ReputationFeed } from "../browser/protection/reputation.mjs";
+import { createWebsiteReputation } from "../browser/protection/reputation.mjs";
 
 const now = Date.parse("2026-11-30T12:00:00Z");
 const published = "2026-10-02T15:30:28Z";
@@ -52,60 +52,11 @@ it('Still block a site from the saved mirror when refresh fails (spec/os/browser
   }
 });
 
-it('Block confirmed NetAPI listings and keep that verdict after restarting offline (spec/os/browser/protection.md, "A list is admitted only when it arrived whole, holds at least 1,000 hosts and at most one malformed line per hundred hosts"; spec/os/browser/protection.md, "Story: Check a site against the lists this device has loaded")', async () => {
-  const feed: ReputationFeed = {
-    id: "netapi", url: "https://netapi.com/api2/?method=compromised&dataset_type=url&sinkholes=0&format=jsonl",
-    format: "confirmed-phishing-jsonl",
-    source: "NetAPI", threats: ["SOCIAL_ENGINEERING"],
-  };
-  const confirmed = (suffix: string) => Array.from({ length: 1000 }, (_, i) =>
-    JSON.stringify({ domain: `${i}.${suffix}`, threat_type: "cert-polska" }));
-  const related = "related.netapi.test";
-  const sinkholed = "sinkholed.netapi.test";
-  const publication = "Mon, 30 Nov 2026 10:30:46 GMT";
-  const directory = await mkdtemp(join(tmpdir(), "eliza-netapi-cache-"));
-  const requestFeed = (rows: readonly string[]): typeof fetch => (url) => {
-    const target = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
-    if (target !== feed.url) throw Error("Unexpected feed request");
-    return Promise.resolve(new Response(rows.join("\n"), {
-      headers: { "content-type": "application/x-ndjson", "last-modified": publication },
-    }));
-  };
-  const blocked = { status: "blocked", scope: "domain", source: feed.source, threats: feed.threats };
-  const noKnownThreat = { status: "no-known-threat", scope: "domain", source: feed.source };
-  const verdicts = (check: ReturnType<typeof createWebsiteReputation>) => Promise.all([
-    check("https://0.netapi.test/"), check(`https://${related}/`), check(`https://${sinkholed}/`),
-  ]);
-  try {
-    const reputation = createWebsiteReputation({ feeds: [feed], cacheDir: directory, now: () => now, fetchImpl: requestFeed([
-      ...confirmed("netapi.test"), JSON.stringify({ domain: related, threat_type: "related-phishing" }),
-      JSON.stringify({ domain: sinkholed, threat_type: "sinkhole-ns" }),
-    ]) });
-    await expect(verdicts(reputation)).resolves.toEqual([blocked, noKnownThreat, noKnownThreat]);
-    const saved: unknown = JSON.parse(await readFile(join(directory, "netapi.json"), "utf8"));
-    expect(saved).toMatchObject({ publishedAt: Date.parse(publication), downloadedAt: now });
-    const reopenedAt = () => now + 6 * 60 * 60 * 1000;
-    const offline = createWebsiteReputation({ feeds: [feed], cacheDir: directory, now: reopenedAt,
-      fetchImpl: () => Promise.resolve(new Response(null, { status: 503 })) });
-    await offline.warmup();
-    await expect(verdicts(offline)).resolves.toEqual([blocked, noKnownThreat, noKnownThreat]);
-    const overBudget = createWebsiteReputation({ feeds: [feed], cacheDir: directory, now: reopenedAt, fetchImpl: requestFeed([
-      ...confirmed("replacement.netapi.test"), ...Array.from({ length: 10 }, (_, i) =>
-        JSON.stringify({ domain: `${i}.unrecognized.netapi.test`, threat_type: "undocumented" })), "{",
-    ]) });
-    await overBudget.warmup();
-    await expect(overBudget("https://0.replacement.netapi.test/")).resolves.toEqual(noKnownThreat);
-    await expect(verdicts(overBudget)).resolves.toEqual([blocked, noKnownThreat, noKnownThreat]);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
 it('Require explicit confirmation before opening a blocked site temporarily (spec/os/browser/protection.md, "Story: Block known-bad sites without blocking unknown ones")', async () => {
   const assets = await mkdtemp(join(tmpdir(), "eliza-protection-warning-"));
   try {
     await buildBrowserProtection(assets);
-    expect(warningCopy().feeds).toContain("NetAPI (CC-BY-4.0)");
+    expect(warningCopy().feeds).toContain("CERT Polska (CERT Polska Warning List terms)");
     const browser = await chromium.launch();
     try {
       const page = await browser.newPage();

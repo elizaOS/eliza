@@ -78,9 +78,13 @@ export function createWebsiteReputation({
     usable(s) &&
     plausibleTime(s.downloadedAt, now()) &&
     now() - s.downloadedAt < 6 * HOUR;
-  function makeSnapshot(domains, publishedAt, downloadedAt) {
-    if (!plausibleTime(downloadedAt, now()))
-      throw Error("invalid feed download time");
+  function parse(body, publishedAt, downloadedAt) {
+    if (
+      Buffer.byteLength(body) > MAX_BYTES ||
+      !plausibleTime(downloadedAt, now())
+    )
+      throw Error("oversized feed or invalid download time");
+    const domains = parseThreatDomains(body, minEntries);
     return { domains, publishedAt, downloadedAt };
   }
   const loaded = Promise.all(
@@ -95,25 +99,23 @@ export function createWebsiteReputation({
           data.version !== 1 ||
           data.url !== state.feed.url ||
           typeof data.body !== "string" ||
-          Buffer.byteLength(data.body) > MAX_BYTES ||
           data.sha256 !== digest(data.body)
         )
           throw Error("invalid cache");
-        const domains = parseThreatDomains(data.body, minEntries, state.feed.format);
-        state.snapshot = makeSnapshot(domains, data.publishedAt, data.downloadedAt);
+        state.snapshot = parse(data.body, data.publishedAt, data.downloadedAt);
       } catch {
         /* Missing or corrupt data is never a clean result. */
       }
     }),
   );
   async function download(feed) {
-    const { body, domains, publishedAt, downloadedAt } = await downloadThreatFeed(feed, {
+    const { body, publishedAt, downloadedAt } = await downloadThreatFeed(feed, {
       fetchImpl,
       now,
       minEntries,
       userAgent,
     });
-    return { body, snapshot: makeSnapshot(domains, publishedAt, downloadedAt) };
+    return { body, snapshot: parse(body, publishedAt, downloadedAt) };
   }
   async function refresh(state) {
     let temporary;

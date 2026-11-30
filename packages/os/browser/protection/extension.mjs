@@ -4,6 +4,7 @@ import {
   exceptionRule,
   installThreatRules,
   neverBlockHosts,
+  parseThreatDomains,
   plausibleTime,
   RULE_BASE,
 } from "./policy.mjs";
@@ -33,11 +34,11 @@ export function installBrowserProtection({
     : null;
   const HOUR = 3600000;
   async function source(feed) {
-    const { domains, publishedAt } = await downloadThreatFeed(
+    const { body, publishedAt } = await downloadThreatFeed(
       { ...feed, mirror: feed.mirror ?? feed.id === "phishing" },
       { fetchImpl: fetch },
     );
-    return { domains: [...domains], publishedAt };
+    return { domains: [...parseThreatDomains(body)], publishedAt };
   }
   const installed = (rules, protection) =>
     protection?.ruleCount > 0 &&

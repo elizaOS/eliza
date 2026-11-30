@@ -2,7 +2,6 @@
 export interface ReputationFeed {
   id: string;
   url: string;
-  format?: "confirmed-phishing-jsonl";
   source: string;
   /** Shown beside the feed on the warning and licenses pages. */
   homepage?: string;
