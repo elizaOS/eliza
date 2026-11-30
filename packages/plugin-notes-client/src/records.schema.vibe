@@ -20,13 +20,18 @@ function sampled<Wire extends Schema.Constraint, Seed extends Schema.Constraint>
 
 const lastInstant = Date.parse("9999-12-31T23:59:59.999Z")
 
+const utcInstant = /^(\d{4}-\d{2}-\d{2})T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{3})?|24:00:00(?:\.000)?)Z$/
+
 function validUtcInstant(value: string): boolean {
-  const stamp = Date.parse(value)
-  return Number.isFinite(stamp) && new Date(stamp).toISOString().replace(".000Z", "Z") === value.replace(".000Z", "Z")
+  const fields = utcInstant.exec(value)
+  const writtenDay = fields?.[1]
+  if (writtenDay === undefined || fields?.[0] !== value) return false
+  const midnight = Date.parse(`${writtenDay}T00:00:00Z`)
+  return Number.isFinite(midnight) && new Date(midnight).toISOString().startsWith(`${writtenDay}T`)
 }
 
 export const Instant = sampled(
-  Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/), Schema.makeFilter(validUtcInstant)),
+  Schema.String.check(Schema.makeFilter(validUtcInstant)),
   Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: lastInstant })),
   (millis) => new Date(millis).toISOString(),
 )

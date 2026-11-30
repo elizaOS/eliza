@@ -1,47 +1,68 @@
 // spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"; spec/notes/trash.md, "Canonical Trash restores the exact deleted ID against the current revision"
 import { assert, it } from "@effect/vitest"
-import { Instant, NoteRow, RestoreRequest } from "@elizaos/plugin-notes-client"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { StickyNote } from "@elizaos/plugin-notes-client"
+import { notesCollection, type NotesFailure } from "../src/service.vibe"
 
-const decodeInstant = Schema.decodeUnknownExit(Instant)
-const decodeNote = Schema.decodeUnknownExit(NoteRow)
-const decodeRestore = Schema.decodeUnknownExit(RestoreRequest)
+const code = <A>(plan: A!NotesFailure) => Effect.map(Effect.result(plan), (result) => result._tag === "Failure" ? result.failure.code : "accepted")
 
-it.effect('Note record timestamps reject impossible calendar days and out-of-range clocks while accepting valid UTC instants (spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note")', effect () => {
-  for (const valid of [
-    "2026-01-15T12:30:45Z",
-    "2026-01-15T12:30:45.000Z",
-    "2026-01-15T12:30:45.123Z",
-    "2024-02-29T23:59:59.999Z",
-    "2000-02-29T00:00:00Z",
-  ]) {
-    assert.strictEqual(decodeInstant(valid)._tag, "Success", valid)
+it.live(`Reopen, edit and restore persisted notes only with valid timestamps (spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"; spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at"; spec/notes/trash.md, "Canonical Trash restores the exact deleted ID against the current revision")`, () => scoped(effect {
+  provide NodeServices.layer {
+    const fs = try FileSystem.FileSystem
+    const path = try Path.Path
+    const root = try fs.makeTempDirectoryScoped({ prefix: "notes-record-instants-" })
+    const file = path.join(root, "notes.json")
+    const storage = {
+      get: () => runPromise(Effect.flatMap(fs.readFileString(file), Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown)))),
+      set: (document: unknown) => runPromise(Effect.as(fs.writeFileString(file, JSON.stringify(document)), true)),
+    }
+    const editAt = "2026-11-20T10:00:00.123Z"
+    const notes = () => notesCollection({
+      agentId: "notes-fixture",
+      storage,
+      now: succeed(Date.parse(editAt)),
+      threeDayTrash: false,
+      newNoteId: () => "note-new",
+      newOperationId: () => "00000000-0000-4000-8000-000000000001",
+      registeredVerifier: () => undefined,
+    })
+    const saved: StickyNote = { id: "note-live", title: "Grocery list", body: "\nMilk", color: "yellow", createdAt: "0000-02-29T10:00:00Z", updatedAt: "2024-02-29T24:00:00.000Z" }
+    const old = { ...saved, id: "note-old", createdAt: "2000-02-29T12:00:00.000Z", updatedAt: "2026-03-01T10:00:00.999Z" }
+    const deletedAt = "2026-03-01T24:00:00Z"
+    const document = { schemaVersion: 1, revision: 7, notes: [saved], trash: [{ note: old, deletedAt }], creations: {}, recordingCleanup: [] }
+    try fs.writeFileString(file, JSON.stringify(document))
+    const collection = notes()
+    const opened = try collection.snapshot()
+    assert.deepStrictEqual(opened, { notes: [saved], trash: [{ note: old, deletedAt }], revision: 7 })
+
+    const malformedRestore = try code(collection.restore({ id: old.id, expectedRevision: opened.revision, deletedAt: "2026-02-30T10:00:00Z" }))
+    const edited = try collection.update({ id: saved.id }, { title: "Shopping list" }, opened.revision)
+    const restored = try collection.restore({ id: old.id, expectedRevision: edited.snapshot.revision, deletedAt })
+    const reopened = try notes().snapshot()
+    assert.deepStrictEqual([restored.value, reopened], [
+      old, { notes: [old, { ...saved, title: "Shopping list", updatedAt: editAt }], trash: [], revision: 9 },
+    ])
+
+    for (const invalid of [
+      "2026-02-30T10:00:00Z",
+      "2026-02-29T10:00:00.000Z",
+      "2100-02-29T10:00:00Z",
+      "2026-04-31T00:00:00Z",
+      "2026-13-01T00:00:00Z",
+      "2026-01-01T24:00:00.001Z",
+      "2026-01-01T25:00:00Z",
+      "2026-01-01T12:60:00Z",
+      "2026-01-01T12:00:60Z",
+      "2026-01-01T99:99:99.000Z",
+    ]) {
+      const malformed = JSON.stringify({ ...document, notes: [{ ...saved, createdAt: invalid }] })
+      try fs.writeFileString(file, malformed)
+      const next = notes()
+      const read = try code(next.snapshot())
+      const write = try code(next.update({ id: saved.id }, { title: "Should not replace the file" }, document.revision))
+      const contents = try fs.readFileString(file)
+      assert.deepStrictEqual([read, write, contents], ["NOTES_STORE_UNAVAILABLE", "NOTES_STORE_UNAVAILABLE", malformed], invalid)
+    }
+    assert.strictEqual(malformedRestore, "NOTES_VALIDATION_FAILED")
   }
-
-  for (const invalid of [
-    "2026-02-30T10:00:00Z",
-    "2026-02-29T10:00:00.000Z",
-    "2100-02-29T10:00:00Z",
-    "2026-04-31T00:00:00Z",
-    "2026-13-01T00:00:00Z",
-    "2026-01-01T24:00:00Z",
-    "2026-01-01T25:00:00Z",
-    "2026-01-01T12:60:00Z",
-    "2026-01-01T12:00:60Z",
-    "2026-01-01T99:99:99.000Z",
-  ]) {
-    assert.strictEqual(decodeInstant(invalid)._tag, "Failure", `Instant=${invalid}`)
-    assert.strictEqual(decodeNote({
-      id: "note-1",
-      title: "Grocery list",
-      body: "Milk",
-      color: "yellow",
-      createdAt: invalid,
-      updatedAt: "2026-01-15T12:00:00Z",
-    })._tag, "Failure", `NoteRow.createdAt=${invalid}`)
-    assert.strictEqual(decodeRestore({
-      id: "note-1",
-      expectedRevision: 1,
-      deletedAt: invalid,
-    })._tag, "Failure", `RestoreRequest.deletedAt=${invalid}`)
-  }
-})
+}))
