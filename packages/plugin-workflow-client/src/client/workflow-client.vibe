@@ -1,4 +1,5 @@
 // spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities"; spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"; spec/workflow/admission.md, "Activation commits against the exact reviewed version and names the version it produced"; spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes"; spec/workflow/approvals.md, "One caller at a time holds the execution lock, and only the canonical decision is reported"; spec/workflow/authoring.md, "A save receipt identifies the reviewed bytes and compiler"
+import { isValidIsoInstant, isValidLocalWallMinute } from "./timestamps.vibe"
 import {
   assertPhoneWorkflowCapabilities, parsePhoneScheduledOccurrence, parsePhoneWorkflowCatalog, parsePhoneWorkflowSaveReceipt, phoneWorkflowBytes,
   validatePhoneWorkflowSpec, workflowSha, workflowUuid, type PhoneWorkflowSpecError,
@@ -149,28 +150,13 @@ export effect function workflowSpecDigest(spec: unknown): string!! {
   return try workflowSha(spec)
 }
 
-const isoOffsetInstant = /^(\d{4}-\d\d-\d\d)T(?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?|24:00(?::00(?:\.0{1,3})?)?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
-const localDateTime = /^(\d{4}-\d\d-\d\d)T(?:[01]\d|2[0-3]):[0-5]\d$/
-
-function validCalendarDay(writtenDay: string): boolean {
-  const midnight = Date.parse(`${writtenDay}T00:00Z`)
-  return Number.isFinite(midnight) && new Date(midnight).toISOString().slice(0, 10) === writtenDay
-}
-
-export function isValidIsoInstant(value: unknown): value is string {
-  if (typeof value !== "string") return false
-  const writtenDay = isoOffsetInstant.exec(value)?.[1]
-  return writtenDay !== undefined && validCalendarDay(writtenDay) && Number.isFinite(Date.parse(value))
-}
-
 export function workflowOccurrenceNotRun(value: unknown, hostedDigest = false): WorkflowOccurrenceNotRun | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
   const p = value as Bag
   const status = p.status
   if (!(status === "missed" || status === "overlap" || (hostedDigest && status === "unavailable")) || typeof p.text !== "string"
     || !isValidIsoInstant(p.scheduledAt)) return undefined
-  const skippedDay = status === "missed" && typeof p.skippedLocalTime === "string" ? localDateTime.exec(p.skippedLocalTime)?.[1] : undefined
-  const skipped = skippedDay !== undefined && validCalendarDay(skippedDay) ? { skippedLocalTime: p.skippedLocalTime as string } : {}
+  const skipped = status === "missed" && isValidLocalWallMinute(p.skippedLocalTime) ? { skippedLocalTime: p.skippedLocalTime } : {}
   return { status, scheduledAt: p.scheduledAt, text: p.text.slice(0, 1000), ...skipped }
 }
 
