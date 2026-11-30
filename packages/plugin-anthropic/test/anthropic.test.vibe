@@ -645,6 +645,42 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       assert.strictEqual(valErr instanceof Error, true)
       assert.strictEqual(((valErr as Error).cause as Error)?.message, "Provider returned invalid tool arguments")
 
+      const namedSchema = {
+        type: "object", properties: { anything: { type: "boolean" } },
+        required: ["anything"], additionalProperties: false,
+      }
+      const accepted = Object.freeze(makeFakeSdkSchema(namedSchema, async (value) => ({ success: true, value })))
+      const namedResult = await handleTextSmall(rt, {
+        prompt: "force tool use: sdk_named_validate",
+        tools: [{ name: "sdk_named_validate", inputSchema: accepted, strict: true }] as never,
+      })
+      assert.deepStrictEqual(typeof namedResult === "string" ? undefined : namedResult.toolCalls, [
+        { id: "toolu_probe", name: "sdk_named_validate", arguments: { anything: true } },
+      ])
+      assert.deepStrictEqual(server.requests.at(-1)?.json?.tools, [
+        { name: "sdk_named_validate", input_schema: namedSchema, strict: true, cache_control: { type: "ephemeral" } },
+      ])
+
+      const rejected = Object.freeze(makeFakeSdkSchema(namedSchema, async () => ({ success: false, error: "invalid fixture arguments" })))
+      const namedError = await handleTextSmall(rt, {
+        prompt: "force tool use: sdk_async_rejected",
+        tools: { sdk_async_rejected: Object.freeze({ inputSchema: rejected }) } as never,
+      }).then(() => undefined, (e: unknown) => e)
+      assert.strictEqual(((namedError as Error)?.cause as Error)?.message, "Provider returned invalid tool arguments")
+
+      const requestCount = server.requests.length
+      const revoked = Proxy.revocable({}, {})
+      revoked.revoke()
+      const inaccessibleSchema = new Proxy(namedSchema, {
+        getOwnPropertyDescriptor: (_target, key) => Reflect.getOwnPropertyDescriptor(revoked.proxy, key),
+      })
+      const inaccessible = await handleTextSmall(rt, {
+        prompt: "unreadable schema",
+        tools: [{ name: "sdk_unreadable", inputSchema: inaccessibleSchema }] as never,
+      }).then(() => undefined, (e: unknown) => e)
+      assert.strictEqual((inaccessible as { code?: string })?.code, "WELL_FORMED_UNSAFE_VALUE")
+      assert.strictEqual(server.requests.length, requestCount)
+
       const overBudgetTools = Array.from({ length: 21 }, (_, idx) => ({
         name: `T_${idx}`,
         strict: true,

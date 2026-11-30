@@ -491,6 +491,10 @@ effect function validateToolCallsEffect(
   content: readonly (typeof answerSchema.Type)["content"][number][],
   tools: readonly NormalizedAnthropicTool[] | undefined,
 ): ToolCall[]!AnthropicFailed {
+  const invalidArguments = (cause: unknown) => {
+    const inner = new TypeError("Provider returned invalid tool arguments", { cause })
+    return new AnthropicFailed({ reason: inner.message, cause: inner })
+  }
   const validatorByName = new Map<string, NormalizedAnthropicTool["validate"]>()
   for (const tool of tools ?? []) {
     if (tool.validate) validatorByName.set(tool.name, tool.validate)
@@ -516,14 +520,8 @@ effect function validateToolCallsEffect(
     }
     const validate = validatorByName.get(part.name)
     if (validate) {
-      const check = validate(input)
-      if (!check.success) {
-        const inner = new TypeError("Provider returned invalid tool arguments", { cause: check.error })
-        throw new AnthropicFailed({
-          reason: inner.message,
-          cause: inner,
-        })
-      }
+      const check = try tryPromise({ try: async () => validate(input), catch: invalidArguments })
+      if (!check.success) throw invalidArguments(check.error)
     }
     calls.push({
       id: part.id,

@@ -42,9 +42,11 @@ const NESTED_SCHEMA_COLLECTION_KEYS = [
   "dependentSchemas",
 ] as const
 
-export type ToolInputValidator = (
-  value: unknown,
-) => { readonly success: true; readonly value: unknown } | { readonly success: false; readonly error: unknown }
+type ToolInputValidation =
+  | { readonly success: true; readonly value: unknown }
+  | { readonly success: false; readonly error: unknown }
+
+export type ToolInputValidator = (value: unknown) => ToolInputValidation | PromiseLike<ToolInputValidation>
 
 export interface NormalizedAnthropicTool {
   readonly name: string
@@ -169,27 +171,23 @@ effect function unwrapAiSdkSchemaEffect(
   readonly schema?: Record<string, unknown>
   readonly validate?: ToolInputValidator
 }!ElizaError {
-  const markerDescriptor = Object.getOwnPropertyDescriptor(wrapped, AI_SDK_SCHEMA_SYMBOL)
-  if (!markerDescriptor || !("value" in markerDescriptor) || markerDescriptor.value !== true) {
-    return {}
-  }
-  const plainSchema = try Effect.try({
-    try: () => (wrapped as { jsonSchema?: unknown }).jsonSchema,
-    catch: (cause) =>
-      new ElizaError("Failed to read wrapped tool schema", {
-        code: "WELL_FORMED_UNSAFE_VALUE",
-        cause,
-      }),
+  const fields = try Effect.try({
+    try: () => {
+      const marker = Object.getOwnPropertyDescriptor(wrapped, AI_SDK_SCHEMA_SYMBOL)
+      if (marker?.value !== true) return undefined
+      const schema = Object.getOwnPropertyDescriptor(wrapped, "jsonSchema")
+      const validate = Object.getOwnPropertyDescriptor(wrapped, "validate")?.value
+      return { schema: schema?.get === undefined ? schema?.value : schema.get.call(wrapped), validate }
+    },
+    catch: (cause) => new ElizaError("Failed to read wrapped tool schema", { code: "WELL_FORMED_UNSAFE_VALUE", cause }),
   })
-  const validateDesc = Object.getOwnPropertyDescriptor(wrapped, "validate")
-  const validate =
-    validateDesc && "value" in validateDesc && typeof validateDesc.value === "function"
-      ? (validateDesc.value as ToolInputValidator)
-      : undefined
-  const schema = isRecord(plainSchema) ? try sanitizeDeepEffect(plainSchema) : undefined
+  if (fields === undefined) return {}
+  if (!isRecord(fields.schema)) {
+    throw new ElizaError("Wrapped tool schema must contain a JSON schema object", { code: "WELL_FORMED_UNSAFE_VALUE" })
+  }
   return {
-    ...(schema !== undefined ? { schema } : {}),
-    ...(validate !== undefined ? { validate } : {}),
+    schema: try sanitizeDeepEffect(fields.schema),
+    ...(typeof fields.validate === "function" ? { validate: fields.validate as ToolInputValidator } : {}),
   }
 }
 
@@ -227,27 +225,19 @@ effect function sanitizeSdkToolEffect(
     validateFn = unwrapped.validate
     if (unwrapped.schema !== undefined) {
       extractedSchema = unwrapped.schema
-      const rebuiltWrapper = Object.create(Object.getPrototypeOf(wrapped) as object | null) as Record<
-        string | symbol,
-        unknown
-      >
-      Object.defineProperties(rebuiltWrapper, Object.getOwnPropertyDescriptors(wrapped))
-      Object.defineProperty(rebuiltWrapper, "jsonSchema", {
-        value: unwrapped.schema,
-        writable: true,
-        enumerable: true,
-        configurable: true,
+      candidateToWalk = try Effect.try({
+        try: () => {
+          const rebuiltWrapper: object = Object.create(Object.getPrototypeOf(wrapped), {
+            ...Object.getOwnPropertyDescriptors(wrapped),
+            jsonSchema: { value: unwrapped.schema, writable: true, enumerable: true, configurable: true },
+          })
+          return Object.create(Object.getPrototypeOf(source), {
+            ...Object.getOwnPropertyDescriptors(source),
+            inputSchema: { ...schemaDescriptor, value: rebuiltWrapper },
+          }) as Record<string | symbol, unknown>
+        },
+        catch: (cause) => new ElizaError("Failed to copy wrapped tool schema", { code: "WELL_FORMED_UNSAFE_VALUE", cause }),
       })
-      const clone = Object.create(Object.getPrototypeOf(source) as object | null) as Record<
-        string | symbol,
-        unknown
-      >
-      Object.defineProperties(clone, Object.getOwnPropertyDescriptors(source))
-      Object.defineProperty(clone, "inputSchema", {
-        ...schemaDescriptor,
-        value: rebuiltWrapper,
-      })
-      candidateToWalk = clone
     }
   }
 

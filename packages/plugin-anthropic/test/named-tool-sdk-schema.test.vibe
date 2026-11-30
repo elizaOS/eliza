@@ -30,7 +30,7 @@ function makeAiSdkSchema(
   return wrapper
 }
 
-describe("readToolSet with named AI SDK wrapped schemas", () => {
+describe('readToolSet with named AI SDK wrapped schemas (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', () => {
   it("unwraps vercel.ai.schema inputSchema and preserves validate on named tools", () => {
     const validator = (value: unknown) => ({ success: true as const, value })
     const inner = {
