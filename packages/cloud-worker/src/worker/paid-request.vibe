@@ -44,7 +44,7 @@ export function paidCache(request: Request, cache: AdmissionCache, prices: Price
     inspect: effect (service, requestId, quote): PaidTicket!(Refused | AdmissionWarming)!HttpClient.HttpClient => {
       if (credential === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
       const account = service === "chat" ? request.headers.get("x-eliza-account-id") ?? "" : ""
-      const [verdict, org, user, kind] = try admissionCommands.inspect(cache, credential.digest, source, service, requestId, quote, priceVersion, account)
+      const [verdict, org, user, kind, terms] = try admissionCommands.inspect(cache, credential.digest, source, service, requestId, quote, priceVersion, account)
       const now = try Clock.currentTimeMillis
       if (verdict === "denied") throw refused("AuthenticationRequired", "CredentialUnknown")
       if (verdict === "account") throw refused("AccessDenied")
@@ -55,10 +55,10 @@ export function paidCache(request: Request, cache: AdmissionCache, prices: Price
         if (should === "warm") try sync(() => warm(service, quote, credential))
       }, FetchHttpClient.layer).pipe(Effect.catchCause(() => logWarning("background admission refresh failed")))))
       if (verdict === "funding") throw refused("InsufficientCredits")
-      if (verdict !== "admitted" || org === undefined || user === undefined || kind === undefined) throw warming(now)
+      if (verdict !== "admitted" || org === undefined || user === undefined || kind === undefined || terms === undefined) throw warming(now)
       const attempt = newId()
       return { key: attempt, replay: undefined, settle: (end) => sync(() => afterResponse(() => {
-        const receipt = admissionCommands.record(cache,credential.digest,source,service,requestId,org,user,kind,attempt,quote,JSON.stringify(end))
+        const receipt = admissionCommands.record(cache,credential.digest,source,service,requestId,org,user,kind,attempt,quote,JSON.stringify(end),terms)
         const written = Effect.provide(Effect.flatMap(Effect.retry(receipt,{ times: 2 }), (key) => sync(() => {
           if (key !== "absorbed" && key !== "offline") reconcile(key)
         })), FetchHttpClient.layer)

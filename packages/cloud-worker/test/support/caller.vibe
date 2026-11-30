@@ -32,6 +32,13 @@ export effect function signedCaller(cloud: Pick<TestCloud, "store">, name: strin
   return caller
 }
 
+export effect function grantComplimentaryCompute(cloud: Pick<TestCloud, "store">, caller: SignedCaller) {
+  return try cloud.store.transaction((tx) => tx.query(
+    "INSERT INTO grants (id,organization_id,family,plan_key,effective_from,effective_until,created_at,complimentary_compute_user) VALUES ($1,$2,$1,'pro_monthly',0,NULL,0,$3)",
+    [`complimentary-${caller.userId}`,caller.organizationId,caller.userId]
+  ))
+}
+
 export effect function leasedCaller(cloud: TestCloud, name: string) {
   const caller = try signedCaller(cloud, name)
   const now = try Clock.currentTimeMillis

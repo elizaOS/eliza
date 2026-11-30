@@ -371,7 +371,10 @@ pure def sometimesSocketClaimed(s: Session): bool = s.phase == Starting
 
 The Worker prepares both prepaid directions when it mints the lease. The one-use
 socket upgrade claims the prepared pair and reserves the account’s UTC window
-allowance atomically. A rejected first hello releases that reservation. Once the
+allowance atomically. An account with an active lifetime complimentary compute
+grant can open and renew windows beyond the daily allowance. Its windows still
+record elapsed time and deployment-funded provider usage. A rejected first
+hello releases its reservation. Once the
 socket has upgraded, one read-only cache operation verifies the hello token,
 current account, deadline and prepared grant. Opening the providers, forwarding
 PCM and handling utterances all use the admitted window in memory. Renewal and

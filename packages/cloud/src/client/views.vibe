@@ -81,7 +81,9 @@ const billingSnapshotSchema = Schema.Struct({
   subscription: Schema.NullOr(snapshotSubscriptionSchema),
   grant: Schema.NullOr(snapshotGrantSchema),
   allowance: Schema.NullOr(snapshotAllowanceSchema),
-  funding: Schema.Struct({ inference: wireFundingLaneSchema, speech: wireFundingLaneSchema, maps: wireFundingLaneSchema })
+  funding: Schema.Struct({ inference: wireFundingLaneSchema, speech: wireFundingLaneSchema, maps: wireFundingLaneSchema }),
+  complimentaryCompute: Schema.optionalKey(Schema.Struct({ priceMicros: Schema.Literal(0), effectiveUntil: Schema.Null })),
+  sponsoredInference: Schema.optionalKey(Schema.Literal(true))
 })
 
 export type SnapshotPlan = typeof snapshotPlanSchema.Type
@@ -210,7 +212,7 @@ export function snapshotView(snapshot: BillingSnapshot): SnapshotView {
     source: planSources[snapshot.plan.source],
     subscription: snapshot.subscription === null ? "NoSubscription" : subscriptionStatuses[snapshot.subscription.status],
     allowanceAvailable: allowance !== null && allowance.state === "open" ? allowance.available : 0,
-    inference: fundingLanes[snapshot.funding.inference],
+    inference: snapshot.sponsoredInference === true ? "SponsoredInference" : fundingLanes[snapshot.funding.inference],
     observedAt: snapshot.observedAt
   }
 }
@@ -270,6 +272,7 @@ export function grantFromSnapshot(snapshot: BillingSnapshot, now: Millis): Grant
 }
 
 export interface SubscriptionView {
+  readonly complimentaryCompute?: BillingSnapshot["complimentaryCompute"]
   readonly observedAt: Millis
   readonly plan: PlanView
   readonly admission: PlanAdmission
@@ -293,6 +296,7 @@ export function subscriptionView(snapshot: BillingSnapshot, now: Millis): Subscr
     usable: usableView(view),
     planKey: snapshot.plan.key,
     planSource: snapshot.plan.source,
+    ...(snapshot.complimentaryCompute === undefined ? {} : { complimentaryCompute: snapshot.complimentaryCompute }),
     planEffectiveUntil: snapshot.plan.effectiveUntil,
     subscription: snapshot.subscription,
     grant: grantFromSnapshot(snapshot, now),

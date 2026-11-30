@@ -21,10 +21,6 @@ const receipt = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("release") })
 ])
 
-function poolOf(caller: Signed): string {
-  return `${caller.organizationId}:${caller.userId}`
-}
-
 function projectionEnd(caller: Signed, checkedAt: number): number {
   return Math.min(checkedAt + projectionLifetime, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt)
 }
@@ -67,7 +63,7 @@ export effect function warmTickets(cache: AdmissionCache, credential: InferenceC
   const digest = credential.digest
   const caller = authenticateDigest(credential) catch effect (failure) => {
     if (failure instanceof Refused && failure.refusal.code === "AuthenticationRequired") {
-      try admissionCommands.credential(cache, digest, { checkedAt: at, validUntil: at + 5000, principal: null, standardRpm: 0, chatRpm: 0, priceVersion: "" })
+      try admissionCommands.credential(cache, digest, { checkedAt: at, validUntil: at + 5000, principal: null, complimentaryCompute: false, standardRpm: 0, chatRpm: 0, priceVersion: "" })
     }
     throw failure
   }
@@ -75,18 +71,21 @@ export effect function warmTickets(cache: AdmissionCache, credential: InferenceC
   const published = try store.transaction(readPriceRows)
   const priceVersion = tokenDigest(JSON.stringify(prices))
   if (prices.some((price) => !published.some((row) => row.modelId === price.modelId && row.inputPer1K === price.inputPer1K && row.outputPer1K === price.outputPer1K && row.cachedInputPer1K === price.cachedInputPer1K))) throw refused("ModelUnavailable")
-  const policy = try store.transaction((tx) => readPolicy(tx, caller.organizationId, at))
+  const policy = try store.transaction((tx) => readPolicy(tx, caller.organizationId, at, caller.userId))
+  const sponsored = policy.complimentaryCompute
+  const pool = `${caller.organizationId}:${caller.userId}`
+  const poolService = sponsored ? `${service}:sponsored` : service
   if (service !== "chat") {
     const day = Math.floor(at / 86_400_000)
     const [usage] = try store.transaction((tx) => tx.query("SELECT used_ms FROM speech_usage_days WHERE user_id=$1 AND usage_day=$2", [caller.userId, day * 86_400_000]))
     try admissionCommands.day(cache, caller.userId, day, usage === undefined ? 0 : toInt(usage.used_ms))
   }
   try activateAdmission(cache)
-  try admissionCommands.credential(cache, digest, { principal: caller, priceVersion, checkedAt: at, validUntil: projectionEnd(caller, at),
+  try admissionCommands.credential(cache, digest, { principal: caller, priceVersion, complimentaryCompute: sponsored, checkedAt: at, validUntil: projectionEnd(caller, at),
     chatRpm: planRpm(policy.planKey, "CompletionsRequests"), standardRpm: planRpm(policy.planKey, "StandardRequests") })
   const quote = Math.max(1, requested)
-  const available = try admissionCommands.available(cache, poolOf(caller), service, quote)
-  if (available > 0) try admissionCommands.ceiling(cache, poolOf(caller), service, quote)
+  const available = try admissionCommands.available(cache, pool, poolService, quote)
+  if (available > 0) try admissionCommands.ceiling(cache, pool, poolService, quote)
   if (available >= readyTickets) return
   const tickets = try store.transaction(effect (tx) => {
     try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [caller.organizationId])
@@ -105,17 +104,21 @@ export effect function warmTickets(cache: AdmissionCache, credential: InferenceC
       }
       try tx.query("RELEASE SAVEPOINT cached_ticket_reservation")
       if (ticket === undefined) { short = true; break }
+      if (ticket.hold.sponsored !== sponsored) {
+        try settleIn(tx, ticket.key, { kind: "release" }, at)
+        break
+      }
       const until = Math.min(at + fundingLifetime, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt)
       try tx.query("INSERT INTO cached_service_tickets (hold_key,organization_id,user_id,service,quote_limit,expires_at) VALUES ($1,$2,$3,$4,$5,$6)", [ticket.key,caller.organizationId,caller.userId,service,quote,until])
       offers.push({ key: ticket.key, quote, until })
     }
     return { offers, short }
   })
-  if (tickets.short) try admissionCommands.short(cache, poolOf(caller), service, quote)
+  if (tickets.short) try admissionCommands.short(cache, pool, poolService, quote)
   for (const ticket of tickets.offers) {
-    try admissionCommands.ticket(cache, poolOf(caller), service, ticket.key, ticket.until, ticket.quote)
+    try admissionCommands.ticket(cache, pool, poolService, ticket.key, ticket.until, ticket.quote)
   }
-  if (tickets.offers.length > 0) try admissionCommands.ceiling(cache, poolOf(caller), service, quote)
+  if (tickets.offers.length > 0) try admissionCommands.ceiling(cache, pool, poolService, quote)
 }
 
 export effect function reconcileTicket(cache: AdmissionCache, key: string) {

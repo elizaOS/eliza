@@ -111,7 +111,7 @@ end
 if http then
   local minute = math.floor(now/60000)
   if kind == 'device' and limited(ns..'device-rate:'..digest..':'..minute,120) then return {'rate'} end
-  if limited(ns..'rate:'..org..':speech:'..minute,tonumber(snapshot.standardRpm)) then return {'rate'} end
+  if not snapshot.complimentaryCompute and limited(ns..'rate:'..org..':speech:'..minute,tonumber(snapshot.standardRpm)) then return {'rate'} end
 end
 if q.op == 'revoke' then
   if read('user') ~= user or read('org') ~= org then return {'absent'} end
@@ -140,9 +140,10 @@ else
   if q.window ~= current+1 then return missing() end
 end
 if not used then return refill() end
-if used + ${windowLength} > ${realtimeSpeechPerDay} then return {'allowance'} end
+if not snapshot.complimentaryCompute and used + ${windowLength} > ${realtimeSpeechPerDay} then return {'allowance'} end
 local function available(service,quote)
-  local pool = ns..'tickets:'..org..':'..user..':'..service
+  local bucket = org..':'..user..':'..service..(snapshot.complimentaryCompute and ':sponsored' or '')
+  local pool = ns..'tickets:'..bucket
   local list = redis.call('ZRANGEBYSCORE',pool,quote,'+inf','LIMIT',0,8)
   for _,id in ipairs(list) do
     local ticket = ns..'ticket:'..id
@@ -151,7 +152,7 @@ local function available(service,quote)
     end
     redis.call('ZREM',pool,id)
   end
-  local short = tonumber(redis.call('GET',ns..'short:'..org..':'..user..':'..service))
+  local short = tonumber(redis.call('GET',ns..'short:'..bucket))
   return short and quote >= short and 'short' or nil
 end
 local function prepared(service)

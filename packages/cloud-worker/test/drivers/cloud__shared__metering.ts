@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import type { Driver, Options } from "../../gen/cloud__shared__metering.conformance.ts";
 import type { Event, FundingLane, Hold } from "../../gen/cloud__shared__metering.ts";
 import type { HoldKey } from "../../gen/cloud__shared__types.ts";
+import { laneFor } from "../../src/billing/policy.vibe";
 import { addCredits, readFunds, stepFunds } from "../../src/billing/funds.vibe";
 import { holdRows, markDispatched, periodRows, renderHoldKey, reserve, settle, sweepHolds, type Settlement } from "../../src/shared/metering.vibe";
 import { loadRow, stepRow } from "../../src/store/rows.vibe";
@@ -35,6 +36,12 @@ async function fundOrganization(key: string, lane: FundingLane, allowanceAvailab
   await cloud.sql("UPDATE organizations SET credit_balance = 0 WHERE id = $1", [organizationId]);
   if (creditAvailable > 0) must("adding credits", await cloud.run(addCredits({ organizationId, amount: creditAvailable, requestKey: `setup-${++requests}` })));
   if (lane === "CreditsOnly") return;
+  if (lane === "SponsoredInference") {
+    const userId = owner(key).userId;
+    await cloud.sql("INSERT INTO accounts (key,state,revision,organization_id,status,created_at,updated_at) VALUES ($1,'{}',1,$2,'active',0,0) ON CONFLICT (key) DO NOTHING", [userId, organizationId]);
+    await cloud.sql("INSERT INTO grants (id,organization_id,family,plan_key,effective_from,effective_until,created_at,complimentary_compute_user) VALUES ($1,$2,'conformance','pro_monthly',0,NULL,0,$3)", [`grant-${organizationId}`,organizationId,userId]);
+    return;
+  }
   await cloud.sql(
     "INSERT INTO grants (id, organization_id, family, plan_key, effective_from, effective_until, created_at) VALUES ($1, $2, 'conformance', $3, 0, $4, 0)",
     [`grant-${organizationId}`, organizationId, lane === "Refused" ? "unknown_plan" : "pro_monthly", periodEnd]
@@ -77,6 +84,11 @@ async function dispatch(key: string, event: Event) {
       const known = holds.get(key);
       if (known === undefined) await fundOrganization(key, event.lane, event.allowanceAvailable, event.creditAvailable);
       cloud.at(event.now);
+      if (known === undefined && event.lane === "SponsoredInference") {
+        const caller = owner(key);
+        const available = must("reading the funding lane", await cloud.run(within((tx) => laneFor(tx, caller.organizationId, event.key.service, event.now, caller.userId))));
+        if (available !== event.lane) return "refused";
+      }
       const done = await cloud.run(reserve(owner(key), known?.key ?? event.key, event.quote));
       if (done.kind === "failed") return refusedWhen(done, ["Refused", "Rejected"]);
       holds.set(key, { key: known?.key ?? event.key, rendered: renderHoldKey(owner(key), known?.key ?? event.key) });

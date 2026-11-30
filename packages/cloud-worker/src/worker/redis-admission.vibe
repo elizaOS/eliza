@@ -64,19 +64,21 @@ local org,user,service = principal.organizationId,principal.userId,ARGV[3]
 local minute = math.floor(now/60000)
 local function count(key) return tonumber(redis.call('GET',key) or 0) end
 local scope = service == 'chat' and 'chat' or 'speech'
+local terms = snapshot.complimentaryCompute and 'complimentary' or 'account'
+local admitted = {'admitted',org,user,principal.kind,terms}
 if (service == 'chat' and count(ns..'chat-ingress:'..ARGV[2]..':'..minute) >= 600)
   or (principal.kind == 'deviceKey' and count(ns..'device-rate:'..ARGV[1]..':'..minute) >= 120)
-  or count(ns..'rate:'..org..':'..scope..':'..minute) >= (service=='chat' and snapshot.chatRpm or snapshot.standardRpm) then return {'rate'} end
+  or (not snapshot.complimentaryCompute and count(ns..'rate:'..org..':'..scope..':'..minute) >= (service=='chat' and snapshot.chatRpm or snapshot.standardRpm)) then return {'rate'} end
 local prior=redis.call('GET',ns..'request:'..org..':'..service..':'..ARGV[4])
 if prior then
   if service ~= 'tts' then return {'replayed'} end
   local settled=redis.call('HGET',ns..'ticket:'..prior,'settlement')
-  if prior=='historical-repeat' or (settled and cjson.decode(settled).kind == 'known' and cjson.decode(settled).actual > 0) then return {'admitted',org,user,principal.kind} end
+  if prior=='historical-repeat' or (settled and cjson.decode(settled).kind == 'known' and cjson.decode(settled).actual > 0) then return admitted end
   return {'replayed'}
 end
-local pool=org..':'..user..':'..service
+local pool=org..':'..user..':'..service..(terms == 'account' and '' or ':sponsored')
 local ceiling=tonumber(redis.call('GET',ns..'funded:'..pool) or -1)
-if tonumber(ARGV[5]) <= ceiling then return {'admitted',org,user,principal.kind} end
+if tonumber(ARGV[5]) <= ceiling then return admitted end
 local short=tonumber(redis.call('GET',ns..'short:'..pool) or -1)
 if short >= 0 and tonumber(ARGV[5]) >= short then return {'funding'} end
 return {'refill'}
@@ -108,12 +110,12 @@ local function count(key)
 end
 if service=='chat' then count(ns..'chat-ingress:'..source..':'..minute) end
 if kind=='deviceKey' then count(ns..'device-rate:'..digest..':'..minute) end
-count(ns..'rate:'..org..':'..(service=='chat' and 'chat' or 'speech')..':'..minute)
+if ARGV[11] ~= 'complimentary' then count(ns..'rate:'..org..':'..(service=='chat' and 'chat' or 'speech')..':'..minute) end
 local request=ns..'request:'..org..':'..service..':'..requestId
 local result='absorbed'
 local excess=size
 if not redis.call('GET',request) then
-  local pool=ns..'tickets:'..org..':'..user..':'..service
+  local pool=ns..'tickets:'..org..':'..user..':'..service..(ARGV[11] == 'account' and '' or ':sponsored')
   for _,id in ipairs(redis.call('ZRANGEBYSCORE',pool,quote,'+inf','LIMIT',0,16)) do
     local ticket=ns..'ticket:'..id
     local expiry=tonumber(redis.call('HGET',ticket,'until') or 0)
@@ -251,11 +253,11 @@ export const admissionCommands = {
     cacheCommand(cache, ["EVAL_RO", inspect, 1, cache.namespace, digest, source, service, request, quote, priceVersion, account], Schema.Array(Schema.String)),
   refresh: (cache: AdmissionCache, digest: string, source: string, service: string, mode: string) =>
     cacheCommand(cache, ["EVAL", refreshRequest, 1, cache.namespace, digest, source, service, mode], Schema.String),
-  record: (cache: AdmissionCache, digest: string, source: string, service: string, request: string, org: string, user: string, kind: string, attempt: string, quote: number, end: string) =>
-    cacheCommand(cache, ["EVAL", record, 1, cache.namespace, digest, source, service, request, org, user, kind, attempt, quote,end], Schema.String),
+  record: (cache: AdmissionCache, digest: string, source: string, service: string, request: string, org: string, user: string, kind: string, attempt: string, quote: number, end: string, terms: string) =>
+    cacheCommand(cache, ["EVAL", record, 1, cache.namespace, digest, source, service, request, org, user, kind, attempt, quote,end,terms], Schema.String),
   ceiling: (cache: AdmissionCache, pool: string, service: string, quote: number) =>
     cacheCommand(cache, ["EVAL", publishCeiling, 1, cache.namespace, pool,service,quote], Schema.Int),
-  credential: (cache: AdmissionCache, digest: string, snapshot: { readonly checkedAt: number; readonly validUntil: number; readonly principal: unknown; readonly chatRpm: number; readonly standardRpm: number; readonly priceVersion: string }) =>
+  credential: (cache: AdmissionCache, digest: string, snapshot: { readonly checkedAt: number; readonly validUntil: number; readonly principal: unknown; readonly complimentaryCompute: boolean; readonly chatRpm: number; readonly standardRpm: number; readonly priceVersion: string }) =>
     cacheCommand(cache, ["EVAL", publishCredential, 1, cache.namespace, digest, snapshot.checkedAt, JSON.stringify(snapshot), snapshot.validUntil], Schema.Int),
   day: (cache: AdmissionCache, user: string, day: number, used: number) =>
     cacheCommand(cache, ["EVAL", seedDay, 1, cache.namespace, user, day, used, (day+1)*86_400_000], Schema.Int),
