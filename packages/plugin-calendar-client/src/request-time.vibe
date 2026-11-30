@@ -138,7 +138,7 @@ function weekdayDate(text: string, today: LocalDate): LocalDate | undefined {
 
 const meridiem = String.raw`(a\.?m\.?|p\.?m\.?)`
 const numericDatePattern = /\b(\d{1,2})([/-])(\d{1,2})(?:[/-](\d{2,4}))?\b/g
-const leadingMeridiem = compiled(String.raw`^\s*${meridiem}(?![a-z])`, "i")
+const leadingClockSuffix = compiled(String.raw`^(?::\d{2})?\s*${meridiem}(?![a-z])`, "i")
 
 export function parseExplicitLocalDate(value: string, timeZone: string, now: Date): LocalDate | undefined {
   const text = normalized(value)
@@ -161,10 +161,13 @@ export function parseExplicitLocalDate(value: string, timeZone: string, now: Dat
   for (const numeric of text.matchAll(numericDatePattern)) {
     const raw = numeric[4]
     const index = numeric.index ?? 0
-    const year = raw === undefined ? leadingYear(text.slice(0, index), today.year) ?? today.year : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
+    const before = text.slice(0, index)
+    const year = raw === undefined ? leadingYear(before, today.year) ?? today.year : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
     const date = { year, month: Number(numeric[1]), day: Number(numeric[3]) }
     const clockPair = date.month >= 1 && date.month <= 12 && date.day >= 1 && date.day <= 12
-    const timeRange = raw === undefined && numeric[2] === "-" && clockPair && (hasDayWord || leadingMeridiem.test(text.slice(index + numeric[0].length)))
+    const clockSuffix = leadingClockSuffix.test(text.slice(index + numeric[0].length))
+    const dateIntroduced = /\bon(?:\s+the)?\s*$/i.test(before)
+    const timeRange = raw === undefined && numeric[2] === "-" && clockPair && (clockSuffix || (hasDayWord && !dateIntroduced))
     if (realDay(date.year, date.month, date.day) && !timeRange) return date
   }
   const weekday = weekdayDate(text, today)
