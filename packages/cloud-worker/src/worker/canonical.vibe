@@ -247,7 +247,7 @@ effect function served(source: Request, env: ProfileBindings & LegacyBindings, p
     if (mode === "compute" || mode === "methodNotAllowed") {
       const finished = afterReply === undefined ? undefined : Promise.withResolvers<void>()
       if (finished) try Scope.addFinalizer(try Scope.Scope, sync(finished.resolve))
-      const complete = afterReply && finished ? Promise.all([afterReply, finished.promise]).then(() => {}) : undefined
+      const complete = afterReply && finished ? try sync(() => Promise.all([afterReply, finished.promise]).then(() => {})) : undefined
       const runtime = mode === "compute" ? try computeRuntime(env, keepWorking(lifetime), complete) : undefined
       provide platformLayer(env, ready, noRequestDatabase) {
         return try provideService(respond(mode === "compute" ? computeRoutes : relayRoutes, { compute: runtime }), HttpServerRequest.HttpServerRequest, seen)
