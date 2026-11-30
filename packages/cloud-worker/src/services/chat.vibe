@@ -1,5 +1,5 @@
 // spec/cloud/index.md, "Story: Use inference on my subscription or funded pilot account"; spec/cloud/index.md, "A request needs an active account and sufficient funding for its quote"; spec/cloud/index.md, "A streamed answer sends complete OpenAI frames and settles the same hold"; spec/cloud/shared/metering.md, "A call reaches its provider only after its hold is durably marked dispatched"; spec/cloud/services/inference.md, "A provider's refusal of the request passes on its listed code and parameter and nothing else"
-import { endOfFailure, hangUpCounts, wireOutputCap } from "../../gen/cloud__services__inference.effect.vibe"
+import { endOfFailure, hangUpCounts, noTokens, wireOutputCap } from "../../gen/cloud__services__inference.effect.vibe"
 import { statusOf } from "../../gen/cloud__shared__types.effect.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
 import { signed } from "../http/request-auth.vibe"
@@ -76,7 +76,8 @@ effect function chat(context: RouteContext): HttpServerResponse.HttpServerRespon
     return json({ ...answer.json, model: model.id }, { headers })
   }
   return try Effect.onInterrupt(work, () => effect {
-    const actual = started ? try callCostFor(model, hangUpCounts(priced.counts, 0, 0)) : 0
+    const counts = started ? hangUpCounts(priced.counts, 0, 0) : noTokens
+    const actual = try callCostFor(model, counts)
     ticket.finish({ kind: "known", actual }) catch effect (failure) => {
       try annotateLogs(logError("a chat hold could not settle when the connection closed"), { holdKey: ticket.key, failure: failure._tag })
     }
