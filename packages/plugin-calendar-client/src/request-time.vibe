@@ -88,7 +88,9 @@ function count(token: string): number | undefined {
 const span = String.raw`(\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten) (days?|weeks?)`
 const spanAhead = new RegExp(String.raw`\bin ${span}\b`)
 const spanFromToday = new RegExp(String.raw`\b${span} from (?:now|today)\b`)
-const spanBeforeDay = new RegExp(String.raw`(?<!\b(?:for|every|each|over|during|next|past) )\b${span} from\s*$`)
+const offsetSpan = String.raw`(?<!\b(?:for|every|each|over|during|next|past) )\b${span}`
+const spanBeforeDay = new RegExp(String.raw`${offsetSpan} from\s*$`)
+const spanFromNextDay = new RegExp(String.raw`${offsetSpan} from (tomorrow|yesterday)\b`)
 
 function spanDays(match: RegExpExecArray | null): number | undefined {
   const spanned = match === null ? undefined : count(match[1])
@@ -100,6 +102,9 @@ function relativeDayOffset(text: string): number | undefined {
   if (/\bday before yesterday\b/.test(text)) return -2
   const spanned = spanDays(spanAhead.exec(text) ?? spanFromToday.exec(text))
   if (spanned !== undefined) return spanned
+  const nextDay = spanFromNextDay.exec(text)
+  const fromNextDay = spanDays(nextDay)
+  if (nextDay !== null && fromNextDay !== undefined) return fromNextDay + (nextDay[3] === "tomorrow" ? 1 : -1)
   if (/\btomorrow\b/.test(text)) return 1
   if (/\byesterday\b/.test(text)) return -1
   if (/\btoday\b/.test(text)) return 0
