@@ -1,0 +1,30 @@
+// spec/calendar/seriesScope.md, "An occurrence becomes a standalone override or an exclusion under its series"; spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it"
+import { assert, it } from "@effect/vitest"
+import { RecurrenceRecord } from "@elizaos/plugin-calendar-client"
+
+const decodeRecurrence = Schema.decodeUnknownExit(RecurrenceRecord)
+
+it.effect('RecurrenceRecord rejects impossible calendar days in until and excluded UTC timestamps while accepting valid UTC instants (spec/calendar/seriesScope.md, "An occurrence becomes a standalone override or an exclusion under its series")', effect () => {
+  for (const valid of [
+    "2026-01-15T12:30:45Z",
+    "2026-01-15T12:30:45.000Z",
+    "2026-01-15T12:30:45.500Z",
+    "2024-02-29T23:59:59.999Z",
+    "2000-02-29T00:00:00Z",
+  ]) {
+    assert.strictEqual(decodeRecurrence({ rule: "daily", until: valid, excluded: [valid] })._tag, "Success", valid)
+  }
+
+  for (const invalid of [
+    "2026-02-30T10:00:00Z",
+    "2026-02-29T10:00:00.000Z",
+    "2100-02-29T10:00:00Z",
+    "2026-04-31T00:00:00Z",
+    "2026-13-01T00:00:00Z",
+    "2026-01-01T24:00:00Z",
+    "2026-01-01T25:00:00Z",
+  ]) {
+    assert.strictEqual(decodeRecurrence({ rule: "weekly", until: invalid })._tag, "Failure", `until=${invalid}`)
+    assert.strictEqual(decodeRecurrence({ rule: "weekly", excluded: [invalid] })._tag, "Failure", `excluded=${invalid}`)
+  }
+})
