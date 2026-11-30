@@ -137,6 +137,8 @@ module cachedJourney {
   import { signInWithProof } from "../../src/identity-store.vibe"
   import { cachedCloudWorker, cachedGraceCloudWorker, graceCloudWorker, type CloudBindings } from "../../src/index.vibe"
   import { inferenceDrainKey } from "../../src/services/inference-cache.vibe"
+  import { minute, windowEndOf } from "../../src/shared/rate-limit.vibe"
+  import { tokenDigest } from "../../src/shared/sealing.vibe"
   import { computeRuntime, keepWorking } from "../../src/worker/canonical.vibe"
   import { storeLayer } from "../../src/store/store.vibe"
   import { serveInferenceCache } from "../support/database.ts"
@@ -226,9 +228,14 @@ module cachedJourney {
       assert.match(await graceReply.text(), /data: \[DONE\]/)
       const replay = await worker.fetch(graceChat(), offline, lifetime)
       assert.equal(replay.status, 409, await replay.text())
-      const audio = await call("voice/tts", json({ text: "Read this aloud" }))
-      assert.equal(audio.status, 200)
-      assert.deepEqual(new Uint8Array(await audio.arrayBuffer()), synthesizedAudio)
+      const speak = () => call("voice/tts", {
+        ...json({ text: "Read this aloud" }),
+        headers: { ...bearer, "content-type": "application/json", "idempotency-key": "cached-synthesis-1" }
+      })
+      for (const audio of [await speak(), await speak()]) {
+        assert.equal(audio.status, 200)
+        assert.deepEqual(new Uint8Array(await audio.arrayBuffer()), synthesizedAudio)
+      }
       const heard = await call("voice/stt", { method:"POST", headers:bearer, body:recordingForm({}) })
       assert.equal(heard.status, 200, await heard.clone().text())
       assert.match(await heard.text(), new RegExp(spokenTranscript))
@@ -241,7 +248,7 @@ module cachedJourney {
       assert.deepEqual(clefModels, ["@cf/cloudflare/clef-flash"])
       await decision.text()
       assert.deepEqual(llm.bodies.map((body) => body.model), [upstreamModel, upstreamModel])
-      assert.deepEqual([speech.synthesized.length, speech.transcribed.length], [1, 1])
+      assert.deepEqual([speech.synthesized.length, speech.transcribed.length], [2, 1])
       await drain()
       await cachedGraceCloudWorker().scheduled({ scheduledTime: Date.now() }, env)
       const google = (cookie?: string) => new Request(api + "/api/v1/eliza/google/connect/initiate", {
@@ -276,7 +283,13 @@ module cachedJourney {
       assert.equal(kept.status, 200, await kept.clone().text())
       assert.deepEqual(await kept.json(), wireReply)
       const rows = await database.db.query("SELECT service, COUNT(*)::integer AS calls FROM usage_records GROUP BY service ORDER BY service")
-      assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"maps", calls:1},{service:"speech", calls:2}])
+      assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"maps", calls:1},{service:"speech", calls:3}])
+      const repeats = await database.db.query<{ charged: number; sponsored: number }>(
+        "SELECT charged::integer, sponsored_cost::integer AS sponsored FROM usage_records WHERE service = 'speech' AND sponsored_cost IS NOT NULL"
+      )
+      assert.equal(repeats.rows.length, 1)
+      assert.equal(repeats.rows[0]?.charged, 0)
+      assert.ok((repeats.rows[0]?.sponsored ?? 0) > 0)
       await ledger.command(["DEL", inferenceDrainKey(ledger)])
       await database.db.query("UPDATE model_prices SET input_per_1k=1000,cached_input_per_1k=500,output_per_1k=2000 WHERE model_id='test-chat'")
       const identity = { provider: "email" as const, subject: "hosted-speech@example.test", email: "hosted-speech@example.test" }
@@ -292,8 +305,8 @@ module cachedJourney {
       assert.equal(assignment.kind, "done")
       const [grantId] = assignment.lines
       assert.ok(grantId)
-      const targetCall = (access: string, path: string, body?: object, bindings: CloudBindings = offline) => {
-        const headers = { authorization: "Bearer " + access }
+      const targetCall = (access: string, path: string, body?: object, bindings: CloudBindings = offline, address?: string) => {
+        const headers = { authorization: "Bearer " + access, ...(address === undefined ? {} : { "cf-connecting-ip": address }) }
         const request = body instanceof FormData ? { method: "POST", headers, body } :
           body === undefined ? { headers } : { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) }
         return grace.fetch(new Request(api + "/api/v1/" + path, request), bindings, lifetime)
@@ -306,7 +319,31 @@ module cachedJourney {
         assert.equal(hot.status, 200, await hot.text())
       }
       await warm(target.access)
+      const peerIdentity = { provider: "email" as const, subject: "hosted-speech-peer@example.test", email: "hosted-speech-peer@example.test" }
+      const peer = await Effect.runPromise(signInWithProof(database.db, peerIdentity).pipe(Effect.provide(SecureRandom.layerWebCrypto)))
+      await warm(peer.access)
+      const owners = await database.db.query<{ key: string; organization_id: string }>("SELECT key, organization_id FROM accounts WHERE key IN ($1,$2)", [targetId, peer.account.id])
+      const targetOrg = owners.rows.find((row) => row.key === targetId)?.organization_id
+      const peerOrg = owners.rows.find((row) => row.key === peer.account.id)?.organization_id
+      assert.ok(targetOrg && peerOrg)
       const question = { model: "test-chat", messages: [{ role: "user", content: "Hello" }], stream: true }
+      const rateEnd = windowEndOf(Date.now(), minute)
+      const counters = (name: string) => [rateEnd, rateEnd + minute].map((end) => `${ledger.prefix}:rate:${end}:${name}`)
+      const ingressAddress = "192.0.2.7"
+      const peerPlan = counters("plan:CompletionsRequests:" + peerOrg)
+      const targetRates = [
+        ...counters("plan:CompletionsRequests:" + targetOrg),
+        ...counters("plan:StandardRequests:" + targetOrg),
+        ...counters("ingress:" + tokenDigest(ingressAddress))
+      ]
+      for (const key of [...targetRates, ...peerPlan]) await ledger.command(["SET", key, 10000, "PX", 2 * minute])
+      const peerLimited = await targetCall(peer.access, "chat/completions", question)
+      const ingressLimited = await targetCall(target.access, "chat/completions", question, offline, ingressAddress)
+      assert.deepEqual([peerLimited.status, ingressLimited.status], [429, 429])
+      await Promise.all([peerLimited.text(), ingressLimited.text()])
+      await ledger.command(["DEL", ...peerPlan])
+      const peerUnfunded = await targetCall(peer.access, "chat/completions", question)
+      assert.equal(peerUnfunded.status, 402, await peerUnfunded.text())
       const sponsoredChat = await targetCall(target.access, "chat/completions", question)
       assert.equal(sponsoredChat.status, 200, await sponsoredChat.clone().text())
       assert.match(await sponsoredChat.text(), /data: \[DONE\]/)
@@ -357,6 +394,7 @@ module cachedJourney {
         const usage = await database.db.query("SELECT used_ms FROM speech_usage_days WHERE user_id=$1 AND usage_day=$2", [targetId, utcDayStart(Date.now())])
         assert.equal(Number(usage.rows[0]?.used_ms), realtimeSpeechPerDay + windowLength)
       }, { timeout: 45_000, interval: 1000 })
+      await ledger.command(["DEL", ...targetRates])
       const revoked = await operator(["grants", "revoke", "--grant-id", grantId, "--reason", "End hosted access"])
       assert.equal(revoked.kind, "done")
       const next = await signIn()

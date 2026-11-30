@@ -132,8 +132,6 @@ pure def lawMintRunsOnlyForABatchThatFits(accepted: bool, identity: StoreIdentit
 
 ### Assignment schedules a sponsored offer even before the intended account exists
 
-`grants complimentary-compute --user <account-id>` grants an active verified account lifetime, zero-cost chat and speech without opening or altering a Stripe subscription. The alternate `--email <recipient>` records an offer until the account proves ownership of that address. Once claimed, the offer stays bound to the immutable account ID. Repeating the command returns the same grant ID. An operator can revoke that ID with `grants revoke --grant-id <id> --reason <reason>`, or retire a pending or claimed email assignment with `grants complimentary-compute --email <recipient> --revoke --reason <reason>`. A revoked grant stays revoked.
-
 `grants assign --email <address> --family <family>` schedules one offer
 identified by the exact verified Gmail address and family. The command
 returns pending or activates it immediately when the address belongs to an
@@ -144,6 +142,39 @@ and redemption.
 ```quint
 pure def lawAssignmentDoesNotRequireAnExistingAccount(accepted: bool, identity: StoreIdentity, account: A::AccountStatus): bool =
   runs(decide(accepted, identity, AssignGrant, account, false, 0)) iff (accepted and identity == MatchingDatabase)
+```
+
+### A complimentary offer can revoke only the grant it issued
+
+`grants complimentary-compute --user <account-id>` grants lifetime chat and
+speech to an active verified account. The alternate `--email <recipient>`
+records an offer for that verified address. A verified recipient claims a
+pending offer once. If the account already has a personal grant, the
+operator gets its existing answer. The offer retains the account ID and
+records the grant ID only when the claim created that grant.
+
+`grants revoke --grant-id <id> --reason <reason>` ends the selected grant.
+`grants complimentary-compute --email <recipient> --revoke --reason <reason>`
+retires the offer and ends its recorded grant, when present. The previously
+claimed offers that predate grant provenance can still be retired, and their
+grants can be revoked by exact grant ID. Retirement prevents a pending offer
+from being claimed. An ended grant stays ended.
+
+```quint
+type ComputeOfferClaim = PendingComputeClaim | ExistingComputeClaim({ userId: str }) |
+  IssuedComputeClaim({ userId: str, grantId: str })
+pure def computeOfferClaim(userId: str, grantId: str, created: bool): ComputeOfferClaim =
+  if (created) IssuedComputeClaim({ userId: userId, grantId: grantId }) else ExistingComputeClaim({ userId: userId })
+pure def offerOwnsComputeGrant(claim: ComputeOfferClaim, userId: str, grantId: str): bool = match claim {
+  | PendingComputeClaim => false
+  | ExistingComputeClaim(_) => false
+  | IssuedComputeClaim(issued) => issued.userId == userId and issued.grantId == grantId
+}
+pure def lawAnExistingGrantIsOutsideTheOffer(userId: str, grantId: str, targetUser: str, targetGrant: str): bool =
+  not(offerOwnsComputeGrant(computeOfferClaim(userId, grantId, false), targetUser, targetGrant))
+pure def lawAnIssuedOfferOwnsExactlyItsGrant(userId: str, grantId: str, targetUser: str, targetGrant: str): bool =
+  offerOwnsComputeGrant(computeOfferClaim(userId, grantId, true), targetUser, targetGrant) iff
+    (userId == targetUser and grantId == targetGrant)
 ```
 
 ### The device list shows each key only by its name and dates

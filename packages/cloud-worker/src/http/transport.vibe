@@ -3,14 +3,15 @@
 import { allowedMethods, allowedRequestHeaders, exposedResponseHeaders, gateOf, routeOpen } from "../../gen/cloud__deployment.effect.vibe"
 import { lookupRetryMs } from "../../gen/cloud__identity__requestAuth.effect.vibe"
 import { activateSponsoredAssignments } from "../billing/grant-codes.vibe"
+import { organizationRateApplies } from "../../gen/cloud__billing__plans.effect.vibe"
 import { planRpm } from "../billing/plans.vibe"
-import { hasComplimentaryCompute, readPolicy } from "../billing/policy.vibe"
+import { hasAccountCompute, readPolicy } from "../billing/policy.vibe"
 import { capabilityOf, corsForOrigin, Deployment, type EnvironmentProfile } from "@elizaos/cloud"
 import { admit, minute } from "../shared/rate-limit.vibe"
 import { newId } from "../shared/sealing.vibe"
 import type { InferenceRuntime } from "../services/inference-runtime.vibe"
 import type { InferenceCache } from "../services/inference-cache.vibe"
-import { countInferenceRate, type InferenceGrant } from "../services/inference-admission.vibe"
+import { countInferenceRate, type ObservedInferenceGrant } from "../services/inference-admission.vibe"
 import { Store } from "../store/connection.vibe"
 import { refusalResponse, refused, Refused } from "./refusal.vibe"
 import { authenticate, inferenceCredential, type Caller } from "./request-auth.vibe"
@@ -52,20 +53,24 @@ function isRefused(failure: { readonly _tag: string }): failure is Refused {
   return failure instanceof Refused
 }
 
+function complimentaryComputeRoute(route: Route): boolean {
+  return route.area === "ChatCompletionRoutes" || route.area === "BatchSpeechRoutes" || route.area === "SpeechRelayRoutes"
+}
+
 effect function admitPlanRate(route: Route, caller: Caller, now: number, billing: boolean, cache?: InferenceCache): void!Refused!(Deployment | Store) {
   const rateClass = route.rateClass
   if (caller.kind === "anonymous" || rateClass === undefined) return
-  const compute = route.area === "ChatCompletionRoutes" || route.area === "BatchSpeechRoutes" || route.area === "SpeechRelayRoutes" || route.area === "ModelListRoutes"
-  const checkAssignments = billing && (compute || route.area === "BillingSnapshotRoutes" || route.area === "EntitlementRoutes")
+  const compute = complimentaryComputeRoute(route)
+  const checkAssignments = compute || (billing && (route.area === "BillingSnapshotRoutes" || route.area === "EntitlementRoutes"))
   const store = try Store
-  const applicable = store.transaction(effect (tx) => {
-    if (checkAssignments || compute) try activateSponsoredAssignments(tx, caller, now, billing)
+  const limit = store.transaction(effect (tx) => {
+    if (checkAssignments) try activateSponsoredAssignments(tx, caller, now, billing)
     const policy = try readPolicy(tx, caller.organizationId, now)
-    return compute && (try hasComplimentaryCompute(tx, caller.userId, caller.organizationId)) ? { personal: true as const } : { personal: false as const, limit: planRpm(policy.planKey, rateClass) }
+    const approved = compute && (try hasAccountCompute(tx, caller, now))
+    return organizationRateApplies(approved, compute) ? planRpm(policy.planKey, rateClass) : null
   }) catch () => undefined
-  if (applicable === undefined) throw refused("ServiceUnavailable", "NoReason", now + 5000)
-  if (applicable.personal) return
-  const { limit } = applicable
+  if (limit === undefined) throw refused("ServiceUnavailable", "NoReason", now + 5000)
+  if (limit === null) return
   if (cache === undefined) try admit({ subject: caller.organizationId, scope: `plan-${rateClass}`, limit, widthMs: minute })
   else {
     const denied = try tryPromise({ try: () => countInferenceRate(cache, now, { kind: "plan", organizationId: caller.organizationId, rateClass, limit }), catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs) })
@@ -96,11 +101,11 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
     if (compatible !== undefined) return compatible
   }
   let caller: Caller
-  let grant: InferenceGrant | undefined
+  let grant: ObservedInferenceGrant | undefined
   if (compute !== undefined && route.auth !== "Public") {
     const ingress = route.ingressPerMinute === undefined ? undefined : { subject: Option.getOrElse(request.remoteAddress, () => "unknown"), limit: route.ingressPerMinute }
     const decision = try tryPromise({
-      try: () => compute.admit(authorization, { rateClass: route.rateClass, ingress }),
+      try: () => compute.admit(authorization, { rateClass: route.rateClass, ingress, complimentaryComputeRoute: complimentaryComputeRoute(route) }),
       catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs)
     })
     if (decision.kind === "denied") throw new Refused({ refusal: decision.refusal })
