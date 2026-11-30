@@ -7,6 +7,9 @@ it('redactSensitiveLogText and redactSensitiveText redact credentials ending in 
   const cases: readonly [string, string][] = [
     ["Bearer aaaaaaaaaaaaaaaa==", "aaaaaaaaaaaaaaaa=="],
     ["Bearer dXNlcjpwYXNzMTIzNDU2Nzg==", "dXNlcjpwYXNzMTIzNDU2Nzg=="],
+    ["Bearer sample/token~endingToken==", "sample/token~endingToken=="],
+    ["Bearer abcdefghijklmnopq/", "abcdefghijklmnopq/"],
+    ["Bearer abcdefghijklmnopq~", "abcdefghijklmnopq~"],
     ["sk-1234567-", "sk-1234567-"],
     ["csk-1234567-", "csk-1234567-"],
     ["xoxb-123456789-", "xoxb-123456789-"],

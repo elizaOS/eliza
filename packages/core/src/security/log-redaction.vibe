@@ -122,7 +122,7 @@ export const SENSITIVE_TEXT_PATTERNS: readonly string[] = [
   String
     .raw`(?:Proxy-)?Authorization\s*[:=]\s*(?!(?:Basic|Bearer)(?:[ \t]|$))(${HTTP_TOKEN_PATTERN})[ \t]+((?=${HTTP_TOKEN_PATTERN}${HTTP_BWS_PATTERN}=)[^\r\n]+)(?=[\r\n]|$)`,
   String.raw`(?:Proxy-)?Authorization\s*[:=]\s*([A-Za-z0-9._~+/\-]{18,}={0,})(?=[\r\n]|$)`,
-  String.raw`\bBearer\s+([A-Za-z0-9._\-+=]{17,}[A-Za-z0-9_\-+=])(?![A-Za-z0-9_\-+=])`,
+  String.raw`\bBearer\s+([A-Za-z0-9._~+/\-=]{17,}[A-Za-z0-9_~+/\-=])(?![A-Za-z0-9_~+/\-=])`,
   String.raw`\b[a-z][a-z0-9+.-]*:\/\/([^\s/@]+)@`,
   String
     .raw`-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?!-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S])+?(?:-----END [A-Z ]*PRIVATE KEY-----|(?=-----BEGIN [A-Z ]*PRIVATE KEY-----))|-----BEGIN [A-Z ]*PRIVATE KEY-----(?=-----BEGIN [A-Z ]*PRIVATE KEY-----)`,
