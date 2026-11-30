@@ -1,8 +1,35 @@
+import CryptoKit
 import Foundation
+import ImageIO
 import Photos
 import UIKit
 import Vision
 import ElizaMemoryGraphCore
+
+public struct PickedPhotoInput: Sendable {
+    public let id: String?
+    public let imageData: Data
+    public let capturedAt: Date?
+    public let latitude: Double?
+    public let longitude: Double?
+    public let isScreenshot: Bool
+
+    public init(
+        id: String? = nil,
+        imageData: Data,
+        capturedAt: Date? = nil,
+        latitude: Double? = nil,
+        longitude: Double? = nil,
+        isScreenshot: Bool = false
+    ) {
+        self.id = id
+        self.imageData = imageData
+        self.capturedAt = capturedAt
+        self.latitude = latitude
+        self.longitude = longitude
+        self.isScreenshot = isScreenshot
+    }
+}
 
 public struct ScreenshotScanProgress: Sendable, Equatable {
     public let totalInLibrary: Int
@@ -143,7 +170,18 @@ public actor ScreenshotScanner {
     }
 
     public func requestAuthorization() async -> PHAuthorizationStatus {
-        await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        if status == .authorized || status == .limited {
+            await MainActor.run {
+                PhotoLibraryChangeRelay.shared.ensureRegistered()
+            }
+        }
+        return status
+    }
+
+    public func resetSkippedAssets(database: MemoryGraphDatabase = .shared) async {
+        sessionTimedOutIDs.removeAll()
+        try? await database.clearSkippedAssets()
     }
 
     public static func planBatch(
@@ -180,6 +218,9 @@ public actor ScreenshotScanner {
                 skippedCount: skippedIDs.count,
                 remainingUnindexed: 0
             )
+        }
+        await MainActor.run {
+            PhotoLibraryChangeRelay.shared.ensureRegistered()
         }
 
         let fetchResult = fetchLibraryAssets(screenshotsOnly: screenshotsOnly)
@@ -269,18 +310,37 @@ public actor ScreenshotScanner {
                 unindexedAssets.append(asset)
             }
         }
-        if unindexedAssets.isEmpty && !retryableTimedOutAssets.isEmpty {
+        let didPromoteTimedOut = unindexedAssets.isEmpty && !retryableTimedOutAssets.isEmpty
+        if didPromoteTimedOut {
             sessionTimedOutIDs.removeAll()
             unindexedAssets = retryableTimedOutAssets
         }
 
+        let nounSingular = screenshotsOnly ? "screenshot" : "photo"
+        let nounPlural = screenshotsOnly ? "screenshots" : "photos"
         let totalInLibrary = fetchResult.count
-        let totalUnindexedBeforeBatch = unindexedAssets.count + (unindexedAssets.isEmpty ? 0 : retryableTimedOutAssets.count)
+        let totalUnindexedBeforeBatch = unindexedAssets.count + (didPromoteTimedOut ? 0 : retryableTimedOutAssets.count)
         let safeBatchSize = max(1, batchSize)
         let batchAssets = Array(unindexedAssets.prefix(safeBatchSize))
         let batchTotal = batchAssets.count
 
         if batchTotal == 0 {
+            let statusMessage: String
+            if totalInLibrary == 0 {
+                if status == .limited {
+                    statusMessage = screenshotsOnly
+                        ? "No screenshots in your selected photos. Tap Select More Photos, switch to All Photos, or use Pick Photos."
+                        : "No photos selected yet. Tap Select More Photos or Pick Photos to add images."
+                } else {
+                    statusMessage = screenshotsOnly
+                        ? "No screenshots found. Switch to All Photos or tap Pick Photos to add images."
+                        : "No photos found in your library yet."
+                }
+            } else if status == .limited {
+                statusMessage = "All \(totalInLibrary) selected \(nounPlural) indexed · Tap Select More Photos or Pick Photos to add more."
+            } else {
+                statusMessage = "All \(totalInLibrary) \(nounPlural) are up to date."
+            }
             let done = ScreenshotScanProgress(
                 totalInLibrary: totalInLibrary,
                 batchTotal: 0,
@@ -289,9 +349,7 @@ public actor ScreenshotScanner {
                 skippedInBatch: 0,
                 remainingUnindexed: 0,
                 isScanning: false,
-                statusText: totalInLibrary == 0
-                    ? "No screenshots found in Photos yet. Take a screenshot or run Live OCR Demo."
-                    : "All \(totalInLibrary) screenshots are already indexed on-device."
+                statusText: statusMessage
             )
             onProgress?(done)
             return done
@@ -305,7 +363,7 @@ public actor ScreenshotScanner {
             skippedInBatch: 0,
             remainingUnindexed: totalUnindexedBeforeBatch,
             isScanning: true,
-            statusText: "Scanning \(batchTotal) of \(totalUnindexedBeforeBatch) remaining screenshots…"
+            statusText: "Scanning \(batchTotal) of \(totalUnindexedBeforeBatch) remaining \(nounPlural)…"
         ))
 
         var scannedInBatch = 0
@@ -384,9 +442,10 @@ public actor ScreenshotScanner {
             )
             let domain = extracted.url.flatMap { URL(string: $0)?.host }
 
+            let assetSource: MemorySource = asset.mediaSubtypes.contains(.photoScreenshot) ? .screenshot : .photo
             let record = MemoryRecord(
                 id: "asset:\(asset.localIdentifier)",
-                source: screenshotsOnly ? .screenshot : .photo,
+                source: assetSource,
                 kind: extracted.kind,
                 title: extracted.title,
                 summary: extracted.summary,
@@ -436,9 +495,11 @@ public actor ScreenshotScanner {
         if wasCancelled {
             finalStatus = "Stopped at \(scannedInBatch)/\(batchTotal) · \(newlyIndexed) indexed (\(remainingAfterBatch) left)"
         } else if remainingAfterBatch > 0 {
-            finalStatus = "Indexed \(newlyIndexed) screenshot\(newlyIndexed == 1 ? "" : "s") · \(remainingAfterBatch) more ready to scan"
+            finalStatus = "Indexed \(newlyIndexed) \(newlyIndexed == 1 ? nounSingular : nounPlural) · \(remainingAfterBatch) more ready to scan"
+        } else if status == .limited {
+            finalStatus = "Indexed \(newlyIndexed) \(newlyIndexed == 1 ? nounSingular : nounPlural) · All \(totalInLibrary) selected \(nounPlural) indexed"
         } else {
-            finalStatus = "Indexed \(newlyIndexed) screenshot\(newlyIndexed == 1 ? "" : "s") · All \(totalInLibrary) screenshots up to date"
+            finalStatus = "Indexed \(newlyIndexed) \(newlyIndexed == 1 ? nounSingular : nounPlural) · All \(totalInLibrary) \(nounPlural) up to date"
         }
 
         let finalProgress = ScreenshotScanProgress(
@@ -470,6 +531,242 @@ public actor ScreenshotScanner {
         }
 
         return finalProgress
+    }
+
+    public func indexPickedPhotos(
+        _ items: [PickedPhotoInput],
+        database: MemoryGraphDatabase = .shared,
+        onProgress: (@Sendable (ScreenshotScanProgress) -> Void)? = nil,
+        onRecordIndexed: (@Sendable (MemoryRecord) -> Void)? = nil
+    ) async throws -> ScreenshotScanProgress {
+        guard !items.isEmpty else {
+            return ScreenshotScanProgress(
+                totalInLibrary: 0,
+                batchTotal: 0,
+                scannedInBatch: 0,
+                newlyIndexed: 0,
+                skippedInBatch: 0,
+                remainingUnindexed: 0,
+                isScanning: false,
+                statusText: "No photos selected."
+            )
+        }
+        guard control.beginScan() else {
+            return ScreenshotScanProgress(
+                totalInLibrary: items.count,
+                batchTotal: items.count,
+                scannedInBatch: 0,
+                newlyIndexed: 0,
+                skippedInBatch: 0,
+                remainingUnindexed: items.count,
+                isScanning: true,
+                statusText: "A photo import or scan is already running."
+            )
+        }
+        defer { control.endScan() }
+
+        let total = items.count
+        onProgress?(ScreenshotScanProgress(
+            totalInLibrary: total,
+            batchTotal: total,
+            scannedInBatch: 0,
+            newlyIndexed: 0,
+            skippedInBatch: 0,
+            remainingUnindexed: total,
+            isScanning: true,
+            statusText: "Indexing \(total) picked photo\(total == 1 ? "" : "s")…"
+        ))
+
+        var scannedInBatch = 0
+        var newlyIndexed = 0
+        var skippedInBatch = 0
+        var wasCancelled = false
+        var geocodeQueue: [(MemoryRecord, String)] = []
+
+        let dateFormatter = DateFormatter()
+        dateFormatter.dateStyle = .medium
+        dateFormatter.timeStyle = .none
+
+        for item in items {
+            if control.isCancelled || Task.isCancelled {
+                wasCancelled = true
+                break
+            }
+
+            guard let cgImage = AssetImageCache.downsampleCGImage(from: item.imageData, maxDimension: 1400) else {
+                scannedInBatch += 1
+                skippedInBatch += 1
+                let remaining = max(0, total - scannedInBatch)
+                onProgress?(ScreenshotScanProgress(
+                    totalInLibrary: total,
+                    batchTotal: total,
+                    scannedInBatch: scannedInBatch,
+                    newlyIndexed: newlyIndexed,
+                    skippedInBatch: skippedInBatch,
+                    remainingUnindexed: remaining,
+                    isScanning: true,
+                    statusText: "Processed \(scannedInBatch)/\(total) picked photos…"
+                ))
+                continue
+            }
+
+            let resolvedAssetId: String
+            if let provided = item.id?.trimmingCharacters(in: .whitespacesAndNewlines), !provided.isEmpty {
+                resolvedAssetId = provided
+            } else {
+                let digest = SHA256.hash(data: item.imageData)
+                let shortHash = digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+                resolvedAssetId = "picked:\(shortHash)"
+            }
+
+            AssetImageCache.shared.storeJPEGData(item.imageData, forAssetId: resolvedAssetId)
+
+            let exif = Self.extractEXIFMetadata(from: item.imageData)
+            let capturedAt = item.capturedAt ?? exif.capturedAt ?? Date()
+            let latitude = item.latitude ?? exif.latitude
+            let longitude = item.longitude ?? exif.longitude
+
+            let ocrText = await recognizeText(in: cgImage)
+            if control.isCancelled || Task.isCancelled {
+                wasCancelled = true
+                break
+            }
+
+            let meaningfulText = OnDeviceIntelligence.stripScreenshotChrome(ocrText)
+            let hasReadableContent = meaningfulText.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count >= 3
+
+            let record: MemoryRecord
+            if hasReadableContent {
+                let extracted = OnDeviceIntelligence.extractHeuristically(
+                    text: ocrText,
+                    titleHint: nil,
+                    urlHint: nil,
+                    capturedAt: capturedAt
+                )
+                let domain = extracted.url.flatMap { URL(string: $0)?.host }
+                record = MemoryRecord(
+                    id: "asset:\(resolvedAssetId)",
+                    source: item.isScreenshot ? .screenshot : .photo,
+                    kind: extracted.kind,
+                    title: extracted.title,
+                    summary: extracted.summary,
+                    rawText: ocrText,
+                    url: extracted.url,
+                    domain: domain,
+                    localAssetId: resolvedAssetId,
+                    latitude: latitude,
+                    longitude: longitude,
+                    placeName: extracted.placeName,
+                    merchant: extracted.merchant,
+                    amountText: extracted.amountText,
+                    deadlineAt: extracted.deadlineAt,
+                    tags: extracted.tags,
+                    entities: extracted.entities,
+                    capturedAt: capturedAt
+                )
+            } else {
+                let formattedDate = dateFormatter.string(from: capturedAt)
+                let hasGeo = latitude != nil && longitude != nil
+                record = MemoryRecord(
+                    id: "asset:\(resolvedAssetId)",
+                    source: item.isScreenshot ? .screenshot : .photo,
+                    kind: hasGeo ? .place : .note,
+                    title: item.isScreenshot ? "Screenshot · \(formattedDate)" : "Photo · \(formattedDate)",
+                    summary: hasGeo
+                        ? "Saved photo with location · Tap to view full image"
+                        : "Saved from Photos · Tap to view full image",
+                    rawText: ocrText.trimmingCharacters(in: .whitespacesAndNewlines),
+                    localAssetId: resolvedAssetId,
+                    latitude: latitude,
+                    longitude: longitude,
+                    capturedAt: capturedAt
+                )
+            }
+
+            try await database.upsert(record)
+            newlyIndexed += 1
+            scannedInBatch += 1
+
+            if !record.hasLocation, let place = record.placeName, geocodeQueue.count < 8 {
+                geocodeQueue.append((record, place))
+            }
+
+            onRecordIndexed?(record)
+
+            let remaining = max(0, total - scannedInBatch)
+            onProgress?(ScreenshotScanProgress(
+                totalInLibrary: total,
+                batchTotal: total,
+                scannedInBatch: scannedInBatch,
+                newlyIndexed: newlyIndexed,
+                skippedInBatch: skippedInBatch,
+                remainingUnindexed: remaining,
+                isScanning: true,
+                statusText: "Added \(newlyIndexed) of \(total) picked photo\(total == 1 ? "" : "s")…"
+            ))
+
+            await Task.yield()
+        }
+
+        let remainingAfter = max(0, total - scannedInBatch)
+        let finalStatus = wasCancelled
+            ? "Stopped adding at \(scannedInBatch)/\(total) · \(newlyIndexed) added"
+            : "Added \(newlyIndexed) picked photo\(newlyIndexed == 1 ? "" : "s") to Memory Graph"
+        let finalProgress = ScreenshotScanProgress(
+            totalInLibrary: total,
+            batchTotal: total,
+            scannedInBatch: scannedInBatch,
+            newlyIndexed: newlyIndexed,
+            skippedInBatch: skippedInBatch,
+            remainingUnindexed: remainingAfter,
+            isScanning: false,
+            statusText: finalStatus,
+            wasCancelled: wasCancelled
+        )
+        onProgress?(finalProgress)
+
+        let candidatesToGeocode = geocodeQueue
+        Task.detached(priority: .utility) {
+            for (record, placeQuery) in candidatesToGeocode {
+                if let resolved = await PlaceGeofenceEngine.shared.geocode(placeQuery: placeQuery, timeoutSeconds: 3.0) {
+                    let updated = record.withCoordinates(
+                        latitude: resolved.latitude,
+                        longitude: resolved.longitude,
+                        placeName: resolved.displayName
+                    )
+                    try? await database.upsert(updated)
+                }
+            }
+            await PlaceGeofenceEngine.shared.syncGeofencesAndDeadlines(database: database)
+        }
+
+        return finalProgress
+    }
+
+    private static func extractEXIFMetadata(from data: Data) -> (capturedAt: Date?, latitude: Double?, longitude: Double?) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
+            return (nil, nil, nil)
+        }
+        var capturedAt: Date?
+        if let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any],
+           let dateString = (exif[kCGImagePropertyExifDateTimeOriginal] as? String) ?? (exif[kCGImagePropertyExifDateTimeDigitized] as? String) {
+            let parser = DateFormatter()
+            parser.locale = Locale(identifier: "en_US_POSIX")
+            parser.dateFormat = "yyyy:MM:dd HH:mm:ss"
+            capturedAt = parser.date(from: dateString)
+        }
+        var lat: Double?
+        var lon: Double?
+        if let gps = props[kCGImagePropertyGPSDictionary] as? [CFString: Any],
+           let rawLat = gps[kCGImagePropertyGPSLatitude] as? Double,
+           let rawLon = gps[kCGImagePropertyGPSLongitude] as? Double {
+            let latRef = (gps[kCGImagePropertyGPSLatitudeRef] as? String) ?? "N"
+            let lonRef = (gps[kCGImagePropertyGPSLongitudeRef] as? String) ?? "E"
+            lat = latRef.uppercased() == "S" ? -abs(rawLat) : abs(rawLat)
+            lon = lonRef.uppercased() == "W" ? -abs(rawLon) : abs(rawLon)
+        }
+        return (capturedAt, lat, lon)
     }
 
     private func fetchLibraryAssets(screenshotsOnly: Bool) -> PHFetchResult<PHAsset> {

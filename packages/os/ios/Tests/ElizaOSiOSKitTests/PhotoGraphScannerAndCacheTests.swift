@@ -146,4 +146,57 @@ final class PhotoGraphScannerAndCacheTests: XCTestCase {
             XCTAssertNotNil(data, "Expected persisted demo screenshot JPEG for \(assetId)")
         }
     }
+
+    @MainActor
+    func testPickedPhotosIndexBothTextAndVisualPhotosAndPersistOGImages() async throws {
+        let db = MemoryGraphDatabase(
+            databaseURL: tempDirectory.appendingPathComponent("picked_pack.sqlite")
+        )
+        let scanner = ScreenshotScanner()
+
+        let textRenderer = UIGraphicsImageRenderer(size: CGSize(width: 720, height: 960))
+        let textImage = textRenderer.image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 720, height: 960))
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 44, weight: .bold),
+                .foregroundColor: UIColor.black
+            ]
+            NSString(string: "Blue Bottle Coffee\n66 Mint St, San Francisco, CA\nTotal: $14.50").draw(
+                in: CGRect(x: 48, y: 120, width: 620, height: 400),
+                withAttributes: attrs
+            )
+        }
+        let blankRenderer = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 800))
+        let blankImage = blankRenderer.image { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 600, height: 800))
+        }
+
+        let textData = try XCTUnwrap(textImage.jpegData(compressionQuality: 0.9))
+        let blankData = try XCTUnwrap(blankImage.jpegData(compressionQuality: 0.9))
+
+        let progress = try await scanner.indexPickedPhotos(
+            [
+                PickedPhotoInput(id: "picked-test-text", imageData: textData, isScreenshot: true),
+                PickedPhotoInput(id: "picked-test-visual", imageData: blankData, latitude: 37.7825, longitude: -122.4079, isScreenshot: false)
+            ],
+            database: db
+        )
+        XCTAssertEqual(progress.batchTotal, 2)
+        XCTAssertEqual(progress.newlyIndexed, 2)
+        XCTAssertFalse(progress.isScanning)
+
+        let records = try await db.list(limit: 10)
+        XCTAssertEqual(records.count, 2)
+        XCTAssertTrue(records.contains(where: { $0.localAssetId == "picked-test-text" }))
+        let visualRecord = try XCTUnwrap(records.first(where: { $0.localAssetId == "picked-test-visual" }))
+        XCTAssertEqual(visualRecord.kind, .place)
+        XCTAssertTrue(visualRecord.hasLocation)
+
+        let fullData = await AssetImageCache.shared.jpegData(forAssetId: "picked-test-visual", maxDimension: 1400)
+        XCTAssertNotNil(fullData)
+        AssetImageCache.shared.removeCachedImages(forAssetId: "picked-test-text")
+        AssetImageCache.shared.removeCachedImages(forAssetId: "picked-test-visual")
+    }
 }

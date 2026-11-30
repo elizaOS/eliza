@@ -121,7 +121,7 @@ public struct MemoryRecordCard: View {
         }
         if trimmed.lowercased().hasPrefix(place.lowercased()) {
             let remainder = String(trimmed.dropFirst(place.count))
-                .trimmingCharacters(in: CharacterSet(charactersIn: " ,.-:—–•|"))
+                .trimmingCharacters(in: CharacterSet(charactersIn: " ,.-:—–•·|"))
             if !remainder.isEmpty {
                 return remainder
             }

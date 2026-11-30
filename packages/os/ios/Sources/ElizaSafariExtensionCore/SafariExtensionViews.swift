@@ -238,17 +238,8 @@ public struct SafariCopilotDashboardView: View {
                     }
                 }
 
-                HStack {
-                    Text("Captured Web Memory")
-                        .font(.headline)
-                    Spacer()
-                    if vm.pages.isEmpty {
-                        Button("Load Demo Tabs") {
-                            vm.seedDemoPages()
-                        }
-                        .font(.caption.weight(.semibold))
-                    }
-                }
+                Text("Captured Web Memory")
+                    .font(.headline)
 
                 if vm.pages.isEmpty {
                     let isSearching = !vm.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -256,12 +247,12 @@ public struct SafariCopilotDashboardView: View {
                         Image(systemName: isSearching ? "magnifyingglass" : "safari")
                             .font(.largeTitle)
                             .foregroundStyle(Color.accentColor)
-                        Text(isSearching ? "No Matching Safari Pages" : "No Safari pages captured yet")
+                        Text(isSearching ? "No Matching Safari Pages" : "No Safari Pages Captured Yet")
                             .font(.headline)
                         Text(
                             isSearching
                                 ? "Try another keyword or clear your search query."
-                                : "Enable \(appName) in Safari → Extensions, or tap Load Demo Tabs to test on-device BS-check and search right now."
+                                : "Enable \(appName) in Safari → Extensions to capture pages and run on-device fee checks privately."
                         )
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -292,9 +283,20 @@ public struct SafariCopilotDashboardView: View {
         .searchable(text: $vm.searchText, prompt: "Search everything you browsed…")
         .onChange(of: vm.searchText) { _, _ in vm.reload() }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { showingAsk = true } label: {
                     Label("Ask", systemImage: "sparkles")
+                }
+                Menu {
+                    Button { showingSetup = true } label: {
+                        Label("Safari Extension Setup", systemImage: "puzzlepiece.extension")
+                    }
+                    Divider()
+                    Button { vm.seedDemoPages() } label: {
+                        Label("Load Sample Tabs", systemImage: "wand.and.stars")
+                    }
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
                 }
             }
         }

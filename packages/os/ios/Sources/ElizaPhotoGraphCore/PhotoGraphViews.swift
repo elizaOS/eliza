@@ -1,6 +1,48 @@
 import MapKit
+import Photos
+import PhotosUI
 import SwiftUI
+import UIKit
 import ElizaMemoryGraphCore
+
+public enum PhotoScanScope: String, CaseIterable, Identifiable, Sendable {
+    case screenshots
+    case allPhotos
+
+    public var id: String { rawValue }
+
+    public var screenshotsOnly: Bool {
+        self == .screenshots
+    }
+
+    public var title: String {
+        switch self {
+        case .screenshots: return "Screenshots"
+        case .allPhotos: return "All Photos"
+        }
+    }
+
+    public var itemPlural: String {
+        switch self {
+        case .screenshots: return "screenshots"
+        case .allPhotos: return "photos"
+        }
+    }
+
+    private static let defaultsKey = "eliza.photoGraph.scanScope"
+
+    public static func loadSaved() -> PhotoScanScope {
+        guard let raw = UserDefaults.standard.string(forKey: defaultsKey),
+              let scope = PhotoScanScope(rawValue: raw) else {
+            return .screenshots
+        }
+        return scope
+    }
+
+    public func save() {
+        UserDefaults.standard.set(rawValue, forKey: Self.defaultsKey)
+    }
+}
 
 @MainActor
 public final class PhotoGraphViewModel: ObservableObject {
@@ -8,11 +50,20 @@ public final class PhotoGraphViewModel: ObservableObject {
     @Published public var stats = MemoryGraphStats()
     @Published public var searchText = ""
     @Published public var selectedKind: MemoryKind?
+    @Published public var scanScope: PhotoScanScope = PhotoScanScope.loadSaved() {
+        didSet {
+            guard scanScope != oldValue else { return }
+            scanScope.save()
+            reload()
+        }
+    }
+    @Published public var authorizationStatus: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @Published public var isScanning = false
     @Published public var scanProgress: ScreenshotScanProgress?
     @Published public var remainingUnindexed = 0
     @Published public var totalInLibrary = 0
-    @Published public var statusBanner = "100% on-device Vision OCR + local SQLite FTS5"
+    @Published public var skippedCount = 0
+    @Published public var statusBanner = "On-device Apple Vision OCR · 100% local SQLite FTS5"
 
     private let sourceFilter: [MemorySource]?
     private var reloadTask: Task<Void, Never>?
@@ -20,6 +71,7 @@ public final class PhotoGraphViewModel: ObservableObject {
 
     public init(sourceFilter: [MemorySource]? = [.screenshot, .photo]) {
         self.sourceFilter = sourceFilter
+        PhotoLibraryChangeRelay.shared.ensureRegistered()
     }
 
     public func reload() {
@@ -38,18 +90,39 @@ public final class PhotoGraphViewModel: ObservableObject {
         }
         guard !Task.isCancelled else { return }
         let newStats = (try? await MemoryGraphDatabase.shared.stats()) ?? MemoryGraphStats()
-        let overview = await ScreenshotScanner.shared.libraryOverview(screenshotsOnly: true)
+        let overview = await ScreenshotScanner.shared.libraryOverview(screenshotsOnly: scanScope.screenshotsOnly)
         guard !Task.isCancelled else { return }
         self.records = fetched
         self.stats = newStats
+        self.authorizationStatus = overview.authorizationStatus
+        self.skippedCount = overview.skippedCount
         if !isScanning {
             self.remainingUnindexed = overview.remainingUnindexed
             self.totalInLibrary = overview.totalInLibrary
         }
     }
 
+    private func appendLiveRecord(_ record: MemoryRecord) {
+        let matchesSource = sourceFilter?.contains(record.source) ?? true
+        let matchesKind = selectedKind == nil || selectedKind == record.kind
+        let matchesQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if matchesSource && matchesKind && matchesQuery {
+            records.removeAll { $0.id == record.id }
+            records.insert(record, at: 0)
+        }
+        let isPhotoSource = record.source == .screenshot || record.source == .photo
+        stats = MemoryGraphStats(
+            totalCount: stats.totalCount + 1,
+            safariCount: stats.safariCount + (record.source == .safariPage ? 1 : 0),
+            screenshotCount: stats.screenshotCount + (isPhotoSource ? 1 : 0),
+            placesCount: stats.placesCount + (record.hasLocation ? 1 : 0),
+            deadlinesCount: stats.deadlinesCount + (record.deadlineAt != nil ? 1 : 0)
+        )
+    }
+
     public func scanRealPhotos(batchSize: Int = 40) {
         guard !isScanning else { return }
+        let scope = scanScope
         isScanning = true
         scanProgress = ScreenshotScanProgress(
             totalInLibrary: totalInLibrary,
@@ -58,14 +131,14 @@ public final class PhotoGraphViewModel: ObservableObject {
             newlyIndexed: 0,
             remainingUnindexed: remainingUnindexed,
             isScanning: true,
-            statusText: "Preparing screenshot batch…"
+            statusText: "Preparing \(scope.itemPlural)…"
         )
-        statusBanner = "Preparing screenshot batch…"
+        statusBanner = "Preparing \(scope.itemPlural)…"
 
         scanTask = Task {
             do {
                 let result = try await ScreenshotScanner.shared.scanLibrary(
-                    screenshotsOnly: true,
+                    screenshotsOnly: scope.screenshotsOnly,
                     batchSize: batchSize,
                     onProgress: { progress in
                         Task { @MainActor in
@@ -75,9 +148,9 @@ public final class PhotoGraphViewModel: ObservableObject {
                             self.totalInLibrary = progress.totalInLibrary
                         }
                     },
-                    onRecordIndexed: { _ in
+                    onRecordIndexed: { record in
                         Task { @MainActor in
-                            self.reload()
+                            self.appendLiveRecord(record)
                         }
                     }
                 )
@@ -94,23 +167,122 @@ public final class PhotoGraphViewModel: ObservableObject {
         }
     }
 
+    public func importPickedItems(_ items: [PhotosPickerItem]) {
+        guard !items.isEmpty, !isScanning else { return }
+        isScanning = true
+        let total = items.count
+        scanProgress = ScreenshotScanProgress(
+            totalInLibrary: total,
+            batchTotal: total,
+            scannedInBatch: 0,
+            newlyIndexed: 0,
+            remainingUnindexed: total,
+            isScanning: true,
+            statusText: "Loading \(total) picked photo\(total == 1 ? "" : "s")…"
+        )
+        statusBanner = "Loading \(total) picked photo\(total == 1 ? "" : "s")…"
+
+        scanTask = Task {
+            var inputs: [PickedPhotoInput] = []
+            inputs.reserveCapacity(items.count)
+            for item in items {
+                if Task.isCancelled { break }
+                guard let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty else {
+                    continue
+                }
+                var capturedAt: Date?
+                var lat: Double?
+                var lon: Double?
+                var isScreenshot = false
+                if let localId = item.itemIdentifier, !localId.isEmpty {
+                    let fetch = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil)
+                    if let asset = fetch.firstObject {
+                        capturedAt = asset.creationDate
+                        lat = asset.location?.coordinate.latitude
+                        lon = asset.location?.coordinate.longitude
+                        isScreenshot = asset.mediaSubtypes.contains(.photoScreenshot)
+                    }
+                }
+                inputs.append(PickedPhotoInput(
+                    id: item.itemIdentifier,
+                    imageData: data,
+                    capturedAt: capturedAt,
+                    latitude: lat,
+                    longitude: lon,
+                    isScreenshot: isScreenshot
+                ))
+            }
+
+            if inputs.isEmpty {
+                self.statusBanner = "Could not load the selected photos."
+                self.isScanning = false
+                self.scanTask = nil
+                await self.reloadAsync()
+                return
+            }
+
+            do {
+                let result = try await ScreenshotScanner.shared.indexPickedPhotos(
+                    inputs,
+                    onProgress: { progress in
+                        Task { @MainActor in
+                            self.scanProgress = progress
+                            self.statusBanner = progress.statusText
+                        }
+                    },
+                    onRecordIndexed: { record in
+                        Task { @MainActor in
+                            self.appendLiveRecord(record)
+                        }
+                    }
+                )
+                self.scanProgress = result
+                self.statusBanner = result.statusText
+            } catch {
+                self.statusBanner = "Import failed: \(error.localizedDescription)"
+            }
+            self.isScanning = false
+            self.scanTask = nil
+            await self.reloadAsync()
+        }
+    }
+
+    public func selectMorePhotos() {
+        PhotoLibraryAccessHelper.presentLimitedLibraryPicker { _ in
+            self.reload()
+        }
+    }
+
+    public func openSettings() {
+        PhotoLibraryAccessHelper.openAppSettings()
+    }
+
+    public func resetSkippedAssets() {
+        guard !isScanning else { return }
+        Task {
+            await ScreenshotScanner.shared.resetSkippedAssets()
+            self.statusBanner = "Cleared skipped photos — ready to re-scan."
+            await self.reloadAsync()
+        }
+    }
+
     public func stopScan() {
         ScreenshotScanner.shared.cancelScan()
         scanTask?.cancel()
-        statusBanner = "Stopping scan…"
+        statusBanner = "Stopping…"
     }
 
     public func runDemoVisionOCRPack() {
         guard !isScanning else { return }
         isScanning = true
         scanProgress = nil
-        statusBanner = "Rendering synthetic screenshots & running live Apple Vision OCR…"
+        statusBanner = "Running Apple Vision OCR on sample pack…"
         scanTask = Task {
             do {
                 let count = try await ScreenshotScanner.shared.runLiveVisionOCRSamplePack()
-                self.statusBanner = "Vision OCR indexed \(count) screenshots + geocoded spots + return deadlines."
+                self.statusBanner = "Added \(count) sample screenshots with places and deadlines."
             } catch {
-                self.statusBanner = "Demo OCR failed: \(error.localizedDescription)"
+                self.statusBanner = "Sample pack failed: \(error.localizedDescription)"
             }
             self.isScanning = false
             self.scanTask = nil
@@ -129,10 +301,99 @@ public final class PhotoGraphViewModel: ObservableObject {
     }
 }
 
+public struct PhotoAccessNoticeBanner: View {
+    public let authorizationStatus: PHAuthorizationStatus
+    public let totalInLibrary: Int
+    public let scopePlural: String
+    public let onSelectMore: () -> Void
+    public let onOpenSettings: () -> Void
+
+    public init(
+        authorizationStatus: PHAuthorizationStatus,
+        totalInLibrary: Int,
+        scopePlural: String,
+        onSelectMore: @escaping () -> Void,
+        onOpenSettings: @escaping () -> Void
+    ) {
+        self.authorizationStatus = authorizationStatus
+        self.totalInLibrary = totalInLibrary
+        self.scopePlural = scopePlural
+        self.onSelectMore = onSelectMore
+        self.onOpenSettings = onOpenSettings
+    }
+
+    public var body: some View {
+        if authorizationStatus == .limited {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
+                    Text("Limited Photos Access · \(totalInLibrary) \(scopePlural) accessible")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                }
+                HStack(spacing: 8) {
+                    Button {
+                        onSelectMore()
+                    } label: {
+                        Label("Select More Photos", systemImage: "plus.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .controlSize(.small)
+
+                    Button {
+                        onOpenSettings()
+                    } label: {
+                        Label("Full Access", systemImage: "gear")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.orange.opacity(0.28), lineWidth: 0.5)
+            )
+        } else if authorizationStatus == .denied || authorizationStatus == .restricted {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Photos Library Access Off")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text("Use Pick Photos anytime, or enable Full Access in Settings.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 6)
+                Button("Settings") {
+                    onOpenSettings()
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(10)
+            .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+}
+
 public struct PhotoGraphDashboardView: View {
     @StateObject private var vm: PhotoGraphViewModel
     @State private var selectedRecord: MemoryRecord?
     @State private var showingAsk = false
+    @State private var pickerItems: [PhotosPickerItem] = []
 
     public init(sourceFilter: [MemorySource]? = [.screenshot, .photo]) {
         _vm = StateObject(wrappedValue: PhotoGraphViewModel(sourceFilter: sourceFilter))
@@ -144,24 +405,24 @@ public struct PhotoGraphDashboardView: View {
             if vm.stats.screenshotCount > 0 {
                 return "Scan Next \(nextCount) (\(vm.remainingUnindexed) left)"
             }
-            return "Scan \(nextCount) Photos (\(vm.remainingUnindexed) left)"
+            return "Scan \(nextCount) (\(vm.remainingUnindexed) left)"
         }
-        return "Scan Photos"
+        return vm.scanScope == .screenshots ? "Scan Screenshots" : "Scan Library"
     }
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
                     MemoryMetricPill(
                         value: "\(vm.stats.screenshotCount)",
-                        label: "Screenshots",
+                        label: "Indexed",
                         icon: "camera.viewfinder",
                         tint: Color.accentColor
                     )
                     MemoryMetricPill(
                         value: "\(vm.stats.placesCount)",
-                        label: "Saved Spots",
+                        label: "Spots",
                         icon: "mappin.and.ellipse",
                         tint: .red
                     )
@@ -174,8 +435,8 @@ public struct PhotoGraphDashboardView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Label(vm.isScanning ? "Scanning Screenshots…" : "On-Device OCR Engine", systemImage: "viewfinder.circle.fill")
+                    HStack(spacing: 8) {
+                        Label(vm.isScanning ? "Indexing Photos…" : "Photo Library", systemImage: "viewfinder.circle.fill")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         if vm.isScanning, let progress = vm.scanProgress, progress.batchTotal > 0 {
@@ -185,15 +446,25 @@ public struct PhotoGraphDashboardView: View {
                         } else if vm.isScanning {
                             ProgressView()
                                 .controlSize(.small)
-                        } else if vm.remainingUnindexed > 0 {
-                            Text("\(vm.remainingUnindexed) left")
-                                .font(.caption.weight(.semibold).monospacedDigit())
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.accentColor.opacity(0.14), in: Capsule())
-                                .foregroundStyle(Color.accentColor)
+                        } else {
+                            Picker("Scope", selection: $vm.scanScope) {
+                                ForEach(PhotoScanScope.allCases) { scope in
+                                    Text(scope.title).tag(scope)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(maxWidth: 196)
+                            .controlSize(.small)
                         }
                     }
+
+                    PhotoAccessNoticeBanner(
+                        authorizationStatus: vm.authorizationStatus,
+                        totalInLibrary: vm.totalInLibrary,
+                        scopePlural: vm.scanScope.itemPlural,
+                        onSelectMore: { vm.selectMorePhotos() },
+                        onOpenSettings: { vm.openSettings() }
+                    )
 
                     if vm.isScanning, let progress = vm.scanProgress, progress.batchTotal > 0 {
                         ProgressView(
@@ -233,13 +504,16 @@ public struct PhotoGraphDashboardView: View {
                             .buttonStyle(.borderedProminent)
                             .tint(Color.accentColor)
 
-                            Button {
-                                vm.runDemoVisionOCRPack()
-                            } label: {
-                                Label("Live OCR Demo", systemImage: "sparkles")
+                            PhotosPicker(
+                                selection: $pickerItems,
+                                maxSelectionCount: 50,
+                                matching: .images,
+                                photoLibrary: .shared()
+                            ) {
+                                Label("Pick Photos", systemImage: "photo.badge.plus")
                                     .font(.subheadline.weight(.semibold))
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
+                                    .minimumScaleFactor(0.82)
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.bordered)
@@ -269,23 +543,23 @@ public struct PhotoGraphDashboardView: View {
 
                 if vm.records.isEmpty {
                     let isSearching = !vm.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || vm.selectedKind != nil
-                    VStack(spacing: 12) {
+                    VStack(spacing: 10) {
                         Image(systemName: isSearching ? "magnifyingglass" : "camera.viewfinder")
                             .font(.largeTitle)
                             .foregroundStyle(Color.accentColor)
-                        Text(isSearching ? "No Matching Screenshots" : "Zero Cold-Start Screenshot Graph")
+                        Text(isSearching ? "No Matching Photos" : "No Photos Indexed Yet")
                             .font(.headline)
                         Text(
                             isSearching
-                                ? "Try another search keyword or clear the category filter above."
-                                : "Scan your iPhone screenshots 100% locally — or tap Live OCR Demo to run Apple Vision OCR on sample restaurants, receipts, and flights right now."
+                                ? "Try another keyword or clear the category filter above."
+                                : "Scan your library or tap Pick Photos to index screenshots, receipts, menus, and saved spots locally on your iPhone."
                         )
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(28)
+                    .padding(24)
                     .background(ElizaTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -311,12 +585,49 @@ public struct PhotoGraphDashboardView: View {
         .searchable(text: $vm.searchText, prompt: "Search OCR text, spots, receipts…")
         .onChange(of: vm.searchText) { _, _ in vm.reload() }
         .onChange(of: vm.selectedKind) { _, _ in vm.reload() }
+        .onChange(of: pickerItems) { _, selected in
+            guard !selected.isEmpty else { return }
+            let batch = selected
+            pickerItems = []
+            vm.importPickedItems(batch)
+        }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
                     showingAsk = true
                 } label: {
                     Label("Ask", systemImage: "sparkles")
+                }
+
+                Menu {
+                    if vm.authorizationStatus == .limited {
+                        Button {
+                            vm.selectMorePhotos()
+                        } label: {
+                            Label("Select More Photos…", systemImage: "photo.on.rectangle.angled")
+                        }
+                    }
+                    Button {
+                        vm.openSettings()
+                    } label: {
+                        Label("Photos Access Settings", systemImage: "gear")
+                    }
+                    if vm.skippedCount > 0 {
+                        Button {
+                            vm.resetSkippedAssets()
+                        } label: {
+                            Label("Re-scan Skipped (\(vm.skippedCount))", systemImage: "arrow.clockwise")
+                        }
+                    }
+                    Divider()
+                    Button {
+                        vm.runDemoVisionOCRPack()
+                    } label: {
+                        Label("Load Sample Pack", systemImage: "wand.and.stars")
+                    }
+                    .disabled(vm.isScanning)
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
                 }
             }
         }
@@ -335,6 +646,14 @@ public struct PhotoGraphDashboardView: View {
         }
         .onAppear { vm.reload() }
         .onReceive(NotificationCenter.default.publisher(for: .elizaMemoryGraphDidChange)) { _ in
+            if !vm.isScanning {
+                vm.reload()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .elizaPhotoLibraryDidChange)) { _ in
+            vm.reload()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             vm.reload()
         }
     }
