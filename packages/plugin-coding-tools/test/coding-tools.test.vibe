@@ -606,7 +606,7 @@ it.effect('WORKTREE enter and exit with real git repo, dynamic sandbox roots, an
   )
 })
 
-it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readability, JSON extraction, prompt cache stability, and schema optimization targets (spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
+it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readability, JSON extraction, prompt cache stability, and schema optimization targets (spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/webGuard.md, "Public web requests require an active capability, HTTPS without credentials or private addresses, and bounded responses"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
   const env = try tryPromise(() => createTestRuntime({}))
   const msg = makeMessage("room-web")
   try Effect.ensuring(
@@ -624,7 +624,9 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         { path: "/raw/script-title", html: "<script>const tpl = '<title>Fake Script Title</title>';</script><head><title>Real Page</title></head><body><p>Body text</p></body>", text: "Real Page\n\nBody text" },
         { path: "/raw/comment-gt", html: "<!-- <title>Commented Title</title> if a > b --><head><title>Live Title</title></head><body><p>Visible content</p></body>", text: "Live Title\n\nVisible content" },
       ]
+      const queryRequests: string[] = []
       const mockFetchAction = createWebFetchAction(async (url) => {
+        if (new URL(url).pathname === "/api") queryRequests.push(url)
         if (url.includes("json")) {
           return {
             ok: true,
@@ -646,6 +648,18 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       const blockedHttp = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: "http://example.com" }))
       const blockedPrivate = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: "https://127.0.0.1/admin" }))
       const blockedQuerySecret = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: "https://example.com/?api_key=123" }))
+      const sensitiveQueryKeys = [
+        "api-key", "x-api-key", "access-token", "refresh_token", "id_token", "session_token",
+        "auth_token", "auth", "authorization", "bearer", "client_secret", "api_secret",
+        "private_key", "key", "password", "passwd", "pwd", "secret", "token", "jwt",
+      ]
+      const sensitiveQueryResults: boolean[] = []
+      for (const key of sensitiveQueryKeys) {
+        const result = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: `https://example.com/api?${key}=secret` }))
+        sensitiveQueryResults.push(result.success)
+      }
+      const ordinaryQueryUrl = "https://example.com/api?q=eliza&page=2&lang=en&pageToken=fixture&next_token=fixture&sort_key=name&itemKey=label"
+      const ordinaryQuery = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: ordinaryQueryUrl }))
       const jsonExtract = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
         url: "https://api.example.com/json",
         extract: "market.btc.usd",
@@ -843,6 +857,10 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.equal(blockedHttp.success, false)
         assert.equal(blockedPrivate.success, false)
         assert.equal(blockedQuerySecret.success, false)
+        assert.deepStrictEqual(
+          { sensitiveQueryResults, ordinaryQuery: ordinaryQuery.success, queryRequests },
+          { sensitiveQueryResults: sensitiveQueryKeys.map(() => false), ordinaryQuery: true, queryRequests: [ordinaryQueryUrl] },
+        )
         assert.equal(jsonExtract.success, true)
         assert.equal(jsonExtract.text, "95000")
         assert.deepStrictEqual(
