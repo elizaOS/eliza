@@ -1,0 +1,42 @@
+// spec/calendar/reviewedReads.md, "A new phone event is the timed event the model read, at a clock time the owner's words do not contradict, on the phone's clock"; spec/calendar/availability.md, "An availability window is the one the model read from the owner's request, on the phone's clock"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { readOperation } from "@elizaos/agent"
+import { calendarProposalFamily } from "../src/plugin/device-proposals.vibe"
+
+it.effect(`Phone Calendar proposal UTC normalization rejects impossible calendar days and out-of-range clocks while keeping valid offsets, 24:00 end-of-day, and leap days (spec/calendar/reviewedReads.md, "A new phone event is the timed event the model read, at a clock time the owner's words do not contradict, on the phone's clock"; spec/calendar/availability.md, "An availability window is the one the model read from the owner's request, on the phone's clock")`, effect () => {
+  const family = calendarProposalFamily({} as unknown as IAgentRuntime)
+  const prepare = (operation: unknown) => family.prepare?.(operation) ?? operation
+  const createLocal = (start: string, end: string) => ({
+    type: "calendar_create_local",
+    fields: { title: "Dentist", description: "", location: "", start, end, timeZone: "UTC" },
+  })
+  const availability = (start: string, end: string) => ({
+    type: "calendar_availability",
+    start,
+    end,
+    timeZone: "America/New_York",
+  })
+
+  assert.deepStrictEqual([
+    readOperation(prepare(createLocal("2026-02-30T10:00:00Z", "2026-02-30T11:00:00Z"))),
+    readOperation(prepare(createLocal("2026-02-29T10:00:00Z", "2026-02-29T11:00:00Z"))),
+    readOperation(prepare(createLocal("2026-04-31T09:00:00-04:00", "2026-04-31T10:00:00-04:00"))),
+    readOperation(prepare(createLocal("2026-03-10T24:01:00Z", "2026-03-10T25:00:00Z"))),
+    readOperation(prepare(createLocal("2026-03-10T10:00:00+25:00", "2026-03-10T11:00:00+25:00"))),
+    readOperation(prepare(availability("2026-02-30T09:00:00-05:00", "2026-02-30T17:00:00-05:00"))),
+  ], [undefined, undefined, undefined, undefined, undefined, undefined])
+
+  const validOffset = readOperation(prepare(createLocal("2026-03-10T10:00:00+09:00", "2026-03-10T11:30:00+09:00")))
+  const validEndOfDay = readOperation(prepare(availability("2026-03-10T23:00:00Z", "2026-03-10T24:00:00Z")))
+  const validLeapDay = readOperation(prepare(createLocal("2028-02-29T14:00:00Z", "2028-02-29T15:00:00Z")))
+  assert.deepStrictEqual([
+    validOffset?.operation.type === "calendar_create_local" ? [validOffset.operation.fields.start, validOffset.operation.fields.end] : undefined,
+    validEndOfDay?.operation.type === "calendar_availability" ? [validEndOfDay.operation.start, validEndOfDay.operation.end] : undefined,
+    validLeapDay?.operation.type === "calendar_create_local" ? [validLeapDay.operation.fields.start, validLeapDay.operation.fields.end] : undefined,
+  ], [
+    ["2026-03-10T01:00:00.000Z", "2026-03-10T02:30:00.000Z"],
+    ["2026-03-10T23:00:00.000Z", "2026-03-11T00:00:00.000Z"],
+    ["2028-02-29T14:00:00.000Z", "2028-02-29T15:00:00.000Z"],
+  ])
+})

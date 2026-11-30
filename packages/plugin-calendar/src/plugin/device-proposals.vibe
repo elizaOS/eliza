@@ -377,10 +377,18 @@ function settledSentence(operation: DeviceOperation, result: unknown): string | 
   }
 }
 
-const offsetInstant = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/
+const offsetInstant = /^(\d{4}-\d\d-\d\d)T(?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?|24:00(?::00(?:\.0{1,3})?)?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
 
 function inUtc<Held extends object>(held: Held): Held {
-  const utc = (value: unknown) => typeof value === "string" && offsetInstant.test(value) && Number.isFinite(Date.parse(value)) ? new Date(Date.parse(value)).toISOString() : value
+  const utc = (value: unknown) => {
+    if (typeof value !== "string") return value
+    const writtenDay = offsetInstant.exec(value)?.[1]
+    if (writtenDay === undefined) return value
+    const midnight = Date.parse(`${writtenDay}T00:00Z`)
+    if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== writtenDay) return value
+    const parsed = Date.parse(value)
+    return Number.isFinite(parsed) ? new Date(parsed).toISOString() : value
+  }
   return { ...held, ...("start" in held ? { start: utc(held.start) } : {}), ...("end" in held ? { end: utc(held.end) } : {}) }
 }
 
