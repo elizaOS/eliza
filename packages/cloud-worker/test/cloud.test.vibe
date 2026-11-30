@@ -57,6 +57,8 @@ import { secrets } from "./support/profile.ts"
 import { leasedCaller, signedCaller } from "./support/caller.vibe"
 import { callCloud, callDeclaring, openCloud } from "./support/http.ts"
 import { speechFake, spokenTranscript } from "./support/fake-speech.ts"
+import { ProviderSockets } from "../src/providers/speech.vibe"
+import { Socket } from "effect/socket"
 import { holdFirstTtsClose } from "./support/held-provider-close.ts"
 import { oneSecondWav, recordingBytes, recordingForm } from "./support/recording.ts"
 import { openRelay, upgradeStatus, type Received, type RelaySocket } from "./support/relay-socket.ts"
@@ -1843,10 +1845,10 @@ describe("WP6 Speech batch (spec/cloud/services/speech.md)", () => {
       ["1 grants revoked", "BillingStateConflict", [{ phase: "released" }], 402, 200, 1]))
   }), 60_000)
 })
-effect function relayCloud(options?: Parameters<typeof speechFake>[0]) {
+effect function relayCloud(options?: Parameters<typeof speechFake>[0], providerSockets?: ProviderSockets.Shape) {
   try TestClock.setTime(Date.UTC(2026, 10, 19, 12))
   const speech = try sync(() => speechFake(options))
-  const cloud = try testCloud({ mount: (fakes) => speech.install(fakes) })
+  const cloud = try testCloud({ mount: (fakes) => speech.install(fakes), ...providerSockets === undefined ? {} : { providerSockets } })
   try TestClock.adjust(Duration.seconds(5))
   return { speech, cloud }
 }
@@ -1861,8 +1863,14 @@ effect function closedPhase(cloud: TestCloud, sessionId: string) {
 }
 
 describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
-  it.effect('A listening socket that closes before connected ends the relay as unavailable (spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => scoped(effect {
-    const { speech, cloud } = try relayCloud({ sendSttConnected: false })
+  it.effect('Close an unavailable speech relay and settle by whether each provider was attempted (spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"; spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts")', () => scoped(effect {
+    let refuseBeforeOpen = false
+    const defaultSockets = ProviderSockets.defaultValue()
+    const { speech, cloud } = try relayCloud({ sendSttConnected: false }, {
+      open: (url, headers, beforeStart) => refuseBeforeOpen
+        ? Socket.fromWebSocket(fail(new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause: "provider did not start" }) })))
+        : defaultSockets.open(url, headers, beforeStart)
+    })
     const caller = try signedCaller(cloud, "startup-close")
     try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: "startup-close-funding" }))
     const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
@@ -1878,6 +1886,26 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     try check(() => assert.deepStrictEqual(ending, [
       { kind: "text", frame: { t: "error", code: "unavailable" } },
       { kind: "close", code: 1008 },
+    ]))
+    const firstPhase = try closedPhase(cloud, session.sessionId)
+    const before = speech.connections.length
+    try sync(() => { refuseBeforeOpen = true })
+    const secondMint = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
+    const second = secondMint.body as { readonly sessionId: string; readonly token: string }
+    const blocked = try acquireRelease(promise(() => openRelay(cloud.url, second.sessionId)), (relay) => sync(() => relay.close()))
+    try sync(() => blocked.send({ t: "hello", token: second.token, errorReasons: true, extend: true }))
+    const refusedStream = try TestClock.withLive(timeout(promise(() => blocked.until((received) => received.kind === "close")), "5 seconds"))
+    const secondPhase = try closedPhase(cloud, second.sessionId)
+    const records = (sessionId: string) => sql(cloud, `SELECT u.outcome, u.charged::int AS charged, u.quote::int AS quote
+      FROM speech_windows w JOIN usage_records u ON u.hold_key IN (w.transcribe_hold, w.synthesize_hold)
+      WHERE w.session_id = $1 ORDER BY u.quote`, [sessionId])
+    const attempted = try records(session.sessionId)
+    const unsent = try records(second.sessionId)
+    try check(() => assert.deepStrictEqual([
+      firstPhase, secondMint.status, secondPhase, before, speech.connections.length, refusedStream, attempted, unsent,
+    ], ["closed", 200, "closed", 2, 2, ending,
+      [{ outcome: "unknown", charged: 6000, quote: 6000 }, { outcome: "unknown", charged: 122880, quote: 122880 }],
+      [{ outcome: "known", charged: 0, quote: 6000 }, { outcome: "known", charged: 0, quote: 122880 }],
     ]))
   }), 60_000)
 

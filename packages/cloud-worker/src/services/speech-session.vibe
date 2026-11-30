@@ -1,6 +1,7 @@
 // spec/cloud/services/speechRelay.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/plans.md, "Story: Share realtime speech fairly"; spec/cloud/index.md, "Story: Use a cloud speech session"; spec/cloud/index.md, "Speech requires consent and the applicable daily allowance"
 import { apply, canClose, canSettleWindow, consentLifetime, decodeState, firstSessionDeadline, initial, nextWindowDeadline, Rejected, retryWindowAdmitted, windowLength, windowTtsChars, windowRequestAdmitted, type Event, type Session, type NotAState } from "../../gen/cloud__services__speechRelay.effect.vibe"
 import { realtimeSpeechAdmits, realtimeSpeechPerDay, realtimeSpeechResetsAt, utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
+import { providerUseOf, settlementOf } from "../../gen/cloud__services__speechSession.effect.vibe"
 import { relayChannels, relaySampleRate } from "../../gen/cloud__services__speechRelay.effect.vibe"
 import type { HoldKey, SpeechDirection } from "../../gen/cloud__shared__types.ts"
 import { refused, Refused, wireName } from "../http/refusal.vibe"
@@ -123,11 +124,17 @@ function holdOf(holds: WindowHolds, direction: SpeechDirection): string {
 }
 
 function settlementFor(direction: SpeechDirection, dispatched: boolean, usage: WindowUsage, rates: Rates): Settlement {
-  if (!dispatched) return { kind: "release" }
-  if (direction === "Transcribe") {
-    return usage.sttFinal ? { kind: "known", actual: Math.ceil(usage.pcmBytes * rates.microsPerSecond / pcmBytesPerSecond) } : { kind: "unknown" }
+  const transcribe = direction === "Transcribe"
+  const started = transcribe ? usage.started.stt : usage.started.tts
+  const finalOutcome = transcribe ? usage.sttFinal : usage.ttsFinal
+  switch (settlementOf(providerUseOf(dispatched, started, finalOutcome))) {
+    case "ReleaseHold": return { kind: "release" }
+    case "ChargeZero": return { kind: "known", actual: 0 }
+    case "ChargeQuote": return { kind: "unknown" }
+    case "ChargeMeasured": return { kind: "known", actual: transcribe
+      ? Math.ceil(usage.pcmBytes * rates.microsPerSecond / pcmBytesPerSecond)
+      : usage.ttsChars * rates.microsPerCharacter }
   }
-  return usage.ttsFinal ? { kind: "known", actual: usage.ttsChars * rates.microsPerCharacter } : { kind: "unknown" }
 }
 
 export function sessionColumns(now: number) {
@@ -846,11 +853,7 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       const known = windows.get(window)
       if (!known) return
       for (const direction of directions) {
-        const started = direction === "Transcribe" ? usage.started.stt : usage.started.tts
-        const settlement = known.dispatched && !started
-          ? { kind: "known", actual: 0 } as const
-          : settlementFor(direction, known.dispatched, usage, known.rates)
-        try finishInference(known.access, holdOf(known.holds, direction), settlement)
+        try finishInference(known.access, holdOf(known.holds, direction), settlementFor(direction, known.dispatched, usage, known.rates))
       }
       state = try apply(state, { type: "settleWindow", window })
       windows.delete(window)
