@@ -1665,7 +1665,8 @@ describe("WP6 Speech batch (spec/cloud/services/speech.md)", () => {
     const heardSameId = try cloud.call("/api/v1/voice/stt", { form: try Effect.try(() => recordingForm({})), headers: chosenId })
     const heardAgainSameId = try cloud.call("/api/v1/voice/stt", { form: try Effect.try(() => recordingForm({})), headers: chosenId })
 
-    const usage = try sql(cloud, "SELECT service, quote, charged, outcome FROM usage_records WHERE organization_id = $1 ORDER BY settled_at, hold_key", [caller.organizationId])
+    const usage = try sql(cloud, "SELECT service, quote, charged, outcome FROM usage_records WHERE organization_id = $1 AND sponsored_cost IS NULL ORDER BY settled_at, hold_key", [caller.organizationId])
+    const repeats = try sql(cloud, "SELECT service, outcome, charged::int AS charged, sponsored_cost::int AS cost FROM usage_records WHERE organization_id = $1 AND sponsored_cost IS NOT NULL", [caller.organizationId])
     try check(() => assert.deepStrictEqual(
       {
         plain: [plain.status, plain.headers["content-type"], plain.headers["x-eliza-tts-provider"], plain.headers["x-eliza-tts-speed"], String(plain.body).length > 0],
@@ -1686,6 +1687,7 @@ describe("WP6 Speech batch (spec/cloud/services/speech.md)", () => {
         incomplete: [incomplete.status, (incomplete.body as { readonly error: string }).error],
         tooLarge: [tooLarge.status, (tooLarge.body as { readonly error: string }).error],
         chosenId: [paidWords.status, paidWords.headers["x-eliza-tts-speed"], otherWordsSameId.status, heardSameId.status, heardAgainSameId.status, speech.synthesized.at(-1)?.body.transcript],
+        repeats,
         usage: usage.map((row) => [row.service, Number(row.quote), Number(row.charged), row.outcome])
       },
       {
@@ -1714,6 +1716,7 @@ describe("WP6 Speech batch (spec/cloud/services/speech.md)", () => {
         incomplete: [400, "invalid_request"],
         tooLarge: [413, "content_too_large"],
         chosenId: [200, undefined, 200, 200, 200, "Free words"],
+        repeats: [{ service: "speech", outcome: "known", charged: 0, cost: 504 }],
         usage: [
           ["speech", 396, 396, "known"],
           ["speech", 216, 216, "known"],

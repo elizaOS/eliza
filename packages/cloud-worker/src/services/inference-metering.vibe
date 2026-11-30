@@ -1,10 +1,10 @@
 // spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"
 import { apply, deploymentFunded, dispatchedTimeout, initial, reservedFor, reservedTimeout, sponsorshipFits } from "../../gen/cloud__shared__metering.effect.vibe"
-import { cachedSynthesisReplayLane, synthesisCourseOf } from "../../gen/cloud__services__speech.effect.vibe"
+import { synthesisReplayLane } from "../../gen/cloud__services__speech.effect.vibe"
 import { refused, type Refused } from "../http/refusal.vibe"
 import type { Signed } from "../http/request-auth.vibe"
 import type { RouteContext } from "../http/routes.vibe"
-import { activateFundingLease, applyFundingReceipt, applyMapsFundingReturn, fenceFundingLease, fundingLeaseLifetime, fundingLeaseRenewalLead, issueFundingLease, keepStanding, markDispatched, recordDeliveredUsage, releaseFundingLease, renderHoldKey, renewFundingLease, reserve, settle, type FundingLease, type HoldKey, type MapsFundingRequired, type MapsFundingReturn, type Settlement } from "../shared/metering.vibe"
+import { activateFundingLease, applyFundingReceipt, applyMapsFundingReturn, dispatchSynthesisRepeat, fenceFundingLease, fundingLeaseLifetime, fundingLeaseRenewalLead, issueFundingLease, keepStanding, markDispatched, recordDeliveredUsage, releaseFundingLease, renderHoldKey, renewFundingLease, reserve, settle, type FundingLease, type HoldKey, type MapsFundingRequired, type MapsFundingReturn, type Settlement } from "../shared/metering.vibe"
 import { requestDigest } from "../shared/dispatch-once.vibe"
 import { newId } from "../shared/sealing.vibe"
 import { Store, toInt, toText } from "../store/connection.vibe"
@@ -498,7 +498,7 @@ effect function prepareReceipt(grant: ObservedInferenceGrant, key: HoldKey, quot
   const owner = { userId: grant.caller.userId, organizationId: grant.caller.organizationId }
   const canonical = { ...key, caller: owner.organizationId }
   const grantLane = key.service === "MeteredInference" ? grant.inference : grant.speech
-  const lane = repeated ? cachedSynthesisReplayLane : grantLane
+  const lane = repeated ? synthesisReplayLane : grantLane
   const replayUntil = key.part.tag === "SpeechWindow" ? grant.expiresAt : retain ? null : 0
   return { key: renderHoldKey(owner, canonical), encoded: JSON.stringify({ owner, key: canonical, lane, quote, target, at: now, replayUntil }) }
 }
@@ -628,10 +628,12 @@ export effect function dispatchInference(context: RouteContext, caller: Signed, 
     return { key: attempt.key, finish: (outcome) => finishInference(access, attempt.key, outcome) }
   }
   const store = try Store
+  const answer = (holdKey: string): Dispatch => ({ key: holdKey,
+    finish: (outcome) => Effect.asVoid(Effect.provideService(settle(holdKey, outcome), Store, store)) })
   const ticket = try reserve(caller, key, quote)
   if (ticket.replayed) {
-    if (replayPolicy !== "synthesis" || synthesisCourseOf(true, ticket.hold) !== "SpeakAgain") throw refused(denied)
-    return { key: ticket.key, finish: () => Effect.void }
+    if (replayPolicy !== "synthesis") throw refused(denied)
+    return answer(try dispatchSynthesisRepeat(context.request.headers.authorization, caller, ticket, quote))
   }
   let marked = false
   const prepare = effect {
@@ -642,5 +644,5 @@ export effect function dispatchInference(context: RouteContext, caller: Signed, 
     })
   }
   try Effect.onInterrupt(prepare, () => Effect.ignore(settle(ticket.key, marked ? { kind: "known", actual: 0 } : { kind: "release" })))
-  return { key: ticket.key, finish: (outcome) => Effect.asVoid(Effect.provideService(settle(ticket.key, outcome), Store, store)) }
+  return answer(ticket.key)
 }
