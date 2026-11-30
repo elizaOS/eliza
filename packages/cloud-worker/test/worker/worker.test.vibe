@@ -134,6 +134,7 @@ module cachedJourney {
   import { operate } from "../../src/operator/admin.vibe"
   import { SecureRandom } from "effect/crypto"
   import { addCredits } from "../../src/billing/funds.vibe"
+  import { inferenceCredential } from "../../src/http/request-auth.vibe"
   import { signInWithProof } from "../../src/identity-store.vibe"
   import { cachedCloudWorker, cachedGraceCloudWorker, graceCloudWorker, type CloudBindings } from "../../src/index.vibe"
   import { inferenceDrainKey } from "../../src/services/inference-cache.vibe"
@@ -253,10 +254,11 @@ module cachedJourney {
       assert.deepEqual([speech.synthesized.length, speech.transcribed.length], [2, 1])
       await drain()
       const { cache: ledger } = await Effect.runPromise(computeRuntime(env, lifetime.waitUntil))
-      const grantKeys = Schema.decodeUnknownSync(Schema.Array(Schema.String))(await ledger.command(["KEYS", ledger.grantsPrefix + ":credential:session:*"]))
-      assert.equal(grantKeys.length, 1)
+      const credential = inferenceCredential(bearer.authorization)
+      assert.ok(credential?.kind === "session")
+      const grantKey = ledger.grantsPrefix + ":credential:session:" + credential.digest
       const grantObservation = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ checkedAt: Schema.Number })))
-      const { checkedAt } = grantObservation(await ledger.command(["GET", grantKeys[0]]))
+      const { checkedAt } = grantObservation(await ledger.command(["GET", grantKey]))
       const holdMarked = (args: ReadonlyArray<string | number>, result: unknown) =>
         args[0] === "EVAL" && result === "fresh" && typeof args[3] === "string" && args[3].includes(":usage:call:")
       const expiresDuring = async (matches: (args: ReadonlyArray<string | number>, result: unknown) => boolean, request: () => Promise<Response>, observedAt = checkedAt) => {
