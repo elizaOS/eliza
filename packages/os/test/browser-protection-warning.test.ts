@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { expect, it } from "vitest";
-import { buildBrowserProtection } from "../browser/protection/build.mjs";
+import { buildBrowserProtection, warningCopy } from "../browser/protection/build.mjs";
 import { createWebsiteReputation } from "../browser/protection/reputation.mjs";
 
 const now = Date.parse("2026-11-30T12:00:00Z");
@@ -52,10 +52,32 @@ it('Still block a site from the saved mirror when refresh fails (spec/os/browser
   }
 });
 
+it('Block a site from the daily NetAPI feed and name its source (spec/os/browser/protection.md, "A list is admitted only when it arrived whole, holds at least 1,000 hosts and at most one malformed line per hundred hosts"; spec/os/browser/protection.md, "Story: Check a site against the lists this device has loaded")', async () => {
+  const feed = {
+    id: "netapi", url: "https://netapi.com/api2/netapi-compromised-domains-short.txt",
+    source: "NetAPI", threats: ["SOCIAL_ENGINEERING"],
+  };
+  const domains = Array.from({ length: 1000 }, (_, i) => `${i}.netapi.test`).join("\n");
+  const reputation = createWebsiteReputation({
+    feeds: [feed], now: () => now,
+    fetchImpl: (url) => {
+      const target = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+      if (target !== feed.url) throw Error("Unexpected feed request");
+      return Promise.resolve(new Response(domains, {
+        status: 200, headers: { "last-modified": "Mon, 30 Nov 2026 16:30:44 GMT" },
+      }));
+    },
+  });
+  await expect(reputation("https://0.netapi.test/")).resolves.toEqual({
+    status: "blocked", scope: "domain", source: "NetAPI", threats: ["SOCIAL_ENGINEERING"],
+  });
+});
+
 it('Require explicit confirmation before opening a blocked site temporarily (spec/os/browser/protection.md, "Story: Block known-bad sites without blocking unknown ones")', async () => {
   const assets = await mkdtemp(join(tmpdir(), "eliza-protection-warning-"));
   try {
     await buildBrowserProtection(assets);
+    expect(warningCopy().feeds).toContain("NetAPI (CC-BY-4.0)");
     const browser = await chromium.launch();
     try {
       const page = await browser.newPage();
