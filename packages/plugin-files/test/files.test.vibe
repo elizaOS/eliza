@@ -12,6 +12,7 @@ import { registerDeviceProposalFamily } from "@elizaos/agent-host"
 import { filesProposalFamily } from "../src/device-proposals.vibe"
 
 module node {
+  import { utimes } from "node:fs/promises"
   import { Effect } from "effect"
   import { AgentRuntime, stringToUuid } from "@elizaos/core"
   import { negotiatedOwnerTurn, type DeviceTurn, type Grounding } from "@elizaos/agent-host"
@@ -56,9 +57,13 @@ module node {
   export function chatRuntime(): AgentRuntime {
     return new AgentRuntime({ character: { name: "Eliza", bio: [] } })
   }
+
+  export function setModified(file: string, modified: number): Promise<void> {
+    return utimes(file, new Date(modified), new Date(modified))
+  }
 }
 
-import { chatRuntime, guidanceFor, offeredForms, onFiles, onHome, proposeFiles, type Screen } from node
+import { chatRuntime, guidanceFor, offeredForms, onFiles, onHome, proposeFiles, setModified, type Screen } from node
 
 const check = (assertion: () => void) => Effect.try(assertion)
 const both = [FILES_CAPABILITY, FILES_SHOWN_TARGET_CAPABILITY]
@@ -316,6 +321,9 @@ it.effect('Name what Files shows without leaking or guessing a file (spec/files/
         const directOpen = try chat(both, { type: "files_open", path: "Download/lease.pdf" }, { ...onHome, direct: "direct-request-v1" })
         const filesOnlyOpen = try chat(both, { type: "files_open", path: "Download/lease.pdf" }, { ...onHome, direct: "direct-files-v1" })
         const cardlessFilter = try chat(both, { type: "files_filter", text: "lease" }, { ...onHome, direct: "direct-files-only-v1" })
+        const midnightFilter = { type: "files_filter", from: "2026-03-01T24:00Z" }
+        const midnightOperation = try chat(both, midnightFilter, onHome)
+        const invalidClockOperation = try chat(both, { ...midnightFilter, from: "2026-03-01T24:00:01Z" }, onHome)
         const cardlessChanges = try Effect.forEach([
           { type: "files_trash", paths: ["Download/lease.pdf"] }, { type: "files_move", paths: ["Download/lease.pdf"], dest: "Documents" },
           { type: "files_share", paths: ["Download/lease.pdf"] }, { type: "files_folder_create", parent: "Download", name: "Taxes" },
@@ -347,6 +355,8 @@ it.effect('Name what Files shows without leaking or guessing a file (spec/files/
           assert.deepEqual(filesToolSurface(both).guidance, [FILES_SHOWN_TARGET_GUIDANCE])
           assert.equal(filesToolSurface([]).schemas.length, 0)
           assert.equal(filesToolSurface(both).schemas.length - filesToolSurface([FILES_CAPABILITY]).schemas.length, 3)
+          assert.deepEqual(midnightOperation, { kind: "Grounded", operation: midnightFilter, grounding: "GroundedForReview" })
+          assert.equal(invalidClockOperation?.kind === "Refused" && invalidClockOperation.code, "FILES_OPERATION_INVALID")
           assert.deepEqual({
             rival: rival._tag, asked, unnegotiated: refusal(unnegotiatedAsk), chosenIdentity,
             hiddenFolder: hiddenFolder?.kind === "Refused" && hiddenFolder.code === "FILES_OPERATION_INVALID" &&
@@ -414,25 +424,54 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
   }
 })
 
-it.effect("Refuse impossible calendar dates and out-of-range clock times in Files date filters", effect () => {
+it.effect('Filter files by valid calendar days and exact times (spec/files/requests.md, "Story: Claim an empty or complete folder only when the listing knows"; spec/files/requests.md, "An empty or complete claim needs a full, known listing")', effect () => {
   const invalid = [
     { from: "2026-02-30" },
     { to: "2026-02-29" },
     { from: "2026-04-31" },
     { from: "2026-02-30T10:00:00Z" },
     { to: "2026-04-31T10:00:00-05:00" },
-    { from: "2026-03-01T24:00:00Z" },
+    { from: "2026-03-01T24:01Z" },
+    { from: "2026-03-01T24:00:01Z" },
+    { from: "2026-03-01T24:00:00.0000001Z" },
+    { from: "1900-01-01T00:00Z", to: "0099-12-31" },
   ]
   const valid = [
     { from: "2028-02-29", to: "2028-02-29" },
     { from: "2028-02-29T09:00:00.5-05:00", to: "2028-02-29T18:30Z" },
     { from: "2026-11-23T12:00:00.123456+05:30" },
+    { from: "0000-02-29", to: "0000-03-02T00:00Z" },
+    { from: "0099-12-31", to: "0100-01-02T00:00Z" },
   ]
   const outcomes = try Effect.forEach(invalid, (input) => Effect.match(decodeFilesFilter(input), {
     onFailure: (error) => error._tag,
     onSuccess: () => "accepted",
   }))
   const accepted = try Effect.forEach(valid, (input) => decodeFilesFilter(input))
-  assert.deepEqual(outcomes, invalid.map(() => "FilterRefused"))
-  assert.deepEqual(accepted, valid)
+  provide NodeServices.layer {
+    try scoped(effect {
+      const { root, at } = try storage({ "before.txt": "before", "midnight.txt": "midnight", "after.txt": "after", "last.txt": "last", "next.txt": "next" })
+      const midnight = Date.parse("2026-03-02T00:00Z")
+      const nextLocalMidnight = Date.parse("2018-11-05T00:00")
+      const modifiedAt = { "before.txt": midnight - 1000, "midnight.txt": midnight, "after.txt": midnight + 1000, "last.txt": nextLocalMidnight - 1000, "next.txt": nextLocalMidnight }
+      try Effect.forEach(Object.entries(modifiedAt), ([file, modified]) => tryPromise(() => setModified(at(file), modified)))
+      provide localVolume(root) {
+        const volume = try FilesVolume
+        const ranges = [
+          { from: "2026-03-01T24:00Z", to: "2026-03-01T24:00:00.000000Z" },
+          { from: "2026-03-02T05:30:00.000001+05:30", to: "2026-03-01T24:00:00.0+00:00" },
+          { from: "2018-11-04", to: "2018-11-04" },
+        ]
+        const matches = try Effect.forEach(ranges, (range) => effect {
+          const filter = try decodeFilesFilter(range)
+          return (try volume.query(filter)).entries.map(({ path }) => path)
+        })
+        try check(() => {
+          assert.deepEqual(outcomes, invalid.map(() => "FilterRefused"))
+          assert.deepEqual(accepted, valid)
+          assert.deepEqual(matches, [["midnight.txt"], ["midnight.txt"], ["last.txt"]])
+        })
+      }
+    })
+  }
 })
