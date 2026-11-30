@@ -488,19 +488,22 @@ interface CachedDispatch {
   readonly replay: "fresh" | "chargeable" | "free"
 }
 
-effect function prepareReceipt(grant: InferenceGrant, key: HoldKey, quote: number, now: number, retain: boolean, reserveFunds = true) {
+effect function prepareReceipt(grant: InferenceGrant, key: HoldKey, quote: number, now: number, {
+  retain, readOnly = false, repeated = false,
+}: { readonly retain: boolean; readonly readOnly?: boolean; readonly repeated?: boolean }) {
   if (!Number.isSafeInteger(quote) || quote < 0) throw refused("ServiceUnavailable")
-  const target = reserveFunds ? try Effect.try({ try: () => reservedFor(quote), catch: () => refused("ServiceUnavailable") }) : undefined
+  const target = readOnly ? undefined : try Effect.try({ try: () => reservedFor(quote), catch: () => refused("ServiceUnavailable") })
   const owner = { userId: grant.caller.userId, organizationId: grant.caller.organizationId }
   const canonical = { ...key, caller: owner.organizationId }
-  const lane = key.service === "MeteredInference" ? grant.inference : grant.speech
+  const grantLane = key.service === "MeteredInference" ? grant.inference : grant.speech
+  const lane = repeated ? "SponsoredInference" : grantLane
   const replayUntil = key.part.tag === "SpeechWindow" ? grant.expiresAt : retain ? null : 0
   return { key: renderHoldKey(owner, canonical), encoded: JSON.stringify({ owner, key: canonical, lane, quote, target, at: now, replayUntil }) }
 }
 
 export effect function cachedDispatch(access: CachedInference, key: HoldKey, quote: number, now: number, retain = true): CachedDispatch!Refused {
   const { cache, grant } = access
-  const receipt = try prepareReceipt(grant, key, quote, now, retain)
+  const receipt = try prepareReceipt(grant, key, quote, now, { retain })
   const rendered = receipt.key
   const opened = try command(cache, ["EVAL", openReceipt, 4, receiptKey(cache, rendered), queueKey(cache), fundingKey(cache, grant.caller.organizationId), inferenceDrainKey(cache),
     receipt.encoded, now + dispatchedTimeout, rendered, grant.fundingLeaseId ?? ""])
@@ -526,8 +529,8 @@ type SpeechHolds = { readonly transcribe: string; readonly synthesize: string }
 type SpeechFunding = { readonly kind: "reserved"; readonly holds: SpeechHolds } | { readonly kind: "short"; readonly shortfall: "AllowanceShort" | "CreditsShort" }
 
 export effect function reserveCachedSpeechWindow({ cache, grant }: CachedInference, { socket, daily, terms, transcribe, synthesize }: SpeechWindowFunding): SpeechFunding!Refused {
-  const stt = try prepareReceipt(grant, transcribe.key, transcribe.quote, terms.now, true)
-  const tts = try prepareReceipt(grant, synthesize.key, synthesize.quote, terms.now, true)
+  const stt = try prepareReceipt(grant, transcribe.key, transcribe.quote, terms.now, { retain: true })
+  const tts = try prepareReceipt(grant, synthesize.key, synthesize.quote, terms.now, { retain: true })
   const result = try command(cache, ["EVAL", openSpeechWindow, 9, socket, daily.key, daily.pending, daily.due, queueKey(cache),
     fundingKey(cache, grant.caller.organizationId), receiptKey(cache, stt.key), receiptKey(cache, tts.key), inferenceDrainKey(cache), JSON.stringify(terms),
     stt.encoded, tts.encoded, grant.fundingLeaseId ?? "", terms.now + reservedTimeout, stt.key, tts.key])
@@ -601,20 +604,24 @@ interface Dispatch {
 export effect function readOnlyDispatch(access: CachedInference, key: HoldKey, quote: number, now: number, retain = true): Dispatch!Refused {
   const { cache, grant, readOnly } = access
   if (!readOnly || key.service === "MeteredMaps") throw refused("ServiceUnavailable")
+  if (now >= (grant.caller.kind === "deviceKey" ? grant.caller.expiresAt : grant.caller.accessExpiresAt)) throw refused("AuthenticationRequired", "CredentialExpired")
+  if (now >= grant.expiresAt) throw refused("ServiceUnavailable", "NoReason", now + 1000)
   const replay = readOnly.replay
-  if (replay !== undefined) {
+  const repeated = replay !== undefined
+  if (repeated) {
     const chargeable = replay === "dispatched" || replay === "chargeable" || replay === "legacy-chargeable"
     if (!chargeable && replay !== "reserved" && replay !== "free" && replay !== "legacy-free") throw refused("ServiceUnavailable")
-    if (chargeable && key.service === "MeteredSpeech" && key.part.tag === "WholeRequest" && retain) {
-      return { key: renderHoldKey(grant.caller, { ...key, caller: grant.caller.organizationId }), finish: () => Effect.void }
+    if (!chargeable || key.service !== "MeteredSpeech" || key.part.tag !== "WholeRequest" || !retain) {
+      throw refused(key.service === "MeteredInference" ? "AlreadyDispatched" : "IdempotencyConflict")
     }
-    throw refused(key.service === "MeteredInference" ? "AlreadyDispatched" : "IdempotencyConflict")
+  } else {
+    if (grant.allowanceAvailable === undefined || grant.creditAvailable === undefined) throw refused("ServiceUnavailable", "NoReason", now + 1000)
+    const lane = key.service === "MeteredInference" ? grant.inference : grant.speech
+    const decision = admission(initial, true, lane, quote, grant.allowanceAvailable, grant.creditAvailable)
+    if (decision.tag === "RefuseHold") throw refused(decision.code, "NoReason", decision.code === "ServiceUnavailable" ? now + 1000 : 0)
   }
-  if (grant.allowanceAvailable === undefined || grant.creditAvailable === undefined) throw refused("ServiceUnavailable", "NoReason", now + 1000)
-  const lane = key.service === "MeteredInference" ? grant.inference : grant.speech
-  const decision = admission(initial, true, lane, quote, grant.allowanceAvailable, grant.creditAvailable)
-  if (decision.tag === "RefuseHold") throw refused(decision.code, "NoReason", decision.code === "ServiceUnavailable" ? now + 1000 : 0)
-  const receipt = try prepareReceipt(grant, key, quote, now, retain, false)
+  const attempt = repeated ? { ...key, requestId: newId() } : key
+  const receipt = try prepareReceipt(grant, attempt, quote, now, { readOnly: true, retain: retain && !repeated, repeated })
   let finished = false
   return { key: receipt.key, finish: (outcome) => effect {
     if (finished) return
@@ -635,7 +642,7 @@ export effect function dispatchInference(context: RouteContext, caller: Signed, 
   const access = context.inference
   if (access !== undefined) {
     const retain = replayPolicy === "chat" || (replayPolicy === "synthesis" && context.request.headers["idempotency-key"] !== undefined)
-    if (access.readOnly) return try readOnlyDispatch(access, key, quote, context.now, retain)
+    if (access.readOnly) return try readOnlyDispatch(access, key, quote, try Clock.currentTimeMillis, retain)
     const ticket = try cachedDispatch(access, key, quote, context.now, retain)
     if (ticket.replay === "fresh") return { key: ticket.key, finish: (outcome) => finishInference(access, ticket.key, outcome) }
     if (replayPolicy !== "synthesis" || ticket.replay !== "chargeable") throw refused(denied)
