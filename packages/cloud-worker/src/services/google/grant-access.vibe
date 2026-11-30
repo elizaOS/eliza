@@ -83,7 +83,7 @@ const scopeNames: Readonly<Record<GoogleScope, string>> = {
 
 export const googleCapabilities = Object.keys(kindOf) as ReadonlyArray<GoogleCapability>
 
-function scopeName(scope: GoogleScope): string {
+export function scopeName(scope: GoogleScope): string {
   return scopeNames[scope]
 }
 
@@ -137,6 +137,14 @@ export function connectionColumns(extra: Columns = {}) {
     ...(state.tokens.tag === "NoTokens" ? { tokens: null } : {}),
     ...(state.refreshing ? {} : { refreshing_until: 0 })
   })
+}
+
+export effect function stepConnection(tx: Tx, key: string, at: number, event: Event, columns: Columns = {}) {
+  return (try stepRow(tx, connectionRows, key, { at, event }, (state) => ({
+    ...connectionColumns(columns)(state),
+    ...(state.status === "Pending" ? { expires_at: state.stateExpiresAt } : {}),
+    ...(event.type === "beginRefresh" ? { refreshing_until: state.now + refreshLease } : {})
+  }))).state
 }
 
 schema LegacyConnection {
@@ -437,7 +445,7 @@ effect function claim(tx: Tx, owner: Owner, target: GrantTarget, holdsScope: Sco
     state = (try stepRow(tx, connectionRows, connectionId, { at: time, event: { type: "finishRefresh", answer: "RefreshUnavailable", lifetime: 1 } }, connectionColumns())).state
   }
   if (canBeginRefresh(state)) {
-    try stepRow(tx, connectionRows, connectionId, { at: time, event: { type: "beginRefresh" } }, connectionColumns({ refreshing_until: time + refreshLease }))
+    try stepConnection(tx, connectionId, time, { type: "beginRefresh" })
     return { kind: "refresh", grant, tokens } satisfies Claimed
   }
   const refusal = admission(state, holdsScope)

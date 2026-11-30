@@ -152,7 +152,7 @@ pure def recoverLinkedDispatch(recovery: LinkedRecoveryEvidence): LinkedRecovery
     (if (recovery.retainedProviderId and not(recovery.providerPresent or recovery.localLive)) LinkedLanded
      else if (recovery.settleWindowElapsed and linkTargetUnchanged(recovery)) LinkedNotLanded else LinkedUnresolved)
   else if (recovery.localLive and recovery.providerPresent and recovery.providerLive and recovery.semanticMatch and
-    (recovery.pendingLink != LinkUpdate or (recovery.oldEtag and recovery.nextEtag and not(recovery.sameEtag)))) LinkedLanded
+    (recovery.pendingLink == LinkCreate or (recovery.pendingLink == LinkUpdate and recovery.oldEtag and recovery.nextEtag and not(recovery.sameEtag)))) LinkedLanded
   else if (not(recovery.settleWindowElapsed)) LinkedUnresolved
   else if (recovery.pendingLink == LinkCreate and not(recovery.retainedProviderId or recovery.providerPresent)) LinkedNotLanded
   else if (recovery.pendingLink == LinkUpdate and linkTargetUnchanged(recovery)) LinkedNotLanded

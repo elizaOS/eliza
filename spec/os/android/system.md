@@ -211,7 +211,7 @@ pure def lawApproximateIsNeverReportedPrecise(ask: LocationAsk, fix: FixFacts): 
 ### A problem entry shows only the fields its source allows
 
 Messages, stacks, addresses and user content have no output field. An entry
-older than 30 days, or over 30 days (diagnostics: 60 seconds) ahead, is dropped.
+30 days old or older, or over 30 days (diagnostics: 60 seconds) ahead, is dropped.
 
 ```quint
 type ProblemSource = RendererFailure | NativeUncaught | AndroidExit | InferenceDiagnostic

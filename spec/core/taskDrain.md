@@ -4,9 +4,10 @@
 
 ## Story: Reconcile a reusable drain and retire its persisted task
 
-> As a service, I want a repeating drain to find or create its one
-> persisted task and delete it on disposal, so that a drain never leaves a
-> duplicate or orphaned task behind.
+> As a service, I want a repeating drain to find or create its persisted
+> task, remove discovered duplicates, and attempt to delete it on disposal
+> when storage supports deletion, so that reconciled starts converge on one
+> task and disposal retires it when possible.
 
 ### Every asynchronous start retains its own storage operation and checks disposal after lookup
 

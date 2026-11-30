@@ -87,10 +87,13 @@ pure def sometimesAwaitingReconciliation(s: Subscription): bool = s.status == Pe
 
 ### Reconciling sets the status, plan, period and cancellation the provider reports for the subscription the organization holds
 
-The provider's `incomplete` is Incomplete; `active` is Active unless the
-latest period invoice failed; `past_due`, or `active` with a failed period
-invoice, is Dunning until the dunning window ends and PastDue after;
-`unpaid` is Unpaid; `canceled` (the subscription was deleted) is Canceled and
+The provider's `incomplete` is Incomplete; `active` is Active when the
+latest period invoice is paid, or when the subscription is not in dunning
+and the latest period invoice did not fail (once in dunning, only a paid
+period invoice returns to Active); otherwise `past_due`, or `active` not
+admitted as Active, is PastDue if already PastDue or Unpaid or once the
+dunning window has ended, and Dunning before then; `unpaid` is Unpaid;
+`canceled` (the subscription was deleted) is Canceled and
 `incomplete_expired` is IncompleteExpired. A period invoice is one the
 provider bills for a period (billing reason `subscription_create` or
 `subscription_cycle`); a plan change invoice (`subscription_update`) never
@@ -210,10 +213,11 @@ pure def alwaysPlannedDowngradeIsLower(s: Subscription): bool = { val p = s.plan
 pure def sometimesDowngradeScheduled(s: Subscription): bool = s.planned != NoPlannedChange
 ```
 
-### The revision grows by one with every change to the subscription, and limits change only with a policy change
+### The revision grows by one with every change to the subscription's provider view, and limits change only with a policy change
 
-Commands confirm against the revision. `PolicyChanged` advances the
-organization's policy generation in the same transaction.
+Commands confirm against the revision; pinning a customer or claiming or
+releasing the command slot leaves the revision unchanged. `PolicyChanged`
+advances the organization's policy generation in the same transaction.
 
 ```quint
 type ProviderView = { status: SubscriptionStatus, subscriptionId: str, planKey: PlanKey, periodStart: Millis, periodEnd: Millis, cancelAtPeriodEnd: bool, planned: PlannedChange, dunning: DunningWindow, lastRenewalInvoice: str }

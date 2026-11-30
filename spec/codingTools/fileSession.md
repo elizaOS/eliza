@@ -152,6 +152,6 @@ pure def stepMutationRequiresFreshRead(before: FileSession, via: str, after: Fil
     after.currentRev == before.currentRev + 1 and not(after.refBound)
   )
 pure def sometimesEdited(s: FileSession): bool = s.editsApplied > 0
-pure def sometimesCreatedAfterDelete(s: FileSession): bool = s.writesApplied > 0 and s.fileExists
+pure def sometimesWrittenAndExists(s: FileSession): bool = s.writesApplied > 0 and s.fileExists
 pure def sometimesStaleAfterExternalChange(s: FileSession): bool = s.hasRead and s.lastReadRev < s.currentRev
 ```

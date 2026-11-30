@@ -18,9 +18,9 @@ device credential in `signIn/credential` and the task keys in
 ## Story: Persist a value without losing a newer edit
 
 > As a person using the device, I want each value saved only where the
-> caller may write it, and never over a newer edit, a native record or a
-> value the device cannot read, so that nothing I saved is lost or claimed
-> saved when it was not.
+> caller may write it, and never over a native record, and for compare-and-
+> exchange never over a newer edit or a value the device cannot read, so
+> that nothing I saved is lost or claimed saved when it was not.
 
 ### The app view names only slots its consumer policy opens to it, and never a delegation slot
 
@@ -65,9 +65,10 @@ The shell opens the frame and reports what it found: no file and no backup
 not version 1 with a 12-byte nonce, fails authentication, or is not exactly
 one JSON value (`Rejected`), or an authentic value with its UTF-8 size. An
 authentic value larger than the retained ceiling is unreadable. An
-unreadable slot is reported as an error and kept: nothing creates a new
-value or a new Keystore key in its place, so only an absent slot may be
-initialised.
+unreadable slot is reported as an error and kept on reads and
+compare-and-exchange (unconditional writes below may replace it with a
+bounded value): nothing creates a new value or a new Keystore key in its
+place during initialization, so only an absent slot may be initialised.
 
 ```quint
 type Frame = NoFile | Unopenable | Rejected | Authentic({ bytes: int })
@@ -87,7 +88,7 @@ pure def lawOversizedValueIsUnreadable(frame: Frame, rule: SlotRule): bool = mat
 }
 ```
 
-### A value above the current limit may only shrink a value stored under an older, larger limit
+### A value above the current limit may not grow a value stored under an older, larger limit
 
 A value is at most the retained ceiling. Above the current limit it is
 accepted only when the slot already holds a value at least as large, so an

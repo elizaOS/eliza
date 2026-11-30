@@ -51,7 +51,9 @@ pure def lawSkippedLocalTimeNeverRuns(facts: OccurrenceFacts): bool = not(facts.
 
 The off switch wins over a wakeup that was already armed: once the owner
 deactivates the definition ([admission](./admission.md)), a late wakeup for
-it records an inactive schedule and starts nothing.
+it starts nothing (refused as a wrong occurrence if the version moved on or
+an existing occurrence if already recorded, and otherwise as an inactive
+schedule).
 
 ```quint
 pure def lawInactiveScheduleNeverQueues(facts: OccurrenceFacts): bool = not(facts.active) implies decideOccurrence(facts) != QueueOccurrence

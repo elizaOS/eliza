@@ -29,7 +29,7 @@ pure def lawPhaseProjectionKeepsOnlyItsOwnRecords(items: List[TraceKind], phase:
 
 ### An active turn highlights only its latest completed phase before evaluation
 
-Idle, skipped, or failed phases retain their status. A completed turn does not show an active phase.
+The inspector starts from pre-highlight statuses; idle, skipped, or failed phases retain their status, and a completed turn returns the supplied phase statuses unchanged.
 
 ```quint
 type PhaseProgress = PhaseIdle | PhaseDone | PhaseSkipped | PhaseErrored | PhaseActive

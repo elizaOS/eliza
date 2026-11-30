@@ -171,6 +171,10 @@ pure def sometimesAdoptedStart(s: Invocation): bool = adoptedStart(s.answer)
 
 ### A take while locked or out of view only opens the assistant
 
+The bridge passes `locked || !foreground` as the `locked` parameter below,
+so either a locked device or an out-of-view assistant only opens the
+assistant without adopting a voice start.
+
 ```quint
 pure val ageValues = Set(0, 4500, 5001, 15001)
 pure val arrivalValues = Set(1, 2)

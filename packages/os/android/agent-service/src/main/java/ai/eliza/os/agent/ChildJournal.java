@@ -34,6 +34,7 @@ public final class ChildJournal {
   private static final long REAP_WAIT_MS = 5000, POLL_MS = 20, MAX_EPOCH = 999_999_999_999_999_999L;
   private final Path file;
   private final Path epochFile;
+  private final Path countersFile;
   private final Processes processes;
   private final AgentDirectories.Sync sync;
   private long unconfirmedEpoch;
@@ -41,6 +42,7 @@ public final class ChildJournal {
   public ChildJournal(Path file, Processes processes, AgentDirectories.Sync sync) {
     this.file = file.toAbsolutePath();
     this.epochFile = this.file.resolveSibling(this.file.getFileName() + ".epoch");
+    this.countersFile = this.file.resolveSibling(this.file.getFileName() + ".counters");
     this.processes = processes;
     this.sync = sync;
   }
@@ -62,6 +64,24 @@ public final class ChildJournal {
     long epoch = lastEpoch(child);
     sync.directory(file.getParent());
     return new LaunchState(epoch, child.pid() == 0 ? 0 : child.epoch());
+  }
+
+  synchronized AgentPolicy.Counters restoreCounters() throws IOException {
+    if (Files.notExists(countersFile, LinkOption.NOFOLLOW_LINKS)) return AgentPolicy.Counters.EMPTY;
+    if (!Files.isRegularFile(countersFile, LinkOption.NOFOLLOW_LINKS) || Files.size(countersFile) > 64)
+      throw new IOException("Invalid agent lifecycle counters");
+    String[] fields = new String(Files.readAllBytes(countersFile), StandardCharsets.US_ASCII).trim().split(" ");
+    if (fields.length != 3 || !fields[0].matches("[0-9]+") || !fields[1].matches("[0-9]+") || !fields[2].matches("[0-9]+"))
+      throw new IOException("Invalid agent lifecycle counters");
+    try {
+      return new AgentPolicy.Counters(Integer.parseInt(fields[0]), Long.parseLong(fields[1]), Long.parseLong(fields[2]));
+    } catch (IllegalArgumentException invalid) {
+      throw new IOException("Invalid agent lifecycle counters", invalid);
+    }
+  }
+
+  synchronized void saveCounters(AgentPolicy.Counters value) throws IOException {
+    write(countersFile, value.attempt() + " " + value.newestVersion() + " " + value.delivered() + "\n");
   }
 
   synchronized void reserveLaunch(long epoch) throws IOException {

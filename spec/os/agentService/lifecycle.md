@@ -550,15 +550,15 @@ type UpdateOutcome = Installed({ artifact: int }) | AttemptEnded
 pure def canHoldForUpdate(s: AgentService, target: int): bool =
   s.hold == NotHeld and target >= 1 and s.child == NoChild
     and (s.phase == Stopped or isFailed(s.phase) or s.phase == Starting({ step: Checking }))
-pure def stopCheckingForHold(s: AgentService): AgentService =
-  if (s.phase == Starting({ step: Checking })) stop(s).state else s
+pure def checkedForHold(phase: ServicePhase, s: AgentService): AgentService =
+  if (phase == Starting({ step: Checking })) stop(s).state else s
 pure def holdForUpdate(s: AgentService, target: int): AgentService = {
-  val stopped = stopCheckingForHold(s)
+  val stopped = checkedForHold(s.phase, s)
   { ...stopped, hold: HeldFor({ target: target }) }
 }
 pure def canHoldWriteFailed(s: AgentService, target: int, absenceConfirmed: bool): bool = canHoldForUpdate(s, target)
 pure def holdWriteFailed(s: AgentService, target: int, absenceConfirmed: bool): AgentService = {
-  val stopped = stopCheckingForHold(s)
+  val stopped = checkedForHold(s.phase, s)
   if (absenceConfirmed) stopped else { ...stopped, hold: UnconfirmedHold({ pendingTarget: target }) }
 }
 pure def holdTarget(hold: UpdateHold): int = match hold {
@@ -587,7 +587,7 @@ pure def stepHoldChangesOnlyByReleaseOrReadback(before: AgentService, via: str, 
       and (after.hold == NotHeld or holdTarget(before.hold) == holdTarget(after.hold))))
 pure def stepHoldCancelsOnlyChecking(before: AgentService, via: str, after: AgentService, out: List[ServiceEffect]): bool =
   (via == "holdForUpdate" or via == "holdWriteFailed") implies
-    (out == List() and { ...after, hold: before.hold } == stopCheckingForHold(before))
+    (out == List() and { ...after, hold: before.hold } == checkedForHold(before.phase, before))
 pure def stepFailedReleaseKeepsState(before: AgentService, via: str, after: AgentService): bool =
   via == "releaseUpdateFailed" implies after == before
 pure def sometimesHeldForUpdate(s: AgentService): bool = s.hold != NotHeld and not(unconfirmed(s.hold)) and s.key != NoKey

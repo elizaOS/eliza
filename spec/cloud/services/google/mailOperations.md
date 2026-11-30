@@ -3,7 +3,7 @@
 Every change the cloud makes to the owner's mailbox, reviewed first and sent
 to Google at most once on a receipt of [the dispatch ledger](../../shared/dispatchOnce.md)
 (develop `agent-google-connector/inbox-{receipts,provider,operation-routes}.ts`).
-Routes under `/api/v1/eliza/google/gmail/inbox-v1/` (device key or session,
+Routes under `/api/v1/eliza/google/gmail/inbox-v1/` (`Session`,
 grant chosen by [the connection](./connection.md)): `POST operations
 {grantId, requestId, proposal}`, `POST operations/:requestId/dispatch
 {grantId, reviewDigest, proposal}`, `GET operations/:requestId?grantId`; ids

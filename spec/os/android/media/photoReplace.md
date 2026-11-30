@@ -167,10 +167,10 @@ Recovery needs the named regular original backup and readable bytes at the
 recorded target URI; anything else stays unknown. The full edit digest
 settles saved and the full original digest settles failed. Restoring over
 other bytes also needs the original backup's digest verified and either
-the damage digest the failed writer recorded, or a verified edit backup and
-a strict prefix of the edit (empty included). A prefix of the original is
-admitted only after a durable restore mark, since only a restore writes
-one. Newer or unrelated bytes are never overwritten.
+the damage digest the failed writer recorded, or a verified edit backup
+together with either a strict prefix of the edit (empty included) or,
+after a durable restore mark, a prefix of the original (since only a
+restore writes one). Newer or unrelated bytes are never overwritten.
 
 ```quint
 type TargetBytes = TargetUnavailable | FullEdit | FullOriginal | RecordedDamage | EditPrefix | OriginalPrefix | OtherBytes

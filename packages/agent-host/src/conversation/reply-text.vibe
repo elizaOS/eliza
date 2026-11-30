@@ -146,28 +146,39 @@ interface Folded {
   readonly at: readonly number[]
 }
 
+function isAsciiHostGap(code: number): boolean {
+  return code === 32 || (code >= 9 && code <= 13) || code === 45 || code === 95
+}
+
 function folded(text: string): Folded {
   let out = ""
   const at: number[] = []
   for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
     const unit = text[index] ?? ""
-    if (hostTextGap.test(unit)) {
+    if (code < 128 ? isAsciiHostGap(code) : hostTextGap.test(unit)) {
       if (!out.endsWith(" ")) {
         out += " "
         at.push(index)
       }
       continue
     }
-    const lower = unit.toLowerCase()
+    const lower = code < 128 ? (code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : unit) : unit.toLowerCase()
     out += lower
     for (let step = 0; step < lower.length; step += 1) at.push(index)
   }
   return { text: out, at }
 }
 
-function hostTexts(notes: readonly string[]): string[] {
-  return [hostNoteMark, harnessMark, ...notes.map((note) => (note.trim().split("\n", 1)[0] ?? "").replace(/[\s.:]+$/u, ""))]
+const hostTextsOf = new WeakMap<readonly string[], readonly string[]>()
+
+function hostTexts(notes: readonly string[]): readonly string[] {
+  const known = hostTextsOf.get(notes)
+  if (known !== undefined) return known
+  const built = [hostNoteMark, harnessMark, ...notes.map((note) => (note.trim().split("\n", 1)[0] ?? "").replace(/[\s.:]+$/u, ""))]
     .map((host) => folded(host).text.trim()).filter((host) => host !== "")
+  hostTextsOf.set(notes, built)
+  return built
 }
 
 const compact = (text: string) => text.replace(/\s+/gu, "").toLowerCase()
@@ -310,8 +321,11 @@ function callLineOf(text: string): { readonly name: string; readonly written: st
 }
 
 function mayBeCallLine(text: string): boolean {
+  const trimmed = text.trimEnd()
+  const first = trimmed.charCodeAt(0)
+  if (first < 65 || first > 90 || trimmed.includes("\n")) return false
   if (callLineNaming.test(text)) return true
-  return [text, text.trimEnd()].some((start) => argumentEndings.some((ending) => {
+  return [text, trimmed].some((start) => argumentEndings.some((ending) => {
     const line = callLineOf(start + ending)
     return line !== undefined && callLineArguments(line.written) !== undefined
   }))
@@ -445,11 +459,19 @@ const codeSpan = /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?
 const trailingTag = /\[(?:answer|promise)\]$/u
 const tagHeads = ["[answer]", "[promise]", "[question]", "<answer>", "<promise>", "</answer>", "</promise>", "[reported", "(reported"]
 const reportLineAt = /(?:^|\n)[ \t]*(?:[-*•][ \t]+)?[*_]*[ \t]*[[(]?[ \t]*reported\b/iu
+const hasReported = /reported\b/i
+const hasModelTag = /\[(?:answer|promise)\]|<\/?(?:answer|promise)>/
+const hasAnyCaseClosing = /<\/(?:answer|promise)>/i
 
 const anyCaseClosing = /[ \t]*<\/(?:answer|promise)>[ \t]*(\n?)/giu
 
+const maxTagHead = Math.max(...tagHeads.map((head) => head.length))
+
 function tagsOut(said: string, from: number, to: number, tags: RegExp): string {
-  return said.slice(from, to).replace(tags, (tag, newline: string, at: number) => {
+  const part = said.slice(from, to)
+  const check = tags === modelTag ? hasModelTag : hasAnyCaseClosing
+  if (!check.test(part)) return part
+  return part.replace(tags, (tag, newline: string, at: number) => {
     const lineStart = from + at === 0 || said[from + at - 1] === "\n"
     if (newline !== "") return lineStart ? "" : "\n"
     return lineStart || from + at + tag.length === said.length ? "" : " "
@@ -457,6 +479,8 @@ function tagsOut(said: string, from: number, to: number, tags: RegExp): string {
 }
 
 function withoutTags(said: string, tags: RegExp = modelTag): string {
+  const check = tags === modelTag ? hasModelTag : hasAnyCaseClosing
+  if (!check.test(said)) return said
   let out = ""
   let kept = 0
   for (const code of said.matchAll(codeSpan)) {
@@ -467,6 +491,7 @@ function withoutTags(said: string, tags: RegExp = modelTag): string {
 }
 
 function openCodeAt(said: string): number {
+  if (!said.includes("`")) return -1
   const line = said.lastIndexOf("\n") + 1
   let kept = 0
   for (const code of said.matchAll(codeSpan)) {
@@ -493,19 +518,19 @@ export function declaredOf(said: string): { readonly declared: Declared; readonl
 
 function partialTagAt(text: string): number {
   const open = Math.max(text.lastIndexOf("["), text.lastIndexOf("<"))
-  if (open < 0) return -1
+  if (open < 0 || text.length - open > maxTagHead) return -1
   const tail = text.slice(open).toLowerCase()
   return !tail.includes("]") && !tail.includes(">") && tagHeads.some((head) => head.startsWith(tail)) ? open : -1
 }
 
 export function streamable(streamed: string): string {
-  const reportAt = streamed.search(reportLineAt)
+  const reportAt = hasReported.test(streamed) ? streamed.search(reportLineAt) : -1
   const written = reportAt < 0 ? streamed : streamed.slice(0, reportAt)
-  const tagless = trailingTag.test(written) ? written.slice(0, written.lastIndexOf("[")).trimEnd() : written
+  const tagless = written.endsWith("]") && trailingTag.test(written) ? written.slice(0, written.lastIndexOf("[")).trimEnd() : written
   const code = openCodeAt(tagless)
   const said = code < 0 ? tagless : tagless.slice(0, code)
   const lead = said.trimStart()
-  if (lead !== "" && tagHeads.some((head) => head.startsWith(lead.toLowerCase()))) return ""
+  if (lead !== "" && lead.length <= maxTagHead && tagHeads.some((head) => head.startsWith(lead.toLowerCase()))) return ""
   const { declared, text: whole } = declaredOf(said)
   const head = declared === "Undeclared" ? lead : whole.trimStart()
   if (head.startsWith("{") || mayBeCallLine(head)) return ""

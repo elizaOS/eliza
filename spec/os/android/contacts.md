@@ -116,8 +116,9 @@ pure def grantsChanged(s: ContactsState, readGranted: bool, writeGranted: bool):
 
 A writing install declares `WRITE_CONTACTS` and only a verified system
 image admits it; a read-only install never writes and never names the
-capability. The device names `contacts.write.v1` only while it could admit a
-write.
+capability. The device advertises `contacts.write.v1` only on a writing
+install whose contacts plugin is registered and holds both read and write
+grants (a write still checks view, foreground, unlock, and focus).
 
 ```quint
 type ContactsInstall = ReadOnlyInstall | WritingInstall
