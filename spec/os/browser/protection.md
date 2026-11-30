@@ -166,8 +166,7 @@ pure def lawRepeatedListIsRefused(id: str): bool = not(feedsConfigured(List(id, 
 
 A loaded list counts at any age; a refresh is due when none is loaded or
 it is six hours old or dated over five minutes ahead. One refresh per list
-runs at a time. Once the oldest saved list is more than seven days old, the
-warning page names its publication date; the list keeps applying.
+runs at a time.
 
 ```quint
 type FeedSnapshot = NoList | LoadedList({ downloadedAt: int })
@@ -203,6 +202,21 @@ pure val trackValues: Set[FeedTrack] = Set({ snapshot: NoList, refresh: RefreshI
   { snapshot: LoadedList({ downloadedAt: 0 }), refresh: RefreshRunning })
 pure val resultValues: Set[DownloadResult] = Set(Downloaded({ downloadedAt: 60000 }), Downloaded({ downloadedAt: 22000000 }), DownloadFailed)
 pure val nowValues = Set(0, 60000, 21600000, 21700000)
+```
+
+### The warning shows the oldest known publication date when a loaded list was published more than seven days ago
+
+The warning uses the publication dates supplied by the loaded lists and
+ignores missing dates. The age disclosure leaves the existing rules in use.
+
+```quint
+pure val publicationNoticeAfterMs = 604800000
+pure def publishedListIsStale(publishedAt: int, now: int): bool =
+  now - publishedAt > publicationNoticeAfterMs
+pure def lawAtSevenDaysPublicationNoticeIsHidden(publishedAt: int): bool =
+  not(publishedListIsStale(publishedAt, publishedAt + publicationNoticeAfterMs))
+pure def lawAfterSevenDaysPublicationNoticeIsShown(publishedAt: int): bool =
+  publishedListIsStale(publishedAt, publishedAt + publicationNoticeAfterMs + 1)
 ```
 
 ### A hit in any loaded list blocks, a loaded list without a hit is no known threat, and with no list loaded the site is unscanned, never clean

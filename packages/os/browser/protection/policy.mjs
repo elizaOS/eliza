@@ -144,16 +144,6 @@ export const REPUTATION_FEEDS = [
  */
 export const plausibleTime = (time, now = Date.now()) =>
   Number.isFinite(time) && time <= now + 300000;
-/** A saved list older than this is reported on the warning page by its date. */
-export const STALE_LIST_AFTER = 7 * 86400000;
-/** Publication time of a saved list old enough to report, or NaN when the list is
- * recent, undated or implausibly dated. Reporting never makes a list unusable. */
-export const staleListTime = (publishedAt, now = Date.now()) => {
-  const time = Number(publishedAt);
-  return plausibleTime(time, now) && time > 0 && now - time > STALE_LIST_AFTER
-    ? time
-    : NaN;
-};
 export function parseThreatDomains(text, minimum = 1000) {
   const domains = new Set();
   let invalid = 0;
