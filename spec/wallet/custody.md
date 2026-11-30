@@ -92,8 +92,10 @@ in a native flow. The trusted wallet host must authorize the attempt. The
 wallet derives the address and stores the key only if it matches. An EVM
 key must be a valid 32-byte scalar. A Solana CLI keypair must have a valid
 seed and the public key it derives. Reimporting the same address keeps its
-existing sealed record. The original two accounts are never replaced and
-remain the defaults for balances and transfers. Every imported key stays
+existing sealed record. Only a missing address slot may receive a new
+record. An unreadable slot is left alone and does not count as a completed
+import. The original two accounts are never replaced and remain the
+defaults for balances and transfers. Every imported key stays
 sealed under its wallet, chain family and address. The signed-in owner can
 find the addresses of readable imported records in wallet status after
 restarting the agent. An unreadable imported record does not hide the other
@@ -103,6 +105,27 @@ accounts. The renderer cannot submit import approvals or private keys.
 ```quint
 pure def nativeImportAllowed(c: Custody, approved: bool, family: str, confirmed: str, derived: str): bool =
   approved and walletServes(c) and (family == "evm" or family == "solana") and reviewedSenderMatches(confirmed, derived)
+
+type ImportedKeySlot = MissingImportedKey | ReadableImportedKey | UnreadableImportedKey
+type ImportedKeyAdmission = SealImportedKey | KeepImportedKey | RefuseImportedKey
+type ImportedAccountSlot = { account: str, availability: ImportedKeySlot }
+
+pure def importedKeyAdmission(slot: ImportedKeySlot): ImportedKeyAdmission = match slot {
+  | MissingImportedKey => SealImportedKey
+  | ReadableImportedKey => KeepImportedKey
+  | UnreadableImportedKey => RefuseImportedKey
+}
+pure def importedKeyListed(slot: ImportedKeySlot): bool = slot == ReadableImportedKey
+pure def listedImportedAccounts(slots: List[ImportedAccountSlot]): List[ImportedAccountSlot] =
+  slots.select(slot => importedKeyListed(slot.availability))
+
+pure def lawOnlyMissingImportedKeysAreWritten(slot: ImportedKeySlot): bool =
+  (importedKeyAdmission(slot) == SealImportedKey iff slot == MissingImportedKey) and
+    (importedKeyAdmission(slot) == KeepImportedKey iff slot == ReadableImportedKey)
+pure def lawUnreadableImportedKeysDoNotHideOtherAccounts(slots: List[ImportedAccountSlot], address: str): bool =
+  listedImportedAccounts(List({ account: address, availability: UnreadableImportedKey }).concat(slots)) == listedImportedAccounts(slots)
+pure val slotsValues = Set(List(), List({ account: "0xA1", availability: ReadableImportedKey },
+  { account: "So1", availability: ReadableImportedKey }, { account: "So2", availability: UnreadableImportedKey }))
 ```
 
 ### A native import preview is short-lived, exact and consumed once
