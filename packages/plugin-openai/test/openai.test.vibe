@@ -708,7 +708,7 @@ it(`Transient retries, flat Cerebras 400 enrichment, permanent quota/parser non-
   }
 })
 
-it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tokenizer work end to end (spec/openai/index.md, "Tokenizer cache keys distinguish concrete model encodings")', async () => {
+it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tokenizer work end to end (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"; spec/openai/index.md, "Tokenizer cache keys distinguish concrete model encodings")', async () => {
   const srv = await startOpenAiTestServer((req, res) => {
     if (req.url.endsWith("/embeddings")) {
       res.writeHead(200, { "content-type": "application/json" })
@@ -757,6 +757,49 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
     }
     if (req.url.endsWith("/responses")) {
       res.writeHead(200, { "content-type": "application/json" })
+      const citation = { url: "https://example.com/report?x=1", title: "Example Report", start_index: 0, end_index: 16 }
+      const mixedResearch = {
+        id: "resp_2",
+        status: "completed",
+        output: [
+          null,
+          { type: "message", content: [
+            { type: "refusal", refusal: "partial refusal", text: "Not report text" },
+            null,
+            { type: "output_text", text: false },
+            { type: "output_text", text: "Verified summary from sources.", annotations: [
+              { type: "file_citation", file_id: "file_123", filename: "report.pdf", index: 10 },
+              { type: "file_citation", ...citation },
+              { type: "url_citation", ...citation, url: "not a URL" },
+              { type: "url_citation", ...citation, url: "mailto:report@example.com" },
+              { type: "url_citation", ...citation, start_index: -1 },
+              { type: "url_citation", ...citation, end_index: 1.5 },
+              { type: "url_citation", ...citation, start_index: 17 },
+              { type: "url_citation", ...citation, end_index: undefined },
+              { type: "url_citation", ...citation },
+            ] },
+          ] },
+        ],
+      }
+      const replies: Record<string, unknown> = {
+        "mixed research": mixedResearch,
+        "empty research text": { ...mixedResearch, output_text: "" },
+        "research file results": {
+          output: [
+            { id: "file_search_1", type: "file_search_call", query: "report", results: { unexpected: true } },
+            { id: "file_search_2", type: "file_search_call", query: "report", results: [
+              null, { file_id: "file_123", file_name: "report.pdf", score: 0.9 },
+            ] },
+          ],
+        },
+        "malformed research": { id: "resp_bad", status: "completed", output: "not-an-array" },
+        "queued research": { id: "resp_queued", status: "queued", output: null },
+      }
+      const requested = req.json?.input
+      if (typeof requested === "string" && requested in replies) {
+        res.end(JSON.stringify(replies[requested]))
+        return
+      }
       res.end(JSON.stringify({
         id: "resp_1",
         status: "completed",
@@ -859,6 +902,29 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
     assert.strictEqual(research.text, "Deep synthesis.")
     assert.strictEqual(research.annotations.length, 1)
     assert.strictEqual(research.outputItems.length, 2)
+
+    const mixed = await handleResearch(rt, { input: "mixed research", tools: [{ type: "file_search", vectorStoreIds: ["vs_1"] }] })
+    const reported = { url: "https://example.com/report?x=1", title: "Example Report", startIndex: 0, endIndex: 16 }
+    assert.deepStrictEqual(mixed, {
+      id: "resp_2",
+      status: "completed",
+      text: "Verified summary from sources.",
+      annotations: [reported],
+      outputItems: [{ type: "message", content: [{ type: "output_text", text: "Verified summary from sources.", annotations: [reported] }] }],
+    })
+
+    const empty = await handleResearch(rt, { input: "empty research text" })
+    assert.deepStrictEqual(empty, { ...mixed, text: "" })
+
+    const fileResults = await handleResearch(rt, { input: "research file results" })
+    assert.deepStrictEqual(fileResults.outputItems, [
+      { type: "file_search_call", id: "file_search_1", status: "completed", query: "report", results: undefined },
+      { type: "file_search_call", id: "file_search_2", status: "completed", query: "report", results: [{ fileId: "file_123", fileName: "report.pdf", score: 0.9 }] },
+    ])
+    const malformed = await handleResearch(rt, { input: "malformed research" }).then(() => undefined, (cause: unknown) => cause)
+    assert.isTrue(malformed instanceof OpenAiFailure && malformed.retryable === false)
+    const queued = await handleResearch(rt, { input: "queued research" })
+    assert.deepStrictEqual(queued, { id: "resp_queued", status: "queued", text: "", annotations: [], outputItems: [] })
 
     assert.strictEqual(resolveTokenizerEncodingName("gpt-4o-mini"), "o200k_base")
     assert.strictEqual(resolveTokenizerEncodingName("custom-legacy-model"), "cl100k_base")
