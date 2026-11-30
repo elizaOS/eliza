@@ -29,19 +29,12 @@ module node {
   /** @throws {never} */
   export function lookupModelEncoding(modelName: string): string {
     const normalized = modelName.trim().toLowerCase()
-    if (!normalized) return ""
-    const slash = normalized.lastIndexOf("/")
-    const candidates = slash >= 0 && slash + 1 < normalized.length
-      ? [normalized, normalized.slice(slash + 1)]
-      : [normalized]
-    for (const candidate of candidates) {
-      try {
-        return getEncodingNameForModel(candidate as TiktokenModel)
-      } catch {
-        continue
-      }
+    const concrete = normalized.startsWith("openai/") ? normalized.slice("openai/".length) : normalized
+    try {
+      return getEncodingNameForModel(concrete as TiktokenModel)
+    } catch {
+      return ""
     }
-    return ""
   }
 
   export function loadEncoder(encoding: TiktokenEncoding): Promise<BpeEncoder> {

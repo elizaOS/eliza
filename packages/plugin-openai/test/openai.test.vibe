@@ -870,6 +870,26 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
     assert.ok(tokens.length > 0)
     assert.strictEqual(await decode(rt, { tokens, modelType: ModelType.TEXT_SMALL }), "Hello tokenizer!")
     assert.ok(loadedEncodingNames().includes("o200k_base"))
+
+    const prompt = "A  tokenizer's café 🇯🇵"
+    const modelType = ModelType.TEXT_SMALL
+    const configured = (model: string) => makeRuntime({ OPENAI_SMALL_MODEL: model })
+    const canonical = configured("text-davinci-003")
+    const legacy = await encode(canonical, { prompt, modelType })
+    const fallback = await encode(configured("custom-legacy-model"), { prompt, modelType })
+    assert.notStrictEqual(legacy.length, fallback.length)
+    const equivalents = [["  OPENAI/TEXT-DAVINCI-003  ", legacy], ["  TEXT-DAVINCI-003  ", legacy], ["vendor/text-davinci-003", fallback]] as const
+    for (const [model, expected] of equivalents) {
+      const selected = configured(model)
+      const encoded = await encode(selected, { prompt, modelType })
+      assert.deepStrictEqual(encoded, expected, model)
+      assert.strictEqual(await decode(selected, { tokens: encoded, modelType }), prompt)
+    }
+    for (const invalid of [[-1], [10, 1.5], [10, Number.NaN]]) {
+      const error = await decode(canonical, { tokens: invalid, modelType }).then(() => undefined, (failure: unknown) => failure)
+      assert.ok(error instanceof OpenAiFailure && !error.retryable && error.reason.startsWith("Invalid token at index"))
+    }
+    assert.deepStrictEqual(["openai/gpt2", "GPT2", "openai/gpt-4o"].map(resolveTokenizerEncodingName), ["gpt2", "gpt2", "o200k_base"])
   } finally {
     await srv.stop()
   }
