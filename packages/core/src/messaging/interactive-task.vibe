@@ -1,7 +1,7 @@
 // spec/core/interactiveTask.md, "An empty task takes an explicit owner and authorized scope"; spec/core/interactiveTask.md, "Observations and proposals bind to the same revision and epoch"; spec/core/interactiveTask.md, "Interruption preserves uncertainty and final operation evidence"; spec/core/interactiveTask.md, "Scope extension and rebinding require fresh observations"
 import { thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
-import { parseIsoInstant } from "../types/effects.vibe"
+import { validGregorianDay } from "../types/effects.vibe"
 import type { MessageInteractionAuthorizationDecision, MessageInteractionBindings } from "./interaction-sessions.vibe"
 import { type TaskEvent, type TaskOperationStatus, type TaskStatus, validateTaskEvent } from "./task-events.vibe"
 
@@ -332,6 +332,14 @@ effect function validateProposal(value: TaskActionProposal): void!ElizaError {
   try counter(value.expiresAt)
 }
 
+const AUTHORIZATION_ISO_DAY = /^\s*([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?!\d)/
+
+function validAuthorizationTime(value: unknown): boolean {
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return false
+  const written = AUTHORIZATION_ISO_DAY.exec(value)
+  return written === null || validGregorianDay(Number(written[1]), Number(written[2]), Number(written[3]))
+}
+
 effect function validateInteractiveTask(value: InteractiveTask): void!ElizaError {
   try shape(
     value,
@@ -374,10 +382,8 @@ effect function validateInteractiveTask(value: InteractiveTask): void!ElizaError
   try id(auth.decisionId)
   try id(auth.policyRevision)
   if (
-    typeof auth.decidedAt !== "string"
-    || typeof parseIsoInstant(auth.decidedAt) !== "object"
-    || (auth.revokedAt !== null
-      && (typeof auth.revokedAt !== "string" || typeof parseIsoInstant(auth.revokedAt) !== "object"))
+    !validAuthorizationTime(auth.decidedAt)
+    || (auth.revokedAt !== null && !validAuthorizationTime(auth.revokedAt))
   ) {
     throw taskError("Invalid authorization time")
   }

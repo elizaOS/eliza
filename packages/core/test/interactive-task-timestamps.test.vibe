@@ -30,17 +30,20 @@ function sampleTask(decidedAt: string, revokedAt: string | null = null): Interac
   }
 }
 
-it('validateInteractiveTask rejects impossible calendar days, out-of-range clocks, and non-ISO authorization timestamps while accepting valid ISO instants (spec/core/interactiveTask.md, "An empty task takes an explicit owner and authorized scope")', () => {
+it('An interactive task rejects impossible authorization dates and retains valid prior timestamps (spec/core/interactiveTask.md, "An empty task takes an explicit owner and authorized scope")', () => {
   const invalid = [
     "2026-02-30T10:00:00Z",
     "2026-02-29T10:00:00.000Z",
     "2100-02-29T10:00:00Z",
     "2026-04-31T10:00:00+02:00",
+    "2026-02-30Z",
+    "2026-04-31 10:00 UTC",
     "2026-03-01T24:01:00Z",
+    "2026-03-01T24:00:00.0001Z",
     "2026-03-01T25:00:00Z",
     "2026-03-01T10:60:00Z",
     "2026-03-01T10:00:00+25:00",
-    "March 2026",
+    "not a date",
   ]
 
   for (const stamp of invalid) {
@@ -60,6 +63,14 @@ it('validateInteractiveTask rejects impossible calendar days, out-of-range clock
     "2026-03-01T10:00:00.000Z",
     "2024-02-29T23:59:59Z",
     "2000-02-29T12:00:00+02:00",
+    "2024-02-29T24:00:00.000Z",
+    "2024-02-29t23:59:59.123456789111z",
+    "2026-03-01T10:00+0230",
+    "0000-02-29T00:00:00Z",
+    "-271821-04-19T23:00:00-01:00",
+    "2026-03-01 10:00 UTC",
+    "Sun, 01 Mar 2026 10:00:00 GMT",
+    "March 2026",
   ]) {
     const created = createInteractiveTaskOrThrow({
       id: "task-valid",

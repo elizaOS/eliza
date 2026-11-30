@@ -52,7 +52,7 @@ module node {
 
   export type Behaviour = (proposal: TaskActionProposal, context: TaskDispatchContext) => Promise<TaskOutcome>
 
-  export function fixture() {
+  export function fixture(decidedAt: (goalRef: string) => string = () => "2026-01-01T00:00:00.000Z") {
     let clock = 1_000
     let accountId = ""
     let version = 0
@@ -99,7 +99,7 @@ module node {
         accountId = caller.connector.accountId
         const goal: AuthorizedTaskGoal = {
           id: `task-${goalRef}`, goalRef,
-          authorization: { decisionId: `decision-${goalRef}`, policyRevision: "1", decidedAt: "2026-01-01T00:00:00.000Z", state: "active", revokedAt: null },
+          authorization: { decisionId: `decision-${goalRef}`, policyRevision: "1", decidedAt: decidedAt(goalRef), state: "active", revokedAt: null },
           allowedCapabilities: ["read", "write"], allowedOrigins: [origin],
         }
         return goal
@@ -176,11 +176,18 @@ it.effect(`Only the launch owner can start or inspect the durable task over its 
   const state = try scratch("task-owner-socket")
   const frame = { storageKey: try support("task key", () => newKey()) }
   const enabled = { load: [tasksModuleName], callerRole: "owner" as const }
-  const fx = try support("task helper fixture", () => fixture())
+  const fx = try support("task helper fixture", () => fixture((goalRef) => goalRef === "invalid-date"
+    ? "2026-02-30T10:00:00Z" : "2024-02-29t24:00:00.000z"))
   const modules = new Map(builtinModuleFactories)
   modules.set(tasksModuleName, tasksModule({ actuator: fx.actuator, authorizer: fx.goals }))
   const running = try startInProcess({ state, cloud: true, frame, launch: enabled, modules })
   const first = try onSocket(running, get("/api/tasks/current"))
+  const invalidDate = try onSocket(running, post("/api/tasks", { goalRef: "invalid-date" }))
+  const afterInvalidDate = try onSocket(running, get("/api/tasks/current"))
+  try support("reject invalid authorization before storing a task", () => {
+    assert.deepStrictEqual(wireCodeOf(invalidDate), [400, "TASK_INVALID"])
+    assert.deepStrictEqual(afterInvalidDate, { status: 200, body: { task: null } })
+  })
   const created = try onSocket(running, post("/api/tasks", { goalRef: "agenda" }))
   const again = try onSocket(running, post("/api/tasks", { goalRef: "agenda" }))
   const collision = try onSocket(running, post("/api/tasks", { goalRef: "another" }))

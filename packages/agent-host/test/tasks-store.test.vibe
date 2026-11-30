@@ -190,13 +190,21 @@ it.effect('Task storage opens only under verified custody and serves only authen
   const notPrivate = try outcome((try storeIn(directory, key)).open(account))
   try support("private directory", () => closePermissions(directory))
 
-  try support("copy foreign records", () => {
+  const legacyTime = "2024-02-29t24:00:00.000z"
+  const impossibleTime = "2026-02-30T10:00:00Z"
+  try support("copy foreign and historical records", () => {
     copyIn(directory, "foreign", sealedFor(key, "other-account", "TaskRecord", task("foreign")), false)
     copyIn(directory, "evidence", sealedFor(key, account, "TaskEvidence", task("evidence")), false)
     copyIn(directory, "torn", sealedFor(key, account, "TaskRecord", task("torn")).slice(0, -6), true)
+    for (const [id, decidedAt] of [["legacy-time", legacyTime], ["impossible-time", impossibleTime]] as const) {
+      const record = cancelled(task(id))
+      const archived = { ...record, task: { ...record.task, authorization: { ...record.task.authorization, decidedAt } } }
+      copyIn(directory, id, sealedFor(key, account, "TaskRecord", archived), false)
+    }
   })
   const reopened = try storeIn(directory, key)
   try reopened.open(account)
+  const legacyRead = try outcome(reopened.get("legacy-time"))
   const copied = {
     foreign: try outcome(reopened.get("foreign")),
     evidence: try outcome(reopened.get("evidence")),
@@ -204,6 +212,8 @@ it.effect('Task storage opens only under verified custody and serves only authen
     current: try outcome(reopened.current()),
     slot: try outcome(reopened.create(try support("task", () => task("task-3")))),
     own: (try reopened.get("task-1"))?.task.id,
+    legacyTime: typeof legacyRead === "string" ? legacyRead : legacyRead?.task.authorization.decidedAt,
+    impossibleTime: try outcome(reopened.get("impossible-time")),
   }
   const otherAccount = try outcome(reopened.open("other-account"))
 
@@ -235,7 +245,7 @@ it.effect('Task storage opens only under verified custody and serves only authen
     before: "deferred", wrongLength: "StorageUnavailable", afterRefusal: { status: "unavailable", wroteNothing: true },
     missing: "StorageUnavailable", lockHeld: "StorageUnavailable", read: first.task, current: "task-1", taken: "SlotTaken",
     closedStatus: "unavailable", reclaimed: undefined, notPrivate: "StorageUnavailable",
-    copied: { foreign: "Corrupt", evidence: "Corrupt", torn: "Corrupt", current: "Corrupt", slot: "Corrupt", own: "task-1" },
+    copied: { foreign: "Corrupt", evidence: "Corrupt", torn: "Corrupt", current: "Corrupt", slot: "Corrupt", own: "task-1", legacyTime, impossibleTime: "Unreadable" },
     otherAccount: "StorageUnavailable", fenced: { status: "unavailable", read: "StorageUnavailable" }, replacementRead: "task-1",
     lost: { write: "OutcomeUnknown", next: "StorageUnavailable" }, refusedRead: "ReadRefused",
   }))
