@@ -2,7 +2,7 @@
 import { acceptedFields, heldOutput, ingressLimit, outputLimit, quoteCounts, type TokenAsk } from "../../gen/cloud__services__inference.effect.vibe"
 import { callCost, countsInBound, type Model, type TokenCounts } from "../../gen/cloud__services__models.effect.vibe"
 import { refused, type Refused } from "../http/refusal.vibe"
-import type { RouteContext } from "../http/routes.vibe"
+import { baseType, type RouteContext } from "../http/routes.vibe"
 import { ChatRequest, type ChatMessage, type ContentPart, type ResponseFormat } from "@elizaos/cloud"
 
 export type { ChatRequest }
@@ -28,7 +28,7 @@ effect function parseChat(raw: unknown): ChatRequest!Refused {
 }
 
 export effect function chatBody(context: RouteContext): ChatRequest!Refused {
-  if (!(context.request.headers["content-type"] ?? "").startsWith("application/json")) throw refused("InvalidRequest")
+  if (baseType(context.request.headers["content-type"] ?? "") !== "application/json") throw refused("InvalidRequest")
   const raw = context.request.json catch effect (failure) => {
     throw refused(failure.reason._tag === "RequestParseError" && failure.reason.reason === "BodyTooLarge" ? "ContentTooLarge" : "InvalidRequest")
   }
@@ -43,21 +43,37 @@ export function hasImage(body: ChatRequest): boolean {
   return body.messages.some((message) => partsOf(message).some((part) => part.type === "image_url"))
 }
 
-function closedSchema(node: unknown): boolean {
-  if (!isRecord(node)) return true
-  const properties = isRecord(node.properties) ? node.properties : undefined
-  if (node.type === "object" || properties !== undefined) {
-    const required = Array.isArray(node.required) ? node.required : []
-    if (node.additionalProperties !== false || !Object.keys(properties ?? {}).every((key) => required.includes(key))) return false
+const schemaMaps = ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"]
+const schemaLists = ["anyOf", "oneOf", "allOf", "prefixItems"]
+const schemaValues = ["additionalItems", "additionalProperties", "contains", "then", "else", "unevaluatedItems", "unevaluatedProperties"]
+
+function closedSchema(schema: unknown): boolean {
+  const pending = [schema]
+  while (pending.length > 0) {
+    const node = pending.pop()
+    if (!isRecord(node)) continue
+    const properties = isRecord(node.properties) ? node.properties : undefined
+    const objectType = node.type === "object" || (Array.isArray(node.type) && node.type.includes("object"))
+    if (objectType || properties !== undefined) {
+      const required = Array.isArray(node.required) ? node.required : []
+      if (node.additionalProperties !== false || !Object.keys(properties ?? {}).every((key) => required.includes(key))) return false
+    }
+    for (const key of schemaMaps) {
+      const children = node[key]
+      if (isRecord(children)) for (const child of Object.values(children)) pending.push(child)
+    }
+    for (const key of schemaLists) {
+      const children = node[key]
+      if (Array.isArray(children)) for (const child of children) pending.push(child)
+    }
+    if (Array.isArray(node.items)) {
+      for (const child of node.items) pending.push(child)
+    } else {
+      pending.push(node.items)
+    }
+    for (const key of schemaValues) pending.push(node[key])
   }
-  const nested = [
-    ...Object.values(properties ?? {}),
-    ...(isRecord(node.$defs) ? Object.values(node.$defs) : []),
-    ...(isRecord(node.definitions) ? Object.values(node.definitions) : []),
-    ...(Array.isArray(node.anyOf) ? node.anyOf : []),
-    node.items
-  ]
-  return nested.every(closedSchema)
+  return true
 }
 
 function formatServable(format: ResponseFormat | undefined): boolean {
