@@ -1,0 +1,125 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { handleResearch, OpenAiFailure } from "../src/index.vibe"
+
+module node {
+  export async function withStubbedJsonFetch<T>(
+    payload: unknown,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const previousFetch = globalThis.fetch
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch
+    try {
+      return await run()
+    } finally {
+      globalThis.fetch = previousFetch
+    }
+  }
+}
+import { withStubbedJsonFetch } from node
+
+function createRuntime(): IAgentRuntime {
+  const settings: Record<string, string> = {
+    OPENAI_API_KEY: "test-key",
+    OPENAI_BASE_URL: "https://api.openai.com/v1",
+  }
+  return {
+    getSetting: (key: string) => settings[key],
+  } as unknown as IAgentRuntime
+}
+
+describe("handleResearch response parsing", () => {
+  it.effect("skips non-URL file citations and refusal parts while falling back when output_text is empty", () =>
+    effect {
+      const result = try promise(() =>
+        withStubbedJsonFetch(
+          {
+            id: "resp_research_1",
+            status: "completed",
+            output_text: "",
+            output: [
+              {
+                type: "message",
+                content: [
+                  {
+                    type: "refusal",
+                    refusal: "partial refusal",
+                  },
+                  {
+                    type: "output_text",
+                    text: "Verified summary from sources.",
+                    annotations: [
+                      {
+                        type: "file_citation",
+                        file_id: "file_123",
+                        filename: "report.pdf",
+                        index: 10,
+                      },
+                      {
+                        type: "url_citation",
+                        url: "https://example.com/report",
+                        title: "Example Report",
+                        start_index: 0,
+                        end_index: 16,
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          () =>
+            handleResearch(createRuntime(), {
+              input: "Summarize the report",
+              tools: [{ type: "file_search", vectorStoreIds: ["vs_1"] }],
+            }),
+        ),
+      )
+
+      assert.strictEqual(result.text, "Verified summary from sources.")
+      assert.deepStrictEqual(result.annotations, [
+        {
+          url: "https://example.com/report",
+          title: "Example Report",
+          startIndex: 0,
+          endIndex: 16,
+        },
+      ])
+      const messageItem = result.outputItems.find((item) => item.type === "message")
+      assert.isTrue(messageItem !== undefined && messageItem.type === "message")
+      if (messageItem && messageItem.type === "message") {
+        assert.strictEqual(messageItem.content.length, 1)
+        assert.strictEqual(messageItem.content[0]?.text, "Verified summary from sources.")
+        assert.deepStrictEqual(messageItem.content[0]?.annotations, result.annotations)
+      }
+    },
+  )
+
+  it.effect("throws OpenAiFailure when output is malformed instead of TypeError", () =>
+    effect {
+      const outcome = try promise(() =>
+        withStubbedJsonFetch(
+          {
+            id: "resp_research_bad",
+            status: "completed",
+            output: "not-an-array",
+          },
+          () => handleResearch(createRuntime(), { input: "Check malformed output" }),
+        ).then(
+          () => ({ ok: true as const }),
+          (error: unknown) => ({ ok: false as const, error }),
+        ),
+      )
+
+      assert.isFalse(outcome.ok)
+      if (!outcome.ok) {
+        assert.isTrue(outcome.error instanceof OpenAiFailure)
+      }
+    },
+  )
+})

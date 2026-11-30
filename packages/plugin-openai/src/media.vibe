@@ -332,6 +332,20 @@ export function handleImageDescription(
   }, { signal })
 }
 
+interface RawResearchAnnotation {
+  type?: string
+  url?: unknown
+  title?: unknown
+  start_index?: unknown
+  end_index?: unknown
+}
+
+interface RawResearchContentPart {
+  type?: string
+  text?: unknown
+  annotations?: unknown
+}
+
 interface RawResearchOutputItem {
   id?: string
   type: string
@@ -345,19 +359,54 @@ interface RawResearchOutputItem {
   tool_name?: string
   arguments?: Record<string, unknown>
   result?: unknown
-  content?: Array<{
-    type: string
-    text: string
-    annotations?: Array<{ url: string; title: string; start_index: number; end_index: number }>
-  }>
+  content?: RawResearchContentPart[]
 }
 
 interface RawResearchResponse {
   id?: string
   status?: "queued" | "in_progress" | "completed" | "failed"
-  output?: RawResearchOutputItem[]
-  output_text?: string
+  output?: unknown
+  output_text?: unknown
   error?: { message?: string; code?: string }
+}
+
+function extractUrlAnnotations(rawAnnotations: unknown): ResearchAnnotation[] {
+  if (!Array.isArray(rawAnnotations)) return []
+  const result: ResearchAnnotation[] = []
+  for (const entry of rawAnnotations) {
+    if (typeof entry !== "object" || entry === null) continue
+    const ann = entry as RawResearchAnnotation
+    if (typeof ann.url !== "string" || ann.url.trim().length === 0) continue
+    const startIndex = typeof ann.start_index === "number" && Number.isFinite(ann.start_index) ? ann.start_index : 0
+    const endIndex = typeof ann.end_index === "number" && Number.isFinite(ann.end_index) ? ann.end_index : startIndex
+    result.push({
+      url: ann.url,
+      title: typeof ann.title === "string" ? ann.title : "",
+      startIndex,
+      endIndex,
+    })
+  }
+  return result
+}
+
+function extractMessageTextParts(rawContent: unknown): Array<{
+  type: "output_text"
+  text: string
+  annotations: ResearchAnnotation[]
+}> {
+  if (!Array.isArray(rawContent)) return []
+  const parts: Array<{ type: "output_text"; text: string; annotations: ResearchAnnotation[] }> = []
+  for (const entry of rawContent) {
+    if (typeof entry !== "object" || entry === null) continue
+    const part = entry as RawResearchContentPart
+    if (typeof part.text !== "string") continue
+    parts.push({
+      type: "output_text" as const,
+      text: part.text,
+      annotations: extractUrlAnnotations(part.annotations),
+    })
+  }
+  return parts
 }
 
 function convertResearchTool(tool: ResearchTool): Record<string, unknown> {
@@ -424,16 +473,7 @@ function convertResearchOutputItem(item: RawResearchOutputItem): ResearchOutputI
     case "message":
       return {
         type: "message",
-        content: item.content?.map((part) => ({
-          type: "output_text" as const,
-          text: part.text,
-          annotations: part.annotations?.map((ann) => ({
-            url: ann.url,
-            title: ann.title,
-            startIndex: ann.start_index,
-            endIndex: ann.end_index,
-          })) ?? [],
-        })) ?? [],
+        content: extractMessageTextParts(item.content),
       } satisfies ResearchMessageOutput
     default:
       return null
@@ -489,29 +529,30 @@ export function handleResearch(runtime: IAgentRuntime, params: ResearchParams): 
         code: data.error.code,
       })
     }
+    if (data.output !== undefined && !Array.isArray(data.output)) {
+      throw new OpenAiFailure({ reason: "OpenAI research response had a non-array output field.", retryable: false })
+    }
     const annotations: ResearchAnnotation[] = []
     let fallbackText = ""
     const outputItems: ResearchOutputItem[] = []
-    for (const item of data.output ?? []) {
+    for (const rawItem of data.output ?? []) {
+      if (typeof rawItem !== "object" || rawItem === null || typeof (rawItem as { type?: unknown }).type !== "string") {
+        continue
+      }
+      const item = rawItem as RawResearchOutputItem
       const converted = convertResearchOutputItem(item)
       if (converted) outputItems.push(converted)
-      if (item.type === "message" && Array.isArray(item.content)) {
-        for (const part of item.content) {
-          fallbackText += part.text ?? ""
-          for (const ann of part.annotations ?? []) {
-            annotations.push({
-              url: ann.url,
-              title: ann.title,
-              startIndex: ann.start_index,
-              endIndex: ann.end_index,
-            })
-          }
+      if (converted && converted.type === "message") {
+        for (const part of converted.content) {
+          fallbackText += part.text
+          annotations.push(...part.annotations)
         }
       }
     }
+    const outputText = typeof data.output_text === "string" && data.output_text.length > 0 ? data.output_text : fallbackText
     return {
       id: data.id ?? "",
-      text: data.output_text ?? fallbackText,
+      text: outputText,
       annotations,
       outputItems,
       status: data.status,
