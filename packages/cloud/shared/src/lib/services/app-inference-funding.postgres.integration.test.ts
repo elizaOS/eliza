@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { Client } from "pg";
 import {
   installBillingCommandEvidenceTestColumns,
@@ -114,6 +115,30 @@ beforeAll(async () => {
   }
   await installBillingCommandEvidenceTestColumns((statement) => client.exec(statement));
   await installSubscriptionGrantTestSchema((statement) => client.exec(statement));
+  const tables = await import("../../db/schemas");
+  for (const table of [
+    tables.users,
+    tables.organizations,
+    tables.apiKeys,
+    tables.userModerationStatus,
+    tables.orgRateLimitOverrides,
+    tables.organizationConfig,
+    tables.orgStorageQuota,
+    tables.organizationPaymentReversalHolds,
+  ] as PgTable[]) {
+    const config = getTableConfig(table);
+    await client.exec(`CREATE TABLE IF NOT EXISTS "${config.name}" (id uuid)`);
+    const columns = config.columns.map((column) => {
+      const type = "enumValues" in column && column.enumValues ? "text" : column.getSQLType();
+      return `ADD COLUMN IF NOT EXISTS "${column.name}" ${type}`;
+    });
+    await client.exec(`ALTER TABLE "${config.name}" ${columns.join(", ")}`);
+  }
+  await client.exec(`ALTER TABLE apps ADD COLUMN api_key_id uuid;
+    ALTER TABLE users ALTER COLUMN role SET DEFAULT 'member';
+    ALTER TABLE users ALTER COLUMN created_at SET DEFAULT now();
+    ALTER TABLE organization_subscription_authorities ADD COLUMN IF NOT EXISTS policy_generation bigint NOT NULL DEFAULT 0;`);
+
   await client.query(
     `INSERT INTO billing_merchants(id,organization_id,provider_account_key,stripe_account_id,livemode,enabled) VALUES ($1,$2,'platform','acct_platform',false,true)`,
     [merchant, org],
@@ -646,58 +671,66 @@ test.each(["trial", "pilot"])(
         f.buyerOrg,
       ],
     );
+    const developerKey = `eliza_${randomBytes(24).toString("hex")}`;
+    const developerKeyId = randomUUID(),
+      developerUser = randomUUID();
+    await client.query("INSERT INTO users(id,organization_id) VALUES ($1,$2)", [
+      developerUser,
+      f.developer,
+    ]);
+    await client.query(
+      "INSERT INTO api_keys(id, name, key_hash, key_prefix, organization_id, user_id, is_active, rate_limit, usage_count, created_at, updated_at) VALUES ($1,'Scoped developer',$2,'eliza_fixture',$3,$4,true,1000,0,now(),now())",
+      [developerKeyId, hash(developerKey), f.developer, developerUser],
+    );
+    await client.query("UPDATE apps SET api_key_id=$1 WHERE id=$2", [
+      developerKeyId,
+      f.request.actor.appId,
+    ]);
     const { Hono } = await import("hono");
     const { createAppInferenceRoute } = await import(
       "../../../../api/v1/apps/[id]/inference/chat/completions/route"
     );
-    const { admitAppSubscriptionInference, appInferenceErrorResponse } = await import(
+    const { settleReadOnlyApplicationInference } = await import(
       "./app-subscription-inference-admission"
     );
     const { settlementDigest } = await import("./settlement-digest");
     const { ElizaCloudClient } = await import("../../../../sdk/src/client");
     let providerCalls = 0;
-    // The external provider and infrastructure credential are controlled fixtures; delegation and money repositories are real.
     const router = new Hono<import("../../types/cloud-worker-env").AppEnv>();
     router.route(
       "/api/v1/apps/:id/inference/chat/completions",
       createAppInferenceRoute(async (request, options) => {
         if (
-          request.headers.get("Authorization") !== "Bearer eliza_controlled_developer" ||
+          request.headers.get("Authorization") !== `Bearer ${developerKey}` ||
           request.headers.has("X-App-Delegation") ||
-          request.headers.has("Cookie")
+          request.headers.has("Cookie") ||
+          !options?.readOnlyScope
         )
           return new Response("Credential transport failed", { status: 401 });
-        if (!options?.appFundingActor) throw new Error("Missing delegated actor");
-        const body = await request.json();
-        try {
-          const admission = await admitAppSubscriptionInference({
-            actor: options.appFundingActor,
-            developerOrganizationId: f.developer,
-            developerAppScopeId: f.request.actor.appId,
-            logicalOperationId: request.headers.get("Idempotency-Key") ?? "",
-            requestDigest: settlementDigest(body),
-            estimatedCostUsd: 2,
-            revalidateDeveloperCredential: async () => {},
-          });
-          await admission.markProviderDispatched();
-          providerCalls++;
-          if (request.headers.get("Idempotency-Key") === "operation:known-failure") {
-            await admission.settle(0);
-            return Response.json(
-              { error: { message: "Controlled provider rejected request" } },
-              { status: 422 },
-            );
-          }
-          await admission.settle(1.25);
-          return Response.json({
-            choices: [{ message: { role: "assistant", content: "controlled model receipt" } }],
-          });
-        } catch (error) {
-          // error-policy:J1 This harness translates the same typed money failures as the production gateway.
-          const response = appInferenceErrorResponse(error);
-          if (response) return response;
-          throw error;
-        }
+        const { ctx, payer } = await options.readOnlyScope.authorize();
+        if (
+          payer.kind !== "application" ||
+          payer.actor.developerOrganizationId !== ctx.orgId ||
+          payer.availableUsd <= 0
+        )
+          throw new Error("Independent funding did not resolve");
+        providerCalls++;
+        const requestDigest = settlementDigest(await request.json());
+        const logicalOperationId = request.headers.get("Idempotency-Key") ?? "";
+        if (logicalOperationId === "operation:known-failure")
+          return Response.json(
+            { error: { message: "Controlled provider rejected request" } },
+            { status: 422 },
+          );
+        await settleReadOnlyApplicationInference({
+          actor: payer.actor,
+          logicalOperationId,
+          requestDigest,
+          actualCost: 1.25,
+        });
+        return Response.json({
+          choices: [{ message: { role: "assistant", content: "controlled model receipt" } }],
+        });
       }),
     );
     const executionContext = {
@@ -721,7 +754,7 @@ test.each(["trial", "pilot"])(
     try {
       const sdk = new ElizaCloudClient({ apiBaseUrl: server.url.href }).appInference(
         f.request.actor.appId,
-        { clientId, clientSecret: secret, developerApiKey: "eliza_controlled_developer" },
+        { clientId, clientSecret: secret, developerApiKey: developerKey },
       );
       const operation = {
         billingAccountId: f.request.actor.billingAccountId,
@@ -743,24 +776,24 @@ test.each(["trial", "pilot"])(
         reserved: "0.000000",
       });
       await expect(sdk.createChatCompletion(operation, body)).rejects.toMatchObject({
-        statusCode: 409,
-        errorBody: { code: "APP_INFERENCE_OPERATION_COMPLETE" },
+        statusCode: 422,
       });
-      expect(providerCalls).toBe(1);
+      expect(providerCalls).toBe(2);
       mode = "live";
       await expect(
         sdk.createChatCompletion({ ...operation, operationId: "operation:mode-denied" }, body),
       ).rejects.toMatchObject({
         statusCode: 403,
-        errorBody: { code: "APP_INFERENCE_ENVIRONMENT" },
       });
-      expect(providerCalls).toBe(1);
+      expect(providerCalls).toBe(2);
       mode = "test";
       const successful = { ...operation, operationId: "operation:succeeded" };
       expect(
         (await sdk.createChatCompletion(successful, body)).choices?.[0]?.message?.content,
       ).toBe("controlled model receipt");
-      expect(providerCalls).toBe(2);
+      expect(providerCalls).toBe(3);
+      await sdk.createChatCompletion(successful, body);
+      expect(providerCalls).toBe(4);
       expect(await balances(f.developer, f.scopeId)).toMatchObject({
         cash: "40.750000",
         available: kind === "pilot" ? "23.750000" : "3.750000",
@@ -771,8 +804,8 @@ test.each(["trial", "pilot"])(
       ]);
       await expect(
         sdk.createChatCompletion({ ...operation, operationId: "operation:revoked" }, body),
-      ).rejects.toMatchObject({ statusCode: 401, errorBody: { code: "APP_GRANT_REVOKED" } });
-      expect(providerCalls).toBe(2);
+      ).rejects.toMatchObject({ statusCode: 401 });
+      expect(providerCalls).toBe(4);
     } finally {
       server.stop(true);
     }

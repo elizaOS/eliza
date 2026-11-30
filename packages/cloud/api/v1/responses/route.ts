@@ -5,11 +5,12 @@ import { createPreflightResponse } from "@elizaos/cloud-shared/lib/middleware/co
 import { copyHttpTelemetryHeaders } from "@elizaos/cloud-shared/lib/observability/http-telemetry";
 import {
   nativeApplicationInferenceErrorResponse,
-  prepareNativeApplicationInference,
+  nativeApplicationInferenceScope,
 } from "@elizaos/cloud-shared/lib/services/native-application-inference";
 import { logger } from "@elizaos/cloud-shared/lib/utils/logger";
 import type { AppEnv } from "@elizaos/cloud-shared/types/cloud-worker-env";
 import { type Context, Hono } from "hono";
+import { serveGenerativeInference } from "../../src/lib/generative-route-auth";
 import { handleChatCompletionsPOST } from "../chat/completions/route";
 
 import {
@@ -53,6 +54,7 @@ function buildChatRequest(original: Request, body: ParsedResponsesRequest) {
 const RETRYABLE_GATEWAY_CODES = new Set([
   "inference_admission_unavailable",
   "billing_unavailable",
+  "service_unavailable",
   "rate_limit_unavailable",
 ]);
 
@@ -92,7 +94,10 @@ app.options("/", (c) =>
   createPreflightResponse(c.req.header("origin") ?? null, ["POST", "OPTIONS"]),
 );
 
-app.post("/", async (c) => {
+async function serveResponses(
+  c: Context<AppEnv>,
+  lifetime: { waitUntil(task: Promise<unknown>): void },
+) {
   try {
     let raw: unknown;
     try {
@@ -102,10 +107,9 @@ app.post("/", async (c) => {
     }
     const body = parseResponsesRequest(raw);
     const chatRequest = buildChatRequest(c.req.raw, body);
-    const native = await prepareNativeApplicationInference(c, chatRequest);
-    const chatResponse = await handleChatCompletionsPOST(native.request, {
-      appFundingActor: native.actor,
-      executionCtx: c.executionCtx,
+    const chatResponse = await handleChatCompletionsPOST(chatRequest, {
+      readOnlyScope: nativeApplicationInferenceScope(c),
+      executionCtx: lifetime,
       traceId: c.get("traceId"),
     });
 
@@ -152,7 +156,9 @@ app.post("/", async (c) => {
     }
     return response;
   }
-});
+}
+
+app.post("/", (c) => serveGenerativeInference(c, serveResponses));
 
 /** Deterministic compatibility transformations exposed for route contract tests. */
 export const __responsesRouteTestHooks = {

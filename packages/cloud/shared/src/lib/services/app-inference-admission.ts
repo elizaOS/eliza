@@ -8,10 +8,14 @@
  */
 
 import type { App } from "../../db/repositories/apps";
+import { appsRepository } from "../../db/repositories/apps";
 import { createCreditReservationSettler } from "../utils/credit-reservation";
 import { logger } from "../utils/logger";
-import { computeInferenceCharge, isAppMonetizationActive } from "./app-credit-math";
-import { appCreditsService } from "./app-credits";
+import {
+  type AppCreditReservationAccountingApp,
+  appCreditsService,
+  totalInferenceChargeForApp,
+} from "./app-credits";
 import { projectAppUsageForDebit } from "./app-usage-projections";
 import {
   type CreditReconciliationResult,
@@ -101,13 +105,31 @@ export function assertInferenceAppAffiliateSupported(
 
 const balanceRefreshes = new Map<string, Promise<void>>();
 
-function chargeForBaseCost(app: App, baseCostUsd: number): number {
-  return computeInferenceCharge(baseCostUsd, {
-    monetizationEnabled: isAppMonetizationActive(app),
-    platformOffsetAmount: app.platform_offset_amount,
-    purchaseSharePercentage: app.purchase_share_percentage,
-    inferenceMarkupPercentage: app.inference_markup_percentage,
-  }).totalCost;
+export async function readMonetizedInferenceApp(
+  appId: string,
+): Promise<AppCreditReservationAccountingApp | undefined> {
+  const app = await appsRepository.findByIdForWrite(appId);
+  if (!app?.monetization_enabled) return;
+  const {
+    id,
+    name,
+    created_by_user_id,
+    monetization_enabled,
+    review_status,
+    platform_offset_amount,
+    purchase_share_percentage,
+    inference_markup_percentage,
+  } = app;
+  return {
+    id,
+    name,
+    created_by_user_id,
+    monetization_enabled,
+    review_status,
+    platform_offset_amount,
+    purchase_share_percentage,
+    inference_markup_percentage,
+  };
 }
 
 function refreshBalanceHintAfterSettlement(organizationId: string): Promise<void> {
@@ -169,7 +191,7 @@ export async function admitAppInferenceCacheOnly(
   assertInferenceAppAffiliateSupported(params.appId, params.affiliateCode);
 
   const reservedBaseCostUsd = Math.max(params.estimatedBaseCostUsd, MIN_RESERVATION);
-  const estimatedTotalCostUsd = chargeForBaseCost(params.app, reservedBaseCostUsd);
+  const estimatedTotalCostUsd = totalInferenceChargeForApp(params.app, reservedBaseCostUsd);
   const balanceHint = params.admissionSnapshot
     ? params.admissionSnapshot.balance
     : await getGateBalanceHint(params.organizationId, {
@@ -278,7 +300,7 @@ export async function admitAppInferenceCacheOnly(
         await invalidateOrgBalanceHint(params.organizationId);
         return {
           reservedAmount: 0,
-          actualCost: chargeForBaseCost(params.app, actualBaseCostUsd),
+          actualCost: totalInferenceChargeForApp(params.app, actualBaseCostUsd),
           settlementTransactionIds: [],
           adjustmentType: "uncollected_overage",
         };
@@ -310,7 +332,8 @@ export async function admitAppInferenceCacheOnly(
       }
       const reconciliation = await settle(firstActualBaseCostUsd ?? 0);
       const actualTotalCostUsd =
-        reconciliation?.actualCost ?? chargeForBaseCost(params.app, firstActualBaseCostUsd ?? 0);
+        reconciliation?.actualCost ??
+        totalInferenceChargeForApp(params.app, firstActualBaseCostUsd ?? 0);
       const amounts = inferenceSettlementAmounts(
         inferenceLease,
         actualTotalCostUsd,

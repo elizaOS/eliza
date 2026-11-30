@@ -8,12 +8,7 @@
  * This route lets them use elizaOS Cloud credits/auth without a custom proxy.
  */
 
-import { requireUserOrApiKeyWithOrg } from "@elizaos/cloud-shared/auth";
-import { getErrorStatusCode } from "@elizaos/cloud-shared/lib/api/errors";
-import {
-  enforceOrgRateLimit,
-  OrgRateLimitCacheNotReadyError,
-} from "@elizaos/cloud-shared/lib/middleware/rate-limit";
+import { ApiError } from "@elizaos/cloud-shared/lib/api/cloud-worker-errors";
 import {
   bindGatewayHandoffTelemetry,
   type GatewayHandoffTelemetry,
@@ -23,7 +18,6 @@ import {
   withGatewayPreforwardTelemetry,
 } from "@elizaos/cloud-shared/lib/observability/http-telemetry";
 import {
-  calculateCost,
   estimateTokens,
   getProviderFromModel,
   getSafeModelParams,
@@ -37,9 +31,9 @@ import {
   canonicalizeCerebrasModelId,
   getLanguageModel,
   isProviderConfigurationError,
+  type PooledLanguageModelCredential,
   resolveAiProviderSource,
 } from "@elizaos/cloud-shared/lib/providers/language-model";
-import { getRequestIdempotencyKey } from "@elizaos/cloud-shared/lib/runtime/request-context";
 import {
   billUsage,
   estimateInputTokens,
@@ -50,34 +44,26 @@ import {
   type RecordSettledInferenceBillingInput,
   recordSettledInferenceBilling,
 } from "@elizaos/cloud-shared/lib/services/ai-billing-settled";
-import { AiPricingCacheUnavailableError } from "@elizaos/cloud-shared/lib/services/ai-pricing/cache";
 import type { PricingBillingSource } from "@elizaos/cloud-shared/lib/services/ai-pricing-definitions";
-import { appCreditsService } from "@elizaos/cloud-shared/lib/services/app-credits";
+import { InferenceAppAffiliateUnsupportedError } from "@elizaos/cloud-shared/lib/services/app-inference-admission";
 import {
-  admitAppInferenceCacheOnly,
-  assertInferenceAppAffiliateSupported,
-  InferenceAppAffiliateUnsupportedError,
-} from "@elizaos/cloud-shared/lib/services/app-inference-admission";
-import { appsService } from "@elizaos/cloud-shared/lib/services/apps";
-import type {
-  CreditReconciliationResult,
-  CreditReservation,
+  BillingHoldActiveError,
+  type CreditReconciliationResult,
+  type CreditReservation,
 } from "@elizaos/cloud-shared/lib/services/credits";
-import { deferredCredentialAdmissionGuard } from "@elizaos/cloud-shared/lib/services/deferred-credential-admission-guard";
-import { inferenceRateLimitConfig } from "@elizaos/cloud-shared/lib/services/inference-admission-snapshot";
-import type { InferenceAdmissionSnapshot } from "@elizaos/cloud-shared/lib/services/inference-auth-cache";
-import { resolveInferenceAuthContext } from "@elizaos/cloud-shared/lib/services/inference-auth-context";
 import { InferenceBillingUnavailableError } from "@elizaos/cloud-shared/lib/services/inference-billing-fast-path";
-import type { InferenceCredentialCheck } from "@elizaos/cloud-shared/lib/services/inference-credential-revocation";
 import {
   isKnownPreDispatchProviderConfigurationError,
   isKnownUnacceptedProviderError,
 } from "@elizaos/cloud-shared/lib/services/inference-provider-outcome";
 import {
-  admitOrganizationInference,
+  AllowanceExhaustedError,
   InferenceAdmissionUnavailableError,
 } from "@elizaos/cloud-shared/lib/services/organization-inference-admission";
-import { createCreditReservationSettler } from "@elizaos/cloud-shared/lib/utils/credit-reservation";
+import {
+  admitReadonlyInference,
+  readOnlyInference,
+} from "@elizaos/cloud-shared/lib/services/readonly-inference";
 import { decodeRequestJson } from "@elizaos/cloud-shared/lib/utils/json-parsing";
 import { logger } from "@elizaos/cloud-shared/lib/utils/logger";
 import { getRouteTimeoutMs } from "@elizaos/cloud-shared/lib/utils/request-timeout";
@@ -102,8 +88,8 @@ import {
 } from "ai";
 import { Hono } from "hono";
 import {
-  resolveInferenceAuthStandingDenial,
   resolveInferenceCredentialAdmissionDenial,
+  serveGenerativeInference,
 } from "../../src/lib/generative-route-auth";
 import {
   type FinishedStepUsageSource,
@@ -547,7 +533,10 @@ async function recordMessagesBillingLedgerRow(
 
 const app = new Hono<AppEnv>();
 
-app.post("/", async (c) => {
+async function serveMessages(
+  c: AppContext,
+  executionCtx: { waitUntil(task: Promise<unknown>): void },
+) {
   const startTime = Date.now();
   const telemetryStartedAt = performance.now();
   const traceId = c.get("traceId") ?? resolveElizaTraceId(c.req.raw.headers);
@@ -557,18 +546,6 @@ app.post("/", async (c) => {
       ? withGatewayPreforwardTelemetry(response, traceId, preforwardTiming)
       : response;
   const routeTimeoutMs = getRouteTimeoutMs(ROUTE_MAX_DURATION);
-  // Workers ExecutionContext retains post-response accounting. Hono throws
-  // outside a Worker, where local tools keep their synchronous compatibility.
-  let executionCtx: { waitUntil(promise: Promise<unknown>): void } | undefined;
-  try {
-    const candidate = c.executionCtx;
-    executionCtx =
-      typeof candidate?.waitUntil === "function" ? candidate : undefined;
-  } catch {
-    // error-policy:J4 local Hono hosts have no Workers execution context and
-    // keep the synchronous primary admission.
-    executionCtx = undefined;
-  }
   const decodedBody = await decodeRequestJson(c.req);
   const body = decodedBody.ok ? decodedBody.value : undefined;
   const request =
@@ -576,7 +553,12 @@ app.post("/", async (c) => {
       ? (body as AnthropicMessagesRequest)
       : undefined;
   const requestIsValid = Boolean(
-    request?.model && request.max_tokens != null && request.messages?.length,
+    typeof request?.model === "string" &&
+      request.model.trim().length > 0 &&
+      Number.isSafeInteger(request.max_tokens) &&
+      request.max_tokens > 0 &&
+      Array.isArray(request.messages) &&
+      request.messages.length > 0,
   );
   const invalidRequestResponse =
     !decodedBody.ok || !request
@@ -589,385 +571,78 @@ app.post("/", async (c) => {
           )
         : undefined;
 
-  let settleReservation:
-    | ((actualCost: number) => Promise<CreditReconciliationResult | null>)
-    | null = null;
-  let settleUnknownReservation:
-    | (() => Promise<CreditReconciliationResult | null>)
-    | null = null;
-  let markProviderDispatched: (() => Promise<void>) | undefined;
-  let billingReservation: CreditReservation | undefined;
-
-  let user: { id: string; organization_id: string };
-  let apiKey: { id: string } | null = null;
-  // Collapse auth + org + suspension into one cache decision for API-key and
-  // Steward-session inference. Cold Workers schedule authoritative hydration
-  // and return a retryable response; wallet proofs stay on the non-Worker path
-  // because their timestamped signatures are not reusable cache identities.
-  let admissionSnapshot: InferenceAdmissionSnapshot | undefined;
-  let apiKeyRateLimit: number | undefined;
-  let admissionCredential: InferenceCredentialCheck | undefined;
-  let guardOrganizationId: string | undefined;
   try {
-    await using credentialGuard = deferredCredentialAdmissionGuard({
-      organizationId: () => guardOrganizationId,
-      credential: () => admissionCredential,
-    });
-    try {
-      const resolution = await resolveInferenceAuthContext(c.req.raw, {
-        executionCtx,
-        traceId,
-        deferStrongCredentialCheck: Boolean(executionCtx) && requestIsValid,
-      });
-      if (resolution.kind === "suspended") {
-        const denial = resolveInferenceAuthStandingDenial(resolution, {
-          route: "messages",
-          traceId,
-        });
-        return anthropicError(denial.type, denial.message, denial.status);
-      }
-      if (resolution.kind === "rejected") {
-        const denial = resolveInferenceAuthStandingDenial(resolution, {
-          route: "messages",
-          traceId,
-        });
-        return anthropicError(
-          denial.type,
-          denial.message,
-          denial.status,
-          denial.retryAfterSeconds
-            ? { "Retry-After": String(denial.retryAfterSeconds) }
-            : undefined,
-        );
-      }
-      if (resolution.kind === "authorized") {
-        user = {
-          id: resolution.ctx.userId,
-          organization_id: resolution.ctx.orgId,
-        };
-        guardOrganizationId = user.organization_id;
-        apiKey = resolution.ctx.apiKeyId
-          ? { id: resolution.ctx.apiKeyId }
-          : null;
-        admissionSnapshot = resolution.ctx.admission;
-        apiKeyRateLimit =
-          "apiKeyRateLimit" in resolution.ctx
-            ? resolution.ctx.apiKeyRateLimit
-            : undefined;
-        admissionCredential = resolution.credential;
-      } else {
-        if (executionCtx) {
-          return anthropicError(
-            "authentication_error",
-            "Authentication required.",
-            401,
-          );
-        }
-        const auth = await requireUserOrApiKeyWithOrg(c);
-        user = { id: auth.id, organization_id: auth.organization_id };
-        // Workers auth shim does not surface the apiKey row; attribution by
-        // apiKey id requires a separate lookup.
-        apiKey = await getRequestApiKeyId(c);
-      }
-    } catch (error) {
-      // error-policy:J1 resolver infrastructure and typed auth failures retain
-      // their status; an unexpected failure is an Anthropic-shaped 500, never a
-      // fabricated authentication rejection.
-      const status = getErrorStatusCode(error);
-      if (status === 401 || status === 403 || status === 503) {
-        const denial = resolveInferenceAuthStandingDenial(
-          { kind: "rejected", status },
-          { route: "messages", traceId },
-        );
-        return anthropicError(
-          denial.type,
-          denial.message,
-          denial.status,
-          denial.retryAfterSeconds
-            ? { "Retry-After": String(denial.retryAfterSeconds) }
-            : undefined,
-        );
-      }
-      logger.error("[Messages] inference auth resolver failed", {
-        traceId,
-        status,
-        errorName: error instanceof Error ? error.name : "NonErrorThrown",
-      });
-      return anthropicError(
-        "api_error",
-        "Authorization could not be completed.",
-        status >= 400 && status <= 599 ? status : 500,
-      );
-    }
-    if (!requestIsValid || !request) return invalidRequestResponse!;
-    const tAuth = performance.now();
-
-    let orgRateLimited: Response | null;
-    try {
-      orgRateLimited = await enforceOrgRateLimit(
-        user.organization_id,
-        "completions",
-        {
-          cacheOnly: Boolean(executionCtx),
-          executionCtx,
-          config: inferenceRateLimitConfig(admissionSnapshot, "completions"),
-          admissionSnapshot,
-          apiKeyId: apiKey?.id,
-          apiKeyRateLimit,
-          userId: user.id,
-        },
-      );
-    } catch (error) {
-      // error-policy:J1 preserve the Anthropic error envelope for a policy
-      // the limiter could not prove.
-      if (error instanceof OrgRateLimitCacheNotReadyError) {
-        return anthropicError(
-          "api_error",
-          "Rate-limit authorization is unavailable. Retry shortly.",
-          503,
-          { "Retry-After": "1" },
-        );
-      }
-      throw error;
-    }
-    if (orgRateLimited) {
-      const headers = new Headers(orgRateLimited.headers);
-      headers.delete("Content-Type");
-      headers.delete("Content-Length");
-      if (orgRateLimited.status === 429) {
-        return anthropicError(
-          "rate_limit_error",
-          "Organization rate limit exceeded.",
-          429,
-          headers,
-        );
-      }
-      return anthropicError(
-        "api_error",
-        "Rate-limit authorization is unavailable. Retry shortly.",
-        503,
-        headers,
-      );
-    }
-
-    const requestedAppId = c.req.header("X-App-Id");
-    let appId: string | null = null;
-    let useAppCredits = false;
-    let monetizedApp: NonNullable<
-      Awaited<ReturnType<typeof appsService.getById>>
-    > | null = null;
-    if (requestedAppId) {
-      monetizedApp =
-        (await appsService.getAuthorizedMonetizedAppForUser(
-          requestedAppId,
-          user,
-          { executionCtx },
-        )) ?? null;
-      appId = monetizedApp?.id ?? null;
-      useAppCredits = Boolean(monetizedApp?.monetization_enabled);
-    }
-
+    if (!request || !requestIsValid) return invalidRequestResponse!;
     const model = normalizeModelId(request.model);
     const provider = getProviderFromModel(model);
-    const normalizedModel = normalizeModelName(model);
-    const systemPrompt = normalizeSystemPrompt(request.system);
-
-    // Chat content is not moderated, synchronously or in the background.
-    // Account standing is part of the cached auth decision above.
-
-    const estimateMessages: Array<{ content: string | undefined }> = [];
-    if (systemPrompt) {
-      estimateMessages.push({ content: systemPrompt });
-    }
-    for (const message of request.messages) {
-      estimateMessages.push({ content: getMessageContentForEstimate(message) });
-    }
-
-    const estimatedInputTokens = estimateInputTokens(estimateMessages);
-    // Reserve against the same caller-authored ceiling enforced at the provider
-    // boundary. Reasoning configuration never silently increases generation or
-    // spend authority.
-    const reservationCotBudget = resolveAnthropicThinkingBudgetTokens(
-      model,
-      process.env,
-    );
-    const estimatedOutputTokens =
-      messagesEffectiveMaxTokens(
-        request.max_tokens,
-        reservationCotBudget,
-        model,
-      ) ?? request.max_tokens;
+    const platformSource = resolveAiProviderSource(model) ?? "bitrouter";
     const affiliateCode = c.req.header("X-Affiliate-Code") ?? null;
-    const billingSource: PricingBillingSource =
-      resolveAiProviderSource(model) ?? "bitrouter";
-    // One server-generated identity spans admission, settlement, affiliate
-    // earnings, and audit records. A client-controlled retry key is intentionally
-    // kept separate because two delivered requests must produce two charges.
-    const requestId = crypto.randomUUID();
-    const tBeforeReserve = performance.now();
-
-    if (useAppCredits && appId && monetizedApp) {
-      // #10423: prefer the request-stable key (Idempotency-Key/X-Request-Id via
-      // the bootstrap ALS) so a client retry of the SAME request dedupes the
-      // creator-earnings legs; a fresh uuid per invocation would never match.
-      const idempotencyKey = getRequestIdempotencyKey() ?? crypto.randomUUID();
-
-      try {
-        assertInferenceAppAffiliateSupported(appId, affiliateCode);
-        const { totalCost } = await calculateCost(
-          normalizedModel,
-          provider,
-          estimatedInputTokens,
-          estimatedOutputTokens,
-          billingSource,
-          executionCtx ? { cacheOnly: true, executionCtx } : undefined,
-        );
-        const metadata = {
-          model,
-          provider,
-          billingSource,
-          estimatedInputTokens,
-          estimatedOutputTokens,
-          streaming: Boolean(request.stream),
-        };
-        if (executionCtx) {
-          const admission = await admitAppInferenceCacheOnly({
-            appId,
-            app: monetizedApp,
-            userId: user.id,
-            organizationId: user.organization_id,
-            estimatedBaseCostUsd: totalCost,
-            description: `Messages API: ${model}`,
-            idempotencyKey,
-            metadata,
-            requestId,
-            model,
-            provider,
-            billingSource,
-            affiliateCode,
-            executionCtx,
-            admissionSnapshot,
-            credential: credentialGuard.credentialForAdmission(),
-            atomicProviderBoundary: true,
-          });
-          settleReservation = admission.settle;
-          settleUnknownReservation = admission.settleUnknown;
-          markProviderDispatched = admission.markProviderDispatched;
-        } else {
-          const reservation = await appCreditsService.reserveInferenceCredits({
-            appId,
-            userId: user.id,
-            estimatedBaseCost: totalCost,
-            description: `Messages API: ${model}`,
-            idempotencyKey,
-            metadata,
-            app: monetizedApp,
-          });
-          const settle = createCreditReservationSettler(reservation);
-          settleReservation = settle;
-          settleUnknownReservation = () => settle(reservation.reservedAmount);
-        }
-      } catch (error) {
-        // error-policy:J1 admission failures become terminal Anthropic responses
-        // before any provider dispatch.
-        const denial = resolveInferenceCredentialAdmissionDenial(error, {
-          route: "messages",
-          traceId,
-        });
-        if (denial) {
-          return anthropicError(denial.type, denial.message, denial.status);
-        }
-        if (error instanceof InferenceAppAffiliateUnsupportedError) {
-          return anthropicError(
-            "invalid_request_error",
-            "App monetization and affiliate attribution cannot be combined.",
-            400,
-          );
-        }
-        if (error instanceof InsufficientCreditsError) {
-          return anthropicError(
-            "billing_error",
-            `Insufficient cloud credits. Required: $${error.required.toFixed(4)}`,
-            402,
-          );
-        }
-        if (
-          error instanceof InferenceAdmissionUnavailableError ||
-          error instanceof InferenceBillingUnavailableError ||
-          error instanceof AiPricingCacheUnavailableError
-        ) {
-          return anthropicError(
-            "api_error",
-            "Billing authorization is unavailable. Retry shortly.",
-            503,
-          );
-        }
-
-        throw error;
-      }
-    } else {
-      try {
-        const admission = await admitOrganizationInference({
-          context: {
-            organizationId: user.organization_id,
-            userId: user.id,
-            apiKeyId: apiKey?.id,
-            model,
-            provider,
-            billingSource,
-            affiliateCode,
-            requestId,
-          },
-          estimatedInputTokens,
-          estimatedOutputTokens,
-          apiKeyId: apiKey?.id,
-          affiliateCode,
-          executionCtx,
-          admissionSnapshot,
-          credential: credentialGuard.credentialForAdmission(),
-          atomicProviderBoundary: Boolean(executionCtx),
-        });
-        settleReservation = admission.settle;
-        settleUnknownReservation = admission.settleUnknown;
-        markProviderDispatched = admission.markProviderDispatched;
-        billingReservation = admission.reservation;
-      } catch (error) {
-        // error-policy:J1 admission failures become terminal Anthropic responses
-        // before any provider dispatch.
-        const denial = resolveInferenceCredentialAdmissionDenial(error, {
-          route: "messages",
-          traceId,
-        });
-        if (denial) {
-          return anthropicError(denial.type, denial.message, denial.status);
-        }
-        if (error instanceof InsufficientCreditsError) {
-          return anthropicError(
-            "billing_error",
-            `Insufficient credits. Required: $${error.required.toFixed(4)}`,
-            402,
-          );
-        }
-        if (
-          error instanceof InferenceAdmissionUnavailableError ||
-          error instanceof InferenceBillingUnavailableError
-        ) {
-          return anthropicError(
-            "api_error",
-            "Billing authorization is unavailable. Retry shortly.",
-            503,
-          );
-        }
-
-        throw error;
-      }
-    }
-
-    if (!settleReservation || !settleUnknownReservation) {
-      throw new Error(
-        "[Messages API] inference admission did not return terminal settlers",
+    const access = await readOnlyInference(
+      c.req.raw,
+      {
+        service: "chat",
+        requestedModel: model,
+        priceModel: normalizeModelName(model),
+        provider,
+        billingSource: platformSource,
+        appId: c.req.header("X-App-Id"),
+        affiliateCode: affiliateCode ?? undefined,
+      },
+      executionCtx,
+    );
+    if (access.kind === "denied") {
+      const type =
+        access.status === 401
+          ? "authentication_error"
+          : access.status === 403
+            ? "permission_error"
+            : access.status === 402
+              ? "billing_error"
+              : "api_error";
+      return anthropicError(
+        type,
+        access.message,
+        access.status,
+        access.status === 503 ? { "Retry-After": "1" } : undefined,
       );
     }
+    const billingSource = access.pooledCredential ? "gateway" : platformSource;
+    const billingAffiliateCode =
+      access.pooledCredential && !access.app ? null : affiliateCode;
+    const tAuth = performance.now();
+    const { ctx } = access;
+    const user = { id: ctx.userId, organization_id: ctx.orgId };
+    const apiKey = ctx.apiKeyId ? { id: ctx.apiKeyId } : null;
+    const systemPrompt = normalizeSystemPrompt(request.system);
+    const estimateMessages = request.messages.map((message) => ({
+      content: getMessageContentForEstimate(message),
+    }));
+    if (systemPrompt) estimateMessages.unshift({ content: systemPrompt });
+    const estimatedInputTokens = estimateInputTokens(estimateMessages);
+    const requestId = crypto.randomUUID();
+    const tBeforeReserve = performance.now();
+    const admission = admitReadonlyInference(access, {
+      context: {
+        organizationId: ctx.orgId,
+        userId: ctx.userId,
+        apiKeyId: ctx.apiKeyId,
+        model,
+        provider,
+        billingSource,
+        affiliateCode,
+        requestId,
+      },
+      estimatedInputTokens,
+      estimatedOutputTokens: request.max_tokens,
+      apiKeyId: ctx.apiKeyId,
+      affiliateCode,
+    });
+    const {
+      settle: settleReservation,
+      settleUnknown: settleUnknownReservation,
+      markProviderDispatched,
+      reservation: billingReservation,
+    } = admission;
     const tAfterReserve = performance.now();
 
     // The outer AI SDK invocation is the last gateway-controlled boundary.
@@ -1023,7 +698,7 @@ app.post("/", async (c) => {
             request,
             user,
             apiKey,
-            affiliateCode,
+            billingAffiliateCode,
             startTime,
             estimatedInputTokens,
             safeParams,
@@ -1039,6 +714,7 @@ app.post("/", async (c) => {
             executionCtx,
             gatewayHandoffTelemetry,
             markProviderDispatched,
+            access.pooledCredential,
           )
         : await handleNonStream(
             model,
@@ -1047,7 +723,7 @@ app.post("/", async (c) => {
             request,
             user,
             apiKey,
-            affiliateCode,
+            billingAffiliateCode,
             startTime,
             safeParams,
             tools,
@@ -1062,6 +738,7 @@ app.post("/", async (c) => {
             executionCtx,
             gatewayHandoffTelemetry,
             markProviderDispatched,
+            access.pooledCredential,
           );
       if (!preforwardTiming) {
         throw new Error(
@@ -1148,36 +825,47 @@ app.post("/", async (c) => {
       );
     }
   } catch (error) {
+    if (error instanceof ApiError) {
+      const type =
+        error.status === 401
+          ? "authentication_error"
+          : error.status === 403
+            ? "permission_error"
+            : error.status === 402
+              ? "billing_error"
+              : error.status === 429
+                ? "rate_limit_error"
+                : "api_error";
+      return anthropicError(type, error.message, error.status);
+    }
+    if (
+      error instanceof BillingHoldActiveError ||
+      error instanceof AllowanceExhaustedError
+    )
+      return anthropicError("billing_error", error.message, 402);
+    if (error instanceof InsufficientCreditsError)
+      return anthropicError(
+        "billing_error",
+        "Insufficient cloud credits.",
+        402,
+      );
+    if (error instanceof InferenceAppAffiliateUnsupportedError)
+      return anthropicError(
+        "invalid_request_error",
+        "App monetization and affiliate attribution cannot be combined.",
+        400,
+      );
     const denial = resolveInferenceCredentialAdmissionDenial(error, {
       route: "messages",
       traceId,
     });
-    if (denial) {
+    if (denial)
       return anthropicError(denial.type, denial.message, denial.status);
-    }
     throw error;
   }
-});
-
-/**
- * Workers auth shim doesn't expose the validated apiKey row; repeat the
- * lookup so usage attribution stays in parity with the Next-era handler.
- */
-async function getRequestApiKeyId(
-  c: AppContext,
-): Promise<{ id: string } | null> {
-  const apiKeyHeader = c.req.header("X-API-Key") || c.req.header("x-api-key");
-  const auth = c.req.header("authorization");
-  const bearer = auth?.startsWith("Bearer ") ? auth.slice(7).trim() : null;
-  const elizaBearer = bearer?.startsWith("eliza_") ? bearer : null;
-  const apiKey = apiKeyHeader || elizaBearer;
-  if (!apiKey) return null;
-  const { apiKeysService } = await import(
-    "@elizaos/cloud-shared/lib/services/api-keys"
-  );
-  const validated = await apiKeysService.validateApiKey(apiKey);
-  return validated ? { id: validated.id } : null;
 }
+
+app.post("/", (c) => serveGenerativeInference(c, serveMessages));
 
 async function handleNonStream(
   model: string,
@@ -1211,6 +899,7 @@ async function handleNonStream(
   executionCtx: { waitUntil(promise: Promise<unknown>): void } | undefined,
   gatewayHandoffTelemetry?: GatewayHandoffTelemetry,
   markProviderDispatched?: () => Promise<void>,
+  pooledCredential?: PooledLanguageModelCredential,
 ) {
   const provider = getProviderFromModel(model);
   let providerInvocationStarted = false;
@@ -1227,7 +916,7 @@ async function handleNonStream(
   );
 
   try {
-    const languageModel = getLanguageModel(model);
+    const languageModel = getLanguageModel(model, pooledCredential);
     const invokeGenerateText = bindGatewayHandoffTelemetry(
       gatewayHandoffTelemetry,
       (options: Parameters<typeof generateText>[0]) => generateText(options),
@@ -1371,16 +1060,14 @@ async function handleNonStream(
       },
     });
   } catch (error) {
-    const settlement =
-      !providerInvocationStarted ||
-      isKnownPreDispatchProviderConfigurationError(error) ||
-      isKnownUnacceptedProviderError(error)
-        ? settleReservation(0)
-        : // A transport failure, timeout, or provider 5xx after dispatch does
-          // not prove that the provider performed no work.
-          settleUnknownReservation();
     await settleOffResponsePath(executionCtx, async () => {
-      await settlement;
+      if (
+        !providerInvocationStarted ||
+        isKnownPreDispatchProviderConfigurationError(error) ||
+        isKnownUnacceptedProviderError(error)
+      )
+        await settleReservation(0);
+      else await settleUnknownReservation();
     });
     throw error;
   }
@@ -1563,31 +1250,22 @@ async function handleStream(
   executionCtx?: { waitUntil(promise: Promise<unknown>): void },
   gatewayHandoffTelemetry?: GatewayHandoffTelemetry,
   markProviderDispatched?: () => Promise<void>,
+  pooledCredential?: PooledLanguageModelCredential,
 ) {
   const provider = getProviderFromModel(model);
   const messageId = `msg_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
   let deliveredText = "";
   let providerOutputObserved = false;
-  let streamingSettlementPromise: Promise<CreditReconciliationResult | null> | null =
-    null;
-
-  // Single-flights the terminal settlement across onFinish/onAbort/onError and
-  // the stream-catch backstop. The settler itself is first-call-wins
-  // idempotent, but the abort path bills usage + records analytics BEFORE
-  // settling, so racing paths must share one settlement promise or an abort
-  // could be billed/recorded twice. Mirrors /v1/chat/completions (#11472).
-  const settleStreamingOnce = (
-    factory: () => Promise<CreditReconciliationResult | null>,
-  ): Promise<CreditReconciliationResult | null> => {
-    if (!streamingSettlementPromise) {
-      // Cache unconditionally — never reset on rejection. A racing settle path
-      // must not re-run a failed settlement (it would re-bill/re-record the
-      // abort). The inner reservation settler is first-call-wins idempotent and
-      // retries its reconcile legs safely, so the awaiting caller still sees the
-      // failure without a reset. Mirrors /v1/chat/completions (#11512).
-      streamingSettlementPromise = factory();
-    }
-    return streamingSettlementPromise;
+  type Settlement = () => Promise<CreditReconciliationResult | null>;
+  let terminal: Settlement | undefined;
+  let collected: ReturnType<Settlement> | undefined;
+  const settleStreamingOnce = (factory: Settlement) => {
+    terminal ??= factory;
+    const first = terminal;
+    return () => {
+      collected ??= first();
+      return collected;
+    };
   };
 
   const refundStreamingReservationOnce = () =>
@@ -1632,7 +1310,7 @@ async function handleStream(
     model,
   );
 
-  const languageModel = getLanguageModel(model);
+  const languageModel = getLanguageModel(model, pooledCredential);
   const invokeStreamText = bindGatewayHandoffTelemetry(
     gatewayHandoffTelemetry,
     (options: Parameters<typeof streamText>[0]) => streamText(options),
@@ -1649,18 +1327,6 @@ async function handleStream(
     ...(tools ? { tools } : {}),
     ...(toolChoice ? { toolChoice } : {}),
     ...cotOptions,
-    // Parity with chat/completions (#15412 / #8759): the settlement chain below
-    // (billUsage → settleReservation → analytics) is serial cross-provider DB
-    // round-trips, and the AI SDK awaits onFinish before it ends fullStream —
-    // so awaiting the chain inline held the final SSE frames (message_delta +
-    // message_stop) hostage for the full write latency (~8s measured on the
-    // completions route, #15414 here). Nothing the client receives depends on
-    // these writes (the terminal usage frame is built from the stream's own
-    // finish part), so defer them via waitUntil. settleStreamingOnce is still
-    // invoked synchronously — the settlement promise is cached before onFinish
-    // returns, so the idempotent first-call-wins guarantee against a racing
-    // onAbort/onError is unchanged — and without an executionCtx (tests,
-    // non-Worker callers) the chain is awaited inline exactly as before.
     onFinish: async ({ text, totalUsage }) => {
       const settlement = settleStreamingOnce(async () => {
         // A finished stream whose provider reported NO usage cannot prove its
@@ -1728,7 +1394,7 @@ async function handleStream(
         }
       });
       await settleOffResponsePath(executionCtx, async () => {
-        await settlement;
+        await settlement();
       });
     },
     // A client abort mid-stream must NOT release the whole hold: the upstream
@@ -1738,7 +1404,7 @@ async function handleStream(
     onAbort: async ({ steps }) => {
       const settlement = settleStreamingAbortOnce(steps);
       await settleOffResponsePath(executionCtx, async () => {
-        await settlement;
+        await settlement();
       });
       logger.info("[Messages API] Stream aborted before completion", {
         model,
@@ -1752,7 +1418,7 @@ async function handleStream(
     onError: async ({ error }: { error: unknown }) => {
       const settlement = settleStreamingProviderFailureOnce(error);
       await settleOffResponsePath(executionCtx, async () => {
-        await settlement;
+        await settlement();
       });
       logger.error(
         "[Messages API] Stream provider error — reservation settled",
@@ -2011,7 +1677,7 @@ async function handleStream(
           ? settleStreamingAbortOnce([])
           : settleStreamingProviderFailureOnce(error);
         await settleOffResponsePath(executionCtx, async () => {
-          await settlement;
+          await settlement();
         });
         const message = error instanceof Error ? error.message : String(error);
         // Same provider-configuration redaction as the non-streaming path: a

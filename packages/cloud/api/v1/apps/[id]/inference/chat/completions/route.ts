@@ -1,8 +1,17 @@
 /** Routes delegated app-customer chat through Cloud inference with independent developer funding authority. */
 
-import { requireAppActor } from "@elizaos/cloud-shared/lib/auth/app-delegation-auth";
+import {
+  ApiError,
+  failureResponse,
+} from "@elizaos/cloud-shared/lib/api/cloud-worker-errors";
+import { requireRegisteredAppDelegate } from "@elizaos/cloud-shared/lib/auth/app-delegation-auth";
 import { AppDelegationError } from "@elizaos/cloud-shared/lib/services/app-delegation";
-import { appInferenceErrorResponse } from "@elizaos/cloud-shared/lib/services/app-subscription-inference-admission";
+import {
+  appInferenceErrorResponse,
+  applicationInferenceScope,
+  readOnlyApplicationAuthority,
+} from "@elizaos/cloud-shared/lib/services/app-subscription-inference-admission";
+import { settlementDigest } from "@elizaos/cloud-shared/lib/services/settlement-digest";
 import { logger } from "@elizaos/cloud-shared/lib/utils/logger";
 import type { AppEnv } from "@elizaos/cloud-shared/types/cloud-worker-env";
 import { Hono } from "hono";
@@ -59,18 +68,6 @@ export function createAppInferenceRoute(
           },
           503,
         );
-      const actor = await requireAppActor(c, input.appId, "inference");
-      if (!actor.clientId || actor.billingEnvironment !== executionEnvironment)
-        return c.json(
-          {
-            error: {
-              code: "APP_INFERENCE_ENVIRONMENT",
-              message:
-                "Registered app client is not authorized for this inference execution environment",
-            },
-          },
-          403,
-        );
       const headers = new Headers(c.req.raw.headers);
       headers.set("Authorization", input.developerAuthorization);
       for (const header of [
@@ -82,31 +79,48 @@ export function createAppInferenceRoute(
         headers.delete(header);
       const developerRequest = new Request(c.req.raw, { headers });
       return await handleChat(developerRequest, {
-        appFundingActor: {
-          appId: input.appId,
-          billingAccountId: input.billingAccountId,
-          productFamilyKey: input.productFamilyKey,
-          environment: executionEnvironment,
-          actorUserId: actor.userId,
-          revalidate: async () => {
-            const current = await requireAppActor(c, input.appId, "inference");
-            if (
-              current.clientId !== actor.clientId ||
-              current.userId !== actor.userId ||
-              current.billingEnvironment !== executionEnvironment
-            )
+        readOnlyScope: applicationInferenceScope({
+          id: settlementDigest([
+            "delegated",
+            executionEnvironment,
+            input.appId,
+            input.billingAccountId,
+            input.productFamilyKey,
+            c.req.header("Authorization"),
+            c.req.header("X-App-Delegation"),
+            input.developerAuthorization,
+          ]),
+          authorize: async () => {
+            const actor = await requireRegisteredAppDelegate(
+              c,
+              input.appId,
+              "inference",
+            );
+            if (actor.registration.billingEnvironment !== executionEnvironment)
               throw new AppDelegationError(
                 403,
                 "APP_SCOPE_DENIED",
-                "App delegation changed before inference dispatch",
+                "Application client belongs to a different execution environment",
               );
+            return readOnlyApplicationAuthority(
+              new Request(c.req.url, { headers }),
+              {
+                appId: input.appId,
+                billingAccountId: input.billingAccountId,
+                productFamilyKey: input.productFamilyKey,
+                environment: executionEnvironment,
+                actorUserId: actor.user.id,
+              },
+              actor.expiresAt.getTime(),
+            );
           },
-        },
+        }),
         traceId: c.get("requestId"),
         executionCtx: c.executionCtx,
       });
     } catch (error) {
       // error-policy:J1 Translate credential and funding failures; never expose infrastructure queries or secrets.
+      if (error instanceof ApiError) return failureResponse(c, error);
       if (error instanceof AppDelegationError)
         return c.json(
           { error: { code: error.code, message: error.message } },

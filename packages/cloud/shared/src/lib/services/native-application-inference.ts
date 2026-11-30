@@ -14,6 +14,8 @@ import { readStewardSessionToken, requireUserOrApiKey } from "../auth/workers-ho
 import {
   type AppInferenceDelegatedActor,
   appInferenceErrorResponse,
+  applicationInferenceScope,
+  readOnlyApplicationAuthority,
 } from "./app-subscription-inference-admission";
 import {
   assertInferenceCredentialActive,
@@ -35,13 +37,9 @@ function activeKey(key: ApiKey | undefined): key is ApiKey {
   );
 }
 
-/** Preserves ordinary requests; selected requests carry only a server-resolved developer credential into canonical model admission. */
-export async function prepareNativeApplicationInference(
-  c: AppContext,
-  request: Request = c.req.raw,
-): Promise<{ request: Request; actor: AppInferenceDelegatedActor | undefined }> {
+function nativeSelection(c: AppContext) {
   const slotKey = c.req.header("X-Eliza-Application-Slot");
-  if (slotKey === undefined) return { request, actor: undefined };
+  if (slotKey === undefined) return undefined;
   if (
     !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/.test(slotKey) ||
     !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(c.req.header("Idempotency-Key") ?? "")
@@ -71,6 +69,17 @@ export async function prepareNativeApplicationInference(
   const rawKey = headerKey ?? bearerKey;
   const sessionToken = rawKey ? null : readStewardSessionToken(c);
   if (!rawKey && !sessionToken) deny("NATIVE_CREDENTIAL", "A native user credential is required");
+  return { slotKey, environment, rawKey, sessionToken } as const;
+}
+
+type NativeSelection = NonNullable<ReturnType<typeof nativeSelection>>;
+
+async function resolveNativeDeveloper(
+  c: AppContext,
+  selectionCredential: NativeSelection,
+  request: Request,
+) {
+  const { slotKey, environment, rawKey, sessionToken } = selectionCredential;
   const user = await requireUserOrApiKey(c);
   if (!user.is_active || user.is_anonymous || !user.organization_id)
     deny("NATIVE_CREDENTIAL", "A current native account is required");
@@ -79,6 +88,7 @@ export async function prepareNativeApplicationInference(
   const selection = await resolveAppBillingApplicationSlot(selectionInput);
   let nativeCredential: InferenceCredentialCheck;
   let originalKeyId: string | null = null;
+  let credentialExpiresAt: number;
   if (rawKey) {
     const key = await apiKeysRepository.findByHashConsistent(hash(rawKey));
     if (
@@ -89,10 +99,12 @@ export async function prepareNativeApplicationInference(
     )
       deny("NATIVE_CREDENTIAL", "Native credential is no longer authorized for this application");
     originalKeyId = key.id;
+    credentialExpiresAt = key.expires_at?.getTime() ?? Infinity;
     nativeCredential = { kind: "api_key", credentialId: key.id, userId: user.id };
   } else {
     const claims = sessionToken ? await verifyStewardTokenCached(c.env, sessionToken) : null;
     if (!claims) deny("NATIVE_CREDENTIAL", "Native session has expired");
+    credentialExpiresAt = claims.expiration * 1000;
     nativeCredential = {
       kind: "steward_session",
       userId: user.id,
@@ -196,6 +208,7 @@ export async function prepareNativeApplicationInference(
   headers.set("Authorization", `Bearer ${plaintext}`);
   return {
     request: new Request(request, { headers }),
+    credentialExpiresAt,
     actor: {
       appId: selection.appId,
       billingAccountId: selection.billingAccountId,
@@ -205,6 +218,40 @@ export async function prepareNativeApplicationInference(
       revalidate,
     },
   };
+}
+
+export async function prepareNativeApplicationInference(
+  c: AppContext,
+  request: Request = c.req.raw,
+): Promise<{ request: Request; actor: AppInferenceDelegatedActor | undefined }> {
+  const selection = nativeSelection(c);
+  return selection ? resolveNativeDeveloper(c, selection, request) : { request, actor: undefined };
+}
+
+export function nativeApplicationInferenceScope(c: AppContext) {
+  const selection = nativeSelection(c);
+  if (!selection) return;
+  const id = hash(
+    JSON.stringify([
+      "native",
+      selection.environment,
+      selection.slotKey,
+      selection.rawKey,
+      selection.sessionToken,
+    ]),
+  );
+  return applicationInferenceScope({
+    id,
+    authorize: async () => {
+      const identityRequest = new Request(c.req.url, { headers: c.req.raw.headers });
+      const { request, actor, credentialExpiresAt } = await resolveNativeDeveloper(
+        c,
+        selection,
+        identityRequest,
+      );
+      return readOnlyApplicationAuthority(request, actor, credentialExpiresAt);
+    },
+  });
 }
 
 /** Keeps missing authority distinguishable from a healthy empty allowance without leaking internal credentials. */

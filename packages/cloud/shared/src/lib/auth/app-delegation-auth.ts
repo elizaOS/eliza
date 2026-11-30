@@ -45,6 +45,27 @@ export interface AppActor {
   clientId: string | null;
 }
 
+export async function requireRegisteredAppDelegate(
+  c: AppContext,
+  appId: string,
+  scope: Extract<AppDelegationScope, "billing:read" | "billing:write" | "inference">,
+) {
+  const client = readAppClientBasicAuthorization(c.req.header("Authorization"));
+  const actor = await appDelegationService.authorize(
+    client.clientId,
+    client.secret,
+    c.req.header("X-App-Delegation") ?? "",
+    scope,
+  );
+  if (actor.registration.appId !== appId)
+    throw new AppDelegationError(
+      403,
+      "APP_SCOPE_DENIED",
+      "The client is registered to another application",
+    );
+  return actor;
+}
+
 /** App identity only; the caller must authorize account membership and execution funding separately. */
 export async function requireAppActor(
   c: AppContext,
@@ -53,25 +74,13 @@ export async function requireAppActor(
 ): Promise<AppActor> {
   const authorization = c.req.header("Authorization");
   if (authorization?.startsWith("Basic ")) {
-    const client = readAppClientBasicAuthorization(authorization);
-    const actor = await appDelegationService.authorize(
-      client.clientId,
-      client.secret,
-      c.req.header("X-App-Delegation") ?? "",
-      scope,
-    );
-    if (actor.registration.appId !== appId)
-      throw new AppDelegationError(
-        403,
-        "APP_SCOPE_DENIED",
-        "The client is registered to another application",
-      );
+    const actor = await requireRegisteredAppDelegate(c, appId, scope);
     return {
       appId,
       billingEnvironment: actor.registration.billingEnvironment,
       userId: actor.user.id,
       organizationId: actor.user.organizationId,
-      clientId: client.clientId,
+      clientId: actor.registration.id,
     };
   }
   const user = await requireUser(c);
