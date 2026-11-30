@@ -5368,4 +5368,13 @@ it.effect('Clean reasoning and tool markup from a model reply (spec/core/protoco
   const reasoning = "before <think>one <analysis>two</analysis> three</think> after"
   const tool = "before <tool_call>sample output</tool_call> after"
   assert.deepEqual([stripReasoningBlocks(reasoning), sanitizeOutboundText(tool), stripReasoningBlocks("Hi <think>x</thinking> answer")], ["before  after", "before  after", "Hi  answer"])
+  assert.deepEqual([
+    stripReasoningBlocks("before <think>one <think>two</think> three</think> after"),
+    stripReasoningBlocks("before <think>one <analysis>two</think> three</analysis> after"),
+    stripReasoningBlocks("before <think>one</analysis> two</think> after"),
+    stripReasoningBlocks("before <think>one</thinking> middle <analysis>two</reasoning> after"),
+    stripReasoningBlocks("draft text</analysis> after"),
+    sanitizeOutboundText("before <tool_call>one <tool_call>two</tool_call> three</tool_call> after"),
+  ], ["before  after", "before  after", "before  after", "before  middle  after", "after", "before  after"])
+  assert.strictEqual(stripReasoningBlocks("before <think>one <analysis>two</thinking> unclosed draft"), "before")
 })
