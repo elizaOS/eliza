@@ -165,9 +165,9 @@ pure def stepTermsNeverChangeOnceMinted(before: Code, after: Code): bool =
 
 An operator can mint sponsored bearer codes or assign an offer to one exact
 Gmail address. Either kind is lifetime Pro, redeemable once, and requires no
-paid plan; a sponsored mint with other terms is refused. A sponsored bearer
-code is issued only to an account with a verified Gmail address; an active
-account without one is refused `400 grant_code_invalid`, as for an unknown
+paid plan. A sponsored mint with other terms is refused. A sponsored bearer
+code is redeemable only by an account with a verified Gmail address. An active
+account without one receives `400 grant_code_invalid`, as for an unknown
 code, unless its organization already redeemed that code and gets its grant
 back as a replay. An assigned offer has no bearer code and can be issued only
 to the active account that proves the assigned address. If the account does

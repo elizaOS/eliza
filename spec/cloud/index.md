@@ -41,14 +41,17 @@ Only a signed-in caller is served, and the deployment checks funding against
 the quote before contacting a provider. A standalone deployment reserves a
 hold covering the quote in its ledger and marks it dispatched before making
 the call. A cache-backed deployment reads account standing and its funding
-lane from the cached grant. It reserves a hold covering the quote against the
-organization's active funding lease and records the
-[shared dispatch receipt](./shared/metering.md) before making the call. Its ledger reconciles actual usage asynchronously. A paid period supplies its remaining
-[allowance](./billing/allowance.md) first. Other readable plans use the
-account's [funded credits](./billing/funds.md). An active complimentary
-grant can sponsor inference through the same hold with the deployment as
-the payer. An `Idempotency-Key` UUID
-or the request ID identifies the chat within its organization. A repeated key
+lane from the cached grant and requires an active funding lease. An
+account-funded call reserves a hold covering the quote against that lease.
+An active complimentary grant can sponsor inference with the deployment as
+the payer, using no organization allowance or credits. Both lanes record
+the [shared dispatch receipt](./shared/metering.md) before making the call.
+The cache-backed ledger reconciles actual usage asynchronously. For
+account-funded calls, a paid period uses its remaining
+[allowance](./billing/allowance.md) before the account's
+[funded credits](./billing/funds.md). Other readable plans use funded
+credits. An `Idempotency-Key` UUID or the request ID identifies the chat
+within its organization. A repeated key
 returns `409 already_dispatched` without sending or charging another call. The chat
 request is bounded to 256 KiB and a listed model and prompt are priced before
 the hold is reserved. Model prices and reported token counts follow the
@@ -74,15 +77,15 @@ refusal and is charged nothing. A truncated or unreadable stream sends one
 error frame and then `[DONE]`.
 A call that was never dispatched releases its hold uncharged. A durable
 dispatch with a confirmed unsent request settles at zero. The original hold
-otherwise settles once at the billed cost when usable counts were reported,
-including after a stream failure, and at the quote when no usable report
-arrived. A caller disconnect releases the provider connection and is billed
-the greater of quoted and reported input tokens, plus the output tokens
-estimated from delivered text. Between transport start and the provider's
-response headers, a disconnect is billed only quoted input. A billed cost
-beyond the hold is collected only from credits no other call holds, and the
-rest is left uncollected. For sponsored inference the deployment pays the
-billed cost in full.
+settles once. A finished answer or failed provider exchange settles at the
+billed cost when usable counts were reported, or at the quote when no usable
+report arrived. A caller disconnect releases the provider connection and is
+billed the greater of quoted and reported input tokens, plus the output
+tokens estimated from delivered text. Between transport start and the provider's
+response headers, a disconnect is billed only quoted input. An account-funded
+call's cost beyond the hold is collected only from credits no other call
+holds, and the rest is left uncollected. For sponsored inference the
+deployment pays the billed cost in full.
 
 The [chat completion rules](./services/inference.md) define the framing,
 chunking and charge decisions. The [shared metering rules](./shared/metering.md)
