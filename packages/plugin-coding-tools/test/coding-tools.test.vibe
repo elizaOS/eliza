@@ -610,6 +610,13 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
   const msg = makeMessage("room-web")
   try Effect.ensuring(
     effect {
+      const htmlCases = [
+        { path: "/raw/closing", html: '<script>const edition = 1;</script "><p>Visible article body</p>', text: "Visible article body" },
+        { path: "/raw/script", html: "<script data-note=publisher's>const edition = 2;</script><p>Second paragraph</p>", text: "Second paragraph" },
+        { path: "/raw/style", html: "<style title=reader's>body{color:red}</style><p>Styled content</p>", text: "Styled content" },
+        { path: "/raw/comment", html: "<script><!--><script>const edition = 3;</script><p>After comment</p>", text: "After comment" },
+        { path: "/raw/quoted", html: '<script data-expr="a > b">const edition = 4;</script><p>Quoted comparison intact</p>', text: "Quoted comparison intact" },
+      ]
       const mockFetchAction = createWebFetchAction(async (url) => {
         if (url.includes("json")) {
           return {
@@ -625,7 +632,7 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
           status: 200,
           url,
           contentType: "text/html; charset=utf-8",
-          text: "<html><head><title>Doc &amp; Guide</title><script>evil()</script></head><body><h1>Title</h1><p>Hello&nbsp;world&#33;</p></body></html>",
+          text: htmlCases.find((page) => url.endsWith(page.path))?.html ?? "<html><head><title>Doc &amp; Guide</title><script>evil()</script></head><body><h1>Title</h1><p>Hello&nbsp;world&#33;</p></body></html>",
         }
       })
 
@@ -639,6 +646,11 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       const htmlRead = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
         url: "https://docs.example.com/guide",
       }))
+      const rawTextResults: Array<{ readonly success: boolean; readonly text: string | undefined }> = []
+      for (const page of htmlCases) {
+        const result = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: `https://docs.example.com${page.path}` }))
+        rawTextResults.push({ success: result.success, text: result.text })
+      }
       const edgeAction = createWebFetchEdgeAction()
       const missingQuery = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
 
@@ -818,6 +830,7 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.equal(htmlRead.success, true)
         assert.match(htmlRead.text ?? "", /Doc & Guide/)
         assert.equal((htmlRead.text ?? "").includes("evil()"), false)
+        assert.deepStrictEqual(rawTextResults, htmlCases.map((page) => ({ success: true, text: page.text })))
         assert.equal(edgeAction.roleGate?.minRole, "GUEST")
         assert.equal(missingQuery.success, false)
         assert.equal(availableToolsProvider.cacheStable, true)

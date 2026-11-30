@@ -34,18 +34,44 @@ function isTagNameDelimiter(character: string | undefined): boolean {
   )
 }
 
+type TagScanState =
+  | "before-attr-name"
+  | "attr-name"
+  | "after-attr-name"
+  | "before-attr-value"
+  | "unquoted-attr-value"
+  | "single-quoted"
+  | "double-quoted"
+
 function findTagEnd(value: string, index: number): number {
-  let quote: "\"" | "'" | null = null
+  let state: TagScanState = "before-attr-name"
   for (let cursor = index; cursor < value.length; cursor += 1) {
     const character = value[cursor]
-    if (quote !== null) {
-      if (character === quote) quote = null
+    if (state === "double-quoted") {
+      if (character === "\"") state = "before-attr-name"
       continue
     }
-    if (character === "\"" || character === "'") {
-      quote = character
-    } else if (character === ">") {
-      return cursor + 1
+    if (state === "single-quoted") {
+      if (character === "'") state = "before-attr-name"
+      continue
+    }
+    if (character === ">") return cursor + 1
+    if (state === "before-attr-name") {
+      if (!isAsciiWhitespace(character) && character !== "/") state = "attr-name"
+    } else if (state === "attr-name") {
+      if (isAsciiWhitespace(character)) state = "after-attr-name"
+      else if (character === "=") state = "before-attr-value"
+      else if (character === "/") state = "before-attr-name"
+    } else if (state === "after-attr-name") {
+      if (character === "=") state = "before-attr-value"
+      else if (character === "/") state = "before-attr-name"
+      else if (!isAsciiWhitespace(character)) state = "attr-name"
+    } else if (state === "before-attr-value") {
+      if (character === "\"") state = "double-quoted"
+      else if (character === "'") state = "single-quoted"
+      else if (!isAsciiWhitespace(character)) state = "unquoted-attr-value"
+    } else if (isAsciiWhitespace(character)) {
+      state = "before-attr-name"
     }
   }
   return value.length
@@ -101,6 +127,12 @@ function findScriptClosingEnd(value: string, index: number): number | null {
     }
 
     if (state === "data" && value.startsWith("<!--", cursor)) {
+      let afterDashes = cursor + 4
+      while (value[afterDashes] === "-") afterDashes += 1
+      if (value[afterDashes] === ">") {
+        cursor = afterDashes + 1
+        continue
+      }
       state = "escaped"
       cursor += 4
       continue
