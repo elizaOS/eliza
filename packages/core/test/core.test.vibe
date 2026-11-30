@@ -1945,6 +1945,43 @@ it.effect('detectPii and SecretSwapSession detect and swap hyphen-terminated cre
   assert.deepStrictEqual(detectPii(`key AIza${"A".repeat(35)}X end`), [])
   assert.deepStrictEqual(detectPii(`key AIza${"A".repeat(35)}- end`), [])
 
+  const lowerIban = "de89 3704 0044 0532 0130 00"
+  const compactLowerIban = "gb82west12345698765432"
+  const shortBasic = "YWRtaW46cHc="
+  assert.deepStrictEqual(
+    detectPii(`wire ${lowerIban} EUR or ${compactLowerIban} with Authorization: Basic ${shortBasic}`).map((m) => [m.kind, m.value]),
+    [
+      ["iban", lowerIban],
+      ["iban", compactLowerIban],
+      ["basic-auth-header", shortBasic],
+    ],
+  )
+  assert.deepStrictEqual(detectPii("Authorization: Basic YWJjZGVm"), [])
+  const piiSession = new SecretSwapSession()
+  const piiInput = `send to ${lowerIban} using Authorization: Basic ${shortBasic}`
+  const piiSwapped = try Effect.try(() => piiSession.substituteText(piiInput))
+  assert.strictEqual(piiSwapped.includes(lowerIban), false)
+  assert.strictEqual(piiSwapped.includes(shortBasic), false)
+  assert.strictEqual(try Effect.try(() => piiSession.restoreText(piiSwapped)), piiInput)
+
+  const syntheticIban = "PL04" + "0".repeat(24)
+  const label = "Please record "
+  for (const value of [syntheticIban, syntheticIban.toLowerCase()]) {
+    const input = `${label}${value} soon.`
+    const spans = detectPii(input).filter((match) => match.kind === "iban")
+    const swap = new SecretSwapSession()
+    const substituted = try Effect.try(() => swap.substituteText(input))
+    assert.deepStrictEqual({
+      spans: spans.map(({ start, end }) => [start, end]),
+      hidden: !substituted.includes(value),
+      prose: substituted.startsWith(label) && substituted.endsWith(" soon."),
+      restored: try Effect.try(() => swap.restoreText(substituted)) === input,
+    }, { spans: [[label.length, label.length + value.length]], hidden: true, prose: true, restored: true })
+  }
+  for (const legacy of ["ZZ66" + "0".repeat(24), "PL04" + "0".repeat(20)]) {
+    assert.strictEqual(detectPii(legacy).some(({ kind, value }) => kind === "iban" && value === legacy), true)
+  }
+
   const alias = "Review the xoxb-build-fixture123_notes label today."
   const uri = "Fetch https://fixture-user:fixture-pass@example.test/jobs when ready."
   const session = new SecretSwapSession()
@@ -1988,6 +2025,42 @@ it.effect('detectPii and SecretSwapSession keep a URL scheme and a prose ellipsi
     substituted: "Please email [reference].",
     restored: message,
     ellipsis: ["alice@example.com"],
+  })
+})
+
+// spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
+it.effect('Keep explicit degree-and-direction coordinates while swapping nearby contacts (spec/core/secretSession.md, "A map coordinate never becomes a contact reference")', effect () => {
+  const phonesIn = (text: string) => detectPii(text).filter((m) => m.kind === "phone").map((m) => m.value)
+  const contact = "(415) 555-0199"
+  const card = `[MAPSCARD]\n${JSON.stringify({ kind: "place", place: { latitude: 37.7749295, longitude: 139.6917064 } })}\n[/MAPSCARD]`
+  const message = `The entrance is at 139.6917064° E. Call ${contact}.\n${card}`
+  const truncatedCard = `[MAPSCARD]\n{\nCall ${contact}.\n${card}`
+  const session = new SecretSwapSession()
+  const swapped = try Effect.try(() => session.substituteText(message))
+  assert.deepStrictEqual({
+    message: phonesIn(message),
+    truncatedCard: phonesIn(truncatedCard),
+    ordinaryContact: phonesIn("Call +415.5550199 for details."),
+    exactLimit: phonesIn("The boundary is at 180.0000000° W."),
+    beyondLimit: phonesIn("Recorded as 180.0000001° E."),
+    wrongDirection: phonesIn("Recorded as 139.6917064° N."),
+    noDirection: phonesIn("Recorded as 139.6917064°."),
+    directionWord: phonesIn("Recorded as 139.6917064° East."),
+    separateLine: phonesIn("Recorded as 139.6917064\n° E."),
+    swapped: swapped.replace(/__ELIZA_CONTACT_[0-9a-f]+_\d+__/g, "[reference]"),
+    restored: try Effect.try(() => session.restoreText(swapped)),
+  }, {
+    message: [contact],
+    truncatedCard: [contact],
+    ordinaryContact: ["415.5550199"],
+    exactLimit: [],
+    beyondLimit: ["180.0000001"],
+    wrongDirection: ["139.6917064"],
+    noDirection: ["139.6917064"],
+    directionWord: ["139.6917064"],
+    separateLine: ["139.6917064"],
+    swapped: `The entrance is at 139.6917064° E. Call [reference].\n${card}`,
+    restored: message,
   })
 })
 
@@ -2525,6 +2598,29 @@ it.live("Remember segmented messages, embeddings, facts and privacy (spec/core/s
     moved,
     stored: try host(() => runtime.getMemoryById(messageId)),
   }
+
+  // spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions"
+  const sharedText = "Synthetic shared message"
+  const sharedReads: string[] = []
+  for (const restricted of [false, true]) {
+    const sharedId = stringToUuid(`j05-shared-message-${restricted}`)
+    const mode = restricted ? "redacted" : "full"
+    try host(() => runtime.createMessageMemory({
+      id: sharedId,
+      agentId,
+      entityId: other,
+      roomId,
+      content: { text: sharedText },
+      metadata: {
+        type: "message",
+        scope: "room",
+        share: { grants: [{ entityId: reader, mode: "full" }, { entityId: reader, mode }] },
+      },
+    }))
+    const read = try page(sharedId, 0)
+    sharedReads.push(read.status === "inline" ? read.text : read.status)
+  }
+  try Effect.try(() => assert.deepStrictEqual(sharedReads, [sharedText, "forbidden"]))
 
   // spec/core/storage.md, "Every page read checks current authorization and expected revision"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
   const replacement = "second revision 漢字\n".repeat(9_000)
