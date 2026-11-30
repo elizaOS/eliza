@@ -44,9 +44,13 @@ const denial = (refusal: Refusal) => ({ kind: "denied", refusal } as const)
 const unknownCredential = () => denial(refused("AuthenticationRequired", "CredentialUnknown").refusal)
 const warming = (now: number) => denial(refused("ServiceUnavailable", "NoReason", now + 1000).refusal)
 
-export function cachedGrantRefusal(grant: ObservedInferenceGrant, now: number): Refused | undefined {
+export function cachedGrantExpiry(grant: ObservedInferenceGrant): number {
   const caller = grant.caller
-  const expiry = Math.min(grant.expiresAt, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt)
+  return Math.min(grant.expiresAt, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt)
+}
+
+export function cachedGrantRefusal(grant: ObservedInferenceGrant, now: number): Refused | undefined {
+  const expiry = cachedGrantExpiry(grant)
   if (cachedProviderStartAllowed(grant.checkedAt, expiry, now)) return undefined
   return cachedCredentialLive(expiry, now)
     ? refused("ServiceUnavailable", "NoReason", now + 1000)

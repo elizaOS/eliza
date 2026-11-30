@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect"
 import { afterAll as vitestAfterAll, beforeAll as vitestBeforeAll, expect } from "vitest"
 import { hashAssetDirectory, resolveStage, verifyDeploymentEndpoints } from "vibestack/alchemy"
 import { addCredits } from "../dist/src/billing/funds.js"
+import { inferenceCredential } from "../dist/src/http/request-auth.js"
 import { signInWithProof } from "../dist/src/identity-store.js"
 import { storeLayer } from "../dist/src/store/store.js"
 import { cachedCloudWorker } from "../dist/src/worker.js"
@@ -31,7 +32,7 @@ let databaseUrl: string
 let speech: Awaited<ReturnType<typeof prepareCachedSpeech>>
 
 async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBackupDatabase>>) {
-  type Cutoff = { readonly at: number; mark: { readonly committedAt: number; readonly returnedAt: number } | null }
+  type Cutoff = { readonly at: number; readonly restore: () => Promise<void>; mark: { readonly committedAt: number; readonly returnedAt: number } | null }
   let cutoff: Cutoff | undefined
   const cache = await serveInferenceCache(async (args, result) => {
     const armed = cutoff
@@ -83,18 +84,22 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
   expect(warming.status).toBe(503)
   await warming.text()
   await Promise.all(delayed)
-  async function observeNextCutoff(): Promise<Cutoff> {
-    const keys = await redis("KEYS", "*:grants:*:credential:session:*")
+  const credential = inferenceCredential(headers.authorization)
+  if (credential?.kind !== "session") throw new Error("Expected the warmed session credential")
+  const grantPattern = `*:grants:*:credential:session:${credential.digest}`
+  async function observeNextCutoff(holdDispatch = true): Promise<Cutoff> {
+    const keys = await redis("KEYS", grantPattern)
     if (!Array.isArray(keys) || keys.length !== 1 || typeof keys[0] !== "string") throw new Error("Expected one warmed session grant")
     const key = keys[0]
     const raw = await redis("GET", key)
     if (typeof raw !== "string") throw new Error("Expected an encoded session grant")
     const entry: unknown = JSON.parse(raw)
     if (typeof entry !== "object" || entry === null || !("checkedAt" in entry)) throw new Error("Expected an observed session grant")
-    const at = Date.now() + 1700
+    const at = Date.now() + (holdDispatch ? 1700 : 3000)
     await redis("SET", key, JSON.stringify({ ...entry, checkedAt: at - 60_000 }))
-    cutoff = { at, mark: null }
-    return cutoff
+    const observed: Cutoff = { at, mark: null, restore: async () => { await redis("SET", key, raw) } }
+    cutoff = holdDispatch ? observed : undefined
+    return observed
   }
   async function settlements(sessionId: string): Promise<ReadonlyArray<unknown>> {
     const keys = await redis("KEYS", "*:usage:call:*" + sessionId + "*")
@@ -257,6 +262,7 @@ test('starts cached realtime speech only before its authorization deadline (spec
         return { sessionId, token, relay: await openRelay(url, sessionId) }
       }
       const { relay, token } = await open()
+      const liveCutoff = await speech.observeNextCutoff(false)
       try {
         relay.send({ t: "hello", token, errorReasons: true, extend: true })
         const received = await Promise.race([relay.until((frame) => frame.kind === "text" && frame.frame.t === "ready"),
@@ -264,7 +270,21 @@ test('starts cached realtime speech only before its authorization deadline (spec
         const ready = received.some((frame) => frame.kind === "text" && frame.frame.t === "ready")
         expect({ ready, dispatched: speech.dispatched, providers: speech.voice.connections.length })
           .toEqual({ ready: true, dispatched: [2, 2], providers: 2 })
-      } finally { relay.close() }
+        relay.send({ t: "prepare", id: "before-cutoff" })
+        relay.send({ t: "tts", id: "before-cutoff", text: "Allowed before the cutoff", flush: true })
+        await expect.poll(() => speech.voice.ttsMessages.length, { timeout: 1000 }).toBeGreaterThan(0)
+        expect(Date.now()).toBeLessThan(liveCutoff.at)
+        const before = speech.voice.ttsMessages.length
+        await Effect.runPromise(Effect.sleep(Math.max(0, liveCutoff.at + 16 - Date.now())))
+        relay.send({ t: "prepare", id: "after-cutoff" })
+        relay.send({ t: "tts", id: "after-cutoff", text: "Blocked after the cutoff", flush: true })
+        await Promise.race([relay.until((frame) => frame.kind === "close"),
+          once(signal, "abort").then(() => { throw new Error("Timed out waiting for the expired open speech relay") })])
+        expect(speech.voice.ttsMessages).toHaveLength(before)
+      } finally {
+        relay.close()
+        await liveCutoff.restore()
+      }
       const expired = await open()
       try {
         const cutoff = await speech.observeNextCutoff()
