@@ -14,6 +14,10 @@ export interface InferenceCacheBindings {
   readonly INFERENCE_CACHE_TOKEN?: string
 }
 
+export function legacyInferenceReplayKey(cache: InferenceCache, organizationId: string, service: "inference" | "speech") {
+  return cache.prefix + "legacy:replay:" + encodeURIComponent(organizationId) + ":" + service
+}
+
 export function inferenceDrainKey(cache: InferenceCache) {
   return cache.prefix + "admission:drain"
 }

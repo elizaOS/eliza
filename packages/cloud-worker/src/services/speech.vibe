@@ -2,7 +2,7 @@
 import { addFrame, mayEnd, providerRetryMs, replyOf, settlementOf, speechHoldKey, sttCheck, sttCost, sttMeasured, ttsCheck, ttsHeaders, ttsQuote, type Pick, type ProviderReply, type SpeechProfile, type SpeechSettlement, type TimedStream, type TtsRequest } from "../../gen/cloud__services__speech.effect.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
 import { signed } from "../http/request-auth.vibe"
-import { jsonBody, type CloudContext, type Route, type RouteContext } from "../http/routes.vibe"
+import { baseType, jsonBody, type CloudContext, type Route, type RouteContext } from "../http/routes.vibe"
 import { Deployment, type EnvironmentProfile, IdempotencyKey, SynthesisBody } from "@elizaos/cloud"
 import { synthesize, synthesizeTimed, prepareTranscription, ProviderInvalidResponse, type SpeechFailure, type Synthesis, type TimedFrame, type Transcription } from "../providers/speech.vibe"
 import { requestDigest } from "../shared/dispatch-once.vibe"
@@ -212,10 +212,6 @@ effect function speak(context: RouteContext): HttpServerResponse.HttpServerRespo
   }
   const audio = try heldCall(context, requestId, quote, (beforeStart) => synthesize(settings, synthesis, beforeStart), () => quote, true)
   return HttpServerResponse.uint8Array(audio.audio, { status: 200, contentType: audio.contentType, headers })
-}
-
-function baseType(contentType: string): string {
-  return (contentType.split(";")[0] ?? "").trim().toLowerCase()
 }
 
 effect function readUpload(context: RouteContext, profile: SpeechProfile): Upload!Refused {

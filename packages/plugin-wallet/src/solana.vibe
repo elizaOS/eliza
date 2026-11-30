@@ -159,8 +159,45 @@ module node {
     return getAddressFromPublicKey((await createKeyPairFromPrivateKeyBytes(seed)).publicKey)
   }
 
+  export function solanaKeypairText(seed: Uint8Array, account: string): string {
+    return JSON.stringify(Array.from(seed).concat(Array.from(getAddressEncoder().encode(address(account)))))
+  }
+
+  function solanaKeypairBytes(text: string): number[] {
+    const bytes: unknown = JSON.parse(text)
+    if (!Array.isArray(bytes) || bytes.length !== 64 || !bytes.every((byte: unknown) => typeof byte === "number" && Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+      throw new Error("This is not a Solana CLI keypair")
+    }
+    return bytes
+  }
+
+  export async function importedSolanaKeypair(text: string): Promise<{ address: string; privateKey: string }> {
+    const bytes = solanaKeypairBytes(text)
+    const seed = Uint8Array.from(bytes).subarray(0, 32)
+    try {
+      const address = await solanaAccountOf(seed)
+      const privateKey = solanaKeypairText(seed, address)
+      if (privateKey !== JSON.stringify(bytes)) throw new Error("The Solana CLI keypair's public key does not match")
+      return { address, privateKey }
+    } finally {
+      seed.fill(0)
+      bytes.fill(0)
+    }
+  }
+
   export async function openSolanaAccount(network: WalletNetwork, account: string): Promise<ChainAccount> {
     return (await connect(network, addressOf(account))).account
+  }
+
+  export async function openImportedSolanaSigner(network: WalletNetwork, privateKey: string): Promise<ChainSigner> {
+    const bytes = solanaKeypairBytes(privateKey)
+    const scratch = Uint8Array.from(bytes)
+    bytes.fill(0)
+    try {
+      return await openSolanaSigner(network, scratch.subarray(0, 32))
+    } finally {
+      scratch.fill(0)
+    }
   }
 
   export async function openSolanaSigner(network: WalletNetwork, seed: Uint8Array): Promise<ChainSigner> {
@@ -188,4 +225,4 @@ module node {
     }
   }
 }
-export { openSolanaAccount, openSolanaSigner, solanaAccountOf } from node
+export { importedSolanaKeypair, openImportedSolanaSigner, openSolanaAccount, openSolanaSigner, solanaAccountOf, solanaKeypairText } from node

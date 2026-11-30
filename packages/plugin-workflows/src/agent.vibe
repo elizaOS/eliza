@@ -3,7 +3,7 @@ import { showsApp } from "@elizaos/agent-host"
 import type { Action, ActionResult, ContextDefinition, EffectReceipt, IAgentRuntime, Memory, Provider } from "@elizaos/core"
 import { createdName, failureReport, retryAllowed, workflowListing, type ReferenceOp } from "../gen/workflow__lifecycle.effect.vibe"
 import { dossierReply, dossierSource, dossierStarts } from "../gen/workflow__hostedDigest.effect.vibe"
-import { typedStepsText, workflowSha, workflowUuid } from "@elizaos/plugin-workflow-client"
+import { digestSourceState, typedStepsText, workflowSha, workflowUuid } from "@elizaos/plugin-workflow-client"
 import {
   normalizeWorkflowName, ownerWords, ownerZone, resolveWorkflowReference, searchWorkflows,
   type ReferenceOptions, type WorkflowReferenceRefused, type WorkflowView,
@@ -296,7 +296,7 @@ effect function perform(
       }
     }
     case "dossier": {
-      const sources = (try digests.sources()).sources.filter((source) => source.live?.provider === "native" && !source.revoked && Date.parse(source.expiresAt) > nowMs)
+      const sources = (try digests.sources()).sources.filter((source) => source.live?.provider === "native" && digestSourceState(source, nowMs) === "current")
       const named = text(params.sourceId)
       const source = named === undefined ? (sources.length === 1 ? sources[0] : undefined) : sources.find((candidate) => candidate.id === named)
       const choice = dossierSource(named !== undefined, named !== undefined && source !== undefined, sources.length)
