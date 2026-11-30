@@ -1,0 +1,108 @@
+// spec/cloud/services/inference.md, "Story: Answer a chat completion once and charge it once"
+import { assert, describe, it } from "@effect/vitest"
+import { parseProfile } from "@elizaos/cloud"
+import { addCredits } from "../../src/billing/funds.vibe"
+import { setModelPrice } from "../../src/services/models.vibe"
+import { Store } from "../../src/store/store.vibe"
+import { signedCaller } from "../support/caller.vibe"
+import { check, testCloud } from "../support/cloud.vibe"
+import { llmFake, upstreamModel } from "../support/llm-fake.ts"
+import { testProfile } from "../support/profile.ts"
+
+const basePayload = {
+  model: "test-chat",
+  messages: [{ role: "user", content: "Say hello" }],
+  max_tokens: 16,
+}
+
+describe("Chat completion request Content-Type and strict json_schema validation", () => {
+  it.live("accepts case-insensitive application/json, rejects prefix-spoofed Content-Type, and rejects unclosed nullable or composed strict object schemas", () => scoped(effect {
+    const llm = try sync(() => llmFake([upstreamModel]))
+    const cloud = try testCloud({ mount: (fakes) => fakes.mount("/llm/", llm.handler) })
+    const profile = try parseProfile(try sync(() => testProfile(cloud.fakes.url)))
+    const settings = profile.environments.staging.inference
+    if (settings === undefined) return try Effect.die("the test profile offers no inference")
+    for (const offer of settings.models) {
+      try cloud.store.transaction((tx) => setModelPrice(tx, settings, { modelId: offer.id, inputPer1K: 1000, outputPer1K: 2000 }))
+    }
+    const { bearer: token } = try signedCaller(cloud, "chat-validation-owner")
+    provide Store = cloud.store {
+      try addCredits({ organizationId: "org-chat-validation-owner", amount: 1_000_000, requestKey: "chat-validation-seed" })
+    }
+    const post = (body: unknown, contentType = "application/json") =>
+      cloud.call("/api/v1/chat/completions", {
+        headers: { authorization: `Bearer ${token}`, "content-type": contentType },
+        json: body,
+      })
+
+    const upperCt = try post(basePayload, "Application/JSON; charset=utf-8")
+    try check(() => assert.equal(upperCt.status, 200, `expected 200 for case-insensitive Content-Type, got ${upperCt.status}`))
+
+    const spoofedCt = try post(basePayload, "application/json-patch+json")
+    try check(() => assert.deepStrictEqual(
+      [spoofedCt.status, (spoofedCt.body as { readonly error?: string }).error],
+      [400, "invalid_request"],
+      "expected 400 invalid_request for non-application/json media type",
+    ))
+
+    const invalidSchemas = [
+      {
+        name: "nullable_object_open",
+        strict: true,
+        schema: { type: ["object", "null"] },
+      },
+      {
+        name: "oneof_nested_open",
+        strict: true,
+        schema: {
+          oneOf: [{ type: "object", properties: { answer: { type: "string" } } }],
+        },
+      },
+      {
+        name: "allof_nested_open",
+        strict: true,
+        schema: {
+          allOf: [{ type: "object", properties: { answer: { type: "string" } }, required: ["answer"] }],
+        },
+      },
+      {
+        name: "prefix_items_nested_open",
+        strict: true,
+        schema: {
+          type: "array",
+          prefixItems: [{ type: "object", properties: { answer: { type: "string" } } }],
+        },
+      },
+    ]
+
+    for (const jsonSchema of invalidSchemas) {
+      const reply = try post({
+        ...basePayload,
+        response_format: { type: "json_schema", json_schema: jsonSchema },
+      })
+      try check(() => assert.deepStrictEqual(
+        [reply.status, (reply.body as { readonly error?: string }).error],
+        [400, "invalid_request"],
+        `expected 400 invalid_request for unclosed strict schema ${jsonSchema.name}`,
+      ))
+    }
+
+    const closedNullable = try post({
+      ...basePayload,
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "closed_nullable_object",
+          strict: true,
+          schema: {
+            type: ["object", "null"],
+            properties: { answer: { type: "string" } },
+            required: ["answer"],
+            additionalProperties: false,
+          },
+        },
+      },
+    })
+    try check(() => assert.equal(closedNullable.status, 200))
+  }), 45_000)
+})

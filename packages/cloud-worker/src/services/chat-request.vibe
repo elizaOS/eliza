@@ -28,7 +28,8 @@ effect function parseChat(raw: unknown): ChatRequest!Refused {
 }
 
 export effect function chatBody(context: RouteContext): ChatRequest!Refused {
-  if (!(context.request.headers["content-type"] ?? "").startsWith("application/json")) throw refused("InvalidRequest")
+  const mediaType = (context.request.headers["content-type"] ?? "").split(";", 1)[0].trim().toLowerCase()
+  if (mediaType !== "application/json") throw refused("InvalidRequest")
   const raw = context.request.json catch effect (failure) => {
     throw refused(failure.reason._tag === "RequestParseError" && failure.reason.reason === "BodyTooLarge" ? "ContentTooLarge" : "InvalidRequest")
   }
@@ -46,7 +47,8 @@ export function hasImage(body: ChatRequest): boolean {
 function closedSchema(node: unknown): boolean {
   if (!isRecord(node)) return true
   const properties = isRecord(node.properties) ? node.properties : undefined
-  if (node.type === "object" || properties !== undefined) {
+  const isObjectType = node.type === "object" || (Array.isArray(node.type) && node.type.includes("object"))
+  if (isObjectType || properties !== undefined) {
     const required = Array.isArray(node.required) ? node.required : []
     if (node.additionalProperties !== false || !Object.keys(properties ?? {}).every((key) => required.includes(key))) return false
   }
@@ -55,6 +57,9 @@ function closedSchema(node: unknown): boolean {
     ...(isRecord(node.$defs) ? Object.values(node.$defs) : []),
     ...(isRecord(node.definitions) ? Object.values(node.definitions) : []),
     ...(Array.isArray(node.anyOf) ? node.anyOf : []),
+    ...(Array.isArray(node.oneOf) ? node.oneOf : []),
+    ...(Array.isArray(node.allOf) ? node.allOf : []),
+    ...(Array.isArray(node.prefixItems) ? node.prefixItems : []),
     node.items
   ]
   return nested.every(closedSchema)
