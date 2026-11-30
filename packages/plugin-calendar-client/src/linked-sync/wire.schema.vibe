@@ -4,10 +4,39 @@ import { sampledWireInstant } from "../availability/availability.schema.vibe"
 // eslint-disable-next-line no-control-regex -- Wire identifiers exclude C0 controls and DEL in the schema pattern.
 const plain = /^[^\u0000-\u001f\u007f]+$/
 const Text = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max), Schema.isPattern(plain))
-const InstantWire = Schema.String.check(Schema.isMaxLength(64), Schema.makeFilter((value) => Number.isFinite(Date.parse(value))))
-const Instant = sampledWireInstant(InstantWire)
-const TimedInstant = sampledWireInstant(InstantWire.check(Schema.isPattern(/(Z|[+-]\d{2}:\d{2})$/)), { allowDateOnly: false })
-const CivilDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/))
+const isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})$/
+const isoDateTimePattern = /^([+-]\d{6}|\d{4})-(\d{2})-(\d{2})[Tt ](?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?|24:00(?::00(?:\.0+)?)?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
+const writtenHistoryDay = /^([+-]\d{6}|\d{4})-(\d{2})-(\d{2})/
+
+function realCalendarDay(fields: RegExpExecArray): boolean {
+  const year = 2000 + Number(fields[1]) % 400
+  const month = Number(fields[2]) - 1
+  const day = Number(fields[3])
+  const calendar = new Date(Date.UTC(year, month, day))
+  return calendar.getUTCFullYear() === year && calendar.getUTCMonth() === month && calendar.getUTCDate() === day
+}
+
+function validCivilDate(value: string): boolean {
+  const fields = isoDatePattern.exec(value)
+  return fields !== null && realCalendarDay(fields)
+}
+
+function validTimedInstant(value: string): boolean {
+  const fields = isoDateTimePattern.exec(value)
+  return fields !== null && Number.isFinite(Date.parse(value)) && realCalendarDay(fields)
+}
+
+function validLinkInstant(value: string): boolean {
+  if (!Number.isFinite(Date.parse(value))) return false
+  const fields = writtenHistoryDay.exec(value.trimStart())
+  return fields === null || realCalendarDay(fields)
+}
+
+const LinkInstant = sampledWireInstant(Schema.String.check(Schema.isMaxLength(64), Schema.makeFilter(validLinkInstant)))
+const TimedInstant = sampledWireInstant(Schema.String.check(Schema.isMaxLength(64), Schema.makeFilter(validTimedInstant)), { allowDateOnly: false })
+const CivilDate = Schema.String.check(Schema.makeFilter(validCivilDate, {
+  arbitraryConstraint: { minLength: 10, maxLength: 10, patterns: [{ source: /^(?:2024|2025|2026)-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])$/.source, flags: "" }] },
+}))
 
 export const SemanticAttendee = Schema.Struct({ email: Text(320), optional: Schema.Boolean })
 
@@ -106,8 +135,8 @@ export const LinkRecord = Schema.Struct({
   idempotencyKey: Text(1024),
   lastErrorCode: Nullable(1024),
   lastErrorMessage: Schema.NullOr(Schema.String.check(Schema.isMaxLength(4096))),
-  createdAt: Instant,
-  updatedAt: Instant,
+  createdAt: LinkInstant,
+  updatedAt: LinkInstant,
 })
 
 export const LinkDocument = Schema.Struct({

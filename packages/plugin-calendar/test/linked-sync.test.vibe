@@ -143,9 +143,11 @@ it.effect('Link my resident calendar to a verified provider destination (spec/ca
   assert.deepEqual([...google.events.values()].map((row) => row.event.title), ["Lunch"])
   assert.equal((try controller.sync()).clean, 1)
 
-  google.edit("g1", { location: "Park" })
+  const providerTimes = { startAt: "2030-01-02 23:30:00.123456789012+05:45", endAt: "2030-01-02T24:00:00.000000000000+05:45" }
+  google.edit("g1", { location: "Park", ...providerTimes })
   assert.equal((try controller.sync()).pulled, 1)
-  assert.equal(resident.rows.get("lunch")?.event.location, "Park")
+  const pulled = resident.rows.get("lunch")?.event
+  assert.deepEqual([pulled?.location, pulled?.startAt, pulled?.endAt], ["Park", providerTimes.startAt, providerTimes.endAt])
 
   google.dropNextUpdate()
   resident.write("lunch", { ...lunch, location: "Park", title: "Lunch outside" })

@@ -1,0 +1,146 @@
+// spec/calendar/linkedReconcile.md, "A push retains its operation and uses the exact provider preconditions"; spec/calendar/linkedSync.md, "A link writes only to a verified owner destination, and a saved destination never switches"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import {
+  CalendarLinkedStore, googleCalendarSyncPort,
+  type CalendarLinkStorage, type CalendarSyncBinding, type CalendarSyncClient, type LinkedCalendarEventRecord,
+} from "@elizaos/plugin-calendar-client"
+
+const grant = "11111111-1111-4111-8111-111111111111"
+const binding: CalendarSyncBinding = {
+  environment: "staging", userId: "owner", organizationId: "org", connectionId: grant, providerAccountId: "google-account",
+  calendarId: "primary", agentId: "agent", localSourceId: "resident", localSourceRevision: "source-1",
+}
+
+const linkRecord: LinkedCalendarEventRecord = {
+  id: "link-1",
+  agentId: "agent",
+  localEventId: "local-1",
+  connectorAccountId: grant,
+  providerCalendarId: "primary",
+  providerEventId: "evt-1",
+  providerEtag: "\"etag-1\"",
+  localRevision: "rev-1",
+  lastCommonSemanticHash: null,
+  state: "clean",
+  pendingOperation: null,
+  idempotencyKey: "key-1",
+  lastErrorCode: null,
+  lastErrorMessage: null,
+  createdAt: "2024-02-29T10:00:00Z",
+  updatedAt: "2024-02-29T11:00:00+02:00",
+}
+
+function wireClient(event: Record<string, unknown>): CalendarSyncClient {
+  return {
+    googleCalendarSync: async (input) => input.kind === "capabilities"
+      ? {
+        version: 1,
+        calendarId: "primary",
+        accountId: "google-account",
+        read: true,
+        write: true,
+        conditionalWrites: true,
+        idempotentCreate: true,
+        providerExactlyOnce: false,
+      }
+      : {
+        version: 1,
+        calendarId: "primary",
+        providerExactlyOnce: false,
+        event: { eventId: "evt-1", etag: "\"etag-1\"", event },
+      },
+  }
+}
+
+effect function fileStorage() {
+  const files = try FileSystem.FileSystem
+  const root = try files.makeTempDirectoryScoped({ prefix: "calendar-linked-" })
+  const file = `${root}/links.json`
+  effect function read() {
+    if (!(try files.exists(file))) return null
+    const raw = try files.readFileString(file)
+    return try Effect.try((): unknown => JSON.parse(raw))
+  }
+  const write = (value: unknown) => files.writeFileString(file, JSON.stringify(value))
+  const storage: CalendarLinkStorage = {
+    read: () => Effect.runPromise(read()),
+    compareExchange: (_slot, expected, value) => Effect.runPromise(effect {
+      if (JSON.stringify(try read()) !== JSON.stringify(expected)) return { status: "conflict" }
+      try write(value)
+      return { status: "saved" }
+    }),
+  }
+  return { storage, write }
+}
+
+it.effect('Refuse malformed linked events and reopen older link timestamps (spec/calendar/linkedReconcile.md, "A push retains its operation and uses the exact provider preconditions")', effect () => {
+  const timedBase = {
+    title: "Standup", description: "", location: "", isAllDay: false,
+    startAt: "2024-02-29T10:00:00Z", endAt: "2024-02-29T13:00:00+02:00",
+    timeZone: "UTC", attendees: [],
+  }
+  const allDayBase = {
+    title: "Holiday", description: "", location: "", isAllDay: true,
+    startAt: "2024-02-29", endAt: "2024-03-01",
+    timeZone: null, attendees: [],
+  }
+
+  const timedPort = try googleCalendarSyncPort(wireClient(timedBase), binding, () => true)
+  const validTimed = try timedPort.get(linkRecord)
+  assert.strictEqual(validTimed?.eventId, "evt-1")
+
+  const allDayPort = try googleCalendarSyncPort(wireClient(allDayBase), binding, () => true)
+  const validAllDay = try allDayPort.get(linkRecord)
+  assert.deepStrictEqual([validAllDay?.eventId, validAllDay?.event.startAt, validAllDay?.event.endAt], ["evt-1", allDayBase.startAt, allDayBase.endAt])
+
+  const { storage, write } = try effect {
+    provide NodeServices.layer { return try fileStorage() }
+  }
+  const store = try CalendarLinkedStore.open(binding, () => true, storage)
+  const seeded = try store.link("local-1", "rev-1")
+  const document = (row: LinkedCalendarEventRecord) => ({ version: 1, owner: store.scope, links: [row] })
+  const history = { ...seeded, createdAt: "Sun, 01 Mar 2026 00:00:00 GMT", updatedAt: "2026-03-01T01:30:00.123456789012+0130" }
+  try write(document(history))
+  const reopened = try CalendarLinkedStore.open(binding, () => true, storage)
+  assert.deepStrictEqual(try reopened.list(), [history])
+  const saved = try reopened.save(history, { localRevision: "rev-2" })
+  assert.deepStrictEqual([saved.id, saved.createdAt, saved.localRevision, Date.parse(saved.updatedAt) > Date.parse(history.updatedAt)], [history.id, history.createdAt, "rev-2", true])
+
+  const extendedTimes = { startAt: "+001996-02-29T23:30:00.123456789012+05:45", endAt: "+001996-02-29T24:00:00.000000000000+05:45" }
+  const extendedPort = try googleCalendarSyncPort(wireClient({ ...timedBase, ...extendedTimes }), binding, () => true)
+  const extended = try extendedPort.get(linkRecord)
+  assert.deepStrictEqual([extended?.event.startAt, extended?.event.endAt], [extendedTimes.startAt, extendedTimes.endAt])
+
+  for (const invalidTimed of [
+    "2026-02-30T10:00:00Z",
+    "2026-02-29T10:00:00.000Z",
+    "2100-02-29T10:00:00Z",
+    "2026-04-31T10:00:00+02:00",
+    "2026-01-01T25:00:00Z",
+    "2026-04-31T24:00:00.000+02:00",
+  ]) {
+    const badTimedPort = try googleCalendarSyncPort(wireClient({ ...timedBase, startAt: invalidTimed, endAt: "2026-12-01T00:00:00Z" }), binding, () => true)
+    const timedExit = try Effect.exit(badTimedPort.get(linkRecord))
+    assert.strictEqual(timedExit._tag, "Failure", `TimedEvent.startAt=${invalidTimed}`)
+    try write(document({ ...seeded, createdAt: invalidTimed }))
+    const linkExit = try Effect.exit(store.list())
+    assert.strictEqual(linkExit._tag, "Failure", `LinkRecord.createdAt=${invalidTimed}`)
+  }
+  for (const invalidWire of ["March 1, 2026 00:00:00+00:00", "2026-03-01T00:30:00+0030"]) {
+    const port = try googleCalendarSyncPort(wireClient({ ...timedBase, startAt: invalidWire, endAt: "2026-12-01T00:00:00Z" }), binding, () => true)
+    assert.strictEqual((try Effect.exit(port.get(linkRecord)))._tag, "Failure", invalidWire)
+  }
+
+  for (const invalidCivil of [
+    "2026-02-30",
+    "2026-02-29",
+    "2100-02-29",
+    "2026-04-31",
+    "2026-13-01",
+  ]) {
+    const badAllDayPort = try googleCalendarSyncPort(wireClient({ ...allDayBase, startAt: invalidCivil, endAt: "2026-12-01" }), binding, () => true)
+    const allDayExit = try Effect.exit(badAllDayPort.get(linkRecord))
+    assert.strictEqual(allDayExit._tag, "Failure", `AllDayEvent.startAt=${invalidCivil}`)
+  }
+})
