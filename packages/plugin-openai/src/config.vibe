@@ -79,11 +79,21 @@ function explicitCompatibleBase(baseURL: string | undefined, provider: string | 
   return openAiBaseUrlAllowedForProvider(owner, provider) ? baseURL : undefined
 }
 
+function hasHostDomain(baseURL: string | undefined, domain: string): boolean {
+  if (!baseURL) return false
+  try {
+    const hostname = new URL(baseURL).hostname.toLowerCase()
+    return hostname === domain || hostname.endsWith(`.${domain}`)
+  } catch {
+    return false
+  }
+}
+
 export function isCerebrasMode(runtime: IAgentRuntime): boolean {
   const explicitProvider = compatibleProvider(getSetting(runtime, "ELIZA_PROVIDER"))
   if (explicitProvider) return explicitProvider === "cerebras"
   const baseURL = getTrimmedSetting(runtime, "OPENAI_BASE_URL")
-  if (baseURL && /(^|\.)cerebras\.ai(\/|$)/i.test(baseURL)) return true
+  if (hasHostDomain(baseURL, "cerebras.ai")) return true
   const cerebrasKey = getTrimmedSetting(runtime, "CEREBRAS_API_KEY")
   if (cerebrasKey && !getTrimmedSetting(runtime, "OPENAI_API_KEY") && !baseURL) return true
   return false
@@ -93,7 +103,7 @@ export function isEvoLinkMode(runtime: IAgentRuntime): boolean {
   const explicitProvider = compatibleProvider(getSetting(runtime, "ELIZA_PROVIDER"))
   if (explicitProvider) return explicitProvider === "evolink"
   const baseURL = getTrimmedSetting(runtime, "OPENAI_BASE_URL")
-  if (baseURL && /(^|\.)evolink\.ai(\/|$)/i.test(baseURL)) return true
+  if (hasHostDomain(baseURL, "evolink.ai")) return true
   const evolinkKey = getTrimmedSetting(runtime, "EVOLINK_API_KEY")
   if (evolinkKey && !getTrimmedSetting(runtime, "OPENAI_API_KEY") && !baseURL) return true
   return false
@@ -135,13 +145,13 @@ export function resolveOpenAIBaseURL(readSetting: EndpointSettingReader): string
   const openAIBaseURL = explicitCompatibleBase(read("OPENAI_BASE_URL"), explicitProvider)
   const cerebrasMode = explicitProvider
     ? explicitProvider === "cerebras"
-    : (openAIBaseURL !== undefined && /(^|\.)cerebras\.ai(\/|$)/i.test(openAIBaseURL))
+    : hasHostDomain(openAIBaseURL, "cerebras.ai")
       || (read("CEREBRAS_API_KEY") !== undefined
         && read("OPENAI_API_KEY") === undefined
         && openAIBaseURL === undefined)
   const evolinkMode = explicitProvider
     ? explicitProvider === "evolink"
-    : (openAIBaseURL !== undefined && /(^|\.)evolink\.ai(\/|$)/i.test(openAIBaseURL))
+    : hasHostDomain(openAIBaseURL, "evolink.ai")
       || (read("EVOLINK_API_KEY") !== undefined
         && read("OPENAI_API_KEY") === undefined
         && openAIBaseURL === undefined)
@@ -211,7 +221,7 @@ export function getImageDescriptionApiKey(runtime: IAgentRuntime): string | unde
   const imageDescriptionApiKey = getTrimmedSetting(runtime, "OPENAI_IMAGE_DESCRIPTION_API_KEY")
   if (imageDescriptionApiKey) return imageDescriptionApiKey
   const imageDescriptionURL = getTrimmedSetting(runtime, "OPENAI_IMAGE_DESCRIPTION_BASE_URL")
-  if (imageDescriptionURL && /(^|\.)openai\.com(\/|$)/i.test(imageDescriptionURL)) {
+  if (hasHostDomain(imageDescriptionURL, "openai.com")) {
     const openaiKey = getTrimmedSetting(runtime, "OPENAI_API_KEY")
     return openaiKey || undefined
   }

@@ -1,0 +1,71 @@
+// spec/openai/index.md, "Confidential and capability requirements are routing constraints"
+import type { IAgentRuntime } from "@elizaos/core"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  getApiKey,
+  getImageDescriptionApiKey,
+  isCerebrasMode,
+  isEvoLinkMode,
+} from "../src/config.vibe"
+
+function runtimeWith(settings: Record<string, string | undefined>): IAgentRuntime {
+  return {
+    getSetting: (key: string) => settings[key],
+  } as unknown as IAgentRuntime
+}
+
+describe("OpenAI provider host domain matching", () => {
+  it("does not misclassify custom proxy URLs containing provider domains in path or query", () => {
+    const cerebrasPathProxy = runtimeWith({
+      OPENAI_BASE_URL: "https://proxy.example.com/v1/api.cerebras.ai/chat",
+      OPENAI_API_KEY: "sk-openai",
+      CEREBRAS_API_KEY: "csk-secret",
+    })
+    assert.strictEqual(isCerebrasMode(cerebrasPathProxy), false)
+    assert.strictEqual(getApiKey(cerebrasPathProxy), "sk-openai")
+
+    const evolinkQueryProxy = runtimeWith({
+      OPENAI_BASE_URL: "https://proxy.example.com/v1?upstream=direct.evolink.ai",
+      OPENAI_API_KEY: "sk-openai",
+      EVOLINK_API_KEY: "ev-secret",
+    })
+    assert.strictEqual(isEvoLinkMode(evolinkQueryProxy), false)
+    assert.strictEqual(getApiKey(evolinkQueryProxy), "sk-openai")
+  })
+
+  it("does not select OPENAI_API_KEY for non-OpenAI image description proxy URLs", () => {
+    const proxyVision = runtimeWith({
+      ELIZA_PROVIDER: "cerebras",
+      CEREBRAS_API_KEY: "csk-active",
+      OPENAI_API_KEY: "sk-unrelated",
+      OPENAI_IMAGE_DESCRIPTION_BASE_URL: "https://proxy.example.com/v1/api.openai.com/chat",
+    })
+    assert.strictEqual(getImageDescriptionApiKey(proxyVision), "csk-active")
+  })
+
+  it("matches provider host domains when an explicit port is present", () => {
+    const cerebrasWithPort = runtimeWith({
+      OPENAI_BASE_URL: "https://api.cerebras.ai:443/v1",
+      OPENAI_API_KEY: "sk-openai",
+      CEREBRAS_API_KEY: "csk-port",
+    })
+    assert.strictEqual(isCerebrasMode(cerebrasWithPort), true)
+    assert.strictEqual(getApiKey(cerebrasWithPort), "csk-port")
+
+    const evolinkWithPort = runtimeWith({
+      OPENAI_BASE_URL: "https://direct.evolink.ai:443/v1",
+      OPENAI_API_KEY: "sk-openai",
+      EVOLINK_API_KEY: "ev-port",
+    })
+    assert.strictEqual(isEvoLinkMode(evolinkWithPort), true)
+    assert.strictEqual(getApiKey(evolinkWithPort), "ev-port")
+
+    const openAiVisionWithPort = runtimeWith({
+      ELIZA_PROVIDER: "cerebras",
+      CEREBRAS_API_KEY: "csk-active",
+      OPENAI_API_KEY: "sk-vision",
+      OPENAI_IMAGE_DESCRIPTION_BASE_URL: "https://api.openai.com:443/v1",
+    })
+    assert.strictEqual(getImageDescriptionApiKey(openAiVisionWithPort), "sk-vision")
+  })
+})
