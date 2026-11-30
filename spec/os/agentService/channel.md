@@ -109,7 +109,7 @@ pure def refusalOf(s: AgentChannel, kind: CallerKind, id: str, request: Routes::
   val a = Routes::admission(Routes::served(gateOf(kind, s).table), request)
   if (s.launch == NotServing) List(NotReady)
   else if (id == "" or idPending(s, id)) List(IdInUse)
-  else if (a == Routes::RouteRefused or (kind == Renderer and request.segments.map(segment => segment.text) == List("api", "wallet", "native-export"))) List(RouteRefused)
+  else if (a == Routes::RouteRefused or (kind == Renderer and request.segments.length() == 3 and Routes::leads(List("api", "wallet", "native-export"), request.segments))) List(RouteRefused)
   else if (a == Routes::TooLarge) List(TooLarge)
   else headerRefusal(headers)
 }
