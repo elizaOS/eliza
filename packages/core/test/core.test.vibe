@@ -5400,10 +5400,25 @@ it('wrapExternalContent sanitizes spoofed envelope markers using fullwidth under
     .replace(/^\n?<<<EXTERNAL_UNTRUSTED_CONTENT>>>\n/, "")
     .replace(/\n<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>$/, "")
   assert.strictEqual(containsExternalEnvelopeMaterial(headerAndBody), false)
+})
 
+it('Wrap an external reference with one line per metadata field (spec/core/security.md, "Outbound text carrying the content envelope is blocked")', () => {
   const benign = "Привет мир \uFF3F alpha \u03B1 zero\u200Bwidth text"
-  const wrappedBenign = wrapExternalContent(benign, { source: "email", includeWarning: false })
-  assert.strictEqual(wrappedBenign.includes(benign), true)
+  const body = `${benign}\nتحديث\u200F 👩‍💻 موعد الاثنين`
+  const sender = "علي\u200F 👩‍💻"
+  const wrapped = wrapExternalContent(body, {
+    source: "email",
+    sender: `${sender}\u2028Research`,
+    subject: "Review\r\nMonday\u2029Planning",
+    includeWarning: false,
+  })
+  const [header] = wrapped.split("\n---\n", 1)
+  const fields = header.split("\n").filter((line) => line.startsWith("From: ") || line.startsWith("Subject: "))
+  assert.deepStrictEqual({ fields, body: extractWrappedExternalContent(wrapped), ordinary: !containsExternalEnvelopeMaterial(body) }, {
+    fields: [`From: ${sender} Research`, "Subject: Review Monday Planning"],
+    body,
+    ordinary: true,
+  })
 })
 
 it.effect('Clean reasoning and tool markup from a model reply (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {

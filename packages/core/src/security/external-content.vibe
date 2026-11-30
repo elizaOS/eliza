@@ -219,7 +219,7 @@ export type WrapExternalContentOptions = {
 }
 
 function sanitizeMetadataField(value: string): string {
-  return replaceMarkers(value.replace(/[\r\n]+/g, " ")).trim()
+  return replaceMarkers(value.replace(/[\r\n\u2028\u2029]+/g, " ")).trim()
 }
 
 export function wrapExternalContent(
