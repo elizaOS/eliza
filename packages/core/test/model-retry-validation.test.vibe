@@ -1,0 +1,34 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseProviderResetAt, providerRetryAfterMs } from "../src/utils/model-retry.vibe"
+
+describe("model-retry Retry-After and resetAt validation", () => {
+  it("rejects non-HTTP-date Retry-After strings and skips blank leading array header entries", () => {
+    const now = Date.UTC(2026, 10, 30, 18, 0, 0)
+
+    assert.strictEqual(
+      providerRetryAfterMs({ responseHeaders: { "retry-after": "retry 2099" } }, now),
+      undefined,
+    )
+    assert.strictEqual(
+      providerRetryAfterMs({ responseHeaders: { "retry-after": "2099-01-01" } }, now),
+      undefined,
+    )
+    assert.strictEqual(
+      providerRetryAfterMs({ responseHeaders: { "retry-after": new Date(now + 30_000).toUTCString() } }, now),
+      30_000,
+    )
+    assert.strictEqual(
+      providerRetryAfterMs({ responseHeaders: { "retry-after-ms": ["  ", "1200"] } }, now),
+      1200,
+    )
+  })
+
+  it("rejects impossible calendar rollover dates in parseProviderResetAt", () => {
+    assert.strictEqual(parseProviderResetAt("2026-02-29T12:00:00Z"), undefined)
+    assert.strictEqual(parseProviderResetAt("2026-02-30T12:00:00Z"), undefined)
+    assert.strictEqual(parseProviderResetAt("2026-04-31T00:00:00Z"), undefined)
+    assert.strictEqual(parseProviderResetAt("2026-11-30T24:00:00Z"), undefined)
+    assert.strictEqual(parseProviderResetAt("2024-02-29T12:00:00Z"), "2024-02-29T12:00:00.000Z")
+    assert.strictEqual(parseProviderResetAt("2026-11-30T18:30:00+02:00"), "2026-11-30T16:30:00.000Z")
+  })
+})
