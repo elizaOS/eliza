@@ -11,4 +11,5 @@
  <string name="eliza_wallet_import_confirm">Confirm wallet address</string>
  <string name="eliza_wallet_import_address">%1$s · %2$s</string>
  <string name="eliza_wallet_import_save">Import wallet</string>
+ <string name="eliza_wallet_import_recovery">Check wallet import result</string>
 </resources>

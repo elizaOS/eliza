@@ -189,12 +189,16 @@ public class AgentService extends Service {
   }
 
   static boolean verifiedWalletOwner(WalletExportRequest.Owner expected) {
+    return expected.equals(walletOwner()) && verifiedWalletAccount(expected.account()) && expected.equals(walletOwner());
+  }
+
+  static boolean verifiedWalletAccount(AgentCredentials.Account expected) {
     AgentService service = live;
-    if (service == null || !expected.equals(walletOwner())) return false;
+    if (service == null) return false;
     try {
       AgentCredentials.Active active = service.credentials().current();
-      return active != null && (active.expiresAt() <= 0 || active.expiresAt() > System.currentTimeMillis())
-        && expected.account().equals(active.account()) && expected.equals(walletOwner());
+      return live == service && active != null && expected.equals(active.account())
+        && (active.expiresAt() <= 0 || active.expiresAt() > System.currentTimeMillis());
     } catch (Exception unreadable) {
       return false;
     }

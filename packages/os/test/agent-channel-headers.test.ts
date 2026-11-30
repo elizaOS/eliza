@@ -70,7 +70,7 @@ describe.skipIf(skipped !== null)(`Only the device headers and client id the run
     });
   });
 
-  it('admits wallet import review and confirmation only on the native socket (spec/os/agentService/channel.md, "A call is refused before any I/O unless the agent is serving, its id is free and its list admits it")', () => {
+  it('admits wallet import review and confirmation only on the native socket and reads the result with a fresh approval after restart (spec/os/agentService/channel.md, "A call is refused before any I/O unless the agent is serving, its id is free and its list admits it"; spec/wallet/custody.md, "A native owner can recover an exact durable import result")', () => {
     expect(Object.fromEntries([...steps].filter(([step]) => step.startsWith("import-")))).toEqual({
       "import-evm-renderer-preview": "ROUTE_REFUSED",
       "import-evm-renderer-preview-frames": 0,
@@ -94,6 +94,22 @@ describe.skipIf(skipped !== null)(`Only the device headers and client id the run
       "import-recover-renderer-frames": 0,
       "import-recover-native": 201,
       "import-recover-proof": "2c6035612880317120b1df6636c97f3c3e300faf0bd3f395d20f5edb5d723218",
+      "import-old-launch-retired": true,
+      "import-new-launch-opened": true,
+      "import-restart-renderer": "ROUTE_REFUSED",
+      "import-restart-native": 201,
+      "import-restart-frames": 1,
+      "import-restart-token": "Bearer restarted-token-for-the-journey",
+      "import-restart-body": {
+        action: "recover",
+        previewId: "675a4305-9f43-4a99-9078-36b76e52dea5",
+        family: "evm",
+        address: "0x" + "A".repeat(40),
+        keyDigest: "06602bc96a814dd4e96bae8d713d83880f0a68e564cfc54b4d4e0b8e995e25d6",
+        requestId: "e88f197d-179d-4aff-88d5-fc02b9bd765b",
+        expiresAt: 50_000,
+        proof: "e0f9f4af942c7685af687ffd726d589841200df7a788864c013fa847f5cb28d6",
+      },
     });
   });
 });
