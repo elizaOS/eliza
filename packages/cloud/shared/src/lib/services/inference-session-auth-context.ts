@@ -50,6 +50,7 @@ const AUTH_CONTEXT_REFRESH_AFTER_MS = 30_000;
 
 export interface ResolveInferenceSessionAuthOptions {
   useAuthCache?: boolean;
+  forceAuthoritative?: boolean;
   executionCtx?: { waitUntil(promise: Promise<unknown>): void };
   /** The caller wants the verified credential back; the session is still checked here. */
   deferStrongCredentialCheck?: boolean;
@@ -387,7 +388,7 @@ export async function resolveInferenceSessionAuthContext(
   ): InferenceSessionContinuationResolution =>
     resolved.kind === "authorized" && refreshEntry ? { ...resolved, refreshEntry } : resolved;
 
-  if (options.useAuthCache && cache.isAvailable()) {
+  if (options.useAuthCache && !options.forceAuthoritative && cache.isAvailable()) {
     const cached = await readInferenceSessionAuthDecision(
       claims.userId,
       options.executionCtx,

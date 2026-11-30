@@ -1,0 +1,719 @@
+import { consumeIsolateRateWindow } from "../middleware/rate-limit";
+import { resolvePooledDirectProviderForModel } from "../providers/language-model";
+import { getTeamPoolRegistry, type SelectedPooledCredential } from "./team-credential-pool";
+import { getCachedInferenceAffiliateAttribution } from "./inference-affiliate-cache";
+import {
+  isAffiliateBillingAttribution,
+  type AffiliateBillingAttribution,
+} from "./affiliate-billing-attribution";
+import { getAffiliatePayoutSourceId } from "./ai-billing";
+import { createHash, randomUUID } from "node:crypto";
+import { decodeJwt } from "jose";
+import { ApiError } from "../api/cloud-worker-errors";
+import { getErrorStatusCode } from "../api/errors";
+import {
+  inferenceStoreClient as redis,
+  inferenceStorePrefix as prefix,
+} from "../cache/readonly-inference-store";
+import { afterInferenceBody, inferenceBodyOpen } from "../utils/settle-off-response-path";
+import { logger } from "../utils/logger";
+import type { PreparedPricingEntry } from "./ai-pricing/types";
+import type { AppCreditReservationAccountingApp } from "./app-credits";
+import { appCreditsService, totalInferenceChargeForApp } from "./app-credits";
+import {
+  readMonetizedInferenceApp,
+  assertInferenceAppAffiliateSupported,
+} from "./app-inference-admission";
+import { settleReadOnlyApplicationInference } from "./app-subscription-inference-admission";
+import {
+  AllowanceExhaustedError,
+  admitOrganizationInference,
+  type OrganizationInferenceAdmission,
+  type OrganizationInferenceAdmissionParams,
+} from "./organization-inference-admission";
+import {
+  BillingHoldActiveError,
+  InsufficientCreditsError,
+  COST_BUFFER,
+  MIN_RESERVATION,
+} from "./credits";
+import type { AppInferenceFundingActor } from "./app-inference-funding";
+import {
+  isInferenceAuthContext,
+  isInferenceSessionAuthContext,
+  type ResolvedInferenceAuthContext,
+} from "./inference-auth-cache";
+import { extractApiKeyCredential, resolveInferenceAuthContext } from "./inference-auth-context";
+import { extractInferenceSessionCredential } from "./inference-session-auth-context";
+import type { SpeechFirstLine, SpeechFirstLineAudio } from "./tts-first-line-cache";
+import { hashCloudCacheKey } from "./tts-first-line-cache";
+
+type Lifetime = { waitUntil(task: Promise<unknown>): void };
+type Status = 401 | 402 | 403 | 429 | 503;
+type Denial = { kind: "denied"; status: Status; code: string; message: string };
+type ApplicationPayer = {
+  kind: "application";
+  actor: AppInferenceFundingActor;
+  availableUsd: number;
+  expiresAt: number;
+};
+type Payer = ApplicationPayer | { kind: "organization" };
+export interface ReadonlyInferenceAuthority {
+  ctx: ResolvedInferenceAuthContext;
+  payer: Payer;
+  app?: AppCreditReservationAccountingApp;
+  affiliate?: AffiliateBillingAttribution;
+  poolCredentialId?: string;
+  expiresAt?: number;
+}
+export interface ReadonlyInferenceScope {
+  id: string;
+  authorize(): Promise<ReadonlyInferenceAuthority>;
+}
+export type SpeechInferenceDimensions = {
+  service: "tts" | "stt";
+  priceModel?: string;
+  firstLine?: SpeechFirstLine;
+};
+export type ReadonlyInferenceDimensions =
+  | SpeechInferenceDimensions
+  | {
+      service: "chat";
+      priceModel?: string;
+      provider?: string;
+      billingSource?: import("./ai-pricing-definitions").PricingBillingSource;
+      requestedModel?: string;
+      appId?: string | null;
+      affiliateCode?: string | null;
+    };
+type SpeechData = { price?: PreparedPricingEntry; firstLine?: SpeechFirstLineAudio | null };
+export interface ReadonlyInferenceAccess extends ReadonlyInferenceAuthority {
+  kind: "authorized";
+  expiresAt: number;
+  speech?: SpeechData;
+  firstLineEligible?: boolean;
+  pooledCredential?: SelectedPooledCredential & { organizationId: string };
+  tokenRates?: { input: number; output: number };
+  ensureInferenceCurrent(): void;
+}
+export type ReadonlyInferenceDecision = ReadonlyInferenceAccess | Denial;
+
+const week = 7 * 24 * 60 * 60;
+const denied = (status: Status, code: string, message: string): Denial => ({
+  kind: "denied",
+  status,
+  code,
+  message,
+});
+const warming = () =>
+  denied(503, "service_unavailable", "Inference authorization is warming. Retry shortly.");
+const invalid = () => denied(401, "authentication_required", "Authentication required.");
+const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+const read = `
+local value=redis.call('GET',KEYS[1])
+if not value then return {} end
+local ok,grant=pcall(cjson.decode,value)
+if not ok or type(grant)~='table' or grant.kind~='authorized' then return {value} end
+local price=false
+local audio=false
+local rate=ARGV[1]
+if type(grant.poolCredentialId)=='string' then rate=ARGV[4] end
+if rate~='' then price=redis.call('GET',KEYS[2]..rate) end
+if ARGV[2]~='' then
+  local owner='global'
+  if ARGV[2]=='org' then
+    if type(grant.ctx)~='table' or type(grant.ctx.orgId)~='string' then return {} end
+    owner='org:'..grant.ctx.orgId
+  end
+  audio=redis.call('GET',KEYS[3]..owner..':'..ARGV[3])
+end
+return {value,price,audio}
+`;
+const lock = `
+if not redis.call('SET',KEYS[2],ARGV[1],'NX','EX',30) then return 0 end
+if redis.call('TTL',KEYS[1])>60 then redis.call('EXPIRE',KEYS[1],60) end
+return 1
+`;
+const publish = `
+if redis.call('GET',KEYS[2])~=ARGV[1] then return 0 end
+redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3])
+redis.call('DEL',KEYS[2])
+return 1
+`;
+
+function unpack(value: unknown): unknown {
+  return typeof value === "string" ? JSON.parse(value) : value;
+}
+function obj(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function isPayer(value: unknown): value is Payer {
+  if (!obj(value)) return false;
+  if (value.kind === "organization") return true;
+  const actor = value.actor;
+  return (
+    value.kind === "application" &&
+    typeof value.availableUsd === "number" &&
+    Number.isFinite(value.availableUsd) &&
+    value.availableUsd >= 0 &&
+    typeof value.expiresAt === "number" &&
+    Number.isFinite(value.expiresAt) &&
+    value.expiresAt > 0 &&
+    obj(actor) &&
+    typeof actor.appId === "string" &&
+    typeof actor.billingAccountId === "string" &&
+    typeof actor.productFamilyKey === "string" &&
+    (actor.environment === "test" || actor.environment === "live") &&
+    typeof actor.actorUserId === "string" &&
+    typeof actor.developerOrganizationId === "string"
+  );
+}
+function isApp(value: unknown): value is AppCreditReservationAccountingApp {
+  if (!obj(value) || typeof value.id !== "string" || value.monetization_enabled !== true)
+    return false;
+  return (
+    [value.name, value.created_by_user_id, value.review_status].every(
+      (field) => field === null || typeof field === "string",
+    ) &&
+    [
+      value.inference_markup_percentage,
+      value.platform_offset_amount,
+      value.purchase_share_percentage,
+    ].every(
+      (field) =>
+        field === null ||
+        ((typeof field === "number" || typeof field === "string") &&
+          Number.isFinite(Number(field))),
+    )
+  );
+}
+
+function speechPrice(value: unknown, service: "tts" | "stt"): PreparedPricingEntry | undefined {
+  if (
+    !obj(value) ||
+    (value.billingSource !== "elevenlabs" && value.billingSource !== "seed") ||
+    value.provider !== "elevenlabs" ||
+    typeof value.model !== "string" ||
+    value.productFamily !== service ||
+    value.chargeType !== "generation" ||
+    typeof value.unitPrice !== "number" ||
+    !Number.isFinite(value.unitPrice) ||
+    value.unitPrice <= 0 ||
+    typeof value.sourceKind !== "string" ||
+    typeof value.sourceUrl !== "string"
+  )
+    return;
+  const unit = value.unit;
+  if (
+    unit !== "character" &&
+    unit !== "second" &&
+    unit !== "minute" &&
+    unit !== "hour" &&
+    unit !== "request"
+  )
+    return;
+  if (
+    (service === "tts" && unit !== "character" && unit !== "request") ||
+    (service === "stt" && unit === "character")
+  )
+    return;
+  const dimensions = value.dimensions;
+  if (
+    dimensions !== undefined &&
+    (!obj(dimensions) ||
+      Object.values(dimensions).some(
+        (v) =>
+          v !== null && typeof v !== "boolean" && typeof v !== "number" && typeof v !== "string",
+      ))
+  )
+    return;
+  return {
+    billingSource: value.billingSource,
+    provider: value.provider,
+    model: value.model,
+    unit,
+    productFamily: service,
+    chargeType: value.chargeType,
+    unitPrice: value.unitPrice,
+    sourceUrl: value.sourceUrl,
+    sourceKind: value.sourceKind,
+    dimensions: dimensions as PreparedPricingEntry["dimensions"],
+  };
+}
+
+function poolFor(d: ReadonlyInferenceDimensions) {
+  return d.service === "chat" && d.requestedModel
+    ? resolvePooledDirectProviderForModel(d.requestedModel)
+    : null;
+}
+
+function priceKey(d: ReadonlyInferenceDimensions, pooled = false): string {
+  if (d.service === "chat")
+    return d.priceModel && d.provider
+      ? hash(
+          JSON.stringify([
+            "chat",
+            d.priceModel,
+            d.provider,
+            pooled ? "gateway" : (d.billingSource ?? "gateway"),
+          ]),
+        )
+      : "";
+  return d.priceModel ? hash(JSON.stringify([d.service, d.priceModel])) : "";
+}
+function audioKey(first: SpeechFirstLine, orgId: string): string {
+  return (
+    prefix() +
+    "audio:" +
+    (first.scope === "global" ? "global" : "org:" + orgId) +
+    ":" +
+    hashCloudCacheKey(first.key)
+  );
+}
+export async function publishSpeechFirstLine(
+  first: SpeechFirstLine,
+  orgId: string,
+  audio: SpeechFirstLineAudio | null,
+): Promise<void> {
+  const key = audioKey(first, orgId);
+  if (audio) await redis().set(key, JSON.stringify({ audio }), { ex: 86400 });
+  else await redis().set(key, JSON.stringify({ audio: null }), { ex: 30, nx: true });
+}
+
+async function authoritative(
+  req: Request,
+  lifetime: Lifetime,
+  scope?: ReadonlyInferenceScope,
+): Promise<ReadonlyInferenceAuthority | Denial> {
+  if (scope) return scope.authorize();
+  const resolution = await resolveInferenceAuthContext(req, {
+    executionCtx: lifetime,
+    forceAuthoritative: true,
+  });
+  if (resolution.kind !== "authorized")
+    return resolution.kind === "suspended" ||
+      (resolution.kind === "rejected" && resolution.status === 403)
+      ? denied(403, "access_denied", "Account is not eligible for inference.")
+      : invalid();
+  const { ctx } = resolution;
+  const expiresAt =
+    ctx.apiKeyId === null
+      ? (inferenceSessionExpiresAt(req) ?? Date.now())
+      : (ctx.apiKeyExpiresAt ?? undefined);
+  return { ctx, payer: { kind: "organization" }, expiresAt };
+}
+
+async function refresh(
+  req: Request,
+  d: ReadonlyInferenceDimensions,
+  key: string,
+  lifetime: Lifetime,
+  scope?: ReadonlyInferenceScope,
+) {
+  const store = redis();
+  const id = randomUUID();
+  const keys = [key, key + ":refresh"];
+  const acquired = Boolean(await store.eval(lock, keys, [id]));
+  let authority: ReadonlyInferenceAuthority | Denial;
+  if (acquired) {
+    try {
+      authority = await authoritative(req, lifetime, scope);
+    } catch (error) {
+      const status = getErrorStatusCode(error);
+      if (status !== 401 && status !== 402 && status !== 403) throw error;
+      authority = denied(
+        status,
+        status === 401
+          ? "authentication_required"
+          : status === 403
+            ? "access_denied"
+            : "insufficient_credits",
+        "Inference is unavailable for this account.",
+      );
+    }
+  } else {
+    const record = await store.get<ReadonlyInferenceAuthority | Denial>(key);
+    if (!record || !("ctx" in record)) return;
+    authority = record;
+  }
+  if ("ctx" in authority) {
+    const { ctx, payer } = authority;
+    if (!isInferenceAuthContext(ctx) && !isInferenceSessionAuthContext(ctx))
+      throw new Error("Incomplete authoritative inference projection");
+    if (d.service === "chat" && d.appId && !scope) {
+      if ("appScopeId" in ctx && ctx.appScopeId && ctx.appScopeId !== d.appId) {
+        if (acquired)
+          await store.eval(publish, keys, [
+            id,
+            JSON.stringify(denied(403, "access_denied", "App scope is different.")),
+            30,
+          ]);
+        return;
+      }
+      authority.app = await readMonetizedInferenceApp(d.appId);
+    }
+    if (d.service === "chat") {
+      if (d.affiliateCode)
+        authority.affiliate =
+          (await getCachedInferenceAffiliateAttribution({
+            affiliateCode: d.affiliateCode,
+            organizationId: ctx.orgId,
+            userId: ctx.userId,
+            executionCtx: lifetime,
+          })) ?? undefined;
+      const providerId = poolFor(d);
+      if (providerId) {
+        const selected = await getTeamPoolRegistry().refreshInferenceSelection({
+          organizationId: ctx.orgId,
+          providerId,
+          sessionKey: ctx.apiKeyId ?? ctx.userId,
+        });
+        if (selected) authority.poolCredentialId = selected.credentialId;
+        else delete authority.poolCredentialId;
+      }
+    }
+    const pooled = Boolean(authority.poolCredentialId);
+    const hydratePrice = async () => {
+      const price = priceKey(d, pooled);
+      if (!price) return;
+      let observed;
+      if (d.service === "chat" && d.priceModel && d.provider) {
+        const { calculateCost } = await import("../pricing");
+        const args = [d.priceModel, d.provider] as const;
+        const source = pooled ? "gateway" : (d.billingSource ?? "gateway");
+        const unit = 1_000_000;
+        const priced = await calculateCost(...args, unit, unit, source);
+        observed = { input: priced.inputCost / unit, output: priced.outputCost / unit };
+      } else if (d.service !== "chat" && d.priceModel) {
+        const { loadSpeechInferencePrice } = await import("./ai-pricing/lookup");
+        observed = {
+          lookupModel: d.priceModel,
+          entry: await loadSpeechInferencePrice(d.service, d.priceModel),
+        };
+      }
+      if (observed)
+        await store.set(prefix() + "price:" + price, JSON.stringify(observed), { ex: 3600 });
+    };
+    const hydrateAudio = async () => {
+      if (d.service !== "chat" && d.firstLine) {
+        const { loadSpeechFirstLine } = await import("./tts-first-line-cache");
+        const first = await loadSpeechFirstLine(d.firstLine, ctx.orgId);
+        await publishSpeechFirstLine(d.firstLine, ctx.orgId, first);
+      }
+    };
+    const assets = Promise.allSettled([hydratePrice(), hydrateAudio()]);
+    if (!acquired) {
+      await assets;
+      return;
+    }
+    const periodExpiry =
+      ctx.admission?.subscriptionFunded && ctx.admission.authority.effectiveUntil
+        ? Date.parse(ctx.admission.authority.effectiveUntil)
+        : Number.MAX_SAFE_INTEGER;
+    const expiresAt = Math.min(
+      periodExpiry,
+      authority.expiresAt ?? Number.MAX_SAFE_INTEGER,
+      payer.kind === "application" ? payer.expiresAt : Number.MAX_SAFE_INTEGER,
+    );
+    if (expiresAt > Date.now()) {
+      await store.eval(publish, keys, [
+        id,
+        JSON.stringify({ kind: "authorized", ...authority, expiresAt }),
+        Math.max(1, Math.min(week, Math.ceil((expiresAt - Date.now()) / 1000))),
+      ]);
+      await assets;
+      return;
+    }
+    await assets;
+    authority = invalid();
+  }
+  await store.eval(publish, keys, [id, JSON.stringify(authority), 30]);
+}
+
+/** Intrinsic deadline only; callers authenticate the token before trusting its claims. */
+export function inferenceSessionExpiresAt(request: Request): number | undefined {
+  const session = extractInferenceSessionCredential(request);
+  if (!session) return;
+  try {
+    const exp = decodeJwt(session).exp;
+    return typeof exp === "number" && Number.isFinite(exp) && exp > 0 ? exp * 1000 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function hasInferenceCredential(request: Request): boolean {
+  return Boolean(extractApiKeyCredential(request) || extractInferenceSessionCredential(request));
+}
+
+export async function readOnlyInference(
+  req: Request,
+  d: ReadonlyInferenceDimensions,
+  lifetime: Lifetime,
+  scope?: ReadonlyInferenceScope,
+): Promise<ReadonlyInferenceDecision> {
+  const keyCredential = extractApiKeyCredential(req);
+  const session = keyCredential ? null : extractInferenceSessionCredential(req);
+  if (!keyCredential && !session && !scope) return invalid();
+  const key =
+    prefix() +
+    "credential:" +
+    hash(
+      JSON.stringify([
+        scope?.id ?? "",
+        keyCredential ?? session ?? "",
+        d.service === "chat" ? (d.appId ?? "") : "",
+        d.service === "chat" ? (d.affiliateCode ?? "") : "",
+        poolFor(d) ?? "",
+      ]),
+    );
+  const first = d.service === "chat" ? undefined : d.firstLine;
+  const request = new Request(req.url, { headers: req.headers });
+  afterInferenceBody(lifetime, async () => {
+    try {
+      await refresh(request, d, key, lifetime, scope);
+    } catch (error) {
+      logger.warn("[Inference] Background validity refresh unavailable", {
+        errorType: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  });
+  try {
+    const result = await redis().evalRo(
+      read,
+      [key, prefix() + "price:", prefix() + "audio:"],
+      [
+        priceKey(d),
+        first?.scope ?? "",
+        first ? hashCloudCacheKey(first.key) : "",
+        priceKey(d, true),
+      ],
+    );
+    if (!Array.isArray(result) || !result[0]) return warming();
+    const record = unpack(result[0]);
+    if (!obj(record)) return warming();
+    if (
+      record.kind === "denied" &&
+      [401, 402, 403].includes(Number(record.status)) &&
+      typeof record.code === "string" &&
+      typeof record.message === "string"
+    )
+      return denied(Number(record.status) as Status, record.code, record.message);
+    const { ctx, payer, expiresAt } = record;
+    if (
+      record.kind !== "authorized" ||
+      (!isInferenceAuthContext(ctx) && !isInferenceSessionAuthContext(ctx)) ||
+      !isPayer(payer) ||
+      (record.app !== undefined && !isApp(record.app)) ||
+      (record.affiliate !== undefined && !isAffiliateBillingAttribution(record.affiliate)) ||
+      typeof expiresAt !== "number" ||
+      !Number.isFinite(expiresAt)
+    )
+      return warming();
+    if (expiresAt <= Date.now()) return invalid();
+    const access: ReadonlyInferenceAccess = {
+      kind: "authorized",
+      ctx,
+      payer,
+      expiresAt,
+      ...(isApp(record.app) ? { app: record.app } : {}),
+      ...(isAffiliateBillingAttribution(record.affiliate) ? { affiliate: record.affiliate } : {}),
+      ensureInferenceCurrent() {
+        if (Date.now() >= expiresAt)
+          throw new ApiError(401, "authentication_required", "Inference credential expired.");
+      },
+    };
+    const price = unpack(result[1]);
+    if (d.service === "chat") {
+      if (typeof record.poolCredentialId === "string") {
+        const providerId = poolFor(d);
+        if (!providerId) return warming();
+        const selected = getTeamPoolRegistry().currentSelection({
+          organizationId: ctx.orgId,
+          providerId,
+          sessionKey: ctx.apiKeyId ?? ctx.userId,
+        });
+        if (!selected || selected.credentialId !== record.poolCredentialId) return warming();
+        access.pooledCredential = { ...selected, organizationId: ctx.orgId };
+      }
+      if (
+        !obj(price) ||
+        typeof price.input !== "number" ||
+        typeof price.output !== "number" ||
+        !Number.isFinite(price.input) ||
+        !Number.isFinite(price.output) ||
+        price.input <= 0 ||
+        price.output <= 0
+      )
+        return warming();
+      access.tokenRates = { input: price.input, output: price.output };
+    } else {
+      const speech: SpeechData = {};
+      if (obj(price) && price.lookupModel === d.priceModel)
+        speech.price = speechPrice(price.entry, d.service);
+      const firstRead = unpack(result[2]);
+      if (obj(firstRead)) {
+        if (firstRead.audio === null) speech.firstLine = null;
+        else if (
+          obj(firstRead.audio) &&
+          typeof firstRead.audio.bytesBase64 === "string" &&
+          firstRead.audio.bytesBase64.length > 0 &&
+          firstRead.audio.bytesBase64.length <= Math.ceil((256 * 1024) / 3) * 4 &&
+          typeof firstRead.audio.contentType === "string"
+        )
+          speech.firstLine = {
+            bytesBase64: firstRead.audio.bytesBase64,
+            contentType: firstRead.audio.contentType,
+          };
+      }
+      access.speech = speech;
+      access.firstLineEligible = Boolean(first);
+    }
+    const rateType = d.service === "chat" ? "completions" : "standard";
+    const limits = ctx.admission?.rateLimits;
+    if (!limits) return warming();
+    const refusal = consumeIsolateRateWindow(
+      ctx.orgId,
+      rateType,
+      rateType === "completions" ? limits.completionsRpm : limits.standardRpm,
+      ctx.apiKeyId && "apiKeyRateLimit" in ctx && ctx.apiKeyRateLimit !== undefined
+        ? { id: ctx.apiKeyId, maxRequests: ctx.apiKeyRateLimit }
+        : null,
+    );
+    if (refusal) return denied(429, "rate_limit_exceeded", "Inference rate limit exceeded.");
+    return access;
+  } catch {
+    return warming();
+  }
+}
+
+export function readonlyTokenCost(
+  access: ReadonlyInferenceAccess,
+  inputTokens: number,
+  outputTokens: number,
+): number {
+  if (!access.tokenRates)
+    throw new ApiError(503, "service_unavailable", "Token prices are warming.");
+  return access.tokenRates.input * inputTokens + access.tokenRates.output * outputTokens;
+}
+
+export function admitReadonlyInference(
+  access: ReadonlyInferenceAccess,
+  params: OrganizationInferenceAdmissionParams & {
+    logicalOperationId?: string;
+    requestDigest?: string;
+    additionalQuoteUsd?: number;
+  },
+): OrganizationInferenceAdmission {
+  access.ensureInferenceCurrent();
+  const snapshot = access.ctx.admission;
+  if (!snapshot || snapshot.billingHold === undefined)
+    throw new ApiError(503, "service_unavailable", "Account funding is warming.");
+  const privatelyFunded = Boolean(
+    access.pooledCredential && !access.app && access.payer.kind === "organization",
+  );
+  if (snapshot.billingHold && !privatelyFunded)
+    throw new BillingHoldActiveError(access.ctx.orgId, "0.000000");
+  if (access.app) assertInferenceAppAffiliateSupported(access.app.id, params.affiliateCode);
+  const quoted =
+    (params.flatCost?.totalCost ??
+      readonlyTokenCost(access, params.estimatedInputTokens, params.estimatedOutputTokens)) +
+    (params.additionalQuoteUsd ?? 0);
+  const marked = quoted * (1 + (access.affiliate?.markupPercent ?? 0));
+  const estimate = access.app
+    ? totalInferenceChargeForApp(access.app, quoted)
+    : params.affiliateCode && !params.flatCost
+      ? Math.max(marked * COST_BUFFER, MIN_RESERVATION)
+      : marked;
+  const available =
+    access.payer.kind === "application"
+      ? access.payer.availableUsd
+      : snapshot.subscriptionFunded
+        ? snapshot.funding?.balanceUsd
+        : snapshot.balance.balanceUsd;
+  if (available === undefined)
+    throw new ApiError(503, "service_unavailable", "Funding information is warming.");
+  if (!privatelyFunded && available < estimate) {
+    if (access.speech && access.speech.firstLine === undefined && access.firstLineEligible)
+      throw new ApiError(503, "service_unavailable", "Speech cache is warming.");
+    if (snapshot.subscriptionFunded)
+      throw new AllowanceExhaustedError(
+        estimate,
+        available,
+        snapshot.authority.effectiveUntil ?? null,
+      );
+    throw new InsufficientCreditsError(estimate, available);
+  }
+  const capture = async (actual: number) => {
+    if (!Number.isFinite(actual) || actual < 0) throw new Error("Invalid actual inference cost");
+    if (actual === 0) return null;
+    if (access.payer.kind === "application") {
+      if (!params.logicalOperationId || !params.requestDigest)
+        throw new Error("Application operation identity required");
+      return settleReadOnlyApplicationInference({
+        actor: access.payer.actor,
+        logicalOperationId: params.logicalOperationId,
+        requestDigest: params.requestDigest,
+        actualCost: actual,
+      });
+    }
+    if (access.app) {
+      const result = await appCreditsService.deductCredits({
+        appId: access.app.id,
+        app: access.app,
+        userId: access.ctx.userId,
+        organizationId: access.ctx.orgId,
+        baseCost: actual,
+        description: params.context.description ?? "Inference",
+        metadata: params.context.metadata,
+        idempotencyKey: params.logicalOperationId ?? params.context.requestId,
+        retainChargeOnPostDebitFailure: true,
+      });
+      if (!result.success) throw new Error("App inference debit unavailable");
+      return null;
+    }
+    if (access.pooledCredential) return null;
+    const prepared = await admitOrganizationInference({
+      ...params,
+      atomicProviderBoundary: true,
+      commitLeaseAtDispatch: false,
+      flatCost: params.flatCost ? { ...params.flatCost, totalCost: actual } : undefined,
+    });
+    await prepared.markProviderDispatched?.();
+    return prepared.settle(actual);
+  };
+  let terminal: ReturnType<typeof capture> | undefined;
+  const settle = (actual: number) => {
+    const lifetime = params.executionCtx;
+    if (lifetime && inferenceBodyOpen(lifetime)) {
+      if (!terminal) {
+        const settlement = Promise.withResolvers<Awaited<ReturnType<typeof capture>>>();
+        terminal = settlement.promise;
+        afterInferenceBody(lifetime, () => {
+          capture(actual).then(settlement.resolve, settlement.reject);
+          return settlement.promise;
+        });
+      }
+      return Promise.resolve(null);
+    }
+    return (terminal ??= capture(actual));
+  };
+  return {
+    mode: "postpaid_cached",
+    settle,
+    settleUnknown: () => settle(access.app ? quoted : marked),
+    reservation: {
+      reservedAmount: estimate,
+      reservationTransactionId: null,
+      reconcile: async (actual) => (await settle(actual)) ?? undefined,
+      ...(access.affiliate
+        ? {
+            affiliateAttribution: access.affiliate,
+            affiliatePayoutSourceId: getAffiliatePayoutSourceId(params.context),
+          }
+        : {}),
+    },
+    affiliateAttribution: access.affiliate,
+    markProviderDispatched: async () => access.ensureInferenceCurrent(),
+  };
+}

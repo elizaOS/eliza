@@ -67,8 +67,11 @@ export class PooledCredentialsRepository {
     return rows[0];
   }
 
-  async listByOrganization(organizationId: string): Promise<PooledCredential[]> {
-    return await dbRead
+  async listByOrganization(
+    organizationId: string,
+    source: "primary" | "replica" = "replica",
+  ): Promise<PooledCredential[]> {
+    return await (source === "primary" ? dbWrite : dbRead)
       .select()
       .from(pooledCredentials)
       .where(eq(pooledCredentials.organization_id, organizationId))

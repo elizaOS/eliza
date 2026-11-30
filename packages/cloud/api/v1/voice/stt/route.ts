@@ -72,6 +72,7 @@ import {
   admitFlatGenerativeOperation,
   asGenerativeCacheApiError,
   getGenerativeExecutionContext,
+  serveGenerativeInference,
   getGenerativePricingCacheOptions,
   requireGenerativeRouteCaller,
   timeSpeechPhase,
@@ -1642,5 +1643,5 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
 }
 
 const __hono_app = new Hono<AppEnv>();
-__hono_app.post("/", __hono_POST);
+__hono_app.post("/", (c) => serveGenerativeInference(c, __hono_POST));
 export default __hono_app;

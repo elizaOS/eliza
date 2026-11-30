@@ -1,9 +1,4 @@
-/**
- * Cached identity avoids primary reads while durable revocation, shared request
- * limits and a recoverable funding lease are checked before provider work.
- * The real routes run against PGlite and controlled provider/gate ports; all
- * unrelated cache/primary work is held until the response has returned.
- */
+/** Public generation streams across one read-only admission while primary and mutable stores are held. */
 
 import {
   afterAll,
@@ -15,12 +10,21 @@ import {
   test,
 } from "bun:test";
 import { createHash } from "node:crypto";
+import { startInferenceRedis } from "./helpers/inference-redis";
+import { withInferenceBody } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
+import { readFile } from "node:fs/promises";
+import { Miniflare } from "miniflare";
 
 process.env.DATABASE_URL = "pglite://memory";
 process.env.NODE_ENV = "test";
+process.env.ENVIRONMENT = "single-store-fixture";
 process.env.MOCK_REDIS = "1";
 process.env.CEREBRAS_API_KEY = "cerebras-key-for-single-store-call-test";
 process.env.INFERENCE_PASSTHROUGH_STREAMING = "true";
+process.env.OPENAI_BASE_URL = "https://api.openai.com/v1";
+process.env.SECRETS_MASTER_KEY = createHash("sha256")
+  .update(crypto.randomUUID())
+  .digest("hex");
 process.env.OPENAI_API_KEY = "openai-key-for-single-store-call-test";
 process.env.INFERENCE_PASSTHROUGH_EMBEDDINGS = "true";
 process.env.CACHE_BACKEND = "memory";
@@ -61,9 +65,10 @@ const snapshots = await import(
 const teamPool = await import(
   "@elizaos/cloud-shared/lib/services/team-credential-pool"
 );
-const firstLineCache = await import(
-  "@elizaos/cloud-shared/lib/services/tts-first-line-cache"
+const { setRuntimeR2Bucket } = await import(
+  "@elizaos/cloud-shared/lib/storage/r2-runtime-binding"
 );
+let speechStorage: Miniflare;
 const stewardClient = await import(
   "@elizaos/cloud-shared/lib/auth/steward-client"
 );
@@ -74,12 +79,21 @@ const { handleChatCompletionsPOST } = await import(
   "../v1/chat/completions/route"
 );
 const routes = {
+  messages: (await import("../v1/messages/route")).default,
   embeddings: (await import("../v1/embeddings/route")).default,
   tts: (await import("../v1/voice/tts/route")).default,
+  legacyTts: (await import("../elevenlabs/tts/route")).default,
+  legacyStt: (await import("../elevenlabs/stt/route")).default,
   stt: (await import("../v1/voice/stt/route")).default,
   warm: (await import("../v1/inference/warm/route")).default,
 } as unknown as Record<
-  "embeddings" | "tts" | "stt" | "warm",
+  | "messages"
+  | "embeddings"
+  | "tts"
+  | "stt"
+  | "legacyTts"
+  | "legacyStt"
+  | "warm",
   {
     request(
       url: string,
@@ -111,21 +125,21 @@ const SESSION_ENTRY_KEY_PREFIX = CacheKeys.inference
   .sessionAuthContext("\u0000")
   .split("\u0000")[0]!;
 
-/**
- * Store calls observed since the request began. Primary statements, gate
- * calls and cache reads other than the auth entry are held until the request
- * has returned, so a request that awaited one could never return: those
- * counters hold the calls that ran, which is zero until then. Calls that
- * off-response bookkeeping merely started are not counted.
- */
+/** Strict requests count attempted I/O before it can wait. Legacy controls count completed calls. */
 const counts = { cacheReads: 0, gateCalls: 0, primary: 0 };
 let primaryHold: Promise<void> = Promise.resolve();
+let strictBodyOpen = false;
+const outstandingCalls = new Set<Call>();
+let releaseOutstandingStore = () => {};
 const gatePaths: string[] = [];
 let atProvider: typeof counts | undefined;
 let providerCalls = 0;
 let providerAuthorization: string | null = null;
+let providerDestination: string | undefined;
+let providerModel: string | undefined;
 let firstLineLookups = 0;
 let firstLineLookupsAtProvider = 0;
+let cartesiaAudio: (() => ReadableStream<Uint8Array>) | undefined;
 /** A test's own gate answer for a path; undefined falls through to the default. */
 let gateReply: ((path: string) => Response | undefined) | undefined;
 /**
@@ -138,12 +152,15 @@ const spies: Array<{ mockRestore(): void }> = [];
 const realFetch = globalThis.fetch;
 
 const bindings = {
+  ENVIRONMENT: "single-store-fixture",
   INFERENCE_ADMISSION_GATES: {
     getByName() {
       return {
         async fetch(request: Request) {
+          const strict = strictBodyOpen;
+          if (strict) counts.gateCalls += 1;
           if (gateHeld) await primaryHold;
-          counts.gateCalls += 1;
+          if (!strict) counts.gateCalls += 1;
           const path = new URL(request.url).pathname;
           gatePaths.push(path);
           const reply = gateReply?.(path);
@@ -215,7 +232,7 @@ function newKey(): { rawKey: string; keyHash: string; id: string } {
 }
 
 async function seedEntry(
-  key: { keyHash: string; id: string },
+  key: { keyHash: string; id: string; rawKey: string },
   admission: Snapshot,
   overrides: Partial<AuthEntry> = {},
 ): Promise<void> {
@@ -239,18 +256,27 @@ async function seedEntry(
     { keyClass: "inference_auth" },
   );
   expect(outcome.kind).toBe("written");
+  await seedChatProjection(
+    key.rawKey,
+    entry,
+    entry.apiKeyExpiresAt ?? Date.now() + 3_600_000,
+  );
 }
 
 /** The key's row in the primary, read by the off-response entry rewrite. */
-async function seedPrimaryKey(key: {
-  keyHash: string;
-  id: string;
-}): Promise<void> {
+async function seedPrimaryKey(
+  key: {
+    keyHash: string;
+    id: string;
+  },
+  organizationId = ORG,
+  userId = USER,
+): Promise<void> {
   await getPgliteClientForTests().query(
     `INSERT INTO api_keys(id, name, key_hash, key_prefix, organization_id, user_id, rate_limit,
        is_active, usage_count, created_at, updated_at, user_created)
      VALUES ($1, $2, $3, 'eliza_si', $4, $5, 1000, true, 0, now(), now(), true)`,
-    [key.id, `single-store-${key.id}`, key.keyHash, ORG, USER],
+    [key.id, `single-store-${key.id}`, key.keyHash, organizationId, userId],
   );
 }
 
@@ -258,11 +284,59 @@ async function readEntry(key: { keyHash: string }): Promise<unknown> {
   return await cache.get(CacheKeys.inference.authContext(key.keyHash));
 }
 
+let inferenceRedis: Awaited<ReturnType<typeof startInferenceRedis>>;
+let redisClient: typeof inferenceRedis.client;
+
+const keyHash = (value: string) =>
+  createHash("sha256").update(value).digest("hex");
+const inferencePrefix =
+  "inference:readonly:v1:" + keyHash(bindings.ENVIRONMENT) + ":";
+const chatProjectionKey = (credential: string, provider = "cerebras-api") =>
+  inferencePrefix +
+  "credential:" +
+  keyHash(JSON.stringify(["", credential, "", "", provider]));
+
+async function seedChatProjection(
+  credential: string,
+  ctx:
+    | AuthEntry
+    | import("@elizaos/cloud-shared/lib/services/inference-auth-cache").InferenceSessionAuthContext,
+  expiresAt: number,
+  pooled?: string,
+) {
+  await redisClient.set(
+    chatProjectionKey(credential),
+    JSON.stringify({
+      kind: "authorized",
+      ctx,
+      payer: { kind: "organization" },
+      expiresAt,
+      poolCredentialId: pooled,
+    }),
+  );
+  const rates =
+    inferencePrefix +
+    "price:" +
+    keyHash(
+      JSON.stringify([
+        "chat",
+        "qwen-3.8-27b",
+        "cerebras",
+        pooled ? "gateway" : "cerebras",
+      ]),
+    );
+  await redisClient.set(
+    rates,
+    JSON.stringify({ input: 0.00002, output: 0.00002 }),
+  );
+}
+
 interface Call {
   response: Response;
   beforeProvider: typeof counts | undefined;
   beforeResponse: typeof counts;
   background: Promise<unknown>[];
+  releaseWrites(): void;
 }
 
 type ExecutionCtx = { waitUntil(task: Promise<unknown>): void };
@@ -270,7 +344,10 @@ type ExecutionCtx = { waitUntil(task: Promise<unknown>): void };
 /** One Worker request; held store calls are released once it has returned. */
 async function serve(
   run: (executionCtx: ExecutionCtx) => Response | Promise<Response>,
+  strict = true,
 ): Promise<Call> {
+  for (const previous of outstandingCalls) await finish(previous);
+  strictBodyOpen = strict;
   const background: Promise<unknown>[] = [];
   counts.cacheReads = 0;
   counts.gateCalls = 0;
@@ -280,16 +357,20 @@ async function serve(
   let releasePrimary = () => {};
   primaryHold = new Promise<void>((resolve) => {
     releasePrimary = resolve;
+    releaseOutstandingStore = resolve;
   });
   const requestStore: Record<string, unknown> = {};
+  const executionCtx = {
+    waitUntil(task: Promise<unknown>) {
+      background.push(task);
+    },
+    passThroughOnException() {},
+    props: {},
+  };
   const response = await runWithCloudBindingsAsync(bindings, () =>
     runWithRequestContext(requestStore, () =>
-      Promise.resolve(
-        run({
-          waitUntil(task) {
-            background.push(task);
-          },
-        }),
+      withInferenceBody(executionCtx, new AbortController().signal, () =>
+        Promise.resolve(run(executionCtx)),
       ),
     ),
   );
@@ -298,11 +379,26 @@ async function serve(
   // emptied here: nothing that runs after the response may depend on it.
   for (const name of Object.keys(requestStore)) delete requestStore[name];
   const beforeResponse = { ...counts };
-  releasePrimary();
-  return { response, beforeProvider: atProvider, beforeResponse, background };
+  const call = {
+    response,
+    beforeProvider: atProvider,
+    beforeResponse,
+    background,
+    releaseWrites() {
+      strictBodyOpen = false;
+      releasePrimary();
+    },
+  };
+  outstandingCalls.add(call);
+  if (!strict) call.releaseWrites();
+  return call;
 }
 
-function chat(rawKey: string, stream = true): Promise<Call> {
+function chat(
+  rawKey: string,
+  stream = true,
+  model = "cerebras/qwen-3.8-27b",
+): Promise<Call> {
   return serve((executionCtx) =>
     handleChatCompletionsPOST(
       new Request("https://api.eliza.app/api/v1/chat/completions", {
@@ -312,7 +408,7 @@ function chat(rawKey: string, stream = true): Promise<Call> {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: "cerebras/qwen-3.8-27b",
+          model,
           messages: [{ role: "user", content: "hello" }],
           ...(stream && {
             stream: true,
@@ -332,12 +428,15 @@ const ROUTE_ENV = {
 };
 
 function route(name: keyof typeof routes, init: RequestInit): Promise<Call> {
-  return serve((executionCtx) =>
-    routes[name].request("https://api.eliza.app/", init, ROUTE_ENV, {
-      ...executionCtx,
-      passThroughOnException: () => undefined,
-      props: {},
-    }),
+  return serve(
+    (executionCtx) =>
+      routes[name].request(
+        "https://api.eliza.app/",
+        init,
+        ROUTE_ENV,
+        executionCtx,
+      ),
+    name !== "warm" && name !== "embeddings",
   );
 }
 
@@ -368,7 +467,9 @@ function wavFile(): File {
 
 /** Drain the stream and every task the request registered, including nested ones. */
 async function finish(call: Call): Promise<void> {
-  await call.response.text();
+  if (!outstandingCalls.delete(call)) return;
+  if (!call.response.bodyUsed) await call.response.text();
+  call.releaseWrites();
   for (let settled = 0; settled < call.background.length; ) {
     const pending = call.background.slice(settled);
     settled = call.background.length;
@@ -378,7 +479,23 @@ async function finish(call: Call): Promise<void> {
   }
 }
 
+async function warmReadonlyInference(invoke: () => Promise<Call>) {
+  const call = await invoke();
+  const status = call.response.status;
+  await finish(call);
+  expect(status).toBe(503);
+}
+
 beforeAll(async () => {
+  inferenceRedis = await startInferenceRedis(async (command) => {
+    if (command === "EVAL_RO") counts.cacheReads++;
+    else {
+      if (strictBodyOpen) counts.cacheReads++;
+      await primaryHold;
+    }
+  });
+  redisClient = inferenceRedis.client;
+  Object.assign(bindings, inferenceRedis.bindings);
   // The primary the off-response refreshes read: an organization with no
   // credit left, its owner, and the policy tables admission is read from.
   const exec = async (query: string) => {
@@ -389,11 +506,11 @@ beforeAll(async () => {
   );
   await createBillingSnapshotFixture(exec, "");
   const { getTableConfig } = await import("drizzle-orm/pg-core");
-  const { users, userModerationStatus } = await import(
+  const { users, userModerationStatus, secrets, secretAuditLog } = await import(
     "@elizaos/cloud-shared/db/schemas"
   );
   await exec("DROP TABLE users CASCADE");
-  for (const table of [users, userModerationStatus]) {
+  for (const table of [users, userModerationStatus, secrets, secretAuditLog]) {
     const config = getTableConfig(table);
     await exec(
       `CREATE TABLE "${config.name}" (${config.columns
@@ -404,6 +521,18 @@ beforeAll(async () => {
         .join(", ")})`,
     );
   }
+  await exec(
+    "ALTER TABLE users ADD PRIMARY KEY(id); ALTER TABLE secrets ADD PRIMARY KEY(id); ALTER TABLE secrets ALTER COLUMN id SET DEFAULT gen_random_uuid()",
+  );
+  await exec(
+    await readFile(
+      new URL(
+        "../../shared/src/db/migrations/0164_pooled_credentials.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
   await exec(`INSERT INTO organizations(id, credit_balance, balance_revision, balance_decrease_revision, settings, is_active, auto_top_up_enabled, account_lifecycle_state)
     VALUES ('${ORG}', '0', 1, 0, '{}', true, false, 'active')`);
   await exec(`INSERT INTO users(id, organization_id, is_active, steward_user_id, role)
@@ -415,11 +544,14 @@ beforeAll(async () => {
   >;
   for (const method of ["query", "exec", "transaction"]) {
     const original = client[method]!.bind(client);
-    client[method] = (...args: unknown[]) =>
-      primaryHold.then(() => {
-        counts.primary += 1;
+    client[method] = (...args: unknown[]) => {
+      const strict = strictBodyOpen;
+      if (strict) counts.primary += 1;
+      return primaryHold.then(() => {
+        if (!strict) counts.primary += 1;
         return original(...args);
       });
+    };
   }
   // Every cache operation is a store call. Only a read of the auth entry may
   // run before the request returns; all others wait for it.
@@ -463,49 +595,80 @@ beforeAll(async () => {
             authEntryReads.has(method) &&
             (String(args[0]).startsWith(AUTH_ENTRY_KEY_PREFIX) ||
               String(args[0]).startsWith(SESSION_ENTRY_KEY_PREFIX));
+          const strict = strictBodyOpen;
+          if (strict) counts.cacheReads += 1;
           if (!isAuthEntryRead) await primaryHold;
-          counts.cacheReads += 1;
+          if (!strict) counts.cacheReads += 1;
           return original(...args);
         },
       ),
     );
   }
-  // The first-line audio cache is object storage, outside the cache client.
-  spies.push(
-    spyOn(
-      firstLineCache.getCloudFirstLineCacheService(),
-      "get",
-    ).mockImplementation(async () => {
-      firstLineLookups += 1;
-      return null;
-    }),
+  await exec(
+    await readFile(
+      new URL(
+        "../../shared/src/db/migrations/0119_add_tts_first_line_cache.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
   );
-  // A warm isolate prices from memory; this file has no pricing table.
-  spies.push(
-    spyOn(pricing, "calculateCost").mockResolvedValue({
-      inputCost: 0.001,
-      outputCost: 0.009,
-      totalCost: 0.01,
-    }),
-  );
-  const flat = (totalCost: number) => ({
-    totalCost,
-    baseTotalCost: totalCost,
-    platformMarkup: 0,
+  speechStorage = new Miniflare({
+    modules: true,
+    script: "export default { fetch() { return new Response(); } }",
+    compatibilityDate: "2025-04-01",
+    r2Buckets: ["BLOB"],
   });
-  spies.push(
-    spyOn(flatPricing, "calculateTTSCostFromCatalog").mockResolvedValue(
-      flat(0.02) as Awaited<
-        ReturnType<typeof flatPricing.calculateTTSCostFromCatalog>
-      >,
+  const bucket = await speechStorage.getR2Bucket("BLOB");
+  setRuntimeR2Bucket({
+    async get(key) {
+      firstLineLookups++;
+      const object = await bucket.get(key);
+      return (
+        object && {
+          customMetadata: object.customMetadata,
+          text: () => object.text(),
+          arrayBuffer: () => object.arrayBuffer(),
+        }
+      );
+    },
+    async put(key, value, options) {
+      if (!(value instanceof ArrayBuffer))
+        throw new Error("Expected the speech service to write audio bytes");
+      return bucket.put(key, value, {
+        customMetadata: options?.customMetadata,
+        httpMetadata: options?.httpMetadata,
+      });
+    },
+    delete(key) {
+      return bucket.delete(key);
+    },
+  });
+  await exec(
+    await readFile(
+      new URL(
+        "../../shared/src/db/migrations/0064_add_ai_pricing_catalog.sql",
+        import.meta.url,
+      ),
+      "utf8",
     ),
   );
-  spies.push(
-    spyOn(flatPricing, "calculateSTTCostFromCatalog").mockResolvedValue(
-      flat(0.03) as Awaited<
-        ReturnType<typeof flatPricing.calculateSTTCostFromCatalog>
-      >,
-    ),
+  await exec(`INSERT INTO ai_pricing_entries(billing_source,provider,model,product_family,charge_type,unit,unit_price,source_kind,source_url)
+    VALUES ('elevenlabs','elevenlabs','elevenlabs/eleven_flash_v2_5','tts','generation','character',0.0001,'fixture','fixture'),
+           ('elevenlabs','elevenlabs','elevenlabs/scribe_v2','stt','generation','minute',0.03,'fixture','fixture')`);
+  await exec(`INSERT INTO ai_pricing_entries(billing_source,provider,model,product_family,charge_type,unit,unit_price,source_kind,source_url)
+      SELECT source, provider, model, 'language', charge, 'token', price, 'fixture','fixture'
+      FROM (VALUES ('cerebras','cerebras','cerebras/qwen-3.8-27b'),('gateway','cerebras','cerebras/qwen-3.8-27b'),('openai','openai','openai/gpt-5-mini'),('gateway','openai','openai/gpt-5-mini'),('anthropic','anthropic','anthropic/claude-sonnet-4-6')) models(source,provider,model)
+      CROSS JOIN (VALUES ('input',0.00002),('output',0.00002)) rates(charge,price)`);
+  await exec(
+    `INSERT INTO ai_pricing_entries(billing_source,provider,model,product_family,charge_type,unit,unit_price,source_kind,source_url) VALUES('openai','openai','openai/text-embedding-3-small','embedding','input','token',0.00002,'fixture','fixture')`,
+  );
+  await pricing.calculateCost(
+    "text-embedding-3-small",
+    "openai",
+    1,
+    0,
+    "openai",
   );
   spies.push(
     spyOn(billing, "billUsage").mockResolvedValue({
@@ -546,12 +709,16 @@ beforeAll(async () => {
     const host = new URL(url).hostname;
     if (!PROVIDER_HOSTS.has(host)) return realFetch(input, init);
     providerCalls += 1;
+    providerDestination = host;
     atProvider = { ...counts };
     firstLineLookupsAtProvider = firstLineLookups;
     providerAuthorization = new Headers(
       init?.headers ?? (input instanceof Request ? input.headers : undefined),
     ).get("authorization");
-    if (host === "api.openai.com")
+    if (
+      host === "api.openai.com" &&
+      new URL(url).pathname.endsWith("/embeddings")
+    )
       return Response.json({
         object: "list",
         data: [{ object: "embedding", index: 0, embedding: [0.25, 0.5] }],
@@ -559,9 +726,12 @@ beforeAll(async () => {
         usage: { prompt_tokens: 3, total_tokens: 3 },
       });
     if (host === "api.cartesia.ai")
-      return new Response(new Uint8Array([0xff, 0xfb, 0x90, 0x00]), {
-        headers: { "Content-Type": "audio/mpeg" },
-      });
+      return new Response(
+        cartesiaAudio?.() ?? new Uint8Array([0xff, 0xfb, 0x90, 0x00]),
+        {
+          headers: { "Content-Type": "audio/mpeg" },
+        },
+      );
     if (host === "api.deepgram.com")
       return Response.json({
         metadata: { duration: 1 },
@@ -574,12 +744,16 @@ beforeAll(async () => {
           utterances: [],
         },
       });
-    const body = JSON.parse(String(init?.body)) as { stream?: boolean };
+    const body = JSON.parse(String(init?.body)) as {
+      stream?: boolean;
+      model: string;
+    };
+    providerModel = body.model;
     const chunk = {
       id: "chatcmpl-test",
       object: "chat.completion.chunk",
       created: 1,
-      model: "qwen-3.8-27b",
+      model: body.model,
     };
     if (body.stream) {
       return new Response(
@@ -596,7 +770,7 @@ beforeAll(async () => {
       id: "chatcmpl-test",
       object: "chat.completion",
       created: 1,
-      model: "qwen-3.8-27b",
+      model: body.model,
       choices: [
         {
           index: 0,
@@ -609,11 +783,15 @@ beforeAll(async () => {
   }) as typeof fetch;
 });
 
-afterEach(() => {
+afterEach(async () => {
+  strictBodyOpen = false;
+  releaseOutstandingStore();
+  for (const call of outstandingCalls) await finish(call);
   providerCalls = 0;
   providerAuthorization = null;
   firstLineLookups = 0;
   firstLineLookupsAtProvider = 0;
+  cartesiaAudio = undefined;
   gateReply = undefined;
   gateHeld = false;
   debitedBalanceUsd = 9.99;
@@ -622,13 +800,16 @@ afterEach(() => {
 });
 
 afterAll(async () => {
+  setRuntimeR2Bucket(null);
+  await speechStorage?.dispose();
   globalThis.fetch = realFetch;
   for (const spy of spies) spy.mockRestore();
+  await inferenceRedis?.close();
   await closeDatabaseConnectionsForTests();
 });
 
 for (const stream of [true, false]) {
-  test(`a warm ${stream ? "streamed" : "buffered"} request reaches the provider after cached auth and durable admission`, async () => {
+  test(`a warm ${stream ? "streamed" : "buffered"} request reaches the provider after one read with the primary offline`, async () => {
     const key = newKey();
     await seedEntry(key, snapshot());
     const call = await chat(key.rawKey, stream);
@@ -636,19 +817,50 @@ for (const stream of [true, false]) {
     expect(providerCalls).toBe(1);
     expect(call.beforeProvider).toEqual({
       cacheReads: 1,
-      gateCalls: 3,
+      gateCalls: 0,
       primary: 0,
     });
     await finish(call);
-    // Revocation, shared limits and a recoverable lease precede provider work;
-    // accounting fences and settles that same durable owner after the response.
-    expect(gatePaths).toEqual([
-      "/credential/check",
-      "/rate-limit",
-      "/lease-dispatched-authorized",
-      "/settlement-fence",
-      "/settle",
-    ]);
+    expect(call.beforeResponse).toEqual({
+      cacheReads: 1,
+      gateCalls: 0,
+      primary: 0,
+    });
+  });
+}
+
+for (const stream of [false, true]) {
+  test(`Messages delivers a ${stream ? "streamed" : "buffered"} completion from one account read`, async () => {
+    const key = newKey();
+    await seedEntry(key, snapshot());
+    const call = await route("messages", {
+      method: "POST",
+      headers: {
+        "X-API-Key": key.rawKey,
+        "Content-Type": "application/json",
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: "qwen-3.8-27b",
+        max_tokens: 64,
+        messages: [{ role: "user", content: "hello" }],
+        stream,
+      }),
+    });
+    try {
+      expect(call.response.status).toBe(200);
+      if (stream)
+        expect(await call.response.text()).toContain("event: message_stop");
+      else
+        expect(await call.response.json()).toMatchObject({
+          model: "qwen-3.8-27b",
+          content: [{ type: "text", text: "hi" }],
+        });
+      expect(atProvider).toEqual({ cacheReads: 1, gateCalls: 0, primary: 0 });
+      expect(providerCalls).toBe(1);
+    } finally {
+      await finish(call);
+    }
   });
 }
 
@@ -661,7 +873,7 @@ test("a billing hold in the entry is refused with 402 before provider dispatch",
     error: { type: "insufficient_quota", code: "billing_hold_active" },
   });
   expect(providerCalls).toBe(0);
-  expect(call.beforeResponse.gateCalls).toBe(2);
+  expect(call.beforeResponse.gateCalls).toBe(0);
   expect(call.beforeResponse.primary).toBe(0);
 });
 
@@ -689,7 +901,7 @@ test("an exhausted plan allowance is refused with allowance_exhausted and its re
     },
   });
   expect(providerCalls).toBe(0);
-  expect(call.beforeResponse.gateCalls).toBe(2);
+  expect(call.beforeResponse.gateCalls).toBe(0);
   expect(call.beforeResponse.primary).toBe(0);
 });
 
@@ -707,7 +919,7 @@ test("an entry with no credit is refused with insufficient_credits", async () =>
     error: { type: "insufficient_quota", code: "insufficient_credits" },
   });
   expect(providerCalls).toBe(0);
-  expect(call.beforeResponse.gateCalls).toBe(2);
+  expect(call.beforeResponse.gateCalls).toBe(0);
   expect(call.beforeResponse.primary).toBe(0);
 });
 
@@ -720,6 +932,7 @@ test("a revoked key's rewritten entry is refused with 401 from the one cache rea
     "credential_inactive",
   );
   expect(written.kind).toBe("written");
+  await warmReadonlyInference(() => chat(key.rawKey));
   const call = await chat(key.rawKey);
   expect(call.response.status).toBe(401);
   expect(providerCalls).toBe(0);
@@ -761,7 +974,7 @@ test("an entry with less credit than the request's estimate is refused before th
   expect(providerCalls).toBe(0);
   expect(call.beforeResponse).toEqual({
     cacheReads: 1,
-    gateCalls: 2,
+    gateCalls: 0,
     primary: 0,
   });
 });
@@ -776,14 +989,18 @@ for (const stream of [true, false]) {
     expect(call.response.status).toBe(200);
     expect(call.beforeProvider).toEqual({
       cacheReads: 1,
-      gateCalls: 3,
+      gateCalls: 0,
       primary: 0,
     });
     await finish(call);
     // The rewrite read the primary; it ran only after the response.
     expect(counts.primary).toBeGreaterThan(0);
     // The entry itself now carries the primary's state: no credit left.
-    expect(await readEntry(key)).toMatchObject({
+    expect(
+      JSON.parse(
+        (await redisClient.get(chatProjectionKey(key.rawKey))) ?? "null",
+      )?.ctx,
+    ).toMatchObject({
       orgId: ORG,
       apiKeyId: key.id,
       keyHash: key.keyHash,
@@ -803,7 +1020,7 @@ for (const stream of [true, false]) {
     expect(providerCalls).toBe(0);
     expect(next.beforeResponse).toEqual({
       cacheReads: 1,
-      gateCalls: 2,
+      gateCalls: 0,
       primary: 0,
     });
   });
@@ -862,101 +1079,285 @@ test("embeddings refuse with the same funding codes as chat", async () => {
     });
     expect(providerCalls).toBe(0);
     expect(call.beforeResponse).toEqual(AUTH_AND_RATE);
+    await finish(call);
   }
 });
 
+const speechParagraph =
+  "The first sentence is spoken. The second one follows it.";
 const speak = (
   rawKey: string,
-  text = "The first sentence is spoken. The second one follows it.",
+  text = speechParagraph,
+  name: "tts" | "legacyTts" = "tts",
+  idempotencyKey?: string,
 ) =>
-  route("tts", {
+  route(name, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${rawKey}`,
       "Content-Type": "application/json",
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
     },
     body: JSON.stringify({ text }),
   });
 
-test("a warm text-to-speech request reaches the provider after cached auth and durable admission", async () => {
+async function fundedSpeechKey() {
   const key = newKey();
-  await seedEntry(key, snapshot());
-  const call = await speak(key.rawKey);
-  expect(call.response.status).toBe(200);
-  expect(providerCalls).toBe(1);
-  expect(call.beforeProvider).toEqual(AUTH_RATE_AND_LEASE);
-  // Two sentences are never served from the first-line audio cache.
-  expect(firstLineLookupsAtProvider).toBe(0);
-  await finish(call);
+  const org = crypto.randomUUID(),
+    user = crypto.randomUUID();
+  const db = getPgliteClientForTests();
+  await db.query(
+    "INSERT INTO organizations(id,credit_balance,balance_revision,balance_decrease_revision,settings,is_active,auto_top_up_enabled,account_lifecycle_state) VALUES ($1,10,1,0,'{}',true,false,'active')",
+    [org],
+  );
+  await db.query(
+    "INSERT INTO users(id,organization_id,is_active,steward_user_id,role) VALUES ($1,$2,true,$3,'owner')",
+    [user, org, `speech-${user}`],
+  );
+  await seedPrimaryKey(key, org, user);
+  return key;
+}
+
+const speechRead = { cacheReads: 1, gateCalls: 0, primary: 0 };
+
+test("canonical and legacy text-to-speech deliver first and final audio while accounting is held", async () => {
+  const key = await fundedSpeechKey();
+  await warmReadonlyInference(() => speak(key.rawKey));
+  const idempotencyKey = crypto.randomUUID();
+  for (const path of ["tts", "legacyTts"] as const) {
+    const tail = Promise.withResolvers<void>();
+    cartesiaAudio = () =>
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(Uint8Array.of(0xff, 0xfb));
+        },
+        async pull(controller) {
+          await tail.promise;
+          controller.enqueue(Uint8Array.of(0x90, 0x00));
+          controller.close();
+        },
+      });
+    const call = await speak(key.rawKey, undefined, path, idempotencyKey);
+    try {
+      expect(call.response.status).toBe(200);
+      expect(call.beforeProvider).toEqual(speechRead);
+      const reader = call.response.body!.getReader();
+      expect((await reader.read()).value).toEqual(Uint8Array.of(0xff, 0xfb));
+      expect(firstLineLookupsAtProvider).toBe(0);
+      expect(counts).toEqual(speechRead);
+      tail.resolve();
+      expect((await reader.read()).value).toEqual(Uint8Array.of(0x90, 0x00));
+      expect((await reader.read()).done).toBe(true);
+    } finally {
+      tail.resolve();
+      await finish(call);
+    }
+  }
 });
 
-test("text-to-speech of one short sentence adds exactly one first-line audio lookup, with durable admission and no primary read", async () => {
-  const key = newKey();
-  await seedEntry(key, snapshot());
-  const call = await speak(key.rawKey, "Got it.");
-  expect(call.response.status).toBe(200);
-  expect(providerCalls).toBe(1);
-  expect(call.beforeProvider).toEqual(AUTH_RATE_AND_LEASE);
-  expect(firstLineLookupsAtProvider).toBe(1);
-  await finish(call);
+test("a warm short utterance shares the auth read and preserves free first-line replay", async () => {
+  const key = await fundedSpeechKey();
+  await warmReadonlyInference(() => speak(key.rawKey));
+  const before = providerCalls;
+  const miss = await speak(key.rawKey, "Got it.");
+  expect(miss.response.status).toBe(200);
+  expect(miss.beforeProvider).toEqual(speechRead);
+  expect(firstLineLookupsAtProvider).toBe(0);
+  expect(Array.from(new Uint8Array(await miss.response.arrayBuffer()))).toEqual(
+    [0xff, 0xfb, 0x90, 0],
+  );
+  await finish(miss);
+  const hit = await speak(key.rawKey, "Got it.", "legacyTts");
+  expect(hit.response.status).toBe(200);
+  expect(hit.response.headers.get("x-tts-cache")).toBe("hit; first-sentence");
+  expect(hit.beforeResponse).toEqual(speechRead);
+  expect(Array.from(new Uint8Array(await hit.response.arrayBuffer()))).toEqual([
+    0xff, 0xfb, 0x90, 0,
+  ]);
+  expect(providerCalls - before).toBe(1);
+  await finish(hit);
+  const { firstSentenceSnip, FIRST_SENTENCE_SNIP_VERSION } = await import(
+    "@elizaos/voice"
+  );
+  const { resolveCartesiaVoiceId } = await import(
+    "../v1/voice/tts/provider-selection"
+  );
+  const { CARTESIA_SONIC_MODEL_ID } = await import(
+    "@elizaos/cloud-shared/lib/services/cartesia-sonic-tts"
+  );
+  const { fingerprintCloudVoiceSettings, getCloudFirstLineCacheService } =
+    await import("@elizaos/cloud-shared/lib/services/tts-first-line-cache");
+  const voice = resolveCartesiaVoiceId({});
+  const original = firstSentenceSnip("I see.")!;
+  const bytes = Uint8Array.of(0xff, 0xfb, 0x21, 0x09);
+  expect(
+    await getCloudFirstLineCacheService().put({
+      algoVersion: FIRST_SENTENCE_SNIP_VERSION,
+      provider: "cartesia",
+      voiceId: voice,
+      voiceRevision: `cartesia:${voice}:${CARTESIA_SONIC_MODEL_ID}:mp3_44100_128`,
+      sampleRate: 44100,
+      codec: "mp3",
+      voiceSettingsFingerprint: fingerprintCloudVoiceSettings({
+        outputFormat: "mp3_44100_128",
+      }),
+      scope: "global",
+      normalizedText: original.normalized,
+      rawText: original.raw,
+      wordCount: original.wordCount,
+      bytes,
+      contentType: "audio/mpeg",
+      durationMs: 0,
+    }),
+  ).toBe(true);
+  const limited = newKey();
+  await seedPrimaryKey(limited);
+  const db = getPgliteClientForTests();
+  const dispute = crypto.randomUUID();
+  await db.query(
+    "INSERT INTO organization_payment_reversal_holds(organization_id,reason,stripe_dispute_id) VALUES ($1,'chargeback_lost',$2)",
+    [ORG, dispute],
+  );
+  try {
+    await warmReadonlyInference(() => speak(limited.rawKey));
+    const cold = await speak(limited.rawKey, original.raw);
+    expect(cold.response.status).toBe(503);
+    expect(cold.beforeProvider).toBeUndefined();
+    expect(cold.beforeResponse).toEqual(speechRead);
+    await finish(cold);
+    const free = await speak(limited.rawKey, original.raw, "legacyTts");
+    expect(free.response.status).toBe(200);
+    expect(free.beforeProvider).toBeUndefined();
+    expect(free.beforeResponse).toEqual(speechRead);
+    expect(new Uint8Array(await free.response.arrayBuffer())).toEqual(bytes);
+    await finish(free);
+  } finally {
+    await db.query(
+      "DELETE FROM organization_payment_reversal_holds WHERE stripe_dispute_id=$1",
+      [dispute],
+    );
+  }
 });
 
 test("text-to-speech refuses an exhausted allowance in the shape clients parse", async () => {
   const key = newKey();
-  const resetsAt = "2030-01-01T00:00:00.000Z";
-  const base = snapshot();
-  await seedEntry(
-    key,
-    snapshot({
-      authority: { ...base.authority, effectiveUntil: resetsAt },
-      subscriptionFunded: true,
-      funding: { balanceUsd: 0, balanceRevision: "1" },
-    }),
+  const subscriber = "61000000-0000-4000-8000-000000000001";
+  const subscription = "62000000-0000-4000-8000-000000000001";
+  const user = crypto.randomUUID();
+  const db = getPgliteClientForTests();
+  const start = new Date(Date.now() - 86400000);
+  const end = new Date(Date.now() + 86400000);
+  await db.query(
+    "INSERT INTO users(id,organization_id,is_active,role) VALUES ($1,$2,true,'owner')",
+    [user, subscriber],
   );
+  await seedPrimaryKey(key, subscriber, user);
+  await db.query("UPDATE organizations SET credit_balance=0 WHERE id=$1", [
+    subscriber,
+  ]);
+  await db.query(
+    "UPDATE billing_subscriptions SET current_period_start=$1,current_period_end=$2,lifecycle_revision=2 WHERE id=$3",
+    [start, end, subscription],
+  );
+  await db.query(
+    `INSERT INTO billing_subscription_revisions(organization_id,subscription_id,revision,source,
+       provider_environment,stripe_customer_id,stripe_subscription_id,stripe_subscription_item_id,
+       plan_key,catalog_version,status,current_period_start,current_period_end,cancel_at_period_end,provider_object_digest)
+     SELECT organization_id,id,2,'webhook',provider_environment,stripe_customer_id,stripe_subscription_id,
+       stripe_subscription_item_id,plan_key,catalog_version,status,$1,$2,false,provider_object_digest
+       FROM billing_subscriptions WHERE id=$3`,
+    [start, end, subscription],
+  );
+  await db.query(
+    `INSERT INTO subscription_allowance_periods(organization_id,subscription_id,subscription_revision,
+       provider_environment,stripe_invoice_id,plan_key,catalog_version,period_start,period_end,
+       expires_at,granted_amount,available_amount,settled_amount)
+     SELECT organization_id,id,2,provider_environment,'in_exhaustedspeechperiod',plan_key,catalog_version,
+       $1,$2,$2,1,0,1 FROM billing_subscriptions WHERE id=$3`,
+    [start, end, subscription],
+  );
+  const { subscriptionEntitlementsRepository } = await import(
+    "@elizaos/cloud-shared/db/repositories/subscription-entitlements"
+  );
+  await subscriptionEntitlementsRepository.rebuild({
+    organizationId: subscriber,
+    sourceSubscriptionId: subscription,
+    sourceSubscriptionRevision: 2,
+    expectedProjectionRevision: 1,
+  });
+  await warmReadonlyInference(() => speak(key.rawKey));
+  const { loadInferenceAdmissionSnapshot } = await import(
+    "@elizaos/cloud-shared/lib/services/inference-admission-snapshot"
+  );
+  const reset = (await loadInferenceAdmissionSnapshot(subscriber)).authority
+    .effectiveUntil;
+  expect(Date.parse(reset ?? "")).toBeGreaterThanOrEqual(end.getTime());
+  const quote = await flatPricing.calculateTTSCostFromCatalog({
+    model: "elevenlabs/eleven_flash_v2_5",
+    characterCount: speechParagraph.length,
+  });
   const call = await speak(key.rawKey);
   expect(call.response.status).toBe(402);
-  expect((await call.response.json()) as unknown).toMatchObject({
+  expect(await call.response.json()).toMatchObject({
     error: {
       type: "insufficient_quota",
       code: "allowance_exhausted",
-      resetsAt,
+      resetsAt: reset,
     },
-    required: 0.02,
+    required: quote.totalCost,
   });
-  expect(providerCalls).toBe(0);
-  expect(call.beforeResponse).toEqual(AUTH_AND_RATE);
+  expect(call.beforeProvider).toBeUndefined();
+  expect(call.beforeResponse).toEqual(speechRead);
+  await finish(call);
 });
 
-const transcribe = (rawKey: string) => {
+const transcribe = (rawKey: string, name: "stt" | "legacyStt" = "stt") => {
   const form = new FormData();
   form.set("audio", wavFile());
-  return route("stt", {
+  return route(name, {
     method: "POST",
     headers: { Authorization: `Bearer ${rawKey}` },
     body: form,
   });
 };
 
-test("a warm speech-to-text request reaches the provider after cached auth and durable admission", async () => {
-  const key = newKey();
-  await seedEntry(key, snapshot());
-  const call = await transcribe(key.rawKey);
-  expect(call.response.status).toBe(200);
-  expect(providerCalls).toBe(1);
-  expect(call.beforeProvider).toEqual(AUTH_RATE_AND_LEASE);
-  await finish(call);
+test("canonical and legacy speech-to-text deliver the complete transcript while accounting is held", async () => {
+  const key = await fundedSpeechKey();
+  await warmReadonlyInference(() => transcribe(key.rawKey));
+  for (const path of ["stt", "legacyStt"] as const) {
+    const call = await transcribe(key.rawKey, path);
+    expect(call.response.status).toBe(200);
+    expect(call.beforeProvider).toEqual(speechRead);
+    expect(await call.response.json()).toMatchObject({ transcript: "hello" });
+    await finish(call);
+  }
 });
 
 test("speech-to-text refuses a billing hold in the shape clients parse", async () => {
   const key = newKey();
-  await seedEntry(key, snapshot({ billingHold: true }));
-  const call = await transcribe(key.rawKey);
-  expect(call.response.status).toBe(402);
-  expect((await call.response.json()) as unknown).toMatchObject({
-    error: { type: "insufficient_quota", code: "billing_hold_active" },
-  });
-  expect(providerCalls).toBe(0);
-  expect(call.beforeResponse).toEqual(AUTH_AND_RATE);
+  await seedPrimaryKey(key);
+  const dispute = crypto.randomUUID();
+  const db = getPgliteClientForTests();
+  await db.query(
+    "INSERT INTO organization_payment_reversal_holds(organization_id,reason,stripe_dispute_id) VALUES ($1,'chargeback_lost',$2)",
+    [ORG, dispute],
+  );
+  try {
+    await warmReadonlyInference(() => transcribe(key.rawKey));
+    const call = await transcribe(key.rawKey);
+    expect(call.response.status).toBe(402);
+    expect(await call.response.json()).toMatchObject({
+      error: { type: "insufficient_quota", code: "billing_hold_active" },
+    });
+    expect(call.beforeProvider).toBeUndefined();
+    expect(call.beforeResponse).toEqual(speechRead);
+    await finish(call);
+  } finally {
+    await db.query(
+      "DELETE FROM organization_payment_reversal_holds WHERE stripe_dispute_id=$1",
+      [dispute],
+    );
+  }
 });
 
 test("the warm-up route checks durable credential standing without a primary read", async () => {
@@ -973,115 +1374,126 @@ test("the warm-up route checks durable credential standing without a primary rea
   expect(counts.gateCalls).toBeGreaterThan(0);
 });
 
-test("a refused pre-provider lease never invokes or debits the provider", async () => {
-  const key = newKey();
-  await seedEntry(key, snapshot());
-  const debits = (
-    fastPath.debitInferenceCost as unknown as {
-      mock: { calls: unknown[] };
-    }
-  ).mock.calls.length;
-  // A durable refusal arrives after cached identity/rate checks and before
-  // provider invocation, so it cannot create a billable provider effect.
-  gateReply = (path) =>
-    path.startsWith("/lease-dispatched")
-      ? Response.json(
-          { admitted: false, availableUsd: 0, requiredUsd: 1 },
-          { status: 402 },
-        )
-      : undefined;
-  const call = await chat(key.rawKey);
-  expect(call.response.status).toBe(402);
-  expect(providerCalls).toBe(0);
-  await finish(call);
-  expect(
-    (fastPath.debitInferenceCost as unknown as { mock: { calls: unknown[] } })
-      .mock.calls.length,
-  ).toBe(debits);
-});
-
-test("a credential revoked between cached auth and durable dispatch cannot invoke the provider", async () => {
-  const key = newKey();
-  await seedEntry(key, snapshot());
-  gateReply = (path) =>
-    path === "/lease-dispatched-authorized"
-      ? Response.json(
-          { allowed: false, reason: "credential_revoked" },
-          { status: 403 },
-        )
-      : undefined;
-  const call = await chat(key.rawKey);
-  expect(call.response.status).toBe(401);
-  expect(providerCalls).toBe(0);
-  expect(gatePaths).toContain("/lease-dispatched-authorized");
-  await finish(call);
-});
-
-test("an unavailable durable dispatch cannot invoke the provider", async () => {
-  const key = newKey();
-  await seedEntry(key, snapshot());
-  gateReply = (path) =>
-    path === "/lease-dispatched-authorized"
-      ? new Response("unavailable", { status: 503 })
-      : undefined;
-  const call = await chat(key.rawKey);
-  expect(call.response.status).toBe(503);
-  expect(providerCalls).toBe(0);
-  expect(
-    gatePaths.filter((path) => path === "/lease-dispatched-authorized"),
-  ).toHaveLength(3);
-  await finish(call);
-});
-
-test("a warm request on the pooled-credential lane reaches the provider after cached auth and durable credential/rate checks", async () => {
-  const key = newKey();
-  await seedEntry(key, snapshot());
-  const registry = teamPool.getTeamPoolRegistry();
-  const pooled = [
-    spyOn(registry, "selectCredentialCacheOnly").mockResolvedValue({
-      kind: "ready",
-      credential: {
-        credentialId: crypto.randomUUID(),
-        providerId: "cerebras-api",
-        envKey: "CEREBRAS_API_KEY",
-        apiKey: "pooled-team-key-for-single-store-call-test",
-        label: "Team pool",
-      },
-    }),
-  ];
+for (const denial of ["underfunded", "unavailable"] as const) {
+  test(`a ${denial} background funding gate leaves an already admitted provider response intact`, async () => {
+    const key = newKey();
+    await seedEntry(key, snapshot());
+    gateReply = (path) =>
+      path.startsWith("/lease-dispatched")
+        ? new Response(null, { status: denial === "underfunded" ? 402 : 503 })
+        : undefined;
+    const call = await chat(key.rawKey);
+    expect(call.response.status).toBe(200);
+    expect(call.beforeProvider).toEqual({
+      cacheReads: 1,
+      gateCalls: 0,
+      primary: 0,
+    });
+    expect(await call.response.text()).toContain("[DONE]");
+    await finish(call);
+  });
+}
+test("a private provider credential belongs to its organization and is used without a customer debit", async () => {
+  const key = await fundedSpeechKey();
+  const db = getPgliteClientForTests();
+  const identity = await db.query<{ organization_id: string; user_id: string }>(
+    "SELECT organization_id,user_id FROM api_keys WHERE id=$1",
+    [key.id],
+  );
+  const owner = identity.rows[0]!;
+  const { secretsService } = await import(
+    "../../shared/src/lib/services/secrets/secrets"
+  );
+  const secret = await secretsService.create(
+    {
+      organizationId: owner.organization_id,
+      name: "team_openai_fixture",
+      value: "private-openai-inference-fixture",
+      provider: "openai",
+      createdBy: owner.user_id,
+    },
+    { actorType: "system", actorId: owner.user_id, source: "test" },
+  );
+  await db.query(
+    "INSERT INTO pooled_credentials(organization_id,provider,secret_id,label,key_last4,contributed_by) VALUES($1,'openai-api',$2,'Private OpenAI','ture',$3)",
+    [owner.organization_id, secret.id, owner.user_id],
+  );
+  await warmReadonlyInference(() =>
+    chat(key.rawKey, true, "openai/gpt-5-mini"),
+  );
+  await db.query("UPDATE organizations SET credit_balance=0 WHERE id=$1", [
+    owner.organization_id,
+  ]);
   try {
     for (const stream of [true, false]) {
       providerCalls = 0;
-      const call = await chat(key.rawKey, stream);
+      const call = await chat(key.rawKey, stream, "openai/gpt-5-mini");
       expect(call.response.status).toBe(200);
-      // This lane performs durable credential/rate checks but does not create
-      // a funding lease because it uses the team's own provider credential.
-      expect(call.beforeResponse).toEqual(AUTH_RATE_AND_LEASE);
+      expect(call.beforeResponse).toEqual({
+        cacheReads: 1,
+        gateCalls: 0,
+        primary: 0,
+      });
+      expect(await call.response.text()).toContain("hi");
+      expect(atProvider).toEqual({ cacheReads: 1, gateCalls: 0, primary: 0 });
+      expect({ host: providerDestination, model: providerModel }).toEqual({
+        host: "api.openai.com",
+        model: "gpt-5-mini",
+      });
       await finish(call);
       expect(providerCalls).toBe(1);
       // The team's own credential made the provider call.
       expect(providerAuthorization).toBe(
-        "Bearer pooled-team-key-for-single-store-call-test",
+        "Bearer private-openai-inference-fixture",
       );
       // No organization funding lease exists for this lane.
-      expect(gatePaths).toEqual([
-        "/credential/check",
-        "/rate-limit",
-        "/credential/check",
-      ]);
+      expect(gatePaths.some((path) => path.startsWith("/lease"))).toBe(false);
     }
+    const projection = chatProjectionKey(key.rawKey, "openai-api");
+    const initial = await redisClient.get(projection);
+    expect(initial).toBeTruthy();
+    expect(initial).not.toContain("private-openai-inference-fixture");
+    const selected = JSON.parse(initial!).poolCredentialId;
+    expect(typeof selected).toBe("string");
+    await db.exec(
+      "ALTER TABLE pooled_credentials RENAME TO temporarily_unavailable_pool",
+    );
+    try {
+      const duringOutage = await chat(key.rawKey, true, "openai/gpt-5-mini");
+      expect(duringOutage.response.status).toBe(200);
+      expect(await duringOutage.response.text()).toContain("hi");
+      await finish(duringOutage);
+      expect(providerAuthorization).toBe(
+        "Bearer private-openai-inference-fixture",
+      );
+      expect(
+        JSON.parse((await redisClient.get(projection))!).poolCredentialId,
+      ).toEqual(selected);
+      const ttl = await redisClient.ttl(projection);
+      expect(ttl).toBeGreaterThan(0);
+      expect(ttl).toBeLessThanOrEqual(60);
+    } finally {
+      await db.exec(
+        "ALTER TABLE temporarily_unavailable_pool RENAME TO pooled_credentials",
+      );
+    }
+    const balance = await db.query<{ credit_balance: string }>(
+      "SELECT credit_balance FROM organizations WHERE id=$1",
+      [owner.organization_id],
+    );
+    expect(Number(balance.rows[0]?.credit_balance)).toBe(0);
   } finally {
-    for (const spy of pooled) spy.mockRestore();
+    teamPool.getTeamPoolRegistry().invalidate(owner.organization_id);
   }
 });
 
 const AGED = 120_000;
 
-for (const [reason, status, body] of [
-  ["credential_revoked", 401, { kind: "rejected" }],
-  ["subject_moderation_disabled", 403, { kind: "suspended" }],
+for (const [reason, status] of [
+  ["credential_revoked", 401],
+  ["subject_moderation_disabled", 403],
 ] as const) {
-  test(`a gate fence (${reason}) refuses the current request and rewrites the entry while the primary still allows the key`, async () => {
+  test(`a background gate fence (${reason}) replaces the previously valid observation while the primary still allows the key`, async () => {
     const key = newKey();
     await seedPrimaryKey(key);
     await seedEntry(key, snapshot(), { cachedAt: Date.now() - AGED });
@@ -1092,18 +1504,19 @@ for (const [reason, status, body] of [
         ? Response.json({ allowed: false, reason }, { status: 403 })
         : undefined;
     const stale = await chat(key.rawKey);
-    // The primary still allows the key, but the durable fence stops this request.
-    expect(stale.response.status).toBe(status);
-    expect(stale.beforeProvider).toBeUndefined();
-    expect(stale.beforeResponse.gateCalls).toBe(1);
-    expect(providerCalls).toBe(0);
+    expect(stale.response.status).toBe(200);
+    expect(stale.beforeProvider).toEqual({
+      cacheReads: 1,
+      gateCalls: 0,
+      primary: 0,
+    });
     await finish(stale);
     expect(gatePaths).toContain("/credential/check");
-    expect(await readEntry(key)).toMatchObject({
-      decision: body.kind,
-      status,
-    });
-
+    expect(
+      JSON.parse(
+        (await redisClient.get(chatProjectionKey(key.rawKey))) ?? "null",
+      ),
+    ).toMatchObject({ kind: "denied", status });
     // A later request, in an isolate with no memory of the first and with the
     // fence still in place, is refused from its single read of that entry.
     authContext.__clearInferenceApiKeyHydrations();
@@ -1150,7 +1563,8 @@ async function resolveOrdinaryRouteCaller(rawKey: string): Promise<{
       error = caught;
     }
     return new Response(null);
-  });
+  }, false);
+  call.releaseWrites();
   return {
     caller,
     error,
@@ -1192,7 +1606,13 @@ test("a signed-in session whose settlement empties the balance rewrites its cach
     userId: SUBJECT,
     issuedAt: Math.floor(Date.now() / 1000),
   } as Awaited<ReturnType<typeof stewardClient.verifyStewardTokenCached>>);
-  const sessionToken = "header.payload.signature";
+  const expiresAt = Date.now() + 3600_000;
+  const sessionToken =
+    "eyJhbGciOiJIUzI1NiJ9." +
+    Buffer.from(
+      JSON.stringify({ sub: SUBJECT, exp: Math.floor(expiresAt / 1000) }),
+    ).toString("base64url") +
+    ".fixture";
   const readDecision = () =>
     authCache.readInferenceSessionAuthDecision(SUBJECT);
   // A session is checked against the gate on every request, before the provider.
@@ -1217,6 +1637,11 @@ test("a signed-in session whose settlement empties the balance rewrites its cach
       { keyClass: "inference_auth" },
     );
     expect(seeded.kind).toBe("written");
+    const prior = await readDecision();
+    if (!authCache.isInferenceSessionAuthContext(prior))
+      throw new Error("Missing verified test session");
+    await seedChatProjection(sessionToken, prior, expiresAt);
+
     expect(await readDecision()).toMatchObject({
       stewardUserId: SUBJECT,
       admission: { balance: { balanceUsd: 10 } },
@@ -1227,7 +1652,11 @@ test("a signed-in session whose settlement empties the balance rewrites its cach
     expect(providerCalls).toBe(1);
     await finish(call);
     // The decision itself now carries the primary's state: no credit left.
-    expect(await readDecision()).toMatchObject({
+    expect(
+      JSON.parse(
+        (await redisClient.get(chatProjectionKey(sessionToken))) ?? "null",
+      )?.ctx,
+    ).toMatchObject({
       userId: USER,
       orgId: ORG,
       admission: { billingHold: false, balance: { balanceUsd: 0 } },
@@ -1242,7 +1671,7 @@ test("a signed-in session whose settlement empties the balance rewrites its cach
       error: { type: "insufficient_quota", code: "insufficient_credits" },
     });
     expect(providerCalls).toBe(0);
-    await Promise.allSettled(next.background);
+    await finish(next);
   } finally {
     verified.mockRestore();
   }

@@ -55,6 +55,7 @@ type CompatibleSocketRedis = Pick<
   // capability optional makes that limitation visible instead of hiding it
   // behind a cast at the durable-store boundary.
   eval?: EvalCapableRedis["eval"];
+  evalRo?: SocketRedis["evalRo"];
 };
 export type CompatibleRedis = CompatibleSocketRedis | UpstashRedis;
 

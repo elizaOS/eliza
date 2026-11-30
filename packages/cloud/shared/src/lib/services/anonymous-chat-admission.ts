@@ -20,6 +20,7 @@ import type {
 } from "../../types/cloud-worker-env";
 import { getCookieValueFromHeader } from "../http/cookie-header";
 import { getCloudAwareEnv, getCloudBinding } from "../runtime/cloud-bindings";
+import { afterInferenceBody } from "../utils/settle-off-response-path";
 import { logger } from "../utils/logger";
 import { adminService } from "./admin";
 
@@ -30,6 +31,7 @@ const IDEMPOTENT_GATE_ATTEMPTS = 2;
 const hydrationFlights = new Map<string, Promise<void>>();
 
 export interface AnonymousChatGateContext {
+  expiresAtMs: number;
   sessionId: string;
   userId: string;
   messageCount: number;
@@ -56,6 +58,7 @@ export interface AnonymousChatGateSnapshot {
 }
 
 export type AnonymousChatContextResolution =
+  | Extract<AnonymousChatLeaseResolution, { kind: "limited" }>
   | {
       kind: "ready";
       credential: AnonymousChatGateCredential;
@@ -175,6 +178,8 @@ function parseContext(value: unknown): AnonymousChatGateContext | null {
   if (!value || typeof value !== "object") return null;
   const context = value as Record<string, unknown>;
   if (
+    typeof context.expiresAtMs !== "number" ||
+    !Number.isFinite(context.expiresAtMs) ||
     typeof context.sessionId !== "string" ||
     typeof context.userId !== "string" ||
     typeof context.messageCount !== "number" ||
@@ -184,6 +189,7 @@ function parseContext(value: unknown): AnonymousChatGateContext | null {
   }
   return {
     sessionId: context.sessionId,
+    expiresAtMs: context.expiresAtMs,
     userId: context.userId,
     messageCount: context.messageCount,
     messagesLimit: context.messagesLimit,
@@ -223,15 +229,20 @@ function positiveCanonicalInteger(value: string | null): number | null {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
-async function hydrateGate(stub: RuntimeDurableObjectStub, sessionToken: string): Promise<void> {
+async function hydrateGate(
+  stub: RuntimeDurableObjectStub,
+  sessionToken: string,
+  observedAt: number,
+): Promise<void> {
   const authoritative = await anonymousSessionsRepository.getGateHydrationByToken(sessionToken);
   if (!authoritative) {
     await postGate(stub, "/invalidate", {});
     return;
   }
 
-  const blocked = await adminService.shouldBlockUser(authoritative.userId);
+  const blocked = await adminService.shouldBlockUserConsistent(authoritative.userId);
   const response = await postGate(stub, "/hydrate", {
+    observedAt,
     sessionId: authoritative.sessionId,
     userId: authoritative.userId,
     messageCount: authoritative.messageCount,
@@ -253,9 +264,14 @@ function hydrateGateOnce(stub: RuntimeDurableObjectStub, sessionToken: string): 
   const name = gateName(sessionToken);
   const existing = hydrationFlights.get(name);
   if (existing) return existing;
-  const current = hydrateGate(stub, sessionToken).finally(() => {
-    if (hydrationFlights.get(name) === current) hydrationFlights.delete(name);
-  });
+  const observedAt = Date.now();
+  const current = hydrateGate(stub, sessionToken, observedAt)
+    .catch(async () => {
+      await postGate(stub, "/refresh-failed", { observedAt });
+    })
+    .finally(() => {
+      if (hydrationFlights.get(name) === current) hydrationFlights.delete(name);
+    });
   hydrationFlights.set(name, current);
   return current;
 }
@@ -288,8 +304,45 @@ function scheduleSnapshotPersistence(
   );
 }
 
+function parseLimit(
+  response: Response,
+  body: Record<string, unknown>,
+): Extract<AnonymousChatLeaseResolution, { kind: "limited" | "unavailable" }> {
+  const retryAfterHeader = positiveCanonicalInteger(response.headers.get("Retry-After"));
+  if (
+    body.reason === "message_limit" &&
+    typeof body.remaining === "number" &&
+    typeof body.limit === "number"
+  ) {
+    return {
+      kind: "limited",
+      reason: body.reason,
+      remaining: body.remaining,
+      limit: body.limit,
+    };
+  }
+  if (
+    body.reason === "hourly_limit" &&
+    typeof body.remaining === "number" &&
+    typeof body.limit === "number" &&
+    positiveSafeInteger(body.retryAfter) &&
+    retryAfterHeader !== null &&
+    retryAfterHeader === body.retryAfter
+  ) {
+    return {
+      kind: "limited",
+      reason: body.reason,
+      remaining: body.remaining,
+      limit: body.limit,
+      retryAfter: body.retryAfter,
+    };
+  }
+  return { kind: "unavailable" };
+}
+
 export async function resolveAnonymousChatContext(
   request: Request,
+  lifetime: ExecutionContextLike,
 ): Promise<AnonymousChatContextResolution> {
   const sessionToken = getCookieValueFromHeader(
     request.headers.get("cookie"),
@@ -304,15 +357,9 @@ export async function resolveAnonymousChatContext(
   let response: Response;
   let body: Record<string, unknown>;
   try {
-    response = await postGate(stub, "/context", {}, IDEMPOTENT_GATE_ATTEMPTS);
+    response = await postGate(stub, "/eligibility", {});
     body = await responseBody(response);
-    if (response.status === 503 && body.code === "anonymous_chat_gate_uninitialized") {
-      // A gate that has not served this session yet is hydrated from the
-      // primary once, inline, and read again.
-      await hydrateGateOnce(stub, sessionToken);
-      response = await postGate(stub, "/context", {}, IDEMPOTENT_GATE_ATTEMPTS);
-      body = await responseBody(response);
-    }
+    afterInferenceBody(lifetime, () => hydrateGateOnce(stub, sessionToken));
   } catch (error) {
     logger.error("[AnonymousChatAdmission] context read failed", {
       error: error instanceof Error ? error.message : String(error),
@@ -322,6 +369,7 @@ export async function resolveAnonymousChatContext(
   if (response.status === 401 || response.status === 410) {
     return { kind: "rejected" };
   }
+  if (response.status === 429) return parseLimit(response, body);
   if (!response.ok) return { kind: "unavailable" };
 
   const context = parseContext(body.context);
@@ -359,38 +407,7 @@ export async function reserveAnonymousChatSlot(
   if (response.status === 401 || response.status === 410) {
     return { kind: "rejected" };
   }
-  if (response.status === 429) {
-    const retryAfterHeader = positiveCanonicalInteger(response.headers.get("Retry-After"));
-    if (
-      body.reason === "message_limit" &&
-      typeof body.remaining === "number" &&
-      typeof body.limit === "number"
-    ) {
-      return {
-        kind: "limited",
-        reason: body.reason,
-        remaining: body.remaining,
-        limit: body.limit,
-      };
-    }
-    if (
-      body.reason === "hourly_limit" &&
-      typeof body.remaining === "number" &&
-      typeof body.limit === "number" &&
-      positiveSafeInteger(body.retryAfter) &&
-      retryAfterHeader !== null &&
-      retryAfterHeader === body.retryAfter
-    ) {
-      return {
-        kind: "limited",
-        reason: body.reason,
-        remaining: body.remaining,
-        limit: body.limit,
-        retryAfter: body.retryAfter,
-      };
-    }
-    return { kind: "unavailable" };
-  }
+  if (response.status === 429) return parseLimit(response, body);
   if (!response.ok) return { kind: "unavailable" };
 
   const snapshot = parseSnapshot(body.snapshot);

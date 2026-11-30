@@ -1,5 +1,5 @@
 /** Exercises the production Durable Object and its actual SQL mirror. */
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { Miniflare } from "miniflare";
 
@@ -180,6 +180,12 @@ async function mirror(name: string) {
 
 test("a replayed lease retains its exact quota and original hydrated owner", async () => {
   const { hydrate, send } = await createGate();
+  const initial = await send("fixture/inspect");
+  expect(await send("eligibility")).toMatchObject({
+    status: 200,
+    body: { context: { userId: hydrate.userId, messageCount: 0 } },
+  });
+  expect(await send("fixture/inspect")).toEqual(initial);
   const request = { requestId: crypto.randomUUID() };
   const replies = await Promise.all([
     send<LeaseReply>("lease", request),
@@ -197,6 +203,12 @@ test("a replayed lease retains its exact quota and original hydrated owner", asy
   expect(await send("context")).toMatchObject({
     body: { context: { userId: hydrate.userId, messageCount: 1 } },
   });
+  const full = await send("fixture/inspect");
+  expect(await send("eligibility")).toMatchObject({
+    status: 429,
+    body: { reason: "hourly_limit" },
+  });
+  expect(await send("fixture/inspect")).toEqual(full);
   expect(await send("lease", { requestId: crypto.randomUUID() })).toMatchObject(
     {
       status: 429,
@@ -328,6 +340,9 @@ test("a failed alarm mirror retries its durable latest snapshot after reload", a
 
 test("session expiry and invalidation remain terminal after rehydration", async () => {
   const expired = await createGate({ expiresAtMs: Date.now() - 1 });
+  const prior = await expired.send("fixture/inspect");
+  expect((await expired.send("eligibility")).status).toBe(410);
+  expect(await expired.send("fixture/inspect")).toEqual(prior);
   expect((await expired.send("context")).status).toBe(410);
   const live = await createGate();
   expect((await live.send("invalidate")).status).toBe(200);
@@ -341,3 +356,154 @@ test("session expiry and invalidation remain terminal after rehydration", async 
     ).toBe(410);
   }
 });
+
+test("a dashboard guest receives live text through one read-only quota lookup before any bookkeeping", async () => {
+  const { name, send } = await createGate();
+  const baseline = await send("fixture/inspect");
+  const { default: dashboard } = await import("../v1/chat/route");
+  const { runWithCloudBindingsAsync } = await import(
+    "@elizaos/cloud-shared/lib/runtime/cloud-bindings"
+  );
+  const { promise: tail, resolve: release } = Promise.withResolvers<void>();
+  const paths: string[] = [];
+  const tasks: Promise<unknown>[] = [];
+  const lifetime = {
+    waitUntil(task: Promise<unknown>) {
+      tasks.push(task);
+    },
+    passThroughOnException() {},
+    props: {},
+  };
+  const base = await worker.ready;
+  const transport = globalThis.fetch;
+  const oldKey = process.env.CEREBRAS_API_KEY;
+  process.env.CEREBRAS_API_KEY = "dashboard-guest-provider-fixture";
+  const query = spyOn(getPgliteClientForTests(), "query");
+  const exec = spyOn(getPgliteClientForTests(), "exec");
+  const transaction = spyOn(getPgliteClientForTests(), "transaction");
+  const encode = (content: string, end: boolean) =>
+    new TextEncoder().encode(
+      "data: " +
+        JSON.stringify({
+          id: "guest-chat",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "qwen-3.8-27b",
+          choices: [
+            {
+              index: 0,
+              delta: { content },
+              finish_reason: end ? "stop" : null,
+            },
+          ],
+          ...(end
+            ? {
+                usage: {
+                  prompt_tokens: 3,
+                  completion_tokens: 2,
+                  total_tokens: 5,
+                },
+              }
+            : {}),
+        }) +
+        "\n\n" +
+        (end ? "data: [DONE]\n\n" : ""),
+    );
+  let providerCalls = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.origin === base.origin) return transport(input, init);
+    if (url.hostname !== "api.cerebras.ai")
+      throw new Error("Unexpected provider: " + url.hostname);
+    providerCalls++;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encode("first part ", false));
+        },
+        async pull(controller) {
+          await tail;
+          controller.enqueue(encode("final part", true));
+          controller.close();
+        },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  }) as typeof fetch;
+  const env = {
+    ANONYMOUS_CHAT_GATES: {
+      getByName() {
+        return {
+          fetch(input: RequestInfo | URL, init?: RequestInit) {
+            const path = new URL(input instanceof Request ? input.url : input)
+              .pathname;
+            paths.push(path);
+            return transport(new URL("/" + name + path, base), init);
+          },
+        };
+      },
+    },
+    CEREBRAS_API_KEY: process.env.CEREBRAS_API_KEY,
+  };
+  try {
+    const response = await runWithCloudBindingsAsync(env, () =>
+      dashboard.request(
+        "/",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            cookie: "eliza-anon-session=" + name,
+          },
+          body: JSON.stringify({
+            tier: "cerebras/qwen-3.8-27b",
+            messages: [{ role: "user", content: "hello" }],
+          }),
+        },
+        env,
+        lifetime as unknown as ExecutionContext,
+      ),
+    );
+    expect(response.status).toBe(200);
+    const reader = response.body!.getReader(),
+      decoder = new TextDecoder();
+    let text = "";
+    while (!text.includes("first part")) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+    }
+    expect(text).toContain("first part");
+    expect(paths).toEqual(["/eligibility"]);
+    expect([
+      query.mock.calls.length,
+      exec.mock.calls.length,
+      transaction.mock.calls.length,
+    ]).toEqual([0, 0, 0]);
+    expect(await send("fixture/inspect")).toEqual(baseline);
+    release();
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+    }
+    expect(text).toContain("final part");
+    expect(providerCalls).toBe(1);
+    for (let index = 0; index < tasks.length; index++)
+      await Promise.allSettled([tasks[index]]);
+    expect(paths).toContain("/commit");
+    expect(await send("eligibility")).toMatchObject({
+      status: 429,
+      body: { reason: "hourly_limit" },
+    });
+  } finally {
+    release();
+    await Promise.allSettled(tasks);
+    query.mockRestore();
+    exec.mockRestore();
+    transaction.mockRestore();
+    globalThis.fetch = transport;
+    if (oldKey === undefined) delete process.env.CEREBRAS_API_KEY;
+    else process.env.CEREBRAS_API_KEY = oldKey;
+  }
+}, 60_000);

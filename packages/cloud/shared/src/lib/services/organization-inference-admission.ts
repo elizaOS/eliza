@@ -81,6 +81,7 @@ import {
 } from "./subscriber-inference-funding";
 
 export type InferenceAdmissionMode =
+  | "postpaid_cached"
   | "durable_object_funded_budget"
   | "durable_object_debit"
   | "durable_object_affiliate_debit"

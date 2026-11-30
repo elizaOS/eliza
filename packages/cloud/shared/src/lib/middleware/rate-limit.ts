@@ -581,6 +581,66 @@ async function consumeBudgetRateWindow(
 }
 
 /** One exact Durable Object window decision from an already-resolved policy. */
+const ISOLATE_RATE_WINDOW_MS = 60_000;
+const ISOLATE_RATE_MAX_KEYS = 4_096;
+const isolateRateWindows = new Map<string, { count: number; resetAt: number }>();
+
+function isolateRateWindow(key: string, now: number): { count: number; resetAt: number } {
+  const current = isolateRateWindows.get(key);
+  if (current && current.resetAt > now) return current;
+  if (!current && isolateRateWindows.size >= ISOLATE_RATE_MAX_KEYS) {
+    for (const [staleKey, window] of isolateRateWindows) {
+      if (window.resetAt <= now) isolateRateWindows.delete(staleKey);
+    }
+    if (isolateRateWindows.size >= ISOLATE_RATE_MAX_KEYS) {
+      const oldest = isolateRateWindows.keys().next().value;
+      if (oldest !== undefined) isolateRateWindows.delete(oldest);
+    }
+  }
+  const window = { count: 0, resetAt: now + ISOLATE_RATE_WINDOW_MS };
+  isolateRateWindows.set(key, window);
+  return window;
+}
+
+/** Test hook: reset the in-isolate request windows between tests. */
+export function __clearIsolateRateWindows(): void {
+  isolateRateWindows.clear();
+}
+
+/** Count one request against the organization tier and the key cap, in memory. */
+export function consumeIsolateRateWindow(
+  organizationId: string,
+  endpointType: EndpointType,
+  maxRequests: number,
+  apiKeyCap: { id: string; maxRequests: number } | null,
+): Response | null {
+  const now = Date.now();
+  const orgWindow = isolateRateWindow(`org:${organizationId}:${endpointType}`, now);
+  const keyWindow = apiKeyCap ? isolateRateWindow(`apikey:${apiKeyCap.id}`, now) : null;
+  const denied =
+    orgWindow.count >= maxRequests
+      ? { window: orgWindow, limit: maxRequests }
+      : keyWindow && apiKeyCap && keyWindow.count >= apiKeyCap.maxRequests
+        ? { window: keyWindow, limit: apiKeyCap.maxRequests }
+        : null;
+  if (denied) {
+    return rateLimitExceededResponse(
+      {
+        allowed: false,
+        remaining: 0,
+        resetAt: denied.window.resetAt,
+        retryAfter: Math.max(1, Math.ceil((denied.window.resetAt - now) / 1_000)),
+      },
+      denied.limit,
+      ISOLATE_RATE_WINDOW_MS,
+      "in-memory",
+    );
+  }
+  orgWindow.count += 1;
+  if (keyWindow) keyWindow.count += 1;
+  return null;
+}
+
 async function consumeDurableRateWindow(
   organizationId: string,
   endpointType: EndpointType,

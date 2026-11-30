@@ -10,6 +10,7 @@
  *   bun run dev       # wrangler dev
  *   bun run deploy    # wrangler deploy
  */
+import { withInferenceBody } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 import "./worker-polyfills";
 import {
   isPlaywrightTestAuthEnabled,
@@ -214,6 +215,14 @@ const INFERENCE_ROUTES: readonly InferenceRouteSpec[] = [
     () => import("../v1/embeddings/route"),
   ),
   exactInferenceRoute("/api/v1/chat", () => import("../v1/chat/route")),
+  exactInferenceRoute(
+    "/api/elevenlabs/tts",
+    () => import("../v1/voice/tts/route"),
+  ),
+  exactInferenceRoute(
+    "/api/elevenlabs/stt",
+    () => import("../v1/voice/stt/route"),
+  ),
   exactInferenceRoute(
     "/api/v1/voice/stt",
     () => import("../v1/voice/stt/route"),
@@ -697,7 +706,13 @@ async function dispatchInference(
       durationMs: moduleInitMs,
       outcome: "returned",
     });
-  const response = await app.fetch(tracedRequest, env, ctx);
+  const fetchRoute = () => Promise.resolve(app.fetch(tracedRequest, env, ctx));
+  const response =
+    route.key === "/api/v1/inference/warm" ||
+    route.key === "/api/v1/embeddings" ||
+    route.key === "/api/v1/voice/speech"
+      ? await fetchRoute()
+      : await withInferenceBody(ctx, request.signal, fetchRoute);
   const dispatchMs = performance.now() - dispatchStartedAt;
   response.headers.set("X-Eliza-Inference-Path", "thin");
   response.headers.append(

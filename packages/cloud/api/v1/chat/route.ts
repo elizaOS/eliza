@@ -6,17 +6,14 @@
  * anonymous counter mirrors run under `waitUntil`.
  */
 
-import { getCurrentUser } from "@elizaos/cloud-shared/auth";
+import {
+  readOnlyInference,
+  hasInferenceCredential,
+  admitReadonlyInference,
+  type ReadonlyInferenceAccess,
+} from "@elizaos/cloud-shared/lib/services/readonly-inference";
 import type { AnonymousSession } from "@elizaos/cloud-shared/db/repositories/anonymous-sessions";
 import { failureResponse } from "@elizaos/cloud-shared/lib/api/cloud-worker-errors";
-import {
-  getAnonymousUser,
-  reserveAnonymousMessageSlot,
-} from "@elizaos/cloud-shared/lib/auth-anonymous";
-import {
-  enforceOrgRateLimit,
-  OrgRateLimitCacheNotReadyError,
-} from "@elizaos/cloud-shared/lib/middleware/rate-limit";
 import { resolveModel } from "@elizaos/cloud-shared/lib/models";
 import { estimateTokens } from "@elizaos/cloud-shared/lib/pricing";
 import {
@@ -34,10 +31,8 @@ import { billUsage } from "@elizaos/cloud-shared/lib/services/ai-billing";
 import { AiPricingCacheUnavailableError } from "@elizaos/cloud-shared/lib/services/ai-pricing/cache";
 import {
   type AnonymousChatGateCredential,
-  type AnonymousChatGateLease,
   commitAnonymousChatSlot,
   markAnonymousChatSlotDispatched,
-  refundAnonymousChatSlot,
   reserveAnonymousChatSlot,
   resolveAnonymousChatContext,
 } from "@elizaos/cloud-shared/lib/services/anonymous-chat-admission";
@@ -50,18 +45,10 @@ import {
   DEFAULT_OUTPUT_TOKENS,
   InsufficientCreditsError,
 } from "@elizaos/cloud-shared/lib/services/credits";
-import { deferredCredentialAdmissionGuard } from "@elizaos/cloud-shared/lib/services/deferred-credential-admission-guard";
 import { generationsService } from "@elizaos/cloud-shared/lib/services/generations";
-import { inferenceRateLimitConfig } from "@elizaos/cloud-shared/lib/services/inference-admission-snapshot";
-import type { InferenceAdmissionSnapshot } from "@elizaos/cloud-shared/lib/services/inference-auth-cache";
-import { resolveInferenceAuthContext } from "@elizaos/cloud-shared/lib/services/inference-auth-context";
 import { InferenceBillingUnavailableError } from "@elizaos/cloud-shared/lib/services/inference-billing-fast-path";
-import type { InferenceCredentialCheck } from "@elizaos/cloud-shared/lib/services/inference-credential-revocation";
 import { isKnownUnacceptedProviderError } from "@elizaos/cloud-shared/lib/services/inference-provider-outcome";
-import {
-  admitOrganizationInference,
-  InferenceAdmissionUnavailableError,
-} from "@elizaos/cloud-shared/lib/services/organization-inference-admission";
+import { InferenceAdmissionUnavailableError } from "@elizaos/cloud-shared/lib/services/organization-inference-admission";
 import { usageService } from "@elizaos/cloud-shared/lib/services/usage";
 import { createCreditReservationSettler } from "@elizaos/cloud-shared/lib/utils/credit-reservation";
 import { decodeRequestJson } from "@elizaos/cloud-shared/lib/utils/json-parsing";
@@ -76,8 +63,8 @@ import { assertModelOutputComplete } from "@elizaos/core";
 import { convertToModelMessages, streamText, type UIMessage } from "ai";
 import { Hono } from "hono";
 import {
-  resolveInferenceAuthStandingDenial,
   resolveInferenceCredentialAdmissionDenial,
+  serveGenerativeInference,
 } from "../../src/lib/generative-route-auth";
 
 const ROUTE_MAX_DURATION = 800;
@@ -133,24 +120,6 @@ function extractTextFromParts(
   return parts.map((part) => (part.type === "text" ? part.text : "")).join("");
 }
 
-async function getRequestApiKey(
-  c: AppContext,
-): Promise<ApiKeyIdentity | undefined> {
-  const apiKeyHeader = c.req.header("X-API-Key") || c.req.header("x-api-key");
-  const authorization = c.req.header("authorization");
-  const bearer = authorization?.startsWith("Bearer ")
-    ? authorization.slice(7).trim()
-    : null;
-  const elizaBearer = bearer?.startsWith("eliza_") ? bearer : null;
-  const apiKey = apiKeyHeader || elizaBearer;
-  if (!apiKey) return undefined;
-  const { apiKeysService } = await import(
-    "@elizaos/cloud-shared/lib/services/api-keys"
-  );
-  const validated = await apiKeysService.validateApiKey(apiKey);
-  return validated ? { id: validated.id } : undefined;
-}
-
 function retryableUnavailableResponse(c: AppContext, area: string): Response {
   return c.json(
     { error: `${area} authorization is unavailable. Retry shortly.` },
@@ -197,18 +166,12 @@ function anonymousLimitResponse(
 
 const app = new Hono<AppEnv>();
 
-app.post("/", async (c) => {
-  let executionCtx: ExecutionContextLike | undefined;
-  try {
-    const candidate = c.executionCtx;
-    executionCtx =
-      typeof candidate?.waitUntil === "function" ? candidate : undefined;
-  } catch {
-    // error-policy:J4 Hono intentionally throws outside Workers; local tools
-    // keep the synchronous primary admission.
-    executionCtx = undefined;
-  }
+app.post("/", (c) => serveGenerativeInference(c, dashboardChat));
 
+async function dashboardChat(
+  c: AppContext,
+  executionCtx: ExecutionContextLike,
+): Promise<Response> {
   let settleReservation:
     | ((actualCost: number) => Promise<CreditReconciliationResult | null>)
     | null = null;
@@ -219,7 +182,6 @@ app.post("/", async (c) => {
   let billingReservation: CreditReservation | undefined;
   let refundAnonymousMessageSlot: (() => Promise<void>) | null = null;
   let commitAnonymousMessageSlot: (() => Promise<void>) | null = null;
-  let markAnonymousMessageSlotDispatched: (() => Promise<void>) | null = null;
   let providerDispatchStarted = false;
   let providerLogContext:
     | { requestId: string; userId: string; model: string }
@@ -251,164 +213,7 @@ app.post("/", async (c) => {
       "id" | "session_token" | "message_count" | "messages_limit"
     > | null = null;
     let anonymousCredential: AnonymousChatGateCredential | null = null;
-    let admissionSnapshot: InferenceAdmissionSnapshot | undefined;
-    let apiKeyRateLimit: number | undefined;
-    let admissionCredential: InferenceCredentialCheck | undefined;
-    let guardOrganizationId: string | undefined;
-    await using credentialGuard = deferredCredentialAdmissionGuard({
-      organizationId: () => guardOrganizationId,
-      credential: () => admissionCredential,
-    });
-
-    if (executionCtx) {
-      const authResolution = await resolveInferenceAuthContext(c.req.raw, {
-        executionCtx,
-        deferStrongCredentialCheck: requestIsValid,
-      });
-      if (authResolution.kind === "suspended") {
-        const denial = resolveInferenceAuthStandingDenial(authResolution, {
-          route: "chat",
-          traceId: c.get("traceId") ?? c.get("requestId"),
-        });
-        return c.json(
-          {
-            error: denial.message,
-            code: denial.code,
-            reason: denial.reason,
-          },
-          denial.status,
-        );
-      }
-      if (authResolution.kind === "rejected") {
-        const denial = resolveInferenceAuthStandingDenial(authResolution, {
-          route: "chat",
-          traceId: c.get("traceId") ?? c.get("requestId"),
-        });
-        return c.json(
-          {
-            error: denial.message,
-            code: denial.code,
-            reason: denial.reason,
-          },
-          denial.status,
-          denial.retryAfterSeconds
-            ? { "Retry-After": String(denial.retryAfterSeconds) }
-            : undefined,
-        );
-      }
-      if (authResolution.kind === "authorized") {
-        user = {
-          id: authResolution.ctx.userId,
-          organization_id: authResolution.ctx.orgId,
-        };
-        guardOrganizationId = user.organization_id ?? undefined;
-        apiKey = authResolution.ctx.apiKeyId
-          ? { id: authResolution.ctx.apiKeyId }
-          : undefined;
-        admissionSnapshot = authResolution.ctx.admission;
-        apiKeyRateLimit =
-          "apiKeyRateLimit" in authResolution.ctx
-            ? authResolution.ctx.apiKeyRateLimit
-            : undefined;
-        admissionCredential = authResolution.credential;
-        if (invalidRequestResponse) return invalidRequestResponse;
-      } else {
-        if (invalidRequestResponse) return invalidRequestResponse;
-        const anonymousResolution = await resolveAnonymousChatContext(
-          c.req.raw,
-        );
-        if (anonymousResolution.kind === "missing") {
-          return c.json({ error: "Authentication required" }, 401);
-        }
-        if (anonymousResolution.kind === "rejected") {
-          return c.json(
-            { error: "Anonymous session is no longer active" },
-            401,
-          );
-        }
-        if (anonymousResolution.kind === "unavailable") {
-          return retryableUnavailableResponse(c, "Anonymous session");
-        }
-        if (anonymousResolution.blocked) {
-          return c.json(
-            {
-              error:
-                "Your account has been suspended due to policy violations. Please contact support.",
-            },
-            403,
-          );
-        }
-        anonymousCredential = anonymousResolution.credential;
-        user = {
-          id: anonymousCredential.context.userId,
-          organization_id: null,
-        };
-        anonymousSession = {
-          id: anonymousCredential.context.sessionId,
-          session_token: "",
-          message_count: anonymousCredential.context.messageCount,
-          messages_limit: anonymousCredential.context.messagesLimit,
-        };
-        isAnonymous = true;
-      }
-    } else {
-      const authedUser = await getCurrentUser(c);
-      if (authedUser) {
-        user = authedUser;
-        apiKey = await getRequestApiKey(c);
-        if (!user.organization_id) {
-          return c.json(
-            { error: "No organization associated with this account" },
-            403,
-          );
-        }
-      } else {
-        const anonymousData = await getAnonymousUser(c.req.raw);
-        if (!anonymousData) {
-          return c.json({ error: "Authentication required" }, 401);
-        }
-        user = anonymousData.user;
-        anonymousSession = anonymousData.session;
-        isAnonymous = true;
-      }
-    }
-
     if (invalidRequestResponse) return invalidRequestResponse;
-
-    if (user.organization_id) {
-      let orgRateLimited: Response | null;
-      try {
-        orgRateLimited = await enforceOrgRateLimit(
-          user.organization_id,
-          "completions",
-          {
-            cacheOnly: Boolean(executionCtx),
-            executionCtx,
-            config: inferenceRateLimitConfig(admissionSnapshot, "completions"),
-            admissionSnapshot,
-            apiKeyId: apiKey?.id,
-            apiKeyRateLimit,
-            userId: user.id,
-          },
-        );
-      } catch (error) {
-        // error-policy:J1 the dashboard protocol exposes an unprovable policy
-        // as retryable unavailability.
-        if (error instanceof OrgRateLimitCacheNotReadyError) {
-          return c.json(
-            {
-              error: "Rate-limit authorization is unavailable. Retry shortly.",
-              retryable: true,
-            },
-            503,
-            { "Retry-After": "1" },
-          );
-        }
-        throw error;
-      }
-      if (orgRateLimited) return orgRateLimited;
-    }
-
     const {
       messages: rawMessages,
       id,
@@ -446,6 +251,60 @@ app.post("/", async (c) => {
     const modelConfig = resolveModel(tierOrModel);
     const selectedModel = modelConfig.modelId;
     const provider = modelConfig.provider;
+    let access: ReadonlyInferenceAccess | undefined;
+    const platformBillingSource =
+      resolveAiProviderSource(selectedModel) ?? "gateway";
+    if (hasInferenceCredential(c.req.raw)) {
+      const decision = await readOnlyInference(
+        c.req.raw,
+        {
+          service: "chat",
+          requestedModel: selectedModel,
+          priceModel: selectedModel,
+          provider,
+          billingSource: platformBillingSource,
+          affiliateCode: c.req.header("X-Affiliate-Code"),
+        },
+        executionCtx,
+      );
+      if (decision.kind === "denied")
+        return c.json(
+          { error: decision.message, code: decision.code },
+          decision.status,
+          decision.status === 503 ? { "Retry-After": "1" } : undefined,
+        );
+      access = decision;
+      user = { id: access.ctx.userId, organization_id: access.ctx.orgId };
+      apiKey = access.ctx.apiKeyId ? { id: access.ctx.apiKeyId } : undefined;
+    } else {
+      const decision = await resolveAnonymousChatContext(
+        c.req.raw,
+        executionCtx,
+      );
+      if (decision.kind === "missing" || decision.kind === "rejected")
+        return c.json({ error: "Authentication required" }, 401);
+      if (decision.kind === "unavailable")
+        return retryableUnavailableResponse(c, "Anonymous session");
+      if (decision.kind === "limited")
+        return anonymousLimitResponse(c, decision);
+      if (decision.blocked)
+        return c.json(
+          {
+            error:
+              "Your account has been suspended due to policy violations. Please contact support.",
+          },
+          403,
+        );
+      anonymousCredential = decision.credential;
+      user = { id: anonymousCredential.context.userId, organization_id: null };
+      anonymousSession = {
+        id: anonymousCredential.context.sessionId,
+        session_token: "",
+        message_count: anonymousCredential.context.messageCount,
+        messages_limit: anonymousCredential.context.messagesLimit,
+      };
+      isAnonymous = true;
+    }
     const lastRawMessage = rawMessages[rawMessages.length - 1];
     const metadata =
       lastRawMessage?.metadata && typeof lastRawMessage.metadata === "object"
@@ -453,7 +312,10 @@ app.post("/", async (c) => {
         : null;
     const conversationId = metadata?.conversationId;
 
-    if (!hasLanguageModelProviderConfigured(selectedModel)) {
+    if (
+      !access?.pooledCredential &&
+      !hasLanguageModelProviderConfigured(selectedModel)
+    ) {
       return c.json({ error: getAiProviderConfigurationError() }, 503);
     }
 
@@ -466,67 +328,25 @@ app.post("/", async (c) => {
       userId: user.id,
       model: selectedModel,
     };
-    if (isAnonymous && anonymousSession) {
-      if (executionCtx && anonymousCredential) {
-        const leaseResolution = await reserveAnonymousChatSlot(
-          anonymousCredential,
+    if (anonymousCredential) {
+      const credential = anonymousCredential;
+      let terminal: Promise<void> | undefined;
+      const commit = async () => {
+        const admission = await reserveAnonymousChatSlot(
+          credential,
           requestId,
           executionCtx,
         );
-        if (leaseResolution.kind === "unavailable") {
-          return retryableUnavailableResponse(c, "Anonymous quota");
+        if (admission.kind === "admitted") {
+          await markAnonymousChatSlotDispatched(admission.lease);
+          await commitAnonymousChatSlot(admission.lease);
         }
-        if (leaseResolution.kind === "rejected") {
-          return c.json(
-            { error: "Anonymous session is no longer active" },
-            401,
-          );
-        }
-        if (leaseResolution.kind === "limited") {
-          return anonymousLimitResponse(c, leaseResolution);
-        }
-
-        const lease: AnonymousChatGateLease = leaseResolution.lease;
-        let terminal:
-          | { outcome: "commit" | "refund"; promise: Promise<void> }
-          | undefined;
-        const finalize = (outcome: "commit" | "refund"): Promise<void> => {
-          terminal ??= {
-            outcome,
-            promise:
-              outcome === "commit"
-                ? commitAnonymousChatSlot(lease)
-                : refundAnonymousChatSlot(lease, executionCtx),
-          };
-          return terminal.promise;
-        };
-        refundAnonymousMessageSlot = () => finalize("refund");
-        commitAnonymousMessageSlot = () => finalize("commit");
-        markAnonymousMessageSlotDispatched = () =>
-          markAnonymousChatSlotDispatched(lease);
-        anonymousSession.message_count += 1;
-        logger.info("chat-api", "Anonymous user message allowed", {
-          userId: user.id,
-          remaining: leaseResolution.remaining,
-          limit: leaseResolution.limit,
-        });
-      } else {
-        const limitCheck = await reserveAnonymousMessageSlot(
-          anonymousSession.session_token,
-        );
-        if (!limitCheck.allowed) {
-          return anonymousLimitResponse(c, limitCheck);
-        }
-        let refunded = false;
-        refundAnonymousMessageSlot = async () => {
-          if (refunded || !anonymousSession) return;
-          refunded = true;
-          await anonymousSessionsService.refundMessageSlot(anonymousSession.id);
-        };
-        commitAnonymousMessageSlot = async () => undefined;
-      }
+        if (admission.kind === "unavailable")
+          throw new Error("Anonymous usage settlement is unavailable");
+      };
+      commitAnonymousMessageSlot = () => (terminal ??= commit());
+      refundAnonymousMessageSlot = () => (terminal ??= Promise.resolve());
     }
-
     const cotBudget = resolveAnthropicThinkingBudgetTokens(
       selectedModel,
       process.env,
@@ -538,14 +358,16 @@ app.post("/", async (c) => {
       cotBudget != null
         ? cotBudget + DEFAULT_MIN_OUTPUT_TOKENS
         : DEFAULT_OUTPUT_TOKENS;
-    const billingSource = resolveAiProviderSource(selectedModel) ?? "gateway";
+    const billingSource = access?.pooledCredential
+      ? "gateway"
+      : platformBillingSource;
     const affiliateCode = isAnonymous
       ? null
       : (c.req.header("X-Affiliate-Code") ?? null);
 
-    if (user.organization_id) {
+    if (access && user.organization_id) {
       try {
-        const admission = await admitOrganizationInference({
+        const admission = admitReadonlyInference(access, {
           context: {
             organizationId: user.organization_id,
             userId: user.id,
@@ -561,9 +383,6 @@ app.post("/", async (c) => {
           apiKeyId: apiKey?.id,
           affiliateCode,
           executionCtx,
-          admissionSnapshot,
-          credential: credentialGuard.credentialForAdmission(),
-          atomicProviderBoundary: Boolean(executionCtx),
         });
         settleReservation = admission.settle;
         settleUnknownReservation = admission.settleUnknown;
@@ -612,10 +431,18 @@ app.post("/", async (c) => {
     }
 
     const routeTimeoutMs = getRouteTimeoutMs(ROUTE_MAX_DURATION);
-    const languageModel = getLanguageModel(selectedModel);
+    const languageModel = getLanguageModel(
+      selectedModel,
+      access?.pooledCredential,
+    );
     const modelMessages = await convertToModelMessages(messages);
+    if (
+      anonymousCredential &&
+      Date.now() >= anonymousCredential.context.expiresAtMs
+    ) {
+      return c.json({ error: "Anonymous session expired" }, 401);
+    }
     await markProviderDispatched?.();
-    await markAnonymousMessageSlotDispatched?.();
     providerDispatchStarted = true;
     const result = streamText({
       model: languageModel,
@@ -916,6 +743,6 @@ app.post("/", async (c) => {
     });
     return failureResponse(c, error);
   }
-});
+}
 
 export default app;

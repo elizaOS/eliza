@@ -147,7 +147,7 @@ export class TeamPoolRegistry {
    * Returns null on ANY failure — strict fallback, callers keep current
    * behavior.
    */
-  async getOrgPool(organizationId: string): Promise<OrgPoolEntry | null> {
+  async getOrgPool(organizationId: string, authoritative = false): Promise<OrgPoolEntry | null> {
     try {
       let entry = this.pools.get(organizationId);
       if (!entry) {
@@ -161,8 +161,8 @@ export class TeamPoolRegistry {
         this.evictLru();
         this.armKeepAlive();
       }
-      if (entry.deps.isStale(SNAPSHOT_TTL_MS)) {
-        await entry.deps.refresh();
+      if (authoritative || entry.deps.isStale(SNAPSHOT_TTL_MS)) {
+        await entry.deps.refresh(authoritative ? "primary" : "replica");
       }
       entry.lastAccessAt = Date.now();
       // LRU recency = Map insertion order.
@@ -170,6 +170,7 @@ export class TeamPoolRegistry {
       this.pools.set(organizationId, entry);
       return entry;
     } catch (err) {
+      if (authoritative) throw err;
       logger.warn("[TeamPoolRegistry] pool acquire failed — falling back to platform env", {
         organizationId,
         error: err instanceof Error ? err.message : String(err),
@@ -186,8 +187,9 @@ export class TeamPoolRegistry {
    */
   async selectCredential(
     params: SelectPooledCredentialParams,
+    authoritative = false,
   ): Promise<SelectedPooledCredential | null> {
-    const entry = await this.getOrgPool(params.organizationId);
+    const entry = await this.getOrgPool(params.organizationId, authoritative);
     if (!entry) return null;
     try {
       const account = await entry.pool.select({
@@ -197,7 +199,10 @@ export class TeamPoolRegistry {
       });
       if (!account) return null;
       const secretId = entry.deps.secretIdFor(account.id);
-      if (!secretId) return null;
+      if (!secretId) {
+        if (authoritative) throw new Error("Selected provider credential has no vault reference");
+        return null;
+      }
       const cacheKey = `${params.organizationId}\u0000${account.id}\u0000${secretId}`;
       const cached = this.decryptedCredentials.get(cacheKey);
       const now = Date.now();
@@ -230,6 +235,7 @@ export class TeamPoolRegistry {
         label: account.label,
       };
     } catch (err) {
+      if (authoritative) throw err;
       logger.warn("[TeamPoolRegistry] credential selection failed — falling back", {
         organizationId: params.organizationId,
         providerId: params.providerId,
@@ -239,6 +245,24 @@ export class TeamPoolRegistry {
       // "no pooled credential" path, not a fabricated credential.
       return null;
     }
+  }
+
+  /** Read fresh ownership in the background. Failed database or vault reads cannot switch a payer. */
+  async refreshInferenceSelection(
+    params: SelectPooledCredentialParams,
+  ): Promise<SelectedPooledCredential | null> {
+    const generation = this.hotPathInvalidationGeneration;
+    const credential = await this.selectCredential(params, true);
+    if (generation !== this.hotPathInvalidationGeneration)
+      throw new Error("Provider authorization changed during refresh");
+    this.hotPathSelections.set(this.hotPathSelectionKey(params), { credential });
+    return credential;
+  }
+
+  currentSelection(
+    params: SelectPooledCredentialParams,
+  ): SelectedPooledCredential | null | undefined {
+    return this.hotPathSelections.get(this.hotPathSelectionKey(params))?.credential;
   }
 
   /**

@@ -57,8 +57,8 @@ export class DrizzleAccountPoolDeps implements AccountPoolDeps {
   private loadedAt = 0;
   constructor(readonly organizationId: string) {}
   /** Reload the org's credential rows into the in-memory snapshot. */
-  async refresh(): Promise<void> {
-    const rows = await pooledCredentialsRepository.listByOrganization(this.organizationId);
+  async refresh(source: "primary" | "replica" = "replica"): Promise<void> {
+    const rows = await pooledCredentialsRepository.listByOrganization(this.organizationId, source);
     const snapshot: Record<string, LinkedAccountConfig> = {};
     const rowsById = new Map<string, PooledCredential>();
     for (const row of rows) {
