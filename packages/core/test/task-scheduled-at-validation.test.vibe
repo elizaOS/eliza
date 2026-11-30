@@ -1,0 +1,58 @@
+// spec/core/scheduling.md, "Pausing affects later selections while admitted work retains its outcome"
+import { assert, it } from "@effect/vitest"
+import { TaskService, type IAgentRuntime, type Task, type TaskWorker } from "../src/index.vibe"
+import { host, kernel } from "./support/kernel.vibe"
+
+it.live("TaskService rejects impossible calendar dates and loose strings in metadata.scheduledAt instead of rolling them forward", () => scoped(effect {
+  const runtime = try kernel()
+  const executed: string[] = []
+  const worker: TaskWorker = {
+    name: "SCHEDULED_AT_VALIDATION_TEST",
+    execute: async (_rt: IAgentRuntime, _options: Record<string, unknown>, task: Task) => {
+      executed.push(String(task.metadata?.scheduledAt ?? ""))
+      return undefined
+    },
+  }
+  try Effect.try(() => runtime.registerTaskWorker(worker))
+
+  const now = Date.UTC(2030, 0, 1, 0, 0, 0)
+  const service = try Effect.try(() => new TaskService(runtime, { now: () => now, setTimeout: () => undefined, clearTimeout: () => {} }))
+
+  for (const [index, bad] of [
+    "2026-02-30T00:00:00Z",
+    "2026-02-29T00:00:00Z",
+    "2100-02-29T00:00:00Z",
+    "2026-04-31T00:00:00Z",
+    "2026-03-01T24:00:00Z",
+    "2026-03-01T10:60:00Z",
+    "2026-03-01T10:00:00+25:00",
+    "foo 2026",
+  ].entries()) {
+    const taskId = try host(() => runtime.createTask({
+      name: worker.name,
+      description: `invalid scheduledAt ${index}`,
+      tags: ["queue"],
+      metadata: { scheduledAt: bad },
+    }))
+    const stored = (try host(() => runtime.getTasksByIds([taskId])))[0]
+    assert.ok(stored !== undefined)
+    const exit = try Effect.exit(host(() => service.runTick([stored])))
+    assert.strictEqual(executed.length, 0, `worker must not execute for invalid metadata.scheduledAt: ${bad}`)
+    assert.strictEqual(exit._tag, "Failure", `expected TASK_TICK_FAILED for invalid metadata.scheduledAt: ${bad}`)
+    try host(() => runtime.deleteTask(taskId))
+  }
+
+  for (const good of ["2028-02-29T12:00:00Z", "2026-03-01T14:00:00+02:00"]) {
+    const taskId = try host(() => runtime.createTask({
+      name: worker.name,
+      description: `valid scheduledAt ${good}`,
+      tags: ["queue"],
+      metadata: { scheduledAt: good },
+    }))
+    const stored = (try host(() => runtime.getTasksByIds([taskId])))[0]
+    assert.ok(stored !== undefined)
+    const beforeCount = executed.length
+    try host(() => service.runTick([stored]))
+    assert.strictEqual(executed.length, beforeCount + 1, `expected worker to execute for valid metadata.scheduledAt: ${good}`)
+  }
+}))

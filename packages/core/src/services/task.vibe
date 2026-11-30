@@ -15,13 +15,30 @@ import {
   unregisterTaskSchedulerRuntime,
 } from "./task-scheduler.vibe"
 
+const SCHEDULED_AT_ISO = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/
+
+function parseScheduledAt(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null
+  if (typeof value !== "string") return null
+  const m = SCHEDULED_AT_ISO.exec(value)
+  if (m === null) return null
+  const year = Number(m[1]), month = Number(m[2]), day = Number(m[3])
+  const hour = Number(m[4]), minute = Number(m[5]), second = Number(m[6])
+  if (month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) return null
+  const zone = m[7]
+  if (zone !== "Z" && (Number(zone.slice(1, 3)) > 23 || Number(zone.slice(4, 6)) > 59)) return null
+  const probeYear = 2000 + (year % 400)
+  const probe = new Date(Date.UTC(probeYear, month - 1, day))
+  if (probe.getUTCFullYear() !== probeYear || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return null
+  const ms = Date.parse(value)
+  return Number.isFinite(ms) ? ms : null
+}
+
 function resolveDueTime(task: Task): number | null {
   if (task.dueAt != null) return Number(task.dueAt)
   const scheduledAt = task.metadata?.scheduledAt
   if (scheduledAt == null) return null
-  if (typeof scheduledAt === "number") return scheduledAt
-  const t = new Date(scheduledAt).getTime()
-  return Number.isNaN(t) ? null : t
+  return parseScheduledAt(scheduledAt)
 }
 
 function lastRanAt(task: Task): number {
@@ -449,8 +466,7 @@ function invalidScheduleField(task: Task): string | undefined {
   }
   if (
     metadata?.scheduledAt != null
-    && !finite(metadata.scheduledAt)
-    && Number.isNaN(new Date(String(metadata.scheduledAt)).getTime())
+    && parseScheduledAt(metadata.scheduledAt) === null
   ) {
     return "metadata.scheduledAt"
   }
