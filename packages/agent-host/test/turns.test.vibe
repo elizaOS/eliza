@@ -2297,15 +2297,32 @@ it.effect(`A calendar change is reported at the time it got, and the model is as
     "I rebooked your dentist from 8 AM to 9 AM.",
     "I pushed the reminder to Friday and rescheduled the dentist from 8 AM to 9 AM.",
   ]
-  try Effect.try(() => assert.deepStrictEqual(rightMoves.map((said) => reply(said, [changed("e1")])), rightMoves))
+  // The range is the one the event got, and the move verb's clause is about the day or slot it went to, or the verb is not used as a move at all.
+  const rightRangesAfterListedVerbs = [
+    "I've rescheduled your dentist appointment for Monday from 9 to 10 AM.",
+    "I rescheduled your dentist to Monday from 9 AM to 10 AM.",
+    "Your dentist was pushed to Monday from 9 AM to 10 AM.",
+    "I rebooked your dentist for Monday from 9 AM to 10 AM.",
+    "I shifted your dentist to Monday from 9:00 to 10:00.",
+    "I bumped your dentist to March 4 from 9 AM to 10 AM.",
+    "I rescheduled your dentist to your new slot from 9 AM to 10 AM.",
+    "Moved your dentist to Monday from 9 AM to 10 AM.",
+    "I rebooked my hotel and your dentist goes from 9 AM to 10 AM.",
+    "I bumped into Sarah and your dentist goes from 9 AM to 10 AM.",
+    "I pushed back on the idea and kept your dentist from 9 AM to 10 AM.",
+    "I shifted focus and your dentist now goes from 9 AM to 10 AM.",
+  ]
+  try Effect.try(() => assert.deepStrictEqual(rightRangesAfterListedVerbs.map((said) => reply(said, [changed("e1")])), rightRangesAfterListedVerbs))
   try Effect.try(() => assert.deepStrictEqual([
     reply("Done, your dentist was rescheduled from 3 PM to 4 PM.", [changed("e1")]),
+    reply("Your dentist was rescheduled from 9 AM to 10 AM.", [changed("e1")]),
     reply("I pushed your dentist back from 9 AM to 10 AM.", [changed("e1")]),
+    reply("I pushed your dentist back from 3 PM to 4 PM.", [changed("e1")]),
     reply("I pushed your standup to Friday and your dentist runs from 8 AM to 9 AM.", [changed("e1")]),
     reply("I pushed the reminder to Friday and booked the dentist from 8 AM to 9 AM.", [changed("e1")]),
     reply("I pushed the reminder to Friday and also booked the dentist from 8 AM to 9 AM.", [changed("e1")]),
     reply("I pushed the reminder to Friday and your dentist was booked from 8 AM to 9 AM.", [changed("e1")]),
-  ], [own, own, own, own, own, own]))
+  ], [own, own, own, own, own, own, own, own]))
 })
 
 it.live(`A reply that misstates the time a calendar change got is asked for once more, a right second answer is kept and a still-wrong one gives way to the change's own words (${planning}, "A reply that gives a just-changed calendar event a time range other than the one it got is asked for again, and the change's own words are the last resort"; ${planning}, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions")`, effect () => {
@@ -2332,6 +2349,10 @@ it.live(`A reply that misstates the time a calendar change got is asked for once
   const separateRange = try turn("I pushed the reminder to Friday and I also booked the dentist from 8 AM to 9 AM.", moved)
   const movedRange = "I moved your dentist and it now runs from 9 AM to 10 AM."
   const rightRangeAfterMove = try turn(movedRange)
+  const dayThenRange = "I rescheduled your dentist to Monday from 9 AM to 10 AM."
+  const dayThenRightRange = try turn(dayThenRange)
+  const notAMove = "I bumped into Sarah and your dentist goes from 9 AM to 10 AM."
+  const verbNotAMove = try turn(notAMove)
   const qualifiedReplies = [
     "Done, your dentist is now 3–4 PM (America/Argentina/Buenos_Aires).",
     "Done, your dentist is now 3–4 PM +09.",
@@ -2364,6 +2385,8 @@ it.live(`A reply that misstates the time a calendar change got is asked for once
     rightReschedule: [rightReschedule.reply, rightReschedule.calls],
     separateRange: [separateRange.reply, separateRange.calls, separateRange.note.includes("another time range")],
     rightRangeAfterMove: [rightRangeAfterMove.reply, rightRangeAfterMove.calls],
+    dayThenRightRange: [dayThenRightRange.reply, dayThenRightRange.calls],
+    verbNotAMove: [verbNotAMove.reply, verbNotAMove.calls],
     qualified,
     incidental,
   }, {
@@ -2375,6 +2398,8 @@ it.live(`A reply that misstates the time a calendar change got is asked for once
     rightReschedule: [rescheduled, 2],
     separateRange: [moved, 3, true],
     rightRangeAfterMove: [movedRange, 2],
+    dayThenRightRange: [dayThenRange, 2],
+    verbNotAMove: [notAMove, 2],
     qualified: qualifiedReplies.map((said) => [said, 2]),
     incidental: incidentalReplies.map(() => [correction, 3, true]),
   }))

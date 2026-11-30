@@ -107,8 +107,22 @@ const clockRange = /\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?\s*(?:-|â€“|â
 const clockMention = /\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)(?![a-z])|\b(?:[01]?\d|2[0-3]):[0-5]\d\b/i
 const moveVerbs = "moved|rescheduled|rebooked|pushed|bumped|shifted|brought"
 const bookingVerbs = "booked|scheduled|added|created|set"
-const moveFrom = new RegExp(String.raw`\b(?:${moveVerbs})\b[^,;:.!?\n]{0,80}\bfrom\s+$`, "i")
+const moveFrom = new RegExp(String.raw`\b(?:${moveVerbs})\b([^,;:.!?\n]{0,80})\bfrom\s+$`, "i")
 const intervalFrom = new RegExp(String.raw`\b(?:is|runs?|lasts?|now|${bookingVerbs})\s+from\s+$`, "i")
+// Between a move verb and "from A to B", a place the event was sent to ("to Monday",
+// "for 9", "to your new slot") or a state or booking it is described by ("your dentist
+// goes from", "kept your dentist from") makes the range describe that other thing, so
+// the move's old start is not A. A beneficiary ("for you") is not a destination.
+const moveDestination = new RegExp(String.raw`\b(?:to|for)[ \t]+(?!(?:you|me|him|her|them|us|it)\b)`, "i")
+const rangeState = new RegExp(String.raw`\b(?:is|are|was|were|runs?|goes|lasts?|stays?|keeps?|kept|now|${bookingVerbs})\b`, "i")
+
+function readsAsMove(clause: string): boolean {
+  const move = moveFrom.exec(clause)
+  if (move === null) return false
+  const between = move[1]
+  const beforeInnerRange = between.split(/\bfrom\b/i)[0] ?? between
+  return !rangeState.test(between) && !moveDestination.test(beforeInnerRange)
+}
 const coordinatedCalendarAction = new RegExp(String.raw`\b(?:and|but|then)[ \t]+(?=(?:(?:I|we)[ \t]+)?(?:also[ \t]+)?(?:${moveVerbs}|${bookingVerbs})\b)`, "i")
 const changeOperations: ReadonlySet<string> = new Set(["calendar.event.create", "calendar.event.update"])
 
@@ -168,7 +182,7 @@ function statedEventTime(reply: string): StatedEventTime | undefined {
   const end = only[1] !== undefined ? minuteOf(only[4], only[5], only[6]) : minuteOf(only[9], only[10], undefined)
   if (start === undefined || end === undefined) return undefined
   const clause = lead.split(coordinatedCalendarAction).at(-1) ?? lead
-  const claim: EventTimeClaim = /\bto\b/i.test(only[0]) && moveFrom.test(clause) && !intervalFrom.test(clause)
+  const claim: EventTimeClaim = /\bto\b/i.test(only[0]) && readsAsMove(clause) && !intervalFrom.test(clause)
     ? { tag: "EventMoveStart", start: end }
     : { tag: "EventTimeRange", start, end }
   return { claim, zoneStated }
