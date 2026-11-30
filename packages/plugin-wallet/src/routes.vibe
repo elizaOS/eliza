@@ -1,6 +1,6 @@
 // spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family"; spec/wallet/requests.md, "Only the owner's decision takes a request off the desk"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"
 import type { AgentPlugin } from "@elizaos/agent-host"
-import { WalletAsk, WalletDecision, WalletNativeExport, WalletSwitch, walletPaths, type WalletRefusal } from "@elizaos/plugin-wallet-client"
+import { WalletAsk, WalletDecision, WalletNativeExport, WalletNativeImportFinish, WalletNativeImportPreview, WalletSwitch, walletPaths, type WalletRefusal } from "@elizaos/plugin-wallet-client"
 import { familyOf } from "./networks.vibe"
 import { WalletRefused, WalletUnreachable, type Wallet } from "./wallet.vibe"
 
@@ -15,6 +15,8 @@ const switchBody = Schema.decodeUnknownOption(WalletSwitch, { onExcessProperty: 
 const askBody = Schema.decodeUnknownOption(WalletAsk, { onExcessProperty: "error" })
 const decideBody = Schema.decodeUnknownOption(WalletDecision, { onExcessProperty: "error" })
 const exportBody = Schema.decodeUnknownOption(WalletNativeExport, { onExcessProperty: "error" })
+const importPreviewBody = Schema.decodeUnknownOption(WalletNativeImportPreview, { onExcessProperty: "error" })
+const importFinishBody = Schema.decodeUnknownOption(WalletNativeImportFinish, { onExcessProperty: "error" })
 
 export type WalletRoute = NonNullable<AgentPlugin["routes"]>[number]
 type Answer = { readonly status: number; readonly body: object }
@@ -52,9 +54,33 @@ function nativeExportRoutes(exportKey: Wallet["exportKey"]): WalletRoute[] {
   }]
 }
 
+// spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"
+function nativeImportRoutes({ previewImport, finishImport }: Wallet): WalletRoute[] {
+  if (previewImport === undefined || finishImport === undefined) return []
+  return [
+    {
+      method: "POST", path: walletPaths.nativeImportPreview, maxBodyBytes: 1024,
+      handler: async ({ body, signal }) => {
+        const sent = Option.getOrUndefined(importPreviewBody(body ?? {}))
+        const answer = sent === undefined ? malformed : await replied(previewImport(sent), signal)
+        return privateResponse(answer.status, answer.body)
+      },
+    },
+    {
+      method: "POST", path: walletPaths.nativeImportFinish, maxBodyBytes: 512,
+      handler: async ({ body, signal }) => {
+        const sent = Option.getOrUndefined(importFinishBody(body ?? {}))
+        const answer = sent === undefined ? malformed : await replied(finishImport(sent), signal)
+        return privateResponse(answer.status, answer.body)
+      },
+    },
+  ]
+}
+
 export function walletRoutes(wallet: Wallet): WalletRoute[] {
   return [
     ...nativeExportRoutes(wallet.exportKey),
+    ...nativeImportRoutes(wallet),
     { method: "GET", path: walletPaths.wallet, handler: ({ signal }) => replied(wallet.status(), signal) },
     { method: "POST", path: walletPaths.wallet, maxBodyBytes: 64, handler: ({ signal }) => replied(wallet.create(), signal) },
     {

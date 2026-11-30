@@ -14,10 +14,17 @@ export schema WalletAccount {
   readonly canSend: boolean
 }
 
+// spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address"
+export schema WalletKeyAddress {
+  readonly family: WalletFamilyName
+  readonly address: string
+}
+
 export schema WalletStatus {
   readonly custody: CustodyState
   readonly canHold: boolean
   readonly accounts: readonly WalletAccount[]
+  readonly importedKeys?: readonly WalletKeyAddress[]
 }
 
 // spec/wallet/custody.md, "A held key is revealed only for the exact account on a fresh native approval"
@@ -35,6 +42,41 @@ export schema WalletNativeExported {
   readonly family: WalletFamilyName
   readonly address: string
   readonly privateKey: NativePrivateKey
+}
+
+// spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"
+export schema WalletNativeImportPreview {
+  readonly family: WalletFamilyName
+  readonly privateKey: NativePrivateKey
+  readonly keyDigest: string
+  readonly requestId: string
+  readonly expiresAt: number
+  readonly proof: string
+}
+
+export schema WalletNativeImportPreviewed {
+  readonly previewId: string
+  readonly family: WalletFamilyName
+  readonly address: string
+  readonly keyDigest: string
+  readonly expiresAt: number
+}
+
+export schema WalletNativeImportFinish {
+  readonly action: "commit" | "cancel"
+  readonly previewId: string
+  readonly family: WalletFamilyName
+  readonly address: string
+  readonly keyDigest: string
+  readonly requestId: string
+  readonly expiresAt: number
+  readonly proof: string
+}
+
+export schema WalletNativeImportFinished {
+  readonly kind: "added" | "alreadyHeld" | "cancelled"
+  readonly family: WalletFamilyName
+  readonly address: string
 }
 
 export schema WalletHolding {
@@ -145,6 +187,8 @@ export schema WalletRefusal {
 export const walletPaths = {
   wallet: "/api/wallet",
   nativeExport: "/api/wallet/native-export",
+  nativeImportPreview: "/api/wallet/native-import-preview",
+  nativeImportFinish: "/api/wallet/native-import-finish",
   switch: "/api/wallet/switch",
   holdings: "/api/wallet/holdings",
   activity: "/api/wallet/activity",

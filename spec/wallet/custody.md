@@ -94,10 +94,29 @@ key must be a valid 32-byte scalar. A Solana CLI keypair must have a valid
 seed and the public key it derives. Reimporting the same address keeps its
 existing sealed record. The original two accounts are never replaced and
 remain the defaults for balances and transfers. Every imported key stays
-sealed under its wallet, chain family and address. The import host can list
-these public addresses. There is no renderer import endpoint.
+sealed under its wallet, chain family and address. The signed-in owner can
+find the imported public addresses in wallet status after restarting the
+agent. They are shown separately from the original accounts. The renderer
+cannot submit import approvals or private keys.
 
 ```quint
 pure def nativeImportAllowed(c: Custody, approved: bool, family: str, confirmed: str, derived: str): bool =
   approved and walletServes(c) and (family == "evm" or family == "solana") and reviewedSenderMatches(confirmed, derived)
+```
+
+### A native import preview is short-lived, exact and consumed once
+
+The native host may open one import preview at a time. A fresh approval for
+the exact entered key lets the resident wallet derive the public address.
+Preview creates no sealed record. It reports the origin request's key
+digest and public address and holds the private key in memory for at most
+30 seconds. A fresh native commit or cancellation must name the same
+preview identifier, family, address and digest. Either consumes the preview,
+and only a commit writes the key. Expired previews cannot write anything.
+
+```quint
+type ImportIdentity = { previewId: str, family: str, address: str, keyDigest: str }
+pure val nativeImportPreviewLifetime = 30000
+pure def nativeImportPreviewMatches(saved: ImportIdentity, asked: ImportIdentity, expiresAt: int, now: int): bool =
+  now < expiresAt and saved.previewId == asked.previewId and saved.family == asked.family and saved.address == asked.address and saved.keyDigest == asked.keyDigest
 ```

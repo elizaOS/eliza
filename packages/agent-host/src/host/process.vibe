@@ -50,7 +50,7 @@ module node {
   import { builtinModules, hostServicesAdmitted, storagePlugin } from "../../gen/agent__plugins__profile.effect.vibe"
   import { hostModulesAdmitted } from "../../gen/agent__plugins__bundle.effect.vibe"
   import { runStateOf, statusRoutes } from "./status.vibe"
-  import { authRoutes, nativeWalletExportVerifier } from "../access/auth.vibe"
+  import { authRoutes, nativeWalletAuthorizations } from "../access/auth.vibe"
   import { createRouter } from "../access/router.vibe"
   import { listenOnSocket } from "../access/socket.vibe"
   import { feedsOver } from "../access/event-feeds.vibe"
@@ -214,15 +214,15 @@ module node {
     const user = launch.account ? (validateUuid(launch.account.userId) ?? stringToUuid(`account:${launch.account.userId}`)) : stringToUuid(`device-owner:${agentId}`)
     const ownerId = role === "OWNER" ? user : agentId
     const conversationOwner = { user, world: stringToUuid(`device:${agentId}`) }
-    const authorizeWalletExport = binding.kind === "socket" && role === "OWNER" && launch.account !== undefined && authority.storageKey !== undefined && authority.nativeWalletKey !== undefined
-      ? nativeWalletExportVerifier({ nativeWalletKey: authority.nativeWalletKey, epoch: authority.epoch, userId: launch.account.userId, organizationId: launch.account.organizationId }) : undefined
+    const nativeWallet = binding.kind === "socket" && role === "OWNER" && launch.account !== undefined && authority.storageKey !== undefined && authority.nativeWalletKey !== undefined
+      ? nativeWalletAuthorizations({ nativeWalletKey: authority.nativeWalletKey, epoch: authority.epoch, userId: launch.account.userId, organizationId: launch.account.organizationId }) : undefined
     const events = createEventHub()
     let detachReports = () => {}
     let detachInbox = () => {}
     const formed = await Effect.runPromise(Effect.result(composeAgent({
       agentId, character, settings: { ...launch.environment }, bundled: sources.bundled, modules: sources.modules, hostRoutes: reservedHostPrefixes,
       context: { launch, stateDirectory, timeZone: launch.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, epoch: authority.epoch, ...(authority.storageKey === undefined ? {} : { storageKey: authority.storageKey }),
-        ...(authorizeWalletExport === undefined ? {} : { authorizeWalletExport }),
+        ...(nativeWallet === undefined ? {} : { nativeWallet }),
         ownerEntityId: ownerId, conversationOwner, binding: () => Effect.runSync(models.state()), publishEvent: events.publishFromModule, viewFeeds: events.viewFeeds,
         conversationNews: { updated: events.conversationUpdated, proactive: events.proactiveMessage } },
       storage: { name: storagePlugin, description: "Own the device database", services: [...agentServices, events.PublishEventService, ...runtimeServices], init: async (_config, runtime) => {

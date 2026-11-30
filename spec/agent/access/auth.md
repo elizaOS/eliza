@@ -102,6 +102,26 @@ pure def nativeWalletExportCurrent(expiresAt: int, now: int, used: bool): bool =
   not(used) and now < expiresAt and expiresAt - now <= 30000
 ```
 
+### Each stage of a wallet key import carries its own native approval
+
+The native wallet authority binds a preview to its exact input digest and
+binds a finish to that digest, the preview identifier, the confirmed public
+address and the choice to commit or cancel. Each proof is for one launch,
+owner, chain family and operation. Each is fresh for at most 30 seconds and
+consumed once. A proof for one operation cannot authorize another.
+
+```quint
+type NativeWalletOperation = NativeExport | NativeImportPreview | NativeImportCommit | NativeImportCancel
+pure def nativeWalletPurpose(operation: NativeWalletOperation): str = match operation {
+  | NativeExport => "eliza.native.wallet-export.v1"
+  | NativeImportPreview => "eliza.native.wallet-import-preview.v1"
+  | NativeImportCommit => "eliza.native.wallet-import-commit.v1"
+  | NativeImportCancel => "eliza.native.wallet-import-cancel.v1"
+}
+pure def lawNativeWalletApprovalIsPurposeBound(requested: NativeWalletOperation, approved: NativeWalletOperation): bool =
+  nativeWalletPurpose(requested) == nativeWalletPurpose(approved) implies requested == approved
+```
+
 ### The Root caller is the local owner of this agent
 
 `GET /api/auth/me` is Root-only and answers

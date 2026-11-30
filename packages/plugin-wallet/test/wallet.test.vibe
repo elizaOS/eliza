@@ -2,10 +2,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { assert, it } from "@effect/vitest"
 import type { ActionResult, IAgentRuntime, Memory, ProviderResult, State, UUID } from "@elizaos/core"
-import type { WalletDecided, WalletHoldings, WalletOperation, WalletRequestRow, WalletReview, WalletStatus } from "@elizaos/plugin-wallet-client"
-import { WalletNativeExported, walletPaths, type WalletNativeExport } from "@elizaos/plugin-wallet-client"
+import type { WalletDecided, WalletHoldings, WalletOperation, WalletRequestRow, WalletReview } from "@elizaos/plugin-wallet-client"
+import { WalletNativeExported, WalletNativeImportPreviewed, WalletStatus, walletPaths, type WalletNativeExport } from "@elizaos/plugin-wallet-client"
 import type { ModuleContext } from "@elizaos/agent-host"
-import { openWallet, walletModule, walletPlugin, type Wallet, type WalletHost, type WalletImport, type WalletRoute } from "../src/index.vibe"
+import { openWallet, walletModule, walletPlugin, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
 import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "../src/solana.vibe"
 import { scratch, signedHash, startChain, storageKey, type Chain, type Gateway, type Scratch } from "./support/evm-chain.ts"
@@ -19,12 +19,18 @@ const OFF = "The wallet is off."
 const AMOUNT = "1000000000000000"
 
 module node {
-  import { Redacted } from "effect"
+  import * as NodeServices from "@effect/platform-node/NodeServices"
+  import { startAgent } from "@elizaos/agent-host"
+  import { Effect, Redacted, Schema } from "effect"
+  import { createHmac, randomBytes, randomUUID } from "node:crypto"
+  import { connect } from "node:net"
+  import { join } from "node:path"
   import { Keypair } from "@solana/web3.js"
   import { Wallet as EvmWallet } from "ethers"
-  import type { WalletFamilyName, WalletNativeExported } from "@elizaos/plugin-wallet-client"
-  import type { WalletImport } from "../src/index.vibe"
+  import { walletPaths, type WalletFamilyName, type WalletNativeExported, type WalletNativeImportPreviewed } from "@elizaos/plugin-wallet-client"
+  import { walletModule, walletModuleName } from "../src/index.vibe"
   import { walletDigest } from "../src/journal.vibe"
+  import { storageKey } from "./support/evm-chain.ts"
 
   export function rederived(key: WalletNativeExported): string | undefined {
     const privateKey = Redacted.value(key.privateKey)
@@ -34,11 +40,8 @@ module node {
     return Keypair.fromSecretKey(Uint8Array.from(bytes)).publicKey.toBase58()
   }
 
-  function proposed(family: WalletFamilyName, address: string, text: string): WalletImport {
-    return {
-      claim: { family, address, requestId: "test-native", expiresAt: 20_000, proof: "native-approved", keyDigest: walletDigest(["wallet-key-import-v1", text]) },
-      privateKey: Redacted.make(text),
-    }
+  function proposed(family: WalletFamilyName, address: string, privateKey: string) {
+    return { family, address, privateKey, keyDigest: walletDigest(["wallet-key-import-v1", privateKey]) }
   }
 
   export function importedFixtures() {
@@ -50,8 +53,65 @@ module node {
       mismatchedPublicKey: proposed("solana", solana.publicKey.toBase58(), JSON.stringify(bytes.map((byte, at) => at === 63 ? (byte ^ 1) : byte))),
     }
   }
+
+  const SocketAnswer = Schema.Struct({
+    id: Schema.String, ok: Schema.Literal(true),
+    result: Schema.Struct({ status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String), body: Schema.String }),
+  })
+
+  export function nativeWalletHost(directory: string, epoch: number) {
+    const nativeKey = randomBytes(32)
+    const token = randomUUID()
+    const account = { userId: "wallet-owner", organizationId: "wallet-device" }
+    const path = join(directory, "agent.sock")
+    const start = startAgent({
+      launch: {
+        schema: 1, character: { name: "Wallet owner", system: "A local wallet test" }, account, model: { backend: "none" }, embeddings: "none", callerRole: "owner",
+        policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE"] }, plugins: { load: [walletModuleName] } },
+      },
+      authority: { version: 1, token: Redacted.make(token), epoch, storageKey: Redacted.make(storageKey), nativeWalletKey: Redacted.make(nativeKey.toString("base64url")) },
+      binding: { kind: "socket", path },
+      stateDirectory: directory,
+      bundled: new Map([[walletModuleName, { name: walletModuleName, description: "Wallet" }]]),
+      hostModules: new Map([[walletModuleName, (context) => Effect.provide(walletModule(context), NodeServices.layer)]]),
+    })
+
+    async function call(target: string, body?: object, bearer: string = token) {
+      const id = randomUUID()
+      const payload = { method: body === undefined ? "GET" : "POST", path: target, headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }) }
+      const socket = connect(path, () => socket.write(`${JSON.stringify({ id, method: "http_request", payload })}\n`))
+      try {
+        let raw = ""
+        for await (const part of socket.setEncoding("utf8")) raw += String(part)
+        const answer = Schema.decodeUnknownSync(SocketAnswer)(JSON.parse(raw))
+        if (answer.id !== id) throw new Error("The socket answered a different wallet request")
+        const value: unknown = JSON.parse(answer.result.body)
+        return { status: answer.result.status, noStore: answer.result.headers["cache-control"] === "no-store", value }
+      } finally {
+        socket.destroy()
+      }
+    }
+
+    function approval(operation: string, family: WalletFamilyName, target: readonly string[], expiresAt = Date.now() + 20_000) {
+      const requestId = randomUUID()
+      const text = [operation, epoch, account.userId, account.organizationId, family, ...target, requestId, expiresAt].join("\n")
+      return { requestId, expiresAt, proof: createHmac("sha256", nativeKey).update(text).digest("hex") }
+    }
+
+    function preview({ family, privateKey, keyDigest }: ReturnType<typeof proposed>) {
+      return { family, privateKey, keyDigest, ...approval("eliza.native.wallet-import-preview.v1", family, [keyDigest]) }
+    }
+    function finish(action: "commit" | "cancel", { previewId, family, address, keyDigest }: WalletNativeImportPreviewed, expiresAt?: number) {
+      return { action, family, address, keyDigest, previewId, ...approval(`eliza.native.wallet-import-${action}.v1`, family, [address, keyDigest, previewId], expiresAt) }
+    }
+    function revealAt({ family, address }: { family: WalletFamilyName; address: string }) {
+      return call(walletPaths.nativeExport, { family, address, ...approval("eliza.native.wallet-export.v1", family, [address]) })
+    }
+    return { start, call, preview, finish, revealAt }
+  }
 }
-import { importedFixtures, rederived } from node
+import { importedFixtures, nativeWalletHost, rederived } from node
 
 effect function reveal(routes: readonly WalletRoute[], body: WalletNativeExport) {
   const endpoint = routes.find((entry) => entry.method === "POST" && entry.path === walletPaths.nativeExport)
@@ -245,45 +305,72 @@ it.live('Recover the exact native account after an authorized export (spec/walle
   }
 })
 
-it.live('Keep imported accounts across a restart while preserving both original accounts (spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address")', () => effect {
-  provide NodeServices.layer {
-    const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
-    const chain = try acquireRelease(promise(() => startChain()), (running) => promise(() => running.close()))
-    const host = hostOver(files, chain)
-    const ordinary = try openWallet(host)
-    const original = try ordinary.create()
-    const authorize = (claim: WalletImport["claim"] | WalletNativeExport) => claim.proof === "native-approved"
-    const enabled = { ...host, authorizeExport: authorize, authorizeImport: authorize }
-    const native = try openWallet(enabled)
-    const install = native.importKey
-    if (install === undefined) return try Effect.die("The native import port was not installed")
-    const { valid, mismatchedPublicKey } = try Effect.try(() => importedFixtures())
-    const corrupted = try Effect.flip(install(mismatchedPublicKey))
-    try Effect.try(() => assert.strictEqual(corrupted._tag, "WalletRefused"))
-    for (const input of valid) {
-      const { family, address } = input.claim
-      const wrongDigest = try Effect.flip(install({ ...input, claim: { ...input.claim, keyDigest: "wrong" } }))
-      const refused = try Effect.flip(install({ ...input, claim: { ...input.claim, proof: "wrong" } }))
-      const wrongAddress = try Effect.flip(install({ ...input, claim: { ...input.claim, address: "another-address" } }))
-      const added = try install(input)
-      const kept = try install(input)
-      try Effect.try(() => assert.deepStrictEqual([wrongDigest._tag, refused._tag, wrongAddress._tag, added, kept],
-        ["WalletRefused", "WalletRefused", "WalletRefused", { family, address, kind: "added" }, { family, address, kind: "alreadyHeld" }]))
+it.live('Confirm imported accounts from native, keep them across a restart, and preserve both original accounts (spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address"; spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"; spec/agent/access/auth.md, "Each stage of a wallet key import carries its own native approval")', () => effect {
+  const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
+  const native = try Effect.try(() => nativeWalletHost(files.directory, 1))
+  const agent = try acquireRelease(native.start, (running) => promise(() => running.stop()))
+  const originalAnswer = try promise(() => native.call(walletPaths.wallet, {}))
+  const original = try Effect.try(() => Schema.decodeUnknownSync(WalletStatus)(originalAnswer.value))
+  const { valid, mismatchedPublicKey } = try Effect.try(() => importedFixtures())
+  const first = valid[0]
+  if (first === undefined) return try Effect.die("No fixture key")
+  const previewAt = walletPaths.nativeImportPreview
+  const finishAt = walletPaths.nativeImportFinish
+  const denied = try promise(() => native.call(previewAt, { ...native.preview(first), proof: "0".repeat(64) }))
+  const foreign = try promise(() => native.call(previewAt, native.preview(first), "foreign-token"))
+  const changedKey = try promise(() => native.call(previewAt, { ...native.preview(first), privateKey: "0".repeat(64) }))
+  const corrupt = try promise(() => native.call(previewAt, native.preview(mismatchedPublicKey)))
+  const approved = try Effect.try(() => native.preview(first))
+  const staged = try promise(() => native.call(previewAt, approved))
+  const preview = try Effect.try(() => Schema.decodeUnknownSync(WalletNativeImportPreviewed)(staged.value))
+  const replayed = try promise(() => native.call(previewAt, approved))
+  const competing = try promise(() => native.call(previewAt, native.preview(first)))
+  const before = try promise(() => native.call(walletPaths.wallet))
+  const premature = try promise(() => native.revealAt(first))
+  const wrong = try promise(() => native.call(finishAt, native.finish("commit", { ...preview, address: `0x${"1".repeat(40)}` })))
+  const expired = try promise(() => native.call(finishAt, native.finish("commit", preview, 1)))
+  const cancel = try Effect.try(() => native.finish("cancel", preview))
+  const relabelled = try promise(() => native.call(finishAt, { ...cancel, action: "commit" }))
+  const cancelled = try promise(() => native.call(finishAt, cancel))
+  const consumed = try promise(() => native.call(finishAt, native.finish("commit", preview)))
+  try Effect.try(() => assert.deepStrictEqual({
+    refused: [denied, foreign, changedKey, corrupt, replayed, competing, premature, wrong, expired, relabelled, consumed].map(({ status }) => status),
+    staged: [staged.status, staged.noStore, preview.address, preview.keyDigest, Object.keys(staged.value ?? {}).length],
+    savedBeforeApproval: before.value,
+    cancelled: cancelled.value,
+  }, {
+    refused: [409, 401, 409, 409, 409, 409, 409, 409, 409, 409, 409],
+    staged: [200, true, first.address, first.keyDigest, 5],
+    savedBeforeApproval: { ...original, importedKeys: [] },
+    cancelled: { family: first.family, address: first.address, kind: "cancelled" },
+  }))
+  for (const input of valid) {
+    for (const kind of ["added", "alreadyHeld"]) {
+      const staged = try promise(() => native.call(previewAt, native.preview(input)))
+      const view = try Effect.try(() => Schema.decodeUnknownSync(WalletNativeImportPreviewed)(staged.value))
+      const saved = try promise(() => native.call(finishAt, native.finish("commit", view)))
+      try Effect.try(() => assert.deepStrictEqual(saved, { status: 200, noStore: true, value: { family: input.family, address: input.address, kind } }))
     }
-    const reopened = try openWallet(enabled)
-    const known = reopened.keyTargets ?? (() => Effect.die("The native registry was not installed"))
-    const targets = try known()
-    const current = try reopened.status()
-    const routes = walletPlugin(reopened, OWNER).routes ?? []
-    const roundTrips = try Effect.forEach(valid, ({ claim: { family, address, requestId, expiresAt, proof } }) =>
-      reveal(routes, { family, address, requestId, expiresAt, proof }))
-    try Effect.try(() => assert.deepStrictEqual([ordinary.importKey === undefined, current, targets, roundTrips], [
-      true, original,
-      [...original.accounts.map(({ family, address }) => ({ family, address })), ...valid.map(({ claim: { family, address } }) => ({ family, address }))],
-      valid.map(({ claim: { address } }) => ({ status: 200, noStore: true, address })),
-    ]))
   }
-})
+  const earlier = try Effect.try(() => native.finish("commit", preview))
+  try promise(() => agent.stop())
+  const restart = try Effect.try(() => nativeWalletHost(files.directory, 2))
+  try acquireRelease(restart.start, (running) => promise(() => running.stop()))
+  const current = try promise(() => restart.call(walletPaths.wallet))
+  const previousLaunch = try promise(() => restart.call(finishAt, earlier))
+  const privateList = try promise(() => restart.call(walletPaths.wallet, undefined, "foreign-token"))
+  const addresses = valid.map(({ family, address }) => ({ family, address }))
+  const roundTrips = try Effect.forEach(addresses, (target) => effect {
+    const reveal = try promise(() => restart.revealAt(target))
+    const key = try Effect.try(() => Schema.decodeUnknownSync(WalletNativeExported)(reveal.value))
+    const address = try Effect.try(() => rederived(key))
+    return { status: reveal.status, noStore: reveal.noStore, address }
+  })
+  try Effect.try(() => assert.deepStrictEqual([current.value, previousLaunch.status, privateList.status, roundTrips], [
+    { ...original, importedKeys: addresses }, 409, 401,
+    addresses.map(({ address }) => ({ status: 200, noStore: true, address })),
+  ]))
+}, 300_000)
 
 function sent(decided: Answer<WalletDecided>, signed: string) {
   return decided.body.status === "declined" || decided.status !== 200 ? { status: decided.status } : { status: decided.body.status, signedHash: decided.body.operationRef === signed }

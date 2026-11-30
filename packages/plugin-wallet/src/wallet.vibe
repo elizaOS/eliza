@@ -3,9 +3,10 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   atomicOf, shownUnits,
   type WalletAccount, type WalletDecided, type WalletDecision, type WalletFamilyName, type WalletHolding, type WalletHoldings, type WalletOperation,
-  type WalletNativeExport, type WalletNativeExported, type WalletQuote, type WalletRequestRow, type WalletReview, type WalletStatus,
+  type WalletNativeExport, type WalletNativeExported, type WalletNativeImportFinish, type WalletNativeImportFinished,
+  type WalletNativeImportPreview, type WalletNativeImportPreviewed, type WalletQuote, type WalletRequestRow, type WalletReview, type WalletStatus,
 } from "@elizaos/plugin-wallet-client"
-import { heldAccountsMatch, Machine as CustodyMachine, nativeExportAllowed, nativeImportAllowed, reviewedSenderMatches, stored as storedCustody, walletServes, type Custody } from "../gen/wallet__custody.effect.vibe"
+import { heldAccountsMatch, Machine as CustodyMachine, nativeExportAllowed, nativeImportAllowed, nativeImportPreviewLifetime, nativeImportPreviewMatches, reviewedSenderMatches, stored as storedCustody, walletServes, type Custody } from "../gen/wallet__custody.effect.vibe"
 import { Machine as DeskMachine, stored as storedDesk, type Asker, type TransferRequest } from "../gen/wallet__requests.effect.vibe"
 import { Machine, atMostAtomic, machine, parseState, validAtomicAmount, walletObservationMatches, type WalletFamily, type WalletIntent, type WalletRun } from "../gen/wallet.effect.vibe"
 import { assetId, type AssetTransfer, type ChainAccount, type ChainSigner, type TransferQuote, type WalletAsset } from "./chain.vibe"
@@ -15,6 +16,10 @@ import { newSolanaSeed, openKeystore, type WalletKeys, type WalletKeyTarget } fr
 import { allowedRecipients, familyNames, networkPlan, type NetworkPlan, type Setting } from "./networks.vibe"
 import { importedSolanaKeypair, openSolanaAccount, openSolanaSigner, solanaAccountOf, solanaKeypairText } from "./solana.vibe"
 
+module node {
+  export { randomUUID } from "node:crypto"
+}
+import { randomUUID } from node
 
 export error WalletRefused { reason: string }
 export error WalletUnreachable { cause: unknown }
@@ -27,14 +32,8 @@ export interface WalletHost {
   readonly setting: Setting
   readonly ownerPresent: () => Promise<boolean>
   readonly authorizeExport?: (claim: WalletNativeExport, now: number) => boolean
-  readonly authorizeImport?: (claim: WalletImportClaim, now: number) => boolean
-}
-
-export type WalletImportClaim = WalletNativeExport & { readonly keyDigest: string }
-
-export interface WalletImport {
-  readonly claim: WalletImportClaim
-  readonly privateKey: Redacted.Redacted<string>
+  readonly authorizeImportPreview?: (claim: Omit<WalletNativeImportPreview, "privateKey">, now: number) => boolean
+  readonly authorizeImportFinish?: (claim: WalletNativeImportFinish, now: number) => boolean
 }
 
 export interface WalletTransferInput {
@@ -171,7 +170,9 @@ effect function walletCustody(host: WalletHost) {
   }
 
   effect function statusOf(state: Custody): WalletStatus!! {
-    const canReadKeys = keystore.seals && walletServes(state) && (openedKeys(state) catch () => undefined) !== undefined
+    const keys = keystore.seals && walletServes(state) ? (openedKeys(state) catch () => undefined) : undefined
+    keys?.solanaSeed.fill(0)
+    const canReadKeys = keys !== undefined
     const accounts = !state.held ? [] : families.map((family): WalletAccount => {
       const net = networkPlan(host.setting, family)
       const evm = family === "EvmWallet"
@@ -184,8 +185,13 @@ effect function walletCustody(host: WalletHost) {
     return { custody: !state.held ? "none" : !state.on ? "off" : canReadKeys ? "ready" : "unavailable", canHold: keystore.seals, accounts }
   }
 
-  effect function status() {
-    return try statusOf(try custody.get())
+  // spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address"
+  effect function status(): WalletStatus!! {
+    const result = try statusOf(try custody.get())
+    if (result.custody !== "ready" || host.authorizeImportPreview === undefined || host.authorizeImportFinish === undefined ||
+      !(reach(host.ownerPresent) catch () => false)) return result
+    const importedKeys = reach(() => keystore.imported()) catch () => undefined
+    return importedKeys === undefined ? result : { ...result, importedKeys }
   }
 
   effect function create() {
@@ -235,7 +241,27 @@ effect function walletCustody(host: WalletHost) {
 
 type WalletCustody = Effect.Success<ReturnType<typeof walletCustody>>
 
+interface PendingWalletImport {
+  readonly view: WalletNativeImportPreviewed
+  readonly privateKey: Redacted.Redacted<string>
+  readonly expiry: Fiber.Fiber<void>
+}
+
 function walletKeyManagement({ host, custody, keystore, openedKeys, present, serving, turn }: WalletCustody) {
+  let pending: PendingWalletImport | undefined
+  const denied = "Wallet key import was not authorized for this exact key."
+
+  effect function clearPreview(id: string) {
+    try sleep(nativeImportPreviewLifetime)
+    if (pending?.view.previewId === id) pending = undefined
+  }
+
+  effect function exactKeyText(input: Redacted.Redacted<string>, keyDigest: string) {
+    const text = Redacted.value(input)
+    if (text.length > 512 ||
+      (try checked(() => walletDigest(["wallet-key-import-v1", text]), denied)) !== keyDigest) throw new WalletRefused({ reason: denied })
+    return text.trim()
+  }
 
   effect function keyForImport(family: WalletFamilyName, text: string) {
     if (family === "solana") return try tryPromise({
@@ -247,34 +273,55 @@ function walletKeyManagement({ host, custody, keystore, openedKeys, present, ser
     return { address, privateKey }
   }
 
-  // spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address"
-  effect function importKey({ claim, privateKey }: WalletImport) {
+  effect function keepKey(state: Custody, target: WalletKeyTarget, privateKey: Redacted.Redacted<string>): WalletNativeImportFinished!(WalletRefused | WalletUnreachable) {
+    const original = try openedKeys(state)
+    original.solanaSeed.fill(0)
+    const added = !nativeExportAllowed(state, true, target.family, target.address, false) &&
+      (try reach(() => keystore.keepImported(target, privateKey)))
+    return { family: target.family, address: target.address, kind: added ? "added" : "alreadyHeld" }
+  }
+
+  // spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"
+  effect function previewImport({ privateKey, ...claim }: WalletNativeImportPreview): WalletNativeImportPreviewed!(WalletRefused | WalletUnreachable) {
     return try turn(effect {
       try present()
       const state = try serving()
-      const verifier = host.authorizeImport
-      const text = Redacted.value(privateKey)
       const now = try Clock.currentTimeMillis
-      const approved = verifier !== undefined && text.length <= 512 &&
-        (try checked(() => walletDigest(["wallet-key-import-v1", text]), "Wallet key import could not bind the private key.")) === claim.keyDigest &&
-        (try sync(() => verifier(claim, now)))
-      if (!approved) throw new WalletRefused({ reason: "Wallet key import was not authorized for this exact key." })
-      const normalized = try keyForImport(claim.family, text.trim())
-      if (!nativeImportAllowed(state, approved, claim.family, claim.address, normalized.address)) throw new WalletRefused({ reason: "The private key does not match the confirmed wallet address." })
+      const verify = host.authorizeImportPreview
+      if (verify === undefined || !(try sync(() => verify(claim, now)))) throw new WalletRefused({ reason: denied })
+      if (pending !== undefined && now < pending.view.expiresAt) throw new WalletRefused({ reason: "The current wallet import must be finished or cancelled first." })
       const original = try openedKeys(state)
       original.solanaSeed.fill(0)
-      const target = { family: claim.family, address: normalized.address }
-      const added = !nativeExportAllowed(state, true, target.family, target.address, false) &&
-        (try reach(() => keystore.keepImported(target, Redacted.make(normalized.privateKey))))
-      return { ...target, kind: added ? "added" as const : "alreadyHeld" as const }
+      const text = try exactKeyText(privateKey, claim.keyDigest)
+      const normalized = try keyForImport(claim.family, text)
+      const previewId = try sync(() => randomUUID())
+      const expiresAt = (try Clock.currentTimeMillis) + nativeImportPreviewLifetime
+      const view = { previewId, family: claim.family, address: normalized.address, keyDigest: claim.keyDigest, expiresAt }
+      const expiry = fork.detached clearPreview(previewId)
+      pending = { view, privateKey: Redacted.make(normalized.privateKey), expiry }
+      return view
     })
   }
 
-  effect function keyTargets(): WalletKeyTarget[]!(WalletRefused | WalletUnreachable) {
-    try present()
-    const state = try serving()
-    const original = families.map((family) => ({ family: familyNames[family], address: accountOf(state, family) }))
-    return original.concat(try reach(() => keystore.imported()))
+  // spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"
+  effect function finishImport(claim: WalletNativeImportFinish): WalletNativeImportFinished!(WalletRefused | WalletUnreachable) {
+    return try turn(effect {
+      try present()
+      const now = try Clock.currentTimeMillis
+      const verify = host.authorizeImportFinish
+      if (verify === undefined || !(try sync(() => verify(claim, now)))) throw new WalletRefused({ reason: denied })
+      const staged = pending
+      if (staged === undefined || !nativeImportPreviewMatches(staged.view, claim, staged.view.expiresAt, now)) {
+        throw new WalletRefused({ reason: "This wallet import confirmation expired or no longer matches the previewed address." })
+      }
+      pending = undefined
+      try Fiber.interrupt(staged.expiry)
+      const { family, address } = staged.view
+      if (claim.action === "cancel") return { kind: "cancelled", family, address }
+      const state = try serving()
+      if (!nativeImportAllowed(state, true, family, claim.address, address)) throw new WalletRefused({ reason: denied })
+      return try keepKey(state, { family, address }, staged.privateKey)
+    })
   }
 
   // spec/wallet/custody.md, "A held key is revealed only for the exact account on a fresh native approval"
@@ -297,7 +344,7 @@ function walletKeyManagement({ host, custody, keystore, openedKeys, present, ser
     })
   }
 
-  return { exportKey, importKey, keyTargets }
+  return { exportKey, previewImport, finishImport }
 }
 
 function walletTerms(host: WalletHost) {
@@ -618,10 +665,10 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
 export effect function openWallet(host: WalletHost) {
   const base = try walletCustody(host)
   const { journalEntry, ...asking } = walletDesk(base, walletTerms(host))
-  const { exportKey, importKey, keyTargets } = walletKeyManagement(base)
+  const { exportKey, previewImport, finishImport } = walletKeyManagement(base)
   return { status: base.status, create: base.create, switchTo: base.switchTo, ...asking, ...walletJournal(base, journalEntry),
     ...(host.authorizeExport === undefined ? {} : { exportKey }),
-    ...(host.authorizeImport === undefined ? {} : { importKey, keyTargets }) }
+    ...(host.authorizeImportPreview === undefined || host.authorizeImportFinish === undefined ? {} : { previewImport, finishImport }) }
 }
 
 export type Wallet = Effect.Success<ReturnType<typeof openWallet>>
