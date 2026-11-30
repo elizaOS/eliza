@@ -82,14 +82,17 @@ export async function buildBrowserProtection(
       copy,
     ),
   );
-  const model = [
+  const useSourceModel = existsSync(
     join(root, "../../gen/os__browser__protection.ts"),
-    join(root, "../../dist/gen/os__browser__protection.js"),
-  ].find(existsSync);
-  if (!model) throw Error("The browser protection model has not been generated");
+  );
+  if (
+    !useSourceModel &&
+    !existsSync(join(root, "../../dist/gen/os__browser__protection.js"))
+  )
+    throw Error("The browser protection model has not been generated");
   await build({
     entryPoints: [join(root, "advisory.mjs"), join(root, "warning.mjs")],
-    alias: { "#protection-model": model },
+    ...(useSourceModel ? { conditions: ["eliza-source", "module"] } : {}),
     bundle: true,
     format: "esm",
     platform: "browser",
