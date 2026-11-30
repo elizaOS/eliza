@@ -275,7 +275,9 @@ export function redactShellText(runtime: IAgentRuntime | undefined, text: string
   return output
 }
 
-export function splitShellArgs(raw: string): string[] | null {
+export type ShellDialect = "posix" | "powershell"
+
+export function splitShellArgs(raw: string, dialect: ShellDialect = "posix"): string[] | null {
   const tokens: string[] = []
   let buf = ""
   let inSingle = false
@@ -320,7 +322,7 @@ export function splitShellArgs(raw: string): string[] | null {
       continue
     }
     if (inDouble) {
-      if (ch === "\\" && (raw[i + 1] === '"' || raw[i + 1] === "\\" || raw[i + 1] === "$" || raw[i + 1] === "`")) {
+      if (dialect === "posix" && ch === "\\" && (raw[i + 1] === '"' || raw[i + 1] === "\\" || raw[i + 1] === "$" || raw[i + 1] === "`")) {
         buf += raw[i + 1]
         i += 1
         continue
@@ -460,10 +462,10 @@ function normalizePositional(arg: string): string {
   return /^0[0-7]+$/.test(resolved) ? resolved.replace(/^0+(?=\d)/, "") : resolved
 }
 
-function compileForbiddenRule(pattern: string): ForbiddenRule | undefined {
+function compileForbiddenRule(pattern: string, dialect: ShellDialect): ForbiddenRule | undefined {
   const cleaned = pattern.trim()
   if (cleaned.length === 0) return undefined
-  const tokens = splitShellArgs(cleaned)
+  const tokens = splitShellArgs(cleaned, dialect)
   const headToken = tokens?.[0]
   if (!tokens || headToken === undefined || !/^[A-Za-z0-9._+-]+$/.test(headToken)) {
     return { pattern, literal: cleaned.toLowerCase().replace(/\s+/g, ""), head: "", flags: new Set(), longFlags: [], args: [] }
@@ -554,8 +556,8 @@ function splitForbiddenSegments(command: string): string[] {
   return segments
 }
 
-function tokenizeLoosely(segment: string): string[] {
-  return splitShellArgs(segment) ?? segment.split(/\s+/).map((t) => t.replace(/["'\\]/g, "")).filter((t) => t.length > 0)
+function tokenizeLoosely(segment: string, dialect: ShellDialect): string[] {
+  return splitShellArgs(segment, dialect) ?? segment.split(/\s+/).map((t) => t.replace(/["'\\]/g, "")).filter((t) => t.length > 0)
 }
 
 const POSIX_SHELL_VALUE_FLAGS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file", "--emulate"])
@@ -684,17 +686,17 @@ function nestedShellScripts(tokens: readonly string[]): string[] {
   return sawC && args[i] !== undefined ? [args[i]] : []
 }
 
-function commandTokenLists(command: string, depth = 0): string[][] {
+function commandTokenLists(command: string, dialect: ShellDialect, depth = 0): string[][] {
   if (depth > 8) return []
-  return splitForbiddenSegments(command).flatMap((segment) => commandArgvLists(tokenizeLoosely(segment), depth))
+  return splitForbiddenSegments(command).flatMap((segment) => commandArgvLists(tokenizeLoosely(segment, dialect), dialect, depth))
 }
 
-function commandArgvLists(raw: readonly string[], depth: number): string[][] {
+function commandArgvLists(raw: readonly string[], dialect: ShellDialect, depth: number): string[][] {
   if (depth > 8) return []
   const command = unwrapCommand(raw)
   if (command.kind === "env-split") {
-    const parsed = command.operand === undefined ? null : splitShellArgs(command.operand)
-    return parsed === null ? [] : commandArgvLists([...parsed, ...command.trailing], depth + 1)
+    const parsed = command.operand === undefined ? null : splitShellArgs(command.operand, dialect)
+    return parsed === null ? [] : commandArgvLists([...parsed, ...command.trailing], dialect, depth + 1)
   }
   const tokens = [...command.tokens]
   if (tokens.length === 0) return []
@@ -702,12 +704,12 @@ function commandArgvLists(raw: readonly string[], depth: number): string[][] {
   const head = commandBaseName(tokens[0])
   const args = tokens.slice(1)
   for (const nested of nestedShellScripts(tokens)) {
-    lists.push(...commandTokenLists(nested, depth + 1))
+    lists.push(...commandTokenLists(nested, "posix", depth + 1))
   }
-  if (head === "eval" && args.length > 0) lists.push(...commandTokenLists(args.join(" "), depth + 1))
+  if (head === "eval" && args.length > 0) lists.push(...commandTokenLists(args.join(" "), dialect, depth + 1))
   if (head === "find") {
     const execTokens = findExecCommand(args)
-    if (execTokens && execTokens.length > 0) lists.push(...commandArgvLists(execTokens, depth + 1))
+    if (execTokens && execTokens.length > 0) lists.push(...commandArgvLists(execTokens, dialect, depth + 1))
   }
   return lists
 }
@@ -737,12 +739,12 @@ function tokensMatchRule(tokens: readonly string[], rule: ForbiddenRule): boolea
   )
 }
 
-export function isForbiddenCommand(command: string, extraDenied: readonly string[] = []): string | undefined {
+export function isForbiddenCommand(command: string, extraDenied: readonly string[] = [], dialect: ShellDialect = "posix"): string | undefined {
   const rules = [...DEFAULT_FORBIDDEN_COMMANDS, ...extraDenied]
-    .map(compileForbiddenRule)
+    .map((pattern) => compileForbiddenRule(pattern, dialect))
     .filter((rule): rule is ForbiddenRule => rule !== undefined)
   const squashed = command.toLowerCase().replace(/\s+/g, "")
-  const tokenLists = commandTokenLists(command)
+  const tokenLists = commandTokenLists(command, dialect)
   for (const rule of rules) {
     if (rule.literal !== undefined) {
       if (squashed.includes(rule.literal)) return rule.pattern
@@ -782,8 +784,6 @@ export interface DestructiveVerdict {
   readonly reason?: string
   readonly targets: readonly string[]
 }
-
-export type ShellDialect = "posix" | "powershell"
 
 const DESTRUCTIVE_BINS = new Set(["mkfs", "shred", "wipefs", "fdisk", "parted", "diskutil", "shutdown", "reboot", "halt", "poweroff"])
 
@@ -1095,7 +1095,7 @@ export function classifyDestructiveCommand(command: string, dialect: ShellDialec
   const split = splitShellSegments(trimmed)
   if (split.kind === "opaque") return { destructive: true, reason: split.reason, targets: [] }
   for (const segment of split.segments) {
-    const tokens = splitShellArgs(segment)
+    const tokens = splitShellArgs(segment, dialect)
     if (tokens === null) {
       return { destructive: true, reason: "unclosed quotes or escapes require confirmation", targets: [] }
     }

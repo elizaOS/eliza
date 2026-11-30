@@ -38,6 +38,7 @@ import {
   shellAction,
   shellHistoryProvider,
   shellVerificationReceipt,
+  splitShellArgs,
   truncateHead,
   truncateTail,
   webFetchAction,
@@ -840,6 +841,16 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       })
     },
     Effect.ignore(tryPromise(() => env.stopAll())),
+  )
+})
+
+it.effect("Shell argument tokenization keeps PowerShell backslashes and honors POSIX escapes (spec/codingTools/shellSession.md, \"Background stdin reaches a command interpreter only through the command policy\")", effect () => {
+  const raw = String.raw`echo "snow\\path" "ordinary text"`
+  const posix = ["echo", String.raw`snow\path`, "ordinary text"]
+  const powershell = ["echo", String.raw`snow\\path`, "ordinary text"]
+  assert.deepStrictEqual(
+    [splitShellArgs(raw), splitShellArgs(raw, "posix"), splitShellArgs(raw, "powershell")],
+    [posix, posix, powershell],
   )
 })
 
