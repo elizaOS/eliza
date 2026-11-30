@@ -62,8 +62,8 @@ const EXTERNAL_SOURCE_LABELS: Record<ExternalContentSource, string> = {
   unknown: "External",
 }
 
-const INVISIBLE_CHAR = /[\u200B-\u200D\u2060\uFEFF\u00AD]/
-const INVISIBLE_CODE_POINTS = new RegExp(INVISIBLE_CHAR.source, "g")
+const INVISIBLE_CHAR = /(?:\u034F|[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF])/u
+const INVISIBLE_CODE_POINTS = new RegExp(INVISIBLE_CHAR.source, "gu")
 
 const CONFUSABLE_TO_LATIN: Record<string, string> = {
   А: "A",
@@ -218,6 +218,10 @@ export type WrapExternalContentOptions = {
   purpose?: "reference" | "incoming_message"
 }
 
+function sanitizeMetadataField(value: string): string {
+  return replaceMarkers(value.replace(/[\r\n]+/g, " ")).trim()
+}
+
 export function wrapExternalContent(
   content: string,
   options: WrapExternalContentOptions,
@@ -235,10 +239,16 @@ export function wrapExternalContent(
   const metadataLines: string[] = [`Source: ${sourceLabel}`]
 
   if (sender) {
-    metadataLines.push(`From: ${sender}`)
+    const safeSender = sanitizeMetadataField(sender)
+    if (safeSender) {
+      metadataLines.push(`From: ${safeSender}`)
+    }
   }
   if (subject) {
-    metadataLines.push(`Subject: ${subject}`)
+    const safeSubject = sanitizeMetadataField(subject)
+    if (safeSubject) {
+      metadataLines.push(`Subject: ${safeSubject}`)
+    }
   }
 
   const metadata = metadataLines.join("\n")
