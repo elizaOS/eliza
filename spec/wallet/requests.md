@@ -14,8 +14,10 @@ waits here until the owner opens its review and decides it.
 
 A request names the wallet family, the resolved sender, the asset with
 the symbol its chain gave when it was asked, the recipient and the amount
-in the asset's own units. Omitting the sender chooses the original account
-for the family. An explicitly requested sender must be held by the wallet.
+in the asset's own units. Before asking the desk, the shell chooses the
+original account for an omitted sender and verifies that an explicitly
+requested sender is held by the wallet. The desk accepts the resolved
+non-empty address.
 Earlier requests that kept no address still refer to the immutable original
 account and keep their existing operation identities. A request's number
 is issued once and never reused. The desk holds at most
