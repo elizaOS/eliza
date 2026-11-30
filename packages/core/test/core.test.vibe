@@ -4607,12 +4607,22 @@ it.live("Retain recent diagnostics and redact secrets in log listeners (spec/cor
     heard.push([entry.level, entry.msg])
   }
   addLogListener(listener)
+  const compactEscapes = String.raw`password: "demo\"ok" --password "sample\" note" secret: "sample note"—retained`
+  const redactedCompactEscapes = 'password: "***" --password "***" secret: "***"—retained'
   const log = createLogger({ level: "info", namespace: "j12" })
   const buildLabels = "Indexed xoxb-build-fixture123_notes and xapp-build-fixture123_notes"
   const hyphenEndedKeys = "keys AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz123- 1234567890:ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678-"
   const quotedSecrets = 'passphrase: "correct horse battery staple" password=\'my secret words\' PASSWORD: "abc def" --password "my secret two" token: abc is the next word'
   const serializedCredential = JSON.stringify({ password: 'demo "ok"', room: "lobby" })
   const redactedCredential = JSON.stringify({ password: "***", room: "lobby" })
+  const quotedEdgeCases = "--password \"C:\\dir\\\" next --password 'C:\\dir\\' \"password\":\"C:\\dir\\\" password=\"x\\\""
+  const redactedEdgeCases = "--password \"***\" next --password '***' \"password\":\"***\" password=\"***\""
+  const multilineQuotedSecret = "db config 'db_password': \"line one\nline two\" end"
+  const proseBeforeFlag = "'password': 'say \"hi\" next --password 'C:\\dir\\'"
+  const redactedProseBeforeFlag = "'password': 'say \"hi\" next --password '***'"
+  const quotedBeforeMarkup = ['<arg password="my secret"/>', 'set password="my pass word"> out', 'cmd --password "my secret"`']
+  const trailingMarkup = '<arg password="toy phrase "/>'
+  const redactedTrailingMarkup = '<arg password="***"/>'
   log.info("first")
   log.warn({ apiKey: "sk-j12-in-process-0123456789" }, "second")
   log.warn("Could not use Bearer sample/token~endingToken==.")
@@ -4620,17 +4630,44 @@ it.live("Retain recent diagnostics and redact secrets in log listeners (spec/cor
   log.warn(hyphenEndedKeys)
   log.warn(quotedSecrets)
   log.warn(serializedCredential)
+  log.warn(quotedEdgeCases)
+  log.warn(compactEscapes)
+  log.warn(trailingMarkup)
   removeLogListener(listener)
   log.info("third")
-  const recent = recentLogs().split("\n").slice(-8).map((line) => line.replace(time, "<time>"))
-  try Effect.try(() => assert.deepStrictEqual({ heard, recent, text: redactSensitiveText(hyphenEndedKeys), quoted: redactSensitiveText(quotedSecrets), serialized: redactSensitiveText(serializedCredential) }, {
-    heard: [[30, "#j12  first"], [40, "#j12  second (apiKey=[REDACTED])"], [40, "#j12  Could not use Bearer sample…en==."], [30, `#j12  ${buildLabels}`], [40, "#j12  keys AIzaSy…123- 123456…678-"], [40, "#j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word"], [40, `#j12  ${redactedCredential}`]],
-    recent: ["<time> info #j12  first", "<time> warn #j12  second (apiKey=[REDACTED])", "<time> warn #j12  Could not use Bearer sample…en==.", `<time> info #j12  ${buildLabels}`, "<time> warn #j12  keys AIzaSy…123- 123456…678-", "<time> warn #j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word", `<time> warn #j12  ${redactedCredential}`, "<time> info #j12  third"],
+  const recent = recentLogs().split("\n").slice(-11).map((line) => line.replace(time, "<time>"))
+  try Effect.try(() => assert.deepStrictEqual({ heard, recent, text: redactSensitiveText(hyphenEndedKeys), quoted: redactSensitiveText(quotedSecrets), serialized: redactSensitiveText(serializedCredential), edgeCases: redactSensitiveText(quotedEdgeCases), multiline: redactSensitiveText(multilineQuotedSecret), prose: redactSensitiveText(proseBeforeFlag), compact: redactSensitiveText(compactEscapes), markup: quotedBeforeMarkup.map((line) => redactSensitiveText(line)) }, {
+    heard: [[30, "#j12  first"], [40, "#j12  second (apiKey=[REDACTED])"], [40, "#j12  Could not use Bearer sample…en==."], [30, `#j12  ${buildLabels}`], [40, "#j12  keys AIzaSy…123- 123456…678-"], [40, "#j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word"], [40, `#j12  ${redactedCredential}`], [40, `#j12  ${redactedEdgeCases}`], [40, `#j12  ${redactedCompactEscapes}`], [40, `#j12  ${redactedTrailingMarkup}`]],
+    recent: ["<time> info #j12  first", "<time> warn #j12  second (apiKey=[REDACTED])", "<time> warn #j12  Could not use Bearer sample…en==.", `<time> info #j12  ${buildLabels}`, "<time> warn #j12  keys AIzaSy…123- 123456…678-", "<time> warn #j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word", `<time> warn #j12  ${redactedCredential}`, `<time> warn #j12  ${redactedEdgeCases}`, `<time> warn #j12  ${redactedCompactEscapes}`, `<time> warn #j12  ${redactedTrailingMarkup}`, "<time> info #j12  third"],
     text: "keys AIzaSy…123- 123456…678-",
     quoted: "passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word",
     serialized: redactedCredential,
+    edgeCases: redactedEdgeCases,
+    multiline: "db config 'db_password': \"***\" end",
+    prose: redactedProseBeforeFlag,
+    compact: redactedCompactEscapes,
+    markup: ['<arg password="***"/>', 'set password="***"> out', 'cmd --password "***"`'],
   }))
 }, 30_000)
+
+// spec/core/security.md, "A secret never appears in a log line"
+it("Redact multi-word quoted values followed by characters outside the closing delimiter set (spec/core/security.md, \"A secret never appears in a log line\")", () => {
+  const quotedValueFollowers: Array<[string, string]> = [
+    ['password="two words"/', 'password="***"/'],
+    ["password: 'two words'>", "password: '***'>"],
+    ['--password "three words"-', '--password "***"-'],
+    ["'db_password': \"it's two words\"/", "'db_password': \"***\"/"],
+    ['password="demo\\"ok"x', 'password="***"x'],
+    ['--password "abc\\"def ghi"x', '--password "***"x'],
+    ["password: 'two words' --password \"three words\"/>", "password: '***' --password \"***\"/>"],
+    ["password='it's two words'", "password='***'"],
+    ["password: 'cause I forgot, it's fine", "password: 'cause I forgot, it's fine"],
+    ["secret: 'two words's", "secret: '***'s"],
+  ]
+  for (const [input, expected] of quotedValueFollowers) {
+    assert.deepStrictEqual(redactSensitiveText(input), expected)
+  }
+})
 
 // spec/core/voice.md, "Story: Interrupt one voice turn across its consumers"; spec/core/voice.md, "Reason ownership precedes unlinking and signal abortion follows callbacks"; spec/core/voiceRegistry.md, "Story: Replace and cancel the active voice turn by room"; spec/core/outboundStyle.md, "Story: Reuse scoped rephrasing while retaining original text on failure"; spec/core/outboundStyle.md, "Cache hits move to most recent and capacity evicts only the oldest key"
 it.live("Speak a reply and interrupt it (spec/core/voice.md, \"Story: Interrupt one voice turn across its consumers\"; spec/core/voiceRegistry.md, \"Story: Replace and cancel the active voice turn by room\"; spec/core/outboundStyle.md, \"Story: Reuse scoped rephrasing while retaining original text on failure\")", () => scoped(effect {
