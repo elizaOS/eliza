@@ -376,7 +376,7 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
     type Mode =
       | { kind: "credit-400" }
       | { kind: "http-401" }
-      | { kind: "http-429" }
+      | { kind: "http-429"; headers?: Record<string, string>; onSent?: () => void }
       | { kind: "sse-rate-limit" }
       | { kind: "sse-overloaded" }
       | { kind: "retry-then-ok" }
@@ -397,8 +397,8 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
         return
       }
       if (mode.kind === "http-429") {
-        res.writeHead(429, { "content-type": "application/json", "retry-after": "5" })
-        res.end(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "Rate limited" } }))
+        res.writeHead(429, { "content-type": "application/json", ...(mode.headers ?? { "retry-after": "5" }) })
+        res.end(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "Rate limited" } }), mode.onSent)
         return
       }
       if (mode.kind === "sse-rate-limit" || mode.kind === "sse-overloaded") {
@@ -476,6 +476,63 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
       )
       assert.strictEqual(isRateLimitError(rateErr), true)
       assert.strictEqual(isModelProviderFallbackError(rateErr, ModelType.TEXT_LARGE), true)
+
+      const runtime = makeRuntime(server.baseUrl)
+      const refused = Promise.withResolvers<void>()
+      mode = { kind: "http-429", headers: { "retry-after": "10" }, onSent: () => refused.resolve() }
+      const controller = new AbortController()
+      const cancelReason = { type: "caller-cancelled" }
+      const callsBeforeAbort = server.requests.length
+      const result = handleTextSmall(runtime, { prompt: "cancel retry", signal: controller.signal }).then(() => undefined, (cause: unknown) => cause)
+      await Promise.race([refused.promise, result.then(() => assert.fail("request ended before the refusal reached the client"))])
+      await runPromise(sleep("50 millis"))
+      const cancelledAt = Date.now()
+      controller.abort(cancelReason)
+      assert.strictEqual(await result, cancelReason)
+      assert.isBelow(Date.now() - cancelledAt, 1500)
+      assert.strictEqual(server.requests.length - callsBeforeAbort, 1)
+
+      const absolute = new Date(Date.now() + 60_000)
+      const absoluteMs = Math.floor(absolute.getTime() / 1000) * 1000
+      const [weekday, day, month, year, time] = absolute.toUTCString().split(" ")
+      const asctime = `${weekday.slice(0, 3)} ${month} ${String(Number(day)).padStart(2, " ")} ${time} ${year}`
+      const relativeYear = new Date(absoluteMs)
+      relativeYear.setUTCFullYear(relativeYear.getUTCFullYear() + 49)
+      const [, futureDay, futureMonth, futureYear, futureTime] = relativeYear.toUTCString().split(" ")
+      const fullWeekday = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" }).format(relativeYear)
+      const rfc850 = `${fullWeekday}, ${futureDay}-${futureMonth}-${futureYear.slice(-2)} ${futureTime} GMT`
+      const early = new Date(0)
+      early.setUTCFullYear(99, 0, 1)
+      const retryHeaders: { headers: Record<string, string>; wait?: number; at?: number }[] = [
+        { headers: { "retry-after-ms": " ", "retry-after": "5" }, wait: 5000 },
+        { headers: { "retry-after-ms": ".5", "retry-after": "5" }, wait: 0.5 },
+        { headers: { "retry-after": ".5" }, wait: 500 },
+        { headers: { "retry-after": " " } },
+        { headers: { "retry-after": "999999999999999999999999" } },
+        { headers: { "retry-after": "0x10" } },
+        { headers: { "retry-after": "retry 10" } },
+        { headers: { "retry-after": "Wed, 30 Feb 2026 12:00:00 GMT" } },
+        { headers: { "retry-after": "2026-02-30T12:00:00Z" } },
+        { headers: { "retry-after": early.toUTCString() }, wait: 0 },
+        { headers: { "retry-after": absolute.toUTCString() }, at: absoluteMs },
+        { headers: { "retry-after": absolute.toISOString() }, at: absolute.getTime() },
+        { headers: { "retry-after": asctime }, at: absoluteMs },
+        { headers: { "retry-after": rfc850 }, at: relativeYear.getTime() },
+      ]
+      const seenAdvice: unknown[] = []
+      for (const { headers, at } of retryHeaders) {
+        mode = { kind: "http-429", headers }
+        const started = Date.now()
+        const reported = await handleTextLarge(runtime, { prompt: "retry advice", stream: true }).then(() => undefined, (cause: unknown) => cause)
+        const finished = Date.now()
+        assert.strictEqual(isRateLimitError(reported), true)
+        const delay = typeof reported === "object" && reported !== null && "retryAfterMs" in reported ? reported.retryAfterMs : undefined
+        seenAdvice.push(at === undefined ? delay : typeof delay === "number" && delay >= at - finished && delay <= at - started)
+      }
+      assert.deepStrictEqual(
+        seenAdvice.map((observed, i) => [retryHeaders[i]?.headers, observed]),
+        retryHeaders.map(({ headers, wait, at }) => [headers, at === undefined ? wait : true]),
+      )
 
       mode = { kind: "sse-rate-limit" }
       const sseStream = (await handleTextLarge(makeRuntime(server.baseUrl), { prompt: "hi", stream: true })) as TextStreamResult

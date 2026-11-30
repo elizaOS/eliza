@@ -145,122 +145,71 @@ export function isRetryableModelError(error: unknown): boolean {
   return anthropicIsRetryable(classifyAnthropicErrorKind(error))
 }
 
-const MAX_RETRY_AFTER_SECONDS = Math.floor(Number.MAX_SAFE_INTEGER / 1000)
-const DECIMAL_NUMBER_RE = /^\d+(?:\.\d+)?$/
+const DECIMAL_NUMBER = /^\+?(?:\d+(?:\.\d*)?|\.\d+)$/
+const ISO_DATE_PREFIX = /^([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?!\d)/
 const HTTP_MONTHS: Readonly<Record<string, number>> = {
   Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5,
   Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11,
 }
-const IMF_FIXDATE_RE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/
-const RFC850_DATE_RE = /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/
-const ASCTIME_DATE_RE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ( \d|\d{2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/
+const HTTP_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const IMF_FIXDATE = /^(?<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?<day>\d{2}) (?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<year>\d{4}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) GMT$/
+const RFC850_DATE = /^(?<weekday>Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (?<day>\d{2})-(?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(?<year>\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) GMT$/
+const ASCTIME_DATE = /^(?<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<day> \d|\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) (?<year>\d{4})$/
 
-module node {
-  /** @throws {unknown} */
-  export function waitForAbort(signal: AbortSignal, cancel: AbortSignal): Promise<never> {
-    const abortError = () =>
-      signal.reason instanceof Error ? signal.reason : new Error("Request aborted")
-    if (signal.aborted) {
-      return Promise.reject(abortError())
-    }
-    return new Promise((_resolve, reject) => {
-      const onAbort = () => {
-        cancel.removeEventListener("abort", onCancel)
-        reject(abortError())
-      }
-      const onCancel = () => {
-        signal.removeEventListener("abort", onAbort)
-      }
-      signal.addEventListener("abort", onAbort, { once: true })
-      cancel.addEventListener("abort", onCancel, { once: true })
-    })
+function parseHttpDateMs(raw: string, now: number): number | undefined {
+  const fields = IMF_FIXDATE.exec(raw)?.groups ?? RFC850_DATE.exec(raw)?.groups ?? ASCTIME_DATE.exec(raw)?.groups
+  if (fields === undefined) return undefined
+  const month = HTTP_MONTHS[fields.month]
+  const day = Number(fields.day)
+  const hour = Number(fields.hour)
+  const minute = Number(fields.minute)
+  const second = Number(fields.second)
+  const leapSecond = second === 60 && hour === 23 && minute === 59
+  if (day < 1 || hour > 23 || minute > 59 || (second > 59 && !leapSecond)) return undefined
+  const carry = leapSecond ? 1000 : 0
+  const atYear = (year: number) => {
+    const date = new Date(0)
+    date.setUTCFullYear(year, month, day)
+    date.setUTCHours(hour, minute, Math.min(second, 59), 0)
+    return date
   }
-}
-import { waitForAbort } from node
-
-function parseValidatedUtcDate(
-  year: number,
-  month: number,
-  day: number,
-  hour: number,
-  minute: number,
-  second: number,
-): number | undefined {
-  if (hour > 23 || minute > 59 || second > 59 || day < 1 || day > 31) return undefined
-  const ms = Date.UTC(year, month, day, hour, minute, second)
-  if (!Number.isFinite(ms)) return undefined
-  const check = new Date(ms)
-  if (
-    check.getUTCFullYear() !== year
-    || check.getUTCMonth() !== month
-    || check.getUTCDate() !== day
-    || check.getUTCHours() !== hour
-    || check.getUTCMinutes() !== minute
-    || check.getUTCSeconds() !== second
-  ) {
-    return undefined
+  let year = Number(fields.year)
+  if (fields.year.length === 2) {
+    const cutoff = new Date(now)
+    cutoff.setUTCFullYear(cutoff.getUTCFullYear() + 50)
+    year += Math.floor(cutoff.getUTCFullYear() / 100) * 100
+    if (atYear(year).getTime() + carry > cutoff.getTime()) year -= 100
   }
-  return ms
+  const date = atYear(year)
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month || date.getUTCDate() !== day
+    || HTTP_WEEKDAYS[date.getUTCDay()] !== fields.weekday.slice(0, 3)) return undefined
+  const instant = date.getTime() + carry
+  return leapSecond && new Date(instant).getUTCMonth() === month ? undefined : instant
 }
 
-function parseHttpDateMs(raw: string): number | undefined {
-  const imf = IMF_FIXDATE_RE.exec(raw)
-  if (imf) {
-    return parseValidatedUtcDate(
-      Number(imf[3]),
-      HTTP_MONTHS[imf[2]] ?? -1,
-      Number(imf[1]),
-      Number(imf[4]),
-      Number(imf[5]),
-      Number(imf[6]),
-    )
-  }
-  const rfc850 = RFC850_DATE_RE.exec(raw)
-  if (rfc850) {
-    const yy = Number(rfc850[3])
-    const year = yy >= 70 ? 1900 + yy : 2000 + yy
-    return parseValidatedUtcDate(
-      year,
-      HTTP_MONTHS[rfc850[2]] ?? -1,
-      Number(rfc850[1]),
-      Number(rfc850[4]),
-      Number(rfc850[5]),
-      Number(rfc850[6]),
-    )
-  }
-  const asctime = ASCTIME_DATE_RE.exec(raw)
-  if (asctime) {
-    return parseValidatedUtcDate(
-      Number(asctime[6]),
-      HTTP_MONTHS[asctime[1]] ?? -1,
-      Number(asctime[2].trim()),
-      Number(asctime[3]),
-      Number(asctime[4]),
-      Number(asctime[5]),
-    )
-  }
-  return undefined
+function parseIsoRetryDateMs(raw: string): number | undefined {
+  const written = ISO_DATE_PREFIX.exec(raw)
+  if (written === null) return undefined
+  const yearInCycle = 2000 + Number(written[1]) % 400
+  const month = Number(written[2]) - 1
+  const day = Number(written[3])
+  const checked = new Date(Date.UTC(yearInCycle, month, day))
+  if (checked.getUTCMonth() !== month || checked.getUTCDate() !== day) return undefined
+  const at = Date.parse(raw)
+  return Number.isFinite(at) ? at : undefined
 }
 
-function parseRetryAfterHeaderMs(headers: Record<string, string>): number | undefined {
-  const rawMs = headers["retry-after-ms"]?.trim()
-  if (rawMs && DECIMAL_NUMBER_RE.test(rawMs)) {
-    const parsedMs = Number(rawMs)
-    if (Number.isFinite(parsedMs) && parsedMs >= 0 && parsedMs <= Number.MAX_SAFE_INTEGER) {
-      return parsedMs
-    }
+function parseRetryAfterHeaderMs(headers: Record<string, string>, now: number): number | undefined {
+  const rawMs = headers["retry-after-ms"]?.trim() ?? ""
+  const milliseconds = DECIMAL_NUMBER.test(rawMs) ? Number(rawMs) : undefined
+  if (milliseconds !== undefined && milliseconds <= Number.MAX_SAFE_INTEGER) return milliseconds
+  const rawAfter = headers["retry-after"]?.trim() ?? ""
+  if (DECIMAL_NUMBER.test(rawAfter)) {
+    const scaled = Number(rawAfter) * 1000
+    return scaled <= Number.MAX_SAFE_INTEGER ? scaled : undefined
   }
-  const rawAfter = headers["retry-after"]?.trim()
-  if (!rawAfter) return undefined
-  if (DECIMAL_NUMBER_RE.test(rawAfter)) {
-    const seconds = Number(rawAfter)
-    if (Number.isFinite(seconds) && seconds >= 0 && seconds <= MAX_RETRY_AFTER_SECONDS) {
-      return seconds * 1000
-    }
-    return undefined
-  }
-  const dateMs = parseHttpDateMs(rawAfter)
-  return dateMs !== undefined ? Math.max(0, dateMs - Date.now()) : undefined
+  const dateMs = parseHttpDateMs(rawAfter, now) ?? parseIsoRetryDateMs(rawAfter)
+  return dateMs === undefined ? undefined : Math.max(0, dateMs - now)
 }
 
 function collectResponseHeaders(headers: Headers): Record<string, string> {
@@ -289,7 +238,7 @@ export effect function parseAnthropicHttpError(
     catch: () => new AnthropicFailed({ reason: "" }),
   }) catch () => ""
   const responseHeaders = collectResponseHeaders(response.headers)
-  const retryAfterMs = parseRetryAfterHeaderMs(responseHeaders)
+  const retryAfterMs = parseRetryAfterHeaderMs(responseHeaders, try Clock.currentTimeMillis)
   const parsedData: unknown = responseBody
     ? (Effect.try({
         try: (): unknown => JSON.parse(responseBody),
@@ -415,21 +364,7 @@ export effect function executeWithRetry<T, E>(
       typeof shape?.retryAfterMs === "number" && shape.retryAfterMs > 0
         ? Math.min(shape.retryAfterMs, config.maxDelayMs)
         : delayMs
-    if (signal) {
-      try Effect.raceFirst(
-        sleep(`${retryWaitMs} millis`),
-        tryPromise({
-          try: (cancel) => waitForAbort(signal, cancel),
-          catch: (cause) =>
-            new AnthropicFailed({
-              reason: cause instanceof Error ? cause.message : "Request aborted",
-              cause,
-            }),
-        }),
-      )
-    } else {
-      try sleep(`${retryWaitMs} millis`)
-    }
+    try sleep(`${retryWaitMs} millis`)
     delayMs = Math.min(Math.round(delayMs * config.backoffFactor), config.maxDelayMs)
   }
   throw new AnthropicFailed({ reason: `[Anthropic] ${operationName} failed after exhausting retries.` })
