@@ -1,13 +1,13 @@
 // spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"
 import { Deployment } from "@elizaos/cloud"
 import { decisionAccountLimit, decisionOrganizationLimit, decisionContinuationLimit, decisionFundingOf } from "../../gen/cloud.effect.vibe"
-import { inferenceFundingEnd, inferenceLaneOf, laneOf, meteredAllowance, personalFunding } from "../../gen/cloud__billing__entitlements.effect.vibe"
+import { inferenceFundingEnd, accountServiceLane, laneOf, meteredAllowance } from "../../gen/cloud__billing__entitlements.effect.vibe"
 import { cacheMaxAgeMs, cacheCourse, cachedCredentialLive, readOnlyCacheCourse } from "../../gen/cloud__identity__requestAuth.effect.vibe"
 import { utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
 import { creditAvailable, readFunds } from "../billing/funds.vibe"
 import { activateSponsoredAssignments } from "../billing/grant-codes.vibe"
 import { isPaid, planRpm, type RateClass } from "../billing/plans.vibe"
-import { hasComplimentaryCompute, readLatestPeriod, readPolicy, type Policy } from "../billing/policy.vibe"
+import { hasAccountCompute, readLatestPeriod, readPolicy, type Policy } from "../billing/policy.vibe"
 import { Refused, refused, type Refusal } from "../http/refusal.vibe"
 import { authenticateCredential, deviceKeyPerMinute, inferenceCredential, type InferenceCredential } from "../http/request-auth.vibe"
 import { minute, windowEndOf } from "../shared/rate-limit.vibe"
@@ -82,7 +82,7 @@ export effect function loadInferenceGrantFor(credential: InferenceCredential, re
   const grant = try store.transaction(effect (tx) => {
     try activateSponsoredAssignments(tx, signed, now, { processGrantCodes: deployment.settings.capabilities.includes("billing") })
     const policy = try readPolicy(tx, signed.organizationId, now)
-    const complimentaryCompute = try hasComplimentaryCompute(tx, signed.userId, signed.organizationId)
+    const complimentary = try hasAccountCompute(tx, signed, now)
     const day = utcDayStart(now)
     const credentialEnd = signed.kind === "deviceKey" ? signed.expiresAt : signed.accessExpiresAt
     const balances = readOnly ? try readObservedFunds(tx, signed, policy, credentialEnd, now) : { expiresAt: credentialEnd }
@@ -95,9 +95,8 @@ export effect function loadInferenceGrantFor(credential: InferenceCredential, re
     const subscribedRpm = policy.source === "FromSubscription" && isPaid(policy.planKey) ? planRpm(policy.planKey, "StandardRequests") : 0
     return {
       caller: signed, prices: try readPriceRows(tx), planKey: policy.planKey,
-      complimentaryCompute,
-      inference: personalFunding(complimentaryCompute, "MeteredInference", inferenceLaneOf(policy)),
-      speech: personalFunding(complimentaryCompute, "MeteredSpeech", laneOf(policy)),
+      inference: accountServiceLane(policy, "MeteredInference", complimentary), speech: accountServiceLane(policy, "MeteredSpeech", complimentary),
+      ...(complimentary ? { complimentaryCompute: true } : {}),
       ...balances,
       deviceClientId: toText(counters?.client) || null, clefFunding: decisionFundingOf(subscribedRpm, toInt(counters?.added)), speechUsageDay: day,
     }
@@ -149,7 +148,7 @@ if ok and type(entry) == "table" and entry.digest == ARGV[8] and type(entry.chec
       and type(grant.caller.organizationId) == "string" and type(grant.expiresAt) == "number" and grant.expiresAt > now then
     local limits = cjson.decode(ARGV[6])
     local cap = limits[grant.planKey]
-    if grant.complimentaryCompute ~= true and cap and limited(ARGV[7] .. grant.caller.organizationId, cap) then return -1 end
+    if (ARGV[11] ~= 'compute' or grant.complimentaryCompute ~= true) and cap and limited(ARGV[7] .. grant.caller.organizationId, cap) then return -1 end
   end
 end
 return raw
@@ -182,7 +181,7 @@ local credentialEnd = grant.caller.kind == "deviceKey" and grant.caller.expiresA
 if type(credentialEnd) ~= "number" or credentialEnd <= now then return snapshot end
 local org = grant.caller.organizationId
 local cap = request.limits and request.limits[grant.planKey]
-if grant.complimentaryCompute ~= true and cap and atLimit(request.planPrefix .. org, cap) then return {false, 3, false} end
+if (not request.computeRoute or grant.complimentaryCompute ~= true) and cap and atLimit(request.planPrefix .. org, cap) then return {false, 3, false} end
 local views = {}
 if request.replay then
   local encoded = string.gsub(org, "[^%w_%-%.!~%*'()]", function(c) return string.format("%%%02X", string.byte(c)) end)
@@ -233,6 +232,7 @@ export interface InferenceRate {
   readonly replay?: { readonly service: "inference" | "speech"; readonly requestId: string }
   readonly clef?: true
   readonly socket?: { readonly id: string }
+  readonly complimentaryComputeRoute?: boolean
   readonly ingress?: { readonly subject: string; readonly limit: number }
 }
 
@@ -305,7 +305,7 @@ export async function readInferenceGrant(input: ReadGrant): Promise<ObservedInfe
       await input.cache.command(["EVAL", readGrantAndCountRates, 3, key,
         prefix + "ingress:" + (ingress ? tokenDigest(ingress.subject) : ""), prefix + "key:" + digest,
         end - input.now, ingress?.limit ?? 0, credential?.kind === "deviceKey" || credential?.kind === "lease" ? deviceKeyPerMinute : 0,
-        rate ?? "", input.now, rate === undefined ? "{}" : JSON.stringify(rates[rate]), prefix + "plan:" + rate + ":", digest, cacheMaxAgeMs, credential?.kind ?? ""])
+        rate ?? "", input.now, rate === undefined ? "{}" : JSON.stringify(rates[rate]), prefix + "plan:" + rate + ":", digest, cacheMaxAgeMs, credential?.kind ?? "", input.rate.complimentaryComputeRoute ? "compute" : "ordinary"])
   } catch { return warming(input.now) }
   if (raw === -1) return denial(limitedUntil(end))
   if (credential === undefined) return unknownCredential()
@@ -348,7 +348,7 @@ export async function readOnlyInferenceGrant(input: Omit<ReadGrant, "waitUntil">
     if (input.rate === undefined) raw = await input.cache.command(["GET", key])
     else {
       const request = {
-        ingressLimit: ingress?.limit ?? 0, deviceLimit: deviceCap, limits: rate === undefined ? undefined : rates[rate], planPrefix,
+        computeRoute: input.rate.complimentaryComputeRoute, ingressLimit: ingress?.limit ?? 0, deviceLimit: deviceCap, limits: rate === undefined ? undefined : rates[rate], planPrefix,
         now: input.now, digest, kind: credential?.kind, prefix: input.cache.prefix,
         replay: input.rate.replay ? encodeURIComponent(input.rate.replay.requestId) : undefined,
         replayService: input.rate.replay?.service, legacyReplay: input.rate.replay ? tokenDigest(input.rate.replay.requestId) : undefined,
@@ -375,7 +375,7 @@ export async function readOnlyInferenceGrant(input: Omit<ReadGrant, "waitUntil">
   const counters: string[] = []
   if (ingress && ingress.limit > 0 && limited !== 1) counters.push(ingressKey)
   if (deviceCap > 0 && (limited === 0 || limited === 3)) counters.push(deviceKey)
-  if (rate !== undefined && usable && grant.complimentaryCompute !== true && limited === 0) counters.push(planPrefix + grant.caller.organizationId)
+  if (rate !== undefined && usable && (!input.rate?.complimentaryComputeRoute || grant.complimentaryCompute !== true) && limited === 0) counters.push(planPrefix + grant.caller.organizationId)
   if (counters.length > 0) input.waitUntil(async () => { await input.cache.command(["EVAL", countObservedRates, counters.length, ...counters, minute]) })
   if (limited !== 0) return denial(limitedUntil(end))
   if (credential === undefined) return unknownCredential()

@@ -313,7 +313,10 @@ pure def lawALiveKeyOnAMailRouteIsToldItIsNotAllowed(window: R::Window, lookup: 
 
 Chat, models, speech and Clef share the account decision for a credential
 and deployment. One cache operation admits against the applicable ingress,
-credential and organization rates and reads that decision. An opaque
+credential and organization rates and reads that decision. A cached
+decision carries complimentary approval only for the verified account that
+owns the direct grant. That approval skips the organization plan counter
+on chat and speech routes. The ingress and credential counters still run. An opaque
 credential with no decision yet receives a retry while a background check
 loads its account, funding and prices. In deployments that reserve funds
 before dispatch, authorization expires at the earlier of credential expiry

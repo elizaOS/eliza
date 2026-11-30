@@ -12,7 +12,7 @@ import { loadRow, type RowCorrupt } from "../store/rows.vibe"
 import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
 import { fundsRows, type Funds } from "./funds.vibe"
 import { parsePlanKey, wirePlanKey, type PaidPlanKey, type WirePlanKey } from "./plans.vibe"
-import { hasComplimentaryCompute, planSummary, readLatestPeriod, readPolicyRead, type PlanSource } from "./policy.vibe"
+import { hasAccountCompute, planSummary, readLatestPeriod, readPolicyRead, type PlanSource } from "./policy.vibe"
 
 export type AccountStatus = "active" | "deleting" | "erased"
 export type WireSubscriptionStatus = "pending" | "incomplete" | "active" | "dunning" | "past_due" | "unpaid" | "canceled" | "incomplete_expired"
@@ -179,7 +179,7 @@ effect function readSnapshot(tx: Tx, caller: { readonly userId: string; readonly
   const account = wireAccountStatuses[snapshot.account]
   if (account === null) throw new SnapshotUnreadable({ organizationId: caller.organizationId, problem: "account row" })
   const lane = snapshot.lane === "AllowanceThenCredits" ? "allowanceThenCredits" : "creditsOnly"
-  const personal = try hasComplimentaryCompute(tx, caller.userId, caller.organizationId)
+  const personal = try hasAccountCompute(tx, caller, now)
   return {
     schemaVersion: 3,
     observedAt: snapshot.observedAt,

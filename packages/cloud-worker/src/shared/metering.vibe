@@ -227,9 +227,12 @@ effect function holdRow(tx: Tx, key: string): HoldRow!(StoreFailure | HoldUnknow
   }
 }
 
-export effect function markDispatchedIn(tx: Tx, key: string, now: number): Hold!MeteringFailure {
-  const row = try holdRow(tx, key)
+effect function markHoldDispatched(tx: Tx, key: string, row: HoldRow, now: number): Hold!MeteringFailure {
   return (try stepRow(tx, holdRows, key, { type: "markDispatched", now }, columns(row, now))).state
+}
+
+export effect function markDispatchedIn(tx: Tx, key: string, now: number): Hold!MeteringFailure {
+  return try markHoldDispatched(tx, key, try holdRow(tx, key), now)
 }
 
 export effect function markDispatched(key: string): Hold!MeteringFailure!Store {
@@ -238,7 +241,7 @@ export effect function markDispatched(key: string): Hold!MeteringFailure!Store {
   return try store.transaction((tx) => markDispatchedIn(tx, key, now))
 }
 
-// spec/cloud/services/speech.md, "Each batch request holds once under its organization and its request id, and spends one request of the plan's standard limit"
+// spec/cloud/services/speech.md, "Batch speech uses its organization request key and the applicable standard limit"
 export effect function dispatchSynthesisRepeat(authorization: string | undefined, caller: Signed, parent: Extract<HoldTicket, { replayed: true }>, quote: number) {
   try recheckAccess(authorization, caller, "ServiceAccess")
   const store = try Store
@@ -656,11 +659,11 @@ interface SpeechDayActivation extends SpeechDayIdentity {
 }
 
 export interface SpeechDayReceipt extends SpeechDayActivation {
-  readonly complimentary?: boolean
   readonly sequence: number
   readonly sessionId: string
   readonly window: number
   readonly admittedAt: number
+  readonly complimentary?: boolean
 }
 
 error SpeechDayConflict { id: string }
@@ -738,7 +741,8 @@ export effect function activateSpeechDay(input: SpeechDayActivation) {
 export effect function applySpeechDayReceipt(input: SpeechDayReceipt) {
   const store = try Store
   const now = try Clock.currentTimeMillis
-  const { id, userId, day, activationNonce, sequence, sessionId, window, admittedAt, complimentary = false } = input
+  const { id, userId, day, activationNonce, sequence, sessionId, window, admittedAt } = input
+  const complimentaryCompute = input.complimentary === true
   if (!Number.isSafeInteger(sequence) || sequence <= 0 || !Number.isSafeInteger(window) || window <= 0 ||
     !Number.isSafeInteger(admittedAt) || admittedAt < 0 || utcDayStart(admittedAt) !== day || sessionId === "") throw new SpeechDayConflict({ id })
   return try store.transaction(effect (tx: Tx) => {
@@ -747,15 +751,15 @@ export effect function applySpeechDayReceipt(input: SpeechDayReceipt) {
     if (owned.activationNonce !== activationNonce) throw new SpeechDayConflict({ id })
     if (sequence <= owned.appliedThrough) {
       const [seen] = try tx.query("SELECT session_id, window_number, admitted_at, used_ms, complimentary FROM metering_speech_day_receipts WHERE day_id = $1 AND sequence = $2", [id, sequence])
-      if (seen?.session_id !== sessionId || toInt(seen.window_number) !== window || toInt(seen.admitted_at) !== admittedAt || seen.complimentary !== complimentary) throw new SpeechDayConflict({ id })
+      if (seen?.session_id !== sessionId || toInt(seen.window_number) !== window || toInt(seen.admitted_at) !== admittedAt || seen.complimentary !== complimentaryCompute) throw new SpeechDayConflict({ id })
       return toInt(seen.used_ms)
     }
-    if (owned.phase !== "open" || owned.usedMs !== used || !payableDailySpeechReceipt(used, owned.appliedThrough, sequence, complimentary) ||
+    if (owned.phase !== "open" || owned.usedMs !== used || !payableDailySpeechReceipt(used, owned.appliedThrough, sequence, complimentaryCompute) ||
       (try tx.query("SELECT 1 FROM speech_windows WHERE session_id = $1 AND number = $2", [sessionId, window])).length > 0) throw new SpeechDayConflict({ id })
-    const next = dailySpeechAfterReceipt(used, owned.appliedThrough, sequence, complimentary)
+    const next = dailySpeechAfterReceipt(used, owned.appliedThrough, sequence, complimentaryCompute)
     const inserted = try tx.query(
       `INSERT INTO metering_speech_day_receipts (day_id, sequence, session_id, window_number, admitted_at, used_ms, complimentary)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING sequence`, [id, sequence, sessionId, window, admittedAt, next, complimentary]
+       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING sequence`, [id, sequence, sessionId, window, admittedAt, next, complimentaryCompute]
     )
     if (inserted.length !== 1) throw new SpeechDayConflict({ id })
     try tx.query("UPDATE speech_usage_days SET used_ms = $3, updated_at = $4 WHERE user_id = $1 AND usage_day = $2", [userId, day, next, now])
@@ -780,13 +784,17 @@ export effect function releaseSpeechDay(input: SpeechDayIdentity & { readonly ac
   })
 }
 
-export effect function keepStanding(authorization: string | undefined, caller: Signed, service: HoldKey["service"], ticket: Extract<HoldTicket, { replayed: false }>) {
+export effect function dispatchWhileStanding(authorization: string | undefined, caller: Signed, ticket: Extract<HoldTicket, { replayed: false }>) {
   const standing = effect {
     try recheckAccess(authorization, caller, "ServiceAccess")
     const store = try Store
-    const now = try Clock.currentTimeMillis
-    const lane = try store.transaction((tx) => laneFor(tx, caller.organizationId, service, now, caller.userId))
-    if (lane !== ticket.lane) throw refused("BillingStateConflict")
+    try store.transaction(effect (tx: Tx) => {
+      const row = try holdRow(tx, ticket.key)
+      const now = try Clock.currentTimeMillis
+      const lane = try laneFor(tx, caller.organizationId, ticket.hold.key.service, now, caller.userId)
+      if (lane !== ticket.lane) throw refused("BillingStateConflict")
+      try markHoldDispatched(tx, ticket.key, row, now)
+    })
   }
   standing catch effect (failure) => {
     settle(ticket.key, { kind: "release" }) catch effect (unreleased) => {

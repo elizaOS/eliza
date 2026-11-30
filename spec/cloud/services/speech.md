@@ -246,10 +246,12 @@ pure def lawALongerRecordingNeverCostsLess(profile: SpeechProfile, shorter: Mill
 > charged once, nothing when it never reached the provider or the provider
 > refused it, so that a failed request costs me nothing it did not use.
 
-### Each batch request holds once under its organization and its request id, and spends one request of the plan's standard limit
+### Batch speech uses its organization request key and the applicable standard limit
 
-The cache-backed deployment uses the lane from the cached account grant.
-It atomically reserves the quote in the organization's funding lease, claims
+Batch speech uses the account's applicable standard limit. Direct
+complimentary approval exempts that plan counter. The cache-backed
+deployment uses the lane from the cached account grant. It atomically
+reserves the quote in the organization's funding lease, claims
 the same hold key and stores a pending receipt before calling the speech
 provider. It retains the outcome for background ledger delivery across
 restarts and retries.
@@ -267,8 +269,8 @@ answer, is spoken again without another debit to the account. The first
 request's settlement stands. The new provider attempt receives its own
 deployment-funded receipt before dispatch. The database transaction or
 cache operation checks the original hold's current replay status and marks
-the new attempt dispatched together. Both follow their funding ownership
-fences. It is spoken again only while the original hold is dispatched or has been
+the new attempt dispatched together. Both follow their existing funding
+ownership fences. It is spoken again only while the original hold is dispatched or has been
 charged; one released, or settled at nothing because the provider refused
 it, is refused `409 idempotency_conflict` with no provider call, since
 nothing paid for it.
