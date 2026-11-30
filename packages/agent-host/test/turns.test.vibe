@@ -6,7 +6,7 @@ import type { ActionResult, Memory, UUID } from "@elizaos/core"
 import { wrapExternalContent } from "@elizaos/core"
 import { answerJson, cutOff, held, insufficientCredits, rateLimited, refusal, requestFault, text, toolCalls, unavailable, type CloudFake, type CloudReply } from "./support/cloud-fake.ts"
 import { cutOffReply, unavailableNotice } from "../gen/agent__conversation__planning.ts"
-import { ungroundedEventReply } from "../src/conversation/clock.vibe"
+import { turnClock, ungroundedEventReply, ungroundedTimeReply } from "../src/conversation/clock.vibe"
 import { reportNote } from "../src/conversation/planning.vibe"
 import { composeReply } from "../src/conversation/reply-text.vibe"
 import { groundTelephonyTarget } from "../src/device-actions/proposal/telephony/grounding.vibe"
@@ -1548,6 +1548,36 @@ it.effect(`Only a card block with its own markers around one JSON object is a ca
     cards: cards.map((tool) => `${tool}\n\n${prose}`),
     notCards: notCards.map((tool) => `\`\`\`\n${tool}\n\`\`\`\n\n${prose}`),
   }))
+})
+
+it.effect(`A standalone answer to a time question is judged on the phone's clock at a fixed instant: a 24-hour afternoon clock is read as itself and kept, a numeric zone offset is not read as a clock, a time within the clock's tolerance or across midnight is kept, a later time or another weekday is asked for again, and a reply that is not a standalone answer to a time question is not judged (${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort")`, effect () => {
+  const phone = { id: "00000000-0000-4000-8000-000000000031" as UUID, content: { text: "What time is it?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } } as unknown as Memory
+  const judged = (reply: string, at: string, request = "What time is it?") => ungroundedTimeReply(reply, request, turnClock(phone, "America/New_York", true, Date.parse(at)))
+  const afternoon = "2030-03-04T06:09:00.000Z"
+  const morning = "2030-03-04T01:09:00.000Z"
+  const beforeMidnight = "2030-03-04T14:59:00.000Z"
+  const asked = (reply: string, at: string, request?: string) => judged(reply, at, request) !== undefined
+  try Effect.try(() => assert.deepStrictEqual([
+    asked("It's 3:09 PM GMT+9.", afternoon),
+    asked("It's 15:09 GMT+9.", afternoon),
+    asked("It's 15:09:00 GMT+09:00.", afternoon),
+    asked("It's 15:19 GMT+9.", afternoon),
+    asked("It's 15:20 GMT+9.", afternoon),
+    asked("It's 16:09 GMT+9.", afternoon),
+    asked("It's Monday, March 4 at 15:09 GMT+9.", afternoon),
+    asked("It's Monday, March 4, 2030 at 15:09 GMT+9.", afternoon),
+    asked("It's Tuesday, March 4 at 15:09 GMT+9.", afternoon),
+    asked("It's 10:09 GMT+09:00.", morning),
+    asked("It's 11:09 GMT+09:00.", morning),
+    asked("It's 22:09 GMT+09:00.", morning),
+    asked("It's 00:05 GMT+9.", beforeMidnight),
+    asked("It's 00:16 GMT+9.", beforeMidnight),
+    asked("It's 15:09 GMT+9 in Tokyo.", afternoon),
+    asked("It's 16:09 GMT+9.", afternoon, "What's on my calendar?"),
+  ], [false, false, false, false, true, true, false, false, true, false, true, true, false, true, false, false]))
+  const clock = turnClock(phone, "America/New_York", true, Date.parse(afternoon))
+  const wrong = ungroundedTimeReply("It's 16:09 GMT+9.", "What time is it?", clock)
+  try Effect.try(() => assert.deepStrictEqual([wrong?.fixed, wrong?.note.includes("The clock reads "), wrong?.note.includes(clock.reading)], [`It's ${clock.reading}.`, true, true]))
 })
 
 it.live(`A current-time question hears the phone's clock, else the owner's launch zone, an answer the clock observed is the model's own, a date the clock did not observe is asked for once more and replaced by its reading only when that answer is still wrong, and what the person said earlier is read with its minute on that clock (${planning}, "Each turn's model sees the clock of the phone's zone, else the launch zone, else the host's, and it is the owner's local time only from the phone or, for the owner, the launch"; ${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort"; ${planning}, "What the person said earlier reaches the model with the minute it was said, on the turn's clock"; spec/core/context.md, "A message's stamp is its local date and minute, with the year only when it is not the newest year and an offset only when the minute alone names no one instant")`, effect () => {
