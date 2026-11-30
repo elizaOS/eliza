@@ -61,7 +61,7 @@ it.effect('Create each reminder I asked for, once, at the planned time with the 
   }
 })
 
-it.effect(`Refuse a reminder for a day that is not on the calendar, keeping nothing for a day the owner never named, while a leap day and the last day of a month are kept (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "Story: Move the reminder I just saved")`, effect () => {
+it.effect(`Refuse a reminder for a day that is not on the calendar, distinguish dates that have passed, and save a real leap day (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "Story: Move the reminder I just saved")`, effect () => {
   const seen = ports()
   const roomId = "room-4" as UUID
   const said = (messageId: string) => ({ messageId, text: "actually make that the 30th of February", roomId, askedAt: seen.now })
@@ -80,11 +80,14 @@ it.effect(`Refuse a reminder for a day that is not on the calendar, keeping noth
       seen.answers.push(check({}))
       refused.push(reminderReply(try createReminder(planned("Pay the invoice", due))))
     }
+    seen.answers.push(check({}))
+    const past = reminderReply(try createReminder(planned("Pay the invoice", { kind: "day", date: "0999-12-31" })))
     const kept = rowsOf(seen, reminderKind)
-    try equal({ admitted, keptBefore: kept.length, refused: refused.map((result) => outcomeOf(result)) }, {
+    try equal({ admitted, keptBefore: kept.length, refused: refused.map((result) => outcomeOf(result)), past: outcomeOf(past).outcome }, {
       admitted: [[], [], [], [], []],
       keptBefore: 0,
       refused: impossible.map(() => ({ success: false, text: "I couldn't read that reminder time. When should I remind you?", outcome: "REMINDER_TIME_INVALID" })),
+      past: "REMINDER_TIME_PASSED",
     })
     seen.answers.push(check({}))
     const leap = reminderReply(try createReminder(planned("Renew the passport", { kind: "local", date: "2028-02-29", time: "09:00" })))
