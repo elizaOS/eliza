@@ -424,7 +424,7 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
     assert.deepStrictEqual(JSON.parse(unionRes.text), { kind: "ok", n: 7 })
 
     const metadata: JSONSchema = { type: ["object", "null"], properties: { tag: { type: "string" } }, required: ["tag"], additionalProperties: false }
-    const emptyMeta: JSONSchema = { type: ["object", "null"] }
+    const emptyMeta: JSONSchema = { type: ["object", "null"], additionalProperties: false }
     const score: JSONSchema = { type: "number", minimum: 0, maximum: 100, description: "Quality score" }
     const restricted: JSONSchema = { minimum: 0, anyOf: [{ type: "integer", minimum: 20 }, { type: "null" }] }
     const rating: JSONSchema = { anyOf: [{ type: "integer", enum: [1, 4] }, { type: "null", description: "Unrated" }] }
