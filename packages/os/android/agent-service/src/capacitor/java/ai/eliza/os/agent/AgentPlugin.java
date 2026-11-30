@@ -41,6 +41,14 @@ public class AgentPlugin extends Plugin {
       kind -> call.resolve(new JSObject().put("kind", kind)));
   }
 
+  @PluginMethod public void importWalletPrivateKey(PluginCall call) {
+    wallet.importKey(getActivity(), call.getString("family"), result -> {
+      JSObject reply = new JSObject().put("kind", result.kind());
+      if (result.address() != null) reply.put("family", result.family()).put("address", result.address());
+      call.resolve(reply);
+    });
+  }
+
   @PluginMethod public void request(PluginCall call) {
     String id = call.getString("id", "");
     FailCode refused = ask(call, id.isEmpty() ? UUID.randomUUID().toString() : id, false, new Listener() {

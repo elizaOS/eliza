@@ -26,14 +26,18 @@ final class WalletExportRequest {
     Family(String wire, String label, String addressPattern) {
       this.wire = wire; this.label = label; this.addressPattern = addressPattern;
     }
+
+    static Family parse(String wire) {
+      for (Family value : values()) if (value.wire.equals(wire)) return value;
+      return null;
+    }
   }
 
   record Target(Family family, String address) {
     static Target parse(String family, String address) {
-      for (Family candidate : Family.values())
-        if (candidate.wire.equals(family) && address != null && address.length() <= 44 && address.matches(candidate.addressPattern))
-          return new Target(candidate, address);
-      return null;
+      Family parsed = Family.parse(family);
+      return parsed != null && address != null && address.length() <= 44 && address.matches(parsed.addressPattern)
+        ? new Target(parsed, address) : null;
     }
 
     String read(AgentChannel.Response response) {
@@ -65,13 +69,18 @@ final class WalletExportRequest {
   static byte[] authorize(Owner owner, Target target, String encodedKey, UUID requestId, long expiresAt) throws GeneralSecurityException {
     String commitment = String.join("\n", CONTEXT, Long.toString(owner.epoch()), owner.account().userId(),
       owner.account().organizationId(), target.family.wire, target.address, requestId.toString(), Long.toString(expiresAt));
+    Map<String, Object> request = new LinkedHashMap<>();
+    request.put("family", target.family.wire);
+    request.put("address", target.address);
+    return sign(request, commitment, encodedKey, requestId, expiresAt);
+  }
+
+  static byte[] sign(Map<String, Object> request, String commitment, String encodedKey, UUID requestId, long expiresAt)
+      throws GeneralSecurityException {
     Mac mac = Mac.getInstance("HmacSHA256");
     byte[] key = Base64.getUrlDecoder().decode(encodedKey);
     try {
       mac.init(new SecretKeySpec(key, "HmacSHA256"));
-      Map<String, Object> request = new LinkedHashMap<>();
-      request.put("family", target.family.wire);
-      request.put("address", target.address);
       request.put("requestId", requestId.toString());
       request.put("expiresAt", BigDecimal.valueOf(expiresAt));
       request.put("proof", hex(mac.doFinal(commitment.getBytes(StandardCharsets.UTF_8))));
@@ -81,7 +90,7 @@ final class WalletExportRequest {
     }
   }
 
-  private static String hex(byte[] bytes) {
+  static String hex(byte[] bytes) {
     StringBuilder value = new StringBuilder(bytes.length * 2);
     for (byte unit : bytes) value.append(Character.forDigit((unit >> 4) & 15, 16)).append(Character.forDigit(unit & 15, 16));
     return value.toString();

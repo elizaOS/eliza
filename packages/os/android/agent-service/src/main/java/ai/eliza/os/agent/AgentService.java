@@ -62,6 +62,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -181,7 +182,7 @@ public class AgentService extends Service {
     return CHANNEL.request(CallerKind.NATIVE, method, path, body);
   }
 
-  static WalletExportRequest.Owner walletExportOwner() {
+  static WalletExportRequest.Owner walletOwner() {
     AgentService service = live;
     WalletLaunch launch = service == null ? null : service.walletLaunch;
     return launch != null && service.walletLaunchCurrent(launch) ? launch.owner() : null;
@@ -189,17 +190,60 @@ public class AgentService extends Service {
 
   static boolean verifiedWalletOwner(WalletExportRequest.Owner expected) {
     AgentService service = live;
-    if (service == null || !expected.equals(walletExportOwner())) return false;
+    if (service == null || !expected.equals(walletOwner())) return false;
     try {
       AgentCredentials.Active active = service.credentials().current();
       return active != null && (active.expiresAt() <= 0 || active.expiresAt() > System.currentTimeMillis())
-        && expected.account().equals(active.account()) && expected.equals(walletExportOwner());
+        && expected.account().equals(active.account()) && expected.equals(walletOwner());
     } catch (Exception unreadable) {
       return false;
     }
   }
 
+  static boolean walletExportAllowed() {
+    return nativeWalletRoute(ChannelPolicy.WALLET_EXPORT_PATH);
+  }
+
+  static boolean walletImportAllowed() {
+    return nativeWalletRoute(ChannelPolicy.WALLET_IMPORT_PREVIEW_PATH) && nativeWalletRoute(ChannelPolicy.WALLET_IMPORT_FINISH_PATH);
+  }
+
+  private static boolean nativeWalletRoute(String path) {
+    RouteGate gate = CHANNEL.policy().gate(CallerKind.NATIVE);
+    return gate.admit(gate.request("POST", path, false, new byte[] { '{', '}' })).verdict() == RouteGate.Verdict.ADMITTED;
+  }
+
   static CompletableFuture<String> exportWallet(WalletExportRequest.Owner expected, WalletExportRequest.Target target) {
+    return walletRequest(expected, ChannelPolicy.WALLET_EXPORT_PATH,
+      (key, id, expiry) -> WalletExportRequest.authorize(expected, target, key, id, expiry), target::read);
+  }
+
+  static CompletableFuture<WalletImportRequest.Preview> previewWalletImport(WalletExportRequest.Owner expected,
+      WalletExportRequest.Family family, String secret) {
+    try {
+      String digest = WalletImportRequest.digest(secret);
+      return walletRequest(expected, ChannelPolicy.WALLET_IMPORT_PREVIEW_PATH,
+        (key, id, expiry) -> WalletImportRequest.preview(expected, family, secret, digest, key, id, expiry),
+        response -> WalletImportRequest.readPreview(response, family, digest, System.currentTimeMillis()));
+    } catch (GeneralSecurityException unavailable) {
+      return CompletableFuture.completedFuture(null);
+    }
+  }
+
+  static CompletableFuture<WalletImportRequest.Outcome> finishWalletImport(WalletExportRequest.Owner expected,
+      WalletImportRequest.Preview preview, boolean commit) {
+    if (preview.expiresAt() <= System.currentTimeMillis()) return CompletableFuture.completedFuture(null);
+    return walletRequest(expected, ChannelPolicy.WALLET_IMPORT_FINISH_PATH,
+      (key, id, expiry) -> WalletImportRequest.finish(expected, preview, commit, key, id, expiry),
+      response -> WalletImportRequest.readFinish(response, preview, commit));
+  }
+
+  private interface WalletBody {
+    byte[] create(String key, UUID id, long expiry) throws GeneralSecurityException;
+  }
+
+  private static <T> CompletableFuture<T> walletRequest(WalletExportRequest.Owner expected, String path,
+      WalletBody authorize, Function<AgentChannel.Response, T> read) {
     if (!verifiedWalletOwner(expected)) return CompletableFuture.completedFuture(null);
     synchronized (CHANNEL.policy()) {
       AgentService service = live;
@@ -208,10 +252,10 @@ public class AgentService extends Service {
         return CompletableFuture.completedFuture(null);
       try {
         long expiresAt = System.currentTimeMillis() + WalletExportRequest.EXPIRY_MILLIS;
-        byte[] body = WalletExportRequest.authorize(expected, target, launch.key(), UUID.randomUUID(), expiresAt);
-        return request("POST", ChannelPolicy.WALLET_EXPORT_PATH, body).handle((response, refused) -> {
+        byte[] body = authorize.create(launch.key(), UUID.randomUUID(), expiresAt);
+        return request("POST", path, body).handle((response, refused) -> {
           Arrays.fill(body, (byte) 0);
-          return response == null ? null : target.read(response);
+          return response == null ? null : read.apply(response);
         });
       } catch (GeneralSecurityException refused) {
         return CompletableFuture.completedFuture(null);
@@ -687,9 +731,7 @@ public class AgentService extends Service {
     }
     if (!step(new AgentPolicy.LaunchHook(refusal != null, refusal)).accepted() || policy.state().phase() != Phase.CHECKING) return;
     String launchToken = LaunchFrame.newToken();
-    RouteGate nativeGate = CHANNEL.policy().gate(CallerKind.NATIVE);
-    WalletLaunch nativeWallet = active != null && storageKey != null
-      && nativeGate.admit(nativeGate.request("POST", ChannelPolicy.WALLET_EXPORT_PATH, false, new byte[] { '{', '}' })).verdict() == RouteGate.Verdict.ADMITTED
+    WalletLaunch nativeWallet = active != null && storageKey != null && (walletExportAllowed() || walletImportAllowed())
       ? new WalletLaunch(new WalletExportRequest.Owner(epoch, active.account()),
         AgentDirectories.accountDigest(active.account().userId(), active.account().organizationId()), LaunchFrame.newToken()) : null;
     LaunchFrame readyFrame;

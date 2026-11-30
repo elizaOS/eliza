@@ -69,4 +69,27 @@ describe.skipIf(skipped !== null)(`Only the device headers and client id the run
       "wallet-native-proof": "bfafb550430aac97032382144252743cad00b51a38d76bad79ad1aea8eeb8cbb",
     });
   });
+
+  it('admits wallet import review and confirmation only on the native socket (spec/os/agentService/channel.md, "A call is refused before any I/O unless the agent is serving, its id is free and its list admits it")', () => {
+    expect(Object.fromEntries([...steps].filter(([step]) => step.startsWith("import-")))).toEqual({
+      "import-evm-renderer-preview": "ROUTE_REFUSED",
+      "import-evm-renderer-preview-frames": 0,
+      "import-evm-native-preview": 201,
+      "import-evm-native-digest": "06602bc96a814dd4e96bae8d713d83880f0a68e564cfc54b4d4e0b8e995e25d6",
+      "import-evm-native-proof": "c32a77a0db36cc778d044545e2bab610341bcb21e3f2fb47efe46ddf76a99b36",
+      "import-solana-renderer-preview": "ROUTE_REFUSED",
+      "import-solana-renderer-preview-frames": 0,
+      "import-solana-native-preview": 201,
+      "import-solana-native-digest": "619dd2de18a3e6e1d08e4647d8763197c9047ac4e7a77bb4d8e86f02432a730a",
+      "import-solana-native-proof": "547d71bb4f6f860131a84be6323c202215117f8a488d101ca000f6596d3eac76",
+      "import-commit-renderer": "ROUTE_REFUSED",
+      "import-commit-renderer-frames": 0,
+      "import-commit-native": 201,
+      "import-commit-proof": "6a9fe5bd87738eb5b2cc8fbde5e98cfdcc7e60ca043a24f8959390f1de2c8b5d",
+      "import-cancel-renderer": "ROUTE_REFUSED",
+      "import-cancel-renderer-frames": 0,
+      "import-cancel-native": 201,
+      "import-cancel-proof": "d573a5bb13401164469a0a052c005e3ae6ea908896a29cfc611b1802387aeaeb",
+    });
+  });
 });
