@@ -95,9 +95,10 @@ seed and the public key it derives. Reimporting the same address keeps its
 existing sealed record. The original two accounts are never replaced and
 remain the defaults for balances and transfers. Every imported key stays
 sealed under its wallet, chain family and address. The signed-in owner can
-find the imported public addresses in wallet status after restarting the
-agent. They are shown separately from the original accounts. The renderer
-cannot submit import approvals or private keys.
+find the addresses of readable imported records in wallet status after
+restarting the agent. An unreadable imported record does not hide the other
+imported accounts. These addresses are shown separately from the original
+accounts. The renderer cannot submit import approvals or private keys.
 
 ```quint
 pure def nativeImportAllowed(c: Custody, approved: bool, family: str, confirmed: str, derived: str): bool =
@@ -109,16 +110,69 @@ pure def nativeImportAllowed(c: Custody, approved: bool, family: str, confirmed:
 The native host may open one import preview at a time. A fresh approval for
 the exact entered key lets the resident wallet derive the public address.
 Preview creates no sealed record. It reports the origin request's key
-digest and public address and holds the private key in memory for at most
-30 seconds. A fresh native commit or cancellation must name the same
-preview identifier, family, address and digest. Either consumes the preview,
-and only a commit writes the key. Expired previews cannot write anything.
+digest and public address. An open preview can be used for 30 seconds.
+A fresh native commit or cancellation must name the same preview identifier,
+family, address and digest before the deadline. Either consumes the preview.
+Only an admitted commit may write the key. The resident discards expired
+previews.
 
 ```quint
 type ImportIdentity = { previewId: str, family: str, address: str, keyDigest: str }
+type LiveImportPreview = { identity: ImportIdentity, expiresAt: int }
+type ImportPreview = NoImportPreview | OpenImportPreview(LiveImportPreview)
+type ImportDecision = CommitImport | CancelImport
+type ImportPreviewUse = PreviewRefused | PreviewUsed({ remaining: ImportPreview, decision: ImportDecision })
 pure val nativeImportPreviewLifetime = 30000
-pure def nativeImportPreviewMatches(saved: ImportIdentity, asked: ImportIdentity, expiresAt: int, now: int): bool =
-  now < expiresAt and saved.previewId == asked.previewId and saved.family == asked.family and saved.address == asked.address and saved.keyDigest == asked.keyDigest
+pure def sameImportIdentity(a: ImportIdentity, b: ImportIdentity): bool =
+  a.previewId == b.previewId and a.family == b.family and a.address == b.address and a.keyDigest == b.keyDigest
+pure def mayOpenNativeImportPreview(preview: ImportPreview, now: int): bool = match preview {
+  | NoImportPreview => true
+  | OpenImportPreview(live) => live.expiresAt <= now
+}
+pure def nativeImportPreviewExpiresAt(now: int): int = now + nativeImportPreviewLifetime
+pure def openNativeImportPreview(preview: ImportPreview, identity: ImportIdentity, now: int): ImportPreview =
+  if (mayOpenNativeImportPreview(preview, now)) OpenImportPreview({ identity: identity, expiresAt: nativeImportPreviewExpiresAt(now) })
+  else preview
+pure def useNativeImportPreview(preview: ImportPreview, asked: ImportIdentity, decision: ImportDecision, now: int): ImportPreviewUse =
+  match preview {
+    | NoImportPreview => PreviewRefused
+    | OpenImportPreview(live) =>
+      if (now < live.expiresAt and sameImportIdentity(live.identity, asked))
+        PreviewUsed({ remaining: NoImportPreview, decision: decision })
+      else PreviewRefused
+  }
+pure def lawAnOpenNativeImportPreviewCannotBeReplaced(preview: ImportPreview, asked: ImportIdentity, now: int): bool = match preview {
+  | NoImportPreview => true
+  | OpenImportPreview(live) => now < live.expiresAt implies openNativeImportPreview(preview, asked, now) == preview
+}
+pure def lawOnlyAnExactLiveNativeImportPreviewCanBeUsed(preview: ImportPreview, asked: ImportIdentity, decision: ImportDecision, now: int): bool =
+  match preview {
+    | NoImportPreview => useNativeImportPreview(preview, asked, decision, now) == PreviewRefused
+    | OpenImportPreview(live) =>
+      (now >= live.expiresAt or not(sameImportIdentity(live.identity, asked))) implies
+        useNativeImportPreview(preview, asked, decision, now) == PreviewRefused
+  }
+pure def lawTheOwnerChoosesWhetherANativeImportWrites(preview: ImportPreview, asked: ImportIdentity, decision: ImportDecision, now: int): bool =
+  match preview {
+    | NoImportPreview => true
+    | OpenImportPreview(live) =>
+      (now < live.expiresAt and sameImportIdentity(live.identity, asked)) implies
+        useNativeImportPreview(preview, asked, decision, now) == PreviewUsed({ remaining: NoImportPreview, decision: decision })
+  }
+pure def lawANativeImportPreviewIsConsumedOnce(preview: ImportPreview, asked: ImportIdentity, decision: ImportDecision, later: ImportDecision, now: int): bool = {
+  val result = useNativeImportPreview(preview, asked, decision, now)
+  match result {
+    | PreviewRefused => true
+    | PreviewUsed(used) => useNativeImportPreview(used.remaining, asked, later, now) == PreviewRefused
+  }
+}
+pure val importExample = { previewId: "first", family: "evm", address: "0xA1", keyDigest: "key" }
+pure val previewValues = Set(NoImportPreview, OpenImportPreview({ identity: importExample, expiresAt: nativeImportPreviewLifetime }))
+pure val askedValues = Set(importExample, { ...importExample, previewId: "another" }, { ...importExample, family: "solana" },
+  { ...importExample, address: "0xB2" }, { ...importExample, keyDigest: "other" })
+pure val identityValues = Set(importExample)
+pure val recordedValues = identityValues
+pure val nowValues = Set(0, nativeImportPreviewLifetime - 1, nativeImportPreviewLifetime)
 ```
 
 ### A native owner can recover an exact durable import result
@@ -132,6 +186,23 @@ outcome stays unknown. Recovery reads the result after a preview expires
 or a resident restart, and never writes a key or returns private material.
 
 ```quint
-pure def nativeImportRecoveryAllowed(c: Custody, approved: bool, exactDurableEvidence: bool): bool =
-  approved and walletServes(c) and exactDurableEvidence
+type ImportReceipt = NoImportReceipt | AddedImportReceipt({ identity: ImportIdentity }) | HeldImportReceipt({ identity: ImportIdentity })
+type ImportOutcome = ImportAdded | ImportAlreadyHeld | ImportUnknown
+pure val receiptValues = Set(NoImportReceipt, AddedImportReceipt({ identity: importExample }), HeldImportReceipt({ identity: importExample }))
+pure def recordedImportOutcome(asked: ImportIdentity, receipt: ImportReceipt): ImportOutcome = match receipt {
+  | NoImportReceipt => ImportUnknown
+  | AddedImportReceipt(recorded) => if (sameImportIdentity(recorded.identity, asked)) ImportAdded else ImportUnknown
+  | HeldImportReceipt(recorded) => if (sameImportIdentity(recorded.identity, asked)) ImportAlreadyHeld else ImportUnknown
+}
+pure def recoverNativeImport(c: Custody, approved: bool, asked: ImportIdentity, receipt: ImportReceipt): ImportOutcome =
+  if (approved and walletServes(c)) recordedImportOutcome(asked, receipt) else ImportUnknown
+pure def lawOnlyAnExactNativeImportReceiptCanBeRecovered(c: Custody, approved: bool, recorded: ImportIdentity, asked: ImportIdentity): bool =
+  not(sameImportIdentity(recorded, asked)) implies
+    (recoverNativeImport(c, approved, asked, AddedImportReceipt({ identity: recorded })) == ImportUnknown and
+     recoverNativeImport(c, approved, asked, HeldImportReceipt({ identity: recorded })) == ImportUnknown)
+pure def lawNativeImportRecoveryReportsRecordedOutcome(c: Custody, identity: ImportIdentity): bool =
+  walletServes(c) implies
+    (recoverNativeImport(c, true, identity, AddedImportReceipt({ identity: identity })) == ImportAdded and
+     recoverNativeImport(c, true, identity, HeldImportReceipt({ identity: identity })) == ImportAlreadyHeld and
+     recoverNativeImport(c, true, identity, NoImportReceipt) == ImportUnknown)
 ```

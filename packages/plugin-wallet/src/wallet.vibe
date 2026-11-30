@@ -6,7 +6,11 @@ import {
   type WalletNativeExport, type WalletNativeExported, type WalletNativeImportFinish, type WalletNativeImportFinished,
   type WalletNativeImportPreview, type WalletNativeImportPreviewed, type WalletQuote, type WalletRequestRow, type WalletReview, type WalletStatus,
 } from "@elizaos/plugin-wallet-client"
-import { heldAccountsMatch, Machine as CustodyMachine, nativeExportAllowed, nativeImportAllowed, nativeImportPreviewLifetime, nativeImportPreviewMatches, nativeImportRecoveryAllowed, reviewedSenderMatches, stored as storedCustody, walletServes, type Custody } from "../gen/wallet__custody.effect.vibe"
+import {
+  heldAccountsMatch, Machine as CustodyMachine, mayOpenNativeImportPreview, nativeExportAllowed, nativeImportAllowed,
+  nativeImportPreviewExpiresAt, nativeImportPreviewLifetime, recoverNativeImport, reviewedSenderMatches, stored as storedCustody,
+  useNativeImportPreview, walletServes, type Custody, type ImportPreview,
+} from "../gen/wallet__custody.effect.vibe"
 import { Machine as DeskMachine, stored as storedDesk, type Asker, type TransferRequest } from "../gen/wallet__requests.effect.vibe"
 import { Machine, atMostAtomic, machine, parseState, validAtomicAmount, walletObservationMatches, type WalletFamily, type WalletIntent, type WalletRun } from "../gen/wallet.effect.vibe"
 import { assetId, type AssetTransfer, type ChainAccount, type ChainSigner, type TransferQuote, type WalletAsset } from "./chain.vibe"
@@ -247,6 +251,12 @@ interface PendingWalletImport {
   readonly expiry: Fiber.Fiber<void>
 }
 
+function previewState(staged: PendingWalletImport | undefined): ImportPreview {
+  if (staged === undefined) return { tag: "NoImportPreview" }
+  const { expiresAt, ...identity } = staged.view
+  return { tag: "OpenImportPreview", identity, expiresAt }
+}
+
 function walletKeyManagement({ host, custody, keystore, openedKeys, present, serving, turn }: WalletCustody) {
   let pending: PendingWalletImport | undefined
   const denied = "Wallet key import was not authorized for this exact key."
@@ -291,13 +301,13 @@ function walletKeyManagement({ host, custody, keystore, openedKeys, present, ser
       const now = try Clock.currentTimeMillis
       const verify = host.authorizeImportPreview
       if (verify === undefined || !(try sync(() => verify(claim, now)))) throw new WalletRefused({ reason: denied })
-      if (pending !== undefined && now < pending.view.expiresAt) throw new WalletRefused({ reason: "The current wallet import must be finished or cancelled first." })
+      if (!mayOpenNativeImportPreview(previewState(pending), now)) throw new WalletRefused({ reason: "The current wallet import must be finished or cancelled first." })
       const original = try openedKeys(state)
       original.solanaSeed.fill(0)
       const text = try exactKeyText(privateKey, claim.keyDigest)
       const normalized = try keyForImport(claim.family, text)
       const previewId = try sync(() => randomUUID())
-      const expiresAt = (try Clock.currentTimeMillis) + nativeImportPreviewLifetime
+      const expiresAt = nativeImportPreviewExpiresAt(try Clock.currentTimeMillis)
       const view = { previewId, family: claim.family, address: normalized.address, keyDigest: claim.keyDigest, expiresAt }
       const expiry = fork.detached clearPreview(previewId)
       pending = { view, privateKey: Redacted.make(normalized.privateKey), expiry }
@@ -317,20 +327,22 @@ function walletKeyManagement({ host, custody, keystore, openedKeys, present, ser
         const state = try serving()
         const original = try openedKeys(state)
         original.solanaSeed.fill(0)
-        const kind = try reach(() => keystore.readImportOutcome(claim))
-        if (!nativeImportRecoveryAllowed(state, authorized, kind !== undefined) || kind === undefined) {
+        const receipt = try reach(() => keystore.readImportReceipt(claim))
+        const outcome = recoverNativeImport(state, authorized, claim, receipt)
+        if (outcome === "ImportUnknown") {
           throw new WalletRefused({ reason: "The device has no matching durable result for this wallet import." })
         }
-        return { family: claim.family, address: claim.address, kind }
+        return { family: claim.family, address: claim.address, kind: outcome === "ImportAdded" ? "added" : "alreadyHeld" }
       }
       const staged = pending
-      if (staged === undefined || !nativeImportPreviewMatches(staged.view, claim, staged.view.expiresAt, now)) {
+      const used = useNativeImportPreview(previewState(staged), claim, claim.action === "cancel" ? "CancelImport" : "CommitImport", now)
+      if (staged === undefined || used.tag === "PreviewRefused") {
         throw new WalletRefused({ reason: "This wallet import confirmation expired or no longer matches the previewed address." })
       }
       pending = undefined
       try Fiber.interrupt(staged.expiry)
       const { family, address } = staged.view
-      if (claim.action === "cancel") return { kind: "cancelled", family, address }
+      if (used.decision === "CancelImport") return { kind: "cancelled", family, address }
       const state = try serving()
       if (!nativeImportAllowed(state, true, family, claim.address, address)) throw new WalletRefused({ reason: denied })
       return try Effect.uninterruptible(keepKey(state, staged.view, staged.privateKey))
