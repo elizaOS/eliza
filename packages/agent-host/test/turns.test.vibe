@@ -1582,7 +1582,7 @@ it.effect(`A standalone answer to a date question is judged on the phone's clock
   try Effect.try(() => assert.deepStrictEqual([wrong?.fixed, wrong?.note.includes("The clock reads "), wrong?.note.includes(clock.reading)], [`It's ${clock.reading}.`, true, true]))
 })
 
-it.effect(`A standalone answer to a time question is judged on the phone's clock at a fixed instant: a 24-hour afternoon clock is read as itself and kept, a numeric zone offset is not read as a clock, a time within the clock's tolerance or across midnight is kept, a later time or another weekday is asked for again, and a reply that is not a standalone answer to a time question is not judged (${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort")`, effect () => {
+it.effect(`A standalone answer to a time question is judged on the phone's clock at a fixed instant: a 24-hour afternoon clock is read as itself and kept, a numeric zone offset is not read as a clock, a time within the clock's tolerance or across midnight is kept, a later time or another weekday is asked for again, the same holds when the question is asked as "what's today", "what day is today", "what day of the week" or "what's the time and date", and a reply that is not a standalone answer to a time question, or answers a calendar, possession or zone question, is not judged (${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort")`, effect () => {
   const phone = { id: "00000000-0000-4000-8000-000000000031" as UUID, content: { text: "What time is it?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } } as unknown as Memory
   const judged = (reply: string, at: string, request = "What time is it?") => ungroundedTimeReply(reply, request, turnClock(phone, "America/New_York", true, Date.parse(at)))
   const afternoon = "2030-03-04T06:09:00.000Z"
@@ -1607,31 +1607,20 @@ it.effect(`A standalone answer to a time question is judged on the phone's clock
     asked("It's 15:09 GMT+9 in Tokyo.", afternoon),
     asked("It's 16:09 GMT+9.", afternoon, "What's on my calendar?"),
     asked("It's 5:30.", afternoon),
-  ], [false, false, false, false, true, true, false, false, true, false, true, true, false, true, false, false, false]))
+    asked("Tuesday.", afternoon, "what's today"),
+    asked("March 4.", afternoon, "what is today"),
+    asked("March 5", afternoon, "what day is today"),
+    asked("Monday", afternoon, "what day is today"),
+    asked("Wednesday", afternoon, "what day of the week is today"),
+    asked("Tuesday", afternoon, "what day of the week"),
+    asked("It's 16:09 GMT+9.", afternoon, "what's the time and date"),
+    asked("It's 15:09 GMT+9.", afternoon, "what's the date and time"),
+    asked("Tuesday.", afternoon, "what day is my dentist appointment?"),
+    asked("Tuesday", afternoon, "what's today's weather?"),
+    asked("It's 16:09 GMT+9.", afternoon, "what time is it in Tokyo?"),
+  ], [false, false, false, false, true, true, false, false, true, false, true, true, false, true, false, false, false, true, false, true, false, true, true, true, false, false, false, false]))
   const clock = turnClock(phone, "America/New_York", true, Date.parse(afternoon))
   const wrong = ungroundedTimeReply("It's 16:09 GMT+9.", "What time is it?", clock)
-  try Effect.try(() => assert.deepStrictEqual([wrong?.fixed, wrong?.note.includes("The clock reads "), wrong?.note.includes(clock.reading)], [`It's ${clock.reading}.`, true, true]))
-})
-
-it.effect(`A current-time question asked as "what's today", "what day is today", "what day of the week" or "what's the time and date" is judged like "what time is it": a standalone date, weekday or clock the phone's clock did not observe is asked for again on that clock, an answer it observed is kept, and a calendar, possession or zone question keeps its answer (${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort")`, effect () => {
-  const phone = { id: "00000000-0000-4000-8000-000000000033" as UUID, content: { text: "What day is today?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } } as unknown as Memory
-  const afternoon = "2030-03-04T06:09:00.000Z"
-  const clock = turnClock(phone, "America/New_York", true, Date.parse(afternoon))
-  const asked = (reply: string, request: string) => ungroundedTimeReply(reply, request, clock) !== undefined
-  try Effect.try(() => assert.deepStrictEqual([
-    asked("Tuesday.", "what's today"),
-    asked("March 4.", "what is today"),
-    asked("March 5", "what day is today"),
-    asked("Monday", "what day is today"),
-    asked("Wednesday", "what day of the week is today"),
-    asked("Tuesday", "what day of the week"),
-    asked("It's 16:09 GMT+9.", "what's the time and date"),
-    asked("It's 15:09 GMT+9.", "what's the date and time"),
-    asked("Tuesday.", "what day is my dentist appointment?"),
-    asked("Tuesday", "what's today's weather?"),
-    asked("It's 16:09 GMT+9.", "what time is it in Tokyo?"),
-  ], [true, false, true, false, true, true, true, false, false, false, false]))
-  const wrong = ungroundedTimeReply("Tuesday.", "what day is today?", clock)
   try Effect.try(() => assert.deepStrictEqual([wrong?.fixed, wrong?.note.includes("The clock reads "), wrong?.note.includes(clock.reading)], [`It's ${clock.reading}.`, true, true]))
 })
 
