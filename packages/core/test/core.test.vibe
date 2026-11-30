@@ -1858,27 +1858,37 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
     { status: 504, message: "Provider refusal", fallback: true },
     { status: 529, message: "Provider refusal", fallback: true },
   ]
-  const refusalErrors = refusals.map(({ status, message, cause }) => Object.assign(new Error(message, { cause }), { status }))
+  const earlierRefusal = Object.assign(new Error("Earlier request was rejected"), { status: 400 })
+  const retryFailure = { errors: [earlierRefusal, socketRefusal], lastError: socketRefusal }
+  const refusalCases = [
+    ...refusals.map(({ status, message, cause, fallback }) => ({
+      label: `HTTP ${status}`,
+      error: Object.assign(new Error(message, { cause }), { status }),
+      fallback,
+    })),
+    { label: "Retry ended with a socket refusal", error: Object.assign(new Error("Retry ended"), retryFailure), fallback: true },
+    { label: "Retry wrapper reports HTTP 401", error: Object.assign(new Error("Credential rejected"), retryFailure, { statusCode: 401 }), fallback: false },
+  ]
   const refusalPrimary = try Effect.try(() => scriptedModels("http-primary", 10, {
-    [ModelType.TEXT_LARGE]: refusalErrors.map((fail) => ({ fail })),
+    [ModelType.TEXT_LARGE]: refusalCases.map(({ error: fail }) => ({ fail })),
   }))
   const refusalBackup = try Effect.try(() => scriptedModels("http-backup", 0, {
-    [ModelType.TEXT_LARGE]: refusals.map(() => ({ reply: "backup reply" })),
+    [ModelType.TEXT_LARGE]: refusalCases.map(() => ({ reply: "backup reply" })),
   }))
   const refusalRuntime = try kernel({ plugins: [refusalPrimary.plugin, refusalBackup.plugin] })
-  const statusResults: { status: number; primaryRefusal: boolean; backupReply: boolean; backupCalls: number }[] = []
-  for (const error of refusalErrors) {
+  const statusResults: { label: string; primaryRefusal: boolean; backupReply: boolean; backupCalls: number }[] = []
+  for (const { label, error } of refusalCases) {
     const before = refusalBackup.seen.length
-    const settled = try host(() => outcome(refusalRuntime.useModel(ModelType.TEXT_LARGE, { prompt: `Request for status ${error.status}` })))
+    const settled = try host(() => outcome(refusalRuntime.useModel(ModelType.TEXT_LARGE, { prompt: label })))
     statusResults.push({
-      status: error.status,
+      label,
       primaryRefusal: failure(settled) === error,
       backupReply: valueOf(settled) === "backup reply",
       backupCalls: refusalBackup.seen.length - before,
     })
   }
-  try Effect.try(() => assert.deepStrictEqual(statusResults, refusals.map(({ status, fallback }) => ({
-    status,
+  try Effect.try(() => assert.deepStrictEqual(statusResults, refusalCases.map(({ label, fallback }) => ({
+    label,
     primaryRefusal: !fallback,
     backupReply: fallback,
     backupCalls: Number(fallback),
