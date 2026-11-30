@@ -38,6 +38,7 @@ import {
   shellAction,
   shellHistoryProvider,
   shellVerificationReceipt,
+  splitShellArgs,
   truncateHead,
   truncateTail,
   webFetchAction,
@@ -877,6 +878,16 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
   )
 })
 
+it.effect("Shell argument tokenization keeps PowerShell backslashes and honors POSIX escapes (spec/codingTools/shellSession.md, \"Background stdin reaches a command interpreter only through the command policy\")", effect () => {
+  const raw = String.raw`echo "snow\\path" "ordinary text"`
+  const posix = ["echo", String.raw`snow\path`, "ordinary text"]
+  const powershell = ["echo", String.raw`snow\\path`, "ordinary text"]
+  assert.deepStrictEqual(
+    [splitShellArgs(raw), splitShellArgs(raw, "posix"), splitShellArgs(raw, "powershell")],
+    [posix, posix, powershell],
+  )
+})
+
 it.effect('The forbidden-command list matches tokens through quoting, operators, subshells and wrappers, and power commands need confirmation (spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy")', effect () => {
   const forbiddenForms = [
     "rm -rf /",
@@ -938,8 +949,10 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     "chmod -R 0777 /",
     "chmod -R 777 /..",
     "dd if=/dev/./zero of=/dev/sda",
+    "bash -c \"echo \\\"hello world\\\"; rm -rf /\"",
+    "sh -c \"printf \\\"ok now\\\" && shutdown -h now\"",
   ]
-  const allowedForms = ["ls /", "echo \"rm -rf /\"", "echo \"rm${IFS}-rf${IFS}/\"", "rm -rf ./build", "rm -rf ../build", "rm -rf a/../build", "git status", "grep -r shutdown src", "env echo --sp", "env -iu X echo hi", "echo env -S 'rm -rf /'", "chmod --r 777 /"]
+  const allowedForms = ["ls /", "echo \"rm -rf /\"", "echo \"rm${IFS}-rf${IFS}/\"", "rm -rf ./build", "rm -rf ../build", "rm -rf a/../build", "git status", "grep -r shutdown src", "env echo --sp", "env -iu X echo hi", "echo env -S 'rm -rf /'", "chmod --r 777 /", "bash -c \"echo \\\"hello world\\\"; ls -la\""]
   try check(() => {
     for (const command of forbiddenForms) assert.notEqual(isForbiddenCommand(command), undefined, command)
     for (const command of allowedForms) assert.equal(isForbiddenCommand(command), undefined, command)
