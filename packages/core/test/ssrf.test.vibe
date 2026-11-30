@@ -1,6 +1,6 @@
 // spec/core/security.md, "A blocked address is never fetched"
 import { assert, it } from "@effect/vitest"
-import { isLoopbackHost, isPrivateIpAddress, normalizeIpForPolicy, resolvePinnedHostnameWithPolicyPromise } from "../src/network/ssrf.vibe"
+import { isLoopbackHost, isPrivateIpAddress, normalizeIpForPolicy, resolvePinnedHostnameWithPolicy, SsrfBlockedError } from "../src/network/ssrf.vibe"
 
 it('isLoopbackHost recognizes non-canonical IPv6 loopback and IPv4-mapped loopback spellings (spec/core/security.md, "A blocked address is never fetched")', () => {
   for (const host of [
@@ -39,7 +39,9 @@ it('normalizeIpForPolicy and isPrivateIpAddress screen zero-compressed IPv4-mapp
   assert.strictEqual(normalizeIpForPolicy("0::ffff:0177.0.0.1"), "127.0.0.1")
   assert.strictEqual(normalizeIpForPolicy("0:0::ffff:169.254.43518"), "169.254.169.254")
   assert.strictEqual(normalizeIpForPolicy("0:0::0:ffff:7f00:1"), "127.0.0.1")
-  assert.strictEqual(normalizeIpForPolicy("::0:ffff:8.8.8.8"), "8.8.8.8")
+  assert.strictEqual(normalizeIpForPolicy("::0:ffff:192.0.2.7"), "192.0.2.7")
+  assert.strictEqual(normalizeIpForPolicy("::ffff:c0000207"), "192.0.2.7")
+  assert.strictEqual(normalizeIpForPolicy("::ffff:c000::207"), "::ffff:c000::207")
   assert.strictEqual(normalizeIpForPolicy("0:0:0:0:0:0:ffff:127.0.0.1"), "0:0:0:0:0:0:ffff:127.0.0.1")
   assert.strictEqual(normalizeIpForPolicy(":::ffff:127.0.0.1"), ":::ffff:127.0.0.1")
 
@@ -63,20 +65,23 @@ it('normalizeIpForPolicy and isPrivateIpAddress screen zero-compressed IPv4-mapp
   }
 })
 
-it('resolvePinnedHostnameWithPolicy refuses zero-compressed IPv4-mapped metadata and loopback addresses (spec/core/security.md, "A blocked address is never fetched")', async () => {
+it.effect('Screen loopback literals and every fake resolver answer before pinning (spec/core/security.md, "A blocked address is never fetched")', effect () => {
   let lookups = 0
   const lookupFn = async () => {
     lookups += 1
-    return [{ address: "93.184.216.34", family: 4 }]
+    return [{ address: "192.0.2.7", family: 4 }]
   }
-  for (const host of ["::0:ffff:169.254.43518", "0::ffff:0177.0.0.1"]) {
-    let blocked = false
-    try {
-      await resolvePinnedHostnameWithPolicyPromise(host, { lookupFn })
-    } catch {
-      blocked = true
-    }
-    assert.strictEqual(blocked, true, host)
+  for (const host of ["0:0:0:0:0:0:0:1", "0::ffff:0177.0.0.1"]) {
+    const refused = try Effect.flip(resolvePinnedHostnameWithPolicy(host, { lookupFn }))
+    assert.instanceOf(refused, SsrfBlockedError)
   }
   assert.strictEqual(lookups, 0)
+  const publicAnswer = try resolvePinnedHostnameWithPolicy("example.test", {
+    lookupFn: async () => [{ address: "192.0.2.7", family: 4 }],
+  })
+  assert.deepStrictEqual(publicAnswer.addresses, ["192.0.2.7"])
+  const mixed = try Effect.flip(resolvePinnedHostnameWithPolicy("example.test", {
+    lookupFn: async () => [{ address: "192.0.2.7", family: 4 }, { address: "0::1", family: 6 }],
+  }))
+  assert.instanceOf(mixed, SsrfBlockedError)
 })

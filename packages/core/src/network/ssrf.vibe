@@ -51,63 +51,21 @@ export function normalizeHostLike(hostname: string): string {
   return normalized
 }
 
-function isIpv6LoopbackHextets(hextets: readonly number[]): boolean {
-  return hextets[0] === 0 && hextets[1] === 0 && hextets[2] === 0 && hextets[3] === 0
-    && hextets[4] === 0 && hextets[5] === 0 && hextets[6] === 0 && hextets[7] === 1
-}
-
-function countZeroHextets(segment: string): number | null {
-  if (!segment) return 0
-  const parts = segment.split(":")
-  for (const part of parts) {
-    if (!/^0{1,4}$/.test(part)) return null
-  }
-  return parts.length
-}
-
-function extractMappedIpv4Tail(normalized: string): string | null {
-  const match = /^([0:]*:)ffff:(.+)$/i.exec(normalized)
-  if (!match?.[1] || !match[2]) return null
-  const prefix = match[1]
-  if (prefix === "::") return match[2]
-  if (prefix.endsWith("::")) {
-    const before = prefix.slice(0, -2)
-    if (before.includes("::")) return null
-    const zeros = countZeroHextets(before)
-    return zeros !== null && zeros >= 1 && zeros <= 4 ? match[2] : null
-  }
-  const halves = prefix.slice(0, -1).split("::")
-  if (halves.length > 2) return null
-  const head = countZeroHextets(halves[0] ?? "")
-  if (head === null) return null
-  if (halves.length === 1) return head === 5 ? match[2] : null
-  const tail = countZeroHextets(halves[1] ?? "")
-  return tail !== null && head + tail <= 4 ? match[2] : null
-}
-
 export function isLoopbackHost(hostname: string): boolean {
   const normalized = normalizeIpForPolicy(hostname)
-  if (normalized === "localhost" || normalized === "::1") return true
+  if (normalized === "localhost") return true
   if (normalized.includes(":")) {
-    const hextets = parseIpv6Hextets(normalized)
-    if (hextets && isIpv6LoopbackHextets(hextets)) return true
+    return parseIpv6Hextets(normalized)?.every((group, index) => group === (index === 7 ? 1 : 0)) === true
   }
-
-  const mapped = normalized.startsWith("::ffff:")
-    ? parseIpv4FromMappedIpv6(normalized.slice("::ffff:".length))
-    : null
-  const ipv4 = mapped ?? parseIpv4(normalized) ?? parseIpv4Loose(normalized)
-  return ipv4?.[0] === 127
+  return (parseIpv4(normalized) ?? parseIpv4Loose(normalized))?.[0] === 127
 }
 
 export function normalizeIpForPolicy(address: string): string {
   const normalized = normalizeHostLike(address).split("%")[0]
-  const rawMapped = extractMappedIpv4Tail(normalized)
-  if (!rawMapped) return normalized
-  const mapped = rawMapped.includes(".")
-    ? (parseIpv4Loose(rawMapped) ?? parseIpv4(rawMapped))
-    : parseIpv4FromMappedIpv6(rawMapped)
-  return mapped ? mapped.join(".") : normalized
+  if (!normalized.includes(":ffff:")) return normalized
+  const hextets = parseIpv6Hextets(normalized, parseIpv4Loose) ?? parseIpv6WithLegacyMappedTail(normalized)
+  if (!hextets || hextets[5] !== 0xffff || hextets.slice(0, 5).some((group) => group !== 0)) return normalized
+  return ipv4FromGroups(hextets[6], hextets[7]).join(".")
 }
 
 function normalizeHostnameSet(values?: string[]): Set<string> {
@@ -178,49 +136,18 @@ function parseIpv4Loose(address: string): number[] | null {
   return [(ip >>> 24) & 0xff, (ip >>> 16) & 0xff, (ip >>> 8) & 0xff, ip & 0xff]
 }
 
-function parseIpv4FromMappedIpv6(mapped: string): number[] | null {
-  if (mapped.includes(".")) {
-    return parseIpv4(mapped)
-  }
-  const parts = mapped.split(":").filter(Boolean)
-  if (parts.length === 1) {
-    if (!/^[0-9a-f]+$/i.test(parts[0])) return null
-    const value = Number.parseInt(parts[0], 16)
-    if (Number.isNaN(value) || value < 0 || value > 0xffff_ffff) {
-      return null
-    }
-    return [
-      (value >>> 24) & 0xff,
-      (value >>> 16) & 0xff,
-      (value >>> 8) & 0xff,
-      value & 0xff,
-    ]
-  }
-  if (parts.length !== 2) {
-    return null
-  }
-  if (!/^[0-9a-f]+$/i.test(parts[0]) || !/^[0-9a-f]+$/i.test(parts[1])) {
-    return null
-  }
-  const high = Number.parseInt(parts[0], 16)
-  const low = Number.parseInt(parts[1], 16)
-  if (
-    Number.isNaN(high)
-    || Number.isNaN(low)
-    || high < 0
-    || low < 0
-    || high > 0xffff
-    || low > 0xffff
-  ) {
-    return null
-  }
-  const value = (high << 16) + low
-  return [
-    (value >>> 24) & 0xff,
-    (value >>> 16) & 0xff,
-    (value >>> 8) & 0xff,
-    value & 0xff,
-  ]
+function parseIpv6WithLegacyMappedTail(address: string): number[] | null {
+  const tail = /:ffff:([0-9a-f]+)$/.exec(address)?.[1]
+  if (!tail) return null
+  const value = Number.parseInt(tail, 16)
+  if (!Number.isSafeInteger(value) || value > 0xffff_ffff) return null
+  const high = (value >>> 16).toString(16)
+  const low = (value & 0xffff).toString(16)
+  return parseIpv6Hextets(address.slice(0, -tail.length) + high + ":" + low)
+}
+
+function ipv4FromGroups(high: number, low: number): number[] {
+  return [(high >> 8) & 0xff, high & 0xff, (low >> 8) & 0xff, low & 0xff]
 }
 
 function isPrivateIpv4(parts: number[]): boolean {
@@ -259,13 +186,13 @@ function isPrivateIpv4(parts: number[]): boolean {
   return false
 }
 
-function parseIpv6Hextets(address: string): number[] | null {
+function parseIpv6Hextets(address: string, parseTail = parseIpv4): number[] | null {
   let input = address
 
   if (input.includes(".")) {
     const colon = input.lastIndexOf(":")
     if (colon === -1) return null
-    const ipv4 = parseIpv4(input.slice(colon + 1))
+    const ipv4 = parseTail(input.slice(colon + 1))
     if (!ipv4) return null
     input = `${input.slice(0, colon + 1)}${(((ipv4[0] << 8) | ipv4[1]) & 0xffff).toString(16)}:${
       (((ipv4[2] << 8) | ipv4[3]) & 0xffff).toString(16)
@@ -297,25 +224,19 @@ function parseIpv6Hextets(address: string): number[] | null {
 
 function embeddedIpv4ForPolicy(hextets: number[]): number[] | null {
   const [h0, h1, h2, , , h5, h6, h7] = hextets
-  const low32ToIpv4 = (): number[] => [
-    (h6 >> 8) & 0xff,
-    h6 & 0xff,
-    (h7 >> 8) & 0xff,
-    h7 & 0xff,
-  ]
 
   if (h0 === 0 && h1 === 0 && h2 === 0 && hextets[3] === 0) {
     if (hextets[4] === 0 && (h5 === 0 || h5 === 0xffff)) {
-      return low32ToIpv4()
+      return ipv4FromGroups(h6, h7)
     }
     if (hextets[4] === 0xffff && h5 === 0) {
-      return low32ToIpv4()
+      return ipv4FromGroups(h6, h7)
     }
   }
 
   if (h0 === 0x64 && h1 === 0xff9b && h2 === 0 && hextets[3] === 0) {
     if (hextets[4] === 0 && h5 === 0) {
-      return low32ToIpv4()
+      return ipv4FromGroups(h6, h7)
     }
   }
 
