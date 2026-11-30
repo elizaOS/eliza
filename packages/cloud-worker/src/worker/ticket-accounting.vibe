@@ -86,6 +86,7 @@ export effect function warmTickets(cache: AdmissionCache, credential: InferenceC
     chatRpm: planRpm(policy.planKey, "CompletionsRequests"), standardRpm: planRpm(policy.planKey, "StandardRequests") })
   const quote = Math.max(1, requested)
   const available = try admissionCommands.available(cache, poolOf(caller), service, quote)
+  if (available > 0) try admissionCommands.ceiling(cache, poolOf(caller), service, quote)
   if (available >= readyTickets) return
   const tickets = try store.transaction(effect (tx) => {
     try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [caller.organizationId])
@@ -114,6 +115,7 @@ export effect function warmTickets(cache: AdmissionCache, credential: InferenceC
   for (const ticket of tickets.offers) {
     try admissionCommands.ticket(cache, poolOf(caller), service, ticket.key, ticket.until, ticket.quote)
   }
+  if (tickets.offers.length > 0) try admissionCommands.ceiling(cache, poolOf(caller), service, quote)
 }
 
 export effect function reconcileTicket(cache: AdmissionCache, key: string) {

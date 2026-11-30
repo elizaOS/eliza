@@ -18,10 +18,11 @@ import { WorkerRequest, WorkerResponse, type WorkerLifetime } from "../worker-pl
 import { clientStore, closeCloudDatabase, openCloudDatabase, type WorkerDatabase } from "../worker-store.vibe"
 import { legacyGmailResponse, type LegacyBindings } from "./legacy.vibe"
 import { sweepDeviceOffers } from "../identity.vibe"
+import { warmClefEntry } from "./cached-clef.vibe"
 import { cachedSpeechRoutes } from "./cached-speech.vibe"
 import { matchRoute } from "../http/routes.vibe"
 import { admissionCommands } from "./redis-admission.vibe"
-import { configuredCache, paidCache, pricesOf, type CacheBindings, type Warm, type Reconcile } from "./paid-request.vibe"
+import { configuredCache, paidCache, pricesOf, type CacheBindings, type Warm, type Reconcile, type AfterResponse } from "./paid-request.vibe"
 import { reconcileDueTickets, reconcileTicket, warmTickets } from "./ticket-accounting.vibe"
 import { inferenceCredential, type InferenceCredential } from "../http/request-auth.vibe"
 import { dueSweeps, relayRoutes, workerRoutes } from "./routes.vibe"
@@ -159,11 +160,12 @@ export function warmEntry(env: ProfileBindings, credential: InferenceCredential)
     const prices = pricesOf(env)
     const talk = ready.profile.environments[ready.environment].speech
     const chat = prices[0]
-    if (chat !== undefined) try promise(() => inControlPlane(env, ready, warmTickets(cache, credential, "chat", Math.ceil(2048 * chat.outputPer1K / 1000 + 8192 * chat.inputPer1K / 1000), prices)))
-    if (talk !== undefined) try promise(() => inControlPlane(env, ready, Effect.all([
-      warmTickets(cache, credential, "stt", 60 * talk.stt.microsPerSecond, prices),
-      warmTickets(cache, credential, "tts", 4096 * talk.tts.microsPerCharacter, prices)
-    ], { concurrency: 2, discard: true })))
+    const services = [
+      ...(chat === undefined ? [] : [warmTickets(cache, credential, "chat", Math.ceil(2048 * chat.outputPer1K / 1000 + 8192 * chat.inputPer1K / 1000), prices)]),
+      ...(talk === undefined ? [] : [warmTickets(cache, credential, "stt", 60 * talk.stt.microsPerSecond, prices),
+        warmTickets(cache, credential, "tts", 4096 * talk.tts.microsPerCharacter, prices)])
+    ]
+    try promise(() => Promise.all([warmClefEntry(env,cache,credential), inControlPlane(env, ready, Effect.all(services,{ concurrency: 2, discard: true }))]))
   }, FetchHttpClient.layer).pipe(Effect.catchCause(() => logWarning("entry admission warm will retry on demand"))))
 }
 
@@ -176,7 +178,7 @@ function cachePorts(env: ProfileBindings, ready: Prepared, keepAlive: (work: Pro
   const prices = pricesOf(env)
   const warm: Warm = (service, requested, credential) => keepAlive(inControlPlane(env, ready, warmTickets(cache, credential, service, requested, prices)))
   const reconcile: Reconcile = (key) => keepAlive(inControlPlane(env, ready, reconcileTicket(cache, key)))
-  return { cache, prices, warm, reconcile, keepAlive, speech: cachedSpeechRoutes(cache, warm, reconcile) }
+  return { cache, prices, warm, reconcile, keepAlive, speech: cachedSpeechRoutes(cache, warm, reconcile, keepAlive) }
 }
 
 function clientAddress(request: HttpServerRequest.HttpServerRequest): Option.Option<string> {
@@ -184,7 +186,7 @@ function clientAddress(request: HttpServerRequest.HttpServerRequest): Option.Opt
   return forwarded === undefined || forwarded === "" ? request.remoteAddress : Option.some(forwarded)
 }
 
-effect function served(source: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, cached = false): HttpServerResponse.HttpServerResponse!!(HttpServerRequest.HttpServerRequest | Scope.Scope) {
+effect function served(source: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, cached = false, afterResponse?: AfterResponse): HttpServerResponse.HttpServerResponse!!(HttpServerRequest.HttpServerRequest | Scope.Scope) {
   if (lifetime !== undefined) {
     const scope = try Scope.Scope
     const completed = try Deferred.make<void>()
@@ -198,9 +200,9 @@ effect function served(source: Request, env: ProfileBindings & LegacyBindings, p
     const seen = request.modify({ remoteAddress: clientAddress(request) })
     if (cached && matchRoute(paidRoutes, source.method, new URL(source.url).pathname).kind !== "none") {
       const ports = lifetime === undefined ? undefined : cachePorts(env, ready, (work) => lifetime.waitUntil(work))
-      if (ports === undefined) throw new WorkerUnready({ problem: "cached admission is unavailable" })
+      if (ports === undefined || afterResponse === undefined) throw new WorkerUnready({ problem: "cached admission is unavailable" })
       const routes = [...batchRoutes, ...ports.speech]
-      const paid = paidCache(source, ports.cache, ports.prices, ports.warm, ports.reconcile, ports.keepAlive)
+      const paid = paidCache(source, ports.cache, ports.prices, ports.warm, ports.reconcile, afterResponse)
       provide platformLayer(env, ready, isolatedPaidStore) {
         return try provideService(respond(routes, undefined, undefined, paid), HttpServerRequest.HttpServerRequest, seen)
       }
@@ -281,7 +283,10 @@ export function workerManagedGoogle(env: ProfileBindings): boolean {
 }
 
 export function serveFromTable(request: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, cached = false): Promise<Response> {
-  return HttpEffect.toWebHandler(served(request, env, providerFetch, lifetime, cached))(request)
+  if (!cached || lifetime === undefined) return HttpEffect.toWebHandler(served(request, env, providerFetch, lifetime, cached))(request)
+  const response = Promise.withResolvers<void>()
+  const afterResponse: AfterResponse = (work) => lifetime.waitUntil(response.promise.then(work))
+  return HttpEffect.toWebHandler(served(request, env, providerFetch, lifetime, cached, afterResponse))(request).finally(() => response.resolve())
 }
 
 export function sweepTable(env: ProfileBindings, scheduledAt: number, cached = false): Promise<void> {

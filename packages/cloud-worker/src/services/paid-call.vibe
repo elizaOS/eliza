@@ -17,11 +17,11 @@ export interface PaidTicket {
 
 export interface PaidCache {
   readonly prices: PriceRow[]
-  readonly claim: (service: CachedService, request: string, quote: number) => PaidTicket!(Refused | AdmissionWarming)!HttpClient.HttpClient
+  readonly inspect: (service: CachedService, request: string, quote: number) => PaidTicket!(Refused | AdmissionWarming)!HttpClient.HttpClient
 }
 
 export effect function paidTicket(context: RouteContext, service: CachedService, requestId: string, quote: number): PaidTicket!{ readonly _tag: string }!(Store | HttpClient.HttpClient) {
-  if (context.paid !== undefined) return try context.paid.claim(service, tokenDigest(requestId), quote)
+  if (context.paid !== undefined) return try context.paid.inspect(service, tokenDigest(requestId), quote)
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
   const kind = service === "chat" ? "MeteredInference" : "MeteredSpeech"

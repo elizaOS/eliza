@@ -83,21 +83,32 @@ pure def creditCharge(h: Hold): Micros = h.charged - allowanceCharge(h)
 
 ### A cached credential can use a prepaid service ticket only before both expire
 
-The edge may project a verified credential and publish a funded ticket for a
-service ahead of its next request. The cache admits from one observation of
-both. The ticket belongs to the credential's organization, covers the request
-quote and can be claimed by one request. A chat request may pin the public
-account ID of the conversation. A mismatch refuses with 403 before a ticket is
-claimed. The receipt survives a worker restart.
-A cached refusal or an unknown or expired credential never dispatches. The
-worker can refresh the projection after answering. A failed refresh cannot
-extend an earlier decision past its deadline.
+The Grace Worker observes the verified credential, its prepaid service quote
+ceiling, the account's rate and any recorded request ID in one read-only cache
+operation. Provider dispatch and every response byte require no database or
+cache writes. A mismatched expected public account ID refuses the chat. An
+unknown credential cannot spend. Credential and budget projections expire
+independently, and a failed refresh cannot extend either deadline.
+
+The Worker schedules the account refresh and usage accounting through its
+execution lifetime after the response headers are ready. Concurrent requests
+may both reach the provider before their receipts become visible. One
+background settlement may charge a request ID from a prepaid ticket. The
+platform absorbs duplicates, unfunded completions, unknown outcomes and usage
+above the request's quote. A missed background write leaves the account
+uncharged. The durable cache retains completed request IDs across workers.
 
 ```quint
 pure def ticketCovers(now: Millis, verifiedUntil: Millis, ticketUntil: Millis, available: Micros, quote: Micros): bool =
   0 <= now and now < verifiedUntil and now < ticketUntil and 0 <= quote and quote <= available
 pure def lawAnExpiredProjectionCannotSpend(now: Millis, verifiedUntil: Millis, ticketUntil: Millis, available: Micros, quote: Micros): bool =
   now >= verifiedUntil implies not(ticketCovers(now, verifiedUntil, ticketUntil, available, quote))
+pure def cachedUsageCharge(uniqueFundedReceipt: bool, measured: Micros, quote: Micros): Micros =
+  if (uniqueFundedReceipt and measured >= 0 and quote >= 0) minOf(measured, quote) else 0
+pure def lawACachedRequestCannotChargeMoreThanItsQuote(uniqueFundedReceipt: bool, measured: Micros, quote: Micros): bool =
+  quote >= 0 implies cachedUsageCharge(uniqueFundedReceipt, measured, quote) <= quote
+pure def lawAnAbsorbedCompletionCannotCharge(measured: Micros, quote: Micros): bool =
+  cachedUsageCharge(false, measured, quote) == 0
 ```
 
 ### A known key answers its hold unchanged, and a fresh key is admitted only when the lane can fund its quote
@@ -144,15 +155,18 @@ pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance
 ## Story: Settle every call once
 
 > As an account owner, I want every paid call charged once, for what it cost
-> when that is known and for its quote when the reply was lost, so that I
+> when that is known, with a lost reply handled by the stated admission policy, so that I
 > never pay twice and never pay for a call that never reached a provider.
 
-### A call reaches its provider only after its hold is durably marked dispatched
+### Transactional admission marks the hold dispatched before calling its provider
 
-The shell commits `markDispatched` before the first provider byte; a crash
+A service using transactional admission commits `markDispatched` before the first provider byte; a crash
 before that commit leaves a hold that was never dispatched. Each service
 checks standing (credential live, account active, lane unchanged) just before
 it calls `markDispatched` and releases the hold when standing is lost.
+The Grace cached route takes the separate read-only admission and deferred
+charge defined above. Its prepaid ticket remains reserved until a background
+receipt claims it.
 
 ```quint
 pure def canMarkDispatched(h: Hold, now: Millis): bool = h.phase == Reserved and now >= h.since
@@ -182,7 +196,7 @@ pure def sometimesOverageUncollected(h: Hold): bool = h.uncollected > 0
 pure def sometimesSettledAtZero(h: Hold): bool = h.basis == Measured and h.charged == 0
 ```
 
-### A dispatched call whose outcome is unknown is charged its quote, and one never dispatched is charged nothing
+### Transactional admission charges the quote for an unknown dispatched outcome and releases an undispatched hold
 
 `settleUnknown` is for a dispatched call whose service cannot compute an
 actual cost; `release` is for a call that never reached a provider. Each

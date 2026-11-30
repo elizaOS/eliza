@@ -9,7 +9,7 @@ description is a chat completion with an image part. Sources are develop
 `packages/cloud/shared/src/lib/services/{ai-billing,inference-provider-outcome}.ts`
 and the Quint models `ChatSdkStreamSettlement` and `sse_segmentation`.
 
-The shell runs the deployment's `inference` capability gate
+A deployment using transactional admission runs its `inference` capability gate
 ([the deployment](../deployment.md)), `admitCompletion`, `dispatchVerdict`,
 `M::markDispatched`, the provider and one `closeHold`, each stage's store
 work in its own transaction. The hold's caller is the organization. The
@@ -17,7 +17,9 @@ shell supplies the validated `Idempotency-Key` UUID, or the server request
 ID when absent, as the model's `requestId`. A repeated key returns
 `409 already_dispatched` before another provider call can start. Wire shapes
 are the Effect Schemas of `src/services/chat-request.schema.ts`. Every
-answer is `Cache-Control: no-store`.
+answer is `Cache-Control: no-store`. The Grace Worker uses read-only cached
+admission. It can send simultaneous retries to the provider until it observes
+a receipt, and charges the account at most once.
 
 ## Story: Answer a chat completion once and charge it once
 
@@ -27,6 +29,11 @@ answer is `Cache-Control: no-store`.
 > call never costs more than it should.
 
 ### A request passes the ingress limit, authentication, the plan limit, the body, the model, the quote and the hold in that order, and the first that fails answers
+
+The Grace Worker observes its cached credential and prepaid quote ceiling in
+one read-only operation. Revalidation, rate increments and settlement run
+outside the provider response. The shared metering rule caps the charge at the
+quote and absorbs duplicates or unconfirmed usage.
 
 The ingress limit is 600 requests a minute per client address; the plan
 limit is the plan's chat completions limit ([plans](../billing/plans.md))

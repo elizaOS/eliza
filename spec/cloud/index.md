@@ -37,7 +37,11 @@ and `services/models` specify it (`packages/cloud-worker/src/services/chat.vibe`
 
 ### A request needs an active account and sufficient funding for its quote
 
-The deployment uses the [shared hold](./shared/metering.md) to reserve the
+The Grace Worker uses the shared read-only cached admission and background
+receipt. Concurrent provider calls for one request ID can complete before a
+receipt appears. Only one completion can charge the account.
+
+A deployment using transactional admission uses the [shared hold](./shared/metering.md) to reserve the
 quote before contacting a provider. A paid period supplies its remaining
 [allowance](./billing/allowance.md) first. Other readable plans use the
 account's [funded credits](./billing/funds.md). An `Idempotency-Key` UUID
@@ -618,7 +622,13 @@ from their first admission, rather than at a calendar-aligned boundary;
 expiry opens a new row with one hit. A refusal or admission names the
 counter that decided it in `X-Clef-Rate-Limit-Scope` (`organization-day` or
 `subscription-minute`). Included decisions debit no credits. No earlier
-result is authority for another request.
+result is authority for another request. On Grace the Worker reads one
+credential-bound quota snapshot before a decision and compares the expected
+account. The snapshot lasts at most thirty seconds and expires with the
+credential. A miss returns a retryable warming response. The Worker refreshes
+the snapshot and accounts for dispatched decisions asynchronously after
+producing the response. Concurrent Grace decisions may use the same available
+slot before the counters are updated.
 
 ```quint
 type DecisionExpectedAccount = AnyCurrentDecisionAccount | ExpectedDecisionAccount({ id: str })

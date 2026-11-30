@@ -4,7 +4,7 @@ import { refused, warming, type AdmissionWarming, type Refused } from "../http/r
 import { inferenceCredential, type InferenceCredential } from "../http/request-auth.vibe"
 import { type PaidCache, type PaidTicket } from "../services/paid-call.vibe"
 import type { PriceRow } from "../services/models.vibe"
-import { tokenDigest } from "../shared/sealing.vibe"
+import { newId, tokenDigest } from "../shared/sealing.vibe"
 import { admissionCache, admissionCommands, type AdmissionCache } from "./redis-admission.vibe"
 import type { CachedService } from "./ticket-accounting.vibe"
 
@@ -33,30 +33,37 @@ export function pricesOf(env: CacheBindings): PriceRow[] {
 export type Warm = (service: CachedService, requested: number, credential: InferenceCredential) => void
 export type Reconcile = (key: string) => void
 
-export function paidCache(request: Request, cache: AdmissionCache, prices: PriceRow[], warm: Warm, reconcile: Reconcile, keepAlive: (work: Promise<unknown>) => void): PaidCache {
-  const auth = request.headers.get("authorization") ?? undefined
-  const credential = inferenceCredential(auth)
+export type AfterResponse = (work: () => Promise<unknown>) => void
+
+export function paidCache(request: Request, cache: AdmissionCache, prices: PriceRow[], warm: Warm, reconcile: Reconcile, afterResponse: AfterResponse): PaidCache {
+  const credential = inferenceCredential(request.headers.get("authorization") ?? undefined)
   const source = tokenDigest(request.headers.get("cf-connecting-ip") ?? "absent")
   const priceVersion = tokenDigest(JSON.stringify(prices))
   return {
     prices,
-    claim: effect (service, requestId, quote): PaidTicket!(Refused | AdmissionWarming)!HttpClient.HttpClient => {
+    inspect: effect (service, requestId, quote): PaidTicket!(Refused | AdmissionWarming)!HttpClient.HttpClient => {
       if (credential === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
-      const [verdict, key, refresh] = try admissionCommands.claim(cache, credential.digest, source, service, requestId, quote, priceVersion, service === "chat" ? request.headers.get("x-eliza-account-id") ?? "" : "")
+      const account = service === "chat" ? request.headers.get("x-eliza-account-id") ?? "" : ""
+      const [verdict, org, user, kind] = try admissionCommands.inspect(cache, credential.digest, source, service, requestId, quote, priceVersion, account)
       const now = try Clock.currentTimeMillis
       if (verdict === "denied") throw refused("AuthenticationRequired", "CredentialUnknown")
       if (verdict === "account") throw refused("AccessDenied")
-      if (verdict === "funding") throw refused("InsufficientCredits")
       if (verdict === "rate") throw refused("RateLimited", "NoReason", (Math.floor(now / 60000) + 1) * 60000)
       if (verdict === "replayed") throw refused(service === "chat" ? "AlreadyDispatched" : "IdempotencyConflict")
-      if (verdict === "repeat" && key !== undefined) return { key, replay: undefined, settle: () => Effect.void }
-      if (verdict === "warm" || verdict === "refill" || verdict === "warm-prices" || refresh === "refresh") warm(service, quote, credential)
-      if (verdict !== "admitted" || key === undefined) throw warming(now)
-      return { key, replay: undefined, settle: (end) => sync(() => {
-        const receipt = Effect.retry(admissionCommands.finish(cache, key, JSON.stringify(end)), { times: 2 })
-        const written = Effect.provide(Effect.flatMap(receipt, () => sync(() => reconcile(key))), FetchHttpClient.layer)
-        keepAlive(runPromise(written.pipe(Effect.catchCause(() => logWarning("cache receipt could not be written before reconciliation")))))
-      }) }
+      afterResponse(() => runPromise(Effect.provide(effect {
+        const should = try admissionCommands.refresh(cache, credential.digest, source, service, verdict === "miss" ? "miss" : "active")
+        if (should === "warm") try sync(() => warm(service, quote, credential))
+      }, FetchHttpClient.layer).pipe(Effect.catchCause(() => logWarning("background admission refresh failed")))))
+      if (verdict === "funding") throw refused("InsufficientCredits")
+      if (verdict !== "admitted" || org === undefined || user === undefined || kind === undefined) throw warming(now)
+      const attempt = newId()
+      return { key: attempt, replay: undefined, settle: (end) => sync(() => afterResponse(() => {
+        const receipt = admissionCommands.record(cache,credential.digest,source,service,requestId,org,user,kind,attempt,quote,JSON.stringify(end))
+        const written = Effect.provide(Effect.flatMap(Effect.retry(receipt,{ times: 2 }), (key) => sync(() => {
+          if (key !== "absorbed" && key !== "offline") reconcile(key)
+        })), FetchHttpClient.layer)
+        return runPromise(written.pipe(Effect.catchCause(() => logWarning("background inference receipt failed"))))
+      })) }
     }
   }
 }
