@@ -236,8 +236,9 @@ The database applies each window receipt once in sequence. The cache
 keeps pending receipts until the database has recorded them, including
 after midnight or grant revocation. Each receipt captures whether its
 window had complimentary approval at admission. An older receipt with no
-approval field represents ordinary capped admission. The database releases ownership only when the cache has
-stopped admission and the database agrees with its final sequence and
+approval field represents ordinary capped admission. The database releases
+ownership only when the cache has stopped admission and the database agrees
+with its final sequence and
 total. During drain, an ownership that never activated can be released
 without a window receipt once the shell has verified that no cache owner
 could use it.

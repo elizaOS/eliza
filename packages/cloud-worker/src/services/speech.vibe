@@ -220,26 +220,32 @@ effect function speak(context: RouteContext): HttpServerResponse.HttpServerRespo
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired")
   const ticket = try dispatchInference(context, caller, speechHoldKey(caller.organizationId, requestId), quote, "synthesis")
-  let settled = false
-  const finish = (outcome: Settlement) => effect {
-    if (settled) return
-    settled = true
+  let phase: "prepared" | "started" | "settled" = "prepared"
+  const finish = (outcome: Settlement) => Effect.uninterruptible(effect {
+    if (phase === "settled") return
+    phase = "settled"
     try ticket.finish(outcome)
+  })
+  const beforeStart = effect {
+    ticket.beforeProviderStart catch effect (failure) => {
+      phase = "settled"
+      throw failure
+    }
+    phase = "started"
   }
-  const abandoned = Effect.ignore(finish({ kind: "unknown" }))
+  const abandoned = Effect.ignore(effect {
+    try finish(phase === "started" ? { kind: "unknown" } : { kind: "known", actual: 0 })
+  })
   try Scope.addFinalizer(try Scope.Scope, abandoned)
   const open = effect {
-    const upstream = try synthesize(settings, synthesis, timed, ticket.beforeProviderStart)
+    const upstream = try synthesize(settings, synthesis, timed, beforeStart)
     const body = timed ? timedLines(upstream) : Stream.filter(upstream, (bytes) => bytes.byteLength > 0)
     const [first, rest] = try Stream.peel(body, Sink.head<Uint8Array>())
     if (Option.isNone(first)) throw new ProviderInvalidResponse()
     return Stream.concat(Stream.succeed(first.value), rest)
   }
   const audio = open catch effect (failure) => {
-    if (failure instanceof Refused) {
-      settled = true
-      throw failure
-    }
+    if (failure instanceof Refused) throw failure
     try finish(meteredOf(settlementOf(true, replyOfFailure(failure), 0)))
     throw providerRefusal(failure, try Clock.currentTimeMillis)
   }

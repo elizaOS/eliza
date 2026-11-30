@@ -10,7 +10,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { addCredits, stepFunds } from "../src/billing/funds.vibe"
 import { drainProviderEvents, queuedState, webhookPath } from "../src/billing/provider-events.vibe"
 import { createStripeFake, fakeSecretKey } from "./support/fakes/stripe.ts"
-import { Refused, refused, refusalBody } from "../src/http/refusal.vibe"
+import { Refused, refusalBody, refused } from "../src/http/refusal.vibe"
 import { claimSpeechDay, dispatchWhileStanding, issueFundingLease, markDispatched, reserve, settle } from "../src/shared/metering.vibe"
 import { migrate, observeIdentity, Store, StoreFailure, storeLayer, type StoreLocation, type Tx } from "../src/store/store.vibe"
 import { migrateDeployment } from "../src/operator/admin.vibe"
@@ -302,10 +302,7 @@ describe("WP0 Foundation", () => {
     try tryPromise(() => runtime.cache.command(["DEL", deviceCounter(rateEnd), deviceCounter(rateEnd + minute)]))
     try tryPromise(() => Promise.all([cappedCached, cappedDevice].map((response) => response.text())))
     try check(() => assert.deepStrictEqual([cappedCached.status, cappedDevice.status], [402, 429]))
-    const sponsorConsent = try send(offline, "consent", {}, sponsored)
-    try check(() => assert.equal(sponsorConsent.status, 200))
-    const sponsorNonce = try consentNonce(try tryPromise(() => sponsorConsent.json()))
-    const sponsorSession = try send(offline, "session", sponsorNonce, sponsored)
+    const sponsorSession = try send(offline, "session", { consent: true }, sponsored)
     try check(() => assert.equal(sponsorSession.status, 200))
     const sponsorTicket = try session(try tryPromise(() => sponsorSession.json()))
     const sponsorRelay = cachedRelaySession(runtime)
@@ -325,7 +322,7 @@ describe("WP0 Foundation", () => {
     try tryPromise(() => afterRevocation.text())
     try check(() => assert.equal(afterRevocation.status, 402))
     try cloud.inside(sponsorRelay.retire(sponsorTicket.sessionId))
-    try cloud.inside(sponsorRelay.settleWindow(sponsorTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 0, sttFinal: true, ttsFinal: false, dispatched: true, started: { stt: true, tts: false } }))
+    try cloud.inside(sponsorRelay.settleWindow(sponsorTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 0, sttFinal: true, ttsFinal: false, dispatched: true, started: { stt: true, tts: true } }))
     const interrupted = try signedCaller(cloud, "speech-cache-unprepared")
     const now = try Clock.currentTimeMillis
     try cloud.inside(addCredits({ organizationId: interrupted.organizationId, amount: 1000, requestKey: "unprepared-funding" }))

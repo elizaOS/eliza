@@ -134,13 +134,13 @@ module cachedJourney {
   import { operate } from "../../src/operator/admin.vibe"
   import { SecureRandom } from "effect/crypto"
   import { addCredits } from "../../src/billing/funds.vibe"
+  import { inferenceCredential } from "../../src/http/request-auth.vibe"
   import { signInWithProof } from "../../src/identity-store.vibe"
   import { cachedCloudWorker, cachedGraceCloudWorker, cachedGraceReadOnlyCloudWorker, cloudWorker, graceCloudWorker, readOnlyCloudWorker, type CloudBindings } from "../../src/index.vibe"
-  import { inferenceCredential } from "../../src/services/inference-admission.vibe"
   import { inferenceDrainKey } from "../../src/services/inference-cache.vibe"
-  import { minute, windowEndOf } from "../../src/shared/rate-limit.vibe"
   import { requestDigest } from "../../src/shared/dispatch-once.vibe"
   import { renderHoldKey } from "../../src/shared/metering.vibe"
+  import { minute, windowEndOf } from "../../src/shared/rate-limit.vibe"
   import { tokenDigest } from "../../src/shared/sealing.vibe"
   import { computeRuntime, keepWorking } from "../../src/worker/canonical.vibe"
   import { storeLayer } from "../../src/store/store.vibe"
@@ -561,27 +561,23 @@ module cachedJourney {
       assert.match(await graceReply.text(), /data: \[DONE\]/)
       const replay = await worker.fetch(graceChat(), offline, lifetime)
       assert.equal(replay.status, 409, await replay.text())
-      const text = "Read this aloud"
-      const speak = (key = "cached-synthesis-1", spoken = text) => call("voice/tts", {
-        ...json({ text: spoken }),
+      const speechCall = (text: string, timed = false) => json({ text, withTimestamps: timed })
+      const raw = [synthesizedAudio.subarray(0, 2), synthesizedAudio.subarray(2)]
+      const keyedSpeech = (key = "cached-synthesis-1", timed = false, spoken = "Read this aloud") => ({
+        ...speechCall(spoken, timed),
         headers: { ...bearer, "content-type": "application/json", "idempotency-key": key }
       })
-      const synthesisId = (key: string, spoken = text) => `${key}:${requestDigest({
+      const speak = (key = "cached-synthesis-1", spoken = "Read this aloud") => call("voice/tts", keyedSpeech(key, false, spoken))
+      const synthesisId = (key: string, spoken = "Read this aloud") => `${key}:${requestDigest({
         synthesis: { text: spoken, voiceId: "voice-1", modelId: "model-1", format: "mp3", speed: 1, applyTextNormalization: "auto" }, timed: false
       })}`
       const hearAudio = async (audio: Response) => {
         assert.equal(audio.status, 200)
         assert.deepEqual(new Uint8Array(await audio.arrayBuffer()), synthesizedAudio)
       }
-      const speechCall = (text: string, timed = false) => json({ text, withTimestamps: timed })
-      const raw = [synthesizedAudio.subarray(0, 2), synthesizedAudio.subarray(2)]
-      const keyedSpeech = {
-        ...speechCall("Read this aloud"),
-        headers: { ...bearer, "content-type": "application/json", "idempotency-key": "cached-synthesis-1" }
-      }
-      for (const archived of [false, true]) {
-        if (archived) await archive(org, "speech", synthesisId("cached-synthesis-1"), "free")
-        await withHeldProvider("voice/tts", keyedSpeech, raw, async (first, reader, release) => {
+      for (const replay of [false, true]) {
+        if (replay) await archive(org, "speech", synthesisId("cached-synthesis-1"), "free")
+        await withHeldProvider("voice/tts", keyedSpeech(), raw, async (first, reader, release) => {
           assert.deepEqual(first, raw[0])
           release()
           assert.deepEqual((await reader.read()).value, raw[1])
@@ -660,17 +656,29 @@ module cachedJourney {
       assert.deepEqual(llm.bodies.map((body) => body.model), [upstreamModel, upstreamModel])
       assert.deepEqual([speech.synthesized.length, speech.transcribed.length], [8, 1])
       await drain()
+      const credential = inferenceCredential(bearer.authorization)
+      assert.ok(credential?.kind === "session")
+      const grantKey = ledger.grantsPrefix + ":credential:session:" + credential.digest
       const grantKeys = Schema.decodeUnknownSync(Schema.Array(Schema.String))(await ledger.command(["KEYS", ledger.grantsPrefix + ":credential:session:*"]))
-      assert.equal(grantKeys.length, 1)
+      assert.deepEqual(grantKeys, [grantKey])
       const grantObservation = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ checkedAt: Schema.Number })))
-      const { checkedAt } = grantObservation(await ledger.command(["GET", grantKeys[0]]))
-      const expiresDuring = async (matches: (args: ReadonlyArray<string | number>, result: unknown) => boolean, request: () => Promise<Response>) => {
-        const clock = vi.spyOn(Date, "now").mockReturnValue(checkedAt + 59_999)
+      const { checkedAt } = grantObservation(await ledger.command(["GET", grantKey]))
+      const lateHolds = new Set<string>()
+      const receiptPrefix = ":usage:call:"
+      const lateHoldMarked = (args: ReadonlyArray<string | number>, result: unknown) => {
+        if (args[0] !== "EVAL" || result !== "fresh" || typeof args[3] !== "string") return false
+        const start = args[3].indexOf(receiptPrefix)
+        if (start < 0) return false
+        lateHolds.add(args[3].slice(start + receiptPrefix.length))
+        return true
+      }
+      const expiresDuring = async (matches: (args: ReadonlyArray<string | number>, result: unknown) => boolean, request: () => Promise<Response>, observedAt = checkedAt) => {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(observedAt + 59_999)
         let crossed = false
         afterReceipt = (args, result) => {
           if (!matches(args, result)) return
           crossed = true
-          clock.mockReturnValue(checkedAt + 60_000)
+          clock.mockReturnValue(observedAt + 60_000)
         }
         try {
           const response = await request()
@@ -682,27 +690,34 @@ module cachedJourney {
         }
       }
       const expiringChatId = "00000000-0000-0000-0000-000000000099"
-      await expiresDuring(holdMarked, () => call("chat/completions", {
+      await expiresDuring(lateHoldMarked, () => call("chat/completions", {
         ...json({ model: "test-chat", messages: [{ role: "user", content: "Do not start after the cutoff" }] }),
         headers: { ...bearer, "content-type": "application/json", "idempotency-key": expiringChatId }
       }))
-      await expiresDuring(holdMarked, () => speak("expired-synthesis"))
-      const freeRepeat = await speak("expired-synthesis")
-      assert.equal(freeRepeat.status, 409, await freeRepeat.text())
+      for (const timed of [false, true]) {
+        const request = keyedSpeech(timed ? "expired-synthesis-timed" : "expired-synthesis-raw", timed)
+        await expiresDuring(lateHoldMarked, () => call("voice/tts", request))
+        const freeRepeat = await call("voice/tts", request)
+        assert.equal(freeRepeat.status, 409, await freeRepeat.text())
+      }
+      await expiresDuring(lateHoldMarked, () => call("voice/stt", { method: "POST", headers: bearer, body: recordingForm({}) }))
       await expiresDuring((args, result) => args[0] === "EVAL" && result === "organization-day", decide)
       assert.deepEqual([llm.bodies.length, speech.synthesized.length, speech.transcribed.length, clefModels.length], [2, 8, 1, 1])
       await drain()
-      const sweepClock = vi.spyOn(Date, "now").mockReturnValue(checkedAt + 60_000)
-      try {
-        await cachedGraceCloudWorker().scheduled({ scheduledTime: Date.now() }, env)
-      } finally {
-        sweepClock.mockRestore()
+      const sweepAt = async (now: number) => {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now)
+        try { await grace.scheduled({ scheduledTime: now }, env) } finally { clock.mockRestore() }
       }
+      await sweepAt(checkedAt + 60_000)
+      assert.equal(lateHolds.size, 4)
       const refusedHolds = await database.db.query(
-        "SELECT service, charged::integer, outcome FROM usage_records WHERE hold_key LIKE $1 OR hold_key LIKE $2 ORDER BY service",
-        ["%" + expiringChatId + "%", "%expired-synthesis%"]
+        "SELECT service, charged::integer, outcome FROM usage_records WHERE hold_key = ANY($1::text[]) ORDER BY service",
+        [[...lateHolds]]
       )
-      assert.deepEqual(refusedHolds.rows, [{ service: "inference", charged: 0, outcome: "known" }, { service: "speech", charged: 0, outcome: "known" }])
+      assert.deepEqual(refusedHolds.rows, [
+        { service: "inference", charged: 0, outcome: "known" },
+        ...Array.from({ length: 3 }, () => ({ service: "speech", charged: 0, outcome: "known" }))
+      ])
       const google = (cookie?: string) => new Request(api + "/api/v1/eliza/google/connect/initiate", {
         method: "POST", headers: { origin: web, "content-type": "application/json", ...(cookie === undefined ? {} : { cookie }) },
         body: JSON.stringify({ mail: true, calendar: true, expectedEmail: "fast@example.test" })
@@ -734,7 +749,7 @@ module cachedJourney {
       assert.equal(kept.status, 200, await kept.clone().text())
       assert.deepEqual(await kept.json(), wireReply)
       const rows = await database.db.query("SELECT service, outcome, COUNT(*)::integer AS calls FROM usage_records GROUP BY service, outcome ORDER BY service, outcome")
-      assert.deepEqual(rows.rows, [{service:"inference", outcome:"known", calls:3},{service:"maps", outcome:"known", calls:1},{service:"speech", outcome:"known", calls:7},{service:"speech", outcome:"unknown", calls:3}])
+      assert.deepEqual(rows.rows, [{service:"inference", outcome:"known", calls:3},{service:"maps", outcome:"known", calls:1},{service:"speech", outcome:"known", calls:9},{service:"speech", outcome:"unknown", calls:3}])
       const repeats = await database.db.query<{ charged: number; sponsored: number }>(
         "SELECT charged::integer, sponsored_cost::integer AS sponsored FROM usage_records WHERE service = 'speech' AND sponsored_cost IS NOT NULL"
       )
@@ -795,6 +810,14 @@ module cachedJourney {
       const sponsoredChat = await targetCall(target.access, "chat/completions", question)
       assert.equal(sponsoredChat.status, 200, await sponsoredChat.clone().text())
       assert.match(await sponsoredChat.text(), /data: \[DONE\]/)
+      const approvedKey = ledger.grantsPrefix + ":credential:session:" + tokenDigest(target.access)
+      const { checkedAt: approvedAt } = grantObservation(await ledger.command(["GET", approvedKey]))
+      const approvedExpiredId = "00000000-0000-0000-0000-000000000098"
+      const attempts = llm.bodies.length
+      await expiresDuring(holdMarked, () => call("chat/completions", {
+        ...json(question), headers: { authorization: "Bearer " + target.access, "content-type": "application/json", "idempotency-key": approvedExpiredId }
+      }), approvedAt)
+      assert.equal(llm.bodies.length, attempts)
       const spoken = await targetCall(target.access, "voice/tts", { text: "Good afternoon" })
       assert.equal(spoken.status, 200, await spoken.clone().text())
       assert.deepEqual(new Uint8Array(await spoken.arrayBuffer()), synthesizedAudio)
@@ -823,8 +846,13 @@ module cachedJourney {
       } finally { socket.close() }
       await vi.waitFor(async () => {
         await drain()
-        await grace.scheduled({ scheduledTime: Date.now() }, env)
-        const receipts = await database.db.query("SELECT service, sponsored_cost > 0 AS deployment_paid, charged = 0 AND from_allowance = 0 AND from_credits = 0 AND uncollected = 0 AS account_free FROM usage_records WHERE user_id=$1 ORDER BY service", [targetId])
+        await sweepAt(Math.max(Date.now(), approvedAt + 60_000))
+        const expiredKey = "%" + approvedExpiredId + "%"
+        const expired = await database.db.query(
+          "SELECT charged::integer, COALESCE(sponsored_cost, 0)::integer AS sponsored, outcome FROM usage_records WHERE user_id=$1 AND hold_key LIKE $2", [targetId, expiredKey]
+        )
+        assert.deepEqual(expired.rows, [{ charged: 0, sponsored: 0, outcome: "known" }])
+        const receipts = await database.db.query("SELECT service, sponsored_cost > 0 AS deployment_paid, charged = 0 AND from_allowance = 0 AND from_credits = 0 AND uncollected = 0 AS account_free FROM usage_records WHERE user_id=$1 AND hold_key NOT LIKE $2 ORDER BY service", [targetId, expiredKey])
         assert.deepEqual(receipts.rows, ["inference", "speech", "speech", "speech", "speech"].map((service) => ({ service, deployment_paid: true, account_free: true })))
         const usage = await database.db.query("SELECT used_ms FROM speech_usage_days WHERE user_id=$1 AND usage_day=$2", [targetId, utcDayStart(Date.now())])
         assert.equal(Number(usage.rows[0]?.used_ms), realtimeSpeechPerDay + windowLength)

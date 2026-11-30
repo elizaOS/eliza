@@ -442,17 +442,20 @@ pure def sometimesSocketClaimed(s: Session): bool = s.phase == Starting
 
 ### Window funding, daily use and the admitted window commit together
 
-The service locks the organization before the session, reads the current
-clock and daily usage, and reserves both speech directions in that same
-transaction. It writes the consecutive window, session state and daily
-usage before committing. This also serializes the first daily window when
+On a database-backed deployment, the service locks the organization before
+the session, reads the current clock and daily usage, and reserves both
+speech directions in that same transaction. It writes the consecutive
+window, session state and daily usage before committing. This also serializes the first daily window when
 no usage row exists. An unsettled, current window can be retried while the
 session is active and before its deadline without reserving or counting it
 again. An expired or settled window cannot be reopened. A failed admission
 rolls back its own funding; it never releases another attempt's holds.
 Window 1's admission and the dispatch of its holds commit in one
-transaction, before either provider link opens; a renewed window is admitted
-ahead and dispatched when it begins to serve.
+transaction before either provider link opens. The relay admits a renewed
+window ahead and dispatches it when it begins to serve. Deployments with
+durable cache reservations commit the equivalent records in the cache.
+Deployments using read-only admission read funding and daily use once,
+then queue the window outcome after delivery under the [read-only admission rule](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time).
 
 The first window ends at the session's deadline. A later window ends one
 window after the moment it is admitted, never past the credential, so a
