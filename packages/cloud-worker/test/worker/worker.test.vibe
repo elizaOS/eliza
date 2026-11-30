@@ -287,12 +287,11 @@ module cachedJourney {
       await expiresDuring((args, result) => args[0] === "EVAL" && result === "organization-day", decide)
       assert.deepEqual([llm.bodies.length, speech.synthesized.length, speech.transcribed.length, clefModels.length], [2, 2, 1, 1])
       await drain()
-      const sweepClock = vi.spyOn(Date, "now").mockReturnValue(checkedAt + 60_000)
-      try {
-        await cachedGraceCloudWorker().scheduled({ scheduledTime: Date.now() }, env)
-      } finally {
-        sweepClock.mockRestore()
+      const sweepAt = async (now: number) => {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now)
+        try { await grace.scheduled({ scheduledTime: now }, env) } finally { clock.mockRestore() }
       }
+      await sweepAt(checkedAt + 60_000)
       const refusedHolds = await database.db.query(
         "SELECT service, charged::integer, outcome FROM usage_records WHERE hold_key LIKE $1 OR hold_key LIKE $2 ORDER BY service",
         ["%" + expiringChatId + "%", "%expired-synthesis%"]
@@ -449,7 +448,7 @@ module cachedJourney {
       } finally { socket.close() }
       await vi.waitFor(async () => {
         await drain()
-        await grace.scheduled({ scheduledTime: Date.now() }, env)
+        await sweepAt(Math.max(Date.now(), approvedAt + 60_000))
         const expiredKey = "%" + approvedExpiredId + "%"
         const expired = await database.db.query(
           "SELECT charged::integer, COALESCE(sponsored_cost, 0)::integer AS sponsored, outcome FROM usage_records WHERE user_id=$1 AND hold_key LIKE $2", [targetId, expiredKey]
