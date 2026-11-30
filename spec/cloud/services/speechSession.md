@@ -205,8 +205,8 @@ admitted after the hello; its
 refusal ends the session before audio. Later windows renew 10 s or less
 before the deadline, only for a hello with `extend` and at most 10 in all;
 a renewed window ends one window after it is renewed, never past the
-credential; the relay then sends `extended`. Each admission counts a full window against the day and checks both
-full-window quotes even when its credential ends the window early. Alpha and
+credential; the relay then sends `extended`. Each admission checks both full-window quotes. A recorded window counts
+in full even when its credential ends the window early. Alpha and
 Grace read day usage, funding and socket status together, then record the
 window after it ends. A deployment with durable reservations holds both quotes at admission. A refused renewal keeps the session to
 its old deadline.

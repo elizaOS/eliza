@@ -300,8 +300,8 @@ deployment from a Worker").
 
 The Cloud binds consent to the signed-in account and its current credential,
 and consumes the consent once to admit a bounded speech window. An approved
-complimentary account can exceed the daily speech cap. Each window still
-counts toward the day and has two funded provider receipts. Signing out or
+complimentary account can exceed the daily speech cap. A recorded window
+counts toward the day and records the cost of both provider directions. Signing out or
 revoking that device credential prevents an unopened window from starting. Provider connections open only after the
 relay consumes the window credential. A session reaches its deadline,
 closes on request, and cannot open again.
