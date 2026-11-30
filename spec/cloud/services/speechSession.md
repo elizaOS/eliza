@@ -9,14 +9,16 @@ the last receipt of its last window. The wire on its one socket is
 
 The routes are `POST /api/v1/voice/speech/consent`, `POST
 /api/v1/voice/speech/session`, `GET /api/v1/voice/speech/ws?sessionId=`
-and `POST /api/v1/voice/speech/session/:id/revoke`. JSON, the token, its
-digest, the socket, the provider calls and the receipts stay in the cloud. On the deployed Worker each operation uses
-the shared admission cache. Consent belongs to the credential digest. Its
-consumption and session creation commit together. Realtime capture starts
-only after both prepaid direction tickets and the daily allowance have been
-claimed in one atomic operation. A background account check updates the cache,
-and background reconciliation records each ticket's final receipt. The relay
-checks revocation while the socket is live.
+and `POST /api/v1/voice/speech/session/:id/revoke`. JSON, the token, its digest,
+the socket, the provider calls and the receipts stay in the cloud. On the deployed
+Worker, consent belongs to the credential digest. Its consumption, the prepaid
+pair and session creation commit together. The socket upgrade redeems that grant
+once. The paid provider opens after one read-only cache lookup. Audio frames and
+utterances use the admitted socket in memory. Realtime capture starts only after
+both prepaid direction tickets and the daily allowance have been claimed in one
+atomic operation. A background account check updates the cache, and background
+reconciliation records each ticket's final receipt. The relay checks revocation
+while the socket is live.
 
 The Worker measures each atomic bootstrap in a single phase,
 `speech_cache_consent` or `speech_cache_mint`. The SQL server measures its

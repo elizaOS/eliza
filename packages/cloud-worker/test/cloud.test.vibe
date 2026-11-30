@@ -1635,7 +1635,23 @@ effect function closedPhase(cloud: TestCloud, sessionId: string) {
 
 describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
   it.live('Use prepaid realtime speech with the request database disconnected (spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts")', () => scoped(effect {
-    const gateway = try acquireRelease(tryPromise(() => serveAdmissionCache()), (running) => promise(() => running.close()))
+    const releaseWrites = try Deferred.make<void>()
+    const controlBlocked = try Deferred.make<void>()
+    const cacheReads: string[] = []
+    let stage = "control"
+    const operation = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ op: Schema.String })))
+    const duringAudio = (args: readonly (string | number)[]) => {
+      if (stage === "control") return
+      const input = operation(args[4])
+      if (Option.isSome(input) && input.value.op === "consent") return runPromise(effect {
+        try Deferred.succeed(controlBlocked, undefined)
+        try Deferred.await(releaseWrites)
+      })
+      if (Option.isSome(input) && input.value.op === "watch") return runPromise(Deferred.await(releaseWrites))
+      cacheReads.push(stage+":"+String(args[0]))
+      if (args[0] !== "EVAL_RO") return runPromise(Deferred.await(releaseWrites))
+    }
+    const gateway = try acquireRelease(tryPromise(() => serveAdmissionCache(duringAudio)), (running) => promise(() => running.close()))
     const cache = { origin: gateway.origin, token: gateway.token, namespace: "{admission:speech-journey}:" }
     const speech = try sync(() => speechFake())
     const cloud = try testCloud({ mount: (fakes) => speech.install(fakes) })
@@ -1655,8 +1671,8 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const route = "/api/v1/voice/speech"
     const refusedDatabase: Store.Shape = { location: { kind: "connected-pg" },
       transaction: () => Effect.die("the realtime request entered the database") }
-    const routes = cachedSpeechRoutes(cache, warm, reconcile)
-    const paid = { prices: [], claim: () => Effect.die("realtime speech used batch admission") }
+    const routes = cachedSpeechRoutes(cache, warm, reconcile, (work) => { background.push(work) })
+    const paid = { prices: [], inspect: () => Effect.die("realtime speech used batch admission") }
     const url = try serveOnStore({ ...cloud, store: refusedDatabase }, routes, undefined, paid)
     const post = (path: string, json: object) => promise(() => callCloud(url, route + path, { method: "POST", json, headers: caller.headers }))
     const first = try post("/consent", {})
@@ -1667,14 +1683,23 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const lease = try Schema.decodeUnknownEffect(Schema.Struct({ token: Schema.String, sessionId: Schema.String }))(minted.body)
     const again = try post("/session", nonce)
     const socket = try acquireRelease(promise(() => openRelay(url, lease.sessionId)), (relay) => sync(() => relay.close()))
+    try promise(flush)
+    try addFinalizer(() => Deferred.succeed(releaseWrites, undefined))
+    stage = "hello"
+    const waitingConsent = try forkChild(post("/consent", {}))
+    try Deferred.await(controlBlocked)
     try sync(() => socket.send({ t: "hello", token: lease.token, errorReasons: true, extend: true }))
     const opened = try promise(() => socket.until((frame) => frame.kind === "text" && frame.frame.t === "ready"))
+    stage = "audio"
     try sync(() => socket.send(new Uint8Array(3200)))
     const heard = try promise(() => socket.until((frame) => frame.kind === "text" && (frame.frame.event as { type?: string } | undefined)?.type === "end-of-turn"))
     try sync(() => socket.send({ t: "prepare", id: "greeting" }))
     try sync(() => socket.send({ t: "tts", id: "greeting", text: "Welcome back.", flush: true }))
     try sync(() => socket.send({ t: "finish", id: "greeting" }))
     const rendered = try promise(() => socket.until((frame) => frame.kind === "text" && frame.frame.t === "complete"))
+    stage = "control"
+    try Deferred.succeed(releaseWrites, undefined)
+    const resumedControl = try Fiber.join(waitingConsent)
     const revoked = try post("/session/" + lease.sessionId + "/revoke", {})
     const ended = try promise(() => socket.until((frame) => frame.kind === "close"))
     const settled = [try Queue.take(receipts), try Queue.take(receipts)]
@@ -1682,13 +1707,13 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const usage = try sql(cloud, "SELECT used_ms FROM speech_usage_days WHERE user_id=$1", [caller.userId])
     const charged = try sql(cloud, "SELECT service FROM cached_service_tickets WHERE organization_id=$1 AND reconciled_at IS NOT NULL ORDER BY service", [caller.organizationId])
     try check(() => assert.deepStrictEqual({
-      warm: [first.status, first.headers["x-eliza-admission"]], admitted: [consent.status, minted.status],
+      cacheReads, resumedControl: resumedControl.status, warm: [first.status, first.headers["x-eliza-admission"]], admitted: [consent.status, minted.status],
       retry: again.status, ready: opened.some((frame) => frame.kind === "text" && frame.frame.t === "ready"),
       heard: heard.some((frame) => frame.kind === "text" && (frame.frame.event as { transcript?: string } | undefined)?.transcript === spokenTranscript),
       receipts: new Set(settled).size, usage: usage.map((row) => Number(row.used_ms)), services: charged.map((row) => row.service),
       audio: rendered.some((frame) => frame.kind === "binary"), revoked: revoked.status,
       closed: ended.some((frame) => frame.kind === "close")
-    }, { warm: [503,"warming"], admitted: [200,200], retry: 403, ready: true, heard: true, receipts: 2, usage: [60000], services: ["stt","tts"], audio: true, revoked: 200, closed: true }))
+    }, { cacheReads: ["hello:EVAL_RO"], resumedControl: 200, warm: [503,"warming"], admitted: [200,200], retry: 403, ready: true, heard: true, receipts: 2, usage: [60000], services: ["stt","tts"], audio: true, revoked: 200, closed: true }))
   }), 240_000)
   it.effect("Consent, mint and open one socket, hear connected before turns, speak, renew while each ended window settles at its use, and end on refused funding; a spent allowance refuses the mint (spec/cloud/services/speechRelay.md, \"Story: Start speech only from a consent I gave\"; spec/cloud/services/speechRelay.md, \"Story: Speak the relay protocol on one socket\"; spec/cloud/services/speechRelay.md, \"Story: Keep a live session funded and close it with receipts\"; spec/cloud/services/speechRelay.md, \"Each admitted window settles once, and a retiring session closes only after all its receipts\")", () => scoped(effect {
     const { speech, cloud } = try relayCloud()

@@ -6,6 +6,9 @@ module node {
   import { CLEF_DECISIONS_PATH, type ClefDecisionRequest } from "@elizaos/cloud"
   import { openBackupDatabase } from "./support/password-backup.ts"
   import { clefWorker } from "./support/clef.ts"
+  import { graceCloudWorker } from "../src/worker.vibe"
+  import { serveAdmissionCache } from "./support/admission-cache.ts"
+  import { isolatedDatabaseProbe } from "./support/database.ts"
   import { initial as noSubscription } from "../gen/cloud__billing__subscriptions.ts"
 
   export async function decideUnderEachFunding() {
@@ -57,8 +60,65 @@ module node {
       }
     } finally { await fixture.close() }
   }
+
+  export async function decideWithCachedAccess() {
+    const fixture = await openBackupDatabase()
+    const probe = await isolatedDatabaseProbe()
+    const commands: string[] = []
+    const gateway = await serveAdmissionCache((command) => { commands.push(String(command[0])) })
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const pending: Promise<unknown>[] = []
+    const execution = { waitUntil(work: Promise<unknown>) { pending.push(work) } }
+    const drain = () => Promise.all(pending.splice(0))
+    const atProvider: { model: string; commands: string[]; connections: number }[] = []
+    try {
+      async function run(id: string, input: Record<string, unknown>, options: { returnRawResponse: true; signal: AbortSignal }): Promise<Response>
+      async function run(id: string, input: unknown): Promise<unknown>
+      async function run(model: string, _input: unknown, options?: unknown): Promise<unknown> {
+        if (options) return Response.json({ error: "unexpected inference request" }, { status: 500 })
+        atProvider.push({ model, commands: [...commands], connections: probe.connections })
+        entered.resolve()
+        await release.promise
+        return { model: "clef-flash", answers: { target: { type: "choice", choice: "hours", confidence: .9, probabilities: { hours: .9, none: .1 } } } }
+      }
+      const { owner, web, api, env } = await clefWorker(fixture, "c".repeat(64), "cached-quota@example.test", { run })
+      const worker = graceCloudWorker()
+      const headers = { origin: web, cookie: "__Host-eliza-session=" + owner.access, "content-type": "application/json" }
+      const body: ClefDecisionRequest = { kind: "choice", goal: "Find opening hours", candidates: [{ id: "hours", label: "Opening hours" }] }
+      const decide = (database: string, account: string) => worker.fetch(new Request(api + CLEF_DECISIONS_PATH, {
+        method: "POST", headers: { ...headers, "x-eliza-account": account }, body: JSON.stringify(body),
+      }), { ...env, DATABASE_URL: database, INFERENCE_CACHE_REST_URL: gateway.origin, INFERENCE_CACHE_REST_TOKEN: gateway.token }, execution)
+      const cold = await decide(fixture.databaseUrl, owner.account.id)
+      await drain()
+      const wrong = await decide(fixture.databaseUrl, "other-account")
+      await drain()
+      commands.length = 0
+      const deferred = decide(probe.url, owner.account.id)
+      await Promise.race([entered.promise, deferred.then((answer) => { throw new Error("Clef never reached provider: " + answer.status) })])
+      const duringProvider = { commands: [...commands], connections: probe.connections }
+      release.resolve()
+      const answer = await deferred
+      const result: unknown = await answer.json()
+      await drain()
+      return { cold: [cold.status, cold.headers.get("x-eliza-admission")], wrong: wrong.status, answer: [answer.status, typeof result === "object" && result !== null && "choice" in result ? result.choice : undefined], atProvider, duringProvider, backgroundConnected: probe.connections > 0 }
+    } finally {
+      release.resolve()
+      await drain()
+      await Promise.all([fixture.close(), probe.close(), gateway.close()])
+    }
+  }
 }
-import { decideUnderEachFunding } from node
+import { decideUnderEachFunding, decideWithCachedAccess } from node
+
+it.live('Grace answers a bounded decision using one cache read while the accounting database is offline (spec/cloud/index.md, "A dispatch uses the current account and its available quota slots")', () => effect {
+  const result = try tryPromise(() => decideWithCachedAccess())
+  try check(() => assert.deepStrictEqual(result, {
+    cold: [503, "warming"], wrong: 403, answer: [200, "hours"],
+    atProvider: [{ model: "@cf/cloudflare/clef-flash", commands: ["GET"], connections: 0 }],
+    duringProvider: { commands: ["GET"], connections: 0 }, backgroundConnected: true,
+  }))
+}, 30_000)
 
 it.live('A funded or subscribed organization gets more Clef decisions, and only a subscription continues past the day (spec/cloud/index.md, "Story: Ask for a bounded decision about a browser page")', () => effect {
   const result = try tryPromise(() => decideUnderEachFunding())

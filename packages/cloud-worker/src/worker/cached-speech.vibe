@@ -2,11 +2,11 @@
 import { realtimeSpeechResetsAt } from "../../gen/cloud__billing__plans.effect.vibe"
 import { refused } from "../http/refusal.vibe"
 import { inferenceCredential, type InferenceCredential } from "../http/request-auth.vibe"
-import { json, jsonBody, type Route, type RouteContext } from "../http/routes.vibe"
+import { json, jsonBody, type CloudContext, type Route, type RouteContext } from "../http/routes.vibe"
 import { speechSocketRoutes, type RelaySession, type SessionEnd, type WindowAdmission } from "../services/speech-relay.vibe"
 import { quoteOf, settlementFor, socketUrl, speechRates, timedCachedBootstrap } from "../services/speech-session.vibe"
 import { newId, secretText, tokenDigest } from "../shared/sealing.vibe"
-import { cachedSpeechStep, type CachedSpeechOperation } from "./cached-speech-store.vibe"
+import { cachedSpeechStep, observeCachedSpeech, type CachedSpeechOperation } from "./cached-speech-store.vibe"
 import { warming, type Warm, type Reconcile } from "./paid-request.vibe"
 import type { AdmissionCache } from "./redis-admission.vibe"
 
@@ -28,7 +28,7 @@ function warmCredential(reply: readonly string[], current: InferenceCredential |
   return (kind === "device" || kind === "session") && digest !== undefined && /^[a-f0-9]{64}$/.test(digest) ? { kind, digest } satisfies InferenceCredential : undefined
 }
 
-export function cachedSpeechRoutes(cache: AdmissionCache, warm: Warm, reconcile: Reconcile): ReadonlyArray<Route> {
+export function cachedSpeechRoutes(cache: AdmissionCache, warm: Warm, reconcile: Reconcile, keepAlive: (work: Promise<unknown>) => void): ReadonlyArray<Route> {
   effect function step(input: CachedSpeechOperation, credential?: InferenceCredential) {
     const rates = try speechRates()
     const stt = quoteOf("Transcribe", rates)
@@ -63,35 +63,70 @@ export function cachedSpeechRoutes(cache: AdmissionCache, warm: Warm, reconcile:
       default: throw refused("ServiceUnavailable")
     }
   }
+  const firstWindow = new Map<string, Deferred.Deferred<number>>()
+  effect function background<E>(work: void!E!CloudContext): void!!CloudContext {
+    const context = try Effect.context<CloudContext>()
+    try sync(() => keepAlive(runPromise(Effect.provideContext(Effect.catch(work, () => logWarning("a speech receipt will be retried")), context))))
+  }
   const session: RelaySession = {
     openSocket: (id) => effect {
       const reply = try step({ op: "open", id })
       if (reply[0] !== "ok") throw refused("SessionClosed")
+      firstWindow.set(id, try Deferred.make<number>())
     },
     tokenMatches: (id, token) => effect {
-      const reply = try step({ op: "hello", id, proof: tokenDigest(token) })
-      return reply[0] === "ok"
+      const grant = firstWindow.get(id)
+      if (grant === undefined) return false
+      const reply = try observeCachedSpeech(cache, id, { op: "hello", proof: tokenDigest(token) })
+      if (reply[0] !== "ok") return false
+      try Deferred.succeed(grant, Number(reply[1]))
+      return true
     },
     admitWindow: (id, window) => effect {
+      if (window === 1) {
+        const grant = firstWindow.get(id)
+        if (grant === undefined) throw refused("SessionClosed")
+        return { kind: "admitted", expiresAt: try Deferred.await(grant) } satisfies WindowAdmission
+      }
       const reply = try step({ op: "window", id, window })
       if (reply[0] === "admitted") return { kind: "admitted", expiresAt: Number(reply[1]) } satisfies WindowAdmission
       if (reply[0] === "credits" || reply[0] === "allowance") return { kind: "short", shortfall: reply[0] === "credits" ? "CreditsShort" : "AllowanceShort" } satisfies WindowAdmission
       throw refused(reply[0] === "closed" ? "SessionClosed" : "ServiceUnavailable")
     },
-    dispatchWindow: (id, window) => Effect.asVoid(checked({ op: "dispatch", id, window })),
-    settleWindow: (id, window, usage) => effect {
+    dispatchWindow: () => Effect.void,
+    settleWindow: (id, window, usage) => background(effect {
       const rates = try speechRates()
       const keys = try checked({ op: "settle", id, window,
-        sttReceipt: JSON.stringify(settlementFor("Transcribe", true, usage, rates)),
-        ttsReceipt: JSON.stringify(settlementFor("Synthesize", true, usage, rates)) })
+        sttReceipt: JSON.stringify(settlementFor("Transcribe", usage.dispatched, usage, rates)),
+        ttsReceipt: JSON.stringify(settlementFor("Synthesize", usage.dispatched, usage, rates)) })
       for (const key of keys.slice(1)) reconcile(key)
+    }),
+    retire: (id) => effect {
+      const grant = firstWindow.get(id)
+      firstWindow.delete(id)
+      const admitted = grant !== undefined && (try Deferred.isDone(grant))
+      try background(effect {
+        const keys = try checked({ op: "retire", id, releaseFirst: !admitted })
+        if (keys[0] === "settled") for (const key of keys.slice(1)) reconcile(key)
+      })
     },
-    retire: (id) => Effect.asVoid(checked({ op: "retire", id })),
     ended: (id) => effect {
+      const grant = firstWindow.get(id)
+      if (grant === undefined) return "SessionOver"
+      try Deferred.await(grant)
       while (true) {
         try Effect.sleep("5 seconds")
-        const state = step({ op: "watch", id }) catch () => ["closed"]
+        const state = observeCachedSpeech(cache, id, { op: "watch" }) catch () => undefined
+        if (state === undefined) continue
         if (state[0] !== "ok") return (state[0] === "denied" || state[0] === "expired" ? "CredentialRefused" : "SessionOver") satisfies SessionEnd
+        const refresh = warmCredential(state, undefined)
+        if (refresh) {
+          const rates = speechRates() catch () => undefined
+          if (rates) {
+            warm("stt", quoteOf("Transcribe", rates), refresh)
+            warm("tts", quoteOf("Synthesize", rates), refresh)
+          }
+        }
       }
     }
   }

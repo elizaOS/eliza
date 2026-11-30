@@ -1,0 +1,78 @@
+// spec/cloud/index.md, "Story: Ask for a bounded decision about a browser page"
+import { FetchHttpClient } from "effect/http"
+import { SecureRandom } from "effect/crypto"
+import { ClefAdmission, clefQuota, serveClef, type ClefEnv } from "../clef-worker.vibe"
+import { authenticateDigest, inferenceCredential, type InferenceCredential } from "../http/request-auth.vibe"
+import { Refused } from "../http/refusal.vibe"
+import { accessCookie, readCookie } from "../identity-store.vibe"
+import { browserNativeRegistration, type NativeRegistryEnv } from "../native-registry.vibe"
+import { tokenDigest } from "../shared/sealing.vibe"
+import { Store } from "../store/connection.vibe"
+import { closeCloudDatabase, clientStore, openCloudDatabase, type WorkerDatabase } from "../worker-store.vibe"
+import { WorkerResponse } from "../worker-platform.ts"
+import { configuredCache, type CacheBindings, type AfterResponse } from "./paid-request.vibe"
+import { admissionCommands, cacheCommand, type AdmissionCache } from "./redis-admission.vibe"
+
+type Bindings = WorkerDatabase & NativeRegistryEnv & CacheBindings & ClefEnv
+schema DecisionSnapshot { account: string; validUntil: number; checkedAt: number; admission: ClefAdmission }
+const snapshot = Schema.NullOr(Schema.fromJsonString(DecisionSnapshot))
+const publish = `
+local prior = redis.call('GET',KEYS[1])
+if prior and cjson.decode(prior).checkedAt > tonumber(ARGV[2]) then return 0 end
+redis.call('SET',KEYS[1],ARGV[1],'PXAT',ARGV[3])
+return 1
+`
+
+effect function refresh(env: Bindings, cache: AdmissionCache, credential: InferenceCredential, expected?: string) {
+  const checkedAt = try Clock.currentTimeMillis
+  const db = try acquireRelease(tryPromise(() => openCloudDatabase(env, "safe")), (client) => promise(() => closeCloudDatabase(client)))
+  const signed = authenticateDigest(credential).pipe(Effect.provide(Layer.effect(Store, clientStore(db)))) catch effect (failure) => {
+    if (failure instanceof Refused && failure.refusal.code === "AuthenticationRequired") return undefined
+    throw failure
+  }
+  let account = signed?.userId ?? ""
+  if (signed?.kind === "deviceKey") {
+    const registration = browserNativeRegistration(env)
+    const binding = registration && (try tryPromise(() => db.query("SELECT 1 FROM device_grants WHERE key=$1 AND client_id=$2", [signed.grantKey, registration.clientId])))
+    if (!binding?.rowCount) account = ""
+  }
+  const expiry = signed?.kind === "deviceKey" ? signed.expiresAt : signed?.accessExpiresAt
+  const validUntil = Math.min(checkedAt + 30000, expiry ?? checkedAt + 5000)
+  if (expected && expected === account) try clefQuota(db, account, true)
+  const admission = account === "" ? "inactive" : try clefQuota(db, account, false)
+  const current = { account, validUntil, checkedAt, admission } satisfies typeof DecisionSnapshot.Type
+  try cacheCommand(cache, ["EVAL", publish, 1, cache.namespace + "clef:" + credential.digest, JSON.stringify(current), checkedAt, validUntil], Schema.Int)
+}
+
+export function warmClefEntry(env: Bindings, cache: AdmissionCache, credential: InferenceCredential) {
+  return Effect.runPromise(Effect.provide(Effect.scoped(refresh(env, cache, credential)), Layer.merge(FetchHttpClient.layer, SecureRandom.layerWebCrypto))
+    .pipe(Effect.catchCause(() => logWarning("decision account refresh will retry"))))
+}
+
+export async function cachedClef(request: Request, env: Bindings, afterResponse?: AfterResponse): Promise<Response> {
+  const authorization = request.headers.get("authorization")
+  const credential = inferenceCredential(authorization ?? `Bearer ${readCookie(request, accessCookie) ?? ""}`)
+  if (!credential || (authorization !== null && credential.kind !== "device")) return WorkerResponse.json({ error: "authentication_required" }, { status: 401 })
+  const cache = configuredCache(env)
+  if (!cache || !afterResponse) return WorkerResponse.json({ error: "service_unavailable" }, { status: 503 })
+  const current = await Effect.runPromise(Effect.provide(cacheCommand(cache, ["GET",cache.namespace + "clef:" + credential.digest],snapshot), FetchHttpClient.layer))
+  const fresh = current !== null && current.validUntil > Date.now()
+  let used: string | undefined
+  const response = !fresh ? WorkerResponse.json({ error: "service_unavailable" }, { status: 503, headers: { "retry-after": "1", "x-eliza-admission": "warming" } }) :
+    current.account === "" ? WorkerResponse.json({ error: "authentication_required" }, { status: 401 }) :
+    await serveClef(request, env, current.account, async () => {
+      if (current.admission === "organization-day" || current.admission === "subscription-minute") used = current.account
+      return current.admission
+    })
+  const work = effect {
+    try Effect.yieldNow
+    if (used === undefined) {
+      const source = tokenDigest(request.headers.get("cf-connecting-ip") ?? "absent")
+      const allow = try admissionCommands.refresh(cache, "clef:" + credential.digest, source, "clef", fresh ? "active" : "miss")
+      if (allow !== "warm") return
+    }
+    try scoped(refresh(env, cache, credential, used))
+  }
+  afterResponse(() => Effect.runPromise(Effect.provide(work, Layer.merge(FetchHttpClient.layer, SecureRandom.layerWebCrypto)).pipe(Effect.catchCause(() => logWarning("decision account refresh will retry")))))
+  return response
+}

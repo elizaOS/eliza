@@ -220,7 +220,7 @@ function corsFor(request: Request, env: LegacyBindings, path: string) {
   return { origin, cors, foreign: origin !== null && origin !== env.WEB_ORIGIN && origin !== env.PUBLIC_API_ORIGIN }
 }
 
-export async function workerOnlyRequest<E extends LegacyBindings>(request: Request, env: E, ports: WorkerPorts<E>, google?: { access: GraceGoogleAccess; enabled: boolean }): Promise<Response> {
+export async function workerOnlyRequest<E extends LegacyBindings>(request: Request, env: E, ports: WorkerPorts<E>, google?: { access: GraceGoogleAccess; enabled: boolean }, cachedDecision?: (request: Request) => Promise<Response>): Promise<Response> {
   const { origin: destination, pathname: path } = new URL(request.url)
   const route = workerOnlyRoutes<E>().find((each) => each.owns(path, ports))
   const { origin, cors, foreign } = corsFor(request, env, path)
@@ -234,7 +234,7 @@ export async function workerOnlyRequest<E extends LegacyBindings>(request: Reque
   const serve = google === undefined ? route?.serve : (request: Request, env: E, db: Client, ports: WorkerPorts<E>) => graceGoogleRequest(request, env, db, ports, google.access)
   if (serve === undefined) return WorkerResponse.json({ error: "route_not_found" }, { status: 404, headers: cors })
   try {
-    const result = await withCloudDatabase(env, (db) => serve(request, env, db, ports))
+    const result = cachedDecision && path === CLEF_DECISIONS_PATH ? await cachedDecision(request) : await withCloudDatabase(env, (db) => serve(request, env, db, ports))
     const headers = new WorkerHeaders(result.headers)
     for (const [key, value] of cors) headers.set(key, value)
     return new WorkerResponse(result.body, { status: result.status, headers })
