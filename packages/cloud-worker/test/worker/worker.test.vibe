@@ -125,7 +125,7 @@ module cachedJourney {
   import { SecureRandom } from "effect/crypto"
   import { addCredits } from "../../src/billing/funds.vibe"
   import { signInWithProof } from "../../src/identity-store.vibe"
-  import { cachedCloudWorker, cachedGraceCloudWorker, cloudWorker, graceCloudWorker, type CloudBindings } from "../../src/index.vibe"
+  import { cachedCloudWorker, cachedGraceCloudWorker, cachedGraceReadOnlyCloudWorker, cloudWorker, graceCloudWorker, readOnlyCloudWorker, type CloudBindings } from "../../src/index.vibe"
   import { inferenceDrainKey } from "../../src/services/inference-cache.vibe"
   import { computeRuntime } from "../../src/worker/canonical.vibe"
   import { storeLayer } from "../../src/store/store.vibe"
@@ -139,7 +139,7 @@ module cachedJourney {
   import { workerBindings } from "../support/worker.ts"
   import assert from "node:assert/strict"
 
-  export async function useCachedServices() {
+  export async function useCachedServices(readOnly: boolean) {
     const resources = new AsyncDisposableStack()
     const work = new Set<Promise<unknown>>()
     const lifetime = { waitUntil(task: Promise<unknown>) { work.add(task) } }
@@ -151,7 +151,8 @@ module cachedJourney {
       }
     }
     try {
-      const cache = await serveInferenceCache()
+      let beforeCommand: ((name: string) => void | Promise<void>) | undefined
+      const cache = await serveInferenceCache((name) => beforeCommand?.(name))
       resources.defer(() => cache.close())
       let nextProviderReply: ((reply: FakeAnswer) => FakeAnswer) | undefined
       const network = await startFakeServer((reply) => nextProviderReply?.(reply) ?? reply)
@@ -174,8 +175,8 @@ module cachedJourney {
       await Effect.runPromise(addCredits({ organizationId: org, amount: 2_000_000, requestKey: "cached-worker-fixture" }).pipe(Effect.provide(storeLayer({kind:"pg", url:database.databaseUrl}))))
       const api = "https://api.example.test"
       const web = "https://app.example.test"
-      const worker = cachedCloudWorker()
-      const grace = cachedGraceCloudWorker()
+      const worker = readOnly ? readOnlyCloudWorker() : cachedCloudWorker()
+      const grace = readOnly ? cachedGraceReadOnlyCloudWorker() : cachedGraceCloudWorker()
       const env = {
         ...workerBindings({api, web, digest, fakeUrl: network.url}), DATABASE_URL: database.databaseUrl,
         INFERENCE_CACHE_URL: cache.url, INFERENCE_CACHE_TOKEN: cache.token,
@@ -249,6 +250,94 @@ module cachedJourney {
           if (next.done) return text + decoder.decode()
           text += decoder.decode(next.value, { stream: true })
         }
+      }
+      if (readOnly) {
+        const calls = () => llm.bodies.length + speech.synthesized.length + speech.transcribed.length + clefModels.length
+        const withBlockedWrites = async (expectedReads: number, expectedCalls: number, run: () => Promise<void>) => {
+          const gate = Promise.withResolvers<void>()
+          const before = calls()
+          const early: string[] = []
+          let reads = 0
+          beforeCommand = (name) => {
+            if (name === "EVAL_RO" || name === "GET") { reads++; return }
+            if (expectedCalls && calls() === before) early.push(name)
+            return gate.promise
+          }
+          try {
+            await run()
+            assert.deepEqual([reads, early, calls() - before], [expectedReads, [], expectedCalls])
+          } finally {
+            beforeCommand = undefined
+            gate.resolve()
+            await drain()
+          }
+        }
+        const prompt = { model: "test-chat", messages: [{ role: "user", content: "Speak now" }] }
+        await withBlockedWrites(1, 1, () => withHeldProvider("chat/completions", json({ ...prompt, stream: true }), undefined, async (first, reader, release) => {
+          assert.match(new TextDecoder().decode(first), /data: /)
+          release()
+          assert.match(await remainingText(reader), /data: \[DONE\]\s*$/)
+        }))
+        const keyed = { ...json(prompt), headers: { ...bearer, "content-type": "application/json", "idempotency-key": crypto.randomUUID() } }
+        await withBlockedWrites(2, 2, async () => {
+          const replies = await Promise.all([call("chat/completions", keyed), call("chat/completions", keyed)])
+          for (const response of replies) {
+            assert.equal(response.status, 200)
+            assert.match(await response.text(), /"choices"/)
+          }
+        })
+        await withBlockedWrites(1, 0, async () => {
+          const replay = await call("chat/completions", keyed)
+          assert.equal(replay.status, 409)
+          assert.match(await replay.text(), /already_dispatched/)
+        })
+        const raw = [synthesizedAudio.subarray(0, 2), synthesizedAudio.subarray(2)]
+        const utterance = (text: string) => ({ ...json({ text }), headers: { ...bearer, "content-type": "application/json", "idempotency-key": "read-aloud" } })
+        await withBlockedWrites(1, 1, () => withHeldProvider("voice/tts", utterance("Read this aloud"), raw, async (first, reader, release) => {
+          assert.deepEqual(first, raw[0])
+          release()
+          assert.deepEqual((await reader.read()).value, raw[1])
+          assert.equal((await reader.read()).done, true)
+        }))
+        await withBlockedWrites(1, 1, async () => {
+          const spokenAgain = await call("voice/tts", utterance("Read this aloud"))
+          assert.deepEqual(new Uint8Array(await spokenAgain.arrayBuffer()), synthesizedAudio)
+        })
+        speech.script({ kind: "refuse", status: 422 })
+        await withBlockedWrites(1, 1, async () => {
+          const refused = await call("voice/tts", utterance("Refused words"))
+          assert.equal(refused.status, 502)
+          assert.match(await refused.text(), /provider_invalid_response/)
+        })
+        await withBlockedWrites(1, 0, async () => {
+          const replay = await call("voice/tts", utterance("Refused words"))
+          assert.equal(replay.status, 409)
+          assert.match(await replay.text(), /idempotency_conflict/)
+        })
+        const frame = JSON.stringify({ audio_base64: "AQI=", alignment: null }) + "\n"
+        await withBlockedWrites(1, 1, () => withHeldProvider("voice/tts", json({ text:"Read timestamps", withTimestamps:true }), [frame, frame], async (first, reader, release) => {
+          assert.match(new TextDecoder().decode(first), /"sequence":0/)
+          release()
+          assert.match(await remainingText(reader), /"sequence":1.*\n\{"type":"done"\}\n$/)
+        }))
+        await withBlockedWrites(1, 1, async () => {
+          const heard = await call("voice/stt", {method: "POST", headers: bearer, body: recordingForm({})})
+          assert.equal(heard.status, 200)
+          assert.match(await heard.text(), new RegExp(spokenTranscript))
+        })
+        await withBlockedWrites(1, 1, async () => {
+          const decision = await call("decisions", {
+            method: "POST", headers: { origin: web, cookie: "__Host-eliza-session=" + session.access, "content-type": "application/json" },
+            body: JSON.stringify({ kind: "mode", action: "Send an email" })
+          })
+          assert.equal(decision.status, 200)
+          assert.equal(decision.headers.get("x-clef-rate-limit-scope"), "organization-day")
+          assert.match(await decision.text(), /"kind":"mode"/)
+        })
+        await worker.scheduled({ scheduledTime: Date.now() }, env)
+        const rows = await database.db.query("SELECT service, COUNT(*)::integer AS calls FROM usage_records GROUP BY service ORDER BY service")
+        assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"speech", calls:4}])
+        return
       }
       await withHeldProvider("chat/completions", json({ model:"test-chat", messages:[{role:"user",content:"Hi"}], stream:true }), undefined, async (first, reader, release) => {
         assert.match(new TextDecoder().decode(first), /data: /)
@@ -348,4 +437,6 @@ module cachedJourney {
 }
 import { useCachedServices } from cachedJourney
 
-it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once")', () => tryPromise(useCachedServices), 180_000)
+it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once")', () => tryPromise(() => useCachedServices(false)), 180_000)
+
+it.live('Chat and batch speech deliver first and final bytes with a read-only account lookup while every cache write is held (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker")', () => tryPromise(() => useCachedServices(true)), 180_000)
