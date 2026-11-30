@@ -895,7 +895,8 @@ it.live("Answer a message: compose, plan, act, deliver, cancel (spec/core/journe
   unsubscribe?.()
   try host(() => runtime.sendMessageToTarget({ source: "chat", roomId: dm, accountId: "acct-other" }, { text: "fallback route" }))
   const literalReply = "Example: ``use `foo` with <think>example</think>`` and <final-step>review</final-step>"
-  try host(() => runtime.sendMessageToTarget({ source: "chat", roomId: dm, accountId: "acct-other" }, { text: `<final>${literalReply}</tool_call>` }))
+  const replyAfterStandaloneTag = `Headline. ${literalReply}`
+  try host(() => runtime.sendMessageToTarget({ source: "chat", roomId: dm, accountId: "acct-other" }, { text: `<final>Headline.<think/> ${literalReply}</tool_call>` }))
   const missing = try host(() => runtime.sendMessageToTarget({ source: "nowhere", roomId: dm }, { text: "lost" }).then(() => "sent", (error: unknown) => error instanceof ElizaError ? error.code : String(error)))
   const editOutcome = (accountId: string) => host(() => runtime.editMessageOnTarget({ source: "chat", roomId: dm, accountId }, "j02-sent-1", { text: "edited" }).then(() => "edited", (error: unknown) => error instanceof Error ? error.message : String(error)))
   const edits = [try editOutcome("acct-primary"), try editOutcome("acct-other"), log.filter((entry) => entry === "edit:default").length]
@@ -909,7 +910,7 @@ it.live("Answer a message: compose, plan, act, deliver, cancel (spec/core/journe
     whileChildPending,
     terminalMarks(),
   ], [
-    [["account", "acct-primary", "Saved: juice"], ["default", "acct-other", "fallback route"], ["default", "acct-other", literalReply]],
+    [["account", "acct-primary", "Saved: juice"], ["default", "acct-other", "fallback route"], ["default", "acct-other", replyAfterStandaloneTag]],
     "SEND_HANDLER_NOT_FOUND",
     ["Connector does not support edit_message (source: chat accountId: acct-primary)", "edited", 1],
     ["run_start", "action_start", "action_end", "run_end"],
@@ -5404,4 +5405,15 @@ it.effect('Clean reasoning and tool markup from a model reply (spec/core/protoco
   const reasoning = "before <think>one <analysis>two</analysis> three</think> after"
   const tool = "before <tool_call>sample output</tool_call> after"
   assert.deepEqual([stripReasoningBlocks(reasoning), sanitizeOutboundText(tool), stripReasoningBlocks("Hi <think>x</thinking> answer")], ["before  after", "before  after", "Hi  answer"])
+  assert.deepEqual([
+    stripReasoningBlocks("before <think>one <think>two</think> three</think> after"),
+    stripReasoningBlocks("before <think>one <analysis>two</think> three</analysis> after"),
+    stripReasoningBlocks("before <think>one</analysis> two</think> after"),
+    stripReasoningBlocks("before <think>one</thinking> middle <analysis>two</reasoning> after"),
+    stripReasoningBlocks("draft text</analysis> after"),
+    sanitizeOutboundText("before <tool_call>one <tool_call>two</tool_call> three</tool_call> after"),
+    stripReasoningBlocks("<think/>Visible answer<think>hidden</think>"),
+    stripReasoningBlocks("Hello <think /> world"),
+  ], ["before  after", "before  after", "before  after", "before  middle  after", "after", "before  after", "<think/>Visible answer", "Hello <think /> world"])
+  assert.strictEqual(stripReasoningBlocks("before <think>one <analysis>two</thinking> unclosed draft"), "before")
 })
