@@ -59,8 +59,18 @@ export const mailMaxParts = 200
 const encoder = new TextEncoder()
 const encodedAttachmentBound = Math.ceil(attachmentMaxBytes / 3) * 4
 const fullMessageBound = encodedAttachmentBound + 65536
-const isoDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/
-const isoDate = /^\d{4}-\d{2}-\d{2}$/
+const isoDateTime = /^(\d{4})-(\d{2})-(\d{2})T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?|24:00:00(?:\.0{1,3})?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
+const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/
+
+function validCalendarTime(allDay: boolean, value: string): boolean {
+  const fields = (allDay ? isoDate : isoDateTime).exec(value)
+  if (fields === null) return false
+  const yearInGregorianCycle = 2000 + Number(fields[1]) % 400
+  const month = Number(fields[2]) - 1
+  const day = Number(fields[3])
+  const writtenDay = new Date(Date.UTC(yearInGregorianCycle, month, day))
+  return writtenDay.getUTCMonth() === month && writtenDay.getUTCDate() === day && Number.isFinite(Date.parse(value))
+}
 const safeContent = "Content-Type"
 export const mailMetadataHeaders = ["From", "To", "Cc", "Subject", "Reply-To", "Message-ID", safeContent, "Precedence", "List-Id", "Auto-Submitted"]
 const automatedSender = /(?:^|\b)(?:no-?reply|donotreply|notifications?|mailer-daemon)(?:\b|@)/i
@@ -468,8 +478,7 @@ function eventCard(event: CalendarEvent, timezone: string | null) {
   const allDay = Boolean(event.start?.date && event.end?.date)
   const start = allDay ? event.start?.date : event.start?.dateTime
   const end = allDay ? event.end?.date : event.end?.dateTime
-  const pattern = allDay ? isoDate : isoDateTime
-  if (!start || !end || !pattern.test(start) || !pattern.test(end) ||
+  if (!start || !end || !validCalendarTime(allDay, start) || !validCalendarTime(allDay, end) ||
       !(Date.parse(start) < Date.parse(end))) return null
   const attendees = (event.attendees ?? []).map((who) => ({
     email: who.email ?? null, displayName: who.displayName ?? null, responseStatus: who.responseStatus ?? null,
@@ -499,7 +508,7 @@ export effect function googleCalendarFeed<E, R>(api: GoogleReadApi<E, R>, url: U
   const timeMin = url.searchParams.get("timeMin")
   const timeMax = url.searchParams.get("timeMax")
   const calendarId = url.searchParams.get("calendarId") ?? "primary"
-  if (!timeMin || !timeMax || !isoDateTime.test(timeMin) || !isoDateTime.test(timeMax) || calendarId !== "primary") throw new GoogleReadInput()
+  if (!timeMin || !timeMax || !validCalendarTime(false, timeMin) || !validCalendarTime(false, timeMax) || calendarId !== "primary") throw new GoogleReadInput()
   const duration = Date.parse(timeMax) - Date.parse(timeMin)
   if (!(duration > 0 && duration <= 95 * 24 * 60 * 60 * 1000)) throw new GoogleReadInput()
   const query = new URLSearchParams({ timeMin, timeMax, maxResults: "250", singleEvents: "true", orderBy: "startTime" })

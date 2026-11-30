@@ -1,0 +1,54 @@
+// spec/cloud/index.md, "Story: Connect Google mail and calendar"
+import { assert, it } from "@effect/vitest"
+import { googleCalendarFeed, googleCalendarItem, GoogleReadInput } from "../src/google-read.vibe"
+
+it.effect('googleCalendarFeed and googleCalendarItem reject impossible calendar days and out-of-range clocks while preserving valid ISO dates and instants (spec/cloud/index.md, "Story: Connect Google mail and calendar")', effect () => {
+  const noopApi = effect (_url: string) => ({ items: [] })
+
+  const invalidWindows: ReadonlyArray<readonly [string, string]> = [
+    ["2026-02-30T00:00:00Z", "2026-03-05T00:00:00Z"],
+    ["2026-02-29T00:00:00Z", "2026-03-05T00:00:00Z"],
+    ["2100-02-29T00:00:00Z", "2100-03-05T00:00:00Z"],
+    ["2026-04-31T10:00:00+02:00", "2026-05-05T10:00:00+02:00"],
+    ["2026-03-01T25:00:00Z", "2026-03-05T00:00:00Z"],
+    ["2026-03-01T10:00:00+25:00", "2026-03-05T00:00:00Z"],
+  ]
+
+  for (const [timeMin, timeMax] of invalidWindows) {
+    const url = new URL(`https://cloud.example/calendar/feed?timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}`)
+    const outcome = effect {
+      try googleCalendarFeed(noopApi, url, "2026-03-01T00:00:00.000Z")
+      return "accepted"
+    } catch (err) => err instanceof GoogleReadInput ? "input_rejected" : String(err)
+    assert.strictEqual(outcome, "input_rejected", `expected GoogleReadInput for timeMin=${timeMin}`)
+  }
+
+  const invalidEvents: ReadonlyArray<Record<string, unknown>> = [
+    { id: "evt_allday_feb30", summary: "Bad AllDay", start: { date: "2026-02-30" }, end: { date: "2026-03-03" } },
+    { id: "evt_allday_leap", summary: "Bad Leap", start: { date: "2026-02-29" }, end: { date: "2026-03-01" } },
+    { id: "evt_timed_apr31", summary: "Bad Timed", start: { dateTime: "2026-04-31T10:00:00Z" }, end: { dateTime: "2026-05-02T11:00:00Z" } },
+    { id: "evt_timed_clock", summary: "Bad Clock", start: { dateTime: "2026-03-01T24:01:00Z" }, end: { dateTime: "2026-03-02T11:00:00Z" } },
+  ]
+
+  for (const raw of invalidEvents) {
+    const id = String(raw.id)
+    const itemApi = effect (_url: string) => raw
+    const outcome = effect {
+      try googleCalendarItem(itemApi, id)
+      return "accepted"
+    } catch (_err) => "rejected"
+    assert.strictEqual(outcome, "rejected", `expected rejection for event ${id}`)
+  }
+
+  const validUrl = new URL("https://cloud.example/calendar/feed?timeMin=2024-02-29T00:00:00Z&timeMax=2024-03-02T00:00:00Z")
+  const feedApi = effect (_url: string) => ({
+    timeZone: "UTC",
+    items: [
+      { id: "evt_ok_allday", summary: "Leap AllDay", start: { date: "2024-02-29" }, end: { date: "2024-03-01" } },
+      { id: "evt_ok_timed", summary: "Leap Timed", start: { dateTime: "2024-02-29T10:00:00+02:00" }, end: { dateTime: "2024-02-29T11:00:00+02:00" } },
+      { id: "evt_drop_bad", summary: "Drop Bad", start: { date: "2026-02-30" }, end: { date: "2026-03-03" } },
+    ],
+  })
+  const feed = try googleCalendarFeed(feedApi, validUrl, "2024-02-29T00:00:00.000Z")
+  assert.deepStrictEqual(feed.events.map((event) => event.externalId), ["evt_ok_allday", "evt_ok_timed"])
+})
