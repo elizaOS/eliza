@@ -136,11 +136,7 @@ Rate limits, overload, server failures, and timeouts are retryable and
 eligible for provider failover. Credit-balance exhaustion,
 authentication failures, invalid client requests, and stream
 disconnections are never retried, and credit-balance or client errors do
-not trigger provider failover. The adapter reports these as terminal even
-when a client error mentions a timeout or capacity, or an event stream
-reports a credit refusal with a generic error type. An unknown stream
-error type supplies no inferred HTTP status. An empty retry header supplies
-no delay advice.
+not trigger provider failover.
 
 ```quint
 type AnthropicErrorKind = CreditBalanceError | AuthFailureError | RateLimitError | OverloadedError | ServerRetryableError | TimeoutError | ClientInvalidError | StreamDisconnectedError
