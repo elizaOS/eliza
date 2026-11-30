@@ -122,6 +122,9 @@ effect function presence(fs: FileSystem.FileSystem, path: Path.Path, directory: 
     const info = try read(fs.stat(path.join(directory, file.path)))
     if (info.kind !== "read") return info
     if (Number(info.value.size) !== file.bytes) return { kind: "absent" } satisfies Read<never>
+    const digest = try read(digestOf(fs, path.join(directory, file.path)))
+    if (digest.kind !== "read") return digest
+    if (digest.value !== file.sha256) return { kind: "absent" } satisfies Read<never>
   }
   return { kind: "read", value: list } satisfies Read<readonly InstalledFile[]>
 }
