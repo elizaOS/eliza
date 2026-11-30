@@ -141,7 +141,7 @@ lemma ServiceNotEliza(r: cloud__client_DeviceRoute)
     assert r.path[2] == cloud__client_Segment.Literal("decisions");
   } else if i == 2 {
     assert r.path[2] == cloud__client_Segment.Literal("chat");
-  } else if i < 9 {
+  } else if i < 8 {
     assert r.path[2] == cloud__client_Segment.Literal("voice");
   } else {
     assert r.path[2] == cloud__client_Segment.Literal("maps");

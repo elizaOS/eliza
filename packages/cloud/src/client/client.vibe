@@ -91,8 +91,8 @@ const chatChunkSchema = Schema.Struct({
 })
 export type ChatChunk = typeof chatChunkSchema.Type
 
-const speechConsentSchema = Schema.Struct({ consentNonce: Schema.String, expiresAt: Schema.String })
-export type SpeechConsent = typeof speechConsentSchema.Type
+const speechSessionSchema = Schema.Struct({ version: Schema.Literal(1), sessionId: Schema.String, token: Schema.String, expiresAt: Schema.String, wsUrl: Schema.String })
+export type SpeechSession = typeof speechSessionSchema.Type
 
 export interface PageRequest {
   readonly limit?: number
@@ -295,8 +295,8 @@ export function createCloudClient(options: CloudClientOptions) {
         signal: options.signal
       }), options.signal)
     },
-    async speechConsent(options: CallOptions = {}): Promise<SpeechConsent> {
-      return answerOf(await call(routesByName.speechConsent, { signal: options.signal }), speechConsentSchema)
+    async speechSession(options: CallOptions = {}): Promise<SpeechSession> {
+      return answerOf(await call(routesByName.speechSession, { json: { consent: true }, signal: options.signal }), speechSessionSchema)
     }
   }
 }
