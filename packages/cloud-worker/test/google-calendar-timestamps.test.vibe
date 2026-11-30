@@ -1,0 +1,100 @@
+// spec/cloud/services/google/calendar.md, "A feed is served only for a window that ends after it starts, in a known time zone, and whole or not at all"; spec/cloud/services/google/calendar.md, "A create needs an Idempotency-Key and can carry a reviewed recurrence rule. Changes and deletions need one exact If-Match revision"
+import { assert, it } from "@effect/vitest"
+import { scopeFor, type Owner } from "../src/services/google/grant-access.vibe"
+import { check, testCloud } from "./support/cloud.vibe"
+import { googleFakeState, mountGoogleToken, seedGrant } from "./support/fakes/google.ts"
+import { mountGoogleCalendar, seedCalendar, seedEvent } from "./support/fakes/google-calendar.ts"
+import { linkedGrant } from "./support/google-mail.vibe"
+import { signedIn } from "./support/identity-fixture.ts"
+
+const basePath = "/api/v1/eliza/google/calendar"
+
+it.live('Google Calendar routes reject impossible Gregorian dates in feed windows, event times, recurrence stamps, and provider events while allowing valid leap days (spec/cloud/services/google/calendar.md, "A feed is served only for a window that ends after it starts, in a known time zone, and whole or not at all")', () => scoped(effect {
+  const fake = try Effect.try(() => googleFakeState())
+  const cloud = try testCloud({
+    mount: (fakes) => {
+      fakes.mount("/google/", mountGoogleToken(fake))
+      fakes.mount("/google/", mountGoogleCalendar(fake))
+    },
+  })
+  const signed = try signedIn(cloud, "cal-dates@example.com")
+  const owner: Owner = { organizationId: signed.organizationId, userId: signed.user.id }
+  const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.calendar.write")]
+  const refresh = try Effect.try(() => seedGrant(fake, { subject: "subject-cal-dates", email: "cal-dates@example.com", scopes }))
+  const now = try Clock.currentTimeMillis
+  try cloud.inside(linkedGrant(cloud, owner, "cal-dates", refresh, scopes, now - 1_000))
+  try Effect.try(() => {
+    seedCalendar(fake, { id: "own@example.com", summary: "Own", accessRole: "owner", primary: true, timeZone: "UTC" })
+    seedEvent(fake, "own@example.com", "good-leap", {
+      summary: "Leap day", start: { date: "2024-02-29" }, end: { date: "2024-03-01" },
+    })
+    seedEvent(fake, "own@example.com", "bogus-day", {
+      summary: "Bogus", start: { date: "2026-02-30" }, end: { date: "2026-03-02" },
+    })
+  })
+  const auth = { authorization: `Bearer ${signed.accessToken}` }
+
+  const badFeed = try cloud.call(`${basePath}/feed?timeMin=2026-02-30T00:00:00Z&timeMax=2026-03-05T00:00:00Z&timeZone=UTC`, { headers: auth })
+  const badTimed = try cloud.call(`${basePath}/events`, {
+    method: "POST",
+    headers: { ...auth, "idempotency-key": "bad-timed-0001" },
+    json: { title: "Bad timed", startAt: "2026-02-30T09:00:00Z", endAt: "2026-03-03T10:00:00Z" },
+  })
+  const badAllDay = try cloud.call(`${basePath}/events`, {
+    method: "POST",
+    headers: { ...auth, "idempotency-key": "bad-allday-0001" },
+    json: { title: "Bad day", allDay: true, startAt: "2026-02-29", endAt: "2026-03-02" },
+  })
+  const badUntil = try cloud.call(`${basePath}/events`, {
+    method: "POST",
+    headers: { ...auth, "idempotency-key": "bad-until-0001" },
+    json: {
+      title: "Bad until", allDay: true, startAt: "2026-02-28", endAt: "2026-03-01",
+      recurrence: ["RRULE:FREQ=DAILY;UNTIL=20260230"],
+    },
+  })
+  const badExdate = try cloud.call(`${basePath}/events`, {
+    method: "POST",
+    headers: { ...auth, "idempotency-key": "bad-exdate-0001" },
+    json: {
+      title: "Bad exdate", allDay: true, startAt: "2026-02-28", endAt: "2026-03-01",
+      recurrence: ["RRULE:FREQ=DAILY", "EXDATE;VALUE=DATE:20260431"],
+    },
+  })
+  const goodLeap = try cloud.call(`${basePath}/events`, {
+    method: "POST",
+    headers: { ...auth, "idempotency-key": "good-leap-0001" },
+    json: {
+      title: "Leap sync", startAt: "2024-02-29T09:00:00+01:00", endAt: "2024-02-29T09:30:00+01:00",
+      timeZone: "Europe/Berlin",
+      recurrence: ["RRULE:FREQ=DAILY;UNTIL=20240229T235959Z"],
+    },
+  })
+  const goodFeed = try cloud.call(`${basePath}/feed?timeMin=2024-02-28T00:00:00Z&timeMax=2026-03-05T00:00:00Z&timeZone=UTC`, { headers: auth })
+  const feedIds = ((goodFeed.body as { readonly events: ReadonlyArray<{ readonly externalId: string }> }).events ?? []).map((e) => e.externalId)
+
+  try check(() => assert.deepStrictEqual(
+    {
+      badFeed: badFeed.status,
+      badTimed: badTimed.status,
+      badAllDay: badAllDay.status,
+      badUntil: badUntil.status,
+      badExdate: badExdate.status,
+      goodLeap: goodLeap.status,
+      goodFeedStatus: goodFeed.status,
+      hasGoodLeapSeed: feedIds.includes("good-leap"),
+      hasBogusSeed: feedIds.includes("bogus-day"),
+    },
+    {
+      badFeed: 400,
+      badTimed: 400,
+      badAllDay: 400,
+      badUntil: 400,
+      badExdate: 400,
+      goodLeap: 201,
+      goodFeedStatus: 200,
+      hasGoodLeapSeed: true,
+      hasBogusSeed: false,
+    },
+  ))
+}))

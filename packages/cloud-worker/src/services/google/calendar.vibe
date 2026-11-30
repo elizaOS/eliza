@@ -89,8 +89,28 @@ const sweepBatch = 100
 const calendarApi = "/calendar/v3"
 const keyPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/
 const eventIdPattern = /^[A-Za-z0-9_-]{1,1024}$/
-const isoDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
-const isoDate = /^\d{4}-\d{2}-\d{2}$/
+const isoDateTime = /^(\d{4})-(\d{2})-(\d{2})T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?|24:00:00(?:\.0{1,9})?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
+const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/
+const compactDate = /^(\d{4})(\d{2})(\d{2})$/
+const compactUtcTime = /^(\d{4})(\d{2})(\d{2})T(?:[01]\d|2[0-3])[0-5]\d[0-5]\dZ$/
+
+function validCalendarDay(yearText: string, monthText: string, dayText: string): boolean {
+  const yearInGregorianCycle = 2000 + Number(yearText) % 400
+  const month = Number(monthText) - 1
+  const day = Number(dayText)
+  const writtenDay = new Date(Date.UTC(yearInGregorianCycle, month, day))
+  return writtenDay.getUTCMonth() === month && writtenDay.getUTCDate() === day
+}
+
+function validTime(allDay: boolean, value: string): boolean {
+  const fields = (allDay ? isoDate : isoDateTime).exec(value)
+  return fields !== null && validCalendarDay(fields[1] ?? "", fields[2] ?? "", fields[3] ?? "") && Number.isFinite(Date.parse(value))
+}
+
+function validCalendarStamp(allDay: boolean, value: string): boolean {
+  const fields = (allDay ? compactDate : compactUtcTime).exec(value)
+  return fields !== null && validCalendarDay(fields[1] ?? "", fields[2] ?? "", fields[3] ?? "")
+}
 const reviewedRule = /^RRULE:FREQ=(?:DAILY|WEEKLY(?:;BYDAY=MO,TU,WE,TH,FR)?)(?:;UNTIL=(\d{8}(?:T\d{6}Z)?))?$/
 const reviewedException = /^EXDATE(;VALUE=DATE)?:(\d{8}(?:T\d{6}Z)?)$/
 const mailAddress = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/
@@ -225,8 +245,7 @@ function eventCard(calendarId: string, event: GoogleEvent, timeZone: string | nu
   const start = allDay ? event.start?.date : event.start?.dateTime
   const end = allDay ? event.end?.date : event.end?.dateTime
   const originalStartTime = event.originalStartTime?.date ?? event.originalStartTime?.dateTime
-  const pattern = allDay ? isoDate : isoDateTime
-  if (start === undefined || end === undefined || !pattern.test(start) || !pattern.test(end) || !(Date.parse(start) <= Date.parse(end))) return null
+  if (start === undefined || end === undefined || !validTime(allDay, start) || !validTime(allDay, end) || !(Date.parse(start) <= Date.parse(end))) return null
   return {
     externalId: event.id,
     calendarId,
@@ -362,8 +381,7 @@ effect function eventBody(fields: Fields): EventBody!Refused {
   if (fields.title !== undefined && fields.title.trim() === "") throw refused("InvalidRequest")
   if (fields.timeZone !== undefined && (allDay || !timed || canonicalZone(fields.timeZone) === undefined)) throw refused("InvalidRequest")
   if (timed) {
-    const pattern = allDay ? isoDate : isoDateTime
-    if (!pattern.test(fields.startAt ?? "") || !pattern.test(fields.endAt ?? "") || !(Date.parse(fields.startAt ?? "") < Date.parse(fields.endAt ?? ""))) throw refused("InvalidRequest")
+    if (!validTime(allDay, fields.startAt ?? "") || !validTime(allDay, fields.endAt ?? "") || !(Date.parse(fields.startAt ?? "") < Date.parse(fields.endAt ?? ""))) throw refused("InvalidRequest")
   }
   if ((fields.attendees ?? []).some((who) => !mailAddress.test(who.email))) throw refused("InvalidRequest")
   const timeOf = (value: string): EventTime => allDay ? { date: value } : { dateTime: value, ...(fields.timeZone === undefined ? {} : { timeZone: fields.timeZone }) }
@@ -384,11 +402,10 @@ function recurrenceLines(body: typeof CreateBody.Type): readonly string[] | null
   const [rule, ...exceptions] = body.recurrence
   const parts = rule === undefined ? null : reviewedRule.exec(rule)
   const allDay = body.allDay === true
-  const calendarStamp = allDay ? /^\d{8}$/ : /^\d{8}T\d{6}Z$/
-  if (rule === undefined || parts === null || (parts[1] !== undefined && !calendarStamp.test(parts[1])) ||
+  if (rule === undefined || parts === null || (parts[1] !== undefined && !validCalendarStamp(allDay, parts[1])) ||
     (!allDay && body.timeZone === undefined) || exceptions.some((line) => {
       const match = reviewedException.exec(line)
-      return match === null || (match[1] !== undefined) !== allDay || !calendarStamp.test(match[2] ?? "")
+      return match === null || (match[1] !== undefined) !== allDay || !validCalendarStamp(allDay, match[2] ?? "")
     })) return null
   return [rule, ...[...new Set(exceptions)].sort()]
 }
@@ -453,7 +470,7 @@ effect function feedRoute(context: RouteContext) {
   const timeMin = context.query.get("timeMin") ?? ""
   const timeMax = context.query.get("timeMax") ?? ""
   const timeZone = context.query.get("timeZone") ?? "UTC"
-  if (!isoDateTime.test(timeMin) || !isoDateTime.test(timeMax) || !(Date.parse(timeMin) < Date.parse(timeMax)) || canonicalZone(timeZone) === undefined) throw refused("InvalidRequest")
+  if (!validTime(false, timeMin) || !validTime(false, timeMax) || !(Date.parse(timeMin) < Date.parse(timeMax)) || canonicalZone(timeZone) === undefined) throw refused("InvalidRequest")
   const grant = try useGrant(owner, query.grantId, "google.calendar.read", query.expectedAccountId)
   if (!(try calendarAccess(grant, query.calendarId)).read) throw refused("AccessDenied")
   const events: Array<Card> = []
