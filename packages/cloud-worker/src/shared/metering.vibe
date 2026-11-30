@@ -338,8 +338,8 @@ const FundingLeaseShape = Schema.Struct({
 const decodeLease = Schema.decodeUnknownOption(FundingLeaseShape)
 
 export type FundingLease = typeof FundingLeaseShape.Type
-export const fundingLeaseLifetime = 60_000
-export const fundingLeaseRenewalLead = 15_000
+const fundingLeaseLifetime = 60_000
+const fundingLeaseRenewalLead = 15_000
 export interface FundingReceipt {
   readonly leaseId: string
   readonly sequence: number
