@@ -5256,5 +5256,5 @@ it.effect('Open-ended object schemas allow arbitrary keys while closed objects w
 it.effect('Clean reasoning and tool markup from a model reply (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
   const reasoning = "before <think>one <analysis>two</analysis> three</think> after"
   const tool = "before <tool_call>sample output</tool_call> after"
-  assert.deepEqual([stripReasoningBlocks(reasoning), sanitizeOutboundText(tool)], ["before  after", "before  after"])
+  assert.deepEqual([stripReasoningBlocks(reasoning), sanitizeOutboundText(tool), stripReasoningBlocks("Hi <think>x</thinking> answer")], ["before  after", "before  after", "Hi  answer"])
 })
