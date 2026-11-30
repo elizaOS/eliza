@@ -121,16 +121,16 @@ describe('Serve the deployment from a Worker (spec/cloud/deployment.md, "Story: 
 })
 
 module cachedJourney {
-  import { Effect } from "effect"
+  import { Effect, Schema } from "effect"
   import { SecureRandom } from "effect/crypto"
   import { addCredits } from "../../src/billing/funds.vibe"
   import { signInWithProof } from "../../src/identity-store.vibe"
-  import { cachedCloudWorker, type CloudBindings } from "../../src/worker.vibe"
+  import { cachedCloudWorker, cachedGraceCloudWorker, graceCloudWorker, type CloudBindings } from "../../src/index.vibe"
   import { storeLayer } from "../../src/store/store.vibe"
   import { serveInferenceCache } from "../support/database.ts"
   import { startFakeServer } from "../support/fakes.ts"
   import { speechFake, spokenTranscript, synthesizedAudio } from "../support/fake-speech.ts"
-  import { llmFake } from "../support/llm-fake.ts"
+  import { llmFake, upstreamModel } from "../support/llm-fake.ts"
   import { googleMapsFake } from "../support/maps-fake.ts"
   import { openBackupDatabase } from "../support/password-backup.ts"
   import { recordingForm } from "../support/recording.ts"
@@ -172,7 +172,12 @@ module cachedJourney {
       const api = "https://api.example.test"
       const web = "https://app.example.test"
       const worker = cachedCloudWorker()
-      const env = { ...workerBindings({api, web, digest, fakeUrl: network.url}), DATABASE_URL: database.databaseUrl, INFERENCE_CACHE_URL: cache.url, INFERENCE_CACHE_TOKEN: cache.token }
+      const grace = cachedGraceCloudWorker()
+      const env = {
+        ...workerBindings({api, web, digest, fakeUrl: network.url}), DATABASE_URL: database.databaseUrl,
+        INFERENCE_CACHE_URL: cache.url, INFERENCE_CACHE_TOKEN: cache.token,
+        GOOGLE_CLIENT_ID: "fixture-client", GOOGLE_CONNECT_TOKEN_KEY: "11".repeat(32),
+      }
       const clefModels: string[] = []
       const AI = { async run(id: string) {
         clefModels.push(id)
@@ -191,12 +196,24 @@ module cachedJourney {
       const models = await call("models", list)
       assert.equal(models.status, 200, await models.clone().text())
       assert.match(await models.text(), /test-chat/)
+      const sqlGrace = await graceCloudWorker().fetch(new Request(api + "/api/v1/models", list), offline, lifetime)
+      assert.equal(sqlGrace.status, 503)
+      await sqlGrace.text()
       const json = (body: unknown): RequestInit => ({
         method: "POST", headers: { ...bearer, "content-type": "application/json" }, body: JSON.stringify(body)
       })
       const chat = await call("chat/completions", json({ model:"test-chat", messages:[{role:"user",content:"Hi"}], stream:true }))
       assert.equal(chat.status, 200, await chat.clone().text())
       assert.match(await chat.text(), /data: \[DONE\]/)
+      const graceChat = () => new Request(api + "/api/v1/chat/completions", {
+        ...json({ model: "test-chat", messages: [{ role: "user", content: "Hi from Grace" }], stream: true }),
+        headers: { ...bearer, "content-type": "application/json", "idempotency-key": "00000000-0000-0000-0000-000000000001" }
+      })
+      const graceReply = await grace.fetch(graceChat(), offline, lifetime)
+      assert.equal(graceReply.status, 200, await graceReply.clone().text())
+      assert.match(await graceReply.text(), /data: \[DONE\]/)
+      const replay = await worker.fetch(graceChat(), offline, lifetime)
+      assert.equal(replay.status, 409, await replay.text())
       const audio = await call("voice/tts", json({ text: "Read this aloud" }))
       assert.equal(audio.status, 200)
       assert.deepEqual(new Uint8Array(await audio.arrayBuffer()), synthesizedAudio)
@@ -211,9 +228,21 @@ module cachedJourney {
       assert.equal(decision.headers.get("x-clef-rate-limit-scope"), "organization-day")
       assert.deepEqual(clefModels, ["@cf/cloudflare/clef-flash"])
       await decision.text()
-      assert.deepEqual([llm.bodies.length, speech.synthesized.length, speech.transcribed.length], [1, 1, 1])
+      assert.deepEqual(llm.bodies.map((body) => body.model), [upstreamModel, upstreamModel])
+      assert.deepEqual([speech.synthesized.length, speech.transcribed.length], [1, 1])
       await drain()
-      await worker.scheduled({ scheduledTime: Date.now() }, env)
+      await cachedGraceCloudWorker().scheduled({ scheduledTime: Date.now() }, env)
+      const google = (cookie?: string) => new Request(api + "/api/v1/eliza/google/connect/initiate", {
+        method: "POST", headers: { origin: web, "content-type": "application/json", ...(cookie === undefined ? {} : { cookie }) },
+        body: JSON.stringify({ mail: true, calendar: true, expectedEmail: "fast@example.test" })
+      })
+      const denied = await grace.fetch(google(), env, lifetime)
+      assert.equal(denied.status, 401, await denied.text())
+      const connected = await grace.fetch(google("__Host-eliza-session=" + session.access), env, lifetime)
+      assert.equal(connected.status, 200, await connected.clone().text())
+      const { authorizeUrl } = Schema.decodeUnknownSync(Schema.Struct({ authorizeUrl: Schema.String }))(await connected.json())
+      const authorization = new URL(authorizeUrl)
+      assert.deepEqual([authorization.hostname, authorization.searchParams.get("login_hint")], ["accounts.google.com", "fast@example.test"])
       const mapRequest = () => ({ ...json({ query: "Brandenburger Tor" }),
         headers: { ...bearer, "content-type": "application/json", "idempotency-key": "cached-map-1" } })
       const place = await call("maps/geocode", mapRequest(), env)
@@ -224,7 +253,7 @@ module cachedJourney {
       assert.deepEqual(await repeat.json(), wireReply)
       assert.equal(maps.count("geocode"), 1)
       const rows = await database.db.query("SELECT service, COUNT(*)::integer AS calls FROM usage_records GROUP BY service ORDER BY service")
-      assert.deepEqual(rows.rows, [{service:"inference", calls:1},{service:"maps", calls:1},{service:"speech", calls:2}])
+      assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"maps", calls:1},{service:"speech", calls:2}])
     } finally {
       await drain()
       await resources.disposeAsync()
@@ -233,4 +262,4 @@ module cachedJourney {
 }
 import { useCachedServices } from cachedJourney
 
-it.live('Chat, transcription and synthesis finish from cached admission while Postgres is offline (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker")', () => tryPromise(useCachedServices), 180_000)
+it.live('Chat, transcription and synthesis use cached admission while Postgres is offline, including opted-in Grace chat and its Google mount (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths")', () => tryPromise(useCachedServices), 180_000)
