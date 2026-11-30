@@ -848,6 +848,8 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     "rm -rf /",
     "rm -r -f /",
     "rm --recursive --force /",
+    "rm --rec --for /",
+    "rm --r --f /",
     "\"rm\" -rf /",
     "r\\m -fr //",
     "rm -rf /*",
@@ -866,6 +868,29 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     "/sbin/halt",
     "nohup timeout 5 mkfs.ext4 /dev/sda1",
     "env -S 'rm -rf /'",
+    "env --split 'rm -rf /'",
+    "env --sp='rm -rf /'",
+    "env sh -c 'rm -rf /' --sp",
+    "env -iu X -S 'rm -rf /'",
+    "env --uns X -S 'rm -rf /'",
+    "env --ch /tmp -S 'rm -rf /'",
+    "env FOO=1 -S 'rm -rf /'",
+    "env -iS 'rm -rf /'",
+    "env -uLC -S 'rm -rf /'",
+    "env -uXu -S 'rm -rf /'",
+    "env -iuLC -S 'rm -rf /'",
+    "env -uLC rm -rf /",
+    "env --sp=rm -rf /",
+    "env --split-string=rm -rf /",
+    "env -S'rm -rf /'",
+    "env -iS'rm -rf /'",
+    "env -a foo -S 'rm -rf /'",
+    "env --argv0 foo -S 'rm -rf /'",
+    "sudo env -S 'rm -rf /'",
+    "FOO=1 env -S 'rm -rf /'",
+    "env -iu X rm -rf /",
+    "env --uns X rm -rf /",
+    "env rm -rf / --sp",
     "r\\\nm -rf /",
     "eval rm -rf /",
     "rm${IFS}-rf${IFS}/",
@@ -875,11 +900,12 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     "rm -rf /../",
     "rm -rf /./",
     "chmod -R 777 /",
+    "chmod --rec 777 /",
     "chmod -R 0777 /",
     "chmod -R 777 /..",
     "dd if=/dev/./zero of=/dev/sda",
   ]
-  const allowedForms = ["ls /", "echo \"rm -rf /\"", "echo \"rm${IFS}-rf${IFS}/\"", "rm -rf ./build", "rm -rf ../build", "rm -rf a/../build", "git status", "grep -r shutdown src"]
+  const allowedForms = ["ls /", "echo \"rm -rf /\"", "echo \"rm${IFS}-rf${IFS}/\"", "rm -rf ./build", "rm -rf ../build", "rm -rf a/../build", "git status", "grep -r shutdown src", "env echo --sp", "env -iu X echo hi", "echo env -S 'rm -rf /'", "chmod --r 777 /"]
   try check(() => {
     for (const command of forbiddenForms) assert.notEqual(isForbiddenCommand(command), undefined, command)
     for (const command of allowedForms) assert.equal(isForbiddenCommand(command), undefined, command)
@@ -891,6 +917,16 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     for (const command of ["rm${IFS}-rf${IFS}/", "rm$IFS-rf$IFS/", "shred${IFS}/dev/sda"]) {
       assert.equal(classifyDestructiveCommand(command).destructive, true, command)
     }
+    for (const command of ["rm --rec --for /tmp/x", "rm --for /tmp/x", "git reset --ha HEAD", "git clean --for", "git push --for origin main", "git restore --staged --work file.txt", "git worktree remove --for ../wt", "env --split 'rm -rf /'", "env -iu X -S 'git reset --hard'", "env --uns X -S 'git reset --hard'", "env -uLC -S 'git reset --hard'"]) {
+      assert.equal(classifyDestructiveCommand(command).destructive, true, command)
+    }
+    assert.equal(classifyDestructiveCommand("git restore --staged file.txt").destructive, false)
+    assert.equal(classifyDestructiveCommand("git restore --sta file.txt").destructive, true)
+    const spacedArgument = 'env -S printf "example value"'
+    assert.isUndefined(isForbiddenCommand(spacedArgument, ["printf example"]))
+    assert.equal(isForbiddenCommand(spacedArgument, ['printf "example value"']), 'printf "example value"')
+    assert.equal(classifyDestructiveCommand("env echo --sp").destructive, false)
+    assert.equal(classifyDestructiveCommand("env rm --for /tmp/x --sp").reason, "recursive or forced file deletion (rm)")
     for (const command of ["cat", "head -n 1", "wc -l", "sort -u", "grep -i needle", "jq .items", "base64 -d", "gzip -c"]) {
       assert.equal(classifyStdinTarget(command), "StdinData", command)
     }
@@ -898,7 +934,7 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
       "sh", "bash -i", "bash 2>&1", "sh 2>/dev/null", "bash >/tmp/log 2>&1", "sh /dev/stdin", "bash /proc/self/fd/0",
       "cat | sh", "sudo -s", "env X=1 exec bash", "X=1 cat", "/bin/cat", "./cat", "busybox cat", "env cat", "nohup cat",
       "python3", "python3 -", "node", "node -e \"process.stdin.pipe(process.stdout)\"", "npm run dev", "bash ./serve.sh",
-      "sqlite3 app.db", "xargs rm", "tee out.txt", "grep -f patterns", "grep -rf patterns", "cat $(ls)", "cat *", "cat `x`",
+      "sqlite3 app.db", "xargs rm", "tee out.txt", "grep -f patterns", "grep -rf patterns", "grep --fi patterns", "grep --fil=patterns", "cat $(ls)", "cat *", "cat `x`",
       "if true; then cat; fi", "coproc cat", "cat\nsh", "",
     ]) {
       assert.equal(classifyStdinTarget(command), "StdinChecked", command)

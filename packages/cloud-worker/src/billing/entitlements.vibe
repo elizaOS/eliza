@@ -2,13 +2,15 @@
 import { termsOf } from "../../gen/cloud__billing__plans.effect.vibe"
 import { issueEntitlement, type ClaimedStatus } from "../../gen/cloud__billing__entitlements.effect.vibe"
 import { json, owner, type Route } from "../http/routes.vibe"
-import { refused } from "../http/refusal.vibe"
+import { refused, type Refused } from "../http/refusal.vibe"
 import { capabilityOf, Deployment, type SecretMissing, type Capability } from "@elizaos/cloud"
 import { newId } from "../shared/sealing.vibe"
 import type { RowCorrupt } from "../store/rows.vibe"
 import { Store, type StoreFailure, type Tx } from "../store/connection.vibe"
-import { readLatestPeriod, readPolicy, type PolicyUnreadable } from "./policy.vibe"
+import type { InferenceCache } from "../services/inference-cache.vibe"
+import { readPolicy, type PolicyUnreadable } from "./policy.vibe"
 import { wirePlanKey } from "./plans.vibe"
+import { readSpendableFunding } from "./snapshot.vibe"
 
 module node {
   import { createPrivateKey, createPublicKey, sign } from "node:crypto"
@@ -82,7 +84,7 @@ function publishedKeys(keys: ReadonlyArray<{ readonly kid: string; readonly x: s
   return keys.map((key) => ({ kid: key.kid, kty: "EC", crv: "P-256", x: key.x, y: key.y, alg: "ES256", use: "sig" }))
 }
 
-effect function signEntitlement(tx: Tx, caller: { readonly userId: string; readonly organizationId: string }, now: number): string!(StoreFailure | RowCorrupt | PolicyUnreadable | SecretMissing | EntitlementUnavailable)!Deployment {
+effect function signEntitlement(tx: Tx, caller: { readonly userId: string; readonly organizationId: string }, now: number, cache?: InferenceCache): string!(StoreFailure | RowCorrupt | PolicyUnreadable | SecretMissing | EntitlementUnavailable | Refused)!Deployment {
   const deployment = try Deployment
   const { entitlement, capabilities } = deployment.settings
   const pkcs8 = try deployment.secret(entitlement.signingKeyEnv)
@@ -90,8 +92,8 @@ effect function signEntitlement(tx: Tx, caller: { readonly userId: string; reado
   if (!entitlement.publicKeys.some((key) => key.kid === entitlement.keyId && key.x === point.x && key.y === point.y)) {
     throw new EntitlementUnavailable({ problem: `the signing key is not the published key ${entitlement.keyId}` })
   }
+  const { period } = try readSpendableFunding(tx, caller.organizationId, now, cache)
   const policy = try readPolicy(tx, caller.organizationId, now)
-  const period = try readLatestPeriod(tx, caller.organizationId, now)
   const issued = issueEntitlement(policy, period, capabilities.map((capability) => capabilityOf[capability]), now)
   const allowance = issued.allowance
   const claims: EntitlementClaims = {
@@ -126,7 +128,7 @@ export const routes: ReadonlyArray<Route> = [
       const signed = owner(context.caller)
       if (signed === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
       const store = try Store
-      const entitlement = try store.transaction((tx) => signEntitlement(tx, signed, context.now))
+      const entitlement = try store.transaction((tx) => signEntitlement(tx, signed, context.now, context.inferenceCache))
       return json({ entitlement })
     }
   },

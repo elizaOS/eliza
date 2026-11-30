@@ -83,7 +83,7 @@ effect function inputFor(state: { readonly path: string; file(name: string): str
   return { ...parsed, stateDirectory: state.path, binding: { kind: "socket", path: state.file("agent.sock") } } satisfies StartAgentInput
 }
 
-it.effect("A live owner's socket refuses the boot, and the same state and socket boot cleanly once it is free (spec/agent/host/resources.md, \"Story: Release everything I acquired, once\")", effect () => {
+it.effect(`A live owner's socket refuses the boot, and the same state and socket boot cleanly once it is free (spec/agent/host/resources.md, "Story: Release everything I acquired, once")`, effect () => {
   const state = try scratch("socket-live-owner")
   const input = try inputFor(state)
   const dummy = try host("occupy socket", () => occupy(state.file("agent.sock")))
@@ -95,7 +95,7 @@ it.effect("A live owner's socket refuses the boot, and the same state and socket
   try Effect.try(() => assert.deepStrictEqual({ failed: failed._tag, readyNow, code }, { failed: "AgentBootFailed", readyNow: "HealthReady", code: 0 }))
 }, 180_000)
 
-it.effect("A socket file left by a dead owner does not wedge the state directory: the next boot clears it and serves (spec/agent/host/process.md, \"Story: Boot from a launch and serve only when ready\")", effect () => {
+it.effect('A socket file left by a dead owner does not wedge the state directory: the next boot clears it and serves (spec/agent/host/process.md, "Story: Boot from a launch and serve only when ready")', effect () => {
   const state = try scratch("socket-dead-owner")
   const input = try inputFor(state)
   try host("leave a dead owner's socket", () => deadSocket(state.file("agent.sock")))
@@ -105,7 +105,7 @@ it.effect("A socket file left by a dead owner does not wedge the state directory
   try Effect.try(() => assert.deepStrictEqual({ readyNow, code }, { readyNow: "HealthReady", code: 0 }))
 }, 180_000)
 
-it.effect("A live owner whose accept queue is full still refuses the boot, and its socket file is left in place (spec/agent/host/process.md, \"Story: Boot from a launch and serve only when ready\")", effect () => {
+it.effect('A live owner whose accept queue is full still refuses the boot, and its socket file is left in place (spec/agent/host/process.md, "Story: Boot from a launch and serve only when ready")', effect () => {
   const state = try scratch("socket-jammed-owner")
   const input = try inputFor(state)
   const owner = try host("stall an owner on the socket", () => stalledOwner(state.file("agent.sock")))

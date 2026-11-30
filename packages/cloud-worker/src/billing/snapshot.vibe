@@ -4,11 +4,13 @@ import { dunningEndsAt, type CancelControl, type ControlAction, type Subscriptio
 import type { AccountStatus as SpecAccountStatus } from "../../gen/cloud__identity__accounts.effect.vibe"
 import type { Period } from "../../gen/cloud__billing__allowance.effect.vibe"
 import { json, owner, type Route } from "../http/routes.vibe"
-import { refused, wireName } from "../http/refusal.vibe"
-import { allowanceStatus, type WireAllowanceState } from "../shared/metering.vibe"
+import { refused, wireName, type Refused } from "../http/refusal.vibe"
+import { allowanceStatus, readActiveFundingLease, type FundingLease, type WireAllowanceState } from "../shared/metering.vibe"
+import type { InferenceCache } from "../services/inference-cache.vibe"
+import { readIdleInferenceFunding } from "../services/inference-metering.vibe"
 import { loadRow, type RowCorrupt } from "../store/rows.vibe"
 import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
-import { fundsRows } from "./funds.vibe"
+import { fundsRows, type Funds } from "./funds.vibe"
 import { parsePlanKey, wirePlanKey, type PaidPlanKey, type WirePlanKey } from "./plans.vibe"
 import { planSummary, readLatestPeriod, readPolicyRead, type PlanSource } from "./policy.vibe"
 
@@ -131,21 +133,45 @@ function allowanceView(period: Period, shown: AllowanceView): SnapshotAllowance 
   }
 }
 
-effect function readBilling(tx: Tx, caller: { readonly userId: string; readonly organizationId: string }, now: number) {
-  const organizationId = caller.organizationId
-  const status = toText((try tx.query("SELECT status FROM accounts WHERE key = $1 AND organization_id = $2", [caller.userId, organizationId]))[0]?.status)
-  const account = status === "active" || status === "deleting" || status === "erased" ? accountStatuses[status] : undefined
-  const funds = try loadRow(tx, fundsRows, organizationId, false)
-  const policy = try readPolicyRead(tx, organizationId)
-  const period = try readLatestPeriod(tx, organizationId, now)
-  const read: BillingRead = account === undefined || policy.tag === "PolicyUnreadable"
-    ? { tag: "BillingUnreadable" }
-    : { tag: "BillingReadable", account, funds: funds.state, subscription: policy.subscription, grants: policy.grants, period }
-  return { read, revision: funds.revision, period }
+effect function idleFunding(lease: FundingLease, cache?: InferenceCache) {
+  if (lease.activationNonce === null) return { allowanceMicros: lease.remainingAllowanceMicros, creditMicros: lease.remainingCreditMicros }
+  if (cache === undefined) throw refused("ServiceUnavailable")
+  return try readIdleInferenceFunding(cache, lease)
 }
 
-effect function readSnapshot(tx: Tx, caller: { readonly userId: string; readonly organizationId: string }, now: number): BillingSnapshot!(StoreFailure | RowCorrupt | SnapshotUnreadable) {
-  const { read, revision, period } = try readBilling(tx, caller, now)
+export effect function readSpendableFunding(tx: Tx, organizationId: string, now: number, cache?: InferenceCache):
+  { readonly funds: Funds; readonly revision: number; readonly period: Period }!(StoreFailure | RowCorrupt | Refused) {
+  const locked = try tx.query("SELECT id FROM organizations WHERE id = $1 FOR SHARE", [organizationId])
+  if (locked.length !== 1) throw refused("ServiceUnavailable")
+  const { state: funds, revision } = try loadRow(tx, fundsRows, organizationId, false)
+  const latest = try readLatestPeriod(tx, organizationId, now)
+  const lease = try readActiveFundingLease(tx, organizationId)
+  const period = latest.period
+  if (lease === undefined) return { funds, revision, period }
+  const idle = try idleFunding(lease, cache)
+  const allowance = lease.allowancePeriod === latest.key && period.phase === "PeriodOpen" && period.startsAt <= now && now < period.endsAt
+    ? idle.allowanceMicros : 0
+  if (idle.creditMicros > funds.creditHeld || allowance > period.reserved) throw refused("ServiceUnavailable")
+  return {
+    funds: { ...funds, creditHeld: funds.creditHeld - idle.creditMicros }, revision,
+    period: { ...period, available: period.available + allowance, reserved: period.reserved - allowance }
+  }
+}
+
+effect function readBilling(tx: Tx, caller: { readonly userId: string; readonly organizationId: string }, now: number, cache?: InferenceCache) {
+  const organizationId = caller.organizationId
+  const { funds, revision, period } = try readSpendableFunding(tx, organizationId, now, cache)
+  const status = toText((try tx.query("SELECT status FROM accounts WHERE key = $1 AND organization_id = $2", [caller.userId, organizationId]))[0]?.status)
+  const account = status === "active" || status === "deleting" || status === "erased" ? accountStatuses[status] : undefined
+  const policy = try readPolicyRead(tx, organizationId)
+  const read: BillingRead = account === undefined || policy.tag === "PolicyUnreadable"
+    ? { tag: "BillingUnreadable" }
+    : { tag: "BillingReadable", account, funds, subscription: policy.subscription, grants: policy.grants, period }
+  return { read, revision, period }
+}
+
+effect function readSnapshot(tx: Tx, caller: { readonly userId: string; readonly organizationId: string }, now: number, cache?: InferenceCache): BillingSnapshot!(StoreFailure | RowCorrupt | SnapshotUnreadable | Refused) {
+  const { read, revision, period } = try readBilling(tx, caller, now, cache)
   const answer = billingSnapshot(read, now)
   if (read.tag === "BillingUnreadable" || answer.tag === "SnapshotRefused") throw new SnapshotUnreadable({ organizationId: caller.organizationId, problem: "billing rows" })
   const snapshot = answer.snapshot
@@ -177,7 +203,7 @@ export const routes: ReadonlyArray<Route> = [
       const signed = owner(context.caller)
       if (signed === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
       const store = try Store
-      const snapshot = store.transaction((tx) => readSnapshot(tx, signed, context.now)) catch effect (failure) => {
+      const snapshot = store.transaction((tx) => readSnapshot(tx, signed, context.now, context.inferenceCache)) catch effect (failure) => {
         try annotateLogs(logError("the billing snapshot could not be read"), { requestId: context.requestId, failure: failure._tag })
         throw refused("ServiceUnavailable", "NoReason", context.now + 5000)
       }

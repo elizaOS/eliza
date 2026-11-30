@@ -20,7 +20,7 @@ export { listening }
 export const areas: ReadonlyArray<Area> = [foundation, identity, nativeClients, checkout, providerEvents, billing, inference, speech, maps, google, operator]
 
 export function respond(routes: ReadonlyArray<Route>) {
-  return respondWithFallback(routes, returnPageRoute)
+  return respondWithFallback(routes, { fallback: returnPageRoute })
 }
 
 export function cloudServer(served: ReadonlyArray<Area> = areas) {

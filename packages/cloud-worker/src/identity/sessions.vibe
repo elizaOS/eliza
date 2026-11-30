@@ -1,7 +1,7 @@
 // spec/cloud/identity/sessions.md, "Story: Stay signed in"; spec/cloud/identity/sessions.md, "Story: Sign out here, or end my other sessions"; spec/cloud/identity/sessions.md, "Story: Confirm it is me before a sensitive change"; spec/cloud/identity/sessions.md, "Story: Keep a tablet signed in to mail and calendar"
 import { type NotAState, type Rejected, apply, canActivateLease, canLogout, canMoveLease, canRecordStepUp, canRefresh, canRevokeOthers, decodeState, elapse, initial, offeredAccessEnd, offeredGeneration, refreshPerIp, refreshRefusal, revokeAll, sessionRefusal, type Assurance, type Event, type Family, type FamilyStep, type LeaseSecret, type Moment, type SessionEffect } from "../../gen/cloud__identity__sessions.effect.vibe"
 import { refused, type Refused, type RefusalReason } from "../http/refusal.vibe"
-import { json, jsonBody, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
+import { json, sessionReply, jsonBody, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
 import { endGrantForLeaseTheft } from "../native-clients/grants.vibe"
 import { admit } from "../shared/rate-limit.vibe"
 import { newId, secretText, tokenDigest } from "../shared/sealing.vibe"
@@ -257,7 +257,7 @@ export const routes: ReadonlyArray<Route> = [
       const store = try Store
       const refreshed = try store.transaction((tx) => refreshFamily(tx, refreshToken, context.now))
       if (refreshed.kind === "refused") throw refused("AuthenticationRequired", refreshed.reason)
-      return json(refreshed.answer)
+      return sessionReply(context, refreshed.answer)
     }
   },
   {
