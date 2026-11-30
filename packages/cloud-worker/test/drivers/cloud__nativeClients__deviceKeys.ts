@@ -114,7 +114,7 @@ async function call(path: string, body: unknown, bearer?: string, off = false) {
   if (bearer !== undefined) headers.authorization = `Bearer ${bearer}`;
   const request = HttpServerRequest.fromWeb(new Request(`https://api.staging.example.com${path}`, { method: "POST", headers, body: JSON.stringify(body) }))
     .modify({ remoteAddress: Option.some(`10.${(requests >> 16) & 255}.${(requests >> 8) & 255}.${requests & 255}`) });
-  const answer = await run(Effect.provideService(respond([...routes, ...federatedRoutes, ...factorRoutes]), HttpServerRequest.HttpServerRequest, request), off);
+  const answer = await run(Effect.scoped(Effect.provideService(respond([...routes, ...federatedRoutes, ...factorRoutes]), HttpServerRequest.HttpServerRequest, request)), off);
   const response = HttpServerResponse.toWeb(answer);
   const parsed: unknown = await response.json();
   return { status: response.status, body: Schema.decodeUnknownSync(ReplyObject)(parsed) };
@@ -344,7 +344,7 @@ async function dispatch(key: string, event: Event) {
       const held = await device(key);
       await epoch(held.person, event.deviceEpoch);
       const request = HttpServerRequest.fromWeb(new Request("https://api.staging.example.com/api/v1/api-keys/current", { method: "DELETE", headers: { authorization: `Bearer ${held.minted?.secret ?? `eliza_mobile_${hex(32)}`}` } }));
-      const response = await run(Effect.provideService(respond(routes), HttpServerRequest.HttpServerRequest, request));
+      const response = await run(Effect.scoped(Effect.provideService(respond(routes), HttpServerRequest.HttpServerRequest, request)));
       if (response.status !== 204) return "refused" as const;
       outputs.set(key, ["EndLease"]);
       return "accepted" as const;
