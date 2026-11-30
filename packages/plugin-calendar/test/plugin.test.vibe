@@ -835,6 +835,18 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   assert.deepStrictEqual([span(thursday), at(anyDay.data, "candidates", "length"), at(anyScope.data, "missing"), at(anyScope.data, "startAt"), span(weekOn), span(awayFor), span(pastTomorrow), saturday.success, at(saturday.data, "candidates", "length"), span(tomorrow), at(absent.data, "code")],
     [["2030-03-07T23:00:00.000Z", "2030-03-07T23:15:00.000Z"], 5, ["recurrenceScope"], "2030-03-04T16:00:00.000Z", ["2030-03-13T15:00:00.000Z", "2030-03-13T15:15:00.000Z"], ["2030-03-06T16:00:00.000Z", "2030-03-06T16:15:00.000Z"], ["2030-03-05T16:00:00.000Z", "2030-03-05T16:15:00.000Z"], false, 5, ["2030-03-02T18:00:00.000Z", "2030-03-02T19:00:00.000Z"], "CALENDAR_TARGET_NOT_FOUND"])
 
+  try TestClock.setTime(Date.parse("2030-03-04T07:30:00Z"))
+  const occurrence = { subaction: "update_event", recurrenceScope: "instance" }
+  const nextWeek = try said("slot-27", "Rename the standup a week from tomorrow to Spring planning, just this one", { ...occurrence, query: "standup", title: "Spring planning" })
+  const duration = try said("slot-28", "Rename the stretch on my first day out for about a week from tomorrow to Trail walk, just this one", { ...occurrence, query: "stretch", title: "Trail walk" })
+  const fromYesterday = try said("slot-29", "Rename the stretch 3 days from yesterday to Recovery, just this one", { ...occurrence, query: "stretch", title: "Recovery" })
+  assert.deepStrictEqual([nextWeek, duration, fromYesterday].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+    [true, "Spring planning", "2030-03-11T15:00:00.000Z", "2030-03-11T15:15:00.000Z"],
+    [true, "Trail walk", "2030-03-04T15:00:00.000Z", "2030-03-04T15:15:00.000Z"],
+    [true, "Recovery", "2030-03-05T15:00:00.000Z", "2030-03-05T15:15:00.000Z"],
+  ])
+  try TestClock.setTime(Date.parse("2030-03-01T12:00:00Z"))
+
   const google = googleCalendar()
   google.health.widestDays = 200
   try host.register(google.port)

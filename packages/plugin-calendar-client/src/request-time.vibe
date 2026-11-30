@@ -88,7 +88,7 @@ function count(token: string): number | undefined {
 const span = String.raw`(\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten) (days?|weeks?)`
 const spanAhead = new RegExp(String.raw`\bin ${span}\b`)
 const spanFromToday = new RegExp(String.raw`\b${span} from (?:now|today)\b`)
-const offsetSpan = String.raw`(?<!\b(?:for|every|each|over|during|next|past) )\b${span}`
+const offsetSpan = String.raw`(?<!\b(?:for|every|each|over|during|next|past) (?:(?:about|around|roughly|approximately) )?)\b${span}`
 const spanBeforeDay = new RegExp(String.raw`${offsetSpan} from\s*$`)
 const spanFromNextDay = new RegExp(String.raw`${offsetSpan} from (tomorrow|yesterday)\b`)
 
