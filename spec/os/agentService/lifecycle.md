@@ -364,8 +364,9 @@ pure def stepRestartDelayResetOnlyByStartOrStableRun(before: AgentService, via: 
 ### Sign-out or an expired key fails the agent as Credential, and a key that arrives then starts it
 
 The credential's `SignedOutNotice` and `ExpiredNotice` withdraw the key.
-A live child is killed first and the failure follows its exit, unless a
-stop was already pending on that exit. A stopped service stays stopped and
+A live child is killed first and the credential failure follows its exit.
+A pending stop keeps its result. The Android shell also preserves a runtime
+failure already pending on that exit. A stopped service stays stopped and
 a storage failure stays a storage failure; a pending check or any other
 failure becomes `Failed(Credential)`. The next `Announce` starts an agent
 failed as `Credential` with no restart delay, or, while an update holds it,
