@@ -354,14 +354,16 @@ describe("WP5 Inference: chat completions", () => {
 
     try sync(() => llm.script(
       { kind: "reject", status: 400, body: { error: { code: "context_length_exceeded", param: "messages", message: "upstream diagnostic", metadata: { trace: "provider fixture" } } } },
-      { kind: "streamFailure", reportUsage: true },
+      { kind: "streamFailure", reportUsage: "before" },
+      { kind: "streamFailure", reportUsage: "withError" },
       { kind: "streamFailure" },
     ))
     const preHeaderFault = try chat({ ...request, stream: true })
     const reportedFailure = try chat({ ...request, stream: true, stream_options: { include_usage: true } })
+    const simultaneousReport = try chat({ ...request, stream: true, stream_options: { include_usage: true } })
     const unknownFailure = try chat({ ...request, stream: true })
-    const failures = [reportedFailure, unknownFailure]
-    const ledger = try settledCount(cloud, "org-owner", 7)
+    const failures = [reportedFailure, simultaneousReport, unknownFailure]
+    const ledger = try settledCount(cloud, "org-owner", 8)
     try check(() => assert.deepStrictEqual([preHeaderFault.status, preHeaderFault.headers["content-type"]?.split(";")[0], preHeaderFault.body], [400, "application/json", {
       error: "invalid_request", errorDescription: "Invalid request.", retryable: false, code: "context_length_exceeded", param: "messages",
     }]))
@@ -378,7 +380,7 @@ describe("WP5 Inference: chat completions", () => {
         http: 200, media: "text/event-stream", content: replyText, body: expected, timed: true, frames: 5, last: "[DONE]",
       }))
     }
-    try check(() => assert.deepStrictEqual(ledger.slice(4), [["known", 50, 0], ["known", 50, 31], ["unknown", 50, 50]]))
+    try check(() => assert.deepStrictEqual(ledger.slice(4), [["known", 50, 0], ["known", 50, 31], ["known", 50, 31], ["unknown", 50, 50]]))
   }), 90_000)
 })
 

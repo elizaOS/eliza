@@ -100,21 +100,22 @@ export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, pr
     }
     const payload = readLlmObject(decoder.decode(Uint8Array.from(frame)))
     const choices = payload?.choices
-    if (payload?.error != null || (Array.isArray(choices) && choices.some(providerChoiceFailed))) {
-      const now = try Clock.currentTimeMillis
-      throw new Refused({ refusal: failureRefusal(providerFailed, now + failureWait(0, -1)) })
-    }
-    if (payload === undefined || !Array.isArray(choices)) throw new ProviderInvalidResponse()
+    const failedFrame = payload?.error != null || (Array.isArray(choices) && choices.some(providerChoiceFailed))
+    if (payload === undefined || (!failedFrame && !Array.isArray(choices))) throw new ProviderInvalidResponse()
     const { usage, ...delta } = payload
     const served = { ...delta, model: publicModelId }
     if (usage != null && reported === undefined) {
       const billed = try billedFromUsage(usage)
       if (billed.tag === "Reported") {
         reported = billed.counts
-        if (includeUsage) usageFrame = chunkFrame(JSON.stringify({ ...served, choices: [], usage }))
+        if (includeUsage && !failedFrame) usageFrame = chunkFrame(JSON.stringify({ ...served, choices: [], usage }))
       }
     }
-    if (choices.length === 0) return undefined
+    if (failedFrame) {
+      const now = try Clock.currentTimeMillis
+      throw new Refused({ refusal: failureRefusal(providerFailed, now + failureWait(0, -1)) })
+    }
+    if (!Array.isArray(choices) || choices.length === 0) return undefined
     for (const choice of choices) deliveredChars += deliveredCharsOf(choice)
     return encoder.encode(chunkFrame(JSON.stringify(served)))
   })).pipe(Stream.filter((bytes) => bytes !== undefined))
