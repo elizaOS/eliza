@@ -113,8 +113,6 @@ export const PHISHING_FEED =
   "https://phish.co.za/latest/phishing-domains-ACTIVE.txt";
 export const THREAT_FEED =
   "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/tif.mini-onlydomains.txt";
-export const NETAPI_FEED =
-  "https://netapi.com/api2/netapi-compromised-domains-short.txt";
 export const REPUTATION_FEEDS = [
   {
     id: "phishing",
@@ -140,9 +138,10 @@ export const REPUTATION_FEEDS = [
   },
   {
     id: "netapi",
-    url: NETAPI_FEED,
+    url: "https://netapi.com/api2/?method=compromised&dataset_type=url&sinkholes=0&format=jsonl",
+    format: "confirmed-phishing-jsonl",
     source: "NetAPI",
-    homepage: "https://netapi.com",
+    homepage: "https://netapi.com/compromised-urls/",
     notice: "netapi-cc-by-4.0.txt",
     license: "CC-BY-4.0",
     licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
@@ -156,21 +155,42 @@ export const REPUTATION_FEEDS = [
  */
 export const plausibleTime = (time, now = Date.now()) =>
   Number.isFinite(time) && time <= now + 300000;
-export function parseThreatDomains(text, minimum = 1000) {
+function plaintextDomain(line) {
+  if (line.startsWith("#")) return null;
+  const host = line.toLowerCase();
+  return validHost(host) ? host : undefined;
+}
+
+function confirmedPhishingDomain(line) {
+  let entry;
+  try {
+    entry = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (typeof entry?.domain !== "string") return undefined;
+  const host = entry.domain.trim().toLowerCase();
+  if (!validHost(host)) return undefined;
+  switch (entry.threat_type) {
+    case "cert-polska": return host;
+    case "related-phishing":
+    case "sinkhole-ns": return null;
+    default: return undefined;
+  }
+}
+
+export function parseThreatDomains(text, minimum = 1000, format = undefined) {
+  if (format !== undefined && format !== "confirmed-phishing-jsonl")
+    throw Error("Invalid threat feed format");
+  const domainOf = format === undefined ? plaintextDomain : confirmedPhishingDomain;
   const domains = new Set();
   let invalid = 0;
   for (const line of text.split(/\r?\n/)) {
-    const host = line.trim().toLowerCase();
-    if (!host || host.startsWith("#")) continue;
-    if (
-      host.length <= 253 &&
-      host.includes(".") &&
-      host
-        .split(".")
-        .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
-    )
-      domains.add(host);
-    else invalid++;
+    const row = line.trim();
+    if (!row) continue;
+    const host = domainOf(row);
+    if (host === undefined) invalid++;
+    else if (host !== null) domains.add(host);
   }
   if (domains.size < minimum || invalid > domains.size / 100)
     throw Error("Invalid threat feed");
@@ -220,7 +240,7 @@ export async function downloadThreatFeed(
     userAgent = undefined,
   } = {},
 ) {
-  let body, publishedAt;
+  let body, domains, publishedAt;
   try {
     const response = await fetchImpl(feed.url, {
       signal: AbortSignal.timeout(15000),
@@ -233,7 +253,7 @@ export async function downloadThreatFeed(
         : response.headers.get("last-modified"),
     );
     // publishedAt is provenance only. It may be NaN when the source gives no date.
-    parseThreatDomains(body, minEntries);
+    domains = parseThreatDomains(body, minEntries, feed.format);
   } catch (error) {
     if (!feed.mirror) throw error;
     // The public commit feed names the latest commit without the
@@ -255,6 +275,7 @@ export async function downloadThreatFeed(
         { signal: AbortSignal.timeout(15000), redirect: "error" },
       ),
     );
+    domains = parseThreatDomains(body, minEntries, feed.format);
   }
-  return { body, publishedAt, downloadedAt: now() };
+  return { body, domains, publishedAt, downloadedAt: now() };
 }
