@@ -4,6 +4,7 @@ import {
   transcribeCloudflareAudio,
 } from "@elizaos/cloud-shared/lib/providers/cloudflare-speech";
 import { deferredCredentialAdmissionGuard } from "@elizaos/cloud-shared/lib/services/deferred-credential-admission-guard";
+import { settleOffResponsePath } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 /**
  * Cloud voice transcription route for multipart audio uploads. The request
  * body is size-gated before auth and multipart parsing so rejected uploads do
@@ -54,7 +55,10 @@ import {
   type BillingContext,
   billFlatUsage,
 } from "@elizaos/cloud-shared/lib/services/ai-billing";
-import { calculateSTTCostFromCatalog } from "@elizaos/cloud-shared/lib/services/ai-pricing";
+import {
+  calculateSTTCostFromCatalog,
+  speechCostFromEntry,
+} from "@elizaos/cloud-shared/lib/services/ai-pricing";
 import {
   type CreditReservation,
   InsufficientCreditsError,
@@ -531,21 +535,37 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
     request = sizeCheckedRequest;
 
     const authStartedAt = performance.now();
-    const { user, apiKeyId, admissionSnapshot, refreshAuthEntry, credential } =
-      await requireGenerativeRouteCaller(c, {
-        compatibility: "raw",
-        rateLimitEndpoint: "strict",
-        deferStrongCredentialCheck: true,
-      }).finally(() => {
-        timings.push({
-          name: "auth",
-          durationMs: performance.now() - authStartedAt,
-        });
+    const {
+      user,
+      apiKeyId,
+      admissionSnapshot,
+      refreshAuthEntry,
+      credential,
+      speech,
+      ensureInferenceCurrent,
+    } = await requireGenerativeRouteCaller(c, {
+      compatibility: "raw",
+      rateLimitEndpoint: "strict",
+      deferStrongCredentialCheck: true,
+      speech: { service: "stt", priceModel: STT_PRICING_PROXY_MODEL },
+    }).finally(() => {
+      timings.push({
+        name: "auth",
+        durationMs: performance.now() - authStartedAt,
       });
+    });
     await using credentialGuard = deferredCredentialAdmissionGuard({
       organizationId: () => user.organization_id,
       credential: () => credential,
     });
+    const priceForDuration = (durationSeconds: number) =>
+      speech
+        ? speechCostFromEntry(speech.price, { durationSeconds })
+        : calculateSTTCostFromCatalog({
+            model: STT_PRICING_PROXY_MODEL,
+            durationSeconds,
+            cache: getGenerativePricingCacheOptions(c),
+          });
     const affiliateCode = request.headers.get("X-Affiliate-Code");
     const billingRequestId = `voice-stt:${crypto.randomUUID()}`;
 
@@ -727,6 +747,52 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
       }
     };
 
+    const settleProviderFailure = async (
+      provider: "deepgram" | "cartesia",
+      reason: string,
+      // A clear HTTP rejection proves the provider did not transcribe.
+      rejectedStatus?: number,
+    ) => {
+      if (!reservation) return;
+      const rejected =
+        rejectedStatus !== undefined &&
+        isKnownUnacceptedProviderStatus(rejectedStatus);
+      const failed = reservation;
+      reservation = undefined;
+      await settleOffResponsePath(
+        getGenerativeExecutionContext(c),
+        async () => {
+          try {
+            if (providerWorkMayHaveStarted && settleUnknown && !rejected)
+              await settleUnknown();
+            else await failed.reconcile(0);
+          } catch (error) {
+            if (!getGenerativeExecutionContext(c)) throw error;
+            logger.error(
+              "[Voice STT API] Failed-transcription settlement failed",
+              {
+                provider,
+                errorType: error instanceof Error ? error.name : "unknown",
+                traceId:
+                  c.get("traceId") ?? c.get("requestId") ?? "unavailable",
+              },
+            );
+          }
+        },
+      );
+      logger.warn("[Voice STT API] Settled failed paid transcription", {
+        provider,
+        providerDispatchState: providerWorkMayHaveStarted
+          ? "possibly_dispatched"
+          : "not_dispatched",
+        reason,
+        settlement: providerWorkMayHaveStarted ? "unknown" : "released",
+        traceId: c.get("traceId") ?? c.get("requestId") ?? "unavailable",
+        userId: user.id,
+        organizationId: user.organization_id,
+      });
+    };
+
     let batchSttProvider: BatchSttProvider | undefined;
     try {
       batchSttProvider = parseBatchSttProvider(env.VOICE_BATCH_STT_PROVIDER);
@@ -775,13 +841,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
     // transcription onto Deepgram in production without an explicit rollout.
     if (batchSttProvider === "deepgram" && deepgramApiKey) {
       const estimate = await getBillingEstimate();
-      const sttCost = await calculateSTTCostFromCatalog({
-        model: STT_PRICING_PROXY_MODEL,
-        durationSeconds: estimate.durationSeconds,
-        ...(getGenerativePricingCacheOptions(c).cacheOnly
-          ? { cache: getGenerativePricingCacheOptions(c) }
-          : {}),
-      });
+      const sttCost = await priceForDuration(estimate.durationSeconds);
       const deepgramBillingContext: BillingContext = {
         organizationId: user.organization_id,
         userId: user.id,
@@ -805,54 +865,6 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
       reservation = deepgramReservation.reservation;
       settleUnknown = deepgramReservation.settleUnknown;
 
-      const settleDeepgramFailure = async (
-        reason: string,
-        // A clear HTTP rejection proves the provider did not transcribe.
-        rejectedStatus?: number,
-      ) => {
-        if (!reservation) return;
-        const rejected =
-          rejectedStatus !== undefined &&
-          isKnownUnacceptedProviderStatus(rejectedStatus);
-        const settlement =
-          providerWorkMayHaveStarted && settleUnknown && !rejected
-            ? settleUnknown()
-            : reservation.reconcile(0);
-        reservation = undefined;
-        // An unknown-outcome debit writes Postgres; on the Worker it runs off
-        // the response path under `waitUntil` like every other settlement.
-        const failureExecutionCtx = getGenerativeExecutionContext(c);
-        if (failureExecutionCtx) {
-          failureExecutionCtx.waitUntil(
-            Promise.resolve(settlement).catch((error: unknown) => {
-              // error-policy:J7 the failure response is already decided; the
-              // lease alarm remains the durable recovery for this settlement.
-              logger.error(
-                "[Voice STT API] Failed-transcription settlement failed",
-                {
-                  error: error instanceof Error ? error.message : String(error),
-                  traceId:
-                    c.get("traceId") ?? c.get("requestId") ?? "unavailable",
-                },
-              );
-            }),
-          );
-        } else {
-          await settlement;
-        }
-        logger.warn("[Voice STT API] Settled failed paid transcription", {
-          provider: "deepgram",
-          providerDispatchState: providerWorkMayHaveStarted
-            ? "possibly_dispatched"
-            : "not_dispatched",
-          reason,
-          settlement: providerWorkMayHaveStarted ? "unknown" : "released",
-          traceId: c.get("traceId") ?? c.get("requestId") ?? "unavailable",
-          userId: user.id,
-          organizationId: user.organization_id,
-        });
-      };
-
       const deepgramStart = performance.now();
       const deepgramUrl = new URL(DEEPGRAM_PRERECORDED_URL);
       deepgramUrl.searchParams.set("model", DEEPGRAM_PRERECORDED_MODEL);
@@ -862,8 +874,9 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
       if (languageCode) deepgramUrl.searchParams.set("language", languageCode);
 
       let deepgramResponse: Response;
+      ensureInferenceCurrent?.();
+      await deepgramReservation.markProviderDispatched?.();
       try {
-        await deepgramReservation.markProviderDispatched?.();
         providerWorkMayHaveStarted = true;
         settlementProvider = "deepgram";
         deepgramResponse = await fetch(deepgramUrl, {
@@ -876,7 +889,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
         });
       } catch (error) {
         // error-policy:J1 provider transport failures translate at the route boundary.
-        await settleDeepgramFailure("transport_failure");
+        await settleProviderFailure("deepgram", "transport_failure");
         logger.error("[Voice STT API] Deepgram request failed", {
           errorType: error instanceof Error ? error.name : "unknown",
         });
@@ -890,7 +903,8 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
           // error-policy:J6 response-body drain is best-effort after upstream failure.
           return undefined;
         });
-        await settleDeepgramFailure(
+        await settleProviderFailure(
+          "deepgram",
           "upstream_http_error",
           deepgramResponse.status,
         );
@@ -908,7 +922,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
         deepgramPayload = await deepgramResponse.json();
       } catch {
         // error-policy:J3 provider JSON is untrusted input at the HTTP boundary.
-        await settleDeepgramFailure("unparseable_response");
+        await settleProviderFailure("deepgram", "unparseable_response");
         logger.error("[Voice STT API] Deepgram returned unparseable JSON");
         return Response.json(
           { error: "Speech-to-text failed" },
@@ -918,7 +932,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
 
       const transcription = parseDeepgramTranscription(deepgramPayload);
       if (!transcription) {
-        await settleDeepgramFailure("malformed_response");
+        await settleProviderFailure("deepgram", "malformed_response");
         logger.error("[Voice STT API] Deepgram returned a malformed payload");
         return Response.json(
           { error: "Speech-to-text failed" },
@@ -947,15 +961,9 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
         wordCount: transcription.words?.length,
       });
       let billingApplied = false;
-      const billingTask = (async () => {
+      const billingTask = async () => {
         try {
-          const actualSttCost = await calculateSTTCostFromCatalog({
-            model: STT_PRICING_PROXY_MODEL,
-            durationSeconds: billedDurationSeconds,
-            ...(getGenerativePricingCacheOptions(c).cacheOnly
-              ? { cache: getGenerativePricingCacheOptions(c) }
-              : {}),
-          });
+          const actualSttCost = await priceForDuration(billedDurationSeconds);
           const billing = await billFlatUsage(
             deepgramBillingContext,
             actualSttCost,
@@ -999,10 +1007,8 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
             errorType: error instanceof Error ? error.name : "unknown",
           });
         }
-      })();
-      const executionCtx = getGenerativeExecutionContext(c);
-      if (executionCtx) executionCtx.waitUntil(billingTask);
-      else void billingTask;
+      };
+      void settleOffResponsePath(getGenerativeExecutionContext(c), billingTask);
 
       return Response.json({
         transcript: transcription.transcript,
@@ -1065,54 +1071,6 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
       reservation = cartesiaAdmission.reservation;
       settleUnknown = cartesiaAdmission.settleUnknown;
 
-      const settleCartesiaFailure = async (
-        reason: string,
-        // A clear HTTP rejection proves the provider did not transcribe.
-        rejectedStatus?: number,
-      ) => {
-        if (!reservation) return;
-        const rejected =
-          rejectedStatus !== undefined &&
-          isKnownUnacceptedProviderStatus(rejectedStatus);
-        const settlement =
-          providerWorkMayHaveStarted && settleUnknown && !rejected
-            ? settleUnknown()
-            : reservation.reconcile(0);
-        reservation = undefined;
-        // An unknown-outcome debit writes Postgres; on the Worker it runs off
-        // the response path under `waitUntil` like every other settlement.
-        const failureExecutionCtx = getGenerativeExecutionContext(c);
-        if (failureExecutionCtx) {
-          failureExecutionCtx.waitUntil(
-            Promise.resolve(settlement).catch((error: unknown) => {
-              // error-policy:J7 the failure response is already decided; the
-              // lease alarm remains the durable recovery for this settlement.
-              logger.error(
-                "[Voice STT API] Failed-transcription settlement failed",
-                {
-                  error: error instanceof Error ? error.message : String(error),
-                  traceId:
-                    c.get("traceId") ?? c.get("requestId") ?? "unavailable",
-                },
-              );
-            }),
-          );
-        } else {
-          await settlement;
-        }
-        logger.warn("[Voice STT API] Settled failed paid transcription", {
-          provider: "cartesia",
-          providerDispatchState: providerWorkMayHaveStarted
-            ? "possibly_dispatched"
-            : "not_dispatched",
-          reason,
-          settlement: providerWorkMayHaveStarted ? "unknown" : "released",
-          traceId: c.get("traceId") ?? c.get("requestId") ?? "unavailable",
-          userId: user.id,
-          organizationId: user.organization_id,
-        });
-      };
-
       const cartesiaStart = performance.now();
       const cartesiaForm = new FormData();
       cartesiaForm.append(
@@ -1132,8 +1090,9 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
 
       const cartesiaTimeoutSignal = AbortSignal.timeout(cartesiaTimeoutMs);
       let cartesiaResponse: Response;
+      ensureInferenceCurrent?.();
+      await cartesiaAdmission.markProviderDispatched?.();
       try {
-        await cartesiaAdmission.markProviderDispatched?.();
         providerWorkMayHaveStarted = true;
         settlementProvider = "cartesia";
         cartesiaResponse = await fetch(CARTESIA_BATCH_STT_URL, {
@@ -1147,7 +1106,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
         });
       } catch (error) {
         // error-policy:J1 provider transport failures translate at the route boundary.
-        await settleCartesiaFailure("transport_failure");
+        await settleProviderFailure("cartesia", "transport_failure");
         logger.error("[Voice STT API] Cartesia request failed", {
           errorType: error instanceof Error ? error.name : "unknown",
         });
@@ -1168,7 +1127,8 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
           // error-policy:J6 response-body drain is best-effort after upstream failure.
           return undefined;
         });
-        await settleCartesiaFailure(
+        await settleProviderFailure(
+          "cartesia",
           "upstream_http_error",
           cartesiaResponse.status,
         );
@@ -1186,7 +1146,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
         cartesiaPayload = await cartesiaResponse.json();
       } catch {
         // error-policy:J3 provider JSON is untrusted input at the HTTP boundary.
-        await settleCartesiaFailure("unparseable_response");
+        await settleProviderFailure("cartesia", "unparseable_response");
         if (cartesiaTimeoutSignal.aborted) {
           logger.error("[Voice STT API] Cartesia response body timed out");
           return Response.json(
@@ -1203,7 +1163,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
 
       const transcription = parseCartesiaTranscription(cartesiaPayload);
       if (!transcription) {
-        await settleCartesiaFailure("malformed_response");
+        await settleProviderFailure("cartesia", "malformed_response");
         logger.error("[Voice STT API] Cartesia returned a malformed payload");
         return Response.json(
           { error: "Speech-to-text failed" },
@@ -1230,7 +1190,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
         wordCount: transcription.words?.length,
       });
       let billingApplied = false;
-      const billingTask = (async () => {
+      const billingTask = async () => {
         try {
           const billing = await billFlatUsage(
             cartesiaBillingContext,
@@ -1274,10 +1234,8 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
             errorType: error instanceof Error ? error.name : "unknown",
           });
         }
-      })();
-      const executionCtx = getGenerativeExecutionContext(c);
-      if (executionCtx) executionCtx.waitUntil(billingTask);
-      else void billingTask;
+      };
+      void settleOffResponsePath(getGenerativeExecutionContext(c), billingTask);
 
       return Response.json(
         {
@@ -1303,6 +1261,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
     // -------------------------------------------------------------------------
     if (batchSttProvider === "cloudflare" || (!batchSttProvider && env.AI)) {
       await credentialGuard[Symbol.asyncDispose]();
+      ensureInferenceCurrent?.();
       const started = performance.now();
       const payload = await transcribeCloudflareAudio(
         env.AI,
@@ -1354,6 +1313,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
       form.append("response_format", "verbose_json");
       form.append("timestamp_granularities[]", "word");
       form.append("timestamp_granularities[]", "segment");
+      ensureInferenceCurrent?.();
       const whisperResponse = await fetch(
         `${whisperBaseUrl.replace(/\/+$/, "")}/v1/audio/transcriptions`,
         { method: "POST", body: form },
@@ -1440,13 +1400,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
 
     const { durationSeconds, estimatedDurationMinutes } =
       await getBillingEstimate();
-    const sttCost = await calculateSTTCostFromCatalog({
-      model: STT_PRICING_PROXY_MODEL,
-      durationSeconds,
-      ...(getGenerativePricingCacheOptions(c).cacheOnly
-        ? { cache: getGenerativePricingCacheOptions(c) }
-        : {}),
-    });
+    const sttCost = await priceForDuration(durationSeconds);
     const elevenLabsBillingContext: BillingContext = {
       organizationId: user.organization_id,
       userId: user.id,
@@ -1476,6 +1430,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
     const validatedFile = new File([buffer], audioFile.name, {
       type: finalMimeType,
     });
+    ensureInferenceCurrent?.();
     await markProviderDispatched?.();
     providerWorkMayHaveStarted = true;
     settlementProvider = "elevenlabs";
@@ -1504,15 +1459,9 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
     });
 
     let billingApplied = false;
-    const billingTask = (async () => {
+    const billingTask = async () => {
       try {
-        const actualSttCost = await calculateSTTCostFromCatalog({
-          model: STT_PRICING_PROXY_MODEL,
-          durationSeconds: billedDurationSeconds,
-          ...(getGenerativePricingCacheOptions(c).cacheOnly
-            ? { cache: getGenerativePricingCacheOptions(c) }
-            : {}),
-        });
+        const actualSttCost = await priceForDuration(billedDurationSeconds);
         const billing = await billFlatUsage(
           elevenLabsBillingContext,
           actualSttCost,
@@ -1555,10 +1504,8 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
           errorType: error instanceof Error ? error.name : "unknown",
         });
       }
-    })();
-    const executionCtx = getGenerativeExecutionContext(c);
-    if (executionCtx) executionCtx.waitUntil(billingTask);
-    else void billingTask;
+    };
+    void settleOffResponsePath(getGenerativeExecutionContext(c), billingTask);
 
     return Response.json({
       transcript,
@@ -1581,13 +1528,15 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
         isKnownUnacceptedProviderError(error) ||
         (rejectedStatus !== undefined &&
           isKnownUnacceptedProviderStatus(rejectedStatus));
-      const settlement =
-        providerWorkMayHaveStarted && settleUnknown && !rejected
-          ? settleUnknown()
-          : reservation.reconcile(0);
-      const executionCtx = getGenerativeExecutionContext(c);
-      if (executionCtx) executionCtx.waitUntil(settlement);
-      else await settlement;
+      const failed = reservation;
+      await settleOffResponsePath(
+        getGenerativeExecutionContext(c),
+        async () => {
+          if (providerWorkMayHaveStarted && settleUnknown && !rejected)
+            await settleUnknown();
+          else await failed.reconcile(0);
+        },
+      );
       logger.warn("[Voice STT API] Settled failed paid transcription", {
         provider: settlementProvider ?? "unknown",
         providerDispatchState: providerWorkMayHaveStarted

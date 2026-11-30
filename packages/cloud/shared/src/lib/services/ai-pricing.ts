@@ -25,6 +25,7 @@ export {
   getDefaultVideoBillingDimensions,
   listPersistedPricingEntries,
   listRecentPricingRefreshRuns,
+  speechCostFromEntry,
 } from "./ai-pricing/lookup";
 export { buildBitRouterPreparedEntries } from "./ai-pricing/providers/bitrouter";
 export { refreshPricingCatalog } from "./ai-pricing/refresh";

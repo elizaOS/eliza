@@ -106,6 +106,40 @@ export interface CloudFirstLineCacheEntry extends CloudFirstLineCacheKey {
   hitCount: number;
   blobKey: string;
 }
+export interface SpeechFirstLine {
+  scope: "global" | "org";
+  key: Omit<CloudFirstLineCacheKey, "scope">;
+}
+
+export interface SpeechFirstLineAudio {
+  bytesBase64: string;
+  contentType: string;
+}
+
+export function scopedSpeechFirstLine(
+  firstLine: SpeechFirstLine,
+  organizationId: string,
+): CloudFirstLineCacheKey {
+  return {
+    ...firstLine.key,
+    scope: firstLine.scope === "org" ? `org:${organizationId}` : "global",
+  };
+}
+
+export async function loadSpeechFirstLine(
+  firstLine: SpeechFirstLine,
+  organizationId: string,
+): Promise<SpeechFirstLineAudio | null> {
+  const entry = await getCloudFirstLineCacheService().get(
+    scopedSpeechFirstLine(firstLine, organizationId),
+  );
+  if (!entry || entry.bytes.byteLength > DEFAULT_MAX_BYTES_PER_ENTRY) return null;
+  return {
+    bytesBase64: Buffer.from(entry.bytes).toString("base64"),
+    contentType: entry.contentType,
+  };
+}
+
 export interface CloudFirstLineCachePutInput extends CloudFirstLineCacheKey {
   bytes: Uint8Array;
   rawText: string;
@@ -120,7 +154,7 @@ export interface CloudFirstLineCachePutInput extends CloudFirstLineCacheKey {
  * Stable sha256 of the key fields. Byte-for-byte identical to the local
  * `hashCacheKey` (same field order, same `|` separator).
  */
-export function hashCloudCacheKey(key: CloudFirstLineCacheKey): string {
+export function hashCloudCacheKey(key: Omit<CloudFirstLineCacheKey, "scope">): string {
   const parts = [
     key.algoVersion,
     key.provider,

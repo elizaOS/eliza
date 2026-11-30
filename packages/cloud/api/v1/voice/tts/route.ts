@@ -14,7 +14,10 @@ import {
   type BillingContext,
   billFlatUsage,
 } from "@elizaos/cloud-shared/lib/services/ai-billing";
-import { calculateTTSCostFromCatalog } from "@elizaos/cloud-shared/lib/services/ai-pricing";
+import {
+  calculateTTSCostFromCatalog,
+  speechCostFromEntry,
+} from "@elizaos/cloud-shared/lib/services/ai-pricing";
 import { CARTESIA_SONIC_MODEL_ID } from "@elizaos/cloud-shared/lib/services/cartesia-sonic-tts";
 import {
   type CreditReservation,
@@ -31,6 +34,10 @@ import { recordCustomVoiceUsage } from "@elizaos/cloud-shared/lib/services/tts-c
 import {
   fingerprintCloudVoiceSettings,
   getCloudFirstLineCacheService,
+  loadSpeechFirstLine,
+  type SpeechFirstLine,
+  type SpeechFirstLineAudio,
+  scopedSpeechFirstLine,
   shouldBypassCloudFirstLineCache,
 } from "@elizaos/cloud-shared/lib/services/tts-first-line-cache";
 import {
@@ -40,6 +47,7 @@ import {
 import { usageService } from "@elizaos/cloud-shared/lib/services/usage";
 import { decodeRequestJson } from "@elizaos/cloud-shared/lib/utils/json-parsing";
 import { logger } from "@elizaos/cloud-shared/lib/utils/logger";
+import { settleOffResponsePath } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 import type {
   AppContext,
   AppEnv,
@@ -69,6 +77,7 @@ import {
   resolveCartesiaVoiceId,
   selectTtsProvider,
   type TtsProvider,
+  type TtsProviderSelection,
 } from "./provider-selection";
 
 /**
@@ -160,42 +169,90 @@ const MAX_WAV_PCM_BYTES = 16 * 1024 * 1024;
  * ElevenLabs (the synthesis throws rather than truncating).
  */
 const MAX_CARTESIA_PCM_BYTES = 16 * 1024 * 1024;
-/**
- * Keep cache capture below the cache service's per-entry ceiling. Exceeding
- * this limit cancels only the tee used for cache population; the caller's
- * primary stream remains complete and unmodified.
- */
 const MAX_FIRST_LINE_CACHE_CAPTURE_BYTES = 256 * 1024;
-async function captureExactAudioForCache(
-  stream: ReadableStream<Uint8Array>,
-): Promise<Uint8Array<ArrayBuffer> | null> {
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const result = await reader.read();
-      if (result.done) break;
-      if (!result.value) continue;
-      total += result.value.byteLength;
-      if (total > MAX_FIRST_LINE_CACHE_CAPTURE_BYTES) {
-        await reader.cancel("TTS cache capture exceeded the per-entry limit");
-        return null;
-      }
-      chunks.push(result.value);
+
+function prepareSynthesis(
+  body: z.infer<typeof TtsBody>,
+  selection: Extract<TtsProviderSelection, { ok: true }>,
+  env: AppEnv["Bindings"],
+) {
+  const isCustomVoice =
+    selection.provider === "elevenlabs" &&
+    selection.fallbackReason === "custom-or-elevenlabs-voice";
+  const operatorElevenLabsVoiceId =
+    selection.provider === "elevenlabs" && !isCustomVoice
+      ? (env.ELEVENLABS_VOICE_ID ?? process.env.ELEVENLABS_VOICE_ID)
+      : undefined;
+  const resolvedVoiceId =
+    selection.provider === "cartesia"
+      ? resolveCartesiaVoiceId(env)
+      : (isCustomVoice && body.voiceId) ||
+        operatorElevenLabsVoiceId ||
+        DEFAULT_ELEVENLABS_VOICE_ID;
+  const resolvedModelId = body.modelId || "eleven_flash_v2_5";
+  const paid =
+    selection.provider === "elevenlabs" || selection.provider === "cartesia";
+  const priceModel = paid ? `elevenlabs/${resolvedModelId}` : undefined;
+  const snip = firstSentenceSnip(body.text);
+  const wantWav = body.format === "wav";
+  let firstLine: SpeechFirstLine | undefined;
+  if (snip && snip.endOffset === body.text.trimEnd().length) {
+    if (
+      selection.provider === "kokoro" &&
+      isKokoroFirstLineCacheEnabled(env.KOKORO_FIRST_LINE_CACHE)
+    ) {
+      firstLine = {
+        scope: "global",
+        key: buildKokoroCacheKey({
+          kokoroVoice: selection.voiceId,
+          normalizedText: snip.normalized,
+          imageTag: env.KOKORO_SERVICE_IMAGE_TAG,
+        }),
+      };
+    } else if (
+      paid &&
+      (!wantWav || selection.provider === "cartesia") &&
+      !body.withTimestamps &&
+      !hasTtsSynthesisOptions(body) &&
+      !shouldBypassCloudFirstLineCache({ modelId: resolvedModelId })
+    ) {
+      const outputFormat = wantWav
+        ? `pcm_${WAV_PCM_SAMPLE_RATE}`
+        : DEFAULT_OUTPUT_FORMAT;
+      firstLine = {
+        scope: isCustomVoice ? "org" : "global",
+        key: {
+          algoVersion: FIRST_SENTENCE_SNIP_VERSION,
+          provider: selection.provider,
+          voiceId: resolvedVoiceId,
+          voiceRevision:
+            selection.provider === "cartesia"
+              ? `cartesia:${resolvedVoiceId}:${CARTESIA_SONIC_MODEL_ID}:${wantWav ? `pcm${WAV_PCM_SAMPLE_RATE}` : DEFAULT_OUTPUT_FORMAT}`
+              : resolveElevenLabsVoiceRevision(
+                  resolvedVoiceId,
+                  resolvedModelId,
+                ),
+          sampleRate: wantWav ? WAV_PCM_SAMPLE_RATE : 44100,
+          codec: wantWav ? "wav" : "mp3",
+          voiceSettingsFingerprint: fingerprintCloudVoiceSettings({
+            outputFormat,
+          }),
+          normalizedText: snip.normalized,
+        },
+      };
     }
-  } finally {
-    reader.releaseLock();
   }
-  if (total === 0) return null;
-  const merged = new Uint8Array(new ArrayBuffer(total));
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return merged;
+  return {
+    isCustomVoice,
+    resolvedVoiceId,
+    operatorElevenLabsVoiceId,
+    resolvedModelId,
+    firstLine,
+    priceModel,
+    snip,
+  };
 }
+
 /**
  * POST /api/v1/voice/tts
  * Converts text to speech using the voice synthesis service.
@@ -293,17 +350,29 @@ async function __hono_POST(c: AppContext) {
         { status: 400 },
       );
     }
-    const willAdmit =
-      pendingResponse === undefined &&
-      providerSelection?.ok === true &&
-      providerSelection.provider !== "kokoro" &&
-      providerSelection.provider !== "cloudflare";
-    const { user, apiKeyId, admissionSnapshot, refreshAuthEntry, credential } =
-      await requireGenerativeRouteCaller(c, {
-        compatibility: "raw",
-        rateLimitEndpoint: "strict",
-        deferStrongCredentialCheck: willAdmit,
-      });
+    const synthesis =
+      body && !pendingResponse && providerSelection?.ok
+        ? prepareSynthesis(body, providerSelection, env)
+        : undefined;
+    const speechLookup = {
+      service: "tts" as const,
+      priceModel: synthesis?.priceModel,
+      firstLine: synthesis?.firstLine,
+    };
+    const {
+      user,
+      apiKeyId,
+      admissionSnapshot,
+      refreshAuthEntry,
+      credential,
+      speech,
+      ensureInferenceCurrent,
+    } = await requireGenerativeRouteCaller(c, {
+      compatibility: "raw",
+      rateLimitEndpoint: "strict",
+      deferStrongCredentialCheck: Boolean(synthesis?.priceModel),
+      speech: speechLookup,
+    });
     await using credentialGuard = deferredCredentialAdmissionGuard({
       organizationId: () => user.organization_id,
       credential: () => credential,
@@ -344,10 +413,125 @@ async function __hono_POST(c: AppContext) {
         },
       );
     }
-    if (!body || !providerSelection?.ok) {
+    if (!body || !providerSelection?.ok || !synthesis) {
       throw new Error("Validated TTS request was not retained");
     }
     const { text, voiceId, modelId } = body;
+    const {
+      firstLine,
+      snip,
+      resolvedVoiceId,
+      resolvedModelId,
+      isCustomVoice,
+      operatorElevenLabsVoiceId,
+    } = synthesis;
+    const executionCtx = getGenerativeExecutionContext(c);
+    const firstLineKey =
+      firstLine && scopedSpeechFirstLine(firstLine, user.organization_id);
+    const existing = firstLineKey
+      ? speech
+        ? speech.firstLine
+        : await getCloudFirstLineCacheService().get(firstLineKey)
+      : null;
+    if (existing) {
+      ensureInferenceCurrent?.();
+      const bytes =
+        "bytesBase64" in existing
+          ? Buffer.from(existing.bytesBase64, "base64")
+          : existing.bytes;
+      const cacheLabel =
+        providerSelection.provider === "kokoro"
+          ? "hit; kokoro; first-sentence"
+          : body.format === "wav"
+            ? "hit; first-sentence; wav"
+            : "hit; first-sentence";
+      timings.admissionMs = Date.now() - admissionStart;
+      return new Response(bytes, {
+        headers: {
+          "Content-Type": existing.contentType,
+          "Cache-Control": "no-cache",
+          "X-TTS-Cache": cacheLabel,
+          ...buildTtsObservabilityHeaders(providerSelection.provider, timings),
+        },
+      });
+    }
+    let legacyRead: Promise<SpeechFirstLineAudio | null> | undefined;
+    const legacyFirstLine = () => {
+      if (!speech || !firstLine || speech.firstLine !== undefined)
+        return Promise.resolve(null);
+      legacyRead ??= loadSpeechFirstLine(firstLine, user.organization_id);
+      return legacyRead;
+    };
+    const populate = async (bytes: Uint8Array, contentType: string) => {
+      if (
+        !firstLine ||
+        !firstLineKey ||
+        !snip ||
+        !bytes.length ||
+        bytes.length > MAX_FIRST_LINE_CACHE_CAPTURE_BYTES
+      )
+        return;
+      try {
+        const previous = await legacyFirstLine();
+        let audio = previous;
+        if (!previous) {
+          const stored = await getCloudFirstLineCacheService().put({
+            ...firstLineKey,
+            bytes,
+            contentType,
+            rawText: snip.raw,
+            wordCount: snip.wordCount,
+            durationMs: 0,
+          });
+          if (!stored) return;
+          audio = {
+            bytesBase64: Buffer.from(bytes).toString("base64"),
+            contentType,
+          };
+        }
+        if (speech && audio) {
+          const { publishSpeechFirstLine } = await import(
+            "@elizaos/cloud-shared/lib/services/readonly-inference"
+          );
+          await publishSpeechFirstLine(firstLine, user.organization_id, audio);
+        }
+      } catch (error) {
+        logger.warn?.("[Voice TTS API] First-line cache population failed", {
+          errorType: error instanceof Error ? error.name : "unknown",
+        });
+      }
+    };
+    let delivered = false;
+    const deliver = (
+      stream: ReadableStream<Uint8Array>,
+      contentType: string,
+    ) => {
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      const storeCapture = async () => {
+        if (delivered && chunks.length)
+          await populate(Buffer.concat(chunks), contentType);
+      };
+      if (executionCtx && firstLine)
+        void settleOffResponsePath(executionCtx, storeCapture);
+      return stream.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            controller.enqueue(chunk);
+            if (firstLine && size <= MAX_FIRST_LINE_CACHE_CAPTURE_BYTES) {
+              size += chunk.byteLength;
+              if (size <= MAX_FIRST_LINE_CACHE_CAPTURE_BYTES)
+                chunks.push(chunk.slice());
+              else chunks.length = 0;
+            }
+          },
+          flush() {
+            delivered = true;
+            if (!executionCtx && firstLine) void storeCapture();
+          },
+        }),
+      );
+    };
     // WAV output is opt-in and bypasses the MP3-shaped first-line cache (a
     // different codec); billing/usage are identical to the MP3 path.
     const wantWav = body.format === "wav";
@@ -366,6 +550,7 @@ async function __hono_POST(c: AppContext) {
     if (providerSelection.provider === "cloudflare") {
       timings.admissionMs = Date.now() - admissionStart;
       const synthesisStart = Date.now();
+      ensureInferenceCurrent?.();
       const audio = await synthesizeCloudflareAudio(
         env.AI,
         text,
@@ -386,57 +571,8 @@ async function __hono_POST(c: AppContext) {
     if (providerSelection.provider === "kokoro") {
       const kokoroVoice = providerSelection.voiceId;
       timings.admissionMs = Date.now() - admissionStart;
-      // First-line cache (#14375), gated on the #14370 TTFB benchmark and off by
-      // default. Only WHOLE-input short openers ("Got it.") are cacheable — the
-      // same whole-input-only rule the ElevenLabs path uses (no concat).
-      const kokoroCacheEnabled = isKokoroFirstLineCacheEnabled(
-        env.KOKORO_FIRST_LINE_CACHE,
-      );
-      const kokoroSnip = kokoroCacheEnabled ? firstSentenceSnip(text) : null;
-      const kokoroCacheable =
-        kokoroSnip !== null && kokoroSnip.endOffset === text.trimEnd().length;
-      const kokoroCacheKey =
-        kokoroCacheEnabled && kokoroCacheable && kokoroSnip
-          ? buildKokoroCacheKey({
-              kokoroVoice,
-              normalizedText: kokoroSnip.normalized,
-              imageTag: env.KOKORO_SERVICE_IMAGE_TAG,
-            })
-          : null;
-      if (kokoroCacheKey) {
-        try {
-          const cacheStart = Date.now();
-          const cached = await getCloudFirstLineCacheService().get(
-            kokoroCacheKey,
-            getGenerativeExecutionContext(c),
-          );
-          if (cached) {
-            timings.synthesisMs = Date.now() - cacheStart;
-            logger.info(
-              `[Voice TTS API] Kokoro first-line cache HIT (${cached.byteSize}B, hits=${cached.hitCount}, voice=${kokoroVoice}) — no upstream request`,
-            );
-            return new Response(cached.bytes, {
-              status: 200,
-              headers: {
-                "Content-Type": cached.contentType,
-                "Cache-Control": "no-cache",
-                ...buildTtsObservabilityHeaders("kokoro", timings),
-                "X-TTS-Cache": "hit; kokoro; first-sentence",
-              },
-            });
-          }
-        } catch (err) {
-          // error-policy:J4 cache lookup failure degrades to fresh synthesis;
-          // the upstream Railway request below is the source of truth.
-          logger.warn?.(
-            "[Voice TTS API] Kokoro first-line cache lookup failed",
-            {
-              errorType: err instanceof Error ? err.name : "unknown",
-            },
-          );
-        }
-      }
       const kokoroStart = Date.now();
+      ensureInferenceCurrent?.();
       const kokoroResponse = await fetch(
         `${kokoroBaseUrl!.replace(/\/+$/, "")}/api/tts`,
         {
@@ -461,213 +597,27 @@ async function __hono_POST(c: AppContext) {
       logger.info(
         `[Voice TTS API] Kokoro stream started in ${Date.now() - kokoroStart}ms (voice=${kokoroVoice}, free)`,
       );
-      // Cacheable opener MISS: buffer the (tiny, ≤10-word) WAV so we can serve
-      // it AND populate the cache. Non-cacheable text streams straight through
-      // to preserve time-to-first-byte on long responses.
-      if (kokoroCacheKey && kokoroSnip) {
-        const bytes = new Uint8Array(await kokoroResponse.arrayBuffer());
-        void getCloudFirstLineCacheService()
-          .put({
-            ...kokoroCacheKey,
-            bytes,
-            rawText: kokoroSnip.raw,
-            contentType: kokoroContentType,
-            durationMs: 0,
-            wordCount: kokoroSnip.wordCount,
-          })
-          .then((ok) => {
-            if (ok) {
-              logger.info(
-                `[Voice TTS API] Kokoro first-line cache POPULATE ok (${bytes.byteLength}B, words=${kokoroSnip.wordCount})`,
-              );
-            }
-          })
-          .catch((err) => {
-            // error-policy:J7 populate is a background write; a failure must not
-            // affect the response the user already receives below.
-            logger.warn?.(
-              "[Voice TTS API] Kokoro first-line cache populate failed",
-              {
-                errorType: err instanceof Error ? err.name : "unknown",
-              },
-            );
-          });
-        return new Response(bytes, {
-          status: 200,
+      return new Response(
+        firstLine
+          ? deliver(kokoroResponse.body, kokoroContentType)
+          : kokoroResponse.body,
+        {
           headers: {
             "Content-Type": kokoroContentType,
             "Cache-Control": "no-store",
             ...buildTtsObservabilityHeaders("kokoro", timings),
-            "X-TTS-Cache": "miss; kokoro",
+            ...(firstLine ? { "X-TTS-Cache": "miss; kokoro" } : {}),
           },
-        });
-      }
-      return new Response(kokoroResponse.body, {
-        status: 200,
-        headers: {
-          "Content-Type": kokoroContentType,
-          "Cache-Control": "no-store",
-          ...buildTtsObservabilityHeaders("kokoro", timings),
         },
-      });
+      );
     }
-    // Arbitrary ElevenLabs ids are the custom-voice lane. Ownership metadata
-    // is enrichment only and is resolved with usage recording after response.
-    const isCustomVoice =
-      providerSelection.provider === "elevenlabs" &&
-      providerSelection.fallbackReason === "custom-or-elevenlabs-voice";
-    // ---------------------------------------------------------------------
-    // First-line cache hit path.
-    //
-    // Try to serve the request entirely from the first-line cache when the
-    // whole input is a single short opener (e.g. "Got it.", "No problem!").
-    // For longer messages we currently fall through to fresh synthesis but
-    // still populate the cache in the background — concat-with-remainder is
-    // a follow-up.
-    // ---------------------------------------------------------------------
-    const operatorElevenLabsVoiceId =
-      providerSelection.provider === "elevenlabs" && !isCustomVoice
-        ? (env.ELEVENLABS_VOICE_ID ?? process.env.ELEVENLABS_VOICE_ID)
-        : undefined;
-    const resolvedVoiceId =
-      providerSelection.provider === "cartesia"
-        ? cartesiaVoiceId
-        : (isCustomVoice && voiceId) ||
-          operatorElevenLabsVoiceId ||
-          DEFAULT_ELEVENLABS_VOICE_ID;
-    const resolvedModelId = modelId || "eleven_flash_v2_5";
-    const snipResult = firstSentenceSnip(text);
-    // Context and rendering controls change audio. Never read or populate a
-    // legacy text-only cache entry for these requests.
-    const cacheBypass =
-      body.withTimestamps === true ||
-      hasTtsSynthesisOptions(body) ||
-      shouldBypassCloudFirstLineCache({
-        modelId: resolvedModelId,
-      });
-    const cacheScope = isCustomVoice ? `org:${user.organization_id}` : "global";
-    const mp3CacheProvider =
-      providerSelection.provider === "cartesia" ? "cartesia" : "elevenlabs";
-    const mp3VoiceRevision =
-      providerSelection.provider === "cartesia"
-        ? `cartesia:${cartesiaVoiceId}:${CARTESIA_SONIC_MODEL_ID}:mp3_44100_128`
-        : resolveElevenLabsVoiceRevision(resolvedVoiceId, resolvedModelId);
-    const voiceSettingsFingerprint = fingerprintCloudVoiceSettings({
-      outputFormat: DEFAULT_OUTPUT_FORMAT,
-    });
-    timings.admissionMs = Date.now() - admissionStart;
-    if (
-      !wantWav &&
-      snipResult &&
-      !cacheBypass &&
-      // Cache currently only serves WHOLE-input hits to avoid mp3 stream
-      // alignment hazards on the concat path.
-      snipResult.endOffset === text.trimEnd().length
-    ) {
-      try {
-        const cacheStart = Date.now();
-        const cacheService = getCloudFirstLineCacheService();
-        const cached = await cacheService.get(
-          {
-            algoVersion: FIRST_SENTENCE_SNIP_VERSION,
-            provider: mp3CacheProvider,
-            voiceId: resolvedVoiceId,
-            voiceRevision: mp3VoiceRevision,
-            sampleRate: 44100,
-            codec: "mp3",
-            voiceSettingsFingerprint,
-            normalizedText: snipResult.normalized,
-            scope: cacheScope,
-          },
-          getGenerativeExecutionContext(c),
-        );
-        if (cached) {
-          timings.synthesisMs = Date.now() - cacheStart;
-          logger.info(
-            `[Voice TTS API] first-line cache HIT (${cacheScope}, ${cached.byteSize}B, hits=${cached.hitCount})`,
-          );
-          return new Response(cached.bytes, {
-            headers: {
-              "Content-Type": cached.contentType,
-              "Cache-Control": "no-cache",
-              ...buildTtsObservabilityHeaders(
-                providerSelection.provider,
-                timings,
-              ),
-              "X-TTS-Cache": "hit; first-sentence",
-            },
-          });
-        }
-      } catch (err) {
-        // error-policy:J4 cache lookup failure degrades to fresh synthesis; the
-        // ElevenLabs request below remains the source of truth.
-        logger.warn?.("[Voice TTS API] first-line cache lookup failed", {
-          errorType: err instanceof Error ? err.name : "unknown",
+    const ttsCost = speech
+      ? speechCostFromEntry(speech.price, { characters: text.length })
+      : await calculateTTSCostFromCatalog({
+          model: `elevenlabs/${resolvedModelId}`,
+          characterCount: text.length,
+          cache: getGenerativePricingCacheOptions(c),
         });
-      }
-    }
-    // WAV/Cartesia first-line cache twin: the MP3 cache above never serves
-    // WAV callers, so codec-less clients paid full synthesis for every short
-    // opener. Same whole-input gate; key is codec/provider/rate-specific so
-    // MP3 and WAV entries can never collide.
-    const cartesiaEligible =
-      providerSelection.provider === "cartesia" && Boolean(cartesiaApiKey);
-    const wavCacheKey =
-      cartesiaEligible &&
-      wantWav &&
-      snipResult &&
-      !cacheBypass &&
-      snipResult.endOffset === text.trimEnd().length
-        ? {
-            algoVersion: FIRST_SENTENCE_SNIP_VERSION,
-            provider: "cartesia",
-            voiceId: cartesiaVoiceId,
-            voiceRevision: `cartesia:${cartesiaVoiceId}:${CARTESIA_SONIC_MODEL_ID}:pcm${WAV_PCM_SAMPLE_RATE}`,
-            sampleRate: WAV_PCM_SAMPLE_RATE,
-            codec: "wav" as const,
-            voiceSettingsFingerprint: fingerprintCloudVoiceSettings({
-              outputFormat: `pcm_${WAV_PCM_SAMPLE_RATE}`,
-            }),
-            normalizedText: snipResult.normalized,
-            scope: "global",
-          }
-        : null;
-    if (wavCacheKey) {
-      try {
-        const cacheStart = Date.now();
-        const cached = await getCloudFirstLineCacheService().get(
-          wavCacheKey,
-          getGenerativeExecutionContext(c),
-        );
-        if (cached) {
-          timings.synthesisMs = Date.now() - cacheStart;
-          logger.info(
-            `[Voice TTS API] WAV first-line cache HIT (${cached.byteSize}B, hits=${cached.hitCount})`,
-          );
-          return new Response(cached.bytes, {
-            headers: {
-              "Content-Type": "audio/wav",
-              "Cache-Control": "no-cache",
-              ...buildTtsObservabilityHeaders("cartesia", timings),
-              "X-TTS-Cache": "hit; first-sentence; wav",
-            },
-          });
-        }
-      } catch (err) {
-        // error-policy:J4 cache lookup failure degrades to fresh synthesis; the
-        // Cartesia request below remains the source of truth.
-        logger.warn?.(
-          `[Voice TTS API] WAV first-line cache lookup failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    }
-    const ttsCost = await calculateTTSCostFromCatalog({
-      model: `elevenlabs/${modelId || "eleven_flash_v2_5"}`,
-      characterCount: text.length,
-      ...(getGenerativePricingCacheOptions(c).cacheOnly
-        ? { cache: getGenerativePricingCacheOptions(c) }
-        : {}),
-    });
     const estimatedCost = isCustomVoice
       ? Math.round(ttsCost.totalCost * CUSTOM_VOICE_TTS_MARKUP * 1000000) /
         1000000
@@ -740,6 +690,17 @@ async function __hono_POST(c: AppContext) {
       markProviderDispatched = admission.markProviderDispatched;
     } catch (error) {
       if (error instanceof InsufficientCreditsError) {
+        if (speech && firstLine && speech.firstLine === undefined) {
+          throw new ApiError(
+            503,
+            "service_unavailable",
+            "Checking for a previously cached utterance",
+            {
+              retryable: true,
+              retryAfterSeconds: 1,
+            },
+          );
+        }
         return Response.json(
           {
             // Clients parse `error.code` and `error.resetsAt`.
@@ -770,10 +731,11 @@ async function __hono_POST(c: AppContext) {
     let cartesiaMp3ContentType = "audio/mpeg";
     settlementProvider = providerSelection.provider;
     const markPaidTtsProviderDispatch = async () => {
+      ensureInferenceCurrent?.();
       await markProviderDispatched?.();
       providerWorkMayHaveStarted = true;
     };
-    if (cartesiaEligible && cartesiaApiKey) {
+    if (providerSelection.provider === "cartesia" && cartesiaApiKey) {
       if (wantWav) {
         const cartesia = await synthesizeCartesiaWav({
           apiKey: cartesiaApiKey,
@@ -785,30 +747,10 @@ async function __hono_POST(c: AppContext) {
         });
         wav = cartesia.wav;
         synthesisEngine = "cartesia";
-        if (wavCacheKey) {
-          const wavBytes = cartesia.wav;
-          void (async () => {
-            try {
-              await getCloudFirstLineCacheService().put({
-                ...wavCacheKey,
-                bytes: wavBytes,
-                rawText: snipResult?.raw ?? text,
-                contentType: "audio/wav",
-                durationMs: 0,
-                wordCount: snipResult?.wordCount ?? 0,
-              });
-              logger.info(
-                `[Voice TTS API] WAV first-line cache POPULATE ok (${wavBytes.byteLength}B)`,
-              );
-            } catch (err) {
-              // error-policy:J7 cache populate is diagnostics-adjacent decoration;
-              // a failed put must not affect the served reply.
-              logger.warn?.(
-                `[Voice TTS API] WAV first-line cache populate failed: ${err instanceof Error ? err.message : String(err)}`,
-              );
-            }
-          })();
-        }
+        if (firstLine)
+          void settleOffResponsePath(executionCtx, () =>
+            populate(cartesia.wav, "audio/wav"),
+          );
         logger.info("[Voice TTS API] Cartesia WAV synthesis", {
           firstAudioMs: cartesia.firstAudioMs,
           totalMs: cartesia.totalMs,
@@ -869,8 +811,14 @@ async function __hono_POST(c: AppContext) {
       durationMs: duration,
     });
     let billingApplied = false;
-    const billingTask = (async () => {
+    const billingTask = async () => {
+      let recoveredFreeHit = false;
       try {
+        recoveredFreeHit = Boolean(await legacyFirstLine());
+        if (!recoveredFreeHit && speech && wav === undefined && !delivered) {
+          await settleUnknown?.();
+          return;
+        }
         const billing = await billFlatUsage(
           {
             ...billingContext,
@@ -880,7 +828,9 @@ async function __hono_POST(c: AppContext) {
                 : billingContext.model,
             provider: synthesisEngine,
           },
-          billingCost,
+          recoveredFreeHit
+            ? { totalCost: 0, baseTotalCost: 0, platformMarkup: 0 }
+            : billingCost,
           reservation,
         );
         billingApplied = true;
@@ -925,80 +875,29 @@ async function __hono_POST(c: AppContext) {
             baseTotalCost: billing.baseTotalCost,
             billingSource: "elevenlabs",
             synthesisEngine,
+            ...(recoveredFreeHit
+              ? {
+                  recoveredFirstLineCacheHit: true,
+                  providerBaseCost: billingCost.baseTotalCost,
+                }
+              : {}),
           },
         });
       } catch (error) {
-        if (!billingApplied) await settleUnknown?.();
+        if (!billingApplied) {
+          if (recoveredFreeHit) await reservation?.reconcile(0);
+          else await settleUnknown?.();
+        }
         // error-policy:J7 billing and usage persistence run outside the audio
         // response; conservative settlement remains observable on failure.
         logger.error("[Voice TTS API] Failed to create usage record", {
           errorType: error instanceof Error ? error.name : "unknown",
         });
       }
-    })();
-    const executionCtx = getGenerativeExecutionContext(c);
-    if (executionCtx) executionCtx.waitUntil(billingTask);
-    else void billingTask;
-    // Populate only when the cache key describes the complete input. Tee the
-    // already-produced provider stream so cache warming never performs a
-    // second, unmetered synthesis. Partial first sentences are deliberately
-    // not warmed because MP3 frames cannot be sliced losslessly.
-    if (
-      !wantWav &&
-      audioStream &&
-      snipResult &&
-      !cacheBypass &&
-      snipResult.endOffset === text.trimEnd().length
-    ) {
-      const [responseStream, cacheStream] = audioStream.tee();
-      audioStream = responseStream;
-      const cacheTask = (async () => {
-        try {
-          const cacheService = getCloudFirstLineCacheService();
-          const cacheKey = {
-            algoVersion: FIRST_SENTENCE_SNIP_VERSION,
-            provider: mp3CacheProvider,
-            voiceId: resolvedVoiceId,
-            voiceRevision: mp3VoiceRevision,
-            sampleRate: 44100,
-            codec: "mp3" as const,
-            voiceSettingsFingerprint,
-            normalizedText: snipResult.normalized,
-            scope: cacheScope,
-          };
-          const merged = await captureExactAudioForCache(cacheStream);
-          if (!merged) {
-            logger.info("[Voice TTS API] first-line cache capture skipped", {
-              provider: synthesisEngine,
-              reason: "empty_or_over_entry_limit",
-              traceId: c.get("traceId") ?? c.get("requestId") ?? "unavailable",
-            });
-            return;
-          }
-          await cacheService.put({
-            ...cacheKey,
-            bytes: merged,
-            rawText: snipResult.raw,
-            contentType: "audio/mpeg",
-            durationMs: 0,
-            wordCount: snipResult.wordCount,
-          });
-          logger.info(
-            `[Voice TTS API] first-line cache POPULATE ok (${cacheScope}, ${merged.byteLength}B, words=${snipResult.wordCount})`,
-          );
-        } catch (err) {
-          // error-policy:J7 cache population is an off-response-path
-          // optimization; failures are observable and never alter audio.
-          logger.warn?.("[Voice TTS API] first-line cache populate failed", {
-            errorType: err instanceof Error ? err.name : "unknown",
-            provider: synthesisEngine,
-            traceId: c.get("traceId") ?? c.get("requestId") ?? "unavailable",
-          });
-        }
-      })();
-      if (executionCtx) executionCtx.waitUntil(cacheTask);
-      else void cacheTask;
-    }
+    };
+    void settleOffResponsePath(executionCtx, billingTask);
+    if (audioStream && wav === undefined && (speech || firstLine))
+      audioStream = deliver(audioStream, cartesiaMp3ContentType);
     // WAV path: raw PCM (Cartesia frames or the ElevenLabs PCM stream)
     // buffered and wrapped in a WAV header so codec-less clients can decode
     // it. (Buffered, not streamed — fine for short TTS replies; the MP3 path
@@ -1054,13 +953,15 @@ async function __hono_POST(c: AppContext) {
           error.beforeAudio &&
           isKnownUnacceptedProviderStatus(error.status)) ||
         (sdkStatus !== undefined && isKnownUnacceptedProviderStatus(sdkStatus));
-      const settlement =
-        providerWorkMayHaveStarted && settleUnknown && !rejected
-          ? settleUnknown()
-          : reservation.reconcile(0);
-      const executionCtx = getGenerativeExecutionContext(c);
-      if (executionCtx) executionCtx.waitUntil(settlement);
-      else await settlement;
+      const failed = reservation;
+      await settleOffResponsePath(
+        getGenerativeExecutionContext(c),
+        async () => {
+          if (providerWorkMayHaveStarted && settleUnknown && !rejected)
+            await settleUnknown();
+          else await failed.reconcile(0);
+        },
+      );
       logger.warn("[Voice TTS API] Settled failed paid synthesis", {
         organizationId: settlementOrganizationId,
         provider: settlementProvider,

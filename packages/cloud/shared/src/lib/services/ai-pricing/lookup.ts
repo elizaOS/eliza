@@ -12,6 +12,7 @@ import {
   type PricingProductFamily,
 } from "../ai-pricing-definitions";
 import {
+  AiPricingCacheUnavailableError,
   getCachedFlatPricingEntry,
   getCachedPersistedEntries,
   getCachedTextPricingRates,
@@ -718,24 +719,38 @@ export async function calculateSfxGenerationCostFromCatalog(params: {
   );
 }
 
+/** Resolve the same catalog entry used for batch speech. Called by the background admission refresh. */
+export function loadSpeechInferencePrice(
+  service: "stt" | "tts",
+  model: string,
+  cache?: PricingCacheReadOptions,
+): Promise<PreparedPricingEntry> {
+  return resolveCachedPreparedPricingEntry({
+    billingSource: "elevenlabs",
+    provider: "elevenlabs",
+    model,
+    productFamily: service,
+    chargeType: "generation",
+    cache,
+  });
+}
+
+export function speechCostFromEntry(
+  entry: PreparedPricingEntry | undefined,
+  quantity: { characters: number } | { durationSeconds: number },
+): FlatOperationCost {
+  if (!entry) throw new AiPricingCacheUnavailableError();
+  return computeCostFromEntry(entry, quantityForEntryUnit(entry.unit, quantity));
+}
+
 export async function calculateTTSCostFromCatalog(params: {
   model: string;
   characterCount: number;
   cache?: PricingCacheReadOptions;
 }): Promise<FlatOperationCost> {
-  const entry = await resolveCachedPreparedPricingEntry({
-    billingSource: "elevenlabs",
-    provider: "elevenlabs",
-    model: params.model,
-    productFamily: "tts",
-    chargeType: "generation",
-    cache: params.cache,
+  return speechCostFromEntry(await loadSpeechInferencePrice("tts", params.model, params.cache), {
+    characters: params.characterCount,
   });
-
-  return computeCostFromEntry(
-    entry,
-    quantityForEntryUnit(entry.unit, { characters: params.characterCount }),
-  );
 }
 
 export async function calculateSTTCostFromCatalog(params: {
@@ -743,21 +758,9 @@ export async function calculateSTTCostFromCatalog(params: {
   durationSeconds: number;
   cache?: PricingCacheReadOptions;
 }): Promise<FlatOperationCost> {
-  const entry = await resolveCachedPreparedPricingEntry({
-    billingSource: "elevenlabs",
-    provider: "elevenlabs",
-    model: params.model,
-    productFamily: "stt",
-    chargeType: "generation",
-    cache: params.cache,
+  return speechCostFromEntry(await loadSpeechInferencePrice("stt", params.model, params.cache), {
+    durationSeconds: params.durationSeconds,
   });
-
-  return computeCostFromEntry(
-    entry,
-    quantityForEntryUnit(entry.unit, {
-      durationSeconds: params.durationSeconds,
-    }),
-  );
 }
 
 export async function calculateVoiceCloneCostFromCatalog(params: {
