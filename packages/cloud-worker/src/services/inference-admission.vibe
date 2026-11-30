@@ -34,11 +34,22 @@ const grantSchema = Schema.Struct({
   deviceClientId: Schema.NullOr(Schema.NonEmptyString), clefFunding: clef, speechUsageDay: nonnegative,
 })
 export type InferenceGrant = typeof grantSchema.Type
-export type InferenceDecision = { readonly kind: "allowed"; readonly grant: InferenceGrant } | { readonly kind: "denied"; readonly refusal: Refusal }
+export type ObservedInferenceGrant = InferenceGrant & { readonly checkedAt: number }
+type InferenceDenial = { readonly kind: "denied"; readonly refusal: Refusal }
+export type InferenceDecision = { readonly kind: "allowed"; readonly grant: InferenceGrant } | InferenceDenial
+export type ObservedInferenceDecision = { readonly kind: "allowed"; readonly grant: ObservedInferenceGrant } | InferenceDenial
 
 const denial = (refusal: Refusal) => ({ kind: "denied", refusal } as const)
 const unknownCredential = () => denial(refused("AuthenticationRequired", "CredentialUnknown").refusal)
 const warming = (now: number) => denial(refused("ServiceUnavailable", "NoReason", now + 1000).refusal)
+
+export function cachedGrantRefusal(grant: ObservedInferenceGrant, now: number): Refused | undefined {
+  const caller = grant.caller
+  if (!cachedCredentialLive(Math.min(grant.expiresAt, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt), now)) {
+    return refused("AuthenticationRequired", "CredentialExpired")
+  }
+  return cacheCourse(true, grant.checkedAt, now) === "WaitForRefresh" ? refused("ServiceUnavailable", "NoReason", now + 1000) : undefined
+}
 
 export effect function loadInferenceGrantFor(credential: InferenceCredential) {
   const result = authenticateCredential(credential, "ServiceAccess", false) catch effect (failure) => {
@@ -194,7 +205,7 @@ async function refreshGrant(input: ReadGrant, key: string, digest: string): Prom
 const planLimits = (rate: RateClass) => JSON.stringify({ Free: planRpm("Free", rate), PlusMonthly: planRpm("PlusMonthly", rate), ProMonthly: planRpm("ProMonthly", rate) })
 const rates = { StandardRequests: planLimits("StandardRequests"), CompletionsRequests: planLimits("CompletionsRequests") }
 
-export async function readInferenceGrant(input: ReadGrant): Promise<InferenceDecision> {
+export async function readInferenceGrant(input: ReadGrant): Promise<ObservedInferenceDecision> {
   const credential = input.credential ?? inferenceCredential(input.authorization)
   const ingress = input.rate?.ingress
   if (credential === undefined && ingress === undefined) return unknownCredential()
@@ -223,11 +234,8 @@ export async function readInferenceGrant(input: ReadGrant): Promise<InferenceDec
   }
   if (entry === undefined || course === "WaitForRefresh") return warming(input.now)
   const decision = entry.decision
-  if (decision.kind === "allowed") {
-    const caller = decision.grant.caller
-    if (!cachedCredentialLive(Math.min(decision.grant.expiresAt, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt), input.now)) {
-      return denial(refused("AuthenticationRequired", "CredentialExpired").refusal)
-    }
-  }
-  return decision
+  if (decision.kind === "denied") return decision
+  const grant = { ...decision.grant, checkedAt: entry.checkedAt }
+  const refusedGrant = cachedGrantRefusal(grant, input.now)
+  return refusedGrant === undefined ? { kind: "allowed", grant } : denial(refusedGrant.refusal)
 }

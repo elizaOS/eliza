@@ -315,13 +315,15 @@ Chat, models, speech and Clef share the account decision for a credential
 and deployment. One cache operation admits against the applicable ingress,
 credential and organization rates and reads that decision. An opaque
 credential with no decision yet receives a retry while a background check
-loads its account, funding and prices. Cached admission and a later provider
-claim each check the credential's expiry at their current time. A decision
-at least one second old starts a coalesced refresh. Issuance can request an
-immediate refresh so that a new credential
-can replace an earlier refusal. An entry one minute old, dated in the
-future or belonging to a different credential cannot authorize a call.
-A failed refresh leaves the last decision in place until that deadline.
+loads its account, funding and prices. The authorization deadline is the
+earlier of credential expiry and 60 seconds after its authoritative
+observation. A revoked credential can remain admissible until that deadline
+if refresh is delayed. Admission, each provider dispatch, and each new
+speech window check the deadline at their current time. A decision at least
+one second old starts a coalesced refresh. Issuance can request immediate
+refresh so that a new credential can replace an earlier refusal. Only an
+observation for the exact credential at or before the current time can
+authorize a call.
 The deployment permits up to 32 active refresh leases. Only the refresh
 reads the database, and only its current lease can publish its result.
 
