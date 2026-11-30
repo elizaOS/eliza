@@ -1250,3 +1250,29 @@ it.effect('Nested shell option operands and git global value flags cannot bypass
     )
   })
 })
+
+it.effect('WEB_FETCH blocks hyphenated and compound sensitive query parameters while allowing ordinary query strings (spec/codingTools/webGuard.md, "Public web requests require an active capability, HTTPS without credentials or private addresses, and bounded responses")', effect () => {
+  const reader = async (url: string) => ({ ok: true, status: 200, url, contentType: "text/plain", text: "ok" })
+  const action = createWebFetchAction(reader)
+  const runtime = {} as unknown as IAgentRuntime
+  const msg = { id: "m-web" as UUID, roomId: "r-web" as UUID, entityId: "e-web" as UUID, content: { text: "fetch" } } as Memory
+  const blockedUrls = [
+    "https://example.com/api?api-key=secret",
+    "https://example.com/api?x-api-key=secret",
+    "https://example.com/api?access-token=secret",
+    "https://example.com/api?client_secret=secret",
+    "https://example.com/api?refresh_token=secret",
+    "https://example.com/api?id_token=secret",
+    "https://example.com/api?session_token=secret",
+    "https://example.com/api?private_key=secret",
+    "https://example.com/api?passwd=secret",
+  ]
+  const results = try Effect.promise(async () => ({
+    blocked: await Promise.all(blockedUrls.map(async (url) => (await action.handler(runtime, msg, undefined, { url }))?.success)),
+    allowed: (await action.handler(runtime, msg, undefined, { url: "https://example.com/api?q=eliza&page=2&lang=en" }))?.success,
+  }))
+  assert.deepStrictEqual(results, {
+    blocked: blockedUrls.map(() => false),
+    allowed: true,
+  })
+})
