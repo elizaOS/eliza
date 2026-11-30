@@ -12,7 +12,7 @@ const offers = [
   { id: "test-chat", provider: "llm", upstreamModel: "upstream-chat", vision: true },
   { id: "twin-chat", provider: "llm", upstreamModel: "upstream-twin", vision: false },
   { id: "twin-chat", provider: "llm", upstreamModel: "upstream-twin-2", vision: false },
-  { id: "spare-chat", provider: "llm", upstreamModel: "upstream-spare", vision: false }
+  { id: "openai/spare-chat", provider: "llm", upstreamModel: "upstream-spare", vision: false }
 ]
 
 const withOffers: ProfileEdit = (profile) => ({
@@ -60,24 +60,24 @@ describe("WP5 Inference: models", () => {
     const price = (modelId: string, inputPer1K: number, outputPer1K: number) => cloud.store.transaction((tx) => setModelPrice(tx, settings, { modelId, inputPer1K, outputPer1K }))
     const refusals = {
       twin: try refusalOf(price("twin-chat", 100, 200)),
-      zero: try refusalOf(price("spare-chat", 0, 200)),
-      tooHigh: try refusalOf(price("spare-chat", 100, 10_000_001)),
+      zero: try refusalOf(price("openai/spare-chat", 0, 200)),
+      tooHigh: try refusalOf(price("openai/spare-chat", 100, 10_000_001)),
       unknown: try refusalOf(price("missing-chat", 100, 200)),
-      cachedAboveInput: try refusalOf(cloud.store.transaction((tx) => setModelPrice(tx, settings, { modelId: "spare-chat", inputPer1K: 100, cachedInputPer1K: 101, outputPer1K: 200 }))),
-      malformedSeed: try refusalOf(cloud.store.transaction((tx) => pricesFromSeed(tx, settings, [{ modelId: "spare-chat", inputPer1K: 1.5, outputPer1K: 2 }])))
+      cachedAboveInput: try refusalOf(cloud.store.transaction((tx) => setModelPrice(tx, settings, { modelId: "openai/spare-chat", inputPer1K: 100, cachedInputPer1K: 101, outputPer1K: 200 }))),
+      malformedSeed: try refusalOf(cloud.store.transaction((tx) => pricesFromSeed(tx, settings, [{ modelId: "openai/spare-chat", inputPer1K: 1.5, outputPer1K: 2 }])))
     }
     const afterRefusals = try models(key)
     try price("test-chat", 100, 200)
     try price("test-chat", 150, 300)
     const afterSet = try models(key)
-    const seeded = try cloud.store.transaction((tx) => pricesFromSeed(tx, settings, [{ modelId: "spare-chat", inputPer1K: 50, cachedInputPer1K: 0, outputPer1K: 60 }]))
+    const seeded = try cloud.store.transaction((tx) => pricesFromSeed(tx, settings, [{ modelId: "openai/spare-chat", inputPer1K: 50, cachedInputPer1K: 0, outputPer1K: 60 }]))
     const afterSeed = try models(key)
     const report = try cloud.store.transaction((tx) => checkPrices(tx, settings))
     const stored = try sql(cloud, "SELECT model_id, input_per_1k, cached_input_per_1k, output_per_1k FROM model_prices ORDER BY model_id", [])
     const chosen = try cloud.store.transaction((tx) => chooseFor(tx, settings, "test-chat", true))
-    const spare = try cloud.store.transaction((tx) => chooseFor(tx, settings, "spare-chat", false))
+    const spare = try cloud.store.transaction((tx) => chooseFor(tx, settings, "openai/spare-chat", false))
     const choices = {
-      imageOnTextModel: try refusalOf(cloud.store.transaction((tx) => chooseFor(tx, settings, "spare-chat", true))),
+      imageOnTextModel: try refusalOf(cloud.store.transaction((tx) => chooseFor(tx, settings, "openai/spare-chat", true))),
       twin: try refusalOf(cloud.store.transaction((tx) => chooseFor(tx, settings, "twin-chat", false))),
       chosen: [chosen.model.id, chosen.model.upstreamModel, chosen.model.inputPer1K, chosen.model.outputPer1K, chosen.provider.id]
     }
@@ -126,9 +126,9 @@ describe("WP5 Inference: models", () => {
         afterRefusals: [],
         afterSet: [{ object: "list", data: [{ id: "test-chat", object: "model", owned_by: "llm" }] }, "private, no-store"],
         seeded: 1,
-        afterSeed: ["test-chat", "spare-chat"],
-        report: [2, ["test-chat", "spare-chat"]],
-        stored: [["spare-chat", 50, 0, 60], ["test-chat", 150, 150, 300]],
+        afterSeed: ["test-chat", "openai/spare-chat"],
+        report: [2, ["test-chat", "openai/spare-chat"]],
+        stored: [["openai/spare-chat", 50, 0, 60], ["test-chat", 150, 150, 300]],
         choices: { imageOnTextModel: "model_unavailable", twin: "model_unavailable", chosen: ["test-chat", "upstream-chat", 150, 300, "llm"] },
         usage: {
           detailed: { tag: "Reported", counts: { inputTokens: 0, cachedTokens: 12, outputTokens: 5 } },
@@ -140,7 +140,7 @@ describe("WP5 Inference: models", () => {
           capped: { tag: "Reported", counts: { inputTokens: 2_000_000, cachedTokens: 0, outputTokens: 1 } }
         },
         costs: [360, 360_000, 360, 96, 72],
-        upgraded: [["0125_cached_input_price.sql"], [["spare-chat", 50, 50], ["test-chat", 150, 150]]]
+        upgraded: [["0125_cached_input_price.sql"], [["openai/spare-chat", 50, 50], ["test-chat", 150, 150]]]
       }
     ))
   }))
