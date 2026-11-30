@@ -9,6 +9,7 @@ import {
   type DigestNotRunStatus, type DigestSourceState, type DigestSpec, type DigestTemplate, type HostedLiveSelection, type HostedNativeSelection,
 } from "../contract/digest.vibe"
 import { workflowUuid, zoneOffsetMinutes } from "../contract/phone.vibe"
+import { isValidIsoInstant } from "../contract/timestamps.vibe"
 import { WorkflowResponseInvalid, type WorkflowHttpError, type WorkflowRequest } from "../client/workflow-client.vibe"
 
 export interface DigestSource {
@@ -61,7 +62,7 @@ effect function id(value: unknown): string!WorkflowResponseInvalid {
 }
 
 effect function date(value: unknown): string!WorkflowResponseInvalid {
-  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return try invalid("Invalid digest date")
+  if (!isValidIsoInstant(value)) return try invalid("Invalid digest date")
   return value
 }
 
@@ -224,7 +225,7 @@ export function hostedDigestProtocol(request: WorkflowRequest) {
       const kinds = a.kinds
       if (!Array.isArray(kinds) || kinds.length === 0 || kinds.length > 2 || new Set(kinds).size !== kinds.length || kinds.some((k) => k !== "email" && k !== "calendar")
         || typeof a.label !== "string" || a.label === "" || a.label.length > 200
-        || (a.expiresAt !== undefined && (typeof a.expiresAt !== "string" || !Number.isFinite(Date.parse(a.expiresAt))))) return try invalid("Invalid live account")
+        || (a.expiresAt !== undefined && !isValidIsoInstant(a.expiresAt))) return try invalid("Invalid live account")
       accounts.push({
         accountId: try boundedIdentity(a.accountId), accountRevision: try revision(a.accountRevision), label: a.label, kinds: kinds as ("email" | "calendar")[],
         ...(typeof a.expiresAt === "string" ? { expiresAt: a.expiresAt } : {}),

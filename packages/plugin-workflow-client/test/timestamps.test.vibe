@@ -1,0 +1,85 @@
+// spec/workflow/schedule.md, "Story: An automation runs at its reviewed local time or records why it skipped"; spec/workflow/hostedDigest.md, "Parse the complete page before durable writes and bind its acknowledgement to its final incoming row"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { digestInbox, hostedDigestProtocol, workflowClient, workflowHttpError, workflowOccurrenceNotRun, type WorkflowRequest } from "../src/index.vibe"
+
+it.effect('Read workflow history and acknowledge only complete digest pages with valid timestamps (spec/workflow/schedule.md, "Story: An automation runs at its reviewed local time or records why it skipped"; spec/workflow/hostedDigest.md, "Parse the complete page before durable writes and bind its acknowledgement to its final incoming row")', effect () => {
+  const instant = "2028-02-29T00:01:00.123456+0930"
+  const endOfDay = "2026-03-10T24:00:00.000000Z"
+  const earliest = "-271821-04-19T23:00:00-01:00"
+  const lowercase = "2028-02-29t00:01:00z"
+  const canonical = "2026-03-10T10:00:00.000Z"
+  const cases = [
+    ["2026-02-30T10:00:00Z", canonical],
+    ["1900-02-29T10:00:00Z", canonical],
+    ["2026-04-31T08:00:00-0400", canonical],
+    ["2026-03-10T24:00:00.0001Z", canonical],
+    ["2026-03-10T10:00:00+2400", canonical],
+    [canonical, "2026-02-30T10:00:00Z"],
+    [canonical, "March 2026"],
+    [instant, instant],
+    [endOfDay, canonical],
+    [earliest, canonical],
+    [lowercase, lowercase],
+  ]
+  const executions = cases.map(([scheduledAt, missedOccurrenceAt], index) => ({
+    id: `execution-${index}`, workflowId: "workflow-1", workflowVersionId: "version-1", status: "missed",
+    startedAt: canonical, finished: true, missedOccurrenceAt, output: { status: "missed", scheduledAt, text: "missed" },
+  }))
+  const badWall = workflowOccurrenceNotRun({ status: "missed", scheduledAt: canonical, skippedLocalTime: "2026-02-29T07:30", text: "missed" })
+  const goodWall = workflowOccurrenceNotRun({ status: "missed", scheduledAt: instant, skippedLocalTime: "0000-02-29T07:30", text: "missed" })
+  const base = { workflowId: "workflow-1", workflowVersionId: "version-1", templateVersion: "template-1", source: {}, status: "missed", startedAt: canonical, completedAt: endOfDay, output: "Brief" }
+  const first = { ...base, cursor: 1, runId: "result-1", scheduledAt: instant }
+  const second = { ...base, cursor: 2, runId: "result-2", scheduledAt: endOfDay }
+  let entries = [first, { ...second, completedAt: "2026-02-30T10:00:00Z" }]
+  let polledClient: string | null = null
+  const acknowledgements: unknown[] = []
+  const account = { accountId: "account-1", accountRevision: "a".repeat(64), label: "Work", kinds: ["email"] }
+  let accountExpiry = "2026-02-30T10:00:00Z"
+  const request: WorkflowRequest = (path, body) => {
+    if (path === "/api/workflow/workflows/workflow-1/executions") return succeed({ executions })
+    if (path === "/api/workflow/hosted/live-accounts") return succeed({ accounts: [{ ...account, expiresAt: accountExpiry }] })
+    if (path === "/api/workflow/hosted/sources") return succeed({ sources: [{ id: "source-1", revision: account.accountRevision, kind: "email", label: "Inbox", observedAt: "March 2026", expiresAt: canonical, revoked: false }] })
+    if (path.startsWith("/api/workflow/hosted/results?")) {
+      polledClient = new URL(path, "https://workflow.example").searchParams.get("clientId")
+      return succeed({ entries })
+    }
+    if (path === "/api/workflow/hosted/results/ack") {
+      acknowledgements.push(body)
+      entries = []
+      return succeed({})
+    }
+    return fail(workflowHttpError(404, {}))
+  }
+
+  const runs = try workflowClient(request).executions("workflow-1")
+  try Effect.try(() => assert.deepStrictEqual([
+    runs.map((run) => run.occurrence?.scheduledAt), badWall?.skippedLocalTime, goodWall?.skippedLocalTime,
+  ], [
+    [undefined, undefined, undefined, undefined, undefined, undefined, undefined, instant, endOfDay, earliest, lowercase], undefined, "0000-02-29T07:30",
+  ]))
+
+  provide KeyValueStore.layerMemory {
+    const store = try KeyValueStore.KeyValueStore
+    const inbox = try digestInbox("test-owner")
+    const protocol = hostedDigestProtocol(request)
+    const malformedPage = try Effect.flip(inbox.sync(protocol, 1))
+    const malformedAccount = try Effect.flip(protocol.liveAccounts())
+    const malformedSource = try Effect.flip(protocol.sources())
+    const firstRow = try store.get("test-owner:result-1")
+    const retainedBefore = try inbox.history()
+    try Effect.try(() => assert.deepStrictEqual([
+      malformedPage._tag, malformedAccount._tag, malformedSource._tag, firstRow, retainedBefore, acknowledgements,
+    ], ["WorkflowResponseInvalid", "WorkflowResponseInvalid", "WorkflowResponseInvalid", undefined, [], []]))
+
+    accountExpiry = instant
+    entries = [first, second]
+    const retainedAfter = try inbox.sync(protocol, 1)
+    const accounts = try protocol.liveAccounts()
+    try Effect.try(() => assert.deepStrictEqual([
+      retainedAfter.map(({ runId, scheduledAt }) => [runId, scheduledAt]), accounts.map(({ expiresAt }) => expiresAt), acknowledgements,
+    ], [
+      [["result-1", instant], ["result-2", endOfDay]], [instant], [{ clientId: polledClient, cursor: 2, runId: "result-2" }],
+    ]))
+  }
+})

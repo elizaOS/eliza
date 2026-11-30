@@ -6,7 +6,7 @@ import { activityLabel, parseLaunch, startAgent } from "@elizaos/agent-host"
 import { computeNextCronRunAtMs, ContextRegistry, Service, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type ServiceClass } from "@elizaos/core"
 import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
 import {
-  compactStepOutput, digestZoneNote, keyValueIntentBackend, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice, revalidateWorkflowResultNotice, workflowApprovalNoticeIdentity, workflowResultNoticeIdentity, workflowApprovalProposalId, workflowNoticeReads, resolvePhoneCalendarRange, workflowClient, workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, validatePhoneWorkflowSpec, workflowRecovery, workflowSha, WorkflowLifecycleRejected, type PhoneWorkflowSpec, type WorkflowClient, type WorkflowRequest, type WorkflowRun, digestInbox, hostedDigestProtocol, missedRunNowOffers, DIGEST_MISSED_TEXT, workflowHttpError,
+  compactStepOutput, digestZoneNote, keyValueIntentBackend, openWorkflowNotice, parsePhoneScheduledOccurrence, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice, revalidateWorkflowResultNotice, workflowApprovalNoticeIdentity, workflowResultNoticeIdentity, workflowApprovalProposalId, workflowNoticeReads, resolvePhoneCalendarRange, workflowClient, workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, workflowOccurrenceNotRun, validatePhoneWorkflowSpec, workflowRecovery, workflowSha, WorkflowLifecycleRejected, type PhoneWorkflowSpec, type WorkflowClient, type WorkflowRequest, type WorkflowRun, digestInbox, hostedDigestProtocol, missedRunNowOffers, DIGEST_MISSED_TEXT, workflowHttpError,
 } from "@elizaos/plugin-workflow-client"
 import { importWorkflowSource, publishWorkflowSource, SourceRefused } from "../src/worker/source.vibe"
 import { WORKFLOW_MODEL_DRAFT_STATIC_PREFIX } from "../src/worker/protocol.vibe"
@@ -572,6 +572,32 @@ it.live('An automation runs at its reviewed local time or records why it skipped
   const rearmed = rig.wakeups.get(key)
   try check(() => assert.deepStrictEqual([recorded.map((found) => [found.occurrence?.status, found.occurrence?.scheduledAt]), (rearmed?.dueAt ?? 0) > Date.now()],
     [[["missed", new Date(whileDown).toISOString()], ["missed", new Date(midnight - 86_400_000).toISOString()]], true]))
+
+  const spring = manual("During the spring clock gap", greeting.steps, { trigger: { kind: "time", localTime: "02:30", timeZone: "America/New_York", days: [0] } })
+  const gap = (try saved(rig, spring)).receipt
+  const armedGap = try rig.client.activate(gap.workflowId, gap.versionId)
+  const scheduledAt = "2024-03-10T07:30:00.000Z"
+  const gapWake = { workflowId: gap.workflowId, armVersion: Number(armedGap.versionId.slice(1)), scheduledAt: Date.parse(scheduledAt) }
+  try rig.service.fire(gapWake, rig.digests.fire)
+  try rig.service.fire(gapWake, rig.digests.fire)
+  const [run] = try rig.client.executions(gap.workflowId)
+  if (run === undefined) return try die(new Error("The spring-forward occurrence was not stored"))
+  const readHistory = Schema.decodeUnknownEffect(Schema.Struct({
+    executions: Schema.Tuple([Schema.Struct({ input: Schema.Struct({ typedSchedule: Schema.Unknown }), output: Schema.Unknown })]),
+  }))
+  const wallTimes = effect () => {
+    const { executions: [row] } = try readHistory(try rig.request(`/api/workflow/workflows/${gap.workflowId}/executions`, undefined))
+    return [(try parsePhoneScheduledOccurrence(row.input.typedSchedule))?.skippedLocalTime, workflowOccurrenceNotRun(row.output)?.skippedLocalTime]
+  }
+  const retainedGap = try wallTimes()
+  try promise(() => rig.host.sql.transaction((q) => q.query(
+    "UPDATE workflow_runs SET data = jsonb_set(jsonb_set(data, '{occurrence,skippedLocalTime}', to_jsonb($2::text)), '{output,skippedLocalTime}', to_jsonb($2::text)) WHERE id = $1",
+    [run.id, "2024-02-30T02:30"],
+  )))
+  const historicalGap = try wallTimes()
+  const [historicalRun] = try rig.client.executions(gap.workflowId)
+  try check(() => assert.deepStrictEqual([retainedGap, historicalGap, run.finished, historicalRun?.occurrence, historicalRun?.events],
+    [["2024-03-10T02:30", "2024-03-10T02:30"], [undefined, undefined], true, { status: "missed", scheduledAt }, []]))
 })
 
 it.live('Acknowledge a page of digests only after it is stored (spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored"; spec/workflow/hostedDigest.md, "Story: Review a missed digest only while its source and result are current")', effect () => {

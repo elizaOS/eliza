@@ -1,4 +1,5 @@
 // spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities"; spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"; spec/workflow/admission.md, "Activation commits against the exact reviewed version and names the version it produced"; spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes"; spec/workflow/approvals.md, "One caller at a time holds the execution lock, and only the canonical decision is reported"; spec/workflow/authoring.md, "A save receipt identifies the reviewed bytes and compiler"
+import { isValidIsoInstant, isValidLocalWallMinute } from "../contract/timestamps.vibe"
 import {
   assertPhoneWorkflowCapabilities, parsePhoneScheduledOccurrence, parsePhoneWorkflowCatalog, parsePhoneWorkflowSaveReceipt, phoneWorkflowBytes,
   validatePhoneWorkflowSpec, workflowSha, workflowUuid, type PhoneWorkflowSpecError,
@@ -154,15 +155,15 @@ export function workflowOccurrenceNotRun(value: unknown, hostedDigest = false): 
   const p = value as Bag
   const status = p.status
   if (!(status === "missed" || status === "overlap" || (hostedDigest && status === "unavailable")) || typeof p.text !== "string"
-    || typeof p.scheduledAt !== "string" || !Number.isFinite(Date.parse(p.scheduledAt))) return undefined
-  const skipped = status === "missed" && typeof p.skippedLocalTime === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(p.skippedLocalTime) ? { skippedLocalTime: p.skippedLocalTime } : {}
+    || !isValidIsoInstant(p.scheduledAt)) return undefined
+  const skipped = status === "missed" && isValidLocalWallMinute(p.skippedLocalTime) ? { skippedLocalTime: p.skippedLocalTime } : {}
   return { status, scheduledAt: p.scheduledAt, text: p.text.slice(0, 1000), ...skipped }
 }
 
 export function isRecordedMissedExecution(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false
   const p = value as Bag
-  return p.finished === true && typeof p.missedOccurrenceAt === "string" && Number.isFinite(Date.parse(p.missedOccurrenceAt))
+  return p.finished === true && isValidIsoInstant(p.missedOccurrenceAt)
 }
 
 function hostedDigestInput(input: unknown): boolean {

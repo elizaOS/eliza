@@ -1,0 +1,22 @@
+// spec/workflow/schedule.md, "Story: An automation runs at its reviewed local time or records why it skipped"; spec/workflow/hostedDigest.md, "Parse the complete page before durable writes and bind its acknowledgement to its final incoming row"
+const isoOffsetInstant = /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})[Tt](?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?|24:00(?::00(?:\.0+)?)?)(?:[Zz]|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/
+const localWallMinute = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d$/
+
+function matchesWrittenCalendar(value: unknown, syntax: RegExp): value is string {
+  if (typeof value !== "string") return false
+  const fields = syntax.exec(value)
+  if (fields?.[0] !== value) return false
+  const yearInGregorianCycle = 2000 + Number(fields[1]) % 400
+  const month = Number(fields[2]) - 1
+  const day = Number(fields[3])
+  const writtenDay = new Date(Date.UTC(yearInGregorianCycle, month, day))
+  return writtenDay.getUTCMonth() === month && writtenDay.getUTCDate() === day
+}
+
+export function isValidIsoInstant(value: unknown): value is string {
+  return matchesWrittenCalendar(value, isoOffsetInstant) && Number.isFinite(Date.parse(value))
+}
+
+export function isValidLocalWallMinute(value: unknown): value is string {
+  return matchesWrittenCalendar(value, localWallMinute)
+}
