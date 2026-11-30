@@ -123,7 +123,8 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
     if (compatible !== undefined) return compatible
   }
   const response = provideService(
-    route.handler({ request, params, query: url.searchParams, caller, requestId, now, credentialIssued: options.credentialIssued, compute, inference: compute && grant ? { cache: compute.cache, grant, background: compute.background } : undefined }),
+    route.handler({ request, params, query: url.searchParams, caller, requestId, now, credentialIssued: options.credentialIssued, compute, inferenceCache: rateCache,
+      inference: compute && grant ? { cache: compute.cache, grant, background: compute.background } : undefined }),
     HttpServerRequest.MaxBodySize,
     ByteSize.bytes(limit)
   ) catch effect (failure) => {

@@ -132,6 +132,56 @@ pure def alwaysHoldSplitsExactly(h: Hold): bool =
 pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance > 0 and h.fromCredits > 0
 ```
 
+### A cached account can dispatch only against funding already held for its organization
+
+The database holds allowance and credits before the cache admits a call.
+Each organization has one active funding lease shared by all its
+credentials. The cache allocates the allowance first for eligible calls,
+keeps every live reservation, and deducts settled charges from those
+same funds. An expired or fenced lease refuses new reservations. The
+database returns idle funds after the cache has stopped admitting and
+every receipt through its final sequence is recorded.
+
+Maps keeps its request and answer in the database. It first tries its
+normal reservation there. If it needs idle money from the active cache
+lease, the cache records a return against that lease for the same Maps
+request and moves those funds out of the pool. The database records the
+return in the lease sequence and reserves the Maps hold in the same
+transaction. If that request is interrupted, the next sweep can return
+the funds without admitting a Maps call.
+
+```quint
+type EscrowBucket = { granted: Micros, held: Micros, spent: Micros }
+type FundingEscrow = { allowance: EscrowBucket, credit: EscrowBucket, admissionOpen: bool, expiresAt: Millis }
+pure def escrowRemaining(bucket: EscrowBucket): Micros = bucket.granted - bucket.held - bucket.spent
+pure def validEscrowBucket(bucket: EscrowBucket): bool =
+  bucket.held >= 0 and bucket.spent >= 0 and escrowRemaining(bucket) >= 0
+pure def validFundingEscrow(escrow: FundingEscrow): bool =
+  validEscrowBucket(escrow.allowance) and validEscrowBucket(escrow.credit)
+pure def escrowOffers(escrow: FundingEscrow, lane: FundingLane, quote: Micros, now: Millis): bool =
+  escrow.admissionOpen and now < escrow.expiresAt and validFundingEscrow(escrow) and
+    (lane == AllowanceThenCredits or lane == CreditsOnly) and
+    fundable(lane, quote, escrowRemaining(escrow.allowance), escrowRemaining(escrow.credit))
+pure def escrowReserve(escrow: FundingEscrow, lane: FundingLane, quote: Micros): FundingEscrow = {
+  val a = escrowRemaining(escrow.allowance)
+  val c = escrowRemaining(escrow.credit)
+  val parts = splitHold(lane, holdAmount(lane, quote, a, c), a)
+  { ...escrow,
+    allowance: { ...escrow.allowance, held: escrow.allowance.held + parts.allowancePart },
+    credit: { ...escrow.credit, held: escrow.credit.held + parts.creditPart } }
+}
+pure def unusedBucket(available: Micros): EscrowBucket = { granted: available, held: 0, spent: 0 }
+pure def escrowOf(allowanceAvailable: Micros, creditAvailable: Micros, open: bool, expiresAt: Millis): FundingEscrow =
+  { allowance: unusedBucket(allowanceAvailable), credit: unusedBucket(creditAvailable), admissionOpen: open, expiresAt: expiresAt }
+pure def lawCachedReservationsStayWithinLeasedFunding(allowanceAvailable: Micros, creditAvailable: Micros, lane: FundingLane, quote: Micros, now: Millis): bool = {
+  val escrow = escrowOf(allowanceAvailable, creditAvailable, true, now + 1)
+  escrowOffers(escrow, lane, quote, now) implies validFundingEscrow(escrowReserve(escrow, lane, quote))
+}
+pure def lawFencedOrExpiredFundingCannotAdmit(allowanceAvailable: Micros, creditAvailable: Micros, lane: FundingLane, quote: Micros, now: Millis): bool =
+  not(escrowOffers(escrowOf(allowanceAvailable, creditAvailable, false, now + 1), lane, quote, now)) and
+  not(escrowOffers(escrowOf(allowanceAvailable, creditAvailable, true, now), lane, quote, now))
+```
+
 ## Story: Settle every call once
 
 > As an account owner, I want every paid call charged once, for what it cost
@@ -141,11 +191,11 @@ pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance
 ### A call reaches its provider only after its hold is durably marked dispatched
 
 For a cache-backed deployment the durable dispatch record lives in the shared
-cache. It includes the request key, owner, quote and observed funding lane.
-The ledger worker consumes its outcome idempotently. If other requests have
-spent the cached balance in the meantime it reserves the remaining funds,
-records the original quote and records the outstanding cost as uncollected.
-The provider call and response do not wait for the ledger.
+cache. It includes the request key, owner, quote, observed lane and, for an
+account-funded call, its exact reservation against a database funding lease.
+The ledger worker consumes the original reservation and outcome idempotently.
+It records the exact quote and charges the delegated funds. The provider
+call and response do not wait for the ledger.
 
 The cache for dispatch receipts must persist writes across process restarts
 and retain keys until the application removes them. Admission refuses a call
@@ -162,18 +212,20 @@ Pending ledger receipts survive every replay deadline until acknowledged.
 At deployment cutover, stop admitting new metered calls on the old revision,
 including speech consent, session mint and socket claim, and drain work
 already admitted there before opening the cache-backed revision on the same
-ledger. Staging and production
-use distinct namespaces. On its first credential refresh for each
-organization the new deployment imports the ledger's replayable keys in
-bounded pages before making the grant available. Its persisted cursor lets
-another refresh resume after interruption. Overlapping revisions would
-otherwise be able to send the same request to a provider: each could admit it
-before a receipt in its own store was visible, although the ledger enforces
-a single usage row for the key. Rollback likewise stops new cached admissions,
-drains in-flight calls and commits pending receipts before reopening database
-admission. Preserve the cache through rollback. If the database-admission
-revision has since accepted calls, reimport from the reconciled ledger into
-a fresh durable cache before switching admission again.
+ledger. Staging and production use distinct namespaces. On its first
+credential refresh for each organization the new deployment imports the
+ledger's replayable keys in bounded pages before making the grant available.
+Its persisted cursor lets another refresh resume after interruption.
+
+For rollback, set the durable `admission:drain` key in the deployment's
+cache namespace and keep its scheduled sweeps running. New calls and
+speech windows then refuse admission, while already admitted work can
+finish. Wait for the due queues for usage, Maps returns, funding leases,
+speech receipts and speech days to empty, and for the corresponding
+database ownership rows to be released before reopening admission on the
+database revision. The database keeps each daily quota and each settled
+idempotency key. Preserve the drained cache. A new cutover after database
+admission uses a fresh durable cache that imports from the reconciled ledger.
 
 The shell commits `markDispatched` before the first provider byte; a crash
 before that commit leaves a hold that was never dispatched. Standalone services check

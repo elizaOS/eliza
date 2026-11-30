@@ -4,9 +4,10 @@ import { drainProviderEvents, webhookPath } from "../src/billing/provider-events
 import { observeSubscription, reconcileSubscription } from "../src/billing/subscriptions.vibe"
 import { addCredits, stepFunds } from "../src/billing/funds.vibe"
 import { refusalBody } from "../src/http/refusal.vibe"
-import { holdRows, markDispatched, periodRows, renderHoldKey, reserve, settle, sweepHolds, type HoldOwner, type HoldKey } from "../src/shared/metering.vibe"
+import { activateFundingLease, activateSpeechDay, applyFundingReceipt, applyMapsFundingReturn, applySpeechDayReceipt, claimSpeechDay, fenceFundingLease, holdRows, issueFundingLease, lockLegacySpeechDay, markDispatched, periodRows, releaseFundingLease, releaseSpeechDay, renderHoldKey, renewFundingLease, reserve, reserveMapsFromLeaseIn, settle, sweepHolds, type FundingReceipt, type HoldOwner, type HoldKey, type MapsFundingReturn } from "../src/shared/metering.vibe"
 import { stepRow } from "../src/store/rows.vibe"
 import { dunningGrace, initial as noSubscription } from "../gen/cloud__billing__subscriptions.ts"
+import { realtimeSpeechPerDay, utcDayStart } from "../gen/cloud__billing__plans.effect.vibe"
 import { Store } from "../src/store/store.vibe"
 import { signedCaller } from "./support/caller.vibe"
 import { createStripeFake, type SignedEvent } from "./support/fakes/stripe.ts"
@@ -42,11 +43,12 @@ effect function grant(cloud: TestCloud, organizationId: string, planKey: string)
   try sql(cloud, "INSERT INTO grants (id, organization_id, family, plan_key, effective_from, effective_until, created_at) VALUES ($1, $2, 'membership', $3, $4, $5, $4)", [`grant-${organizationId}`, organizationId, planKey, now - minute, now + month])
 }
 
-effect function openPeriod(cloud: TestCloud, organizationId: string, planKey: "PlusMonthly" | "ProMonthly") {
+effect function openPeriod(cloud: TestCloud, organizationId: string, planKey: "PlusMonthly" | "ProMonthly", endsAt?: number) {
   const now = try Clock.currentTimeMillis
   const key = `period-${organizationId}`
-  const columns = () => ({ organization_id: organizationId, status: "open", period_start: now - minute, period_end: now + month, updated_at: now })
-  try cloud.store.transaction((tx) => stepRow(tx, periodRows, key, { type: "openRenewal", invoiceId: `invoice-${organizationId}`, planKey, startsAt: now - minute, endsAt: now + month }, columns))
+  const end = endsAt ?? now + month
+  const columns = () => ({ organization_id: organizationId, status: "open", period_start: now - minute, period_end: end, updated_at: now })
+  try cloud.store.transaction((tx) => stepRow(tx, periodRows, key, { type: "openRenewal", invoiceId: `invoice-${organizationId}`, planKey, startsAt: now - minute, endsAt: end }, columns))
   return key
 }
 
@@ -68,6 +70,276 @@ effect function retainLegacyInference(cloud: TestCloud, owner: HoldOwner, reques
 }
 
 describe("WP0 Foundation: metering and funds", () => {
+  it.live('Spend a delegated hold once and refund only a fully accounted fenced lease (spec/cloud/shared/metering.md, "A cached account can dispatch only against funding already held for its organization"; spec/cloud/shared/metering.md, "Story: Settle every call once")', () => scoped(effect {
+    const cloud = try testCloud()
+    const organizationId = "org-metering-lease"
+    const owner = { organizationId, userId: "metering-owner" }
+    const scope = { organizationId, leaseId: "lease-1" }
+    try organization(cloud, organizationId)
+    try subscribe(cloud, organizationId, "active", "plus_monthly")
+    const period = try openPeriod(cloud, organizationId, "PlusMonthly")
+    provide Store = cloud.store {
+      try addCredits({ organizationId, amount: 5_000_000, requestKey: "lease-funding" })
+      const now = try Clock.currentTimeMillis
+      const requestedLease = { id: scope.leaseId, organizationId, cacheScope: "staging-ledger", expiresAt: now + minute }
+      const prepared = try issueFundingLease(requestedLease)
+      const repeated = try issueFundingLease({ ...requestedLease, id: "unused-lease" })
+      const otherScope = try failureOf(issueFundingLease({ ...requestedLease, cacheScope: "other-ledger" }))
+      const receipt: FundingReceipt = {
+        leaseId: prepared.id, sequence: 1, owner, admittedAt: prepared.issuedAt,
+        hold: { key: holdKey(organizationId, "inference-paid"), phase: "Settled", basis: "Measured", sponsored: false,
+          quote: 10_000_000, reserved: 15_000_000, fromAllowance: 15_000_000, fromCredits: 0,
+          charged: 16_000_000, uncollected: 0, since: prepared.expiresAt },
+        settlement: { kind: "known", actual: 16_000_000 }
+      }
+      const stillPrepared = try failureOf(applyFundingReceipt(receipt))
+      const legacyAdmission = try failureOf(reserve(owner, holdKey(organizationId, "legacy"), 1))
+      const activation = { ...scope, activationNonce: "cache-instance-1" }
+      const activated = try activateFundingLease(activation)
+      const activatedAgain = try activateFundingLease(activation)
+      const otherActivation = try failureOf(activateFundingLease({ ...activation, activationNonce: "cache-instance-2" }))
+      try applyFundingReceipt(receipt)
+      const duplicate = try applyFundingReceipt(receipt)
+      const changed = try failureOf(applyFundingReceipt({ ...receipt, settlement: { kind: "known", actual: 17_000_000 } }))
+      const entitled = try reserve(owner, receipt.hold.key, receipt.hold.quote)
+      const fence = { ...activation, fenceThrough: 2 }
+      const otherFence = try failureOf(fenceFundingLease({ ...fence, activationNonce: "cache-instance-2" }))
+      try fenceFundingLease(fence)
+      const release = { ...fence, remainingAllowanceMicros: 10_000_000, remainingCreditMicros: 4_000_000 }
+      const early = try failureOf(releaseFundingLease(release))
+      try applyFundingReceipt({ ...receipt, sequence: 2, settlement: { kind: "release" }, hold: {
+        ...receipt.hold, key: holdKey(organizationId, "inference-not-sent"), phase: "Released", basis: "NotCharged",
+        quote: 1_000_000, reserved: 1_500_000, fromAllowance: 1_500_000, charged: 0, since: prepared.issuedAt
+      } })
+      const wrongRefund = try failureOf(releaseFundingLease({ ...release, remainingCreditMicros: 5_000_000 }))
+      const released = try releaseFundingLease(release)
+      const releasedAgain = try releaseFundingLease(release)
+      const unactivated = try issueFundingLease({ ...requestedLease, id: "unactivated" })
+      const abandoned = { organizationId, leaseId: unactivated.id, activationNonce: "abandoned-cache-copy", fenceThrough: 0 }
+      try fenceFundingLease(abandoned)
+      const abandonedRelease = try releaseFundingLease({ ...abandoned, remainingAllowanceMicros: 10_000_000, remainingCreditMicros: 4_000_000 })
+      const clock = try sync(() => manualClock())
+      try sync(() => clock.set(now))
+      const afterCrash = try Effect.provideService(effect {
+        try issueFundingLease({ ...requestedLease, id: "never-initialized", expiresAt: now + 1 })
+        try sync(() => clock.set(now + 1))
+        const replacement = try issueFundingLease({ ...requestedLease, id: "replacement", expiresAt: now + 2 })
+        const instance = { organizationId, leaseId: replacement.id, activationNonce: "replacement-cache" }
+        try activateFundingLease(instance)
+        try sync(() => clock.set(now + 2))
+        const stillOpen = try issueFundingLease({ ...requestedLease, id: "missing-active-cache" })
+        const closed = { ...instance, fenceThrough: 0 }
+        try fenceFundingLease(closed)
+        try releaseFundingLease({ ...closed, remainingAllowanceMicros: 10_000_000, remainingCreditMicros: 4_000_000 })
+        return [replacement.id, replacement.allowanceMicros, replacement.creditMicros, stillOpen.id, stillOpen.phase]
+      }, Clock.Clock, clock.clock)
+      const usage = try numbers(cloud, "SELECT quote, charged, from_allowance, from_credits, outcome FROM usage_records WHERE organization_id = $1 ORDER BY charged DESC", [organizationId])
+      const balances = try numbers(cloud, `SELECT p.state->'available' AS allowance, p.state->'reserved' AS allowance_held,
+        f.state->'creditBalance' AS credits, f.state->'creditHeld' AS credits_held FROM allowance_periods p JOIN funds f ON f.key = p.organization_id WHERE p.key = $1`, [period])
+      try check(() => assert.deepStrictEqual({
+        prepared: [prepared.phase, repeated.id, prepared.allowancePeriod, prepared.allowanceMicros, prepared.creditMicros],
+        refusals: [otherScope, stillPrepared, otherActivation, changed, otherFence, early, wrongRefund],
+        legacy: typeof legacyAdmission === "object" && legacyAdmission !== null && "error" in legacyAdmission ? legacyAdmission.error : legacyAdmission,
+        terminal: [activated.phase, activatedAgain.activationNonce, duplicate.charged, entitled.replayed, released.phase, releasedAgain.phase, released.appliedThrough],
+        abandoned: [unactivated.phase, abandonedRelease.phase, abandonedRelease.activationNonce],
+        afterCrash, usage, balances
+      }, {
+        prepared: ["prepared", prepared.id, period, 25_000_000, 5_000_000],
+        refusals: Array(7).fill("FundingLeaseConflict"), legacy: "service_unavailable",
+        terminal: ["open", activation.activationNonce, 16_000_000, true, "released", "released", 2],
+        abandoned: ["prepared", "released", abandoned.activationNonce],
+        afterCrash: ["replacement", 10_000_000, 4_000_000, "replacement", "open"],
+        usage: [[10_000_000, 16_000_000, 15_000_000, 1_000_000, "known"], [1_000_000, 0, 0, 0, "released"]],
+        balances: [[10_000_000, 0, 4_000_000, 0]]
+      }))
+    }
+  }))
+
+  it.live('Renew the same funding lease only while open and within its original allowance period (spec/cloud/shared/metering.md, "A cached account can dispatch only against funding already held for its organization")', () => scoped(effect {
+    const cloud = try testCloud()
+    const organizationId = "org-renew-leased-funding"
+    const topupOrg = "org-renew-topup"
+    const now = try Clock.currentTimeMillis
+    const end = now + 80_000
+    const clock = try sync(() => manualClock())
+    try sync(() => clock.set(now))
+    try organization(cloud, organizationId)
+    try organization(cloud, topupOrg)
+    try subscribe(cloud, organizationId, "active", "plus_monthly")
+    try openPeriod(cloud, organizationId, "PlusMonthly", end)
+    provide Store = cloud.store, Clock.Clock = clock.clock {
+      const lease = try issueFundingLease({ id: "renew-lease", organizationId, cacheScope: "renew-test", expiresAt: now + 40_000 })
+      const activation = { organizationId, leaseId: lease.id, activationNonce: "renewal-nonce" }
+      const renew = { ...activation, expiresAt: now + 120_000 }
+      const inactive = try failureOf(renewFundingLease(renew))
+      try activateFundingLease(activation)
+      const early = try renewFundingLease(renew)
+      try sync(() => clock.set(now + 30_000))
+      const foreign = try failureOf(renewFundingLease({ ...renew, activationNonce: "other-nonce" }))
+      const renewed = try renewFundingLease(renew)
+      try sync(() => clock.set(end))
+      const expired = try failureOf(renewFundingLease(renew))
+      const fence = { ...activation, fenceThrough: 0 }
+      try fenceFundingLease(fence)
+      const fenced = try failureOf(renewFundingLease(renew))
+      try releaseFundingLease({ ...fence, remainingAllowanceMicros: 25_000_000, remainingCreditMicros: 0 })
+      const empty = try issueFundingLease({ id: "before-topup", organizationId: topupOrg, cacheScope: "renew-test", expiresAt: end + 40_000 })
+      const topupScope = { organizationId: topupOrg, leaseId: empty.id, activationNonce: "topup-nonce" }
+      try activateFundingLease(topupScope)
+      try addCredits({ organizationId: topupOrg, amount: 2_000_000, requestKey: "credits-added-during-lease" })
+      try sync(() => clock.set(end + 30_000))
+      const unchanged = try renewFundingLease({ ...topupScope, expiresAt: end + 80_000 })
+      try sync(() => clock.set(empty.expiresAt))
+      const topupFence = { ...topupScope, fenceThrough: 0 }
+      try fenceFundingLease(topupFence)
+      try releaseFundingLease({ ...topupFence, remainingAllowanceMicros: 0, remainingCreditMicros: 0 })
+      const refilled = try issueFundingLease({ id: "after-topup", organizationId: topupOrg, cacheScope: "renew-test", expiresAt: end + 80_000 })
+      try check(() => assert.deepStrictEqual({
+        expiry: [early.expiresAt, renewed.expiresAt], amounts: [renewed.remainingAllowanceMicros, renewed.remainingCreditMicros, renewed.appliedThrough],
+        refused: [inactive, foreign, expired, fenced], topup: [unchanged.expiresAt, refilled.creditMicros]
+      }, { expiry: [lease.expiresAt, end], amounts: [25_000_000, 0, 0], refused: Array(4).fill("FundingLeaseConflict"), topup: [empty.expiresAt, 2_000_000] }))
+    }
+  }))
+
+  it.live('Spend unescrowed Maps funds and return idle hosted funding once alongside paid receipts (spec/cloud/shared/metering.md, "Story: Never overdraw an account"; spec/cloud/shared/metering.md, "A cached account can dispatch only against funding already held for its organization")', () => scoped(effect {
+    const cloud = try testCloud()
+    const organizationId = "org-maps-coexist"
+    const owner = { organizationId, userId: "maps-owner" }
+    try organization(cloud, organizationId)
+    const now = try Clock.currentTimeMillis
+    const mapKey = (requestId: string): HoldKey => ({ service: "MeteredMaps", caller: owner.userId, requestId, part: { tag: "WholeRequest" } })
+    provide Store = cloud.store {
+      try addCredits({ organizationId, amount: 10_000_000, requestKey: "map-lease-credit" })
+      const lease = try issueFundingLease({ id: "maps-lease", organizationId, cacheScope: "maps-test", expiresAt: now + minute })
+      const scope = { organizationId, leaseId: lease.id, activationNonce: "maps-cache-nonce" }
+      try activateFundingLease(scope)
+      try addCredits({ organizationId, amount: 2_000_000, requestKey: "manual-maps-credit" })
+      const independent = try reserve(owner, mapKey("unescrowed"), 1_000_000, "unescrowed-digest")
+      const needed = try failureOf(reserve(owner, mapKey("funded"), 4_000_000, "funded-digest"))
+      const insufficient = try failureOf(reserve(owner, mapKey("too-large"), 20_000_000, "too-large-digest"))
+      const returned: MapsFundingReturn = {
+        ...scope, sequence: 2, receiptId: "maps-return-2", returnedAt: lease.issuedAt, allowanceMicros: 0, creditMicros: 6_000_000,
+        key: renderHoldKey(owner, mapKey("funded")), requestDigest: "funded-digest", quote: 4_000_000, lane: "CreditsOnly", allowanceExhausted: false
+      }
+      const gap = try failureOf(applyMapsFundingReturn(returned))
+      try applyFundingReceipt({ leaseId: lease.id, sequence: 1, owner, admittedAt: lease.issuedAt, settlement: { kind: "unknown" }, hold: {
+        key: holdKey(organizationId, "inference-once"), quote: 3_000_000, reserved: 4_500_000, fromAllowance: 0, fromCredits: 4_500_000,
+        charged: 3_000_000, uncollected: 0, since: lease.issuedAt, phase: "Settled", basis: "Quoted", sponsored: false
+      } })
+      const refusals = try Effect.all([
+        failureOf(applyMapsFundingReturn({ ...returned, activationNonce: "other-cache" })),
+        failureOf(applyMapsFundingReturn({ ...returned, creditMicros: -1 })),
+        failureOf(applyMapsFundingReturn({ ...returned, allowanceMicros: 1 })),
+        failureOf(applyMapsFundingReturn({ ...returned, creditMicros: 8_000_000 }))
+      ])
+      const at = try Clock.currentTimeMillis
+      const take = (receipt: MapsFundingReturn, digest: string) => cloud.store.transaction((tx) => reserveMapsFromLeaseIn(tx, owner, mapKey("funded"), 4_000_000, at, digest, receipt))
+      const wrongRequest = try failureOf(take(returned, "other-digest"))
+      const held = try take(returned, returned.requestDigest)
+      const replay = try take(returned, returned.requestDigest)
+      const changed = try failureOf(applyMapsFundingReturn({ ...returned, creditMicros: 5_000_000 }))
+      const abandoned = { ...returned, sequence: 3, receiptId: "maps-return-3", key: renderHoldKey(owner, mapKey("abandoned")), creditMicros: 1_000_000 }
+      const applied = try applyMapsFundingReturn(abandoned)
+      const reusedId = try failureOf(applyMapsFundingReturn({ ...abandoned, sequence: 4, key: returned.key, creditMicros: 0 }))
+      const repeated = try applyMapsFundingReturn(abandoned)
+      const fence = { ...scope, fenceThrough: 3 }
+      try fenceFundingLease(fence)
+      try releaseFundingLease({ ...fence, remainingAllowanceMicros: 0, remainingCreditMicros: 0 })
+      const amounts = try numbers(cloud, "SELECT state->'creditBalance' AS balance, state->'creditHeld' AS held FROM funds WHERE key = $1", [organizationId])
+      const missingHold = try numbers(cloud, "SELECT COUNT(*) FROM holds WHERE key = $1", [abandoned.key])
+      try check(() => assert.deepStrictEqual({
+        independent: independent.hold.fromCredits, needed, insufficient: typeof insufficient === "object" && insufficient !== null && "error" in insufficient ? insufficient.error : insufficient,
+        errors: [gap, ...refusals, wrongRequest, changed, reusedId],
+        metered: [held.hold.fromCredits, replay.replayed, applied, repeated], amounts, missingHold
+      }, {
+        independent: 1_500_000, needed: "MapsFundingRequired", insufficient: "insufficient_credits", errors: Array(8).fill("FundingLeaseConflict"),
+        metered: [6_000_000, true, true, false], amounts: [[9_000_000, 7_500_000]], missingHold: [[0]]
+      }))
+    }
+  }))
+
+  it.live(`Preserve Maps allowance-first funding while allowance is held in the cache (spec/cloud/billing/allowance.md, "Story: Spend my plan's allowance before my credits, and never carry it over"; spec/cloud/shared/metering.md, "A cached account can dispatch only against funding already held for its organization")`, () => scoped(effect {
+    const cloud = try testCloud()
+    const organizationId = "org-maps-allowance"
+    const owner = { organizationId, userId: "maps-allowance-owner" }
+    const key: HoldKey = { service: "MeteredMaps", caller: owner.userId, requestId: "maps-allowance", part: { tag: "WholeRequest" } }
+    try organization(cloud, organizationId)
+    try subscribe(cloud, organizationId, "active", "plus_monthly")
+    try openPeriod(cloud, organizationId, "PlusMonthly")
+    provide Store = cloud.store {
+      const now = try Clock.currentTimeMillis
+      const lease = try issueFundingLease({ id: "maps-allowance-lease", organizationId, cacheScope: "maps-test", expiresAt: now + minute })
+      const activation = { organizationId, leaseId: lease.id, activationNonce: "maps-allowance-nonce" }
+      try activateFundingLease(activation)
+      try addCredits({ organizationId, amount: 2_000_000, requestKey: "unescrowed-credit" })
+      const raw = try failureOf(reserve(owner, key, 1_000_000, "map-allowance-digest"))
+      const receipt: MapsFundingReturn = { ...activation, sequence: 1, receiptId: "maps-allowance-return", returnedAt: lease.issuedAt,
+        allowanceMicros: 1_500_000, creditMicros: 0, key: renderHoldKey(owner, key), requestDigest: "map-allowance-digest",
+        quote: 1_000_000, lane: "AllowanceThenCredits", allowanceExhausted: false }
+      const at = try Clock.currentTimeMillis
+      const take = (returned: MapsFundingReturn) => cloud.store.transaction((tx) => reserveMapsFromLeaseIn(tx, owner, key, receipt.quote, at, receipt.requestDigest, returned))
+      const stillShort = try failureOf(take({ ...receipt, allowanceMicros: 1_000_000 }))
+      const held = try take(receipt)
+      const fence = { ...activation, fenceThrough: 1 }
+      try fenceFundingLease(fence)
+      try releaseFundingLease({ ...fence, remainingAllowanceMicros: 23_500_000, remainingCreditMicros: 0 })
+      try check(() => assert.deepStrictEqual([raw, stillShort, held.hold.fromAllowance, held.hold.fromCredits], [
+        "MapsFundingRequired", "MapsFundingRequired", 1_500_000, 0
+      ]))
+    }
+  }))
+
+  it.live('Keep one shared daily speech allowance while hosted windows replay and SQL takes ownership back (spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded")', () => scoped(effect {
+    const cloud = try testCloud()
+    const now = try Clock.currentTimeMillis
+    const day = utcDayStart(now)
+    const userId = "speech-day-owner"
+    const legacy = { userId, day, now }
+    const requested = { id: "speech-day-1", userId, day, cacheScope: "speech-cache" }
+    const seed = realtimeSpeechPerDay - 3 * minute
+    provide Store = cloud.store {
+      try sql(cloud, "INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1, $2, $3, $4)", [userId, day, seed, now])
+      const prepared = try claimSpeechDay(requested)
+      const same = try claimSpeechDay({ ...requested, id: "racing-speech-day" })
+      const otherScope = try failureOf(claimSpeechDay({ ...requested, cacheScope: "other-speech-cache" }))
+      const blocked = try failureOf(cloud.store.transaction((tx) => lockLegacySpeechDay(tx, legacy)))
+      const activation = { id: prepared.id, userId, day, activationNonce: "speech-cache-nonce" }
+      const first = { ...activation, sequence: 1, sessionId: "session-first", window: 1, admittedAt: now }
+      const beforeActivation = try failureOf(applySpeechDayReceipt(first))
+      try activateSpeechDay(activation)
+      const otherNonce = try failureOf(applySpeechDayReceipt({ ...first, activationNonce: "other-speech-cache-nonce" }))
+      const chargedFirst = try applySpeechDayReceipt(first)
+      const gap = try failureOf(applySpeechDayReceipt({ ...first, sequence: 3, window: 3 }))
+      const second = { ...first, sequence: 2, sessionId: "session-second" }
+      const chargedSecond = try applySpeechDayReceipt(second)
+      const replay = try applySpeechDayReceipt(first)
+      const duplicateWindow = try failureOf(applySpeechDayReceipt({ ...first, sequence: 3 }))
+      const fence = { ...activation, fenceThrough: 2, usedMs: seed + 2 * minute }
+      const wrongFence = try failureOf(releaseSpeechDay({ ...fence, fenceThrough: 3 }))
+      const wrongUse = try failureOf(releaseSpeechDay({ ...fence, usedMs: seed + minute }))
+      try releaseSpeechDay(fence)
+      const legacyUsage = try cloud.store.transaction(effect (tx) => {
+        const used = try lockLegacySpeechDay(tx, legacy)
+        try tx.query("UPDATE speech_usage_days SET used_ms = $3 WHERE user_id = $1 AND usage_day = $2", [userId, day, used + minute])
+        return used
+      })
+      const returned = try releaseSpeechDay(fence)
+      const next = try claimSpeechDay({ ...requested, id: "speech-day-2" })
+      const nextActivation = { ...activation, id: next.id }
+      try activateSpeechDay(nextActivation)
+      const overCap = try failureOf(applySpeechDayReceipt({ ...first, ...nextActivation, sessionId: "session-over" }))
+      try check(() => assert.deepStrictEqual({
+        prepare: [prepared.seedMs, same.id],
+        blocked: typeof blocked === "object" && blocked !== null && "error" in blocked ? blocked.error : blocked,
+        refusals: [otherScope, beforeActivation, otherNonce, gap, duplicateWindow, wrongFence, wrongUse, overCap],
+        amounts: [chargedFirst, chargedSecond, replay, legacyUsage, returned.usedMs, next.seedMs]
+      }, {
+        prepare: [seed, requested.id], blocked: "service_unavailable", refusals: Array(8).fill("SpeechDayConflict"),
+        amounts: [seed + minute, seed + 2 * minute, seed + minute, seed + 2 * minute, seed + 2 * minute, realtimeSpeechPerDay]
+      }))
+    }
+  }))
+
   it.live(`Spend the plan's allowance before credits, from the plan the policy funds (spec/cloud/shared/metering.md, "Story: Never overdraw an account"; spec/cloud/billing/allowance.md, "Story: Spend my plan's allowance before my credits, and never carry it over")`, () => scoped(effect {
     const cloud = try testCloud()
     for (const id of ["org-active", "org-granted", "org-broken", "org-lapsed"]) try organization(cloud, id)

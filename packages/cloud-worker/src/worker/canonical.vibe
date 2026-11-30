@@ -13,11 +13,11 @@ import { renderedTemplate } from "../pages/rendered.ts"
 import { ProviderSockets, realtimeOpenBudget } from "../providers/speech.vibe"
 import { guardProviderWebSocket } from "../providers/socket.ts"
 import { type Deployment, capabilityEnabled, deploymentLayer, parseEnvironment, parseProfile, requireSecrets, specProfile, type CloudEnvironment, type CloudProfile } from "@elizaos/cloud"
-import { inferenceCache, type InferenceCacheBindings, type InferenceCache } from "../services/inference-cache.vibe"
+import { inferenceAdmissionDraining, inferenceCache, type InferenceCacheBindings, type InferenceCache } from "../services/inference-cache.vibe"
 import { inferenceCredential, readInferenceGrant, loadInferenceGrant, loadInferenceGrantFor, type InferenceDecision } from "../services/inference-admission.vibe"
 import type { InferenceRuntime } from "../services/inference-runtime.vibe"
-import { migrateSpeechTickets } from "../services/speech-session.vibe"
-import { flushInferenceUsage, primeInferenceReplay } from "../services/inference-metering.vibe"
+import { flushSpeechDailyUse, migrateSpeechTickets, refreshSpeechDay } from "../services/speech-session.vibe"
+import { flushInferenceFunding, flushInferenceUsage, primeInferenceReplay, refreshInferenceFunding } from "../services/inference-metering.vibe"
 import { Store } from "../store/connection.vibe"
 import { observeIdentity } from "../store/identity.vibe"
 import { WorkerRequest, WorkerResponse, type WorkerLifetime } from "../worker-platform.ts"
@@ -160,7 +160,8 @@ effect function runDatabaseWork<A, E>(env: ProfileBindings, ready: Prepared, wor
     if (!migratedSpeech.has(env)) {
       const cache = cacheFor(env)
       if (cache !== undefined) {
-        try migrateSpeechTickets(cache)
+        const draining = try inferenceAdmissionDraining(cache)
+        if (!draining) try migrateSpeechTickets(cache)
         migratedSpeech.add(env)
       }
     }
@@ -175,8 +176,22 @@ export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Pr
   const run = <A, E>(work: A!E!(Store | Deployment)) => runPromise(scoped(runDatabaseWork(env, ready, work)))
   const refresh = <E>(load: InferenceDecision!E!(Store | Deployment)) => runPromise(timeout(scoped(runDatabaseWork(env, ready, effect {
     const decision = try load
-    if (decision.kind === "allowed") try primeInferenceReplay(cache, decision.grant.caller.organizationId)
-    return decision
+    if (decision.kind === "denied") return decision
+    if (try inferenceAdmissionDraining(cache)) throw refused("ServiceUnavailable")
+    const organizationId = decision.grant.caller.organizationId
+    try primeInferenceReplay(cache, organizationId)
+    const leaseId = refreshInferenceFunding(cache, organizationId) catch effect (failure) => {
+      try annotateLogs(logWarning("inference funding awaits its ledger"), { organizationId, failure: failure._tag })
+      return undefined
+    }
+    const dayOwner = refreshSpeechDay(cache, decision.grant.caller.userId, decision.grant.speechUsageDay) catch effect (failure) => {
+      try annotateLogs(logWarning("realtime speech awaits its ledger"), { organizationId, failure: failure._tag })
+      return undefined
+    }
+    return { kind: "allowed", grant: { ...decision.grant,
+      ...(leaseId === undefined ? {} : { fundingLeaseId: leaseId }),
+      ...(dayOwner === undefined ? {} : { speechDayOwnerId: dayOwner })
+    } } satisfies InferenceDecision
   })), "12 seconds"))
   return {
     cache,
@@ -319,8 +334,11 @@ export function sweepTable(env: ProfileBindings, scheduledAt: number, cached = f
       if (cached) {
         const cache = cacheFor(env)
         if (cache !== undefined) {
-          migrateSpeechTickets(cache) catch effect () => { try logWarning("live speech tickets await migration") }
+          const draining = inferenceAdmissionDraining(cache) catch () => true
+          if (!draining) migrateSpeechTickets(cache) catch effect () => { try logWarning("live speech tickets await migration") }
           flushInferenceUsage(cache) catch effect () => { try logWarning("inference usage awaits the next scheduled sweep") }
+          flushSpeechDailyUse(cache, draining) catch effect () => { try logWarning("realtime speech use awaits the next scheduled sweep") }
+          flushInferenceFunding(cache, draining) catch effect () => { try logWarning("inference funding awaits the next scheduled sweep") }
         }
       }
       tryPromise({ try: () => sweepDeviceOffers(db), catch: (error) => error }) catch effect () => {

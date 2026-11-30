@@ -199,8 +199,32 @@ a renewed window ends one window after it is renewed, never past the
 credential, and is funded for that span; the relay then sends `extended`. A
 refused renewal keeps the session to its old deadline.
 
+The database gives one durable cache ownership of the user and UTC day.
+The cache starts with the usage already recorded there. While the cache
+owns that day, database admission refuses new windows for the same user,
+including requests from another organization. The cache admits the
+window, reserves its two directional holds, and records a daily-use
+receipt in one operation. It commits both dispatch markers before audio
+can go to a provider.
+
+The database applies each window receipt once in sequence. The cache
+keeps pending receipts until the database has recorded them, including
+after midnight. The database releases ownership only when the cache has
+stopped admission and the database agrees with its final sequence and
+total.
+
 ```quint
 type Funding = Funded | ShortOf({ funding: Rl::Shortfall })
+pure val sequenceValues = Set(0, 1, 2, 4)
+pure val appliedThroughValues = Set(0, 1, 2, 4)
+pure def payableDailySpeechReceipt(speechUsed: Millis, appliedThrough: int, sequence: int): bool =
+  sequence == appliedThrough + 1 and realtimeSpeechAdmits(speechUsed, windowLength)
+pure def dailySpeechAfterReceipt(speechUsed: Millis, appliedThrough: int, sequence: int): Millis =
+  if (payableDailySpeechReceipt(speechUsed, appliedThrough, sequence)) speechUsed + windowLength else speechUsed
+pure def lawOnlyTheNextSpeechWindowChangesTheDay(speechUsed: Millis, appliedThrough: int, sequence: int): bool =
+  sequence != appliedThrough + 1 implies dailySpeechAfterReceipt(speechUsed, appliedThrough, sequence) == speechUsed
+pure def lawARecordedDailySpeechTotalNeverFalls(speechUsed: Millis, appliedThrough: int, sequence: int): bool =
+  dailySpeechAfterReceipt(speechUsed, appliedThrough, sequence) >= speechUsed
 pure val renewalLead: Millis = 10 * millisPerSecond
 pure def fundingOf(speechUsed: Millis, span: Millis, holdsFunded: bool): Funding =
   if (not(realtimeSpeechAdmits(speechUsed, span))) ShortOf({ funding: Rl::AllowanceShort })

@@ -11,7 +11,7 @@ import { addCredits, stepFunds } from "../src/billing/funds.vibe"
 import { drainProviderEvents, queuedState, webhookPath } from "../src/billing/provider-events.vibe"
 import { createStripeFake, fakeSecretKey } from "./support/fakes/stripe.ts"
 import { refusalBody } from "../src/http/refusal.vibe"
-import { markDispatched, reserve, settle } from "../src/shared/metering.vibe"
+import { claimSpeechDay, issueFundingLease, markDispatched, reserve, settle } from "../src/shared/metering.vibe"
 import { migrate, observeIdentity, Store, StoreFailure, storeLayer, type StoreLocation, type Tx } from "../src/store/store.vibe"
 import { migrateDeployment } from "../src/operator/admin.vibe"
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
@@ -21,7 +21,10 @@ import { webRequest } from "./support/password-backup.ts"
 import { cachedCloudWorker } from "../src/worker.vibe"
 import { computeRuntime, keepWorking } from "../src/worker/canonical.vibe"
 import { loadInferenceGrant, readInferenceGrant } from "../src/services/inference-admission.vibe"
-import { cachedRelaySession, migrateSpeechTickets } from "../src/services/speech-session.vibe"
+import { cachedRelaySession, flushSpeechDailyUse, migrateSpeechTickets, refreshSpeechDay } from "../src/services/speech-session.vibe"
+import { flushInferenceFunding, flushInferenceUsage, refreshInferenceFunding } from "../src/services/inference-metering.vibe"
+import { inferenceDrainKey } from "../src/services/inference-cache.vibe"
+import { windowLength } from "../gen/cloud__services__speechRelay.effect.vibe"
 import { check, clientFailure, organization, outcomeTag, serveOnStore, sql, testCloud, type Answer, type FakeServer, type ProfileEdit, type TestCloud } from "./support/cloud.vibe"
 import { seeded } from "./support/seeding.vibe"
 import type { FakeRequest } from "./support/fakes.ts"
@@ -218,8 +221,15 @@ describe("WP0 Foundation", () => {
     const olderSocket = try session((try cloud.call(path + "session", { headers: caller.headers, json: offeredBeforeCutover })).body)
     const prior = try consentNonce((try cloud.call(path + "consent", { headers: caller.headers, json: {} })).body)
     const runtime = try computeRuntime(offline, keepWorking(lifetime))
+    const refresh = effect {
+      const decision = try loadInferenceGrant(caller.headers.authorization)
+      if (decision.kind === "denied") return decision
+      const fundingLeaseId = try refreshInferenceFunding(runtime.cache, caller.organizationId)
+      const speechDayOwnerId = try refreshSpeechDay(runtime.cache, caller.userId, decision.grant.speechUsageDay)
+      return { kind: "allowed", grant: { ...decision.grant, ...fundingLeaseId && { fundingLeaseId }, ...speechDayOwnerId && { speechDayOwnerId } } } as const
+    }
     const cold = try promise(() => readInferenceGrant({ cache: runtime.cache, authorization: caller.headers.authorization, now: Date.now(),
-      waitUntil: lifetime.waitUntil, refresh: () => runPromise(cloud.inside(loadInferenceGrant(caller.headers.authorization))) }))
+      waitUntil: lifetime.waitUntil, refresh: () => runPromise(cloud.inside(refresh)) }))
     try tryPromise(() => Promise.all(work.splice(0)))
     try cloud.inside(migrateSpeechTickets(runtime.cache))
     const migratedSocket = cachedRelaySession(runtime)
@@ -243,15 +253,41 @@ describe("WP0 Foundation", () => {
     const replay = try cloud.inside(Effect.flip(cachedRelaySession(runtime).openSocket(oldTicket.sessionId)))
     const window = try cloud.inside(relay.admitWindow(oldTicket.sessionId, 1))
     try cloud.inside(relay.dispatchWindow(oldTicket.sessionId, 1))
+    const interrupted = try signedCaller(cloud, "speech-cache-unprepared")
+    const now = try Clock.currentTimeMillis
+    try cloud.inside(addCredits({ organizationId: interrupted.organizationId, amount: 1000, requestKey: "unprepared-funding" }))
+    const abandonedFunding = try cloud.inside(issueFundingLease({
+      id: "unprepared-funding", organizationId: interrupted.organizationId, cacheScope: runtime.cache.prefix, expiresAt: now + 60_000
+    }))
+    const day = try Effect.try(() => utcDayStart(now))
+    const abandonedDay = try cloud.inside(claimSpeechDay({ id: "unprepared-day", userId: interrupted.userId, day, cacheScope: runtime.cache.prefix }))
+    try tryPromise(() => runtime.cache.command(["SET", inferenceDrainKey(runtime.cache), "draining"]))
+    const refusedWhileDraining = try send(offline, "consent")
     const stopped = try send(offline, "session/" + oldTicket.sessionId + "/revoke")
     try cloud.inside(relay.retire(oldTicket.sessionId))
     try cloud.inside(relay.settleWindow(oldTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 12, sttFinal: true, ttsFinal: true, dispatched: true }))
     try cloud.inside(migrateSpeechTickets(runtime.cache))
     const closed = try cloud.inside(Effect.flip(cachedRelaySession(runtime).openSocket(oldTicket.sessionId)))
-    try check(() => assert.deepStrictEqual([same, other, replay.refusal.code, window.kind, stopped.status, closed.refusal.code],
-      [true, false, "SessionClosed", "admitted", 200, "SessionClosed"]))
-    try tryPromise(() => Promise.all([duplicate, stopped, ...competing].map((response) => response.arrayBuffer())))
+    try check(() => assert.deepStrictEqual([same, other, replay.refusal.code, window.kind, refusedWhileDraining.status, stopped.status, closed.refusal.code],
+      [true, false, "SessionClosed", "admitted", 503, 200, "SessionClosed"]))
+    try tryPromise(() => Promise.all([duplicate, refusedWhileDraining, stopped, ...competing].map((response) => response.arrayBuffer())))
     try promise(() => Promise.all(work))
+    const before = try sql(cloud, "SELECT used_ms FROM speech_usage_days WHERE user_id = $1", [caller.userId])
+    try cloud.inside(flushInferenceUsage(runtime.cache))
+    try cloud.inside(flushSpeechDailyUse(runtime.cache, true))
+    try cloud.inside(flushInferenceFunding(runtime.cache, true))
+    try cloud.inside(flushSpeechDailyUse(runtime.cache, true))
+    try cloud.inside(flushInferenceFunding(runtime.cache, true))
+    const after = try sql(cloud, "SELECT used_ms FROM speech_usage_days WHERE user_id = $1", [caller.userId])
+    const settled = try sql(cloud, "SELECT outcome FROM usage_records WHERE organization_id = $1 AND service = 'speech'", [caller.organizationId])
+    const owners = try sql(cloud, "SELECT phase FROM metering_speech_days WHERE user_id = $1", [caller.userId])
+    const leases = try sql(cloud, "SELECT phase FROM metering_leases WHERE organization_id = $1", [caller.organizationId])
+    const interruptedOwners = try sql(cloud, "SELECT phase FROM metering_speech_days WHERE id = $1", [abandonedDay.id])
+    const interruptedLeases = try sql(cloud, "SELECT l.phase, o.credit_balance FROM metering_leases l JOIN organizations o ON l.organization_id = o.id WHERE l.id = $1", [abandonedFunding.id])
+    try check(() => assert.deepStrictEqual([Number(before[0]?.used_ms), Number(after[0]?.used_ms), settled.map((row) => row.outcome), owners[0]?.phase, leases[0]?.phase],
+      [0, windowLength, ["known", "known"], "released", "released"]))
+    try check(() => assert.deepStrictEqual([abandonedDay.phase, abandonedFunding.phase, interruptedOwners[0]?.phase, interruptedLeases[0]?.phase, Number(interruptedLeases[0]?.credit_balance)],
+      ["prepared", "prepared", "released", "released", 1000]))
   }), 90_000)
 
   it.live("Refuse an unreadable or different deployment database before reading the catalog (spec/cloud/deployment.md, \"Story: Configure a deployment from one reviewed profile\")", () => scoped(effect {

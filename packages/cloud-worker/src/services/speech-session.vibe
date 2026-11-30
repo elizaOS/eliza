@@ -8,16 +8,15 @@ import { signed, type Signed } from "../http/request-auth.vibe"
 import { json, jsonBody, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
 import type { RelaySession, SessionEnd, WindowAdmission, WindowUsage } from "./speech-relay.vibe"
 import { Deployment } from "@elizaos/cloud"
-import { holdRows, markDispatchedIn, reserveIn, settle, type HoldOwner, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
+import { activateSpeechDay, applySpeechDayReceipt, claimSpeechDay, holdRows, lockLegacySpeechDay, markDispatchedIn, releaseSpeechDay, reserveIn, settle, type HoldOwner, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
 import { newId, sameText, secretText, tokenDigest } from "../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type RowConflict, type RowCorrupt } from "../store/rows.vibe"
 import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
 import { inspectKey } from "../native-clients/grants.vibe"
 
-import { admission, initial as emptyHold } from "../../gen/cloud__shared__metering.effect.vibe"
 import { inferenceCredential } from "./inference-admission.vibe"
-import type { InferenceCache } from "./inference-cache.vibe"
-import { cachedDispatch, finishInference, type CachedInference } from "./inference-metering.vibe"
+import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainKey, type InferenceCache } from "./inference-cache.vibe"
+import { dispatchCachedSpeechWindow, finishInference, reserveCachedSpeechWindow, type CachedInference } from "./inference-metering.vibe"
 import type { InferenceRuntime } from "./inference-runtime.vibe"
 
 export type { Session, SessionEnd, WindowAdmission, WindowUsage }
@@ -245,7 +244,8 @@ export effect function admitWindow(id: string, window: number): WindowAdmission!
     }
     const expiresAt = nextWindowDeadline(current.state, window, now)
     if (!windowRequestAdmitted(current.state, window, expiresAt, now)) throw refused("SessionClosed")
-    const allowanceAvailable = realtimeSpeechAdmits(try usedToday(tx, current.userId, day, false), windowLength)
+    const used = try lockLegacySpeechDay(tx, { userId: current.userId, day, now })
+    const allowanceAvailable = realtimeSpeechAdmits(used, windowLength)
     if (!allowanceAvailable) return { kind: "short", shortfall: "AllowanceShort" } satisfies WindowAdmission
     const holds = try reserveWindow(tx, { organizationId: current.organizationId, userId: current.userId }, id, window, rates, now)
     if (!holds.funded) throw refused("ServiceUnavailable", "NoReason", now + 5000)
@@ -438,31 +438,65 @@ const SpeechTicket = Schema.Struct({
 type SpeechTicket = typeof SpeechTicket.Type
 const decodeTicket = Schema.decodeUnknownEffect(Schema.fromJsonString(SpeechTicket))
 
+const createConsent = `
+if redis.call('EXISTS', KEYS[2]) == 1 then return false end
+return redis.call('SET', KEYS[1], ARGV[1], 'NX', 'PXAT', ARGV[2])`
+const copyConsent = `
+if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
+local existing = redis.call('GET', KEYS[1])
+if existing == ARGV[1] or existing == 'spent' then return 1 end
+if existing then return 0 end
+redis.call('SET', KEYS[1], ARGV[1], 'PXAT', ARGV[2])
+return 1`
 const mintTicket = `
+if redis.call('EXISTS', KEYS[4]) == 1 then return 'usage-unavailable' end
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 'consent' end
-local used = math.max(tonumber(redis.call('GET', KEYS[3]) or '0'), tonumber(ARGV[6]))
+local daily = redis.call('HMGET', KEYS[3], 'id', 'state', 'used', 'dayEndsAt')
+if daily[1] ~= ARGV[6] or daily[2] ~= 'open' or tonumber(daily[4]) <= tonumber(ARGV[9]) then return 'usage-unavailable' end
+local used = tonumber(daily[3])
 if used + tonumber(ARGV[7]) > tonumber(ARGV[8]) then return 'allowance' end
 redis.call('HSET', KEYS[2], 'ticket', ARGV[2], 'owner', ARGV[3], 'status', 'minted', 'expires', ARGV[4])
 redis.call('PEXPIREAT', KEYS[2], ARGV[5])
 redis.call('SET', KEYS[1], 'spent', 'KEEPTTL')
 return 'minted'`
 const claimSocket = `
+if redis.call('EXISTS', KEYS[2]) == 1 then return false end
 if redis.call('HGET', KEYS[1], 'status') ~= 'minted' or tonumber(redis.call('HGET', KEYS[1], 'expires')) <= tonumber(ARGV[1]) then return false end
 redis.call('HSET', KEYS[1], 'status', 'claimed')
 return redis.call('HGET', KEYS[1], 'ticket')`
-const countWindow = `
-if redis.call('HGET', KEYS[1], 'status') ~= 'claimed' or tonumber(redis.call('HGET', KEYS[1], 'expires')) <= tonumber(ARGV[1]) then return -1 end
-local previous = tonumber(redis.call('HGET', KEYS[1], 'window') or '0')
-local requested = tonumber(ARGV[8])
-if requested == previous then return tonumber(redis.call('HGET', KEYS[1], 'windowTotal')) end
-if requested ~= previous + 1 then return -1 end
-local used = math.max(tonumber(redis.call('GET', KEYS[2]) or '0'), tonumber(ARGV[2]))
-local total = used + tonumber(ARGV[3])
-if total > tonumber(ARGV[4]) then return 0 end
-redis.call('SET', KEYS[2], total, 'PXAT', ARGV[5])
-redis.call('HSET', KEYS[1], 'expires', ARGV[6], 'window', requested, 'windowTotal', total)
-redis.call('PEXPIREAT', KEYS[1], ARGV[7])
-return total`
+const acknowledgeDailyUse = `
+if redis.call('HGET', KEYS[1], ARGV[1]) ~= ARGV[2] then return 0 end
+redis.call('HDEL', KEYS[1], ARGV[1])
+return redis.call('ZREM', KEYS[2], ARGV[1])`
+const prepareDailyUse = `
+local prior = redis.call('HMGET', KEYS[1], 'id', 'state', 'nonce')
+if redis.call('EXISTS', KEYS[3]) == 1 then
+  if prior[1] == ARGV[1] then return false end
+  return 'draining'
+end
+if prior[1] == ARGV[1] and (prior[2] == 'prepared' or prior[2] == 'open') then return prior[3] end
+if prior[1] then return false end
+redis.call('HSET', KEYS[1], 'id', ARGV[1], 'state', 'prepared', 'used', ARGV[2], 'nonce', ARGV[3], 'dayEndsAt', ARGV[4],
+  'user', ARGV[5], 'day', ARGV[6], 'sequence', 0)
+redis.call('ZADD', KEYS[2], ARGV[4], KEYS[1])
+return ARGV[3]`
+const enableDailyUse = `
+if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
+local daily = redis.call('HMGET', KEYS[1], 'id', 'state', 'nonce', 'dayEndsAt')
+if daily[1] ~= ARGV[1] or daily[3] ~= ARGV[2] or (daily[2] ~= 'prepared' and daily[2] ~= 'open')
+  or tonumber(daily[4]) <= tonumber(ARGV[3]) then return 0 end
+redis.call('HSET', KEYS[1], 'state', 'open')
+return 1`
+const freezeDailyUse = `
+local daily = redis.call('HMGET', KEYS[1], 'id', 'user', 'day', 'nonce', 'sequence', 'used', 'dayEndsAt')
+if not daily[1] or (tonumber(daily[7]) > tonumber(ARGV[1]) and redis.call('EXISTS', KEYS[2]) == 0) then return false end
+redis.call('HSET', KEYS[1], 'state', 'fenced')
+return {daily[1], daily[2], tonumber(daily[3]), daily[4], tonumber(daily[5]), tonumber(daily[6])}`
+const releaseDailyUse = `
+local daily = redis.call('HMGET', KEYS[1], 'id', 'state', 'nonce')
+if daily[1] ~= ARGV[1] or daily[2] ~= 'fenced' or daily[3] ~= ARGV[2] then return 0 end
+redis.call('DEL', KEYS[1])
+return redis.call('ZREM', KEYS[2], KEYS[1])`
 const revokeTicket = `
 if redis.call('HGET', KEYS[1], 'owner') ~= ARGV[1] then return 0 end
 local status = redis.call('HGET', KEYS[1], 'status')
@@ -475,31 +509,120 @@ return 1`
 
 const consentKey = (cache: InferenceCache, nonce: string) => cache.prefix + 'speech:consent:' + nonce
 const socketKey = (cache: InferenceCache, id: string) => cache.prefix + 'speech:socket:' + id
-const dayKey = (cache: InferenceCache, user: string, now: number) => cache.prefix + 'speech:day:' + user + ':' + utcDayStart(now)
+const dayKey = (cache: InferenceCache, user: string, now: number) => cache.prefix + 'speech:day:owner:' + encodeURIComponent(user) + ':' + utcDayStart(now)
+const pendingDailyUse = (cache: InferenceCache) => cache.prefix + 'speech:day:pending'
+const dueDailyUse = (cache: InferenceCache) => cache.prefix + 'speech:day:due'
+const closingSpeechDays = (cache: InferenceCache) => cache.prefix + 'speech:day:closing'
+const decodeDailyUse = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({
+  id: Schema.NonEmptyString, userId: Schema.NonEmptyString, day: Schema.Int, activationNonce: Schema.NonEmptyString,
+  sequence: Schema.Int.check(Schema.isGreaterThan(0)), sessionId: Schema.NonEmptyString, window: Schema.Int.check(Schema.isGreaterThan(0)),
+  admittedAt: Schema.Int
+})))
+const decodeFrozenDay = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString, Schema.Int, Schema.NonEmptyString, Schema.Int, Schema.Int]))
 const consentOwner = (caller: Signed, credential: Credential) => JSON.stringify([caller.userId, caller.organizationId, credential.kind, credential.ref])
-const priorUsage = (access: CachedInference, now: number) => access.grant.speechUsageDay === utcDayStart(now) ? access.grant.speechUsedToday : 0
 
 effect function cacheCommand(cache: InferenceCache, args: ReadonlyArray<string | number>) {
   return try tryPromise({ try: () => cache.command(args), catch: () => refused("ServiceUnavailable") })
+}
+
+export effect function refreshSpeechDay(cache: InferenceCache, userId: string, day: number) {
+  const now = try Clock.currentTimeMillis
+  if (utcDayStart(now) !== day) return undefined
+  const owner = try claimSpeechDay({ id: newId(), userId, day, cacheScope: cache.prefix })
+  if (owner.phase === "released") return undefined
+  const key = dayKey(cache, userId, day)
+  const activationNonce = owner.activationNonce ?? do {
+    const prepared = try cacheCommand(cache, ["EVAL", prepareDailyUse, 3, key, closingSpeechDays(cache), inferenceDrainKey(cache),
+      owner.id, owner.seedMs, newId(), realtimeSpeechResetsAt(day), userId, day])
+    if (prepared === "draining") {
+      try releaseSpeechDay({ id: owner.id, userId, day, activationNonce: null, fenceThrough: 0, usedMs: owner.seedMs })
+      throw refused("ServiceUnavailable", "NoReason", now + 1000)
+    }
+    if (typeof prepared !== "string" || prepared === "") throw refused("ServiceUnavailable")
+    const opened = try activateSpeechDay({ id: owner.id, userId, day, activationNonce: prepared })
+    opened.activationNonce
+  }
+  if (activationNonce === null) return undefined
+  const opened = try cacheCommand(cache, ["EVAL", enableDailyUse, 2, key, inferenceDrainKey(cache), owner.id, activationNonce, now])
+  return opened === 1 ? owner.id : undefined
+}
+
+effect function flushDailyUse(cache: InferenceCache, key: string) {
+  const pending = try cacheCommand(cache, ["HGET", pendingDailyUse(cache), key])
+  if (pending === null || pending === false) return
+  if (typeof pending !== "string") throw refused("ServiceUnavailable")
+  const use = decodeDailyUse(pending) catch effect () => { throw refused("ServiceUnavailable") }
+  try applySpeechDayReceipt(use)
+  try cacheCommand(cache, ["EVAL", acknowledgeDailyUse, 2, pendingDailyUse(cache), dueDailyUse(cache), key, pending])
+}
+
+effect function closeSpeechDay(cache: InferenceCache, key: string, now: number) {
+  const raw = try cacheCommand(cache, ["EVAL", freezeDailyUse, 2, key, inferenceDrainKey(cache), now])
+  if (raw === false || raw === null) return
+  const [id, userId, day, activationNonce, fenceThrough, usedMs] = decodeFrozenDay(raw) catch effect () => { throw refused("ServiceUnavailable") }
+  if (dayKey(cache, userId, day) !== key) throw refused("ServiceUnavailable")
+  try releaseSpeechDay({ id, userId, day, activationNonce, fenceThrough, usedMs })
+  try cacheCommand(cache, ["EVAL", releaseDailyUse, 2, key, closingSpeechDays(cache), id, activationNonce])
+}
+
+const unpreparedDays = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
+  id: Schema.NonEmptyString, userId: Schema.NonEmptyString, day: Schema.Int, usedMs: Schema.Int
+})))
+
+effect function releaseUnpreparedSpeechDays(cache: InferenceCache) {
+  const store = try Store
+  const rows = try store.transaction((tx) => tx.query(
+    `SELECT id, user_id, usage_day, seed_ms FROM metering_speech_days WHERE cache_scope = $1 AND phase = 'prepared' ORDER BY id LIMIT 100`, [cache.prefix]))
+  const owners = try unpreparedDays(rows.map((row) => ({ id: row.id, userId: row.user_id, day: toInt(row.usage_day), usedMs: toInt(row.seed_ms) })))
+  for (const owner of owners) {
+    if (!(try canReturnUnpreparedInferenceState(cache, dayKey(cache, owner.userId, owner.day), owner.id))) continue
+    releaseSpeechDay({ ...owner, activationNonce: null, fenceThrough: 0 }) catch effect (failure) => {
+      try annotateLogs(logWarning("an unprepared speech day awaits its ledger"), { id: owner.id, failure: failure._tag })
+    }
+  }
+}
+
+export effect function flushSpeechDailyUse(cache: InferenceCache, draining = false) {
+  const now = try Clock.currentTimeMillis
+  const pending = try cacheCommand(cache, ["ZRANGEBYSCORE", dueDailyUse(cache), "-inf", now, "LIMIT", 0, 100])
+  const keys = Schema.decodeUnknownEffect(Schema.Array(Schema.String))(pending) catch effect () => { throw refused("ServiceUnavailable") }
+  for (const key of keys) {
+    flushDailyUse(cache, key) catch effect (failure) => {
+      try annotateLogs(logError("realtime speech use is waiting for its ledger"), { failure: failure._tag })
+      try cacheCommand(cache, ["ZADD", dueDailyUse(cache), "XX", now + 5000, key])
+    }
+  }
+  const closing = try cacheCommand(cache, ["ZRANGEBYSCORE", closingSpeechDays(cache), "-inf", draining ? "+inf" : now, "LIMIT", 0, 100])
+  const closedKeys = Schema.decodeUnknownEffect(Schema.Array(Schema.String))(closing) catch effect () => { throw refused("ServiceUnavailable") }
+  for (const key of closedKeys) {
+    closeSpeechDay(cache, key, now) catch effect (failure) => {
+      try annotateLogs(logError("realtime speech day awaits its ledger"), { failure: failure._tag })
+      try deferInferenceSweep(cache, closingSpeechDays(cache), key, now, draining)
+    }
+  }
+  if (draining) try releaseUnpreparedSpeechDays(cache)
 }
 
 effect function cachedMint(context: RouteContext, access: CachedInference, caller: Signed, credential: Credential, nonce: string, id: string, token: string): number!Refused {
   const digest = inferenceCredential(context.request.headers.authorization)
   if (digest === undefined || digest.kind === "lease") throw refused("AuthenticationRequired", "CredentialUnknown")
   const now = try Clock.currentTimeMillis
+  const dayOwner = access.grant.speechDayOwnerId
+  if (dayOwner === undefined || access.grant.speechUsageDay !== utcDayStart(now)) throw refused("ServiceUnavailable", "NoReason", now + 1000)
   const expiresAt = firstSessionDeadline(now, credential.expiresAt)
   if (expiresAt <= now) throw refused("AuthenticationRequired", "CredentialExpired")
   const ticket: SpeechTicket = { userId: caller.userId, organizationId: caller.organizationId, credential: { kind: digest.kind, digest: digest.digest },
     tokenDigest: tokenDigest(token), expiresAt, mintedAt: now, credentialExpiresAt: credential.expiresAt }
-  const result = try cacheCommand(access.cache, ["EVAL", mintTicket, 3, consentKey(access.cache, nonce), socketKey(access.cache, id), dayKey(access.cache, caller.userId, now),
-    consentOwner(caller, credential), JSON.stringify(ticket), caller.userId, expiresAt, expiresAt + consentLifetime, priorUsage(access, now), windowLength, realtimeSpeechPerDay])
+  const result = try cacheCommand(access.cache, ["EVAL", mintTicket, 4, consentKey(access.cache, nonce), socketKey(access.cache, id), dayKey(access.cache, caller.userId, now), inferenceDrainKey(access.cache),
+    consentOwner(caller, credential), JSON.stringify(ticket), caller.userId, expiresAt, expiresAt + consentLifetime, dayOwner, windowLength, realtimeSpeechPerDay, now])
   if (result === "consent") throw refused("SpeechConsentRequired")
   if (result === "allowance") throw refused("AllowanceExhausted", "NoReason", realtimeSpeechResetsAt(now))
-  if (result !== "minted") throw refused("ServiceUnavailable")
+  if (result !== "minted") throw refused("ServiceUnavailable", "NoReason", now + 1000)
   return expiresAt
 }
 
 const copyMinted = `
+if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
 if redis.call('EXISTS', KEYS[1]) == 0 then
   redis.call('HSET', KEYS[1], 'ticket', ARGV[1], 'owner', ARGV[2], 'status', 'minted', 'expires', ARGV[3])
   redis.call('PEXPIREAT', KEYS[1], ARGV[4])
@@ -507,6 +630,7 @@ end
 return 1`
 
 const watchOldSocket = `
+if redis.call('EXISTS', KEYS[2]) == 1 then return false end
 if redis.call('EXISTS', KEYS[1]) == 0 then redis.call('HSET', KEYS[1], 'owner', ARGV[1], 'status', 'legacy') end
 redis.call('PEXPIREAT', KEYS[1], ARGV[2])
 return redis.call('HGET', KEYS[1], 'status')`
@@ -522,7 +646,8 @@ export effect function migrateSpeechTickets(cache: InferenceCache) {
         const nonce = toText(row.nonce)
         if (!nonce) continue
         const owner = JSON.stringify([row.user_id, row.organization_id, row.credential_kind, row.credential_ref])
-        try cacheCommand(cache, ["SET", consentKey(cache, nonce), owner, "NX", "PXAT", toInt(row.expires_at)])
+        const imported = try cacheCommand(cache, ["EVAL", copyConsent, 2, consentKey(cache, nonce), inferenceDrainKey(cache), owner, toInt(row.expires_at)])
+        if (imported !== 1) continue
         try tx.query("UPDATE speech_consents SET consumed_at = $2 WHERE nonce = $1", [nonce, now])
       }
       const minted = after.minted === null ? [] : try tx.query(`
@@ -538,7 +663,9 @@ export effect function migrateSpeechTickets(cache: InferenceCache) {
         const ticket: SpeechTicket = { userId: opened.userId, organizationId: opened.organizationId, tokenDigest: opened.state.tokenDigest,
           credential: { kind: row.credential_kind === "device_key" ? "deviceKey" : "session", digest },
           expiresAt: opened.state.expiresAt, credentialExpiresAt: opened.credentialExpiresAt, mintedAt: opened.state.mintedAt }
-        try cacheCommand(cache, ["EVAL", copyMinted, 1, socketKey(cache, id), JSON.stringify(ticket), ticket.userId, ticket.expiresAt, ticket.expiresAt + consentLifetime])
+        const imported = try cacheCommand(cache, ["EVAL", copyMinted, 2, socketKey(cache, id), inferenceDrainKey(cache),
+          JSON.stringify(ticket), ticket.userId, ticket.expiresAt, ticket.expiresAt + consentLifetime])
+        if (imported !== 1) continue
         try stepSession(tx, id, { type: "retire" }, now)
         try closeIfSettled(tx, id, now)
       }
@@ -547,7 +674,7 @@ export effect function migrateSpeechTickets(cache: InferenceCache) {
         const id = toText(row.key)
         const owner = toText(row.user_id)
         if (!id || !owner) continue
-        const status = try cacheCommand(cache, ["EVAL", watchOldSocket, 1, socketKey(cache, id), owner, toInt(row.expires_at) + consentLifetime])
+        const status = try cacheCommand(cache, ["EVAL", watchOldSocket, 2, socketKey(cache, id), inferenceDrainKey(cache), owner, toInt(row.expires_at) + consentLifetime])
         if (status === "legacy-retiring") {
           try stepSession(tx, id, { type: "retire" }, now)
           try closeIfSettled(tx, id, now)
@@ -564,7 +691,7 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
   const { cache } = runtime
   let ticket: SpeechTicket | undefined
   let state = initial
-  const windows = new Map<number, { access: CachedInference; rates: Rates; receipts: Map<SpeechDirection, string> }>()
+  const windows = new Map<number, { access: CachedInference; rates: Rates; holds: WindowHolds }>()
   const standing = (opened: SpeechTicket) => effect {
     const decision = try tryPromise({ try: () => runtime.lookup(opened.credential), catch: () => refused("ServiceUnavailable") })
     if (decision.kind === "denied") throw new Refused({ refusal: decision.refusal })
@@ -574,7 +701,7 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
   return {
     openSocket: (id) => effect {
       const now = try Clock.currentTimeMillis
-      const encoded = try cacheCommand(cache, ["EVAL", claimSocket, 1, socketKey(cache, id), now])
+      const encoded = try cacheCommand(cache, ["EVAL", claimSocket, 2, socketKey(cache, id), inferenceDrainKey(cache), now])
       if (!encoded) throw refused("SessionClosed")
       const opened = decodeTicket(encoded) catch effect () => { throw refused("ServiceUnavailable") }
       const minted = apply(initial, { type: "mint", tokenDigest: opened.tokenDigest, expiresAt: opened.expiresAt, credentialExpiresAt: opened.credentialExpiresAt,
@@ -590,46 +717,34 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       if (opened === undefined || !windowRequestAdmitted(state, window, expiresAt, now)) throw refused("SessionClosed")
       const access = try standing(opened)
       const rates = try speechRates()
-      const quote = quoteOf("Transcribe", rates) + quoteOf("Synthesize", rates)
-      const funding = admission(emptyHold, true, access.grant.speech, quote, access.grant.allowanceAvailable, access.grant.creditAvailable)
-      if (funding.tag === "RefuseHold") {
-        if (funding.code === "InsufficientCredits") return { kind: "short", shortfall: "CreditsShort" } satisfies WindowAdmission
-        throw refused(funding.code)
-      }
-      const used = try cacheCommand(cache, ["EVAL", countWindow, 2, socketKey(cache, id), dayKey(cache, opened.userId, now), now, priorUsage(access, now),
-        windowLength, realtimeSpeechPerDay, realtimeSpeechResetsAt(now), expiresAt, expiresAt + consentLifetime, window])
-      if (used === 0) return { kind: "short", shortfall: "AllowanceShort" } satisfies WindowAdmission
-      if (typeof used !== "number" || used < 0) throw refused("SessionClosed")
-      state = try apply(state, { type: "admitWindow", window, expiresAt, now, funded: true, allowanceAvailable: true })
-      windows.set(window, { access, rates, receipts: new Map() })
       const day = utcDayStart(now)
-      access.background(effect {
-        const store = try Store
-        try store.transaction((tx) => tx.query(
-          "INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id, usage_day) DO UPDATE SET used_ms = GREATEST(speech_usage_days.used_ms, EXCLUDED.used_ms), updated_at = GREATEST(speech_usage_days.updated_at, EXCLUDED.updated_at)",
-          [opened.userId, day, used, now]))
+      const dayOwnerId = access.grant.speechDayOwnerId
+      if (dayOwnerId === undefined || access.grant.speechUsageDay !== day) throw refused("ServiceUnavailable", "NoReason", now + 1000)
+      const usageKey = dayKey(cache, opened.userId, day)
+      const funding = try reserveCachedSpeechWindow(access, {
+        socket: socketKey(cache, id), daily: { key: usageKey, pending: pendingDailyUse(cache), due: dueDailyUse(cache) },
+        terms: { number: window, now, expiresAt, retainUntil: expiresAt + consentLifetime, day, dayOwnerId,
+          duration: windowLength, limit: realtimeSpeechPerDay },
+        transcribe: { key: holdKey(opened.organizationId, id, "Transcribe", window), quote: quoteOf("Transcribe", rates) },
+        synthesize: { key: holdKey(opened.organizationId, id, "Synthesize", window), quote: quoteOf("Synthesize", rates) }
       })
+      if (funding.kind === "short") return funding
+      state = try apply(state, { type: "admitWindow", window, expiresAt, now, funded: true, allowanceAvailable: true })
+      windows.set(window, { access, rates, holds: funding.holds })
+      access.background(flushDailyUse(cache, funding.holds.transcribe))
       return { kind: "admitted", expiresAt } satisfies WindowAdmission
     },
     dispatchWindow: (id, window) => effect {
       const known = windows.get(window)
-      if (!known || !ticket) throw refused("SessionClosed")
+      if (!known) throw refused("SessionClosed")
       const now = try Clock.currentTimeMillis
-      const organizationId = ticket.organizationId
-      const dispatch = (direction: SpeechDirection) => effect {
-        const key = holdKey(organizationId, id, direction, window)
-        const receipt = try cachedDispatch(known.access, key, quoteOf(direction, known.rates), now)
-        if (receipt.replay !== "fresh") throw refused("AlreadyDispatched")
-        known.receipts.set(direction, receipt.key)
-      }
-      const receipts = try.all [exit(dispatch("Transcribe")), exit(dispatch("Synthesize"))]
-      for (const receipt of receipts) if (Exit.isFailure(receipt)) try failCause(receipt.cause)
+      try dispatchCachedSpeechWindow(cache, socketKey(cache, id), known.holds, now)
     },
     settleWindow: (_id, window, usage) => effect {
       const known = windows.get(window)
       if (!known) return
-      for (const [direction, key] of known.receipts) {
-        try finishInference(known.access, key, settlementFor(direction, usage.dispatched, usage, known.rates))
+      for (const direction of directions) {
+        try finishInference(known.access, holdOf(known.holds, direction), settlementFor(direction, usage.dispatched, usage, known.rates))
       }
       state = try apply(state, { type: "settleWindow", window })
       windows.delete(window)
@@ -662,11 +777,13 @@ effect function consent(context: RouteContext) {
   const nonce = newId()
   const expiresAt = Math.min(context.now + consentLifetime, credential.expiresAt)
   const access = context.inference
-  const record: unknown!(Refused | StoreFailure) = access ? cacheCommand(access.cache, ["SET", consentKey(access.cache, nonce), consentOwner(caller, credential), "PXAT", expiresAt]) : (try Store).transaction((tx) => tx.query(
+  const record: unknown!(Refused | StoreFailure) = access ? cacheCommand(access.cache, ["EVAL", createConsent, 2, consentKey(access.cache, nonce), inferenceDrainKey(access.cache),
+    consentOwner(caller, credential), expiresAt]) : (try Store).transaction((tx) => tx.query(
     "INSERT INTO speech_consents (nonce, user_id, organization_id, credential_kind, credential_ref, expires_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
     [nonce, caller.userId, caller.organizationId, credential.kind, credential.ref, expiresAt, context.now]
   ))
-  try timedPhase(bootstrap, "speech_consent_write", Effect.asVoid(record))
+  const saved = try timedPhase(bootstrap, "speech_consent_write", record)
+  if (access !== undefined && saved !== "OK") throw refused("ServiceUnavailable", "NoReason", context.now + 1000)
   return json({ consentNonce: nonce, expiresAt: iso(expiresAt) }, { headers: try phaseTimings(bootstrap) })
 }
 
