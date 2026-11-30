@@ -1,5 +1,6 @@
 // spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
 import { assert, it } from "@effect/vitest"
+import { vi } from "vitest"
 import {
   createModelAttemptAllowance,
   ElizaError,
@@ -449,6 +450,56 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
     assert.ok(stallErr instanceof ElizaError && stallErr.code === "STRUCTURED_OUTPUT_STALLED")
   } finally {
     await srv.stop()
+  }
+})
+
+it(`A provider refusal holds requests only for valid reset advice (spec/openai/index.md, "A cooling route does not resend before the provider's reset")`, async () => {
+  const spring = Date.UTC(2028, 2, 1) - 10_000
+  const asctime = "Wed Mar  1 00:00:00 2028"
+  const cases: ReadonlyArray<{ headers: Record<string, string>; now: number; wait?: number }> = [
+    { headers: { "retry-after": "12.125" }, now: spring, wait: 12_125 },
+    { headers: { "retry-after": "0.1", "retry-after-ms": "12000.5" }, now: spring, wait: 12_001 },
+    { headers: { "retry-after": "2028-03-01T00:00:00.123456+0930" }, now: Date.UTC(2028, 1, 29, 14, 30) - 10_000, wait: 10_123 },
+    { headers: { "retry-after": "2028-02-29t24:00:00.000000z" }, now: spring, wait: 10_000 },
+    { headers: { "retry-after": "Wed, 01 Mar 2028 00:00:00 GMT" }, now: spring, wait: 10_000 },
+    { headers: { "retry-after": "Wednesday, 01-Mar-28 00:00:00 GMT" }, now: spring, wait: 10_000 },
+    { headers: { "retry-after": asctime }, now: Date.parse(asctime) - 10_000, wait: 10_000 },
+    { headers: { "retry-after": "2028-02-30T00:00:00Z" }, now: spring },
+  ]
+  let calls = 0
+  let retryHeaders: Record<string, string> = {}
+  const server = await startOpenAiTestServer((_request, reply) => {
+    calls += 1
+    if (calls === 1) {
+      reply.writeHead(429, { "content-type": "application/json", ...retryHeaders })
+      reply.end(JSON.stringify({ message: "Rate limit exceeded" }))
+      return
+    }
+    reply.writeHead(200, { "content-type": "application/json" })
+    reply.end(JSON.stringify({ choices: [{ message: { content: "available" }, finish_reason: "stop" }] }))
+  })
+  const clock = vi.spyOn(Date, "now")
+  try {
+    const handler = plugin.models?.[ModelType.TEXT_SMALL] as (runtime: IAgentRuntime, params: unknown) => Promise<unknown>
+    for (const { headers, now, wait } of cases) {
+      calls = 0
+      retryHeaders = headers
+      clock.mockReturnValue(now)
+      const runtime = makeRuntime({ OPENAI_API_KEY: "k", OPENAI_BASE_URL: server.endpoint, OPENAI_SMALL_MODEL: "primary-model" })
+      const request = () => handler(runtime, { prompt: "Check availability" }).catch((failure: unknown) => failure)
+      const first = await request()
+      const next = await request()
+      if (wait === undefined) {
+        assert.deepStrictEqual([next, calls >= 2], ["available", true])
+      } else {
+        assert.ok(first instanceof OpenAiFailure && first.status === 429)
+        assert.ok(next instanceof ProviderRateLimitCooldownError)
+        assert.deepStrictEqual([next.retryAfterMs, calls], [wait, 1], JSON.stringify(headers))
+      }
+    }
+  } finally {
+    clock.mockRestore()
+    await server.stop()
   }
 })
 

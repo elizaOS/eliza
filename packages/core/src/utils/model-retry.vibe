@@ -88,8 +88,8 @@ export function providerRetryAfterMs(
       ? seconds * 1000
       : undefined
   }
-  const at = Date.parse(secondsOrDate)
-  return Number.isFinite(at) ? Math.max(0, at - now) : undefined
+  const at = retryDateMs(secondsOrDate)
+  return at === undefined ? undefined : Math.max(0, at - now)
 }
 
 const PERMANENT_QUOTA_CODES = new Set([
@@ -208,21 +208,26 @@ export function parseProviderRateLimit(
   }
 }
 
-const PROVIDER_RESET_AT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?|24:00(?::00(?:\.0+)?)?)(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/
+const PROVIDER_RESET_AT_PATTERN = /^\d{4}-\d{2}-\d{2}T(?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?|24:00(?::00(?:\.0+)?)?)(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/
+const ISO_DATE_PREFIX = /^([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?=$|[Tt\s])/
 
-export function parseProviderResetAt(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined
-  const fields = PROVIDER_RESET_AT_PATTERN.exec(value)
-  if (fields === null) return undefined
-  const yearInGregorianCycle = 2000 + Number(fields[1]) % 400
-  const month = Number(fields[2]) - 1
-  const day = Number(fields[3])
-  const writtenDay = new Date(Date.UTC(yearInGregorianCycle, month, day))
-  if (writtenDay.getUTCMonth() !== month || writtenDay.getUTCDate() !== day) {
-    return undefined
+function retryDateMs(value: string): number | undefined {
+  const fields = ISO_DATE_PREFIX.exec(value)
+  if (fields !== null) {
+    const yearInGregorianCycle = 2000 + Number(fields[1]) % 400
+    const month = Number(fields[2]) - 1
+    const day = Number(fields[3])
+    const writtenDay = new Date(Date.UTC(yearInGregorianCycle, month, day))
+    if (writtenDay.getUTCMonth() !== month || writtenDay.getUTCDate() !== day) return undefined
   }
   const ms = Date.parse(value)
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined
+  return Number.isFinite(ms) ? ms : undefined
+}
+
+export function parseProviderResetAt(value: unknown): string | undefined {
+  if (typeof value !== "string" || !PROVIDER_RESET_AT_PATTERN.test(value)) return undefined
+  const ms = retryDateMs(value)
+  return ms === undefined ? undefined : new Date(ms).toISOString()
 }
 
 export function readProviderRateLimit(
