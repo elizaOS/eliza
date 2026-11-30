@@ -57,6 +57,7 @@ public final class LifecycleAdapter {
   private boolean epochUnconfirmed;
   private HealthPolicy.HealthWatch watch = HealthPolicy.HealthWatch.FRESH;
   private Account activeAccount = Account.NONE;
+  private long activeVersion;
   private Account launchedAccount = Account.NONE;
   private long readyEpoch;
   private long tokens;
@@ -94,7 +95,8 @@ public final class LifecycleAdapter {
 
   private AgentPolicy readPolicy(String account) throws IOException {
     ChildJournal.LaunchState launch = journal.restoreLaunch();
-    return new AgentPolicy(account, updateHold.held(), launch.epoch(), launch.staleEpoch(), this::reserveLaunch);
+    return new AgentPolicy(account, updateHold.held(), launch.epoch(), launch.staleEpoch(),
+      journal.restoreCounters(), this::reserveLaunch, journal::saveCounters);
   }
 
   private AgentPolicy restoreSpecPolicy() throws IOException {
@@ -103,10 +105,7 @@ public final class LifecycleAdapter {
       try (var in = Files.newInputStream(fixtureFile)) { props.load(in); }
     }
     holdSyncBlocked = Boolean.parseBoolean(props.getProperty("holdSyncBlocked", "false"));
-    int attempt = Integer.parseInt(props.getProperty("attempt", "0"));
-    boolean credentialHeld = Boolean.parseBoolean(props.getProperty("credentialHeld", "false"));
-    long credentialVersion = Long.parseLong(props.getProperty("credentialVersion", "0"));
-    long delivered = Long.parseLong(props.getProperty("delivered", "0"));
+    activeVersion = Long.parseLong(props.getProperty("activeVersion", "0"));
     readyEpoch = Long.parseLong(props.getProperty("readyEpoch", "0"));
     tokens = Long.parseLong(props.getProperty("tokens", "0"));
     activeAccount = new Account(props.getProperty("activeUser", ""), props.getProperty("activeOrg", ""));
@@ -121,18 +120,18 @@ public final class LifecycleAdapter {
     } else {
       held = updateHold.held();
     }
-    return new AgentPolicy(activeAccount.key(), held, launch.epoch(), launch.staleEpoch(), attempt,
-      credentialHeld, credentialVersion, delivered, this::reserveLaunch);
+    AgentPolicy restored = new AgentPolicy(null, held, launch.epoch(), launch.staleEpoch(),
+      journal.restoreCounters(), this::reserveLaunch, journal::saveCounters);
+    if (activeAccount.named()) restored.observeCredential(activeAccount.key(), activeVersion);
+    else restored.step(new AgentPolicy.SignedOut());
+    return restored;
   }
 
   private void saveFixture(AgentPolicy.State live) throws IOException {
     Properties props = new Properties();
     props.setProperty("holdSyncBlocked", Boolean.toString(holdSyncBlocked));
     props.setProperty("holdTargetCode", live.hold() == null ? "0" : Long.toString(live.hold().code()));
-    props.setProperty("attempt", Integer.toString(live.attempt()));
-    props.setProperty("credentialHeld", Boolean.toString(live.credentialHeld()));
-    props.setProperty("credentialVersion", Long.toString(live.credentialVersion()));
-    props.setProperty("delivered", Long.toString(live.delivered()));
+    props.setProperty("activeVersion", Long.toString(activeVersion));
     props.setProperty("readyEpoch", Long.toString(readyEpoch));
     props.setProperty("tokens", Long.toString(tokens));
     props.setProperty("activeUser", activeAccount.userId());
@@ -145,7 +144,7 @@ public final class LifecycleAdapter {
   private static Path disposableDirectory() throws IOException {
     Path directory = Files.createTempDirectory("agent-lifecycle-");
     directory.toFile().deleteOnExit();
-    for (String name : List.of("hold", "hold.next", "child", "child.epoch", "fixture.state"))
+    for (String name : List.of("hold", "hold.next", "child", "child.epoch", "child.counters", "fixture.state"))
       directory.resolve(name).toFile().deleteOnExit();
     return directory;
   }
@@ -180,6 +179,7 @@ public final class LifecycleAdapter {
         epochUnconfirmed = false;
         watch = HealthPolicy.HealthWatch.FRESH;
         activeAccount = Account.NONE;
+        activeVersion = 0;
         launchedAccount = Account.NONE;
         readyEpoch = 0;
         tokens = 0;
@@ -189,6 +189,7 @@ public final class LifecycleAdapter {
         Files.deleteIfExists(directory.resolve("hold.next"));
         Files.deleteIfExists(directory.resolve("child"));
         Files.deleteIfExists(directory.resolve("child.epoch"));
+        Files.deleteIfExists(directory.resolve("child.counters"));
         Files.deleteIfExists(fixtureFile);
         policy = readPolicy(specMode ? null : ACCOUNT);
       }
@@ -336,9 +337,10 @@ public final class LifecycleAdapter {
         long version = whole(fields.get("version"));
         Account account = readAccount(fields.get("account"));
         if (live.credentialHeld() || version <= live.credentialVersion() || !account.named()) yield refused(live);
-        AgentPolicy.Step step = policy.step(new AgentPolicy.CredentialArrived(version, account.key()));
+        AgentPolicy.Step step = policy.observeCredential(account.key(), version);
         if (step.accepted()) {
           activeAccount = account;
+          activeVersion = version;
           if (hasCheck(step.effects())) {
             watch = HealthPolicy.HealthWatch.FRESH;
             epochUnconfirmed = false;
@@ -349,7 +351,10 @@ public final class LifecycleAdapter {
       case "credentialWithdrawn" -> {
         exactKeys(fields, "type");
         AgentPolicy.Step step = policy.step(new AgentPolicy.SignedOut());
-        if (step.accepted()) activeAccount = Account.NONE;
+        if (step.accepted()) {
+          activeAccount = Account.NONE;
+          activeVersion = 0;
+        }
         yield step;
       }
       case "accountChanged" -> {
@@ -358,8 +363,11 @@ public final class LifecycleAdapter {
         Account account = readAccount(fields.get("account"));
         if (!live.credentialHeld() || !account.named() || account.equals(activeAccount) || version <= live.credentialVersion())
           yield refused(live);
-        AgentPolicy.Step step = policy.step(new AgentPolicy.AccountChanged(account.key(), version));
-        if (step.accepted()) activeAccount = account;
+        AgentPolicy.Step step = policy.observeCredential(account.key(), version);
+        if (step.accepted()) {
+          activeAccount = account;
+          activeVersion = version;
+        }
         yield step;
       }
       case "brokerReplaced" -> {
@@ -370,7 +378,9 @@ public final class LifecycleAdapter {
         exactKeys(fields, "type", "version");
         long version = whole(fields.get("version"));
         if (!live.credentialHeld() || version <= live.credentialVersion()) yield refused(live);
-        yield policy.step(new AgentPolicy.CredentialReplaced(version));
+        AgentPolicy.Step step = policy.observeCredential(activeAccount.key(), version);
+        if (step.accepted()) activeVersion = version;
+        yield step;
       }
       case "reviewRecovery" -> {
         exactKeys(fields, "type", "focused");
@@ -452,7 +462,7 @@ public final class LifecycleAdapter {
         if (live.credentialHeld() || version <= live.credentialVersion() || !account.named()
             || live.phase() != AgentPolicy.Phase.FAILED || live.failure() != AgentPolicy.Cause.CREDENTIAL || live.hold() != null)
           return refused(live);
-        inner = new AgentPolicy.CredentialArrived(version, account.key());
+        inner = live.observedCredential(account.key(), version);
         nextAccount = account;
       }
       default -> throw new IllegalArgumentException("not a launch request");
@@ -467,7 +477,10 @@ public final class LifecycleAdapter {
     try {
       AgentPolicy.Step step = policy.step(inner);
       if (!step.accepted()) return step;
-      if (nextAccount != null) activeAccount = nextAccount;
+      if (inner instanceof AgentPolicy.CredentialArrived arrived) {
+        activeAccount = nextAccount;
+        activeVersion = arrived.version();
+      }
       epochUnconfirmed = epochUnconfirmed || syncUnconfirmed;
       return new AgentPolicy.Step(true, step.state(), List.of());
     } finally {
