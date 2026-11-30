@@ -13,9 +13,10 @@ The shell runs the deployment's `inference` capability gate
 ([the deployment](../deployment.md)), `admitCompletion`, `dispatchVerdict`,
 `M::markDispatched`, the provider and one `closeHold`, each stage's store
 work in its own transaction on standalone deployments. A cache-backed
-deployment reads the caller, funding and catalog from its cached grant. It
-atomically claims the organization's request ID and records a pending usage
-receipt in the shared cache before it sends the provider request. Completing
+deployment reads the caller, funding lane and catalog from its cached grant.
+It atomically claims the organization's request ID, reserves any account
+funding in the active lease, and records a pending usage receipt before it
+sends the provider request. Completing
 the call stores its terminal outcome there. Background delivery settles the
 ledger once and removes the pending receipt after the transaction commits.
 A pending dispatch with no final outcome takes the usual dispatched timeout
@@ -46,8 +47,9 @@ conversation's turns on the provider's prompt cache. Another field is
 refused `400 invalid_request` with reason `unsupported_field`, and so are
 empty `messages` and an image part with neither a URL nor a data URL (an
 unknown part kind fails the schema the same way). The model is the one
-`Mo::chooseModel` gives. `funding` comes from the cached grant or the standalone hold transaction: the
-allowance as `E::meteredAllowance` gives it and the free credit balance. A
+`Mo::chooseModel` gives. A standalone hold uses the allowance as
+`E::meteredAllowance` gives it and the free credit balance. Cached admission
+uses the funds still available in the active lease, under the lane in the grant. A
 request refused at the ingress limit or at authentication is answered before
 its plan window is counted or its body read.
 

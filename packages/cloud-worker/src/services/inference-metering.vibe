@@ -218,6 +218,7 @@ if prior then
   if cjson.decode(prior).requestDigest ~= terms.requestDigest then return 'conflict' end
   return prior
 end
+if redis.call('EXISTS', KEYS[5]) == 1 then return false end
 local pool = redis.call('HMGET', KEYS[1], 'id', 'nonce', 'state', 'expires', 'allowance', 'credit')
 local expiresAt, allowance, credit = tonumber(pool[4]), tonumber(pool[5]), tonumber(pool[6])
 if pool[1] ~= terms.leaseId or pool[2] ~= terms.activationNonce or pool[3] ~= 'open' or expiresAt <= terms.returnedAt then return false end
@@ -323,8 +324,8 @@ export effect function reclaimFundingForMaps(cache: InferenceCache, short: MapsF
   const { organizationId, leaseId, activationNonce, quote, lane, allowanceAvailable, creditAvailable } = short
   const terms = { organizationId, leaseId, activationNonce, quote, lane, allowanceAvailable, creditAvailable,
     receiptId: newId(), key, requestDigest: digest, returnedAt: now }
-  const returned = try command(cache, ["EVAL", returnMapsFunding, 4, fundingKey(cache, organizationId),
-    mapsRequest(cache, leaseId, key), mapsReturns(cache), mapsReturnQueue(cache), JSON.stringify(terms), dispatchedTimeout])
+  const returned = try command(cache, ["EVAL", returnMapsFunding, 5, fundingKey(cache, organizationId),
+    mapsRequest(cache, leaseId, key), mapsReturns(cache), mapsReturnQueue(cache), inferenceDrainKey(cache), JSON.stringify(terms), dispatchedTimeout])
   if (returned === "short") throw refused("InsufficientCredits")
   if (returned === "conflict") throw refused("IdempotencyConflict")
   return decodeMapsReturn(returned) catch effect () => { throw refused("ServiceUnavailable", "NoReason", now + 1000) }

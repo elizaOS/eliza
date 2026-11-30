@@ -335,7 +335,7 @@ export function sweepTable(env: ProfileBindings, scheduledAt: number, cached = f
         const cache = cacheFor(env)
         if (cache !== undefined) {
           const draining = inferenceAdmissionDraining(cache) catch () => true
-          if (!draining) migrateSpeechTickets(cache) catch effect () => { try logWarning("live speech tickets await migration") }
+          migrateSpeechTickets(cache) catch effect () => { try logWarning("live speech tickets await migration") }
           flushInferenceUsage(cache) catch effect () => { try logWarning("inference usage awaits the next scheduled sweep") }
           flushSpeechDailyUse(cache, draining) catch effect () => { try logWarning("realtime speech use awaits the next scheduled sweep") }
           flushInferenceFunding(cache, draining) catch effect () => { try logWarning("inference funding awaits the next scheduled sweep") }

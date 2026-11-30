@@ -126,6 +126,8 @@ module cachedJourney {
   import { addCredits } from "../../src/billing/funds.vibe"
   import { signInWithProof } from "../../src/identity-store.vibe"
   import { cachedCloudWorker, cachedGraceCloudWorker, graceCloudWorker, type CloudBindings } from "../../src/index.vibe"
+  import { inferenceDrainKey } from "../../src/services/inference-cache.vibe"
+  import { computeRuntime } from "../../src/worker/canonical.vibe"
   import { storeLayer } from "../../src/store/store.vibe"
   import { serveInferenceCache } from "../support/database.ts"
   import { startFakeServer } from "../support/fakes.ts"
@@ -252,6 +254,17 @@ module cachedJourney {
       assert.equal(repeat.status, 200, await repeat.clone().text())
       assert.deepEqual(await repeat.json(), wireReply)
       assert.equal(maps.count("geocode"), 1)
+      const { cache: ledger } = await Effect.runPromise(computeRuntime(env, lifetime.waitUntil))
+      await ledger.command(["SET", inferenceDrainKey(ledger), "draining"])
+      const refusedReturn = await call("maps/reverse", {
+        ...json({ coordinate: { latitude: 52.5163, longitude: 13.3777 }, preferPlace: true }),
+        headers: { ...bearer, "content-type": "application/json", "idempotency-key": "cached-map-drain" }
+      }, env)
+      assert.equal(refusedReturn.status, 503, await refusedReturn.text())
+      assert.equal(maps.count("searchNearby"), 0)
+      const kept = await call("maps/geocode", mapRequest(), env)
+      assert.equal(kept.status, 200, await kept.clone().text())
+      assert.deepEqual(await kept.json(), wireReply)
       const rows = await database.db.query("SELECT service, COUNT(*)::integer AS calls FROM usage_records GROUP BY service ORDER BY service")
       assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"maps", calls:1},{service:"speech", calls:2}])
     } finally {
@@ -262,4 +275,4 @@ module cachedJourney {
 }
 import { useCachedServices } from cachedJourney
 
-it.live('Chat, transcription and synthesis use cached admission while Postgres is offline, including opted-in Grace chat and its Google mount (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths")', () => tryPromise(useCachedServices), 180_000)
+it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once")', () => tryPromise(useCachedServices), 180_000)

@@ -261,6 +261,19 @@ describe("WP0 Foundation", () => {
     }))
     const day = try Effect.try(() => utcDayStart(now))
     const abandonedDay = try cloud.inside(claimSpeechDay({ id: "unprepared-day", userId: interrupted.userId, day, cacheScope: runtime.cache.prefix }))
+    const lostConsent = try consentNonce((try cloud.call(path + "consent", { headers: interrupted.headers, json: {} })).body)
+    const oldOffer = try consentNonce((try cloud.call(path + "consent", { headers: interrupted.headers, json: {} })).body)
+    const lostTicket = try session((try cloud.call(path + "session", { headers: interrupted.headers, json: oldOffer })).body)
+    const rollbackStore: Store.Shape = {
+      ...cloud.store,
+      transaction: (body) => cloud.store.transaction(effect (tx: Tx) => {
+        try body(tx)
+        throw new StoreFailure({ operation: "commit", cause: "interrupted speech transfer" })
+      })
+    }
+    const interruptedTransfer = try cloud.inside(Effect.flip(Effect.provideService(migrateSpeechTickets(runtime.cache), Store, rollbackStore)))
+    const beforeTransfer = try sql(cloud, "SELECT c.consumed_at IS NULL AS unused, s.phase FROM speech_consents c, speech_sessions s WHERE c.nonce = $1 AND s.key = $2",
+      [lostConsent.consentNonce, lostTicket.sessionId])
     try tryPromise(() => runtime.cache.command(["SET", inferenceDrainKey(runtime.cache), "draining"]))
     const refusedWhileDraining = try send(offline, "consent")
     const stopped = try send(offline, "session/" + oldTicket.sessionId + "/revoke")
@@ -276,6 +289,8 @@ describe("WP0 Foundation", () => {
     try cloud.inside(flushInferenceUsage(runtime.cache))
     try cloud.inside(flushSpeechDailyUse(runtime.cache, true))
     try cloud.inside(flushInferenceFunding(runtime.cache, true))
+    const afterTransfer = try sql(cloud, "SELECT c.consumed_at IS NULL AS unused, s.phase FROM speech_consents c, speech_sessions s WHERE c.nonce = $1 AND s.key = $2",
+      [lostConsent.consentNonce, lostTicket.sessionId])
     try cloud.inside(flushSpeechDailyUse(runtime.cache, true))
     try cloud.inside(flushInferenceFunding(runtime.cache, true))
     const after = try sql(cloud, "SELECT used_ms FROM speech_usage_days WHERE user_id = $1", [caller.userId])
@@ -288,6 +303,8 @@ describe("WP0 Foundation", () => {
       [0, windowLength, ["known", "known"], "released", "released"]))
     try check(() => assert.deepStrictEqual([abandonedDay.phase, abandonedFunding.phase, interruptedOwners[0]?.phase, interruptedLeases[0]?.phase, Number(interruptedLeases[0]?.credit_balance)],
       ["prepared", "prepared", "released", "released", 1000]))
+    try check(() => assert.deepStrictEqual([interruptedTransfer._tag, beforeTransfer, afterTransfer],
+      ["StoreFailure", [{ unused: true, phase: "minted" }], [{ unused: false, phase: "closed" }]]))
   }), 90_000)
 
   it.live("Refuse an unreadable or different deployment database before reading the catalog (spec/cloud/deployment.md, \"Story: Configure a deployment from one reviewed profile\")", () => scoped(effect {
