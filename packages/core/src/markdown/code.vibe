@@ -7,6 +7,8 @@ export type FenceSpan = {
   indent: string
 }
 
+type ClosedFenceSpan = FenceSpan & { closeStart: number }
+
 type OpenFence = {
   start: number
   markerChar: string
@@ -37,6 +39,7 @@ export function advanceFenceScan(
   buffer: string,
   scan: FenceScan,
   lastLineStart: number,
+  onClosed?: (span: FenceSpan, closeStart: number) => void,
 ): void {
   while (!scan.done && scan.offset <= lastLineStart) {
     const offset = scan.offset
@@ -67,7 +70,9 @@ export function advanceFenceScan(
         && markerLen >= open.markerLen
         && /^[ \t]*$/.test(match[3])
       ) {
-        scan.spans.push(closedSpan(open, lineEnd))
+        const span = closedSpan(open, lineEnd)
+        scan.spans.push(span)
+        onClosed?.(span, offset)
         scan.open = undefined
       }
     }
@@ -89,6 +94,15 @@ export function parseFenceSpans(buffer: string): FenceSpan[] {
   const scan = startFenceScan()
   advanceFenceScan(buffer, scan, buffer.length)
   return scan.spans
+}
+
+export function parseClosedFenceSpans(buffer: string): ClosedFenceSpan[] {
+  const scan = startFenceScan()
+  const closed: ClosedFenceSpan[] = []
+  advanceFenceScan(buffer, scan, buffer.length, (span, closeStart) => {
+    closed.push({ ...span, closeStart })
+  })
+  return closed
 }
 
 export function findFenceSpanAt(

@@ -5,7 +5,7 @@ import {
   parseJSONObjectFromText,
 } from "../src/utils/json5-model-output.vibe"
 
-it.effect("parseJSONObjectFromText skips earlier non-JSON fenced blocks to parse a later json/json5 block", effect () => {
+it.effect("parseJSONObjectFromText skips earlier non-JSON fenced blocks to parse a later json/json5 block (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
   const response = [
     "```",
     "step 1: inspect the image",
@@ -19,9 +19,28 @@ it.effect("parseJSONObjectFromText skips earlier non-JSON fenced blocks to parse
     title: "Sunset",
     description: "Orange sky over water",
   })
+
+  const array = ["```json", "[]", "```"]
+  const object = ["  ````JSON5", "{ title: 'Garden' }", "  `````"]
+  const unlabeled = ["```", "{ title: 'Beach' }", "```"]
+  const arrayBeforeObject = [...array, ...object].join("\r\n")
+
+  assert.deepStrictEqual({
+    existingChoice: parseJSONObjectFromText([...unlabeled, ...array].join("\n")),
+    genericChoice: extractAndParseJSONObjectFromTextOrThrow(arrayBeforeObject),
+    objectChoice: parseJSONObjectFromText(arrayBeforeObject),
+    unclosed: parseJSONObjectFromText([...array, ...object.slice(0, 2)].join("\n")),
+    bareArray: parseJSONObjectFromText("[]"),
+  }, {
+    existingChoice: { title: "Beach" },
+    genericChoice: [],
+    objectChoice: { title: "Garden" },
+    unclosed: null,
+    bareArray: null,
+  })
 })
 
-it.effect("extractAndParseJSONObjectFromTextOrThrow handles triple backticks embedded inside JSON string values", effect () => {
+it.effect("extractAndParseJSONObjectFromTextOrThrow handles triple backticks embedded inside JSON string values (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
   const response = [
     "Here is the payload:",
     "```json",
@@ -33,4 +52,9 @@ it.effect("extractAndParseJSONObjectFromTextOrThrow handles triple backticks emb
     title: "Code sample",
     description: "Use ```ts\nconst x = 1\n``` in tests",
   })
+
+  assert.deepStrictEqual(
+    parseJSONObjectFromText("Description: ```json /* image */ { title: 'Garden' } ```."),
+    { title: "Garden" },
+  )
 })
