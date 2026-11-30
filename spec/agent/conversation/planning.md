@@ -102,7 +102,7 @@ pure def argumentShapeNamesContents(shape: OfferedArgumentShape): bool = match s
 pure def checkedArgumentKeys(namedFields: Set[str], submittedFields: Set[str], extraKeys: AP::ExtraKeysChoice): Set[str] =
   if (AP::acceptsExtraKeys(namedFields.size(), extraKeys)) submittedFields else submittedFields.intersect(namedFields)
 pure def actionArgumentKeys(submittedFields: Set[str]): Set[str] = submittedFields.exclude(Set("cue"))
-pure val namedFieldsValues = Set(Set(), Set("operation"), Set("operation", "input"))
+pure val namedFieldsValues = Set(Set(), Set("operation"), Set("operation", "input"), Set("path"), Set("path", "content"))
 pure val submittedFieldsValues = Set(Set(), Set("cue"), Set("cue", "input"), Set("operation", "input", "other"))
 pure val extraKeysValues = Set(AP::ExtraKeysUnset, AP::ExtraKeysAllowed, AP::ExtraKeysRefused)
 pure def lawAnUnnamedObjectMustExplicitlyAllowKeys(extraKeys: AP::ExtraKeysChoice): bool =
@@ -132,7 +132,6 @@ pure def paramShapeWellFormed(paramShape: ParamShape, readFields: Set[str]): boo
   | ArrayParam(arr) => arr.namesItems
 }
 pure def checkedCallArgs(callArgs: Set[str]): Set[str] = callArgs.exclude(Set(plannerCueField))
-pure val namedFieldsValues = Set(Set(), Set("path"), Set("path", "content"))
 pure val readFieldsValues = Set(Set(), Set("path"), Set("path", "content"))
 pure val fieldKeyValues = Set("path", "content", "unexpected")
 pure val paramShapeValues = Set(
