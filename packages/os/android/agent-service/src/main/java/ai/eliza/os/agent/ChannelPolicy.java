@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 public final class ChannelPolicy {
   public static final int FEED_LIMIT = 2;
@@ -122,7 +123,7 @@ public final class ChannelPolicy {
 
   private static boolean walletExport(RouteGate.Request request) {
     return request.segments().size() == WALLET_EXPORT_SEGMENTS.size()
-      && request.segments().stream().map(RouteGate.Segment::text).toList().equals(WALLET_EXPORT_SEGMENTS);
+      && request.segments().stream().map(RouteGate.Segment::text).collect(Collectors.toList()).equals(WALLET_EXPORT_SEGMENTS);
   }
 
   public static List<Header> headers(Map<String, ?> raw) {

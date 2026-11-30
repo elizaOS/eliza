@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Application;
 import android.app.KeyguardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.hardware.biometrics.BiometricManager;
@@ -15,8 +16,10 @@ import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.ContextThemeWrapper;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.contentcapture.ContentCaptureManager;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.activity.result.ActivityResultLauncher;
@@ -56,6 +59,16 @@ public final class WalletKeyDialog {
   private static boolean foreground(Activity activity) {
     return !activity.isFinishing() && !activity.isDestroyed() && activity instanceof LifecycleOwner owner
       && owner.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
+  }
+
+  private static Context protectedViewContext(Activity activity) {
+    if (Build.VERSION.SDK_INT >= 30) return activity;
+    String captureService = activity.getSystemServiceName(ContentCaptureManager.class);
+    return new ContextThemeWrapper(activity, activity.getTheme()) {
+      @Override public Object getSystemService(String name) {
+        return name.equals(captureService) ? null : super.getSystemService(name);
+      }
+    };
   }
 
   private final class Attempt implements Application.ActivityLifecycleCallbacks {
@@ -151,20 +164,21 @@ public final class WalletKeyDialog {
 
     private void show(String secret) {
       try {
-        value = new TextView(activity);
+        Context context = protectedViewContext(activity);
+        value = new TextView(context);
         value.setTypeface(Typeface.MONOSPACE);
         value.setTextIsSelectable(false);
         value.setSaveEnabled(false);
         value.setSaveFromParentEnabled(false);
         value.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         value.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        value.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
+        if (Build.VERSION.SDK_INT >= 30) value.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
         value.setText(secret);
         int padding = Math.round(24 * activity.getResources().getDisplayMetrics().density);
         value.setPadding(padding, padding, padding, padding);
-        ScrollView values = new ScrollView(activity);
+        ScrollView values = new ScrollView(context);
         values.addView(value);
-        dialog = new AlertDialog.Builder(activity).setTitle(R.string.eliza_wallet_export_title)
+        dialog = new AlertDialog.Builder(context).setTitle(R.string.eliza_wallet_export_title)
           .setView(values).setPositiveButton(R.string.eliza_wallet_export_hide, null).create();
         dialog.setOwnerActivity(activity);
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
