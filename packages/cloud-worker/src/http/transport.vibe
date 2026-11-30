@@ -59,7 +59,7 @@ effect function admitPlanRate(route: Route, caller: Caller, now: number, billing
   const checkAssignments = billing && (compute || route.area === "BillingSnapshotRoutes" || route.area === "EntitlementRoutes")
   const store = try Store
   const applicable = store.transaction(effect (tx) => {
-    if (checkAssignments || compute) try activateSponsoredAssignments(tx, caller, now, billing)
+    if (checkAssignments || compute) try activateSponsoredAssignments(tx, caller, now, { processGrantCodes: billing })
     const policy = try readPolicy(tx, caller.organizationId, now)
     return compute && (try hasComplimentaryCompute(tx, caller.userId, caller.organizationId)) ? { personal: true as const } : { personal: false as const, limit: planRpm(policy.planKey, rateClass) }
   }) catch () => undefined

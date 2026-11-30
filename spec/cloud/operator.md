@@ -134,6 +134,8 @@ pure def lawMintRunsOnlyForABatchThatFits(accepted: bool, identity: StoreIdentit
 
 `grants complimentary-compute --user <account-id>` grants an active verified account lifetime, zero-cost chat and speech without opening or altering a Stripe subscription. The alternate `--email <recipient>` records an offer until the account proves ownership of that address. Once claimed, the offer stays bound to the immutable account ID. Repeating the command returns the same grant ID. An operator can revoke that ID with `grants revoke --grant-id <id> --reason <reason>`, or retire a pending or claimed email assignment with `grants complimentary-compute --email <recipient> --revoke --reason <reason>`. A revoked grant stays revoked.
 
+When upgrading a database that stored personal compute as marked ordinary grants, stop the old grant issuer and allowance-period sweep and let their active batches finish before running `elizaos-cloud migrate`. The migration preserves each personal grant ID and closes its old allowance windows. The ordinary sweep may resume after the migration commits.
+
 `grants assign --email <address> --family <family>` schedules one offer
 identified by the exact verified Gmail address and family. The command
 returns pending or activates it immediately when the address belongs to an
