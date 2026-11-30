@@ -84,7 +84,7 @@ return {async markProviderDispatched(){bootstrap('dispatches');},async settle(co
     ],
     [
       /\/services\/voice-usage-meter\.ts$/,
-      `${common} export function createDurableVoiceUsageStore(){bootstrap('quotaStore');return {async observe(){bootstrap('observations');return {day:new Date().toISOString().slice(0,10),organizationUsedMinutes:0,userUsedMinutes:0};},async checkAndRecord(){bootstrap('quota');return {allowed:true};},async release(){stats().released=true;}};}`,
+      `${common} export function createDurableVoiceUsageStore(){bootstrap('quotaStore');return {async observe(){bootstrap('observations');return {day:new Date().toISOString().slice(0,10),organizationUsedMinutes:0,userUsedMinutes:0};},async checkAndRecord(){bootstrap('quota');return {allowed:true,day:new Date().toISOString().slice(0,10),organizationUsedMinutes:1,userUsedMinutes:1};},async release(){stats().released=true;}};}`,
     ],
     [
       /\/utils\/logger\.ts$/,
@@ -346,7 +346,8 @@ test("ready speech streams PCM and multiple TTS contexts without another DB/auth
     string,
     unknown
   >;
-  expect(untouched.admissions).toBeUndefined();
+  expect(untouched.admissions).toBe(4);
+  expect(untouched.dispatches).toBeUndefined();
   commands = [];
   blockWrites = true;
   const baseline = (await (await call("/test-lock-observed")).json()) as Record<
@@ -368,7 +369,7 @@ test("ready speech streams PCM and multiple TTS contexts without another DB/auth
     version: 1,
   });
   expect(commands).toEqual(["GET"]);
-  expect(baseline.admissions).toBeUndefined();
+  expect(baseline.admissions).toBe(4);
   const transcript = next(socket as any, (value) => value.t === "stt");
   for (const length of [1024, 1024, 1024, 128])
     socket.send(new Uint8Array(length));
@@ -440,6 +441,78 @@ test("ready speech streams PCM and multiple TTS contexts without another DB/auth
       })
     ).status,
   ).toBe(410);
+});
+
+test("a retained speech ticket older than a minute cannot open either provider", async () => {
+  const sessionId = crypto.randomUUID();
+  const token = crypto.randomUUID();
+  const digest = new Bun.CryptoHasher("sha256").update(token).digest("hex");
+  const headers = { "x-test-session": sessionId };
+  const request = (path: string, body?: unknown) =>
+    worker.dispatchFetch("https://speech-relay.internal" + path, {
+      method: body ? "POST" : "GET",
+      headers: { ...headers, "Content-Type": "application/json" },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  await request("/test-allow-admission");
+  expect(
+    (
+      await request("/initialize", {
+        sessionId,
+        tokenDigest: digest,
+        expiresAt: Date.now() + 60_000,
+        observedUntil: Date.now() + 120_000,
+        caller: {
+          user: account,
+          apiKeyId: null,
+          authSource: "combined_cache",
+          appScopeId: null,
+          credential: {
+            kind: "api_key",
+            credentialId: "test-key",
+            userId: account.id,
+          },
+        },
+      })
+    ).status,
+  ).toBe(200);
+  const keys = await redis.client.keys(
+    "*speech-session:" + sessionId + ":" + digest,
+  );
+  expect(keys.length).toBe(1);
+  const key = keys[0]!;
+  const entry = JSON.parse((await redis.client.get(key))!);
+  await redis.client.set(
+    key,
+    JSON.stringify({
+      ...entry,
+      checkedAt: Date.now() - 60_000,
+      until: Date.now() + 3600_000,
+    }),
+    "EX",
+    3600,
+  );
+  const baseline = (await (await request("/test-stats")).json()) as Record<
+    string,
+    number
+  >;
+  const upgraded = await worker.dispatchFetch(
+    "https://speech-relay.internal/ws/observed",
+    { headers: { ...headers, Upgrade: "websocket" } },
+  );
+  const socket = upgraded.webSocket!;
+  socket.accept();
+  const refusal = next(socket as any, (frame) => frame.t === "error");
+  socket.send(JSON.stringify({ t: "hello", token }));
+  expect(await refusal).toMatchObject({ t: "error", code: "unavailable" });
+  const stopped = (await (await request("/test-stats")).json()) as Record<
+    string,
+    number
+  >;
+  expect([stopped.sttOpened, stopped.ttsOpened]).toEqual([
+    baseline.sttOpened,
+    baseline.ttsOpened,
+  ]);
 });
 
 test("a refused credit reservation preserves the allowlisted recovery reason before providers open", async () => {
@@ -1262,7 +1335,7 @@ test("a renewed proof-required session survives the original deadline and its st
     })
   ).json()) as Record<string, number>;
   expect(commands).toEqual(["GET", "GET"]);
-  expect(after.admissions).toBe(before.admissions);
+  expect(after.admissions).toBe((before.admissions ?? 0) + 4);
   expect(after.durableTouches).toBe(before.durableTouches);
   blockWrites = false;
   await worker.dispatchFetch(
@@ -1312,14 +1385,28 @@ test("a renewed proof-required session survives the original deadline and its st
     await worker.dispatchFetch("https://speech-relay.internal/test-stats", {
       headers: session,
     })
-  ).json()) as Record<string, number>;
-  // Every lease of both windows is settled exactly once.
-  expect(
-    (closed.settlements ?? 0) +
-      (closed.unknown ?? 0) -
-      (before.settlements ?? 0) -
-      (before.unknown ?? 0),
-  ).toBe(4);
+  ).json()) as {
+    settlements: number;
+    unknown?: number;
+    allSettlementCalls: Array<{
+      requestId: string;
+      cost: number;
+      kind: string;
+    }>;
+  };
+  const sessionId = "88888888-8888-4888-8888-888888888888";
+  const calls = closed.allSettlementCalls.filter((item) =>
+    item.requestId.startsWith("speech:" + sessionId + ":"),
+  );
+  expect(new Set(calls.map((item) => item.requestId)).size).toBe(calls.length);
+  const served = calls.filter((item) => !item.requestId.endsWith(":2"));
+  expect(served.map((item) => item.requestId).sort()).toEqual(
+    ["stt", "stt:1", "tts", "tts:1"].map(
+      (kind) => "speech:" + sessionId + ":" + kind,
+    ),
+  );
+  for (const item of calls.filter((entry) => entry.requestId.endsWith(":2")))
+    expect(item).toMatchObject({ cost: 0, kind: "actual" });
 }, 18_000);
 
 test("a declined renewal keeps the minted end and holds no lease for it", async () => {

@@ -2,29 +2,19 @@ import {
   inferenceStoreClient,
   inferenceStorePrefix,
 } from "@elizaos/cloud-shared/lib/cache/readonly-inference-store";
-import {
-  BillingHoldActiveError,
-  InsufficientCreditsError,
-} from "@elizaos/cloud-shared/lib/services/credits";
+import { BillingHoldActiveError } from "@elizaos/cloud-shared/lib/services/credits";
 import { loadSpeechRelayStanding } from "@elizaos/cloud-shared/lib/services/inference-admission-snapshot";
 import { isInferenceAdmissionSnapshot } from "@elizaos/cloud-shared/lib/services/inference-policy-contract";
-import { AllowanceExhaustedError } from "@elizaos/cloud-shared/lib/services/organization-inference-admission";
 import { createDurableVoiceUsageStore } from "@elizaos/cloud-shared/lib/services/voice-usage-meter";
 import { resolveVoiceUsageLimits } from "@elizaos/cloud-shared/lib/voice-session/config";
 import type { AppEnv } from "@elizaos/cloud-shared/types/cloud-worker-env";
-import {
-  SPEECH_RELAY_BUDGET,
-  type SpeechRelayCreditReservation,
-} from "@elizaos/host/voice/speech-relay-session";
+import type { SpeechRelayCreditReservation } from "@elizaos/host/voice/speech-relay-session";
 import {
   quotaDenial,
   resolveDay,
   type VoiceUsageStore,
 } from "@elizaos/host/voice/usage";
-import {
-  reserveSpeechRelayAdmission,
-  speechRelayWindowQuote,
-} from "./speech-relay-admission";
+import { reserveSpeechRelayAdmission } from "./speech-relay-admission";
 import type { SpeechRelayBootstrap } from "./speech-relay-coordinator";
 
 export function observedSpeechWindows(
@@ -45,8 +35,20 @@ export function observedSpeechWindows(
         Awaited<ReturnType<typeof loadSpeechRelayStanding>>
       >["funding"]
     | undefined;
-  let admittedAt = 0;
   let tail = Promise.resolve();
+  type Window = {
+    day: string;
+    quota: Awaited<ReturnType<VoiceUsageStore["checkAndRecord"]>> & {
+      allowed: true;
+    };
+    hold: SpeechRelayCreditReservation;
+    releaseUnused(): Promise<void>;
+  };
+  const ready = new Map<number, Window>();
+  let next = 0;
+  let closed = false;
+  let allocating = Promise.resolve();
+  let prepaid = false;
 
   const refresh = () => {
     const task = tail
@@ -56,6 +58,7 @@ export function observedSpeechWindows(
         if (!usage) throw Error("Voice usage is unavailable");
         if (!ticket.caller.credential)
           throw Error("Speech credential is unavailable");
+        const checkedAt = Date.now();
         const [standing, daily] = await Promise.all([
           loadSpeechRelayStanding(
             identity.organizationId,
@@ -72,7 +75,7 @@ export function observedSpeechWindows(
         const until = Math.min(
           horizon,
           expiresAt ?? horizon,
-          Date.now() + 2 * SPEECH_RELAY_BUDGET.durationMs,
+          checkedAt + 60_000,
         );
         if (until <= Date.now()) {
           await inferenceStoreClient().set(key, "null", { ex: 120 });
@@ -83,6 +86,7 @@ export function observedSpeechWindows(
           JSON.stringify({
             funding,
             daily,
+            checkedAt,
             until,
             credentialEnd: expiresAt ?? horizon,
           }),
@@ -105,6 +109,11 @@ export function observedSpeechWindows(
       if (
         !entry ||
         typeof entry !== "object" ||
+        !("checkedAt" in entry) ||
+        typeof entry.checkedAt !== "number" ||
+        !Number.isSafeInteger(entry.checkedAt) ||
+        entry.checkedAt > Date.now() ||
+        Date.now() - entry.checkedAt >= 60_000 ||
         !("until" in entry) ||
         typeof entry.until !== "number" ||
         !Number.isSafeInteger(entry.until) ||
@@ -135,15 +144,24 @@ export function observedSpeechWindows(
       )
         throw Error("Speech quota is unavailable");
       observed = entry.funding;
-      admittedAt = Date.now();
       fundingEnd = Math.min(
         horizon,
         entry.credentialEnd,
+        entry.until,
+        entry.checkedAt + 60_000,
         observed.subscriptionFunded && observed.authority.effectiveUntil
           ? Date.parse(observed.authority.effectiveUntil)
           : horizon,
       );
       assertCurrent();
+      if (observed.billingHold)
+        throw new BillingHoldActiveError(identity.organizationId, "0.000000");
+      if (prepaid) {
+        const window = ready.get(next);
+        if (!window || requestedMinutes !== 1 || window.day !== d.day)
+          throw Error("No prepared speech minute");
+        return window.quota;
+      }
       return (
         quotaDenial(
           d.organizationUsedMinutes,
@@ -162,50 +180,91 @@ export function observedSpeechWindows(
     async release() {},
   };
 
-  const reserve = (
-    options: Parameters<typeof reserveSpeechRelayAdmission>[0],
-  ): SpeechRelayCreditReservation => {
-    assertCurrent();
-    const funding = observed!;
-    const quote = speechRelayWindowQuote(options.usdPerCredit);
-    if (funding.billingHold)
-      throw new BillingHoldActiveError(identity.organizationId, "0.000000");
-    const balance = funding.subscriptionFunded
-      ? funding.funding?.balanceUsd
-      : funding.balance.balanceUsd;
-    if (balance === undefined) throw Error("Speech funding is unavailable");
-    if (balance < quote) {
-      if (funding.subscriptionFunded)
-        throw new AllowanceExhaustedError(
-          quote,
-          balance,
-          funding.authority.effectiveUntil,
-        );
-      throw new InsufficientCreditsError(quote, balance);
-    }
-    const when = admittedAt;
-    let admission: ReturnType<typeof reserveSpeechRelayAdmission> | undefined;
-    let count: Promise<unknown> | undefined;
-    return {
-      beforeProviderDispatch: async () => assertCurrent(),
-      supportsPerKindSettlement: true,
-      async settle(details, kinds) {
-        if (details.providerMayHaveStarted && !count) {
-          const meter = createDurableVoiceUsageStore(env, () => when);
-          if (!meter) throw Error("Voice usage is unavailable");
-          count = meter.checkAndRecord(identity, 1, limits);
-        }
-        admission ??= reserveSpeechRelayAdmission(options).catch((error) => {
-          admission = undefined;
+  type Options = Parameters<typeof reserveSpeechRelayAdmission>[0];
+  const unused = {
+    pcmBytes: 0,
+    ttsCharacters: 0,
+    providerMayHaveStarted: false,
+    dispatched: { stt: false, tts: false },
+  };
+  const prepare = (window: number, options: Options) => {
+    prepaid = true;
+    const task = allocating
+      .catch(() => {})
+      .then(async () => {
+        if (closed || window < next || ready.has(window) || window > next + 1)
+          return;
+        const at = Date.now();
+        if (at >= horizon) throw Error("Speech session expired");
+        const meter = createDurableVoiceUsageStore(env, () => at);
+        if (!meter) throw Error("Speech quota unavailable");
+        const quota = await meter.checkAndRecord(identity, 1, limits);
+        if (!quota.allowed) throw Error("Speech quota exhausted");
+        let returned: Promise<void> | undefined;
+        const releaseUnused = () => (returned ??= meter.release(identity, 1));
+        let hold: SpeechRelayCreditReservation;
+        try {
+          hold = await reserveSpeechRelayAdmission({
+            ...options,
+            preallocate: true,
+          });
+        } catch (error) {
+          await releaseUnused();
           throw error;
+        }
+        if (closed || Date.now() >= horizon) {
+          await Promise.all([hold.settle(unused), releaseUnused()]);
+          return;
+        }
+        ready.set(window, {
+          hold,
+          quota,
+          day: resolveDay(at).day,
+          releaseUnused,
         });
-        const [outcome] = await Promise.all([
-          admission.then((a) => a.settle(details, kinds)),
-          count,
-        ]);
-        return outcome;
+      });
+    allocating = task;
+    return task;
+  };
+  const reserve = (options: Options): SpeechRelayCreditReservation => {
+    assertCurrent();
+    const window = options.window ?? 0;
+    const prepared = ready.get(window);
+    if (
+      closed ||
+      !prepared ||
+      window !== next ||
+      prepared.day !== resolveDay(Date.now()).day
+    )
+      throw Error("Speech window has no prepared funding");
+    ready.delete(window);
+    ++next;
+    return {
+      supportsPerKindSettlement: true,
+      beforeProviderDispatch: async () => assertCurrent(),
+      settle: async (details, kinds) => {
+        if (!details.providerMayHaveStarted) await prepared.releaseUnused();
+        return prepared.hold.settle(details, kinds);
       },
     };
   };
-  return { refresh, usageStore, reserve, fundingEnd: () => fundingEnd };
+  const close = async () => {
+    closed = true;
+    const unusedWindows = [...ready.values()];
+    ready.clear();
+    await Promise.all(
+      unusedWindows.flatMap((item) => [
+        item.hold.settle(unused),
+        item.releaseUnused(),
+      ]),
+    );
+  };
+  return {
+    refresh,
+    usageStore,
+    prepare,
+    reserve,
+    close,
+    fundingEnd: () => fundingEnd,
+  };
 }

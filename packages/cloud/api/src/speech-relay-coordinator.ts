@@ -198,6 +198,27 @@ export class SpeechRelayCoordinator {
         : ledger;
     return this.ledger;
   }
+  private windowOptions(ledger: Ledger, window: number) {
+    return {
+      caller: ledger.caller,
+      sessionId: ledger.sessionId,
+      window,
+      usdPerCredit: parseCartesiaUsdPerCredit(
+        this.env.CARTESIA_STT_USD_PER_CREDIT,
+      ),
+      executionCtx: {
+        waitUntil: (task: Promise<unknown>) => this.state.waitUntil(task),
+      },
+      onProgress:
+        ledger.proofVersion === 1
+          ? (kind: "stt" | "tts", progress: SettlementProgress) =>
+              this.update((record) => {
+                if (!record) throw Error("Speech session missing");
+                return recordSpeechSettlement(record, kind, progress, window);
+              }).then(() => {})
+          : undefined,
+    };
+  }
   private current() {
     if (
       this.stopped ||
@@ -243,8 +264,7 @@ export class SpeechRelayCoordinator {
         );
         return runWithDbCacheAsync(async () => {
           let admitted = true;
-          if (this.observed)
-            this.state.waitUntil(this.observed.refresh().catch(() => {}));
+          if (this.observed) await this.observed.close();
           const started = await this.update((record) => {
             if (!record) throw Error("Speech session missing");
             // Check the actual stored generation/count in the same transaction
@@ -552,7 +572,22 @@ export class SpeechRelayCoordinator {
                 this.subscribeFence(this.ledger!, horizon, () => {
                   void this.close();
                 }),
-                this.observed.refresh(),
+                (async () => {
+                  const { runWithDbCacheAsync } = await import(
+                    "@elizaos/cloud-shared/db/client"
+                  );
+                  const observed = this.observed!;
+                  const ledger = this.ledger!;
+                  await runWithDbCacheAsync(async () => {
+                    await observed.refresh();
+                    await observed.prepare(0, this.windowOptions(ledger, 0));
+                    if (speechRelayMaxWindows(this.env) > 1) {
+                      await observed
+                        .prepare(1, this.windowOptions(ledger, 1))
+                        .catch(() => {});
+                    }
+                  });
+                })(),
               ]);
               if (fence.status === "fulfilled")
                 this.unsubscribeRevocation = fence.value;
@@ -917,9 +952,6 @@ export class SpeechRelayCoordinator {
               resolveCartesiaVoiceId(this.env);
           if (!key || !voiceId)
             throw Error("Speech provider configuration unavailable");
-          const price = parseCartesiaUsdPerCredit(
-            this.env.CARTESIA_STT_USD_PER_CREDIT,
-          );
           const usageStore =
             observed?.usageStore ?? createDurableVoiceUsageStore(this.env);
           if (!usageStore) throw Error("Durable voice quota unavailable");
@@ -1061,31 +1093,10 @@ export class SpeechRelayCoordinator {
               reserveCredits: async () => {
                 const budgetWindow = this.reservations++;
                 const reserve = async () => {
-                  const reservation = await (
-                    observed?.reserve ?? reserveSpeechRelayAdmission
-                  )({
-                    caller: ledger.caller,
-                    sessionId: ledger.sessionId,
-                    window: budgetWindow,
-                    usdPerCredit: price,
-                    executionCtx: {
-                      waitUntil: (task) => this.state.waitUntil(task),
-                    },
-                    onProgress:
-                      ledger.proofVersion === 1
-                        ? (kind, progress: SettlementProgress) =>
-                            this.update((record) => {
-                              if (!record)
-                                throw Error("Speech session missing");
-                              return recordSpeechSettlement(
-                                record,
-                                kind,
-                                progress,
-                                budgetWindow,
-                              );
-                            }).then(() => {})
-                        : undefined,
-                  });
+                  const options = this.windowOptions(ledger, budgetWindow);
+                  const reservation = observed
+                    ? observed.reserve(options)
+                    : await reserveSpeechRelayAdmission(options);
                   // Cleanup can run from a socket callback after the opening
                   // request ended. Rebind the Worker and start a fresh DB cache.
                   return {
@@ -1103,7 +1114,15 @@ export class SpeechRelayCoordinator {
                               this.state.waitUntil(
                                 task
                                   .catch(() => {})
-                                  .then(() => observed.refresh())
+                                  .then(async () => {
+                                    await observed.refresh();
+                                    const next = budgetWindow + 2;
+                                    if (!this.stopped && next < maxWindows)
+                                      await observed.prepare(
+                                        next,
+                                        this.windowOptions(ledger, next),
+                                      );
+                                  })
                                   .catch(() => {}),
                               );
                             return task;
