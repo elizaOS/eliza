@@ -45,11 +45,6 @@ phases in `Server-Timing` instead.
 
 ### Consent, mint and revoke admit a live device key or session of an active account
 
-For an active personal complimentary compute recipient, the daily funding limit
-does not apply. The Worker still owns and records the caller’s measured daily use.
-Consent, credential expiry and each window’s durable pair of receipts still apply.
-
-
 The socket itself authenticates only by the token in its hello.
 
 ```quint
@@ -86,7 +81,7 @@ pure val credentialValues = Set("k1", "k2")
 pure val nowValues = Set(0, 50000, 55000, 60000, 110000, 170000, 400000)
 ```
 
-### A session is minted once, only by the credential that consented, before the consent expires, and only while the day's speech is left
+### The consent credential mints one session before expiry when its daily speech policy permits it
 
 Minting spends the consent and answers `{version: 1, sessionId, token,
 expiresAt, wsUrl}` with the header `X-Eliza-Speech-Extend: 1`. The token is
@@ -95,29 +90,28 @@ devices check before they open the socket, and only its digest is kept;
 `wsUrl` is `wss://<api host>/api/v1/voice/speech/ws?sessionId=<id>`. The
 deadline is one minute away, or the credential's expiry (the `expiresAt` of
 `requestAuth`'s `Caller`) if that is sooner. A missing, foreign, spent or
-expired consent is `403 speech_consent_required`; a day with too little
-realtime speech left for a full window is `402 allowance_exhausted`
-with `resetsAt`, and the consent stays unspent. For complimentary compute, the
-amount compared with the plan limit is zero. Measured usage still counts toward
-the actual daily record.
+expired consent is `403 speech_consent_required`; for an ordinary account,
+a day with too little realtime speech left for a full window is
+`402 allowance_exhausted` with `resetsAt`, and the consent stays unspent.
+An approved complimentary account still spends its valid consent.
 
 ```quint
 type Verdict = Granted | Declined({ refusal: Refusal })
 pure def firstDeadline(now: Millis, credentialExpiresAt: Millis): Millis = M::minOf(now + sessionLifetime, credentialExpiresAt)
 pure def consentHolds(s: Session, account: str, credential: str, now: Millis): bool =
   s.phase == Consented and account == s.account and credential == s.credential and now < s.consentExpiresAt
-pure def mintDecision(consentValid: bool, now: Millis, speechUsed: Millis): Verdict =
+pure def mintDecision(consentValid: bool, now: Millis, speechUsed: Millis, complimentaryCompute: bool): Verdict =
   if (not(consentValid)) Declined({ refusal: refuse(SpeechConsentRequired) })
-  else if (not(realtimeSpeechAdmits(speechUsed, windowLength))) Declined({ refusal: refuseAllowance(realtimeSpeechResetsAt(now)) })
+  else if (not(realtimeSpeechAdmits(speechUsed, windowLength, complimentaryCompute))) Declined({ refusal: refuseAllowance(realtimeSpeechResetsAt(now)) })
   else Granted
-pure def mintVerdict(s: Session, account: str, credential: str, now: Millis, speechUsed: Millis): Verdict =
-  mintDecision(consentHolds(s, account, credential, now), now, speechUsed)
-pure def canMint(s: Session, account: str, credential: str, tokenDigest: str, now: Millis, credentialExpiresAt: Millis, speechUsed: Millis): bool =
-  tokenDigest != "" and credentialExpiresAt > now and mintVerdict(s, account, credential, now, speechUsed) == Granted
-pure def mint(s: Session, account: str, credential: str, tokenDigest: str, now: Millis, credentialExpiresAt: Millis, speechUsed: Millis): Session =
+pure def mintVerdict(s: Session, account: str, credential: str, now: Millis, speechUsed: Millis, complimentaryCompute: bool): Verdict =
+  mintDecision(consentHolds(s, account, credential, now), now, speechUsed, complimentaryCompute)
+pure def canMint(s: Session, account: str, credential: str, tokenDigest: str, now: Millis, credentialExpiresAt: Millis, speechUsed: Millis, complimentaryCompute: bool): bool =
+  tokenDigest != "" and credentialExpiresAt > now and mintVerdict(s, account, credential, now, speechUsed, complimentaryCompute) == Granted
+pure def mint(s: Session, account: str, credential: str, tokenDigest: str, now: Millis, credentialExpiresAt: Millis, speechUsed: Millis, complimentaryCompute: bool): Session =
   { ...s, phase: Minted, tokenDigest: tokenDigest, credentialExpiresAt: credentialExpiresAt, expiresAt: firstDeadline(now, credentialExpiresAt) }
-pure def lawEveryMintRefusalIsConsentOrAllowance(consentValid: bool, now: Millis, speechUsed: Millis): bool = {
-  val v = mintDecision(consentValid, now, speechUsed)
+pure def lawEveryMintRefusalIsConsentOrAllowance(consentValid: bool, now: Millis, speechUsed: Millis, complimentaryCompute: bool): bool = {
+  val v = mintDecision(consentValid, now, speechUsed, complimentaryCompute)
   match v {
     | Declined(d) => wellFormed(d.refusal) and (if (consentValid) d.refusal.code == AllowanceExhausted else d.refusal.code == SpeechConsentRequired)
     | Granted => consentValid
@@ -198,8 +192,11 @@ pure val pcmBytesValues = Set(0, 1920000, 1920032)
 
 ### A window is admitted only when the day has room for it and both its holds are funded
 
-The day is checked first: no room is `allowance_exhausted`, an unfunded
-hold is `insufficient_credits`. Window 1 is admitted after the hello; its
+The applicable daily allowance is checked first. An ordinary day with no
+room is `allowance_exhausted`. An unfunded hold is `insufficient_credits`.
+Complimentary approval exempts only the day cap and is checked at a fresh
+or renewed window, independently of the payment lane. Window 1 is
+admitted after the hello; its
 refusal ends the session before audio. Later windows renew 10 s or less
 before the deadline, only for a hello with `extend` and at most 10 in all;
 a renewed window ends one window after it is renewed, never past the
@@ -218,7 +215,9 @@ can go to a provider.
 
 The database applies each window receipt once in sequence. The cache
 keeps pending receipts until the database has recorded them, including
-after midnight. The database releases ownership only when the cache has
+after midnight or grant revocation. Each receipt captures whether its
+window had complimentary approval at admission. An older receipt with no
+approval field represents ordinary capped admission. The database releases ownership only when the cache has
 stopped admission and the database agrees with its final sequence and
 total. During drain, an ownership that never activated can be released
 without a window receipt once the shell has verified that no cache owner
@@ -234,16 +233,18 @@ together. Receipt persistence and the cross-store transfer are shell duties.
 type Funding = Funded | ShortOf({ funding: Rl::Shortfall })
 pure val sequenceValues = Set(0, 1, 2, 4)
 pure val appliedThroughValues = Set(0, 1, 2, 4)
-pure def planSpeechUsed(complimentary: bool, speechUsed: Millis): Millis =
-  if (complimentary) 0 else speechUsed
-pure def payableDailySpeechReceipt(speechUsed: Millis, appliedThrough: int, sequence: int, complimentary: bool): bool =
-  M::nextDisposition(appliedThrough, sequence) and speechUsed >= 0 and realtimeSpeechAdmits(planSpeechUsed(complimentary, speechUsed), windowLength)
-pure def dailySpeechAfterReceipt(speechUsed: Millis, appliedThrough: int, sequence: int, complimentary: bool): Millis =
-  if (payableDailySpeechReceipt(speechUsed, appliedThrough, sequence, complimentary)) speechUsed + windowLength else speechUsed
-pure def lawOnlyTheNextSpeechWindowChangesTheDay(speechUsed: Millis, appliedThrough: int, sequence: int, complimentary: bool): bool =
-  sequence != appliedThrough + 1 implies dailySpeechAfterReceipt(speechUsed, appliedThrough, sequence, complimentary) == speechUsed
-pure def lawARecordedDailySpeechTotalNeverFalls(speechUsed: Millis, appliedThrough: int, sequence: int, complimentary: bool): bool =
-  dailySpeechAfterReceipt(speechUsed, appliedThrough, sequence, complimentary) >= speechUsed
+pure def payableDailySpeechReceipt(speechUsed: Millis, appliedThrough: int, sequence: int, complimentaryCompute: bool): bool =
+  M::nextDisposition(appliedThrough, sequence) and realtimeSpeechAdmits(speechUsed, windowLength, complimentaryCompute)
+pure def dailySpeechAfterReceipt(speechUsed: Millis, appliedThrough: int, sequence: int, complimentaryCompute: bool): Millis =
+  if (payableDailySpeechReceipt(speechUsed, appliedThrough, sequence, complimentaryCompute)) speechUsed + windowLength else speechUsed
+pure def lawOnlyTheNextSpeechWindowChangesTheDay(speechUsed: Millis, appliedThrough: int, sequence: int, complimentaryCompute: bool): bool =
+  sequence != appliedThrough + 1 implies dailySpeechAfterReceipt(speechUsed, appliedThrough, sequence, complimentaryCompute) == speechUsed
+pure def lawARecordedDailySpeechTotalNeverFalls(speechUsed: Millis, appliedThrough: int, sequence: int, complimentaryCompute: bool): bool =
+  dailySpeechAfterReceipt(speechUsed, appliedThrough, sequence, complimentaryCompute) >= speechUsed
+pure def lawAnExemptReceiptAtTheCapCountsExactlyOnce(appliedThrough: int, sequence: int): bool =
+  dailySpeechAfterReceipt(realtimeSpeechPerDay, appliedThrough, sequence, true) ==
+    (if (M::nextDisposition(appliedThrough, sequence)) realtimeSpeechPerDay + windowLength else realtimeSpeechPerDay) and
+  dailySpeechAfterReceipt(realtimeSpeechPerDay, appliedThrough, sequence, false) == realtimeSpeechPerDay
 
 type SpeechDayPhase = DatabaseDay | PreparedDay | HostedDay | FencedDay
 type SpeechDay = { phase: SpeechDayPhase, user: str, utcDay: Millis, generation: str,
@@ -262,28 +263,29 @@ pure def lawAClaimedSpeechDayCannotChangeOwner(owner: SpeechDay, user: str, utcD
 
 type HostedWindow = { owner: SpeechDay, funds: M::FundingEscrow }
 pure def bothDirectionsFunded(funds: M::FundingEscrow, lane: M::FundingLane, sttQuote: Micros, ttsQuote: Micros, now: Millis): bool =
-  M::escrowOffers(funds, lane, sttQuote, now) and M::escrowOffers(M::escrowReserve(funds, lane, sttQuote), lane, ttsQuote, now)
-pure def admitHostedWindow(hosted: HostedWindow, generation: str, lane: M::FundingLane, sttQuote: Micros, ttsQuote: Micros, now: Millis): HostedWindow =
+  M::sponsorshipFits(lane, MeteredSpeech) and M::escrowOffers(funds, lane, sttQuote, now) and
+    M::escrowOffers(M::escrowReserve(funds, lane, sttQuote), lane, ttsQuote, now)
+pure def admitHostedWindow(hosted: HostedWindow, generation: str, lane: M::FundingLane, sttQuote: Micros, ttsQuote: Micros, now: Millis, complimentaryCompute: bool): HostedWindow =
   if (hosted.owner.phase != HostedDay or hosted.owner.generation != generation or hosted.owner.utcDay != utcDayStart(now) or
-    not(realtimeSpeechAdmits(planSpeechUsed(lane == M::SponsoredInference, hosted.owner.used), windowLength)) or not(bothDirectionsFunded(hosted.funds, lane, sttQuote, ttsQuote, now))) hosted
+    not(realtimeSpeechAdmits(hosted.owner.used, windowLength, complimentaryCompute)) or not(bothDirectionsFunded(hosted.funds, lane, sttQuote, ttsQuote, now))) hosted
   else { owner: { ...hosted.owner, used: hosted.owner.used + windowLength, accepted: hosted.owner.accepted + 1 },
     funds: M::escrowReserve(M::escrowReserve(hosted.funds, lane, sttQuote), lane, ttsQuote) }
-pure def lawAnUnfundedSpeechDirectionAdmitsNothing(hosted: HostedWindow, generation: str, lane: M::FundingLane, sttQuote: Micros, ttsQuote: Micros, now: Millis): bool =
+pure def lawAnUnfundedSpeechDirectionAdmitsNothing(hosted: HostedWindow, generation: str, lane: M::FundingLane, sttQuote: Micros, ttsQuote: Micros, now: Millis, complimentaryCompute: bool): bool =
   not(bothDirectionsFunded(hosted.funds, lane, sttQuote, ttsQuote, now)) implies
-    admitHostedWindow(hosted, generation, lane, sttQuote, ttsQuote, now) == hosted
-pure def lawAnAdmittedSpeechWindowDebitsBothAndCountsOnce(hosted: HostedWindow, generation: str, lane: M::FundingLane, sttQuote: Micros, ttsQuote: Micros, now: Millis): bool = {
-  val after = admitHostedWindow(hosted, generation, lane, sttQuote, ttsQuote, now)
+    admitHostedWindow(hosted, generation, lane, sttQuote, ttsQuote, now, complimentaryCompute) == hosted
+pure def lawAnAdmittedSpeechWindowDebitsBothAndCountsOnce(hosted: HostedWindow, generation: str, lane: M::FundingLane, sttQuote: Micros, ttsQuote: Micros, now: Millis, complimentaryCompute: bool): bool = {
+  val after = admitHostedWindow(hosted, generation, lane, sttQuote, ttsQuote, now, complimentaryCompute)
   after != hosted implies (after.owner.accepted == hosted.owner.accepted + 1 and after.owner.used == hosted.owner.used + windowLength and M::validFundingEscrow(after.funds))
 }
-pure def projectSpeechWindow(owner: SpeechDay, generation: str, sequence: int, sameReceipt: bool, complimentary: bool): SpeechDay =
+pure def projectSpeechWindow(owner: SpeechDay, generation: str, sequence: int, sameReceipt: bool, complimentaryCompute: bool): SpeechDay =
   if ((owner.phase == HostedDay or owner.phase == FencedDay) and sequence <= owner.accepted and
     M::dispositionCourse(owner.applied, sequence, owner.generation == generation, sameReceipt) == M::RecordDisposition and
-    payableDailySpeechReceipt(owner.recorded, owner.applied, sequence, complimentary))
-    { ...owner, applied: sequence, recorded: dailySpeechAfterReceipt(owner.recorded, owner.applied, sequence, complimentary) }
+    payableDailySpeechReceipt(owner.recorded, owner.applied, sequence, complimentaryCompute))
+    { ...owner, applied: sequence, recorded: dailySpeechAfterReceipt(owner.recorded, owner.applied, sequence, complimentaryCompute) }
   else owner
-pure def lawSpeechReplayAndGapsDoNotMoveTheDay(owner: SpeechDay, generation: str, sequence: int, sameReceipt: bool, complimentary: bool): bool =
+pure def lawSpeechReplayAndGapsDoNotMoveTheDay(owner: SpeechDay, generation: str, sequence: int, sameReceipt: bool, complimentaryCompute: bool): bool =
   (owner.generation != generation or not(M::nextDisposition(owner.applied, sequence))) implies
-    projectSpeechWindow(owner, generation, sequence, sameReceipt, complimentary) == owner
+    projectSpeechWindow(owner, generation, sequence, sameReceipt, complimentaryCompute) == owner
 pure def fenceSpeechDay(owner: SpeechDay, generation: str): SpeechDay =
   if (owner.phase == HostedDay and owner.generation == generation) { ...owner, phase: FencedDay }
   else owner
@@ -310,32 +312,33 @@ pure val sttQuoteValues = Set(0, 2, 4)
 pure val ttsQuoteValues = Set(0, 2, 4)
 
 pure val renewalLead: Millis = 10 * millisPerSecond
-pure def fundingOf(speechUsed: Millis, holdsFunded: bool): Funding =
-  if (not(realtimeSpeechAdmits(speechUsed, windowLength))) ShortOf({ funding: Rl::AllowanceShort })
+pure def fundingOf(speechUsed: Millis, holdsFunded: bool, complimentaryCompute: bool): Funding =
+  if (not(realtimeSpeechAdmits(speechUsed, windowLength, complimentaryCompute))) ShortOf({ funding: Rl::AllowanceShort })
   else if (not(holdsFunded)) ShortOf({ funding: Rl::CreditsShort }) else Funded
 pure def shortfallOf(f: Funding): Rl::Shortfall = match f { | ShortOf(x) => x.funding | _ => Rl::CreditsShort }
-pure def canAdmitFirstWindow(s: Session, now: Millis, extend: bool, speechUsed: Millis, holdsFunded: bool): bool =
-  s.phase == Starting and now < s.expiresAt and fundingOf(speechUsed, holdsFunded) == Funded
-pure def admitFirstWindow(s: Session, now: Millis, extend: bool, speechUsed: Millis, holdsFunded: bool): Session = { ...s, phase: Active, extend: extend, windows: 1 }
-pure def canRefuseFirstWindow(s: Session, now: Millis, speechUsed: Millis, holdsFunded: bool): bool =
-  s.phase == Starting and now < s.expiresAt and fundingOf(speechUsed, holdsFunded) != Funded
-pure def refuseFirstWindow(s: Session, now: Millis, speechUsed: Millis, holdsFunded: bool): Session =
-  { ...s, phase: Retiring({ cause: FundingEnded({ funding: shortfallOf(fundingOf(speechUsed, holdsFunded)) }) }) }
+pure def canAdmitFirstWindow(s: Session, now: Millis, extend: bool, speechUsed: Millis, holdsFunded: bool, complimentaryCompute: bool): bool =
+  s.phase == Starting and now < s.expiresAt and fundingOf(speechUsed, holdsFunded, complimentaryCompute) == Funded
+pure def admitFirstWindow(s: Session, now: Millis, extend: bool, speechUsed: Millis, holdsFunded: bool, complimentaryCompute: bool): Session = { ...s, phase: Active, extend: extend, windows: 1 }
+pure def canRefuseFirstWindow(s: Session, now: Millis, speechUsed: Millis, holdsFunded: bool, complimentaryCompute: bool): bool =
+  s.phase == Starting and now < s.expiresAt and fundingOf(speechUsed, holdsFunded, complimentaryCompute) != Funded
+pure def refuseFirstWindow(s: Session, now: Millis, speechUsed: Millis, holdsFunded: bool, complimentaryCompute: bool): Session =
+  { ...s, phase: Retiring({ cause: FundingEnded({ funding: shortfallOf(fundingOf(speechUsed, holdsFunded, complimentaryCompute)) }) }) }
 pure def nextDeadline(s: Session, now: Millis): Millis = M::minOf(now + windowLength, s.credentialExpiresAt)
 pure def renewalDue(s: Session, now: Millis): bool =
   s.phase == Active and s.extend and s.renewal == RenewalOpen and s.windows < maxWindows
   and now >= s.expiresAt - renewalLead and now < s.expiresAt and nextDeadline(s, now) > s.expiresAt
-pure def canRenew(s: Session, now: Millis, speechUsed: Millis, holdsFunded: bool): bool =
-  renewalDue(s, now) and fundingOf(speechUsed, holdsFunded) == Funded
-pure def renew(s: Session, now: Millis, speechUsed: Millis, holdsFunded: bool): Session = { ...s, expiresAt: nextDeadline(s, now), windows: s.windows + 1 }
-pure def canRefuseRenewal(s: Session, now: Millis, speechUsed: Millis, holdsFunded: bool): bool =
-  renewalDue(s, now) and fundingOf(speechUsed, holdsFunded) != Funded
-pure def refuseRenewal(s: Session, now: Millis, speechUsed: Millis, holdsFunded: bool): Session =
-  { ...s, renewal: RenewalRefused({ funding: shortfallOf(fundingOf(speechUsed, holdsFunded)) }) }
-pure def lawARenewalEndsWithinOneWindowOfIt(s: Session, now: Millis, speechUsed: Millis, holdsFunded: bool): bool =
-  canRenew(s, now, speechUsed, holdsFunded) implies renew(s, now, speechUsed, holdsFunded).expiresAt <= now + windowLength
-pure def lawAShortWindowIsNeverFunded(speechUsed: Millis): bool =
-  fundingOf(speechUsed, false) != Funded and fundingOf(realtimeSpeechPerDay - windowLength + 1, true) == ShortOf({ funding: Rl::AllowanceShort })
+pure def canRenew(s: Session, now: Millis, speechUsed: Millis, holdsFunded: bool, complimentaryCompute: bool): bool =
+  renewalDue(s, now) and fundingOf(speechUsed, holdsFunded, complimentaryCompute) == Funded
+pure def renew(s: Session, now: Millis, speechUsed: Millis, holdsFunded: bool, complimentaryCompute: bool): Session = { ...s, expiresAt: nextDeadline(s, now), windows: s.windows + 1 }
+pure def canRefuseRenewal(s: Session, now: Millis, speechUsed: Millis, holdsFunded: bool, complimentaryCompute: bool): bool =
+  renewalDue(s, now) and fundingOf(speechUsed, holdsFunded, complimentaryCompute) != Funded
+pure def refuseRenewal(s: Session, now: Millis, speechUsed: Millis, holdsFunded: bool, complimentaryCompute: bool): Session =
+  { ...s, renewal: RenewalRefused({ funding: shortfallOf(fundingOf(speechUsed, holdsFunded, complimentaryCompute)) }) }
+pure def lawARenewalEndsWithinOneWindowOfIt(s: Session, now: Millis, speechUsed: Millis, holdsFunded: bool, complimentaryCompute: bool): bool =
+  canRenew(s, now, speechUsed, holdsFunded, complimentaryCompute) implies renew(s, now, speechUsed, holdsFunded, complimentaryCompute).expiresAt <= now + windowLength
+pure def lawAShortWindowIsNeverFunded(speechUsed: Millis, complimentaryCompute: bool): bool =
+  fundingOf(speechUsed, false, complimentaryCompute) != Funded and
+  fundingOf(realtimeSpeechPerDay - windowLength + 1, true, false) == ShortOf({ funding: Rl::AllowanceShort })
 pure def alwaysWindowsFollowThePhase(s: Session): bool =
   s.windows >= 0 and s.windows <= maxWindows
   and ((s.phase == AwaitingConsent or s.phase == Consented or s.phase == Minted or s.phase == Starting) implies s.windows == 0)

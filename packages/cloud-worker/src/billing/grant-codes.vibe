@@ -1,4 +1,4 @@
-// spec/cloud/billing/grantCodes.md, "Story: Redeem a membership code once"; spec/cloud/billing/grantCodes.md, "Story: Stop a code or a grant"; spec/cloud/billing/grantCodes.md, "A sponsored inference offer is lifetime Pro for one account with a verified Gmail address and no open paid plan"
+// spec/cloud/billing/grantCodes.md, "Story: Redeem a membership code once"; spec/cloud/billing/grantCodes.md, "Story: Stop a code or a grant"; spec/cloud/billing/grantCodes.md, "A sponsored inference offer is lifetime Pro for one account with a verified Gmail address and no open paid plan"; spec/cloud/operator.md, "A complimentary offer can revoke only the grant it issued"
 import * as Codes from "../../gen/cloud__billing__grantCodes.effect.vibe"
 import { isLive } from "../../gen/cloud__billing__subscriptions.effect.vibe"
 import { mintBatchFits } from "../../gen/cloud__operator.effect.vibe"
@@ -184,8 +184,8 @@ effect function retireGrant(tx: Tx, key: string, grant: Codes.Grant, now: number
 export effect function revokeGrants(tx: Tx, selection: GrantSelection, reason: string) {
   const note = reason.trim()
   if (note === "") throw new InvalidGrantCodeRequest({ problem: "a revocation reason is required" })
-  const now = try Clock.currentTimeMillis
-  const direct = selection.kind === "grants" ? try tx.query("UPDATE personal_compute_grants SET revoked_at=$2, revoke_reason=$3 WHERE id=ANY($1::text[]) AND revoked_at IS NULL RETURNING id", [selection.grantIds, now, note]) : []
+  const direct = selection.kind === "grants" ? try tx.query(
+    "SELECT id, organization_id FROM personal_compute_grants WHERE id=ANY($1::text[]) AND revoked_at IS NULL", [selection.grantIds]) : []
   const selected = selection.kind === "grants" ? try selectedGrants(tx, selection.grantIds) : undefined
   const keys = selection.kind === "codes" ? try selectedKeys(tx, selection) : [...new Set(selected?.map((grant) => grant.codeKey) ?? [])].sort()
   const owners = new Set(selected?.map((grant) => grant.organizationId) ?? [])
@@ -195,8 +195,19 @@ export effect function revokeGrants(tx: Tx, selection: GrantSelection, reason: s
       for (const grant of state.grants.filter(Codes.isInForce)) owners.add(grant.organizationId)
     }
   }
-  for (const owner of [...owners].sort()) try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [owner])
-  let revoked = direct.length
+  for (const row of direct) {
+    const organizationId = toText(row.organization_id)
+    if (organizationId === undefined) throw new RowCorrupt({ table: "personal_compute_grants", key: "", cause: "revocation owner" })
+    owners.add(organizationId)
+  }
+  for (const owner of [...owners].sort()) try lockOrganization(tx, owner)
+  const now = try Clock.currentTimeMillis
+  let revoked = 0
+  for (const row of direct) {
+    const id = toText(row.id), organizationId = toText(row.organization_id)
+    if (id === undefined || organizationId === undefined) throw new RowCorrupt({ table: "personal_compute_grants", key: "", cause: "revocation identity" })
+    if (try revokePersonalCompute(tx, id, organizationId, note, now)) revoked += 1
+  }
   for (const key of keys) {
     const loaded = try loadRow(tx, codes, key)
     const live = loaded.state.grants.filter(Codes.isInForce)
@@ -348,31 +359,63 @@ export effect function eraseSponsoredRecipient(tx: Tx, rawEmail: string | undefi
 const verifiedEmailIdentity = "EXISTS (SELECT 1 FROM cloud_sign_in_identities i WHERE i.account_id=a.key AND (i.provider='google' OR (i.provider='email' AND i.provider_subject=a.email)))"
 const verifiedComputeOwner = `a.status='active' AND a.email IS NOT NULL AND ${verifiedEmailIdentity}`
 
-export effect function issueComplimentaryCompute(tx: Tx, userId: string, now: number, expectedEmail?: string) {
-  const account = (try tx.query(`SELECT a.organization_id FROM accounts a WHERE a.key=$1 AND ${verifiedComputeOwner} AND ($2::text IS NULL OR lower(a.email)=$2) FOR UPDATE OF a`, [userId,expectedEmail ?? null]))[0]
-  const organizationId = toText(account?.organization_id)
-  if (!organizationId) throw new InvalidGrantCodeRequest({ problem: "the account needs an active verified email identity" })
-  try tx.query(
-    "INSERT INTO personal_compute_grants (id, user_id, organization_id, granted_at) VALUES ($1,$2,$3,$4) ON CONFLICT (user_id) DO NOTHING",
-    [newId(), userId, organizationId, now])
-  const grant = (try tx.query(
-    "SELECT id, revoked_at FROM personal_compute_grants WHERE user_id=$1 AND organization_id=$2",
-    [userId, organizationId]))[0]
+type PersonalGrant =
+  | { readonly kind: "inserted" | "active"; readonly id: string }
+  | { readonly kind: "retired" }
+
+const grantAnswer = (grant: PersonalGrant) => grant.kind === "retired" ? "assignment retired" : grant.id
+
+effect function readPersonalCompute(tx: Tx, owner: RecipientAccount): PersonalGrant!{ readonly _tag: string } {
+  const grant = (try tx.query("SELECT id, revoked_at FROM personal_compute_grants WHERE user_id=$1 AND organization_id=$2", [owner.userId, owner.organizationId]))[0]
   const id = toText(grant?.id)
-  if (id === undefined) throw new RowCorrupt({ table: "personal_compute_grants", key: userId, cause: "account binding" })
-  return grant?.revoked_at === null ? id : "assignment retired"
+  if (id === undefined) throw new RowCorrupt({ table: "personal_compute_grants", key: owner.userId, cause: "account binding" })
+  return grant?.revoked_at === null ? { kind: "active", id } : { kind: "retired" }
 }
 
-effect function claimComplimentaryCompute(tx: Tx, intended: string, userId: string, now: number, email: string) {
+effect function insertPersonalCompute(tx: Tx, owner: RecipientAccount, now: number): PersonalGrant!{ readonly _tag: string } {
+  const id = newId()
+  const inserted = try tx.query(
+    "INSERT INTO personal_compute_grants (id, user_id, organization_id, granted_at) VALUES ($1,$2,$3,$4) ON CONFLICT (user_id) DO NOTHING RETURNING id",
+    [id, owner.userId, owner.organizationId, now])
+  return inserted.length === 1 ? { kind: "inserted", id } : try readPersonalCompute(tx, owner)
+}
+
+effect function lockVerifiedComputeOwner(tx: Tx, owner: RecipientAccount, email?: string) {
+  try lockOrganization(tx, owner.organizationId)
+  return (try tx.query(
+    `SELECT a.key FROM accounts a WHERE a.key=$1 AND a.organization_id=$2 AND ${verifiedComputeOwner}
+       AND ($3::text IS NULL OR lower(a.email)=$3) FOR UPDATE OF a`, [owner.userId, owner.organizationId, email ?? null])).length === 1
+}
+
+export effect function issueComplimentaryCompute(tx: Tx, userId: string, now: number) {
+  const organizationId = toText((try tx.query("SELECT organization_id FROM accounts WHERE key=$1", [userId]))[0]?.organization_id)
+  if (organizationId === undefined || !(try lockVerifiedComputeOwner(tx, { userId, organizationId })))
+    throw new InvalidGrantCodeRequest({ problem: "the account needs an active verified email identity" })
+  return grantAnswer(try insertPersonalCompute(tx, { userId, organizationId }, now))
+}
+
+effect function claimComplimentaryCompute(tx: Tx, intended: string, owner: RecipientAccount, now: number, email: string) {
+  const pending = try tx.query("SELECT 1 FROM complimentary_compute_assignments WHERE recipient_digest=$1 AND claimed_user IS NULL AND revoked_at IS NULL", [intended])
+  if (pending.length === 0 || !(try lockVerifiedComputeOwner(tx, owner, email))) return undefined
   const claimed = try tx.query(
-    `WITH owner AS MATERIALIZED (
-       SELECT a.key FROM accounts a JOIN complimentary_compute_assignments c ON c.recipient_digest=$1
-       WHERE a.key=$2 AND lower(a.email)=$3 AND ${verifiedComputeOwner} AND c.claimed_user IS NULL AND c.revoked_at IS NULL FOR UPDATE OF a
-     ) UPDATE complimentary_compute_assignments c SET claimed_user=owner.key FROM owner
-       WHERE c.recipient_digest=$1 AND c.claimed_user IS NULL AND c.revoked_at IS NULL RETURNING c.recipient_digest`,
-    [intended, userId, email])
-  if (!claimed.length) return undefined
-  return try issueComplimentaryCompute(tx, userId, now, email)
+    "UPDATE complimentary_compute_assignments SET claimed_user=$2 WHERE recipient_digest=$1 AND claimed_user IS NULL AND revoked_at IS NULL RETURNING recipient_digest",
+    [intended, owner.userId])
+  if (claimed.length === 0) return undefined
+  const grant = try insertPersonalCompute(tx, owner, now)
+  if (grant.kind === "inserted") try tx.query(
+    "UPDATE complimentary_compute_assignments SET claimed_grant_id=$2 WHERE recipient_digest=$1",
+    [intended, grant.id])
+  return grantAnswer(grant)
+}
+
+effect function revokePersonalCompute(tx: Tx, id: string, organizationId: string, reason: string, now: number) {
+  const retired = try tx.query(
+    "UPDATE personal_compute_grants SET revoked_at=$3, revoke_reason=$4 WHERE id=$1 AND organization_id=$2 AND granted_at <= $3 AND revoked_at IS NULL RETURNING id",
+    [id, organizationId, now, reason])
+  if (retired.length === 1) return true
+  const active = try tx.query("SELECT 1 FROM personal_compute_grants WHERE id=$1 AND organization_id=$2 AND revoked_at IS NULL", [id, organizationId])
+  if (active.length > 0) throw new InvalidGrantCodeRequest({ problem: "the store clock is earlier than the grant start" })
+  return false
 }
 
 effect function personalRecipient(raw: string) {
@@ -383,35 +426,54 @@ effect function personalRecipient(raw: string) {
 
 export effect function revokeComplimentaryOffer(tx: Tx, raw: string, reason: string, now: number) {
   const intended = try recipientDigest(try personalRecipient(raw))
-  const row = (try tx.query(
-    "UPDATE complimentary_compute_assignments SET revoked_at=$2, revoke_reason=$3 WHERE recipient_digest=$1 AND revoked_at IS NULL RETURNING claimed_user",
-    [intended, now, reason]))[0]
-  if (row?.claimed_user) try tx.query(
-    "UPDATE personal_compute_grants SET revoked_at=$2, revoke_reason=$3 WHERE user_id=$1 AND revoked_at IS NULL",
-    [row.claimed_user, now, reason])
-  return row ? "assignment revoked" : "no active assignment"
+  const [offer] = try tx.query(
+    `SELECT c.claimed_user, c.claimed_grant_id, g.organization_id FROM complimentary_compute_assignments c
+      LEFT JOIN personal_compute_grants g ON g.id=c.claimed_grant_id AND g.user_id=c.claimed_user
+      WHERE c.recipient_digest=$1 AND c.revoked_at IS NULL`, [intended])
+  if (offer === undefined) return "no active assignment"
+  const userId = toText(offer.claimed_user), grantId = toText(offer.claimed_grant_id), organizationId = toText(offer.organization_id)
+  if (grantId !== undefined) {
+    if (organizationId === undefined) throw new RowCorrupt({ table: "complimentary_compute_assignments", key: intended, cause: "grant binding" })
+    try lockOrganization(tx, organizationId)
+  }
+  const retired = try tx.query(
+    `UPDATE complimentary_compute_assignments SET revoked_at=$2, revoke_reason=$3 WHERE recipient_digest=$1 AND revoked_at IS NULL
+       AND claimed_user IS NOT DISTINCT FROM $4::text AND claimed_grant_id IS NOT DISTINCT FROM $5::text RETURNING recipient_digest`,
+    [intended, now, reason, userId ?? null, grantId ?? null])
+  if (retired.length === 0) {
+    const stillActive = try tx.query("SELECT 1 FROM complimentary_compute_assignments WHERE recipient_digest=$1 AND revoked_at IS NULL", [intended])
+    if (stillActive.length > 0) throw new GrantRevocationMoved()
+    return "no active assignment"
+  }
+  if (grantId !== undefined && organizationId !== undefined) try revokePersonalCompute(tx, grantId, organizationId, reason, now)
+  return "assignment revoked"
 }
 
 export effect function offerComplimentaryCompute(tx: Tx, raw: string, now: number) {
   const email = try personalRecipient(raw)
-  const verified = (try tx.query(`SELECT a.key FROM accounts a WHERE lower(a.email)=$1 AND ${verifiedComputeOwner} FOR UPDATE OF a`, [email]))[0]
-  const userId = toText(verified?.key)
+  const [verified] = try tx.query(`SELECT a.key, a.organization_id FROM accounts a WHERE lower(a.email)=$1 AND ${verifiedComputeOwner}`, [email])
+  const userId = toText(verified?.key), organizationId = toText(verified?.organization_id)
   const intended = try recipientDigest(email)
-  const applied = (try tx.query(
-    `INSERT INTO complimentary_compute_assignments (recipient_digest,created_at) VALUES ($1,$2)
-     ON CONFLICT (recipient_digest) DO UPDATE SET recipient_digest=EXCLUDED.recipient_digest RETURNING claimed_user,revoked_at`,
-    [intended, now]))[0]
+  const owner = userId !== undefined && organizationId !== undefined ? { userId, organizationId } : undefined
+  if (owner !== undefined && !(try lockVerifiedComputeOwner(tx, owner, email))) return "assignment retired"
+  try tx.query("INSERT INTO complimentary_compute_assignments (recipient_digest,created_at) VALUES ($1,$2) ON CONFLICT DO NOTHING", [intended, now])
+  const [applied] = try tx.query(
+    `SELECT c.claimed_user, c.revoked_at, g.id AS grant_id, g.revoked_at AS grant_revoked_at
+       FROM complimentary_compute_assignments c LEFT JOIN personal_compute_grants g ON g.user_id=c.claimed_user
+       WHERE c.recipient_digest=$1`, [intended])
   if (applied?.revoked_at !== null) return "assignment retired"
-  const bound = toText(applied.claimed_user)
-  if (bound) return try issueComplimentaryCompute(tx, bound, now)
-  if (userId) return try claimComplimentaryCompute(tx, intended, userId, now, email)
-  return undefined
+  if (toText(applied.claimed_user) !== undefined) {
+    const grantId = toText(applied.grant_id)
+    if (grantId === undefined) throw new RowCorrupt({ table: "complimentary_compute_assignments", key: intended, cause: "missing claimed account grant" })
+    return applied.grant_revoked_at === null ? grantId : "assignment retired"
+  }
+  return owner === undefined ? undefined : try claimComplimentaryCompute(tx, intended, owner, now, email)
 }
 
 export effect function activateSponsoredAssignments(tx: Tx, caller: RecipientAccount, now: number, options: { readonly processGrantCodes: boolean }) {
   const account = (try tx.query(`SELECT a.email, (${verifiedComputeOwner}) AS verified FROM accounts a WHERE a.key=$1 AND a.organization_id=$2 AND a.status='active'`, [caller.userId, caller.organizationId]))[0]
   const verified = toText(account?.email)?.trim().toLowerCase()
-  if (account?.verified === true && verified) try claimComplimentaryCompute(tx, try recipientDigest(verified), caller.userId, now, verified)
+  if (account?.verified === true && verified) try claimComplimentaryCompute(tx, try recipientDigest(verified), caller, now, verified)
   if (!options.processGrantCodes) return
   const email = gmailAddress(verified)
   if (email === undefined) return

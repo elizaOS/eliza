@@ -1,12 +1,12 @@
 // spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"
 import { Deployment } from "@elizaos/cloud"
 import { decisionFundingOf } from "../../gen/cloud.effect.vibe"
-import { inferenceLaneOf, laneOf, personalFunding } from "../../gen/cloud__billing__entitlements.effect.vibe"
-import { cacheMaxAgeMs, cacheCourse } from "../../gen/cloud__identity__requestAuth.effect.vibe"
+import { accountServiceLane } from "../../gen/cloud__billing__entitlements.effect.vibe"
+import { cacheMaxAgeMs, cacheCourse, cachedCredentialLive } from "../../gen/cloud__identity__requestAuth.effect.vibe"
 import { utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
 import { activateSponsoredAssignments } from "../billing/grant-codes.vibe"
 import { isPaid, planRpm, type RateClass } from "../billing/plans.vibe"
-import { hasComplimentaryCompute, readPolicy } from "../billing/policy.vibe"
+import { hasAccountCompute, readPolicy } from "../billing/policy.vibe"
 import { Refused, refused, type Refusal } from "../http/refusal.vibe"
 import { authenticateCredential, deviceKeyPerMinute, inferenceCredential, type InferenceCredential } from "../http/request-auth.vibe"
 import { minute, windowEndOf } from "../shared/rate-limit.vibe"
@@ -27,18 +27,30 @@ const price = Schema.Struct({ modelId: Schema.NonEmptyString, inputPer1K: nonneg
 const clef = Schema.Union([Schema.Struct({ tag: Schema.Literals(["BaseDecisionFunding", "FundedDecisionFunding"]) }), Schema.Struct({ tag: Schema.Literal("SubscribedDecisionFunding"), rpm: nonnegative })])
 const grantSchema = Schema.Struct({
   caller, prices: Schema.Array(price), planKey: Schema.Literals(["Free", "PlusMonthly", "ProMonthly"]),
-  inference: Schema.Literals(["SponsoredInference", "AllowanceThenCredits", "CreditsOnly"]), speech: Schema.Literals(["SponsoredInference", "AllowanceThenCredits", "CreditsOnly"]), complimentaryCompute: Schema.optionalKey(Schema.Boolean),
+  inference: Schema.Literals(["SponsoredInference", "AllowanceThenCredits", "CreditsOnly"]), speech: Schema.Literals(["SponsoredSpeech", "AllowanceThenCredits", "CreditsOnly"]),
   expiresAt: nonnegative,
+  complimentaryCompute: Schema.optionalKey(Schema.Literal(true)),
   fundingLeaseId: Schema.optionalKey(Schema.NonEmptyString),
   speechDayOwnerId: Schema.optionalKey(Schema.NonEmptyString),
   deviceClientId: Schema.NullOr(Schema.NonEmptyString), clefFunding: clef, speechUsageDay: nonnegative,
 })
 export type InferenceGrant = typeof grantSchema.Type
-export type InferenceDecision = { readonly kind: "allowed"; readonly grant: InferenceGrant } | { readonly kind: "denied"; readonly refusal: Refusal }
+export type ObservedInferenceGrant = InferenceGrant & { readonly checkedAt: number }
+type InferenceDenial = { readonly kind: "denied"; readonly refusal: Refusal }
+export type InferenceDecision = { readonly kind: "allowed"; readonly grant: InferenceGrant } | InferenceDenial
+export type ObservedInferenceDecision = { readonly kind: "allowed"; readonly grant: ObservedInferenceGrant } | InferenceDenial
 
 const denial = (refusal: Refusal) => ({ kind: "denied", refusal } as const)
 const unknownCredential = () => denial(refused("AuthenticationRequired", "CredentialUnknown").refusal)
 const warming = (now: number) => denial(refused("ServiceUnavailable", "NoReason", now + 1000).refusal)
+
+export function cachedGrantRefusal(grant: ObservedInferenceGrant, now: number): Refused | undefined {
+  const caller = grant.caller
+  if (!cachedCredentialLive(Math.min(grant.expiresAt, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt), now)) {
+    return refused("AuthenticationRequired", "CredentialExpired")
+  }
+  return cacheCourse(true, grant.checkedAt, now) === "WaitForRefresh" ? refused("ServiceUnavailable", "NoReason", now + 1000) : undefined
+}
 
 export effect function loadInferenceGrantFor(credential: InferenceCredential) {
   const result = authenticateCredential(credential, "ServiceAccess", false) catch effect (failure) => {
@@ -54,7 +66,7 @@ export effect function loadInferenceGrantFor(credential: InferenceCredential) {
   const grant = try store.transaction(effect (tx) => {
     try activateSponsoredAssignments(tx, signed, now, { processGrantCodes: deployment.settings.capabilities.includes("billing") })
     const policy = try readPolicy(tx, signed.organizationId, now)
-    const complimentaryCompute = try hasComplimentaryCompute(tx, signed.userId, signed.organizationId)
+    const complimentary = try hasAccountCompute(tx, signed, now)
     const day = utcDayStart(now)
     const counters = (try tx.query(
       `SELECT
@@ -65,9 +77,8 @@ export effect function loadInferenceGrantFor(credential: InferenceCredential) {
     const subscribedRpm = policy.source === "FromSubscription" && isPaid(policy.planKey) ? planRpm(policy.planKey, "StandardRequests") : 0
     return {
       caller: signed, prices: try readPriceRows(tx), planKey: policy.planKey,
-      complimentaryCompute,
-      inference: personalFunding(complimentaryCompute, "MeteredInference", inferenceLaneOf(policy)),
-      speech: personalFunding(complimentaryCompute, "MeteredSpeech", laneOf(policy)),
+      inference: accountServiceLane(policy, "MeteredInference", complimentary), speech: accountServiceLane(policy, "MeteredSpeech", complimentary),
+      ...(complimentary ? { complimentaryCompute: true } : {}),
       expiresAt: signed.kind === "deviceKey" ? signed.expiresAt : signed.accessExpiresAt,
       deviceClientId: toText(counters?.client) || null, clefFunding: decisionFundingOf(subscribedRpm, toInt(counters?.added)), speechUsageDay: day,
     }
@@ -119,7 +130,7 @@ if ok and type(entry) == "table" and entry.digest == ARGV[8] and type(entry.chec
       and type(grant.caller.organizationId) == "string" and type(grant.expiresAt) == "number" and grant.expiresAt > now then
     local limits = cjson.decode(ARGV[6])
     local cap = limits[grant.planKey]
-    if grant.complimentaryCompute ~= true and cap and limited(ARGV[7] .. grant.caller.organizationId, cap) then return -1 end
+    if (ARGV[11] ~= 'compute' or grant.complimentaryCompute ~= true) and cap and limited(ARGV[7] .. grant.caller.organizationId, cap) then return -1 end
   end
 end
 return raw
@@ -145,6 +156,7 @@ const releaseLease = 'redis.call("ZREM", KEYS[2], ARGV[1]); if redis.call("GET",
 
 export interface InferenceRate {
   readonly rateClass?: RateClass
+  readonly complimentaryComputeRoute?: boolean
   readonly ingress?: { readonly subject: string; readonly limit: number }
 }
 
@@ -198,7 +210,7 @@ async function refreshGrant(input: ReadGrant, key: string, digest: string): Prom
 const planLimits = (rate: RateClass) => JSON.stringify({ Free: planRpm("Free", rate), PlusMonthly: planRpm("PlusMonthly", rate), ProMonthly: planRpm("ProMonthly", rate) })
 const rates = { StandardRequests: planLimits("StandardRequests"), CompletionsRequests: planLimits("CompletionsRequests") }
 
-export async function readInferenceGrant(input: ReadGrant): Promise<InferenceDecision> {
+export async function readInferenceGrant(input: ReadGrant): Promise<ObservedInferenceDecision> {
   const credential = input.credential ?? inferenceCredential(input.authorization)
   const ingress = input.rate?.ingress
   if (credential === undefined && ingress === undefined) return unknownCredential()
@@ -213,7 +225,7 @@ export async function readInferenceGrant(input: ReadGrant): Promise<InferenceDec
       await input.cache.command(["EVAL", readGrantAndCountRates, 3, key,
         prefix + "ingress:" + (ingress ? tokenDigest(ingress.subject) : ""), prefix + "key:" + digest,
         end - input.now, ingress?.limit ?? 0, credential?.kind === "deviceKey" || credential?.kind === "lease" ? deviceKeyPerMinute : 0,
-        rate ?? "", input.now, rate === undefined ? "{}" : rates[rate], prefix + "plan:" + rate + ":", digest, cacheMaxAgeMs, credential?.kind ?? ""])
+        rate ?? "", input.now, rate === undefined ? "{}" : rates[rate], prefix + "plan:" + rate + ":", digest, cacheMaxAgeMs, credential?.kind ?? "", input.rate.complimentaryComputeRoute ? "compute" : "ordinary"])
   } catch { return warming(input.now) }
   if (raw === -1) return denial(limitedUntil(end))
   if (credential === undefined) return unknownCredential()
@@ -227,9 +239,8 @@ export async function readInferenceGrant(input: ReadGrant): Promise<InferenceDec
   }
   if (entry === undefined || course === "WaitForRefresh") return warming(input.now)
   const decision = entry.decision
-  if (decision.kind === "allowed") {
-    const caller = decision.grant.caller
-    if (input.now >= Math.min(decision.grant.expiresAt, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt)) return denial(refused("AuthenticationRequired", "CredentialExpired").refusal)
-  }
-  return decision
+  if (decision.kind === "denied") return decision
+  const grant = { ...decision.grant, checkedAt: entry.checkedAt }
+  const refusedGrant = cachedGrantRefusal(grant, input.now)
+  return refusedGrant === undefined ? { kind: "allowed", grant } : denial(refusedGrant.refusal)
 }
