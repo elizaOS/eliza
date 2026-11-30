@@ -588,8 +588,9 @@ effect function settleAll(shell: Shell, ports: RelayPorts, sessionId: string) {
   if (settling !== undefined) try Deferred.await(settling)
   for (const window of shell.windows) {
     if (window.settled) continue
-    const sttFinal = window.number < shell.current || (shell.graceful && !window.sttUncertain && (stt?.lastAudioWindow !== window || drained))
-    const usage: WindowUsage = { pcmBytes: window.pcmBytes, ttsChars: window.ttsChars, sttFinal, ttsFinal, dispatched: window.dispatched, started: window.started }
+    const ended = window.number < shell.current
+    const sttFinal = ended || (shell.graceful && !window.sttUncertain && (stt?.lastAudioWindow !== window || drained))
+    const usage: WindowUsage = { pcmBytes: window.pcmBytes, ttsChars: window.ttsChars, sttFinal, ttsFinal: ended || ttsFinal, dispatched: window.dispatched, started: window.started }
     ports.session.settleWindow(sessionId, window.number, usage) catch effect (failure) => {
       try annotateLogs(logError("a speech window could not be settled"), { sessionId, window: window.number, failure: failure._tag })
     }

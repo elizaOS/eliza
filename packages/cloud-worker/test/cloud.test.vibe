@@ -1947,7 +1947,20 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     try promise(() => socket.until((received) => received.kind === "text" && received.frame.t === "complete"))
     try TestClock.adjust(Duration.seconds(40))
     const extendedAgain = try promise(() => socket.next())
-    for (const step of [10, 40, 10]) {
+    try sql(cloud, "CREATE SEQUENCE blocked_window_settlement", [])
+    try sql(cloud, "ALTER TABLE usage_records ADD CONSTRAINT block_window_settlement CHECK (nextval('blocked_window_settlement') < 1) NOT VALID", [])
+    try TestClock.adjust(Duration.seconds(10))
+    const earlierSettlementFailed = effect {
+      for (;;) {
+        const [attempt] = try sql(cloud, "SELECT is_called FROM blocked_window_settlement", [])
+        if (attempt?.is_called === true) return
+        try sleep(Duration.millis(20))
+      }
+    }
+    try TestClock.withLive(timeout(earlierSettlementFailed, "5 seconds"))
+    try sql(cloud, "ALTER TABLE usage_records DROP CONSTRAINT block_window_settlement", [])
+    try sql(cloud, "DROP SEQUENCE blocked_window_settlement", [])
+    for (const step of [40, 10]) {
       try TestClock.withLive(sleep(Duration.millis(200)))
       try TestClock.adjust(Duration.seconds(step))
     }
