@@ -14,7 +14,7 @@ import { loadRow, machineRows, stepRow, type RowConflict, type RowCorrupt } from
 import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
 import { inspectKey } from "../native-clients/grants.vibe"
 
-import { cachedProviderInputAllowed, observeProviderCredential, type ProviderObservation } from "../../gen/cloud__identity__requestAuth.ts"
+import { cachedProviderInputAllowed, observeProviderCredential, type ProviderObservation } from "../../gen/cloud__identity__requestAuth.effect.vibe"
 import { cachedGrantExpiry, cachedGrantRefusal, inferenceCredential } from "./inference-admission.vibe"
 import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainKey, type InferenceCache } from "./inference-cache.vibe"
 import { dispatchCachedSpeechWindow, finishInference, reserveCachedSpeechWindow, type CachedInference } from "./inference-metering.vibe"
