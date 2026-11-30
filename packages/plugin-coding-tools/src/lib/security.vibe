@@ -302,6 +302,18 @@ export function splitShellArgs(raw: string): string[] | null {
       escaped = true
       continue
     }
+    if (!inSingle && !inDouble && ch === "$") {
+      if (raw.startsWith("${IFS}", i)) {
+        pushToken()
+        i += 5
+        continue
+      }
+      if (raw.startsWith("$IFS", i) && !/[A-Za-z0-9_]/.test(raw[i + 4] ?? "")) {
+        pushToken()
+        i += 3
+        continue
+      }
+    }
     if (inSingle) {
       if (ch === "'") inSingle = false
       else buf += ch
@@ -370,10 +382,30 @@ function normalizeShortFlag(head: string, letter: string): string {
   return head === "rm" && letter === "R" ? "r" : letter
 }
 
+function resolvePathText(value: string): string {
+  const absolute = value.startsWith("/")
+  const stack: string[] = []
+  for (const segment of value.split("/")) {
+    if (segment === "" || segment === ".") continue
+    if (segment === "..") {
+      if (stack.length > 0 && stack[stack.length - 1] !== "..") stack.pop()
+      else if (!absolute) stack.push("..")
+      continue
+    }
+    stack.push(segment)
+  }
+  const joined = stack.join("/")
+  const resolved = absolute ? `/${joined}` : joined === "" ? "." : joined
+  return value.endsWith("/") && resolved !== "/" && !resolved.endsWith("/") ? `${resolved}/` : resolved
+}
+
 function normalizePositional(arg: string): string {
   const lower = arg.toLowerCase()
+  if (lower === "") return lower
   if (/^\/+(?:\.|\*)?\/*$/.test(lower)) return "/"
-  return lower.replace(/\/{2,}/g, "/")
+  const eq = lower.indexOf("=")
+  const resolved = eq === -1 ? resolvePathText(lower) : `${lower.slice(0, eq + 1)}${resolvePathText(lower.slice(eq + 1))}`
+  return /^0[0-7]+$/.test(resolved) ? resolved.replace(/^0+(?=\d)/, "") : resolved
 }
 
 function compileForbiddenRule(pattern: string): ForbiddenRule | undefined {
@@ -799,7 +831,7 @@ function classifyTokens(raw: readonly string[], segment: string, dialect: ShellD
   if (!unwrapped.ok) return { destructive: true, reason: unwrapped.reason, targets: [] }
   const tokens = unwrapped.tokens
   if (tokens.length === 0) return { destructive: false, targets: [] }
-  if (tokens[0].startsWith("$")) return { destructive: true, reason: "command name from an expansion requires confirmation", targets: [] }
+  if (tokens[0].includes("$")) return { destructive: true, reason: "command name from an expansion requires confirmation", targets: [] }
   const head = commandBaseName(tokens[0])
   const args = tokens.slice(1)
   if (DESTRUCTIVE_BINS.has(head) || head.startsWith("mkfs.")) {

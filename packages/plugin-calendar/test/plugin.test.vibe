@@ -507,7 +507,7 @@ it.effect(`Answer an invitation only as its invitee (spec/calendar/actions.md, "
   assert.deepStrictEqual([organizer.status, at(organizer.body, "code")], [403, "CALENDAR_NOT_INVITEE"])
 })
 
-it.effect(`Change my calendar only as I asked and know it happened, from the owner's client (spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/actions.md, "Declining an invitation never deletes the event")`, effect () => {
+it.effect(`Change my calendar only as I asked and know it happened, from the owner's client (spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/actions.md, "Declining an invitation never deletes the event"; spec/calendar/seriesScope.md, "Story: Change one occurrence without changing its siblings")`, effect () => {
   const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
   const routes = calendarRoutes(async () => host)
   const call = (method: string, path: string, input: Partial<CalendarRouteInput> = {}) => {
@@ -533,6 +533,21 @@ it.effect(`Change my calendar only as I asked and know it happened, from the own
   const gone = try call("DELETE", path, { parameters, query: new Map([["expectedProviderVersion", next], ["idempotencyKey", "key-3"], ["cancellationMode", "remove_private_copy"]]) })
   assert.deepStrictEqual([gone.status, at(gone.body, "deleted"), at(gone.body, "receipt", "providerVersion")], [200, true, `deleted:${next}`])
   assert.strictEqual(at((try call("GET", "/api/lifeops/calendar/feed", { query: window })).body, "events", "length"), 0)
+
+  const daily = try call("POST", "/api/lifeops/calendar/events", { body: { title: "On call", startAt: "2030-03-04T17:00:00Z", endAt: "2030-03-06T05:00:00Z",
+    timeZone: "UTC", recurrence: { rule: "daily" }, idempotencyKey: "overlap-create" } })
+  assert.strictEqual(daily.status, 200)
+  const overlapWindow = new Map([["timeMin", "2030-03-04T17:00:00.000Z"], ["timeMax", "2030-03-07T17:00:00.000Z"]])
+  const overlapFeed = effect () => (try call("GET", "/api/lifeops/calendar/feed", { query: overlapWindow })).body
+  const listed = try overlapFeed()
+  const starts = ["2030-03-04T17:00:00.000Z", "2030-03-05T17:00:00.000Z", "2030-03-06T17:00:00.000Z"]
+  assert.deepStrictEqual((at(listed, "events") as CalendarEvent[]).map((event) => event.startAt), starts)
+  const secondId = String(at(listed, "events", "1", "id"))
+  const updated = try call("PATCH", path, { parameters: new Map([["eventId", secondId]]), body: { title: "On call, second shift", recurrenceScope: "instance",
+    expectedProviderVersion: String(at(listed, "events", "1", "metadata", "etag")), idempotencyKey: "overlap-update" } })
+  assert.deepStrictEqual([updated.status, at(updated.body, "code"), at(updated.body, "event", "id")], [200, undefined, secondId])
+  assert.deepStrictEqual((at(try overlapFeed(), "events") as CalendarEvent[]).map((event) => [event.startAt, event.title]),
+    [[starts[0], "On call"], [starts[1], "On call, second shift"], [starts[2], "On call"]])
 })
 
 it.effect(`Create a repeating event through the reviewed create (spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it"; spec/calendar/actions.md, "A write goes to the active account's writable calendar, at once only for the resident calendar"; spec/calendar/seriesScope.md, "A chat change to a repeating event asks which occurrences unless the request says"; spec/calendar/actions.md, "A change finds its one event from a year back to five years ahead, and never calls an unread calendar empty"; spec/calendar/actions.md, "A resident delete runs at once only for the one event the owner named, and otherwise asks in chat")`, effect () => {
@@ -773,11 +788,13 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   const thursday = try said("slot-18", "Move Thursday's standup to 3pm, just this one", { ...standup, startAt: "2030-03-07T15:00", endAt: "2030-03-07T15:15", recurrenceScope: "instance", statedClock: "start" })
   const anyDay = try said("slot-19", "Move just this one standup to 4pm", { ...standup, startAt: "2030-03-04T16:00", endAt: "2030-03-04T16:15", recurrenceScope: "instance", statedClock: "start" })
   const anyScope = try said("slot-20", "Rename standup to Sync", { ...standup, title: "Sync" })
+  const weekOn = try said("slot-20a", "Rename the standup a week from Wednesday to Retro, just this one", { ...standup, title: "Retro", recurrenceScope: "instance" })
+  const awayFor = try said("slot-20b", "Rename the standup on my first day out for a week from Wednesday to Away, just this one", { ...standup, title: "Away", recurrenceScope: "instance" })
   const saturday = try said("slot-21", "Cancel Saturday's standup", { subaction: "delete_event", query: "standup" })
   const tomorrow = try said("slot-22", "Move Dentist tomorrow at 10am", { subaction: "update_event", query: "dentist", startAt: "2030-03-02T10:00", endAt: "2030-03-02T11:00", statedClock: "start" })
   const absent = try run("slot-23", { subaction: "update_event", query: "plumber", title: "Plumber, moved" })
-  assert.deepStrictEqual([span(thursday), at(anyDay.data, "candidates", "length"), at(anyScope.data, "missing"), at(anyScope.data, "startAt"), saturday.success, at(saturday.data, "candidates", "length"), span(tomorrow), at(absent.data, "code")],
-    [["2030-03-07T23:00:00.000Z", "2030-03-07T23:15:00.000Z"], 5, ["recurrenceScope"], "2030-03-04T16:00:00.000Z", false, 5, ["2030-03-02T18:00:00.000Z", "2030-03-02T19:00:00.000Z"], "CALENDAR_TARGET_NOT_FOUND"])
+  assert.deepStrictEqual([span(thursday), at(anyDay.data, "candidates", "length"), at(anyScope.data, "missing"), at(anyScope.data, "startAt"), span(weekOn), span(awayFor), saturday.success, at(saturday.data, "candidates", "length"), span(tomorrow), at(absent.data, "code")],
+    [["2030-03-07T23:00:00.000Z", "2030-03-07T23:15:00.000Z"], 5, ["recurrenceScope"], "2030-03-04T16:00:00.000Z", ["2030-03-13T15:00:00.000Z", "2030-03-13T15:15:00.000Z"], ["2030-03-06T16:00:00.000Z", "2030-03-06T16:15:00.000Z"], false, 5, ["2030-03-02T18:00:00.000Z", "2030-03-02T19:00:00.000Z"], "CALENDAR_TARGET_NOT_FOUND"])
 
   const google = googleCalendar()
   google.health.widestDays = 200

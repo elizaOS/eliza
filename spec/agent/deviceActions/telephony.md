@@ -33,7 +33,8 @@ A dial form drops the trunk `(0)` after `+44`, `+49` and `+41`, keeps it as a
 `0` after `+39`, `+378` and `+225`, and accepts a one-digit first group after a
 country code (`+33 1 23 45 67 89`). A run of digits is read as one number only
 when its separators are those of one number; two numbers, a range, a date or
-an address never are.
+an address never are. A dial form holds at most 15 digits after an
+international call prefix (`011` or `00`); the prefix itself is not counted.
 
 `phone_keypad` opens the Phone keypad, empty or with a number filled in; it
 never dials, and only the owner's Call tap there places a call.
@@ -93,7 +94,8 @@ the text, no number inside it can be the recipient. When the owner's number
 reached the model only as a contact reference, digits the model wrote for it
 are invented: the model is told which reference to copy. When the owner wrote
 the proposed number's digits but not as one number ("415-555 0100 0199",
-"415/555/0100"), the owner is asked to type it again with digits only.
+"415/555/0100"), or wrote a run of digits longer than a dial form holds,
+the owner is asked to type it again with digits only.
 
 ```quint
 type NumberMatch = NoOwnerNumber | WrittenOwnerNumber | SpokenOwnerNumber | SeveralOwnerNumbers
@@ -304,7 +306,10 @@ A number saved under a contact's name becomes the recipient of every later
 "call" and "text" of that name, so the numbers a `contact_create` writes, and
 those a `contact_update` sets, adds or removes, are grounded like a call's
 when the message writes or speaks any number: each is one the owner wrote or
-spoke in this message, in the owner's dial form, once. Likewise, when the
+spoke in this message, in the owner's dial form, once. A run of
+digits longer than a dial form holds still counts as the message
+writing a number, so a change naming another number is refused like a
+call's, and the long run itself is never saved. Likewise, when the
 message writes any email address, each address a change writes, adds or
 removes is one the owner wrote, case aside. A message that writes or speaks
 no number, or writes no email address, has nothing to ground that value in:
