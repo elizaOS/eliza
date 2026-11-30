@@ -89,10 +89,11 @@ export function installBrowserProtection({
           chrome.runtime.id,
           { warningPage, neverBlock: excluded },
         );
+        const dates = sources.map((source) => source.publishedAt).filter(Number.isFinite);
         await chrome.storage.local.set({
           protection: {
             updatedAt: Date.now(),
-            publishedAt: Math.min(...sources.map((s) => s.publishedAt)),
+            publishedAt: dates.length ? Math.min(...dates) : null,
             ruleCount,
             neverBlock: excluded,
             status: "current",

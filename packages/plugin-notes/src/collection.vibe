@@ -209,7 +209,7 @@ function occurrences(text: string, part: string): number {
 }
 
 export effect function applyPatch(existing: StickyNote, patch: UpdateRequest, updatedAt: string): StickyNote!NotesRefused {
-  const updated: StickyNote = { ...existing, updatedAt }
+  const updated: StickyNote = { ...existing, updatedAt, ...(patch.color === undefined ? {} : { color: patch.color }) }
   const { textEdit, authoredEdit } = editsOf(existing, patch)
   if (authoredEdit !== undefined && textEdit === undefined) {
     const format = editAuthoredNoteFormat(existing.format, authoredEdit) catch effect (error) => {
@@ -240,12 +240,11 @@ export effect function applyPatch(existing: StickyNote, patch: UpdateRequest, up
   return try checked({
     ...updated, title: parts.title, body: parts.body,
     ...(format === undefined ? {} : { format }),
-    ...(patch.color === undefined ? {} : { color: patch.color }),
   })
 }
 
 function needsRevision(patch: UpdateRequest): boolean {
-  return patch.textEdit === undefined || patch.textEdit.action === "append"
+  return patch.textEdit === undefined || patch.textEdit.action === "append" || patch.color !== undefined
 }
 
 function emptyPatch(patch: UpdateRequest): boolean {

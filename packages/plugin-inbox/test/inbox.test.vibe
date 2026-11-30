@@ -71,6 +71,8 @@ function fakeCloud() {
       ["p2", { messages: [card("m4")], next: "p1", history: "42" }],
     ]),
     operations: new Map<string, Operation>(),
+    attachmentMaxBytes: 8_388_608,
+    forwardedReview: [] as readonly unknown[],
     dispatches: 0,
     loseDispatchReply: false,
     refuse: undefined as { readonly status: number; readonly error: string } | undefined,
@@ -104,8 +106,16 @@ function fakeCloud() {
     const earlier = state.operations.get(requestId)
     if (earlier !== undefined) return answer(requestId, earlier, earlier.review)
     const kind = String(proposal.kind)
+    const attachments = []
+    const files = Array.isArray(proposal.attachments) ? proposal.attachments : []
+    for (const file of files) {
+      const { name, mimeType, size, sha256 } = reviewOpaqueAttachment(file) catch effect () => {
+        throw new MailProtocolFailed({ code: "http", status: 400, reason: "invalid_request" })
+      }
+      attachments.push({ name, mimeType, size, sha256 })
+    }
     const review = kind === "send" || kind.startsWith("draft-") && kind !== "draft-delete"
-      ? { from: "ana@example.com", to: proposal.to ?? [], cc: proposal.cc ?? [], bcc: proposal.bcc ?? [], subject: proposal.subject, bodyText: proposal.bodyText, attachments: [], forwardedAttachments: [] }
+      ? { from: "ana@example.com", to: proposal.to ?? [], cc: proposal.cc ?? [], bcc: proposal.bcc ?? [], subject: proposal.subject, bodyText: proposal.bodyText, attachments, forwardedAttachments: state.forwardedReview }
       : { kind, messageId: proposal.messageId, expectedHistoryId: proposal.expectedHistoryId, from: "ana@example.com" }
     const operation: Operation = { kind, digest: try sha256Hex(JSON.stringify({ requestId, review })), state: "prepared", proposal, review, result: null }
     state.operations.set(requestId, operation)
@@ -161,7 +171,7 @@ function fakeCloud() {
         return { message: wireCard(card(id)), bodyText: `Body of ${id}, see https://example.com/a).`, bodyHtml: null, bodyHtmlStatus: "none", attachments: [], authenticationResults: null }
       }
       if (at === "/gmail/inbox-v1/capabilities") {
-        return { version: 1, from: "ana@example.com", kinds: kindsOf(connection(url.searchParams.get("grantId") ?? "")?.capabilities ?? []), attachmentPolicy: { mimeTypes: ["application/pdf"], maxBytes: 8388608 } }
+        return { version: 1, from: "ana@example.com", kinds: kindsOf(connection(url.searchParams.get("grantId") ?? "")?.capabilities ?? []), attachmentPolicy: { mimeTypes: ["application/pdf"], maxBytes: state.attachmentMaxBytes } }
       }
       if (at === "/gmail/inbox-v1/draft") {
         const draftId = url.searchParams.get("draftId") ?? ""
@@ -182,9 +192,7 @@ function fakeCloud() {
       }
       throw new MailProtocolFailed({ code: "http", status: 404, reason: "not_found" })
     },
-    reviewAttachment: effect (file) => {
-      return { name: file.name, mimeType: file.mimeType, size: 3, sha256: try sha256Hex(file.dataBase64) }
-    },
+    reviewAttachment: reviewOpaqueAttachment,
   }
   return { state, transport, client: managedGmailClient(transport) }
 }
@@ -568,4 +576,48 @@ it.effect(`Read managed mail through the device's broker when the host names one
   assert.strictEqual(try failureOf(200, "not json"), "unavailable")
   assert.strictEqual(try failureOf(200, JSON.stringify({ padding: "x".repeat(8_388_608) })), "unavailable")
   assert.isFalse(fake.sent.some((sent) => sent.url.includes(bearer)), "the bearer never travels in a URL")
+})
+
+it.effect(`Review and send a forward only when its local and original attachments fit (${story.outgoing})`, effect () => {
+  const localFile = { name: "Report.pdf", mimeType: "application/pdf", dataBase64: "QUJD" }
+  const local = Array.from({ length: 5 }, (_, index) => ({ ...localFile, name: `local${index}.pdf` }))
+  const original = { partId: "p1", name: "original.pdf", mimeType: "application/pdf", size: 3, sha256: "a".repeat(64) }
+  const originals = Array.from({ length: 5 }, (_, index) => ({ ...original, partId: `p${index}`, name: `original${index}.pdf` }))
+  const attempts = [
+    { files: [...local, localFile], partIds: originals.map((part) => part.partId), review: originals, bytes: 64, expected: "TooManyFiles", cloudPrepares: 0 },
+    { files: [localFile], partIds: [original.partId], review: [original], bytes: 5, expected: "review-mismatch", cloudPrepares: 1 },
+    { files: [localFile], partIds: [original.partId], review: [{ ...original, name: "report.pdf" }], bytes: 64, expected: "review-mismatch", cloudPrepares: 1 },
+    { files: [localFile], partIds: [original.partId], review: [{ ...original, size: -1 }], bytes: 64, expected: "review-mismatch", cloudPrepares: 1 },
+    { files: [localFile], partIds: [original.partId], review: [{ ...original, size: 1.5 }], bytes: 64, expected: "review-mismatch", cloudPrepares: 1 },
+    { files: [localFile], partIds: [original.partId], review: [{ ...original, name: " " }], bytes: 64, expected: "review-mismatch", cloudPrepares: 1 },
+    { files: [localFile], partIds: [original.partId], review: [null], bytes: 64, expected: "review-mismatch", cloudPrepares: 1 },
+    { files: local, partIds: originals.map((part) => part.partId), review: originals, bytes: 30, expected: "review", cloudPrepares: 1 },
+  ]
+  for (const attempt of attempts) {
+    const cloud = fakeCloud()
+    const connector = cloud.state.connections[0]
+    if (connector !== undefined) connector.capabilities = [...modify]
+    cloud.state.attachmentMaxBytes = attempt.bytes
+    cloud.state.forwardedReview = attempt.review
+    const caps = try cloud.client.gmailInboxCapabilities("grant-a")
+    const outgoing = try inboxOperation({ owner: "ana", grantId: "grant-a", active: () => true,
+      capabilities: () => caps, store: memoryStore(), client: cloud.client, reviewAttachment: cloud.transport.reviewAttachment })
+    const proposal = {
+      kind: "send", mode: "forward", to: ["bo@example.com"], subject: "Fwd: Report", bodyText: "See attached", attachments: attempt.files,
+      forwardAttachments: { messageId: "m1", historyId: "41", partIds: attempt.partIds },
+    }
+    const draftId = "forward-draft"
+    const prepared = try Effect.match(outgoing.prepare(proposal, { draftId }), {
+      onFailure: (failure) => failure._tag === "OperationRefused" ? failure.reason :
+        failure._tag === "OutgoingAttachmentsRefused" ? failure.check : failure._tag,
+      onSuccess: (saved) => saved?.phase,
+    })
+    const sent = try Effect.match(outgoing.confirm({ draftId, proposal }), {
+      onFailure: () => false,
+      onSuccess: (saved) => saved?.receipt?.state === "succeeded",
+    })
+    const prepares = cloud.state.paths.filter((route) => route.endsWith("/gmail/inbox-v1/operations")).length
+    assert.deepEqual({ prepared, prepares, dispatches: cloud.state.dispatches, sent },
+      { prepared: attempt.expected, prepares: attempt.cloudPrepares, dispatches: attempt.expected === "review" ? 1 : 0, sent: attempt.expected === "review" })
+  }
 })

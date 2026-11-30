@@ -864,8 +864,8 @@ async function watch(root: string) {
       pending.clear();
       const started = Date.now();
       console.log(`\n--- ${new Date().toLocaleTimeString()} ---`);
-      attach(); // a package that came to own part of the spec tree is watched from the next run
       try {
+        refreshWatches();
         const checked = await check(root, false, (r) => console.log(show(r)));
         wrote = checked.wrote;
         console.log(`\nnext: ${checked.next}\n(${((Date.now() - started) / 1000).toFixed(1)}s; watching what the check reads, here and in the packages the spec names; Ctrl-C to stop)`);
@@ -884,39 +884,58 @@ async function watch(root: string) {
     timer = setTimeout(once, 200);
   };
   // Watch each package's directories when they exist, the workspace packages they depend on whole, and the package itself for its files and for creation, replacement and atomic saves.
-  const watched = new Map<string, { watcher: fs.FSWatcher; ino: number }>();
+  type WatchMode = "container" | "directory" | "tree";
+  const watched = new Map<string, { watcher: fs.FSWatcher; ino: number; mode: WatchMode }>();
   const inode = (dir: string) => { try { return fs.statSync(path.join(root, dir)).ino; } catch { return undefined; } };
   const read = (dir: string) => { try { return fs.readdirSync(path.join(root, dir || "."), { withFileTypes: true }); } catch { return []; } };
   const containers = ["apps", "packages"];
-  const attach = () => {
-    const areas = read("spec").filter((entry) => entry.isDirectory()).map((entry) => entry.name);
-    const packages = [...containers, ...areas.flatMap((area) => [...specOwnerPaths(root, area), ...specCompanionPaths(root, area)])];
-    const own = (dir: string) => read(dir).filter((e) => e.isDirectory() && !UNREAD.test(e.name) && e.name !== "gen" && !(dir === "" && containers.includes(e.name))
-      && !fs.existsSync(path.join(root, dir, e.name, "package.json"))).map((e): [string, boolean] => [`${dir}${e.name}`, true]);
-    const owners = codeDirs(root);
-    const depended = owners.flatMap((dir) => workspacePackages(path.join(root, dir)).map(({ directory }) => path.relative(root, directory)))
-      .filter((dir) => dir && !dir.startsWith("..") && !path.isAbsolute(dir) && !owners.includes(`${dir}/`)).map((dir): [string, boolean] => [dir, true]);
-    const dirs = new Map([...packages.map((dir): [string, boolean] => [dir, false]), ...owners.flatMap((dir): [string, boolean][] => [[dir || ".", false], ...own(dir)]), ...depended]);
+  const containerWatches = new Map<string, WatchMode>(containers.map((dir) => [dir, "container"]));
+  let directWatches = new Map<string, WatchMode>([[".", "directory"], ...containerWatches]);
+  let dependencyWatches = new Map<string, WatchMode>();
+  const attach = (dirs: ReadonlyMap<string, WatchMode>) => {
     for (const dir of new Set([...dirs.keys(), ...watched.keys()])) {
-      const ino = dirs.has(dir) ? inode(dir) : undefined;
+      const mode = dirs.get(dir);
+      const ino = mode === undefined ? undefined : inode(dir);
       const had = watched.get(dir);
-      if (had && had.ino === ino) continue;
+      if (had && had.ino === ino && had.mode === mode) continue;
       if (had) { had.watcher.close(); watched.delete(dir); }
-      if (ino === undefined) continue;
+      if (ino === undefined || mode === undefined) continue;
       try {
-        const watcher = fs.watch(path.join(root, dir), { recursive: dirs.get(dir) }, (_, file) => {
-          if (dirs.get(dir)) changed(file ? path.join(root, dir, file) : undefined);
-          else if (packages.includes(dir)) {
-            const child = file && `${dir}/${file}`;
-            if (child && inode(child) !== watched.get(child)?.ino) { attach(); changed(); }
-          } else if (!file || (!UNREAD.test(file) && file !== "gen")) { attach(); changed(file ? path.join(root, dir, file) : undefined); }
+        const watcher = fs.watch(path.join(root, dir), { recursive: mode === "tree" }, (_, file) => {
+          if (mode === "container") {
+            if (!file || inode(path.join(dir, file)) !== watched.get(path.join(dir, file))?.ino) changed();
+          } else if (mode === "tree" || file !== "gen") changed(file ? path.join(root, dir, file) : undefined);
         });
         watcher.on("error", () => { watcher.close(); if (watched.get(dir)?.watcher === watcher) watched.delete(dir); });
-        watched.set(dir, { watcher, ino });
+        watched.set(dir, { watcher, ino, mode });
       } catch { /* the directory was removed while attaching; its next parent event retries */ }
     }
   };
-  attach();
+  const refreshWatches = () => {
+    const reached = new Map<string, WatchMode>();
+    try {
+      const areas = read("spec").filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+      const candidates = areas.flatMap((area) => [...specOwnerPaths(root, area), ...specCompanionPaths(root, area)]);
+      const owners = codeDirs(root);
+      const own = (dir: string) => read(dir).filter((e) => e.isDirectory() && !UNREAD.test(e.name) && e.name !== "gen" && !(dir === "" && containers.includes(e.name))
+        && !fs.existsSync(path.join(root, dir, e.name, "package.json"))).map((e): [string, WatchMode] => [path.join(dir, e.name), "tree"]);
+      directWatches = new Map([
+        ...containerWatches,
+        ...candidates.map((dir): [string, WatchMode] => [dir, "directory"]),
+        ...owners.flatMap((dir): [string, WatchMode][] => [[path.relative(root, path.join(root, dir)) || ".", "directory"], ...own(dir)]),
+      ]);
+      for (const owner of owners) workspacePackages(path.join(root, owner), (directory) => {
+        const dir = path.relative(root, directory);
+        if (dir && !dir.startsWith("..") && !path.isAbsolute(dir)) reached.set(dir, "tree");
+      });
+      dependencyWatches = reached;
+    } catch (error) {
+      dependencyWatches = new Map([...dependencyWatches, ...reached]);
+      throw error;
+    } finally {
+      attach(new Map([...dependencyWatches, ...directWatches]));
+    }
+  };
   await once();
 }
 
