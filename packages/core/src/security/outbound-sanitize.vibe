@@ -34,37 +34,37 @@ const STRAY_CLOSING_MACHINE_TAG_RE = new RegExp(
   `</(?:${MACHINE_SYNTAX_TAG_ALTERNATION})\\s*>`,
   "gi",
 )
-const STRAY_FINAL_TAG_RE = /<\/?final\b[^>]*>/gi
+const STRAY_FINAL_TAG_RE = /<\/?final(?=[\s/>])[^>]*>/gi
 
 function protectInlineCodeSpans(
   input: string,
   saveSpan: (match: string) => string,
 ): string {
-  const runs = [...input.matchAll(/`+/g)]
-  if (runs.length < 2) return input
-  let output = ""
-  let offset = 0
-  for (let i = 0; i < runs.length; i++) {
-    const opener = runs[i]
-    const len = opener[0].length
-    const openerEnd = opener.index + len
-    let closerIdx = -1
-    for (let j = i + 1; j < runs.length; j++) {
-      if (input.slice(openerEnd, runs[j].index).includes("\n")) break
-      if (runs[j][0].length === len) {
-        closerIdx = j
-        break
-      }
+  return input.split("\n").map((line) => {
+    const runs = [...line.matchAll(/`+/g)]
+    if (runs.length < 2) return line
+
+    const closest = new Map<number, number>()
+    const closingRuns: (number | undefined)[] = []
+    for (let index = runs.length - 1; index >= 0; index--) {
+      const length = runs[index][0].length
+      closingRuns[index] = closest.get(length)
+      closest.set(length, index)
     }
-    if (closerIdx < 0) continue
-    const closer = runs[closerIdx]
-    const spanEnd = closer.index + len
-    output += input.slice(offset, opener.index)
-    output += saveSpan(input.slice(opener.index, spanEnd))
-    offset = spanEnd
-    i = closerIdx
-  }
-  return offset === 0 ? input : output + input.slice(offset)
+
+    let output = ""
+    let offset = 0
+    for (let index = 0; index < runs.length; index++) {
+      const close = closingRuns[index]
+      if (close === undefined) continue
+      const start = runs[index].index
+      const end = runs[close].index + runs[close][0].length
+      output += line.slice(offset, start) + saveSpan(line.slice(start, end))
+      offset = end
+      index = close
+    }
+    return output + line.slice(offset)
+  }).join("\n")
 }
 
 const PSEUDO_LINK_START_RE = /\[LINK:/i

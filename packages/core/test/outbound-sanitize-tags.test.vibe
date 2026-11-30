@@ -1,15 +1,17 @@
-// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { assert, it } from "@effect/vitest"
 import { sanitizeOutboundTextOrThrow } from "../src/security/outbound-sanitize.vibe"
 
-it.effect("sanitizeOutboundText strips unclosed final tags and stray closing machine tags", effect () => {
+it.effect("sanitizeOutboundText strips unclosed final tags and stray closing machine tags (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
   assert.strictEqual(sanitizeOutboundTextOrThrow("<final>Hello world"), "Hello world")
   assert.strictEqual(sanitizeOutboundTextOrThrow("Hello world</final>"), "Hello world")
   assert.strictEqual(sanitizeOutboundTextOrThrow("Hello</think> world"), "Hello world")
   assert.strictEqual(sanitizeOutboundTextOrThrow("Done</tool_call> now"), "Done now")
+  const ordinaryElement = "A guide to <final-step>review</final-step> comes next"
+  assert.strictEqual(sanitizeOutboundTextOrThrow(ordinaryElement), ordinaryElement)
 })
 
-it.effect("sanitizeOutboundText preserves multi-backtick inline code spans containing single backticks", effect () => {
+it.effect("sanitizeOutboundText preserves multi-backtick inline code spans containing single backticks (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
   const input = "Example: ``use `foo` with <think>tag</think>`` and <think>secret</think>done"
   assert.strictEqual(
     sanitizeOutboundTextOrThrow(input),
