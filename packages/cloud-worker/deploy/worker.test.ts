@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect"
 import { afterAll as vitestAfterAll, beforeAll as vitestBeforeAll, expect } from "vitest"
 import { hashAssetDirectory, resolveStage, verifyDeploymentEndpoints } from "vibestack/alchemy"
 import { addCredits } from "../dist/src/billing/funds.js"
+import { inferenceCredential } from "../dist/src/http/request-auth.js"
 import { signInWithProof } from "../dist/src/identity-store.js"
 import { storeLayer } from "../dist/src/store/store.js"
 import { cachedCloudWorker } from "../dist/src/worker.js"
@@ -31,7 +32,16 @@ let databaseUrl: string
 let speech: Awaited<ReturnType<typeof prepareCachedSpeech>>
 
 async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBackupDatabase>>) {
-  const cache = await serveInferenceCache()
+  type Cutoff = { readonly at: number; readonly restore: () => Promise<void>; mark: { readonly committedAt: number; readonly returnedAt: number } | null }
+  let cutoff: Cutoff | undefined
+  const cache = await serveInferenceCache(async (args, result) => {
+    const armed = cutoff
+    if (armed === undefined || args[0] !== "EVAL" || args[2] !== 4 || result !== 1 ||
+        typeof args[5] !== "string" || !args[5].includes(":usage:call:") || typeof args[7] !== "number") return
+    const committedAt = args[7]
+    await Effect.runPromise(Effect.sleep(Math.max(0, armed.at + 16 - Date.now())))
+    armed.mark = { committedAt, returnedAt: Date.now() }
+  })
   resources.defer(cache.close)
   const network = await startFakeServer()
   resources.defer(network.close)
@@ -74,7 +84,34 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
   expect(warming.status).toBe(503)
   await warming.text()
   await Promise.all(delayed)
-  return { bindings: { ...bindings, DATABASE_URL: "postgres://unavailable@127.0.0.1:1/unavailable" }, headers, dispatched, voice }
+  const credential = inferenceCredential(headers.authorization)
+  if (credential?.kind !== "session") throw new Error("Expected the warmed session credential")
+  const grantPattern = `*:grants:*:credential:session:${credential.digest}`
+  async function observeNextCutoff(holdDispatch = true): Promise<Cutoff> {
+    const keys = await redis("KEYS", grantPattern)
+    if (!Array.isArray(keys) || keys.length !== 1 || typeof keys[0] !== "string") throw new Error("Expected one warmed session grant")
+    const key = keys[0]
+    const raw = await redis("GET", key)
+    if (typeof raw !== "string") throw new Error("Expected an encoded session grant")
+    const entry: unknown = JSON.parse(raw)
+    if (typeof entry !== "object" || entry === null || !("checkedAt" in entry)) throw new Error("Expected an observed session grant")
+    const at = Date.now() + (holdDispatch ? 1700 : 3000)
+    await redis("SET", key, JSON.stringify({ ...entry, checkedAt: at - 60_000 }))
+    const observed: Cutoff = { at, mark: null, restore: async () => { await redis("SET", key, raw) } }
+    cutoff = holdDispatch ? observed : undefined
+    return observed
+  }
+  async function settlements(sessionId: string): Promise<ReadonlyArray<unknown>> {
+    const keys = await redis("KEYS", "*:usage:call:*" + sessionId + "*")
+    if (!Array.isArray(keys) || !keys.every((key): key is string => typeof key === "string")) throw new Error("Redis returned invalid receipt keys")
+    return Promise.all(keys.map(async (key) => {
+      const encoded = await redis("HGET", key, "settlement")
+      const outcome: unknown = typeof encoded === "string" ? JSON.parse(encoded) : null
+      return outcome
+    }))
+  }
+  return { bindings: { ...bindings, DATABASE_URL: "postgres://unavailable@127.0.0.1:1/unavailable" },
+    headers, dispatched, voice, observeNextCutoff, settlements }
 }
 
 vitestBeforeAll(async () => {
@@ -201,7 +238,7 @@ test(
 )
 
 
-test('starts cached realtime speech without Postgres and dispatches both holds before provider upgrades (spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")',
+test('starts cached realtime speech only before its authorization deadline (spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")',
   Effect.gen(function* () {
     const url = (yield* stack)?.cachedUrl
     if (!url) throw new Error("Missing cached workerd URL")
@@ -213,15 +250,19 @@ test('starts cached realtime speech without Postgres and dispatches both holds b
       const send = (route: string, body: object) => fetch(`${url}/api/v1/voice/speech/${route}`, {
         method: "POST", headers: speech.headers, body: JSON.stringify(body), signal,
       })
-      const consent = await send("consent", {})
-      expect(consent.status).toBe(200)
-      const { consentNonce }: { readonly consentNonce?: unknown } = await consent.json()
-      if (typeof consentNonce !== "string") throw new Error("Missing speech consent nonce")
-      const minted = await send("session", { consentNonce })
-      expect(minted.status).toBe(200)
-      const { sessionId, token }: { readonly sessionId?: unknown; readonly token?: unknown } = await minted.json()
-      if (typeof sessionId !== "string" || typeof token !== "string") throw new Error("Missing speech session ticket")
-      const relay = await openRelay(url, sessionId)
+      const open = async () => {
+        const consent = await send("consent", {})
+        expect(consent.status).toBe(200)
+        const { consentNonce }: { readonly consentNonce?: unknown } = await consent.json()
+        if (typeof consentNonce !== "string") throw new Error("Missing speech consent nonce")
+        const minted = await send("session", { consentNonce })
+        expect(minted.status).toBe(200)
+        const { sessionId, token }: { readonly sessionId?: unknown; readonly token?: unknown } = await minted.json()
+        if (typeof sessionId !== "string" || typeof token !== "string") throw new Error("Missing speech session ticket")
+        return { sessionId, token, relay: await openRelay(url, sessionId) }
+      }
+      const { relay, token } = await open()
+      const liveCutoff = await speech.observeNextCutoff(false)
       try {
         relay.send({ t: "hello", token, errorReasons: true, extend: true })
         const received = await Promise.race([relay.until((frame) => frame.kind === "text" && frame.frame.t === "ready"),
@@ -229,7 +270,34 @@ test('starts cached realtime speech without Postgres and dispatches both holds b
         const ready = received.some((frame) => frame.kind === "text" && frame.frame.t === "ready")
         expect({ ready, dispatched: speech.dispatched, providers: speech.voice.connections.length })
           .toEqual({ ready: true, dispatched: [2, 2], providers: 2 })
-      } finally { relay.close() }
+        relay.send({ t: "prepare", id: "before-cutoff" })
+        relay.send({ t: "tts", id: "before-cutoff", text: "Allowed before the cutoff", flush: true })
+        await expect.poll(() => speech.voice.ttsMessages.length, { timeout: 1000 }).toBeGreaterThan(0)
+        expect(Date.now()).toBeLessThan(liveCutoff.at)
+        const before = speech.voice.ttsMessages.length
+        await Effect.runPromise(Effect.sleep(Math.max(0, liveCutoff.at + 16 - Date.now())))
+        relay.send({ t: "prepare", id: "after-cutoff" })
+        relay.send({ t: "tts", id: "after-cutoff", text: "Blocked after the cutoff", flush: true })
+        await Promise.race([relay.until((frame) => frame.kind === "close"),
+          once(signal, "abort").then(() => { throw new Error("Timed out waiting for the expired open speech relay") })])
+        expect(speech.voice.ttsMessages).toHaveLength(before)
+      } finally {
+        relay.close()
+        await liveCutoff.restore()
+      }
+      const expired = await open()
+      try {
+        const cutoff = await speech.observeNextCutoff()
+        expired.relay.send({ t: "hello", token: expired.token, errorReasons: true, extend: true })
+        const frames = await Promise.race([expired.relay.until((frame) => frame.kind === "close" || (frame.kind === "text" && frame.frame.t === "ready")),
+          once(signal, "abort").then(() => { throw new Error("Timed out waiting for the expired speech relay") })])
+        expect(cutoff.mark?.committedAt).toBeLessThan(cutoff.at)
+        expect(cutoff.mark?.returnedAt).toBeGreaterThanOrEqual(cutoff.at)
+        expect(frames.some((frame) => frame.kind === "text" && frame.frame.t === "ready")).toBe(false)
+        expect(speech.voice.connections).toHaveLength(2)
+        await expect.poll(() => speech.settlements(expired.sessionId), { timeout: 4000 })
+          .toEqual([{ kind: "known", actual: 0 }, { kind: "known", actual: 0 }])
+      } finally { expired.relay.close() }
     })
   }),
 )

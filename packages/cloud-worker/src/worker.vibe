@@ -7,6 +7,7 @@ import { graceGoogleRoute, ownsWorkerOnly, workerOnlyRequest, type DeploymentExt
 import { answerOf, opensRelay, ownsComputePath } from "./worker/routes.vibe"
 
 export { nativeAssetLinks } from "./native-registry.vibe"
+export { legacyInferenceReplayKey, type InferenceCache } from "./services/inference-cache.vibe"
 export type { DeploymentExtension }
 
 export type WorkerExecution = WorkerLifetime
