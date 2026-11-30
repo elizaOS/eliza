@@ -122,6 +122,7 @@ describe('Serve the deployment from a Worker (spec/cloud/deployment.md, "Story: 
 
 module cachedJourney {
   import { Effect, Schema } from "effect"
+  import { vi } from "vitest"
   import { SecureRandom } from "effect/crypto"
   import { addCredits } from "../../src/billing/funds.vibe"
   import { signInWithProof } from "../../src/identity-store.vibe"
@@ -151,7 +152,8 @@ module cachedJourney {
       }
     }
     try {
-      const cache = await serveInferenceCache()
+      let afterReceipt: ((args: ReadonlyArray<string | number>, result: unknown) => void) | undefined
+      const cache = await serveInferenceCache((args, result) => { afterReceipt?.(args, result) })
       resources.defer(() => cache.close())
       const network = await startFakeServer()
       resources.defer(() => network.close())
@@ -216,9 +218,9 @@ module cachedJourney {
       assert.match(await graceReply.text(), /data: \[DONE\]/)
       const replay = await worker.fetch(graceChat(), offline, lifetime)
       assert.equal(replay.status, 409, await replay.text())
-      const speak = () => call("voice/tts", {
+      const speak = (key = "cached-synthesis-1") => call("voice/tts", {
         ...json({ text: "Read this aloud" }),
-        headers: { ...bearer, "content-type": "application/json", "idempotency-key": "cached-synthesis-1" }
+        headers: { ...bearer, "content-type": "application/json", "idempotency-key": key }
       })
       for (const audio of [await speak(), await speak()]) {
         assert.equal(audio.status, 200)
@@ -227,10 +229,11 @@ module cachedJourney {
       const heard = await call("voice/stt", { method:"POST", headers:bearer, body:recordingForm({}) })
       assert.equal(heard.status, 200, await heard.clone().text())
       assert.match(await heard.text(), new RegExp(spokenTranscript))
-      const decision = await call("decisions", {
+      const decide = () => call("decisions", {
         method: "POST", headers: { origin: web, cookie: "__Host-eliza-session=" + session.access, "content-type": "application/json" },
         body: JSON.stringify({ kind: "mode", action: "Send an email" })
       })
+      const decision = await decide()
       assert.equal(decision.status, 200, await decision.clone().text())
       assert.equal(decision.headers.get("x-clef-rate-limit-scope"), "organization-day")
       assert.deepEqual(clefModels, ["@cf/cloudflare/clef-flash"])
@@ -238,7 +241,52 @@ module cachedJourney {
       assert.deepEqual(llm.bodies.map((body) => body.model), [upstreamModel, upstreamModel])
       assert.deepEqual([speech.synthesized.length, speech.transcribed.length], [2, 1])
       await drain()
-      await cachedGraceCloudWorker().scheduled({ scheduledTime: Date.now() }, env)
+      const { cache: ledger } = await Effect.runPromise(computeRuntime(env, lifetime.waitUntil))
+      const grantKeys = Schema.decodeUnknownSync(Schema.Array(Schema.String))(await ledger.command(["KEYS", ledger.grantsPrefix + ":credential:session:*"]))
+      assert.equal(grantKeys.length, 1)
+      const grantObservation = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ checkedAt: Schema.Number })))
+      const { checkedAt } = grantObservation(await ledger.command(["GET", grantKeys[0]]))
+      const holdMarked = (args: ReadonlyArray<string | number>, result: unknown) =>
+        args[0] === "EVAL" && result === "fresh" && typeof args[3] === "string" && args[3].includes(":usage:call:")
+      const expiresDuring = async (matches: (args: ReadonlyArray<string | number>, result: unknown) => boolean, request: () => Promise<Response>) => {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(checkedAt + 59_999)
+        let crossed = false
+        afterReceipt = (args, result) => {
+          if (!matches(args, result)) return
+          crossed = true
+          clock.mockReturnValue(checkedAt + 60_000)
+        }
+        try {
+          const response = await request()
+          assert.equal(crossed, true)
+          assert.equal(response.status, 503, await response.text())
+        } finally {
+          afterReceipt = undefined
+          clock.mockRestore()
+        }
+      }
+      const expiringChatId = "00000000-0000-0000-0000-000000000099"
+      await expiresDuring(holdMarked, () => call("chat/completions", {
+        ...json({ model: "test-chat", messages: [{ role: "user", content: "Do not start after the cutoff" }] }),
+        headers: { ...bearer, "content-type": "application/json", "idempotency-key": expiringChatId }
+      }))
+      await expiresDuring(holdMarked, () => speak("expired-synthesis"))
+      const freeRepeat = await speak("expired-synthesis")
+      assert.equal(freeRepeat.status, 409, await freeRepeat.text())
+      await expiresDuring((args, result) => args[0] === "EVAL" && result === "organization-day", decide)
+      assert.deepEqual([llm.bodies.length, speech.synthesized.length, speech.transcribed.length, clefModels.length], [2, 2, 1, 1])
+      await drain()
+      const sweepClock = vi.spyOn(Date, "now").mockReturnValue(checkedAt + 60_000)
+      try {
+        await cachedGraceCloudWorker().scheduled({ scheduledTime: Date.now() }, env)
+      } finally {
+        sweepClock.mockRestore()
+      }
+      const refusedHolds = await database.db.query(
+        "SELECT service, charged::integer, outcome FROM usage_records WHERE hold_key LIKE $1 OR hold_key LIKE $2 ORDER BY service",
+        ["%" + expiringChatId + "%", "%expired-synthesis%"]
+      )
+      assert.deepEqual(refusedHolds.rows, [{ service: "inference", charged: 0, outcome: "known" }, { service: "speech", charged: 0, outcome: "known" }])
       const google = (cookie?: string) => new Request(api + "/api/v1/eliza/google/connect/initiate", {
         method: "POST", headers: { origin: web, "content-type": "application/json", ...(cookie === undefined ? {} : { cookie }) },
         body: JSON.stringify({ mail: true, calendar: true, expectedEmail: "fast@example.test" })
@@ -259,7 +307,6 @@ module cachedJourney {
       assert.equal(repeat.status, 200, await repeat.clone().text())
       assert.deepEqual(await repeat.json(), wireReply)
       assert.equal(maps.count("geocode"), 1)
-      const { cache: ledger } = await Effect.runPromise(computeRuntime(env, lifetime.waitUntil))
       await ledger.command(["SET", inferenceDrainKey(ledger), "draining"])
       const refusedReturn = await call("maps/reverse", {
         ...json({ coordinate: { latitude: 52.5163, longitude: 13.3777 }, preferPlace: true }),
@@ -271,7 +318,7 @@ module cachedJourney {
       assert.equal(kept.status, 200, await kept.clone().text())
       assert.deepEqual(await kept.json(), wireReply)
       const rows = await database.db.query("SELECT service, COUNT(*)::integer AS calls FROM usage_records GROUP BY service ORDER BY service")
-      assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"maps", calls:1},{service:"speech", calls:3}])
+      assert.deepEqual(rows.rows, [{service:"inference", calls:3},{service:"maps", calls:1},{service:"speech", calls:4}])
       const repeats = await database.db.query<{ charged: number; sponsored: number }>(
         "SELECT charged::integer, sponsored_cost::integer AS sponsored FROM usage_records WHERE service = 'speech' AND sponsored_cost IS NOT NULL"
       )
@@ -286,4 +333,4 @@ module cachedJourney {
 }
 import { useCachedServices } from cachedJourney
 
-it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once")', () => tryPromise(useCachedServices), 180_000)
+it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")', () => tryPromise(useCachedServices), 180_000)

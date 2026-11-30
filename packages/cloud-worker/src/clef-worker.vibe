@@ -200,14 +200,16 @@ export async function cachedClefRequest(request: Request, env: ClefEnv & NativeR
   if (decision.kind === "denied") return HttpServerResponse.toWeb(refusalResponse(decision.refusal, Date.now()))
   const grant = decision.grant
   if (credential.kind === "deviceKey" && (!grant.deviceClientId || grant.deviceClientId !== browserNativeRegistration(env)?.clientId)) return unknown()
-  return answerDecision(request, env, grant.caller.userId, () => cachedQuota(runtime, grant))
+  return answerDecision(request, env, grant.caller.userId, () => cachedQuota(runtime, grant), grant)
 }
 
 export function clefRequest(request: Request, env: ClefEnv, db: Client, account: string): Promise<Response> {
   return answerDecision(request, env, account, () => Effect.runPromise(Effect.provide(admit(db, account), SecureRandom.layerWebCrypto)))
 }
 
-async function answerDecision(request: Request, env: ClefEnv, account: string, quota: () => Promise<Scope | undefined>): Promise<Response> {
+error ClefProviderFailed { cause: unknown }
+
+async function answerDecision(request: Request, env: ClefEnv, account: string, quota: () => Promise<Scope | undefined>, grant?: ObservedInferenceGrant): Promise<Response> {
   const expected = request.headers.get("x-eliza-account")
   if (!decisionAccountMatches(account, expected === null ? { tag: "AnyCurrentDecisionAccount" } : { tag: "ExpectedDecisionAccount", id: expected })) return WorkerResponse.json({ error: "account_mismatch" }, { status: 403 })
   if (request.method !== "POST") return WorkerResponse.json({ error: "method_not_allowed" }, { status: 405, headers: { allow: "POST" } })
@@ -234,11 +236,18 @@ async function answerDecision(request: Request, env: ClefEnv, account: string, q
   }
   if (scope === undefined) return WorkerResponse.json({ error: "authentication_required" }, { status: 401 })
   try {
-    const answer = await Effect.runPromise(Effect.timeout(Effect.tryPromise(() =>
-      binding.run(modelId, { model, ...question(decoded.value) })), providerDeadlineMs), { signal: request.signal })
+    const input: Parameters<typeof binding.run>[1] = { model, ...question(decoded.value) }
+    const answer = await Effect.runPromise(Effect.timeout(Effect.tryPromise({
+      try: () => {
+        const denied = grant === undefined ? undefined : cachedGrantRefusal(grant, Date.now())
+        return denied === undefined ? binding.run(modelId, input) : Promise.reject(denied)
+      },
+      catch: (cause) => cause instanceof Refused ? cause : new ClefProviderFailed({ cause })
+    }), providerDeadlineMs), { signal: request.signal })
     const found = decision(decoded.value, answer)
     return found ? WorkerResponse.json(found, { headers: { [scopeHeader]: scope } }) : unavailable("provider_error")
-  } catch {
+  } catch (error) {
+    if (error instanceof Refused) return HttpServerResponse.toWeb(refusalResponse(error.refusal, Date.now()))
     return unavailable("provider_error")
   }
 }

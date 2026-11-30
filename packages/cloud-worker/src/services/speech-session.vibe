@@ -323,7 +323,7 @@ effect function settleOrphans(id: string): void!SessionFailure!(Store | Deployme
   const store = try Store
   const open = try store.transaction((tx) => tx.query("SELECT number FROM speech_windows WHERE session_id = $1 AND settled_at IS NULL ORDER BY number", [id]))
   for (const row of open) {
-    try settleWindow(id, toInt(row.number), { pcmBytes: 0, ttsChars: 0, sttFinal: false, ttsFinal: false, dispatched: true })
+    try settleWindow(id, toInt(row.number), { pcmBytes: 0, ttsChars: 0, sttFinal: false, ttsFinal: false, dispatched: true, started: { stt: true, tts: true } })
   }
   try retire(id, "DeadlinePassed")
 }
@@ -699,12 +699,18 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
   const { cache } = runtime
   let ticket: SpeechTicket | undefined
   let state = initial
-  const windows = new Map<number, { access: CachedInference; rates: Rates; holds: WindowHolds }>()
+  const windows = new Map<number, { access: CachedInference; rates: Rates; holds: WindowHolds; dispatched: boolean }>()
   const standing = (opened: SpeechTicket) => effect {
     const decision = try tryPromise({ try: () => runtime.lookup(opened.credential), catch: () => refused("ServiceUnavailable") })
     if (decision.kind === "denied") throw new Refused({ refusal: decision.refusal })
     if (decision.grant.caller.userId !== opened.userId || decision.grant.caller.organizationId !== opened.organizationId) throw refused("AuthenticationRequired", "CredentialRevoked")
     return { grant: decision.grant, cache, background: runtime.background } satisfies CachedInference
+  }
+  const beforeProviderStart = (window: number) => effect {
+    const known = windows.get(window)
+    if (!known?.dispatched) throw refused("SessionClosed")
+    const denied = cachedGrantRefusal(known.access.grant, try Clock.currentTimeMillis)
+    if (denied !== undefined) throw denied
   }
   return {
     openSocket: (id) => effect {
@@ -738,7 +744,7 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       })
       if (funding.kind === "short") return funding
       state = try apply(state, { type: "admitWindow", window, expiresAt, now, funded: true, allowanceAvailable: true })
-      windows.set(window, { access, rates, holds: funding.holds })
+      windows.set(window, { access, rates, holds: funding.holds, dispatched: false })
       access.background(flushDailyUse(cache, funding.holds.transcribe))
       return { kind: "admitted", expiresAt } satisfies WindowAdmission
     },
@@ -749,12 +755,19 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       const denied = cachedGrantRefusal(known.access.grant, now)
       if (denied !== undefined) throw denied
       try dispatchCachedSpeechWindow(cache, socketKey(cache, id), known.holds, now)
+      known.dispatched = true
+      try beforeProviderStart(window)
     },
+    beforeProviderStart,
     settleWindow: (_id, window, usage) => effect {
       const known = windows.get(window)
       if (!known) return
       for (const direction of directions) {
-        try finishInference(known.access, holdOf(known.holds, direction), settlementFor(direction, usage.dispatched, usage, known.rates))
+        const started = direction === "Transcribe" ? usage.started.stt : usage.started.tts
+        const settlement = known.dispatched && !started
+          ? { kind: "known", actual: 0 } as const
+          : settlementFor(direction, known.dispatched, usage, known.rates)
+        try finishInference(known.access, holdOf(known.holds, direction), settlement)
       }
       state = try apply(state, { type: "settleWindow", window })
       windows.delete(window)
@@ -884,6 +897,7 @@ export const relaySession: RelaySession = {
   tokenMatches: sessionTokenMatches,
   admitWindow,
   dispatchWindow: (id, window) => dispatchWindow(id, window),
+  beforeProviderStart: () => Effect.void,
   settleWindow: (id, window, usage) => Effect.asVoid(settleWindow(id, window, usage)),
   retire: (id) => Effect.asVoid(retire(id, "Stopped")),
   ended: sessionEnding
