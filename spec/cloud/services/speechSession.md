@@ -45,6 +45,11 @@ phases in `Server-Timing` instead.
 
 ### Consent, mint and revoke admit a live device key or session of an active account
 
+For an active personal complimentary compute recipient, the daily funding limit
+does not apply. The Worker still owns and records the caller’s measured daily use.
+Consent, credential expiry and each window’s durable pair of receipts still apply.
+
+
 The socket itself authenticates only by the token in its hello.
 
 ```quint
@@ -92,7 +97,9 @@ deadline is one minute away, or the credential's expiry (the `expiresAt` of
 `requestAuth`'s `Caller`) if that is sooner. A missing, foreign, spent or
 expired consent is `403 speech_consent_required`; a day with too little
 realtime speech left for a full window is `402 allowance_exhausted`
-with `resetsAt`, and the consent stays unspent.
+with `resetsAt`, and the consent stays unspent. For complimentary compute, the
+amount compared with the plan limit is zero. Measured usage still counts toward
+the actual daily record.
 
 ```quint
 type Verdict = Granted | Declined({ refusal: Refusal })
@@ -227,14 +234,16 @@ together. Receipt persistence and the cross-store transfer are shell duties.
 type Funding = Funded | ShortOf({ funding: Rl::Shortfall })
 pure val sequenceValues = Set(0, 1, 2, 4)
 pure val appliedThroughValues = Set(0, 1, 2, 4)
-pure def payableDailySpeechReceipt(speechUsed: Millis, appliedThrough: int, sequence: int): bool =
-  M::nextDisposition(appliedThrough, sequence) and realtimeSpeechAdmits(speechUsed, windowLength)
-pure def dailySpeechAfterReceipt(speechUsed: Millis, appliedThrough: int, sequence: int): Millis =
-  if (payableDailySpeechReceipt(speechUsed, appliedThrough, sequence)) speechUsed + windowLength else speechUsed
-pure def lawOnlyTheNextSpeechWindowChangesTheDay(speechUsed: Millis, appliedThrough: int, sequence: int): bool =
-  sequence != appliedThrough + 1 implies dailySpeechAfterReceipt(speechUsed, appliedThrough, sequence) == speechUsed
-pure def lawARecordedDailySpeechTotalNeverFalls(speechUsed: Millis, appliedThrough: int, sequence: int): bool =
-  dailySpeechAfterReceipt(speechUsed, appliedThrough, sequence) >= speechUsed
+pure def planSpeechUsed(complimentary: bool, speechUsed: Millis): Millis =
+  if (complimentary) 0 else speechUsed
+pure def payableDailySpeechReceipt(speechUsed: Millis, appliedThrough: int, sequence: int, complimentary: bool): bool =
+  M::nextDisposition(appliedThrough, sequence) and speechUsed >= 0 and realtimeSpeechAdmits(planSpeechUsed(complimentary, speechUsed), windowLength)
+pure def dailySpeechAfterReceipt(speechUsed: Millis, appliedThrough: int, sequence: int, complimentary: bool): Millis =
+  if (payableDailySpeechReceipt(speechUsed, appliedThrough, sequence, complimentary)) speechUsed + windowLength else speechUsed
+pure def lawOnlyTheNextSpeechWindowChangesTheDay(speechUsed: Millis, appliedThrough: int, sequence: int, complimentary: bool): bool =
+  sequence != appliedThrough + 1 implies dailySpeechAfterReceipt(speechUsed, appliedThrough, sequence, complimentary) == speechUsed
+pure def lawARecordedDailySpeechTotalNeverFalls(speechUsed: Millis, appliedThrough: int, sequence: int, complimentary: bool): bool =
+  dailySpeechAfterReceipt(speechUsed, appliedThrough, sequence, complimentary) >= speechUsed
 
 type SpeechDayPhase = DatabaseDay | PreparedDay | HostedDay | FencedDay
 type SpeechDay = { phase: SpeechDayPhase, user: str, utcDay: Millis, generation: str,
@@ -256,7 +265,7 @@ pure def bothDirectionsFunded(funds: M::FundingEscrow, lane: M::FundingLane, stt
   M::escrowOffers(funds, lane, sttQuote, now) and M::escrowOffers(M::escrowReserve(funds, lane, sttQuote), lane, ttsQuote, now)
 pure def admitHostedWindow(hosted: HostedWindow, generation: str, lane: M::FundingLane, sttQuote: Micros, ttsQuote: Micros, now: Millis): HostedWindow =
   if (hosted.owner.phase != HostedDay or hosted.owner.generation != generation or hosted.owner.utcDay != utcDayStart(now) or
-    not(realtimeSpeechAdmits(hosted.owner.used, windowLength)) or not(bothDirectionsFunded(hosted.funds, lane, sttQuote, ttsQuote, now))) hosted
+    not(realtimeSpeechAdmits(planSpeechUsed(lane == M::SponsoredInference, hosted.owner.used), windowLength)) or not(bothDirectionsFunded(hosted.funds, lane, sttQuote, ttsQuote, now))) hosted
   else { owner: { ...hosted.owner, used: hosted.owner.used + windowLength, accepted: hosted.owner.accepted + 1 },
     funds: M::escrowReserve(M::escrowReserve(hosted.funds, lane, sttQuote), lane, ttsQuote) }
 pure def lawAnUnfundedSpeechDirectionAdmitsNothing(hosted: HostedWindow, generation: str, lane: M::FundingLane, sttQuote: Micros, ttsQuote: Micros, now: Millis): bool =
@@ -266,15 +275,15 @@ pure def lawAnAdmittedSpeechWindowDebitsBothAndCountsOnce(hosted: HostedWindow, 
   val after = admitHostedWindow(hosted, generation, lane, sttQuote, ttsQuote, now)
   after != hosted implies (after.owner.accepted == hosted.owner.accepted + 1 and after.owner.used == hosted.owner.used + windowLength and M::validFundingEscrow(after.funds))
 }
-pure def projectSpeechWindow(owner: SpeechDay, generation: str, sequence: int, sameReceipt: bool): SpeechDay =
+pure def projectSpeechWindow(owner: SpeechDay, generation: str, sequence: int, sameReceipt: bool, complimentary: bool): SpeechDay =
   if ((owner.phase == HostedDay or owner.phase == FencedDay) and sequence <= owner.accepted and
     M::dispositionCourse(owner.applied, sequence, owner.generation == generation, sameReceipt) == M::RecordDisposition and
-    payableDailySpeechReceipt(owner.recorded, owner.applied, sequence))
-    { ...owner, applied: sequence, recorded: dailySpeechAfterReceipt(owner.recorded, owner.applied, sequence) }
+    payableDailySpeechReceipt(owner.recorded, owner.applied, sequence, complimentary))
+    { ...owner, applied: sequence, recorded: dailySpeechAfterReceipt(owner.recorded, owner.applied, sequence, complimentary) }
   else owner
-pure def lawSpeechReplayAndGapsDoNotMoveTheDay(owner: SpeechDay, generation: str, sequence: int, sameReceipt: bool): bool =
+pure def lawSpeechReplayAndGapsDoNotMoveTheDay(owner: SpeechDay, generation: str, sequence: int, sameReceipt: bool, complimentary: bool): bool =
   (owner.generation != generation or not(M::nextDisposition(owner.applied, sequence))) implies
-    projectSpeechWindow(owner, generation, sequence, sameReceipt) == owner
+    projectSpeechWindow(owner, generation, sequence, sameReceipt, complimentary) == owner
 pure def fenceSpeechDay(owner: SpeechDay, generation: str): SpeechDay =
   if (owner.phase == HostedDay and owner.generation == generation) { ...owner, phase: FencedDay }
   else owner

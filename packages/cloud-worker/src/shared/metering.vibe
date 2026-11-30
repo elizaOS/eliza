@@ -179,7 +179,7 @@ effect function reserveWithFunding(tx: Tx, owner: HoldOwner, requested: HoldKey,
     if (returned !== undefined) try applyMapsFundingReturnIn(tx, returned, now)
     return { key: prior.key, hold: prior.hold, replayed: true }
   }
-  const lane = deliveredLane ?? (try laneFor(tx, owner.organizationId, key.service, now))
+  const lane = deliveredLane ?? (try laneFor(tx, owner.organizationId, key.service, now, owner.userId))
   if (returned !== undefined && lane !== returned.lane) throw refused("BillingStateConflict")
   const applied = returned === undefined ? false : try applyMapsFundingReturnIn(tx, returned, now)
   const credit = lane === "SponsoredInference" ? 0 : creditAvailable(try readFunds(tx, owner.organizationId))
@@ -631,6 +631,7 @@ interface SpeechDayActivation extends SpeechDayIdentity {
 }
 
 export interface SpeechDayReceipt extends SpeechDayActivation {
+  readonly complimentary?: boolean
   readonly sequence: number
   readonly sessionId: string
   readonly window: number
@@ -712,7 +713,7 @@ export effect function activateSpeechDay(input: SpeechDayActivation) {
 export effect function applySpeechDayReceipt(input: SpeechDayReceipt) {
   const store = try Store
   const now = try Clock.currentTimeMillis
-  const { id, userId, day, activationNonce, sequence, sessionId, window, admittedAt } = input
+  const { id, userId, day, activationNonce, sequence, sessionId, window, admittedAt, complimentary = false } = input
   if (!Number.isSafeInteger(sequence) || sequence <= 0 || !Number.isSafeInteger(window) || window <= 0 ||
     !Number.isSafeInteger(admittedAt) || admittedAt < 0 || utcDayStart(admittedAt) !== day || sessionId === "") throw new SpeechDayConflict({ id })
   return try store.transaction(effect (tx: Tx) => {
@@ -720,16 +721,16 @@ export effect function applySpeechDayReceipt(input: SpeechDayReceipt) {
     const owned = try loadSpeechDay(tx, input)
     if (owned.activationNonce !== activationNonce) throw new SpeechDayConflict({ id })
     if (sequence <= owned.appliedThrough) {
-      const [seen] = try tx.query("SELECT session_id, window_number, admitted_at, used_ms FROM metering_speech_day_receipts WHERE day_id = $1 AND sequence = $2", [id, sequence])
-      if (seen?.session_id !== sessionId || toInt(seen.window_number) !== window || toInt(seen.admitted_at) !== admittedAt) throw new SpeechDayConflict({ id })
+      const [seen] = try tx.query("SELECT session_id, window_number, admitted_at, used_ms, complimentary FROM metering_speech_day_receipts WHERE day_id = $1 AND sequence = $2", [id, sequence])
+      if (seen?.session_id !== sessionId || toInt(seen.window_number) !== window || toInt(seen.admitted_at) !== admittedAt || seen.complimentary !== complimentary) throw new SpeechDayConflict({ id })
       return toInt(seen.used_ms)
     }
-    if (owned.phase !== "open" || owned.usedMs !== used || !payableDailySpeechReceipt(used, owned.appliedThrough, sequence) ||
+    if (owned.phase !== "open" || owned.usedMs !== used || !payableDailySpeechReceipt(used, owned.appliedThrough, sequence, complimentary) ||
       (try tx.query("SELECT 1 FROM speech_windows WHERE session_id = $1 AND number = $2", [sessionId, window])).length > 0) throw new SpeechDayConflict({ id })
-    const next = dailySpeechAfterReceipt(used, owned.appliedThrough, sequence)
+    const next = dailySpeechAfterReceipt(used, owned.appliedThrough, sequence, complimentary)
     const inserted = try tx.query(
-      `INSERT INTO metering_speech_day_receipts (day_id, sequence, session_id, window_number, admitted_at, used_ms)
-       VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING sequence`, [id, sequence, sessionId, window, admittedAt, next]
+      `INSERT INTO metering_speech_day_receipts (day_id, sequence, session_id, window_number, admitted_at, used_ms, complimentary)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING sequence`, [id, sequence, sessionId, window, admittedAt, next, complimentary]
     )
     if (inserted.length !== 1) throw new SpeechDayConflict({ id })
     try tx.query("UPDATE speech_usage_days SET used_ms = $3, updated_at = $4 WHERE user_id = $1 AND usage_day = $2", [userId, day, next, now])
@@ -759,7 +760,7 @@ export effect function keepStanding(authorization: string | undefined, caller: S
     try recheckAccess(authorization, caller, "ServiceAccess")
     const store = try Store
     const now = try Clock.currentTimeMillis
-    const lane = try store.transaction((tx) => laneFor(tx, caller.organizationId, service, now))
+    const lane = try store.transaction((tx) => laneFor(tx, caller.organizationId, service, now, caller.userId))
     if (lane !== ticket.lane) throw refused("BillingStateConflict")
   }
   standing catch effect (failure) => {

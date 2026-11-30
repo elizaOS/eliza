@@ -161,6 +161,24 @@ pure def lawALapsedSubscriptionKeepsItsPlanButSpendsOnlyCredits(subscription: Su
     (policyFrom(subscription, grants, now).planKey == subscription.planKey and laneOf(policyFrom(subscription, grants, now)) == M::CreditsOnly)
 ```
 
+### A personal complimentary compute grant funds only its verified owner’s inference and speech
+
+An operator may grant lifetime compute at zero account cost to one active verified
+account, including by an email assignment claimed on verified sign-in. Its ordinary
+plan, Maps funding, subscription and allowance stay independent. Revocation ends
+the grant and erasure removes the assignment. The caller’s billing view shows
+lifetime complimentary compute even when its ordinary plan is free.
+
+```quint
+pure def personalFunding(personal: bool, service: MeteredService, normal: M::FundingLane): M::FundingLane =
+  if (personal and (service == MeteredInference or service == MeteredSpeech) and normal != M::Refused) M::SponsoredInference else normal
+pure def lawAPersonalGrantSponsorsBothComputeServices(normal: M::FundingLane): bool =
+  normal != M::Refused implies (personalFunding(true, MeteredInference, normal) == M::SponsoredInference and
+    personalFunding(true, MeteredSpeech, normal) == M::SponsoredInference)
+pure def lawPersonalComputePreservesMaps(personal: bool, normal: M::FundingLane): bool =
+  personalFunding(personal, MeteredMaps, normal) == normal
+```
+
 ### The entitlement states the plan, its end, the enabled services and the current allowance, and expires within 30 minutes and never after the plan or the allowance period
 
 An ES256 JWS with header `typ` `eliza-entitlement+jwt` and the signing
