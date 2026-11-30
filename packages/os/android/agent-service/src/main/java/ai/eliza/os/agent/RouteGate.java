@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
+import java.util.stream.Collectors;
 
 public final class RouteGate {
   public static final String FLAT_PARAM = "[A-Za-z0-9_-]{1,128}";
@@ -39,7 +40,10 @@ public final class RouteGate {
     public Route { path = List.copyOf(path); query = List.copyOf(query); }
   }
   public record Group(List<List<String>> prefixes, String id, List<Route> routes) {
-    public Group { prefixes = prefixes.stream().map(List::copyOf).toList(); routes = List.copyOf(routes); }
+    public Group {
+      prefixes = List.copyOf(prefixes.stream().map(List::copyOf).collect(Collectors.toList()));
+      routes = List.copyOf(routes);
+    }
   }
   public record Segment(String text, List<String> fits) {
     public Segment { fits = List.copyOf(fits); }
