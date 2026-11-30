@@ -131,6 +131,13 @@ pure def lawTheAnswerNamesWhatWasServed(profile: SpeechProfile, r: TtsRequest): 
 
 ### A timed answer carries at most 2,048 audio frames numbered from 0 and 8 MiB of audio, and ends with one done line only after some audio
 
+The first valid provider audio starts the response. Untimed synthesis forwards
+raw audio chunks as they arrive. Timed synthesis forwards each complete line
+while the provider is still sending input. A single upstream line is limited to
+16 MiB including the encoded audio and alignment. A provider refusal or invalid first
+frame is an HTTP error. Once audio has started, truncation or cancellation
+ends the stream and settles the unclear outcome.
+
 Each line is `{type: "audio", sequence, audioBase64, alignment}`, then
 `{type: "done"}`. A provider frame that would pass a cap, an empty frame, or
 an end with no audio breaks the stream: the answer ends without `done` and
@@ -141,6 +148,7 @@ type TimedStream = { frames: int, audioBytes: int }
 type TimedStep = NextFrame({ sequence: int, stream: TimedStream }) | StreamBroken
 pure val maxTimedFrames: int = 2048
 pure val maxTimedAudioBytes: int = 8 * 1024 * 1024
+pure val maxTimedLineBytes: int = 16 * 1024 * 1024
 pure def addFrame(sent: TimedStream, bytes: int): TimedStep =
   if (bytes < 1 or sent.frames >= maxTimedFrames or sent.audioBytes + bytes > maxTimedAudioBytes) StreamBroken
   else NextFrame({ sequence: sent.frames, stream: { frames: sent.frames + 1, audioBytes: sent.audioBytes + bytes } })
