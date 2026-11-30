@@ -115,7 +115,7 @@ describe("WP5 Inference: chat completions", () => {
         try tx.query("INSERT INTO grants (id, organization_id, family, plan_key, effective_from, effective_until, created_at, complimentary_compute_user) VALUES ($1,$2,$1,'pro_monthly',$3,NULL,$3,$4)", [id, owner.organizationId, now, user])
         try openGrantMonths(tx, owner.organizationId, { id, planKey: "ProMonthly", effectiveFrom: now, effectiveUntil: null }, now)
       }
-      try tx.query("DELETE FROM schema_migrations WHERE name IN ('0134_personal_compute_grants.sql', '0135_complimentary_offer_provenance.sql')")
+      try tx.query("DELETE FROM schema_migrations WHERE name IN ('0132_personal_compute_grants.sql', '0133_complimentary_offer_provenance.sql')")
       try tx.query("ALTER TABLE complimentary_compute_assignments DROP COLUMN claimed_grant_id")
       try tx.query("DROP TABLE personal_compute_grants")
       try tx.query("ALTER TABLE metering_speech_day_receipts DROP COLUMN complimentary")
@@ -125,7 +125,7 @@ describe("WP5 Inference: chat completions", () => {
     const first = try cloud.inside(migrate(deployment))
     const second = try cloud.inside(migrate(deployment))
     try check(() => assert.deepStrictEqual([first.applied, second.applied], [
-      ["0134_personal_compute_grants.sql", "0135_complimentary_offer_provenance.sql"], []
+      ["0132_personal_compute_grants.sql", "0133_complimentary_offer_provenance.sql"], []
     ]))
     const limits = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers: { authorization: "Bearer " + owner.accessToken } })).body)
     const periods = try sql(cloud, "SELECT split_part(key,'/',2) AS grant, status, count(*)::int AS n FROM allowance_periods WHERE organization_id=$1 GROUP BY 1,2 ORDER BY 1,2", [owner.organizationId])
