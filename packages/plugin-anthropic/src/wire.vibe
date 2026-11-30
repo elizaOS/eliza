@@ -4,6 +4,7 @@ import {
   buildCanonicalSystemPrompt,
   deepToWellFormedUnicode,
   dropDuplicateLeadingSystemMessage,
+  isPlainObject,
   resolveEffectiveSystemPrompt,
   toWellFormedUnicode,
   type GenerateTextAttachment,
@@ -36,22 +37,22 @@ function normalizeImageMediaType(mediaType: string | undefined): string {
 }
 
 function stripBase64Whitespace(data: string): string {
-  return data.replace(/\s+/g, "")
+  return data.replace(/[ \t\r\n\f]+/g, "")
 }
 
 function normalizeToolUseInput(raw: unknown): Record<string, unknown> {
-  if (raw === undefined || raw === null) return {}
+  let value = raw
   if (typeof raw === "string") {
     const trimmed = raw.trim()
     if (trimmed === "") return {}
     try {
-      const parsed: unknown = JSON.parse(trimmed)
-      return isRecord(parsed) ? parsed : { value: parsed }
+      value = JSON.parse(trimmed)
     } catch {
       return { raw }
     }
   }
-  return isRecord(raw) ? raw : { value: raw }
+  if (value === null || value === undefined) return {}
+  return isPlainObject(value) ? value : { value }
 }
 
 module node {
@@ -108,7 +109,7 @@ export function imageSourceForWire(
   return {
     type: "base64",
     media_type: normalizeImageMediaType(mediaType),
-    data: input,
+    data: stripBase64Whitespace(input),
   }
 }
 
@@ -133,7 +134,7 @@ function attachmentToWireBlock(attachment: GenerateTextAttachment): AnthropicWir
       } else if (isHttpUrl(attachment.data)) {
         source = { type: "url", url: attachment.data }
       } else {
-        source = { type: "base64", media_type: "application/pdf", data: attachment.data }
+        source = { type: "base64", media_type: "application/pdf", data: stripBase64Whitespace(attachment.data) }
       }
     }
     return {

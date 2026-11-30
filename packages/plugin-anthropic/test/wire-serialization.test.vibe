@@ -7,7 +7,7 @@ function stubRuntime(): IAgentRuntime {
   return { character: undefined } as unknown as IAgentRuntime
 }
 
-describe("Anthropic wire tool_use input and media URL normalization", () => {
+describe('Anthropic wire tool_use input and media URL normalization (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"; spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget")', () => {
   it("normalizes tool-call string/non-object arguments to plain objects for Anthropic tool_use.input", () => {
     const resolved = resolveSystemAndMessages({
       runtime: stubRuntime(),
