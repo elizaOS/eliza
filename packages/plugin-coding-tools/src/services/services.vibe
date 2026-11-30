@@ -58,6 +58,7 @@ import {
   resolveRealPathNode,
   splitShellArgs,
   traversesBlockedPath,
+  type ShellDialect,
   type StdinTarget,
 } from "../lib/security.vibe"
 import {
@@ -1215,7 +1216,7 @@ export class ExecApprovalService extends Service {
   }
 
   analyzeCommand(command: string): ExecCommandAnalysis {
-    const tokens = splitShellArgs(command) ?? []
+    const tokens = splitShellArgs(command, platformShellDialect()) ?? []
     const executable = (tokens[0] ?? "").split("/").pop() ?? ""
     const args = tokens.slice(1)
     const safeBin = DEFAULT_SAFE_BINS.includes(executable)
@@ -1297,6 +1298,6 @@ export function detectTerminalSupported(env: Readonly<Record<string, string | un
   return platform === "android" && (env.ELIZA_RUNTIME_MODE ?? "").trim().toLowerCase() === "local-yolo"
 }
 
-export function platformShellDialect(): "posix" | "powershell" {
+export function platformShellDialect(): ShellDialect {
   return osPlatform() === "win32" ? "powershell" : "posix"
 }

@@ -124,6 +124,10 @@ module node {
     return computeAddress(new SigningKey(privateKey).publicKey)
   }
 
+  export function canonicalEvmAddress(address: string): string {
+    return getAddress(address)
+  }
+
   export async function openEvmAccount(network: WalletNetwork, address: string): Promise<ChainAccount> {
     return account(network, await connect(network), getAddress(address), false)
   }
@@ -160,4 +164,4 @@ module node {
     }
   }
 }
-export { evmAccountOf, evmSigns, newEvmKey, openEvmAccount, openEvmSigner } from node
+export { canonicalEvmAddress, evmAccountOf, evmSigns, newEvmKey, openEvmAccount, openEvmSigner } from node

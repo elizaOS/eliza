@@ -334,7 +334,6 @@ public final class CloudRequestPolicy {
       keyed(post, api("chat", "completions"), IDEMPOTENCY_KEY),
       keyed(post, api("voice", "tts"), IDEMPOTENCY_KEY),
       route(post, api("voice", "stt"), key),
-      route(post, api("voice", "speech", "consent"), key),
       route(post, api("voice", "speech", "session"), key),
       route(get, api("voice", "speech", "ws"), pub),
       route(post, api("voice", "speech", "session", ":sessionId", "revoke"), key),

@@ -13,6 +13,7 @@ import { runEvaluators } from "../src/evaluators/runner.vibe"
 import { followupIndex, followupTick } from "../src/followups.vibe"
 import { changeGoal, goalCheckinKind, listGoals, deliverGoalCheckin } from "../src/goals.vibe"
 import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, escalateReminder, listReminders, moveReminder, ownerRemindersAction, reminderKind, reminderReply, remindersContext, renameReminder, retractRecentSave, setReminderIntensity } from "../src/reminders.vibe"
+import type { ReminderDue } from "../src/requests.schema.vibe"
 import { Model, onAgent } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
 import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
@@ -57,6 +58,61 @@ it.effect('Create each reminder I asked for, once, at the planned time with the 
       { trigger: { kind: "once", atIso: new Date(seen.now + 40 * 60_000).toISOString() }, destination: "chat", alert: "alert", clock: "UtcClock" },
       { trigger: { kind: "once", atIso: new Date(seen.now + 10 * 60_000).toISOString() }, destination: "chat", alert: "alert", clock: "UtcClock" },
     ])
+  }
+})
+
+it.effect(`Refuse a reminder for a day that is not on the calendar, distinguish dates that have passed, and save a real leap day (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "Story: Move the reminder I just saved")`, effect () => {
+  const seen = ports()
+  const roomId = "room-4" as UUID
+  const said = (messageId: string) => ({ messageId, text: "actually make that the 30th of February", roomId, askedAt: seen.now })
+  const planned = (title: string, due: ReminderDue) => ({ ...asked("c"), roomId, plan: { title, due } })
+  const impossible: ReminderDue[] = [
+    { kind: "local", date: "2027-02-30", time: "09:00" },
+    { kind: "day", date: "2027-04-31" },
+    { kind: "local", date: "2027-13-01", time: "09:00" },
+    { kind: "local", date: "2027-00-10", time: "09:00" },
+    { kind: "local", date: "0099-12-31", time: "09:00" },
+    { kind: "at", instant: "2030-02-30T10:00:00Z" },
+    { kind: "at", instant: "2030-04-31T10:00:00-05:00" },
+    { kind: "at", instant: "2030-03-01T24:00:01Z" },
+    { kind: "at", instant: "2030-03-01T10:00+01:60" },
+  ]
+  provide portsLayer(seen) {
+    const admitted = try Effect.try(() => impossible.map((due) => validateToolArgs(ownerRemindersAction, { op: "create", plan: { title: "Pay the invoice", due } }).errors))
+    const refused: ActionResult[] = []
+    for (const due of impossible) {
+      seen.answers.push(check({}))
+      refused.push(reminderReply(try createReminder(planned("Pay the invoice", due))))
+    }
+    seen.answers.push(check({}))
+    const past = reminderReply(try createReminder(planned("Pay the invoice", { kind: "day", date: "0999-12-31" })))
+    seen.answers.push(check({}))
+    const pastInstant = reminderReply(try createReminder(planned("Pay the invoice", { kind: "at", instant: "0099-12-31T10:00:00Z" })))
+    const kept = rowsOf(seen, reminderKind)
+    try equal({ admitted, keptBefore: kept.length, refused: refused.map((result) => outcomeOf(result)), past: outcomeOf(past).outcome, pastInstant: outcomeOf(pastInstant).outcome }, {
+      admitted: impossible.map(() => []),
+      keptBefore: 0,
+      refused: impossible.map(() => ({ success: false, text: "I couldn't read that reminder time. When should I remind you?", outcome: "REMINDER_TIME_INVALID" })),
+      past: "REMINDER_TIME_PASSED",
+      pastInstant: "REMINDER_TIME_PASSED",
+    })
+    seen.answers.push(check({}))
+    const leap = reminderReply(try createReminder(planned("Renew the passport", { kind: "local", date: "2028-02-29", time: "09:00" })))
+    const [row] = rowsOf(seen, reminderKind)
+    const moved = try moveReminder({ target: "that", due: { kind: "local", date: "2027-02-30", time: "09:00" } }, said("m1"))
+    try equal({
+      leap: [leap.success, row.trigger, row.metadata.clock],
+      moved: outcomeOf(moved),
+      still: seen.tasks.get(row.taskId)?.trigger,
+      kept: rowsOf(seen, reminderKind).length,
+    }, {
+      leap: [true, { kind: "once", atIso: "2028-02-29T14:00:00.000Z" }, "OwnerLocalClock"],
+      moved: { success: false, text: `I couldn't read that time, so nothing changed on "Renew the passport". When should it go off?`, outcome: "REMINDER_TIME_INVALID" },
+      still: { kind: "once", atIso: "2028-02-29T14:00:00.000Z" },
+      kept: 1,
+    })
+    const endOfDay = try moveReminder({ target: "that", due: { kind: "at", instant: "2028-02-29T24:00:00.000-05:00" } }, said("m2"))
+    try equal([endOfDay.success, seen.tasks.get(row.taskId)?.trigger], [true, { kind: "once", atIso: "2028-03-01T05:00:00.000Z" }])
   }
 })
 
@@ -280,6 +336,27 @@ it.effect(`Hear, rename, skip and snooze the reminders I keep: a list changes no
         [true, 'Snoozed "Pay the rent" until Nov 23, 8:00 AM.'], [false, "ambiguous"],
       ],
       snoozedUntil: ["2026-11-23T01:00:00.000Z", "2026-11-23T13:00:00.000Z"],
+    })
+  }
+})
+
+it.effect('Deliver the current title of a renamed reminder and preserve every supplied body (spec/assistant/reminders.md, "Listing reminders changes nothing, and a rename changes the title of the one reminder named")', effect () => {
+  const seen = ports()
+  seen.answers.push(check({}), check({}), check({}))
+  provide portsLayer(seen) {
+    try createReminder({ ...asked("rn1"), plan: { ...plan, title: "Pay rent" } })
+    try createReminder({ ...asked("rn2"), plan: { ...plan, title: "Buy milk", body: "Buy milk" } })
+    try createReminder({ ...asked("rn3"), plan: { ...plan, title: "Dentist", body: "Bring insurance card" } })
+    const rent = try renameReminder("Pay rent", "Pay the rent", "rn4")
+    const milk = try renameReminder("Buy milk", "Buy oat milk", "rn5")
+    const dentist = try renameReminder("Dentist", "Orthodontist", "rn6")
+    for (const row of rowsOf(seen, reminderKind)) try deliverReminder(row)
+    try equal({
+      renamed: [rent.success, milk.success, dentist.success],
+      delivered: seen.presented.map((posted) => posted.presentation.chatText),
+    }, {
+      renamed: [true, true, true],
+      delivered: ["Pay the rent", "Buy milk", "Bring insurance card"],
     })
   }
 })
@@ -983,6 +1060,10 @@ it.effect(`Propose a reminder or alarm on my phone only as I asked (spec/assista
   const renew = (words: string, observed: object = {}) => groundedReminder(create({ at: passport, recurrence: null, dueAt: passport + 600_000, alertMinutes: 10 }, "Renew passport"), reminderTurn(words, listed, observed))
   try equal<unknown>(try renew("Remind me on 2030-01-05 at 9am to renew my passport"),
     create({ at: Date.UTC(2030, 0, 5, 8) - 600_000, recurrence: null, dueAt: Date.UTC(2030, 0, 5, 8), alertMinutes: 10 }, "Renew passport"))
+  const explicitDate = reminderTurn("Remind me on 1-5 at 9am to renew my passport after tomorrow’s paperwork", listed, {}, Date.UTC(2030, 0, 1, 12))
+  const explicitDue = Date.UTC(2030, 0, 5, 8)
+  try equal<unknown>(try groundedReminder(create(guessed, "Renew passport"), explicitDate),
+    create({ at: explicitDue, recurrence: null, dueAt: explicitDue, alertMinutes: 0 }, "Renew passport"))
   try equal<unknown>([try renew("Remind me on 2030-10-27 at 2:30am to renew my passport"), try renew("Remind me on 2030-01-05 at 9am to renew my passport", { timeZone: undefined })],
     ["REMINDER_LOCAL_TIME_AMBIGUOUS", "REMINDER_ZONE_UNAVAILABLE"])
 

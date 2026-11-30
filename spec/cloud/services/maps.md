@@ -18,7 +18,7 @@ as `https://{host}.googleapis.com`; for each call the shell puts in its place
 legacy profile with exactly `https://maps.googleapis.com` is read as the
 public Google template above.
 
-The shell handles a request in this order: request authentication ([sessions](../identity/sessions.md)), the deployment's
+The shell handles a request in this order: `requestAuth`, the deployment's
 capability gate, `entryOf`, the plan's standard request limit (for every
 operation but tiles) with `limitOf` in one store transaction, the body,
 `providerQuote`, the hold (`M::admission`, then `courseOf`), `mayDispatch`,
@@ -105,7 +105,7 @@ for one gesture, so tiles spend only the tile limit: neither the limit of the
 other operations nor the plan's standard request limit of
 [plans](../billing/plans.md). Capabilities and viewport count as operations
 and are standard requests. A device key's requests, tiles included, first
-pass the per-key ingress limit of [sessions](../identity/sessions.md).
+pass the per-key ingress limit of [request auth](../identity/requestAuth.md).
 A request over a limit is refused `429 rate_limited` by
 [the rate limiter](../shared/rateLimit.md).
 
@@ -157,7 +157,7 @@ pure def lawNoProviderQuotesAboveTheTable(provider: MapsProvider, op: MapsOperat
 
 Just before `M::markDispatched` the shell checks again that the credential
 is live, the account is active and the funding lane is the one the hold was
-reserved under. A lost credential or account answers what request authentication
+reserved under. A lost credential or account answers what `requestAuth`
 answers now, a changed lane answers `409 billing_state_conflict`, and either
 way the hold is released. Each provider call ends after 10 seconds, and a
 body over 2 MiB ends it as `503 provider_unavailable`.
@@ -317,7 +317,7 @@ pure def courseOf(replayed: bool, sameRequest: bool, kept: bool): MapsCourse =
 
 ### Every maps refusal is well formed, and only a provider outage is retryable
 
-The refusals of request authentication (`401`), the rate limiter (`429`) and metering
+The refusals of `requestAuth` (`401`), the rate limiter (`429`) and metering
 (`402`, `503`) pass through unchanged.
 
 ```quint

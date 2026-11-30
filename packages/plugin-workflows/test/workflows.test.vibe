@@ -25,6 +25,7 @@ module node {
   import { mkdtemp, mkdir, readdir, realpath, rm, writeFile, chmod } from "node:fs/promises"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
+  import { vi } from "vitest"
   import type { LocalRoute } from "@elizaos/agent-host"
   import type { WorkflowSql } from "../src/index.vibe"
 
@@ -139,8 +140,30 @@ module node {
     }
     return { status: 404, body: { error: "No route" } }
   }
+
+  export async function publishDigestSourcesAt(routes: readonly LocalRoute[], time: number, invalid: object, valid: object,
+    historical: { readonly id: string; readonly revision: string; readonly submitted: object }) {
+    const path = "/api/workflow/hosted/sources"
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      vi.setSystemTime(time)
+      const refused = await call(routes, path, invalid)
+      const saved = await call(routes, path, valid)
+      const replayed = await call(routes, path, valid)
+      const earlierReplay = await call(routes, path, historical.submitted)
+      const listed = await call(routes, path, undefined)
+      const loop = await call(routes, "/api/workflow/hosted/loops", { mutationId: "earlier-loop", confirmed: true, spec: {
+        version: 1, template: "morning", sourceId: historical.id, sourceRevision: historical.revision, timeZone: "UTC", localTime: "06:00", enabled: true,
+      } })
+      const dossier = await call(routes, "/api/workflow/hosted/dossier", { mutationId: "earlier-dossier", confirmed: true,
+        sourceId: historical.id, sourceRevision: historical.revision })
+      return { refused, saved, replayed, earlierReplay, listed, loop, dossier }
+    } finally {
+      vi.useRealTimers()
+    }
+  }
 }
-import { call, floodingWorker, joinPath, listEntries, openDatabase, pinnedLaunch, plant, readText, scratch, writeEarlierStore, writeTree, type EarlierStore } from node
+import { call, floodingWorker, joinPath, listEntries, openDatabase, pinnedLaunch, plant, publishDigestSourcesAt, readText, scratch, writeEarlierStore, writeTree, type EarlierStore } from node
 
 const owner = "owner"
 const device = { installationId: "phone-1", enrollmentId: "enrollment-1" }
@@ -633,9 +656,11 @@ it.live(`Run a digest over a live Google source read through managed Google (spe
       calendarFeed: () => Promise.resolve({ calendarId: "work@example.com", events: [], syncedAt: new Date().toISOString() }),
     } as unknown as ManagedGoogleReads
     const reads: string[] = []
+    const nativeExpiries: number[] = []
     let held: { readonly granting: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> } | undefined
     const native: WorkflowNativeDigests = {
-      grant: () => effect {
+      grant: (_selection, expiresAt) => effect {
+        nativeExpiries.push(expiresAt)
         const gate = held
         if (gate !== undefined) {
           try Deferred.succeed(gate.granting, undefined)
@@ -647,6 +672,38 @@ it.live(`Run a digest over a live Google source read through managed Google (spe
     }
     const rig = try harness({ google, native, draft: (prompt) => { prompts.push(prompt); return "Your morning brief" } })
     const protocol = hostedDigestProtocol(rig.request)
+    const phoneLive = { provider: "native", ownerId: owner, agentId: "agent", ...device, sourceId: "tasks", revision: "a".repeat(64) }
+    const legacyWindow = { observedAt: "2026-03-02t11:00+0000", expiresAt: "Thu, 05 Mar 2026 12:00:00 GMT" }
+    const legacySource = { id: "phone-legacy", kind: "tasks", label: "Earlier phone source", ...legacyWindow, live: phoneLive, confirmed: true }
+    const earlierWindow = { observedAt: "2026-03-02T11:00:00.000Z", expiresAt: "2026-02-30T13:00:00.000Z" }
+    const earlierSource = { id: "phone-before-update", kind: "tasks", label: "Previously stored phone source", ...earlierWindow, live: phoneLive }
+    const earlierFields = { id: earlierSource.id, kind: earlierSource.kind, label: earlierSource.label,
+      text: "Fresh selected-account read is resolved only at the scheduled occurrence.", live: phoneLive, ...earlierWindow }
+    const earlierRevision = try workflowSha(earlierFields)
+    const earlierRow = { ...earlierFields, revision: earlierRevision, revoked: false }
+    try promise(() => rig.host.sql.transaction((db) => db.query("INSERT INTO workflow_digest_sources (owner, id, data) VALUES ($1, $2, $3::jsonb)",
+      [owner, earlierSource.id, JSON.stringify(earlierRow)])))
+    const attempted = try promise(() => publishDigestSourcesAt(rig.routes, Date.parse("2026-03-02T12:00:00.000Z"),
+      { ...legacySource, id: "phone-impossible", observedAt: "2026-02-30T11:00:00.000Z" }, legacySource,
+      { id: earlierSource.id, revision: earlierRevision, submitted: { ...earlierSource, confirmed: true } }))
+    try check(() => {
+      const listed = Schema.decodeUnknownSync(Schema.Struct({ sources: Schema.Array(Schema.Struct({
+        id: Schema.String, observedAt: Schema.String, expiresAt: Schema.String,
+      })) }))(attempted.listed.body)
+      assert.deepStrictEqual(attempted.replayed.body, attempted.saved.body)
+      assert.deepStrictEqual({
+        refusals: [attempted.refused.status, attempted.refused.body], accepted: attempted.saved.status,
+        replay: attempted.replayed.status,
+        historical: [attempted.earlierReplay.status, attempted.loop.status, attempted.dossier.status],
+        stored: listed.sources, nativeExpiries,
+      }, {
+        refusals: [400, { error: "Source must have a valid explicit freshness window of at most seven days",
+          code: "HOSTED_SOURCE_NOT_SAVED", mutationId: "phone-impossible" }], accepted: 200,
+        replay: 200, historical: [200, 409, 409],
+        stored: [{ id: earlierSource.id, ...earlierWindow }, { id: legacySource.id, ...legacyWindow }],
+        nativeExpiries: [Date.parse(legacyWindow.expiresAt)],
+      })
+    })
     const [account] = try protocol.liveAccounts()
     const calendars = try protocol.liveCalendars(account)
     try check(() => assert.deepStrictEqual([account.kinds, calendars.calendars.map((calendar) => calendar.calendarId)], [["email", "calendar"], ["work@example.com"]]))
@@ -666,7 +723,6 @@ it.live(`Run a digest over a live Google source read through managed Google (spe
     const results = try inbox.sync(protocol, 1)
     try check(() => assert.deepStrictEqual([done.status, results.map((result) => result.status), prompts.some((prompt) => prompt.includes("live_selected_google_read") && prompt.includes("Release"))], ["finished", ["finished"], true], done.error))
 
-    const phoneLive = { provider: "native", ownerId: owner, agentId: "agent", ...device, sourceId: "tasks", revision: "a".repeat(64) }
     const phoneSaved = try protocol.mutate("sources", { id: "phone-1", kind: "tasks", label: "Tasks", observedAt: new Date(Date.now() - 1000).toISOString(), expiresAt, live: phoneLive, confirmed: true })
     const phoneRevision = (phoneSaved.source as { readonly revision: string }).revision
     const evening = try protocol.mutate("loops", { mutationId: "loop-evening", confirmed: true, spec: { version: 1, template: "evening", sourceId: "phone-1", sourceRevision: phoneRevision, timeZone: "UTC", localTime, enabled: true } })

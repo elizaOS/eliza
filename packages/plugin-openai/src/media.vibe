@@ -1,6 +1,7 @@
 // spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
 import {
   ElizaError,
+  isPlainObject,
   ModelType,
   toWellFormedUnicode,
   VECTOR_DIMS,
@@ -332,32 +333,42 @@ export function handleImageDescription(
   }, { signal })
 }
 
-interface RawResearchOutputItem {
-  id?: string
-  type: string
-  status?: string
-  action?: { type: string; query?: string; url?: string }
-  query?: string
-  results?: Array<{ file_id: string; file_name: string; score: number }>
-  code?: string
-  output?: string
-  server_label?: string
-  tool_name?: string
-  arguments?: Record<string, unknown>
-  result?: unknown
-  content?: Array<{
-    type: string
-    text: string
-    annotations?: Array<{ url: string; title: string; start_index: number; end_index: number }>
-  }>
+const isResearchFileResult = Schema.is(Schema.Struct({ file_id: Schema.String, file_name: Schema.String, score: Schema.Number }))
+const isResearchJson = Schema.is(Schema.Json)
+
+function researchString(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined
 }
 
-interface RawResearchResponse {
-  id?: string
-  status?: "queued" | "in_progress" | "completed" | "failed"
-  output?: RawResearchOutputItem[]
-  output_text?: string
-  error?: { message?: string; code?: string }
+function researchUrl(value: unknown): string | undefined {
+  const raw = researchString(value)?.trim()
+  if (raw === undefined || !/^https?:\/\//i.test(raw)) return undefined
+  const url = URL.parse(raw)
+  return url !== null && url.hostname !== "" && url.username === "" && url.password === "" ? raw : undefined
+}
+
+function researchOffset(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+function extractUrlAnnotations(raw: unknown): ResearchAnnotation[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((entry) => {
+    if (!isPlainObject(entry) || (entry.type !== undefined && entry.type !== "url_citation")) return []
+    const url = researchUrl(entry.url)
+    const startIndex = researchOffset(entry.start_index)
+    const endIndex = researchOffset(entry.end_index)
+    if (url === undefined || startIndex === undefined || endIndex === undefined || endIndex < startIndex) return []
+    return [{ url, title: researchString(entry.title) ?? "", startIndex, endIndex }]
+  })
+}
+
+function extractMessageTextParts(raw: unknown): ResearchMessageOutput["content"] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((part) => {
+    if (!isPlainObject(part) || (part.type !== undefined && part.type !== "output_text") || typeof part.text !== "string") return []
+    return [{ type: "output_text" as const, text: part.text, annotations: extractUrlAnnotations(part.annotations) }]
+  })
 }
 
 function convertResearchTool(tool: ResearchTool): Record<string, unknown> {
@@ -378,63 +389,51 @@ function convertResearchTool(tool: ResearchTool): Record<string, unknown> {
   }
 }
 
-function convertResearchOutputItem(item: RawResearchOutputItem): ResearchOutputItem | null {
-  switch (item.type) {
-    case "web_search_call":
+function convertResearchOutputItem(raw: unknown): ResearchOutputItem | null {
+  if (!isPlainObject(raw)) return null
+  const common = { id: researchString(raw.id) ?? "", status: raw.status === "failed" ? "failed" as const : "completed" as const }
+  switch (raw.type) {
+    case "web_search_call": {
+      const action = isPlainObject(raw.action) ? raw.action : undefined
       return {
-        id: item.id ?? "",
+        ...common,
         type: "web_search_call",
-        status: item.status === "failed" ? "failed" : "completed",
         action: {
-          type: item.action?.type === "open_page" || item.action?.type === "find_in_page" ? item.action.type : "search",
-          query: item.action?.query,
-          url: item.action?.url,
+          type: action?.type === "open_page" || action?.type === "find_in_page" ? action.type : "search",
+          query: researchString(action?.query),
+          url: researchUrl(action?.url),
         },
       } satisfies ResearchWebSearchCall
+    }
     case "file_search_call":
       return {
-        id: item.id ?? "",
+        ...common,
         type: "file_search_call",
-        status: item.status === "failed" ? "failed" : "completed",
-        query: item.query ?? "",
-        results: item.results?.map((entry) => ({
-          fileId: entry.file_id,
-          fileName: entry.file_name,
-          score: entry.score,
-        })),
+        query: researchString(raw.query) ?? "",
+        results: Array.isArray(raw.results) ? raw.results.flatMap((entry) =>
+          isResearchFileResult(entry) && Number.isFinite(entry.score)
+            ? [{ fileId: entry.file_id, fileName: entry.file_name, score: entry.score }]
+            : []) : undefined,
       } satisfies ResearchFileSearchCall
     case "code_interpreter_call":
       return {
-        id: item.id ?? "",
+        ...common,
         type: "code_interpreter_call",
-        status: item.status === "failed" ? "failed" : "completed",
-        code: item.code ?? "",
-        output: item.output,
+        code: researchString(raw.code) ?? "",
+        output: researchString(raw.output),
       } satisfies ResearchCodeInterpreterCall
     case "mcp_tool_call":
       return {
-        id: item.id ?? "",
+        ...common,
         type: "mcp_tool_call",
-        status: item.status === "failed" ? "failed" : "completed",
-        serverLabel: item.server_label ?? "",
-        toolName: item.tool_name ?? "",
-        arguments: (item.arguments ?? {}) as ResearchMcpToolCall["arguments"],
-        result: item.result as ResearchMcpToolCall["result"],
+        serverLabel: researchString(raw.server_label) ?? "",
+        toolName: researchString(raw.tool_name) ?? "",
+        arguments: isPlainObject(raw.arguments) && isResearchJson(raw.arguments)
+          ? raw.arguments as ResearchMcpToolCall["arguments"] : {},
+        result: isResearchJson(raw.result) ? raw.result as ResearchMcpToolCall["result"] : undefined,
       } satisfies ResearchMcpToolCall
     case "message":
-      return {
-        type: "message",
-        content: item.content?.map((part) => ({
-          type: "output_text" as const,
-          text: part.text,
-          annotations: part.annotations?.map((ann) => ({
-            url: ann.url,
-            title: ann.title,
-            startIndex: ann.start_index,
-            endIndex: ann.end_index,
-          })) ?? [],
-        })) ?? [],
-      } satisfies ResearchMessageOutput
+      return { type: "message", content: extractMessageTextParts(raw.content) } satisfies ResearchMessageOutput
     default:
       return null
   }
@@ -478,43 +477,41 @@ export function handleResearch(runtime: IAgentRuntime, params: ResearchParams): 
       timeoutMs,
       allowKeyless,
     })
-    if (typeof raw !== "object" || raw === null) {
+    if (!isPlainObject(raw)) {
       throw new OpenAiFailure({ reason: "OpenAI research response had an invalid shape.", retryable: false })
     }
-    const data = raw as RawResearchResponse
-    if (data.error) {
+    if (raw.error) {
+      const error = isPlainObject(raw.error) ? raw.error : undefined
+      const code = researchString(error?.code)
       throw new OpenAiFailure({
-        reason: `Deep research error: ${data.error.message ?? data.error.code ?? "unknown error"}`,
+        reason: `Deep research error: ${researchString(error?.message) ?? code ?? "unknown error"}`,
         retryable: false,
-        code: data.error.code,
+        code,
       })
+    }
+    if (raw.output != null && !Array.isArray(raw.output)) {
+      throw new OpenAiFailure({ reason: "OpenAI research response had a non-array output field.", retryable: false })
     }
     const annotations: ResearchAnnotation[] = []
     let fallbackText = ""
     const outputItems: ResearchOutputItem[] = []
-    for (const item of data.output ?? []) {
+    for (const item of raw.output ?? []) {
       const converted = convertResearchOutputItem(item)
       if (converted) outputItems.push(converted)
-      if (item.type === "message" && Array.isArray(item.content)) {
-        for (const part of item.content) {
-          fallbackText += part.text ?? ""
-          for (const ann of part.annotations ?? []) {
-            annotations.push({
-              url: ann.url,
-              title: ann.title,
-              startIndex: ann.start_index,
-              endIndex: ann.end_index,
-            })
-          }
+      if (converted && converted.type === "message") {
+        for (const part of converted.content) {
+          fallbackText += part.text
+          for (const annotation of part.annotations) annotations.push(annotation)
         }
       }
     }
+    const status = raw.status
     return {
-      id: data.id ?? "",
-      text: data.output_text ?? fallbackText,
+      id: researchString(raw.id) ?? "",
+      text: researchString(raw.output_text) ?? fallbackText,
       annotations,
       outputItems,
-      status: data.status,
+      status: status === "queued" || status === "in_progress" || status === "completed" || status === "failed" ? status : undefined,
     }
   }, { signal: params.signal })
 }

@@ -62,12 +62,12 @@ describe("Cloud device client", () => {
       try addCredits({ organizationId: live.organizationId, amount: 5_000_000, requestKey: "u6-funding" })
     }
     const funded = try promise(() => client.snapshot())
-    const consent = try clientFailure(() => client.speechConsent())
+    const speech = try clientFailure(() => client.speechSession())
     const revokedSelf = try promise(() => client.revokeSelf())
     const afterRevoke = try clientFailure(() => client.account())
     try check(() => assert.deepStrictEqual(
-      { unknown, expired, revoked, account: account.id, models: models.data.map((m) => m.id), referral: typeof referral.code, plans: plans.map((p) => p.key), keys: keys.length > 0, token: token.split(".").length, commands: commands.items.length, badReferral, usable: [accountUsable(unfunded), creditFromSnapshot(unfunded, unfunded.observedAt).kind, accountUsable(funded)], consent, revokedSelf, afterRevoke },
-      { unknown: { tag: "CloudCredentialInvalid", reason: "CredentialUnknown" }, expired: { tag: "CloudCredentialInvalid", reason: "CredentialExpired" }, revoked: { tag: "CloudCredentialInvalid", reason: "CredentialRevoked" }, account: live.userId, models: ["test-chat"], referral: "string", plans: ["plus_monthly", "pro_monthly"], keys: true, token: 3, commands: 0, badReferral: { tag: "CloudRefused", code: "NotFound", reason: "NoReason" }, usable: [false, "zero", true], consent: "succeeded", revokedSelf: undefined, afterRevoke: { tag: "CloudCredentialInvalid", reason: "CredentialRevoked" } }
+      { unknown, expired, revoked, account: account.id, models: models.data.map((m) => m.id), referral: typeof referral.code, plans: plans.map((p) => p.key), keys: keys.length > 0, token: token.split(".").length, commands: commands.items.length, badReferral, usable: [accountUsable(unfunded), creditFromSnapshot(unfunded, unfunded.observedAt).kind, accountUsable(funded)], speech, revokedSelf, afterRevoke },
+      { unknown: { tag: "CloudCredentialInvalid", reason: "CredentialUnknown" }, expired: { tag: "CloudCredentialInvalid", reason: "CredentialExpired" }, revoked: { tag: "CloudCredentialInvalid", reason: "CredentialRevoked" }, account: live.userId, models: ["test-chat"], referral: "string", plans: ["plus_monthly", "pro_monthly"], keys: true, token: 3, commands: 0, badReferral: { tag: "CloudRefused", code: "NotFound", reason: "NoReason" }, usable: [false, "zero", true], speech: "succeeded", revokedSelf: undefined, afterRevoke: { tag: "CloudCredentialInvalid", reason: "CredentialRevoked" } }
     ))
   }))
 

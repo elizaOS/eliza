@@ -1,14 +1,26 @@
 // spec/cloud/services/inference.md, "Story: Answer a chat completion once and charge it once"; spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"
 import { assert, describe, it } from "@effect/vitest"
+import { utcDayStart, realtimeSpeechPerDay } from "../../gen/cloud__billing__plans.effect.vibe"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
+import { openGrantMonths } from "../../src/billing/allowance.vibe"
 import { addCredits } from "../../src/billing/funds.vibe"
-import { parseProfile } from "@elizaos/cloud"
+import { checkEntitlement, parseEntitlementKeys, parseProfile, snapshotFromResponse } from "@elizaos/cloud"
+import { operate } from "../../src/operator/admin.vibe"
+import { loadInferenceGrant } from "../../src/services/inference-admission.vibe"
+import { inferenceCache } from "../../src/services/inference-cache.vibe"
+import { cachedDispatch, finishInference, flushInferenceUsage, primeInferenceReplay, refreshInferenceFunding, type CachedInference } from "../../src/services/inference-metering.vibe"
+import { markDispatched, reserve, settle, type HoldKey } from "../../src/shared/metering.vibe"
+import { serveInferenceCache } from "../support/database.ts"
 import { setModelPrice } from "../../src/services/models.vibe"
-import { Store, storeLayer } from "../../src/store/store.vibe"
+import { migrate, Store, storeLayer } from "../../src/store/store.vibe"
+import { issueSession } from "../../src/identity/sessions.vibe"
 import { check, sql, testCloud, type TestCloud } from "../support/cloud.vibe"
+import { recordingForm } from "../support/recording.ts"
+import { speechFake } from "../support/fake-speech.ts"
+import { signedIn } from "../support/identity-fixture.ts"
 import { llmFake, replyText, upstreamModel, wholeAnswer, type LlmFake } from "../support/llm-fake.ts"
 import { signedCaller } from "../support/caller.vibe"
-import { testProfile } from "../support/profile.ts"
+import { testDatabaseIdentity, testProfile } from "../support/profile.ts"
 
 const prompt = "Please say hello to me now, thank you ok"
 const request = { model: "test-chat", messages: [{ role: "user", content: prompt }], max_tokens: 16 }
@@ -93,6 +105,175 @@ effect function hangUpAfterFirstBytes(url: string, key: string) {
 }
 
 describe("WP5 Inference: chat completions", () => {
+  it.live('Keep a personal grant through an upgrade without changing ordinary Pro or its allowance (spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech")', () => scoped(effect {
+    const cloud = try testCloud()
+    const owner = try signedIn(cloud, "upgrade@example.test")
+    const now = try Clock.currentTimeMillis
+    try cloud.store.transaction(effect (tx) => {
+      try tx.query("ALTER TABLE grants DROP CONSTRAINT grants_personal_compute_stored_separately")
+      for (const [id, user] of [["personal", owner.user.id], ["ordinary", null]] as const) {
+        try tx.query("INSERT INTO grants (id, organization_id, family, plan_key, effective_from, effective_until, created_at, complimentary_compute_user) VALUES ($1,$2,$1,'pro_monthly',$3,NULL,$3,$4)", [id, owner.organizationId, now, user])
+        try openGrantMonths(tx, owner.organizationId, { id, planKey: "ProMonthly", effectiveFrom: now, effectiveUntil: null }, now)
+      }
+      try tx.query("DELETE FROM schema_migrations WHERE name IN ('0132_personal_compute_grants.sql', '0133_complimentary_offer_provenance.sql')")
+      try tx.query("ALTER TABLE complimentary_compute_assignments DROP COLUMN claimed_grant_id")
+      try tx.query("DROP TABLE personal_compute_grants")
+      try tx.query("ALTER TABLE metering_speech_day_receipts DROP COLUMN complimentary")
+      try tx.query("ALTER TABLE complimentary_compute_assignments DROP COLUMN revoked_at, DROP COLUMN revoke_reason")
+    })
+    const deployment = { digest: testDatabaseIdentity, environment: "staging", now } as const
+    const first = try cloud.inside(migrate(deployment))
+    const second = try cloud.inside(migrate(deployment))
+    try check(() => assert.deepStrictEqual([first.applied, second.applied], [
+      ["0132_personal_compute_grants.sql", "0133_complimentary_offer_provenance.sql"], []
+    ]))
+    const limits = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers: { authorization: "Bearer " + owner.accessToken } })).body)
+    const periods = try sql(cloud, "SELECT split_part(key,'/',2) AS grant, status, count(*)::int AS n FROM allowance_periods WHERE organization_id=$1 GROUP BY 1,2 ORDER BY 1,2", [owner.organizationId])
+    try check(() => assert.deepStrictEqual([limits.grant?.id, limits.plan.key, limits.complimentaryCompute, periods],
+      ["ordinary", "pro_monthly", { priceMicros: 0, effectiveUntil: null }, [{ grant: "ordinary", status: "open", n: 3 }, { grant: "personal", status: "closed", n: 3 }]]))
+  }), 120_000)
+
+  it.live('Assign complimentary compute before verified sign-in and retain zero-price chat and speech beyond the daily allowance (spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/operator.md, "A complimentary offer can revoke only the grant it issued")', () => scoped(effect {
+    const { cloud, chat } = try chatCloud()
+    const speech = try sync(() => speechFake())
+    try sync(() => speech.install(cloud.fakes))
+    const email = "compute-owner@example.test"
+    const offer = ["grants", "complimentary-compute", "--email", email]
+    const pending = try Effect.all([cloud.inside(operate(offer)), cloud.inside(operate(offer))], { concurrency: 2 })
+    const other = try signedIn(cloud, "unrelated@example.test")
+    const otherHeaders = { authorization: "Bearer " + other.accessToken }
+    const otherLimits = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers: otherHeaders })).body)
+    const otherGrant = try cloud.inside(operate(["grants", "complimentary-compute", "--user", other.user.id]))
+    const otherOffer = try cloud.inside(operate(["grants", "complimentary-compute", "--email", "unrelated@example.test"]))
+    const retirement = try cloud.inside(operate(["grants", "complimentary-compute", "--email", "unrelated@example.test", "--revoke", "--reason", "retire the offer"]))
+    const unchanged = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers: otherHeaders })).body)
+    const retiredEmail = "retired-offer@example.test"
+    try cloud.inside(operate(["grants", "complimentary-compute", "--email", retiredEmail]))
+    try cloud.inside(operate(["grants", "complimentary-compute", "--email", retiredEmail, "--revoke", "--reason", "owner canceled before signup"]))
+    const retired = try signedIn(cloud, retiredEmail)
+    const retiredLimits = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers: { authorization: "Bearer " + retired.accessToken } })).body)
+    const owner = try signedIn(cloud, email)
+    const headers = { authorization: "Bearer " + owner.accessToken }
+    const limits = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers })).body)
+    const [issued, repeated] = try Effect.all([
+      cloud.inside(operate(["grants", "complimentary-compute", "--user", owner.user.id])),
+      cloud.inside(operate(offer))
+    ], { concurrency: 2 })
+    const invalid = try Effect.all([
+      cloud.inside(Effect.flip(operate([...offer, "--user", owner.user.id]))),
+      cloud.inside(Effect.flip(operate([...offer, "--reason", "missing revocation switch"]))),
+      cloud.inside(Effect.flip(operate([...offer, "--revoke"])))
+    ])
+    try cloud.inside(operate(["prices", "set", "--model", request.model, "--input-per-1k", "1000", "--output-per-1k", "1000"]))
+    const completion = try chat(request, {}, owner.accessToken)
+    const audio = try cloud.call("/api/v1/voice/tts", { headers, json: { text: "Hello" } })
+    const form = try Effect.try(() => recordingForm({}))
+    const heard = try cloud.call("/api/v1/voice/stt", { headers, form })
+    const now = try Clock.currentTimeMillis
+    try sql(cloud, "INSERT INTO speech_usage_days (user_id,usage_day,used_ms,updated_at) VALUES ($1,$2,$3,$4)", [owner.user.id, utcDayStart(now), realtimeSpeechPerDay, now])
+    const consent = try cloud.call("/api/v1/voice/speech/consent", { headers, json: {} })
+    const nonce = try Schema.decodeUnknownEffect(Schema.Struct({ consentNonce: Schema.String }))(consent.body)
+    const session = try cloud.call("/api/v1/voice/speech/session", { headers, json: nonce })
+    try settledCount(cloud, owner.organizationId, 3)
+    const usage = try sql(cloud, "SELECT service,charged,from_allowance,from_credits,sponsored_cost FROM usage_records WHERE organization_id=$1 ORDER BY service", [owner.organizationId])
+    const grantId = issued.kind === "done" ? issued.lines[0] ?? "" : ""
+    const [claim] = try sql(cloud, "SELECT granted_at FROM personal_compute_grants WHERE id=$1", [grantId])
+    const grantedAt = Number(claim?.granted_at)
+    try check(() => assert.ok(Number.isSafeInteger(grantedAt) && grantedAt > 0))
+    const retirementAt = grantedAt + 1
+    const liveClock = try Clock.Clock
+    let sampled = grantedAt - 1
+    const retirementClock = { ...liveClock, currentTimeMillis: Effect.sync(() => {
+      const observed = sampled
+      sampled = retirementAt
+      return observed
+    }) }
+    const retireOffer = cloud.inside(operate(["grants", "complimentary-compute", "--email", email, "--revoke", "--reason", "finish verified account journey"]))
+    const revoked = try provideService(retireOffer, Clock.Clock, retirementClock)
+    const [retiredGrant] = try sql(cloud, "SELECT revoked_at FROM personal_compute_grants WHERE id=$1", [grantId])
+    const noOffer = try cloud.inside(operate(["grants", "complimentary-compute", "--email", email, "--revoke", "--reason", "repeat retirement"]))
+    const noGrant = try cloud.inside(operate(["grants", "revoke", "--grant-id", grantId, "--reason", "repeat grant retirement"]))
+    const ended = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers })).body)
+    const directGrantId = otherGrant.kind === "done" ? otherGrant.lines[0] ?? "" : ""
+    try sql(cloud, "INSERT INTO grants (id,organization_id,family,plan_key,effective_from,effective_until,created_at) VALUES ($1,$2,'existing','pro_monthly',$3,NULL,$3)", [directGrantId, retired.organizationId, now])
+    const directRevocation = ["grants", "revoke", "--grant-id", directGrantId, "--reason", "finish direct grant journey"]
+    const directRevoked = try cloud.inside(operate(directRevocation))
+    const directAgain = try cloud.inside(operate(directRevocation))
+    const independent = try sql(cloud, "SELECT revoked FROM grants WHERE id=$1 AND organization_id=$2", [directGrantId, retired.organizationId])
+    try check(() => {
+      assert.deepStrictEqual(pending, Array(2).fill({ kind: "done", lines: ["assignment pending verified sign-in"] }))
+      assert.deepStrictEqual(invalid.map((error) => error._tag), Array(3).fill("OperatorUsageInvalid"))
+      assert.deepStrictEqual([otherLimits.complimentaryCompute, retiredLimits.complimentaryCompute, limits.grant, limits.allowance, limits.sponsoredInference], [undefined, undefined, null, null, true])
+      assert.deepStrictEqual(limits.complimentaryCompute, { priceMicros: 0, effectiveUntil: null })
+      assert.deepStrictEqual([limits.plan, limits.subscription, issued, repeated], [{ key: "free", source: "free", effectiveUntil: null }, null,
+        { kind: "done", lines: [grantId] }, issued])
+      assert.deepStrictEqual([completion.status, audio.status, heard.status, session.status], [200, 200, 200, 200])
+      assert.deepStrictEqual(usage.map((r) => [r.service, Number(r.charged), Number(r.from_allowance), Number(r.from_credits), Number(r.sponsored_cost) > 0]),
+        [["inference",0,0,0,true],["speech",0,0,0,true],["speech",0,0,0,true]])
+      assert.deepStrictEqual([otherGrant.kind, otherOffer, retirement, unchanged.complimentaryCompute],
+        ["done", otherGrant, { kind: "done", lines: ["assignment revoked"] }, limits.complimentaryCompute])
+      assert.deepStrictEqual([revoked, Number(retiredGrant?.revoked_at), noOffer, noGrant, ended.complimentaryCompute], [
+        { kind: "done", lines: ["assignment revoked"] }, retirementAt, { kind: "done", lines: ["no active assignment"] },
+        { kind: "done", lines: ["0 grants revoked"] }, undefined
+      ])
+      assert.deepStrictEqual([directRevoked, directAgain, independent], [
+        { kind: "done", lines: ["1 grants revoked"] }, { kind: "done", lines: ["0 grants revoked"] }, [{ revoked: false }]
+      ])
+    })
+  }), 120_000)
+
+  it.live('Deliver cached calls while the ledger is paused and reconcile their outcomes once (spec/cloud/shared/metering.md, "Story: Settle every call once")', () => scoped(effect {
+    const cloud = try testCloud()
+    const caller = try signedCaller(cloud, "concurrent-cache")
+    const issuedAt = try Clock.currentTimeMillis
+    const browser = try cloud.store.transaction((tx) => issueSession(tx, { ...caller, assurance: "SingleFactor", accountCreated: false, now: issuedAt }))
+    const budget = 125_000_000_000_041
+    const quote = 51_000_000_000_003
+    const charged = 105_000_000_000_021
+    const remaining = budget - charged
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: budget, requestKey: "pilot" }))
+    const decision = try cloud.inside(loadInferenceGrant(caller.headers.authorization))
+    const secondDecision = try cloud.inside(loadInferenceGrant(`Bearer ${browser.accessToken}`))
+    if (decision.kind !== "allowed" || secondDecision.kind !== "allowed") return try Effect.die("a funded credential was refused")
+    const served = try acquireRelease(promise(() => serveInferenceCache()), (fixture) => promise(() => fixture.close()))
+    const cache = inferenceCache({ INFERENCE_CACHE_URL: served.url, INFERENCE_CACHE_TOKEN: served.token }, "test-deployment", "test-policy")
+    if (cache === undefined) return try Effect.die("the cache endpoint was refused")
+    const pending: Array<void!{ readonly _tag: string }!Store> = []
+    const requestKey = (id: string): HoldKey => ({ service: "MeteredInference", requestId: id, caller: caller.organizationId, part: { tag: "WholeRequest" } })
+    const retired = try cloud.inside(reserve(caller, requestKey("legacy"), 1))
+    try cloud.inside(markDispatched(retired.key))
+    try cloud.inside(settle(retired.key, { kind: "known", actual: 0 }))
+    try cloud.inside(primeInferenceReplay(cache, caller.organizationId))
+    const fundingLeaseId = try cloud.inside(refreshInferenceFunding(cache, caller.organizationId))
+    if (fundingLeaseId === undefined) return try Effect.die("the organization could not prepare its funding")
+    const otherLeaseId = try cloud.inside(refreshInferenceFunding(cache, secondDecision.grant.caller.organizationId))
+    if (otherLeaseId === undefined) return try Effect.die("the second credential could not prepare funding")
+    const now = try Clock.currentTimeMillis
+    const access: CachedInference = { grant: { ...decision.grant, fundingLeaseId, checkedAt: now }, cache, background: (work) => { pending.push(work) } }
+    const otherAccess: CachedInference = { ...access, grant: { ...secondDecision.grant, fundingLeaseId: otherLeaseId, checkedAt: now } }
+    const staleAccess = { ...otherAccess, grant: { ...otherAccess.grant, checkedAt: now - 60_000 } }
+    const stale = cachedDispatch(staleAccess, requestKey("one"), quote, now) catch (failure) => failure.refusal.code
+    const expired = cachedDispatch(otherAccess, requestKey("one"), quote, otherAccess.grant.expiresAt) catch (failure) => failure.refusal.reason
+    const legacy = try cachedDispatch(access, requestKey("legacy"), 1, now)
+    const stillCurrent = { ...access, grant: { ...access.grant, checkedAt: now - 59_999 } }
+    const first = try cachedDispatch(stillCurrent, requestKey("one"), quote, now)
+    const duplicate = try cachedDispatch(otherAccess, requestKey("one"), quote, now)
+    const overspend = cachedDispatch(otherAccess, requestKey("two"), quote, now) catch (failure) => failure.refusal.code
+    try finishInference(access, first.key, { kind: "known", actual: charged })
+    const second = try cachedDispatch(otherAccess, requestKey("two"), remaining, now)
+    try finishInference(otherAccess, second.key, { kind: "unknown" })
+    const before = try usageRows(cloud, caller.organizationId)
+    try check(() => assert.deepStrictEqual([otherLeaseId, stale, expired, legacy.replay, first.replay, duplicate.replay, overspend, second.replay, before],
+      [fundingLeaseId, "ServiceUnavailable", "CredentialExpired", "free", "fresh", "chargeable", "InsufficientCredits", "fresh", [["known", 1, 0]]]))
+    for (const delivery of pending.slice(0, 1)) try cloud.inside(delivery)
+    try cloud.inside(flushInferenceUsage(cache))
+    for (const delivery of pending) try cloud.inside(delivery)
+    const replay = try cachedDispatch(access, requestKey("two"), quote, now)
+    const rows = try sql(cloud, "SELECT quote, charged, uncollected, outcome FROM usage_records WHERE organization_id = $1 ORDER BY hold_key", [caller.organizationId])
+    try check(() => assert.deepStrictEqual([replay.replay, rows.map((row) => [Number(row.quote), Number(row.charged), Number(row.uncollected), row.outcome])],
+      ["chargeable", [[1, 0, 0, "known"], [quote, charged, 0, "known"], [remaining, remaining, 0, "unknown"]]]))
+  }))
+
   it.live("Answer a chat completion once and charge it once, including provider errors, rate limits and cached prompt reads (spec/cloud/services/inference.md, \"Story: Answer a chat completion once and charge it once\"; spec/cloud/services/models.md, \"Each side costs its tokens at its price plus 20 percent, rounded half up to a whole micro-dollar\"; spec/cloud/services/inference.md, \"A dispatched call is charged its reported usage, what it delivered when the caller hung up, and its quote when nothing was reported\"; spec/cloud/services/inference.md, \"A call never dispatched releases its hold, and a provider rejection before any output is charged nothing and answered with a well-formed refusal\"; spec/cloud/services/inference.md, \"A provider's refusal of the request passes on its listed code and parameter and nothing else\"; spec/cloud/services/inference.md, \"A request passes the ingress limit, authentication, the plan limit, the body, the model, the quote and the hold in that order, and the first that fails answers\")", () => scoped(effect {
     const { cloud, llm, chat } = try chatCloud(true)
     const { model, messages } = request
@@ -186,6 +367,71 @@ describe("WP5 Inference: chat completions", () => {
         balance: 1_000_000 - 31 * 2 - 27 - 50 * 2
       }
     ))
+  }), 90_000)
+
+  it.live("Redeem sponsored inference and complete chat above the plan's allowance until the grant is revoked (spec/cloud/billing/grantCodes.md, \"A sponsored inference offer is lifetime Pro for one account with a verified Gmail address and no open paid plan\"; spec/cloud/billing/entitlements.md, \"Story: Read my plan without substituting another account or source\"; spec/cloud/services/inference.md, \"Story: Answer a chat completion once and charge it once\"; spec/cloud/shared/metering.md, \"A reserved hold covers its quote and splits only account-funded holds between allowance and credits\")", () => scoped(effect {
+    const { cloud, llm, chat } = try chatCloud()
+    const { accessToken, user, organizationId } = try signedIn(cloud, "sponsored-chat@gmail.com")
+    const headers = { authorization: `Bearer ${accessToken}` }
+    const priced = try cloud.inside(operate(["prices", "set", "--model", request.model, "--input-per-1k", "1000", "--output-per-1k", "10000000"]))
+    const expensive = { ...request, max_tokens: 8192 }
+    const unfunded = try chat(expensive, {}, accessToken)
+    const minted = try cloud.inside(operate(["grants", "mint", "--family", "sponsored-chat", "--plan", "pro_monthly", "--count", "1", "--lifetime", "--sponsored-inference"]))
+    const code = minted.kind === "done" ? minted.lines[0] ?? "" : ""
+    try check(() => assert.match(code, /^[0-9A-HJKMNP-TV-Z]{16}$/))
+    const redeemed = try cloud.call("/api/v1/subscription/redeem", { headers, json: { code, idempotencyKey: "sponsored-chat" } })
+    const before = try cloud.call("/api/v1/billing/limits", { headers })
+    const beforeSnapshot = try snapshotFromResponse(before.body)
+    const publicKeys = try cloud.call("/api/v1/subscription/entitlement-keys")
+    const signed = try cloud.call("/api/v1/subscription/entitlement", { headers })
+    const { entitlement } = try Schema.decodeUnknownEffect(Schema.Struct({ entitlement: Schema.String }))(signed.body)
+    const now = try Clock.currentTimeMillis
+    const verified = try tryPromise(() => checkEntitlement(entitlement, {
+      keys: parseEntitlementKeys(publicKeys.body) ?? [], issuer: "https://api.staging.example.com", audience: "cloud-subscription",
+      userId: user.id, organizationId, now
+    }))
+    const whole = try chat(expensive, {}, accessToken)
+    const streamed = try chat({ ...expensive, stream: true }, {}, accessToken)
+    const reply = Schema.Struct({ model: Schema.String, choices: Schema.Array(Schema.Struct({ message: Schema.Struct({ content: Schema.String }) })) })
+    const answer = try Schema.decodeUnknownEffect(reply)(whole.body)
+    const parsed = try chunks(String(streamed.body))
+    try settledCount(cloud, organizationId, 2)
+    const usage = try sql(cloud, "SELECT quote, charged, from_allowance, from_credits, uncollected, sponsored_cost FROM usage_records WHERE organization_id = $1", [organizationId])
+    const after = try cloud.call("/api/v1/billing/limits", { headers })
+    const afterSnapshot = try snapshotFromResponse(after.body)
+    const revoked = try cloud.inside(operate(["grants", "revoke", "--code", code, "--reason", "Confirm access ends when the sponsored grant is revoked"]))
+    const ended = try cloud.call("/api/v1/billing/limits", { headers })
+    const endedSnapshot = try snapshotFromResponse(ended.body)
+    const afterRevocation = try chat(expensive, {}, accessToken)
+    try check(() => assert.deepStrictEqual({
+      priced: priced.kind,
+      unfunded: status(unfunded),
+      redeemed: redeemed.status,
+      subscription: [before.status, beforeSnapshot.plan, beforeSnapshot.subscription, beforeSnapshot.sponsoredInference],
+      entitlement: [signed.status, verified.plan.id, verified.plan.status, verified.planEndsAt, verified.services.includes("inference")],
+      whole: [whole.status, answer.model, answer.choices[0]?.message.content],
+      streamed: [streamed.status, parsed.flatMap((chunk) => chunk.choices.map((choice) => choice.delta.content ?? "")).join(""), frames(String(streamed.body)).at(-1)],
+      upstream: llm.bodies.map((body) => [body.stream ?? false, body.max_tokens]),
+      usage: usage.map((row) => [Number(row.quote) > (beforeSnapshot.allowance?.available ?? 0), Number(row.charged), Number(row.from_allowance), Number(row.from_credits), Number(row.uncollected), Number(row.sponsored_cost)]),
+      funds: [beforeSnapshot.balance.usdMicros, afterSnapshot.balance.usdMicros, beforeSnapshot.allowance?.available, afterSnapshot.allowance],
+      revoked,
+      ended: [ended.status, endedSnapshot.plan.key, endedSnapshot.sponsoredInference],
+      afterRevocation: status(afterRevocation),
+    }, {
+      priced: "done",
+      unfunded: [402, "insufficient_credits", undefined],
+      redeemed: 200,
+      subscription: [200, { key: "pro_monthly", source: "grant", effectiveUntil: null }, null, true],
+      entitlement: [200, "pro_monthly", "active", null, true],
+      whole: [200, "test-chat", replyText],
+      streamed: [200, replyText, "[DONE]"],
+      upstream: [[false, 8192], [true, 8192]],
+      usage: [[true, 0, 0, 0, 0, 84_014], [true, 0, 0, 0, 0, 84_014]],
+      funds: [0, 0, 90_000_000, beforeSnapshot.allowance],
+      revoked: { kind: "done", lines: ["1 grants revoked"] },
+      ended: [200, "free", undefined],
+      afterRevocation: [402, "insufficient_credits", undefined],
+    }))
   }), 90_000)
 
   it.live("Stream a reply in the shape clients read, charging a hang-up for every delivered character (spec/cloud/services/inference.md, \"Story: Stream a reply in the shape clients read\"; spec/cloud/services/inference.md, \"A dispatched call is charged its reported usage, what it delivered when the caller hung up, and its quote when nothing was reported\")", () => scoped(effect {

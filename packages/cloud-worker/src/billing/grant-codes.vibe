@@ -1,10 +1,9 @@
-// spec/cloud/billing/grantCodes.md, "Story: Redeem a membership code once"; spec/cloud/billing/grantCodes.md, "Story: Stop a code or a grant"
+// spec/cloud/billing/grantCodes.md, "Story: Redeem a membership code once"; spec/cloud/billing/grantCodes.md, "Story: Stop a code or a grant"; spec/cloud/billing/grantCodes.md, "A sponsored inference offer is lifetime Pro for one account with a verified Gmail address and no open paid plan"; spec/cloud/operator.md, "A complimentary offer can revoke only the grant it issued"
 import * as Codes from "../../gen/cloud__billing__grantCodes.effect.vibe"
 import { isLive } from "../../gen/cloud__billing__subscriptions.effect.vibe"
 import { mintBatchFits } from "../../gen/cloud__operator.effect.vibe"
-import type { RedeemAnswer } from "@elizaos/cloud"
+import type { Deployment, RedeemAnswer } from "@elizaos/cloud"
 import { Refused, refused } from "../http/refusal.vibe"
-import type { Signed } from "../http/request-auth.vibe"
 import { json, jsonBody, type Route } from "../http/routes.vibe"
 import { newId, randomOctets } from "../shared/credential-crypto.vibe"
 import { admitAll } from "../shared/rate-limit.vibe"
@@ -42,8 +41,38 @@ error InvalidGrantCodeRequest { problem: string }
 error GrantRevocationMoved {}
 
 const codes = outputRows("grant_codes", Codes)
-const RedeemBody = Schema.Struct({ code: Schema.String, idempotencyKey: Schema.String })
+const RedeemBody = Schema.Struct({
+  code: Schema.String,
+  idempotencyKey: Schema.optionalKey(Schema.String),
+  expectedAccountId: Schema.optionalKey(Schema.NonEmptyString)
+})
 const redeemKeyPattern = /^[A-Za-z0-9._:-]{8,128}$/
+
+interface RecipientAccount {
+  readonly userId: string
+  readonly organizationId: string
+}
+
+type Presentation = { readonly kind: "bearer" } | { readonly kind: "assigned"; readonly observedAt: number }
+
+type Assignment =
+  | { readonly kind: "active"; readonly grantId: string }
+  | { readonly kind: "pending" }
+  | { readonly kind: "blocked" }
+  | { readonly kind: "retired" }
+
+export function gmailAddress(raw: string | undefined): string | undefined {
+  const email = raw?.trim().toLowerCase()
+  return email !== undefined && email.length <= 254 && /^[^\s@]+@gmail\.com$/.test(email) ? email : undefined
+}
+
+effect function recipientDigest(email: string) {
+  return try keyedDigest(`subscription-grant-recipient:${email}`)
+}
+
+effect function lockRecipient(tx: Tx, intended: string) {
+  try tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`grant-recipient:${intended}`])
+}
 
 function columnsAt(now: number) {
   return (code: Codes.Code) => ({
@@ -64,28 +93,30 @@ effect function operatorCodeKey(text: string) {
   return try codeKey(canonical)
 }
 
-export effect function mintGrantCodes(tx: Tx, request: MintGrantBatch, now: number) {
-  const { count, expiresAt, ...terms } = request
-  const event: MintEvent = {
-    type: "mint",
-    ...terms,
-    expiry: expiresAt === undefined ? { tag: "NeverExpires" } : { tag: "ExpiresAt", at: expiresAt }
-  }
-  if (!mintBatchFits(count)) throw new InvalidGrantCodeRequest({ problem: "invalid mint batch size" })
+effect function mintedState(event: MintEvent) {
   const { state } = Codes.apply(Codes.initial, event) catch effect () => {
     throw new InvalidGrantCodeRequest({ problem: "invalid grant terms" })
   }
-  const serialized = JSON.stringify(state)
+  return state
+}
+
+effect function insertCode(tx: Tx, key: string, state: Codes.Code, now: number, sponsored: boolean, recipient: string | null) {
   const columns = columnsAt(now)(state)
+  return (try tx.query(
+    "INSERT INTO grant_codes (key, state, revision, family, plan_key, disabled, updated_at, sponsored_inference, recipient_digest) VALUES ($1, $2::jsonb, 1, $3, $4, $5, $6, $7, $8) ON CONFLICT (key) DO NOTHING RETURNING revision",
+    [key, JSON.stringify(state), columns.family, columns.plan_key, columns.disabled, columns.updated_at, sponsored, recipient]
+  )).length === 1
+}
+
+export effect function mintGrantCodes(tx: Tx, request: MintGrantBatch, now: number, sponsored = false) {
+  const { count, expiresAt, ...terms } = request
+  if (!mintBatchFits(count)) throw new InvalidGrantCodeRequest({ problem: "invalid mint batch size" })
+  const state = try mintedState({ type: "mint", ...terms, expiry: expiresAt === undefined ? { tag: "NeverExpires" } : { tag: "ExpiresAt", at: expiresAt } })
   const minted: string[] = []
   while (minted.length < count) {
     const code = writeGrantCodeUnits(Codes.encodeGrantCodeDraws(randomOctets(Codes.grantCodeLength)))
     const key = try codeKey(code)
-    const inserted = try tx.query(
-      "INSERT INTO grant_codes (key, state, revision, family, plan_key, disabled, updated_at) VALUES ($1, $2::jsonb, 1, $3, $4, $5, $6) ON CONFLICT (key) DO NOTHING RETURNING revision",
-      [key, serialized, columns.family, columns.plan_key, columns.disabled, columns.updated_at]
-    )
-    if (inserted.length === 1) minted.push(code)
+    if (try insertCode(tx, key, state, now, sponsored, null)) minted.push(code)
   }
   return minted
 }
@@ -123,7 +154,9 @@ export effect function disableGrantCodes(tx: Tx, selection: CodeSelection) {
 }
 
 effect function selectedGrants(tx: Tx, grantIds: ReadonlyArray<string>) {
-  const found = try tx.query("SELECT id, organization_id, code_key FROM grants WHERE id = ANY($1::text[]) AND NOT revoked", [grantIds])
+  const found = try tx.query(
+    `SELECT g.id, g.organization_id, g.code_key FROM grants g WHERE g.id=ANY($1::text[]) AND NOT g.revoked
+     AND NOT EXISTS (SELECT 1 FROM personal_compute_grants personal WHERE personal.id=g.id)`, [grantIds])
   const grants: SelectedGrant[] = []
   for (const row of found) {
     const grantId = toText(row.id), organizationId = toText(row.organization_id), codeKey = toText(row.code_key)
@@ -151,6 +184,8 @@ effect function retireGrant(tx: Tx, key: string, grant: Codes.Grant, now: number
 export effect function revokeGrants(tx: Tx, selection: GrantSelection, reason: string) {
   const note = reason.trim()
   if (note === "") throw new InvalidGrantCodeRequest({ problem: "a revocation reason is required" })
+  const direct = selection.kind === "grants" ? try tx.query(
+    "SELECT id, organization_id FROM personal_compute_grants WHERE id=ANY($1::text[]) AND revoked_at IS NULL", [selection.grantIds]) : []
   const selected = selection.kind === "grants" ? try selectedGrants(tx, selection.grantIds) : undefined
   const keys = selection.kind === "codes" ? try selectedKeys(tx, selection) : [...new Set(selected?.map((grant) => grant.codeKey) ?? [])].sort()
   const owners = new Set(selected?.map((grant) => grant.organizationId) ?? [])
@@ -160,9 +195,19 @@ export effect function revokeGrants(tx: Tx, selection: GrantSelection, reason: s
       for (const grant of state.grants.filter(Codes.isInForce)) owners.add(grant.organizationId)
     }
   }
-  for (const owner of [...owners].sort()) try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [owner])
+  for (const row of direct) {
+    const organizationId = toText(row.organization_id)
+    if (organizationId === undefined) throw new RowCorrupt({ table: "personal_compute_grants", key: "", cause: "revocation owner" })
+    owners.add(organizationId)
+  }
+  for (const owner of [...owners].sort()) try lockOrganization(tx, owner)
   const now = try Clock.currentTimeMillis
   let revoked = 0
+  for (const row of direct) {
+    const id = toText(row.id), organizationId = toText(row.organization_id)
+    if (id === undefined || organizationId === undefined) throw new RowCorrupt({ table: "personal_compute_grants", key: "", cause: "revocation identity" })
+    if (try revokePersonalCompute(tx, id, organizationId, note, now)) revoked += 1
+  }
   for (const key of keys) {
     const loaded = try loadRow(tx, codes, key)
     const live = loaded.state.grants.filter(Codes.isInForce)
@@ -192,12 +237,28 @@ effect function paidPlanOpen(tx: Tx, organizationId: string) {
   return current === null || isLive(current.status)
 }
 
-effect function redeemIn(tx: Tx, caller: Signed, key: string, idempotencyKey: string) {
-  const { userId, organizationId } = caller
+effect function lockOrganization(tx: Tx, organizationId: string) {
   try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [organizationId])
-  const account = (try tx.query("SELECT status FROM accounts WHERE key = $1 AND organization_id = $2 FOR UPDATE", [userId, organizationId]))[0]
+}
+
+effect function redeemIn(tx: Tx, caller: RecipientAccount, key: string, idempotencyKey: string, presentation: Presentation) {
+  const { userId, organizationId } = caller
+  try lockOrganization(tx, organizationId)
+  const account = (try tx.query("SELECT status, email FROM accounts WHERE key = $1 AND organization_id = $2 FOR UPDATE", [userId, organizationId]))[0]
   const loaded = try loadRow(tx, codes, key)
-  const now = try Clock.currentTimeMillis
+  const now = presentation.kind === "assigned" ? presentation.observedAt : (try Clock.currentTimeMillis)
+  if (loaded.found && account?.status === "active") {
+    const offer = (try tx.query("SELECT sponsored_inference, recipient_digest FROM grant_codes WHERE key = $1", [key]))[0]
+    if (offer?.sponsored_inference === true && !Codes.sponsoredTermsFit(loaded.state.planKey, loaded.state.term, loaded.state.maxRedemptions, loaded.state.requiresNoPaidPlan))
+      throw new RowCorrupt({ table: codes.table, key: "", cause: "sponsored grant terms" })
+    const intended = toText(offer?.recipient_digest)
+    if (presentation.kind === "assigned" && intended === undefined) throw refused("GrantCodeInvalid")
+    const email = gmailAddress(toText(account.email))
+    const audience = intended !== undefined ? "AssignedGmail" : offer?.sponsored_inference === true ? "VerifiedGmail" : "AnyAccount"
+    const exact = presentation.kind === "assigned" && email !== undefined && intended === (try recipientDigest(email))
+    const bearerReplay = audience === "VerifiedGmail" && Codes.hasRedeemed(loaded.state, organizationId)
+    if (!bearerReplay && !Codes.recipientFits(audience, email !== undefined, exact)) throw refused("GrantCodeInvalid")
+  }
   const grantId = newId()
   const prior = loaded.found ? try tx.query(
     "SELECT family, idempotency_key, code_key FROM grants WHERE organization_id = $1 AND (family = $2 OR idempotency_key = $3)",
@@ -210,12 +271,11 @@ effect function redeemIn(tx: Tx, caller: Signed, key: string, idempotencyKey: st
     familyHeld: prior.some((row) => row.family === loaded.state.family && row.code_key !== key),
     paidPlanOpen: loaded.state.requiresNoPaidPlan && (try paidPlanOpen(tx, organizationId))
   }
-  const stepped = loaded.found
-    ? (try stepRow(tx, codes, key, event, columnsAt(now))).out
-    : try Codes.apply(loaded.state, event)
-  const answer = stepped.state.last
+  const decided = try Codes.apply(loaded.state, event)
+  const answer = decided.state.last
   if (answer.tag === "RedeemRefused") throw new Refused({ refusal: answer.refusal })
   if (answer.tag !== "Answered" || !loaded.found) throw new RowCorrupt({ table: codes.table, key: "", cause: "redemption produced no grant answer" })
+  const stepped = answer.replayed ? decided : (try stepRow(tx, codes, key, event, columnsAt(now))).out
   const issued = Codes.grantOf(stepped.state, organizationId)
   const planKey = wirePlanKey(stepped.state.planKey)
   if (planKey === "free") throw new RowCorrupt({ table: codes.table, key: "", cause: "a grant requires a paid plan" })
@@ -239,6 +299,193 @@ effect function redeemIn(tx: Tx, caller: Signed, key: string, idempotencyKey: st
   return { replayed: answer.replayed, grant, entitlement: { plan } } satisfies RedeemAnswer
 }
 
+effect function claimAssignment(tx: Tx, caller: RecipientAccount, key: string, now: number): Assignment!{ readonly _tag: string }!Deployment {
+  const issued = redeemIn(tx, caller, key, `assigned:${key}`, { kind: "assigned", observedAt: now }) catch effect (failure) => {
+    if (failure instanceof Refused) {
+      if (failure.refusal.code === "GrantCodeInvalid") {
+        const current = (try loadRow(tx, codes, key, false)).state
+        return current.status === "Disabled" || current.grants.length > 0 ? { kind: "retired" } as const : { kind: "pending" } as const
+      }
+      if (failure.refusal.code === "AccessDenied") return { kind: "pending" } as const
+      if (failure.refusal.code === "SubscriptionGrantAlreadyRedeemed" || failure.refusal.code === "SubscriptionGrantPaidPlanActive") return { kind: "blocked" } as const
+    }
+    throw failure
+  }
+  return "grant" in issued ? issued.grant.revoked ? { kind: "retired" } : { kind: "active", grantId: issued.grant.id } : issued
+}
+
+export effect function assignSponsoredGrant(tx: Tx, email: string, family: string, now: number): Assignment!{ readonly _tag: string }!Deployment {
+  const intended = try recipientDigest(email)
+  const key = try keyedDigest(`subscription-grant-assignment:${JSON.stringify([family, intended])}`)
+  const row = (try tx.query("SELECT key, organization_id FROM accounts WHERE email = $1", [email]))[0]
+  const userId = toText(row?.key)
+  const organizationId = toText(row?.organization_id)
+  if (userId !== undefined && organizationId !== undefined) {
+    try lockOrganization(tx, organizationId)
+    const current = (try tx.query("SELECT status FROM accounts WHERE key = $1 AND organization_id = $2 AND email = $3 FOR UPDATE", [userId, organizationId, email]))[0]
+    if (current?.status !== "active") return { kind: "retired" }
+  }
+  try lockRecipient(tx, intended)
+  const state = try mintedState({ type: "mint", family, planKey: "ProMonthly", term: { tag: "TermLifetime" }, requiresNoPaidPlan: true, maxRedemptions: 1, expiry: { tag: "NeverExpires" } })
+  try insertCode(tx, key, state, now, true, intended)
+  if (userId === undefined || organizationId === undefined) {
+    const current = (try loadRow(tx, codes, key, false)).state
+    return current.status === "Disabled" || current.grants.length > 0 ? { kind: "retired" } : { kind: "pending" }
+  }
+  return try claimAssignment(tx, { userId, organizationId }, key, now)
+}
+
+export effect function eraseSponsoredRecipient(tx: Tx, rawEmail: string | undefined, now: number, userId: string) {
+  const address = rawEmail?.trim().toLowerCase()
+  const personal = address ? try recipientDigest(address) : null
+  try tx.query(`DELETE FROM complimentary_compute_assignments WHERE claimed_user=$1 OR
+    (claimed_user IS NULL AND recipient_digest=$2 AND EXISTS (SELECT 1 FROM accounts a WHERE a.key=$1 AND ${verifiedEmailIdentity}))`,
+    [userId, personal])
+  try tx.query("DELETE FROM personal_compute_grants WHERE user_id=$1", [userId])
+  const email = gmailAddress(rawEmail)
+  if (email === undefined) return
+  const intended = try recipientDigest(email)
+  try lockRecipient(tx, intended)
+  const assignments = try tx.query("SELECT key FROM grant_codes WHERE recipient_digest = $1 ORDER BY key FOR UPDATE", [intended])
+  for (const row of assignments) {
+    const key = toText(row.key)
+    if (key === undefined) throw new RowCorrupt({ table: codes.table, key: "", cause: "assignment key" })
+    const { state } = try loadRow(tx, codes, key)
+    if (Codes.canDisable(state)) try stepRow(tx, codes, key, { type: "disable" }, (disabled) => ({ ...columnsAt(now)(disabled), recipient_digest: null }))
+    else try tx.query("UPDATE grant_codes SET recipient_digest = NULL WHERE key = $1", [key])
+  }
+}
+
+const verifiedEmailIdentity = "EXISTS (SELECT 1 FROM cloud_sign_in_identities i WHERE i.account_id=a.key AND (i.provider='google' OR (i.provider='email' AND i.provider_subject=a.email)))"
+const verifiedComputeOwner = `a.status='active' AND a.email IS NOT NULL AND ${verifiedEmailIdentity}`
+
+type PersonalGrant =
+  | { readonly kind: "inserted" | "active"; readonly id: string }
+  | { readonly kind: "retired" }
+
+const grantAnswer = (grant: PersonalGrant) => grant.kind === "retired" ? "assignment retired" : grant.id
+
+effect function readPersonalCompute(tx: Tx, owner: RecipientAccount): PersonalGrant!{ readonly _tag: string } {
+  const grant = (try tx.query("SELECT id, revoked_at FROM personal_compute_grants WHERE user_id=$1 AND organization_id=$2", [owner.userId, owner.organizationId]))[0]
+  const id = toText(grant?.id)
+  if (id === undefined) throw new RowCorrupt({ table: "personal_compute_grants", key: owner.userId, cause: "account binding" })
+  return grant?.revoked_at === null ? { kind: "active", id } : { kind: "retired" }
+}
+
+effect function insertPersonalCompute(tx: Tx, owner: RecipientAccount, now: number): PersonalGrant!{ readonly _tag: string } {
+  const id = newId()
+  const inserted = try tx.query(
+    "INSERT INTO personal_compute_grants (id, user_id, organization_id, granted_at) VALUES ($1,$2,$3,$4) ON CONFLICT (user_id) DO NOTHING RETURNING id",
+    [id, owner.userId, owner.organizationId, now])
+  return inserted.length === 1 ? { kind: "inserted", id } : try readPersonalCompute(tx, owner)
+}
+
+effect function lockVerifiedComputeOwner(tx: Tx, owner: RecipientAccount, email?: string) {
+  try lockOrganization(tx, owner.organizationId)
+  return (try tx.query(
+    `SELECT a.key FROM accounts a WHERE a.key=$1 AND a.organization_id=$2 AND ${verifiedComputeOwner}
+       AND ($3::text IS NULL OR lower(a.email)=$3) FOR UPDATE OF a`, [owner.userId, owner.organizationId, email ?? null])).length === 1
+}
+
+export effect function issueComplimentaryCompute(tx: Tx, userId: string, now: number) {
+  const organizationId = toText((try tx.query("SELECT organization_id FROM accounts WHERE key=$1", [userId]))[0]?.organization_id)
+  if (organizationId === undefined || !(try lockVerifiedComputeOwner(tx, { userId, organizationId })))
+    throw new InvalidGrantCodeRequest({ problem: "the account needs an active verified email identity" })
+  return grantAnswer(try insertPersonalCompute(tx, { userId, organizationId }, now))
+}
+
+effect function claimComplimentaryCompute(tx: Tx, intended: string, owner: RecipientAccount, now: number, email: string) {
+  const pending = try tx.query("SELECT 1 FROM complimentary_compute_assignments WHERE recipient_digest=$1 AND claimed_user IS NULL AND revoked_at IS NULL", [intended])
+  if (pending.length === 0 || !(try lockVerifiedComputeOwner(tx, owner, email))) return undefined
+  const claimed = try tx.query(
+    "UPDATE complimentary_compute_assignments SET claimed_user=$2 WHERE recipient_digest=$1 AND claimed_user IS NULL AND revoked_at IS NULL RETURNING recipient_digest",
+    [intended, owner.userId])
+  if (claimed.length === 0) return undefined
+  const grant = try insertPersonalCompute(tx, owner, now)
+  if (grant.kind === "inserted") try tx.query(
+    "UPDATE complimentary_compute_assignments SET claimed_grant_id=$2 WHERE recipient_digest=$1",
+    [intended, grant.id])
+  return grantAnswer(grant)
+}
+
+effect function revokePersonalCompute(tx: Tx, id: string, organizationId: string, reason: string, now: number) {
+  const retired = try tx.query(
+    "UPDATE personal_compute_grants SET revoked_at=$3, revoke_reason=$4 WHERE id=$1 AND organization_id=$2 AND granted_at <= $3 AND revoked_at IS NULL RETURNING id",
+    [id, organizationId, now, reason])
+  if (retired.length === 1) return true
+  const active = try tx.query("SELECT 1 FROM personal_compute_grants WHERE id=$1 AND organization_id=$2 AND revoked_at IS NULL", [id, organizationId])
+  if (active.length > 0) throw new InvalidGrantCodeRequest({ problem: "the store clock is earlier than the grant start" })
+  return false
+}
+
+effect function personalRecipient(raw: string) {
+  const email = raw.trim().toLowerCase()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new InvalidGrantCodeRequest({ problem: "invalid recipient email" })
+  return email
+}
+
+export effect function revokeComplimentaryOffer(tx: Tx, raw: string, reason: string) {
+  const intended = try recipientDigest(try personalRecipient(raw))
+  const [offer] = try tx.query(
+    `SELECT c.claimed_user, c.claimed_grant_id, g.organization_id FROM complimentary_compute_assignments c
+      LEFT JOIN personal_compute_grants g ON g.id=c.claimed_grant_id AND g.user_id=c.claimed_user
+      WHERE c.recipient_digest=$1 AND c.revoked_at IS NULL`, [intended])
+  if (offer === undefined) return "no active assignment"
+  const userId = toText(offer.claimed_user), grantId = toText(offer.claimed_grant_id), organizationId = toText(offer.organization_id)
+  if (grantId !== undefined) {
+    if (organizationId === undefined) throw new RowCorrupt({ table: "complimentary_compute_assignments", key: intended, cause: "grant binding" })
+    try lockOrganization(tx, organizationId)
+  }
+  const now = try Clock.currentTimeMillis
+  const retired = try tx.query(
+    `UPDATE complimentary_compute_assignments SET revoked_at=$2, revoke_reason=$3 WHERE recipient_digest=$1 AND revoked_at IS NULL
+       AND claimed_user IS NOT DISTINCT FROM $4::text AND claimed_grant_id IS NOT DISTINCT FROM $5::text RETURNING recipient_digest`,
+    [intended, now, reason, userId ?? null, grantId ?? null])
+  if (retired.length === 0) {
+    const stillActive = try tx.query("SELECT 1 FROM complimentary_compute_assignments WHERE recipient_digest=$1 AND revoked_at IS NULL", [intended])
+    if (stillActive.length > 0) throw new GrantRevocationMoved()
+    return "no active assignment"
+  }
+  if (grantId !== undefined && organizationId !== undefined) try revokePersonalCompute(tx, grantId, organizationId, reason, now)
+  return "assignment revoked"
+}
+
+export effect function offerComplimentaryCompute(tx: Tx, raw: string, now: number) {
+  const email = try personalRecipient(raw)
+  const [verified] = try tx.query(`SELECT a.key, a.organization_id FROM accounts a WHERE lower(a.email)=$1 AND ${verifiedComputeOwner}`, [email])
+  const userId = toText(verified?.key), organizationId = toText(verified?.organization_id)
+  const intended = try recipientDigest(email)
+  const owner = userId !== undefined && organizationId !== undefined ? { userId, organizationId } : undefined
+  if (owner !== undefined && !(try lockVerifiedComputeOwner(tx, owner, email))) return "assignment retired"
+  try tx.query("INSERT INTO complimentary_compute_assignments (recipient_digest,created_at) VALUES ($1,$2) ON CONFLICT DO NOTHING", [intended, now])
+  const [applied] = try tx.query(
+    `SELECT c.claimed_user, c.revoked_at, g.id AS grant_id, g.revoked_at AS grant_revoked_at
+       FROM complimentary_compute_assignments c LEFT JOIN personal_compute_grants g ON g.user_id=c.claimed_user
+       WHERE c.recipient_digest=$1`, [intended])
+  if (applied?.revoked_at !== null) return "assignment retired"
+  if (toText(applied.claimed_user) !== undefined) {
+    const grantId = toText(applied.grant_id)
+    if (grantId === undefined) throw new RowCorrupt({ table: "complimentary_compute_assignments", key: intended, cause: "missing claimed account grant" })
+    return applied.grant_revoked_at === null ? grantId : "assignment retired"
+  }
+  return owner === undefined ? undefined : try claimComplimentaryCompute(tx, intended, owner, now, email)
+}
+
+export effect function activateSponsoredAssignments(tx: Tx, caller: RecipientAccount, now: number, options: { readonly processGrantCodes: boolean }) {
+  const account = (try tx.query(`SELECT a.email, (${verifiedComputeOwner}) AS verified FROM accounts a WHERE a.key=$1 AND a.organization_id=$2 AND a.status='active'`, [caller.userId, caller.organizationId]))[0]
+  const verified = toText(account?.email)?.trim().toLowerCase()
+  if (account?.verified === true && verified) try claimComplimentaryCompute(tx, try recipientDigest(verified), caller, now, verified)
+  if (!options.processGrantCodes) return
+  const email = gmailAddress(verified)
+  if (email === undefined) return
+  const intended = try recipientDigest(email)
+  const pending = try tx.query("SELECT key FROM grant_codes WHERE recipient_digest = $1 AND NOT disabled AND state->'grants' = '[]'::jsonb ORDER BY key", [intended])
+  for (const row of pending) {
+    const key = toText(row.key)
+    if (key !== undefined) try claimAssignment(tx, caller, key, now)
+  }
+}
+
 export const routes: ReadonlyArray<Route> = [{
   method: "POST", path: "/api/v1/subscription/redeem", auth: "ServiceAccess", area: "GrantRedemptionRoutes",
   handler: effect (context) => {
@@ -250,11 +497,14 @@ export const routes: ReadonlyArray<Route> = [{
       { subject: Option.getOrElse(context.request.remoteAddress, () => "unknown"), rule: Codes.redeemPerAddress }
     ])
     const body = try jsonBody(context, RedeemBody)
-    if (!redeemKeyPattern.test(body.idempotencyKey)) throw refused("InvalidRequest")
+    if (body.expectedAccountId !== undefined && body.expectedAccountId !== caller.userId) throw refused("AccessDenied")
+    const headerKey = context.request.headers["idempotency-key"]
+    const idempotencyKey = Codes.agreedRequestKey(headerKey ?? "", body.idempotencyKey ?? "")
+    if (headerKey === "" || body.idempotencyKey === "" || !redeemKeyPattern.test(idempotencyKey)) throw refused("InvalidRequest")
     const canonical = normalizeSubscriptionCode(body.code)
     if (canonical === null) throw refused("GrantCodeInvalid")
     const key = try codeKey(canonical)
     const store = try Store
-    return json(try store.transaction((tx) => redeemIn(tx, caller, key, body.idempotencyKey)))
+    return json(try store.transaction((tx) => redeemIn(tx, caller, key, idempotencyKey, { kind: "bearer" })))
   }
 }]

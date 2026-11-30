@@ -149,6 +149,7 @@ export default {
       ]
     },
     "packages/cloud-worker": {
+      "ignoreBinaries": ["redis-server"],
       "entry": [
         "alchemy.run.ts",
         "deploy/**/*.ts",

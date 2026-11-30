@@ -333,9 +333,19 @@ pure def lawAnAcceptedProfileServesCompleteDocuments(p: Profile, environment: En
 The Worker (`@elizaos/cloud-worker`) reads its profile from the
 `CLOUD_PROFILE` binding (the profile's JSON) and its environment from
 `CLOUD_ENVIRONMENT`, its secrets and named mail and inference bindings from
-the Worker's other bindings, and its database from Hyperdrive. Each request
-gets one connection to the database,
-held until the answer's body ends. It never migrates and never seeds:
+the Worker's other bindings, and its database from Hyperdrive. The bundled
+Worker selects cache-backed inference when either inference cache binding is
+present and requires both valid bindings for those routes. With neither
+binding, it uses database admission. Grace deployments can
+select `cachedGraceCloudWorker` to use the same cache-backed routes with the
+Grace Google mount. `graceCloudWorker` uses database admission. On the
+cache-backed Workers, chat, model discovery, batch speech, the speech relay
+and Clef use the deployment’s shared Redis-compatible cache.
+The Worker reads a credential decision once and schedules revalidation with
+its own database connection. Identity, price and funding refreshes and usage
+receipts run under the Worker lifetime. A miss returns a retry time while
+the cache fills. A missing cache binding refuses the request. The remaining
+routes use one database connection held until the answer’s body ends. It never migrates and never seeds:
 `elizaos-cloud migrate` and `elizaos-cloud client apply` (`operator`) prepare
 the database first. Its bindings `PUBLIC_API_ORIGIN`, `WEB_ORIGIN` and
 `CLOUD_IDENTITY_DIGEST`, which its Worker-only routes read, repeat the profile's API origin, web origin and database
@@ -347,14 +357,19 @@ assets `ASSETS`, with the Worker run first so no template is served bare;
 
 ### A Worker serves only after the server's own start checks pass and its bindings agree with its profile
 
-The first request of an isolate runs the start checks of `serve` for a
+The first authoritative check of an isolate runs the start checks of `serve` for a
 Postgres store without a seed: the profile, the database identity, loopback
 delivery, the secrets, configured mail and inference bindings and, with
 billing on, the payment catalog. Each named Workers AI inference binding
 must provide a callable `run` method. Starting `serve` with a profile that
 requires such a binding in its selected environment fails the binding
-check. Until the Worker's checks pass, and while a binding disagrees with
-the profile, every request is answered `503 service_unavailable`, retryable.
+check. A cache-backed deployment can also use an unexpired decision made
+after these checks against the same deployment identity and reviewed profile.
+The `INFERENCE_CACHE_URL` and `INFERENCE_CACHE_TOKEN` bindings name its
+authenticated Redis REST endpoint. Cache data for pending usage and replay
+decisions must survive restarts and have eviction disabled. If the Worker
+cannot establish readiness or a binding disagrees, it returns a retryable
+`503 service_unavailable`.
 
 ```quint
 type WorkerStart = WorkerServes | WorkerBindingsDisagree | WorkerRefused({ problem: StartProblem })
@@ -376,9 +391,13 @@ pure def lawAWorkerNeverOpensTheOtherEnvironmentsDatabase(p: Profile, environmen
 The table is every route `serve` mounts. The relay socket
 (`services/speechRelay`) runs the same route on the server half of a Worker
 socket pair, answered `101` once the route upgrades and kept running after
-that answer with its own database connection; the provider's realtime sockets
-are dialed by fetch upgrade, the Worker's way to send handshake headers. The
-Worker-only routes are the device enrollment
+that answer with the session state of the selected deployment. Only GET can
+enter the speech WebSocket route. Ordinary GET routes also accept HEAD.
+Other methods on the speech socket path receive the usual HTTP refusal or
+CORS preflight response before the Worker connects to the database or claims
+a speech session. The provider's realtime sockets are dialed by fetch
+upgrade, the Worker's way to send handshake headers. The Worker-only routes
+are the device enrollment
 under `/api/auth/` with the native Google challenge, password backup,
 bounded decisions, the device's calendar reminders and selected Google
 attachments, a product's own `/api/product/` routes and `/health`. A path in
@@ -407,6 +426,16 @@ Other Workers and other paths use the server table and Worker-only routes
 in their usual order.
 
 ```quint
+pure def routeMethodMatches(declared: str, received: str, websocket: bool): bool =
+  if (websocket) declared == "GET" and received == "GET"
+  else received == declared or (received == "HEAD" and declared == "GET")
+pure val declaredValues = Set("GET", "POST", "PATCH", "DELETE")
+pure val receivedValues = Set("GET", "HEAD", "OPTIONS", "POST", "PATCH", "DELETE")
+pure def lawOnlyGetMatchesAWebSocketRoute(declared: str, received: str): bool =
+  routeMethodMatches(declared, received, true) iff (declared == "GET" and received == "GET")
+pure def lawHeadCanMatchAnOrdinaryGet(declared: str): bool =
+  routeMethodMatches(declared, "HEAD", false) iff (declared == "GET" or declared == "HEAD")
+
 type WorkerAnswer = FromGraceGoogle | FromServerTable | FromWorkerOnly | FromServerFallback
 pure def workerAnswer(inTable: bool, workerOnly: bool, graceGoogle: bool): WorkerAnswer =
   if (graceGoogle) FromGraceGoogle else if (inTable) FromServerTable else if (workerOnly) FromWorkerOnly else FromServerFallback

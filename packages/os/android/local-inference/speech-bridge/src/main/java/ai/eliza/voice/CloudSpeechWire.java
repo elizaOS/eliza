@@ -141,7 +141,7 @@ final class CloudSpeechWire {
     return failure instanceof java.io.IOException && message.startsWith("unexpected end of stream");
   }
 
-  static long consentRetryMs(int status, String retryAfter, long now, long remainingMs) {
+  static long sessionRetryMs(int status, String retryAfter, long now, long remainingMs) {
     long at = status == 503 ? retryAfter(retryAfter, now) : 0;
     if (at <= 0) return -1;
     long wait = Math.max(0, at - now);

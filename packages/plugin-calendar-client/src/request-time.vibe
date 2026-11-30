@@ -85,13 +85,25 @@ function count(token: string): number | undefined {
   return /^\d{1,3}$/.test(token) ? Number(token) : countWords[token]
 }
 
+const span = String.raw`(\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten) (days?|weeks?)`
+const spanAhead = new RegExp(String.raw`\bin ${span}\b(?: from (tomorrow|yesterday)\b)?`)
+const spanFromToday = new RegExp(String.raw`\b${span} from (?:now|today)\b`)
+const offsetSpan = String.raw`(?<!\b(?:for|every|each|over|during|next|past) (?:(?:about|around|roughly|approximately) )?)\b${span}`
+const spanBeforeDay = new RegExp(String.raw`${offsetSpan} from\s*$`)
+const spanFromNextDay = new RegExp(String.raw`${offsetSpan} from (tomorrow|yesterday)\b`)
+
+function spanDays(match: RegExpExecArray | null): number | undefined {
+  const spanned = match === null ? undefined : count(match[1])
+  return match === null || spanned === undefined ? undefined : match[2].startsWith("week") ? spanned * 7 : spanned
+}
+
 function relativeDayOffset(text: string): number | undefined {
   if (/\bday after tomorrow\b/.test(text)) return 2
   if (/\bday before yesterday\b/.test(text)) return -2
-  const inSpan = /\bin (\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten) (days?|weeks?)\b/.exec(text)
-    ?? /\b(\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten) (days?|weeks?) from (?:now|today)\b/.exec(text)
-  const spanned = inSpan === null ? undefined : count(inSpan[1])
-  if (inSpan !== null && spanned !== undefined) return inSpan[2].startsWith("week") ? spanned * 7 : spanned
+  const statedSpan = spanAhead.exec(text) ?? spanFromToday.exec(text) ?? spanFromNextDay.exec(text)
+  const days = spanDays(statedSpan)
+  const anchor = statedSpan?.[3]
+  if (days !== undefined) return days + (anchor === "tomorrow" ? 1 : anchor === "yesterday" ? -1 : 0)
   if (/\btomorrow\b/.test(text)) return 1
   if (/\byesterday\b/.test(text)) return -1
   if (/\btoday\b/.test(text)) return 0
@@ -125,8 +137,12 @@ function weekdayDate(text: string, today: LocalDate): LocalDate | undefined {
   const ahead = (target - current + 7) % 7
   const delta = weeksAhead > 0 ? 7 * weeksAhead - monday(current) + monday(target)
     : lookupKey(match[1] ?? "") === "next" ? (ahead === 0 ? 7 : ahead + 7) : ahead
-  return addDaysToLocalDate(today, delta)
+  return addDaysToLocalDate(today, delta + (spanDays(spanBeforeDay.exec(before)) ?? 0))
 }
+
+const meridiem = String.raw`(a\.?m\.?|p\.?m\.?)`
+const numericDatePattern = /\b(\d{1,2})([/-])(\d{1,2})(?:[/-](\d{2,4}))?\b/g
+const leadingClockSuffix = compiled(String.raw`^(?::\d{2})?\s*${meridiem}(?![a-z])`, "i")
 
 export function parseExplicitLocalDate(value: string, timeZone: string, now: Date): LocalDate | undefined {
   const text = normalized(value)
@@ -145,12 +161,17 @@ export function parseExplicitLocalDate(value: string, timeZone: string, now: Dat
     const date = { year, month: month + 1, day: Number(named[2]) }
     return realDay(date.year, date.month, date.day) ? date : undefined
   }
-  const numeric = /\b(\d{1,2})([/-])(\d{1,2})(?:[/-](\d{2,4}))?\b/.exec(text)
-  if (numeric !== null) {
+  const hasDayWord = weekdayNamePattern.test(text) || relativeDayOffset(text) !== undefined
+  for (const numeric of text.matchAll(numericDatePattern)) {
     const raw = numeric[4]
-    const year = raw === undefined ? leadingYear(text.slice(0, numeric.index), today.year) ?? today.year : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
+    const index = numeric.index ?? 0
+    const before = text.slice(0, index)
+    const year = raw === undefined ? leadingYear(before, today.year) ?? today.year : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
     const date = { year, month: Number(numeric[1]), day: Number(numeric[3]) }
-    const timeRange = raw === undefined && numeric[2] === "-" && weekdayNamePattern.test(text)
+    const clockPair = date.month >= 1 && date.month <= 12 && date.day >= 1 && date.day <= 12
+    const clockSuffix = leadingClockSuffix.test(text.slice(index + numeric[0].length))
+    const dateIntroduced = /\bon(?:\s+the)?\s*$/i.test(before)
+    const timeRange = raw === undefined && numeric[2] === "-" && clockPair && (clockSuffix || (hasDayWord && !dateIntroduced))
     if (realDay(date.year, date.month, date.day) && !timeRange) return date
   }
   const weekday = weekdayDate(text, today)
@@ -191,7 +212,6 @@ export function eventDayInWords(text: string, asked: EventDayAsk): EventDay | un
   return { date, followsName, marksTheEvent: cut !== -1 || eventDayMarker.test(about) }
 }
 
-const meridiem = String.raw`(a\.?m\.?|p\.?m\.?)`
 const clockMentionSource = String.raw`\b(\d{1,2})(?::(\d{2}))?\s*${meridiem}(?![a-z])|\b(noon|midnight)\b|\b([01]\d|2[0-3]):([0-5]\d)\b(?!\s*${meridiem})`
 const clockRange = compiled(String.raw`\b(\d{1,2})(?::(\d{2}))?\s*${meridiem}?\s*(?:-|–|—|until|till|through|to)\s*(\d{1,2})(?::(\d{2}))?\s*${meridiem}(?![a-z])`, "i")
 
@@ -211,8 +231,13 @@ export function parseStatedClockTimes(value: string): StatedClockTimes {
   let start: StatedClockTime | undefined
   let end: StatedClockTime | undefined
   if (range !== null) {
-    start = clockOf(range[1], range[2], range[3] ?? range[6])
     end = clockOf(range[4], range[5], range[6])
+    const sameHalf = clockOf(range[1], range[2], range[3] ?? range[6])
+    const oppositeHalf = range[6]?.toLowerCase().startsWith("p") ? "am" : "pm"
+    start = range[3] === undefined && sameHalf !== undefined && end !== undefined
+      && sameHalf.hour * 60 + sameHalf.minute > end.hour * 60 + end.minute
+      ? clockOf(range[1], range[2], oppositeHalf)
+      : sameHalf
     if (start === undefined || end === undefined) return { kind: "several" }
     remainder = `${text.slice(0, range.index)} ${text.slice(range.index + range[0].length)}`
   }
@@ -598,7 +623,7 @@ export function wordsInWords(value: string, text: string): boolean {
 }
 
 const zoneTerms = /\b(?:time\s*zones?|utc|gmt)\b/iu
-const zoneNames = /\b(?:[ECMPA][SD]T|AK[SD]T|HST|BST|IST|[CEW]ES?T|[CEW]EDT|JST|KST|HKT|SGT|A[ECW][SD]T|NZ[SD]T|MSK)\b|\b[A-Z][A-Za-z_]+\/[A-Z][A-Za-z_]+\b|(?<=\S\s+)[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+time\b|(?:\d|[ap]\.?m\.?)\s*[+−]\d{1,2}(?::?\d{2})?\b|\d(?::\d{2})?\s*Z\b/u
+const zoneNames = /\b(?:[ECMPA][SD]T|AK[SD]T|HST|BST|IST|[CEW]ES?T|[CEW]EDT|JST|KST|HKT|SGT|A[ECW][SD]T|NZ[SD]T|MSK)\b|\b\d{1,2}(?::\d{2}(?:\s*[aApP]\.?[mM]\.?)?|\s*[aApP]\.?[mM]\.?)\s*[ECMP]T\b|\b[ECMP]T\s+time\b|\b[A-Z][A-Za-z_]+\/[A-Z][A-Za-z_]+\b|(?<=\S\s+)[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+time\b|\d(?:\s*[aApP]\.?[mM]\.?)?\s*[+−]\d{1,2}(?::?\d{2})?\b|\d(?::\d{2})?\s*Z\b/u
 
 export function namesAZone(text: string): boolean {
   return zoneTerms.test(text) || zoneNames.test(text)
@@ -631,7 +656,8 @@ const cityZones = zoneCities()
 const ianaName = /\b([A-Z][A-Za-z_]+(?:\/[A-Z][A-Za-z_-]+){1,2})\b/u
 const offsetZone = /\b(?:UTC|GMT)\s*([+−-])\s*(\d{1,2})(?::?(\d{2}))?\b/iu
 const cityTime = /(?<=\S\s+)([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+time\b/u
-const abbreviation = /(?:\d|[ap]\.?m\.?)\s*([A-Z]{1,5})\b|\b([A-Z]{2,5})\s+time\b/u
+const ambiguousZoneAbbreviation = /^(?:BST|IST|AWDT|WEDT)$/u
+const abbreviation = /\b\d{1,2}(?::\d{2}(?:\s*[aApP]\.?[mM]\.?)?|\s*[aApP]\.?[mM]\.?)\s*([A-Z]{1,5})\b|\b\d{1,2}\s*((?![ECMP]T\b)[A-Z]{1,5})\b|\b([A-Z]{2,5})\s+time\b/gu
 
 export function zoneNamedIn(text: string): NamedZone {
   if (!namesAZone(text)) return { kind: "none" }
@@ -646,8 +672,14 @@ export function zoneNamedIn(text: string): NamedZone {
   const city = cityTime.exec(text)?.[1]?.toLowerCase()
   const cityZone = city === undefined ? undefined : cityZones[city]
   if (cityZone !== undefined) return { kind: "zone", zone: cityZone }
-  const short = abbreviation.exec(text)
-  const named = short === null ? undefined : singleZoneAbbreviations[short[1] ?? short[2] ?? ""]
-  if (named !== undefined) return { kind: "zone", zone: named }
+  const zones = new Set<string>()
+  for (const match of text.matchAll(abbreviation)) {
+    const token = match[1] ?? match[2] ?? match[3] ?? ""
+    if (ambiguousZoneAbbreviation.test(token)) return { kind: "unknown" }
+    const zone = singleZoneAbbreviations[token]
+    if (zone !== undefined) zones.add(zone)
+  }
+  const [only, other] = zones
+  if (only !== undefined) return other === undefined ? { kind: "zone", zone: only } : { kind: "unknown" }
   return /\b(?:utc|gmt)\b/iu.test(text) ? { kind: "zone", zone: "UTC" } : { kind: "unknown" }
 }

@@ -1,7 +1,10 @@
 // spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"; spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"
-import type { RouteArea } from "../../gen/cloud__deployment.effect.vibe"
+import { routeMethodMatches, type RouteArea } from "../../gen/cloud__deployment.effect.vibe"
 import type { RateClass } from "../billing/plans.vibe"
 import type { Deployment } from "@elizaos/cloud"
+import type { CachedInference } from "../services/inference-metering.vibe"
+import type { InferenceCache } from "../services/inference-cache.vibe"
+import type { InferenceRuntime } from "../services/inference-runtime.vibe"
 import type { Store } from "../store/connection.vibe"
 import { refused, type Refused } from "./refusal.vibe"
 import type { Caller, RouteAuth } from "./request-auth.vibe"
@@ -13,6 +16,10 @@ export type Method = "GET" | "POST" | "PATCH" | "DELETE"
 export type CloudContext = Store | Deployment | HttpClient.HttpClient
 
 export interface RouteContext {
+  readonly credentialIssued?: (token: string) => void
+  readonly compute?: InferenceRuntime
+  readonly inference?: CachedInference
+  readonly inferenceCache?: InferenceCache
   readonly request: HttpServerRequest.HttpServerRequest
   readonly params: Readonly<Record<string, string>>
   readonly query: URLSearchParams
@@ -21,10 +28,11 @@ export interface RouteContext {
   readonly now: number
 }
 
-export type Handler = (context: RouteContext) => HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!CloudContext
+export type Handler = (context: RouteContext) => HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!(CloudContext | Scope.Scope)
 
 export interface Route {
   readonly method: Method
+  readonly upgrade?: "websocket"
   readonly path: `/${string}`
   readonly auth: RouteAuth
   readonly area?: RouteArea
@@ -84,7 +92,7 @@ export function matchRoute(routes: ReadonlyArray<Route>, method: string, pathnam
     const params = matchPath(route.path, pathname)
     return params === undefined ? [] : [{ route, params }]
   })
-  const exact = candidates.find((candidate) => candidate.route.method === method || (method === "HEAD" && candidate.route.method === "GET"))
+  const exact = candidates.find((candidate) => routeMethodMatches(candidate.route.method, method, candidate.route.upgrade === "websocket"))
   if (exact !== undefined) return { kind: "route", route: exact.route, params: exact.params }
   if (candidates.length > 0) return { kind: "methodNotAllowed", allowed: candidates.map((candidate) => candidate.route.method) }
   return { kind: "none" }
@@ -94,8 +102,17 @@ export function json(body: unknown, options: { readonly status?: number; readonl
   return HttpServerResponse.jsonUnsafe(body, { status: options.status ?? 200, headers: { "cache-control": "no-store", ...options.headers } })
 }
 
+export function sessionReply(context: RouteContext, reply: { readonly accessToken: string } | { readonly status: string }) {
+  if ("accessToken" in reply) context.credentialIssued?.(reply.accessToken)
+  return json(reply)
+}
+
+export function baseType(contentType: string): string {
+  return (contentType.split(";")[0] ?? "").trim().toLowerCase()
+}
+
 export effect function jsonBody<A>(context: RouteContext, schema: Schema.Codec<A>): A!Refused {
-  if (!(context.request.headers["content-type"] ?? "").startsWith("application/json")) throw refused("InvalidRequest")
+  if (baseType(context.request.headers["content-type"] ?? "") !== "application/json") throw refused("InvalidRequest")
   const raw = context.request.json catch effect () => { throw refused("InvalidRequest") }
   return Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" })(raw) catch effect () => { throw refused("InvalidRequest") }
 }

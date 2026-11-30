@@ -154,8 +154,8 @@ pure def sometimesReuseRevokedEverySession(f: Family): bool = not(isLease(f)) an
 
 ### Logout ends only the presented family, and a second logout changes nothing
 
-Logout is admitted by its own token check here, not by the `SignedSession`
-route class: any digest row of the family, access or refresh, of any
+Logout is admitted by its own token check here, not by `requestAuth`'s
+Session class: any digest row of the family, access or refresh, of any
 generation, expired or not. It answers `204` and never moves the person's
 epoch.
 
@@ -219,8 +219,8 @@ pure def stepStepUpKeepsTheToken(before: Family, via: str, after: Family, out: L
 A session is fresh for 60 minutes after its sign-in or last step-up, stepped
 up for 5 minutes after its last second factor, and new for 5 minutes after
 its sign-in. A device lease is single-factor and never fresh, stepped up or
-new, whatever its times. These are read only of a session that `accepts`. Request
-admission below admits the `FreshSession` class only for `isFresh` and the `StepUp` class only
+new, whatever its times. These are read only of a session that `accepts`. `requestAuth`
+admits the FreshSession class only for `isFresh` and the StepUp class only
 for `isSteppedUp`; a second-factor sign-in counts as a step-up. Enrolling a
 first factor needs `isNewlySignedIn`.
 
@@ -513,56 +513,4 @@ pure def lawALeasePassesOnlyAMailRoute(principal: RequestPrincipal, route: Route
   (principal.credential == LeasePrincipal and admitPrincipal(principal, route, now) == CredentialAccepted) implies route == MailAccess
 pure def lawASessionPassesAMailRoute(principal: RequestPrincipal, now: Millis): bool =
   (principal.accountStatus == RequestAccountActive and principal.credential != DevicePrincipal and principal.credential != LeasePrincipal) implies admitPrincipal(principal, MailAccess, now) == CredentialAccepted
-```
-
-### A device key is limited to 120 requests a minute before it is looked up
-
-The subject is a keyed digest of the presented key, never the key. A device
-lease's access token is limited the same way, before its family is read. Over
-the limit the answer is `429 rate_limited` with its retry time, and `503` when
-the limiter cannot count; either way the key's row is not read.
-
-```quint
-pure val keyIngressLimit: R::RateLimit = R::perMinute("deviceKeyIngress", 120)
-pure def keyIngress(window: R::Window): List[R::Check] = List({ window: window, rule: keyIngressLimit })
-pure def admitDeviceKeyIngress(route: RouteClass, window: R::Window, view: CredentialView, now: Millis): RequestAdmission =
-  if (route == Public or route == ProviderSignature) AnonymousRequest
-  else if (not(R::admitsAll(keyIngress(window), now))) RequestRefused({ refusal: R::groupRefusal(keyIngress(window), now) })
-  else admitRequest(view, route, now)
-pure val fullKeyWindow: R::Window = { start: 0, end: 60000, count: 120, ceiling: 120, clock: 0, last: R::Admitted }
-pure val windowValues: Set[R::Window] = Set(R::initial, fullKeyWindow)
-pure val otherViewValues: Set[CredentialView] = viewValues
-pure def lawAKeyOverItsLimitIsRefusedWhateverItsRow(route: RouteClass, window: R::Window, view: CredentialView, otherView: CredentialView, now: Millis): bool =
-  (route != Public and route != ProviderSignature and not(R::admitsAll(keyIngress(window), now))) implies (
-    admitDeviceKeyIngress(route, window, view, now) == admitDeviceKeyIngress(route, window, otherView, now)
-    and admitDeviceKeyIngress(route, window, view, now) == RequestRefused({ refusal: R::groupRefusal(keyIngress(window), now) }))
-```
-
-### A failed credential or revocation lookup is an outage, never a credential refusal
-
-The store operation that matches the token's digest and reads the account's
-status and revocation epochs can fail. Then nothing is known about the
-credential: the request is refused `503 service_unavailable`, retryable, with
-a retry time five seconds on, and never `401 authentication_required`. A
-device that took the outage for a credential verdict would discard a live
-session or device key and sign the person out while the store is down.
-
-```quint
-type LookupRead = LookupAnswered({ view: CredentialView }) | LookupFailed
-pure val lookupRetryMs: Millis = 5000
-pure def lookupOutage(now: Millis): RequestAdmission = RequestRefused({ refusal: refuseUntil(ServiceUnavailable, now + lookupRetryMs) })
-pure def admitLookup(route: RouteClass, read: LookupRead, now: Millis): RequestAdmission =
-  if (route == Public or route == ProviderSignature) AnonymousRequest
-  else match read {
-    | LookupAnswered(x) => admitRequest(x.view, route, now)
-    | LookupFailed => lookupOutage(now)
-  }
-pure def isCredentialRefusal(a: RequestAdmission): bool = match a { | RequestRefused(x) => x.refusal.code == AuthenticationRequired | _ => false }
-pure def lawAFailedLookupIsAnOutageNeverACredentialRefusal(route: RouteClass, now: Millis): bool = {
-  val a = admitLookup(route, LookupFailed, now)
-  (route != Public and route != ProviderSignature) implies (a == lookupOutage(now) and not(isCredentialRefusal(a))
-    and match a { | RequestRefused(x) => wellFormed(x.refusal) and retryableOf(x.refusal) | _ => false })
-}
-pure def lawAnAnsweredLookupIsAdmittedAsBefore(route: RouteClass, view: CredentialView, now: Millis): bool =
-  admitLookup(route, LookupAnswered({ view: view }), now) == admitRequest(view, route, now)
 ```

@@ -3,7 +3,7 @@
 import { assert, it } from "@effect/vitest"
 import type { DeviceOperation } from "@elizaos/agent"
 import { phoneDialNumber, withDialNumber, writtenPhoneNumbers } from "../src/device-actions/proposal/telephony/dial-number.vibe"
-import { groundTelephonyTarget } from "../src/device-actions/proposal/telephony/grounding.vibe"
+import { groundTelephonyTarget, telephonyTargetRefusalReply } from "../src/device-actions/proposal/telephony/grounding.vibe"
 import { telephonyFamily } from "../src/device-actions/proposal/families/telephony.vibe"
 import { deviceJourney } from "./support/device-agent.vibe"
 
@@ -591,6 +591,48 @@ it.effect(`A written number is read as its one dial form: one digit may follow a
   }))
 })
 
+it.effect(`A compact run of more than 15 digits is not a dial form (${telephony}, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send")`, effect () => {
+  try Effect.try(() => assert.deepStrictEqual(
+    ["123456789012345", "1234567890123456", "12345678901234567890", "+1234567890123456"].map((written) => [written, phoneDialNumber(written)]),
+    [["123456789012345", "123456789012345"], ["1234567890123456", undefined], ["12345678901234567890", undefined], ["+1234567890123456", undefined]],
+  ))
+})
+it.effect(`An international call prefix is not counted in a dial number's 15 digits, and a longer run is refused truthfully (${telephony}, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send")`, effect () => {
+  const call = (number: string) => ({ type: "phone_call", target: { kind: "number", number } }) as DeviceOperation
+  const contact = (phoneNumber: string) => ({ type: "contact_create", contact: { displayName: "Ana", phoneNumbers: [phoneNumber], emailAddresses: [] } }) as DeviceOperation
+  const unreadable = { kind: "refused", verdict: "NumberUnreadable", references: [] } as const
+  try Effect.try(() => assert.deepStrictEqual({
+    dialForms: [
+      phoneDialNumber("0114915123456789"),
+      phoneDialNumber("0049151234567890"),
+      phoneDialNumber("0114915123456789012"),
+    ],
+    grounded: groundTelephonyTarget(call("0114915123456789"), "call 0114915123456789", [], false),
+    refusedCall: groundTelephonyTarget(call("1234567890123456"), "call 1234567890123456", [], false),
+    refusedContactInvented: groundTelephonyTarget(contact("4155550163"), "save Ana as 1234567890123456", [], false),
+    refusedContactOwn: groundTelephonyTarget(contact("1234567890123456"), "save Ana as 1234567890123456", [], false),
+    callReply: telephonyTargetRefusalReply(unreadable, "call 1234567890123456", call("1234567890123456"), false),
+    contactReply: telephonyTargetRefusalReply(unreadable, "save Ana as 1234567890123456", contact("1234567890123456"), false),
+  }, {
+    dialForms: ["0114915123456789", "0049151234567890", undefined],
+    grounded: { kind: "grounded", operation: call("0114915123456789") },
+    refusedCall: unreadable,
+    refusedContactInvented: { kind: "refused", verdict: "NumberNotWritten", references: [] },
+    refusedContactOwn: unreadable,
+    callReply: {
+      kind: "Refused",
+      code: "DEVICE_TELEPHONY_TARGET_NOT_REQUESTED",
+      forModel: "The owner wrote a phone number this request cannot read as one dial number. No proposal was created; nothing was called or sent. Ask the owner to type the number again with digits only.",
+      forOwner: "I couldn't read that as one phone number, so I didn't set it up. Nothing was called or sent. Type the number again with digits only, like 4155550100.",
+    },
+    contactReply: {
+      kind: "Refused",
+      code: "DEVICE_TELEPHONY_TARGET_NOT_REQUESTED",
+      forModel: "The owner wrote a phone number this request cannot read as one dial number. No proposal was created; nothing was saved or changed. Ask the owner to type the number again with digits only.",
+      forOwner: "I couldn't read that as one phone number, so I didn't save it. Nothing was saved. Type the number again with digits only, like 4155550100.",
+    },
+  }))
+})
 it.effect(`A text keeps the recipient's name when the words to send are inside it (${telephony}, "A proposed contact name is one the owner wrote as whole words, outside the text to send")`, effect () => {
   const named = (query: string, body: string) => ({ type: "sms_compose", target: { kind: "contact", query }, body }) as DeviceOperation
   const requests: ReadonlyArray<readonly [string, string, string]> = [
