@@ -1,0 +1,77 @@
+// spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
+import { describe, expect, it } from "@effect/vitest"
+import {
+  isKeylessWebSearchUnavailableError,
+  searchKeylessWeb,
+  type KeylessWebSearchFetch,
+} from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function replyWith(status: number, headers: Record<string, string>, text?: string): Response {
+    const payload =
+      text === undefined
+        ? "rate limited"
+        : JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text }] } })
+    return new Response(payload, { status, headers })
+  }
+}
+
+import { replyWith } from node
+
+async function captureUnavailable(fetchImpl: KeylessWebSearchFetch) {
+  try {
+    await searchKeylessWeb("latest release notes", { fetchImpl })
+    return undefined
+  } catch (error) {
+    return isKeylessWebSearchUnavailableError(error) ? error : undefined
+  }
+}
+
+describe("keyless web search HTTP header validation", () => {
+  it("drops overflowing numeric Retry-After values instead of producing unsafe floats or Infinity", async () => {
+    for (const header of ["999999999999999999999999", "9".repeat(310)]) {
+      const error = await captureUnavailable(async () => replyWith(429, { "retry-after": header }))
+      expect(error?.reason).toBe("rate_limited")
+      expect(error?.retryAfterMs, `expected undefined retryAfterMs for overflowing Retry-After: ${header}`).toBeUndefined()
+    }
+  })
+
+  it("rejects non-RFC-9110 and impossible-date Retry-After headers while preserving valid delay-seconds and HTTP-dates", async () => {
+    for (const invalid of [
+      "retry 10",
+      "Wed, 30 Feb 2026 12:00:00 GMT",
+      "Mon, 29 Feb 2100 12:00:00 GMT",
+      "Thu, 31 Apr 2026 12:00:00 GMT",
+      "Tue, 10 Mar 2026 24:00:00 GMT",
+    ]) {
+      const error = await captureUnavailable(async () => replyWith(429, { "retry-after": invalid }))
+      expect(error?.reason).toBe("rate_limited")
+      expect(error?.retryAfterMs, `expected undefined retryAfterMs for invalid Retry-After: ${invalid}`).toBeUndefined()
+    }
+
+    const delayError = await captureUnavailable(async () => replyWith(429, { "retry-after": "15" }))
+    expect(delayError?.retryAfterMs).toBe(15_000)
+
+    const futureDateError = await captureUnavailable(async () =>
+      replyWith(429, { "retry-after": "Wed, 29 Feb 2040 12:00:00 GMT" }),
+    )
+    expect(futureDateError?.retryAfterMs).toBeGreaterThan(0)
+    expect(Number.isSafeInteger(futureDateError?.retryAfterMs)).toBe(true)
+  })
+
+  it("rejects non-text/non-JSON Content-Type even when parameters mention application/json or text/event-stream", async () => {
+    for (const header of [
+      "image/png; note=application/json",
+      "application/octet-stream; fallback=text/event-stream",
+    ]) {
+      const error = await captureUnavailable(async () => replyWith(200, { "content-type": header }, "ok"))
+      expect(error?.reason, `expected unsupported_content_type for ${header}`).toBe("unsupported_content_type")
+    }
+
+    const okResult = await searchKeylessWeb("latest release notes", {
+      fetchImpl: async () => replyWith(200, { "content-type": "Application/JSON; charset=utf-8" }, "valid answer"),
+    })
+    expect(okResult?.text).toBe("valid answer")
+  })
+})
