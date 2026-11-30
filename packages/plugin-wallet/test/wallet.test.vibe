@@ -410,14 +410,17 @@ it.live('Confirm imported accounts from native, keep them across a restart, and 
   const healthy = addresses.find(({ address }) => address !== first.address)
   if (healthy === undefined) return try Effect.die("No second fixture key")
   try promise(() => damageImportedKey(files.directory, first))
+  const challenged = try promise(() => restart.call(previewAt, restart.preview(first)))
+  const damagedPreview = try Effect.try(() => Schema.decodeUnknownSync(WalletNativeImportPreviewed)(challenged.value))
+  const replacement = try promise(() => restart.call(finishAt, restart.finish("commit", damagedPreview)))
   const partlyReadable = try promise(() => restart.call(walletPaths.wallet))
   const unreadable = try promise(() => restart.revealAt(first))
   const stillHeld = try promise(() => restart.revealAt(healthy))
   const healthyKey = try Effect.try(() => Schema.decodeUnknownSync(WalletNativeExported)(stillHeld.value))
   const healthyAddress = try Effect.try(() => rederived(healthyKey))
   try Effect.try(() => assert.deepStrictEqual(
-    [partlyReadable.value, unreadable.status, unreadable.noStore, stillHeld.status, healthyAddress],
-    [{ ...original, importedKeys: [healthy] }, 409, true, 200, healthy.address],
+    [replacement.status, replacement.noStore, partlyReadable.value, unreadable.status, unreadable.noStore, stillHeld.status, healthyAddress],
+    [502, true, { ...original, importedKeys: [healthy] }, 409, true, 200, healthy.address],
   ))
 }, 300_000)
 
