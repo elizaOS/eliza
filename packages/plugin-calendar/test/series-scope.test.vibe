@@ -277,7 +277,7 @@ it.effect('Send only the inspected device target and hold an uncertain write (sp
   assert.deepStrictEqual(try device.edit(inline, fail(new DeviceBridgeFault({ invoked: true }))), { status: "sent", reply: "fault", applied: false, uncertain: true })
 })
 
-it.effect('Validate this_and_following start times, preserve duration on start-only moves, and prune removed attendee responses (spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/actions.md, "A change that moves only the start keeps the event\'s length")', effect () => {
+it.effect(`Validate this_and_following start times, preserve duration on start-only moves, and prune removed attendee responses (spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/actions.md, "A change that moves only the start keeps the event's length")`, effect () => {
   const mint = minter()
   const hour = 3_600_000
   const friday = occurrenceId("standup", begin + 4 * day)
