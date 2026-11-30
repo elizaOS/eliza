@@ -15,6 +15,20 @@ import { PHONE_COMPILER_REVISION, versionId, WorkflowRefused, type WorkflowServi
 
 type Bag = Record<string, unknown>
 const nativeKeys = ["provider", "ownerId", "agentId", "installationId", "enrollmentId", "sourceId", "revision"]
+const digestIsoPattern = /^(\d{4})-(\d{2})-(\d{2})T(?:(?:([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.\d+)?)|(24):(00):(00)(?:\.0+)?)(?:[Zz]|([+-])([01]\d|2[0-3]):([0-5]\d))$/
+
+function parseDigestTimestamp(value: string): number {
+  const match = digestIsoPattern.exec(value)
+  if (match === null) return Number.NaN
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  if (month < 1 || month > 12 || day < 1 || day > 31) return Number.NaN
+  const probeYear = 2000 + (year % 400)
+  const check = new Date(Date.UTC(probeYear, month - 1, day))
+  if (check.getUTCFullYear() !== probeYear || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return Number.NaN
+  return Date.parse(value)
+}
 
 effect function refused<A>(call: A!DigestRefused): A!WorkflowRefused {
   return try mapError(call, (error) => new WorkflowRefused({ status: error.status, message: error.message, ...(error.code === undefined ? {} : { code: error.code }) }))
@@ -74,8 +88,11 @@ function digestSources(service: WorkflowService) {
         return { source: metadata }
       }
       const at = try now
-      const observed = Date.parse(observedAt)
-      const expires = Date.parse(expiresAt)
+      const observed = parseDigestTimestamp(observedAt)
+      const expires = parseDigestTimestamp(expiresAt)
+      if (!Number.isFinite(observed) || !Number.isFinite(expires) || observed > at + 60000 || observed < at - 7 * 86400000 || expires <= at || expires > observed + 7 * 86400000) {
+        throw new WorkflowRefused({ status: 400, message: "Source must have a valid explicit freshness window of at most seven days", ...notSaved })
+      }
       const changed = () => new WorkflowRefused({ status: 409, message: "Selected source permission changed before saving", ...notSaved })
       if (live?.provider === "native") {
         const native = host.nativeDigests
@@ -86,9 +103,6 @@ function digestSources(service: WorkflowService) {
         const google = host.google
         if (google === undefined) throw changed()
         try mapError(assertHostedGoogleSource(google, live), changed)
-      }
-      if (!Number.isFinite(observed) || !Number.isFinite(expires) || observed > at + 60000 || observed < at - 7 * 86400000 || expires <= at || expires > observed + 7 * 86400000) {
-        throw new WorkflowRefused({ status: 400, message: "Source must have a valid explicit freshness window of at most seven days", ...notSaved })
       }
       try db(store.saveSource(owner, source))
       const { text: _text, ...metadata } = source

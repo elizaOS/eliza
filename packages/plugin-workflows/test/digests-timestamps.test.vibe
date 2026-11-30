@@ -1,0 +1,97 @@
+// spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible"
+import { assert, it } from "@effect/vitest"
+import { TestClock } from "effect/testing"
+import { computeNextCronRunAtMs } from "@elizaos/core"
+import { hostedDigests, openWorkflows, type WorkflowHost, type WorkflowNativeDigests } from "../src/index.vibe"
+
+module node {
+  import { PGlite } from "@electric-sql/pglite"
+  import type { WorkflowSql } from "../src/index.vibe"
+
+  /** @throws {never} */
+  export async function openTestDb(): Promise<{ readonly sql: WorkflowSql; close(): Promise<void> }> {
+    const db = new PGlite()
+    return {
+      sql: { transaction: (work) => db.transaction((tx) => work(tx)) },
+      close: () => db.close(),
+    }
+  }
+}
+import { openTestDb } from node
+
+it.effect(`saveSource validates ISO calendar days and freshness window before granting native digest permissions (spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible")`, () => effect {
+  const fixedNow = Date.parse("2026-03-02T12:00:00.000Z")
+  try TestClock.setTime(fixedNow)
+  const db = try acquireRelease(promise(() => openTestDb()), (opened) => promise(() => opened.close()))
+  const granted: number[] = []
+  const nativeDigests: WorkflowNativeDigests = {
+    grant: (_selection, expiresAt) => sync(() => { granted.push(expiresAt); return { timeZone: "UTC" } }),
+    read: () => succeed("ok"),
+  }
+  const host: WorkflowHost = {
+    sql: db.sql,
+    owner: "owner",
+    agentId: "agent",
+    origin: "agent:test",
+    worker: undefined,
+    device: undefined,
+    draft: undefined,
+    nativeDigests,
+    google: undefined,
+    notify: () => Effect.void,
+    scheduler: { set: () => Effect.void, clear: () => Effect.void, keys: succeed([]) },
+    nextCron: (expression, after, timeZone) => computeNextCronRunAtMs(expression, after, timeZone) ?? undefined,
+    processStartedAt: 0,
+  }
+  const service = try openWorkflows(host)
+  const digests = hostedDigests(service)
+
+  const live = {
+    provider: "native",
+    ownerId: "owner",
+    agentId: "agent",
+    installationId: "phone-1",
+    enrollmentId: "enrollment-1",
+    sourceId: "tasks-1",
+    revision: "a".repeat(64),
+  }
+
+  const badWindow = try result(digests.saveSource({
+    id: "src-bad-window",
+    kind: "tasks",
+    label: "Tasks",
+    observedAt: "2026-03-02T11:00:00.000Z",
+    expiresAt: "not-a-timestamp",
+    confirmed: true,
+    live,
+  }))
+  assert.strictEqual(badWindow._tag, "Failure")
+  if (badWindow._tag === "Failure") assert.strictEqual(badWindow.failure.status, 400)
+  assert.strictEqual(granted.length, 0, "native.grant must not be called when timestamps are invalid")
+
+  const rollover = try result(digests.saveSource({
+    id: "src-feb30",
+    kind: "tasks",
+    label: "Tasks",
+    observedAt: "2026-02-30T11:00:00.000Z",
+    expiresAt: "2026-03-05T12:00:00.000Z",
+    confirmed: true,
+    live,
+  }))
+  assert.strictEqual(rollover._tag, "Failure")
+  if (rollover._tag === "Failure") assert.strictEqual(rollover.failure.status, 400)
+  assert.strictEqual(granted.length, 0, "native.grant must not be called for impossible calendar dates")
+
+  const valid = try digests.saveSource({
+    id: "src-valid",
+    kind: "tasks",
+    label: "Tasks",
+    observedAt: "2026-03-02T11:00:00.000Z",
+    expiresAt: "2026-03-05T12:00:00.000Z",
+    confirmed: true,
+    live,
+  })
+  assert.strictEqual(valid.source.id, "src-valid")
+  assert.strictEqual(granted.length, 1)
+  assert.strictEqual(granted[0], Date.parse("2026-03-05T12:00:00.000Z"))
+})
