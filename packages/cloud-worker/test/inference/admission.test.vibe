@@ -75,7 +75,10 @@ describe("WP5 Inference: chat admission", () => {
         waitUntil: (work) => { background.push(work) },
         refresh: async () => { await after; return runPromise(cloud.inside(loadInferenceGrant(authorization))) },
       }))
-    const drain = () => promise(() => Promise.all(background.splice(0).map((start) => start())))
+    const drain = () => {
+      const work = background.splice(0)
+      return promise(() => Promise.all(work.map((start) => start())))
+    }
     const outcome = (decision: InferenceDecision) => decision.kind === "allowed" ? decision.grant.caller.userId : decision.refusal.code + "/" + decision.refusal.reason
     const changeDigest = (digest: string) => cloud.store.transaction((tx) => tx.query("UPDATE device_grants SET secret_digest = $1 WHERE user_id = $2", [digest, owner.userId]))
     try changeDigest(tokenDigest("before-issue"))
@@ -102,11 +105,12 @@ describe("WP5 Inference: chat admission", () => {
     })
     try cloud.store.transaction((tx) => tx.query("UPDATE accounts SET device_epoch = device_epoch + 1 WHERE key = $1", [owner.userId]))
     const during = try decide(started + 1500, owner.headers.authorization, paused.promise)
-    const checking = try sync(() => Promise.all(background.splice(0).map((start) => start())))
+    const checking = try forkChild(drain())
     const expired = try decide(started + 60_000)
-    const coalesced = try sync(() => Promise.all(background.splice(0).map((start) => start())))
+    const coalesced = try forkChild(drain())
     paused.resolve()
-    try promise(() => Promise.all([checking, coalesced]))
+    try Fiber.join(checking)
+    try Fiber.join(coalesced)
     const revoked = try decide(started + 1501)
     try drain()
     try promise(() => server.close())
