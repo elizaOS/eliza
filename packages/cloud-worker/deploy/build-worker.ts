@@ -1,5 +1,8 @@
-// spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
+// spec/cloud/deployment.md, "Public Eliza Cloud sends every hosted chat model to Cerebras"
 import fs from "node:fs"
+import { parseProfile } from "@elizaos/cloud"
+import { Effect } from "effect"
+import { publicChatModel, publicChatRoute } from "../dist/gen/cloud__deployment.js"
 import { builtinModules } from "node:module"
 import path from "node:path"
 import { build, type Plugin } from "esbuild"
@@ -36,18 +39,24 @@ function cloudWorkerBuildPlugins(): Plugin[] {
 }
 
 function readBundledProfile(): string | undefined {
-  const raw = process.env.ELIZA_CLOUD_V4_PROFILE?.trim()
-  if (raw && raw.length > 0) {
-    JSON.parse(raw)
-    return raw
-  }
   const profileFile = process.env.ELIZA_CLOUD_PROFILE_FILE?.trim()
-  if (profileFile && fs.existsSync(profileFile)) {
-    const content = fs.readFileSync(profileFile, "utf8").trim()
-    JSON.parse(content)
-    return content
+  const raw = process.env.ELIZA_CLOUD_V4_PROFILE?.trim() || (profileFile ? fs.readFileSync(profileFile, "utf8").trim() : undefined)
+  if (raw === undefined) return undefined
+  const input: unknown = JSON.parse(raw)
+  const { environments } = Effect.runSync(parseProfile(input))
+  for (const [stage, settings] of Object.entries(environments)) {
+    const { inference, speech } = settings
+    if (!speech || speech.apiKeyEnv !== "CARTESIA_API_KEY" || !inference?.models.some((model) => model.id === publicChatModel)) {
+      throw new Error(`Eliza Cloud ${stage} requires its Cartesia speech binding and the public Cerebras model`)
+    }
+    for (const model of inference.models) {
+      const provider = inference.providers.find((entry) => entry.id === model.provider)
+      if (!provider || provider.kind === "workers-ai" || provider.apiKeyEnv !== "CEREBRAS_API_KEY" || !publicChatRoute(true, provider.baseUrl, model.upstreamModel)) {
+        throw new Error(`Eliza Cloud ${stage} model ${model.id} must use the reviewed Cerebras route`)
+      }
+    }
   }
-  return undefined
+  return raw
 }
 
 async function main(): Promise<void> {

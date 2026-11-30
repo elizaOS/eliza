@@ -333,15 +333,11 @@ pure def lawAnAcceptedProfileServesCompleteDocuments(p: Profile, environment: En
 The Worker (`@elizaos/cloud-worker`) reads its profile from the
 `CLOUD_PROFILE` binding (the profile's JSON) and its environment from
 `CLOUD_ENVIRONMENT`, its secrets and named mail and inference bindings from
-the Worker's other bindings, and its database from Hyperdrive. The bundled
-Worker selects cache-backed inference when either inference cache binding is
-present and requires both valid bindings for those routes. With neither
-binding, it uses database admission. Grace deployments can
-select `cachedGraceCloudWorker` to use the same cache-backed routes with the
-Grace Google mount. `graceCloudWorker` uses database admission. Alpha uses
-`readOnlyCloudWorker` and Grace uses `cachedGraceReadOnlyCloudWorker`
-for provider calls. Both return inference after one read-only cache
-decision and schedule account validation and usage recording separately.
+the Worker's other bindings, and its database from Hyperdrive. The public Eliza Worker and Alpha use
+`readOnlyCloudWorker`. Grace uses `cachedGraceReadOnlyCloudWorker` to
+include its Google mount. These Workers dispatch inference and speech after
+one read-only cache decision and schedule validation and usage recording
+outside the response path. Missing cache bindings refuse compute.
 Concurrent paid requests can spend against the same observation and a
 terminated Worker can lose a receipt. The durable Worker reserves and
 records dispatch before it sends paid work. On the
@@ -360,6 +356,27 @@ database's registrations. Its return pages are the package's built pages
 (`dist/pages`, with their compiled stylesheet) bound as the Worker's static
 assets `ASSETS`, with the Worker run first so no template is served bare;
 `serve` reads the same files from the package.
+
+### Public Eliza Cloud sends every hosted chat model to Cerebras
+
+The standalone release bundles one reviewed profile covering staging and
+production. Both environments enable inference and speech. Each catalog
+includes `qwen-3.8-27b`. Every public chat model, including any alias,
+dispatches over HTTPS to the Cerebras `qwen-3.8-27b` model using
+`CEREBRAS_API_KEY`. The speech profile refers to `CARTESIA_API_KEY`. The bundle owns
+the active profile for its lifetime. Clef uses its separate decision binding.
+
+```quint
+pure val publicChatModel = "qwen-3.8-27b"
+pure val publicChatEndpoint = "https://api.cerebras.ai/v1"
+pure def publicChatRoute(http: bool, endpoint: str, upstream: str): bool =
+  http and endpoint == publicChatEndpoint and upstream == publicChatModel
+pure def lawPublicChatUsesTheReviewedHttpRoute(http: bool, endpoint: str, upstream: str): bool =
+  publicChatRoute(http, endpoint, upstream) implies (http and endpoint == publicChatEndpoint and upstream == publicChatModel)
+pure val httpValues = Set(false, true)
+pure val endpointValues = Set(publicChatEndpoint, "https://other.example/v1")
+pure val upstreamValues = Set(publicChatModel, "other")
+```
 
 ### A Worker serves only after the server's own start checks pass and its bindings agree with its profile
 
