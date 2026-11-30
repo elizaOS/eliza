@@ -1,0 +1,54 @@
+// spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions"
+import { assert, it } from "@effect/vitest"
+import type { UUID } from "../src/types/primitives.vibe"
+import { resolveArtifactDisclosure } from "../src/access-control/artifact-disclosure.vibe"
+
+const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
+const OWNER_ID = "00000000-0000-4000-8000-000000000002" as UUID
+const VIEWER_ID = "00000000-0000-4000-8000-000000000003" as UUID
+
+it.effect("resolveArtifactDisclosure applies the most restrictive grant when multiple grants exist for the same entity", effect () => {
+  const fullThenRedacted = resolveArtifactDisclosure(
+    {
+      scope: "owner-private",
+      scopedEntityId: OWNER_ID,
+      grants: [
+        { entityId: VIEWER_ID, mode: "full" },
+        { entityId: VIEWER_ID, mode: "redacted" },
+      ],
+    },
+    { requesterEntityId: VIEWER_ID, role: "USER" },
+    AGENT_ID,
+  )
+  assert.strictEqual(fullThenRedacted, "redacted")
+
+  const redactedThenFull = resolveArtifactDisclosure(
+    {
+      scope: "room",
+      scopedEntityId: OWNER_ID,
+      grants: [
+        { entityId: VIEWER_ID, mode: "redacted" },
+        { entityId: VIEWER_ID, mode: "full" },
+      ],
+    },
+    { requesterEntityId: VIEWER_ID, role: "USER" },
+    AGENT_ID,
+  )
+  assert.strictEqual(redactedThenFull, "redacted")
+})
+
+it.effect("resolveArtifactDisclosure falls back to share.grants when record.grants is an empty array", effect () => {
+  const disclosure = resolveArtifactDisclosure(
+    {
+      scope: "room",
+      scopedEntityId: OWNER_ID,
+      grants: [],
+      share: {
+        grants: [{ entityId: VIEWER_ID, mode: "redacted" }],
+      },
+    },
+    { requesterEntityId: VIEWER_ID, role: "USER" },
+    AGENT_ID,
+  )
+  assert.strictEqual(disclosure, "redacted")
+})
