@@ -1,15 +1,15 @@
 // spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"
-import { admission, apply, deploymentFunded, dispatchedTimeout, initial, reservedFor, reservedTimeout, sponsorshipFits } from "../../gen/cloud__shared__metering.effect.vibe"
+import { admission, apply, deploymentFunded, dispatchedTimeout, initial, sponsorshipFits } from "../../gen/cloud__shared__metering.effect.vibe"
 import { synthesisReplayLane } from "../../gen/cloud__services__speech.effect.vibe"
 import { refused, type Refused } from "../http/refusal.vibe"
 import type { Signed } from "../http/request-auth.vibe"
 import type { RouteContext } from "../http/routes.vibe"
-import { activateFundingLease, applyFundingReceipt, applyMapsFundingReturn, dispatchSynthesisRepeat, dispatchWhileStanding, fenceFundingLease, fundingLeaseLifetime, fundingLeaseRenewalLead, issueFundingLease, recordDeliveredUsage, releaseFundingLease, renderHoldKey, renewFundingLease, reserve, settle, type FundingLease, type HoldKey, type MapsFundingRequired, type MapsFundingReturn, type Settlement } from "../shared/metering.vibe"
+import { applyFundingReceipt, applyMapsFundingReturn, dispatchSynthesisRepeat, dispatchWhileStanding, fenceFundingLease, recordDeliveredUsage, releaseFundingLease, renderHoldKey, reserve, settle, type FundingLease, type HoldKey, type MapsFundingRequired, type MapsFundingReturn, type Settlement } from "../shared/metering.vibe"
 import { requestDigest } from "../shared/dispatch-once.vibe"
-import { newId, tokenDigest } from "../shared/sealing.vibe"
+import { newId } from "../shared/sealing.vibe"
 import { Store, toInt, toText } from "../store/connection.vibe"
 import { cachedGrantRefusal, type ObservedInferenceGrant } from "./inference-admission.vibe"
-import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainKey, legacyInferenceReplayKey, type InferenceCache } from "./inference-cache.vibe"
+import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainKey, type InferenceCache } from "./inference-cache.vibe"
 
 export interface CachedInference {
   readonly grant: ObservedInferenceGrant
@@ -37,121 +37,6 @@ local function validAmount(value)
   return value and value >= 0 and value <= maxAmount and value == math.floor(value)
 end
 `
-const reserveReceipts = wireMoney + `
-local sponsoredService = {SponsoredInference='MeteredInference', SponsoredSpeech='MeteredSpeech'}
-local function allocate(pool, leaseId, receipts)
-  local lease = redis.call('HMGET', pool, 'id', 'state', 'expires', 'allowance', 'credit')
-  if lease[1] ~= leaseId or lease[2] ~= 'open' or tonumber(lease[3]) <= receipts[1].at then return 'funding-unavailable' end
-  local allowance, credit = tonumber(lease[4]), tonumber(lease[5])
-  if not validAmount(allowance) or not validAmount(credit) then return 'funding-unavailable' end
-  local sponsor = sponsoredService[receipts[1].lane]
-  for _,receipt in ipairs(receipts) do
-    local quote = tonumber(receipt.quote)
-    if not validAmount(quote) or sponsoredService[receipt.lane] ~= sponsor or (sponsor and receipt.key.service ~= sponsor) then return 'funding-unavailable' end
-    if not sponsor then
-      local availableAllowance = receipt.lane == 'AllowanceThenCredits' and allowance or 0
-      local offer = math.min(maxAmount, availableAllowance + credit)
-      if offer < quote then return 'funding-short' end
-      local held = math.min(receipt.target, offer)
-      local fromAllowance = math.min(held, availableAllowance)
-      local fromCredit = held - fromAllowance
-      receipt.reservation = {leaseId=leaseId, fromAllowance=money(fromAllowance), fromCredits=money(fromCredit)}
-      allowance = allowance - fromAllowance
-      credit = credit - fromCredit
-    end
-  end
-  if not sponsor then
-    redis.call('HSET', pool, 'allowance', money(allowance), 'credit', money(credit))
-    redis.call('HINCRBY', pool, 'active', #receipts)
-  end
-  return 'fresh'
-end
-local function save(key, receipt, state)
-  receipt.quote = money(tonumber(receipt.quote))
-  receipt.target = nil
-  redis.call('HSET', key, 'state', state, 'receipt', cjson.encode(receipt))
-end
-`
-
-const openReceipt = reserveReceipts + `
-if redis.call('EXISTS', KEYS[4]) == 1 then return 'funding-unavailable' end
-local function replayState(receipt, archive)
-  local state = redis.call('HGET', receipt, 'state')
-  if state == 'dispatched' or state == 'chargeable' or state == 'free' or state == 'legacy-chargeable' or state == 'legacy-free' then return state end
-  if state or redis.call('EXISTS', receipt) == 1 then return 'replay-invalid' end
-  if not archive then return false end
-  local archived = redis.call('HGET', archive, ARGV[6])
-  if archived == 'chargeable' or archived == 'free' then return 'legacy-' .. archived end
-  if archived then return 'replay-invalid' end
-  return false
-end
-local archive = ARGV[6] ~= '' and KEYS[#KEYS] or nil
-local state
-if ARGV[5] == 'repeat' then
-  local original = replayState(KEYS[5], archive)
-  if original == 'replay-invalid' then return original end
-  if original ~= 'dispatched' and original ~= 'chargeable' and original ~= 'legacy-chargeable' then return 'repeat-refused' end
-  state = replayState(KEYS[1])
-else
-  state = replayState(KEYS[1], archive)
-end
-if state then return state end
-local receipt = cjson.decode(ARGV[1])
-local result = allocate(KEYS[3], ARGV[4], {receipt})
-if result ~= 'fresh' then return result end
-receipt.dispatchedAt = receipt.at
-save(KEYS[1], receipt, 'dispatched')
-redis.call('ZADD', KEYS[2], ARGV[2], ARGV[3])
-return 'fresh'`
-
-const openSpeechWindow = reserveReceipts + `
-if redis.call('EXISTS', KEYS[9]) == 1 then return 'funding-unavailable' end
-local window = cjson.decode(ARGV[1])
-local socket = redis.call('HMGET', KEYS[1], 'status', 'expires', 'window')
-if socket[1] ~= 'claimed' or tonumber(socket[2]) <= window.now or tonumber(socket[3] or '0') + 1 ~= window.number then return 'session-closed' end
-if redis.call('EXISTS', KEYS[7], KEYS[8]) ~= 0 then return 'session-closed' end
-local daily = redis.call('HMGET', KEYS[2], 'id', 'state', 'used', 'nonce', 'dayEndsAt')
-if daily[1] ~= window.dayOwnerId or daily[2] ~= 'open' or tonumber(daily[5]) <= window.now then return 'daily-unavailable' end
-local used = tonumber(daily[3])
-if not used or used < 0 then return 'daily-unavailable' end
-local total = used + window.duration
-if window.complimentaryCompute ~= true and total > window.limit then return 'allowance-short' end
-local receipts = {cjson.decode(ARGV[2]), cjson.decode(ARGV[3])}
-local result = allocate(KEYS[6], ARGV[4], receipts)
-if result ~= 'fresh' then return result end
-local state = 'reserved'
-if window.opening == 'first' then
-  state = 'dispatched'
-  receipts[1].dispatchedAt = window.now
-  receipts[2].dispatchedAt = window.now
-end
-save(KEYS[7], receipts[1], state)
-save(KEYS[8], receipts[2], state)
-redis.call('ZADD', KEYS[5], ARGV[5], ARGV[6], ARGV[5], ARGV[7])
-local sequence = redis.call('HINCRBY', KEYS[2], 'sequence', 1)
-redis.call('HSET', KEYS[2], 'used', total)
-redis.call('HSET', KEYS[1], 'expires', window.expiresAt, 'window', window.number)
-redis.call('PEXPIREAT', KEYS[1], window.retainUntil)
-redis.call('HSET', KEYS[3], ARGV[6], cjson.encode({id=daily[1], userId=receipts[1].owner.userId, day=window.day,
-  activationNonce=daily[4], sequence=sequence, sessionId=receipts[1].key.requestId, window=window.number, admittedAt=window.now,
-  complimentary=window.complimentaryCompute}))
-redis.call('ZADD', KEYS[4], window.now, ARGV[6])
-return 'fresh'`
-
-const markSpeechWindow = `
-if redis.call('HGET', KEYS[1], 'status') ~= 'claimed' or tonumber(redis.call('HGET', KEYS[1], 'expires')) <= tonumber(ARGV[1]) then return 0 end
-local receipts = {}
-for i=3,4 do
-  local stored = redis.call('HMGET', KEYS[i], 'state', 'receipt')
-  if stored[1] ~= 'reserved' or not stored[2] then return 0 end
-  receipts[i] = cjson.decode(stored[2])
-end
-for i=3,4 do
-  receipts[i].dispatchedAt = tonumber(ARGV[1])
-  redis.call('HSET', KEYS[i], 'state', 'dispatched', 'receipt', cjson.encode(receipts[i]))
-  redis.call('ZADD', KEYS[2], ARGV[2], ARGV[i])
-end
-return 1`
 
 const settleReceipt = wireMoney + `
 local function recordSettlement(key, pool, encodedOutcome)
@@ -181,16 +66,6 @@ local function recordSettlement(key, pool, encodedOutcome)
   return true
 end
 `
-const closeReceipt = settleReceipt + `
-local state = redis.call('HGET', KEYS[1], 'state')
-if not state then return 0 end
-if state ~= 'dispatched' and state ~= 'reserved' then return 1 end
-local outcome = cjson.decode(ARGV[2])
-if (state == 'reserved') ~= (outcome.kind == 'release') then return 0 end
-if not recordSettlement(KEYS[1], KEYS[3], ARGV[2]) then return 0 end
-redis.call('HSET', KEYS[1], 'state', ARGV[1], 'settlement', ARGV[2])
-redis.call('ZADD', KEYS[2], ARGV[3], ARGV[4])
-return 1`
 
 const dueReceipt = settleReceipt + `
 local at = redis.call('ZSCORE', KEYS[2], ARGV[1])
@@ -207,31 +82,6 @@ const acknowledgeReceipt = `
 redis.call('HDEL', KEYS[1], 'receipt', 'settlement')
 if ARGV[2] ~= 'keep' then redis.call('PEXPIREAT', KEYS[1], ARGV[2]) end
 return redis.call('ZREM', KEYS[2], ARGV[1])`
-
-const prepareFunding = `
-local prior = redis.call('HMGET', KEYS[1], 'id', 'state', 'nonce')
-if redis.call('EXISTS', KEYS[3]) == 1 then
-  if prior[1] == ARGV[1] then return false end
-  return 'draining'
-end
-if prior[1] == ARGV[1] then
-  if prior[2] == 'prepared' or prior[2] == 'open' then return prior[3] end
-  return false
-end
-if prior[1] and prior[2] ~= 'released' then return false end
-redis.call('HSET', KEYS[1], 'id', ARGV[1], 'state', 'prepared', 'expires', ARGV[2],
-           'allowance', ARGV[3], 'credit', ARGV[4], 'active', 0, 'sequence', 0, 'nonce', ARGV[6])
-redis.call('ZADD', KEYS[2], ARGV[2], ARGV[5])
-return ARGV[6]`
-
-const enableFunding = `
-if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
-local lease = redis.call('HMGET', KEYS[1], 'id', 'state', 'expires', 'nonce')
-if lease[1] ~= ARGV[1] or lease[4] ~= ARGV[3] or (lease[2] ~= 'prepared' and lease[2] ~= 'open') or tonumber(lease[3]) <= tonumber(ARGV[2]) then return 0 end
-local expiry = math.max(tonumber(lease[3]), tonumber(ARGV[4]))
-redis.call('HSET', KEYS[1], 'state', 'open', 'expires', expiry)
-redis.call('ZADD', KEYS[3], expiry, ARGV[5])
-return 1`
 
 const freezeFunding = `
 local lease = redis.call('HMGET', KEYS[1], 'id', 'state', 'expires', 'active', 'sequence', 'allowance', 'credit', 'nonce')
