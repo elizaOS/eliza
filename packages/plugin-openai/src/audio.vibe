@@ -1,7 +1,7 @@
 // spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
 import { logger, type IAgentRuntime, type TextToSpeechParams, type TranscriptionParams } from "@elizaos/core"
 import { Schema } from "effect"
-import { getApiKey, getBaseURL, getTranscriptionModel, getTTSInstructions, getTTSModel, getTTSVoice } from "./config.vibe"
+import { getApiKey, getBaseURL, getTranscriptionModel, getTTSInstructions, getTTSModel, getTTSVoice, hasCustomBaseURL } from "./config.vibe"
 import { OpenAiFailure } from "./errors.vibe"
 import { fetchAudioMedia, openAiPost, resolveAllowKeyless } from "./transport.vibe"
 
@@ -267,9 +267,10 @@ export function handleTranscription(runtime: IAgentRuntime, input: Transcription
       })
     }
 
-    if (blob.size > TRANSCRIPTION_AUDIO_MAX_BYTES) {
+    const baseURL = getBaseURL(runtime)
+    if (!hasCustomBaseURL(baseURL) && blob.size > TRANSCRIPTION_AUDIO_MAX_BYTES) {
       throw new OpenAiFailure({
-        reason: "Transcription audio exceeds the 25 MB upload limit. Compress it or split it into smaller files.",
+        reason: "Audio input exceeds the 25 MB transcription limit; compress or split the audio to 25 MB or less before submitting it.",
         retryable: false,
       })
     }
@@ -290,7 +291,6 @@ export function handleTranscription(runtime: IAgentRuntime, input: Transcription
       timestampGranularities,
     })
 
-    const baseURL = getBaseURL(runtime)
     const response = try openAiPost({
       baseURL,
       path: "/audio/transcriptions",
