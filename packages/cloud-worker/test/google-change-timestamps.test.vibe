@@ -1,0 +1,80 @@
+// spec/cloud/index.md, "Story: Connect Google mail and calendar"
+import { assert, it } from "@effect/vitest"
+import type { Client } from "pg"
+import { type GoogleEnv, googleRequest } from "../src/google.vibe"
+
+module node {
+  export function makeCalendarChangeRequest(body: Record<string, unknown>): Request {
+    return new Request("https://api.example/api/v1/eliza/google/calendar/change", {
+      method: "POST",
+      headers: {
+        origin: "https://api.example",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    })
+  }
+}
+
+import { makeCalendarChangeRequest } from node
+
+const env: GoogleEnv = {
+  PUBLIC_API_ORIGIN: "https://api.example",
+  WEB_ORIGIN: "https://web.example",
+}
+
+const accountId = "acct-1"
+const grantId = "11111111-1111-4111-8111-111111111111"
+const operationId = "22222222-2222-4222-8222-222222222222"
+
+async function postChange(event: Record<string, unknown>, db: Client): Promise<Response> {
+  const request = makeCalendarChangeRequest({
+    accountId,
+    grantId,
+    operationId,
+    action: "create",
+    event,
+  })
+  const unexpectedFetch: typeof fetch = () => Promise.reject(new Error("unexpected fetch"))
+  return googleRequest(request, env, db, accountId, unexpectedFetch)
+}
+
+it('changeCalendar rejects impossible Gregorian dates and out-of-range clocks before hitting storage while accepting valid leap-day drafts (spec/cloud/index.md, "Story: Connect Google mail and calendar")', async () => {
+  let queries = 0
+  const stubDb = {
+    query: () => {
+      queries += 1
+      return Promise.resolve({ rows: [], rowCount: 0 })
+    },
+  } as unknown as Client
+
+  const invalidEvents: ReadonlyArray<Record<string, unknown>> = [
+    { title: "Bad Feb 30", location: "", allDay: true, startAt: "2026-02-30", endAt: "2026-03-03" },
+    { title: "Bad Non-Leap", location: "", allDay: true, startAt: "2026-02-29", endAt: "2026-03-01" },
+    { title: "Bad Century", location: "", allDay: true, startAt: "2100-02-29", endAt: "2100-03-01" },
+    { title: "Bad Apr 31", location: "", allDay: true, startAt: "2026-04-31", endAt: "2026-05-02" },
+    { title: "Bad Timed Feb 30", location: "", allDay: false, startAt: "2026-02-30T10:00:00.000Z", endAt: "2026-03-03T11:00:00.000Z" },
+    { title: "Bad Timed Apr 31", location: "", allDay: false, startAt: "2026-04-31T00:00:00.000Z", endAt: "2026-05-02T00:00:00.000Z" },
+    { title: "Bad Timed Hour", location: "", allDay: false, startAt: "2026-03-01T24:00:00.000Z", endAt: "2026-03-03T00:00:00.000Z" },
+  ]
+
+  for (const event of invalidEvents) {
+    const response = await postChange(event, stubDb)
+    assert.strictEqual(response.status, 400, `expected 400 for ${String(event.title)}`)
+  }
+  assert.strictEqual(queries, 0, "invalid calendar drafts must fail before querying storage")
+
+  const validLeapAllDay = await postChange(
+    { title: "Leap Day", location: "", allDay: true, startAt: "2024-02-29", endAt: "2024-03-01" },
+    stubDb,
+  )
+  assert.strictEqual(validLeapAllDay.status, 409)
+  assert.deepStrictEqual(await validLeapAllDay.json(), { error: "google_connection_unavailable" })
+
+  const validLeapTimed = await postChange(
+    { title: "Leap Timed", location: "", allDay: false, startAt: "2024-02-29T10:00:00.000Z", endAt: "2024-02-29T11:00:00.000Z" },
+    stubDb,
+  )
+  assert.strictEqual(validLeapTimed.status, 409)
+  assert.deepStrictEqual(await validLeapTimed.json(), { error: "google_connection_unavailable" })
+})

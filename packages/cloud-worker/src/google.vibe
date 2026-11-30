@@ -506,6 +506,14 @@ effect function cancelChangedReminders(db: Client, account: string, grant: strin
     [account, grant, event, version, series])
 }
 
+function validChangeTime(allDay: boolean, value: string): boolean {
+  const timePattern = allDay ? /^\d{4}-\d{2}-\d{2}$/ : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+  if (!timePattern.test(value)) return false
+  const iso = allDay ? `${value}T00:00:00.000Z` : value
+  const stamp = Date.parse(iso)
+  return Number.isFinite(stamp) && new Date(stamp).toISOString() === iso
+}
+
 effect function changeCalendar(request: Request, env: GoogleEnv, db: Client, account: string) {
   const action = try readAction(request, CalendarChange)
   if (account !== action.accountId || !uuid.test(action.grantId) || !uuid.test(action.operationId)) throw new BadRequest()
@@ -518,9 +526,8 @@ effect function changeCalendar(request: Request, env: GoogleEnv, db: Client, acc
   const repeat = draft?.repeat
   const creationZone = calendarZone(repeat?.timeZone)
   if (repeat && (!creating || (allDay ? repeat.timeZone !== undefined : !creationZone))) throw new BadRequest()
-  const timePattern = allDay ? /^\d{4}-\d{2}-\d{2}$/ : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
   if (deleting ? Boolean(draft) : (!draft || !draft.title.trim() || draft.title.length > 160 || draft.location.length > 320 ||
-    !timePattern.test(draft.startAt) || !timePattern.test(draft.endAt) ||
+    !validChangeTime(allDay, draft.startAt) || !validChangeTime(allDay, draft.endAt) ||
     !(Date.parse(draft.startAt) < Date.parse(draft.endAt)))) throw new BadRequest()
   const access = try accessFor(env, db, account, "write_calendar", action.grantId)
   const base = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
