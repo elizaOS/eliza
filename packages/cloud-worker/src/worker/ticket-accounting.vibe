@@ -1,0 +1,165 @@
+// spec/cloud/shared/metering.md, "A cached credential can use a prepaid service ticket only before both expire"; spec/cloud/shared/metering.md, "Story: Never overdraw an account"
+import { dispatchedTimeout } from "../../gen/cloud__shared__metering.effect.vibe"
+import { planRpm } from "../billing/plans.vibe"
+import { readPolicy } from "../billing/policy.vibe"
+import { refused, Refused } from "../http/refusal.vibe"
+import { authenticateDigest, type InferenceCredential, type Signed } from "../http/request-auth.vibe"
+import { holdRows, markDispatchedIn, reserveIn, settleIn, type Settlement } from "../shared/metering.vibe"
+import { newId, tokenDigest } from "../shared/sealing.vibe"
+import { readPriceRows, type PriceRow } from "../services/models.vibe"
+import { Store, toInt, toText } from "../store/connection.vibe"
+import { loadRow } from "../store/rows.vibe"
+import { admissionCommands, type AdmissionCache } from "./redis-admission.vibe"
+
+export type CachedService = "chat" | "tts" | "stt"
+const projectionLifetime = 30_000
+const fundingLifetime = 90_000
+const readyTickets = 3
+const receipt = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("known"), actual: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
+  Schema.Struct({ kind: Schema.Literal("unknown") }),
+  Schema.Struct({ kind: Schema.Literal("release") })
+])
+
+function poolOf(caller: Signed): string {
+  return `${caller.organizationId}:${caller.userId}`
+}
+
+function projectionEnd(caller: Signed, checkedAt: number): number {
+  return Math.min(checkedAt + projectionLifetime, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt)
+}
+
+export effect function activateAdmission(cache: AdmissionCache) {
+  const store = try Store
+  const epoch = try store.transaction(effect (tx) => {
+    try tx.query("INSERT INTO cached_admission_cutover (singleton,epoch) VALUES (true,$1) ON CONFLICT (singleton) DO NOTHING", [newId()])
+    const [cutover] = try tx.query("SELECT epoch,sealed FROM cached_admission_cutover WHERE singleton FOR UPDATE")
+    const epoch = toText(cutover?.epoch)
+    if (epoch === undefined) throw refused("ServiceUnavailable")
+    if (cutover?.sealed === true) return epoch
+    try tx.query("LOCK TABLE holds IN SHARE ROW EXCLUSIVE MODE")
+    let cursor = ""
+    while (true) {
+      const rows = try tx.query("SELECT key,organization_id,service,state->'key'->>'requestId' AS request_id, phase, state->>'charged' AS charged,state->>'uncollected' AS uncollected FROM holds WHERE key > $1 AND service IN ('inference','speech') AND state->'key'->'part'->>'tag'='WholeRequest' ORDER BY key LIMIT 256", [cursor])
+      if (rows.length === 0) break
+      const history = rows.flatMap((row) => {
+        const org = toText(row.organization_id)
+        const id = toText(row.request_id)
+        if (org === undefined || id === undefined) return []
+        const kind = row.service === "inference" ? "chat" : "tts"
+        const repeat = row.phase === "dispatched" || (row.phase === "settled" && toInt(row.charged) + toInt(row.uncollected) > 0)
+        return [`${org}:${kind}:${tokenDigest(id)}`, repeat ? "historical-repeat" : "historical"]
+      })
+      if (history.length > 0) try admissionCommands.history(cache, history)
+      const next = toText(rows.at(-1)?.key)
+      if (next === undefined) throw refused("ServiceUnavailable")
+      cursor = next
+    }
+    try admissionCommands.seal(cache, epoch)
+    try tx.query("UPDATE cached_admission_cutover SET sealed=true WHERE singleton")
+    return epoch
+  })
+  if (try admissionCommands.activate(cache, epoch) === 0) throw refused("ServiceUnavailable")
+}
+
+export effect function warmTickets(cache: AdmissionCache, credential: InferenceCredential, service: CachedService, requested: number, prices: PriceRow[]) {
+  const at = try Clock.currentTimeMillis
+  const digest = credential.digest
+  const caller = authenticateDigest(credential) catch effect (failure) => {
+    if (failure instanceof Refused && failure.refusal.code === "AuthenticationRequired") {
+      try admissionCommands.credential(cache, digest, { checkedAt: at, validUntil: at + 5000, principal: null, standardRpm: 0, chatRpm: 0, priceVersion: "" })
+    }
+    throw failure
+  }
+  const store = try Store
+  const published = try store.transaction(readPriceRows)
+  const priceVersion = tokenDigest(JSON.stringify(prices))
+  if (prices.some((price) => !published.some((row) => row.modelId === price.modelId && row.inputPer1K === price.inputPer1K && row.outputPer1K === price.outputPer1K && row.cachedInputPer1K === price.cachedInputPer1K))) throw refused("ModelUnavailable")
+  const policy = try store.transaction((tx) => readPolicy(tx, caller.organizationId, at))
+  if (service !== "chat") {
+    const day = Math.floor(at / 86_400_000)
+    const [usage] = try store.transaction((tx) => tx.query("SELECT used_ms FROM speech_usage_days WHERE user_id=$1 AND usage_day=$2", [caller.userId, day * 86_400_000]))
+    try admissionCommands.day(cache, caller.userId, day, usage === undefined ? 0 : toInt(usage.used_ms))
+  }
+  try activateAdmission(cache)
+  try admissionCommands.credential(cache, digest, { principal: caller, priceVersion, checkedAt: at, validUntil: projectionEnd(caller, at),
+    chatRpm: planRpm(policy.planKey, "CompletionsRequests"), standardRpm: planRpm(policy.planKey, "StandardRequests") })
+  const quote = Math.max(1, requested)
+  const available = try admissionCommands.available(cache, poolOf(caller), service, quote)
+  if (available >= readyTickets) return
+  const tickets = try store.transaction(effect (tx) => {
+    try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [caller.organizationId])
+    try tx.query("SELECT set_config('eliza.issuing_cached_ticket','yes',true)")
+    const pending = try tx.query("SELECT count(*) AS n FROM cached_service_tickets WHERE organization_id=$1 AND user_id=$2 AND service=$3 AND reconciled_at IS NULL AND expires_at>$4", [caller.organizationId, caller.userId, service, at])
+    const count = Math.min(readyTickets - available, readyTickets * 4 - toInt(pending[0]?.n))
+    const offers: Array<{ readonly key:string; readonly quote:number; readonly until:number }> = []
+    let short = false
+    for (let i = 0; i < count; i++) {
+      const key = { service: service === "chat" ? "MeteredInference" as const : "MeteredSpeech" as const, caller: caller.organizationId, requestId: newId(), part: { tag: "WholeRequest" as const } }
+      try tx.query("SAVEPOINT cached_ticket_reservation")
+      const ticket = reserveIn(tx, caller, key, quote, at) catch effect (failure) => {
+        if (!(failure instanceof Refused) || failure.refusal.code !== "InsufficientCredits") throw failure
+        try tx.query("ROLLBACK TO SAVEPOINT cached_ticket_reservation")
+        return undefined
+      }
+      try tx.query("RELEASE SAVEPOINT cached_ticket_reservation")
+      if (ticket === undefined) { short = true; break }
+      const until = Math.min(at + fundingLifetime, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt)
+      try tx.query("INSERT INTO cached_service_tickets (hold_key,organization_id,user_id,service,quote_limit,expires_at) VALUES ($1,$2,$3,$4,$5,$6)", [ticket.key,caller.organizationId,caller.userId,service,quote,until])
+      offers.push({ key: ticket.key, quote, until })
+    }
+    return { offers, short }
+  })
+  if (tickets.short) try admissionCommands.short(cache, poolOf(caller), service, quote)
+  for (const ticket of tickets.offers) {
+    try admissionCommands.ticket(cache, poolOf(caller), service, ticket.key, ticket.until, ticket.quote)
+  }
+}
+
+export effect function reconcileTicket(cache: AdmissionCache, key: string) {
+  const observation = try admissionCommands.retire(cache, key, dispatchedTimeout)
+  const [phase, recorded, quote, user, speechDay, speechMillis, request] = observation
+  if (phase === "pending" || phase === "offline") return false
+  if (phase !== "release" && phase !== "missing" && phase !== "settle") return false
+  const end = phase === "settle" && recorded !== undefined ? try Schema.decodeUnknownEffect(Schema.fromJsonString(receipt))(recorded) : { kind: "release" as const }
+  const settlement: Settlement = end.kind === "unknown" ? { kind: "known", actual: Number(quote) } : end
+  if (settlement.kind === "known" && (!Number.isSafeInteger(settlement.actual) || settlement.actual < 0)) return false
+  const store = try Store
+  const now = try Clock.currentTimeMillis
+  const committed = try store.transaction(effect (tx) => {
+    const open = try tx.query("SELECT expires_at, user_id FROM cached_service_tickets WHERE hold_key=$1 AND reconciled_at IS NULL FOR UPDATE", [key])
+    if (open.length === 0) return true
+    if (phase === "missing" && now < toInt(open[0]?.expires_at)) return false
+    if (speechMillis) {
+      const duration = Number(speechMillis)
+      const day = Number(speechDay)
+      if (user !== open[0]?.user_id || !Number.isSafeInteger(duration) || duration <= 0 || !Number.isSafeInteger(day) || day < 0 || day % 86_400_000 !== 0) throw refused("ServiceUnavailable")
+      try tx.query("INSERT INTO speech_usage_days (user_id,usage_day,used_ms,updated_at) VALUES ($1,$2,$3,$4) ON CONFLICT (user_id,usage_day) DO UPDATE SET used_ms=speech_usage_days.used_ms+EXCLUDED.used_ms,updated_at=EXCLUDED.updated_at", [user,day,duration,now])
+    }
+    if (settlement.kind !== "release" && (try loadRow(tx, holdRows, key)).state.phase === "Reserved") try markDispatchedIn(tx, key, now)
+    try settleIn(tx, key, settlement, now)
+    if (quote !== undefined) {
+      const outcome = end.kind === "release" ? "released" : end.kind
+      try tx.query("UPDATE usage_records SET quote=$2,outcome=$3 WHERE hold_key=$1", [key,Number(quote),outcome])
+    }
+    try tx.query("UPDATE cached_service_tickets SET reconciled_at=$2,request_fingerprint=$3,receipt=$4 WHERE hold_key=$1", [key, now, request ?? null, phase === "settle" ? recorded : phase])
+    return true
+  })
+  if (committed) {
+    try admissionCommands.prune(cache, key)
+    try store.transaction((tx) => tx.query("UPDATE cached_service_tickets SET cache_pruned_at=$2 WHERE hold_key=$1 AND cache_pruned_at IS NULL", [key,now]))
+  }
+  return committed
+}
+
+export effect function reconcileDueTickets(cache: AdmissionCache) {
+  const store = try Store
+  const now = try Clock.currentTimeMillis
+  const offers = try store.transaction((tx) => tx.query("UPDATE cached_service_tickets SET review_after=$1+60000 WHERE hold_key IN (SELECT hold_key FROM cached_service_tickets WHERE cache_pruned_at IS NULL AND expires_at <= $1 AND review_after <= $1 ORDER BY review_after,expires_at,hold_key LIMIT 64 FOR UPDATE SKIP LOCKED) RETURNING hold_key", [now]))
+  for (const row of offers) {
+    const key = toText(row.hold_key)
+    if (key !== undefined) {
+      reconcileTicket(cache, key) catch effect () => { try logWarning("cached service settlement will retry") }
+    }
+  }
+}

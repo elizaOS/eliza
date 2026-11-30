@@ -10,14 +10,17 @@ the last receipt of its last window. The wire on its one socket is
 The routes are `POST /api/v1/voice/speech/consent`, `POST
 /api/v1/voice/speech/session`, `GET /api/v1/voice/speech/ws?sessionId=`
 and `POST /api/v1/voice/speech/session/:id/revoke`. JSON, the token, its
-digest, the socket, the provider calls and the database stay in
-`packages/cloud-worker/src/services/speech-session.vibe`. One session is one row of
-`speech_sessions`; the shell loads it, steps it with the generated adapter
-and writes it back by compare-and-set, in the same transaction as the
-window's holds and the day's usage.
+digest, the socket, the provider calls and the receipts stay in the cloud. On the deployed Worker each operation uses
+the shared admission cache. Consent belongs to the credential digest. Its
+consumption and session creation commit together. Realtime capture starts
+only after both prepaid direction tickets and the daily allowance have been
+claimed in one atomic operation. A background account check updates the cache,
+and background reconciliation records each ticket's final receipt. The relay
+checks revocation while the socket is live.
 
-The consent and mint routes time their phases, by name and duration only,
-never by account or content: `speech_identity_rate` (request
+The Worker measures each atomic bootstrap in a single phase,
+`speech_cache_consent` or `speech_cache_mint`. The SQL server measures its
+individual bootstrap phases by name and duration only: `speech_identity_rate` (request
 authentication and the plan's rate limit, until the route begins),
 `speech_consent_write` (a consent's insert) and, for a mint,
 `speech_consent_consume` (the one transaction that consumes the consent and

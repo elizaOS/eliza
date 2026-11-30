@@ -369,11 +369,11 @@ pure def sometimesSocketClaimed(s: Session): bool = s.phase == Starting
 
 ### Window funding, daily use and the admitted window commit together
 
-The service locks the organization before the session, reads the current
-clock and daily usage, and reserves both speech directions in that same
-transaction. It writes the consecutive window, session state and daily
-usage before committing. This also serializes the first daily window when
-no usage row exists. An unsettled, current window can be retried while the
+The Worker checks the cache clock and account-wide UTC allowance, claims one
+prepaid ticket for each direction and advances the session window atomically.
+Missing funding leaves both directions unclaimed. The SQL server locks the
+organization and session rows and commits the equivalent accounting in one
+transaction, including the first window of the day. An unsettled, current window can be retried while the
 session is active and before its deadline without reserving or counting it
 again. An expired or settled window cannot be reopened. A failed admission
 rolls back its own funding; it never releases another attempt's holds.

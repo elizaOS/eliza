@@ -81,6 +81,25 @@ pure def allowanceCharge(h: Hold): Micros = minOf(h.charged, h.fromAllowance)
 pure def creditCharge(h: Hold): Micros = h.charged - allowanceCharge(h)
 ```
 
+### A cached credential can use a prepaid service ticket only before both expire
+
+The edge may project a verified credential and publish a funded ticket for a
+service ahead of its next request. The cache admits from one observation of
+both. The ticket belongs to the credential's organization, covers the request
+quote and can be claimed by one request. A chat request may pin the public
+account ID of the conversation. A mismatch refuses with 403 before a ticket is
+claimed. The receipt survives a worker restart.
+A cached refusal or an unknown or expired credential never dispatches. The
+worker can refresh the projection after answering. A failed refresh cannot
+extend an earlier decision past its deadline.
+
+```quint
+pure def ticketCovers(now: Millis, verifiedUntil: Millis, ticketUntil: Millis, available: Micros, quote: Micros): bool =
+  0 <= now and now < verifiedUntil and now < ticketUntil and 0 <= quote and quote <= available
+pure def lawAnExpiredProjectionCannotSpend(now: Millis, verifiedUntil: Millis, ticketUntil: Millis, available: Micros, quote: Micros): bool =
+  now >= verifiedUntil implies not(ticketCovers(now, verifiedUntil, ticketUntil, available, quote))
+```
+
 ### A known key answers its hold unchanged, and a fresh key is admitted only when the lane can fund its quote
 
 This is the one replay policy. The shell loads the key's row in the same

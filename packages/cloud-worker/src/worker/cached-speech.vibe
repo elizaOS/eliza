@@ -1,0 +1,120 @@
+// spec/cloud/services/speechRelay.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/plans.md, "Story: Share realtime speech fairly"
+import { realtimeSpeechResetsAt } from "../../gen/cloud__billing__plans.effect.vibe"
+import { refused } from "../http/refusal.vibe"
+import { inferenceCredential, type InferenceCredential } from "../http/request-auth.vibe"
+import { json, jsonBody, type Route, type RouteContext } from "../http/routes.vibe"
+import { speechSocketRoutes, type RelaySession, type SessionEnd, type WindowAdmission } from "../services/speech-relay.vibe"
+import { quoteOf, settlementFor, socketUrl, speechRates, timedCachedBootstrap } from "../services/speech-session.vibe"
+import { newId, secretText, tokenDigest } from "../shared/sealing.vibe"
+import { cachedSpeechStep, type CachedSpeechOperation } from "./cached-speech-store.vibe"
+import { warming, type Warm, type Reconcile } from "./paid-request.vibe"
+import type { AdmissionCache } from "./redis-admission.vibe"
+
+const path = "/api/v1/voice/speech"
+schema Mint { consentNonce: string }
+
+effect function credentials(context: RouteContext) {
+  const credential = inferenceCredential(context.request.headers.authorization)
+  if (credential === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+  return { ...credential, source: tokenDigest(Option.getOrElse(context.request.remoteAddress, () => "absent")) }
+}
+
+function warmCredential(reply: readonly string[], current: InferenceCredential | undefined) {
+  if (reply[0] === "warm") return current
+  const at = reply[0] === "refill" || reply[0] === "expired" ? 0 : reply.indexOf("refresh")
+  if (at < 0) return undefined
+  const kind = reply[at + 1]
+  const digest = reply[at + 2]
+  return (kind === "device" || kind === "session") && digest !== undefined && /^[a-f0-9]{64}$/.test(digest) ? { kind, digest } satisfies InferenceCredential : undefined
+}
+
+export function cachedSpeechRoutes(cache: AdmissionCache, warm: Warm, reconcile: Reconcile): ReadonlyArray<Route> {
+  effect function step(input: CachedSpeechOperation, credential?: InferenceCredential) {
+    const rates = try speechRates()
+    const stt = quoteOf("Transcribe", rates)
+    const tts = quoteOf("Synthesize", rates)
+    const result = try cachedSpeechStep(cache, input, { stt, tts })
+    const refresh = warmCredential(result, credential)
+    if (refresh) {
+      warm("stt", stt, refresh)
+      warm("tts", tts, refresh)
+    }
+    return result
+  }
+  effect function checked(input: CachedSpeechOperation, credential?: InferenceCredential) {
+    const reply = try step(input, credential)
+    const now = try Clock.currentTimeMillis
+    switch (reply[0]) {
+      case "warm":
+      case "miss":
+      case "expired":
+      case "refill": throw warming(now)
+      case "credits": throw refused("InsufficientCredits")
+      case "allowance": throw refused("AllowanceExhausted", "NoReason", realtimeSpeechResetsAt(now))
+      case "consent-required": throw refused("SpeechConsentRequired")
+      case "rate": throw refused("RateLimited", "NoReason", (Math.floor(now/60000)+1)*60000)
+      case "denied": throw refused("AuthenticationRequired", "CredentialUnknown")
+      case "closed": throw refused("SessionClosed")
+      case "absent": throw refused("NotFound")
+      case "ok":
+      case "consent":
+      case "minted":
+      case "settled": return reply
+      default: throw refused("ServiceUnavailable")
+    }
+  }
+  const session: RelaySession = {
+    openSocket: (id) => effect {
+      const reply = try step({ op: "open", id })
+      if (reply[0] !== "ok") throw refused("SessionClosed")
+    },
+    tokenMatches: (id, token) => effect {
+      const reply = try step({ op: "hello", id, proof: tokenDigest(token) })
+      return reply[0] === "ok"
+    },
+    admitWindow: (id, window) => effect {
+      const reply = try step({ op: "window", id, window })
+      if (reply[0] === "admitted") return { kind: "admitted", expiresAt: Number(reply[1]) } satisfies WindowAdmission
+      if (reply[0] === "credits" || reply[0] === "allowance") return { kind: "short", shortfall: reply[0] === "credits" ? "CreditsShort" : "AllowanceShort" } satisfies WindowAdmission
+      throw refused(reply[0] === "closed" ? "SessionClosed" : "ServiceUnavailable")
+    },
+    dispatchWindow: (id, window) => Effect.asVoid(checked({ op: "dispatch", id, window })),
+    settleWindow: (id, window, usage) => effect {
+      const rates = try speechRates()
+      const keys = try checked({ op: "settle", id, window,
+        sttReceipt: JSON.stringify(settlementFor("Transcribe", true, usage, rates)),
+        ttsReceipt: JSON.stringify(settlementFor("Synthesize", true, usage, rates)) })
+      for (const key of keys.slice(1)) reconcile(key)
+    },
+    retire: (id) => Effect.asVoid(checked({ op: "retire", id })),
+    ended: (id) => effect {
+      while (true) {
+        try Effect.sleep("5 seconds")
+        const state = step({ op: "watch", id }) catch () => ["closed"]
+        if (state[0] !== "ok") return (state[0] === "denied" || state[0] === "expired" ? "CredentialRefused" : "SessionOver") satisfies SessionEnd
+      }
+    }
+  }
+  return [
+    { method: "POST", path: `${path}/consent`, auth: "Public", area: "SpeechRelayRoutes", handler: effect (context) => {
+      const credential = try credentials(context)
+      const nonce = newId()
+      const { reply, headers } = try timedCachedBootstrap(context, "speech-consent", checked({ op: "consent", id: nonce, ...credential }, credential))
+      return json({ consentNonce: nonce, expiresAt: new Date(Number(reply[1])).toISOString() }, { headers })
+    } },
+    { method: "POST", path: `${path}/session`, auth: "Public", area: "SpeechRelayRoutes", handler: effect (context) => {
+      const credential = try credentials(context)
+      const { consentNonce } = try jsonBody(context, Mint)
+      const id = newId()
+      const token = secretText("", 32, "base64url")
+      const { reply, headers } = try timedCachedBootstrap(context, "speech-session", checked({ op: "mint", id, ...credential, nonce: consentNonce, proof: tokenDigest(token) }, credential))
+      return json({ version: 1, sessionId: id, token, expiresAt: new Date(Number(reply[1])).toISOString(), wsUrl: try socketUrl(id) }, { headers: { "x-eliza-speech-extend": "1", ...headers } })
+    } },
+    { method: "POST", path: `${path}/session/:sessionId/revoke`, auth: "Public", area: "SpeechRelayRoutes", handler: effect (context) => {
+      const credential = try credentials(context)
+      try checked({ op: "revoke", id: context.params.sessionId ?? "", ...credential }, credential)
+      return json({ revoked: true })
+    } },
+    ...speechSocketRoutes(session)
+  ]
+}
