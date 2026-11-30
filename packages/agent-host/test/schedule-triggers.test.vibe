@@ -106,6 +106,10 @@ module node {
       prompt({ ...everyMinute, timezone: "Mars/Olympus_Mons" }),
       prompt({ triggerType: "cron", cronExpression: "every minute" }),
       prompt({ triggerType: "once", scheduledAtIso: new Date(at - 60_000).toISOString() }),
+      prompt({ triggerType: "once", scheduledAtIso: "2030-02-30T10:00:00Z" }),
+      prompt({ triggerType: "once", scheduledAtIso: "2030-04-31T09:00:00Z" }),
+      prompt({ triggerType: "once", scheduledAtIso: "2030-03-01T24:00:00Z" }),
+      prompt({ triggerType: "once", scheduledAtIso: "next year 2035" }),
       prompt({ triggerType: "event", eventKind: "ENTITY_JOINED" }),
       prompt({ ...everyMinute, deliveryConversationId: "no-such-conversation" }),
     ]
@@ -341,6 +345,7 @@ it.effect('A trigger is saved disabled, fires once on schedule, keeps edits made
   const observed = try host("trigger journey", () => triggerJourney(bench))
   try Effect.try(() => assert.deepStrictEqual(observed, {
     refused: [
+      "400 invalid_trigger", "400 invalid_trigger", "400 invalid_trigger", "400 invalid_trigger",
       "400 invalid_trigger", "400 invalid_trigger", "400 invalid_trigger", "400 invalid_trigger",
       "400 invalid_trigger", "400 invalid_trigger", "400 invalid_trigger", "400 invalid_trigger", "409 conversation_missing",
     ],

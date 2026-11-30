@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { parseLaunch } from "../src/host/launch.vibe"
 import { startAgent } from "../src/host/process.vibe"
+import { parseScheduleInstant } from "../src/schedule/scheduled-tasks.vibe"
 import { scheduledTasksModuleName } from "../src/schedule/scheduled-task-routes.vibe"
 import { host, scratch } from "./support/kernel.vibe"
 import { scheduledProductPlugin } from "./support/product-plugin/index.ts"
@@ -103,6 +104,8 @@ module node {
       bare: await verb(reach, water.taskId, "snooze"),
       zero: await verb(reach, water.taskId, "snooze", { minutes: 0 }),
       past: await verb(reach, water.taskId, "snooze", { untilIso: new Date(start - minuteMs).toISOString() }),
+      impossibleDay: await verb(reach, water.taskId, "snooze", { untilIso: "2030-02-30T10:00:00Z" }),
+      hour24: await verb(reach, water.taskId, "snooze", { untilIso: "2030-03-01T24:00:00Z" }),
       snoozed: await verb(reach, water.taskId, "snooze", { minutes: 30 }),
       fired: await fire(reach, water.taskId),
       firedAgain: await fire(reach, water.taskId),
@@ -136,6 +139,8 @@ module node {
       state: await verb(reach, water.taskId, "edit", { state: { status: "fired" } }),
       instructions: ((await send(reach, "POST", `/api/scheduled-tasks/${water.taskId}/edit`, { promptInstructions: "Drink two glasses" })).json.task as WireTask).promptInstructions,
       impossible: await verb(reach, water.taskId, "edit", { trigger: { kind: "cron", expression: "0 9 30 2 *", tz: "UTC" } }),
+      impossibleOnce: await verb(reach, water.taskId, "edit", { trigger: { kind: "once", atIso: "2030-04-31T09:00:00Z" } }),
+      nonIsoOnce: await verb(reach, water.taskId, "edit", { trigger: { kind: "once", atIso: "next year 2035" } }),
       retainedTrigger: ((await send(reach, "GET", `/api/scheduled-tasks/${water.taskId}`)).json.task as { trigger: unknown }).trigger,
     }
 
@@ -185,6 +190,8 @@ module node {
       bare: refused(400, "malformed"),
       zero: refused(400, "malformed"),
       past: refused(409, "not_applicable"),
+      impossibleDay: refused(400, "malformed"),
+      hour24: refused(400, "malformed"),
       snoozed: { http: 200, status: "scheduled", firedAt: at(30 * minuteMs), lastDecisionLog: `snoozed until ${at(30 * minuteMs)} (ladder reset)` },
       fired: { ...fired, state: { status: "fired", firedAt: at(0), lastDecisionLog: "fired" } },
       firedAgain: { http: 200, kind: "skipped", reason: "not_waiting", state: { status: "fired", firedAt: at(0), lastDecisionLog: "fired" } },
@@ -215,6 +222,8 @@ module node {
       state: refused(400, "malformed"),
       instructions: "Drink two glasses",
       impossible: refused(400, "malformed"),
+      impossibleOnce: refused(400, "malformed"),
+      nonIsoOnce: refused(400, "malformed"),
       retainedTrigger: { kind: "manual" },
     },
     retries: [
@@ -266,3 +275,25 @@ it.live(`The owner answers a product's scheduled tasks from the list, and a recu
   const restarted = try host("tick after the restart", () => afterRestart(second.agent, second.reach, hourly))
   try Effect.try(() => assert.deepStrictEqual({ observed, restarted }, { observed: expectedAnswers, restarted: expectedRestart }))
 }, 180_000)
+
+it.effect(`Schedule instant parsing refuses impossible calendar dates, out-of-range clock or offset bounds, and non-ISO strings while keeping valid offset instants (spec/agent/schedule/scheduledTasks.md, "A verb's reply says whether it was applied, refused, or reached no task"; spec/agent/schedule/triggers.md, "A new trigger is saved disabled, for a conversation that can take it, with a future first instant or an event name")`, effect () => {
+  try Effect.try(() => assert.deepStrictEqual([
+    parseScheduleInstant("2030-02-30T10:00:00Z"),
+    parseScheduleInstant("2030-02-29T10:00:00Z"),
+    parseScheduleInstant("2030-04-31T09:00:00Z"),
+    parseScheduleInstant("2030-03-01T24:00:00Z"),
+    parseScheduleInstant("2030-03-01T10:60:00Z"),
+    parseScheduleInstant("2030-03-01T10:00:60Z"),
+    parseScheduleInstant("2030-03-01T10:00:00+25:00"),
+    parseScheduleInstant("2030-03-01T10:00:00+05:60"),
+    parseScheduleInstant("next year 2035"),
+    parseScheduleInstant("2028-02-29T09:00:00.5-05:00"),
+    parseScheduleInstant("2030-03-01T23:59:59.999Z"),
+    parseScheduleInstant("0099-12-31T10:00:00Z"),
+  ], [
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    Date.parse("2028-02-29T09:00:00.5-05:00"),
+    Date.parse("2030-03-01T23:59:59.999Z"),
+    Date.parse("0099-12-31T10:00:00Z"),
+  ]))
+})

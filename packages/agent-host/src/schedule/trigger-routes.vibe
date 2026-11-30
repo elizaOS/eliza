@@ -3,6 +3,7 @@ import { parseCronExpression } from "@elizaos/core"
 import { runStatus, type RevisionCheck, type RunRecord, type RunSource, type RunStatus } from "../../gen/agent__schedule__triggers.effect.vibe"
 import type { LocalRoute } from "@elizaos/agent"
 import type { AgentModule, AgentPlugin, ModuleContext, ModuleFactory, ModuleRefused } from "../host/module.vibe"
+import { parseScheduleInstant } from "./scheduled-tasks.vibe"
 
 export const triggersModuleName = "@elizaos/agent/triggers"
 
@@ -87,7 +88,7 @@ function knownZone(zone: string): boolean {
 
 const Text = Schema.String.check(Schema.makeFilter((text) => text.trim() !== ""))
 const Zone = Schema.String.check(Schema.makeFilter(knownZone))
-const Instant = Schema.String.check(Schema.makeFilter((iso) => Number.isFinite(Date.parse(iso))))
+const Instant = Schema.String.check(Schema.makeFilter((iso) => parseScheduleInstant(iso) !== undefined))
 const Cron = Schema.String.check(Schema.makeFilter((expression) => parseCronExpression(expression) !== null))
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 const shared = {
@@ -120,7 +121,7 @@ const executeBody = Schema.decodeUnknownOption(Schema.Record(Schema.String, Sche
 type SentDraft = typeof CreateDraft.Type | typeof EditDraft.Type
 
 function draftOf(sent: SentDraft): TriggerDraft {
-  const timing: TriggerTiming = "scheduledAtIso" in sent ? { kind: "once", at: Date.parse(sent.scheduledAtIso) }
+  const timing: TriggerTiming = "scheduledAtIso" in sent ? { kind: "once", at: parseScheduleInstant(sent.scheduledAtIso) ?? Number.NaN }
     : "cronExpression" in sent ? { kind: "cron", expression: sent.cronExpression.trim() }
     : { kind: "event", eventKind: sent.eventKind.trim() }
   return {

@@ -7,7 +7,7 @@ import { Service, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
 import type { LocalRoute } from "@elizaos/agent"
 import type { AgentModule, AgentPlugin, ModuleContext, ModuleFactory, ModuleRefused } from "../host/module.vibe"
 import {
-  runtimeTaskHost, scheduledTaskPort, scheduledTaskService, startScheduledTaskTicks,
+  parseScheduleInstant, runtimeTaskHost, scheduledTaskPort, scheduledTaskService, startScheduledTaskTicks,
   type Created, type DeliveryPort, type NewTask, type ScheduledTaskView, type ScheduledTasks,
 } from "./scheduled-tasks.vibe"
 
@@ -86,7 +86,7 @@ const refusal = {
 } as const satisfies Record<RefusalReason, { status: number; error: string }>
 
 const Text = Schema.String.check(Schema.isMinLength(1))
-const Instant = Schema.String.check(Schema.makeFilter((iso) => Number.isFinite(Date.parse(iso))))
+const Instant = Schema.String.check(Schema.makeFilter((iso) => parseScheduleInstant(iso) !== undefined))
 const Trigger = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("once"), atIso: Instant }),
   Schema.Struct({ kind: Schema.Literal("cron"), expression: Text, tz: Text }),
@@ -124,7 +124,7 @@ function requested(name: VerbName, body: unknown): { readonly request: VerbReque
   const sent = body ?? {}
   if (name === "snooze") {
     const snooze = Option.getOrUndefined(snoozeBody(sent))
-    const verb: Verb | undefined = snooze?.untilIso !== undefined ? { tag: "SnoozeUntil", until: Date.parse(snooze.untilIso) }
+    const verb: Verb | undefined = snooze?.untilIso !== undefined ? { tag: "SnoozeUntil", until: parseScheduleInstant(snooze.untilIso) ?? Number.NaN }
       : snooze?.minutes !== undefined ? { tag: "SnoozeFor", minutes: snooze.minutes }
       : undefined
     return snooze === undefined || verb === undefined || !wellFormedVerb(verb) ? undefined

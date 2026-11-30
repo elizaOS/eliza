@@ -85,10 +85,31 @@ function view(row: StoredTask): ScheduledTaskView {
   }
 }
 
+const isoOffsetInstant = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|([+-])(\d{2}):(\d{2}))$/
+
+export function parseScheduleInstant(value: string): number | undefined {
+  const match = isoOffsetInstant.exec(value)
+  if (match === null) return undefined
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const hour = Number(match[4])
+  const minute = Number(match[5])
+  const second = match[6] === undefined ? 0 : Number(match[6])
+  const offsetHour = match[8] === undefined ? 0 : Number(match[8])
+  const offsetMinute = match[9] === undefined ? 0 : Number(match[9])
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59 || offsetHour > 23 || offsetMinute > 59) return undefined
+  const calendar = new Date(0)
+  calendar.setUTCFullYear(year, month - 1, day)
+  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) return undefined
+  const instant = Date.parse(value)
+  return Number.isSafeInteger(instant) ? instant : undefined
+}
+
 function usable(trigger: TaskTrigger): string | undefined {
   switch (trigger.kind) {
     case "manual": return undefined
-    case "once": return Number.isSafeInteger(Date.parse(trigger.atIso)) ? undefined : "The one-time trigger has no valid instant"
+    case "once": return parseScheduleInstant(trigger.atIso) !== undefined ? undefined : "The one-time trigger has no valid instant"
     case "cron":
       if (parseCronExpression(trigger.expression) === null) return "The cron expression is not five valid fields"
       return knownTimeZone(trigger.tz) ? undefined : "The cron time zone is unknown"
@@ -103,7 +124,7 @@ function cronAfter(trigger: Extract<TaskTrigger, { kind: "cron" }>, after: numbe
 function firstDue(trigger: TaskTrigger, now: number): Due {
   switch (trigger.kind) {
     case "manual": return { tag: "Manual" }
-    case "once": return { tag: "DueAt", at: Date.parse(trigger.atIso) }
+    case "once": return { tag: "DueAt", at: parseScheduleInstant(trigger.atIso) ?? Number.NaN }
     case "cron": return cronAfter(trigger, now)
   }
 }
