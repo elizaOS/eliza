@@ -168,7 +168,7 @@ effect function runDatabaseWork<A, E>(env: ProfileBindings, ready: Prepared, wor
   }
 }
 
-export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Promise<void>) => void): InferenceRuntime!WorkerUnready {
+export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Promise<void>) => void, afterReply: Promise<void> = Promise.resolve()): InferenceRuntime!WorkerUnready {
   const ready = try preparedFor(env)
   const cache = cacheFor(env)
   if (cache === undefined || !bindingsAgree(env, ready)) throw new WorkerUnready({ problem: "inference cache or deployment bindings unavailable" })
@@ -178,11 +178,12 @@ export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Pr
     if (decision.kind === "allowed") try primeInferenceReplay(cache, decision.grant.caller.organizationId)
     return decision
   })), "12 seconds"))
+  const defer = (start: () => Promise<void>) => keepAlive(afterReply.then(start))
   return {
-    cache,
-    background: (work) => keepAlive(run(work)),
-    admit: (authorization, rate) => readInferenceGrant({ authorization, cache, rate, now: Date.now(), waitUntil: keepAlive, refresh: () => refresh(loadInferenceGrant(authorization)) }),
-    lookup: (credential, forceRefresh) => readInferenceGrant({ credential, forceRefresh, cache, now: Date.now(), waitUntil: keepAlive, refresh: () => refresh(loadInferenceGrantFor(credential)) })
+    cache, defer,
+    background: (work) => defer(() => run(work)),
+    admit: (authorization, rate) => readInferenceGrant({ authorization, cache, rate, now: Date.now(), waitUntil: defer, refresh: () => refresh(loadInferenceGrant(authorization)) }),
+    lookup: (credential, forceRefresh, rate) => readInferenceGrant({ credential, forceRefresh, rate, cache, now: Date.now(), waitUntil: defer, refresh: () => refresh(loadInferenceGrantFor(credential)) })
   }
 }
 
@@ -205,7 +206,9 @@ function clientAddress(request: HttpServerRequest.HttpServerRequest): Option.Opt
   return forwarded === undefined || forwarded === "" ? request.remoteAddress : Option.some(forwarded)
 }
 
-effect function served(source: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: "compute" | "cachedDeployment" | "database" = "database"): HttpServerResponse.HttpServerResponse!!(HttpServerRequest.HttpServerRequest | Scope.Scope) {
+type TableMode = "compute" | "cachedDeployment" | "database" | "methodNotAllowed"
+
+effect function served(source: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: TableMode = "database", afterReply?: Promise<void>): HttpServerResponse.HttpServerResponse!!(HttpServerRequest.HttpServerRequest | Scope.Scope) {
   if (lifetime !== undefined) {
     const scope = try Scope.Scope
     const completed = try Deferred.make<void>()
@@ -217,8 +220,8 @@ effect function served(source: Request, env: ProfileBindings & LegacyBindings, p
     const ready = try preparedFor(env)
     const request = try HttpServerRequest.HttpServerRequest
     const seen = request.modify({ remoteAddress: clientAddress(request) })
-    if (mode === "compute") {
-      const runtime = try computeRuntime(env, keepWorking(lifetime))
+    if (mode === "compute" || mode === "methodNotAllowed") {
+      const runtime = mode === "compute" ? try computeRuntime(env, keepWorking(lifetime), afterReply) : undefined
       provide platformLayer(env, ready, noRequestDatabase) {
         return try provideService(respond(computeRoutes, { compute: runtime }), HttpServerRequest.HttpServerRequest, seen)
       }
@@ -269,10 +272,10 @@ effect function relayed(request: Request, env: ProfileBindings, answer: Deferred
   }
 }
 
-export async function relayFromTable(request: Request, env: ProfileBindings, keepAlive: (work: Promise<unknown>) => void, cached = false): Promise<Response> {
+export async function relayFromTable(request: Request, env: ProfileBindings, keepAlive: (work: Promise<unknown>) => void, cached = false, afterReply?: Promise<void>): Promise<Response> {
   const answer = await runPromise(Deferred.make<Response>())
   const serving = effect {
-    const runtime = cached ? (computeRuntime(env, keepAlive) catch () => undefined) : undefined
+    const runtime = cached ? (computeRuntime(env, keepAlive, afterReply) catch () => undefined) : undefined
     if (cached && runtime === undefined) { try Deferred.succeed(answer, unreadyAnswer(try Clock.currentTimeMillis)); return }
     try relayed(request, env, answer, runtime)
   }
@@ -304,8 +307,8 @@ export function workerManagedGoogle(env: ProfileBindings): boolean {
   return ready !== undefined && capabilityEnabled(ready.profile.environments[ready.environment], "managedGoogle")
 }
 
-export function serveFromTable(request: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: "compute" | "cachedDeployment" | "database" = "database"): Promise<Response> {
-  return HttpEffect.toWebHandler(served(request, env, providerFetch, lifetime, mode))(request)
+export function serveFromTable(request: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: TableMode = "database", afterReply?: Promise<void>): Promise<Response> {
+  return HttpEffect.toWebHandler(served(request, env, providerFetch, lifetime, mode, afterReply))(request)
 }
 
 export function sweepTable(env: ProfileBindings, scheduledAt: number, cached = false): Promise<void> {

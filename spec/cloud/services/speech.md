@@ -240,10 +240,11 @@ pure def lawALongerRecordingNeverCostsLess(profile: SpeechProfile, shorter: Mill
 
 ### Each batch request holds once under its organization and its request id, and spends one request of the plan's standard limit
 
-The cache-backed deployment admits the quote from the cached account grant.
-It atomically claims the same hold key and stores a pending receipt in the
-shared cache before calling the speech provider. It retains the outcome for
-background ledger delivery across restarts and retries.
+The cache-backed deployment admits the quote from one read of the account
+grant, sends the provider request, and schedules the outcome without waiting
+for a receipt write. The background ledger honors one charge for the same
+organization and synthesis key. A keyed retry may regenerate audio after a
+provider failure. Its first recorded settlement stands.
 
 A transcription's request id is minted per request, so a resent recording
 is a new paid request and an `Idempotency-Key` sent with it is ignored. A
@@ -255,7 +256,7 @@ normalization and timing. Any other key is refused `400 invalid_request`.
 The same key with other words, another voice or other options is a new paid
 request. A synthesis whose hold already exists, a retry after a lost
 answer, is spoken again and moves no money: the first request's settlement
-stands. It is spoken again only while that hold is dispatched or has been
+stands. On a standalone deployment it is spoken again only while that hold is dispatched or has been
 charged; one released, or settled at nothing because the provider refused
 it, is refused `409 idempotency_conflict` with no provider call, since
 nothing paid for it.

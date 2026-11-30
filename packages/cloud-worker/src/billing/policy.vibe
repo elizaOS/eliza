@@ -21,13 +21,13 @@ export function planSummary(policy: Policy) {
   return { key: wirePlanKey(policy.planKey), source: planSources[policy.source], effectiveUntil: policy.ends.tag === "PlanEndsAt" ? policy.ends.endsAtMs : null }
 }
 
-effect function heldGrants(tx: Tx, organizationId: string): (HeldGrant[] | undefined)!StoreFailure {
+effect function heldGrants(tx: Tx, organizationId: string, userId?: string): (HeldGrant[] | undefined)!StoreFailure {
   const rows = try tx.query(
-    `SELECT g.id, g.idempotency_key, g.plan_key, g.effective_from, g.effective_until, c.sponsored_inference
+    `SELECT g.id, g.idempotency_key, g.plan_key, g.effective_from, g.effective_until, c.sponsored_inference, g.complimentary_compute_user IS NOT NULL AS complimentary
      FROM grants g LEFT JOIN grant_codes c ON c.key = g.code_key
-     WHERE g.organization_id = $1 AND NOT g.revoked
+     WHERE g.organization_id = $1 AND NOT g.revoked AND (g.complimentary_compute_user IS NULL OR g.complimentary_compute_user = $2)
      ORDER BY g.effective_until IS NULL DESC, g.effective_until DESC, g.id`,
-    [organizationId]
+    [organizationId, userId ?? null]
   )
   const grants: HeldGrant[] = []
   for (const row of rows) {
@@ -36,6 +36,7 @@ effect function heldGrants(tx: Tx, organizationId: string): (HeldGrant[] | undef
     if (planKey === undefined || grantId === undefined) return undefined
     grants.push({
       planKey,
+      complimentaryCompute: row.complimentary === true,
       sponsoredInference: row.sponsored_inference === true,
       grant: {
         grantId, organizationId, idempotencyKey: toText(row.idempotency_key) ?? "", startsAt: toInt(row.effective_from),
@@ -47,23 +48,23 @@ effect function heldGrants(tx: Tx, organizationId: string): (HeldGrant[] | undef
   return grants
 }
 
-export effect function readPolicyRead(tx: Tx, organizationId: string): PolicyRead!StoreFailure {
+export effect function readPolicyRead(tx: Tx, organizationId: string, userId?: string): PolicyRead!StoreFailure {
   const subscription = readSubscription(tx, organizationId) catch effect (failure) => match (failure) {
     when RowCorrupt: undefined;
     default: throw failure;
   }
-  const grants = try heldGrants(tx, organizationId)
+  const grants = try heldGrants(tx, organizationId, userId)
   return subscription === undefined || grants === undefined ? { tag: "PolicyUnreadable" } : { tag: "PolicyReadable", subscription, grants }
 }
 
-export effect function readPolicy(tx: Tx, organizationId: string, now: number): Policy!(StoreFailure | PolicyUnreadable) {
-  const answer = effectivePolicy(try readPolicyRead(tx, organizationId), now)
+export effect function readPolicy(tx: Tx, organizationId: string, now: number, userId?: string): Policy!(StoreFailure | PolicyUnreadable) {
+  const answer = effectivePolicy(try readPolicyRead(tx, organizationId, userId), now)
   if (answer.tag === "PolicyUnavailable") throw new PolicyUnreadable({ organizationId, problem: "subscription or grant row" })
   return answer.policy
 }
 
-export effect function laneFor(tx: Tx, organizationId: string, serviceKind: MeteredService, now: number): FundingLane!StoreFailure {
-  return serviceFundingLane(effectivePolicy(try readPolicyRead(tx, organizationId), now), serviceKind)
+export effect function laneFor(tx: Tx, organizationId: string, serviceKind: MeteredService, now: number, userId?: string): FundingLane!StoreFailure {
+  return serviceFundingLane(effectivePolicy(try readPolicyRead(tx, organizationId, userId), now), serviceKind)
 }
 
 export effect function readLatestPeriod(tx: Tx, organizationId: string, now: number): Period!(StoreFailure | RowCorrupt) {

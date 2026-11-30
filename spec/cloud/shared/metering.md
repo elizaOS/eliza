@@ -1,9 +1,11 @@
 # Metering
 
-Every paid call (chat inference, batch and realtime speech, maps) runs over
-one hold: the cloud reserves the funding before the call, marks it dispatched before
-the provider is called, and settles it once. Sponsored inference records the
-provider's cost against the deployment. This spec owns the `Hold` machine
+Each paid chat, speech or maps request settles one funding key. A standalone
+service reserves funding and marks dispatch before sending the request. A
+cache-backed inference or speech service checks the quote against its read
+of the account and sends the request immediately. It records the outcome in
+the background. Sponsored inference records the provider's cost against the
+deployment. This spec owns the `Hold` machine
 and the one lost-reply and replay policy; the services keep only validation,
 quote, actual cost and admission order. `billing/funds` and `billing/allowance`
 apply each hold step to the credit balance and the allowance period in the
@@ -112,7 +114,7 @@ pure def admission(h: Hold, sameRequest: bool, lane: FundingLane, quote: Micros,
 pure val initial: Hold = { phase: Unfunded, key: { service: MeteredInference, caller: "", requestId: "", part: WholeRequest }, quote: 0, reserved: 0, fromAllowance: 0, fromCredits: 0, charged: 0, uncollected: 0, basis: NotCharged, since: 0, sponsored: false }
 pure def holdKeyOf(h: Hold): HoldKey = { service: h.key.service, caller: h.key.caller, requestId: h.key.requestId, part: h.key.part }
 pure def canReserve(h: Hold, key: HoldKey, quote: Micros, lane: FundingLane, allowanceAvailable: Micros, creditAvailable: Micros, now: Millis): bool =
-  h.phase == Unfunded and now >= 0 and (lane != SponsoredInference or key.service == MeteredInference) and fundable(lane, quote, allowanceAvailable, creditAvailable)
+  h.phase == Unfunded and now >= 0 and (lane != SponsoredInference or Set(MeteredInference, MeteredSpeech).contains(key.service)) and fundable(lane, quote, allowanceAvailable, creditAvailable)
 pure def reserve(h: Hold, key: HoldKey, quote: Micros, lane: FundingLane, allowanceAvailable: Micros, creditAvailable: Micros, now: Millis): Hold = {
   val reserved = holdAmount(lane, quote, allowanceAvailable, creditAvailable)
   val parts = splitHold(lane, reserved, allowanceAvailable)
@@ -128,7 +130,7 @@ pure def stepTermsFixedOnceReserved(before: Hold, after: Hold): bool =
 
 ```quint
 pure def alwaysHoldSplitsExactly(h: Hold): bool =
-  h.phase != Unfunded implies (h.quote >= 0 and h.reserved >= h.quote and h.fromAllowance >= 0 and h.fromCredits >= 0 and h.fromAllowance + h.fromCredits == (if (h.sponsored) 0 else h.reserved) and h.since >= 0 and (h.sponsored implies h.key.service == MeteredInference))
+  h.phase != Unfunded implies (h.quote >= 0 and h.reserved >= h.quote and h.fromAllowance >= 0 and h.fromCredits >= 0 and h.fromAllowance + h.fromCredits == (if (h.sponsored) 0 else h.reserved) and h.since >= 0 and (h.sponsored implies Set(MeteredInference, MeteredSpeech).contains(h.key.service)))
 pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance > 0 and h.fromCredits > 0
 ```
 
@@ -138,33 +140,38 @@ pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance
 > when that is known and for its quote when the reply was lost, so that I
 > never pay twice and never pay for a call that never reached a provider.
 
-### A call reaches its provider only after its hold is durably marked dispatched
+### A cached call dispatches under observed funding and records its outcome in the background
 
-For a cache-backed deployment the durable dispatch record lives in the shared
-cache. It includes the request key, owner, quote and observed funding lane.
-The ledger worker consumes its outcome idempotently. If other requests have
-spent the cached balance in the meantime it reserves the remaining funds,
-records the original quote and records the outstanding cost as uncollected.
-The provider call and response do not wait for the ledger.
+A cache-backed call reads its account, funding and any observable chat replay
+marker in one cache operation. It can dispatch immediately when the observed
+lane funds its quote. Concurrent calls can spend the same observed funds.
+The ledger reserves what remains, records the original quote and actual cost,
+and records any cost beyond the available funds as uncollected.
 
-The cache for dispatch receipts must persist writes across process restarts
-and retain keys until the application removes them. Admission refuses a call
-when it cannot durably claim its key. After the ledger commits, the cache
-drops the pending receipt. It keeps a small replay marker for every chat:
-even when the server chooses the request ID it returns that ID in
-`X-Request-Id`, and callers can send it back on a later chat. An explicitly
-keyed synthesis keeps the same marker. Batch transcription and synthesis
-without an idempotency key use fresh private IDs, so their completion removes
-the marker too. A realtime window retains its marker until the session
-credential expires, after which the session can never open or resume again.
-Pending ledger receipts survive every replay deadline until acknowledged.
+When the provider answers, fails or the caller disconnects, the Worker
+schedules its outcome under the request lifetime. A background write
+atomically stores the first outcome for the organization's key and adds it to
+the settlement queue. Response headers, stream frames, the final frame and
+the response body never wait for this write or the ledger. A pending receipt
+survives process restarts until the ledger commits. If the cache write
+fails, the background task attempts the ledger directly. Losing the Worker
+before either store receives the outcome can leave that call unbilled.
+
+A chat whose first outcome is visible refuses the same key. Concurrent
+requests can reach the provider before either outcome is visible. The ledger
+commits at most one charge for their shared key. The cache keeps chat replay
+markers, including for a server-generated ID returned in `X-Request-Id`.
+Speech receipts leave the cache after ledger commit. The ledger continues
+to deduplicate keyed synthesis and realtime windows.
+Durability and retention of pending receipts require persistence across
+cache restarts and eviction disabled.
 
 At deployment cutover, stop admitting new metered calls on the old revision,
 including speech consent, session mint and socket claim, and drain work
 already admitted there before opening the cache-backed revision on the same
 ledger. Staging and production
 use distinct namespaces. On its first credential refresh for each
-organization the new deployment imports the ledger's replayable keys in
+organization the new deployment imports the ledger's replayable chat keys in
 bounded pages before making the grant available. Its persisted cursor lets
 another refresh resume after interruption. Overlapping revisions would
 otherwise be able to send the same request to a provider: each could admit it
@@ -175,16 +182,17 @@ admission. Preserve the cache through rollback. If the database-admission
 revision has since accepted calls, reimport from the reconciled ledger into
 a fresh durable cache before switching admission again.
 
-The shell commits `markDispatched` before the first provider byte; a crash
-before that commit leaves a hold that was never dispatched. Standalone services check
-standing (credential live, account active, lane unchanged) just before
-marking dispatch and release the hold when standing is lost. Cache-backed
-services use the standing and lane in the grant observed for this request.
+Standalone services check the current credential, account and lane, release
+the hold if standing is lost, and commit `markDispatched` before calling the
+provider. Cached services use the standing and funding observed for this
+request.
 
 ```quint
 pure def canMarkDispatched(h: Hold, now: Millis): bool = h.phase == Reserved and now >= h.since
 pure def markDispatched(h: Hold, now: Millis): Hold = { ...h, phase: Dispatched, since: now }
 pure def mayCallProvider(h: Hold): bool = h.phase == Dispatched
+pure def cachedAdmission(replayed: bool, lane: FundingLane, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): Admission =
+  if (replayed) ReplayHold else admission(initial, true, lane, quote, allowanceAvailable, creditAvailable)
 pure def sometimesDispatched(h: Hold): bool = h.phase == Dispatched
 ```
 

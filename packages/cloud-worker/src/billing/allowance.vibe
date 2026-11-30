@@ -270,7 +270,7 @@ effect function openGrantsInForce(store: Store.Shape, now: number): number!! {
   let after = ""
   while (true) {
     const grants = store.transaction((tx) => tx.query(
-      "SELECT id, organization_id, plan_key, effective_from, effective_until FROM grants WHERE NOT revoked AND effective_from <= $1 AND (effective_until IS NULL OR effective_until > $1) AND id > $2 ORDER BY id LIMIT $3",
+      "SELECT id, organization_id, plan_key, effective_from, effective_until FROM grants WHERE NOT revoked AND complimentary_compute_user IS NULL AND effective_from <= $1 AND (effective_until IS NULL OR effective_until > $1) AND id > $2 ORDER BY id LIMIT $3",
       [now, after, sweepBatch]
     )) catch () => []
     for (const row of grants) {

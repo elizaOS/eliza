@@ -59,9 +59,10 @@ effect function admitPlanRate(route: Route, caller: Caller, now: number, billing
   const store = try Store
   const policy = store.transaction(effect (tx) => {
     if (checkAssignments) try activateSponsoredAssignments(tx, caller, now)
-    return try readPolicy(tx, caller.organizationId, now)
+    return try readPolicy(tx, caller.organizationId, now, caller.userId)
   }) catch () => undefined
   if (policy === undefined) throw refused("ServiceUnavailable", "NoReason", now + 5000)
+  if (policy.complimentaryCompute && (route.area === "ModelListRoutes" || route.area === "ChatCompletionRoutes" || route.area === "BatchSpeechRoutes" || route.area === "SpeechRelayRoutes")) return
   const limit = planRpm(policy.planKey, rateClass)
   if (cache === undefined) try admit({ subject: caller.organizationId, scope: `plan-${rateClass}`, limit, widthMs: minute })
   else {
@@ -94,13 +95,16 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
   }
   let caller: Caller
   let grant: InferenceGrant | undefined
+  let replay: string | undefined
   if (compute !== undefined && route.auth !== "Public") {
     const ingress = route.ingressPerMinute === undefined ? undefined : { subject: Option.getOrElse(request.remoteAddress, () => "unknown"), limit: route.ingressPerMinute }
     const decision = try tryPromise({
-      try: () => compute.admit(authorization, { rateClass: route.rateClass, ingress }),
+      try: () => compute.admit(authorization, { rateClass: route.rateClass, ingress,
+        replay: route.area === "ChatCompletionRoutes" ? { service: "inference", requestId: request.headers["idempotency-key"] ?? requestId } : undefined }),
       catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs)
     })
     if (decision.kind === "denied") throw new Refused({ refusal: decision.refusal })
+    replay = decision.replay
     grant = decision.grant
     caller = grant.caller
   } else {
@@ -123,7 +127,7 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
     if (compatible !== undefined) return compatible
   }
   const response = provideService(
-    route.handler({ request, params, query: url.searchParams, caller, requestId, now, credentialIssued: options.credentialIssued, compute, inference: compute && grant ? { cache: compute.cache, grant, background: compute.background } : undefined }),
+    route.handler({ request, params, query: url.searchParams, caller, requestId, now, credentialIssued: options.credentialIssued, compute, inference: compute && grant ? { cache: compute.cache, grant, replay, defer: compute.defer, background: compute.background } : undefined }),
     HttpServerRequest.MaxBodySize,
     ByteSize.bytes(limit)
   ) catch effect (failure) => {

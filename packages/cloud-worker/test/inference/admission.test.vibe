@@ -5,7 +5,7 @@ import { json, type Route } from "../../src/http/routes.vibe"
 import { listening, respond } from "../../src/http/server.vibe"
 import { deploymentLayer, parseProfile } from "@elizaos/cloud"
 import { chatBody, chatIngressPerMinute, hasImage, quote } from "../../src/services/chat-request.vibe"
-import { countInferenceRate, readInferenceGrant, loadInferenceGrant, type InferenceDecision } from "../../src/services/inference-admission.vibe"
+import { countInferenceRate, readInferenceGrant, loadInferenceGrant, type InferenceRate, type InferenceDecision } from "../../src/services/inference-admission.vibe"
 import { inferenceCache } from "../../src/services/inference-cache.vibe"
 import { serveInferenceCache } from "../support/database.ts"
 import { tokenDigest } from "../../src/shared/credential-crypto.vibe"
@@ -68,14 +68,14 @@ describe("WP5 Inference: chat admission", () => {
     const server = try acquireRelease(promise(() => serveInferenceCache()), (held) => promise(() => held.close()))
     const cache = try Effect.fromNullishOr(inferenceCache({ INFERENCE_CACHE_URL: server.url, INFERENCE_CACHE_TOKEN: server.token }, "staging", "cached-admission"))
     const started = try Clock.currentTimeMillis
-    const background: Promise<void>[] = []
+    const background: Array<() => Promise<void>> = []
     const paused = Promise.withResolvers<void>()
-    const decide = (now: number, authorization: string | undefined = owner.headers.authorization, after?: Promise<void>, forceRefresh = false) =>
-      promise(() => readInferenceGrant({ cache, authorization, now, forceRefresh, rate: { rateClass: "StandardRequests" },
+    const decide = (now: number, authorization: string | undefined = owner.headers.authorization, after?: Promise<void>, forceRefresh = false, rate: InferenceRate = { rateClass: "StandardRequests" }) =>
+      promise(() => readInferenceGrant({ cache, authorization, now, forceRefresh, rate,
         waitUntil: (work) => { background.push(work) },
         refresh: async () => { await after; return runPromise(cloud.inside(loadInferenceGrant(authorization))) },
       }))
-    const drain = () => promise(() => Promise.all(background.splice(0)))
+    const drain = () => promise(() => Promise.all(background.splice(0).map((start) => start())))
     const outcome = (decision: InferenceDecision) => decision.kind === "allowed" ? decision.grant.caller.userId : decision.refusal.code + "/" + decision.refusal.reason
     const changeDigest = (digest: string) => cloud.store.transaction((tx) => tx.query("UPDATE device_grants SET secret_digest = $1 WHERE user_id = $2", [digest, owner.userId]))
     try changeDigest(tokenDigest("before-issue"))
@@ -85,15 +85,30 @@ describe("WP5 Inference: chat admission", () => {
     try changeDigest(tokenDigest(owner.bearer))
     const afterIssuance = try decide(started, owner.headers.authorization, undefined, true)
     try drain()
-    const warm = try decide(started)
-    const shared = try promise(() => countInferenceRate(cache, started, { kind: "plan", organizationId: owner.organizationId, rateClass: "StandardRequests", limit: 1 }))
-    try check(() => assert.strictEqual(shared?.reason, "CloudGateRateLimited"))
+    const replayId = "00000000-0000-0000-0000-000000000020"
+    const oldReceipt = `${cache.prefix}usage:call:${encodeURIComponent(owner.organizationId)}/inference/${encodeURIComponent(owner.organizationId)}/${replayId}/request`
+    try promise(() => cache.command(["HSET", oldReceipt, "state", "legacy-chargeable"]))
+    try promise(() => cache.command(["SET", cache.prefix + "clef:account:" + owner.userId, 13]))
+    try promise(() => cache.command(["HSET", cache.prefix + "speech:socket:probe", "owner", owner.userId, "status", "claimed", "expires", started + minuteMs]))
+    const warm = try decide(started, owner.headers.authorization, undefined, false, { rateClass: "StandardRequests", replay: { service: "inference", requestId: replayId }, clef: true, socket: { id: "probe" } })
+    const countShared = (limit: number) => promise(() => countInferenceRate(cache, started, { kind: "plan", organizationId: owner.organizationId, rateClass: "StandardRequests", limit }))
+    const before = try countShared(1)
+    try drain()
+    const after = try countShared(2)
+    try check(() => {
+      assert.deepStrictEqual([before, after?.reason], [undefined, "CloudGateRateLimited"])
+      assert.deepStrictEqual(warm.kind === "allowed" && [warm.replay, warm.clef, warm.socket], ["legacy-chargeable",
+        { account: 13, organization: 0, continuation: 0 }, { status: "claimed", expires: started + minuteMs, window: 0, windowTotal: 0, used: 0 }])
+    })
     try cloud.store.transaction((tx) => tx.query("UPDATE accounts SET device_epoch = device_epoch + 1 WHERE key = $1", [owner.userId]))
     const during = try decide(started + 1500, owner.headers.authorization, paused.promise)
+    const checking = try sync(() => Promise.all(background.splice(0).map((start) => start())))
     const expired = try decide(started + 60_000)
+    const coalesced = try sync(() => Promise.all(background.splice(0).map((start) => start())))
     paused.resolve()
-    try drain()
+    try promise(() => Promise.all([checking, coalesced]))
     const revoked = try decide(started + 1501)
+    try drain()
     try promise(() => server.close())
     const unavailable = try decide(started + 1502)
     try check(() => assert.deepStrictEqual([malformed, cold, afterIssuance, warm, during, expired, revoked, unavailable].map(outcome), [

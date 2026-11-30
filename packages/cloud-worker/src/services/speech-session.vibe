@@ -1,5 +1,6 @@
 // spec/cloud/services/speechRelay.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/plans.md, "Story: Share realtime speech fairly"; spec/cloud/index.md, "Story: Use a cloud speech session"; spec/cloud/index.md, "Consent and an allowance are required before speech is sent"
 import { apply, canClose, canSettleWindow, consentLifetime, decodeState, firstSessionDeadline, initial, nextWindowDeadline, Rejected, retryWindowAdmitted, windowLength, windowTtsChars, windowRequestAdmitted, type Event, type Session, type NotAState } from "../../gen/cloud__services__speechRelay.effect.vibe"
+import { laneFor } from "../billing/policy.vibe"
 import { realtimeSpeechAdmits, realtimeSpeechPerDay, realtimeSpeechResetsAt, utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
 import { relayChannels, relaySampleRate } from "../../gen/cloud__services__speechRelay.effect.vibe"
 import type { HoldKey, SpeechDirection } from "../../gen/cloud__shared__types.ts"
@@ -17,7 +18,7 @@ import { inspectKey } from "../native-clients/grants.vibe"
 import { admission, initial as emptyHold } from "../../gen/cloud__shared__metering.effect.vibe"
 import { inferenceCredential } from "./inference-admission.vibe"
 import type { InferenceCache } from "./inference-cache.vibe"
-import { cachedDispatch, finishInference, type CachedInference } from "./inference-metering.vibe"
+import { cachedDispatch, finishInference, type CachedDispatch, type CachedInference } from "./inference-metering.vibe"
 import type { InferenceRuntime } from "./inference-runtime.vibe"
 
 export type { Session, SessionEnd, WindowAdmission, WindowUsage }
@@ -245,7 +246,7 @@ export effect function admitWindow(id: string, window: number): WindowAdmission!
     }
     const expiresAt = nextWindowDeadline(current.state, window, now)
     if (!windowRequestAdmitted(current.state, window, expiresAt, now)) throw refused("SessionClosed")
-    const allowanceAvailable = realtimeSpeechAdmits(try usedToday(tx, current.userId, day, false), windowLength)
+    const allowanceAvailable = realtimeSpeechAdmits(try usedToday(tx, current.userId, day, false), windowLength) || (try laneFor(tx, current.organizationId, "MeteredSpeech", now, current.userId)) === "SponsoredInference"
     if (!allowanceAvailable) return { kind: "short", shortfall: "AllowanceShort" } satisfies WindowAdmission
     const holds = try reserveWindow(tx, { organizationId: current.organizationId, userId: current.userId }, id, window, rates, now)
     if (!holds.funded) throw refused("ServiceUnavailable", "NoReason", now + 5000)
@@ -441,7 +442,7 @@ const decodeTicket = Schema.decodeUnknownEffect(Schema.fromJsonString(SpeechTick
 const mintTicket = `
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 'consent' end
 local used = math.max(tonumber(redis.call('GET', KEYS[3]) or '0'), tonumber(ARGV[6]))
-if used + tonumber(ARGV[7]) > tonumber(ARGV[8]) then return 'allowance' end
+if ARGV[9] ~= 'comp' and used + tonumber(ARGV[7]) > tonumber(ARGV[8]) then return 'allowance' end
 redis.call('HSET', KEYS[2], 'ticket', ARGV[2], 'owner', ARGV[3], 'status', 'minted', 'expires', ARGV[4])
 redis.call('PEXPIREAT', KEYS[2], ARGV[5])
 redis.call('SET', KEYS[1], 'spent', 'KEEPTTL')
@@ -451,17 +452,17 @@ if redis.call('HGET', KEYS[1], 'status') ~= 'minted' or tonumber(redis.call('HGE
 redis.call('HSET', KEYS[1], 'status', 'claimed')
 return redis.call('HGET', KEYS[1], 'ticket')`
 const countWindow = `
-if redis.call('HGET', KEYS[1], 'status') ~= 'claimed' or tonumber(redis.call('HGET', KEYS[1], 'expires')) <= tonumber(ARGV[1]) then return -1 end
-local previous = tonumber(redis.call('HGET', KEYS[1], 'window') or '0')
-local requested = tonumber(ARGV[8])
-if requested == previous then return tonumber(redis.call('HGET', KEYS[1], 'windowTotal')) end
-if requested ~= previous + 1 then return -1 end
-local used = math.max(tonumber(redis.call('GET', KEYS[2]) or '0'), tonumber(ARGV[2]))
-local total = used + tonumber(ARGV[3])
-if total > tonumber(ARGV[4]) then return 0 end
-redis.call('SET', KEYS[2], total, 'PXAT', ARGV[5])
-redis.call('HSET', KEYS[1], 'expires', ARGV[6], 'window', requested, 'windowTotal', total)
-redis.call('PEXPIREAT', KEYS[1], ARGV[7])
+local status = redis.call('HGET', KEYS[1], 'status')
+if not status then return -1 end
+local requested = tonumber(ARGV[6])
+local marker = 'counted:' .. ARGV[6]
+if redis.call('HSETNX', KEYS[1], marker, '1') == 0 then return tonumber(redis.call('GET', KEYS[2]) or '0') end
+local total = math.max(tonumber(redis.call('GET', KEYS[2]) or '0'), tonumber(ARGV[1])) + tonumber(ARGV[2])
+redis.call('SET', KEYS[2], total, 'PXAT', ARGV[3])
+if status == 'claimed' and requested > tonumber(redis.call('HGET', KEYS[1], 'window') or '0') then
+  redis.call('HSET', KEYS[1], 'expires', ARGV[4], 'window', requested, 'windowTotal', total)
+  redis.call('PEXPIREAT', KEYS[1], ARGV[5])
+end
 return total`
 const revokeTicket = `
 if redis.call('HGET', KEYS[1], 'owner') ~= ARGV[1] then return 0 end
@@ -492,7 +493,7 @@ effect function cachedMint(context: RouteContext, access: CachedInference, calle
   const ticket: SpeechTicket = { userId: caller.userId, organizationId: caller.organizationId, credential: { kind: digest.kind, digest: digest.digest },
     tokenDigest: tokenDigest(token), expiresAt, mintedAt: now, credentialExpiresAt: credential.expiresAt }
   const result = try cacheCommand(access.cache, ["EVAL", mintTicket, 3, consentKey(access.cache, nonce), socketKey(access.cache, id), dayKey(access.cache, caller.userId, now),
-    consentOwner(caller, credential), JSON.stringify(ticket), caller.userId, expiresAt, expiresAt + consentLifetime, priorUsage(access, now), windowLength, realtimeSpeechPerDay])
+    consentOwner(caller, credential), JSON.stringify(ticket), caller.userId, expiresAt, expiresAt + consentLifetime, priorUsage(access, now), windowLength, realtimeSpeechPerDay, access.grant.complimentaryCompute ? "comp" : "standard"])
   if (result === "consent") throw refused("SpeechConsentRequired")
   if (result === "allowance") throw refused("AllowanceExhausted", "NoReason", realtimeSpeechResetsAt(now))
   if (result !== "minted") throw refused("ServiceUnavailable")
@@ -564,12 +565,12 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
   const { cache } = runtime
   let ticket: SpeechTicket | undefined
   let state = initial
-  const windows = new Map<number, { access: CachedInference; rates: Rates; receipts: Map<SpeechDirection, string> }>()
-  const standing = (opened: SpeechTicket) => effect {
-    const decision = try tryPromise({ try: () => runtime.lookup(opened.credential), catch: () => refused("ServiceUnavailable") })
+  const windows = new Map<number, { access: CachedInference; rates: Rates; receipts: Map<SpeechDirection, CachedDispatch> }>()
+  const standing = (opened: SpeechTicket, id: string) => effect {
+    const decision = try tryPromise({ try: () => runtime.lookup(opened.credential, false, { socket: { id } }), catch: () => refused("ServiceUnavailable") })
     if (decision.kind === "denied") throw new Refused({ refusal: decision.refusal })
     if (decision.grant.caller.userId !== opened.userId || decision.grant.caller.organizationId !== opened.organizationId) throw refused("AuthenticationRequired", "CredentialRevoked")
-    return { grant: decision.grant, cache, background: runtime.background } satisfies CachedInference
+    return decision
   }
   return {
     openSocket: (id) => effect {
@@ -588,7 +589,9 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       const now = try Clock.currentTimeMillis
       const expiresAt = nextWindowDeadline(state, window, now)
       if (opened === undefined || !windowRequestAdmitted(state, window, expiresAt, now)) throw refused("SessionClosed")
-      const access = try standing(opened)
+      const { grant, socket } = try standing(opened, id)
+      if (!socket || socket.status !== "claimed") throw refused("SessionClosed")
+      const access: CachedInference = { grant, cache, defer: runtime.defer, background: runtime.background }
       const rates = try speechRates()
       const quote = quoteOf("Transcribe", rates) + quoteOf("Synthesize", rates)
       const funding = admission(emptyHold, true, access.grant.speech, quote, access.grant.allowanceAvailable, access.grant.creditAvailable)
@@ -596,18 +599,23 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
         if (funding.code === "InsufficientCredits") return { kind: "short", shortfall: "CreditsShort" } satisfies WindowAdmission
         throw refused(funding.code)
       }
-      const used = try cacheCommand(cache, ["EVAL", countWindow, 2, socketKey(cache, id), dayKey(cache, opened.userId, now), now, priorUsage(access, now),
-        windowLength, realtimeSpeechPerDay, realtimeSpeechResetsAt(now), expiresAt, expiresAt + consentLifetime, window])
-      if (used === 0) return { kind: "short", shortfall: "AllowanceShort" } satisfies WindowAdmission
-      if (typeof used !== "number" || used < 0) throw refused("SessionClosed")
+      const prior = priorUsage(access, now)
+      if (!grant.complimentaryCompute && !realtimeSpeechAdmits(Math.max(prior, socket.used), windowLength)) {
+        return { kind: "short", shortfall: "AllowanceShort" } satisfies WindowAdmission
+      }
       state = try apply(state, { type: "admitWindow", window, expiresAt, now, funded: true, allowanceAvailable: true })
       windows.set(window, { access, rates, receipts: new Map() })
       const day = utcDayStart(now)
-      access.background(effect {
-        const store = try Store
-        try store.transaction((tx) => tx.query(
-          "INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id, usage_day) DO UPDATE SET used_ms = GREATEST(speech_usage_days.used_ms, EXCLUDED.used_ms), updated_at = GREATEST(speech_usage_days.updated_at, EXCLUDED.updated_at)",
-          [opened.userId, day, used, now]))
+      runtime.defer(async () => {
+        const used = await cache.command(["EVAL", countWindow, 2, socketKey(cache, id), dayKey(cache, opened.userId, now),
+          prior, windowLength, realtimeSpeechResetsAt(now), expiresAt, expiresAt + consentLifetime, window])
+        if (typeof used !== "number" || used < 0) throw new Error("speech window usage unavailable")
+        runtime.background(effect {
+          const store = try Store
+          try store.transaction((tx) => tx.query(
+            "INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id, usage_day) DO UPDATE SET used_ms = GREATEST(speech_usage_days.used_ms, EXCLUDED.used_ms), updated_at = GREATEST(speech_usage_days.updated_at, EXCLUDED.updated_at)",
+            [opened.userId, day, used, now]))
+        })
       })
       return { kind: "admitted", expiresAt } satisfies WindowAdmission
     },
@@ -620,7 +628,7 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
         const key = holdKey(organizationId, id, direction, window)
         const receipt = try cachedDispatch(known.access, key, quoteOf(direction, known.rates), now)
         if (receipt.replay !== "fresh") throw refused("AlreadyDispatched")
-        known.receipts.set(direction, receipt.key)
+        known.receipts.set(direction, receipt)
       }
       const receipts = try.all [exit(dispatch("Transcribe")), exit(dispatch("Synthesize"))]
       for (const receipt of receipts) if (Exit.isFailure(receipt)) try failCause(receipt.cause)
@@ -637,7 +645,8 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
     },
     retire: (id) => effect {
       if (ticket === undefined) return
-      try cacheCommand(cache, ["EVAL", revokeTicket, 1, socketKey(cache, id), ticket.userId])
+      const owner = ticket.userId
+      runtime.defer(async () => { await cache.command(["EVAL", revokeTicket, 1, socketKey(cache, id), owner]) })
       state = try apply(state, { type: "retire" })
       if (canClose(state)) state = try apply(state, { type: "close" })
     },
@@ -646,10 +655,9 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       if (opened === undefined) return "SessionOver" as const
       while (true) {
         try sleep(reaperEveryMs)
-        const status = cacheCommand(cache, ["HGET", socketKey(cache, id), "status"]) catch () => undefined
-        if (status !== "claimed") return "SessionOver" as const
-        const valid = standing(opened) catch () => undefined
+        const valid = standing(opened, id) catch () => undefined
         if (valid === undefined) return "CredentialRefused" as const
+        if (valid.socket?.status !== "claimed") return "SessionOver" as const
       }
     },
   }
@@ -686,7 +694,7 @@ effect function mint(context: RouteContext) {
       [now, consentNonce, caller.userId, credential.kind, credential.ref]
     )
     if (consumed.length !== 1) throw refused("SpeechConsentRequired")
-    if (!realtimeSpeechAdmits(try usedToday(tx, caller.userId, utcDayStart(now), false), windowLength)) {
+    if (!realtimeSpeechAdmits(try usedToday(tx, caller.userId, utcDayStart(now), false), windowLength) && (try laneFor(tx, caller.organizationId, "MeteredSpeech", now, caller.userId)) !== "SponsoredInference") {
       throw refused("AllowanceExhausted", "NoReason", realtimeSpeechResetsAt(now))
     }
     const expiresAt = firstSessionDeadline(now, credential.expiresAt)

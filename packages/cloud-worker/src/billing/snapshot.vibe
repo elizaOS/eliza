@@ -64,6 +64,7 @@ export interface BillingSnapshot {
   readonly allowance: SnapshotAllowance | null
   readonly funding: Readonly<Record<"inference" | "speech" | "maps", WireFundingLane>>
   readonly sponsoredInference?: true
+  readonly complimentaryCompute?: { readonly priceMicros: 0; readonly effectiveUntil: null }
 }
 
 error SnapshotUnreadable { organizationId: string; problem: string }
@@ -136,7 +137,7 @@ effect function readBilling(tx: Tx, caller: { readonly userId: string; readonly 
   const status = toText((try tx.query("SELECT status FROM accounts WHERE key = $1 AND organization_id = $2", [caller.userId, organizationId]))[0]?.status)
   const account = status === "active" || status === "deleting" || status === "erased" ? accountStatuses[status] : undefined
   const funds = try loadRow(tx, fundsRows, organizationId, false)
-  const policy = try readPolicyRead(tx, organizationId)
+  const policy = try readPolicyRead(tx, organizationId, caller.userId)
   const period = try readLatestPeriod(tx, organizationId, now)
   const read: BillingRead = account === undefined || policy.tag === "PolicyUnreadable"
     ? { tag: "BillingUnreadable" }
@@ -162,6 +163,7 @@ effect function readSnapshot(tx: Tx, caller: { readonly userId: string; readonly
     grant: try grantView(tx, caller.organizationId, now),
     allowance: allowanceView(period, snapshot.allowance),
     funding: { inference: lane, speech: lane, maps: lane },
+    ...(snapshot.policy.complimentaryCompute ? { complimentaryCompute: { priceMicros: 0 as const, effectiveUntil: null } } : {}),
     ...(snapshot.policy.sponsoredInference ? { sponsoredInference: true } : {})
   }
 }

@@ -200,7 +200,14 @@ describe("WP0 Foundation", () => {
 
   it.live('Carry consent across the cache handoff and claim and revoke a speech session while Postgres is offline (spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded")', () => scoped(effect {
     const cloud = try testCloud()
-    const redis = try acquireRelease(promise(() => serveInferenceCache()), (served) => promise(() => served.close()))
+    const releaseWrites = Promise.withResolvers<void>()
+    let observingWindow = false
+    const reads: string[] = []
+    const redis = try acquireRelease(promise(() => serveInferenceCache((name) => {
+      if (!observingWindow) return
+      if (name === "EVAL_RO" || name === "GET" || name === "HGET") reads.push(name)
+      else return releaseWrites.promise
+    })), (served) => promise(() => { releaseWrites.resolve(); return served.close() }))
     const caller = try signedCaller(cloud, "speech-cache")
     try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 1_000_000, requestKey: "speech-funding" }))
     const api = "https://api.staging.example.com"
@@ -219,7 +226,7 @@ describe("WP0 Foundation", () => {
     const prior = try consentNonce((try cloud.call(path + "consent", { headers: caller.headers, json: {} })).body)
     const runtime = try computeRuntime(offline, keepWorking(lifetime))
     const cold = try promise(() => readInferenceGrant({ cache: runtime.cache, authorization: caller.headers.authorization, now: Date.now(),
-      waitUntil: lifetime.waitUntil, refresh: () => runPromise(cloud.inside(loadInferenceGrant(caller.headers.authorization))) }))
+      waitUntil: (task) => lifetime.waitUntil(task()), refresh: () => runPromise(cloud.inside(loadInferenceGrant(caller.headers.authorization))) }))
     try tryPromise(() => Promise.all(work.splice(0)))
     try cloud.inside(migrateSpeechTickets(runtime.cache))
     const migratedSocket = cachedRelaySession(runtime)
@@ -241,8 +248,12 @@ describe("WP0 Foundation", () => {
     const same = try cloud.inside(relay.tokenMatches(oldTicket.sessionId, oldTicket.token))
     const other = try cloud.inside(relay.tokenMatches(oldTicket.sessionId, "wrong"))
     const replay = try cloud.inside(Effect.flip(cachedRelaySession(runtime).openSocket(oldTicket.sessionId)))
+    observingWindow = true
     const window = try cloud.inside(relay.admitWindow(oldTicket.sessionId, 1))
     try cloud.inside(relay.dispatchWindow(oldTicket.sessionId, 1))
+    try check(() => assert.deepStrictEqual(reads, ["EVAL_RO"]))
+    observingWindow = false
+    releaseWrites.resolve()
     const stopped = try send(offline, "session/" + oldTicket.sessionId + "/revoke")
     try cloud.inside(relay.retire(oldTicket.sessionId))
     try cloud.inside(relay.settleWindow(oldTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 12, sttFinal: true, ttsFinal: true, dispatched: true }))
@@ -612,7 +623,7 @@ describe("WP2 Native clients and pages: device keys (spec/cloud/nativeClients/de
     }
   }))
 
-  it.live("Keep pre-lease renewal duties through enrollment and sign-out (spec/cloud/nativeClients/deviceKeys.md, \"Signing out ends only the presenting key\")", () => scoped(effect {
+  it.live("Keep pre-lease renewal duties through enrollment and sign-out (spec/cloud/nativeClients/deviceKeys.md, \"Signing out ends the presenting key and every key renewed from it, unless it names its acknowledged successor\")", () => scoped(effect {
     const cloud = try testCloud()
     try seeded(cloud)
     const owner = try signedIn(cloud, "legacy-devices@example.com")

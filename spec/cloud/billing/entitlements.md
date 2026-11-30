@@ -45,8 +45,8 @@ import accounts as Acc from "../identity/accounts"
 import deployment as D from "../deployment"
 type PlanSource = FromSubscription | FromGrant | FromFree
 type PlanEnd = NoPlanEnd | PlanEndsAt({ endsAtMs: Millis })
-type HeldGrant = { grant: G::Grant, planKey: PlanKey, sponsoredInference: bool }
-type Policy = { planKey: PlanKey, source: PlanSource, ends: PlanEnd, subscription: Sub::SubscriptionStatus, sponsoredInference: bool }
+type HeldGrant = { grant: G::Grant, planKey: PlanKey, sponsoredInference: bool, complimentaryCompute: bool }
+type Policy = { planKey: PlanKey, source: PlanSource, ends: PlanEnd, subscription: Sub::SubscriptionStatus, sponsoredInference: bool, complimentaryCompute: bool }
 pure def subscriptionEnd(s: Sub::Subscription): PlanEnd =
   if (s.status == Sub::Active) PlanEndsAt({ endsAtMs: s.periodEnd })
   else if (s.status == Sub::Dunning) PlanEndsAt({ endsAtMs: Sub::dunningEndsAt(s.dunning) })
@@ -68,7 +68,7 @@ plan wins. A canceled, expired, pending or incomplete subscription leaves
 the organization on its grant or on the free plan.
 
 ```quint
-pure val noHeldGrant: HeldGrant = { grant: G::noGrant, planKey: Free, sponsoredInference: false }
+pure val noHeldGrant: HeldGrant = { grant: G::noGrant, planKey: Free, sponsoredInference: false, complimentaryCompute: false }
 pure def grantWindowHolds(ends: G::GrantEnd, now: Millis): bool = match ends { | EndsAt(x) => now < x.endsAtMs | NeverEnds => true }
 pure def grantServes(g: HeldGrant, now: Millis): bool =
   g.grant.grantId != "" and isPaid(g.planKey) and g.grant.standing == G::InForce and g.grant.startsAt <= now and grantWindowHolds(g.grant.ends, now)
@@ -77,20 +77,21 @@ pure def servingGrant(grants: List[HeldGrant], now: Millis): HeldGrant =
 pure def grantEnd(ends: G::GrantEnd): PlanEnd = match ends { | EndsAt(x) => PlanEndsAt({ endsAtMs: x.endsAtMs }) | NeverEnds => NoPlanEnd }
 pure def policyFrom(subscription: Sub::Subscription, grants: List[HeldGrant], now: Millis): Policy = {
   val g = servingGrant(grants, now)
-  val sponsored = grants.some(held => sponsorsInference(held, now))
-  if (Sub::hasPaidLimits(subscription.status)) { planKey: subscription.planKey, source: FromSubscription, ends: subscriptionEnd(subscription), subscription: subscription.status, sponsoredInference: sponsored }
-  else if (isPaid(g.planKey)) { planKey: g.planKey, source: FromGrant, ends: grantEnd(g.grant.ends), subscription: subscription.status, sponsoredInference: sponsored }
-  else { planKey: Free, source: FromFree, ends: NoPlanEnd, subscription: subscription.status, sponsoredInference: sponsored }
+  val complimentary = grants.some(held => sponsorsCompute(held, now))
+  val sponsored = complimentary or grants.some(held => sponsorsInference(held, now))
+  if (Sub::hasPaidLimits(subscription.status)) { planKey: subscription.planKey, source: FromSubscription, ends: subscriptionEnd(subscription), subscription: subscription.status, sponsoredInference: sponsored, complimentaryCompute: complimentary }
+  else if (isPaid(g.planKey)) { planKey: g.planKey, source: FromGrant, ends: grantEnd(g.grant.ends), subscription: subscription.status, sponsoredInference: sponsored, complimentaryCompute: complimentary }
+  else { planKey: Free, source: FromFree, ends: NoPlanEnd, subscription: subscription.status, sponsoredInference: sponsored, complimentaryCompute: complimentary }
 }
 pure val grantsValues: Set[List[HeldGrant]] = {
-  val pro = { grant: { ...G::noGrant, grantId: "grant1", organizationId: "org1", idempotencyKey: "key1", startsAt: 0, ends: G::EndsAt({ endsAtMs: 1000000 }) }, planKey: ProMonthly, sponsoredInference: false }
-  val plus = { grant: { ...G::noGrant, grantId: "grant2", organizationId: "org1", idempotencyKey: "key2", startsAt: 0 }, planKey: PlusMonthly, sponsoredInference: false }
+  val pro = { grant: { ...G::noGrant, grantId: "grant1", organizationId: "org1", idempotencyKey: "key1", startsAt: 0, ends: G::EndsAt({ endsAtMs: 1000000 }) }, planKey: ProMonthly, sponsoredInference: false, complimentaryCompute: false }
+  val plus = { grant: { ...G::noGrant, grantId: "grant2", organizationId: "org1", idempotencyKey: "key2", startsAt: 0 }, planKey: PlusMonthly, sponsoredInference: false, complimentaryCompute: false }
   val revoked = { ...pro, grant: { ...pro.grant, grantId: "grant3", standing: G::RevokedAt({ revokedAtMs: 1 }) } }
   val later = { ...pro, grant: { ...pro.grant, grantId: "grant4", startsAt: 600000 } }
-  val sponsored = { ...pro, grant: { ...pro.grant, ends: G::NeverEnds }, sponsoredInference: true }
+  val sponsored = { ...pro, grant: { ...pro.grant, ends: G::NeverEnds }, sponsoredInference: true, complimentaryCompute: false }
   val withdrawn = { ...sponsored, grant: { ...sponsored.grant, standing: G::RevokedAt({ revokedAtMs: 1 }) } }
   Set(List()).union(Set(List(plus))).union(Set(List(plus, pro))).union(Set(List(revoked))).union(Set(List(later, plus)))
-    .union(Set(List(sponsored))).union(Set(List(withdrawn))).union(Set(List({ ...pro, sponsoredInference: true })))
+    .union(Set(List({ ...sponsored, sponsoredInference: false, complimentaryCompute: true }))).union(Set(List(sponsored))).union(Set(List(withdrawn))).union(Set(List({ ...pro, sponsoredInference: true, complimentaryCompute: false })))
 }
 pure val nowValues = Set(0, 500000, 1000000, 2592000000)
 pure def lawAPaidSubscriptionComesBeforeAnyGrant(subscription: Sub::Subscription, grants: List[HeldGrant], now: Millis): bool =
@@ -108,15 +109,17 @@ pure def lawAPlanIsPaidExactlyWhenSomethingPaysForIt(subscription: Sub::Subscrip
 A grant that explicitly sponsors inference must be lifetime Pro and in
 force. It funds inference without drawing from the account's allowance or
 credit balance, even when a provider subscription takes precedence as the
-displayed plan. Speech and maps use the regular plan funding. Inference
+displayed plan. An administrator may also assign a lifetime complimentary compute subscription to the immutable ID of an active verified account. That subscription sponsors both chat and speech, including realtime minutes, at zero cost. It coexists with any Stripe plan. Maps use the regular funding lane. Inference
 still requires an active account, live credential and available request
 capacity.
 
 ```quint
+pure def sponsorsCompute(g: HeldGrant, now: Millis): bool =
+  g.complimentaryCompute and g.planKey == ProMonthly and g.grant.ends == G::NeverEnds and grantServes(g, now)
 pure def sponsorsInference(g: HeldGrant, now: Millis): bool =
   g.sponsoredInference and g.planKey == ProMonthly and g.grant.ends == G::NeverEnds and grantServes(g, now)
 pure def lawOnlyAServingLifetimeProSponsorshipPaysForInference(subscription: Sub::Subscription, grants: List[HeldGrant], now: Millis): bool =
-  policyFrom(subscription, grants, now).sponsoredInference iff grants.some(g => sponsorsInference(g, now))
+  policyFrom(subscription, grants, now).sponsoredInference iff grants.some(g => sponsorsInference(g, now) or sponsorsCompute(g, now))
 ```
 
 ### A policy that cannot be read answers 503 and gives no plan
@@ -145,9 +148,10 @@ is what metering receives as `allowanceAvailable`.
 ```quint
 pure def fundsAllowance(p: Policy): bool = isPaid(p.planKey) and (p.source == FromGrant or (p.source == FromSubscription and Sub::isEntitled(p.subscription)))
 pure def laneOf(p: Policy): M::FundingLane = if (fundsAllowance(p)) M::AllowanceThenCredits else M::CreditsOnly
+pure def speechLaneOf(p: Policy): M::FundingLane = if (p.complimentaryCompute) M::SponsoredInference else laneOf(p)
 pure def inferenceLaneOf(p: Policy): M::FundingLane = if (p.sponsoredInference) M::SponsoredInference else laneOf(p)
 pure def serviceFundingLane(a: PolicyAnswer, service: MeteredService): M::FundingLane = match a {
-  | PolicyOf(x) => if (service == MeteredInference) inferenceLaneOf(x.policy) else laneOf(x.policy)
+  | PolicyOf(x) => if (service == MeteredInference) inferenceLaneOf(x.policy) else if (service == MeteredSpeech) speechLaneOf(x.policy) else laneOf(x.policy)
   | PolicyUnavailable => M::Refused
 }
 pure def fundingLane(a: PolicyAnswer): M::FundingLane = serviceFundingLane(a, MeteredInference)
@@ -198,11 +202,11 @@ pure def issueEntitlement(p: Policy, period: A::Period, offered: Set[D::Capabili
     allowance: if (shown) ClaimsAllowance({ granted: period.granted + period.adjustment, remaining: period.available, periodStartSec: secondsOf(period.startsAt), resetsAtSec: secondsOf(period.endsAt) }) else NoAllowanceClaim }
 }
 pure def endsBy(end: PlanEnd, iat: int, exp: int): bool = match end { | PlanEndsAt(x) => secondsOf(x.endsAtMs) > iat implies exp <= secondsOf(x.endsAtMs) | NoPlanEnd => true }
-pure val pValues: Set[Policy] = Set({ planKey: Free, source: FromFree, ends: NoPlanEnd, subscription: Sub::NoSubscription, sponsoredInference: false })
-  .union(Set({ planKey: PlusMonthly, source: FromSubscription, ends: PlanEndsAt({ endsAtMs: 600000 }), subscription: Sub::Active, sponsoredInference: false }))
-  .union(Set({ planKey: ProMonthly, source: FromGrant, ends: NoPlanEnd, subscription: Sub::Canceled, sponsoredInference: false }))
-  .union(Set({ planKey: ProMonthly, source: FromGrant, ends: NoPlanEnd, subscription: Sub::NoSubscription, sponsoredInference: true }))
-  .union(Set({ planKey: PlusMonthly, source: FromSubscription, ends: NoPlanEnd, subscription: Sub::Unpaid, sponsoredInference: false }))
+pure val pValues: Set[Policy] = Set({ planKey: Free, source: FromFree, ends: NoPlanEnd, subscription: Sub::NoSubscription, sponsoredInference: false, complimentaryCompute: false })
+  .union(Set({ planKey: PlusMonthly, source: FromSubscription, ends: PlanEndsAt({ endsAtMs: 600000 }), subscription: Sub::Active, sponsoredInference: false, complimentaryCompute: false }))
+  .union(Set({ planKey: ProMonthly, source: FromGrant, ends: NoPlanEnd, subscription: Sub::Canceled, sponsoredInference: false, complimentaryCompute: false }))
+  .union(Set({ planKey: ProMonthly, source: FromGrant, ends: NoPlanEnd, subscription: Sub::NoSubscription, sponsoredInference: true, complimentaryCompute: false }))
+  .union(Set({ planKey: PlusMonthly, source: FromSubscription, ends: NoPlanEnd, subscription: Sub::Unpaid, sponsoredInference: false, complimentaryCompute: false }))
 pure val periodValues: Set[A::Period] = {
   val open = { ...A::initial, phase: A::PeriodOpen, source: A::RenewalInvoice({ invoiceId: "in_1" }), planKey: PlusMonthly, startsAt: 0, endsAt: 1200000, granted: 25000000, available: 20000000, settled: 5000000 }
   Set(A::initial).union(Set(open)).union(Set({ ...open, phase: A::PeriodExpired, available: 0, expired: 20000000 }))
@@ -275,7 +279,7 @@ The shell renders it as `schemaVersion: 3` (`spec/cloud` plan, section
 subscription with its cancel `control` (`Sub::controlOf`), the grant, the
 allowance period and `funding {inference, speech, maps}`. The funding
 fields show the regular lane. The optional `sponsoredInference: true`
-field marks that the inference lane is sponsored. The allowance shows the
+field marks that the inference lane is sponsored. The optional `complimentaryCompute {priceMicros: 0, effectiveUntil: null}` reports a lifetime subscription to chat and speech, including realtime speech, even when a Stripe subscription also exists. The allowance shows the
 latest period of the organization and how much the regular lane can spend.
 
 ```quint

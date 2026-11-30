@@ -146,12 +146,15 @@ effect function heldCall<A, R>(context: RouteContext, requestId: string, quote: 
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired")
   const ticket = try dispatchInference(context, caller, speechHoldKey(caller.organizationId, requestId), quote, repeatable ? "synthesis" : "transcription")
-  const answer = call catch effect (failure) => {
-    try ticket.finish(meteredOf(settlementOf(true, replyOfFailure(failure), 0)))
-    throw providerRefusal(failure, try Clock.currentTimeMillis)
+  const deliver = effect {
+    const answer = call catch effect (failure) => {
+      try ticket.finish(meteredOf(settlementOf(true, replyOfFailure(failure), 0)))
+      throw providerRefusal(failure, try Clock.currentTimeMillis)
+    }
+    try ticket.finish(meteredOf(settlementOf(true, "ProviderAnswered", measure(answer))))
+    return answer
   }
-  try ticket.finish(meteredOf(settlementOf(true, "ProviderAnswered", measure(answer))))
-  return answer
+  return try Effect.onInterrupt(deliver, () => Effect.ignore(ticket.finish({ kind: "unknown" })))
 }
 
 effect function synthesisRequestId(context: RouteContext, synthesis: Synthesis, timed: boolean): string!Refused {

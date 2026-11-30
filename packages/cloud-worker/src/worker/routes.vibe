@@ -26,8 +26,8 @@ export function ownsComputePath(method: string, path: string): boolean {
 
 export const relayRoutes: ReadonlyArray<Route> = relaySpeechRoutes
 
-export function opensRelay(method: string, pathname: string): boolean {
-  return matchRoute(relayRoutes, method, pathname).kind === "route"
+export function matchRelay(method: string, pathname: string) {
+  return matchRoute(relayRoutes, method, pathname).kind
 }
 
 const workerSweeps: ReadonlyArray<Sweep> = workerAreas.flatMap((each) => each.sweeps)

@@ -312,8 +312,12 @@ pure def lawALiveKeyOnAMailRouteIsToldItIsNotAllowed(window: R::Window, lookup: 
 ### Inference reads one cached decision and refreshes it outside the request
 
 Chat, models, speech and Clef share the account decision for a credential
-and deployment. One cache operation admits against the applicable ingress,
-credential and organization rates and reads that decision. An opaque
+and deployment. One read-only cache operation reads that decision, the applicable
+ingress, credential and organization rate counters, and the chat replay state.
+A counter at its limit refuses the call. Admitted traffic increments the
+applicable counters in the background. Concurrent calls can observe the same
+counter before those writes arrive. A lifetime complimentary compute grant
+bypasses the plan counter while ingress and credential rates still apply. An opaque
 credential with no decision yet receives a retry while a background check
 loads its account, funding and prices. An admitted credential still expires
 at its own deadline. A decision at least one second old starts a coalesced

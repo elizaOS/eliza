@@ -5,7 +5,8 @@ import type { InferenceCache } from "./inference-cache.vibe"
 
 export interface InferenceRuntime {
   readonly cache: InferenceCache
+  defer(start: () => Promise<void>): void
   background(work: void!{ readonly _tag: string }!Store): void
   admit(authorization: string | undefined, rate?: InferenceRate): Promise<InferenceDecision>
-  lookup(credential: InferenceCredential, forceRefresh?: boolean): Promise<InferenceDecision>
+  lookup(credential: InferenceCredential, forceRefresh?: boolean, rate?: InferenceRate): Promise<InferenceDecision>
 }

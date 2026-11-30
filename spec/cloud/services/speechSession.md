@@ -17,12 +17,13 @@ and writes it back by compare-and-set, in the same transaction as the
 window's holds and the day's usage.
 
 On a cache-backed deployment the consent, socket claim, revocation and UTC
-day counter live in the environment's shared cache. One atomic operation
+day counter live in the environment's shared cache. A lifetime complimentary compute subscription admits realtime minutes past the daily plan allowance and records their usage at zero account cost. One atomic operation
 spends the consent and publishes the session. One socket claims it before
 the hello deadline and runs the session machine until it closes. Its
-windows queue receipts for settlement in the background. The relay checks
+windows read credential standing, socket status and day usage in one read-only
+cache request. They queue usage and settlement in the background. The relay checks
 cached credential validity on renewal and while listening for revocation.
-After the [metered admission cutover](../shared/metering.md#a-call-reaches-its-provider-only-after-its-hold-is-durably-marked-dispatched),
+After the [metered admission cutover](../shared/metering.md#a-cached-call-dispatches-under-observed-funding-and-records-its-outcome-in-the-background),
 background maintenance transfers still-live consents and unclaimed sockets from the
 earlier store while holding their row locks. A retry leaves spent consents, claimed
 sockets and revoked sessions spent, claimed and revoked through their expiry.

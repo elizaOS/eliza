@@ -6,9 +6,11 @@ it, gives its values and picks the subject: a client address, an
 organization id, a credential id, a keyed digest of a presented credential,
 email address or phone number, or a fixed deployment-wide subject; never a
 secret itself. The shell keeps one `Window` row per subject and limit name,
-and a limit name always has the same window length. It runs every check of
-one request in one store transaction, takes `now` from the store's clock, and
-writes each row with one conditional upsert, so two concurrent requests
+and a limit name always has the same window length. Cached inference reads
+the current counts during admission and increments them in the background
+as described in [request authentication](../identity/requestAuth.md). Other
+routes run every check of one request in one store transaction, take `now` from the store's clock, and
+write each row with one conditional upsert, so two concurrent requests
 never both take the last place.
 
 ## Story: Refuse excess requests with a usable retry time

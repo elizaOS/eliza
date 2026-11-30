@@ -90,7 +90,7 @@ effect function signEntitlement(tx: Tx, caller: { readonly userId: string; reado
   if (!entitlement.publicKeys.some((key) => key.kid === entitlement.keyId && key.x === point.x && key.y === point.y)) {
     throw new EntitlementUnavailable({ problem: `the signing key is not the published key ${entitlement.keyId}` })
   }
-  const policy = try readPolicy(tx, caller.organizationId, now)
+  const policy = try readPolicy(tx, caller.organizationId, now, caller.userId)
   const period = try readLatestPeriod(tx, caller.organizationId, now)
   const issued = issueEntitlement(policy, period, capabilities.map((capability) => capabilityOf[capability]), now)
   const allowance = issued.allowance

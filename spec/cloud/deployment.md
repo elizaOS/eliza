@@ -335,9 +335,10 @@ The Worker (`@elizaos/cloud-worker`) reads its profile from the
 `CLOUD_ENVIRONMENT`, its secrets and named mail and inference bindings from
 the Worker's other bindings, and its database from Hyperdrive. On the cache-backed inference Worker, chat, model discovery, batch speech,
 the speech relay and Clef use the deployment’s shared Redis-compatible cache.
-The Worker reads a credential decision once and schedules revalidation with
-its own database connection. Identity, price and funding refreshes and usage
-receipts run under the Worker lifetime. A miss returns a retry time while
+The Worker makes one read-only cache request for each chat or batch speech call
+and for each realtime audio window. It forwards provider output as it arrives.
+Rate counters, revalidation and accounting run independently under the Worker
+lifetime. Only background work opens a database connection for inference. A miss returns a retry time while
 the cache fills. A missing cache binding refuses the request. The remaining
 routes use one database connection held until the answer’s body ends. It never migrates and never seeds:
 `elizaos-cloud migrate` and `elizaos-cloud client apply` (`operator`) prepare

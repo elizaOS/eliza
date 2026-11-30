@@ -22,6 +22,8 @@ The speech profile's `realtimeUrl` is the provider's WebSocket base, such as
 
 ### The wire is version 1 with 16 kHz mono PCM16 and bounded frames
 
+Only a GET can upgrade the speech socket. Other methods keep the HTTP response and CORS preflight behavior without opening a database connection or claiming a session.
+
 Control frames are JSON of at most 8192 UTF-8 bytes. The device sends
 `{t: "hello", token, errorReasons?: true, extend?: true}` (token 1 to 6144
 chars, no other key; develop's `timings` flag is gone), `{t: "prepare" |

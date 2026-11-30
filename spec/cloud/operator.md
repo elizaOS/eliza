@@ -40,7 +40,7 @@ import types.* from "./shared/types"
 import deployment.* from "./deployment"
 import accounts as A from "./identity/accounts"
 type OperatorCommand =
-  Migrate | RegisterClient | DisableClient | MintGrantCodes | AssignGrant | DisableGrantCodes | RevokeGrants
+  Migrate | RegisterClient | DisableClient | MintGrantCodes | AssignGrant | AssignComplimentaryCompute | DisableGrantCodes | RevokeGrants
   | SetPrices | CheckPrices | AddCredits | RequestDeletion | ListDevices | RevokeDevices
 pure def namesAnAccount(command: OperatorCommand): bool = Set(AddCredits, RequestDeletion, ListDevices, RevokeDevices).contains(command)
 ```
@@ -131,6 +131,8 @@ pure def lawMintRunsOnlyForABatchThatFits(accepted: bool, identity: StoreIdentit
 ```
 
 ### Assignment schedules a sponsored offer even before the intended account exists
+
+`grants complimentary-compute --user <account-id>` grants an active verified account lifetime, zero-cost chat and speech without opening or altering a Stripe subscription. The alternate `--email <recipient>` records an offer until the account proves ownership of that address. Once claimed, the offer stays bound to the immutable account ID. Repeating the command reports the same grant. A revoked grant stays revoked.
 
 `grants assign --email <address> --family <family>` schedules one offer
 identified by the exact verified Gmail address and family. The command

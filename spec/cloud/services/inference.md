@@ -13,24 +13,22 @@ The shell runs the deployment's `inference` capability gate
 ([the deployment](../deployment.md)), `admitCompletion`, `dispatchVerdict`,
 `M::markDispatched`, the provider and one `closeHold`, each stage's store
 work in its own transaction on standalone deployments. A cache-backed
-deployment reads the caller, funding and catalog from its cached grant. It
-atomically claims the organization's request ID and records a pending usage
-receipt in the shared cache before it sends the provider request. Completing
-the call stores its terminal outcome there. Background delivery settles the
-ledger once and removes the pending receipt after the transaction commits.
-A pending dispatch with no final outcome takes the usual dispatched timeout
-and the quote. The hold's caller is the organization. The
-shell supplies the validated `Idempotency-Key` UUID, or the server request
-ID when absent, as the model's `requestId`. A repeated key returns
-`409 already_dispatched` before another provider call can start. Wire shapes
+deployment reads the caller, funding, catalog and the organization's observed
+chat replay marker together. It sends the provider request as soon as the
+cached funding covers the quote. The stream and whole response deliver the
+provider result while usage is scheduled in the background. A completed
+outcome is queued durably, then settled once. The call key is the validated
+`Idempotency-Key` UUID or the public request ID. A visible receipt refuses a
+retry with `409 already_dispatched`. Concurrent calls can reach the provider
+before either receipt is visible and share one charge. Wire shapes
 are the Effect Schemas of `src/services/chat-request.schema.ts`. Every
 answer is `Cache-Control: no-store`.
 
 ## Story: Answer a chat completion once and charge it once
 
 > As the developer of an agent's cloud provider, I want each chat completion
-> admitted only when my account can pay for it, sent to the provider once
-> and charged once for what it used, so that a refused, cancelled or failed
+> admitted under my account’s observed funding and charged at most once
+> per key for what it used, so that a refused, cancelled or failed
 > call never costs more than it should.
 
 ### A request passes the ingress limit, authentication, the plan limit, the body, the model, the quote and the hold in that order, and the first that fails answers

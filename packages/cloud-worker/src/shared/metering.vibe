@@ -160,7 +160,7 @@ export effect function reserveIn(tx: Tx, owner: HoldOwner, requested: HoldKey, q
   const rendered = renderHoldKey(owner, key)
   try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [owner.organizationId])
   const prior = try priorHold(tx, owner, key, rendered, now)
-  const lane = deliveredLane ?? (try laneFor(tx, owner.organizationId, key.service, now))
+  const lane = deliveredLane ?? (try laneFor(tx, owner.organizationId, key.service, now, owner.userId))
   const credit = lane === "SponsoredInference" ? 0 : creditAvailable(try readFunds(tx, owner.organizationId))
   const open = lane === "AllowanceThenCredits" ? try openPeriod(tx, owner.organizationId, now) : undefined
   const allowanceAvailable = open?.period.available ?? 0
@@ -272,7 +272,7 @@ export effect function keepStanding(authorization: string | undefined, caller: S
     try recheckAccess(authorization, caller, "ServiceAccess")
     const store = try Store
     const now = try Clock.currentTimeMillis
-    const lane = try store.transaction((tx) => laneFor(tx, caller.organizationId, service, now))
+    const lane = try store.transaction((tx) => laneFor(tx, caller.organizationId, service, now, caller.userId))
     if (lane !== ticket.lane) throw refused("BillingStateConflict")
   }
   standing catch effect (failure) => {

@@ -1,6 +1,6 @@
 // spec/cloud/index.md, "Story: Ask for a bounded decision about a browser page"
 import type { InferenceRuntime } from "./services/inference-runtime.vibe"
-import type { InferenceGrant } from "./services/inference-admission.vibe"
+import type { InferenceDecision } from "./services/inference-admission.vibe"
 import { inferenceCredential } from "./http/request-auth.vibe"
 import { refusalResponse, refused } from "./http/refusal.vibe"
 import { browserNativeRegistration, type NativeRegistryEnv } from "./native-registry.vibe"
@@ -156,35 +156,27 @@ effect function admit(db: Client, account: string) {
   })
 }
 
-const countDecision = `
-local function hits(key) return tonumber(redis.call("GET", key) or "0") end
-local function count(key, ttl)
-  if redis.call("INCR", key) == 1 then redis.call("PEXPIRE", key, ttl) end
+const recordDecision = `
+for i=1,2 do
+  if redis.call("INCR", KEYS[i]) == 1 then redis.call("PEXPIRE", KEYS[i], ARGV[i]) end
 end
-if hits(KEYS[1]) >= tonumber(ARGV[1]) then return "account-full" end
-local target = 2
-if hits(KEYS[2]) >= tonumber(ARGV[3]) then
-  if tonumber(ARGV[5]) == 0 then return "daily-full" end
-  if hits(KEYS[3]) >= tonumber(ARGV[5]) then return "minute-full" end
-  target = 3
-end
-count(KEYS[1], ARGV[2])
-count(KEYS[target], target == 2 and ARGV[4] or ARGV[6])
-return target == 2 and "organization-day" or "subscription-minute"`
+return 1`
 
-async function cachedQuota(runtime: InferenceRuntime, grant: InferenceGrant): Promise<Scope> {
+async function cachedQuota(runtime: InferenceRuntime, decision: Extract<InferenceDecision, {kind: "allowed"}>): Promise<Scope> {
+  const { grant, clef } = decision
+  if (!clef) throw new Error("Clef quota unavailable")
   const daily = decisionDailyLimit(grant.clefFunding)
   const extra = decisionContinuationLimit(grant.clefFunding.tag === "SubscribedDecisionFunding" ? grant.clefFunding.rpm : 0)
+  if (clef.account >= decisionAccountLimit.limit) throw new RateLimited()
+  const continuing = clef.organization >= daily.limit
+  if (continuing && extra.limit === 0) throw new DecisionLimited({ scope: "organization-day" })
+  if (continuing && clef.continuation >= extra.limit) throw new DecisionLimited({ scope: "subscription-minute" })
+  const scope = continuing ? extra : daily
   const prefix = runtime.cache.prefix
-  const outcome = await runtime.cache.command(["EVAL", countDecision, 3,
-    prefix + decisionAccountLimit.name + ":" + grant.caller.userId,
-    prefix + daily.name + ":" + grant.caller.organizationId,
-    prefix + extra.name + ":" + grant.caller.organizationId,
-    decisionAccountLimit.limit, decisionAccountLimit.windowMs, daily.limit, daily.windowMs, extra.limit, extra.windowMs])
-  if (outcome === "account-full") throw new RateLimited()
-  if (outcome === "daily-full" || outcome === "minute-full") throw new DecisionLimited({ scope: outcome === "daily-full" ? "organization-day" : "subscription-minute" })
-  if (outcome === "organization-day" || outcome === "subscription-minute") return outcome
-  throw new Error("unrecognized Clef quota result")
+  runtime.defer(async () => { await runtime.cache.command(["EVAL", recordDecision, 2,
+    prefix + decisionAccountLimit.name + ":" + grant.caller.userId, prefix + scope.name + ":" + grant.caller.organizationId,
+    decisionAccountLimit.windowMs, scope.windowMs]) })
+  return continuing ? "subscription-minute" : "organization-day"
 }
 
 export async function cachedClefRequest(request: Request, env: ClefEnv & NativeRegistryEnv, runtime: InferenceRuntime): Promise<Response> {
@@ -194,11 +186,11 @@ export async function cachedClefRequest(request: Request, env: ClefEnv & NativeR
   const credential = inferenceCredential(authorization)
   const unknown = () => HttpServerResponse.toWeb(refusalResponse(refused("AuthenticationRequired", "CredentialUnknown").refusal, Date.now()))
   if (!credential || credential.kind !== (header === null ? "session" : "deviceKey")) return unknown()
-  const decision = await runtime.admit(authorization)
+  const decision = await runtime.admit(authorization, { clef: true })
   if (decision.kind === "denied") return HttpServerResponse.toWeb(refusalResponse(decision.refusal, Date.now()))
   const grant = decision.grant
   if (credential.kind === "deviceKey" && (!grant.deviceClientId || grant.deviceClientId !== browserNativeRegistration(env)?.clientId)) return unknown()
-  return answerDecision(request, env, grant.caller.userId, () => cachedQuota(runtime, grant))
+  return answerDecision(request, env, grant.caller.userId, () => cachedQuota(runtime, decision))
 }
 
 export function clefRequest(request: Request, env: ClefEnv, db: Client, account: string): Promise<Response> {

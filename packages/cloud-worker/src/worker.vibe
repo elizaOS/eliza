@@ -4,7 +4,7 @@ import { cachedClefRequest } from "./clef-worker.vibe"
 import { workerFetch, type WorkerLifetime } from "./worker-platform.ts"
 import { computeRuntime, keepWorking, relayFromTable, serveFromTable, sweepTable, warmCredential, workerManagedGoogle, workerReady, type ProfileBindings } from "./worker/canonical.vibe"
 import { graceGoogleRoute, ownsWorkerOnly, workerOnlyRequest, type DeploymentExtension, type LegacyBindings, type WorkerPorts } from "./worker/legacy.vibe"
-import { answerOf, opensRelay, ownsComputePath } from "./worker/routes.vibe"
+import { answerOf, matchRelay, ownsComputePath } from "./worker/routes.vibe"
 
 export { nativeAssetLinks } from "./native-registry.vibe"
 export type { DeploymentExtension }
@@ -25,6 +25,11 @@ export function graceCloudWorker<E extends CloudBindings>(extension?: Deployment
   return workerWithRoutes("Grace", extension, providerFetch)
 }
 
+function afterResponse(answer: (sent: Promise<void>) => Promise<Response>): Promise<Response> {
+  const sent = Promise.withResolvers<void>()
+  return answer(sent.promise).finally(sent.resolve)
+}
+
 function workerWithRoutes<E extends CloudBindings>(product: "Cloud" | "CachedCloud" | "Grace", extension: DeploymentExtension<E> | undefined, providerFetch: typeof fetch) {
   const ports: WorkerPorts<E> = { extension, providerFetch }
   return {
@@ -34,12 +39,14 @@ function workerWithRoutes<E extends CloudBindings>(product: "Cloud" | "CachedClo
     async fetch(request: Request, env: E, execution?: WorkerExecution): Promise<Response> {
       const path = new URL(request.url).pathname
       const cached = product === "CachedCloud"
-      if (opensRelay(request.method, path)) {
-        return relayFromTable(request, env, keepWorking(execution), cached)
+      const relay = matchRelay(request.method, path)
+      if (relay === "methodNotAllowed") return serveFromTable(request, env, providerFetch, execution, "methodNotAllowed")
+      if (relay === "route") {
+        return cached ? afterResponse((sent) => relayFromTable(request, env, keepWorking(execution), true, sent)) : relayFromTable(request, env, keepWorking(execution))
       }
-      if (cached && ownsComputePath(request.method, path)) return serveFromTable(request, env, providerFetch, execution, "compute")
+      if (cached && ownsComputePath(request.method, path)) return afterResponse((sent) => serveFromTable(request, env, providerFetch, execution, "compute", sent))
       if (cached && path === CLEF_DECISIONS_PATH) {
-        return workerOnlyRequest(request, env, ports, undefined, async () => cachedClefRequest(request, env, await runPromise(computeRuntime(env, keepWorking(execution)))))
+        return afterResponse((sent) => workerOnlyRequest(request, env, ports, undefined, async () => cachedClefRequest(request, env, await runPromise(computeRuntime(env, keepWorking(execution), sent)))))
       }
       const google = product === "Grace" ? graceGoogleRoute(request.method, path) : undefined
       const answer = answerOf(request.method, path, ownsWorkerOnly(path, ports), google !== undefined)
