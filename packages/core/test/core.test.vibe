@@ -1894,6 +1894,25 @@ it.effect('detectPii and SecretSwapSession detect and swap hyphen-terminated cre
   assert.deepStrictEqual(detectPii(`key AIza${"A".repeat(35)}X end`), [])
   assert.deepStrictEqual(detectPii(`key AIza${"A".repeat(35)}- end`), [])
 
+  const lowerIban = "de89 3704 0044 0532 0130 00"
+  const compactLowerIban = "gb82west12345698765432"
+  const shortBasic = "YWRtaW46cHc="
+  assert.deepStrictEqual(
+    detectPii(`wire ${lowerIban} EUR or ${compactLowerIban} with Authorization: Basic ${shortBasic}`).map((m) => [m.kind, m.value]),
+    [
+      ["iban", lowerIban],
+      ["iban", compactLowerIban],
+      ["basic-auth-header", shortBasic],
+    ],
+  )
+  assert.deepStrictEqual(detectPii("Authorization: Basic YWJjZGVm"), [])
+  const piiSession = new SecretSwapSession()
+  const piiInput = `send to ${lowerIban} using Authorization: Basic ${shortBasic}`
+  const piiSwapped = try Effect.try(() => piiSession.substituteText(piiInput))
+  assert.strictEqual(piiSwapped.includes(lowerIban), false)
+  assert.strictEqual(piiSwapped.includes(shortBasic), false)
+  assert.strictEqual(try Effect.try(() => piiSession.restoreText(piiSwapped)), piiInput)
+
   const alias = "Review the xoxb-build-fixture123_notes label today."
   const uri = "Fetch https://fixture-user:fixture-pass@example.test/jobs when ready."
   const session = new SecretSwapSession()
