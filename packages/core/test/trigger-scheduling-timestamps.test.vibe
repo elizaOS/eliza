@@ -1,0 +1,73 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import {
+  parseScheduledAtIso,
+  resolveScheduledAtIsoInTimeZoneOrThrow,
+  resolveTriggerTimingOrThrow,
+} from "../src/services/trigger-scheduling.vibe"
+
+it('parseScheduledAtIso and resolveScheduledAtIsoInTimeZone reject impossible calendar days and out-of-range clocks while keeping valid ISO timestamps (spec/core/services.md, "Story: Acquire a declared service")', () => {
+  const impossible = [
+    "2026-02-30T10:00:00Z",
+    "2026-02-29T10:00:00Z",
+    "2100-02-29T10:00:00Z",
+    "2026-04-31T10:00:00+02:00",
+    "2026-06-31T00:00Z",
+    "2026-02-30",
+    "2026-02-30T10:00:00",
+    "2026-03-01T24:01:00Z",
+    "2026-03-01T25:00:00Z",
+    "2026-03-01T10:60:00Z",
+    "2026-03-01T10:00:00+25:00",
+    "2026-03-01T10:00:00+00:60",
+  ]
+  for (const value of impossible) {
+    assert.strictEqual(parseScheduledAtIso(value), null, `expected null for ${value}`)
+  }
+
+  for (const offsetless of [
+    "2026-02-30T10:00:00",
+    "2026-02-29T09:30",
+    "2100-02-29T10:00:00",
+    "2026-04-31T08:00:00",
+    "2026-03-01T25:00:00",
+  ]) {
+    const resolved = resolveScheduledAtIsoInTimeZoneOrThrow(offsetless, "America/New_York")
+    assert.strictEqual(resolved, offsetless, `expected unchanged invalid offsetless input for ${offsetless}`)
+    assert.strictEqual(parseScheduledAtIso(resolved), null, `expected resolved invalid input to fail parse for ${offsetless}`)
+  }
+
+  assert.strictEqual(
+    resolveTriggerTimingOrThrow({
+      kind: "prompt",
+      version: 1,
+      triggerId: "00000000-0000-0000-0000-000000000001",
+      displayName: "Invalid once trigger",
+      instructions: "noop",
+      triggerType: "once",
+      enabled: true,
+      wakeMode: "inject_now",
+      createdBy: "owner",
+      runCount: 0,
+      scheduledAtIso: "2026-02-30T10:00:00Z",
+    }, Date.parse("2026-02-01T00:00:00Z")),
+    null,
+  )
+
+  assert.strictEqual(
+    resolveScheduledAtIsoInTimeZoneOrThrow("2024-02-29T10:30:00", "UTC"),
+    "2024-02-29T10:30:00.000Z",
+  )
+  assert.strictEqual(
+    parseScheduledAtIso("2024-02-29T23:59:59.999Z"),
+    Date.parse("2024-02-29T23:59:59.999Z"),
+  )
+  assert.strictEqual(
+    parseScheduledAtIso("2000-02-29T12:00:00+02:00"),
+    Date.parse("2000-02-29T10:00:00.000Z"),
+  )
+  assert.strictEqual(
+    parseScheduledAtIso("2026-03-15T09:00Z"),
+    Date.parse("2026-03-15T09:00:00.000Z"),
+  )
+})
