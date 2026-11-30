@@ -144,6 +144,11 @@ public final class NativeHeadersJourney {
       emit("import-" + action + "-proof", proof(agent));
     }
     emit("import-old-launch-retired", channel.retire(channel.policy().servingEpoch()));
+    byte[] staleRecovery = WalletImportRequest.finish(owner, checked, WalletImportRequest.Action.RECOVER, frameKey, requestId, 20_000);
+    int whileUnavailable = agent.frames.size();
+    emit("import-between-launches",
+      answered(channel.request(CallerKind.NATIVE, "POST", ChannelPolicy.WALLET_IMPORT_FINISH_PATH, staleRecovery)));
+    emit("import-between-launches-frames", agent.frames.size() - whileUnavailable);
     long nextEpoch = 4;
     String nextToken = "restarted-token-for-the-journey";
     emit("import-new-launch-opened", channel.open(nextEpoch, nextToken, Path.of("agent-restarted.sock")));

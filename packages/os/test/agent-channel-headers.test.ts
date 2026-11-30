@@ -95,6 +95,8 @@ describe.skipIf(skipped !== null)(`Only the device headers and client id the run
       "import-recover-native": 201,
       "import-recover-proof": "2c6035612880317120b1df6636c97f3c3e300faf0bd3f395d20f5edb5d723218",
       "import-old-launch-retired": true,
+      "import-between-launches": "NOT_READY",
+      "import-between-launches-frames": 0,
       "import-new-launch-opened": true,
       "import-restart-renderer": "ROUTE_REFUSED",
       "import-restart-native": 201,
