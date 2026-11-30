@@ -121,14 +121,24 @@ describe('Serve the deployment from a Worker (spec/cloud/deployment.md, "Story: 
 })
 
 module cachedJourney {
-  import { Effect, Schema } from "effect"
+  import { vi } from "vitest"
+  import { ConfigProvider, Context, Effect, Exit, Layer, Schema, Scope } from "effect"
+  import { FetchHttpClient, HttpServer } from "effect/http"
+  import { listening } from "../../src/http/node-listener.vibe"
+  import { respond } from "../../src/http/transport.vibe"
+  import { relayRoutes } from "../../src/worker/routes.vibe"
+  import { openRelay } from "../support/relay-socket.ts"
+  import { deploymentLayer, parseProfile } from "@elizaos/cloud"
+  import { windowLength } from "../../gen/cloud__services__speechRelay.effect.vibe"
+  import { realtimeSpeechPerDay, utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
+  import { operate } from "../../src/operator/admin.vibe"
   import { SecureRandom } from "effect/crypto"
   import { addCredits } from "../../src/billing/funds.vibe"
   import { signInWithProof } from "../../src/identity-store.vibe"
   import { cachedCloudWorker, cachedGraceCloudWorker, cachedGraceReadOnlyCloudWorker, cloudWorker, graceCloudWorker, readOnlyCloudWorker, type CloudBindings } from "../../src/index.vibe"
   import { inferenceCredential } from "../../src/services/inference-admission.vibe"
   import { inferenceDrainKey } from "../../src/services/inference-cache.vibe"
-  import { computeRuntime } from "../../src/worker/canonical.vibe"
+  import { computeRuntime, keepWorking } from "../../src/worker/canonical.vibe"
   import { storeLayer } from "../../src/store/store.vibe"
   import { serveInferenceCache } from "../support/database.ts"
   import { startFakeServer, type FakeAnswer } from "../support/fakes.ts"
@@ -506,6 +516,93 @@ module cachedJourney {
       assert.equal(repeats.rows.length, 1)
       assert.equal(repeats.rows[0]?.charged, 0)
       assert.ok((repeats.rows[0]?.sponsored ?? 0) > 0)
+      await ledger.command(["DEL", inferenceDrainKey(ledger)])
+      await database.db.query("UPDATE model_prices SET input_per_1k=1000,cached_input_per_1k=500,output_per_1k=2000 WHERE model_id='test-chat'")
+      const identity = { provider: "email" as const, subject: "hosted-speech@example.test", email: "hosted-speech@example.test" }
+      const signIn = () => Effect.runPromise(signInWithProof(database.db, identity).pipe(Effect.provide(SecureRandom.layerWebCrypto)))
+      const target = await signIn()
+      const targetId = target.account.id
+      await database.db.query("INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1,$2,$3,$4)", [targetId, utcDayStart(Date.now()), realtimeSpeechPerDay, Date.now()])
+      const profile = await Effect.runPromise(parseProfile(JSON.parse(env.CLOUD_PROFILE)))
+      const deployment = Layer.merge(deploymentLayer(profile, "staging").pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)))), FetchHttpClient.layer)
+      const platform = Layer.merge(deployment, storeLayer({ kind: "pg", url: database.databaseUrl }))
+      const operator = (args: ReadonlyArray<string>) => Effect.runPromise(operate(args).pipe(Effect.provide(platform)))
+      const assignment = await operator(["grants", "complimentary-compute", "--user", targetId])
+      assert.equal(assignment.kind, "done")
+      const [grantId] = assignment.lines
+      assert.ok(grantId)
+      const targetCall = (access: string, path: string, body?: object, bindings: CloudBindings = offline) => {
+        const headers = { authorization: "Bearer " + access }
+        const request = body instanceof FormData ? { method: "POST", headers, body } :
+          body === undefined ? { headers } : { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) }
+        return grace.fetch(new Request(api + "/api/v1/" + path, request), bindings, lifetime)
+      }
+      const warm = async (access: string) => {
+        const cold = await targetCall(access, "models", undefined, env)
+        assert.equal(cold.status, 503, await cold.text())
+        await drain()
+        const hot = await targetCall(access, "models")
+        assert.equal(hot.status, 200, await hot.text())
+      }
+      await warm(target.access)
+      const question = { model: "test-chat", messages: [{ role: "user", content: "Hello" }], stream: true }
+      const sponsoredChat = await targetCall(target.access, "chat/completions", question)
+      assert.equal(sponsoredChat.status, 200, await sponsoredChat.clone().text())
+      assert.match(await sponsoredChat.text(), /data: \[DONE\]/)
+      const spoken = await targetCall(target.access, "voice/tts", { text: "Good afternoon" })
+      assert.equal(spoken.status, 200, await spoken.clone().text())
+      assert.deepEqual(new Uint8Array(await spoken.arrayBuffer()), synthesizedAudio)
+      const transcribed = await targetCall(target.access, "voice/stt", recordingForm({}))
+      assert.equal(transcribed.status, 200, await transcribed.clone().text())
+      assert.match(await transcribed.text(), new RegExp(spokenTranscript))
+      const consent = await targetCall(target.access, "voice/speech/consent", {})
+      assert.equal(consent.status, 200, await consent.clone().text())
+      const { consentNonce } = Schema.decodeUnknownSync(Schema.Struct({ consentNonce: Schema.String }))(await consent.json())
+      const realtime = await targetCall(target.access, "voice/speech/session", { consentNonce })
+      assert.equal(realtime.status, 200, await realtime.clone().text())
+      const ticket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))(await realtime.json())
+      const runtime = await Effect.runPromise(computeRuntime(offline, keepWorking(lifetime)))
+      const serving = HttpServer.serve(respond(relayRoutes, { compute: runtime })).pipe(
+        Layer.provideMerge(listening(0, "127.0.0.1")),
+        Layer.provide(Layer.merge(deployment, storeLayer({ kind: "pg", url: offline.DATABASE_URL })))
+      )
+      const scope = await Effect.runPromise(Scope.make())
+      resources.defer(() => Effect.runPromise(Scope.close(scope, Exit.void)))
+      const server = await Effect.runPromise(Layer.buildWithScope(serving, scope))
+      const { address } = Context.get(server, HttpServer.HttpServer)
+      assert.ok("port" in address)
+      const socket = await openRelay("http://127.0.0.1:" + address.port, ticket.sessionId)
+      try {
+        socket.send({ t: "hello", token: ticket.token, errorReasons: true, extend: true })
+        const ready = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "ready")
+        assert.ok(ready.some((frame) => frame.kind === "text" && frame.frame.t === "ready"))
+        socket.send(new Uint8Array(3_200))
+        const isTranscript = Schema.is(Schema.Struct({ transcript: Schema.Literal(spokenTranscript) }))
+        const heard = await socket.until((frame) => frame.kind === "text" && isTranscript(frame.frame.event))
+        assert.ok(heard.some((frame) => frame.kind === "text" && isTranscript(frame.frame.event)), JSON.stringify(heard))
+        socket.send({ t: "prepare", id: "greeting" })
+        socket.send({ t: "tts", id: "greeting", text: "Good afternoon", flush: true })
+        socket.send({ t: "finish", id: "greeting" })
+        const spoken = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "complete")
+        assert.ok(spoken.some((frame) => frame.kind === "binary"))
+        socket.send({ t: "stop" })
+        await socket.until((frame) => frame.kind === "close")
+      } finally { socket.close() }
+      await vi.waitFor(async () => {
+        await drain()
+        await grace.scheduled({ scheduledTime: Date.now() }, env)
+        const receipts = await database.db.query("SELECT service, sponsored_cost > 0 AS deployment_paid, charged = 0 AND from_allowance = 0 AND from_credits = 0 AND uncollected = 0 AS account_free FROM usage_records WHERE user_id=$1 ORDER BY service", [targetId])
+        assert.deepEqual(receipts.rows, ["inference", "speech", "speech", "speech", "speech"].map((service) => ({ service, deployment_paid: true, account_free: true })))
+        const usage = await database.db.query("SELECT used_ms FROM speech_usage_days WHERE user_id=$1 AND usage_day=$2", [targetId, utcDayStart(Date.now())])
+        assert.equal(Number(usage.rows[0]?.used_ms), realtimeSpeechPerDay + windowLength)
+      }, { timeout: 45_000, interval: 1000 })
+      const revoked = await operator(["grants", "revoke", "--grant-id", grantId, "--reason", "End hosted access"])
+      assert.equal(revoked.kind, "done")
+      const next = await signIn()
+      assert.equal(next.account.id, targetId)
+      await warm(next.access)
+      const afterRevocation = await targetCall(next.access, "chat/completions", question)
+      assert.equal(afterRevocation.status, 402, await afterRevocation.text())
     } finally {
       await drain()
       await resources.disposeAsync()
@@ -514,6 +611,6 @@ module cachedJourney {
 }
 import { useCachedServices } from cachedJourney
 
-it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once")', () => tryPromise(() => useCachedServices(false)), 180_000)
+it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once")', () => tryPromise(() => useCachedServices(false)), 180_000)
 
 it.live('Chat and batch speech deliver first and final bytes with a read-only account lookup while every cache write is held (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker")', () => tryPromise(() => useCachedServices(true)), 180_000)
