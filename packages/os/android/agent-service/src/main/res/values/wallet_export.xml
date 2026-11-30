@@ -1,0 +1,15 @@
+<resources>
+ <string name="eliza_wallet_export_prompt">Show wallet private key</string>
+ <string name="eliza_wallet_export_target">%1$s · %2$s</string>
+ <string name="eliza_wallet_export_title">Wallet private key</string>
+ <string name="eliza_wallet_export_hide">Hide</string>
+ <string name="eliza_wallet_import_prompt">Import wallet private key</string>
+ <string name="eliza_wallet_import_target">%1$s wallet</string>
+ <string name="eliza_wallet_import_hint">Private key</string>
+ <string name="eliza_wallet_import_preview">Check key</string>
+ <string name="eliza_wallet_import_invalid">Couldn’t check this key. Check the format and try again.</string>
+ <string name="eliza_wallet_import_confirm">Confirm wallet address</string>
+ <string name="eliza_wallet_import_address">%1$s · %2$s</string>
+ <string name="eliza_wallet_import_save">Import wallet</string>
+ <string name="eliza_wallet_import_recovery">Check wallet import result</string>
+</resources>

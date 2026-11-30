@@ -1,8 +1,9 @@
-// spec/agent/access/auth.md, "Only the token of this launch makes a caller Root"; spec/agent/access/auth.md, "Auth status tells any caller only whether it holds the token and which start it reached"; spec/agent/access/auth.md, "The Root caller is the local owner of this agent"
+// spec/agent/access/auth.md, "Only the token of this launch makes a caller Root"; spec/agent/access/auth.md, "Auth status tells any caller only whether it holds the token and which start it reached"; spec/agent/access/auth.md, "The Root caller is the local owner of this agent"; spec/agent/access/auth.md, "A wallet key export carries one fresh native approval for this launch and address"; spec/agent/access/auth.md, "Each stage of a wallet key import carries its own native approval"
 module node {
   import { Redacted } from "effect"
-  import { createHash, timingSafeEqual } from "node:crypto"
-  import type { Caller } from "../../gen/agent__access__auth.ts"
+  import { createHash, createHmac, timingSafeEqual } from "node:crypto"
+  import { consumeNativeWalletApproval, initialNativeWalletReplay, nativeWalletApprovalCurrent, nativeWalletOperationOf, nativeWalletPurpose, observeNativeWalletTime, type Caller, type NativeWalletFinish, type NativeWalletProof, type NativeWalletTarget } from "../../gen/agent__access__auth.ts"
+  import type { NativeWalletAuthorizations, NativeWalletExportClaim, NativeWalletImportPreviewClaim } from "../host/module.vibe"
 
   const digest = (text: string): Buffer => createHash("sha256").update(text).digest()
 
@@ -11,11 +12,59 @@ module node {
     const presented = authorization?.startsWith("Bearer ") ? authorization.slice(7) : ""
     return launch !== "" && presented !== "" && timingSafeEqual(digest(launch), digest(presented)) ? "Root" : "Anonymous"
   }
+
+  interface NativeWalletBinding {
+    readonly nativeWalletKey: Redacted.Redacted<string>
+    readonly epoch: number
+    readonly userId: string
+    readonly organizationId: string
+  }
+
+  const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+  const digestPattern = /^[0-9a-f]{64}$/
+  const finishAction = { commit: "CommitNativeWalletImport", cancel: "CancelNativeWalletImport", recover: "RecoverNativeWalletImport" } as const satisfies Record<"commit" | "cancel" | "recover", NativeWalletFinish>
+  const walletAddress = {
+    evm: /^0x[0-9a-fA-F]{40}$/,
+    solana: /^[1-9A-HJ-NP-Za-km-z]{32,44}$/,
+  }
+
+  function validAddress({ family, address }: NativeWalletExportClaim): boolean {
+    return (family === "evm" || family === "solana") && walletAddress[family].test(address)
+  }
+
+  export function nativeWalletAuthorizations({ nativeWalletKey, epoch, userId, organizationId }: NativeWalletBinding): NativeWalletAuthorizations | undefined {
+    const encoded = Redacted.value(nativeWalletKey)
+    const key = Buffer.from(encoded, "base64url")
+    if (key.length !== 32 || key.toString("base64url") !== encoded || /[\r\n]/.test(userId) || /[\r\n]/.test(organizationId)) return undefined
+    let replay = initialNativeWalletReplay
+    const verify = ({ requestId, expiresAt, proof }: Pick<NativeWalletImportPreviewClaim, "requestId" | "expiresAt" | "proof">, now: number, target: NativeWalletTarget): boolean => {
+      replay = observeNativeWalletTime(replay, now)
+      const scope = { epoch, userId, organizationId, target, requestId, expiresAt }
+      if ((target.family !== "evm" && target.family !== "solana") || !requestIdPattern.test(requestId) || !digestPattern.test(proof) ||
+        !Number.isSafeInteger(expiresAt) || !nativeWalletApprovalCurrent(replay, scope)) return false
+      const fields = target.tag === "ExportWalletAddress" ? [target.address]
+        : target.tag === "PreviewWalletDigest" ? [target.keyDigest] : [target.address, target.keyDigest, target.previewId]
+      const purpose = nativeWalletPurpose(nativeWalletOperationOf(target))
+      const signed = [purpose, scope.epoch, scope.userId, scope.organizationId, target.family, ...fields, scope.requestId, scope.expiresAt].join("\n")
+      const expected = createHmac("sha256", key).update(signed).digest()
+      const verified: NativeWalletProof = timingSafeEqual(expected, Buffer.from(proof, "hex"))
+        ? { tag: "VerifiedWalletScope", scope } : { tag: "NoVerifiedWalletScope" }
+      const consumed = consumeNativeWalletApproval(replay, scope, verified)
+      replay = consumed.replay
+      return consumed.accepted
+    }
+    return {
+      exportKey: (claim, now) => validAddress(claim) && verify(claim, now, { tag: "ExportWalletAddress", family: claim.family, address: claim.address }),
+      previewImport: (claim, now) => digestPattern.test(claim.keyDigest) && verify(claim, now, { tag: "PreviewWalletDigest", family: claim.family, keyDigest: claim.keyDigest }),
+      finishImport: (claim, now) => validAddress(claim) && digestPattern.test(claim.keyDigest) && requestIdPattern.test(claim.previewId) &&
+        verify(claim, now, { tag: "FinishWalletPreview", family: claim.family, address: claim.address, keyDigest: claim.keyDigest, previewId: claim.previewId, decision: finishAction[claim.action] }),
+    }
+  }
 }
 
 import { authMe, authStatus, type Caller } from "../../gen/agent__access__auth.ts"
 import type { LocalRoute, Route } from "@elizaos/agent"
-export { callerOf } from node
+export { callerOf, nativeWalletAuthorizations } from node
 
 export const authStatusRoute = { method: "GET", path: "/api/auth/status" } as const satisfies Route
 

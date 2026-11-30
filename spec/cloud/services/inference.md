@@ -244,7 +244,10 @@ pure def lawAnAdmittedCallIsHeldAtItsQuote(ingress: R::Window, auth: RA::Admissi
 A cache-backed request uses the credential standing and funding lane observed
 at its single grant lookup. The [credential and funding deadlines](../identity/requestAuth.md)
 bound that decision. A Worker that reserves funds in the cache also checks
-the age of its authoritative observation. Later lookups use refreshed standing and funding as soon as
+the age of its authoritative observation. The provider boundary checks the
+deadline after preparation and any required dispatch record. A record for a
+confirmed unsent request settles at a known zero. Later lookups use refreshed
+standing and funding as soon as
 the background check publishes them. A standalone request reads its credential and lane again just
 before dispatch. A caller who has gone gets no answer (the log records 499), a lost
 credential answers what `requestAuth` answers now, a changed lane answers
@@ -278,16 +281,18 @@ pure def lawAWithdrawnCallIsAnsweredWellFormed(standing: RA::Admission, heldLane
 A finished response or a failed stream is charged any usable usage report
 already received. When either has no such report, including a provider
 connection failure before streaming begins, it is charged the quote.
-A hang-up cancels the provider call itself
-and is charged the larger of the quoted and reported input tokens, all at
-the input price, and a token per four delivered characters, each capped at
-`Mo::maxTokensPerSide`.
+A durable dispatch that is confirmed to have stopped before the provider
+started settles at zero, including a hang-up or an expired grant detected
+before starting the transport. A hang-up after the provider starts cancels
+the exchange and charges the larger of the quoted and reported input tokens,
+all at the input price, and a token per four delivered characters, each capped
+at `Mo::maxTokensPerSide`.
 Delivered characters are those of each delta sent: its text, its reasoning
 text and its tool calls' names and arguments.
 
 ```quint
 type UsageReport = NoUsage | Usage({ usage: Mo::ProviderUsage })
-type CompletionEnd = Finished({ report: UsageReport }) | HungUp({ reportedInput: int, deliveredChars: CharCount }) | ProviderRejected({ status: int }) | ProviderFailed({ report: UsageReport })
+type CompletionEnd = ProviderNotStarted | Finished({ report: UsageReport }) | HungUp({ reportedInput: int, deliveredChars: CharCount }) | ProviderRejected({ status: int }) | ProviderFailed({ report: UsageReport })
 type CompletionCharge = ChargeCounts({ counts: Mo::TokenCounts }) | ChargeQuote | ReleaseHold
 pure val noTokens: Mo::TokenCounts = { inputTokens: 0, cachedTokens: 0, outputTokens: 0 }
 pure def chargeOfUsage(u: Mo::ProviderUsage): CompletionCharge = {
@@ -300,6 +305,7 @@ pure def hangUpCounts(quoted: Mo::TokenCounts, reportedInput: int, deliveredChar
 pure def chargeOf(dispatched: bool, end: CompletionEnd, quoted: Mo::TokenCounts): CompletionCharge =
   if (not(dispatched)) ReleaseHold
   else match end {
+    | ProviderNotStarted => ChargeCounts({ counts: noTokens })
     | Finished(f) => chargeOfReport(f.report)
     | HungUp(h) => ChargeCounts({ counts: hangUpCounts(quoted, h.reportedInput, h.deliveredChars) })
     | ProviderRejected(r) => ChargeCounts({ counts: noTokens })
@@ -317,6 +323,8 @@ pure def closeAllowed(h: M::Hold, charge: CompletionCharge, model: Mo::Model, cr
 }
 pure def lawAMissingReportChargesTheQuote(dispatched: bool, end: CompletionEnd, quoted: Mo::TokenCounts): bool =
   (dispatched and (end == Finished({ report: NoUsage }) or end == ProviderFailed({ report: NoUsage }))) implies chargeOf(dispatched, end, quoted) == ChargeQuote
+pure def lawADispatchThatNeverStartsCostsNothing(quoted: Mo::TokenCounts): bool =
+  chargeOf(true, ProviderNotStarted, quoted) == ChargeCounts({ counts: noTokens })
 pure def lawAProviderReportDeterminesTheCharge(u: Mo::ProviderUsage, quoted: Mo::TokenCounts): bool = {
   val report = Usage({ usage: u })
   val billed = Mo::billedUsage(u)
@@ -326,7 +334,7 @@ pure def lawAProviderReportDeterminesTheCharge(u: Mo::ProviderUsage, quoted: Mo:
 pure val quotedValues: Set[Mo::TokenCounts] = Set(noTokens, { inputTokens: 10, cachedTokens: 0, outputTokens: 500 })
 pure val endValues: Set[CompletionEnd] = {
   val used = { promptTokens: 10, cachedTokens: 0, completionTokens: 7, reasoningTokens: 2 }
-  Set(Finished({ report: NoUsage }), Finished({ report: Usage({ usage: used }) }), Finished({ report: Usage({ usage: { ...used, promptTokens: -1 } }) }),
+  Set(ProviderNotStarted, Finished({ report: NoUsage }), Finished({ report: Usage({ usage: used }) }), Finished({ report: Usage({ usage: { ...used, promptTokens: -1 } }) }),
     HungUp({ reportedInput: 12, deliveredChars: 9 }), HungUp({ reportedInput: 0, deliveredChars: 0 }), ProviderRejected({ status: 400 }),
     ProviderFailed({ report: NoUsage }), ProviderFailed({ report: Usage({ usage: used }) }), ProviderFailed({ report: Usage({ usage: { ...used, promptTokens: -1 } }) }))
 }
@@ -343,8 +351,9 @@ pure val deliveredCharsValues = Set(-1, 0, 9, 9000000)
 ### A call never dispatched releases its hold, and a provider rejection before any output is charged nothing and answered with a well-formed refusal
 
 A rejection is a provider answer with a status of `rejectionStatuses`
-before any byte was delivered; any other failure after dispatch (a 5xx, the
-timeout, the network, a failure mid-stream) is `ProviderFailed`. A mid-stream
+before any byte was delivered. Any other failure once the provider attempt
+starts (a 5xx, the timeout, the network, a failure mid-stream) is
+`ProviderFailed`. A mid-stream
 failure retains any usage report received before it. A provider
 `400` or `422` (a parameter or a strict `json_schema` it cannot serve)
 answers `400 invalid_request`, a `413` answers `413 content_too_large`, a

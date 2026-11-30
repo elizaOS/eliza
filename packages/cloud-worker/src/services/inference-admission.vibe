@@ -2,7 +2,7 @@
 import { Deployment } from "@elizaos/cloud"
 import { decisionAccountLimit, decisionOrganizationLimit, decisionContinuationLimit, decisionFundingOf } from "../../gen/cloud.effect.vibe"
 import { inferenceFundingEnd, accountServiceLane, laneOf, meteredAllowance } from "../../gen/cloud__billing__entitlements.effect.vibe"
-import { cacheMaxAgeMs, cacheCourse, cachedCredentialLive, readOnlyCacheCourse } from "../../gen/cloud__identity__requestAuth.effect.vibe"
+import { cacheMaxAgeMs, cacheCourse, cachedCredentialLive, cachedProviderStartAllowed, readOnlyCacheCourse } from "../../gen/cloud__identity__requestAuth.effect.vibe"
 import { utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
 import { creditAvailable, readFunds } from "../billing/funds.vibe"
 import { activateSponsoredAssignments } from "../billing/grant-codes.vibe"
@@ -51,13 +51,18 @@ const denial = (refusal: Refusal) => ({ kind: "denied", refusal } as const)
 const unknownCredential = () => denial(refused("AuthenticationRequired", "CredentialUnknown").refusal)
 const warming = (now: number) => denial(refused("ServiceUnavailable", "NoReason", now + 1000).refusal)
 
+export function cachedGrantExpiry(grant: ObservedInferenceGrant): number {
+  const caller = grant.caller
+  return Math.min(grant.expiresAt, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt)
+}
+
 export function cachedGrantRefusal(grant: ObservedInferenceGrant, now: number, readOnly = false): Refused | undefined {
   const caller = grant.caller
   if (!cachedCredentialLive(caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt, now)) {
     return refused("AuthenticationRequired", "CredentialExpired")
   }
-  const course = readOnly ? readOnlyCacheCourse(true, grant.checkedAt, grant.expiresAt, now) : cacheCourse(true, grant.checkedAt, now)
-  return now >= grant.expiresAt || course === "WaitForRefresh" ? refused("ServiceUnavailable", "NoReason", now + 1000) : undefined
+  const valid = readOnly ? readOnlyCacheCourse(true, grant.checkedAt, grant.expiresAt, now) !== "WaitForRefresh" : cachedProviderStartAllowed(grant.checkedAt, grant.expiresAt, now)
+  return valid ? undefined : refused("ServiceUnavailable", "NoReason", now + 1000)
 }
 
 effect function readObservedFunds(tx: Tx, signed: { readonly userId: string; readonly organizationId: string }, policy: Policy, credentialEnd: number, now: number) {

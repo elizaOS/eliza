@@ -219,9 +219,17 @@ export interface Scratch {
   /** @throws {never} */
   keepDesk(): void;
   /** @throws {never} */
+  writeLegacyDesk(recipient: string): void;
+  /** @throws {never} */
   restoreDesk(journalFormat?: "previous"): void;
   /** @throws {never} */
   tearCustody(): void;
+  /** @throws {never} */
+  markDesk(mark: string): void;
+  /** @throws {never} */
+  deskText(): string;
+  /** @throws {never} */
+  dropDesk(): void;
   /** @throws {never} */
   remove(): void;
 }
@@ -243,6 +251,9 @@ export function scratch(): Scratch {
       return sealed;
     },
     keepDesk: () => copyFileSync(desk, `${desk}.kept`),
+    writeLegacyDesk: (recipient) => writeFileSync(desk, JSON.stringify({
+      issued: 1, waiting: [{ id: 1, family: "EvmWallet", assetId: "native", symbol: "ETH", recipient, amount: "0.001", asker: "OwnerAsks" }],
+    }), { mode: 0o600 }),
     restoreDesk: (journalFormat) => {
       copyFileSync(`${desk}.kept`, desk);
       if (journalFormat === "previous") {
@@ -256,6 +267,9 @@ export function scratch(): Scratch {
       }
     },
     tearCustody: () => writeFileSync(join(directory, "wallet", "state", "custody"), "{"),
+    markDesk: (mark) => writeFileSync(desk, `${mark}\n{"waiting":[],"issued":0}`, { mode: 0o600 }),
+    deskText: () => readFileSync(desk, "utf8"),
+    dropDesk: () => rmSync(desk, { force: true }),
     remove: () => rmSync(directory, { recursive: true, force: true }),
   };
 }
