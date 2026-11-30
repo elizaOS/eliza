@@ -45,8 +45,9 @@ A time is a 12-hour clock with AM or PM (`6:30 p.m.`) or a 24-hour clock
 (`18:30`), alone or as a same-day range of 15 to 1,440 minutes, which also
 suggests the duration; otherwise the duration is 60 minutes. A range may
 print the AM or PM only at the end. A start from 1 through 12 uses that
-marker unless moving it to the earlier half of the same day is needed to
-put it before the end. That inference is disclosed. A start in a 24-hour
+marker. If that puts the start after the end, it moves to the earlier half
+of the same day when possible. If the two times coincide, the suggested time
+stays blank. An inferred AM or PM is disclosed. A start in a 24-hour
 form with an hour outside 1 through 12 keeps its printed value. A time is
 suggested only when every printed time and range agree and the date, if one
 is printed, is suggested. Without a reference instant any time zone
