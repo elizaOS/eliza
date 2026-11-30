@@ -1,0 +1,49 @@
+// spec/core/secretSession.md, "Every new secret has one stable placeholder in its session"
+import { assert, it } from "@effect/vitest"
+import { detectPii } from "../src/security/pii-detectors.vibe"
+import { restoreSecretText, SecretSwapSession, substituteSecretText } from "../src/security/secret-swap.vibe"
+
+it.effect('detectPii and SecretSwapSession detect and swap hyphen-terminated credentials without dropping or truncating them (spec/core/secretSession.md, "Every new secret has one stable placeholder in its session")', effect () => {
+  const cases: readonly [string, string][] = [
+    ["google-api-key", `AIza${"A".repeat(34)}-`],
+    ["jwt", `eyJ123456.eyJ123456.abcde-`],
+    ["jwt", `eyJ123456.eyJ123456.abcdefg-`],
+    ["anthropic-key", `sk-ant-api03-${"a".repeat(15)}-`],
+    ["anthropic-key", `sk-ant-admin01-${"a".repeat(18)}-`],
+    ["google-oauth-refresh-token", `1//${"a".repeat(19)}-`],
+    ["google-oauth-refresh-token", `1//${"a".repeat(22)}-`],
+    ["telegram-bot-token", `1234567890:AA${"a".repeat(29)}-`],
+    ["telegram-bot-token", `1234567890:AA${"a".repeat(32)}-`],
+    ["openai-key", `sk-proj-${"a".repeat(19)}-`],
+    ["openai-key", `sk-${"a".repeat(24)}-`],
+    ["slack-token", `xoxb-${"a".repeat(9)}-`],
+    ["slack-token", `xoxp-${"a".repeat(14)}-`],
+  ]
+
+  for (const [kind, secret] of cases) {
+    const sample = `token=${secret} end`
+    const matches = detectPii(sample)
+    assert.deepStrictEqual(
+      matches.map((m) => [m.kind, m.value]),
+      [[kind, secret]],
+      `${kind}: ${secret}`,
+    )
+
+    const eofMatches = detectPii(secret)
+    assert.deepStrictEqual(
+      eofMatches.map((m) => [m.kind, m.value]),
+      [[kind, secret]],
+      `${kind} at EOF: ${secret}`,
+    )
+
+    const session = new SecretSwapSession()
+    const input = `header ${secret} done`
+    const swapped = try substituteSecretText(session, input)
+    assert.strictEqual(swapped.includes(secret), false, `swapped leaked ${kind}: ${swapped}`)
+    assert.strictEqual(swapped.includes("- done"), false, `swapped truncated trailing hyphen for ${kind}: ${swapped}`)
+    assert.strictEqual(try restoreSecretText(session, swapped), input, `restored mismatch for ${kind}`)
+  }
+
+  assert.deepStrictEqual(detectPii(`key AIza${"A".repeat(35)}X end`), [])
+  assert.deepStrictEqual(detectPii(`key AIza${"A".repeat(35)}- end`), [])
+})

@@ -218,7 +218,7 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   {
     kind: "jwt",
-    pattern: /\beyJ[A-Za-z0-9_-]{6,}\.eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g,
+    pattern: /\beyJ[A-Za-z0-9_-]{6,}\.eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?![A-Za-z0-9_-])/g,
   },
 
   {
@@ -247,7 +247,7 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   {
     kind: "anthropic-key",
-    pattern: /\bsk-ant-(?:api03|admin01)-[A-Za-z0-9_-]{16,}\b/g,
+    pattern: /\bsk-ant-(?:api03|admin01)-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g,
   },
 
   { kind: "stripe-webhook-secret", pattern: /\bwhsec_[A-Za-z0-9]{20,}\b/g },
@@ -265,12 +265,12 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   {
     kind: "google-oauth-refresh-token",
-    pattern: /(?<![\w/])1\/\/[0-9A-Za-z_-]{20,}\b/g,
+    pattern: /(?<![\w/])1\/\/[0-9A-Za-z_-]{20,}(?![0-9A-Za-z_-])/g,
   },
 
   {
     kind: "telegram-bot-token",
-    pattern: /\b\d{8,10}:AA[A-Za-z0-9_-]{30,}\b/g,
+    pattern: /\b\d{8,10}:AA[A-Za-z0-9_-]{30,}(?![A-Za-z0-9_-])/g,
   },
 
   {
@@ -289,16 +289,16 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
     pattern: /\b(?:sk|rk|pk)_(?:live|test)_[0-9A-Za-z]{16,}\b/g,
   },
 
-  { kind: "google-api-key", pattern: /\bAIza[0-9A-Za-z_-]{35}\b/g },
+  { kind: "google-api-key", pattern: /\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])/g },
 
   {
     kind: "github-token",
     pattern: /\b(?:ghp|gho|ghu|ghs|ghr)_[0-9A-Za-z]{36}\b|\bgithub_pat_[0-9A-Za-z_]{22,}\b/g,
   },
 
-  { kind: "openai-key", pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/g },
+  { kind: "openai-key", pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g },
 
-  { kind: "slack-token", pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/g },
+  { kind: "slack-token", pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}(?![0-9A-Za-z-])/g },
 
   {
     kind: "private-key",
