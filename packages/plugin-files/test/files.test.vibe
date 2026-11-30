@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import type { ElizaFilesPlugin } from "@elizaos/os-bridges"
 import {
-  FilesVolume, filesReviews, filesView, nativeVolume, runBatch, undoBatch, type OpenPorts, FILES_CAPABILITY, FILES_SHOWN_TARGET_CAPABILITY, FILES_SHOWN_TARGET_GUIDANCE, FilesOperationRefused, filesContextAllowed, filesContextNotice, filesOperationAdmitted, filesToolSurface, type FilesAgentRunner,
+  decodeFilesFilter, FilesVolume, filesReviews, filesView, nativeVolume, runBatch, undoBatch, type OpenPorts, FILES_CAPABILITY, FILES_SHOWN_TARGET_CAPABILITY, FILES_SHOWN_TARGET_GUIDANCE, FilesOperationRefused, filesContextAllowed, filesContextNotice, filesOperationAdmitted, filesToolSurface, type FilesAgentRunner,
 } from "@elizaos/plugin-files-client"
 import { localVolume } from "../src/storage/local-volume.vibe"
 import { workspace } from "../src/workspace.vibe"
@@ -192,6 +192,13 @@ it.effect('Claim an empty or complete folder only when the listing knows (spec/f
   provide NodeServices.layer {
     try scoped(effect {
       const { root } = try storage({ "Empty/.keep": "", "計画書.txt": "plan", "budget.txt": "budget", "résumé.txt": "resume" })
+      const noon = new Date(2026, 10, 23, 12).toISOString()
+      const tomorrow = new Date(2026, 10, 24).toISOString()
+      const throughToday = { from: noon, to: "2026-11-23" }
+      const dateFilter = try decodeFilesFilter(throughToday)
+      const reversedRange = try Effect.flip(decodeFilesFilter({ from: tomorrow, to: throughToday.to }))
+      assert.deepEqual(dateFilter, throughToday)
+      assert.equal(reversedRange._tag, "FilterRefused")
       const local = try on(localVolume(root), effect { return ((try FilesVolume).list("Download") catch () => undefined) })
       const empty = try on(localVolume(root), effect { return try (try FilesVolume).query({ text: "nothing" }) })
       const filenameMatches = try on(localVolume(root), effect {

@@ -222,7 +222,7 @@ const FilterFields = {
 }
 const filterChecks = Schema.makeFilter(({ text, kind, folder, from, to }: { text?: string; kind?: FilterKind; folder?: string; from?: string; to?: string }) =>
   (text !== undefined || kind !== undefined || folder !== undefined || from !== undefined || to !== undefined) &&
-  (from === undefined || to === undefined || Date.parse(from) <= Date.parse(to)))
+  (from === undefined || to === undefined || filterTime(from) <= filterTime(to, true)))
 export const FilesFilter = Schema.Struct(FilterFields).check(filterChecks)
 export type FilesFilter = typeof FilesFilter.Type
 export const FilesFilterOperation = Schema.Struct({ type: Schema.Literal("files_filter"), ...FilterFields }).check(filterChecks)
