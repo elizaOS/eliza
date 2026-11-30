@@ -1,0 +1,72 @@
+// spec/cloud/services/maps.md, "Every tile a process serves shares one provider tile session, started beside the hold and renewed only near its expiry or when it is refused"
+import { assert, describe, it } from "@effect/vitest"
+import { FetchHttpClient } from "effect/http"
+import { Deployment, deploymentLayer, parseProfile } from "@elizaos/cloud"
+import { mapsProvider } from "../src/providers/maps.vibe"
+import { startFakeServer } from "./support/fakes.ts"
+import { secrets, testProfile } from "./support/profile.ts"
+
+describe("Google Maps tile session validation and RFC 9110 tile Content-Type parsing", () => {
+  it.live("refuses malformed tile session expiry/token and parses tile Content-Type and imageFormat case-insensitively", () => scoped(effect {
+    let mode: "bad-expiry" | "empty-session" | "valid-jpeg" = "bad-expiry"
+    let tileHeader: string | undefined = "Image/WebP; charset=binary"
+    const fakes = try acquireRelease(promise(() => startFakeServer()), (server) => promise(() => server.close()))
+    try sync(() => {
+      fakes.mount("/maps/", (req) => {
+        if (req.path === "/tile.googleapis.com/v1/createSession") {
+          if (mode === "bad-expiry") {
+            return { status: 200, body: { session: "sess-bad", expiry: "not-a-number", imageFormat: "png" } }
+          }
+          if (mode === "empty-session") {
+            return { status: 200, body: { session: "   ", expiry: String(Math.floor(Date.now() / 1000) + 3600), imageFormat: "png" } }
+          }
+          return { status: 200, body: { session: "sess-good", expiry: String(Math.floor(Date.now() / 1000) + 3600), imageFormat: "JPEG" } }
+        }
+        if (req.path.startsWith("/tile.googleapis.com/v1/2dtiles/")) {
+          return {
+            status: 200,
+            ...(tileHeader === undefined ? {} : { headers: { "content-type": tileHeader } }),
+            body: "tile-bytes",
+          }
+        }
+        return undefined
+      })
+    })
+    const profile = try parseProfile(try Effect.try(() => testProfile(fakes.url)))
+    const layer = Layer.mergeAll(deploymentLayer(profile, "staging"), FetchHttpClient.layer).pipe(
+      Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ ...secrets }))),
+    )
+
+    provide layer {
+      const provider = mapsProvider((try Deployment).settings.maps)
+      assert.isDefined(provider?.tile)
+      const tile = provider!.tile!
+
+      const badExpiry = try tile({ z: 1, x: 0, y: 0 })
+      mode = "empty-session"
+      const emptySession = try tile({ z: 1, x: 0, y: 1 })
+      mode = "valid-jpeg"
+      tileHeader = "Image/WebP; charset=binary"
+      const mixedCaseTile = try tile({ z: 1, x: 1, y: 0 })
+      tileHeader = undefined
+      const fallbackFormatTile = try tile({ z: 1, x: 1, y: 1 })
+
+      assert.strictEqual(badExpiry.kind, "refused", `expected refused for non-numeric expiry, got ${badExpiry.kind}`)
+      if (badExpiry.kind === "refused") {
+        assert.strictEqual(badExpiry.code, "ProviderInvalidResponse")
+      }
+      assert.strictEqual(emptySession.kind, "refused", `expected refused for blank session token, got ${emptySession.kind}`)
+      if (emptySession.kind === "refused") {
+        assert.strictEqual(emptySession.code, "ProviderInvalidResponse")
+      }
+      assert.strictEqual(mixedCaseTile.kind, "answered")
+      if (mixedCaseTile.kind === "answered") {
+        assert.strictEqual(mixedCaseTile.value.contentType, "image/webp")
+      }
+      assert.strictEqual(fallbackFormatTile.kind, "answered")
+      if (fallbackFormatTile.kind === "answered") {
+        assert.strictEqual(fallbackFormatTile.value.contentType, "image/jpeg")
+      }
+    }
+  }))
+})
