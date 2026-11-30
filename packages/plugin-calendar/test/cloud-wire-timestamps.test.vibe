@@ -29,11 +29,11 @@ const feedOf = (eventPatch: Record<string, unknown>, syncedAt = "2026-11-23T12:0
 it.effect('parseManagedGoogleCalendarFeed rejects impossible calendar days and non-ISO timestamps while accepting valid ISO dates and instants (spec/calendar/managedFeed.md, "The resident accepts only a whole Cloud answer for the exact selected calendar")', effect () => {
   for (const [startAt, endAt, isAllDay] of [
     ["2026-11-23T17:00:00Z", "2026-11-23T17:30:00+00:00", false],
-    ["2024-02-29T23:00:00.123456-07:00", "2024-02-29T24:00:00-07:00", false],
+    ["2024-02-29t23:00:00.123456789012-0700", "2024-02-29T24:00:00-07:00", false],
     ["2024-02-29", "2024-03-01", true],
   ] as const) {
     const parsed = try parseManagedGoogleCalendarFeed(feedOf({ startAt, endAt, isAllDay }), "work")
-    assert.strictEqual(parsed.events.length, 1, `${startAt}..${endAt}`)
+    assert.deepStrictEqual(parsed.events.map(event => [event.startAt, event.endAt, event.isAllDay]), [[startAt, endAt, isAllDay]])
   }
 
   for (const invalid of [
@@ -43,6 +43,7 @@ it.effect('parseManagedGoogleCalendarFeed rejects impossible calendar days and n
     "2026-04-31T10:00:00+02:00",
     "2026-02-30",
     "2026-02-29",
+    "2026-03-01T24:00:00.0000000001Z",
     "March 2026",
     "2026",
   ]) {
