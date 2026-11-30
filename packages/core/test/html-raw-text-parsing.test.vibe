@@ -1,0 +1,29 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { stripHtmlRawTextElements } from "../src/utils/html-raw-text.vibe"
+
+it('stripHtmlRawTextElements preserves visible HTML after stray quotes inside opening or closing raw-text tags (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(
+    stripHtmlRawTextElements('<script>const x = 1;</script "><p>Visible article body</p>'),
+    " <p>Visible article body</p>",
+  )
+  assert.strictEqual(
+    stripHtmlRawTextElements("<script data-note=o'reilly>const y = 2;</script><p>Second paragraph</p>"),
+    " <p>Second paragraph</p>",
+  )
+  assert.strictEqual(
+    stripHtmlRawTextElements("<style title=user's>body{color:red}</style><p>Styled content</p>"),
+    " <p>Styled content</p>",
+  )
+})
+
+it('stripHtmlRawTextElements exits script escaped state on HTML5 <!--> comments and still honors real quoted attributes (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(
+    stripHtmlRawTextElements("<script><!--><script>var a = 1;</script><p>After comment</p>"),
+    " <p>After comment</p>",
+  )
+  assert.strictEqual(
+    stripHtmlRawTextElements('<script data-expr="a > b">alert(1)</script><p>Quoted gt intact</p>'),
+    " <p>Quoted gt intact</p>",
+  )
+})
