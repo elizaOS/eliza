@@ -95,6 +95,23 @@ function source(binding: GoogleCalendarBinding, account: GoogleCalendarAccount, 
     providerCalendarId: calendar.calendarId, timeZone: calendar.timeZone, primary: calendar.primary, source: "google", readOnly: true }
 }
 
+const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/
+
+function parseIsoInstant(raw: string): number | undefined {
+  const m = ISO_INSTANT.exec(raw)
+  if (m === null) return undefined
+  const year = Number(m[1]), month = Number(m[2]), day = Number(m[3])
+  const hour = Number(m[4]), minute = Number(m[5]), second = Number(m[6])
+  if (month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) return undefined
+  const zone = m[7]
+  if (zone !== "Z" && (Number(zone.slice(1, 3)) > 23 || Number(zone.slice(4, 6)) > 59)) return undefined
+  const probeYear = 2000 + (year % 400)
+  const probe = new Date(Date.UTC(probeYear, month - 1, day))
+  if (probe.getUTCFullYear() !== probeYear || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return undefined
+  const ms = Date.parse(raw)
+  return Number.isFinite(ms) ? ms : undefined
+}
+
 effect function civilMidnight(instant: number, timeZone: string): number!GoogleCalendarInvalidResponse {
   const parts = try Effect.try({
     try: () => new Intl.DateTimeFormat("en-US", { timeZone, calendar: "gregory", numberingSystem: "latn", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(instant),
@@ -105,9 +122,11 @@ effect function civilMidnight(instant: number, timeZone: string): number!GoogleC
 }
 
 export effect function googleCalendarReadEvent(event: GoogleCalendarEvent, calendar: GoogleCalendarSource): GoogleCalendarReadEvent!GoogleCalendarInvalidResponse {
-  let begin = Date.parse(event.startAt)
-  let end = Date.parse(event.endAt)
-  if (!Number.isFinite(begin) || !Number.isFinite(end) || end <= begin) throw new GoogleCalendarInvalidResponse()
+  const parsedBegin = parseIsoInstant(event.startAt)
+  const parsedEnd = parseIsoInstant(event.endAt)
+  if (parsedBegin === undefined || parsedEnd === undefined || parsedEnd <= parsedBegin) throw new GoogleCalendarInvalidResponse()
+  let begin = parsedBegin
+  let end = parsedEnd
   const timeZone = event.timezone ?? calendar.timeZone
   if (event.isAllDay) {
     if (timeZone === null) throw new GoogleCalendarInvalidResponse()
@@ -228,9 +247,9 @@ export class GoogleCalendarReader {
     const { binding, key, current } = ticket
     const chosen = this.#selected !== null && this.#selectionOwner === key ? this.#offered.get(this.#selected) : undefined
     if (chosen === undefined) return { status: "selection-required", message: "Choose a Google calendar to show its events." }
-    const start = Date.parse(range.timeMin)
-    const end = Date.parse(range.timeMax)
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) throw new GoogleCalendarInvalidRange()
+    const start = parseIsoInstant(range.timeMin)
+    const end = parseIsoInstant(range.timeMax)
+    if (start === undefined || end === undefined || end <= start) throw new GoogleCalendarInvalidRange()
     try Effect.try({ try: () => new Intl.DateTimeFormat("en", { timeZone: range.timeZone }), catch: () => new GoogleCalendarInvalidRange() })
     const window = { ...range }
     const listed = (current: () => boolean) => effect {
@@ -259,7 +278,7 @@ export class GoogleCalendarReader {
         this.invalidate()
         return permissionRequired() as GoogleCalendarRead
       }
-      if (feed.calendarId !== chosen.calendarId || !Number.isFinite(Date.parse(feed.syncedAt))) throw new GoogleCalendarInvalidResponse()
+      if (feed.calendarId !== chosen.calendarId || parseIsoInstant(feed.syncedAt) === undefined) throw new GoogleCalendarInvalidResponse()
       const calendar = source(binding, latest, after)
       const seen = new Set<string>()
       const events: GoogleCalendarReadEvent[] = []

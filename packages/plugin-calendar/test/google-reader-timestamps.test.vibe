@@ -1,0 +1,140 @@
+// spec/calendar/managedFeed.md, "The resident accepts only a whole Cloud answer for the exact selected calendar"
+import { assert, it } from "@effect/vitest"
+import {
+  GOOGLE_CALENDAR_READ_CAPABILITY,
+  GoogleCalendarReader,
+  googleCalendarReadEvent,
+  type GoogleCalendarBinding,
+  type GoogleCalendarClient,
+  type GoogleCalendarEvent,
+  type GoogleCalendarFeed,
+  type GoogleCalendarSource,
+  type GoogleCalendarSummary,
+} from "@elizaos/plugin-calendar-client"
+
+const BINDING: GoogleCalendarBinding = {
+  environment: "production",
+  userId: "user-1",
+  organizationId: "org-1",
+  credentialId: "cred-1",
+  sessionId: "sess-1",
+  connectionId: "conn-1",
+}
+
+const CALENDAR_SUMMARY: GoogleCalendarSummary = {
+  calendarId: "primary",
+  summary: "Primary",
+  description: null,
+  primary: true,
+  accessRole: "owner",
+  backgroundColor: null,
+  foregroundColor: null,
+  timeZone: "UTC",
+  selected: true,
+}
+
+const SOURCE: GoogleCalendarSource = {
+  id: "google:conn-1:primary",
+  name: "Primary",
+  account: "owner@example.com",
+  connectionId: "conn-1",
+  providerCalendarId: "primary",
+  timeZone: "UTC",
+  primary: true,
+  source: "google",
+  readOnly: true,
+}
+
+function makeEvent(startAt: string, endAt: string): GoogleCalendarEvent {
+  return {
+    externalId: "evt-1",
+    calendarId: "primary",
+    title: "Standup",
+    description: "",
+    location: "",
+    status: "confirmed",
+    startAt,
+    endAt,
+    isAllDay: false,
+    timezone: "UTC",
+    htmlLink: null,
+    conferenceLink: null,
+    organizer: null,
+    metadata: {},
+    attendees: [],
+  }
+}
+
+function makeReader(feed: GoogleCalendarFeed): GoogleCalendarReader {
+  const client: GoogleCalendarClient = {
+    gmailAccounts: () => Promise.resolve([{
+      connectionId: "conn-1",
+      connected: true,
+      grantedCapabilities: [GOOGLE_CALENDAR_READ_CAPABILITY],
+      label: "owner@example.com",
+    }]),
+    googleCalendars: () => Promise.resolve([CALENDAR_SUMMARY]),
+    googleCalendarFeed: () => Promise.resolve(feed),
+  }
+  return new GoogleCalendarReader(client, () => BINDING, () => "unavailable")
+}
+
+it.effect("GoogleCalendarReader.read rejects impossible calendar dates and non-ISO strings in range bounds", effect () => {
+  const reader = makeReader({
+    calendarId: "primary",
+    syncedAt: "2026-03-01T00:00:00Z",
+    events: [],
+  })
+  const listed = try reader.listSources()
+  assert.strictEqual(listed.status, "ready")
+  if (listed.status === "ready") {
+    try reader.selectSource(listed.calendars[0].id)
+  }
+
+  for (const [timeMin, timeMax] of [
+    ["2026-02-30T00:00:00Z", "2026-03-05T00:00:00Z"],
+    ["2026-02-29T00:00:00Z", "2026-03-05T00:00:00Z"],
+    ["2026-03-01T00:00:00Z", "2026-04-31T00:00:00Z"],
+    ["2026-03-01T25:00:00Z", "2026-03-05T00:00:00Z"],
+    ["foo 2026", "2026-03-05T00:00:00Z"],
+  ] as const) {
+    const exit = try Effect.exit(reader.read({ timeMin, timeMax, timeZone: "UTC" }))
+    assert.strictEqual(exit._tag, "Failure", `expected GoogleCalendarInvalidRange for ${timeMin}..${timeMax}`)
+  }
+})
+
+it.effect("googleCalendarReadEvent and GoogleCalendarReader.read reject impossible calendar dates in provider timestamps", effect () => {
+  for (const [startAt, endAt] of [
+    ["2026-02-30T10:00:00Z", "2026-03-02T11:00:00Z"],
+    ["2100-02-29T10:00:00Z", "2100-03-02T11:00:00Z"],
+    ["2026-03-01T10:60:00Z", "2026-03-01T12:00:00Z"],
+    ["foo 2026", "2026-03-01T12:00:00Z"],
+  ] as const) {
+    const exit = try Effect.exit(googleCalendarReadEvent(makeEvent(startAt, endAt), SOURCE))
+    assert.strictEqual(exit._tag, "Failure", `expected GoogleCalendarInvalidResponse for ${startAt}..${endAt}`)
+  }
+
+  const badSyncedReader = makeReader({
+    calendarId: "primary",
+    syncedAt: "2026-02-30T00:00:00Z",
+    events: [],
+  })
+  const listed = try badSyncedReader.listSources()
+  assert.strictEqual(listed.status, "ready")
+  if (listed.status === "ready") {
+    try badSyncedReader.selectSource(listed.calendars[0].id)
+  }
+  const result = try badSyncedReader.read({
+    timeMin: "2026-03-01T00:00:00Z",
+    timeMax: "2026-03-02T00:00:00Z",
+    timeZone: "UTC",
+  })
+  assert.strictEqual(result.status, "unavailable")
+
+  const leapEvent = try googleCalendarReadEvent(
+    makeEvent("2028-02-29T10:00:00+02:00", "2028-02-29T11:00:00+02:00"),
+    SOURCE,
+  )
+  assert.strictEqual(leapEvent.begin, Date.UTC(2028, 1, 29, 8, 0, 0))
+  assert.strictEqual(leapEvent.end, Date.UTC(2028, 1, 29, 9, 0, 0))
+})
