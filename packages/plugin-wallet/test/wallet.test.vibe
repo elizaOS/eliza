@@ -23,7 +23,7 @@ module node {
   import { startAgent } from "@elizaos/agent-host"
   import { Effect, Redacted, Schema } from "effect"
   import { createHmac, randomBytes, randomUUID } from "node:crypto"
-  import { writeFile } from "node:fs/promises"
+  import { chmod, stat, writeFile } from "node:fs/promises"
   import { connect } from "node:net"
   import { join } from "node:path"
   import { Keypair } from "@solana/web3.js"
@@ -55,8 +55,25 @@ module node {
     }
   }
 
-  export function damageImportedKey(directory: string, target: { family: WalletFamilyName; address: string }) {
-    return writeFile(join(directory, "wallet", "imported", `${target.family}.${target.address}.sealed`, "payload"), "damaged wallet record")
+  function importedPath(directory: string, target?: { family: WalletFamilyName; address: string }) {
+    const imports = join(directory, "wallet", "imported")
+    return target === undefined ? imports : join(imports, `${target.family}.${target.address}.sealed`, "payload")
+  }
+
+  export function damageWalletRecord(directory: string, target?: { family: WalletFamilyName; address: string }) {
+    const payload = target === undefined ? join(directory, "wallet", "keys.sealed", "payload") : importedPath(directory, target)
+    return writeFile(payload, "damaged wallet record")
+  }
+
+  export function canDenyWalletRecordRead() {
+    return process.platform !== "win32" && process.geteuid?.() !== 0
+  }
+
+  export async function denyWalletImportRead(directory: string, target?: { family: WalletFamilyName; address: string }) {
+    const path = importedPath(directory, target)
+    const { mode } = await stat(path)
+    await chmod(path, target === undefined ? 0o400 : 0)
+    return () => chmod(path, mode & 0o777)
   }
 
   const SocketAnswer = Schema.Struct({
@@ -130,7 +147,7 @@ module node {
     return { start, call, loseReply, preview, finish, revealAt }
   }
 }
-import { damageImportedKey, importedFixtures, nativeWalletHost, rederived } from node
+import { canDenyWalletRecordRead, damageWalletRecord, denyWalletImportRead, importedFixtures, nativeWalletHost, rederived } from node
 
 effect function reveal(routes: readonly WalletRoute[], body: WalletNativeExport) {
   const endpoint = routes.find((entry) => entry.method === "POST" && entry.path === walletPaths.nativeExport)
@@ -363,15 +380,15 @@ it.live('Confirm imported accounts from native, keep them across a restart, and 
     savedBeforeApproval: { ...original, importedKeys: [] },
     cancelled: { family: first.family, address: first.address, kind: "cancelled" },
   }))
-  const uncertain: { view: WalletNativeImportPreviewed; kind: string }[] = []
+  const confirmed: { view: WalletNativeImportPreviewed; kind: string }[] = []
   for (const input of valid) {
     for (const kind of ["added", "alreadyHeld"]) {
       const staged = try promise(() => native.call(previewAt, native.preview(input)))
       const view = try Effect.try(() => Schema.decodeUnknownSync(WalletNativeImportPreviewed)(staged.value))
       const confirm = try sync(() => native.finish("commit", view))
+      confirmed.push({ view, kind })
       if (input.address === first.address) {
         try promise(() => native.loseReply(finishAt, confirm))
-        uncertain.push({ view, kind })
       } else {
         const saved = try promise(() => native.call(finishAt, confirm))
         try Effect.try(() => assert.deepStrictEqual(saved, { status: 200, noStore: true, value: { family: input.family, address: input.address, kind } }))
@@ -381,10 +398,10 @@ it.live('Confirm imported accounts from native, keep them across a restart, and 
   const earlier = try Effect.try(() => native.finish("commit", preview))
   try promise(() => agent.stop())
   const restart = try Effect.try(() => nativeWalletHost(files.directory, 2))
-  try acquireRelease(restart.start, (running) => promise(() => running.stop()))
+  const restarted = try acquireRelease(restart.start, (running) => promise(() => running.stop()))
   const current = try promise(() => restart.call(walletPaths.wallet))
   const previousLaunch = try promise(() => restart.call(finishAt, earlier))
-  try Effect.forEach(uncertain, ({ view, kind }) => effect {
+  try Effect.forEach(confirmed, ({ view, kind }) => effect {
     const staleProof = try promise(() => restart.call(finishAt, native.finish("recover", view)))
     const wrongDigest = try promise(() => restart.call(finishAt, restart.finish("recover", { ...view, keyDigest: "0".repeat(64) })))
     const lookup = try sync(() => restart.finish("recover", view))
@@ -409,7 +426,21 @@ it.live('Confirm imported accounts from native, keep them across a restart, and 
   ]))
   const healthy = addresses.find(({ address }) => address !== first.address)
   if (healthy === undefined) return try Effect.die("No second fixture key")
-  try promise(() => damageImportedKey(files.directory, first))
+  const accessChecks = try sync(canDenyWalletRecordRead)
+  const restricted = accessChecks ? (try scoped(effect {
+    try acquireRelease(promise(() => denyWalletImportRead(files.directory, first)), (restore) => promise(() => restore()))
+    const listed = try promise(() => restart.call(walletPaths.wallet))
+    const exported = try promise(() => restart.revealAt(first))
+    const challenged = try promise(() => restart.call(previewAt, restart.preview(first)))
+    const view = try Effect.try(() => Schema.decodeUnknownSync(WalletNativeImportPreviewed)(challenged.value))
+    const replaced = try promise(() => restart.call(finishAt, restart.finish("commit", view)))
+    return { listed: listed.value, exported: exported.status, replaced: replaced.status }
+  })) : undefined
+  const blockedInventory = accessChecks ? (try scoped(effect {
+    try acquireRelease(promise(() => denyWalletImportRead(files.directory)), (restore) => promise(() => restore()))
+    return (try promise(() => restart.call(walletPaths.wallet))).value
+  })) : undefined
+  try promise(() => damageWalletRecord(files.directory, first))
   const challenged = try promise(() => restart.call(previewAt, restart.preview(first)))
   const damagedPreview = try Effect.try(() => Schema.decodeUnknownSync(WalletNativeImportPreviewed)(challenged.value))
   const replacement = try promise(() => restart.call(finishAt, restart.finish("commit", damagedPreview)))
@@ -422,6 +453,28 @@ it.live('Confirm imported accounts from native, keep them across a restart, and 
     [replacement.status, replacement.noStore, partlyReadable.value, unreadable.status, unreadable.noStore, stillHeld.status, healthyAddress],
     [502, true, { ...original, importedKeys: [healthy] }, 409, true, 200, healthy.address],
   ))
+  const primary = original.accounts[0]
+  if (primary === undefined) return try Effect.die("No primary wallet account")
+  try promise(() => restarted.stop())
+  try promise(() => damageWalletRecord(files.directory))
+  const damagedHost = try Effect.try(() => nativeWalletHost(files.directory, 3))
+  try acquireRelease(damagedHost.start, (running) => promise(() => running.stop()))
+  const surviving = try promise(() => damagedHost.call(walletPaths.wallet))
+  const foreignSurviving = try promise(() => damagedHost.call(walletPaths.wallet, undefined, "foreign-token"))
+  const primaryExport = try promise(() => damagedHost.revealAt(primary))
+  const refusedPreview = try promise(() => damagedHost.call(previewAt, damagedHost.preview(first)))
+  const receipts = try Effect.forEach(confirmed.filter(({ view }) => view.address === healthy.address), ({ view }) =>
+    promise(() => damagedHost.call(finishAt, damagedHost.finish("recover", view))))
+  try Effect.try(() => assert.deepStrictEqual({
+    restricted, blockedInventory, surviving: surviving.value, foreignSurviving: foreignSurviving.status, primaryExport: primaryExport.status,
+    refusedPreview: refusedPreview.status, receipts,
+  }, {
+    restricted: restricted === undefined ? undefined : { listed: { ...original, importedKeys: [healthy] }, exported: 502, replaced: 502 },
+    blockedInventory: restricted === undefined ? undefined : original,
+    surviving: { ...original, custody: "unavailable", accounts: original.accounts.map((account) => ({ ...account, canSend: false })), importedKeys: [healthy] },
+    foreignSurviving: 401, primaryExport: 409, refusedPreview: 409,
+    receipts: ["added", "alreadyHeld"].map((kind) => ({ status: 200, noStore: true, value: { ...healthy, kind } })),
+  }))
 }, 300_000)
 
 function sent(decided: Answer<WalletDecided>, signed: string) {

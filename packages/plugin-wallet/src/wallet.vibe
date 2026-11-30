@@ -193,8 +193,9 @@ effect function walletCustody(host: WalletHost) {
 
   // spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address"
   effect function status(): WalletStatus!! {
-    const result = try statusOf(try custody.get())
-    if (result.custody !== "ready" || host.authorizeImportPreview === undefined || host.authorizeImportFinish === undefined ||
+    const state = try custody.get()
+    const result = try statusOf(state)
+    if (!walletServes(state) || !keystore.seals || host.authorizeImportPreview === undefined || host.authorizeImportFinish === undefined ||
       !(reach(host.ownerPresent) catch () => false)) return result
     const importedKeys = reach(() => keystore.imported()) catch () => undefined
     return importedKeys === undefined ? result : { ...result, importedKeys }
@@ -327,8 +328,6 @@ function walletKeyManagement({ host, custody, keystore, openedKeys, present, ser
       if (!authorized) throw new WalletRefused({ reason: denied })
       if (claim.action === "recover") {
         const state = try serving()
-        const original = try openedKeys(state)
-        original.solanaSeed.fill(0)
         const receipt = try reach(() => keystore.readImportReceipt(claim))
         const outcome = recoverNativeImport(state, authorized, claim, receipt)
         if (outcome === "ImportUnknown") {
