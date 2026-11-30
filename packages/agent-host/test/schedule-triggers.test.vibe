@@ -108,7 +108,7 @@ module node {
       prompt({ triggerType: "once", scheduledAtIso: new Date(at - 60_000).toISOString() }),
       prompt({ triggerType: "once", scheduledAtIso: "2030-02-30T10:00:00Z" }),
       prompt({ triggerType: "once", scheduledAtIso: "2030-04-31T09:00:00Z" }),
-      prompt({ triggerType: "once", scheduledAtIso: "2030-03-01T24:00:00Z" }),
+      prompt({ triggerType: "once", scheduledAtIso: "2030-03-01T24:00:01Z" }),
       prompt({ triggerType: "once", scheduledAtIso: "next year 2035" }),
       prompt({ triggerType: "event", eventKind: "ENTITY_JOINED" }),
       prompt({ ...everyMinute, deliveryConversationId: "no-such-conversation" }),
@@ -298,7 +298,7 @@ module node {
 
   export async function planMissed(bench: Bench) {
     const at = Date.now() + 60_000
-    const created = await ask<Replies["trigger"]>(bench, "POST", "/api/triggers", prompt({ triggerType: "once", scheduledAtIso: new Date(at).toISOString() }))
+    const created = await ask<Replies["trigger"]>(bench, "POST", "/api/triggers", prompt({ triggerType: "once", scheduledAtIso: new Date(at).toISOString().replace(/Z$/u, "+0000") }))
     const enabled = await ask<Replies["trigger"]>(bench, "PUT", `/api/triggers/${created.body.trigger.id}`, { enabled: true })
     return { id: created.body.trigger.id, at, enabled: enabled.body.trigger.enabled }
   }

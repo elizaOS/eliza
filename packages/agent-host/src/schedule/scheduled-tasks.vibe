@@ -85,23 +85,13 @@ function view(row: StoredTask): ScheduledTaskView {
   }
 }
 
-const isoOffsetInstant = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|([+-])(\d{2}):(\d{2}))$/
+const isoOffsetInstant = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/iu
 
 export function parseScheduleInstant(value: string): number | undefined {
-  const match = isoOffsetInstant.exec(value)
-  if (match === null) return undefined
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  const hour = Number(match[4])
-  const minute = Number(match[5])
-  const second = match[6] === undefined ? 0 : Number(match[6])
-  const offsetHour = match[8] === undefined ? 0 : Number(match[8])
-  const offsetMinute = match[9] === undefined ? 0 : Number(match[9])
-  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59 || offsetHour > 23 || offsetMinute > 59) return undefined
-  const calendar = new Date(0)
-  calendar.setUTCFullYear(year, month - 1, day)
-  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) return undefined
+  const writtenDay = isoOffsetInstant.exec(value)?.[1]
+  if (writtenDay === undefined) return undefined
+  const midnight = Date.parse(`${writtenDay}T00:00Z`)
+  if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== writtenDay) return undefined
   const instant = Date.parse(value)
   return Number.isSafeInteger(instant) ? instant : undefined
 }
