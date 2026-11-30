@@ -67,10 +67,10 @@ module node {
     result: Schema.Struct({ status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String), body: Schema.String }),
   })
 
-  export function nativeWalletHost(directory: string, epoch: number, environment: Readonly<Record<string, string>>) {
+  export function nativeWalletHost(directory: string, epoch: number, environment: Readonly<Record<string, string>>, userId = "wallet-owner") {
     const nativeKey = randomBytes(32)
     const token = randomUUID()
-    const account = { userId: "wallet-owner", organizationId: "wallet-device" }
+    const account = { userId, organizationId: "wallet-device" }
     const path = join(directory, "agent.sock")
     const start = startAgent({
       launch: {
@@ -414,7 +414,7 @@ it.live('Confirm imported accounts from native, keep them across a restart, reco
   const earlier = try Effect.try(() => native.finish("commit", preview))
   try promise(() => agent.stop())
   const restart = try Effect.try(() => nativeWalletHost(files.directory, 2, environment))
-  try acquireRelease(restart.start, (running) => promise(() => running.stop()))
+  const resident = try acquireRelease(restart.start, (running) => promise(() => running.stop()))
   const current = try promise(() => restart.call(walletPaths.wallet))
   const previousLaunch = try promise(() => restart.call(finishAt, earlier))
   try Effect.forEach(uncertain, ({ view, kind }) => effect {
@@ -518,6 +518,28 @@ it.live('Confirm imported accounts from native, keep them across a restart, reco
     [partlyReadable.value, unreadable.status, unreadable.noStore, stillHeld.status, healthyAddress],
     [{ ...original, importedKeys: [healthy] }, 409, true, 200, healthy.address],
   ))
+  try promise(() => resident.stop())
+  const replacement = try Effect.try(() => nativeWalletHost(files.directory, 3, environment, "replacement-wallet-owner"))
+  const replacementResident = try acquireRelease(replacement.start, (running) => promise(() => running.stop()))
+  const revoked = try promise(() => restart.call(walletPaths.activity))
+  const otherHistory = try promise(() => replacement.call(walletPaths.activity))
+  try promise(() => replacementResident.stop())
+  const restored = try Effect.try(() => nativeWalletHost(files.directory, 4, environment))
+  const restoredResident = try acquireRelease(restored.start, (running) => promise(() => running.stop()))
+  const restoredHistory = try promise(() => restored.call(walletPaths.activity))
+  try Effect.try(() => assert.deepStrictEqual({
+    agents: [replacementResident.status.agentId, restoredResident.status.agentId],
+    revoked: revoked.status,
+    replacement: [otherHistory.status, otherHistory.value],
+    restored: [restoredHistory.status, restoredHistory.value],
+    broadcasts: [evm.sent.length, solana.sent.length],
+  }, {
+    agents: [agent.status.agentId, agent.status.agentId],
+    revoked: 401,
+    replacement: [200, { operations: [] }],
+    restored: [200, { operations }],
+    broadcasts: [1, 1],
+  }))
 }, 300_000)
 
 function sent(decided: Answer<WalletDecided>, signed: string) {
