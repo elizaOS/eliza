@@ -1,0 +1,111 @@
+// spec/cloud/services/google/calendar.md, "A feed is served only for a window that ends after it starts, in a known time zone, and whole or not at all"; spec/cloud/services/google/calendar.md, "A create needs an Idempotency-Key and can carry a reviewed recurrence rule. Changes and deletions need one exact If-Match revision"
+import { assert, it } from "@effect/vitest"
+import { scopeFor, type Owner } from "../src/services/google/grant-access.vibe"
+import { check, testCloud } from "./support/cloud.vibe"
+import { googleFakeState, mountGoogleToken, seedGrant } from "./support/fakes/google.ts"
+import { mountGoogleCalendar, seedCalendar, seedEvent } from "./support/fakes/google-calendar.ts"
+import { linkedGrant } from "./support/google-mail.vibe"
+import { signedIn } from "./support/identity-fixture.ts"
+
+const basePath = "/api/v1/eliza/google/calendar"
+
+it.live('Refuse impossible Google Calendar dates while preserving valid offsets, end-of-day times and recurrence stamps (spec/cloud/services/google/calendar.md, "A feed is served only for a window that ends after it starts, in a known time zone, and whole or not at all"; spec/cloud/services/google/calendar.md, "A create needs an Idempotency-Key and can carry a reviewed recurrence rule. Changes and deletions need one exact If-Match revision")', () => scoped(effect {
+  const fake = try Effect.try(() => googleFakeState())
+  const cloud = try testCloud({
+    mount: (fakes) => {
+      fakes.mount("/google/", mountGoogleToken(fake))
+      fakes.mount("/google/", mountGoogleCalendar(fake))
+    },
+  })
+  const signed = try signedIn(cloud, "cal-dates@example.com")
+  const owner: Owner = { organizationId: signed.organizationId, userId: signed.user.id }
+  const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.calendar.write")]
+  const refresh = try Effect.try(() => seedGrant(fake, { subject: "subject-cal-dates", email: "cal-dates@example.com", scopes }))
+  const now = try Clock.currentTimeMillis
+  try cloud.inside(linkedGrant(cloud, owner, "cal-dates", refresh, scopes, now - 1_000))
+  try Effect.try(() => {
+    seedCalendar(fake, { id: "own@example.com", summary: "Own", accessRole: "owner", primary: true, timeZone: "UTC" })
+    seedEvent(fake, "own@example.com", "good-leap", {
+      summary: "Leap day", start: { date: "2024-02-29" }, end: { date: "2024-03-01" },
+    })
+    seedEvent(fake, "own@example.com", "bogus-day", {
+      summary: "Bogus", start: { date: "2026-02-30" }, end: { date: "2026-03-02" },
+    })
+  })
+  const auth = { authorization: `Bearer ${signed.accessToken}` }
+  const create = (key: string, body: unknown) => cloud.call(`${basePath}/events`, {
+    method: "POST", headers: { ...auth, "idempotency-key": key }, json: body,
+  })
+
+  const badFeed = try cloud.call(`${basePath}/feed?timeMin=2026-02-30T00:00:00Z&timeMax=2026-03-05T00:00:00Z&timeZone=UTC`, { headers: auth })
+  const badTimed = try create("bad-timed-0001", {
+    title: "Bad timed", startAt: "2026-02-30T09:00:00Z", endAt: "2026-03-03T10:00:00Z",
+  })
+  const badAllDay = try create("bad-allday-0001", {
+    title: "Bad day", allDay: true, startAt: "2026-02-29", endAt: "2026-03-02",
+  })
+  const badUntil = try create("bad-until-0001", {
+    title: "Bad until", allDay: true, startAt: "2026-02-28", endAt: "2026-03-01",
+    recurrence: ["RRULE:FREQ=DAILY;UNTIL=20260230"],
+  })
+  const badExdate = try create("bad-exdate-0001", {
+    title: "Bad exdate", allDay: true, startAt: "2026-02-28", endAt: "2026-03-01",
+    recurrence: ["RRULE:FREQ=DAILY", "EXDATE;VALUE=DATE:20260431"],
+  })
+  const badMidnight = try create("bad-midnight-0001", {
+    title: "Nonzero subsecond at midnight", startAt: "2024-02-29T23:30:00+05:45", endAt: "2024-02-29T24:00:00.000000001+05:45",
+  })
+  const badWritesAtGoogle = fake.calls.filter(({ method, path }) => method === "POST" && path.endsWith("/events")).length
+  const goodLeap = try create("good-leap-0001", {
+    title: "Leap sync", startAt: "2024-02-29T09:00:00+01:00", endAt: "2024-02-29T09:30:00+01:00",
+    timeZone: "Europe/Berlin", recurrence: ["RRULE:FREQ=DAILY;UNTIL=20240229T235959Z"],
+  })
+  const leapSecondRule = "RRULE:FREQ=DAILY;UNTIL=19970630T235960Z"
+  const leapSecond = try create("leap-second-0001", {
+    title: "Historical recurrence", startAt: "1997-06-30T09:00:00Z", endAt: "1997-06-30T09:30:00Z",
+    timeZone: "UTC", recurrence: [leapSecondRule],
+  })
+  const late = { startAt: "2024-02-29T23:30:00.123456789+05:45", endAt: "2024-02-29T24:00:00.000000000+05:45" }
+  const midnight = try create("good-midnight-0001", { title: "Midnight", ...late })
+  const readTimes = Schema.Struct({ event: Schema.Struct({ startAt: Schema.String, endAt: Schema.String }) })
+  const midnightEvent = (try Schema.decodeUnknownEffect(readTimes)(midnight.body)).event
+  const eventRecurrence = Schema.Struct({ event: Schema.optionalKey(Schema.Struct({ recurrence: Schema.Array(Schema.String) })) })
+  const echoedRule = (try Schema.decodeUnknownEffect(eventRecurrence)(leapSecond.body)).event?.recurrence
+  const feedWindow = new URLSearchParams({ timeMin: "2024-02-28T24:00:00.000-08:00", timeMax: "2026-03-05T00:00:00Z", timeZone: "UTC" })
+  const goodFeed = try cloud.call(`${basePath}/feed?${feedWindow}`, { headers: auth })
+  const feed = Schema.Struct({ events: Schema.Array(Schema.Struct({ externalId: Schema.String })) })
+  const feedIds = (try Schema.decodeUnknownEffect(feed)(goodFeed.body)).events.map((event) => event.externalId)
+
+  try check(() => assert.deepStrictEqual(
+    {
+      badFeed: badFeed.status,
+      badTimed: badTimed.status,
+      badAllDay: badAllDay.status,
+      badUntil: badUntil.status,
+      badExdate: badExdate.status,
+      badMidnight: badMidnight.status,
+      badWritesAtGoogle,
+      goodLeap: goodLeap.status,
+      leapSecond: [leapSecond.status, echoedRule],
+      midnight: [midnight.status, midnightEvent],
+      goodFeedStatus: goodFeed.status,
+      hasGoodLeapSeed: feedIds.includes("good-leap"),
+      hasBogusSeed: feedIds.includes("bogus-day"),
+    },
+    {
+      badFeed: 400,
+      badTimed: 400,
+      badAllDay: 400,
+      badUntil: 400,
+      badExdate: 400,
+      badMidnight: 400,
+      badWritesAtGoogle: 0,
+      goodLeap: 201,
+      leapSecond: [201, [leapSecondRule]],
+      midnight: [201, late],
+      goodFeedStatus: 200,
+      hasGoodLeapSeed: true,
+      hasBogusSeed: false,
+    },
+  ))
+}))

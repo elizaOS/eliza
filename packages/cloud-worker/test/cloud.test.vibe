@@ -5078,6 +5078,9 @@ module node {
       let revokeListing: "grant" | "session" | undefined
       let providerRequestsValid = true
       const providerCalls: string[] = []
+      const calendarWindows: Array<{ timeMin: string | null; timeMax: string | null }> = []
+      const midnight = "2026-11-30T24:00:00.000Z"
+      const throughMilliseconds = "2026-12-03T00:00:00.123Z"
       const suppliedPage = "opaque+/?=%#&".padEnd(4096, "x")
       let searchReply: { historyId: string | null; messages: string[]; nextPageToken?: string } | undefined
       const searchCalls: unknown[][] = []
@@ -5102,8 +5105,18 @@ module node {
           return Response.json({ access_token: "fixture-access", scope: "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.events.readonly" })
         providerRequestsValid &&= request.headers.get("authorization") === "Bearer fixture-access"
         if (url.origin === "https://www.googleapis.com" && url.pathname === "/calendar/v3/calendars/primary/events") {
-          return Response.json({ timeZone: "UTC", items: [{ id: "fixture-appointment", summary: "Library visit",
-            start: { dateTime: "2026-12-01T12:00:00Z" }, end: { dateTime: "2026-12-01T13:00:00Z" } }] })
+          const timeMin = url.searchParams.get("timeMin")
+          calendarWindows.push({ timeMin, timeMax: url.searchParams.get("timeMax") })
+          const items = timeMin === midnight ? [
+            { id: "millisecond", start: { dateTime: "2026-12-01T12:00:00.123Z" }, end: { dateTime: "2026-12-01T13:00:00.123Z" } },
+            { id: "end-of-day", start: { dateTime: "2026-12-01T24:00:00.000Z" }, end: { dateTime: "2026-12-02T01:00:00Z" } },
+            { id: "all-day", start: { date: "2026-12-01" }, end: { date: "2026-12-02" } },
+            { id: "invalid-timed", start: { dateTime: "2026-11-31T12:00:00Z" }, end: { dateTime: "2026-12-01T13:00:00Z" } },
+            { id: "invalid-all-day", start: { date: "2026-11-31" }, end: { date: "2026-12-02" } },
+            { id: "too-precise", start: { dateTime: "2026-12-01T12:00:00.1234Z" }, end: { dateTime: "2026-12-01T13:00:00Z" } },
+          ] : [{ id: "fixture-appointment", summary: "Library visit",
+            start: { dateTime: "2026-12-01T12:00:00Z" }, end: { dateTime: "2026-12-01T13:00:00Z" } }]
+          return Response.json({ timeZone: "UTC", items })
         }
         if (searchReply && url.origin === "https://gmail.googleapis.com") {
           if (url.pathname === "/gmail/v1/users/me/profile") {
@@ -5509,7 +5522,8 @@ module node {
         worker.fetch(new Request(api + "/api/v1/eliza/google/" + path, { headers }), env)
       const tabletHeaders = bearerHeaders(pair.access)
       const mailPath = "gmail/read?" + query
-      const calendarPath = "calendar/feed?timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-02T00:00:00Z&grantId=" + grant
+      const calendarFeedPath = (timeMin: string, timeMax: string) => "calendar/feed?" + new URLSearchParams({ timeMin, timeMax, grantId: grant })
+      const calendarPath = calendarFeedPath("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z")
       const tabletMessage = await readTablet(mailPath, tabletHeaders)
       const mailBodyOf = Schema.decodeUnknownSync(Schema.Struct({ accountId: Schema.String, bodyText: Schema.String }))
       const messageBody = mailBodyOf(await tabletMessage.json())
@@ -5521,6 +5535,17 @@ module node {
       const mounted = (path: string, headers: Record<string, string>) => grace.fetch(new Request(api + "/api/v1/eliza/google/" + path, { headers }), env)
       const mountedMail = await mounted(mailPath, tabletHeaders)
       const mountedCalendar = await mounted(calendarPath, tabletHeaders)
+      const timestampCallsStart = calendarWindows.length
+      const invalidWindows = [
+        await readTablet(calendarFeedPath("2026-11-31T00:00:00Z", throughMilliseconds), tabletHeaders),
+        await mounted(calendarFeedPath("2026-10-01T00:00:00Z", "2026-11-31T00:00:00Z"), tabletHeaders),
+        await mounted(calendarFeedPath(midnight, "2026-12-03T00:00:00.1234Z"), tabletHeaders),
+      ]
+      const timestampCallsBeforeValid = calendarWindows.length - timestampCallsStart
+      const timestampCalendar = await mounted(calendarFeedPath(midnight, throughMilliseconds), tabletHeaders)
+      const timestampEvents = Schema.decodeUnknownSync(Schema.Struct({ events: Schema.Array(Schema.Struct({
+        externalId: Schema.String, startAt: Schema.String, endAt: Schema.String, isAllDay: Schema.Boolean,
+      })) }))(await timestampCalendar.json()).events
       const mountedDeviceRefusal = await mounted(mailPath, { ...webHeaders, ...bearerHeaders(tablet.token) })
       const limitKey = "device-key|" + createHash("sha256").update(pair.access).digest("hex")
       await fixture.db.query(`UPDATE rate_windows SET state = jsonb_set(jsonb_set(state, '{count}', '119'), '{end}', to_jsonb($2::bigint)),
@@ -5570,6 +5595,10 @@ module node {
           replacement.credentialId === repeatedReplacement.credentialId, confirmedReplacement.status],
         mail: [tabletMessage.status, messageBody.accountId === owner.account.id, messageBody.bodyText],
         calendar: [tabletCalendar.status, calendarBody.accountId === owner.account.id, calendarBody.events],
+        calendarTimestamps: {
+          invalidStatuses: invalidWindows.map((answer) => answer.status), rejectedCalendarCalls: timestampCallsBeforeValid,
+          providerWindows: calendarWindows.slice(timestampCallsStart), status: timestampCalendar.status, events: timestampEvents,
+        },
         refused: [deviceAndCookie.status, forbiddenWrite.status, closedLease.status, ...afterSignOut.map((answer) => answer.status)],
       }
       revokeListing = "session"
@@ -5694,6 +5723,15 @@ it.live('Read complete mail text, open the selected named attachment, watch for 
         renewal: [200, 200, true, true, 204],
         mail: [200, true, "hello"],
         calendar: [200, true, [{ externalId: "fixture-appointment", title: "Library visit" }]],
+        calendarTimestamps: {
+          invalidStatuses: [400, 400, 400], rejectedCalendarCalls: 0,
+          providerWindows: [{ timeMin: "2026-11-30T24:00:00.000Z", timeMax: "2026-12-03T00:00:00.123Z" }], status: 200,
+          events: [
+            { externalId: "millisecond", startAt: "2026-12-01T12:00:00.123Z", endAt: "2026-12-01T13:00:00.123Z", isAllDay: false },
+            { externalId: "end-of-day", startAt: "2026-12-01T24:00:00.000Z", endAt: "2026-12-02T01:00:00Z", isAllDay: false },
+            { externalId: "all-day", startAt: "2026-12-01", endAt: "2026-12-02", isAllDay: true },
+          ],
+        },
         refused: [403, 403, 204, 401, 401],
       },
       text: ["mail-whole", true, true, "Preview only",

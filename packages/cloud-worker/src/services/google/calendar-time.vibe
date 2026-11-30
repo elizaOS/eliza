@@ -1,0 +1,19 @@
+// spec/cloud/services/google/calendar.md, "Story: Read my calendar for a window"; spec/cloud/index.md, "Story: Connect Google mail and calendar"
+const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/
+const isoDateTime = /^(\d{4})-(\d{2})-(\d{2})T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.(\d{1,9}))?|24:00:00(?:\.(0{1,9}))?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
+
+export function validCalendarDay(yearText: string | undefined, monthText: string | undefined, dayText: string | undefined): boolean {
+  const yearInGregorianCycle = 2000 + Number(yearText) % 400
+  const month = Number(monthText) - 1
+  const day = Number(dayText)
+  const writtenDay = new Date(Date.UTC(yearInGregorianCycle, month, day))
+  return writtenDay.getUTCMonth() === month && writtenDay.getUTCDate() === day
+}
+
+export function parseCalendarTime(value: string, allDay: boolean, fractionLimit: 3 | 9 = 9): number | null {
+  const fields = (allDay ? isoDate : isoDateTime).exec(value)
+  if (fields === null || (fields[4] ?? fields[5] ?? "").length > fractionLimit ||
+      !validCalendarDay(fields[1], fields[2], fields[3])) return null
+  const instant = Date.parse(value)
+  return Number.isFinite(instant) ? instant : null
+}
