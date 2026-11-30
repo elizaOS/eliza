@@ -55,7 +55,7 @@ it('changeCalendar rejects impossible Gregorian dates and out-of-range clocks be
     { title: "Bad Apr 31", location: "", allDay: true, startAt: "2026-04-31", endAt: "2026-05-02" },
     { title: "Bad Timed Feb 30", location: "", allDay: false, startAt: "2026-02-30T10:00:00.000Z", endAt: "2026-03-03T11:00:00.000Z" },
     { title: "Bad Timed Apr 31", location: "", allDay: false, startAt: "2026-04-31T00:00:00.000Z", endAt: "2026-05-02T00:00:00.000Z" },
-    { title: "Bad Timed Hour", location: "", allDay: false, startAt: "2026-03-01T24:00:00.000Z", endAt: "2026-03-03T00:00:00.000Z" },
+    { title: "Bad Timed Hour", location: "", allDay: false, startAt: "2026-03-01T24:00:00.001Z", endAt: "2026-03-03T00:00:00.000Z" },
   ]
 
   for (const event of invalidEvents) {

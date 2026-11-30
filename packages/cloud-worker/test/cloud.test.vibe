@@ -4844,6 +4844,13 @@ module node {
       let verifiedSubject = subject
       let revokeDuringConsent: (() => Promise<void>) | undefined
       const selectedMessage = "https://gmail.googleapis.com/gmail/v1/users/me/messages/selected-mail"
+      const calendarEvents = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+      const midnightOperation = "3fe37a4a-237f-4bbf-b69c-689a8ece1b03"
+      const midnightEvent = midnightOperation.replaceAll("-", "")
+      const calendarWrites: unknown[] = []
+      const dateTime = Schema.Struct({ dateTime: Schema.String })
+      const observedDraft = Schema.Struct({ id: Schema.String, summary: Schema.String, location: Schema.String, start: dateTime, end: dateTime })
+      let savedEvent: typeof observedDraft.Type | undefined
       const providerFetch: typeof fetch = async (input, init) => {
         const request = new Request(input, init)
         const url = new URL(request.url)
@@ -4857,6 +4864,17 @@ module node {
         }
         if (url.href === "https://gmail.googleapis.com/gmail/v1/users/me/messages/send") return Response.json({ id: "sent-from-grace" })
         const address = url.origin + url.pathname
+        if (request.method === "POST" && address === calendarEvents) {
+          const draft: unknown = await request.json()
+          calendarWrites.push(draft)
+          const parsed = Schema.decodeUnknownOption(observedDraft)(draft)
+          if (parsed._tag === "None" || parsed.value.id !== midnightEvent || parsed.value.start.dateTime.includes("T24:"))
+            return Response.json({ error: "expected an RFC 3339 calendar draft" }, { status: 400 })
+          savedEvent = parsed.value
+          return Response.json({ id: savedEvent.id })
+        }
+        if (request.method === "GET" && address === calendarEvents + "/" + midnightEvent && savedEvent)
+          return Response.json({ ...savedEvent, status: "confirmed", etag: '"calendar-revision"' })
         if (request.method === "POST" && (address === selectedMessage + "/trash" || address === selectedMessage + "/untrash")) {
           folder = address.endsWith("/untrash") ? "INBOX" : "TRASH"
           version += 1
@@ -4913,6 +4931,25 @@ module node {
       const trashId = "d00b7b70-fabd-4fb6-a93e-d65759b38ea1"
       const trash = await change("gmail/trash", { operationId: trashId, messageId: "selected-mail", version: "789" })
       const undo = await change("gmail/trash", { operationId: "bcd5b8c0-99f5-4b9d-883e-1a905f1ffd40", messageId: "selected-mail", version: "790", undoOf: trashId })
+      const midnightIntent = { operationId: midnightOperation, action: "create", event: {
+        title: "After the last train", startAt: "2026-12-01T24:00:00.000Z", endAt: "2026-12-02T01:00:00.123Z", location: "Station", allDay: false,
+      } }
+      const beforeInvalid = calls.length
+      const invalidCalendar = [
+        await change("calendar/change", { ...midnightIntent, operationId: "383e1f08-7abf-4677-9589-cbcb3193e126", event: {
+          ...midnightIntent.event, startAt: "2026-11-31", endAt: "2026-12-02", allDay: true,
+        } }),
+        await change("calendar/change", { ...midnightIntent, operationId: "4b1f126e-4602-4dc7-97aa-ab9bd088cad6", event: {
+          ...midnightIntent.event, startAt: "2026-12-01T24:00:00.001Z",
+        } }),
+      ]
+      const invalidCalendarRequests = calls.length - beforeInvalid
+      const midnight = await change("calendar/change", midnightIntent)
+      const calendarReceipt = Schema.decodeUnknownOption(Schema.Struct({ accountId: Schema.String, operationId: Schema.String,
+        itemId: Schema.String, version: Schema.String }))(await midnight.json())
+      const operations = await fixture.db.query<{ provider_id: string | null; request_hash: string }>(
+        "SELECT provider_id, request_hash FROM cloud_google_operations WHERE account_id = $1 AND kind = 'create'", [owner.account.id])
+      const intentHash = createHash("sha256").update(JSON.stringify({ accountId: owner.account.id, grantId: linked.connectionId, ...midnightIntent })).digest("hex")
       const disconnect = (headers: Record<string, string>) => grace.fetch(new Request(root + "disconnect", { method: "POST", headers }), env)
       const disconnected = await disconnect(browser)
       const disconnectedInBrowser = (await status()).connected
@@ -4986,6 +5023,12 @@ module node {
         sent: [...receipts, await receipt.json()].map((body) => Schema.decodeUnknownSync(Schema.Struct({ messageId: Schema.String }))(body).messageId),
         calls: calls.filter((line) => line.endsWith("/messages/send")).length,
         trash: [trash.status, undo.status, folder, version],
+        calendar: {
+          rejected: invalidCalendar.map((response) => response.status), invalidCalendarRequests, status: midnight.status,
+          receipt: calendarReceipt._tag === "Some" ? [calendarReceipt.value.accountId === owner.account.id, calendarReceipt.value.operationId,
+            calendarReceipt.value.itemId, calendarReceipt.value.version] : null,
+          writes: calendarWrites, operations: operations.rows.map((row) => [row.provider_id, row.request_hash === intentHash]),
+        },
         disconnected: [disconnected.status, disconnectedInBrowser],
         native: {
           signedIn: [challenge.status, signed.status, key.accountCreated, key.user.id === owner.account.id, acknowledged.status],
@@ -5580,6 +5623,13 @@ it.live(`Use Grace Google consent on the web and tablet, send once, then disconn
     linked: [true, true, "grace-owner@example.test", true, true],
     sent: ["sent-from-grace", "sent-from-grace", "sent-from-grace"], calls: 1,
     trash: [200, 200, "INBOX", 791], disconnected: [200, false],
+    calendar: {
+      rejected: [400, 400], invalidCalendarRequests: 0, status: 200,
+      receipt: [true, "3fe37a4a-237f-4bbf-b69c-689a8ece1b03", "3fe37a4a237f4bbfb69c689a8ece1b03", '"calendar-revision"'],
+      writes: [{ id: "3fe37a4a237f4bbfb69c689a8ece1b03", summary: "After the last train", location: "Station",
+        start: { dateTime: "2026-12-02T00:00:00.000Z" }, end: { dateTime: "2026-12-02T01:00:00.123Z" } }],
+      operations: [["3fe37a4a237f4bbfb69c689a8ece1b03", true]],
+    },
     native: {
       signedIn: [200, 200, false, true, 200],
       refused: [401, 400, 409, 401],

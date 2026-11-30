@@ -507,11 +507,12 @@ effect function cancelChangedReminders(db: Client, account: string, grant: strin
 }
 
 function validChangeTime(allDay: boolean, value: string): boolean {
-  const timePattern = allDay ? /^\d{4}-\d{2}-\d{2}$/ : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
-  if (!timePattern.test(value)) return false
-  const iso = allDay ? `${value}T00:00:00.000Z` : value
-  const stamp = Date.parse(iso)
-  return Number.isFinite(stamp) && new Date(stamp).toISOString() === iso
+  const timePattern = allDay ? /^(\d{4}-\d{2}-\d{2})$/ : /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+  const day = timePattern.exec(value)?.[1]
+  if (day === undefined) return false
+  const writtenDay = new Date(`${day}T00:00:00.000Z`)
+  const instant = new Date(value)
+  return Number.isFinite(writtenDay.getTime()) && writtenDay.toISOString().slice(0, 10) === day && instant.getUTCFullYear() <= 9999
 }
 
 effect function changeCalendar(request: Request, env: GoogleEnv, db: Client, account: string) {
@@ -559,8 +560,8 @@ effect function changeCalendar(request: Request, env: GoogleEnv, db: Client, acc
   if (!(try claim(db, account, action.grantId, action.operationId, action.action, hash))) throw new OperationUncertain()
   const json = draft ? {
     ...(creating ? { id: eventId } : {}), ...(repeat ? { recurrence: seriesRules } : {}), summary: draft.title, location: draft.location,
-    start: allDay ? { date: draft.startAt } : { dateTime: draft.startAt, ...(seriesZone ? { timeZone: seriesZone } : {}) },
-    end: allDay ? { date: draft.endAt } : { dateTime: draft.endAt, ...(seriesZone ? { timeZone: seriesZone } : {}) }
+    start: allDay ? { date: draft.startAt } : { dateTime: new Date(draft.startAt).toISOString(), ...(seriesZone ? { timeZone: seriesZone } : {}) },
+    end: allDay ? { date: draft.endAt } : { dateTime: new Date(draft.endAt).toISOString(), ...(seriesZone ? { timeZone: seriesZone } : {}) }
   } : undefined
   const response = http((creating ? base : item) + "?sendUpdates=none", {
     access, method: creating ? "POST" : deleting ? "DELETE" : "PATCH", version: action.version, json,
