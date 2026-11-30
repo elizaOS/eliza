@@ -198,111 +198,59 @@ module node {
     }
   }
 
-  const MAX_RETRY_AFTER_SECONDS = Math.floor(Number.MAX_SAFE_INTEGER / 1000)
   const HTTP_MONTHS: Readonly<Record<string, number>> = {
-    Jan: 1,
-    Feb: 2,
-    Mar: 3,
-    Apr: 4,
-    May: 5,
-    Jun: 6,
-    Jul: 7,
-    Aug: 8,
-    Sep: 9,
-    Oct: 10,
-    Nov: 11,
-    Dec: 12,
+    Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11,
   }
+  const HTTP_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
   const IMF_FIXDATE =
-    /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/
+    /^(?<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?<day>\d{2}) (?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<year>\d{4}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) GMT$/
   const RFC850_DATE =
-    /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/
+    /^(?<weekday>Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (?<day>\d{2})-(?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(?<year>\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) GMT$/
   const ASCTIME_DATE =
-    /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?: (\d)|(\d{2})) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/
-  const STRUCTURED_JSON_MEDIA_TYPE = /^application\/[a-z0-9!#$&^_.+-]+\+json$/
-
-  function daysInMonth(year: number, month: number): number {
-    if (month === 2) {
-      return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28
-    }
-    return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31
-  }
+    /^(?<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<day> \d|\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) (?<year>\d{4})$/
 
   function parseHttpDate(value: string, now: number): number | undefined {
-    let year: number
-    let monthName: string
-    let day: number
-    let hour: number
-    let minute: number
-    let second: number
-    const imf = IMF_FIXDATE.exec(value)
-    if (imf) {
-      day = Number(imf[1])
-      monthName = imf[2]
-      year = Number(imf[3])
-      hour = Number(imf[4])
-      minute = Number(imf[5])
-      second = Number(imf[6])
-    } else {
-      const rfc850 = RFC850_DATE.exec(value)
-      if (rfc850) {
-        day = Number(rfc850[1])
-        monthName = rfc850[2]
-        const twoDigitYear = Number(rfc850[3])
-        const currentYear = new Date(now).getUTCFullYear()
-        const candidate = Math.floor(currentYear / 100) * 100 + twoDigitYear
-        year = candidate > currentYear + 50 ? candidate - 100 : candidate
-        hour = Number(rfc850[4])
-        minute = Number(rfc850[5])
-        second = Number(rfc850[6])
-      } else {
-        const asctime = ASCTIME_DATE.exec(value)
-        if (!asctime) return undefined
-        monthName = asctime[1]
-        day = Number(asctime[2] ?? asctime[3])
-        hour = Number(asctime[4])
-        minute = Number(asctime[5])
-        second = Number(asctime[6])
-        year = Number(asctime[7])
-      }
+    const fields = IMF_FIXDATE.exec(value)?.groups ?? RFC850_DATE.exec(value)?.groups ?? ASCTIME_DATE.exec(value)?.groups
+    if (fields === undefined) return undefined
+    const month = HTTP_MONTHS[fields.month]
+    const day = Number(fields.day)
+    const hour = Number(fields.hour)
+    const minute = Number(fields.minute)
+    const second = Number(fields.second)
+    const leapSecond = second === 60 && hour === 23 && minute === 59
+    if (day < 1 || hour > 23 || minute > 59 || (second > 59 && !leapSecond)) return undefined
+    const carry = leapSecond ? 1000 : 0
+    const atYear = (year: number) => Date.UTC(year, month, day, hour, minute, Math.min(second, 59))
+    let year = Number(fields.year)
+    if (fields.year.length === 2) {
+      const cutoff = new Date(now)
+      cutoff.setUTCFullYear(cutoff.getUTCFullYear() + 50)
+      year += Math.floor(cutoff.getUTCFullYear() / 100) * 100
+      if (atYear(year) + carry > cutoff.getTime()) year -= 100
     }
-    const month = HTTP_MONTHS[monthName]
-    if (
-      month === undefined ||
-      day < 1 ||
-      day > daysInMonth(year, month) ||
-      hour > 23 ||
-      minute > 59 ||
-      second > 59
-    ) {
-      return undefined
-    }
-    const at = Date.UTC(year, month - 1, day, hour, minute, second)
-    return Number.isSafeInteger(at) ? at : undefined
+    const at = atYear(year)
+    const retryAt = at + carry
+    if (year < 1900 || !Number.isSafeInteger(retryAt)) return undefined
+    const check = new Date(at)
+    if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month || check.getUTCDate() !== day ||
+        HTTP_WEEKDAYS[check.getUTCDay()] !== fields.weekday.slice(0, 3)) return undefined
+    return leapSecond && retryAt !== Date.UTC(year, month + 1, 1) ? undefined : retryAt
   }
 
   function parseRetryAfterMs(value: string | null, now = Date.now()): number | undefined {
     if (!value) return undefined
     const trimmed = value.trim()
     if (/^\d+$/.test(trimmed)) {
-      const seconds = Number(trimmed)
-      return Number.isSafeInteger(seconds) && seconds <= MAX_RETRY_AFTER_SECONDS
-        ? seconds * 1000
-        : undefined
+      const milliseconds = Number(trimmed) * 1000
+      return Number.isSafeInteger(milliseconds) ? milliseconds : undefined
     }
     const at = parseHttpDate(trimmed, now)
     return at === undefined ? undefined : Math.max(0, at - now)
   }
 
   function isSupportedContentType(header: string | null): boolean {
-    if (!header) return true
-    const mediaType = header.split(";", 1)[0].trim().toLowerCase()
-    if (!mediaType) return true
-    return (
-      mediaType.startsWith("text/") ||
-      mediaType === "application/json" ||
-      STRUCTURED_JSON_MEDIA_TYPE.test(mediaType)
-    )
+    const mediaType = header?.split(";", 1)[0].trim().toLowerCase()
+    return mediaType === "application/json" || mediaType === "text/event-stream"
   }
 
   async function readTextCapped(

@@ -21,7 +21,9 @@ import {
 } from "../src/index.vibe"
 
 module node {
-  import { createWebSearchEdgePlugin, runWebSearchEdge } from "../src/index.vibe"
+  import { createServer } from "node:http"
+  import { vi } from "vitest"
+  import { createWebSearchEdgePlugin, isKeylessWebSearchUnavailableError, runWebSearchEdge, searchKeylessWeb } from "../src/index.vibe"
 
   export const ORIGINAL_FETCH = globalThis.fetch
 
@@ -55,6 +57,44 @@ module node {
     return new Response(body, init)
   }
 
+  export async function readLocalMcp(responses: readonly {
+    readonly now: number
+    readonly status: number
+    readonly headers: Record<string, string>
+    readonly body: string
+  }[]) {
+    const requests: Array<(string | undefined)[]> = []
+    const server = createServer((request, response) => {
+      const reply = responses[requests.length]
+      requests.push([request.method, request.url, request.headers.accept, request.headers["content-type"]])
+      request.resume()
+      response.writeHead(reply.status, reply.headers).end(reply.body)
+    })
+    await new Promise<void>((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject))
+    const clock = vi.spyOn(Date, "now")
+    try {
+      const address = server.address()
+      if (address === null || typeof address === "string") throw new Error("Missing MCP fixture address")
+      const fetchImpl = (_input: RequestInfo | URL, init?: RequestInit) => fetch(`http://127.0.0.1:${address.port}/mcp`, init)
+      const outcomes = []
+      for (const { now } of responses) {
+        clock.mockReturnValue(now)
+        try {
+          const answer = await searchKeylessWeb("public release notes", { fetchImpl })
+          outcomes.push(answer?.text)
+        } catch (error) {
+          if (!isKeylessWebSearchUnavailableError(error)) throw error
+          outcomes.push([error.reason, error.retryAfterMs])
+        }
+      }
+      return { requests, outcomes }
+    } finally {
+      clock.mockRestore()
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+    }
+  }
+
   /** @throws {never} */
   export function makeAbortError(): Error {
     return new DOMException("aborted", "AbortError")
@@ -83,6 +123,7 @@ import {
   httpResponse,
   makeAbortError,
   mcpResponse,
+  readLocalMcp,
   restoreGlobalFetch,
   setGlobalFetch,
 } from node
@@ -92,6 +133,33 @@ afterEach(() => {
 })
 
 describe("webSearchEdgePlugin and edge evidence", () => {
+  it('Negotiate keyless MCP response types and read bounded retry advice (spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded")', async () => {
+    const now = Date.UTC(2026, 2, 1)
+    const largeDate = Date.UTC(2076, 2, 1)
+    const leap = Date.UTC(2016, 11, 31, 23, 59, 59)
+    const envelope = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "Public result" }] } })
+    const normal = (type: string, body: string) => ({ now, status: 200, headers: { "Content-Type": type }, body })
+    const retry = (value: string, at = now) => ({ now: at, status: 429, headers: { "Retry-After": value }, body: "Rate limited" })
+    const responses = [
+      normal("Application/JSON; charset=utf-8", envelope),
+      normal("Text/Event-Stream; charset=UTF-8", `data: ${envelope}\n\n`),
+      normal("text/event-streaming", "Unrecognized media type"),
+      retry("15"), retry("9".repeat(310)),
+      retry("Fri Nov  6 08:49:37 2026"),
+      retry("Saturday, 29-Feb-76 23:59:59 GMT"),
+      retry("Sunday, 01-Mar-76 00:00:00 GMT"),
+      retry("Monday, 01-Mar-76 00:00:01 GMT"),
+      retry("Sat, 31 Dec 2016 23:59:60 GMT", leap),
+    ]
+    const received = await readLocalMcp(responses)
+    expect(received).toEqual({
+      requests: responses.map(() => ["POST", "/mcp", "application/json, text/event-stream", "application/json"]),
+      outcomes: ["Public result", "Public result", ["unsupported_content_type", undefined],
+        ["rate_limited", 15_000], ["rate_limited", undefined], ["rate_limited", Date.UTC(2026, 10, 6, 8, 49, 37) - now],
+        ["rate_limited", largeDate - now - 1000], ["rate_limited", largeDate - now], ["rate_limited", 0], ["rate_limited", 1000]],
+    })
+  })
+
   it("exports one Worker-safe, cache-stable public read action", () => {
     expect(webSearchEdgePlugin.actions).toEqual([webSearchEdgeAction])
     expect(webSearchPlugin.actions).toEqual([webSearchAction])
