@@ -100,13 +100,14 @@ module node {
       unknownVerb: await verb(reach, "no-such-task", "skip"),
     }
 
+    const endOfDayTask = await create(reach, { kind: "reminder", ownerVisible: true, promptInstructions: "Check the end of day", trigger: { kind: "manual" } })
     const snoozeThenFire = {
       bare: await verb(reach, water.taskId, "snooze"),
       zero: await verb(reach, water.taskId, "snooze", { minutes: 0 }),
       past: await verb(reach, water.taskId, "snooze", { untilIso: new Date(start - minuteMs).toISOString() }),
       impossibleDay: await verb(reach, water.taskId, "snooze", { untilIso: "2030-02-30T10:00:00Z" }),
       invalidEndOfDay: await verb(reach, water.taskId, "snooze", { untilIso: "2030-03-01T24:00:01Z" }),
-      endOfDay: await verb(reach, water.taskId, "snooze", { untilIso: "2030-03-01T24:00:00Z" }),
+      endOfDay: await verb(reach, endOfDayTask.taskId, "snooze", { untilIso: "2030-03-01T24:00:00Z" }),
       snoozed: await verb(reach, water.taskId, "snooze", { minutes: 30 }),
       fired: await fire(reach, water.taskId),
       firedAgain: await fire(reach, water.taskId),
