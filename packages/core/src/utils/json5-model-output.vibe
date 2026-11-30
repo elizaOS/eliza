@@ -2,7 +2,8 @@
 import JSON5 from "json5"
 import { thrown } from "../edge.vibe"
 
-const jsonBlockPattern = /```(?:(?:json5|json)(?![A-Za-z0-9_-]))?\s*\r?\n?([\s\S]*?)\r?\n?```/i
+const fenceMarkerPattern = /```/g
+const openFencePattern = /```(json5|json)?(?=[ \t]*(?:\r?\n|\{|\[|$))/gi
 
 error InvalidModelText { message: string }
 error UnparsableModelJson { message: string; cause: unknown }
@@ -15,12 +16,51 @@ function parseJson5(source: string) {
   return Effect.try({ try: (): unknown => JSON5.parse(source.trim()), catch: unparsable })
 }
 
+function tryParseJson5Container(source: string): Record<string, unknown> | unknown[] | null {
+  try {
+    const parsed: unknown = JSON5.parse(source.trim())
+    return parsed !== null && typeof parsed === "object"
+      ? (parsed as Record<string, unknown> | unknown[])
+      : null
+  } catch {
+    return null
+  }
+}
+
+function extractFencedJson5(text: string): Record<string, unknown> | unknown[] | null {
+  const markers: number[] = []
+  for (const m of text.matchAll(fenceMarkerPattern)) {
+    markers.push(m.index)
+  }
+  if (markers.length < 2) return null
+
+  const tagged: { start: number; bodyStart: number }[] = []
+  const untagged: { start: number; bodyStart: number }[] = []
+  for (const m of text.matchAll(openFencePattern)) {
+    const start = m.index
+    let bodyStart = start + m[0].length
+    if (text[bodyStart] === "\r" && text[bodyStart + 1] === "\n") bodyStart += 2
+    else if (text[bodyStart] === "\n") bodyStart += 1
+    if (m[1]) tagged.push({ start, bodyStart })
+    else untagged.push({ start, bodyStart })
+  }
+
+  for (const opener of [...tagged, ...untagged]) {
+    for (const closeIdx of markers) {
+      if (closeIdx <= opener.start) continue
+      const parsed = tryParseJson5Container(text.slice(opener.bodyStart, closeIdx))
+      if (parsed !== null) return parsed
+    }
+  }
+  return null
+}
+
 effect function extractAndParseJSONObjectFromText(text: string) {
   if (!text || typeof text !== "string") throw new InvalidModelText({ message: "Invalid input: text must be a non-empty string" })
   const parsed = parseJson5(text) catch effect (error) => {
-    const match = text.match(jsonBlockPattern)
-    if (!match) throw error
-    return try parseJson5(match[1])
+    const fenced = extractFencedJson5(text)
+    if (fenced === null) throw error
+    return fenced
   }
   if (parsed === null || typeof parsed !== "object") throw unparsable(new Error("Parsed JSON must be an object or array"))
   return parsed as Record<string, unknown> | unknown[]
