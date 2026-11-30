@@ -1,6 +1,6 @@
 // spec/files/scan/event.md, "Story: Turn a scanned poster into a Calendar draft I review"; spec/files/scan/event.md, "A date is suggested only when every date printed agrees, and a year, weekday or relative day is inferred only from the device's clock and disclosed"; spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device's zone or in one explicit zone it converts from"; spec/files/scan/event.md, "A repeat is only a hint the owner turns on"; spec/files/scan/event.md, "A draft holds only reviewed fields within their bounds, timed or all day as the owner reviewed it"
 module edge {
-  import { allDaySuggested, dateSuggested, repeatHinted, timeSuggested, type ScanEventReview, type ZoneFacts } from "../../gen/files__scan__event.ts"
+  import { allDaySuggested, dateSuggested, repeatHinted, startWithTrailingMeridiem, timeSuggested, type ScanEventReview, type ZoneFacts } from "../../gen/files__scan__event.ts"
 
   export type ScanEventRepeat = "none" | "daily" | "weekdays" | "weekly"
   export type ScanEventFields = { readonly title: string; readonly date: string; readonly time: string; readonly minutes: number; readonly location: string }
@@ -47,6 +47,7 @@ module edge {
   const monthPattern = "(" + months.map((month) => month === "september" ? "sep(?:t(?:ember)?)?" : `${month.slice(0, 3)}(?:${month.slice(3)})?`).join("|") + ")\\.?"
   const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
   const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/
+  const meridiem = /(?:a\.?m\.?|p\.?m\.?)$/i
 
   const pad = (value: number) => String(value).padStart(2, "0")
   const monthIndex = (name: string) => months.findIndex((month) => month.startsWith(name.toLowerCase())) + 1
@@ -74,17 +75,28 @@ module edge {
     return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text) ? text : undefined
   }
 
-  function timeWindow(text: string): { time: string; minutes?: number } | undefined {
+  type TimeWindow = { time: string; minutes?: number; inferredStartMeridiem?: "AM" | "PM" }
+
+  function timeWindow(text: string): TimeWindow | undefined {
     const single = clockTime(text)
     if (single !== undefined) return { time: single }
     const range = text.split(/\s*(?:[-–—]|\s+to\s+)\s*/i)
     if (range.length !== 2) return undefined
-    const start = clockTime((range[0] ?? "").trim())
-    const end = clockTime((range[1] ?? "").trim())
-    if (start === undefined || end === undefined) return undefined
+    const rawStart = (range[0] ?? "").trim()
+    const rawEnd = (range[1] ?? "").trim()
+    const end = clockTime(rawEnd)
+    if (end === undefined) return undefined
     const minute = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3))
-    const minutes = minute(end) - minute(start)
-    return minutes < 15 || minutes > 1440 ? undefined : { time: start, minutes }
+    const endMeridiem = meridiem.exec(rawEnd)?.[0]
+    const sameHalf = endMeridiem === undefined || meridiem.test(rawStart) ? undefined : clockTime(`${rawStart} ${endMeridiem}`)
+    const first = sameHalf ?? clockTime(rawStart)
+    if (first === undefined) return undefined
+    const endMinute = minute(end)
+    const start = sameHalf === undefined ? minute(first) : startWithTrailingMeridiem(minute(first), endMinute)
+    const minutes = endMinute - start
+    if (minutes < 15 || minutes > 1440) return undefined
+    const time = `${pad(Math.floor(start / 60))}:${pad(start % 60)}`
+    return sameHalf === undefined ? { time, minutes } : { time, minutes, inferredStartMeridiem: start >= 720 ? "PM" : "AM" }
   }
 
   function validZone(zone: string): boolean {
@@ -264,7 +276,7 @@ module edge {
     const timeLines = lines
       .map((line) => line.replace(/^(?:\d{4}-\d{2}-\d{2}[T ]+)?(?:at\s+|time:\s*|starts?:\s*)?/i, ""))
       .map((line) => context === undefined ? line : line.replace(trailingZone, "").replace(new RegExp(`\\s*\\(?\\s*${abbreviation.source}\\s*\\)?$`, "i"), ""))
-      .filter((line) => /^\d{1,2}(?::|\s*[ap]\.?m)/i.test(line))
+      .filter((line) => /^\d{1,2}(?::|\s*[ap]\.?m|\s*(?:[-–—]|\s+to\s+)\s*\d+(?::\d+)?\s*[ap]\.?m)/i.test(line))
     const windows = timeLines.map(timeWindow)
     const times = windows.map((window) => window?.time)
     const durations = windows.flatMap((window) => window?.minutes === undefined ? [] : [window.minutes])
@@ -281,6 +293,8 @@ module edge {
     let sourceZone: string | null = null
     const ambiguousNote = zones.ambiguous[0] === undefined ? "" : `Time zone “${zones.ambiguous[0]}” is ambiguous. Enter the local start time yourself.`
     if (timeSuggested(context !== undefined, zone, consistent, dateClear, instant !== undefined)) {
+      const inferred = windows.find((window) => window?.inferredStartMeridiem !== undefined)?.inferredStartMeridiem
+      if (inferred !== undefined) disclosures.push(`Start read as ${printed} by inferring ${inferred} for the printed range. Check the start on the photo.`)
       if (instant !== undefined && zoneOne !== undefined) {
         const local = wallIn(instant, target)
         sourceZone = zoneOne.label
