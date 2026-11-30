@@ -262,6 +262,37 @@ module cachedJourney {
           text += decoder.decode(next.value, { stream: true })
         }
       }
+      const profile = await Effect.runPromise(parseProfile(JSON.parse(env.CLOUD_PROFILE)))
+      const deployment = Layer.merge(deploymentLayer(profile, "staging").pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)))), FetchHttpClient.layer)
+      const openSpeechRelay = async (sessionId: string) => {
+        const runtime = await Effect.runPromise(computeRuntime(offline, keepWorking(lifetime), readOnly ? Promise.resolve() : undefined))
+        const serving = HttpServer.serve(respond(relayRoutes, { compute: runtime })).pipe(
+          Layer.provideMerge(listening(0, "127.0.0.1")),
+          Layer.provide(Layer.merge(deployment, storeLayer({ kind: "pg", url: offline.DATABASE_URL })))
+        )
+        const scope = await Effect.runPromise(Scope.make())
+        resources.defer(() => Effect.runPromise(Scope.close(scope, Exit.void)))
+        const server = await Effect.runPromise(Layer.buildWithScope(serving, scope))
+        const { address } = Context.get(server, HttpServer.HttpServer)
+        assert.ok("port" in address)
+        return openRelay("http://127.0.0.1:" + address.port, sessionId)
+      }
+      const speakOnRelay = async (socket: Awaited<ReturnType<typeof openRelay>>, token: string) => {
+        socket.send({ t: "hello", token, errorReasons: true, extend: true })
+        const ready = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "ready")
+        assert.ok(ready.some((frame) => frame.kind === "text" && frame.frame.t === "ready"))
+        if (readOnly) await Effect.runPromise(Effect.sleep(10_100))
+        socket.send(new Uint8Array(3_200))
+        const isTranscript = Schema.is(Schema.Struct({ transcript: Schema.Literal(spokenTranscript) }))
+        const heard = await socket.until((frame) => frame.kind === "text" && isTranscript(frame.frame.event))
+        assert.ok(heard.some((frame) => frame.kind === "text" && isTranscript(frame.frame.event)), JSON.stringify(heard))
+        socket.send({ t: "prepare", id: "greeting" })
+        socket.send({ t: "tts", id: "greeting", text: "Good afternoon", flush: true })
+        socket.send({ t: "finish", id: "greeting" })
+        const spoken = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "complete")
+        assert.ok(spoken.some((frame) => frame.kind === "binary" && frame.bytes.byteLength > 3_200))
+        assert.ok(spoken.some((frame) => frame.kind === "text" && frame.frame.t === "complete"))
+      }
       const prompt = { model: "test-chat", messages: [{ role: "user", content: "Speak now" }] }
       if (readOnly) {
         const calls = () => llm.bodies.length + speech.synthesized.length + speech.transcribed.length + clefModels.length
@@ -355,6 +386,37 @@ module cachedJourney {
         assert.equal(repeats.rows.length, 1)
         assert.equal(repeats.rows[0]?.charged, 0)
         assert.ok((repeats.rows[0]?.sponsored ?? 0) > 0)
+
+        const consent = await call("voice/speech/consent", json({}))
+        assert.equal(consent.status, 200, await consent.clone().text())
+        const { consentNonce } = Schema.decodeUnknownSync(Schema.Struct({ consentNonce: Schema.String }))(await consent.json())
+        const minted = await call("voice/speech/session", json({ consentNonce }))
+        assert.equal(minted.status, 200, await minted.clone().text())
+        const ticket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))(await minted.json())
+        await drain()
+        const socket = await openSpeechRelay(ticket.sessionId)
+        const commands: string[] = []
+        const stopped = Promise.withResolvers<void>()
+        beforeCommand = (name) => {
+          commands.push(name)
+          if (name !== "EVAL_RO") return stopped.promise
+        }
+        try {
+          await speakOnRelay(socket, ticket.token)
+          assert.deepEqual(commands, ["EVAL_RO"])
+          socket.send({ t: "stop" })
+          await socket.until((frame) => frame.kind === "close")
+        } finally {
+          beforeCommand = undefined
+          stopped.resolve()
+          socket.close()
+          await drain()
+        }
+        await vi.waitFor(async () => {
+          await worker.scheduled({ scheduledTime: Date.now() }, env)
+          const rows = await database.db.query("SELECT outcome, charged::integer FROM usage_records WHERE service='speech' AND hold_key LIKE $1 ORDER BY charged", ["%/" + ticket.sessionId + "/%"])
+          assert.deepEqual(rows.rows, [{ outcome: "known", charged: 10 }, { outcome: "known", charged: 420 }])
+        }, { timeout: 45_000, interval: 1_000 })
 
         const runtime = await Effect.runPromise(computeRuntime(env, lifetime.waitUntil, Promise.resolve()))
         const credential = inferenceCredential(bearer.authorization)
@@ -523,8 +585,6 @@ module cachedJourney {
       const target = await signIn()
       const targetId = target.account.id
       await database.db.query("INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1,$2,$3,$4)", [targetId, utcDayStart(Date.now()), realtimeSpeechPerDay, Date.now()])
-      const profile = await Effect.runPromise(parseProfile(JSON.parse(env.CLOUD_PROFILE)))
-      const deployment = Layer.merge(deploymentLayer(profile, "staging").pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)))), FetchHttpClient.layer)
       const platform = Layer.merge(deployment, storeLayer({ kind: "pg", url: database.databaseUrl }))
       const operator = (args: ReadonlyArray<string>) => Effect.runPromise(operate(args).pipe(Effect.provide(platform)))
       const assignment = await operator(["grants", "complimentary-compute", "--user", targetId])
@@ -561,30 +621,9 @@ module cachedJourney {
       const realtime = await targetCall(target.access, "voice/speech/session", { consentNonce })
       assert.equal(realtime.status, 200, await realtime.clone().text())
       const ticket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))(await realtime.json())
-      const runtime = await Effect.runPromise(computeRuntime(offline, keepWorking(lifetime)))
-      const serving = HttpServer.serve(respond(relayRoutes, { compute: runtime })).pipe(
-        Layer.provideMerge(listening(0, "127.0.0.1")),
-        Layer.provide(Layer.merge(deployment, storeLayer({ kind: "pg", url: offline.DATABASE_URL })))
-      )
-      const scope = await Effect.runPromise(Scope.make())
-      resources.defer(() => Effect.runPromise(Scope.close(scope, Exit.void)))
-      const server = await Effect.runPromise(Layer.buildWithScope(serving, scope))
-      const { address } = Context.get(server, HttpServer.HttpServer)
-      assert.ok("port" in address)
-      const socket = await openRelay("http://127.0.0.1:" + address.port, ticket.sessionId)
+      const socket = await openSpeechRelay(ticket.sessionId)
       try {
-        socket.send({ t: "hello", token: ticket.token, errorReasons: true, extend: true })
-        const ready = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "ready")
-        assert.ok(ready.some((frame) => frame.kind === "text" && frame.frame.t === "ready"))
-        socket.send(new Uint8Array(3_200))
-        const isTranscript = Schema.is(Schema.Struct({ transcript: Schema.Literal(spokenTranscript) }))
-        const heard = await socket.until((frame) => frame.kind === "text" && isTranscript(frame.frame.event))
-        assert.ok(heard.some((frame) => frame.kind === "text" && isTranscript(frame.frame.event)), JSON.stringify(heard))
-        socket.send({ t: "prepare", id: "greeting" })
-        socket.send({ t: "tts", id: "greeting", text: "Good afternoon", flush: true })
-        socket.send({ t: "finish", id: "greeting" })
-        const spoken = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "complete")
-        assert.ok(spoken.some((frame) => frame.kind === "binary"))
+        await speakOnRelay(socket, ticket.token)
         socket.send({ t: "stop" })
         await socket.until((frame) => frame.kind === "close")
       } finally { socket.close() }
@@ -613,4 +652,4 @@ import { useCachedServices } from cachedJourney
 
 it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once")', () => tryPromise(() => useCachedServices(false)), 180_000)
 
-it.live('Chat and batch speech deliver first and final bytes with a read-only account lookup while every cache write is held (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker")', () => tryPromise(() => useCachedServices(true)), 180_000)
+it.live('Chat and batch speech deliver first and final bytes, and a realtime window delivers transcript and audio, with one account read while cache writes are held (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => tryPromise(() => useCachedServices(true)), 180_000)

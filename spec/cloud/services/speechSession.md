@@ -20,8 +20,13 @@ On a cache-backed deployment the consent, socket claim, revocation and UTC
 day counter live in the environment's shared cache. One atomic operation
 spends the consent and publishes the session. One socket claims it before
 the hello deadline and runs the session machine until it closes. Its
-windows queue receipts for settlement in the background. The relay checks
-cached credential validity on renewal and while listening for revocation.
+windows queue receipts for settlement in the background. With durable
+admission the relay checks cached credential validity on renewal and while
+listening for revocation. With read-only admission each window reads its
+credential, funding and socket status together once. It honors the known
+credential deadline locally and observes remote revocation when admitting
+the next window. The window releases its account refresh, rate counters,
+day usage and receipts after it ends, including cancellation or refusal.
 After the [metered admission cutover](../shared/metering.md#a-call-reaches-its-provider-only-after-its-hold-is-durably-marked-dispatched),
 background maintenance transfers still-live consents and unclaimed sockets from the
 earlier store while holding their row locks. A retry leaves spent consents, claimed

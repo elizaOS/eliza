@@ -200,7 +200,7 @@ export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Pr
       cache, readOnly: { defer },
       background: (work) => defer(() => run(work)),
       admit: (authorization, rate) => readOnlyInferenceGrant({ authorization, cache, rate, now: Date.now(), waitUntil: defer, refresh: () => refresh(loadInferenceGrant(authorization, true)) }),
-      lookup: (credential, forceRefresh, rate) => readOnlyInferenceGrant({ credential, forceRefresh, rate, cache, now: Date.now(), waitUntil: defer, refresh: () => refresh(loadInferenceGrantFor(credential, true)) })
+      lookup: (credential, forceRefresh, rate, afterWindow = defer) => readOnlyInferenceGrant({ credential, forceRefresh, rate, cache, now: Date.now(), waitUntil: afterWindow, refresh: () => refresh(loadInferenceGrantFor(credential, true)) })
     }
   }
   return {
