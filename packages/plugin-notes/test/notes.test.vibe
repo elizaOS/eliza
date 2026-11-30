@@ -627,6 +627,8 @@ it.effect('Read one note via get-note by exact title, unique query, or ID and re
   try notes.create({ content: "Errands\npost office" })
   try notes.create({ content: "Groceries\nwhole milk" })
   try notes.create({ content: "Bakery\nalmond milk" })
+  const supplies = (try notes.create({ content: "Supplies\nyarn" })).value.note
+  try notes.create({ content: "Reminder\norder supplies on Monday" })
   const duplicateA = (try notes.create({ content: "Copy\nsame text", forceNew: true })).value.note
   const duplicateB = (try notes.create({ content: "Copy\nsame text", forceNew: true })).value.note
   const interactRoute = notesRoutes(notes).find((route) => route.path === "/api/notes/interact" && route.method === "POST")!
@@ -642,6 +644,8 @@ it.effect('Read one note via get-note by exact title, unique query, or ID and re
   const missingId = try callRoute({ id: "note-999" })
   const ambiguousTitle = try callRoute({ title: "errands" })
   const ambiguousQuery = try callRoute({ query: "milk" })
+  const mixedQuery = try callRoute({ query: "supplies" })
+  const suppliesTitle = try callRoute({ title: "supplies" })
   const identicalCopy = try promise(() => notesInteract(notes, "get-note", { title: "copy" }))
 
   assert.deepEqual([
@@ -653,6 +657,8 @@ it.effect('Read one note via get-note by exact title, unique query, or ID and re
     [missingId.status, missingId.body.result.success, missingId.body.result.code],
     [ambiguousTitle.status, ambiguousTitle.body.result.success, ambiguousTitle.body.result.code],
     [ambiguousQuery.status, ambiguousQuery.body.result.success, ambiguousQuery.body.result.code],
+    [mixedQuery.status, mixedQuery.body.result.success, mixedQuery.body.result.code],
+    [suppliesTitle.status, suppliesTitle.body.result.success, suppliesTitle.body.result.data?.note.id],
     [identicalCopy.success, identicalCopy.success && [duplicateA.id, duplicateB.id].includes(identicalCopy.data?.note.id ?? "")],
   ], [
     [404, false, "NOTES_NOT_FOUND"],
@@ -663,6 +669,8 @@ it.effect('Read one note via get-note by exact title, unique query, or ID and re
     [404, false, "NOTES_NOT_FOUND"],
     [409, false, "NOTES_AMBIGUOUS_NOTE"],
     [409, false, "NOTES_AMBIGUOUS_NOTE"],
+    [409, false, "NOTES_AMBIGUOUS_NOTE"],
+    [200, true, supplies.id],
     [true, true],
   ])
 })

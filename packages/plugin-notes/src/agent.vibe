@@ -572,7 +572,8 @@ effect function interactWith(notes: NotesCollection, capability: string, params:
       const target = interactTarget(params)
       if (target === undefined) return noTarget
       const state = try notes.snapshot()
-      const index = try resolveIndex(state.notes, target)
+      const index = try resolveIndex(state.notes, "selector" in target && target.selector === "query"
+        ? { selector: "read-text", value: target.value } : target)
       const found = state.notes[index]
       if (found === undefined) return { success: false, text: "No note matches.", code: "NOTES_NOT_FOUND" }
       return done("Read", found, state)

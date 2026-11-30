@@ -142,7 +142,7 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
   }
 }
 
-export effect function resolveIndex(notes: readonly StickyNote[], target: NoteTarget): number!NotesRefused {
+export effect function resolveIndex(notes: readonly StickyNote[], target: NoteTarget | { readonly selector: "read-text"; readonly value: string }): number!NotesRefused {
   if ("id" in target) {
     const index = notes.findIndex((note) => note.id === target.id)
     if (index < 0) throw refused("NOTES_NOT_FOUND", `Note "${target.id}" was not found.`)
