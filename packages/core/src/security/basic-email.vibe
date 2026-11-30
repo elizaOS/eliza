@@ -3,13 +3,8 @@ export function basicEmailValid(value: string): boolean {
   const at = value.indexOf("@")
   if (at <= 0 || at !== value.lastIndexOf("@")) return false
   if (containsAsciiWhitespace(value)) return false
-  const local = value.slice(0, at)
-  if (local.startsWith(".") || local.endsWith(".") || local.includes("..")) return false
   const domain = value.slice(at + 1)
-  if (domain.length < 3 || !domain.includes(".")) return false
-  return domain
-    .split(".")
-    .every((label) => label.length > 0 && !label.startsWith("-") && !label.endsWith("-"))
+  return domain.length >= 3 && domain.slice(1, -1).includes(".")
 }
 
 export function findBasicEmailSpans(
