@@ -32,11 +32,11 @@ let databaseUrl: string
 let speech: Awaited<ReturnType<typeof prepareCachedSpeech>>
 
 async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBackupDatabase>>) {
-  type Cutoff = { readonly at: number; readonly sessionId: string; mark: { readonly committedAt: number; readonly returnedAt: number } | null }
+  type Cutoff = { readonly at: number; readonly sessionId: string | undefined; readonly restore: () => Promise<void>; mark: { readonly committedAt: number; readonly returnedAt: number } | null }
   let cutoff: Cutoff | undefined
   const cache = await serveInferenceCache(async (args, result) => {
     const armed = cutoff
-    if (armed === undefined || args[0] !== "EVAL" || args[2] !== 9 || result !== "fresh" ||
+    if (armed?.sessionId === undefined || args[0] !== "EVAL" || args[2] !== 9 || result !== "fresh" ||
         typeof args[9] !== "string" || !args[9].includes(":usage:call:") || !args[9].includes(armed.sessionId) ||
         typeof args[12] !== "string") return
     const terms: unknown = JSON.parse(args[12])
@@ -90,7 +90,8 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
   const credential = inferenceCredential(headers.authorization)
   if (credential?.kind !== "session") throw new Error("Expected the warmed session credential")
   const grantPattern = `*:grants:*:credential:session:${credential.digest}`
-  async function observeNextCutoff(sessionId: string): Promise<Cutoff> {
+  async function observeNextCutoff(sessionId?: string): Promise<Cutoff> {
+    const holdDispatch = sessionId !== undefined
     const keys = await redis("KEYS", grantPattern)
     if (!Array.isArray(keys) || keys.length !== 1 || typeof keys[0] !== "string") throw new Error("Expected one warmed session grant")
     const key = keys[0]
@@ -98,10 +99,11 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
     if (typeof raw !== "string") throw new Error("Expected an encoded session grant")
     const entry: unknown = JSON.parse(raw)
     if (typeof entry !== "object" || entry === null || !("checkedAt" in entry)) throw new Error("Expected an observed session grant")
-    const at = Date.now() + 1700
+    const at = Date.now() + (holdDispatch ? 1700 : 3000)
     await redis("SET", key, JSON.stringify({ ...entry, checkedAt: at - 60_000 }))
-    cutoff = { at, sessionId, mark: null }
-    return cutoff
+    const observed: Cutoff = { at, sessionId, mark: null, restore: async () => { await redis("SET", key, raw) } }
+    cutoff = holdDispatch ? observed : undefined
+    return observed
   }
   async function settlements(sessionId: string): Promise<ReadonlyArray<unknown>> {
     const keys = await redis("KEYS", "*:usage:call:*" + sessionId + "*")
@@ -267,6 +269,7 @@ test('accepts installed and direct speech consent offline and starts providers o
         return { sessionId, token, relay: await openRelay(url, sessionId) }
       }
       const { relay, token } = await open({ consent: true })
+      const liveCutoff = await speech.observeNextCutoff()
       try {
         relay.send({ t: "hello", token, errorReasons: true, extend: true })
         const received = await Promise.race([relay.until((frame) => frame.kind === "text" && frame.frame.t === "ready"),
@@ -274,7 +277,21 @@ test('accepts installed and direct speech consent offline and starts providers o
         const ready = received.some((frame) => frame.kind === "text" && frame.frame.t === "ready")
         expect({ ready, dispatched: speech.dispatched, providers: speech.voice.connections.length })
           .toEqual({ ready: true, dispatched: [2, 2], providers: 2 })
-      } finally { relay.close() }
+        relay.send({ t: "prepare", id: "before-cutoff" })
+        relay.send({ t: "tts", id: "before-cutoff", text: "Allowed before the cutoff", flush: true })
+        await expect.poll(() => speech.voice.ttsMessages.length, { timeout: 1000 }).toBeGreaterThan(0)
+        expect(Date.now()).toBeLessThan(liveCutoff.at)
+        const before = speech.voice.ttsMessages.length
+        await Effect.runPromise(Effect.sleep(Math.max(0, liveCutoff.at + 16 - Date.now())))
+        relay.send({ t: "prepare", id: "after-cutoff" })
+        relay.send({ t: "tts", id: "after-cutoff", text: "Blocked after the cutoff", flush: true })
+        await Promise.race([relay.until((frame) => frame.kind === "close"),
+          once(signal, "abort").then(() => { throw new Error("Timed out waiting for the expired open speech relay") })])
+        expect(speech.voice.ttsMessages).toHaveLength(before)
+      } finally {
+        relay.close()
+        await liveCutoff.restore()
+      }
       const installed = await installedConsent()
       const expired = await open(installed)
       try {
