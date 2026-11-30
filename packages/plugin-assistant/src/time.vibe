@@ -8,12 +8,23 @@ module node {
   }
 
   /** @throws {never} */
+  export function isCalendarDay(year: number, month: number, day: number): boolean {
+    const date = new Date(Date.UTC(year, month - 1, day))
+    return year >= 1000 && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  }
+
+  /** @throws {never} */
   export function zonedInstant(date: string, time: string, zone: string): number | undefined {
     const day = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(date)
     const clock = /^([01]\d|2[0-3]):([0-5]\d)$/u.exec(time)
     if (day === null || clock === null) return undefined
+    const year = Number(day[1])
+    const month = Number(day[2])
+    const dayOfMonth = Number(day[3])
+    // spec/assistant/reminders.md, "A reminder intent is proposed with a plan and what the original message asked"
+    if (!isCalendarDay(year, month, dayOfMonth)) return undefined
     try {
-      const wall = Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]), Number(clock[1]), Number(clock[2]))
+      const wall = Date.UTC(year, month - 1, dayOfMonth, Number(clock[1]), Number(clock[2]))
       const guess = wall - offsetAt(wall, zone)
       const instant = wall - offsetAt(guess, zone)
       return instant + offsetAt(instant, zone) === wall ? instant : undefined
@@ -94,4 +105,4 @@ export function minuteOf(text: string): number | undefined {
 
 export const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`
 
-export { civilDate, fireTimeText, recordTimeText, localMinutes, longDate, offsetInstant, wallText, zonedInstant } from node
+export { civilDate, fireTimeText, isCalendarDay, recordTimeText, localMinutes, longDate, offsetInstant, wallText, zonedInstant } from node

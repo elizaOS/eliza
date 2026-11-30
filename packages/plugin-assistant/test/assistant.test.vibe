@@ -13,6 +13,7 @@ import { runEvaluators } from "../src/evaluators/runner.vibe"
 import { followupIndex, followupTick } from "../src/followups.vibe"
 import { changeGoal, goalCheckinKind, listGoals, deliverGoalCheckin } from "../src/goals.vibe"
 import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, escalateReminder, listReminders, moveReminder, ownerRemindersAction, reminderKind, reminderReply, remindersContext, renameReminder, retractRecentSave, setReminderIntensity } from "../src/reminders.vibe"
+import type { ReminderDue } from "../src/requests.schema.vibe"
 import { Model, onAgent } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
 import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
@@ -57,6 +58,49 @@ it.effect('Create each reminder I asked for, once, at the planned time with the 
       { trigger: { kind: "once", atIso: new Date(seen.now + 40 * 60_000).toISOString() }, destination: "chat", alert: "alert", clock: "UtcClock" },
       { trigger: { kind: "once", atIso: new Date(seen.now + 10 * 60_000).toISOString() }, destination: "chat", alert: "alert", clock: "UtcClock" },
     ])
+  }
+})
+
+it.effect(`Refuse a reminder for a day that is not on the calendar, keeping nothing for a day the owner never named, while a leap day and the last day of a month are kept (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "Story: Move the reminder I just saved")`, effect () => {
+  const seen = ports()
+  const roomId = "room-4" as UUID
+  const said = (messageId: string) => ({ messageId, text: "actually make that the 30th of February", roomId, askedAt: seen.now })
+  const planned = (title: string, due: ReminderDue) => ({ ...asked("c"), roomId, plan: { title, due } })
+  const impossible: ReminderDue[] = [
+    { kind: "local", date: "2027-02-30", time: "09:00" },
+    { kind: "day", date: "2027-04-31" },
+    { kind: "local", date: "2027-13-01", time: "09:00" },
+    { kind: "local", date: "2027-00-10", time: "09:00" },
+    { kind: "local", date: "0099-12-31", time: "09:00" },
+  ]
+  provide portsLayer(seen) {
+    const admitted = try Effect.try(() => impossible.map((due) => validateToolArgs(ownerRemindersAction, { op: "create", plan: { title: "Pay the invoice", due } }).errors))
+    const refused: ActionResult[] = []
+    for (const due of impossible) {
+      seen.answers.push(check({}))
+      refused.push(reminderReply(try createReminder(planned("Pay the invoice", due))))
+    }
+    const kept = rowsOf(seen, reminderKind)
+    try equal({ admitted, keptBefore: kept.length, refused: refused.map((result) => outcomeOf(result)) }, {
+      admitted: [[], [], [], [], []],
+      keptBefore: 0,
+      refused: impossible.map(() => ({ success: false, text: "I couldn't read that reminder time. When should I remind you?", outcome: "REMINDER_TIME_INVALID" })),
+    })
+    seen.answers.push(check({}))
+    const leap = reminderReply(try createReminder(planned("Renew the passport", { kind: "local", date: "2028-02-29", time: "09:00" })))
+    const [row] = rowsOf(seen, reminderKind)
+    const moved = try moveReminder({ target: "that", due: { kind: "local", date: "2027-02-30", time: "09:00" } }, said("m1"))
+    try equal({
+      leap: [leap.success, row.trigger, row.metadata.clock],
+      moved: outcomeOf(moved),
+      still: seen.tasks.get(row.taskId)?.trigger,
+      kept: rowsOf(seen, reminderKind).length,
+    }, {
+      leap: [true, { kind: "once", atIso: "2028-02-29T14:00:00.000Z" }, "OwnerLocalClock"],
+      moved: { success: false, text: `I couldn't read that time, so nothing changed on "Renew the passport". When should it go off?`, outcome: "REMINDER_TIME_INVALID" },
+      still: { kind: "once", atIso: "2028-02-29T14:00:00.000Z" },
+      kept: 1,
+    })
   }
 })
 

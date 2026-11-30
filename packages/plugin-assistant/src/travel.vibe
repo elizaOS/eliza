@@ -2,17 +2,8 @@
 import type { RegisteredEvaluator } from "@elizaos/core"
 import { noReturn, noTrip, travelAfter, travellingAt, tripEndAt, type StatedReturn, type TravelSignal } from "../gen/assistant__travel.effect.vibe"
 import { Facts, onAgent } from "./host.vibe"
-import { civilDate, longDate, zonedInstant } from "./time.vibe"
+import { civilDate, isCalendarDay, longDate, zonedInstant } from "./time.vibe"
 import { keepTrip, ownerClockAt, ownerFacts } from "./timezone.vibe"
-
-module node {
-  /** @throws {never} */
-  export function isCalendarDay(year: number, month: number, day: number): boolean {
-    const date = new Date(Date.UTC(year, month - 1, day))
-    return year >= 1000 && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-  }
-}
-import { isCalendarDay } from node
 
 const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/u
 const monthDay = /^(\d{2})-(\d{2})$/u
