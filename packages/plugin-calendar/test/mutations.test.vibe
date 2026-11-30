@@ -1,5 +1,6 @@
 // spec/calendar/mutationLedger.md, "Story: Run a reviewed Calendar change at most once and know what happened"
 import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   calendarMutationLedger, CalendarWriteNotAccepted, CalendarWriteUnconfirmed, reviewDigest,
@@ -37,38 +38,51 @@ effect function scriptedProvider(answers: Answer[]) {
 }
 
 it.effect(`Run a reviewed Calendar change at most once and know what happened (spec/calendar/mutationLedger.md, "Story: Run a reviewed Calendar change at most once and know what happened"; spec/calendar/mutationLedger.md, "Reconciliation settles an ambiguous attempt from evidence or the owner's word"; spec/calendar/mutationLedger.md, "A replay needs a durable receipt, and a recorded receipt never changes")`, effect () => {
-  provide KeyValueStore.layerMemory {
-    const ledger = try calendarMutationLedger()
-    const provider = try scriptedProvider(["unknown", "refused", "applied"])
-    assert.deepStrictEqual(try ledger.run(request, provider.port), { kind: "blocked", reason: "ambiguous" })
-    assert.deepStrictEqual(try ledger.run(request, provider.port), { kind: "blocked", reason: "ambiguous" })
-    assert.strictEqual(try provider.calls, 1)
-    const held = try ledger.inspect(request.id)
-    assert.deepStrictEqual([held.state.approval, held.awaitingReconciliation, held.receipt], ["ReconciliationRequired", true, undefined])
-    assert.strictEqual((try ledger.reconcile(request.id, { kind: "not_delivered" })).kind, "retryable")
-    assert.deepStrictEqual(try ledger.run(request, provider.port), { kind: "retryable", failure: { code: "rate_limited", message: "Try later.", retryable: true } })
-    assert.deepStrictEqual(try ledger.run(request, provider.port), { kind: "succeeded", receipt, replayed: false })
-    const restarted = try calendarMutationLedger()
-    assert.deepStrictEqual(try restarted.run(request, provider.port), { kind: "succeeded", receipt, replayed: true })
-    assert.strictEqual(try provider.calls, 3)
-    const settled = try ledger.inspect(request.id)
-    assert.deepStrictEqual([settled.state.attempt, settled.state.approval, settled.state.generation, settled.receipt], ["Succeeded", "Done", 3, receipt])
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const directory = try files.makeTempDirectoryScoped({ prefix: "calendar-mutation-" })
+    provide KeyValueStore.layerFileSystem(directory) {
+      const recurring = { ...payload, recurrence: { rule: "weekly", until: "2030-04-06T24:00:00Z", excluded: ["2030-03-09T24:00:00.000Z"] } } as const
+      const request: CalendarMutationRequest = { id: "approval-1", digest: reviewDigest(recurring), payload: recurring }
+      const ledger = try calendarMutationLedger()
+      const provider = try scriptedProvider(["unknown", "refused", "applied"])
+      assert.deepStrictEqual(try ledger.run(request, provider.port), { kind: "blocked", reason: "ambiguous" })
+      assert.deepStrictEqual(try ledger.run(request, provider.port), { kind: "blocked", reason: "ambiguous" })
+      assert.strictEqual(try provider.calls, 1)
+      const held = try ledger.inspect(request.id)
+      assert.deepStrictEqual([held.state.approval, held.awaitingReconciliation, held.receipt], ["ReconciliationRequired", true, undefined])
+      assert.strictEqual((try ledger.reconcile(request.id, { kind: "not_delivered" })).kind, "retryable")
+      const restarted = try calendarMutationLedger()
+      assert.deepStrictEqual(try restarted.run(request, provider.port), { kind: "retryable", failure: { code: "rate_limited", message: "Try later.", retryable: true } })
+      assert.deepStrictEqual(try restarted.run(request, provider.port), { kind: "succeeded", receipt, replayed: false })
+      assert.deepStrictEqual(try ledger.run(request, provider.port), { kind: "succeeded", receipt, replayed: true })
+      assert.strictEqual(try provider.calls, 3)
+      const settled = try ledger.inspect(request.id)
+      assert.deepStrictEqual([settled.state.attempt, settled.state.approval, settled.state.generation, settled.receipt], ["Succeeded", "Done", 3, receipt])
 
-    const other = { ...request, id: "approval-2" }
-    const quarantined = try scriptedProvider(["unknown"])
-    try ledger.run(other, quarantined.port)
-    const unrelated = { ...receipt, eventId: "evt-2", event: { ...event, id: "evt-2" }, operation: "modify_event" as const }
-    assert.deepStrictEqual(try ledger.reconcile(other.id, { kind: "receipt", receipt: unrelated }), { kind: "blocked", reason: "ambiguous" })
-    assert.deepStrictEqual(try ledger.reconcile(other.id, { kind: "receipt", receipt }), { kind: "succeeded", receipt, replayed: false })
-    assert.deepStrictEqual((try ledger.inspect(other.id)).receipt, receipt)
-    assert.deepStrictEqual(try ledger.reconcile(other.id, { kind: "not_delivered" }), { kind: "succeeded", receipt, replayed: true })
+      const other = { ...request, id: "approval-2" }
+      const quarantined = try scriptedProvider(["unknown"])
+      try ledger.run(other, quarantined.port)
+      const unrelated = { ...receipt, eventId: "evt-2", event: { ...event, id: "evt-2" }, operation: "modify_event" as const }
+      assert.deepStrictEqual(try ledger.reconcile(other.id, { kind: "receipt", receipt: unrelated }), { kind: "blocked", reason: "ambiguous" })
+      assert.deepStrictEqual(try ledger.reconcile(other.id, { kind: "receipt", receipt }), { kind: "succeeded", receipt, replayed: false })
+      assert.deepStrictEqual((try ledger.inspect(other.id)).receipt, receipt)
+      assert.deepStrictEqual(try ledger.reconcile(other.id, { kind: "not_delivered" }), { kind: "succeeded", receipt, replayed: true })
 
-    const changed = { ...request, digest: reviewDigest({ ...payload, fields: { ...fields, title: "Dentist (moved)" } }) }
-    assert.strictEqual((try ledger.run(changed, provider.port)).kind, "succeeded")
-    const fresh = { ...request, id: "approval-3" }
-    try ledger.run(fresh, (try scriptedProvider(["refused"])).port)
-    const swapped = try ledger.run({ ...fresh, digest: changed.digest }, provider.port)
-    assert.deepStrictEqual(swapped.kind === "invalidated" && swapped.failure.code, "CALENDAR_MUTATION_REQUEST_CHANGED")
+      const changed = { ...request, digest: reviewDigest({ ...recurring, fields: { ...fields, title: "Dentist (moved)" } }) }
+      assert.strictEqual((try ledger.run(changed, provider.port)).kind, "succeeded")
+      const fresh = { ...request, id: "approval-3" }
+      try ledger.run(fresh, (try scriptedProvider(["refused"])).port)
+      const swapped = try ledger.run({ ...fresh, digest: changed.digest }, provider.port)
+      assert.deepStrictEqual(swapped.kind === "invalidated" && swapped.failure.code, "CALENDAR_MUTATION_REQUEST_CHANGED")
+
+      const impossible = { ...recurring, recurrence: { ...recurring.recurrence, until: "2030-02-30T24:00:00Z" } }
+      const earlier = { id: "approval-4", digest: reviewDigest(impossible), payload: impossible }
+      try ledger.run(earlier, (try scriptedProvider(["unknown"])).port)
+      const unreadable = try Effect.result(restarted.reconcile(earlier.id, { kind: "receipt", receipt }))
+      assert.strictEqual(unreadable._tag === "Failure" && unreadable.failure._tag, "CalendarLedgerUnavailable")
+      assert.isTrue((try restarted.inspect(earlier.id)).awaitingReconciliation)
+    }
   }
 })
 
