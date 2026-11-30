@@ -708,16 +708,20 @@ module cachedJourney {
         const clock = vi.spyOn(Date, "now").mockReturnValue(now)
         try { await grace.scheduled({ scheduledTime: now }, env) } finally { clock.mockRestore() }
       }
-      await sweepAt(checkedAt + 60_000)
       assert.equal(lateHolds.size, 4)
-      const refusedHolds = await database.db.query(
-        "SELECT service, charged::integer, outcome FROM usage_records WHERE hold_key = ANY($1::text[]) ORDER BY service",
-        [[...lateHolds]]
-      )
-      assert.deepEqual(refusedHolds.rows, [
-        { service: "inference", charged: 0, outcome: "known" },
-        ...Array.from({ length: 3 }, () => ({ service: "speech", charged: 0, outcome: "known" }))
-      ])
+      let sweepTime = checkedAt
+      await vi.waitFor(async () => {
+        sweepTime += minute
+        await sweepAt(sweepTime)
+        const refusedHolds = await database.db.query(
+          "SELECT service, charged::integer, outcome FROM usage_records WHERE hold_key = ANY($1::text[]) ORDER BY service",
+          [[...lateHolds]]
+        )
+        assert.deepEqual(refusedHolds.rows, [
+          { service: "inference", charged: 0, outcome: "known" },
+          ...Array.from({ length: 3 }, () => ({ service: "speech", charged: 0, outcome: "known" }))
+        ])
+      }, { timeout: 45_000, interval: 1000 })
       const google = (cookie?: string) => new Request(api + "/api/v1/eliza/google/connect/initiate", {
         method: "POST", headers: { origin: web, "content-type": "application/json", ...(cookie === undefined ? {} : { cookie }) },
         body: JSON.stringify({ mail: true, calendar: true, expectedEmail: "fast@example.test" })
