@@ -1,5 +1,5 @@
 // spec/openai/index.md, "Confidential and capability requirements are routing constraints"
-import { logger, processEnv, type IAgentRuntime } from "@elizaos/core"
+import { logger, normalizeHostLike, processEnv, type IAgentRuntime } from "@elizaos/core"
 import { openAiBaseUrlAllowedForProvider, openAiModelId, type OpenAiProviderMode } from "../gen/openai.effect.vibe"
 
 export const DEFAULT_CEREBRAS_TEXT_MODEL = "qwen-3.8-27b"
@@ -61,16 +61,22 @@ function compatibleProvider(value: string | undefined): "openai" | "cerebras" | 
     : undefined
 }
 
-function firstPartyHostOwner(baseURL: string): string {
+function endpointHostname(baseURL: string | undefined): string {
+  if (!baseURL) return ""
   try {
-    const hostname = new URL(baseURL).hostname.toLowerCase()
-    if (hostname === "api.openai.com") return "openai"
-    if (hostname === "api.cerebras.ai") return "cerebras"
-    if (hostname === "direct.evolink.ai") return "evolink"
-    return ""
+    const endpoint = new URL(baseURL)
+    return endpoint.protocol === "https:" || endpoint.protocol === "http:" ? normalizeHostLike(endpoint.hostname) : ""
   } catch {
     return ""
   }
+}
+
+function firstPartyHostOwner(baseURL: string): string {
+  const hostname = endpointHostname(baseURL)
+  if (hostname === "api.openai.com") return "openai"
+  if (hostname === "api.cerebras.ai") return "cerebras"
+  if (hostname === "direct.evolink.ai") return "evolink"
+  return ""
 }
 
 function explicitCompatibleBase(baseURL: string | undefined, provider: string | undefined): string | undefined {
@@ -80,13 +86,8 @@ function explicitCompatibleBase(baseURL: string | undefined, provider: string | 
 }
 
 function hasHostDomain(baseURL: string | undefined, domain: string): boolean {
-  if (!baseURL) return false
-  try {
-    const hostname = new URL(baseURL).hostname.toLowerCase()
-    return hostname === domain || hostname.endsWith(`.${domain}`)
-  } catch {
-    return false
-  }
+  const hostname = endpointHostname(baseURL)
+  return hostname === domain || hostname.endsWith(`.${domain}`)
 }
 
 export function isCerebrasMode(runtime: IAgentRuntime): boolean {

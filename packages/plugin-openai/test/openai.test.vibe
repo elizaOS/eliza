@@ -377,6 +377,11 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
 
   let call = 0
   const srv = await startOpenAiTestServer((req, res) => {
+    if (req.url.startsWith("/v1/proxy/")) {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ choices: [{ message: { content: "proxy-ok" }, finish_reason: "stop" }] }))
+      return
+    }
     call += 1
     if (req.json?.stream === true) {
       res.writeHead(200, { "content-type": "text/event-stream" })
@@ -447,6 +452,17 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
       stallErr = err
     }
     assert.ok(stallErr instanceof ElizaError && stallErr.code === "STRUCTURED_OUTPUT_STALLED")
+
+    for (const fallbackPath of ["model.cerebras.ai", "model.evolink.ai"]) {
+      const proxy = makeRuntime({
+        OPENAI_BASE_URL: `${srv.endpoint}/proxy/${fallbackPath}/route`,
+        OPENAI_API_KEY: "fixture-openai", CEREBRAS_API_KEY: "fixture-cerebras", EVOLINK_API_KEY: "fixture-evolink",
+        OPENAI_SMALL_MODEL: "fixture-openai-model",
+      })
+      assert.strictEqual(await handler(proxy, { prompt: "Use the configured proxy" }), "proxy-ok")
+      const captured = srv.requests.at(-1)
+      assert.deepStrictEqual([captured?.headers.authorization, captured?.json?.model], ["Bearer fixture-openai", "fixture-openai-model"])
+    }
   } finally {
     await srv.stop()
   }
@@ -780,6 +796,12 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
 
     const desc = await handleImageDescription(rt, "https://example.com/harbor.jpg")
     assert.deepStrictEqual(desc, { title: "Harbor Dawn", description: "Boats moored at sunrise." })
+    const proxyVision = makeRuntime({
+      ELIZA_PROVIDER: "cerebras", CEREBRAS_API_KEY: "fixture-vision-proxy", OPENAI_API_KEY: "fixture-other",
+      OPENAI_IMAGE_DESCRIPTION_BASE_URL: `${srv.endpoint}/proxy/model.openai.com/route`,
+    })
+    assert.deepStrictEqual(await handleImageDescription(proxyVision, "https://example.com/harbor.jpg"), desc)
+    assert.strictEqual(srv.requests.at(-1)?.headers.authorization, "Bearer fixture-vision-proxy")
     assert.deepStrictEqual(parseImageDescriptionResponse("A book with title: Dune on its cover."), {
       title: "Image Analysis",
       description: "A book with title: Dune on its cover.",

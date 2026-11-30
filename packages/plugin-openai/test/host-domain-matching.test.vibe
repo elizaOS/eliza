@@ -6,6 +6,7 @@ import {
   getImageDescriptionApiKey,
   isCerebrasMode,
   isEvoLinkMode,
+  resolveOpenAIBaseURL,
 } from "../src/config.vibe"
 
 function runtimeWith(settings: Record<string, string | undefined>): IAgentRuntime {
@@ -14,7 +15,7 @@ function runtimeWith(settings: Record<string, string | undefined>): IAgentRuntim
   } as unknown as IAgentRuntime
 }
 
-describe("OpenAI provider host domain matching", () => {
+describe('OpenAI provider host domain matching (spec/openai/index.md, "Confidential and capability requirements are routing constraints")', () => {
   it("does not misclassify custom proxy URLs containing provider domains in path or query", () => {
     const cerebrasPathProxy = runtimeWith({
       OPENAI_BASE_URL: "https://proxy.example.com/v1/api.cerebras.ai/chat",
@@ -67,5 +68,13 @@ describe("OpenAI provider host domain matching", () => {
       OPENAI_IMAGE_DESCRIPTION_BASE_URL: "https://api.openai.com:443/v1",
     })
     assert.strictEqual(getImageDescriptionApiKey(openAiVisionWithPort), "sk-vision")
+
+    const dottedCerebras = runtimeWith({
+      OPENAI_BASE_URL: "https://API.CEREBRAS.AI.:9443/v1", OPENAI_API_KEY: "sk-custom", CEREBRAS_API_KEY: "csk-dotted",
+    })
+    assert.strictEqual(getApiKey(dottedCerebras), "csk-dotted")
+    assert.strictEqual(resolveOpenAIBaseURL((key) => ({
+      ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://API.OPENAI.COM.:9443/v1",
+    }[key])), "https://api.cerebras.ai/v1")
   })
 })
