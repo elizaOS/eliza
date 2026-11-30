@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import type { IAgentRuntime } from "@elizaos/core"
 import { buildWireMessages, isWireStrictSchema, normalizeSchemaForCerebras } from "../src/schema.vibe"
 
-describe("OpenAI/Cerebras strict schema normalization and tool-call args serialization", () => {
+describe('OpenAI/Cerebras strict schema normalization and tool-call args serialization (spec/openai/index.md, "An attempt can change upstream only before publishing any output")', () => {
   it("preserves nullable object types, closes bare nullable objects, and preserves numeric constraints on nullable numbers", () => {
     const schema = {
       type: "object",
@@ -66,7 +66,7 @@ describe("OpenAI/Cerebras strict schema normalization and tool-call args seriali
                 toolName: "lookup_weather",
                 args: { city: "Tokyo", units: "metric" },
               },
-            ] as unknown as string,
+            ],
           },
         ],
       },
