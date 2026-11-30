@@ -320,6 +320,11 @@ export function splitShellArgs(raw: string): string[] | null {
       continue
     }
     if (inDouble) {
+      if (ch === "\\" && (raw[i + 1] === '"' || raw[i + 1] === "\\" || raw[i + 1] === "$" || raw[i + 1] === "`")) {
+        buf += raw[i + 1]
+        i += 1
+        continue
+      }
       if (ch === '"') inDouble = false
       else buf += ch
       continue

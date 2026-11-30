@@ -1,0 +1,37 @@
+// spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"
+import { assert, it } from "@effect/vitest"
+import { isForbiddenCommand, splitShellArgs } from "../src/index.vibe"
+
+it.effect("splitShellArgs preserves escaped quotes and backslashes inside double-quoted strings", effect () => {
+  assert.deepStrictEqual(
+    splitShellArgs('bash -c "echo \\"hello world\\"; rm -rf /"'),
+    ["bash", "-c", 'echo "hello world"; rm -rf /'],
+  )
+  assert.deepStrictEqual(
+    splitShellArgs('echo "path\\\\" "next"'),
+    ["echo", "path\\", "next"],
+  )
+  assert.deepStrictEqual(
+    splitShellArgs('echo "keep\\nliteral"'),
+    ["echo", "keep\\nliteral"],
+  )
+})
+
+it.effect("isForbiddenCommand blocks nested shell commands after escaped double quotes", effect () => {
+  assert.strictEqual(
+    typeof isForbiddenCommand('bash -c "echo \\"hello world\\"; rm -rf /"'),
+    "string",
+  )
+  assert.strictEqual(
+    typeof isForbiddenCommand('sh -c "printf \\"ok now\\" && shutdown -h now"'),
+    "string",
+  )
+  assert.strictEqual(
+    typeof isForbiddenCommand('bash -c "echo \\"safe\\\\"; chmod -R 777 /"'),
+    "string",
+  )
+  assert.strictEqual(
+    isForbiddenCommand('bash -c "echo \\"hello world\\"; ls -la"'),
+    undefined,
+  )
+})
