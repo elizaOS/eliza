@@ -904,8 +904,10 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     "chmod -R 0777 /",
     "chmod -R 777 /..",
     "dd if=/dev/./zero of=/dev/sda",
+    "bash -c \"echo \\\"hello world\\\"; rm -rf /\"",
+    "sh -c \"printf \\\"ok now\\\" && shutdown -h now\"",
   ]
-  const allowedForms = ["ls /", "echo \"rm -rf /\"", "echo \"rm${IFS}-rf${IFS}/\"", "rm -rf ./build", "rm -rf ../build", "rm -rf a/../build", "git status", "grep -r shutdown src", "env echo --sp", "env -iu X echo hi", "echo env -S 'rm -rf /'", "chmod --r 777 /"]
+  const allowedForms = ["ls /", "echo \"rm -rf /\"", "echo \"rm${IFS}-rf${IFS}/\"", "rm -rf ./build", "rm -rf ../build", "rm -rf a/../build", "git status", "grep -r shutdown src", "env echo --sp", "env -iu X echo hi", "echo env -S 'rm -rf /'", "chmod --r 777 /", "bash -c \"echo \\\"hello world\\\"; ls -la\""]
   try check(() => {
     for (const command of forbiddenForms) assert.notEqual(isForbiddenCommand(command), undefined, command)
     for (const command of allowedForms) assert.equal(isForbiddenCommand(command), undefined, command)
