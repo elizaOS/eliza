@@ -1,0 +1,12 @@
+// spec/calendar/aggregateMerge.md, "Exact link revisions or portable occurrence identity determine which copies can share a row"; spec/calendar/linkedReconcile.md, "A push retains its operation and uses the exact provider preconditions"; spec/calendar/managedFeed.md, "The resident accepts only a whole Cloud answer for the exact selected calendar"
+const calendarDayPrefix = /^([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?!\d)/
+
+export function hasImpossibleWrittenCalendarDay(value: string): boolean {
+  const fields = calendarDayPrefix.exec(value.trimStart())
+  if (fields === null) return false
+  const year = 2000 + Number(fields[1]) % 400
+  const month = Number(fields[2]) - 1
+  const day = Number(fields[3])
+  const writtenDay = new Date(Date.UTC(year, month, day))
+  return writtenDay.getUTCFullYear() !== year || writtenDay.getUTCMonth() !== month || writtenDay.getUTCDate() !== day
+}

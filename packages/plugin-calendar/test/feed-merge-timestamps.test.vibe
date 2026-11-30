@@ -56,6 +56,11 @@ it(`civilDateOf and portableOccurrence reject impossible calendar days and out-o
 
   assert.strictEqual(civilDateOf("2024-02-29", null), "2024-02-29")
   assert.strictEqual(civilDateOf("2000-02-29", null), "2000-02-29")
+  assert.deepEqual([
+    civilDateOf("2024-02-29Z", "America/Los_Angeles"),
+    civilDateOf("2024-02-29 10:00 GMT", "UTC"),
+    civilDateOf("2024-02-29T24:00:00.0000+0130", "UTC"),
+  ], ["2024-02-28", "2024-02-29", "2024-02-29"])
   assert.strictEqual(civilDateOf("2024-02-29T23:30:00-02:00", "UTC"), "2024-03-01")
   assert.strictEqual(
     portableOccurrence(sampleEvent({ isAllDay: false, startAt: "2024-02-29T10:00:00+02:00" })).occurrenceKey,

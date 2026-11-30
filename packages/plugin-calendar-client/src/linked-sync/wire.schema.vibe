@@ -1,35 +1,23 @@
 // spec/calendar/linkedReconcile.md, "A push retains its operation and uses the exact provider preconditions"; spec/calendar/linkedSync.md, "A link writes only to a verified owner destination, and a saved destination never switches"
 import { sampledWireInstant } from "../availability/availability.schema.vibe"
+import { hasImpossibleWrittenCalendarDay } from "../availability/calendar-day.vibe"
 
 // eslint-disable-next-line no-control-regex -- Wire identifiers exclude C0 controls and DEL in the schema pattern.
 const plain = /^[^\u0000-\u001f\u007f]+$/
 const Text = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(max), Schema.isPattern(plain))
-const isoDatePattern = /^(\d{4})-(\d{2})-(\d{2})$/
-const isoDateTimePattern = /^([+-]\d{6}|\d{4})-(\d{2})-(\d{2})[Tt ](?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?|24:00(?::00(?:\.0+)?)?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
-const writtenHistoryDay = /^([+-]\d{6}|\d{4})-(\d{2})-(\d{2})/
-
-function realCalendarDay(fields: RegExpExecArray): boolean {
-  const year = 2000 + Number(fields[1]) % 400
-  const month = Number(fields[2]) - 1
-  const day = Number(fields[3])
-  const calendar = new Date(Date.UTC(year, month, day))
-  return calendar.getUTCFullYear() === year && calendar.getUTCMonth() === month && calendar.getUTCDate() === day
-}
+const isoDatePattern = /^\d{4}-\d{2}-\d{2}$/
+const isoDateTimePattern = /^(?:[+-]\d{6}|\d{4})-\d{2}-\d{2}[Tt ](?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?|24:00(?::00(?:\.0+)?)?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
 
 function validCivilDate(value: string): boolean {
-  const fields = isoDatePattern.exec(value)
-  return fields !== null && realCalendarDay(fields)
+  return isoDatePattern.test(value) && !hasImpossibleWrittenCalendarDay(value)
 }
 
 function validTimedInstant(value: string): boolean {
-  const fields = isoDateTimePattern.exec(value)
-  return fields !== null && Number.isFinite(Date.parse(value)) && realCalendarDay(fields)
+  return isoDateTimePattern.test(value) && validLinkInstant(value)
 }
 
 function validLinkInstant(value: string): boolean {
-  if (!Number.isFinite(Date.parse(value))) return false
-  const fields = writtenHistoryDay.exec(value.trimStart())
-  return fields === null || realCalendarDay(fields)
+  return Number.isFinite(Date.parse(value)) && !hasImpossibleWrittenCalendarDay(value)
 }
 
 const LinkInstant = sampledWireInstant(Schema.String.check(Schema.isMaxLength(64), Schema.makeFilter(validLinkInstant)))

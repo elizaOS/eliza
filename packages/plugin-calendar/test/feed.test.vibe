@@ -394,6 +394,25 @@ it.effect('Group copies by exact link or portable occurrence and show the ranked
     ]),
   ], [])
   assert.deepEqual(mixedOffsets.map(({ id }) => id), ["earlier-a", "earlier-b", "later"])
+  const portableDates = mergeFeedEvents([
+    component(google, [
+      copy({ id: "prior-timestamp", calendarId: "work", metadata: {
+        iCalUID: "prior-compatible", originalStartTime: "2024-02-29t10:00:00.123456+0200",
+      } }),
+      copy({ id: "impossible-expanded-day", calendarId: "work", metadata: {
+        iCalUID: "real-march", originalStartTime: "+002100-02-29T10:00:00Z",
+      } }),
+    ]),
+    component(ics, [
+      copy({ id: "same-prior-timestamp", provider: "ics", calendarId: "feed", metadata: {
+        icsUid: "prior-compatible", originalStartTime: "2024-02-29T08:00:00.123Z",
+      } }),
+      copy({ id: "real-march-day", provider: "ics", calendarId: "feed", metadata: {
+        icsUid: "real-march", originalStartTime: "2100-03-01T10:00:00.000Z",
+      } }),
+    ]),
+  ], [])
+  assert.deepEqual(portableDates.map(({ id }) => id).sort(), ["impossible-expanded-day", "prior-timestamp", "real-march-day"])
   const lunch = merged.find((event) => event.id === "g-lunch")
   assert.deepEqual([lunch?.grantId, lunch?.connectorAccountId, lunch?.calendarSummary], [grant, grant, "work"])
   assert.deepEqual(merged.map((event) => event.startAt), [...merged.map((event) => event.startAt)].sort())
