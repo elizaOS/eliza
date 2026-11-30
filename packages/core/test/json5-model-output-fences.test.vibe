@@ -76,14 +76,24 @@ it.effect("parseJSONObjectFromText parses tilde-fenced JSON and json info string
     '{"title": "Ignored"}',
     "```",
   ].join("\n")
+  const withLiteral = { title: "Code sample", description: "For example: ```json { count: 2 } ```" }
+  const labeledTildeWithLiteral = ["~~~~JSON5 title=example.json", JSON.stringify(withLiteral), "~~~~~"].join("\n")
+  const backtickAfterUnlabeledTilde = ["~~~", '{"title":"Unlabeled"}', "~~~", "````", '{"title":"Garden"}', "````"].join("\n")
+  const legacyAfterTilde = tildeJson + '\nResult: ```json {title: "Garden"} ```'
 
   assert.deepStrictEqual({
     tildeJson: parseJSONObjectFromText(tildeJson),
     attrJson: parseJSONObjectFromText(attrJson),
     nonJsonAttr: parseJSONObjectFromText(nonJsonAttr),
+    labeledTildeWithLiteral: parseJSONObjectFromText(labeledTildeWithLiteral),
+    backtickAfterUnlabeledTilde: parseJSONObjectFromText(backtickAfterUnlabeledTilde),
+    legacyAfterTilde: parseJSONObjectFromText(legacyAfterTilde),
   }, {
     tildeJson: { title: "Tilde", description: "Valid CommonMark tilde fence" },
     attrJson: { title: "Attributed", description: "Info string with metadata" },
     nonJsonAttr: null,
+    labeledTildeWithLiteral: withLiteral,
+    backtickAfterUnlabeledTilde: { title: "Garden" },
+    legacyAfterTilde: { title: "Garden" },
   })
 })

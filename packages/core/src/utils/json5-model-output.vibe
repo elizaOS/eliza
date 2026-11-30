@@ -22,12 +22,15 @@ function isContainer(value: unknown, allowArray: boolean): value is JsonContaine
   return value !== null && typeof value === "object" && (allowArray || !Array.isArray(value))
 }
 
-function legacyFenceBody(text: string): string | null {
-  const firstMarker = text.indexOf("```")
-  if (firstMarker < 0) return null
-  const bodyStart = firstMarker + 3
+effect function legacyFenceCandidate(text: string, allowArray: boolean) {
+  const start = text.indexOf("```")
+  if (start < 0) return null
+  const bodyStart = start + 3
   const close = text.indexOf("```", bodyStart)
-  return close < 0 ? null : text.slice(bodyStart, close).replace(legacyJsonLabel, "").trim()
+  if (close < 0) return null
+  const source = text.slice(bodyStart, close).replace(legacyJsonLabel, "").trim()
+  const value = try parseCandidate(source, allowArray)
+  return { source, value, start, end: close + 3 }
 }
 
 effect function parseCandidate(source: string, allowArray: boolean) {
@@ -36,26 +39,25 @@ effect function parseCandidate(source: string, allowArray: boolean) {
 }
 
 effect function extractFencedJson5(text: string, allowArray: boolean) {
-  const legacy = legacyFenceBody(text)
-  if (legacy !== null) {
-    const parsed = try parseCandidate(legacy, allowArray)
-    if (parsed !== null) return parsed
-  }
+  const legacy = try legacyFenceCandidate(text, allowArray)
+  if (legacy?.value && text.lastIndexOf("~~~", legacy.start) < 0) return legacy.value
 
   let untagged: JsonContainer | null = null
   for (const span of parseClosedFenceSpans(text)) {
+    const tilde = span.marker.startsWith("~")
+    if (legacy?.value && (!tilde || span.start >= legacy.start || legacy.end > span.closeStart)) continue
     const label = span.openLine.slice(span.indent.length + span.marker.length).trim().toLowerCase()
-    const infoToken = label.split(/\s+/)[0] ?? ""
+    const [infoToken] = label.split(/\s+/, 1)
     const tagged = infoToken === "json" || infoToken === "json5"
-    if (!tagged && (label !== "" || untagged !== null)) continue
+    if (!tagged && (tilde || label !== "" || untagged !== null)) continue
     const source = text.slice(span.start + span.openLine.length, span.closeStart).trim()
-    if (source === legacy) continue
+    if (source === legacy?.source) continue
     const parsed = try parseCandidate(source, allowArray)
     if (parsed === null) continue
     if (tagged) return parsed
     untagged = parsed
   }
-  return untagged
+  return legacy?.value ?? untagged
 }
 
 effect function extractAndParseJSONObjectFromText(text: string, allowArray: boolean) {
