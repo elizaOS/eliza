@@ -163,10 +163,15 @@ pure def stepTermsNeverChangeOnceMinted(before: Code, after: Code): bool =
 
 ### A sponsored inference offer is lifetime Pro for one account with a verified Gmail address and no open paid plan
 
-An operator can mint a bearer code or assign an offer to one exact Gmail
-address. An assigned offer has no bearer code and can be issued only to the
-active account that proves that address. If the account does not yet exist,
-the offer waits for authenticated billing or inference after that address is
+An operator can mint sponsored bearer codes or assign an offer to one exact
+Gmail address. Either kind is lifetime Pro, redeemable once, and requires no
+paid plan; a sponsored mint with other terms is refused. A sponsored bearer
+code is issued only to an account with a verified Gmail address; an active
+account without one is refused `400 grant_code_invalid`, as for an unknown
+code, unless its organization already redeemed that code and gets its grant
+back as a replay. An assigned offer has no bearer code and can be issued only
+to the active account that proves the assigned address. If the account does
+not yet exist, the offer waits for authenticated billing or inference after that address is
 verified. The deployment stores only the keyed digest of the assigned address
 and a stable key for that address and family. A retry finds the same offer.
 An open paid plan or a prior grant in its family blocks the claim. An
