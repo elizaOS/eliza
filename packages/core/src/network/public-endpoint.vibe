@@ -137,7 +137,6 @@ function embeddedIpv4(words: number[]): string | null {
     && words[5] === 0
   if (nat64) return ipv4FromWords(words[6], words[7])
 
-  if (words[0] === 0x2002) return ipv4FromWords(words[1], words[2])
   return null
 }
 
@@ -202,7 +201,7 @@ effect function assertPublicInternetAddress(address: string, family: number, res
 export const assertPublicInternetAddressOrThrow = thrown(failingAs(Error, assertPublicInternetAddress))
 
 function isPublicHttpsUrl(url: URL): boolean {
-  const hostname = url.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/g, "").toLowerCase()
+  const hostname = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase()
   const literalFamily = ipFamily(hostname)
   return url.protocol === "https:"
     && url.port !== "0"
