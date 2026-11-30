@@ -19,6 +19,7 @@ import android.text.InputFilter;
 import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
@@ -100,6 +101,7 @@ public final class WalletKeyDialog {
     private final CancellationSignal cancellation = new CancellationSignal();
     private final Runnable deadline = () -> close("cancelled");
     private final Runnable watch = this::watch;
+    private final ViewTreeObserver.OnWindowFocusChangeListener focus = focused -> { if (focused) refreshOwner(); };
     private Stage stage;
     private AutoCloseable observation;
     private ActivityResultLauncher<Intent> deviceCredential;
@@ -127,8 +129,10 @@ public final class WalletKeyDialog {
       activity.getApplication().registerActivityLifecycleCallbacks(this);
       observation = AgentService.observe(() -> main.post(this::refreshOwner));
       main.postDelayed(deadline, Math.max(0, authenticateBefore - SystemClock.elapsedRealtime()));
-      if (stage == Stage.WAITING_FOR_RESIDENT) refreshOwner();
-      else prompt();
+      if (stage == Stage.WAITING_FOR_RESIDENT) {
+        activity.getWindow().getDecorView().getViewTreeObserver().addOnWindowFocusChangeListener(focus);
+        refreshOwner();
+      } else prompt();
     }
 
     private void refreshOwner() {
@@ -149,12 +153,19 @@ public final class WalletKeyDialog {
         close("cancelled");
         return;
       }
+      if (!activity.hasWindowFocus()) return;
+      stopWaitingForFocus();
       owner = current;
       stage = Stage.AUTHENTICATING;
       prompt();
     }
 
     void ownerLost() { close("cancelled"); }
+
+    private void stopWaitingForFocus() {
+      ViewTreeObserver observer = activity.getWindow().getDecorView().getViewTreeObserver();
+      if (observer.isAlive()) observer.removeOnWindowFocusChangeListener(focus);
+    }
 
     private void prompt() {
       try {
@@ -276,6 +287,7 @@ public final class WalletKeyDialog {
       if (!live()) return false;
       active = null;
       main.removeCallbacks(deadline);
+      if (stage == Stage.WAITING_FOR_RESIDENT) stopWaitingForFocus();
       cancellation.cancel();
       if (deviceCredential != null) deviceCredential.unregister();
       activity.getApplication().unregisterActivityLifecycleCallbacks(this);
@@ -423,12 +435,12 @@ public final class WalletKeyDialog {
       AgentService.finishWalletImport(approved, checked, WalletImportRequest.Action.COMMIT)
         .whenComplete((outcome, failed) -> main.post(() -> {
           if (!maySettle(checked)) return;
-          if (outcome != null) { complete(outcome); return; }
+          if (outcome != null && outcome.isPresent()) { complete(outcome.get()); return; }
           AgentService.finishWalletImport(approved, checked, WalletImportRequest.Action.RECOVER)
             .whenComplete((read, unavailable) -> main.post(() -> {
               if (!maySettle(checked)) return;
               if (read == null) recover(checked);
-              else complete(read);
+              else read.ifPresentOrElse(this::complete, () -> close("unavailable"));
             }));
         }));
     }
@@ -487,10 +499,10 @@ public final class WalletKeyDialog {
       AgentService.finishWalletImport(owner, preview, WalletImportRequest.Action.RECOVER)
         .whenComplete((outcome, failed) -> main.post(() -> {
           if (!live()) return;
-          if (!entitled() || !AgentService.verifiedWalletOwner(owner) || failed != null || outcome == null) {
+          if (!entitled() || !AgentService.verifiedWalletOwner(owner) || outcome == null || outcome.isEmpty()) {
             close("unavailable");
           } else if (dispose()) {
-            completion.accept(importResult(outcome));
+            completion.accept(importResult(outcome.get()));
           }
         }));
     }
