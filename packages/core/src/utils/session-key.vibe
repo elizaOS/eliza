@@ -54,13 +54,16 @@ export function parseAgentSessionKey(
   const isAcp = parts[2] === "acp"
   const isSubagent = parts[2] === "subagent"
 
-  const threadIndex = parts.indexOf("thread")
+  const threadIndex = parts.indexOf("thread", 2)
   let threadId: string | undefined
   let parentKey: string | undefined
 
   if (threadIndex !== -1 && threadIndex < parts.length - 1) {
-    threadId = parts.slice(threadIndex + 1).join(":")
-    parentKey = parts.slice(0, threadIndex).join(":")
+    const candidateThreadId = parts.slice(threadIndex + 1).join(":")
+    if (candidateThreadId) {
+      threadId = candidateThreadId
+      parentKey = parts.slice(0, threadIndex).join(":")
+    }
   }
 
   return {
@@ -281,13 +284,13 @@ export function toAgentStoreSessionKey(params: {
   mainKey?: string | undefined
 }): string {
   const raw = trimOptionalString(params.requestKey)
-  if (!raw || raw === DEFAULT_MAIN_KEY) {
+  const lowered = raw.toLowerCase()
+  if (!lowered || lowered === DEFAULT_MAIN_KEY) {
     return buildAgentMainSessionKey({
       agentId: params.agentId,
       mainKey: params.mainKey,
     })
   }
-  const lowered = raw.toLowerCase()
   if (lowered.startsWith("agent:")) {
     return lowered
   }

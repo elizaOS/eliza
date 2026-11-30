@@ -1,0 +1,48 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  parseAgentSessionKey,
+  resolveThreadParentSessionKey,
+  toAgentStoreSessionKey,
+} from "../src/utils/session-key.vibe"
+
+it.effect("does not treat agentId 'thread' as a thread delimiter or emit empty threadId", () => effect {
+  assert.deepStrictEqual(parseAgentSessionKey("agent:thread:main"), {
+    raw: "agent:thread:main",
+    agentId: "thread",
+    rest: "main",
+    isAcp: false,
+    isSubagent: false,
+    threadId: undefined,
+    parentKey: undefined,
+  })
+  assert.strictEqual(resolveThreadParentSessionKey("agent:thread:main"), "agent:thread:main")
+
+  const threaded = parseAgentSessionKey("agent:thread:dm:alice:thread:t-42")
+  assert.strictEqual(threaded?.agentId, "thread")
+  assert.strictEqual(threaded?.threadId, "t-42")
+  assert.strictEqual(threaded?.parentKey, "agent:thread:dm:alice")
+
+  const trailingEmpty = parseAgentSessionKey("agent:main:dm:alice:thread:")
+  assert.strictEqual(trailingEmpty?.threadId, undefined)
+  assert.strictEqual(trailingEmpty?.parentKey, undefined)
+})
+
+it.effect("matches DEFAULT_MAIN_KEY case-insensitively in toAgentStoreSessionKey", () => effect {
+  assert.strictEqual(
+    toAgentStoreSessionKey({
+      agentId: "bot",
+      requestKey: "MAIN",
+      mainKey: "primary",
+    }),
+    "agent:bot:primary",
+  )
+  assert.strictEqual(
+    toAgentStoreSessionKey({
+      agentId: "bot",
+      requestKey: "  Main  ",
+      mainKey: "primary",
+    }),
+    "agent:bot:primary",
+  )
+})
