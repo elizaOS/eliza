@@ -1,0 +1,82 @@
+// spec/core/interactiveTask.md, "An empty task takes an explicit owner and authorized scope"
+import { assert, it } from "@effect/vitest"
+import {
+  createInteractiveTaskOrThrow,
+  type InteractiveTask,
+  validateInteractiveTaskOrThrow,
+} from "../src/messaging/interactive-task.vibe"
+
+function sampleTask(decidedAt: string, revokedAt: string | null = null): InteractiveTask {
+  return {
+    schemaVersion: 1,
+    id: "task-1",
+    owner: { actorId: "actor-1", agentId: "agent-1", connector: { source: "web", accountId: "acct-1" } },
+    goalRef: "goal-1",
+    revision: 0,
+    epoch: 0,
+    status: revokedAt === null ? "active" : "cancelled",
+    authorization: {
+      decisionId: "dec-1",
+      policyRevision: "pol-1",
+      decidedAt,
+      state: revokedAt === null ? "active" : "revoked",
+      revokedAt,
+    },
+    allowedCapabilities: ["browser.click"],
+    allowedOrigins: ["https://example.com"],
+    observation: null,
+    operations: [],
+    updatedAt: 1_700_000_000_000,
+  }
+}
+
+it('validateInteractiveTask rejects impossible calendar days, out-of-range clocks, and non-ISO authorization timestamps while accepting valid ISO instants (spec/core/interactiveTask.md, "An empty task takes an explicit owner and authorized scope")', () => {
+  const invalid = [
+    "2026-02-30T10:00:00Z",
+    "2026-02-29T10:00:00.000Z",
+    "2100-02-29T10:00:00Z",
+    "2026-04-31T10:00:00+02:00",
+    "2026-03-01T24:01:00Z",
+    "2026-03-01T25:00:00Z",
+    "2026-03-01T10:60:00Z",
+    "2026-03-01T10:00:00+25:00",
+    "March 2026",
+  ]
+
+  for (const stamp of invalid) {
+    assert.throws(
+      () => validateInteractiveTaskOrThrow(sampleTask(stamp)),
+      /Invalid authorization time/,
+      `expected decidedAt=${stamp} to fail`,
+    )
+    assert.throws(
+      () => validateInteractiveTaskOrThrow(sampleTask("2026-03-01T10:00:00.000Z", stamp)),
+      /Invalid authorization time/,
+      `expected revokedAt=${stamp} to fail`,
+    )
+  }
+
+  for (const valid of [
+    "2026-03-01T10:00:00.000Z",
+    "2024-02-29T23:59:59Z",
+    "2000-02-29T12:00:00+02:00",
+  ]) {
+    const created = createInteractiveTaskOrThrow({
+      id: "task-valid",
+      owner: { actorId: "actor-1", agentId: "agent-1", connector: { source: "web", accountId: "acct-1" } },
+      goalRef: "goal-1",
+      now: 1_700_000_000_000,
+      authorization: {
+        decisionId: "dec-1",
+        policyRevision: "pol-1",
+        decidedAt: valid,
+        state: "active",
+        revokedAt: null,
+      },
+      allowedCapabilities: ["browser.click"],
+      allowedOrigins: ["https://example.com"],
+    })
+    assert.strictEqual(created.authorization.decidedAt, valid)
+    validateInteractiveTaskOrThrow(sampleTask("2026-03-01T10:00:00.000Z", valid))
+  }
+})
