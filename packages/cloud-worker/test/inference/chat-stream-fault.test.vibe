@@ -1,0 +1,50 @@
+// spec/cloud/services/inference.md, "A provider's refusal of the request passes on its listed code and parameter and nothing else"
+import { assert, describe, it } from "@effect/vitest"
+import { ProviderRefused, type LlmFailure } from "../../src/providers/llm.vibe"
+import { meteredChatStream } from "../../src/services/chat-stream.vibe"
+
+const decoder = new TextDecoder()
+const encoder = new TextEncoder()
+
+effect function collectStreamError(upstream: Stream.Stream<Uint8Array, LlmFailure>, holdKey: string) {
+  const settled: Array<unknown> = []
+  const chunks = try Stream.runCollect(meteredChatStream({
+    upstream,
+    publicModelId: "public-model",
+    quoted: { inputTokens: 10, cachedTokens: 0, outputTokens: 20 },
+    holdKey,
+    price: () => succeed(100),
+    finishHold: (settlement) => sync(() => { settled.push(settlement) }),
+    includeUsage: false,
+  }))
+  const text = Array.from(chunks, (bytes) => decoder.decode(bytes)).join("")
+  const errorLine = text.split("\n").find((line) => line.startsWith("data: ") && line.includes('"error"'))
+  assert.isDefined(errorLine)
+  const parsed = try Effect.try(() => JSON.parse(errorLine.slice("data: ".length)) as Record<string, unknown>)
+  return { text, parsed, settled }
+}
+
+describe("WP5 Inference: streamed provider refusal fault fields", () => {
+  it.effect("passes listed provider fault code and param in streamed error frames", () => effect {
+    const firstChunk = encoder.encode('data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"upstream","choices":[{"index":0,"delta":{"content":"Hi"}}]}\n\n')
+    const upstream = Stream.concat(
+      Stream.make(firstChunk),
+      Stream.fail(new ProviderRefused({
+        status: 400,
+        fault: { code: "context_length_exceeded", param: "messages" },
+      })),
+    )
+    const { text, parsed, settled } = try collectStreamError(upstream, "hold-fault-1")
+    assert.strictEqual(parsed.code, "context_length_exceeded")
+    assert.strictEqual(parsed.param, "messages")
+    assert.include(text, "data: [DONE]\n\n")
+    assert.strictEqual(settled.length, 1)
+  })
+
+  it.effect("omits code and param when provider refusal has no fault fields", () => effect {
+    const upstream = Stream.fail(new ProviderRefused({ status: 429, retryAfter: 2000 }))
+    const { parsed } = try collectStreamError(upstream, "hold-fault-2")
+    assert.isUndefined(parsed.code)
+    assert.isUndefined(parsed.param)
+  })
+})
