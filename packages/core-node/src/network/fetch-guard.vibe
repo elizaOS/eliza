@@ -237,6 +237,7 @@ effect function followRedirects(route: Route) {
     if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
       throw new InvalidUrl({ message: "Invalid URL: must be http or https" })
     }
+    visited.add(parsedUrl.toString())
     const pinned = try screenHost(route, parsedUrl.hostname, allowedHostnames)
 
     const init: RequestInit = {

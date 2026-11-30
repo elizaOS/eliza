@@ -1,0 +1,65 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"; spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"
+import { assert, it } from "@effect/vitest"
+import { SsrfBlockedError } from "@elizaos/core"
+import { fetchWithSsrfGuardPromise } from "../src/network/fetch-guard.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeRedirectResponse(location: string): Response {
+    return new Response(null, { status: 302, headers: { location } })
+  }
+}
+import { makeRedirectResponse } from node
+
+it.effect("fetchWithSsrfGuard detects self-redirect and initial-URL loops on the first return hop without duplicate fetch (spec/core/media.md, \"Fetching requires a screened endpoint and finishing requires complete bounded bytes\")", effect () => {
+  const selfCalls: string[] = []
+  const selfErr = try Effect.promise(async () => {
+    try {
+      await fetchWithSsrfGuardPromise({
+        url: "https://loop.example/self",
+        maxRedirects: 1,
+        fetchImpl: async (input) => {
+          selfCalls.push(String(input))
+          return makeRedirectResponse("https://loop.example/self")
+        },
+      })
+      return null
+    } catch (error) {
+      return error
+    }
+  })
+
+  const twoHopCalls: string[] = []
+  const twoHopErr = try Effect.promise(async () => {
+    try {
+      await fetchWithSsrfGuardPromise({
+        url: "https://loop.example/a",
+        maxRedirects: 2,
+        fetchImpl: async (input) => {
+          const url = String(input)
+          twoHopCalls.push(url)
+          return makeRedirectResponse(url.endsWith("/a") ? "https://loop.example/b" : "https://loop.example/a")
+        },
+      })
+      return null
+    } catch (error) {
+      return error
+    }
+  })
+
+  assert.deepStrictEqual({
+    selfIsSsrf: selfErr instanceof SsrfBlockedError,
+    selfMessage: selfErr instanceof Error ? selfErr.message : "",
+    selfCallCount: selfCalls.length,
+    twoHopIsSsrf: twoHopErr instanceof SsrfBlockedError,
+    twoHopMessage: twoHopErr instanceof Error ? twoHopErr.message : "",
+    twoHopCallCount: twoHopCalls.length,
+  }, {
+    selfIsSsrf: true,
+    selfMessage: "Redirect loop detected",
+    selfCallCount: 1,
+    twoHopIsSsrf: true,
+    twoHopMessage: "Redirect loop detected",
+    twoHopCallCount: 2,
+  })
+})
