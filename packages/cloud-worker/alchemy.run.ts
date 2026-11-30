@@ -27,7 +27,7 @@ const STAGING_HYPERDRIVE_ID = "328267e25f574e6a8c210804769b39e7"
 const DEFAULT_SIGN_IN_SENDER = "sign-in@cloud-mail.eliza.app"
 const REMOTE_COMPATIBILITY_DATE = "2026-11-25"
 const LOCAL_COMPATIBILITY_DATE = "2026-10-15"
-const productionDomains = ["api.eliza.app", "cloud.eliza.app"] as const
+const productionDomains = ["api.eliza.app", "api-v4.eliza.app", "cloud.eliza.app"] as const
 
 interface WranglerConfig {
   readonly name?: string
@@ -132,7 +132,7 @@ function resolveStateLayer() {
               }),
           },
         )
-        const prefix = process.env.R2_STATE_PREFIX?.trim() || "alchemy/eliza-cloud-worker/"
+        const prefix = process.env.R2_STATE_PREFIX?.trim() || "alchemy/eliza-cloud-v4-worker/"
         return Layer.effect(
           State,
           Effect.gen(function* () {
@@ -173,12 +173,12 @@ function resolveCloudWorkerConfig(target: StageTarget, config: WranglerConfig): 
   const cloudEnvironment = target.kind === "production" ? "production" : "staging"
 
   const defaultWorkerName = target.kind === "production"
-    ? "eliza-cloud-api-prod"
+    ? "eliza-cloud-v4-api-prod"
     : target.kind === "staging"
       ? "eliza-cloud-api-staging"
       : `eliza-cloud-api-${target.stage.replaceAll("_", "-")}`
   const defaultPublicApiOrigin = target.kind === "production"
-    ? "https://api.eliza.app"
+    ? "https://api-v4.eliza.app"
     : target.kind === "staging"
       ? "https://api-staging.eliza.app"
       : undefined
@@ -195,6 +195,9 @@ function resolveCloudWorkerConfig(target: StageTarget, config: WranglerConfig): 
   const defaultSenders = isManagedRelease ? [DEFAULT_SIGN_IN_SENDER] : undefined
 
   const workerName = (isManagedRelease ? config.name : undefined) ?? defaultWorkerName
+  if (isManagedRelease && workerName !== defaultWorkerName) {
+    throw new Error("The managed Eliza Cloud Worker name does not match its stage")
+  }
   const compatibilityDate = isLocalStage
     ? LOCAL_COMPATIBILITY_DATE
     : (config.compatibilityDate ?? REMOTE_COMPATIBILITY_DATE)
@@ -202,6 +205,9 @@ function resolveCloudWorkerConfig(target: StageTarget, config: WranglerConfig): 
   const publicApiOrigin = process.env.PUBLIC_API_ORIGIN?.trim()
     || config.vars.PUBLIC_API_ORIGIN
     || defaultPublicApiOrigin
+  if (isManagedRelease && publicApiOrigin !== defaultPublicApiOrigin) {
+    throw new Error("The managed Eliza Cloud API origin does not match its stage")
+  }
   const webOrigin = process.env.WEB_ORIGIN?.trim()
     || config.vars.WEB_ORIGIN
     || defaultWebOrigin
@@ -269,8 +275,33 @@ function buildWorkerEnv(
   if (resolved.identityDigest) env.CLOUD_IDENTITY_DIGEST = resolved.identityDigest
   if (resolved.publicApiOrigin) env.PUBLIC_API_ORIGIN = resolved.publicApiOrigin
   if (resolved.webOrigin) env.WEB_ORIGIN = resolved.webOrigin
-  const profile = process.env.CLOUD_PROFILE?.trim()
+  const managed = target.kind === "production" || target.kind === "staging"
+  const profile = managed ? process.env.ELIZA_CLOUD_V4_PROFILE?.trim() : process.env.CLOUD_PROFILE?.trim()
   if (profile) env.CLOUD_PROFILE = profile
+  if (managed) {
+    if (!profile) throw new Error("Managed releases require the reviewed Eliza Cloud profile")
+    const releaseSha = process.env.GITHUB_SHA
+    if (!releaseSha || !/^[a-f0-9]{40}$/.test(releaseSha)) throw new Error("Managed releases require their immutable Git revision")
+    env.ELIZA_CLOUD_RELEASE_SHA = releaseSha
+    for (const name of ["INFERENCE_CACHE_URL", "INFERENCE_CACHE_TOKEN", "CEREBRAS_API_KEY", "CARTESIA_API_KEY"]) {
+      const value = process.env[name]?.trim()
+      if (!value) throw new Error(`Managed Eliza Cloud requires ${name}`)
+      env[name] = Redacted.make(value)
+    }
+    if (target.kind === "production") {
+      let bootstrap: Record<string, unknown> | undefined
+      try {
+        bootstrap = asRecord(JSON.parse(process.env.ELIZA_CLOUD_V4_BOOTSTRAP_SECRETS || "{}"))
+      } catch {
+        throw new Error("Eliza v4 production requires its JSON identity bootstrap bindings")
+      }
+      for (const name of ["CLOUD_DIGEST_KEY", "CLOUD_ENTITLEMENT_PRIVATE_KEY", "CLOUD_SEALING_KEY"]) {
+        const value = asNonEmptyString(bootstrap?.[name])
+        if (!value) throw new Error(`The isolated Eliza Cloud Worker requires ${name}`)
+        env[name] = Redacted.make(value)
+      }
+    }
+  }
   const databaseUrl = process.env.DATABASE_URL?.trim()
   if (databaseUrl && target.kind !== "production") env.DATABASE_URL = databaseUrl
 
@@ -311,6 +342,7 @@ const VerifyCloudWorker = Alchemy.Action(
     readonly workerName: string
     readonly canonicalOrigin: string | undefined
     readonly workerUrl: string | undefined
+    readonly versionId: string | undefined
     readonly assetHash: string
     readonly skip: boolean
   }) =>
@@ -365,7 +397,7 @@ const VerifyCloudWorker = Alchemy.Action(
 )
 
 export default Alchemy.Stack(
-  "ElizaCloudWorker",
+  "ElizaCloudV4Worker",
   {
     providers: Cloudflare.providers(),
     state: resolveStateLayer(),
@@ -376,11 +408,7 @@ export default Alchemy.Stack(
     const isManagedRelease = stageTarget.kind === "staging" || stageTarget.kind === "production"
     const resolved = resolveCloudWorkerConfig(stageTarget, wranglerConfig)
     const canonicalOrigin = resolved.publicApiOrigin
-    const customDomain = stageTarget.kind === "production" && process.env.ELIZA_CLOUD_BIND_DOMAIN === "true"
-      ? "api.eliza.app"
-      : stageTarget.kind === "staging" && process.env.ELIZA_CLOUD_BIND_DOMAIN === "true"
-        ? "api-staging.eliza.app"
-        : undefined
+    const customDomain = stageTarget.kind === "production" ? "api-v4.eliza.app" : undefined
     const prodHyperdriveIdOverride = process.env.ELIZA_CLOUD_PROD_HYPERDRIVE_ID?.trim()
     const productionIds = prodHyperdriveIdOverride && prodHyperdriveIdOverride !== PRODUCTION_HYPERDRIVE_ID
       ? [PRODUCTION_HYPERDRIVE_ID, prodHyperdriveIdOverride]
@@ -421,7 +449,7 @@ export default Alchemy.Stack(
       ...(customDomain ? { domain: customDomain } : {}),
       ...(isManagedRelease ? { crons: ["* * * * *"] } : {}),
       env: buildWorkerEnv(stageTarget, resolved, wranglerConfig),
-    }).pipe(Alchemy.AdoptPolicy.adopt(true))
+    }).pipe(Alchemy.AdoptPolicy.adopt(stageTarget.kind === "staging"))
 
     const worker = yield* (isManagedRelease
       ? workerResource.pipe(Alchemy.RemovalPolicy.retain())
@@ -431,6 +459,7 @@ export default Alchemy.Stack(
       workerName: worker.workerName,
       canonicalOrigin,
       workerUrl: worker.url,
+      versionId: worker.versionId,
       assetHash: pagesAssets.hash,
       skip: process.env.ELIZA_CLOUD_SKIP_VERIFY === "1",
     })
@@ -439,6 +468,7 @@ export default Alchemy.Stack(
       stage: stageTarget.stage,
       workerName: worker.workerName,
       url: worker.url,
+      versionId: worker.versionId,
       canonicalOrigin,
       assetHash: pagesAssets.hash,
       receipt,

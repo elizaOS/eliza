@@ -72,9 +72,7 @@ jobs:
         with:
           job: ""
           verification: "false"
-      - name: Build Cloud Worker and static return pages
-        env:
-          ELIZA_CLOUD_V4_PROFILE: ${{ vars.ELIZA_CLOUD_V4_PROFILE }}
+      - name: Build the local verification Worker and static return pages
         run: pnpm all '@elizaos/cloud-worker#build'
       - name: Verify Cloud Worker inside offline workerd
         run: pnpm --filter @elizaos/cloud-worker test:deploy
@@ -125,14 +123,60 @@ jobs:
             await db?.end()
           }
           JS
-      - name: Restore Alchemy local state fallback cache
-        if: vars.ALCHEMY_STATE_STORE != 'cloudflare' && vars.R2_STATE_BUCKET == ''
-        uses: actions/cache/restore@v6
-        with:
-          path: packages/cloud-worker/.alchemy/state
-          key: alchemy-state-eliza-cloud-${{ env.CLOUD_ENVIRONMENT }}-${{ github.sha }}-${{ github.run_attempt }}
-          restore-keys: |
-            alchemy-state-eliza-cloud-${{ env.CLOUD_ENVIRONMENT }}-
+      - name: Verify the v4 hostnames and their Worker ownership
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env
+          const staging = process.env.CLOUD_ENVIRONMENT === "staging"
+          const worker = staging ? "eliza-cloud-api-staging" : "eliza-cloud-v4-api-prod"
+          async function list(path) {
+            const url = new URL(`https://api.cloudflare.com/client/v4/${path}`), rows = []
+            for (let page = 1; ; page++) {
+              url.searchParams.set("page", String(page))
+              const resp = await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) })
+              if (!resp.ok) throw new Error(`Unable to verify ${url.pathname} (${resp.status})`)
+              const { result, result_info, success } = await resp.json()
+              if (!success || !Array.isArray(result)) throw new Error("Incomplete Cloudflare hostname inventory")
+              rows.push(...result)
+              if (page >= (result_info?.total_pages ?? 1)) return rows
+            }
+          }
+          async function verifyHost(zoneName, hostname) {
+            const zones = await list(`zones?name=${zoneName}&account.id=${account}`)
+            if (zones.length !== 1 || zones[0].account.id !== account || zones[0].name !== zoneName || zones[0].status !== "active") throw new Error("Wrong Eliza zone")
+            const zone = zones[0].id
+            const [domains, routes] = await Promise.all([
+              list(`accounts/${account}/workers/domains?hostname=${hostname}`),
+              list(`zones/${zone}/workers/routes`)
+            ])
+            const owner = domains.find(domain => domain.hostname === hostname)
+            if (owner && (owner.service !== worker || owner.zone_id !== zone)) throw new Error(`${hostname} belongs to another Worker`)
+            const applicable = routes.filter(({ pattern }) => {
+              const host = pattern.replace(/^https?:\/\//, "").split("/")[0]
+              return host === hostname || (host.startsWith("*") && hostname.endsWith(host.slice(1)))
+            })
+            if (applicable.some(route => route.script !== worker)) throw new Error(`${hostname} has another Worker route`)
+            if (staging) {
+              if (!owner && !applicable.some(route => route.pattern === hostname + "/*")) throw new Error(`Missing v4 staging route for ${hostname}`)
+              const methods = await fetch(`https://${hostname}/api/v1/auth/methods`, { redirect: "error", signal: AbortSignal.timeout(15000) })
+              if (!methods.ok || typeof (await methods.json()).email !== "boolean") throw new Error(`${hostname} does not serve v4 sign-in`)
+            } else if (!owner) {
+              const records = await list(`zones/${zone}/dns_records?name=${hostname}&per_page=100`)
+              if (records.some(record => record.name === hostname)) throw new Error("The v4 hostname already has an explicit DNS record")
+            }
+          }
+          if (staging) await Promise.all([verifyHost("eliza.app", "api-staging.eliza.app"), verifyHost("elizacloud.ai", "api-staging.elizacloud.ai")])
+          else await verifyHost("eliza.app", "api-v4.eliza.app")
+          JS
+      - name: Build the deployable Worker with its verified environment profile
+        env:
+          ELIZA_CLOUD_V4_PROFILE: ${{ vars.ELIZA_CLOUD_V4_PROFILE }}
+        run: |
+          : "${ELIZA_CLOUD_V4_PROFILE:?Missing reviewed Eliza Cloud profile}"
+          pnpm all '@elizaos/cloud-worker#build'
       - name: Deploy Eliza Cloud Worker with Alchemy
         id: alchemy
         working-directory: packages/cloud-worker
@@ -141,31 +185,79 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ALCHEMY_STATE_STORE: ${{ vars.ALCHEMY_STATE_STORE || '' }}
           R2_STATE_BUCKET: ${{ vars.R2_STATE_BUCKET || '' }}
-          R2_STATE_PREFIX: ${{ vars.R2_STATE_PREFIX || 'alchemy/eliza-cloud-worker/' }}
+          R2_STATE_PREFIX: ${{ vars.R2_STATE_PREFIX || 'alchemy/eliza-cloud-v4-worker/' }}
           R2_STATE_ACCESS_KEY_ID: ${{ secrets.R2_STATE_ACCESS_KEY_ID }}
           R2_STATE_SECRET_ACCESS_KEY: ${{ secrets.R2_STATE_SECRET_ACCESS_KEY }}
           ELIZA_CLOUD_V4_DATABASE_IDENTITY: ${{ vars.ELIZA_CLOUD_V4_DATABASE_IDENTITY }}
           ELIZA_CLOUD_V4_WRANGLER_CONFIG: ${{ vars.ELIZA_CLOUD_V4_WRANGLER_CONFIG }}
+          ELIZA_CLOUD_V4_PROFILE: ${{ vars.ELIZA_CLOUD_V4_PROFILE }}
+          ELIZA_CLOUD_V4_BOOTSTRAP_SECRETS: ${{ secrets.ELIZA_CLOUD_V4_BOOTSTRAP_SECRETS }}
+          INFERENCE_CACHE_URL: ${{ secrets.INFERENCE_CACHE_URL }}
+          INFERENCE_CACHE_TOKEN: ${{ secrets.INFERENCE_CACHE_TOKEN }}
+          CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+          CARTESIA_API_KEY: ${{ secrets.CARTESIA_API_KEY }}
           ELIZA_CLOUD_HYPERDRIVE_ID: ${{ vars.ELIZA_CLOUD_HYPERDRIVE_ID || '' }}
           ELIZA_CLOUD_HYPERDRIVE_NAME: ${{ vars.ELIZA_CLOUD_HYPERDRIVE_NAME || '' }}
           ELIZA_CLOUD_PROD_HYPERDRIVE_ID: ${{ vars.ELIZA_CLOUD_PROD_HYPERDRIVE_ID || '' }}
-          ELIZA_CLOUD_BIND_DOMAIN: ${{ vars.ELIZA_CLOUD_BIND_DOMAIN || '' }}
           ELIZA_CLOUD_ENABLE_AI: ${{ vars.ELIZA_CLOUD_ENABLE_AI || '' }}
           ELIZA_CLOUD_ENABLE_EMAIL_BINDING: ${{ vars.ELIZA_CLOUD_ENABLE_EMAIL_BINDING || '' }}
           ELIZA_CLOUD_EMAIL_SENDER: ${{ vars.ELIZA_CLOUD_EMAIL_SENDER || '' }}
           WEB_ORIGIN: ${{ vars.ELIZA_CLOUD_WEB_ORIGIN || '' }}
         run: |
           pnpm exec alchemy provider check-env
-          if [[ "$DRY_RUN" == "true" ]]; then
-            pnpm exec alchemy --fast-distilled plan --stage "$CLOUD_ENVIRONMENT" --adopt --no-input
-          else
-            pnpm exec alchemy --fast-distilled deploy --stage "$CLOUD_ENVIRONMENT" --adopt --yes --no-input
+          pnpm exec alchemy --fast-distilled plan --stage "$CLOUD_ENVIRONMENT" --no-input
+          if [[ "$DRY_RUN" != "true" ]]; then
+            pnpm exec alchemy --fast-distilled deploy --stage "$CLOUD_ENVIRONMENT" --yes --no-input
             echo "deployed=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Save Alchemy local state fallback cache
-        if: steps.alchemy.outputs.deployed == 'true' && vars.ALCHEMY_STATE_STORE != 'cloudflare' && vars.R2_STATE_BUCKET == ''
-        continue-on-error: true
-        uses: actions/cache/save@v6
+      - name: Record the serving version and protected inference bindings
+        if: steps.alchemy.outputs.deployed == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import { writeFile } from "node:fs/promises"
+          const { CLOUD_ENVIRONMENT: stage, CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env
+          const staging = stage === "staging"
+          const worker = staging ? "eliza-cloud-api-staging" : "eliza-cloud-v4-api-prod"
+          const origins = staging ? ["https://api-staging.eliza.app", "https://api-staging.elizacloud.ai"] : ["https://api-v4.eliza.app"]
+          async function read(path) {
+            const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/${worker}/${path}`, {
+              headers: { authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(15000)
+            })
+            if (!response.ok) throw new Error(`Cloudflare verification failed (${response.status})`)
+            const data = await response.json()
+            if (!data.success) throw new Error("Cloudflare returned no release evidence")
+            return data.result
+          }
+          const deployments = (await read("deployments")).deployments.sort((a, b) => b.created_on.localeCompare(a.created_on))
+          const active = deployments[0]?.versions
+          if (active?.length !== 1 || active[0].percentage !== 100) throw new Error("The release does not serve all traffic")
+          const version = active[0].version_id
+          const uploaded = await read(`versions/${version}`)
+          if (!uploaded.resources.bindings.some(b => b.name === "ELIZA_CLOUD_RELEASE_SHA" && b.type === "plain_text" && b.text === process.env.GITHUB_SHA)) {
+            throw new Error("The live version does not match the release commit")
+          }
+          const names = new Set(uploaded.resources.bindings.filter(b => b.type === "secret_text").map(b => b.name))
+          for (const required of ["CARTESIA_API_KEY", "CEREBRAS_API_KEY", "INFERENCE_CACHE_URL", "INFERENCE_CACHE_TOKEN", "CLOUD_SEALING_KEY", "CLOUD_DIGEST_KEY", "CLOUD_ENTITLEMENT_PRIVATE_KEY"]) {
+            if (!names.has(required)) throw new Error(`Missing protected binding ${required}`)
+          }
+          for (const origin of origins) {
+            const result = await fetch(origin + "/api/v1/auth/methods", { redirect: "error", signal: AbortSignal.timeout(15000) })
+            if (!result.ok || typeof (await result.json()).email !== "boolean") throw new Error(`v4 sign-in unavailable on ${origin}`)
+          }
+          if (!staging) {
+            for (const origin of ["https://api.eliza.app", "https://api.elizacloud.ai"]) {
+              const legacy = await fetch(origin + "/api/health", { redirect: "error", signal: AbortSignal.timeout(15000) })
+              if (!legacy.ok || !/^[a-f0-9]{40}$/.test((await legacy.json()).commit ?? "")) throw new Error(`Legacy API unavailable on ${origin}`)
+            }
+          }
+          await writeFile(process.env.RUNNER_TEMP + "/v4-deployment.json", JSON.stringify({ stage, worker, origins, version, sha: process.env.GITHUB_SHA }))
+          JS
+      - name: Retain the immutable v4 release record
+        if: steps.alchemy.outputs.deployed == 'true'
+        uses: actions/upload-artifact@v7
         with:
-          path: packages/cloud-worker/.alchemy/state
-          key: alchemy-state-eliza-cloud-${{ env.CLOUD_ENVIRONMENT }}-${{ github.sha }}-${{ github.run_attempt }}
+          name: eliza-cloud-v4-${{ env.CLOUD_ENVIRONMENT }}-deployment
+          path: ${{ runner.temp }}/v4-deployment.json
