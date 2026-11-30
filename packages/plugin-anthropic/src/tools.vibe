@@ -163,6 +163,36 @@ function readExplicitCacheControl(tool: Record<string, unknown>): AnthropicCache
   return cacheControl.ttl === "1h" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" }
 }
 
+effect function unwrapAiSdkSchemaEffect(
+  wrapped: Record<string | symbol, unknown>,
+): {
+  readonly schema?: Record<string, unknown>
+  readonly validate?: ToolInputValidator
+}!ElizaError {
+  const markerDescriptor = Object.getOwnPropertyDescriptor(wrapped, AI_SDK_SCHEMA_SYMBOL)
+  if (!markerDescriptor || !("value" in markerDescriptor) || markerDescriptor.value !== true) {
+    return {}
+  }
+  const plainSchema = try Effect.try({
+    try: () => (wrapped as { jsonSchema?: unknown }).jsonSchema,
+    catch: (cause) =>
+      new ElizaError("Failed to read wrapped tool schema", {
+        code: "WELL_FORMED_UNSAFE_VALUE",
+        cause,
+      }),
+  })
+  const validateDesc = Object.getOwnPropertyDescriptor(wrapped, "validate")
+  const validate =
+    validateDesc && "value" in validateDesc && typeof validateDesc.value === "function"
+      ? (validateDesc.value as ToolInputValidator)
+      : undefined
+  const schema = isRecord(plainSchema) ? try sanitizeDeepEffect(plainSchema) : undefined
+  return {
+    ...(schema !== undefined ? { schema } : {}),
+    ...(validate !== undefined ? { validate } : {}),
+  }
+}
+
 effect function sanitizeSdkToolEffect(
   tool: unknown,
 ): {
@@ -193,45 +223,31 @@ effect function sanitizeSdkToolEffect(
 
   if (schemaDescriptor && "value" in schemaDescriptor && isRecord(schemaDescriptor.value)) {
     const wrapped = schemaDescriptor.value as Record<string | symbol, unknown>
-    const markerDescriptor = Object.getOwnPropertyDescriptor(wrapped, AI_SDK_SCHEMA_SYMBOL)
-    if (markerDescriptor && "value" in markerDescriptor && markerDescriptor.value === true) {
-      const plainSchema = try Effect.try({
-        try: () => (wrapped as { jsonSchema?: unknown }).jsonSchema,
-        catch: (cause) =>
-          new ElizaError("Failed to read wrapped tool schema", {
-            code: "WELL_FORMED_UNSAFE_VALUE",
-            cause,
-          }),
+    const unwrapped = try unwrapAiSdkSchemaEffect(wrapped)
+    validateFn = unwrapped.validate
+    if (unwrapped.schema !== undefined) {
+      extractedSchema = unwrapped.schema
+      const rebuiltWrapper = Object.create(Object.getPrototypeOf(wrapped) as object | null) as Record<
+        string | symbol,
+        unknown
+      >
+      Object.defineProperties(rebuiltWrapper, Object.getOwnPropertyDescriptors(wrapped))
+      Object.defineProperty(rebuiltWrapper, "jsonSchema", {
+        value: unwrapped.schema,
+        writable: true,
+        enumerable: true,
+        configurable: true,
       })
-      const validateDesc = Object.getOwnPropertyDescriptor(wrapped, "validate")
-      if (validateDesc && "value" in validateDesc && typeof validateDesc.value === "function") {
-        validateFn = validateDesc.value as ToolInputValidator
-      }
-      if (isRecord(plainSchema)) {
-        const sanitizedSchema = try sanitizeDeepEffect(plainSchema)
-        extractedSchema = sanitizedSchema
-        const rebuiltWrapper = Object.create(Object.getPrototypeOf(wrapped) as object | null) as Record<
-          string | symbol,
-          unknown
-        >
-        Object.defineProperties(rebuiltWrapper, Object.getOwnPropertyDescriptors(wrapped))
-        Object.defineProperty(rebuiltWrapper, "jsonSchema", {
-          value: sanitizedSchema,
-          writable: true,
-          enumerable: true,
-          configurable: true,
-        })
-        const clone = Object.create(Object.getPrototypeOf(source) as object | null) as Record<
-          string | symbol,
-          unknown
-        >
-        Object.defineProperties(clone, Object.getOwnPropertyDescriptors(source))
-        Object.defineProperty(clone, "inputSchema", {
-          ...schemaDescriptor,
-          value: rebuiltWrapper,
-        })
-        candidateToWalk = clone
-      }
+      const clone = Object.create(Object.getPrototypeOf(source) as object | null) as Record<
+        string | symbol,
+        unknown
+      >
+      Object.defineProperties(clone, Object.getOwnPropertyDescriptors(source))
+      Object.defineProperty(clone, "inputSchema", {
+        ...schemaDescriptor,
+        value: rebuiltWrapper,
+      })
+      candidateToWalk = clone
     }
   }
 
@@ -345,8 +361,9 @@ export effect function readToolSetEffect(
           : isRecord(inputSchemaUnderField.value)
             ? inputSchemaUnderField.value
             : { type: "object" }
+      const unwrapped = try unwrapAiSdkSchemaEffect(rawSchema as Record<string | symbol, unknown>)
       const sanitizedName = toWellFormedUnicode(name)
-      const sanitizedSchema = try sanitizeDeepEffect(rawSchema)
+      const sanitizedSchema = unwrapped.schema ?? (try sanitizeDeepEffect(rawSchema))
       const claimed = try claimKey(sanitizedName, name)
       const explicitCache = isRecord(providerOptionsField.value)
         ? readExplicitCacheControl({ providerOptions: providerOptionsField.value })
@@ -359,6 +376,7 @@ export effect function readToolSetEffect(
         inputSchema: sanitizedSchema,
         ...(strictField.present && strictField.value === true ? { strict: true } : {}),
         ...(explicitCache ? { cacheControl: explicitCache } : {}),
+        ...(unwrapped.validate ? { validate: unwrapped.validate } : {}),
       })
     } else if (!isArr && !namedKeys.has(origKey)) {
       const sanitizedKey = toWellFormedUnicode(origKey)

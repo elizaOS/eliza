@@ -1,0 +1,81 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  enforceAnthropicStrictToolBudget,
+  readToolSet,
+  serializeToolsForWire,
+} from "../src/tools.vibe"
+
+const AI_SDK_SCHEMA_SYMBOL = Symbol.for("vercel.ai.schema")
+
+function makeAiSdkSchema(
+  schema: Record<string, unknown>,
+  options: { lazy?: boolean; validate?: (value: unknown) => { readonly success: true; readonly value: unknown } | { readonly success: false; readonly error: unknown } } = {},
+): Record<string | symbol, unknown> {
+  const wrapper: Record<string | symbol, unknown> = {
+    [AI_SDK_SCHEMA_SYMBOL]: true,
+  }
+  if (options.lazy) {
+    Object.defineProperty(wrapper, "jsonSchema", {
+      get: () => schema,
+      enumerable: true,
+      configurable: true,
+    })
+  } else {
+    wrapper.jsonSchema = schema
+  }
+  if (options.validate) {
+    wrapper.validate = options.validate
+  }
+  return wrapper
+}
+
+describe("readToolSet with named AI SDK wrapped schemas", () => {
+  it("unwraps vercel.ai.schema inputSchema and preserves validate on named tools", () => {
+    const validator = (value: unknown) => ({ success: true as const, value })
+    const inner = {
+      type: "object",
+      properties: { city: { type: "string" } },
+      required: ["city"],
+      additionalProperties: false,
+    }
+    const tools = readToolSet({
+      get_weather: {
+        name: "get_weather",
+        description: "Look up weather",
+        inputSchema: makeAiSdkSchema(inner, { validate: validator }),
+      },
+    })
+
+    assert.isDefined(tools)
+    assert.strictEqual(tools.length, 1)
+    assert.deepStrictEqual(tools[0].inputSchema, inner)
+    assert.strictEqual(tools[0].validate, validator)
+
+    const wire = serializeToolsForWire(tools, undefined)
+    assert.deepStrictEqual(wire[0].input_schema, inner)
+  })
+
+  it("reads lazy jsonSchema getters on named tools without throwing WELL_FORMED_UNSAFE_VALUE", () => {
+    const inner = {
+      type: "object",
+      properties: { query: { type: "string" }, limit: { type: "number" } },
+      required: ["query"],
+    }
+    const tools = readToolSet({
+      search_docs: {
+        name: "search_docs",
+        description: "Search documentation",
+        strict: true,
+        inputSchema: makeAiSdkSchema(inner, { lazy: true }),
+      },
+    })
+
+    assert.isDefined(tools)
+    assert.strictEqual(tools.length, 1)
+    assert.deepStrictEqual(tools[0].inputSchema, inner)
+    const budgeted = enforceAnthropicStrictToolBudget(tools)
+    assert.isDefined(budgeted)
+    assert.strictEqual(budgeted[0].strict, true)
+  })
+})
