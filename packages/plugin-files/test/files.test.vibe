@@ -321,9 +321,10 @@ it.effect('Name what Files shows without leaking or guessing a file (spec/files/
         const directOpen = try chat(both, { type: "files_open", path: "Download/lease.pdf" }, { ...onHome, direct: "direct-request-v1" })
         const filesOnlyOpen = try chat(both, { type: "files_open", path: "Download/lease.pdf" }, { ...onHome, direct: "direct-files-v1" })
         const cardlessFilter = try chat(both, { type: "files_filter", text: "lease" }, { ...onHome, direct: "direct-files-only-v1" })
-        const midnightFilter = { type: "files_filter", from: "2026-03-01T24:00Z" }
+        const midnightFilter = { type: "files_filter", from: "2026-03-01T24:00Z" } as const
         const midnightOperation = try chat(both, midnightFilter, onHome)
         const invalidClockOperation = try chat(both, { ...midnightFilter, from: "2026-03-01T24:00:01Z" }, onHome)
+        const invalidCalendarOperation = try chat(both, { ...midnightFilter, from: "2026-02-30T00:00Z" }, onHome)
         const cardlessChanges = try Effect.forEach([
           { type: "files_trash", paths: ["Download/lease.pdf"] }, { type: "files_move", paths: ["Download/lease.pdf"], dest: "Documents" },
           { type: "files_share", paths: ["Download/lease.pdf"] }, { type: "files_folder_create", parent: "Download", name: "Taxes" },
@@ -356,7 +357,8 @@ it.effect('Name what Files shows without leaking or guessing a file (spec/files/
           assert.equal(filesToolSurface([]).schemas.length, 0)
           assert.equal(filesToolSurface(both).schemas.length - filesToolSurface([FILES_CAPABILITY]).schemas.length, 3)
           assert.deepEqual(midnightOperation, { kind: "Grounded", operation: midnightFilter, grounding: "GroundedForReview" })
-          assert.equal(invalidClockOperation?.kind === "Refused" && invalidClockOperation.code, "FILES_OPERATION_INVALID")
+          assert.isUndefined(invalidClockOperation)
+          assert.equal(invalidCalendarOperation?.kind === "Refused" && invalidCalendarOperation.code, "FILES_OPERATION_INVALID")
           assert.deepEqual({
             rival: rival._tag, asked, unnegotiated: refusal(unnegotiatedAsk), chosenIdentity,
             hiddenFolder: hiddenFolder?.kind === "Refused" && hiddenFolder.code === "FILES_OPERATION_INVALID" &&
