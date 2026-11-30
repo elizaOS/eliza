@@ -25,6 +25,8 @@ eight waiting requests, of which the agent's are at most four, so an agent
 cannot bury the owner's own. Waiting changes nothing about a request: the
 review the owner later opens is of these terms and no others.
 
+The desk is kept on the device under `requests`, and every write begins with the line `wallet-requests-v2`. A desk kept without that line, from before senders were kept, is read as it was, with every waiting request on the original account, and the line is added when the desk next changes. Anything else kept there, another line or text that is not a desk, is never read as a desk and never written over: the wallet opens as unavailable, holds no requests and offers no actions. A wallet from before this line reads a marked desk the same way, so going back to it closes the wallet and loses no request.
+
 ```quint
 import wallet as W from "./index"
 type Asker = OwnerAsks | AgentAsks

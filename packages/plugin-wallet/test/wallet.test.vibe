@@ -242,7 +242,7 @@ effect function told(wallet: Wallet, entityId: string): ProviderResult!! {
   return provider === undefined ? {} : try promise(() => provider.get({} as IAgentRuntime, message(entityId), {} as State))
 }
 
-it.live('Make the wallet once on the device, seal its keys, and serve nothing while it is off (spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family"; spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed")', () => effect {
+it.live('Make the wallet once on the device, seal its keys, and serve nothing while it is off (spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family"; spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with")', () => effect {
   provide NodeServices.layer {
     const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
     const chain = try acquireRelease(promise(() => startChain()), (running) => promise(() => running.close()))
@@ -279,6 +279,15 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
     const viaModule = (try called<WalletStatus>(hosted.routes ?? [], "GET", "/api/wallet")).body
     const otherKey = try openWallet({ ...hostOver(files, chain), storageKey: new Uint8Array(32).fill(19) })
     const wrongKey = (try called<WalletStatus>(walletPlugin(otherKey, OWNER).routes ?? [], "GET", "/api/wallet")).body
+    try sync(() => files.markDesk("wallet-requests-v3"))
+    const unknownDesk = (try walletModule(launched(files, chain))).plugin
+    const marked = {
+      status: (try called<WalletStatus>(unknownDesk.routes ?? [], "GET", "/api/wallet")).body,
+      holdings: (try called<WalletHoldings>(unknownDesk.routes ?? [], "GET", "/api/wallet/holdings")).status,
+      actions: unknownDesk.actions?.length ?? 0,
+      kept: files.deskText().startsWith("wallet-requests-v3\n"),
+    }
+    try sync(() => files.dropDesk())
     try sync(() => files.tearCustody())
     const torn = (try walletModule(launched(files, chain))).plugin
     const unopened = {
@@ -298,6 +307,7 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
       malformed,
       offeredOn,
       hosted: [hosted.actions?.length ?? 0, hosted.providers?.length ?? 0, hosted.routes?.length ?? 0],
+      marked,
       unopened,
     }, {
       noKey: { custody: "none", canHold: false, status: 409, reason: "This device gave no storage key to seal a wallet under." },
@@ -314,6 +324,7 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
       malformed: 400,
       offeredOn: [true, false],
       hosted: [1, 1, 9],
+      marked: { status: { custody: "unavailable", canHold: false, accounts: [] }, holdings: 404, actions: 0, kept: true },
       unopened: { status: { custody: "unavailable", canHold: false, accounts: [] }, holdings: 404, actions: 0 },
     }))
   }
