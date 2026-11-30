@@ -12,25 +12,30 @@ and the Quint models `ChatSdkStreamSettlement` and `sse_segmentation`.
 The shell runs the deployment's `inference` capability gate
 ([the deployment](../deployment.md)), `admitCompletion`, `dispatchVerdict`,
 `M::markDispatched`, the provider and one `closeHold`, each stage's store
-work in its own transaction on standalone deployments. A cache-backed
-deployment reads the caller, funding lane and catalog from its cached grant.
+work in its own transaction on standalone deployments. A Worker that reserves
+funds in the cache reads the caller, funding lane and catalog from its cached grant.
 It atomically claims the organization's request ID, reserves any account
 funding in the active lease, and records a pending usage receipt before it
 sends the provider request. Completing
 the call stores its terminal outcome there. Background delivery settles the
 ledger once and removes the pending receipt after the transaction commits.
 A pending dispatch with no final outcome takes the usual dispatched timeout
-and the quote. The hold's caller is the organization. The
+and the quote. Alpha and Grace use [read-only admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time).
+One lookup supplies the funding, limits, prices and known replay state. The
+Worker sends an eligible call directly to the provider and returns its reply
+while usage recording and account refresh are deferred. The hold's caller is
+the organization. The
 shell supplies the validated `Idempotency-Key` UUID, or the server request
-ID when absent, as the model's `requestId`. A repeated key returns
-`409 already_dispatched` before another provider call can start. Wire shapes
+ID when absent, as the model's `requestId`. A known replay returns
+`409 already_dispatched`. With read-only admission, overlapping calls can
+reach the provider before either outcome is recorded. Wire shapes
 are the Effect Schemas of `src/services/chat-request.schema.ts`. Every
 answer is `Cache-Control: no-store`.
 
 ## Story: Answer a chat completion once and charge it once
 
 > As the developer of an agent's cloud provider, I want each chat completion
-> admitted only when my account can pay for it, sent to the provider once
+> admitted only when my account or its sponsor can pay for it, sent to the provider once
 > and charged once for what it used, so that a refused, cancelled or failed
 > call never costs more than it should.
 
@@ -43,15 +48,20 @@ exactly `acceptedFields`, passed to the provider as sent: an agent's planning
 turn, with its sampling settings, its function tools and tool choice, the
 assistant's earlier tool calls and their tool results, and a
 `prompt_cache_key` of at most 1,024 characters that keeps one
-conversation's turns on the provider's prompt cache. Another field is
-refused `400 invalid_request` with reason `unsupported_field`, and so are
-empty `messages` and an image part with neither a URL nor a data URL (an
-unknown part kind fails the schema the same way). The model is the one
-`Mo::chooseModel` gives. A standalone hold uses the allowance as
-`E::meteredAllowance` gives it and the free credit balance. Cached admission
-uses the funds still available in the active lease, under the lane in the grant. A
-request refused at the ingress limit or at authentication is answered before
-its plan window is counted or its body read.
+conversation's turns on the provider's prompt cache. An unlisted top-level
+field is refused `400 invalid_request` with reason `unsupported_field`;
+empty `messages` and an image part with neither a URL nor a data URL are
+refused `400 invalid_request` (an unknown part kind fails the schema the
+same way). The model is the one `Mo::chooseModel` gives. A standalone hold
+reads `funding` in the hold's transaction: the allowance as
+`E::meteredAllowance` gives it and the free credit balance. A deployment
+with durable cache reservations uses the funds available in the active lease.
+Alpha and Grace use the allowance and credits observed in the cached grant.
+Both apply the grant's funding lane. A request refused at the ingress limit
+or at authentication is answered before
+its plan window is counted or its body read. Direct complimentary approval
+skips the plan window. Its funding still follows the signed account's
+inference lane.
 
 ```quint
 import types.* from "../shared/types"
@@ -64,7 +74,7 @@ import models as Mo from "./models"
 type ContentPart = TextPart | ImagePart | SourcelessImagePart
 type TokenAsk = NoAsk | AskFor({ tokens: int })
 type ChatBody = { fields: Set[str], model: str, messageCount: int, parts: List[ContentPart], inputChars: CharCount, maxCompletionTokens: TokenAsk, maxTokens: TokenAsk }
-type Arrival = { ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, organization: str, requestId: str, now: Millis }
+type Arrival = { ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, complimentaryCompute: bool, planWindow: R::Window, body: ChatBody, organization: str, requestId: str, now: Millis }
 type Catalog = { profile: List[Mo::ProfiledModel], prices: List[Mo::PriceRow] }
 type Funding = { allowanceAvailable: Micros, creditAvailable: Micros }
 type Stage = AtIngress | AtAuth | AtPlanLimit | AtBody | AtModel | AtQuote | AtHold
@@ -81,8 +91,15 @@ pure def hasImage(b: ChatBody): bool = b.parts.includes(ImagePart)
 pure def bodyAccepted(b: ChatBody): bool = b.fields.subseteq(acceptedFields) and b.messageCount >= 1 and not(b.parts.includes(SourcelessImagePart))
 pure def bodyRefusal(b: ChatBody): Refusal = if (b.fields.subseteq(acceptedFields)) refuse(InvalidRequest) else refuseFor(InvalidRequest, UnsupportedField)
 pure def inferenceHoldKey(organization: str, requestId: str): HoldKey = { service: MeteredInference, caller: organization, requestId: requestId, part: WholeRequest }
+pure def arrivalLane(a: Arrival): M::FundingLane = {
+  val policy = a.policy
+  match policy {
+    | PolicyOf(x) => E::accountServiceLane(x.policy, MeteredInference, a.complimentaryCompute)
+    | PolicyUnavailable => M::Refused
+  }
+}
 pure def holdStage(a: Arrival, model: Mo::Model, counts: Mo::TokenCounts, outputCap: int, funding: Funding): CompletionAdmission = {
-  val lane = E::fundingLane(a.policy)
+  val lane = arrivalLane(a)
   val quote = Mo::callCost(model, counts)
   val verdict = M::admission(M::initial, true, lane, quote, funding.allowanceAvailable, funding.creditAvailable)
   match verdict {
@@ -106,7 +123,7 @@ pure def afterAuth(a: Arrival, catalog: Catalog, funding: Funding): CompletionAd
   val plan = checkOf(a.planWindow, planLimit(planOf(a.policy)))
   val choice = Mo::chooseModel(catalog.profile, catalog.prices, a.body.model, hasImage(a.body))
   if (a.policy == E::PolicyUnavailable) RefusedAt({ stage: AtPlanLimit, refusal: E::policyRefusal })
-  else if (not(R::admitsAll(plan, a.now))) RefusedAt({ stage: AtPlanLimit, refusal: R::groupRefusal(plan, a.now) })
+  else if (P::organizationRateApplies(a.complimentaryCompute, true) and not(R::admitsAll(plan, a.now))) RefusedAt({ stage: AtPlanLimit, refusal: R::groupRefusal(plan, a.now) })
   else if (not(bodyAccepted(a.body))) RefusedAt({ stage: AtBody, refusal: bodyRefusal(a.body) })
   else match choice {
     | Unavailable => RefusedAt({ stage: AtModel, refusal: Mo::modelRefusal })
@@ -123,13 +140,13 @@ pure def admitCompletion(a: Arrival, catalog: Catalog, funding: Funding): Comple
     | Anonymous => RefusedAt({ stage: AtAuth, refusal: refuseFor(AuthenticationRequired, CredentialUnknown) })
   }
 }
-pure def arrivalOf(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody): Arrival =
-  { ingress: ingress, auth: auth, policy: policy, planWindow: planWindow, body: body, organization: "o1", requestId: "r1", now: 1000 }
+pure def arrivalOf(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, complimentaryCompute: bool): Arrival =
+  { ingress: ingress, auth: auth, policy: policy, complimentaryCompute: complimentaryCompute, planWindow: planWindow, body: body, organization: "o1", requestId: "r1", now: 1000 }
 pure def authWellFormed(auth: RA::Admission): bool = match auth { | Denied(d) => wellFormed(d.refusal) | _ => true }
 pure def isCaller(auth: RA::Admission): bool = match auth { | Caller(c) => true | _ => false }
 pure def isEarlyRefusal(a: Arrival): bool = not(isCaller(a.auth)) or not(R::admitsAll(checkOf(a.ingress, ingressLimit), a.now))
-pure def lawEarlyRefusalsIgnoreLaterStages(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, otherBody: ChatBody, catalog: Catalog, funding: Funding): bool = {
-  val a = arrivalOf(ingress, auth, policy, planWindow, body)
+pure def lawEarlyRefusalsIgnoreLaterStages(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, otherBody: ChatBody, catalog: Catalog, funding: Funding, complimentaryCompute: bool): bool = {
+  val a = arrivalOf(ingress, auth, policy, planWindow, body, complimentaryCompute)
   isEarlyRefusal(a) implies admitCompletion({ ...a, planWindow: R::initial, body: otherBody, policy: E::PolicyUnavailable }, catalog, funding) == admitCompletion(a, catalog, funding)
 }
 pure val fullIngress: R::Window = { start: 0, end: 60000, count: 600, ceiling: 600, clock: 0, last: R::Admitted }
@@ -166,8 +183,9 @@ when the caller set one, and for a call that set none the smaller of the cap
 and `uncappedHoldTokens` (500, develop's `DEFAULT_OUTPUT_TOKENS`). An uncapped
 call is mostly a short agent turn, so holding the model's full maximum would
 hold far more than it spends and refuse a funded account that still has a few
-cents; settlement charges what was used, beyond the hold from free credits
-([metering](../shared/metering.md)). A
+cents. For account-funded calls, free credits cover usage beyond the hold
+up to the available balance. For sponsored inference, the deployment pays
+the full usage cost ([metering](../shared/metering.md)). A
 model with no configured maximum requires a caller cap. An uncapped request
 for it is refused `400 model_unavailable` before any hold or provider call.
 A side that is negative or over `Mo::maxTokensPerSide` is refused
@@ -187,8 +205,8 @@ pure val uncappedHoldTokens: int = 500
 pure def callerCapped(b: ChatBody): bool = b.maxCompletionTokens != NoAsk or b.maxTokens != NoAsk
 pure def heldOutput(capped: bool, outputCap: int): int = if (capped) outputCap else M::minOf(outputCap, uncappedHoldTokens)
 pure def wireOutputCap(capped: bool, workersAi: bool, outputCap: int): TokenAsk = if (capped or workersAi) AskFor({ tokens: outputCap }) else NoAsk
-pure def lawAnUncappedCallHoldsAtMostItsEstimateAndCapsOnlyWorkersAi(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, catalog: Catalog, funding: Funding): bool = {
-  val a = arrivalOf(ingress, auth, policy, planWindow, body)
+pure def lawAnUncappedCallHoldsAtMostItsEstimateAndCapsOnlyWorkersAi(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, catalog: Catalog, funding: Funding, complimentaryCompute: bool): bool = {
+  val a = arrivalOf(ingress, auth, policy, planWindow, body, complimentaryCompute)
   val result = admitCompletion(a, catalog, funding)
   match result {
     | Admit(x) => x.call.counts.outputTokens <= x.call.outputCap
@@ -202,13 +220,14 @@ pure def lawAnUncappedCallHoldsAtMostItsEstimateAndCapsOnlyWorkersAi(ingress: R:
 }
 pure val charsValues = Set(-1, 0, 1, 4, 5, 8000000, 8000001)
 pure def lawEveryInputCharacterIsQuoted(chars: CharCount): bool = chars >= 0 implies (tokensOf(chars) * 4 >= chars and tokensOf(chars) * 4 < chars + 4)
-pure def lawAnAdmittedCallIsHeldAtItsQuote(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, catalog: Catalog, funding: Funding): bool = {
-  val a = arrivalOf(ingress, auth, policy, planWindow, body)
+pure def lawAnAdmittedCallIsHeldAtItsQuote(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, catalog: Catalog, funding: Funding, complimentaryCompute: bool): bool = {
+  val a = arrivalOf(ingress, auth, policy, planWindow, body, complimentaryCompute)
   val result = admitCompletion(a, catalog, funding)
   authWellFormed(auth) implies match result {
-    | Admit(x) => not(RA::isAnonymous(auth)) and policy != E::PolicyUnavailable and R::admitsAll(checkOf(planWindow, planLimit(planOf(policy))), a.now)
+    | Admit(x) => not(RA::isAnonymous(auth)) and policy != E::PolicyUnavailable
+        and (P::organizationRateApplies(complimentaryCompute, true) implies R::admitsAll(checkOf(planWindow, planLimit(planOf(policy))), a.now))
         and bodyAccepted(body) and x.call.model.id == body.model and (hasImage(body) implies x.call.model.vision)
-        and Mo::countsInBound(x.call.counts) and x.call.quote == Mo::callCost(x.call.model, x.call.counts) and x.call.lane == E::fundingLane(policy)
+        and Mo::countsInBound(x.call.counts) and x.call.quote == Mo::callCost(x.call.model, x.call.counts) and x.call.lane == arrivalLane(a)
         and x.call.hold.phase == M::Reserved and x.call.hold.quote == x.call.quote and x.call.hold.reserved >= x.call.quote
         and M::holdKeyOf(x.call.hold) == inferenceHoldKey(a.organization, a.requestId)
     | RefusedAt(r) => wellFormed(r.refusal)
@@ -219,9 +238,10 @@ pure def lawAnAdmittedCallIsHeldAtItsQuote(ingress: R::Window, auth: RA::Admissi
 ### A connected call dispatches under the standing and lane observed for this request
 
 A cache-backed request uses the credential standing and funding lane observed
-at its single grant lookup for dispatch. A concurrent revocation or change to
-funding takes effect on later requests after asynchronous validation publishes
-the new grant. A standalone request reads its credential and lane again just
+at its single grant lookup. The [credential and funding deadlines](../identity/requestAuth.md)
+bound that decision. A Worker that reserves funds in the cache also checks
+the age of its authoritative observation. Later lookups use refreshed standing and funding as soon as
+the background check publishes them. A standalone request reads its credential and lane again just
 before dispatch. A caller who has gone gets no answer (the log records 499), a lost
 credential answers what `requestAuth` answers now, a changed lane answers
 `409 billing_state_conflict`, and each releases the hold.
@@ -460,10 +480,11 @@ pure def lawOnlyAFailedStreamSendsAnError(deltas: List[int], ending: StreamEndin
 
 ### Reading the provider's stream yields the same events however its bytes were split
 
-The cloud reads the provider's lines for usage and delivered characters: a
-line feed ends a line, carriage returns are dropped, and a non-empty line is
-one event. `src/services/sse.ts` holds this law as its `//@` contract, on
-code points decoded at UTF-8 boundaries.
+The model below captures chunk-boundary invariance for line framing (a line
+feed ends a line, carriage returns are dropped, and a non-empty line is one
+event). `src/services/sse.ts` holds its `//@` contract for full byte-level
+SSE framing (`CR`/`LF`/`CRLF`, `data:` fields, blank-line dispatch, EOF
+flush) and UTF-8 chunk-boundary invariance.
 
 ```quint
 type SseReader = { fragment: List[int], events: List[int] }

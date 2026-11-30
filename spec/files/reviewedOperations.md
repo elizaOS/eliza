@@ -94,7 +94,8 @@ after every readable item: emptying it from the trash erases whatever
 data it still has and its record, counts it as emptied, and is how the
 owner clears it. Emptying never erases or counts a readable record whose
 data is already gone, since that is no item the owner can see. An item
-with no record at all is still missing, and a trash that never held
+with no record at all is still missing (though emptying erases any resident
+orphaned data left without a record), and a trash that never held
 anything is still an empty trash.
 
 ```quint

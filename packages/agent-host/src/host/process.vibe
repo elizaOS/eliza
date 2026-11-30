@@ -19,6 +19,7 @@ module node {
   }
 
   export interface RunningAgent {
+    readonly binding: Endpoint
     readonly runtime: AgentRuntime
     readonly status: AgentStatus
     readonly workflowWorker?: WorkflowWorkerHost
@@ -322,10 +323,10 @@ module node {
         ],
       })
       const feeds = { token: authority.token, events: feedsOver(events.hub) }
-      return binding.kind === "socket"
-        ? listenOnSocket(binding.path, router, feeds)
-        : listenOnHttp(binding.port, router, feeds)
-    })().then((close) => ({ kind: "bound" as const, close }), (error: unknown) => ({ kind: "refused" as const, error }))
+      if (binding.kind === "socket") return { binding, close: await listenOnSocket(binding.path, router, feeds) }
+      const { port, close } = await listenOnHttp(binding.port, router, feeds)
+      return { binding: { kind: "http" as const, port }, close }
+    })().then((listener) => ({ kind: "bound" as const, ...listener }), (error: unknown) => ({ kind: "refused" as const, error }))
     if (bound.kind === "refused") {
       logger.error({ src: "agent", agentId, phase: "BindTransport", error: String(bound.error) }, "The transport could not be bound")
       lifecycle.send({ type: "bindTransport", ok: false })
@@ -340,7 +341,7 @@ module node {
         { token: authority.token, credential: authority.credential?.value, storageKey: authority.storageKey },
         (offered) => Effect.runPromise(composed.workerEnvironment(offered)))
     installedWorker = workflowWorker
-    return Result.succeed({ runtime, status, phase: () => lifecycle.get(), stop, ...(workflowWorker === undefined ? {} : { workflowWorker }) })
+    return Result.succeed({ runtime, status, binding: bound.binding, phase: () => lifecycle.get(), stop, ...(workflowWorker === undefined ? {} : { workflowWorker }) })
   }
   export { boot }
 }

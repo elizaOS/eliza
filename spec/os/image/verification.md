@@ -71,13 +71,14 @@ pure def lawUnlockedNeverMeetsALockedImage(minimum: BootState): bool = (minimum 
 pure def lawRedNeverMeetsAnyExpectation(minimum: BootState): bool = minimum != Red implies not(verifiedBootNotWeaker(Red, minimum))
 ```
 
-### First-boot grants are exactly the descriptor's defaults, each granted by default and none fixed
+### First-boot grants are the descriptor's defaults or allowlisted compatibility grants, and none fixed
 
 The shell reads the launcher's granted runtime permissions for the user
 with their flags. Each of the descriptor's `defaultPermissions` is granted
-by default; any other grant is one Android makes itself for compatibility,
-carrying that flag; and no grant is fixed (`FIXED`, `SYSTEM_FIXED` or
-`POLICY_FIXED`), so the person can revoke each.
+by default; any other grant must be in `compatibilityGrants`
+(`ACCESS_LOCAL_NETWORK`) and carry Android's compatibility flag; and no
+grant is fixed (`FIXED`, `SYSTEM_FIXED` or `POLICY_FIXED`), so the person
+can revoke each.
 
 ```quint
 type GrantOrigin = GrantedByDefault | CompatibilityGrant | OtherGrant

@@ -1,0 +1,27 @@
+{
+  "origin": "journey \"Story: Settle every call once\" / \"A known outcome charges the actual cost, beyond the hold only from free credits, and leaves the rest uncollected\"",
+  "seed": 1,
+  "trace": [
+    [
+      "a",
+      {
+        "type": "reserve",
+        "key": {
+          "service": "MeteredSpeech",
+          "caller": "c1",
+          "requestId": "s1",
+          "part": {
+            "tag": "SpeechWindow",
+            "direction": "Transcribe",
+            "window": 1
+          }
+        },
+        "quote": 2,
+        "lane": "SponsoredSpeech",
+        "allowanceAvailable": 2,
+        "creditAvailable": 1,
+        "now": 900000
+      }
+    ]
+  ]
+}

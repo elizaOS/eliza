@@ -1,5 +1,5 @@
 // spec/cloud/billing/entitlements.md, "Story: Read my billing state in one snapshot"; spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"; spec/cloud/billing/subscriptions.md, "Story: Change my plan one command at a time"; spec/cloud/deployment.md, "A route of a capability the environment does not enable is refused as 404 capability_unavailable"
-import { billingSnapshot, type AllowanceView, type BillingRead } from "../../gen/cloud__billing__entitlements.effect.vibe"
+import { accountServiceLane, billingSnapshot, type AllowanceView, type BillingRead } from "../../gen/cloud__billing__entitlements.effect.vibe"
 import { dunningEndsAt, type CancelControl, type ControlAction, type Subscription } from "../../gen/cloud__billing__subscriptions.effect.vibe"
 import type { AccountStatus as SpecAccountStatus } from "../../gen/cloud__identity__accounts.effect.vibe"
 import type { Period } from "../../gen/cloud__billing__allowance.effect.vibe"
@@ -12,7 +12,7 @@ import { loadRow, type RowCorrupt } from "../store/rows.vibe"
 import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
 import { fundsRows, type Funds } from "./funds.vibe"
 import { parsePlanKey, wirePlanKey, type PaidPlanKey, type WirePlanKey } from "./plans.vibe"
-import { planSummary, readLatestPeriod, readPolicyRead, type PlanSource } from "./policy.vibe"
+import { hasAccountCompute, planSummary, readLatestPeriod, readPolicyRead, type PlanSource } from "./policy.vibe"
 
 export type AccountStatus = "active" | "deleting" | "erased"
 export type WireSubscriptionStatus = "pending" | "incomplete" | "active" | "dunning" | "past_due" | "unpaid" | "canceled" | "incomplete_expired"
@@ -66,6 +66,7 @@ export interface BillingSnapshot {
   readonly allowance: SnapshotAllowance | null
   readonly funding: Readonly<Record<"inference" | "speech" | "maps", WireFundingLane>>
   readonly sponsoredInference?: true
+  readonly complimentaryCompute?: { readonly priceMicros: 0; readonly effectiveUntil: null }
 }
 
 error SnapshotUnreadable { organizationId: string; problem: string }
@@ -166,7 +167,7 @@ effect function readBilling(tx: Tx, caller: { readonly userId: string; readonly 
   const policy = try readPolicyRead(tx, organizationId)
   const read: BillingRead = account === undefined || policy.tag === "PolicyUnreadable"
     ? { tag: "BillingUnreadable" }
-    : { tag: "BillingReadable", account, funds, subscription: policy.subscription, grants: policy.grants, period }
+    : { tag: "BillingReadable", account, complimentaryCompute: try hasAccountCompute(tx, caller, now), funds, subscription: policy.subscription, grants: policy.grants, period }
   return { read, revision, period }
 }
 
@@ -178,6 +179,7 @@ effect function readSnapshot(tx: Tx, caller: { readonly userId: string; readonly
   const account = wireAccountStatuses[snapshot.account]
   if (account === null) throw new SnapshotUnreadable({ organizationId: caller.organizationId, problem: "account row" })
   const lane = snapshot.lane === "AllowanceThenCredits" ? "allowanceThenCredits" : "creditsOnly"
+  const inference = accountServiceLane(snapshot.policy, "MeteredInference", snapshot.complimentaryCompute)
   return {
     schemaVersion: 3,
     observedAt: snapshot.observedAt,
@@ -188,7 +190,8 @@ effect function readSnapshot(tx: Tx, caller: { readonly userId: string; readonly
     grant: try grantView(tx, caller.organizationId, now),
     allowance: allowanceView(period, snapshot.allowance),
     funding: { inference: lane, speech: lane, maps: lane },
-    ...(snapshot.policy.sponsoredInference ? { sponsoredInference: true } : {})
+    ...(snapshot.complimentaryCompute ? { complimentaryCompute: { priceMicros: 0 as const, effectiveUntil: null } } : {}),
+    ...(inference === "SponsoredInference" ? { sponsoredInference: true } : {})
   }
 }
 

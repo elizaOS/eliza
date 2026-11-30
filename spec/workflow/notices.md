@@ -45,7 +45,7 @@ pure def lawRemovedWorkflowOpensNothing(route: NoticeRoute, read: NoticeRead): b
 
 When its owner returns, a suspended approval notice resumes only while the
 run is unfinished and not being cancelled at the notice's version and the
-same approval is still pending with the same expiry; otherwise it is
+same approval is still pending with the same expiry and is not yet expired; otherwise it is
 withdrawn. A settled approval unlocks nothing and is never offered again. A phone
 finds candidates by reading the agent's [native notification
 page](../agent/notifications.md) to its end, page after page within the

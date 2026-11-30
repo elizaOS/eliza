@@ -121,41 +121,59 @@ Chat completions are one class; batch speech, maps and every other metered
 route are the standard class. The plan is the organization's effective plan
 (`spec/cloud/billing/entitlements.md`), and the organization id is the
 subject. A plan change applies the new limit in the current window
-(`spec/cloud/shared/rateLimit.md`).
+(`spec/cloud/shared/rateLimit.md`). An active verified account with a direct
+complimentary compute grant skips its organization plan counter for chat
+and speech. Credential, ingress, Maps and other service limits still apply.
 
 ```quint
 type RateClass = CompletionsRequests | StandardRequests
 pure val planRateWindow: Millis = millisPerMinute
 pure def requestsPerMinute(key: PlanKey, rateClass: RateClass): int = if (rateClass == CompletionsRequests) termsOf(key).completionsRpm else termsOf(key).standardRpm
 pure def planRateLimitName(rateClass: RateClass): str = if (rateClass == CompletionsRequests) "planCompletions" else "planStandard"
+pure def organizationRateApplies(complimentaryCompute: bool, computeRequest: bool): bool =
+  not(complimentaryCompute and computeRequest)
+pure def lawOnlyApprovedComputeCanOmitThePlanRate(complimentaryCompute: bool, computeRequest: bool): bool =
+  not(organizationRateApplies(complimentaryCompute, computeRequest)) implies (complimentaryCompute and computeRequest)
 pure def lawEveryPlanAllowsSomeRequests(key: PlanKey, rateClass: RateClass): bool = requestsPerMinute(key, rateClass) > 0
 pure def lawClassesNeverShareALimit(a: RateClass, b: RateClass): bool = planRateLimitName(a) == planRateLimitName(b) implies a == b
 ```
 
 ## Story: Share realtime speech fairly
 
-> As the operator, I want each account to have a fixed amount of realtime
-> speech each day, so that a live session cannot run without end.
+> As the operator, I want ordinary accounts to share a daily speech limit
+> across their devices and every live session to have a deadline, so that
+> each window is checked against the access I approved.
 
-### Every account may use at most 120 minutes of realtime speech per UTC day, whatever its plan
+### Without complimentary approval, a speech window must fit within the account's remaining 120 minutes for the observed UTC day
 
-An account has one organization (`spec/cloud/identity/accounts.md`), so all
-its devices share the 120 minutes. The day starts at midnight UTC and resets
-at the next midnight. A request for more speech is admitted only when it
-fits in what is left of the day, counted before it starts. How a refusal is
-answered at mint and at a window is in `spec/cloud/services/speechRelay.md`.
+All devices of an account share the day beginning at midnight UTC. A
+deployment with durable reservations counts a full window at admission,
+enforcing the daily cap across simultaneous sessions. Alpha and Grace
+check the recorded day once per window and count usage after the window
+ends. Concurrent windows can see the same remaining minutes. A Worker
+that terminates before recording a window can leave it uncounted.
+
+An active direct complimentary compute grant exempts its account from
+the cap. Recorded complimentary windows count toward the same day if the
+grant is revoked. Every window still checks funding and has a deadline.
 
 ```quint
 pure val realtimeSpeechPerDay: Millis = 120 * millisPerMinute
 pure def utcDayStart(dayNow: Millis): Millis = (dayNow / millisPerDay) * millisPerDay
 pure def realtimeSpeechResetsAt(dayNow: Millis): Millis = utcDayStart(dayNow) + millisPerDay
 pure def realtimeSpeechAvailable(speechUsed: Millis): Millis = if (speechUsed >= realtimeSpeechPerDay) 0 else realtimeSpeechPerDay - speechUsed
-pure def realtimeSpeechAdmits(speechUsed: Millis, speechRequested: Millis): bool = speechRequested >= 1 and speechRequested <= realtimeSpeechAvailable(speechUsed)
-pure def lawLessUseNeverRefusesMore(speechUsed: Millis, speechUsedBefore: Millis, speechRequested: Millis): bool =
-  (speechUsedBefore <= speechUsed and realtimeSpeechAdmits(speechUsed, speechRequested)) implies realtimeSpeechAdmits(speechUsedBefore, speechRequested)
+pure def realtimeSpeechAdmits(speechUsed: Millis, speechRequested: Millis, complimentaryCompute: bool): bool =
+  speechRequested >= 1 and (complimentaryCompute or speechRequested <= realtimeSpeechAvailable(speechUsed))
+pure def lawLessUseNeverRefusesMore(speechUsed: Millis, speechUsedBefore: Millis, speechRequested: Millis, complimentaryCompute: bool): bool =
+  (speechUsedBefore <= speechUsed and realtimeSpeechAdmits(speechUsed, speechRequested, complimentaryCompute)) implies
+    realtimeSpeechAdmits(speechUsedBefore, speechRequested, complimentaryCompute)
+pure def lawOrdinaryUseCannotCrossTheDailyCap(speechUsed: Millis, speechRequested: Millis): bool =
+  (speechUsed >= 0 and realtimeSpeechAdmits(speechUsed, speechRequested, false)) implies speechUsed + speechRequested <= realtimeSpeechPerDay
+pure def lawAComplimentaryRequestHasNoDailyCap(speechUsed: Millis, speechRequested: Millis): bool =
+  speechRequested > 0 implies realtimeSpeechAdmits(speechUsed, speechRequested, true)
 pure def lawResetIsTheNextMidnight(dayNow: Millis): bool = dayNow >= 0 implies (dayNow < realtimeSpeechResetsAt(dayNow) and realtimeSpeechResetsAt(dayNow) <= dayNow + millisPerDay and realtimeSpeechResetsAt(dayNow) % millisPerDay == 0)
 pure val dayNowValues = Set(0, 1, 86399999, 86400000, 86400001)
-pure val speechUsedValues = Set(0, 7140000, 7199999, 7200000)
+pure val speechUsedValues = Set(0, 7140000, 7199999, 7200000, 7260000)
 pure val speechUsedBeforeValues = Set(0, 7140000, 7200000)
 pure val speechRequestedValues = Set(1, 60000)
 ```

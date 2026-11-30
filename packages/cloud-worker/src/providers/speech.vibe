@@ -1,7 +1,8 @@
-// spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/index.md, "Story: Transcribe a recording"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"
+// spec/cloud/services/speech.md, "Story: Speak a reply as audio"; spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/index.md, "Story: Transcribe a recording"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"
 import { Base64 } from "effect/encoding"
-import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
+import { maxTimedLineBytes } from "../../gen/cloud__services__speech.effect.vibe"
 import type { SttEventKind } from "../../gen/cloud__services__speechRelay.ts"
 import type { Millis } from "../../gen/cloud__shared__types.ts"
 import type { SpeechSettings as SpeechProfile } from "@elizaos/cloud"
@@ -25,11 +26,6 @@ export interface Synthesis {
   readonly format: "mp3" | "wav"
   readonly speed: number
   readonly applyTextNormalization: "auto" | "off"
-}
-
-export interface SynthesizedAudio {
-  readonly audio: Uint8Array
-  readonly contentType: "audio/mpeg" | "audio/wav"
 }
 
 export interface Alignment {
@@ -273,6 +269,12 @@ module node {
 import { recordingForm } from node
 
 effect function released(response: HttpClientResponse.HttpClientResponse): void!! {
+  const native = HttpClientResponse.toWeb(response)
+  if (Option.isSome(native)) {
+    const body = native.value.body
+    if (body) try Effect.ignore(tryPromise(() => body.cancel()))
+    return
+  }
   Stream.runHead(response.stream) catch () => undefined
 }
 
@@ -290,26 +292,47 @@ effect function within<A, R>(budget: Millis, call: A!SpeechFailure!R): A!SpeechF
   return try timeoutOrElse(call, { duration: budget, orElse: () => fail(new ProviderTimedOut()) })
 }
 
-export effect function synthesize(settings: SpeechSettings, synthesis: Synthesis): SynthesizedAudio!SpeechFailure!SpeechContext {
-  return try within(synthesisBudget, effect {
-    const request = HttpClientRequest.post(`${settings.baseUrl}/tts/bytes`).pipe(HttpClientRequest.bodyText(JSON.stringify(synthesisBody(synthesis)), "application/json"))
-    const response = try accepted(settings, request)
-    const declared = (response.headers["content-type"] ?? "").toLowerCase()
-    const body = response.arrayBuffer catch effect () => { throw new ProviderUnreachable() }
-    if (body.byteLength === 0 || !declared.startsWith("audio/")) throw new ProviderInvalidResponse()
-    return { audio: new Uint8Array(body), contentType: synthesis.format === "mp3" ? "audio/mpeg" : "audio/wav" }
-  })
+export effect function synthesize(settings: SpeechSettings, synthesis: Synthesis, timed: boolean): Stream.Stream<Uint8Array, SpeechFailure>!SpeechFailure!SpeechContext {
+  const deadline = (try Clock.currentTimeMillis) + synthesisBudget
+  const request = HttpClientRequest.post(settings.baseUrl + (timed ? "/tts/timestamps" : "/tts/bytes")).pipe(HttpClientRequest.bodyText(JSON.stringify(synthesisBody(synthesis)), "application/json"))
+  const response = try within(synthesisBudget, accepted(settings, request))
+  if (!timed && !(response.headers["content-type"] ?? "").toLowerCase().startsWith("audio/")) {
+    try released(response)
+    throw new ProviderInvalidResponse()
+  }
+  const expired = effect {
+    try sleep(Math.max(0, deadline - (try Clock.currentTimeMillis)))
+    throw new ProviderTimedOut()
+  }
+  return response.stream.pipe(Stream.mapError((): SpeechFailure => new ProviderUnreachable()), Stream.interruptWhen(expired))
 }
 
-export effect function synthesizeTimed(settings: SpeechSettings, synthesis: Synthesis): ReadonlyArray<TimedFrame>!SpeechFailure!SpeechContext {
-  return try within(synthesisBudget, effect {
-    const request = HttpClientRequest.post(`${settings.baseUrl}/tts/timestamps`).pipe(HttpClientRequest.bodyText(JSON.stringify(synthesisBody(synthesis)), "application/json"))
-    const response = try accepted(settings, request)
-    const text = response.text catch effect () => { throw new ProviderUnreachable() }
-    const frames = text.split("\n").filter((line) => line.trim().length > 0).map(timedFrameOf)
-    const valid = frames.filter((frame): frame is TimedFrame => frame !== undefined)
-    if (valid.length === 0 || valid.length !== frames.length) throw new ProviderInvalidResponse()
-    return valid
+export function timedFrames(source: Stream.Stream<Uint8Array, SpeechFailure>): Stream.Stream<TimedFrame, SpeechFailure> {
+  const decoder = new TextDecoder()
+  let partial = ""
+  let lineBytes = 0
+  const lines = Stream.flatMap(source, (chunk) => {
+    const complete: Array<string | null> = []
+    let start = 0
+    while (start < chunk.byteLength) {
+      const newline = chunk.indexOf(10, start)
+      const end = newline < 0 ? chunk.byteLength : newline
+      lineBytes += end - start
+      if (lineBytes > maxTimedLineBytes) { complete.push(null); break }
+      partial += decoder.decode(chunk.subarray(start, end), { stream: newline < 0 })
+      if (newline < 0) break
+      complete.push(partial)
+      partial = ""
+      lineBytes = 0
+      start = newline + 1
+    }
+    return Stream.fromIterable(complete)
+  })
+  return Stream.flatMap(Stream.concat(lines, Stream.suspend(() => Stream.succeed(partial + decoder.decode()))), (line) => {
+    if (line === null) return Stream.fail(new ProviderInvalidResponse())
+    if (line.trim() === "") return Stream.empty
+    const frame = timedFrameOf(line)
+    return frame === undefined ? Stream.fail(new ProviderInvalidResponse()) : Stream.succeed(frame)
   })
 }
 

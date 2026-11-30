@@ -27,7 +27,8 @@ everything as it was. A load the app asks for (`navigate`, `reloadSurface`,
 waiting dialog, since a held dialog would block the load. `goBack` and
 `goForward` approve the origin of the entry they move to; `navigate`,
 `reloadSurface` and `stopLoading` end any pending approval, and
-`stopLoading` keeps the dialog. `navigate` loads with GET, puts the page
+`stopLoading` also ends the page's history observation while keeping the
+dialog. `navigate` loads with GET, puts the page
 on the address's origin and ends a security block (`lifecycle.md`).
 
 ```quint

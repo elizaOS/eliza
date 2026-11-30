@@ -158,7 +158,9 @@ Once the final transcript is accepted, the profile's short gap (300 ms by
 default) starts one query
 for the utterance's text with whitespace collapsed, never audio, through
 the local inference route; text of no units or over 4,096 is not sent,
-never truncated. The query's 600 ms deadline ends before the long gap.
+never truncated. Under the default profile, the query's 600 ms deadline
+ends before the 1,200 ms long gap; a shorter profile's long gap can also
+submit while the query is still waiting.
 Complete submits at once; incomplete, unavailable, a reply of another
 shape, a failed request and a missed deadline wait. Silence for the
 profile's long gap (1,200 ms by default), counted from the speech end, submits whatever the query said, and a

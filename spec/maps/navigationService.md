@@ -28,13 +28,14 @@ start confirmation, or when either location path owns an OS permission
 prompt or waits for foreground following its grant. Without either
 hold, hide ends foreground guidance, stops the navigation location
 watch and releases the view. A startup refusal drops to foreground-only
-when visible. It retires a hidden view unless one of the permission
-holds is still active. An asynchronous non-notification native loss
+when the view is active. It retires an inactive view unless one of the
+permission holds is still active. An asynchronous non-notification native loss
 falls back if the view is active and releases it if inactive, even when
 permission is held. A notification Stop ends the matching guidance
 instead of falling back. Explicit End, provider replacement or disposal
 retire the screen state and watch. Arrival retires both native work ports
-while retaining the arrival presentation until End or another Start.
+while retaining the arrival presentation until End, another Start, hiding
+the screen, provider replacement or disposal.
 Leaving for another app view retires view work and agent location while
 keeping existing guidance. Unloading the page, provider replacement and
 disposal release it. A hidden foreground-only route does not resume of

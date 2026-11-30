@@ -103,7 +103,9 @@ pure def lawWithoutTheRoleAnEnabledAssistIsRefused(manifest: LauncherManifest, r
 
 > As a consumer, I want my image to keep my launcher's phone and messages
 > handlers available, so that the person can pick my launcher for calls and
-> texts while the image never picks for them.
+> texts while sysconfig overrides alone never assign a role (first-run
+> provisioning in [firstRun](./firstRun.md) owns default-role assignment on
+> eligible devices).
 
 ### Role overrides enable each required handler, found once and disabled in the APK with its exact protection, and assign no role
 
@@ -181,7 +183,7 @@ pure def lawDeclaredRolesHaveAdmittedHandlers(manifest: LauncherManifest, reques
 > my image, so that a sideloaded copy of my app never claims phone, contacts or
 > SMS access it cannot have.
 
-### An image-only surface answers only from a system install that sees the image feature at the current version
+### An image-only surface answers only from a system install that sees the image feature at or above the current version
 
 Only an image puts `<package>.aosp_image` (version 1) in the product partition;
 a sideloaded install refuses even if such a feature were present.

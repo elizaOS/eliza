@@ -103,9 +103,10 @@ and confirmation use a signed session. Their handlers apply the
 or a recent step-up for later changes. A sign-in
 route marked `Public` carries its proof in the body (code, verifier,
 challenge or refresh token, or a device lease's refresh as its bearer).
-`Mail` is Google mail and calendar: it admits a session or the tablet's
-device lease and refuses the device key, so the native shell sends it with
-the lease's access token. `SessionFamily` is logout: the handler checks
+`Mail` covers Google mail and calendar read, status, and account routes: it
+admits a session or the tablet's device lease and refuses the device key, so
+the native shell sends it with the lease's access token (Google write routes
+require `Session`, while native connect and inbox arrival use `KeyOrSession`). `SessionFamily` is logout: the handler checks
 the presented access or refresh digest for the family it will end. The
 speech socket carries the session token in its `hello`. Routes the cloud
 calls itself, provider callbacks, the payment
@@ -161,7 +162,7 @@ pure val signInRoutes: List[DeviceRoute] = List(
   route(Post, api(List("app-auth", "mobile", "lease")), Public),
   route(Delete, api(List("app-auth", "mobile", "lease")), Public),
   route(Post, api(List("app-auth", "mobile", "renew")), Public),
-  route(Delete, api(List("api-keys", "current")), KeyOrSession))
+  keyed(Delete, api(List("api-keys", "current")), Set(renewedCredential)))
 pure val billingRoutes: List[DeviceRoute] = List(
   route(Get, api(List("subscriptions", "plans")), Public),
   route(Get, api(List("subscription", "entitlement-keys")), Public),
@@ -361,8 +362,9 @@ pure def lawRefreshLeadsExpiry(untilExpiry: Millis): bool =
 
 The device reads the billing snapshot (`GET /api/v1/billing/limits`) as this
 view. The account is usable for inference when it is Active and its
-inference lane (`./shared/metering`) funds a 1 µUSD quote. The optional
-`sponsoredInference: true` field denotes the sponsored lane. A free
+inference lane (`./shared/metering`) is valid for inference and funds a
+1 µUSD quote. The optional `sponsoredInference: true` field denotes
+inference sponsorship. Speech sponsorship funds speech only. A free
 plan with credits is billed per request, and a paid plan from a
 subscription or a grant shows its key, with a warning while payment is
 late; a free plan with no credits needs a plan. An unread or unreadable
@@ -374,7 +376,8 @@ type SnapshotView = { accountStatus: A::AccountStatus, balance: Micros, planKey:
 type PlanView = PlanChecking | PlanUnavailable | PlanOnCredits | PlanPaid({ planKey: P::PlanKey, warning: bool }) | PlanNone
 type PlanAdmission = Admit | AdmitWithWarning | NeedsPlan | AdmissionUnknown
 pure def accountUsable(s: SnapshotView): bool =
-  s.accountStatus == A::Active and M::fundable(s.inference, 1, s.allowanceAvailable, s.balance)
+  s.accountStatus == A::Active and M::sponsorshipFits(s.inference, MeteredInference) and
+    M::fundable(s.inference, 1, s.allowanceAvailable, s.balance)
 pure def paymentLate(subscription: Sub::SubscriptionStatus): bool = Set(Sub::Dunning, Sub::PastDue, Sub::Unpaid).contains(subscription)
 pure def planFromSnapshot(s: SnapshotView): PlanView =
   if (s.source == FromFree) (if (s.balance > 0) PlanOnCredits else PlanNone)
@@ -392,12 +395,15 @@ pure val sValues = Set(
   { accountStatus: A::Active, balance: 0, planKey: P::PlusMonthly, source: FromSubscription, subscription: Sub::PastDue, allowanceAvailable: 10, inference: M::AllowanceThenCredits, observedAt: 1 },
   { accountStatus: A::Deleting, balance: 9, planKey: P::ProMonthly, source: FromGrant, subscription: Sub::NoSubscription, allowanceAvailable: 10, inference: M::AllowanceThenCredits, observedAt: 1 },
   { accountStatus: A::Active, balance: 9, planKey: P::Free, source: FromFree, subscription: Sub::NoSubscription, allowanceAvailable: 0, inference: M::Refused, observedAt: 1 },
-  { accountStatus: A::Active, balance: 0, planKey: P::ProMonthly, source: FromGrant, subscription: Sub::NoSubscription, allowanceAvailable: 0, inference: M::SponsoredInference, observedAt: 1 })
+  { accountStatus: A::Active, balance: 0, planKey: P::ProMonthly, source: FromGrant, subscription: Sub::NoSubscription, allowanceAvailable: 0, inference: M::SponsoredInference, observedAt: 1 },
+  { accountStatus: A::Active, balance: 0, planKey: P::Free, source: FromFree, subscription: Sub::NoSubscription, allowanceAvailable: 0, inference: M::SponsoredSpeech, observedAt: 1 })
 pure val vValues = Set(PlanChecking, PlanUnavailable, PlanOnCredits, PlanPaid({ planKey: P::PlusMonthly, warning: true }), PlanPaid({ planKey: P::ProMonthly, warning: false }), PlanNone)
 pure def lawAnUnfundedAccountIsNotUsable(s: SnapshotView): bool =
   (s.inference != M::SponsoredInference and s.allowanceAvailable + s.balance <= 0) implies not(accountUsable(s))
 pure def lawSponsorshipAdmitsAnActiveAccountWithAnEmptyWallet(s: SnapshotView): bool =
   (s.accountStatus == A::Active and s.inference == M::SponsoredInference and s.allowanceAvailable == 0 and s.balance == 0) implies accountUsable(s)
+pure def lawSpeechSponsorshipDoesNotFundInference(s: SnapshotView): bool =
+  s.inference == M::SponsoredSpeech implies not(accountUsable(s))
 pure def lawOnlyAnActiveAccountIsUsable(s: SnapshotView): bool = accountUsable(s) implies s.accountStatus == A::Active
 pure def lawNoPlanAndNoCreditsNeedsAPlan(s: SnapshotView): bool =
   (s.source == FromFree and s.balance <= 0) implies planAdmission(planFromSnapshot(s)) == NeedsPlan

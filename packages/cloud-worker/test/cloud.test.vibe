@@ -11,7 +11,7 @@ import { addCredits, stepFunds } from "../src/billing/funds.vibe"
 import { drainProviderEvents, queuedState, webhookPath } from "../src/billing/provider-events.vibe"
 import { createStripeFake, fakeSecretKey } from "./support/fakes/stripe.ts"
 import { refusalBody } from "../src/http/refusal.vibe"
-import { claimSpeechDay, issueFundingLease, markDispatched, reserve, settle } from "../src/shared/metering.vibe"
+import { claimSpeechDay, dispatchWhileStanding, issueFundingLease, markDispatched, reserve, settle } from "../src/shared/metering.vibe"
 import { migrate, observeIdentity, Store, StoreFailure, storeLayer, type StoreLocation, type Tx } from "../src/store/store.vibe"
 import { migrateDeployment } from "../src/operator/admin.vibe"
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
@@ -21,9 +21,10 @@ import { webRequest } from "./support/password-backup.ts"
 import { cachedCloudWorker } from "../src/worker.vibe"
 import { computeRuntime, keepWorking } from "../src/worker/canonical.vibe"
 import { loadInferenceGrant, readInferenceGrant } from "../src/services/inference-admission.vibe"
-import { cachedRelaySession, flushSpeechDailyUse, migrateSpeechTickets, refreshSpeechDay } from "../src/services/speech-session.vibe"
+import { cachedRelaySession, flushSpeechDailyUse, migrateSpeechTickets, refreshSpeechDay, relaySession } from "../src/services/speech-session.vibe"
 import { flushInferenceFunding, flushInferenceUsage, refreshInferenceFunding } from "../src/services/inference-metering.vibe"
 import { inferenceDrainKey } from "../src/services/inference-cache.vibe"
+import { admit, minute, windowEndOf } from "../src/shared/rate-limit.vibe"
 import { windowLength } from "../gen/cloud__services__speechRelay.effect.vibe"
 import { check, clientFailure, organization, outcomeTag, serveOnStore, sql, testCloud, type Answer, type FakeServer, type ProfileEdit, type TestCloud } from "./support/cloud.vibe"
 import { seeded } from "./support/seeding.vibe"
@@ -63,7 +64,8 @@ import { realtimeSpeechPerDay, utcDayStart } from "../gen/cloud__billing__plans.
 import { googleMapsFake, tilePng } from "./support/maps-fake.ts"
 import { mapsSweeps } from "../src/services/maps.vibe"
 import { osmFake } from "./support/maps-osm-fake.ts"
-import { refused, type Refused } from "../src/http/refusal.vibe"
+import { authenticate } from "../src/http/request-auth.vibe"
+import { refused, Refused } from "../src/http/refusal.vibe"
 import { matchRoute, type Route } from "../src/http/routes.vibe"
 import { ownsWorkerOnly } from "../src/worker/legacy.vibe"
 import { areas } from "../src/http/server.vibe"
@@ -201,7 +203,7 @@ describe("WP0 Foundation", () => {
 
   const withoutLoopback: ProfileEdit = (profile) => ({ ...profile, environments: { ...profile.environments, staging: { ...profile.environments.staging, mail: profile.environments.production.mail, sms: { kind: "none" } } } })
 
-  it.live('Carry consent across the cache handoff and claim and revoke a speech session while Postgres is offline (spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded")', () => scoped(effect {
+  it.live('Carry consent across the cache handoff and claim and revoke a speech session while Postgres is offline (spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech")', () => scoped(effect {
     const cloud = try testCloud()
     const redis = try acquireRelease(promise(() => serveInferenceCache()), (served) => promise(() => served.close()))
     const caller = try signedCaller(cloud, "speech-cache")
@@ -213,23 +215,24 @@ describe("WP0 Foundation", () => {
     const work: Promise<unknown>[] = []
     const lifetime = { waitUntil: (task: Promise<unknown>) => { work.push(task) } }
     const path = "/api/v1/voice/speech/"
-    const send = (env: typeof offline, route: string, body: unknown = {}) =>
-      tryPromise(() => worker.fetch(webRequest(api + path + route, { method: "POST", headers: { ...caller.headers, "Content-Type": "application/json" }, body: JSON.stringify(body) }), env, lifetime))
+    const send = (env: typeof offline, route: string, body: unknown = {}, subject = caller) =>
+      tryPromise(() => worker.fetch(webRequest(api + path + route, { method: "POST", headers: { ...subject.headers, "Content-Type": "application/json" }, body: JSON.stringify(body) }), env, lifetime))
     const consentNonce = Schema.decodeUnknownEffect(Schema.Struct({ consentNonce: Schema.String }))
     const session = Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))
     const offeredBeforeCutover = try consentNonce((try cloud.call(path + "consent", { headers: caller.headers, json: {} })).body)
     const olderSocket = try session((try cloud.call(path + "session", { headers: caller.headers, json: offeredBeforeCutover })).body)
     const prior = try consentNonce((try cloud.call(path + "consent", { headers: caller.headers, json: {} })).body)
     const runtime = try computeRuntime(offline, keepWorking(lifetime))
-    const refresh = effect {
-      const decision = try loadInferenceGrant(caller.headers.authorization)
+    const refresh = (subject: typeof caller) => effect {
+      const decision = try loadInferenceGrant(subject.headers.authorization)
       if (decision.kind === "denied") return decision
-      const fundingLeaseId = try refreshInferenceFunding(runtime.cache, caller.organizationId)
-      const speechDayOwnerId = try refreshSpeechDay(runtime.cache, caller.userId, decision.grant.speechUsageDay)
+      const fundingLeaseId = try refreshInferenceFunding(runtime.cache, subject.organizationId)
+      const speechDayOwnerId = try refreshSpeechDay(runtime.cache, subject.userId, decision.grant.speechUsageDay)
       return { kind: "allowed", grant: { ...decision.grant, ...fundingLeaseId && { fundingLeaseId }, ...speechDayOwnerId && { speechDayOwnerId } } } as const
     }
-    const cold = try promise(() => readInferenceGrant({ cache: runtime.cache, authorization: caller.headers.authorization, now: Date.now(),
-      waitUntil: lifetime.waitUntil, refresh: () => runPromise(cloud.inside(refresh)) }))
+    const warm = (subject: typeof caller, forceRefresh = false) => promise(() => readInferenceGrant({ cache: runtime.cache, authorization: subject.headers.authorization, now: Date.now(), forceRefresh,
+      waitUntil: lifetime.waitUntil, refresh: () => runPromise(cloud.inside(refresh(subject))) }))
+    const cold = try warm(caller)
     try tryPromise(() => Promise.all(work.splice(0)))
     try cloud.inside(migrateSpeechTickets(runtime.cache))
     const migratedSocket = cachedRelaySession(runtime)
@@ -253,6 +256,73 @@ describe("WP0 Foundation", () => {
     const replay = try cloud.inside(Effect.flip(cachedRelaySession(runtime).openSocket(oldTicket.sessionId)))
     const window = try cloud.inside(relay.admitWindow(oldTicket.sessionId, 1))
     try cloud.inside(relay.dispatchWindow(oldTicket.sessionId, 1))
+    const sponsored = try signedCaller(cloud, "sponsored-speech")
+    const ordinary = try signedCaller(cloud, "ordinary-speech-at-cap")
+    const dayNow = try Clock.currentTimeMillis
+    const usageDay = try Effect.try(() => utcDayStart(dayNow))
+    for (const account of [sponsored, ordinary]) {
+      try sql(cloud, "INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1, $2, $3, $4)",
+        [account.userId, usageDay, realtimeSpeechPerDay, dayNow])
+    }
+    const standaloneNonce = try consentNonce((try cloud.call(path + "consent", { headers: sponsored.headers, json: {} })).body)
+    const capped = try cloud.call(path + "session", { headers: sponsored.headers, json: standaloneNonce })
+    try check(() => assert.equal(capped.status, 402, JSON.stringify(capped.body)))
+    try sql(cloud, "INSERT INTO cloud_sign_in_identities (provider, provider_subject, account_id) VALUES ('google', $1, $2)", ["sponsored-speech", sponsored.userId])
+    const granted = try printed(operator(cloud, ["grants", "complimentary-compute", "--user", sponsored.userId]))
+    try check(() => assert.ok(Exit.isSuccess(granted.exit), granted.err.join("\n")))
+    for (const account of [sponsored, ordinary]) {
+      try cloud.inside(admit({ subject: account.organizationId, scope: "plan-StandardRequests", limit: 10000, widthMs: minute }))
+      try sql(cloud, "UPDATE rate_windows SET state = jsonb_set(state, '{count}', state->'ceiling') WHERE key = $1", [`plan-StandardRequests|${account.organizationId}`])
+    }
+    const standalone = try cloud.call(path + "session", { headers: sponsored.headers, json: standaloneNonce })
+    const cappedOrganization = try cloud.call(path + "consent", { headers: ordinary.headers, json: {} })
+    const unrelatedRoute = try cloud.call("/api/v1/billing/limits", { headers: sponsored.headers })
+    try check(() => assert.deepStrictEqual([standalone.status, cappedOrganization.status, unrelatedRoute.status], [200, 429, 429]))
+    const standaloneTicket = try session(standalone.body)
+    try cloud.inside(relaySession.openSocket(standaloneTicket.sessionId))
+    const standaloneWindow = try cloud.inside(relaySession.admitWindow(standaloneTicket.sessionId, 1))
+    try check(() => assert.equal(standaloneWindow.kind, "admitted"))
+    try cloud.inside(relaySession.dispatchWindow(standaloneTicket.sessionId, 1))
+    try cloud.inside(relaySession.retire(standaloneTicket.sessionId))
+    try cloud.inside(relaySession.settleWindow(standaloneTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 12, sttFinal: true, ttsFinal: true, dispatched: true }))
+    try warm(sponsored)
+    try warm(ordinary)
+    try tryPromise(() => Promise.all(work.splice(0)))
+    const ordinaryConsent = try send(offline, "consent", {}, ordinary)
+    const ordinaryNonce = try consentNonce(try tryPromise(() => ordinaryConsent.json()))
+    const cappedCached = try send(offline, "session", ordinaryNonce, ordinary)
+    const rateEnd = try sync(() => windowEndOf(Date.now(), minute))
+    const deviceCounter = (end: number) => `${runtime.cache.prefix}:rate:${end}:key:${tokenDigest(sponsored.bearer)}`
+    for (const end of [rateEnd, rateEnd + minute]) try tryPromise(() => runtime.cache.command(["SET", deviceCounter(end), 120, "PX", 2 * minute]))
+    const cappedDevice = try send(offline, "consent", {}, sponsored)
+    try tryPromise(() => runtime.cache.command(["DEL", deviceCounter(rateEnd), deviceCounter(rateEnd + minute)]))
+    try tryPromise(() => Promise.all([cappedCached, cappedDevice].map((response) => response.text())))
+    try check(() => assert.deepStrictEqual([cappedCached.status, cappedDevice.status], [402, 429]))
+    const sponsorConsent = try send(offline, "consent", {}, sponsored)
+    try check(() => assert.equal(sponsorConsent.status, 200))
+    const sponsorNonce = try consentNonce(try tryPromise(() => sponsorConsent.json()))
+    const sponsorSession = try send(offline, "session", sponsorNonce, sponsored)
+    try check(() => assert.equal(sponsorSession.status, 200))
+    const sponsorTicket = try session(try tryPromise(() => sponsorSession.json()))
+    const sponsorRelay = cachedRelaySession(runtime)
+    try cloud.inside(sponsorRelay.openSocket(sponsorTicket.sessionId))
+    const sponsorWindow = try cloud.inside(sponsorRelay.admitWindow(sponsorTicket.sessionId, 1))
+    try check(() => assert.equal(sponsorWindow.kind, "admitted"))
+    try cloud.inside(sponsorRelay.dispatchWindow(sponsorTicket.sessionId, 1))
+    const grantId = granted.out[0] ?? ""
+    const revoked = try printed(operator(cloud, ["grants", "revoke", "--grant-id", grantId, "--reason", "end sponsorship"]))
+    const refusedReassignment = try printed(operator(cloud, ["grants", "complimentary-compute", "--user", sponsored.userId]))
+    try check(() => assert.deepStrictEqual([revoked.out.at(-1), refusedReassignment.out], ["1 grants revoked", ["assignment retired"]]))
+    try tryPromise(() => Promise.all(work.splice(0)))
+    try warm(sponsored, true)
+    try tryPromise(() => Promise.all(work.splice(0)))
+    const laterConsent = try send(offline, "consent", {}, sponsored)
+    const laterNonce = try consentNonce(try tryPromise(() => laterConsent.json()))
+    const afterRevocation = try send(offline, "session", laterNonce, sponsored)
+    try tryPromise(() => afterRevocation.text())
+    try check(() => assert.equal(afterRevocation.status, 402))
+    try cloud.inside(sponsorRelay.retire(sponsorTicket.sessionId))
+    try cloud.inside(sponsorRelay.settleWindow(sponsorTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 0, sttFinal: true, ttsFinal: false, dispatched: true }))
     const interrupted = try signedCaller(cloud, "speech-cache-unprepared")
     const now = try Clock.currentTimeMillis
     try cloud.inside(addCredits({ organizationId: interrupted.organizationId, amount: 1000, requestKey: "unprepared-funding" }))
@@ -305,6 +375,14 @@ describe("WP0 Foundation", () => {
       ["prepared", "prepared", "released", "released", 1000]))
     try check(() => assert.deepStrictEqual([interruptedTransfer._tag, beforeTransfer, afterTransfer],
       ["StoreFailure", [{ unused: true, phase: "minted" }], [{ unused: false, phase: "closed" }]]))
+    const sponsoredUse = try sql(cloud, `SELECT outcome, sponsored_cost > 0 AND charged = 0 AND from_allowance = 0 AND from_credits = 0 AND uncollected = 0 AS sponsored
+      FROM usage_records WHERE user_id = $1 ORDER BY outcome`, [sponsored.userId])
+    const sponsorDay = try sql(cloud, "SELECT used_ms FROM speech_usage_days WHERE user_id = $1", [sponsored.userId])
+    const approvedReceipt = try sql(cloud, `SELECT r.complimentary, d.phase FROM metering_speech_day_receipts r
+      JOIN metering_speech_days d ON d.id = r.day_id WHERE d.user_id = $1`, [sponsored.userId])
+    try check(() => assert.deepStrictEqual([sponsoredUse, Number(sponsorDay[0]?.used_ms), approvedReceipt],
+      [[{ outcome: "known", sponsored: true }, { outcome: "known", sponsored: true }, { outcome: "known", sponsored: true }, { outcome: "unknown", sponsored: true }],
+        realtimeSpeechPerDay + 2 * windowLength, [{ complimentary: true, phase: "released" }]]))
   }), 90_000)
 
   it.live("Refuse an unreadable or different deployment database before reading the catalog (spec/cloud/deployment.md, \"Story: Configure a deployment from one reviewed profile\")", () => scoped(effect {
@@ -1660,7 +1738,9 @@ describe("WP6 Speech batch (spec/cloud/services/speech.md)", () => {
     const heardSameId = try cloud.call("/api/v1/voice/stt", { form: try Effect.try(() => recordingForm({})), headers: chosenId })
     const heardAgainSameId = try cloud.call("/api/v1/voice/stt", { form: try Effect.try(() => recordingForm({})), headers: chosenId })
 
-    const usage = try sql(cloud, "SELECT service, quote, charged, outcome FROM usage_records WHERE organization_id = $1 ORDER BY settled_at, hold_key", [caller.organizationId])
+    const usage = try sql(cloud, "SELECT service, quote, charged, outcome FROM usage_records WHERE organization_id = $1 AND sponsored_cost IS NULL ORDER BY settled_at, hold_key", [caller.organizationId])
+    const repeats = (owner: typeof caller) => sql(cloud, `SELECT charged::int AS charged, sponsored_cost::int AS cost, outcome
+      FROM usage_records WHERE organization_id = $1 AND sponsored_cost IS NOT NULL ORDER BY outcome, settled_at`, [owner.organizationId])
     try check(() => assert.deepStrictEqual(
       {
         plain: [plain.status, plain.headers["content-type"], plain.headers["x-eliza-tts-provider"], plain.headers["x-eliza-tts-speed"], String(plain.body).length > 0],
@@ -1726,6 +1806,42 @@ describe("WP6 Speech batch (spec/cloud/services/speech.md)", () => {
         ]
       }
     ))
+    try sync(() => speech.script({ kind: "refuse", status: 503 }))
+    const lostRepeat = try keyed("utterance-1", "Table at seven")
+    const paidRepeats = try repeats(caller)
+    const complimentary = try signedCaller(cloud, "sponsored-batch-speech")
+    try sql(cloud, "INSERT INTO cloud_sign_in_identities (provider, provider_subject, account_id) VALUES ('google', $1, $2)", ["sponsored-batch-speech", complimentary.userId])
+    const approval = try printed(operator(cloud, ["grants", "complimentary-compute", "--user", complimentary.userId]))
+    try check(() => assert.ok(Exit.isSuccess(approval.exit), approval.err.join("\n")))
+    const sponsoredRequest = () => cloud.call("/api/v1/voice/tts", { json: { text: "Table at seven" },
+      headers: { ...complimentary.headers, "idempotency-key": "sponsored-utterance" } })
+    const sponsoredFirst = try sponsoredRequest()
+    const sponsoredAgain = try sponsoredRequest()
+    const complimentaryRows = try repeats(complimentary)
+    const now = try Clock.currentTimeMillis
+    try cloud.inside(issueFundingLease({ id: "speech-repeat-fence", organizationId: caller.organizationId, cacheScope: "speech-repeat-fixture", expiresAt: now + 60_000 }))
+    const beforeFence = speech.synthesized.length
+    const fencedRepeat = try keyed("utterance-1", "Table at seven")
+    try check(() => assert.deepStrictEqual(
+      [lostRepeat.status, paidRepeats, sponsoredFirst.status, sponsoredAgain.status, sponsoredAgain.body === sponsoredFirst.body,
+        complimentaryRows, fencedRepeat.status, speech.synthesized.length - beforeFence],
+      [503, [{ charged: 0, cost: 504, outcome: "known" }, { charged: 0, cost: 504, outcome: "unknown" }], 200, 200, true,
+        [{ charged: 0, cost: 504, outcome: "known" }, { charged: 0, cost: 504, outcome: "known" }], 503, 0]))
+    const undispatched = try cloud.inside(reserve(complimentary,
+      { service: "MeteredSpeech", caller: complimentary.organizationId, requestId: "held-before-revocation", part: { tag: "WholeRequest" } }, 504))
+    if (undispatched.replayed) throw refused("IdempotencyConflict")
+    const grantId = approval.out.at(-1) ?? ""
+    const revoked = try printed(operator(cloud, ["grants", "revoke", "--grant-id", grantId, "--reason", "verify dispatch standing"]))
+    const standing = try cloud.inside(authenticate(complimentary.headers.authorization, "ServiceAccess", false))
+    if (standing.kind === "anonymous") throw refused("AuthenticationRequired", "CredentialUnknown")
+    const blocked = try cloud.inside(Effect.flip(dispatchWhileStanding(complimentary.headers.authorization, standing, undispatched)))
+    const afterStandingLost = try sql(cloud, "SELECT phase FROM holds WHERE key = $1", [undispatched.key])
+    const beforeRevokedCalls = speech.synthesized.length
+    const unfundedFresh = try cloud.call("/api/v1/voice/tts", { json: { text: "Another request" }, headers: complimentary.headers })
+    const retainedReplay = try sponsoredRequest()
+    try check(() => assert.deepStrictEqual([revoked.out.at(-1), blocked instanceof Refused ? blocked.refusal.code : blocked._tag,
+      afterStandingLost, unfundedFresh.status, retainedReplay.status, speech.synthesized.length - beforeRevokedCalls],
+      ["1 grants revoked", "BillingStateConflict", [{ phase: "released" }], 402, 200, 1]))
   }), 60_000)
 })
 effect function relayCloud(options?: Parameters<typeof speechFake>[0]) {
@@ -3827,6 +3943,7 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const assignedAddress = "user-leaving@gmail.com"
     const assignment = ["grants", "assign", "--email", assignedAddress, "--family", "erase-leaving-assignment"]
     const scheduled = try printed(operator(cloud, assignment))
+    try printed(operator(cloud, ["grants", "complimentary-compute", "--email", assignedAddress]))
     try openAccount(cloud, owner)
     const subscribed = try Effect.try(() => providers.subscribe(catalogPrices[0].priceId))
     const replacement = try Effect.try(() => providers.subscribe(catalogPrices[0].priceId))
@@ -3857,6 +3974,9 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const before = try entitlement()
     const unconfirmed = try printed(operator(cloud, remove))
     try sql(cloud, "UPDATE accounts SET email = $2 WHERE key = $1", [owner.userId, assignedAddress])
+    try sql(cloud, "INSERT INTO cloud_sign_in_identities (account_id,provider,provider_subject) VALUES ($1,'email',$2) ON CONFLICT (account_id,provider) DO UPDATE SET provider_subject=EXCLUDED.provider_subject", [owner.userId, assignedAddress])
+    try printed(operator(cloud, ["grants", "complimentary-compute", "--email", assignedAddress]))
+    const assigned = try sql(cloud, "SELECT 1 FROM personal_compute_grants WHERE user_id=$1 AND revoked_at IS NULL", [owner.userId])
     const requested = try printed(operator(cloud, [...remove, "--confirmed-with-owner"]))
     const fenced = try entitlement()
     const status = effect () => (try sql(cloud, "SELECT status, email, phone, name, device_epoch::int FROM accounts WHERE key = $1", [owner.userId]))[0]
@@ -3895,6 +4015,8 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const afterGoogle = try phase()
     const erasing = try sweep()
     const idle = try sweep()
+    const forgotten = try sql(cloud, "SELECT 1 FROM personal_compute_grants WHERE user_id=$1 UNION ALL SELECT 1 FROM complimentary_compute_assignments WHERE claimed_user=$1", [owner.userId])
+    try check(() => assert.deepStrictEqual([assigned.length, forgotten.length], [1,0]))
     const again = try printed(operator(cloud, [...remove, "--confirmed-with-owner"]))
     const erased = try status()
     const scrubbedAssignment = (try sql(cloud, "SELECT disabled, recipient_digest FROM grant_codes WHERE family = 'erase-leaving-assignment'", []))[0]

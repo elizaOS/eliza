@@ -33,9 +33,10 @@ unexpected argument, or an action whose own check declines the message,
 
 ### A turn offers the model only registered actions the launch allows, and plans at most eight steps
 
-The message service's own `REPLY`, `IGNORE` and `NONE` are never offered
-as tools; a `REPLY` call the model makes anyway ends planning with its
-text, and an owner turn always ends with one reply. A step whose model
+The message service's own `REPLY`, `IGNORE`, `NONE` and `RESTORE_CONTEXT`
+are never offered as tools through this filter (`RESTORE_CONTEXT` is offered
+separately below); a `REPLY` call the model makes anyway ends planning with
+its text, and an owner turn always ends with one reply. A step whose model
 call returns no tool call ends planning with that text.
 
 Every other registered action the launch allows is offered whatever the
@@ -1027,8 +1028,8 @@ confirms the destination (`Maps is open.`). Any question or lookup gets its
 cue, even one about what is on the screen. The cue is left empty, with the
 work still done, when the person asked for silence; later tool calls carry
 an empty cue. The rule tells the model to write no text beside tool calls,
-which is never heard. A response with no tool call carries no cue field, so
-it is always the reply. When no offered tool can do what was asked,
+which is never heard. A response with no tool call carries no cue field;
+its text is read using the reply rules below. When no offered tool can do what was asked,
 the model calls none and says plainly, in its own words, that it can't.
 The same rule asks the model to say that something was saved, sent,
 opened or changed only when a tool result of this turn shows it.
@@ -1404,8 +1405,9 @@ given (a note, a page, a tool result or an earlier message), so none of it
 was sent and none of it ran, to answer the person's latest message in its
 own words or make the call with an offered tool. Both say never to
 repeat the agent host's notes, and, if the person asked for a tool result
-as it is, to give that result again as it was. A
-response after the re-ask, or when the re-ask is spent or no step is left,
+as it is, to give that result again as it was. A qualifying call still runs
+after the re-ask while free tool choice remains; a response that does not
+run as a call after the re-ask, or when the re-ask is spent or no step is left,
 and every other response, including an object naming an offered tool by
 its only key whose arguments do not fit, is read as written (the cue rule
 above): a JSON object that names no offered tool and copies none of the

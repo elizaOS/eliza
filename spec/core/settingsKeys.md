@@ -18,7 +18,8 @@ private key reads back after any number of restarts.
 ### Production rejects unset and public salts on refresh
 
 `getSalt` caches successful resolution for 300000 milliseconds and selects
-the private salt when one is configured, else the process-local random key.
+the private salt when one is configured, else the process-local random key
+in development.
 Cache clearing rereads the environment and preserves that random key for
 the life of the process. A change of environment invalidates the cached
 key. A host changing key material must migrate existing ciphertext.

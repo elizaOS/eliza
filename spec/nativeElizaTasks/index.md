@@ -8,7 +8,7 @@ iOS BGTaskScheduler owns actual firing time. The bridge supplies the owner-visib
 
 ### Refresh and processing have separate pending slots
 
-The earliest threshold is a positive delay, not a promised wake time. Scheduling replaces the refresh slot and, when requested, replaces the processing slot. Cancellation retires both.
+The earliest threshold is a delay of at least one second (1,000 ms), not a promised wake time. Scheduling replaces the refresh slot and, when requested, replaces the processing slot. Cancellation retires both.
 
 ```quint
 type WakeKind = RefreshWake | ProcessingWake | RemotePushWake

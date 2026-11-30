@@ -2,8 +2,8 @@
 
 The agent reads and changes the owner's calendars through one Calendar
 action. A read answers from the active account's own listed calendars.
-A change to the resident calendar runs at once for the owner who asked;
-a change to a provider calendar waits for the owner's approval. Both run
+The resident calendar can apply changes immediately where the write rules
+allow it; a change to a provider calendar waits for the owner's approval. Both run
 through the [mutation ledger](./mutationLedger.md) with exactly the
 fields that were reviewed.
 
@@ -36,8 +36,8 @@ as readable for each connected Google account are listed calendars of the
 account in use, beside the resident calendar. Searches, lookups, free-time
 questions, trip questions, the agent's context and the client's feed read
 them, through the Cloud for the exact calendar and window. Each answer
-lists every calendar it read with whether that read was fresh, held only
-kept events (stale), or failed. A Cloud read that fails answers from the
+lists every calendar it read with whether that read was fresh, incomplete
+or held only kept events (stale), or failed. A Cloud read that fails answers from the
 events the last good read of that calendar kept, and the answer is never
 complete. A change to one of them waits for the owner's approval like any
 provider calendar, goes to Google only at the revision that was read, and

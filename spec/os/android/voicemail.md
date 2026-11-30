@@ -151,9 +151,9 @@ pure def lawReplacementWaitsForAcknowledgedCleanup(slot: ObserverSlot, targetLea
 
 A row whose audio is not on the phone asks its own source to download it;
 the answer proves only that the request was sent. A row that names no
-source, or whose request could not be sent, stays unasked. A row once
-asked, or once holding audio, is never asked again; the next refresh shows
-the audio.
+source, or whose request could not be sent, stays unasked. While the row
+remains in the listed rows, once asked or once holding audio it is not asked
+again; a later refresh shows the audio once the provider reports it present.
 
 ```quint
 type PcmRefusal = PcmTooLong | PcmUndecodable
