@@ -1,0 +1,64 @@
+// spec/calendar/aggregateMerge.md, "Exact link revisions or portable occurrence identity determine which copies can share a row"
+import { assert, it } from "@effect/vitest"
+import { civilDateOf, portableOccurrence, type CalendarEvent } from "@elizaos/plugin-calendar-client"
+
+function sampleEvent(patch: Partial<CalendarEvent>): CalendarEvent {
+  return {
+    id: "evt-1",
+    agentId: "agent-1",
+    provider: "google",
+    side: "owner",
+    grantId: "grant-1",
+    connectorAccountId: "grant-1",
+    calendarId: "work",
+    externalId: "ext-1",
+    title: "Standup",
+    description: "",
+    location: "",
+    status: "confirmed",
+    startAt: "2026-11-23T17:00:00.000Z",
+    endAt: "2026-11-23T17:30:00.000Z",
+    isAllDay: false,
+    timezone: "UTC",
+    htmlLink: null,
+    conferenceLink: null,
+    organizer: null,
+    attendees: [],
+    updatedAt: "2026-11-22T12:00:00.000Z",
+    syncedAt: "2026-11-22T12:00:00.000Z",
+    metadata: { iCalUID: "uid-1@example.com" },
+    ...patch,
+  }
+}
+
+it(`civilDateOf and portableOccurrence reject impossible calendar days and out-of-range ISO clocks (spec/calendar/aggregateMerge.md, "Exact link revisions or portable occurrence identity determine which copies can share a row")`, () => {
+  for (const invalidDate of ["2026-02-30", "2026-02-29", "2100-02-29", "2026-04-31", "2026-13-01", "2026-00-10"]) {
+    assert.strictEqual(civilDateOf(invalidDate, null), undefined, `expected undefined for ${invalidDate}`)
+    const allDay = portableOccurrence(sampleEvent({ isAllDay: true, startAt: invalidDate, endAt: invalidDate }))
+    assert.strictEqual(allDay.conversionSucceeded, false, `expected conversionSucceeded=false for ${invalidDate}`)
+    assert.strictEqual(allDay.occurrenceKey, "")
+  }
+
+  for (const invalidInstant of [
+    "2026-02-30T10:00:00Z",
+    "2026-02-29T10:00:00.000Z",
+    "2100-02-29T10:00:00Z",
+    "2026-04-31T10:00:00+02:00",
+    "2026-03-01T25:00:00Z",
+    "2026-03-01T10:60:00Z",
+    "2026-02-30Z",
+  ]) {
+    assert.strictEqual(civilDateOf(invalidInstant, "UTC"), undefined, `expected undefined for ${invalidInstant}`)
+    const timed = portableOccurrence(sampleEvent({ isAllDay: false, startAt: invalidInstant }))
+    assert.strictEqual(timed.conversionSucceeded, false, `expected conversionSucceeded=false for ${invalidInstant}`)
+    assert.strictEqual(timed.occurrenceKey, "")
+  }
+
+  assert.strictEqual(civilDateOf("2024-02-29", null), "2024-02-29")
+  assert.strictEqual(civilDateOf("2000-02-29", null), "2000-02-29")
+  assert.strictEqual(civilDateOf("2024-02-29T23:30:00-02:00", "UTC"), "2024-03-01")
+  assert.strictEqual(
+    portableOccurrence(sampleEvent({ isAllDay: false, startAt: "2024-02-29T10:00:00+02:00" })).occurrenceKey,
+    "2024-02-29T08:00:00.000Z",
+  )
+})

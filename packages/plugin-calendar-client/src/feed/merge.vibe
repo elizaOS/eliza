@@ -43,15 +43,40 @@ function firstText(metadata: Readonly<Record<string, unknown>>, keys: readonly s
   return ""
 }
 
+const dateOnlyPattern = /^(\d{4})-(\d{2})-(\d{2})$/
+const isoDatePrefixPattern = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T tZz+-])/
+const isoTimestampPattern = /^(\d{4})-(\d{2})-(\d{2})[T ](?:(?:([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d+)?)?)|(24):(00)(?::(00)(?:\.0+)?)?)(?:[Zz]|([+-])([01]\d|2[0-3]):?([0-5]\d))?$/
+
+function validGregorianDay(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false
+  const probeYear = 2000 + (year % 400)
+  const check = new Date(Date.UTC(probeYear, month - 1, day))
+  return check.getUTCFullYear() === probeYear && check.getUTCMonth() === month - 1 && check.getUTCDate() === day
+}
+
+function parseValidatedStamp(value: string): number | undefined {
+  const trimmed = value.trim()
+  if (isoDatePrefixPattern.test(trimmed)) {
+    const match = isoTimestampPattern.exec(trimmed)
+    if (match === null) return undefined
+    if (!validGregorianDay(Number(match[1]), Number(match[2]), Number(match[3]))) return undefined
+  }
+  const stamp = Date.parse(trimmed)
+  return Number.isFinite(stamp) ? stamp : undefined
+}
+
 function instantText(value: string): string | undefined {
-  const stamp = Date.parse(value)
-  return Number.isFinite(stamp) ? new Date(stamp).toISOString() : undefined
+  const stamp = parseValidatedStamp(value)
+  return stamp !== undefined ? new Date(stamp).toISOString() : undefined
 }
 
 export function civilDateOf(value: string, zone: string | null): string | undefined {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value
-  const stamp = Date.parse(value)
-  if (!Number.isFinite(stamp)) return undefined
+  const dateOnly = dateOnlyPattern.exec(value)
+  if (dateOnly !== null) {
+    return validGregorianDay(Number(dateOnly[1]), Number(dateOnly[2]), Number(dateOnly[3])) ? value : undefined
+  }
+  const stamp = parseValidatedStamp(value)
+  if (stamp === undefined) return undefined
   if (zone === null || zone === "") return new Date(stamp).toISOString().slice(0, 10)
   try {
     const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(stamp))
