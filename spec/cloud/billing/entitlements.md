@@ -135,12 +135,13 @@ pure def effectivePolicy(read: PolicyRead, now: Millis): PolicyAnswer = match re
 pure val policyRefusal: Refusal = refuse(ServiceUnavailable)
 ```
 
-### A grant or an entitled subscription spends the allowance before credits, any other policy spends credits only, and an unreadable one funds nothing
+### Account-funded calls use eligible allowance before credits, and an unreadable policy funds nothing
 
-Sponsorship takes precedence over the regular lane for inference. A
-past-due or unpaid subscription keeps its plan's request limits and
-spends only credits for calls without sponsorship. `meteredAllowance`
-is what metering receives as `allowanceAvailable`.
+Sponsorship takes precedence over the regular lane for inference. For
+account-funded calls, a paid grant or entitled subscription spends its
+allowance before credits. Other readable policies spend credits only. A
+past-due or unpaid subscription keeps its plan's request limits.
+`meteredAllowance` is what metering receives as `allowanceAvailable`.
 
 ```quint
 pure def fundsAllowance(p: Policy): bool = isPaid(p.planKey) and (p.source == FromGrant or (p.source == FromSubscription and Sub::isEntitled(p.subscription)))
