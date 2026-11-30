@@ -51,9 +51,37 @@ export function normalizeHostLike(hostname: string): string {
   return normalized
 }
 
+function isIpv6LoopbackHextets(hextets: number[]): boolean {
+  return (
+    hextets[0] === 0
+    && hextets[1] === 0
+    && hextets[2] === 0
+    && hextets[3] === 0
+    && hextets[4] === 0
+    && hextets[5] === 0
+    && hextets[6] === 0
+    && hextets[7] === 1
+  )
+}
+
 export function isLoopbackHost(hostname: string): boolean {
   const normalized = normalizeIpForPolicy(hostname)
-  if (normalized === "localhost" || normalized === "::1") return true
+  if (
+    normalized === "localhost"
+    || normalized.endsWith(".localhost")
+    || normalized === "::1"
+  ) {
+    return true
+  }
+
+  if (normalized.includes(":")) {
+    const hextets = parseIpv6Hextets(normalized)
+    if (hextets) {
+      if (isIpv6LoopbackHextets(hextets)) return true
+      const embedded = embeddedIpv4ForPolicy(hextets)
+      if (embedded?.[0] === 127) return true
+    }
+  }
 
   const mapped = normalized.startsWith("::ffff:")
     ? parseIpv4FromMappedIpv6(normalized.slice("::ffff:".length))

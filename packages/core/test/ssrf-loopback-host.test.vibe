@@ -1,0 +1,39 @@
+// spec/core/security.md, "Story: Admit content and outbound data"; spec/core/security.md, "A blocked address is never fetched"
+import { assert, it } from "@effect/vitest"
+import { isLoopbackHost } from "../src/network/ssrf.vibe"
+
+it.effect("isLoopbackHost recognizes expanded IPv6, IPv4-translated, non-canonical IPv4-mapped, and subdomain localhost forms (spec/core/security.md, \"A blocked address is never fetched\")", effect () => {
+  assert.deepStrictEqual({
+    expandedV6: isLoopbackHost("0:0:0:0:0:0:0:1"),
+    paddedV6: isLoopbackHost("0000:0000:0000:0000:0000:0000:0000:0001"),
+    compressedV6: isLoopbackHost("0::1"),
+    translatedV4: isLoopbackHost("::ffff:0:127.0.0.1"),
+    translatedHex: isLoopbackHost("::ffff:0:7f00:1"),
+    nonCanonicalMapped: isLoopbackHost("0::ffff:127.0.0.1"),
+    subdomainLocalhost: isLoopbackHost("api.localhost"),
+    trailingDotSubdomain: isLoopbackHost("sub.localhost."),
+    canonicalV6: isLoopbackHost("::1"),
+    canonicalV4: isLoopbackHost("127.0.0.1"),
+    publicDomain: isLoopbackHost("localhost.example.com"),
+    unspecifiedV6: isLoopbackHost("::"),
+    privateV4: isLoopbackHost("192.168.1.1"),
+    mappedPrivate: isLoopbackHost("::ffff:192.168.1.1"),
+    publicV6: isLoopbackHost("2001:db8::1"),
+  }, {
+    expandedV6: true,
+    paddedV6: true,
+    compressedV6: true,
+    translatedV4: true,
+    translatedHex: true,
+    nonCanonicalMapped: true,
+    subdomainLocalhost: true,
+    trailingDotSubdomain: true,
+    canonicalV6: true,
+    canonicalV4: true,
+    publicDomain: false,
+    unspecifiedV6: false,
+    privateV4: false,
+    mappedPrivate: false,
+    publicV6: false,
+  })
+})
