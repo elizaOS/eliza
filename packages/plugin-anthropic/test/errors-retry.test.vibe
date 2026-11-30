@@ -1,0 +1,117 @@
+// spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
+import { assert, describe, it } from "@effect/vitest"
+import { executeWithRetry, parseAnthropicHttpError } from "../src/errors.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeResponse(body: string, status: number, headers: Record<string, string>): Response {
+    return new Response(body, { status, headers })
+  }
+}
+import { makeResponse } from node
+
+describe("Anthropic Retry-After header parsing and abort-aware retry backoff", () => {
+  it("falls through empty retry-after-ms to retry-after, bounds overflowing values, and enforces RFC 9110 HTTP-dates", async () => {
+    const emptyMsWithSeconds = await runPromise(
+      parseAnthropicHttpError(
+        makeResponse(JSON.stringify({ error: { message: "Rate limited" } }), 429, {
+          "retry-after-ms": "   ",
+          "retry-after": "5",
+        }),
+        "https://api.anthropic.com/v1/messages",
+      ),
+    )
+    assert.strictEqual(
+      emptyMsWithSeconds.retryAfterMs,
+      5000,
+      `expected empty retry-after-ms to fall through to retry-after: 5, got ${String(emptyMsWithSeconds.retryAfterMs)}`,
+    )
+
+    const emptyAfter = await runPromise(
+      parseAnthropicHttpError(
+        makeResponse("{}", 429, { "retry-after": "  " }),
+        "https://api.anthropic.com/v1/messages",
+      ),
+    )
+    assert.strictEqual(emptyAfter.retryAfterMs, undefined, "expected whitespace retry-after to be undefined")
+
+    const overflowing = await runPromise(
+      parseAnthropicHttpError(
+        makeResponse("{}", 429, { "retry-after": "999999999999999999999999" }),
+        "https://api.anthropic.com/v1/messages",
+      ),
+    )
+    assert.strictEqual(overflowing.retryAfterMs, undefined, "expected overflowing retry-after to be undefined")
+
+    const nonDecimal = await runPromise(
+      parseAnthropicHttpError(
+        makeResponse("{}", 429, { "retry-after": "0x10" }),
+        "https://api.anthropic.com/v1/messages",
+      ),
+    )
+    assert.strictEqual(nonDecimal.retryAfterMs, undefined, "expected non-decimal hex retry-after to be undefined")
+
+    const garbage = await runPromise(
+      parseAnthropicHttpError(
+        makeResponse("{}", 429, { "retry-after": "retry 10" }),
+        "https://api.anthropic.com/v1/messages",
+      ),
+    )
+    assert.strictEqual(garbage.retryAfterMs, undefined, "expected non-RFC-9110 retry-after to be undefined")
+
+    const impossibleDate = await runPromise(
+      parseAnthropicHttpError(
+        makeResponse("{}", 429, { "retry-after": "Wed, 30 Feb 2026 12:00:00 GMT" }),
+        "https://api.anthropic.com/v1/messages",
+      ),
+    )
+    assert.strictEqual(impossibleDate.retryAfterMs, undefined, "expected impossible calendar HTTP-date to be undefined")
+
+    const futureDate = new Date(Date.now() + 60_000).toUTCString()
+    const validHttpDate = await runPromise(
+      parseAnthropicHttpError(
+        makeResponse("{}", 429, { "retry-after": futureDate }),
+        "https://api.anthropic.com/v1/messages",
+      ),
+    )
+    assert.strictEqual(typeof validHttpDate.retryAfterMs, "number")
+    assert.isTrue((validHttpDate.retryAfterMs ?? 0) > 40_000 && (validHttpDate.retryAfterMs ?? 0) <= 65_000)
+  })
+
+  it("cancels retry backoff immediately when AbortSignal fires during sleep", async () => {
+    const controller = new AbortController()
+    let attempts = 0
+    const startedAt = Date.now()
+
+    const failure = await runPromise(
+      effect {
+        fork.detached effect {
+          try sleep("40 millis")
+          controller.abort(new Error("caller cancelled"))
+        }
+        return try executeWithRetry(
+          "messages",
+          () =>
+            effect {
+              attempts += 1
+              const err = try parseAnthropicHttpError(
+                makeResponse("{}", 429, { "retry-after": "10" }),
+                "https://api.anthropic.com/v1/messages",
+              )
+              throw err
+            },
+          { maxRetries: 2, initialDelayMs: 5000, maxDelayMs: 10_000, backoffFactor: 2 },
+          controller.signal,
+        )
+      },
+    ).then(() => undefined, (err: unknown) => err)
+
+    const elapsedMs = Date.now() - startedAt
+    assert.strictEqual(attempts, 1)
+    assert.isDefined(failure, "expected abort failure")
+    assert.isTrue(
+      elapsedMs < 1500,
+      `expected executeWithRetry to abort promptly during backoff sleep, took ${elapsedMs}ms`,
+    )
+  })
+})
