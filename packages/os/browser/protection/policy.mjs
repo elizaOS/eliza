@@ -136,6 +136,16 @@ export const REPUTATION_FEEDS = [
     licenseUrl: "https://github.com/hagezi/dns-blocklists/blob/main/LICENSE",
     threats: ["MALWARE_OR_SCAM"],
   },
+  {
+    id: "cert-polska",
+    url: "https://hole.cert.pl/domains/v2/domains.txt",
+    source: "CERT Polska",
+    homepage: "https://cert.pl/en/warning-list/",
+    notice: "cert-polska-warning-list.txt",
+    license: "CERT Polska Warning List terms",
+    licenseUrl: "https://cert.pl/en/warning-list/",
+    threats: ["SOCIAL_ENGINEERING"],
+  },
 ];
 /**
  * A timestamp that is a number and not in the future (5 minutes of clock skew).
