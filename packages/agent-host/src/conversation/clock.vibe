@@ -108,21 +108,31 @@ const clockMention = /\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)(?![a-z])|\b(?
 const moveVerbs = "moved|rescheduled|rebooked|pushed|bumped|shifted|brought"
 const bookingVerbs = "booked|scheduled|added|created|set"
 const moveFrom = new RegExp(String.raw`\b(?:${moveVerbs})\b([^,;:.!?\n]{0,80})\bfrom\s+$`, "i")
-const intervalFrom = new RegExp(String.raw`\b(?:is|runs?|lasts?|now|${bookingVerbs})\s+from\s+$`, "i")
-// Between a move verb and "from A to B", a place the event was sent to ("to Monday",
-// "for 9", "to your new slot") or a state or booking it is described by ("your dentist
-// goes from", "kept your dentist from") makes the range describe that other thing, so
-// the move's old start is not A. A beneficiary ("for you") is not a destination.
 const moveDestination = new RegExp(String.raw`\b(?:to|for)[ \t]+(?!(?:you|me|him|her|them|us|it)\b)`, "i")
 const rangeState = new RegExp(String.raw`\b(?:is|are|was|were|runs?|goes|lasts?|stays?|keeps?|kept|now|${bookingVerbs})\b`, "i")
 
-function readsAsMove(clause: string): boolean {
+function afterMoveTitle(operand: string, title: string | undefined): string {
+  if (!title) return operand
+  const object = operand.trimStart()
+  const withoutDeterminer = object.replace(/^(?:the|your|my|our)[ \t]+/i, "")
+  const titleForms = [title, `"${title}"`, `“${title}”`, `'${title}'`, `‘${title}’`]
+  for (const text of [object, withoutDeterminer]) {
+    for (const form of titleForms) {
+      const suffix = text.slice(form.length)
+      if (text.slice(0, form.length).toLowerCase() === form.toLowerCase() && (suffix === "" || /^\s/.test(suffix))) return suffix
+    }
+  }
+  return operand
+}
+
+function readsAsMove(clause: string, title: string | undefined): boolean {
   const move = moveFrom.exec(clause)
   if (move === null) return false
-  const between = move[1]
+  const between = afterMoveTitle(move[1], title)
   const beforeInnerRange = between.split(/\bfrom\b/i)[0] ?? between
   return !rangeState.test(between) && !moveDestination.test(beforeInnerRange)
 }
+
 const coordinatedCalendarAction = new RegExp(String.raw`\b(?:and|but|then)[ \t]+(?=(?:(?:I|we)[ \t]+)?(?:also[ \t]+)?(?:${moveVerbs}|${bookingVerbs})\b)`, "i")
 const changeOperations: ReadonlySet<string> = new Set(["calendar.event.create", "calendar.event.update"])
 
@@ -171,7 +181,7 @@ function eventZoneContext(lead: string, tail: string) {
   return { zoneStated, otherText: `${beforeOffset} ${afterOffset}` }
 }
 
-function statedEventTime(reply: string): StatedEventTime | undefined {
+function statedEventTime(reply: string, title: string | undefined): StatedEventTime | undefined {
   const found = [...reply.matchAll(clockRange)]
   const [only] = found
   if (only === undefined || only.index === undefined || found.length !== 1) return undefined
@@ -182,7 +192,7 @@ function statedEventTime(reply: string): StatedEventTime | undefined {
   const end = only[1] !== undefined ? minuteOf(only[4], only[5], only[6]) : minuteOf(only[9], only[10], undefined)
   if (start === undefined || end === undefined) return undefined
   const clause = lead.split(coordinatedCalendarAction).at(-1) ?? lead
-  const claim: EventTimeClaim = /\bto\b/i.test(only[0]) && readsAsMove(clause) && !intervalFrom.test(clause)
+  const claim: EventTimeClaim = /\bto\b/i.test(only[0]) && readsAsMove(clause, title)
     ? { tag: "EventMoveStart", start: end }
     : { tag: "EventTimeRange", start, end }
   return { claim, zoneStated }
@@ -206,6 +216,7 @@ interface ChangedEvent {
   readonly start: number
   readonly end: number
   readonly words: string
+  readonly title: string | undefined
 }
 
 function changedEvent(result: ActionResult, agentId: string): ChangedEvent | undefined {
@@ -220,17 +231,18 @@ function changedEvent(result: ActionResult, agentId: string): ChangedEvent | und
   const start = eventMinutes(startAt, timezone), end = eventMinutes(endAt, timezone)
   const words = (result.userFacingText ?? result.text ?? "").trim()
   if (typeof version !== "string" || !applied || start === undefined || end === undefined || !(Date.parse(endAt) > Date.parse(startAt)) || words === "") return undefined
-  return { key: JSON.stringify([id, version, startAt, endAt, timezone]), start, end, words }
+  return { key: JSON.stringify([id, version, startAt, endAt, timezone]), start, end, words, title: typeof title === "string" ? title.trim() : undefined }
 }
 
 export function ungroundedEventReply(reply: string, request: string, results: readonly ActionResult[], agentId: string): Ungrounded | undefined {
-  const stated = statedEventTime(reply)
   const changed = [...new Map(results.flatMap((result) => {
     const event = changedEvent(result, agentId)
     return event === undefined ? [] : [[event.key, event] as const]
   })).values()]
   const [event] = changed
-  if (event === undefined || stated === undefined || !eventTimeIsUngrounded(
+  if (event === undefined) return undefined
+  const stated = statedEventTime(reply, event.title)
+  if (stated === undefined || !eventTimeIsUngrounded(
     timeQuestion.test(request.trim()), true, stated.zoneStated, changed.length, eventTimeMatches(stated.claim, event.start, event.end)
   )) return undefined
   const claim = stated.claim.tag === "EventMoveStart" ? "start time" : "time range"

@@ -50,7 +50,7 @@ module node {
   }
 
   /** @throws {never} */
-  export function calendarProbe(name: string): ReadonlyMap<string, ModuleFactory<never>> {
+  export function calendarProbe(name: string, title = "Dentist"): ReadonlyMap<string, ModuleFactory<never>> {
     let moved = 0
     const move = (agentId: string): ActionResult => {
       const refused = refusing.moves.shift()
@@ -59,8 +59,8 @@ module node {
       moved += 1
       const version = `v${moved + 1}`
       return {
-        success: true, text: movedDentist,
-        data: { event: { id: "dentist", agentId, isAllDay: false, startAt: "2030-03-04T17:00:00.000Z", endAt: "2030-03-04T18:00:00.000Z", timezone: "America/Los_Angeles", title: "Dentist", metadata: { etag: version } } },
+        success: true, text: `Updated ${title}, Mar 4, 2030, 9:00 AM.`,
+        data: { event: { id: "dentist", agentId, isAllDay: false, startAt: "2030-03-04T17:00:00.000Z", endAt: "2030-03-04T18:00:00.000Z", timezone: "America/Los_Angeles", title, metadata: { etag: version } } },
         effectReceipts: [{
           receiptId: `receipt-dentist-${version}`, operation: "calendar.event.update", resource: { kind: "calendar.event", id: "dentist", version }, artifacts: [],
           idempotency: { key: `dentist-${version}`, replayed: false }, observedAt: "2030-03-01T00:00:00.000Z", outcome: "applied",
@@ -2297,7 +2297,16 @@ it.effect(`A calendar change is reported at the time it got, and the model is as
     "I rebooked your dentist from 8 AM to 9 AM.",
     "I pushed the reminder to Friday and rescheduled the dentist from 8 AM to 9 AM.",
   ]
-  // The range is the one the event got, and the move verb's clause is about the day or slot it went to, or the verb is not used as a move at all.
+  try Effect.try(() => assert.deepStrictEqual(rightMoves.map((said) => reply(said, [changed("e1")])), rightMoves))
+  const namedMoves = [
+    { title: "Walk to School", words: "I rescheduled “Walk to School” from 8 AM to 9 AM." },
+    { title: "Dinner Is Served", words: "I bumped dinner is served from 8 AM to 9 AM." },
+    { title: "Ode to Monday", words: "I rebooked the Ode to Monday from 8 AM to 9 AM." },
+  ]
+  try Effect.try(() => assert.deepStrictEqual(
+    namedMoves.map(({ title, words }) => reply(words, [changed("e1", "v2", true, title)], `Move ${title} to 9 AM`)),
+    namedMoves.map(({ words }) => words),
+  ))
   const rightRangesAfterListedVerbs = [
     "I've rescheduled your dentist appointment for Monday from 9 to 10 AM.",
     "I rescheduled your dentist to Monday from 9 AM to 10 AM.",
@@ -2327,10 +2336,11 @@ it.effect(`A calendar change is reported at the time it got, and the model is as
 
 it.live(`A reply that misstates the time a calendar change got is asked for once more, a right second answer is kept and a still-wrong one gives way to the change's own words (${planning}, "A reply that gives a just-changed calendar event a time range other than the one it got is asked for again, and the change's own words are the last resort"; ${planning}, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions")`, effect () => {
   const cloud = try cloudFake(deviceKey)
-  const agent = try startInProcess({
-    launch: { backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner", load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "MOVE_EVENT"] },
-    frame: { credential: { version: 1, value: deviceKey } }, modules: calendarProbe(basicActionsModuleName),
+  const startOwner = (origin: string, title?: string) => startInProcess({
+    launch: { backend: { kind: "cloud", origin }, callerRole: "owner", load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "MOVE_EVENT"] },
+    frame: { credential: { version: 1, value: deviceKey } }, modules: calendarProbe(basicActionsModuleName, title),
   })
+  const agent = try startOwner(cloud.origin)
   const { id } = try conversation(agent)
   const turn = effect (...said: readonly string[]) => {
     try Effect.sync(() => cloud.script(toolCalls("", { name: "MOVE_EVENT", arguments: {} }), ...said.map((words) => text(words))))
@@ -2353,6 +2363,14 @@ it.live(`A reply that misstates the time a calendar change got is asked for once
   const dayThenRightRange = try turn(dayThenRange)
   const notAMove = "I bumped into Sarah and your dentist goes from 9 AM to 10 AM."
   const verbNotAMove = try turn(notAMove)
+  const namedCloud = try cloudFake(deviceKey)
+  const namedAgent = try startOwner(namedCloud.origin, "Walk to School")
+  const { id: namedId } = try conversation(namedAgent)
+  const namedMoveWords = "I rescheduled “Walk to School” from 8 AM to 9 AM."
+  try Effect.sync(() => namedCloud.script(toolCalls("", { name: "MOVE_EVENT", arguments: {} }), text(namedMoveWords), text("Walk to School now runs from 9 AM to 10 AM.")))
+  const beforeNamedMove = completions(namedCloud)
+  const namedMove = replyOf(try send(namedAgent, namedId, { text: "Move Walk to School to 9 AM" }))
+  const namedMoveCalls = completions(namedCloud) - beforeNamedMove
   const qualifiedReplies = [
     "Done, your dentist is now 3–4 PM (America/Argentina/Buenos_Aires).",
     "Done, your dentist is now 3–4 PM +09.",
@@ -2387,6 +2405,7 @@ it.live(`A reply that misstates the time a calendar change got is asked for once
     rightRangeAfterMove: [rightRangeAfterMove.reply, rightRangeAfterMove.calls],
     dayThenRightRange: [dayThenRightRange.reply, dayThenRightRange.calls],
     verbNotAMove: [verbNotAMove.reply, verbNotAMove.calls],
+    namedMove: [namedMove.text, namedMoveCalls],
     qualified,
     incidental,
   }, {
@@ -2400,6 +2419,7 @@ it.live(`A reply that misstates the time a calendar change got is asked for once
     rightRangeAfterMove: [movedRange, 2],
     dayThenRightRange: [dayThenRange, 2],
     verbNotAMove: [notAMove, 2],
+    namedMove: [namedMoveWords, 2],
     qualified: qualifiedReplies.map((said) => [said, 2]),
     incidental: incidentalReplies.map(() => [correction, 3, true]),
   }))
