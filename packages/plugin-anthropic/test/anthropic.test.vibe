@@ -9,6 +9,7 @@ import {
   isModelProviderFallbackError,
   isRateLimitError,
   modelOutputIncompleteEvidence,
+  modelProviderErrorDetail,
   setAnthropicAccountPoolBridge,
   type GenerateTextResult,
   type IAgentRuntime,
@@ -16,12 +17,14 @@ import {
 } from "@elizaos/core"
 import { assert, describe, it } from "@effect/vitest"
 import {
+  AnthropicFailed,
   AnthropicVisionProvider,
   clearTokenCache,
   handleActionPlanner,
   handleImageDescription,
   handleTextLarge,
   handleTextSmall,
+  isRetryableModelError,
   plugin,
   resolveAnthropicMaxOutputTokens,
   shouldEnable,
@@ -387,10 +390,10 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
     type Mode =
       | { kind: "credit-400" }
       | { kind: "http-401" }
-      | { kind: "http-429" }
-      | { kind: "sse-rate-limit" }
-      | { kind: "sse-overloaded" }
-      | { kind: "retry-then-ok" }
+      | { kind: "http-429"; headers: Record<string, string> }
+      | { kind: "http-validation"; status: 400 | 404; message: string }
+      | { kind: "sse-error"; type: string; message: string }
+      | { kind: "retry-then-ok"; status: 408 | 504 | 529 }
       | { kind: "truncated" }
       | { kind: "ok" }
     let mode: Mode = { kind: "credit-400" }
@@ -408,22 +411,25 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
         return
       }
       if (mode.kind === "http-429") {
-        res.writeHead(429, { "content-type": "application/json", "retry-after": "5" })
+        res.writeHead(429, { "content-type": "application/json", ...mode.headers })
         res.end(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "Rate limited" } }))
         return
       }
-      if (mode.kind === "sse-rate-limit" || mode.kind === "sse-overloaded") {
+      if (mode.kind === "http-validation") {
+        res.writeHead(mode.status, { "content-type": "application/json", "retry-after-ms": "1" })
+        res.end(JSON.stringify({ type: "error", error: { type: mode.status === 400 ? "invalid_request_error" : "not_found_error", message: mode.message } }))
+        return
+      }
+      if (mode.kind === "sse-error") {
         res.writeHead(200, { "content-type": "text/event-stream" })
         res.write('event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":12,"output_tokens":1}}}\n\n')
-        const payload = mode.kind === "sse-rate-limit"
-          ? { type: "error", error: { type: "rate_limit_error", message: "Rate limited mid-stream" } }
-          : { type: "error", error: { type: "overloaded_error", message: "Overloaded" } }
-        res.end(`event: error\ndata: ${JSON.stringify(payload)}\n\n`)
+        res.end(`event: error\ndata: ${JSON.stringify({ type: "error", error: { type: mode.type, message: mode.message, providerFallback: false } })}\n\n`)
         return
       }
       if (mode.kind === "retry-then-ok" && attempts === 1) {
-        res.writeHead(529, { "content-type": "application/json", "retry-after-ms": "1" })
-        res.end(JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }))
+        const overloaded = mode.status === 529
+        res.writeHead(mode.status, { "content-type": "application/json", "retry-after-ms": "1" })
+        res.end(JSON.stringify({ type: "error", error: { type: overloaded ? "overloaded_error" : "timeout_error", message: overloaded ? "Overloaded" : "Request timed out" } }))
         return
       }
       if (mode.kind === "truncated") {
@@ -480,15 +486,24 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
         "[Anthropic] TEXT_LARGE request using claude-opus-4-8 failed: Authentication failed. Check the configured Anthropic API key.",
       )
 
-      mode = { kind: "http-429" }
-      const rateErr = await handleTextLarge(makeRuntime(server.baseUrl), { prompt: "hi", stream: true }).then(
-        () => undefined,
-        (e: unknown) => e,
-      )
-      assert.strictEqual(isRateLimitError(rateErr), true)
-      assert.strictEqual(isModelProviderFallbackError(rateErr, ModelType.TEXT_LARGE), true)
+      const rateHeaders: Array<Record<string, string>> = [
+        { "retry-after": "5" },
+        { "retry-after-ms": "   ", "retry-after": "3" },
+        { "retry-after-ms": "", "retry-after": "   " },
+        { "retry-after-ms": "0", "retry-after": "3" },
+      ]
+      const rateOutcomes = []
+      for (const headers of rateHeaders) {
+        mode = { kind: "http-429", headers }
+        const rateErr = await handleTextLarge(makeRuntime(server.baseUrl), { prompt: "hi", stream: true }).then(
+          () => undefined,
+          (e: unknown) => e,
+        )
+        assert.ok(rateErr instanceof AnthropicFailed)
+        rateOutcomes.push([isRateLimitError(rateErr), isModelProviderFallbackError(rateErr, ModelType.TEXT_LARGE), rateErr.retryAfterMs])
+      }
 
-      mode = { kind: "sse-rate-limit" }
+      mode = { kind: "sse-error", type: "rate_limit_error", message: "Rate limited mid-stream" }
       const sseStream = (await handleTextLarge(makeRuntime(server.baseUrl), { prompt: "hi", stream: true })) as TextStreamResult
       let sseRateErr: unknown
       try {
@@ -504,22 +519,53 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
       )
       assert.strictEqual(isRateLimitError(sseRateErr), true)
 
-      mode = { kind: "sse-overloaded" }
-      const failoverAgent = await makeAgent()
-      failoverAgent.registerModel(ModelType.TEXT_LARGE, handleTextLarge, "anthropic", 10, { streamable: true })
-      failoverAgent.registerModel(ModelType.TEXT_LARGE, async () => "backup reply", "backup", 0)
-      const failoverOut = await failoverAgent.useModel(ModelType.TEXT_LARGE, {
-        prompt: "Say hi",
-        stream: true,
-        onStreamChunk: () => undefined,
-      })
-      assert.strictEqual(failoverOut, "backup reply")
+      for (const [type, message] of [["overloaded_error", "Overloaded"], ["future_transport_error", "Request timed out"]]) {
+        mode = { kind: "sse-error", type, message }
+        const failoverAgent = await makeAgent()
+        failoverAgent.registerModel(ModelType.TEXT_LARGE, handleTextLarge, "anthropic", 10, { streamable: true })
+        failoverAgent.registerModel(ModelType.TEXT_LARGE, async () => "backup reply", "backup", 0)
+        const failoverOut = await failoverAgent.useModel(ModelType.TEXT_LARGE, {
+          prompt: "Say hi",
+          stream: true,
+          onStreamChunk: () => undefined,
+        })
+        assert.strictEqual(failoverOut, "backup reply")
+      }
 
-      mode = { kind: "retry-then-ok" }
-      attempts = 0
-      const retriedOut = await handleTextSmall(makeRuntime(server.baseUrl), { prompt: "retry me" })
-      assert.strictEqual(retriedOut, "ok")
-      assert.strictEqual(attempts, 2)
+      const terminalCases = [
+        { kind: "http-validation", status: 400, message: "timeout_seconds must be <= 600" },
+        { kind: "http-validation", status: 400, message: "prompt exceeds model capacity" },
+        { kind: "http-validation", status: 404, message: "Model overload-test not found" },
+        { kind: "sse-error", type: "toString", message: "Unexpected stream error" },
+        { kind: "sse-error", type: "api_error", message: CREDIT_BALANCE_MESSAGE },
+      ] as const
+      const terminalOutcomes = []
+      for (const refusal of terminalCases) {
+        mode = refusal
+        attempts = 0
+        let backupCalls = 0
+        const terminalAgent = await makeAgent()
+        terminalAgent.registerModel(ModelType.TEXT_LARGE, handleTextLarge, "anthropic", 10, { streamable: true })
+        terminalAgent.registerModel(ModelType.TEXT_LARGE, async () => { backupCalls += 1; return "backup reply" }, "backup", 0)
+        const failure = await terminalAgent.useModel(ModelType.TEXT_LARGE, {
+          prompt: "Say hi",
+          ...(refusal.kind === "sse-error" ? { stream: true, onStreamChunk: () => undefined } : {}),
+        }).then(() => undefined, (e: unknown) => e)
+        const detail = modelProviderErrorDetail(failure)
+        terminalOutcomes.push([attempts, backupCalls, detail?.status, detail?.providerMessage, isRetryableModelError(failure), isInsufficientCreditsError(failure)])
+      }
+      for (const status of [408, 504, 529] as const) {
+        mode = { kind: "retry-then-ok", status }
+        attempts = 0
+        const retriedOut = await handleTextSmall(makeRuntime(server.baseUrl), { prompt: "retry me" })
+        assert.deepStrictEqual([retriedOut, attempts], ["ok", 2])
+      }
+      assert.deepStrictEqual({ rateOutcomes, terminalOutcomes }, {
+        rateOutcomes: [[true, true, 5000], [true, true, 3000], [true, true, undefined], [true, true, 0]],
+        terminalOutcomes: terminalCases.map((refusal) => [
+          1, 0, refusal.kind === "http-validation" ? refusal.status : refusal.type === "api_error" ? 500 : undefined, refusal.message, false, refusal.message === CREDIT_BALANCE_MESSAGE,
+        ]),
+      })
 
       mode = { kind: "truncated" }
       const truncEvents: Array<{ type: string; payload: unknown }> = []

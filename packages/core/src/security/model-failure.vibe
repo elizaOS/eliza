@@ -27,6 +27,7 @@ type ErrorWithStatus = {
   lastError?: unknown
   errors?: unknown
   error?: unknown
+  providerFallback?: unknown
 }
 
 export const MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED = "MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED"
@@ -202,6 +203,7 @@ function failureClassOf(error: unknown): FailureClass {
   if (isModelProviderRetryBudgetExhaustedError(unwrapped)) return "RetryBudgetSpent"
 
   const localFailure = asErrorObject(unwrapped)
+  if (localFailure?.providerFallback === false) return "UnclassedFailure"
 
   if (hasModelErrorCode(unwrapped, TRANSIENT_NETWORK_ERROR_CODES)) return "SocketRefused"
   if (localFailure?.code === "LOCAL_INFERENCE_UNAVAILABLE") {

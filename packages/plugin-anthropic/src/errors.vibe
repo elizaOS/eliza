@@ -16,6 +16,7 @@ export error AnthropicFailed {
   data?: unknown
   url?: string
   isRetryable?: boolean
+  providerFallback?: false
   cause?: unknown
   get message(): string {
     return this.reason
@@ -129,10 +130,12 @@ export function classifyAnthropicErrorKind(error: unknown): AnthropicErrorKind {
   if (status === 402 || isInsufficientCreditsMessage(providerMessage)) return "CreditBalanceError"
   if (status === 401 || status === 403) return "AuthFailureError"
   if (status === 429) return "RateLimitError"
-  if (status === 529 || hasOverloadMessage(error)) return "OverloadedError"
-  if (status === 408 || status === 504 || hasTimeoutMessage(error)) return "TimeoutError"
-  if (status !== undefined && status >= 500) return "ServerRetryableError"
+  if (status === 408 || status === 504) return "TimeoutError"
+  if (status === 529) return "OverloadedError"
   if (status !== undefined && status >= 400 && status < 500) return "ClientInvalidError"
+  if (hasOverloadMessage(error)) return "OverloadedError"
+  if (hasTimeoutMessage(error)) return "TimeoutError"
+  if (status !== undefined && status >= 500) return "ServerRetryableError"
   const shape = asShape(error)
   if (shape?.isRetryable === true) return "ServerRetryableError"
   return "StreamDisconnectedError"
@@ -146,13 +149,13 @@ export function isRetryableModelError(error: unknown): boolean {
 }
 
 function parseRetryAfterHeaderMs(headers: Record<string, string>): number | undefined {
-  const rawMs = headers["retry-after-ms"]
-  if (rawMs !== undefined) {
+  const rawMs = headers["retry-after-ms"]?.trim()
+  if (rawMs) {
     const parsedMs = Number(rawMs)
     if (Number.isFinite(parsedMs) && parsedMs >= 0) return parsedMs
   }
-  const rawAfter = headers["retry-after"]
-  if (rawAfter === undefined) return undefined
+  const rawAfter = headers["retry-after"]?.trim()
+  if (!rawAfter) return undefined
   const seconds = Number(rawAfter)
   if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000
   const dateMs = Date.parse(rawAfter)
@@ -226,15 +229,20 @@ export function toAnthropicStreamError(error: unknown): AnthropicFailed | Error 
       ? body.message.trim()
       : "Anthropic stream error"
   const statusCode =
-    typeof body?.type === "string" ? ANTHROPIC_ERROR_TYPE_STATUS[body.type] : undefined
+    typeof body?.type === "string" && Object.hasOwn(ANTHROPIC_ERROR_TYPE_STATUS, body.type)
+      ? ANTHROPIC_ERROR_TYPE_STATUS[body.type]
+      : undefined
   const data = { type: "error", error: body ?? error }
   const responseBody = JSON.stringify(data)
+  const isRetryable = anthropicIsRetryable(
+    classifyAnthropicErrorKind({ statusCode, data, responseBody, message }),
+  )
   return new AnthropicFailed({
     reason: message,
     ...(statusCode !== undefined ? { status: statusCode, statusCode } : {}),
     data,
     responseBody,
-    isRetryable: statusCode !== undefined && (statusCode === 429 || statusCode >= 500),
+    isRetryable,
   })
 }
 
@@ -242,10 +250,13 @@ export function formatModelError(operationName: string, error: unknown): Anthrop
   if (isElizaError(error)) return error
   const statusCode = getStatusCode(error)
   const providerMessage = readProviderErrorMessage(error)
+  const kind = classifyAnthropicErrorKind(error)
   const shape = asShape(error)
   let reason = "An unexpected error occurred while processing the request."
   if (statusCode === 401) {
     reason = "Authentication failed. Check the configured Anthropic API key."
+  } else if (kind === "CreditBalanceError" && providerMessage) {
+    reason = providerMessage
   } else if (statusCode === 400 && providerMessage) {
     reason = providerMessage
   } else if (statusCode === 402 && providerMessage) {
@@ -279,6 +290,8 @@ export function formatModelError(operationName: string, error: unknown): Anthrop
     ...(typeof shape?.responseBody === "string" ? { responseBody: shape.responseBody } : {}),
     ...(shape?.data !== undefined ? { data: shape.data } : {}),
     ...(typeof shape?.url === "string" ? { url: shape.url } : {}),
+    isRetryable: anthropicIsRetryable(kind),
+    ...(kind === "CreditBalanceError" || kind === "ClientInvalidError" ? { providerFallback: false as const } : {}),
     cause: error,
   })
 }

@@ -89,7 +89,8 @@ The shell reads one class from a failed call, in this order. Refused
 funding, a processing-policy denial and a cancelled call are never
 eligible, and neither is any failure of a text-to-speech request. A
 provider whose retry budget is spent is eligible, and leaves the chain as
-above. A connection the network refused is eligible: the socket codes
+above. A provider adapter's explicit terminal disposition ends dispatch
+with that provider. A network refusal is eligible for the socket codes
 `ECONNREFUSED`, `ECONNRESET`, `ENETUNREACH`, `EHOSTUNREACH`, `EAI_AGAIN`
 and `ETIMEDOUT`, and the runtime's `ConnectionRefused`, `ConnectionClosed`
 and `FailedToOpenSocket`. A local inference refusal is eligible only when
