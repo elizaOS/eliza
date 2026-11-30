@@ -4439,18 +4439,25 @@ it.live("Retain recent diagnostics and redact secrets in log listeners (spec/cor
   const log = createLogger({ level: "info", namespace: "j12" })
   const buildLabels = "Indexed xoxb-build-fixture123_notes and xapp-build-fixture123_notes"
   const hyphenEndedKeys = "keys AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz123- 1234567890:ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678-"
+  const quotedSecrets = 'passphrase: "correct horse battery staple" password=\'my secret words\' PASSWORD: "abc def" --password "my secret two" token: abc is the next word'
+  const serializedCredential = JSON.stringify({ password: 'demo "ok"', room: "lobby" })
+  const redactedCredential = JSON.stringify({ password: "***", room: "lobby" })
   log.info("first")
   log.warn({ apiKey: "sk-j12-in-process-0123456789" }, "second")
   log.warn("Could not use Bearer sample/token~endingToken==.")
   log.info(buildLabels)
   log.warn(hyphenEndedKeys)
+  log.warn(quotedSecrets)
+  log.warn(serializedCredential)
   removeLogListener(listener)
   log.info("third")
-  const recent = recentLogs().split("\n").slice(-6).map((line) => line.replace(time, "<time>"))
-  try Effect.try(() => assert.deepStrictEqual({ heard, recent, text: redactSensitiveText(hyphenEndedKeys) }, {
-    heard: [[30, "#j12  first"], [40, "#j12  second (apiKey=[REDACTED])"], [40, "#j12  Could not use Bearer sample…en==."], [30, `#j12  ${buildLabels}`], [40, "#j12  keys AIzaSy…123- 123456…678-"]],
-    recent: ["<time> info #j12  first", "<time> warn #j12  second (apiKey=[REDACTED])", "<time> warn #j12  Could not use Bearer sample…en==.", `<time> info #j12  ${buildLabels}`, "<time> warn #j12  keys AIzaSy…123- 123456…678-", "<time> info #j12  third"],
+  const recent = recentLogs().split("\n").slice(-8).map((line) => line.replace(time, "<time>"))
+  try Effect.try(() => assert.deepStrictEqual({ heard, recent, text: redactSensitiveText(hyphenEndedKeys), quoted: redactSensitiveText(quotedSecrets), serialized: redactSensitiveText(serializedCredential) }, {
+    heard: [[30, "#j12  first"], [40, "#j12  second (apiKey=[REDACTED])"], [40, "#j12  Could not use Bearer sample…en==."], [30, `#j12  ${buildLabels}`], [40, "#j12  keys AIzaSy…123- 123456…678-"], [40, "#j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word"], [40, `#j12  ${redactedCredential}`]],
+    recent: ["<time> info #j12  first", "<time> warn #j12  second (apiKey=[REDACTED])", "<time> warn #j12  Could not use Bearer sample…en==.", `<time> info #j12  ${buildLabels}`, "<time> warn #j12  keys AIzaSy…123- 123456…678-", "<time> warn #j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word", `<time> warn #j12  ${redactedCredential}`, "<time> info #j12  third"],
     text: "keys AIzaSy…123- 123456…678-",
+    quoted: "passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word",
+    serialized: redactedCredential,
   }))
 }, 30_000)
 
@@ -4655,7 +4662,7 @@ it.effect('An expired proposal takes its preview\'s row and the legend says a ne
   assert.isFalse(folded.some((segment) => segment.content.includes("Authoritative later proposal state")))
 })
 
-// spec/core/release.md, "Story: Install the replacement through existing npm entry points"; spec/core/release.md, "Every release check names the candidate it actually examined"; spec/core/packageExports.md, "Story: Preserve the imported core surface in the consumer build and the npm package"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/accountBridges.md, "Each bridge slot preserves the last installed object identity"; spec/core/ambientManagers.md, "Story: Share injected managers across bundled core copies"; spec/core/accountBridges.md, "Story: Install and clear shared account-selection contracts"; spec/core/catalog.md, "A valid runtime registration overrides its id and invalidates cached indexes"
+// spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"; spec/core/release.md, "Story: Install the replacement through existing npm entry points"; spec/core/release.md, "Every release check names the candidate it actually examined"; spec/core/packageExports.md, "Story: Preserve the imported core surface in the consumer build and the npm package"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/accountBridges.md, "Each bridge slot preserves the last installed object identity"; spec/core/ambientManagers.md, "Story: Share injected managers across bundled core copies"; spec/core/accountBridges.md, "Story: Install and clear shared account-selection contracts"; spec/core/catalog.md, "A valid runtime registration overrides its id and invalidates cached indexes"
 it.live('the packed tarball installs, imports, compiles and shares state across copies (spec/core/release.md, "Story: Install the replacement through existing npm entry points"; spec/core/packageExports.md, "Story: Preserve the imported core surface in the consumer build and the npm package"; spec/core/valueGuards.md, "Plain records require the intrinsic object prototype or a null prototype")', () => effect {
   const movedToCoreNode = new Set([
     "CachedImageDescription", "DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES", "DEFAULT_MEDIA_FETCH_TIMEOUT_MS",
@@ -4854,6 +4861,22 @@ assert.deepStrictEqual(validateMeetingArtifact(new Proxy(artifact, { getPrototyp
 assert.strictEqual(meetingPrototypeReads, 0);
 assert.deepStrictEqual(validateMeetingArtifact(new Proxy(artifact, { getPrototypeOf() { throw prototypeFailure; } })), validation);
 console.log("null");`
+  const PUBLIC_ENDPOINTS = `import assert from "node:assert/strict";
+import { assertPublicHttpsEndpoint, assertPublicInternetAddress, isPublicInternetAddress } from "@elizaos/core";
+const refused = (read) => { try { read(); return false; } catch { return true; } };
+assert.deepStrictEqual({
+  host: assertPublicHttpsEndpoint("https://example.org./discovery", "endpoint").hostname,
+  malformedRoot: refused(() => assertPublicHttpsEndpoint("https://example.org../discovery", "endpoint")),
+  transitionLiteral: refused(() => assertPublicHttpsEndpoint("https://[2002:c001:203::1]/discovery", "endpoint")),
+  transitionAnswer: refused(() => assertPublicInternetAddress("2002:9fe:fdfc::1", 6, "endpoint")),
+  documentationTransition: isPublicInternetAddress("2002:c000:201::1", 6),
+  translated: isPublicInternetAddress("64:ff9b::c001:203", 6),
+  mapped: isPublicInternetAddress("::ffff:192.1.2.3", 6),
+  direct: isPublicInternetAddress("2606:4700:4700::1111", 6),
+}, {
+  host: "example.org.", malformedRoot: true, transitionLiteral: true, transitionAnswer: true,
+  documentationTransition: false, translated: true, mapped: true, direct: true,
+});`
   const ASSETS = `import { createHash } from "node:crypto"; import fs from "node:fs"; import path from "node:path";
 const [dir, catalogs, retired] = JSON.parse(process.argv[1]);
 const restart = await import("@elizaos/core/restart-exit-code.json", { with: { type: "json" } }).then((json) => json.default, (error) => error.code);
@@ -5028,6 +5051,9 @@ console.log(JSON.stringify({
   const nativeRecords = try host(() => runNode({ script: NATIVE_RECORDS, cwd: consumer, timeoutMs: 300_000 }))
   const nativeRecordChecks = try record("PackedImports", "native record observations", nativeRecords.status === 0 ? [] : [nativeRecords.stderr || nativeRecords.stdout || `node exit ${nativeRecords.status}`])
 
+  const screenedEndpoints = try host(() => runNode({ script: PUBLIC_ENDPOINTS, cwd: consumer, timeoutMs: 300_000 }))
+  const endpointChecks = try record("PackedImports", "screened endpoint configuration", screenedEndpoints.status === 0 ? [] : [screenedEndpoints.stderr || screenedEndpoints.stdout || `node exit ${screenedEndpoints.status}`])
+
   const readerDirectory = try scratch("eliza-core-packed-reader-recovery")
   const readerRecovery = try host(() => runNode({ script: READER_RECOVERY, args: [readerDirectory], cwd: consumer, timeoutMs: 300_000 }))
   const readerRecoveryChecks = try record("RuntimeConformance", "task-event observer recovery", readerRecovery.status === 0 && readerRecovery.signal === null && readerRecovery.stdout === "" && readerRecovery.stderr === "" ? [] : [JSON.stringify(readerRecovery)])
@@ -5123,11 +5149,12 @@ console.log(JSON.stringify({
   ])
 
   const passed = (kind: string, check: string) => ({ kind, check, candidate: selected, ok: true, detail: [] as string[] })
-  try Effect.try(() => assert.deepStrictEqual([exportMap, names, sourceImports, nativeRecordChecks, readerRecoveryChecks, assetChecks, browserSafe, rootBoundary, consumerTypes, sourceTypes, declarations, fields, copies], [
+  try Effect.try(() => assert.deepStrictEqual([exportMap, names, sourceImports, nativeRecordChecks, endpointChecks, readerRecoveryChecks, assetChecks, browserSafe, rootBoundary, consumerTypes, sourceTypes, declarations, fields, copies], [
     passed("PackedImports", "export map"),
     passed("PackedImports", "runtime names"),
     passed("PackedImports", "source-condition imports"),
     passed("PackedImports", "native record observations"),
+    passed("PackedImports", "screened endpoint configuration"),
     passed("RuntimeConformance", "task-event observer recovery"),
     passed("PackedImports", "json assets and private subpath"),
     passed("PackedImports", "browser-safe root"),
