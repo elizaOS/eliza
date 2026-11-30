@@ -1,0 +1,58 @@
+// spec/agent/approvals.md, "Story: Resolve what I reviewed, only on the screen"
+import { assert, it } from "@effect/vitest"
+import { approvalQueue, type ApprovalsHost, type NewApproval } from "../src/approvals/queue.vibe"
+
+function memoryHost(now = Date.UTC(2026, 2, 1, 12, 0, 0)): ApprovalsHost {
+  const store = new Map<string, unknown>()
+  return {
+    getCache: <T>(key: string) => Promise.resolve(store.get(key) as T | undefined),
+    setCache: <T>(key: string, value: T) => {
+      store.set(key, value)
+      return Promise.resolve(true)
+    },
+    executor: () => undefined,
+    logger: { error: () => {} },
+    now: Effect.succeed(now),
+  }
+}
+
+const makeRequest = (id: string, expiresAt: string): NewApproval => ({
+  id,
+  subjectUserId: "owner-1",
+  requestedBy: "calendar-fixture",
+  action: "schedule_event",
+  payload: { title: "Check-in" },
+  reason: "Scheduled check-in",
+  expiresAt,
+})
+
+it.effect("approvalQueue.request rejects impossible calendar dates, out-of-range clock bounds, and loose non-ISO expiresAt values", effect () => {
+  const queue = approvalQueue(memoryHost())
+  for (const [index, bad] of [
+    "2026-02-30T10:00:00Z",
+    "2026-02-29T10:00:00Z",
+    "2100-02-29T10:00:00Z",
+    "2026-04-31T10:00:00Z",
+    "2026-13-01T10:00:00Z",
+    "2026-03-01T24:00:00Z",
+    "2026-03-01T10:60:00Z",
+    "2026-03-01T10:00:60Z",
+    "2026-03-01T10:00:00+25:00",
+    "2026-03-01T10:00:00+01:60",
+    "foo 2026",
+    "retry 10",
+    "2026-03-01",
+  ].entries()) {
+    const exit = try Effect.exit(queue.request(makeRequest(`bad-${index}`, bad)))
+    assert.strictEqual(exit._tag, "Failure", `expected RequestRefused for invalid expiresAt: ${bad}`)
+  }
+})
+
+it.effect("approvalQueue.request accepts valid ISO-8601 expiresAt timestamps including leap days and UTC offsets", effect () => {
+  const queue = approvalQueue(memoryHost())
+  const utc = try queue.request(makeRequest("ok-utc", "2028-02-29T23:59:59.500Z"))
+  assert.strictEqual(utc.expiresAt, "2028-02-29T23:59:59.500Z")
+
+  const offset = try queue.request(makeRequest("ok-offset", "2026-06-15T14:30:00+02:00"))
+  assert.strictEqual(offset.expiresAt, "2026-06-15T12:30:00.000Z")
+})
