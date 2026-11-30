@@ -2,8 +2,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { assert, it } from "@effect/vitest"
 import type { ActionResult, IAgentRuntime, Memory, ProviderResult, State, UUID } from "@elizaos/core"
-import type { WalletDecided, WalletHoldings, WalletOperation, WalletRequestRow, WalletReview } from "@elizaos/plugin-wallet-client"
-import { WalletNativeExported, WalletNativeImportPreviewed, WalletStatus, walletPaths, type WalletNativeExport } from "@elizaos/plugin-wallet-client"
+import {
+  WalletActivity, WalletDecided, WalletHoldings, WalletNativeExported, WalletNativeImportPreviewed, WalletRequestRow, WalletReview, WalletStatus, walletPaths,
+  type WalletKeyAddress, type WalletNativeExport, type WalletOperation,
+} from "@elizaos/plugin-wallet-client"
 import type { ModuleContext } from "@elizaos/agent-host"
 import { openWallet, walletModule, walletPlugin, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
@@ -21,6 +23,7 @@ const AMOUNT = "1000000000000000"
 module node {
   import * as NodeServices from "@effect/platform-node/NodeServices"
   import { startAgent } from "@elizaos/agent-host"
+  import { stringToUuid } from "@elizaos/core"
   import { Effect, Redacted, Schema } from "effect"
   import { createHmac, randomBytes, randomUUID } from "node:crypto"
   import { connect } from "node:net"
@@ -44,9 +47,9 @@ module node {
     return { family, address, privateKey, keyDigest: walletDigest(["wallet-key-import-v1", privateKey]) }
   }
 
-  export function importedFixtures() {
+  export function importedFixtures(solanaSeed: Uint8Array) {
     const evm = EvmWallet.createRandom()
-    const solana = Keypair.generate()
+    const solana = Keypair.fromSeed(solanaSeed)
     const bytes = Array.from(solana.secretKey)
     return {
       valid: [proposed("evm", evm.address, evm.privateKey), proposed("solana", solana.publicKey.toBase58(), JSON.stringify(bytes))],
@@ -59,14 +62,14 @@ module node {
     result: Schema.Struct({ status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String), body: Schema.String }),
   })
 
-  export function nativeWalletHost(directory: string, epoch: number) {
+  export function nativeWalletHost(directory: string, epoch: number, environment: Readonly<Record<string, string>>) {
     const nativeKey = randomBytes(32)
     const token = randomUUID()
     const account = { userId: "wallet-owner", organizationId: "wallet-device" }
     const path = join(directory, "agent.sock")
     const start = startAgent({
       launch: {
-        schema: 1, character: { name: "Wallet owner", system: "A local wallet test" }, account, model: { backend: "none" }, embeddings: "none", callerRole: "owner",
+        schema: 1, character: { name: "Wallet owner", system: "A local wallet test" }, account, model: { backend: "none" }, embeddings: "none", callerRole: "owner", environment,
         policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE"] }, plugins: { load: [walletModuleName] } },
       },
       authority: { version: 1, token: Redacted.make(token), epoch, storageKey: Redacted.make(storageKey), nativeWalletKey: Redacted.make(nativeKey.toString("base64url")) },
@@ -108,7 +111,10 @@ module node {
     function revealAt({ family, address }: { family: WalletFamilyName; address: string }) {
       return call(walletPaths.nativeExport, { family, address, ...approval("eliza.native.wallet-export.v1", family, [address]) })
     }
-    return { start, call, preview, finish, revealAt }
+    function legacyIntentId(agentId: string, recipient: string) {
+      return walletDigest([agentId, stringToUuid(`account:${account.userId}`), "1", "EvmWallet", "native", recipient, "0.001"])
+    }
+    return { start, call, preview, finish, revealAt, legacyIntentId }
   }
 }
 import { importedFixtures, nativeWalletHost, rederived } from node
@@ -305,15 +311,28 @@ it.live('Recover the exact native account after an authorized export (spec/walle
   }
 })
 
-it.live('Confirm imported accounts from native, keep them across a restart, and preserve both original accounts (spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address"; spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"; spec/agent/access/auth.md, "Each stage of a wallet key import carries its own native approval")', () => effect {
+function holdingsAt({ family, address }: WalletKeyAddress): string {
+  return `${walletPaths.holdings}?family=${family}&account=${address}`
+}
+
+it.live('Confirm imported accounts from native, keep them across a restart, and use exactly the account reviewed (spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address"; spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"; spec/agent/access/auth.md, "Each stage of a wallet key import carries its own native approval"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope")', () => effect {
   const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
-  const native = try Effect.try(() => nativeWalletHost(files.directory, 1))
+  const evm = try acquireRelease(promise(() => startChain()), (chain) => promise(() => chain.close()))
+  const solana = try acquireRelease(promise(() => startSolanaChain()), (chain) => promise(() => chain.close()))
+  const environment = {
+    WALLET_EVM_RPC_URL: evm.url, WALLET_EVM_CHAIN_ID: "31337",
+    WALLET_SOLANA_RPC_URL: solana.url, WALLET_SOLANA_CHAIN_ID: solana.genesisHash,
+  }
+  const native = try Effect.try(() => nativeWalletHost(files.directory, 1, environment))
   const agent = try acquireRelease(native.start, (running) => promise(() => running.stop()))
   const originalAnswer = try promise(() => native.call(walletPaths.wallet, {}))
   const original = try Effect.try(() => Schema.decodeUnknownSync(WalletStatus)(originalAnswer.value))
-  const { valid, mismatchedPublicKey } = try Effect.try(() => importedFixtures())
+  const fundedSolana = solana.wallet(2_000_000_000n)
+  const solanaRecipient = solana.wallet(0n).address
+  const { valid, mismatchedPublicKey } = try Effect.try(() => importedFixtures(fundedSolana.seed))
   const first = valid[0]
-  if (first === undefined) return try Effect.die("No fixture key")
+  const primary = original.accounts.find((account) => account.family === "evm")
+  if (first === undefined || primary === undefined) return try Effect.die("The wallet did not create the fixture accounts")
   const previewAt = walletPaths.nativeImportPreview
   const finishAt = walletPaths.nativeImportFinish
   const denied = try promise(() => native.call(previewAt, { ...native.preview(first), proof: "0".repeat(64) }))
@@ -352,14 +371,27 @@ it.live('Confirm imported accounts from native, keep them across a restart, and 
       try Effect.try(() => assert.deepStrictEqual(saved, { status: 200, noStore: true, value: { family: input.family, address: input.address, kind } }))
     }
   }
+  evm.fund(primary.address, 1_000_000_000_000_000_000n)
+  evm.fund(first.address, 2_000_000_000_000_000_000n)
+  files.writeLegacyDesk(evm.recipient)
+  const addresses = valid.map(({ family, address }) => ({ family, address }))
+  const senders = try Effect.forEach(addresses, (target) => effect {
+    const asked = try promise(() => native.call(walletPaths.requests, {
+      family: target.family, account: target.family === "evm" ? target.address.toLowerCase() : target.address,
+      recipient: target.family === "evm" ? evm.recipient : solanaRecipient, amount: target.family === "evm" ? "0.001" : "0.1",
+    }))
+    return try Effect.try(() => Schema.decodeUnknownSync(WalletRequestRow)(asked.value))
+  })
+  const unknown = try promise(() => native.call(walletPaths.requests, {
+    family: "evm", account: evm.recipient, recipient: evm.recipient, amount: "0.001",
+  }))
   const earlier = try Effect.try(() => native.finish("commit", preview))
   try promise(() => agent.stop())
-  const restart = try Effect.try(() => nativeWalletHost(files.directory, 2))
+  const restart = try Effect.try(() => nativeWalletHost(files.directory, 2, environment))
   try acquireRelease(restart.start, (running) => promise(() => running.stop()))
   const current = try promise(() => restart.call(walletPaths.wallet))
   const previousLaunch = try promise(() => restart.call(finishAt, earlier))
   const privateList = try promise(() => restart.call(walletPaths.wallet, undefined, "foreign-token"))
-  const addresses = valid.map(({ family, address }) => ({ family, address }))
   const roundTrips = try Effect.forEach(addresses, (target) => effect {
     const reveal = try promise(() => restart.revealAt(target))
     const key = try Effect.try(() => Schema.decodeUnknownSync(WalletNativeExported)(reveal.value))
@@ -370,6 +402,64 @@ it.live('Confirm imported accounts from native, keep them across a restart, and 
     { ...original, importedKeys: addresses }, 409, 401,
     addresses.map(({ address }) => ({ status: 200, noStore: true, address })),
   ]))
+
+  const oldReview = try promise(() => restart.call(`${walletPaths.requests}/1/review`, {}))
+  const legacy = try Effect.try(() => Schema.decodeUnknownSync(WalletReview)(oldReview.value))
+  const oldIntentId = try Effect.try(() => native.legacyIntentId(agent.status.agentId, evm.recipient))
+  const aggregate = try promise(() => restart.call(walletPaths.holdings))
+  const defaults = try Effect.try(() => Schema.decodeUnknownSync(WalletHoldings)(aggregate.value))
+  const wrongAccount = try promise(() => restart.call(holdingsAt({ family: "solana", address: first.address })))
+  const scoped = try Effect.forEach(addresses, (target) => effect {
+    const account = target.family === "evm" ? { ...target, address: target.address.toLowerCase() } : target
+    const got = try promise(() => restart.call(holdingsAt(account)))
+    const balances = try Effect.try(() => Schema.decodeUnknownSync(WalletHoldings)(got.value))
+    return { account: balances.account, unread: balances.unread, native: balances.holdings.find(({ asset }) => asset === "native")?.atomicUnits }
+  })
+  const reviewed = try Effect.forEach(senders, ({ id }) => effect {
+    const got = try promise(() => restart.call(`${walletPaths.requests}/${id}/review`, {}))
+    return try Effect.try(() => Schema.decodeUnknownSync(WalletReview)(got.value))
+  })
+  const [reviewA, reviewB] = reviewed
+  if (reviewA === undefined || reviewB === undefined) return try Effect.die("Both imported accounts must produce a review")
+  const wrongApproval = try promise(() => restart.call(`${walletPaths.requests}/${reviewB.requestId}/decide`, {
+    decision: "approve", intentId: reviewA.intentId, commitment: reviewA.commitment,
+  }))
+  const sent = try Effect.forEach(reviewed, (review) => effect {
+    const approved = try promise(() => restart.call(`${walletPaths.requests}/${review.requestId}/decide`, {
+      decision: "approve", intentId: review.intentId, commitment: review.commitment,
+    }))
+    return try Effect.try(() => Schema.decodeUnknownSync(WalletDecided)(approved.value))
+  })
+  evm.mine()
+  solana.mine()
+  solana.finalize()
+  const history = try promise(() => restart.call(walletPaths.activity))
+  const { operations } = try Effect.try(() => Schema.decodeUnknownSync(WalletActivity)(history.value))
+  try Effect.try(() => assert.deepStrictEqual({
+    refused: [unknown.status, wrongAccount.status, wrongApproval.status],
+    legacy: [legacy.account, legacy.intentId],
+    defaultScope: [defaults.account, defaults.holdings.find(({ family, asset }) => family === "evm" && asset === "native")?.atomicUnits],
+    scoped,
+    requested: senders.map(({ account }) => account),
+    reviewed: reviewed.map(({ account }) => account),
+    sent: sent.map(({ status }) => status),
+    kept: operations.map(({ account, status }) => ({ account, status })).sort((a, b) => (a.account ?? "").localeCompare(b.account ?? "")),
+    paid: [evm.balance(evm.recipient), solana.balance(solanaRecipient)],
+    primary: evm.balance(primary.address),
+    broadcasts: [evm.sent.length, solana.sent.length],
+  }, {
+    refused: [409, 409, 409],
+    legacy: [primary.address, oldIntentId],
+    defaultScope: [undefined, "1000000000000000000"],
+    scoped: addresses.map((account) => ({ account, unread: [], native: account.family === "evm" ? "2000000000000000000" : "2000000000" })),
+    requested: addresses.map(({ address }) => address),
+    reviewed: addresses.map(({ address }) => address),
+    sent: ["submitted", "submitted"],
+    kept: addresses.map(({ address: account }) => ({ account, status: "confirmed" })).sort((a, b) => a.account.localeCompare(b.account)),
+    paid: [1_000_000_000_000_000n, 100_000_000n],
+    primary: 1_000_000_000_000_000_000n,
+    broadcasts: [1, 1],
+  }))
 }, 300_000)
 
 function sent(decided: Answer<WalletDecided>, signed: string) {
@@ -496,7 +586,7 @@ it.live('The agent reads the wallet and asks for a token transfer, and only the 
         [false, "Name a wallet subaction: accounts, holdings, quote, request, requests, activity, reconcile."],
       ],
       asked: true,
-      waiting: [{ id: 1, family: "evm", asset: chain.token, symbol: "TKN", recipient: chain.recipient, amount: "2.5", asker: "agent" }],
+      waiting: [{ id: 1, family: "evm", account, asset: chain.token, symbol: "TKN", recipient: chain.recipient, amount: "2.5", asker: "agent" }],
       untouched: { sends: 0, tokens: "0" },
       review: { account, recipient: chain.recipient, asset: chain.token, symbol: "TKN", decimals: 6, atomicUnits: "2500000", network: "Local chain", feeSymbol: "ETH", sameIntent: true },
       wrong: [409, CLOSED],

@@ -219,6 +219,8 @@ export interface Scratch {
   /** @throws {never} */
   keepDesk(): void;
   /** @throws {never} */
+  writeLegacyDesk(recipient: string): void;
+  /** @throws {never} */
   restoreDesk(journalFormat?: "previous"): void;
   /** @throws {never} */
   tearCustody(): void;
@@ -243,6 +245,9 @@ export function scratch(): Scratch {
       return sealed;
     },
     keepDesk: () => copyFileSync(desk, `${desk}.kept`),
+    writeLegacyDesk: (recipient) => writeFileSync(desk, JSON.stringify({
+      issued: 1, waiting: [{ id: 1, family: "EvmWallet", assetId: "native", symbol: "ETH", recipient, amount: "0.001", asker: "OwnerAsks" }],
+    }), { mode: 0o600 }),
     restoreDesk: (journalFormat) => {
       copyFileSync(`${desk}.kept`, desk);
       if (journalFormat === "previous") {

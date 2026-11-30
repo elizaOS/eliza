@@ -90,7 +90,19 @@ export function walletRoutes(wallet: Wallet): WalletRoute[] {
         return sent === undefined ? malformed : replied(wallet.switchTo(sent.on), signal)
       },
     },
-    { method: "GET", path: walletPaths.holdings, handler: ({ signal }) => replied(wallet.holdings(), signal) },
+    {
+      method: "GET", path: walletPaths.holdings,
+      query: [
+        { key: "family", accepts: { kind: "pattern", pattern: "(evm|solana)" } },
+        { key: "account", accepts: { kind: "pattern", pattern: "[A-Za-z0-9]{32,44}" } },
+      ],
+      handler: ({ query, signal }) => {
+        if (query.size === 0) return replied(wallet.holdings(), signal)
+        const family = familyOf(query.get("family") ?? "")
+        const address = query.get("account")
+        return family === undefined || address === undefined ? malformed : replied(wallet.holdings({ family, address }), signal)
+      },
+    },
     { method: "GET", path: walletPaths.activity, handler: ({ signal }) => replied(Effect.map(wallet.activity(), (operations) => ({ operations })), signal) },
     { method: "GET", path: walletPaths.requests, handler: ({ signal }) => replied(Effect.map(wallet.requests(), (requests) => ({ requests })), signal) },
     {
@@ -99,7 +111,10 @@ export function walletRoutes(wallet: Wallet): WalletRoute[] {
         const sent = Option.getOrUndefined(askBody(body ?? {}))
         const family = familyOf(sent?.family ?? "")
         if (sent === undefined || family === undefined) return malformed
-        return replied(wallet.ask({ family, token: sent.token ?? "", recipient: sent.recipient.trim(), amount: sent.amount.trim() }, "OwnerAsks"), signal)
+        return replied(wallet.ask({
+          family, token: sent.token ?? "", recipient: sent.recipient.trim(), amount: sent.amount.trim(),
+          ...(sent.account === undefined ? {} : { account: sent.account }),
+        }, "OwnerAsks"), signal)
       },
     },
     {

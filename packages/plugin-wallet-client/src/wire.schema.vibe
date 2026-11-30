@@ -91,10 +91,12 @@ export schema WalletHolding {
 export schema WalletHoldings {
   readonly holdings: readonly WalletHolding[]
   readonly unread: readonly WalletFamilyName[]
+  readonly account?: WalletKeyAddress
 }
 
 export schema WalletAsk {
   readonly family: WalletFamilyName
+  readonly account?: string
   readonly token?: string
   readonly recipient: string
   readonly amount: string
@@ -103,6 +105,7 @@ export schema WalletAsk {
 export schema WalletRequestRow {
   readonly id: number
   readonly family: WalletFamilyName
+  readonly account?: string
   readonly asset: string
   readonly symbol: string
   readonly recipient: string
@@ -163,6 +166,7 @@ export schema WalletDecided = { readonly status: "declined" } | { readonly statu
 export schema WalletOperation {
   readonly intentId: string
   readonly family: WalletFamilyName
+  readonly account?: string
   readonly chainId: string
   readonly asset: string
   readonly symbol: string

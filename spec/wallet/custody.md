@@ -62,13 +62,20 @@ pure val eval_witness_sometimesTheWalletIsOff = (("adopt", "0xA1", "So1", true, 
 When the launch key cannot open the sealed record, or the record opens to
 different addresses, the wallet does not offer signing. It may still show
 its held public addresses and read their balances while switched on. Before
-signing an approved transfer, the signer must belong to the reviewed sender.
+signing an approved transfer, the wallet opens the key held for the exact
+reviewed account and verifies the signer derives that address. Both the
+original account and an explicitly selected imported account can be read
+and sign while the wallet serves. An unknown address is refused.
 
 ```quint
 pure def heldAccountsMatch(c: Custody, evm: str, solana: str): bool =
   c.held and c.evmAccount == evm and c.solanaAccount == solana
 
 pure def reviewedSenderMatches(reviewed: str, signer: str): bool = reviewed != "" and reviewed == signer
+
+pure def walletAccountHeld(c: Custody, family: str, address: str, imported: bool): bool =
+  walletServes(c) and address != "" and (family == "evm" or family == "solana") and
+    (imported or (family == "evm" and address == c.evmAccount) or (family == "solana" and address == c.solanaAccount))
 ```
 
 ### A held key is revealed only for the exact account on a fresh native approval
@@ -81,8 +88,7 @@ gets the result. The operation neither creates nor changes a wallet.
 
 ```quint
 pure def nativeExportAllowed(c: Custody, approved: bool, family: str, address: str, imported: bool): bool =
-  approved and walletServes(c) and address != "" and (family == "evm" or family == "solana") and
-    (imported or (family == "evm" and address == c.evmAccount) or (family == "solana" and address == c.solanaAccount))
+  approved and walletAccountHeld(c, family, address, imported)
 ```
 
 ### An authorized import adds one immutable key for its confirmed address

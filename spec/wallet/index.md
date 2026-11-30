@@ -198,9 +198,11 @@ pure def lawAutonomousWalletDailyTradeCap(todayCount: int, policyAllows: bool, q
 ### Inventory and venue observations retain their chain and account scope
 
 A portfolio query may include holdings, token metadata, NFTs, positions,
-and protocol balances. Observations from an old account or an unrequested
-chain stay out of the result. Polling RPCs, venue APIs, and market feeds
-does not authorize a transaction.
+and protocol balances. An account-scoped holdings read names a held public
+address on one chain family, returns that address, and keeps its results
+apart from the original accounts' holdings. Observations from an old
+account or an unrequested chain stay out of the result. Polling RPCs,
+venue APIs, and market feeds does not authorize a transaction.
 
 ```quint
 type WalletReadKind = ReadBalances | ReadTokenMetadata | ReadNfts | ReadPositions | ReadMarket
