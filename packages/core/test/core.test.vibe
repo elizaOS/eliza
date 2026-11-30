@@ -1,6 +1,6 @@
 // spec/core/index.md, "Story: Compose a kernel through explicit services"
 import { assert, it } from "@effect/vitest"
-import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, containsExternalEnvelopeMaterial, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withVisibleComponents, type World, wrapExternalContent } from "../src/index.vibe"
+import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent } from "../src/index.vibe"
 import { coreDir, installPacked, packCandidate, runNode, sha256File } from "./support/child.ts"
 import { host, kernel, scratch, withEnv } from "./support/kernel.vibe"
 import { providerError, scriptedModels, type ScriptedReply, type SeenCall } from "./support/models.ts"
@@ -12,6 +12,7 @@ import { actionToJsonSchemaOrThrow } from "../src/actions/action-schema.vibe"
 import { validateToolArgsOrThrow } from "../src/actions/validate-tool-args.vibe"
 import { SqliteAdapter, SqliteStore } from "./support/sqlite-adapter.ts"
 import { sha1Digest, sha256HexDigest } from "../src/utils/crypto-primitives.vibe"
+import { redactSensitiveText } from "../src/security/redact.vibe"
 
 module traceBoundary {
   import { types } from "node:util"
@@ -1845,6 +1846,73 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
     unicodeStored: true,
   }))
 }), 60_000)
+
+// spec/core/secretSession.md, "Every new secret has one stable placeholder in its session"
+it.effect('detectPii and SecretSwapSession detect and swap hyphen-terminated credentials without dropping or truncating them (spec/core/secretSession.md, "Every new secret has one stable placeholder in its session")', effect () => {
+  const cases: readonly [string, string][] = [
+    ["google-api-key", `AIza${"A".repeat(34)}-`],
+    ["jwt", `eyJ123456.eyJ123456.abcde-`],
+    ["jwt", `eyJ123456.eyJ123456.abcdefg-`],
+    ["anthropic-key", `sk-ant-api03-${"a".repeat(15)}-`],
+    ["anthropic-key", `sk-ant-admin01-${"a".repeat(18)}-`],
+    ["google-oauth-refresh-token", `1//${"a".repeat(19)}-`],
+    ["google-oauth-refresh-token", `1//${"a".repeat(22)}-`],
+    ["telegram-bot-token", `1234567890:AA${"a".repeat(29)}-`],
+    ["telegram-bot-token", `1234567890:AA${"a".repeat(32)}-`],
+    ["openai-key", `sk-proj-${"a".repeat(19)}-`],
+    ["openai-key", `sk-${"a".repeat(24)}-`],
+    ["slack-token", `xoxb-${"a".repeat(9)}-`],
+    ["slack-token", `xoxp-${"a".repeat(14)}-`],
+  ]
+
+  for (const [kind, secret] of cases) {
+    const sample = `token=${secret} end`
+    const matches = detectPii(sample)
+    assert.deepStrictEqual(
+      matches.map((m) => [m.kind, m.value]),
+      [[kind, secret]],
+      `${kind}: ${secret}`,
+    )
+
+    const eofMatches = detectPii(secret)
+    assert.deepStrictEqual(
+      eofMatches.map((m) => [m.kind, m.value]),
+      [[kind, secret]],
+      `${kind} at EOF: ${secret}`,
+    )
+
+    const session = new SecretSwapSession()
+    const input = `header ${secret} done`
+    const swapped = try Effect.try(() => session.substituteText(input))
+    assert.strictEqual(swapped.includes(secret), false, `swapped leaked ${kind}: ${swapped}`)
+    assert.strictEqual(swapped.includes("- done"), false, `swapped truncated trailing hyphen for ${kind}: ${swapped}`)
+    assert.strictEqual(try Effect.try(() => session.restoreText(swapped)), input, `restored mismatch for ${kind}`)
+    const reference = swapped.slice("header ".length, -" done".length)
+    assert.strictEqual(try Effect.try(() => session.substituteText(sample)), `token=${reference} end`)
+  }
+
+  assert.deepStrictEqual(detectPii(`key AIza${"A".repeat(35)}X end`), [])
+  assert.deepStrictEqual(detectPii(`key AIza${"A".repeat(35)}- end`), [])
+
+  const alias = "Review the xoxb-build-fixture123_notes label today."
+  const uri = "Fetch https://fixture-user:fixture-pass@example.test/jobs when ready."
+  const session = new SecretSwapSession()
+  const uriPrompt = try Effect.try(() => session.substituteText(uri))
+  const aliasPrompt = try Effect.try(() => session.substituteText(alias))
+  assert.deepStrictEqual({
+    aliases: detectPii(alias),
+    aliasPrompt,
+    uriPrompt: uriPrompt.replace(/__ELIZA_SECRET_[0-9a-f]+_\d+__/g, "[reference]"),
+    uriReply: session.restoreUserReplyText(uriPrompt),
+    uriHandlerArgument: try Effect.try(() => session.restoreText(uriPrompt)),
+  }, {
+    aliases: [],
+    aliasPrompt: alias,
+    uriPrompt: "Fetch https://[reference]@example.test/jobs when ready.",
+    uriReply: "Fetch https://[redacted credential]@example.test/jobs when ready.",
+    uriHandlerArgument: uri,
+  })
+})
 
 // spec/core/models.md, "Story: Get a whole answer from a busy provider"; spec/core/models.md, "A model call takes no output cap from settings"; spec/core/models.md, "An extractor pass refused with a temporary rate limit waits it out, at most five seconds, and is sent once more"
 it.live("Get a whole answer from a busy provider: no setting caps output, an older character loads without its cap, and each extractor pass waits out a rate limit once (spec/core/models.md, \"Story: Get a whole answer from a busy provider\")", () => scoped(effect {
@@ -4367,14 +4435,20 @@ it.live("Retain recent diagnostics and redact secrets in log listeners (spec/cor
   }
   addLogListener(listener)
   const log = createLogger({ level: "info", namespace: "j12" })
+  const buildLabels = "Indexed xoxb-build-fixture123_notes and xapp-build-fixture123_notes"
+  const hyphenEndedKeys = "keys AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz123- 1234567890:ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678-"
   log.info("first")
   log.warn({ apiKey: "sk-j12-in-process-0123456789" }, "second")
+  log.warn("Could not use Bearer sample/token~endingToken==.")
+  log.info(buildLabels)
+  log.warn(hyphenEndedKeys)
   removeLogListener(listener)
   log.info("third")
-  const recent = recentLogs().split("\n").slice(-3).map((line) => line.replace(time, "<time>"))
-  try Effect.try(() => assert.deepStrictEqual({ heard, recent }, {
-    heard: [[30, "#j12  first"], [40, "#j12  second (apiKey=[REDACTED])"]],
-    recent: ["<time> info #j12  first", "<time> warn #j12  second (apiKey=[REDACTED])", "<time> info #j12  third"],
+  const recent = recentLogs().split("\n").slice(-6).map((line) => line.replace(time, "<time>"))
+  try Effect.try(() => assert.deepStrictEqual({ heard, recent, text: redactSensitiveText(hyphenEndedKeys) }, {
+    heard: [[30, "#j12  first"], [40, "#j12  second (apiKey=[REDACTED])"], [40, "#j12  Could not use Bearer sample…en==."], [30, `#j12  ${buildLabels}`], [40, "#j12  keys AIzaSy…123- 123456…678-"]],
+    recent: ["<time> info #j12  first", "<time> warn #j12  second (apiKey=[REDACTED])", "<time> warn #j12  Could not use Bearer sample…en==.", `<time> info #j12  ${buildLabels}`, "<time> warn #j12  keys AIzaSy…123- 123456…678-", "<time> info #j12  third"],
+    text: "keys AIzaSy…123- 123456…678-",
   }))
 }, 30_000)
 
@@ -5288,4 +5362,10 @@ it('wrapExternalContent sanitizes spoofed envelope markers using fullwidth under
   const benign = "Привет мир \uFF3F alpha \u03B1 zero\u200Bwidth text"
   const wrappedBenign = wrapExternalContent(benign, { source: "email", includeWarning: false })
   assert.strictEqual(wrappedBenign.includes(benign), true)
+})
+
+it.effect('Clean reasoning and tool markup from a model reply (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  const reasoning = "before <think>one <analysis>two</analysis> three</think> after"
+  const tool = "before <tool_call>sample output</tool_call> after"
+  assert.deepEqual([stripReasoningBlocks(reasoning), sanitizeOutboundText(tool), stripReasoningBlocks("Hi <think>x</thinking> answer")], ["before  after", "before  after", "Hi  answer"])
 })

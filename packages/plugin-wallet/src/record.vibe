@@ -5,6 +5,12 @@ module node {
 
   type WalletRecordKind = "custody" | "journal"
 
+  export class WalletPayloadReadDenied extends Error {
+    constructor(cause: unknown) {
+      super("The wallet record payload could not be read", { cause })
+    }
+  }
+
   export async function syncDirectory(directory: string, kind: WalletRecordKind = "journal"): Promise<void> {
     if (kind === "custody" && process.platform === "win32") return
     const handle = await open(directory, "r")
@@ -19,7 +25,14 @@ module node {
       if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return undefined
       throw error
     }
-    return readFile(entry.isDirectory() ? join(file, "payload") : file, "utf8")
+    try {
+      return await readFile(entry.isDirectory() ? join(file, "payload") : file, "utf8")
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "code" in error && (error.code === "EACCES" || error.code === "EPERM")) {
+        throw new WalletPayloadReadDenied(error)
+      }
+      throw error
+    }
   }
 
   export async function publishWalletRecord(file: string, contents: string, kind: WalletRecordKind): Promise<boolean> {
@@ -46,4 +59,4 @@ module node {
     }
   }
 }
-export { publishWalletRecord, readWalletRecord, syncDirectory } from node
+export { publishWalletRecord, readWalletRecord, syncDirectory, WalletPayloadReadDenied } from node

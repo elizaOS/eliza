@@ -1017,3 +1017,48 @@ it.effect(`Ask about, delete or change a phone note only as the owner said it (s
   ])
   assert.deepEqual(model.asked, ["Find my Shopping note and add eggs", "Add eggs to my Shopping note", "Add eggs to this note", "Change this note"])
 })
+
+it.effect('Apply color updates alongside textEdit and authoredEdit and require expectedRevision when color changes (spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at")', effect () => {
+  const f = fixture()
+  const notes = notesOver(f)
+  const checklist = try notes.create({ content: "Packing", checklist: ["passport", "charger"], color: "yellow" })
+  const listId = checklist.value.note.id
+  const toggled = try notes.update({ id: listId }, { authoredEdit: { field: "checklist", index: 0, expectedText: "passport", done: true }, color: "green" }, checklist.snapshot.revision)
+  const interacted = try Effect.promise(() => notesInteract(notes, "update-note", {
+    id: listId,
+    authoredEdit: { field: "checklist", action: "append", text: "adapter" },
+    color: "rose",
+    expectedRevision: toggled.snapshot.revision,
+  }))
+  const plain = try notes.create({ content: "Errands\n- milk", color: "yellow" })
+  const plainId = plain.value.note.id
+  const appended = try notes.update({ id: plainId }, { textEdit: { action: "append", field: "item", text: "eggs" }, color: "rose" }, plain.snapshot.revision)
+  const missingRevision = try code(notes.update({ id: plainId }, { textEdit: { action: "replace", field: "body", oldText: "milk", newText: "oat milk" }, color: "slate" }))
+  const replaced = try notes.update({ id: plainId }, { textEdit: { action: "replace", field: "body", oldText: "milk", newText: "oat milk" }, color: "slate" }, appended.snapshot.revision)
+  const literalOnly = try notes.update({ id: plainId }, { textEdit: { action: "replace", field: "body", oldText: "eggs", newText: "bread" } })
+  assert.deepEqual([
+    toggled.value.color,
+    toggled.value.format?.data.items,
+    interacted.success ? interacted.data?.note.color : undefined,
+    interacted.success ? interacted.data?.note.format?.data.items : undefined,
+    appended.value.color,
+    appended.value.body,
+    missingRevision,
+    replaced.value.color,
+    replaced.value.body,
+    literalOnly.value.color,
+    literalOnly.value.body,
+  ], [
+    "green",
+    [{ t: "passport", done: true }, { t: "charger", done: false }],
+    "rose",
+    [{ t: "passport", done: true }, { t: "charger", done: false }, { t: "adapter", done: false }],
+    "rose",
+    "\n- milk\n- eggs",
+    "NOTES_EDIT_REVISION_REQUIRED",
+    "slate",
+    "\n- oat milk\n- eggs",
+    "slate",
+    "\n- oat milk\n- bread",
+  ])
+})

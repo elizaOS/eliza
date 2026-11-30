@@ -4,7 +4,7 @@ import { calendarStaleAfter, feedByteLimit, requestFit, rowAccess, writeLifetime
 import { millisPerSecond, statusOf, type Refusal, type RefusalCode } from "../../../gen/cloud__shared__types.effect.vibe"
 import type { SessionOwner } from "../../../gen/core__sessions.ts"
 import { refusalBody, refused, Refused } from "../../http/refusal.vibe"
-import { json, owner as ownerOf, type CloudContext, type Route, type RouteContext, type Sweep } from "../../http/routes.vibe"
+import { baseType, json, owner as ownerOf, type CloudContext, type Route, type RouteContext, type Sweep } from "../../http/routes.vibe"
 import { requestDigest } from "../../shared/dispatch-once.vibe"
 import { sha256Hex } from "../../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type Columns } from "../../store/rows.vibe"
@@ -343,7 +343,7 @@ effect function admitted(request: { readonly op: WriteOp; readonly keyed: boolea
 }
 
 effect function writeBody<A>(context: RouteContext, schema: Schema.Codec<A>) {
-  if (!(context.request.headers["content-type"] ?? "").startsWith("application/json")) throw refused("InvalidRequest")
+  if (baseType(context.request.headers["content-type"] ?? "") !== "application/json") throw refused("InvalidRequest")
   const raw = context.request.text catch effect () => { throw refused("InvalidRequest") }
   const body = Schema.decodeUnknownEffect(Schema.fromJsonString(schema), { onExcessProperty: "error" })(raw) catch effect () => { throw refused("InvalidRequest") }
   return { body, bytes: new TextEncoder().encode(raw).length }

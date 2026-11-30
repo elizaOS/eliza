@@ -59,11 +59,14 @@ export function attachmentBytes(file: { readonly dataBase64: string }): number {
 export effect function checkOutgoingAttachments(
   files: readonly { readonly name: string; readonly dataBase64: string }[],
   policy: OutgoingPolicy = { maximumOutgoing: maximumFiles, maximumTotalBytes },
-  forwarded: readonly { readonly name: string; readonly size: number }[] = [],
+  forwarded: readonly { readonly name: string; readonly size: number }[] | { readonly partIds: readonly string[] } = [],
 ): void!OutgoingAttachmentsRefused {
-  const names = [...files, ...forwarded].map((file) => file.name.toLowerCase())
-  const total = files.reduce((sum, file) => sum + attachmentBytes(file), 0) + forwarded.reduce((sum, file) => sum + file.size, 0)
-  const check = outgoingCheck(files.length, new Set(names).size === names.length, total, policy.maximumOutgoing, policy.maximumTotalBytes)
+  const originals = "partIds" in forwarded ? { count: forwarded.partIds.length, names: [], bytes: 0 } : {
+    count: forwarded.length, names: forwarded.map((file) => file.name.toLowerCase()), bytes: forwarded.reduce((sum, file) => sum + file.size, 0),
+  }
+  const names = [...files.map((file) => file.name.toLowerCase()), ...originals.names]
+  const total = files.reduce((sum, file) => sum + attachmentBytes(file), 0) + originals.bytes
+  const check = outgoingCheck(files.length + originals.count, new Set(names).size === names.length, total, policy.maximumOutgoing, policy.maximumTotalBytes)
   if (check !== "OutgoingFits") {
     throw new OutgoingAttachmentsRefused({
       check,
@@ -77,13 +80,17 @@ export effect function checkOutgoingAttachments(
 const unsafeName = /[\\/\x00-\x1f\x7f]/
 const mediaType = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/i
 
+export function attachmentNameSafe(name: string): boolean {
+  return name.trim() !== "" && name !== "." && name !== ".." && !unsafeName.test(name)
+}
+
 export effect function reviewOpaqueAttachment(file: OutgoingMailAttachment): OpaqueMailAttachment!AttachmentRefused {
   const name = typeof file.name === "string" ? file.name : ""
   const data = typeof file.dataBase64 === "string" ? file.dataBase64 : ""
   const bytes = data.length <= 7 * 1024 * 1024 ? canonicalBytes(data) : undefined
   const admitted = opaqueAdmitted({
     nameLength: name.length,
-    nameSafe: name.trim() !== "" && name !== "." && name !== ".." && !unsafeName.test(name),
+    nameSafe: attachmentNameSafe(name),
     canonical: bytes !== undefined,
     encodedLength: data.length,
     decodedBytes: bytes?.length ?? 0,

@@ -3,6 +3,9 @@ import { assert, it } from "@effect/vitest"
 import { CLEF_DECISIONS_PATH, createCloudClient, normalizeSubscriptionCode, parseEnvironment } from "../src/index.vibe"
 
 module node {
+  import { vi } from "vitest"
+  import { CloudError, createCloudClient } from "../src/index.vibe"
+
   /** @throws {never} */
   export function recordingFetch(seen: string[]): typeof fetch {
     return async (input, init) => {
@@ -11,8 +14,25 @@ module node {
       return Response.json({ object: "list", data: [{ id: "m1", object: "model", owned_by: "eliza" }] })
     }
   }
+
+  export async function retryTimes(now: number, advice: ReadonlyArray<{ readonly header: string; readonly bodyRetryAt?: number }>) {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now)
+    try {
+      const observed = []
+      for (const { header, bodyRetryAt } of advice) {
+        const client = createCloudClient({ baseUrl: "https://api.example.com", credential: () => "eliza_mobile_one", fetch: async () => {
+          return Response.json({ error: "rate_limited", retryAt: bodyRetryAt }, { status: 429, headers: { "Retry-After": header } })
+        } })
+        const answer = await client.models().catch((error: unknown) => error)
+        observed.push(answer instanceof CloudError && answer.failure.tag === "CloudRateLimited" ? answer.failure.retryAt : undefined)
+      }
+      return observed
+    } finally {
+      clock.mockRestore()
+    }
+  }
 }
-import { recordingFetch } from node
+import { recordingFetch, retryTimes } from node
 
 it.effect('The browser-safe cloud root barrel serves client, profile and Clef decisions contracts (spec/cloud/client.md, "Every call reads the credential when it is sent"; spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile")', effect () => {
   const seen: string[] = []
@@ -32,4 +52,29 @@ it.effect('The browser-safe cloud root barrel serves client, profile and Clef de
   assert.strictEqual(try parseEnvironment("staging"), "staging")
   assert.strictEqual(CLEF_DECISIONS_PATH, "/api/v1/decisions")
   assert.strictEqual(normalizeSubscriptionCode("abcd-efgh-jkmn-pqrs"), "ABCDEFGHJKMNPQRS")
+})
+
+it.effect('Read retry advice from a Cloud refusal (spec/cloud/client.md, "Every refusal reads as one CloudError and none touches the credential")', effect () => {
+  const now = Date.UTC(2026, 2, 1)
+  const bodyRetryAt = now + 15_000
+  const cases = [
+    { header: "0", expected: now },
+    { header: "120", expected: now + 120_000 },
+    { header: "9007199254741", expected: 0 },
+    { header: "999999999999999999999999", expected: 0 },
+    { header: "1.5", expected: 0 },
+    { header: "retry 10", expected: 0 },
+    { header: "Wed, 30 Feb 2026 12:00:00 GMT", expected: 0 },
+    { header: "Wed, 21 Oct 2026 12:60:00 GMT", expected: 0 },
+    { header: "Fri Nov  6 08:49:37 2026", expected: Date.UTC(2026, 10, 6, 8, 49, 37) },
+    { header: "Sun Nov  6 08:49:37 2026", expected: 0 },
+    { header: "Saturday, 29-Feb-76 23:59:59 GMT", expected: Date.UTC(2076, 1, 29, 23, 59, 59) },
+    { header: "Sunday, 01-Mar-76 00:00:00 GMT", expected: Date.UTC(2076, 2, 1) },
+    { header: "Monday, 01-Mar-76 00:00:01 GMT", expected: Date.UTC(1976, 2, 1, 0, 0, 1) },
+    { header: "Fri, 30 Dec 2016 23:59:60 GMT", expected: 0 },
+    { header: "Sat, 31 Dec 2016 23:59:60 GMT", expected: Date.UTC(2017, 0, 1) },
+    { header: "120", bodyRetryAt, expected: bodyRetryAt },
+  ]
+  const observed = try Effect.promise(() => retryTimes(now, cases))
+  assert.deepStrictEqual(cases.map(({ header }, index) => [header, observed[index]]), cases.map(({ header, expected }) => [header, expected]))
 })

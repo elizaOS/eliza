@@ -13,6 +13,7 @@ const Zone = Schema.String.check(Schema.makeFilter((name) => {
   catch { return false }
 }))
 const Secret = Schema.RedactedFromValue(Nonblank)
+const NativeWalletKey = Schema.RedactedFromValue(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)))
 const BearerKey = Schema.RedactedFromValue(Schema.String.check(Schema.isPattern(/^[\x21-\x7e]{8,16384}$/)))
 const View = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_-]{0,63}$/)),
@@ -86,6 +87,7 @@ export const LaunchFrame = Schema.Struct({
   epoch: PositiveInteger,
   credential: Schema.optionalKey(Schema.Struct({ version: PositiveInteger, value: BearerKey })),
   storageKey: Schema.optionalKey(Secret),
+  nativeWalletKey: Schema.optionalKey(NativeWalletKey),
 })
 
 export type LaunchDocument = typeof LaunchDocument.Type

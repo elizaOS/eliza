@@ -1,3 +1,5 @@
+// spec/os/browser/protection.md, "The warning shows the oldest known publication date when a loaded list was published more than seven days ago"
+import { publishedListIsStale } from "#protection-model";
 const address = location.hash.slice(1),
   host = document.querySelector("#host");
 try {
@@ -9,10 +11,19 @@ try {
 const { protection } = await chrome.storage.local
   .get("protection")
   .catch(() => ({}));
+const publication = new Date(
+  protection?.status === "current" && Number.isSafeInteger(protection.publishedAt)
+    ? protection.publishedAt
+    : NaN,
+);
+const publishedAt = publication.getTime();
 document.querySelector("#status").textContent =
-  protection?.status === "current"
+  (protection?.status === "current"
     ? "The page has not been opened."
-    : "The page has not been opened. Protection updates are unavailable; this warning uses the last saved list.";
+    : "The page has not been opened. Protection updates are unavailable; this warning uses the last saved list.") +
+  (Number.isFinite(publishedAt) && publishedListIsStale(publishedAt, Date.now())
+    ? ` The oldest dated list was published on ${publication.toISOString().slice(0, 10)}. It may miss newer sites.`
+    : "");
 document.querySelector("#back").onclick = () =>
   history.length > 1
     ? history.back()
