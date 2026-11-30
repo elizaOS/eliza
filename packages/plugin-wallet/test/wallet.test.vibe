@@ -5,7 +5,7 @@ import type { ActionResult, IAgentRuntime, Memory, ProviderResult, State, UUID }
 import type { WalletDecided, WalletHoldings, WalletOperation, WalletRequestRow, WalletReview, WalletStatus } from "@elizaos/plugin-wallet-client"
 import { WalletNativeExported, walletPaths, type WalletNativeExport } from "@elizaos/plugin-wallet-client"
 import type { ModuleContext } from "@elizaos/agent-host"
-import { openWallet, walletModule, walletPlugin, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
+import { openWallet, walletModule, walletPlugin, type Wallet, type WalletHost, type WalletImport, type WalletRoute } from "../src/index.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
 import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "../src/solana.vibe"
 import { scratch, signedHash, startChain, storageKey, type Chain, type Gateway, type Scratch } from "./support/evm-chain.ts"
@@ -22,7 +22,9 @@ module node {
   import { Redacted } from "effect"
   import { Keypair } from "@solana/web3.js"
   import { Wallet as EvmWallet } from "ethers"
-  import type { WalletNativeExported } from "@elizaos/plugin-wallet-client"
+  import type { WalletFamilyName, WalletNativeExported } from "@elizaos/plugin-wallet-client"
+  import type { WalletImport } from "../src/index.vibe"
+  import { walletDigest } from "../src/journal.vibe"
 
   export function rederived(key: WalletNativeExported): string | undefined {
     const privateKey = Redacted.value(key.privateKey)
@@ -31,8 +33,25 @@ module node {
     if (!Array.isArray(bytes) || bytes.length !== 64 || !bytes.every((byte: unknown) => typeof byte === "number" && Number.isInteger(byte) && byte >= 0 && byte <= 255)) return undefined
     return Keypair.fromSecretKey(Uint8Array.from(bytes)).publicKey.toBase58()
   }
+
+  function proposed(family: WalletFamilyName, address: string, text: string): WalletImport {
+    return {
+      claim: { family, address, requestId: "test-native", expiresAt: 20_000, proof: "native-approved", keyDigest: walletDigest(["wallet-key-import-v1", text]) },
+      privateKey: Redacted.make(text),
+    }
+  }
+
+  export function importedFixtures() {
+    const evm = EvmWallet.createRandom()
+    const solana = Keypair.generate()
+    const bytes = Array.from(solana.secretKey)
+    return {
+      valid: [proposed("evm", evm.address, evm.privateKey), proposed("solana", solana.publicKey.toBase58(), JSON.stringify(bytes))],
+      mismatchedPublicKey: proposed("solana", solana.publicKey.toBase58(), JSON.stringify(bytes.map((byte, at) => at === 63 ? (byte ^ 1) : byte))),
+    }
+  }
 }
-import { rederived } from node
+import { importedFixtures, rederived } from node
 
 effect function reveal(routes: readonly WalletRoute[], body: WalletNativeExport) {
   const endpoint = routes.find((entry) => entry.method === "POST" && entry.path === walletPaths.nativeExport)
@@ -223,6 +242,46 @@ it.live('Recover the exact native account after an authorized export (spec/walle
     }
     const resumed = try native.status()
     try Effect.try(() => assert.deepStrictEqual(resumed, held))
+  }
+})
+
+it.live('Keep imported accounts across a restart while preserving both original accounts (spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address")', () => effect {
+  provide NodeServices.layer {
+    const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
+    const chain = try acquireRelease(promise(() => startChain()), (running) => promise(() => running.close()))
+    const host = hostOver(files, chain)
+    const ordinary = try openWallet(host)
+    const original = try ordinary.create()
+    const authorize = (claim: WalletImport["claim"] | WalletNativeExport) => claim.proof === "native-approved"
+    const enabled = { ...host, authorizeExport: authorize, authorizeImport: authorize }
+    const native = try openWallet(enabled)
+    const install = native.importKey
+    if (install === undefined) return try Effect.die("The native import port was not installed")
+    const { valid, mismatchedPublicKey } = try Effect.try(() => importedFixtures())
+    const corrupted = try Effect.flip(install(mismatchedPublicKey))
+    try Effect.try(() => assert.strictEqual(corrupted._tag, "WalletRefused"))
+    for (const input of valid) {
+      const { family, address } = input.claim
+      const wrongDigest = try Effect.flip(install({ ...input, claim: { ...input.claim, keyDigest: "wrong" } }))
+      const refused = try Effect.flip(install({ ...input, claim: { ...input.claim, proof: "wrong" } }))
+      const wrongAddress = try Effect.flip(install({ ...input, claim: { ...input.claim, address: "another-address" } }))
+      const added = try install(input)
+      const kept = try install(input)
+      try Effect.try(() => assert.deepStrictEqual([wrongDigest._tag, refused._tag, wrongAddress._tag, added, kept],
+        ["WalletRefused", "WalletRefused", "WalletRefused", { family, address, kind: "added" }, { family, address, kind: "alreadyHeld" }]))
+    }
+    const reopened = try openWallet(enabled)
+    const known = reopened.keyTargets ?? (() => Effect.die("The native registry was not installed"))
+    const targets = try known()
+    const current = try reopened.status()
+    const routes = walletPlugin(reopened, OWNER).routes ?? []
+    const roundTrips = try Effect.forEach(valid, ({ claim: { family, address, requestId, expiresAt, proof } }) =>
+      reveal(routes, { family, address, requestId, expiresAt, proof }))
+    try Effect.try(() => assert.deepStrictEqual([ordinary.importKey === undefined, current, targets, roundTrips], [
+      true, original,
+      [...original.accounts.map(({ family, address }) => ({ family, address })), ...valid.map(({ claim: { family, address } }) => ({ family, address }))],
+      valid.map(({ claim: { address } }) => ({ status: 200, noStore: true, address })),
+    ]))
   }
 })
 

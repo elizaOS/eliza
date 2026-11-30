@@ -11,7 +11,7 @@ export const walletModuleName = "@elizaos/plugin-wallet"
 
 export { walletActionName } from "./agent.vibe"
 export { walletRoutes, type WalletRoute } from "./routes.vibe"
-export { WalletRefused, WalletUnreachable, openWallet, type Wallet, type WalletContext, type WalletHost, type WalletTransferInput } from "./wallet.vibe"
+export { WalletRefused, WalletUnreachable, openWallet, type Wallet, type WalletContext, type WalletHost, type WalletImport, type WalletImportClaim, type WalletTransferInput } from "./wallet.vibe"
 
 const description = "The owner's wallet: one EVM and one Solana account with keys sealed on the device, holdings, exact transfer quotes, transfers the owner reviews and approves, and their reconciled outcomes."
 
