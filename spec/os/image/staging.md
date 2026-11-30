@@ -5,7 +5,7 @@ image checkout: the presigned APK and its same-signer companions, the
 first-boot grants, the privileged allow-list and the agent socket policy
 when the launcher is privileged, and the APK's native libraries for the
 image ABI. The writer is `src/image/stage-launcher.vibe` (`stageLauncher`,
-`finalizeNative`), exported from `@elizaos/os/image`, which runs one
+`finalizeNative`), exported from `@elizaos/os`, which runs one
 machine per call. The sources are develop's `stage-launcher-overlay.ts`,
 `android-native-admission.mjs`, `stage-android-native.py` (`stage`,
 `finalize_soong`) and the `LauncherNativeInstall` Quint model.
@@ -29,8 +29,10 @@ staging only: never of a boot, a signature or a device qualification.
 
 ### A descriptor names a valid launcher, at most 32 unique first-boot grants, only reviewed privileged permissions, and distinct companions
 
-A privileged permission is never also a first-boot grant. An absent list
-is empty; the shell refuses an explicit empty list.
+The reviewed privileged permissions are `android.permission.READ_PRIVILEGED_PHONE_STATE`
+and `android.permission.INSTALL_SELF_UPDATES`. A descriptor can name these permissions
+only in its privileged list. An absent list is empty and the shell refuses an explicit
+empty list.
 
 ```quint
 import apk.* from "./apk"
@@ -40,7 +42,7 @@ type Partition = ProductPartition | SystemPartition
 type CompanionDescriptor = { moduleName: str, packageName: str, apkSha256: Digest }
 type LauncherDescriptor = { schemaVersion: int, brandValid: bool, moduleNameValid: bool, moduleName: str, packageName: str, apkSha256: Digest, certificate: Digest,
   defaultPermissions: List[str], privilegedPermissions: List[str], partition: Partition, companions: List[CompanionDescriptor] }
-pure val reviewedPrivilegedPermissions = Set("android.permission.READ_PRIVILEGED_PHONE_STATE")
+pure val reviewedPrivilegedPermissions = Set("android.permission.READ_PRIVILEGED_PHONE_STATE", "android.permission.INSTALL_SELF_UPDATES")
 pure def distinctNames(names: List[str]): bool = names.every(x => names.select(y => y == x).length() == 1)
 pure def companionsDistinct(d: LauncherDescriptor): bool = {
   val modules = d.companions.listMap(x => x.moduleName)
@@ -50,7 +52,7 @@ pure def companionsDistinct(d: LauncherDescriptor): bool = {
 pure def descriptorValid(d: LauncherDescriptor): bool =
   d.schemaVersion == 1 and d.brandValid and d.moduleNameValid and isDigest(d.apkSha256) and isDigest(d.certificate)
   and d.defaultPermissions.length() <= 32 and distinctNames(d.defaultPermissions) and distinctNames(d.privilegedPermissions)
-  and d.privilegedPermissions.every(x => reviewedPrivilegedPermissions.contains(x)) and d.privilegedPermissions.every(x => not(d.defaultPermissions.includes(x)))
+  and d.privilegedPermissions.every(x => reviewedPrivilegedPermissions.contains(x)) and d.defaultPermissions.every(x => not(reviewedPrivilegedPermissions.contains(x)))
   and d.companions.every(x => isDigest(x.apkSha256)) and companionsDistinct(d)
 ```
 
@@ -141,18 +143,21 @@ pure val callValues = {
   val descriptor = { schemaVersion: 1, brandValid: true, moduleNameValid: true, moduleName: "Home", packageName: "pkg.home", apkSha256: Sha256({ hex: "a1" }), certificate: Sha256({ hex: "c1" }),
     defaultPermissions: List("android.permission.CAMERA"), privilegedPermissions: List(), partition: ProductPartition, companions: List() }
   val launcher = { ...noApk, sha256: Sha256({ hex: "a1" }), packageName: "pkg.home", home: true, buildType: ReleaseBuild, signer: OneSigner({ certificate: Sha256({ hex: "c1" }) }),
-    declaredPermissions: List("android.permission.CAMERA", "android.permission.READ_PRIVILEGED_PHONE_STATE") }
+    declaredPermissions: List("android.permission.CAMERA", "android.permission.READ_PRIVILEGED_PHONE_STATE", "android.permission.INSTALL_SELF_UPDATES") }
   val companion = { ...launcher, sha256: Sha256({ hex: "b1" }), packageName: "pkg.updater", home: false }
   val plain = { descriptor: descriptor, source: ReviewedDescriptor, stagingMode: StageProduction, apk: launcher, companions: List(), nativeRequest: NoNatives,
     target: { soongOnly: false, soongPatchAdmitted: false }, mode: StageOverlay, outputExists: false }
   val withCompanion = { ...plain, descriptor: { ...descriptor, companions: List({ moduleName: "Updater", packageName: "pkg.updater", apkSha256: Sha256({ hex: "b1" }) }) },
     companions: List({ moduleName: "Updater", apk: companion }) }
   val runtimeLibraries = List({ abi: R::X86_64, name: R::nodeLibraryName, check: EntryValid }, { abi: R::X86_64, name: "libagent.so", check: EntryValid })
-  val privileged = { ...plain, descriptor: { ...descriptor, privilegedPermissions: List("android.permission.READ_PRIVILEGED_PHONE_STATE") }, apk: { ...launcher, natives: runtimeLibraries },
+  val privileged = { ...plain, descriptor: { ...descriptor, privilegedPermissions: List("android.permission.READ_PRIVILEGED_PHONE_STATE", "android.permission.INSTALL_SELF_UPDATES") }, apk: { ...launcher, natives: runtimeLibraries },
     nativeRequest: NativeFor({ abi: R::X86_64, install: SoongDeferred }), target: { soongOnly: true, soongPatchAdmitted: true } }
   List(plain, withCompanion, privileged, { ...plain, mode: AdmissionOnly }, { ...plain, outputExists: true }, { ...plain, source: SelfSelected },
     { ...plain, source: SelfSelected, stagingMode: StageDevelopment, apk: { ...launcher, buildType: DebuggableBuild } }, { ...plain, apk: { ...launcher, signer: OneSigner({ certificate: Sha256({ hex: "c2" }) }) } },
-    { ...plain, descriptor: { ...descriptor, privilegedPermissions: List("android.permission.CAMERA") } }, { ...withCompanion, companions: List({ moduleName: "Updater", apk: { ...companion, home: true } }) },
+    { ...plain, descriptor: { ...descriptor, privilegedPermissions: List("android.permission.CAMERA") } }, { ...plain, descriptor: { ...descriptor, privilegedPermissions: List("android.permission.INSTALL_PACKAGES") } },
+    { ...plain, descriptor: { ...descriptor, defaultPermissions: List("android.permission.INSTALL_SELF_UPDATES") } },
+    { ...plain, descriptor: { ...descriptor, defaultPermissions: List("android.permission.INSTALL_SELF_UPDATES"), privilegedPermissions: List("android.permission.READ_PRIVILEGED_PHONE_STATE") } },
+    { ...withCompanion, companions: List({ moduleName: "Updater", apk: { ...companion, home: true } }) },
     { ...privileged, nativeRequest: NoNatives }, { ...privileged, nativeRequest: NativeFor({ abi: R::X86_64, install: MakeRules }) }, { ...privileged, nativeRequest: NativeFor({ abi: R::Arm64, install: SoongRules }) },
     { ...privileged, nativeRequest: NativeFor({ abi: R::X86_64, install: SoongRules }) }, { ...privileged, target: { soongOnly: true, soongPatchAdmitted: false } }).foldl(Set(), (acc, x) => acc.union(Set(x)))
 }
@@ -190,7 +195,8 @@ pure def renderOverlay(call: StagingCall): RenderedOverlay = { partition: call.d
   natives: stagedNatives(call.nativeRequest, call.descriptor, call.apk), companionModules: call.companions.listMap(x => x.moduleName) }
 pure def lawAdmittedOverlayAllowsOnlyReviewedPrivilege(call: StagingCall): bool = {
   val overlay = renderOverlay(call)
-  stagingAdmission(call) == StagingAdmitted implies (overlay.privappAllowList.every(x => reviewedPrivilegedPermissions.contains(x) and not(overlay.revocableGrants.includes(x)))
+  stagingAdmission(call) == StagingAdmitted implies (overlay.privappAllowList.every(x => reviewedPrivilegedPermissions.contains(x))
+    and overlay.revocableGrants.every(x => not(reviewedPrivilegedPermissions.contains(x)))
     and overlay.revocableGrants.length() <= 32 and overlay.revocableGrants.concat(overlay.privappAllowList).every(x => call.apk.declaredPermissions.includes(x))
     and ((overlay.directory == PrivApp) iff overlay.agentSocketPolicy) and ((overlay.directory == PrivApp) iff overlay.privappAllowList.length() > 0)
     and overlay.natives.every(x => x.directory == overlay.directory and (x.mode == R::Executable implies x.name == R::nodeLibraryName)))
@@ -200,7 +206,9 @@ pure def lawAdmittedOverlayAllowsOnlyReviewedPrivilege(call: StagingCall): bool 
 ### Only an admitted, rendered overlay is published, once, and never over an existing output
 
 The call writes its private directory (`P::create`, `P::write`) only after
-admission, and publishes it by `P::rename`; an existing output makes the
+admission, and publishes it by `P::rename`; while rendered and waiting to
+publish, its private copy is complete and its publication receipt is still
+pending. An existing output makes the
 rename fail and stays untouched. A failed write (`WriteFailed`) or rename
 (`OutputNotPublished`) ends the call like a refusal. Cleanup removes the private directory
 whatever happened, and the caller's answer is the publication receipt.
@@ -236,7 +244,7 @@ pure def alwaysPublishedOnlyAnAdmittedOverlayIntoAFreeOutput(s: LauncherStaging)
   and ((s.phase == Rendered or s.phase == Published) implies s.call.mode == StageOverlay) and (s.phase == Published implies not(s.call.outputExists))
 pure def alwaysNothingWrittenBeforeRendering(s: LauncherStaging): bool =
   (s.phase == Pending or s.phase == Admitted or refusedAtAdmission(s.phase) or s.call.mode == AdmissionOnly) implies s.publication == P::initial
-pure def alwaysRenderedHoldsACompletePrivateCopy(s: LauncherStaging): bool = s.phase == Rendered implies (s.publication.phase == P::Renaming and s.publication.temporary == P::CompleteTemporary)
+pure def alwaysRenderedHoldsACompletePrivateCopy(s: LauncherStaging): bool = s.phase == Rendered implies (s.publication.phase == P::Renaming and s.publication.temporary == P::CompleteTemporary and s.publication.receipt == P::PendingReceipt)
 pure def alwaysReceiptIsHonest(s: LauncherStaging): bool = P::alwaysSuccessMeansPublished(s.publication) and P::alwaysPublicationMatchesWrite(s.publication)
 pure def stepPublishedOverlayIsNeverReplaced(before: LauncherStaging, after: LauncherStaging): bool = before.phase == Published implies (after.phase == Published and after.call == before.call)
 pure def sometimesPublishedWithSuccessReceipt(s: LauncherStaging): bool = s.phase == Published and s.publication.receipt == P::SuccessReceipt

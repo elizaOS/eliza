@@ -1,6 +1,7 @@
 /** Build the product's unpacked MV3 protection module; no installation or signing. */
 
 import { build } from "esbuild";
+import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -66,7 +67,7 @@ export async function buildBrowserProtection(
   const copy = warningCopy(warning, feeds);
   const excluded = neverBlockHosts(neverBlock);
   await mkdir(output, { recursive: true });
-  for (const file of ["policy.mjs", "warning.mjs", "warning.css"])
+  for (const file of ["policy.mjs", "warning.css"])
     await copyFile(
       join(
         warningDirectory && file === "warning.css" ? warningDirectory : root,
@@ -81,13 +82,23 @@ export async function buildBrowserProtection(
       copy,
     ),
   );
+  const useSourceModel = existsSync(
+    join(root, "../../gen/os__browser__protection.ts"),
+  );
+  if (
+    !useSourceModel &&
+    !existsSync(join(root, "../../dist/gen/os__browser__protection.js"))
+  )
+    throw Error("The browser protection model has not been generated");
   await build({
-    entryPoints: [join(root, "advisory.mjs")],
+    entryPoints: [join(root, "advisory.mjs"), join(root, "warning.mjs")],
+    ...(useSourceModel ? { conditions: ["eliza-source", "module"] } : {}),
     bundle: true,
     format: "esm",
     platform: "browser",
     charset: "utf8",
-    outfile: join(output, "advisory.mjs"),
+    outdir: output,
+    outExtension: { ".js": ".mjs" },
     logLevel: "silent",
   });
   const engine = await readFile(join(root, "extension.mjs"), "utf8");

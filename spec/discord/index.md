@@ -42,7 +42,7 @@ pure def lawDiscordDisabledDmBlocksCommand(inbound: DiscordInbound, policy: Disc
 
 ### Every accepted Discord event keeps the captured account and channel
 
-The transport validates message identity, and the shell scopes each session to the bot account and credential epoch. An accepted message or interaction is delivered at most once per session. Disconnect retires the epoch and clears all processing authority. The provider identity is kept on the deliveryEffect turn.
+The transport validates message identity, and the shell scopes each session to the bot account and credential epoch. An accepted message or interaction is delivered at most once per session. Disconnect retires the epoch and clears all processing authority. The provider identity is kept on the deliveryEffect turn. Session epochs are never negative, so connecting always advances to a positive epoch.
 
 ```quint
 type DiscordCaller = DiscordGateway | DiscordExternal
@@ -63,7 +63,7 @@ pure def canAdmitDiscord(s: DiscordSession, by: DiscordCaller, inbound: DiscordI
 pure def admitDiscord(s: DiscordSession, by: DiscordCaller, inbound: DiscordInbound, policy: DiscordPolicy): DiscordStep = { state: { ...s, seen: s.seen.union(Set(inbound.messageId)), accepted: s.accepted + 1 }, out: List(AdmitDiscordTurn({ accepted: inbound })) }
 pure def discordEffectMatches(s: DiscordSession, deliveryEffect: DiscordEffect): bool = match deliveryEffect { | AdmitDiscordTurn(delivery) => delivery.accepted.accountId == s.accountId and delivery.accepted.epoch == s.epoch and not(s.seen.contains(delivery.accepted.messageId)) }
 pure def stepDiscordNeverMovesTurn(before: DiscordSession, after: DiscordSession, out: List[DiscordEffect]): bool = out.every(deliveryEffect => before.connected and discordEffectMatches(before, deliveryEffect))
-pure def alwaysDiscordConnectedHasAccount(s: DiscordSession): bool = s.connected implies s.accountId != "" and s.epoch > 0
+pure def alwaysDiscordConnectedHasAccount(s: DiscordSession): bool = s.epoch >= 0 and (s.connected implies s.accountId != "" and s.epoch > 0)
 pure def sometimesDiscordIngested(s: DiscordSession): bool = s.accepted > 0
 pure val eval_witness_sometimesDiscordIngested = (("connectDiscord", DiscordGateway, "discord-1"), ("admitDiscord", DiscordGateway, sampleDiscordInbound, sampleDiscordPolicy))
 ```
@@ -82,6 +82,19 @@ type DiscordReplyDecision = DiscordSendFresh | DiscordSendTagged | DiscordSuppre
 pure def discordMessagesSince(startedAt: int, currentSequence: int): int = if (currentSequence > startedAt) currentSequence - startedAt else 0
 pure def discordStalenessDecision(behavior: DiscordStaleness, enabledGuard: bool, threshold: int, startedAt: int, currentSequence: int): DiscordReplyDecision = if (not(enabledGuard) or behavior == DiscordIgnoreStale or discordMessagesSince(startedAt, currentSequence) <= threshold) DiscordSendFresh else if (behavior == DiscordSkipStale) DiscordSuppressReply else DiscordSendTagged
 pure def lawDiscordIgnoresStaleness(threshold: int, startedAt: int, currentSequence: int): bool = discordStalenessDecision(DiscordIgnoreStale, true, threshold, startedAt, currentSequence) == DiscordSendFresh
+```
+
+### Each Discord reply part is stored once even when its send is repeated
+
+Discord's client sends a message create again after a server error or a timeout, and Discord may already have stored the first one. Every create the connector sends, each channel or thread chunk and each direct message, carries its own fresh nonce of one to 25 characters and asks Discord to enforce it. Discord answers a create whose enforced nonce it already stored with that message instead of storing a copy, so a repeated create leaves one message.
+
+```quint
+type DiscordCreate = { nonce: str, nonceLength: int, enforceNonce: bool }
+pure def discordCreateGuarded(post: DiscordCreate): bool = post.enforceNonce and post.nonce != "" and post.nonceLength > 0 and post.nonceLength <= 25
+pure def discordKeptNonces(kept: List[str], post: DiscordCreate): List[str] = if (post.enforceNonce and kept.includes(post.nonce)) kept else kept.append(post.nonce)
+pure val postValues = Set({ nonce: "n1", nonceLength: 24, enforceNonce: true }, { nonce: "n1", nonceLength: 24, enforceNonce: false }, { nonce: "", nonceLength: 0, enforceNonce: true }, { nonce: "n2", nonceLength: 26, enforceNonce: true })
+pure val keptValues = Set(List(), List("n1"), List("n2"))
+pure def lawDiscordRepeatedGuardedCreateIsKeptOnce(kept: List[str], post: DiscordCreate): bool = discordCreateGuarded(post) implies discordKeptNonces(discordKeptNonces(kept, post), post) == discordKeptNonces(kept, post)
 ```
 
 ### A coalesced Discord batch keeps the ordered message and attachment identifiers

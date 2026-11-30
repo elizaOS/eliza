@@ -160,6 +160,10 @@ pure def lawFramesStayNumberedAndWithinCaps(sent: TimedStream, bytes: int): bool
 > text by the deployment's provider and charged for its length, so that I can
 > dictate without running a recognizer on my device.
 
+The provider request and response decoding share a 120-second budget.
+Cloud parses the upload and prepares the multipart request body before
+that budget starts.
+
 ### A transcription body over 25 MiB is refused 413 before its credential is read
 
 Below the cap, and for every synthesis, the credential is checked as
@@ -235,6 +239,12 @@ pure def lawALongerRecordingNeverCostsLess(profile: SpeechProfile, shorter: Mill
 > refused it, so that a failed request costs me nothing it did not use.
 
 ### Each batch request holds once under its organization and its request id, and spends one request of the plan's standard limit
+
+The cache-backed deployment uses the lane from the cached account grant.
+It atomically reserves the quote in the organization's funding lease, claims
+the same hold key and stores a pending receipt before calling the speech
+provider. It retains the outcome for background ledger delivery across
+restarts and retries.
 
 A transcription's request id is minted per request, so a resent recording
 is a new paid request and an `Idempotency-Key` sent with it is ignored. A

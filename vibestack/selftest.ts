@@ -21,7 +21,7 @@ import { heading } from "./parse.ts";
 import { precomputeSimulations, prepareSimulationReceipts } from "./formal.ts";
 import { exec, run as tool, toolCpuSeconds } from "./run.ts";
 import { pendingSpecs, showPending, writeLedger } from "./review.ts";
-import { filesUnder, packageScripts, testInputs, testReceipt, writeWhole } from "./util.ts";
+import { codeDirs, filesUnder, packageScripts, specCompanionPaths, testInputs, testReceipt, writeWhole } from "./util.ts";
 import { profile } from "./testing/profile.ts";
 import { installChromium } from "./chromium.ts";
 import { hostedCachedFixture, isolatedInstalls } from "./selftests/install.ts";
@@ -38,7 +38,7 @@ import { acceptContracts, acceptReviews, NODE, check, checkVerifiedSource, dangl
 const project = path.join(import.meta.dirname, "..");
 isolatedInstalls();
 const harnessSkillPaths = [".claude/skills", ".codex/skills", ".cursor/skills", ".droid/skills", ".factory/skills", ".gemini/skills", ".grok/skills", ".grokbot/skills", ".muse/skills", ".t3/skills"];
-const scaffoldedIgnores = ["gen/", ".spec-cache/", ".studio/", "dist/", ".vibe/", ".cache/", ".turbo/", "test/__traces__/", "/.claude/", "/CLAUDE.md", ...harnessSkillPaths.filter((alias) => !alias.startsWith(".claude/")).map((alias) => `/${alias}`)];
+const scaffoldedIgnores = ["gen/", ".spec-cache/", ".studio/", "dist/", ".vibe/", ".cache/", ".turbo/", ".alchemy/", ".wrangler/", "test/__traces__/", "/.claude/", "/CLAUDE.md", ...harnessSkillPaths.filter((alias) => !alias.startsWith(".claude/")).map((alias) => `/${alias}`)];
 const EXAMPLES = "vibestack/examples";
 const EXAMPLE = path.join(project, EXAMPLES, "order");
 const read = (file: string, from = project): string => fs.readFileSync(path.join(from, file), "utf8");
@@ -102,7 +102,7 @@ const fixtures = (names: string[], edit: (files: Record<string, string>) => void
 function copySources(from: string, to: string): void {
   fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, filter: (file) => {
     const name = path.basename(file);
-    return !["node_modules", ".spec-cache", ".cache", ".vibe", ".studio", ".turbo", "dist", "generated", "storybook-static", "coverage"].includes(name)
+    return !["node_modules", ".spec-cache", ".cache", ".vibe", ".studio", ".turbo", ".alchemy", ".wrangler", "dist", "generated", "storybook-static", "coverage"].includes(name)
       && !(name === "gen" && fs.existsSync(path.join(file, "package.json")))
       && !(name === "examples" && path.basename(path.dirname(file)) === "vibestack");
   } });
@@ -3358,7 +3358,7 @@ function eachCheck() {
     assert.ok(!fs.existsSync(path.join(copy, "node_modules")));
     assert.equal(read("vibestack/gen/typescript.ts", copy), read("vibestack/gen/typescript.ts"));
     for (const directory of ["vibestack/studio", ...fs.readdirSync(path.join(copy, "packages")).map((name) => `packages/${name}`)])
-      for (const output of ["gen", "dist", "generated", "node_modules", ".spec-cache", ".cache", ".vibe", ".turbo", "storybook-static"])
+      for (const output of ["gen", "dist", "generated", "node_modules", ".spec-cache", ".cache", ".vibe", ".turbo", ".alchemy", ".wrangler", "storybook-static"])
         assert.ok(!fs.existsSync(path.join(copy, directory, output)), `${directory}/${output} is produced by the scratch build`);
     const modulesManifest = path.join(nodeModules, ".modules.yaml");
     assert.ok(fs.existsSync(modulesManifest), "The packaged command selftest needs a pnpm workspace install. Run pnpm install.");
@@ -3480,7 +3480,7 @@ function eachCheck() {
     assert.ok(fs.readdirSync(shared).some(isActionEntry), "the packed check keeps its formal actions in the caller's shared cache");
   });
 
-  test("owner generation mirrors the same artifact as the whole tree and checks its dependency closure", async () => {
+  test("owner generation mirrors the same artifact as the whole tree, into its companions too, and checks its dependency closure", async () => {
     const root = toolchain(scratch({
       "package.json": JSON.stringify({ ...JSON.parse(PACKAGE["package.json"]), specOwners: { target: "packages/plugin-target" } }),
       "packages/plugin-target/package.json": JSON.stringify({ name: "@repo/target" }),
@@ -3537,16 +3537,31 @@ function eachCheck() {
     assert.deepEqual(outputs(), expected);
 
     const mapped = toolchain(scratch({
-      "package.json": JSON.stringify({ ...JSON.parse(PACKAGE["package.json"]), specOwners: { target: "packages/plugin-target" } }),
+      "package.json": JSON.stringify({ ...JSON.parse(PACKAGE["package.json"]), specOwners: { target: "packages/plugin-target" }, specCompanions: { target: ["packages/target-client"] } }),
       "packages/plugin-target/package.json": JSON.stringify({ name: "@repo/target" }),
+      "packages/target-client/package.json": JSON.stringify({ name: "@repo/target-client" }),
       "packages/target/package.json": JSON.stringify({ name: "@repo/conventional" }),
       "spec/index.md": "# Project",
-      "spec/target/index.md": ruleSpec("pure val targetValue = 1"),
+      "spec/target/index.md": ruleSpec(COUNTER),
     }), "quint", "lsc");
     const mappedGen = await runCli(path.join(mapped, "vibestack/spec.ts"), mapped, "gen", "--owner", "target");
     assert.equal(mappedGen.status, 0, mappedGen.stdout + mappedGen.stderr);
     assert.ok(fs.existsSync(path.join(mapped, "packages/plugin-target/gen/target.ts")));
     assert.ok(!fs.existsSync(path.join(mapped, "packages/target/gen")));
+    // SPEC.md, "One spec tree": a companion gets its owner's gen/, and every stage reads its code.
+    assert.equal(fs.readFileSync(path.join(mapped, "packages/target-client/gen/target.ts"), "utf8"), fs.readFileSync(path.join(mapped, "packages/plugin-target/gen/target.ts"), "utf8"));
+    assert.deepEqual(codeDirs(mapped), ["", "packages/plugin-target/", "packages/target-client/"]);
+    // Each package's Effect adapter names its Machine under its own package, so the owner's and the companion's never share a key.
+    assert.match(fs.readFileSync(path.join(mapped, "packages/plugin-target/gen/target.effect.vibe"), "utf8"), /key = "@repo\/target\/spec\/target\/index\.md#Machine"/);
+    assert.match(fs.readFileSync(path.join(mapped, "packages/target-client/gen/target.effect.vibe"), "utf8"), /key = "@repo\/target-client\/spec\/target\/index\.md#Machine"/);
+    // A companion list that is not a map of areas to workspace directories, or that gives a directory two roles, is refused.
+    const declaring = (specCompanions: unknown, specOwners: Record<string, string> = {}) => scratch({ "package.json": JSON.stringify({ name: "@repo/root", specOwners, specCompanions }) });
+    assert.throws(() => specCompanionPaths(declaring(["packages/target-client"]), "target"), /specCompanions must map spec areas to lists of workspace directories/);
+    assert.throws(() => specCompanionPaths(declaring({ target: [] }), "target"), /specCompanions\.target must list workspace directories under apps\/ or packages\//);
+    assert.throws(() => specCompanionPaths(declaring({ target: ["lib/target-client"] }), "target"), /specCompanions\.target must list workspace directories under apps\/ or packages\//);
+    assert.throws(() => specCompanionPaths(declaring({ target: ["packages/shared"], other: ["packages/shared"] }), "target"), /assigns packages\/shared to more than one spec area/);
+    assert.throws(() => specCompanionPaths(declaring({ target: ["packages/plugin-other"] }, { other: "packages/plugin-other" }), "target"), /assigns packages\/plugin-other to more than one spec area or also owns an area/);
+    assert.deepEqual(specCompanionPaths(declaring({ target: ["packages/target-client"] }), "other"), []);
   });
 
   test("the command line checks, generates and watches a project directory from its parent", async () => {
@@ -3632,7 +3647,10 @@ function eachCheck() {
       fs.writeFileSync(path.join(watchedRoot, "spec/app/index.md"), "");
       await waitFor(() => checks() > runs);
       fs.mkdirSync(path.join(watchedRoot, "apps/app"), { recursive: true });
-      fs.writeFileSync(path.join(watchedRoot, "apps/app/package.json"), '{"name":"watched-app","type":"module"}');
+      const manifest = path.join(watchedRoot, "apps/app/package.json");
+      fs.writeFileSync(manifest, '{"name":');
+      await waitFor(() => said.output.includes(`${manifest}: Unexpected end of JSON input`));
+      fs.writeFileSync(manifest, '{"name":"watched-app","type":"module"}');
       await waitFor(() => said.output.includes("apps/app: skipped: there is no tsconfig.json"));
       said.output = "";
       fs.writeFileSync(path.join(watchedRoot, "apps/app/tsconfig.json"), '{"compilerOptions":{"unknownOption":true}}');

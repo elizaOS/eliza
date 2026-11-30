@@ -1,0 +1,278 @@
+// spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/nativeClients/registry.md, "Story: Apply my app's registration from its reviewed file"
+import { assert, describe, it } from "@effect/vitest"
+import { operate, type OperatorDocument, type OperatorOutcome } from "../../src/operator/admin.vibe"
+import { deploymentLayer, parseProfile } from "@elizaos/cloud"
+import { migrate, storeLayer } from "../../src/store/store.vibe"
+import { cloudWorker, type CloudBindings } from "../../src/worker.vibe"
+import { check, fakeServer } from "../support/cloud.vibe"
+import { serveDatabase } from "../support/database.ts"
+import { stripeCatalog } from "../support/fakes.ts"
+import { webRequest } from "../support/password-backup.ts"
+import { catalogPrices, secrets, testDatabaseIdentity, testProfile } from "../support/profile.ts"
+
+const api = "https://api.staging.example.com"
+const web = "https://www.staging.example.com"
+const phone = {
+  clientId: "com.example.phone",
+  displayName: "Example Phone",
+  androidPackage: "com.example.phone",
+  certFingerprints: [Array.from({ length: 32 }, () => "AB").join(":")],
+  signInReturn: `${web}/phone/auth/callback`,
+  billingReturn: `${web}/phone/billing/return`,
+  credentialTtlDays: 30
+}
+
+function workerProfile(fakesUrl: string) {
+  const base = testProfile(fakesUrl)
+  const { production, staging } = base.environments
+  return { ...base, environments: { production, staging: { ...staging, mail: production.mail, sms: { kind: "none" } } } }
+}
+
+effect function receiptOf(outcome: OperatorOutcome) {
+  if (outcome.kind === "refused") return outcome.refusal.code
+  return try Effect.try(() => JSON.parse(outcome.lines[0] ?? "") as { readonly environment: string; readonly file: string; readonly clients: ReadonlyArray<{ readonly clientId: string; readonly action: string; readonly registration: string }> })
+}
+
+effect function body(response: Response) {
+  return { status: response.status, body: try tryPromise(() => response.json() as Promise<unknown>) }
+}
+
+describe('Serve the deployment from a Worker (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker")', () => {
+  it.live("serves native sign-in, plans and the service document from the applied registration, keeps the Worker-only routes, sends sign-in mail through its mail binding and refuses bindings that disagree or are missing", () => scoped(effect {
+    const fakes = try fakeServer()
+    const profile = try sync(() => {
+      fakes.mount("/stripe/", stripeCatalog(catalogPrices))
+      return workerProfile(fakes.url)
+    })
+    const database = try acquireRelease(promise(() => serveDatabase()), (served) => promise(() => served.close()))
+    try Effect.provide(migrate({ digest: testDatabaseIdentity, environment: "staging", now: 1 }), storeLayer({ kind: "pg", url: database.url }))
+    const parsed = try parseProfile(profile)
+    const platform = Layer.mergeAll(
+      storeLayer({ kind: "pg", url: database.url }),
+      deploymentLayer(parsed, "staging").pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ ...secrets })))),
+      FetchHttpClient.layer
+    )
+    const apply = (document: OperatorDocument) => Effect.provide(operate(["client", "apply"], undefined, document), platform)
+    const file: OperatorDocument = { value: { environment: "staging", clients: [phone] }, digest: "sha256:reviewed-file" }
+
+    const first = try receiptOf(try apply(file))
+    const again = try receiptOf(try apply(file))
+    const otherEnvironment = apply({ ...file, value: { environment: "production", clients: [phone] } }) catch (failure) => failure._tag
+    const repeated = apply({ ...file, value: { environment: "staging", clients: [phone, phone] } }) catch (failure) => failure._tag
+    try check(() => {
+      assert.ok(typeof first === "object" && typeof again === "object")
+      if (typeof first !== "object" || typeof again !== "object") return
+      assert.deepEqual([first.environment, first.file, first.clients.map((each) => [each.clientId, each.action])], ["staging", "sha256:reviewed-file", [[phone.clientId, "registered"]]])
+      assert.deepEqual(again.clients.map((each) => [each.clientId, each.action]), [[phone.clientId, "unchanged"]])
+      assert.equal(again.clients[0]?.registration, first.clients[0]?.registration)
+      assert.deepEqual([otherEnvironment, repeated], ["ClientFlagsInvalid", "ClientFlagsInvalid"])
+    })
+
+    const env = {
+      CLOUD_PROFILE: JSON.stringify(profile), CLOUD_ENVIRONMENT: "staging", DATABASE_URL: database.url,
+      CLOUD_IDENTITY_DIGEST: testDatabaseIdentity, PUBLIC_API_ORIGIN: api, WEB_ORIGIN: web,
+      GOOGLE_CLIENT_ID: profile.environments.staging.google.clientId, ...secrets
+    } satisfies CloudBindings
+    const worker = cloudWorker<CloudBindings>()
+    const call = (path: string, bindings: CloudBindings = env, init?: RequestInit) => tryPromise(() => worker.fetch(webRequest(api + path, init), bindings))
+    const chooseGoogle = effect (start: string) => {
+      const response = try call(start)
+      const destination = try Effect.try(() => new URL(response.headers.get("location") ?? ""))
+      const { searchParams } = destination
+      return [response.status, destination.origin, destination.pathname, searchParams.get("client_id"),
+        searchParams.get("redirect_uri"), searchParams.get("code_challenge_method"), searchParams.get("prompt")]
+    }
+    const google = try chooseGoogle("/api/auth/google/start")
+    const backup = try chooseGoogle("/api/auth/google/start?password_backup=1")
+    try check(() => {
+      const chooser = [303, "https://accounts.google.com", "/o/oauth2/v2/auth", env.GOOGLE_CLIENT_ID,
+        `${api}/api/auth/google/callback`, "S256", "select_account"]
+      assert.deepEqual([google, backup], [chooser, chooser])
+    })
+
+    const config = try body(try call("/api/v1/app-auth/mobile/config?" + new URLSearchParams({ clientId: phone.clientId, environment: "staging", redirectUri: phone.signInReturn }).toString()))
+    const links = try body(try call("/.well-known/assetlinks.json"))
+    const plans = try call("/api/v1/subscriptions/plans")
+    const service = try body(try call("/api/public/service"))
+    const decision = try call("/api/v1/decisions", env, { method: "POST", headers: { origin: web, "content-type": "application/json" }, body: "{}" })
+    const unserved = try call("/api/v1/agents")
+    const disagreeing = try call("/api/public/service", { ...env, WEB_ORIGIN: "https://www.other.example.com" })
+    const mailed: Array<{ from: string; to: string; text: string }> = []
+    const bound = {
+      ...env,
+      CLOUD_PROFILE: JSON.stringify({ ...profile, environments: { ...profile.environments, staging: { ...profile.environments.staging, mail: { kind: "binding", binding: "SIGN_IN_EMAIL" } } } }),
+      SIGN_IN_EMAIL: { send: async (message: { from: string; to: string; text: string }) => { mailed.push(message) } }
+    } satisfies CloudBindings
+    const { SIGN_IN_EMAIL: _unbound, ...unbound } = bound
+    const codeRequest = () => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "ada@example.com", clientId: phone.clientId, codeChallenge: "c".repeat(43), codeChallengeMethod: "S256" }) })
+    const boundSend = try call("/api/v1/auth/email/code/send", bound, codeRequest())
+    const unboundSend = try call("/api/v1/auth/email/code/send", unbound, codeRequest())
+    try tryPromise(() => worker.scheduled({ scheduledTime: Date.UTC(2026, 10, 22, 12, 0) }, env))
+    try check(() => {
+      assert.deepEqual([config.status, (config.body as { clientId?: string; redirectUri?: string }).clientId, (config.body as { redirectUri?: string }).redirectUri], [200, phone.clientId, phone.signInReturn])
+      assert.deepEqual([links.status, (links.body as ReadonlyArray<{ target: { package_name: string } }>).map((each) => each.target.package_name)], [200, [phone.androidPackage]])
+      assert.equal(plans.status, 200)
+      assert.deepEqual([service.status, (service.body as { service?: { name?: string } }).service?.name], [200, "Test Cloud"])
+      assert.deepEqual([decision.status, unserved.status, disagreeing.status], [401, 404, 503])
+      assert.deepEqual([boundSend.status, mailed.map((message) => [message.from, message.to, /\b\d{6}\b/.test(message.text)]), unboundSend.status],
+        [200, [[profile.environments.staging.mailSender, "ada@example.com", true]], 503])
+    })
+  }), 60_000)
+})
+
+module cachedJourney {
+  import { Effect, Schema } from "effect"
+  import { SecureRandom } from "effect/crypto"
+  import { addCredits } from "../../src/billing/funds.vibe"
+  import { signInWithProof } from "../../src/identity-store.vibe"
+  import { cachedCloudWorker, cachedGraceCloudWorker, graceCloudWorker, type CloudBindings } from "../../src/index.vibe"
+  import { inferenceDrainKey } from "../../src/services/inference-cache.vibe"
+  import { computeRuntime } from "../../src/worker/canonical.vibe"
+  import { storeLayer } from "../../src/store/store.vibe"
+  import { serveInferenceCache } from "../support/database.ts"
+  import { startFakeServer } from "../support/fakes.ts"
+  import { speechFake, spokenTranscript, synthesizedAudio } from "../support/fake-speech.ts"
+  import { llmFake, upstreamModel } from "../support/llm-fake.ts"
+  import { googleMapsFake } from "../support/maps-fake.ts"
+  import { openBackupDatabase } from "../support/password-backup.ts"
+  import { recordingForm } from "../support/recording.ts"
+  import { workerBindings } from "../support/worker.ts"
+  import assert from "node:assert/strict"
+
+  export async function useCachedServices() {
+    const resources = new AsyncDisposableStack()
+    const work = new Set<Promise<unknown>>()
+    const lifetime = { waitUntil(task: Promise<unknown>) { work.add(task) } }
+    const drain = async () => {
+      while (work.size) {
+        const jobs = [...work]
+        work.clear()
+        await Promise.all(jobs)
+      }
+    }
+    try {
+      const cache = await serveInferenceCache()
+      resources.defer(() => cache.close())
+      const network = await startFakeServer()
+      resources.defer(() => network.close())
+      const database = await openBackupDatabase()
+      resources.defer(() => database.close())
+      const llm = llmFake()
+      network.mount("/llm/", llm.handler)
+      const speech = speechFake()
+      speech.install(network)
+      const maps = googleMapsFake()
+      network.mount("/maps/", maps.handler)
+      const digest = "d".repeat(64)
+      await database.db.query("INSERT INTO cloud_identity (digest, environment, created_at) VALUES ($1, 'staging', 1)", [digest])
+      const session = await Effect.runPromise(signInWithProof(database.db, {
+        provider: "email", subject: "fast@example.test", email: "fast@example.test"
+      }).pipe(Effect.provide(SecureRandom.layerWebCrypto)))
+      const org = (await database.db.query<{organization_id: string}>("SELECT organization_id FROM accounts WHERE key=$1", [session.account.id])).rows[0].organization_id
+      await database.db.query("INSERT INTO model_prices (model_id,input_per_1k,cached_input_per_1k,output_per_1k,updated_at) VALUES ('test-chat',1,1,2,1)")
+      await Effect.runPromise(addCredits({ organizationId: org, amount: 2_000_000, requestKey: "cached-worker-fixture" }).pipe(Effect.provide(storeLayer({kind:"pg", url:database.databaseUrl}))))
+      const api = "https://api.example.test"
+      const web = "https://app.example.test"
+      const worker = cachedCloudWorker()
+      const grace = cachedGraceCloudWorker()
+      const env = {
+        ...workerBindings({api, web, digest, fakeUrl: network.url}), DATABASE_URL: database.databaseUrl,
+        INFERENCE_CACHE_URL: cache.url, INFERENCE_CACHE_TOKEN: cache.token,
+        GOOGLE_CLIENT_ID: "fixture-client", GOOGLE_CONNECT_TOKEN_KEY: "11".repeat(32),
+      }
+      const clefModels: string[] = []
+      const AI = { async run(id: string) {
+        clefModels.push(id)
+        return { model: "clef-flash", answers: { ask: { type: "noul", noul: 1 } } }
+      } }
+      const offline = { ...env, AI, DATABASE_URL: "postgres://unavailable@127.0.0.1:1/unavailable" }
+      const bearer = { authorization: "Bearer " + session.access }
+      const call = (path: string, init: RequestInit, bindings: CloudBindings = offline) =>
+        worker.fetch(new Request(api + "/api/v1/" + path, init), bindings, lifetime)
+      const list = { headers: bearer }
+      const cold = await call("models", list, env)
+      assert.equal(cold.status, 503)
+      assert.ok(cold.headers.get("retry-after"))
+      await cold.text()
+      await drain()
+      const models = await call("models", list)
+      assert.equal(models.status, 200, await models.clone().text())
+      assert.match(await models.text(), /test-chat/)
+      const sqlGrace = await graceCloudWorker().fetch(new Request(api + "/api/v1/models", list), offline, lifetime)
+      assert.equal(sqlGrace.status, 503)
+      await sqlGrace.text()
+      const json = (body: unknown): RequestInit => ({
+        method: "POST", headers: { ...bearer, "content-type": "application/json" }, body: JSON.stringify(body)
+      })
+      const chat = await call("chat/completions", json({ model:"test-chat", messages:[{role:"user",content:"Hi"}], stream:true }))
+      assert.equal(chat.status, 200, await chat.clone().text())
+      assert.match(await chat.text(), /data: \[DONE\]/)
+      const graceChat = () => new Request(api + "/api/v1/chat/completions", {
+        ...json({ model: "test-chat", messages: [{ role: "user", content: "Hi from Grace" }], stream: true }),
+        headers: { ...bearer, "content-type": "application/json", "idempotency-key": "00000000-0000-0000-0000-000000000001" }
+      })
+      const graceReply = await grace.fetch(graceChat(), offline, lifetime)
+      assert.equal(graceReply.status, 200, await graceReply.clone().text())
+      assert.match(await graceReply.text(), /data: \[DONE\]/)
+      const replay = await worker.fetch(graceChat(), offline, lifetime)
+      assert.equal(replay.status, 409, await replay.text())
+      const audio = await call("voice/tts", json({ text: "Read this aloud" }))
+      assert.equal(audio.status, 200)
+      assert.deepEqual(new Uint8Array(await audio.arrayBuffer()), synthesizedAudio)
+      const heard = await call("voice/stt", { method:"POST", headers:bearer, body:recordingForm({}) })
+      assert.equal(heard.status, 200, await heard.clone().text())
+      assert.match(await heard.text(), new RegExp(spokenTranscript))
+      const decision = await call("decisions", {
+        method: "POST", headers: { origin: web, cookie: "__Host-eliza-session=" + session.access, "content-type": "application/json" },
+        body: JSON.stringify({ kind: "mode", action: "Send an email" })
+      })
+      assert.equal(decision.status, 200, await decision.clone().text())
+      assert.equal(decision.headers.get("x-clef-rate-limit-scope"), "organization-day")
+      assert.deepEqual(clefModels, ["@cf/cloudflare/clef-flash"])
+      await decision.text()
+      assert.deepEqual(llm.bodies.map((body) => body.model), [upstreamModel, upstreamModel])
+      assert.deepEqual([speech.synthesized.length, speech.transcribed.length], [1, 1])
+      await drain()
+      await cachedGraceCloudWorker().scheduled({ scheduledTime: Date.now() }, env)
+      const google = (cookie?: string) => new Request(api + "/api/v1/eliza/google/connect/initiate", {
+        method: "POST", headers: { origin: web, "content-type": "application/json", ...(cookie === undefined ? {} : { cookie }) },
+        body: JSON.stringify({ mail: true, calendar: true, expectedEmail: "fast@example.test" })
+      })
+      const denied = await grace.fetch(google(), env, lifetime)
+      assert.equal(denied.status, 401, await denied.text())
+      const connected = await grace.fetch(google("__Host-eliza-session=" + session.access), env, lifetime)
+      assert.equal(connected.status, 200, await connected.clone().text())
+      const { authorizeUrl } = Schema.decodeUnknownSync(Schema.Struct({ authorizeUrl: Schema.String }))(await connected.json())
+      const authorization = new URL(authorizeUrl)
+      assert.deepEqual([authorization.hostname, authorization.searchParams.get("login_hint")], ["accounts.google.com", "fast@example.test"])
+      const mapRequest = () => ({ ...json({ query: "Brandenburger Tor" }),
+        headers: { ...bearer, "content-type": "application/json", "idempotency-key": "cached-map-1" } })
+      const place = await call("maps/geocode", mapRequest(), env)
+      assert.equal(place.status, 200, await place.clone().text())
+      const wireReply: unknown = await place.json()
+      const repeat = await call("maps/geocode", mapRequest(), env)
+      assert.equal(repeat.status, 200, await repeat.clone().text())
+      assert.deepEqual(await repeat.json(), wireReply)
+      assert.equal(maps.count("geocode"), 1)
+      const { cache: ledger } = await Effect.runPromise(computeRuntime(env, lifetime.waitUntil))
+      await ledger.command(["SET", inferenceDrainKey(ledger), "draining"])
+      const refusedReturn = await call("maps/reverse", {
+        ...json({ coordinate: { latitude: 52.5163, longitude: 13.3777 }, preferPlace: true }),
+        headers: { ...bearer, "content-type": "application/json", "idempotency-key": "cached-map-drain" }
+      }, env)
+      assert.equal(refusedReturn.status, 503, await refusedReturn.text())
+      assert.equal(maps.count("searchNearby"), 0)
+      const kept = await call("maps/geocode", mapRequest(), env)
+      assert.equal(kept.status, 200, await kept.clone().text())
+      assert.deepEqual(await kept.json(), wireReply)
+      const rows = await database.db.query("SELECT service, COUNT(*)::integer AS calls FROM usage_records GROUP BY service ORDER BY service")
+      assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"maps", calls:1},{service:"speech", calls:2}])
+    } finally {
+      await drain()
+      await resources.disposeAsync()
+    }
+  }
+}
+import { useCachedServices } from cachedJourney
+
+it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once")', () => tryPromise(useCachedServices), 180_000)

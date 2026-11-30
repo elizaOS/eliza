@@ -1,0 +1,152 @@
+// spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"; spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"; spec/cloud/identity/requestAuth.md, "A device key is limited to 120 requests a minute before it is looked up"; spec/cloud/identity/requestAuth.md, "A failed credential or revocation lookup is an outage, never a credential refusal"; spec/cloud/shared/types.md, "Story: Speak one refusal language"
+// spec/cloud/billing/grantCodes.md, "A sponsored inference offer is lifetime Pro for one account with a verified Gmail address and no open paid plan"
+import { allowedMethods, allowedRequestHeaders, exposedResponseHeaders, gateOf, routeOpen } from "../../gen/cloud__deployment.effect.vibe"
+import { lookupRetryMs } from "../../gen/cloud__identity__requestAuth.effect.vibe"
+import { activateSponsoredAssignments } from "../billing/grant-codes.vibe"
+import { planRpm } from "../billing/plans.vibe"
+import { readPolicy } from "../billing/policy.vibe"
+import { capabilityOf, corsForOrigin, Deployment, type EnvironmentProfile } from "@elizaos/cloud"
+import { admit, minute } from "../shared/rate-limit.vibe"
+import { newId } from "../shared/sealing.vibe"
+import type { InferenceRuntime } from "../services/inference-runtime.vibe"
+import type { InferenceCache } from "../services/inference-cache.vibe"
+import { countInferenceRate, type InferenceGrant } from "../services/inference-admission.vibe"
+import { Store } from "../store/connection.vibe"
+import { refusalResponse, refused, Refused } from "./refusal.vibe"
+import { authenticate, inferenceCredential, type Caller } from "./request-auth.vibe"
+import { defaultMaxBodyBytes, matchRoute, type CloudContext, type Route } from "./routes.vibe"
+
+const requestIdPattern = /^[A-Za-z0-9._:-]{8,128}$/
+type Compatibility = (route: Route) => (HttpServerResponse.HttpServerResponse | undefined)!Refused
+
+interface TransportOptions {
+  readonly fallback?: Route
+  readonly compatibility?: Compatibility
+  readonly compute?: InferenceRuntime
+  readonly rateCache?: InferenceCache
+  readonly credentialIssued?: (token: string) => void
+}
+
+function corsHeaders(origin: string | undefined, settings: EnvironmentProfile): Readonly<Record<string, string>> {
+  if (origin === undefined) return {}
+  if (!corsForOrigin(settings, origin)) return { vary: "Origin" }
+  return {
+    vary: "Origin",
+    "access-control-allow-origin": origin,
+    "access-control-allow-credentials": "true",
+    "access-control-expose-headers": exposedResponseHeaders.join(", ")
+  }
+}
+
+function preflightHeaders(origin: string | undefined, settings: EnvironmentProfile): Readonly<Record<string, string>> {
+  const cors = corsHeaders(origin, settings)
+  if (cors["access-control-allow-origin"] === undefined) return cors
+  return { ...cors, "access-control-allow-methods": allowedMethods.join(", "), "access-control-allow-headers": allowedRequestHeaders.join(", "), "access-control-max-age": "600" }
+}
+
+function routeOffered(settings: EnvironmentProfile, route: Route): boolean {
+  return route.area === undefined || routeOpen(settings.capabilities.map((offered) => capabilityOf[offered]), gateOf(route.area))
+}
+
+function isRefused(failure: { readonly _tag: string }): failure is Refused {
+  return failure instanceof Refused
+}
+
+effect function admitPlanRate(route: Route, caller: Caller, now: number, billing: boolean, cache?: InferenceCache): void!Refused!(Deployment | Store) {
+  const rateClass = route.rateClass
+  if (caller.kind === "anonymous" || rateClass === undefined) return
+  const checkAssignments = billing && (route.area === "BillingSnapshotRoutes" || route.area === "ChatCompletionRoutes" || route.area === "EntitlementRoutes")
+  const store = try Store
+  const policy = store.transaction(effect (tx) => {
+    if (checkAssignments) try activateSponsoredAssignments(tx, caller, now)
+    return try readPolicy(tx, caller.organizationId, now)
+  }) catch () => undefined
+  if (policy === undefined) throw refused("ServiceUnavailable", "NoReason", now + 5000)
+  const limit = planRpm(policy.planKey, rateClass)
+  if (cache === undefined) try admit({ subject: caller.organizationId, scope: `plan-${rateClass}`, limit, widthMs: minute })
+  else {
+    const denied = try tryPromise({ try: () => countInferenceRate(cache, now, { kind: "plan", organizationId: caller.organizationId, rateClass, limit }), catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs) })
+    if (denied) throw new Refused({ refusal: denied })
+  }
+}
+
+effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions, requestId: string, now: number): HttpServerResponse.HttpServerResponse!Refused!(HttpServerRequest.HttpServerRequest | CloudContext) {
+  const request = try HttpServerRequest.HttpServerRequest
+  const deployment = try Deployment
+  const url = new URL(request.url, deployment.settings.api)
+  const { fallback, compatibility, compute, rateCache } = options
+  const found = matchRoute(routes, request.method, url.pathname)
+  const matched = found.kind === "none" && fallback !== undefined && (request.method === "GET" || request.method === "HEAD") ? { kind: "route" as const, route: fallback, params: {} } : found
+  if (matched.kind !== "route") throw refused("NotFound")
+  const { route, params } = matched
+  if (compute === undefined && route.ingressPerMinute !== undefined) try admit({ subject: Option.getOrElse(request.remoteAddress, () => "unknown"), scope: `ingress-${route.path}`, limit: route.ingressPerMinute, widthMs: minute })
+  const offered = routeOffered(deployment.settings, route)
+  const limit = route.maxBodyBytes ?? defaultMaxBodyBytes
+  const declared = Number(request.headers["content-length"] ?? "0")
+  if (offered && (!Number.isSafeInteger(declared) || declared > limit)) throw refused("ContentTooLarge")
+  const authorization = request.headers.authorization
+  const compatibleResponse = effect {
+    if (offered && compatibility !== undefined) return try compatibility(route)
+  }
+  if (authorization === undefined) {
+    const compatible = try compatibleResponse
+    if (compatible !== undefined) return compatible
+  }
+  let caller: Caller
+  let grant: InferenceGrant | undefined
+  if (compute !== undefined && route.auth !== "Public") {
+    const ingress = route.ingressPerMinute === undefined ? undefined : { subject: Option.getOrElse(request.remoteAddress, () => "unknown"), limit: route.ingressPerMinute }
+    const decision = try tryPromise({
+      try: () => compute.admit(authorization, { rateClass: route.rateClass, ingress }),
+      catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs)
+    })
+    if (decision.kind === "denied") throw new Refused({ refusal: decision.refusal })
+    grant = decision.grant
+    caller = grant.caller
+  } else {
+    if (rateCache !== undefined && route.auth !== "Public" && route.auth !== "ProviderSignature" && route.auth !== "SessionFamily") {
+      const credential = inferenceCredential(authorization)
+      if (credential?.kind === "deviceKey" || credential?.kind === "lease") {
+        const denied = try tryPromise({ try: () => countInferenceRate(rateCache, now, { kind: "credential", digest: credential.digest }), catch: () => refused("ServiceUnavailable", "NoReason", now + lookupRetryMs) })
+        if (denied) throw new Refused({ refusal: denied })
+      }
+    }
+    caller = authenticate(authorization, route.auth, rateCache === undefined) catch effect (failure) => match (failure) {
+      when Refused: throw failure;
+      default: throw refused("ServiceUnavailable", "NoReason", now + lookupRetryMs);
+    }
+  }
+  if (!offered) throw refused("CapabilityUnavailable")
+  if (compute === undefined) try admitPlanRate(route, caller, now, deployment.settings.capabilities.includes("billing"), rateCache)
+  if (authorization !== undefined) {
+    const compatible = try compatibleResponse
+    if (compatible !== undefined) return compatible
+  }
+  const response = provideService(
+    route.handler({ request, params, query: url.searchParams, caller, requestId, now, credentialIssued: options.credentialIssued, compute, inferenceCache: rateCache,
+      inference: compute && grant ? { cache: compute.cache, grant, background: compute.background } : undefined }),
+    HttpServerRequest.MaxBodySize,
+    ByteSize.bytes(limit)
+  ) catch effect (failure) => {
+    if (isRefused(failure)) throw failure
+    try annotateLogs(logError("a route failed"), { requestId, path: route.path, failure: failure._tag })
+    throw refused("ServiceUnavailable", "NoReason", now + 5000)
+  }
+  return response
+}
+
+export effect function respond(routes: ReadonlyArray<Route>, options: TransportOptions = {}): HttpServerResponse.HttpServerResponse!!(HttpServerRequest.HttpServerRequest | CloudContext) {
+  const request = try HttpServerRequest.HttpServerRequest
+  const deployment = try Deployment
+  const now = try Clock.currentTimeMillis
+  const given = request.headers["x-request-id"]
+  const requestId = given !== undefined && requestIdPattern.test(given) ? given : newId()
+  const origin = request.headers.origin
+  const response = request.method === "OPTIONS" && request.headers["access-control-request-method"] !== undefined
+    ? HttpServerResponse.empty({ status: 204, headers: preflightHeaders(origin, deployment.settings) })
+    : HttpServerResponse.setHeaders(
+        dispatch(routes, options, requestId, now) catch effect (failure) => refusalResponse(failure.refusal, try Clock.currentTimeMillis),
+        corsHeaders(origin, deployment.settings)
+      )
+  return HttpServerResponse.setHeader(response, "x-request-id", requestId)
+}

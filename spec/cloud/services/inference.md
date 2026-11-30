@@ -12,7 +12,15 @@ and the Quint models `ChatSdkStreamSettlement` and `sse_segmentation`.
 The shell runs the deployment's `inference` capability gate
 ([the deployment](../deployment.md)), `admitCompletion`, `dispatchVerdict`,
 `M::markDispatched`, the provider and one `closeHold`, each stage's store
-work in its own transaction. The hold's caller is the organization. The
+work in its own transaction on standalone deployments. A cache-backed
+deployment reads the caller, funding lane and catalog from its cached grant.
+It atomically claims the organization's request ID, reserves any account
+funding in the active lease, and records a pending usage receipt before it
+sends the provider request. Completing
+the call stores its terminal outcome there. Background delivery settles the
+ledger once and removes the pending receipt after the transaction commits.
+A pending dispatch with no final outcome takes the usual dispatched timeout
+and the quote. The hold's caller is the organization. The
 shell supplies the validated `Idempotency-Key` UUID, or the server request
 ID when absent, as the model's `requestId`. A repeated key returns
 `409 already_dispatched` before another provider call can start. Wire shapes
@@ -39,8 +47,9 @@ conversation's turns on the provider's prompt cache. Another field is
 refused `400 invalid_request` with reason `unsupported_field`, and so are
 empty `messages` and an image part with neither a URL nor a data URL (an
 unknown part kind fails the schema the same way). The model is the one
-`Mo::chooseModel` gives. `funding` is read in the hold's transaction: the
-allowance as `E::meteredAllowance` gives it and the free credit balance. A
+`Mo::chooseModel` gives. A standalone hold uses the allowance as
+`E::meteredAllowance` gives it and the free credit balance. Cached admission
+uses the funds still available in the active lease, under the lane in the grant. A
 request refused at the ingress limit or at authentication is answered before
 its plan window is counted or its body read.
 
@@ -145,8 +154,13 @@ pure val fundingValues: Set[Funding] = Set({ allowanceAvailable: 0, creditAvaila
 
 The output cap is the output the request allows: `max_completion_tokens`,
 else `max_tokens`, else the selected upstream model’s configured maximum
-generation length. The provider receives that cap for both whole replies and
-streams. The quote counts a token per four input characters, rounded up, none
+generation length. An HTTPS provider receives an output cap only when the
+caller explicitly asked for `max_completion_tokens` or `max_tokens`; an
+uncapped request omits both fields so the model's full native output length
+applies without a cloud-imposed cap. Workers AI applies its own short default
+when `max_tokens` is missing (256 tokens on many of its models), which would
+cut an uncapped reply off, so a Workers AI call always receives the output cap,
+the configured maximum when the caller set none. The quote counts a token per four input characters, rounded up, none
 of them as read from a prompt cache, and the output it holds: the whole cap
 when the caller set one, and for a call that set none the smaller of the cap
 and `uncappedHoldTokens` (500, develop's `DEFAULT_OUTPUT_TOKENS`). An uncapped
@@ -172,13 +186,16 @@ pure def quoteCounts(chars: CharCount, outputTokens: int): Mo::TokenCounts =
 pure val uncappedHoldTokens: int = 500
 pure def callerCapped(b: ChatBody): bool = b.maxCompletionTokens != NoAsk or b.maxTokens != NoAsk
 pure def heldOutput(capped: bool, outputCap: int): int = if (capped) outputCap else M::minOf(outputCap, uncappedHoldTokens)
-pure def lawAnUncappedCallHoldsAtMostItsEstimateAndSendsTheModelCap(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, catalog: Catalog, funding: Funding): bool = {
+pure def wireOutputCap(capped: bool, workersAi: bool, outputCap: int): TokenAsk = if (capped or workersAi) AskFor({ tokens: outputCap }) else NoAsk
+pure def lawAnUncappedCallHoldsAtMostItsEstimateAndCapsOnlyWorkersAi(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, catalog: Catalog, funding: Funding): bool = {
   val a = arrivalOf(ingress, auth, policy, planWindow, body)
   val result = admitCompletion(a, catalog, funding)
   match result {
     | Admit(x) => x.call.counts.outputTokens <= x.call.outputCap
-        and (callerCapped(body) implies x.call.counts.outputTokens == x.call.outputCap)
+        and (callerCapped(body) implies (x.call.counts.outputTokens == x.call.outputCap and wireOutputCap(true, false, x.call.outputCap) == AskFor({ tokens: x.call.outputCap })))
         and (not(callerCapped(body)) implies (x.call.counts.outputTokens <= uncappedHoldTokens
+          and wireOutputCap(false, false, x.call.outputCap) == NoAsk
+          and wireOutputCap(false, true, x.call.outputCap) == AskFor({ tokens: x.call.outputCap })
           and outputLimit(NoAsk, NoAsk, x.call.model.defaultMaxTokens) == AskFor({ tokens: x.call.outputCap })))
     | RefusedAt(r) => true
   }
@@ -199,13 +216,22 @@ pure def lawAnAdmittedCallIsHeldAtItsQuote(ingress: R::Window, auth: RA::Admissi
 }
 ```
 
-### A call reaches the provider only while its caller is connected and its standing and lane are unchanged
+### A connected call dispatches under the standing and lane observed for this request
 
-Just before `M::markDispatched` the shell runs `requestAuth` again and reads
-the lane. A caller who has gone gets no answer (the log records 499), a lost
+A cache-backed request uses the credential standing and funding lane observed
+at its single grant lookup for dispatch. A concurrent revocation or change to
+funding takes effect on later requests after asynchronous validation publishes
+the new grant. A standalone request reads its credential and lane again just
+before dispatch. A caller who has gone gets no answer (the log records 499), a lost
 credential answers what `requestAuth` answers now, a changed lane answers
-`409 billing_state_conflict`, and each releases the hold. The provider call
-is cancelled after 800 seconds.
+`409 billing_state_conflict`, and each releases the hold.
+
+The chosen provider receives the chat payload with the model's upstream ID.
+For HTTPS, the shell posts to the provider's `/chat/completions` endpoint
+with its configured API key. For Workers AI, the shell invokes `run` on the
+profile's named binding with the upstream model ID and requests the raw
+response. Both transports use the same response checks, framing and
+settlement. The provider call is cancelled after 800 seconds.
 
 ```quint
 type DispatchVerdict = Dispatch | Withdraw({ refusal: Refusal }) | CallerGone
@@ -298,7 +324,8 @@ timeout, the network, a failure mid-stream) is `ProviderFailed`. A mid-stream
 failure retains any usage report received before it. A provider
 `400` or `422` (a parameter or a strict `json_schema` it cannot serve)
 answers `400 invalid_request`, a `413` answers `413 content_too_large`, a
-`429` answers `429 rate_limited`, and any other failure answers
+`429` answers `429 rate_limited` with the reason `provider_rate_limited`,
+so it is never taken for Cloud's own limit, and any other failure answers
 `503 provider_unavailable`. Only the last two are retryable, and both carry
 a retry time. A stated `Retry-After` is kept for either refusal so neither the
 agent nor other callers send before the provider is ready. Without a wait
@@ -331,7 +358,7 @@ pure def failureWait(status: int, hint: Millis): Millis =
   if (hint >= 0) hint else if (status == 429) rateLimitPause else providerPause
 pure def failureRefusal(end: CompletionEnd, retryAt: Millis): Refusal = match end {
   | ProviderRejected(r) => if (r.status == 400 or r.status == 422) refuse(InvalidRequest) else if (r.status == 413) refuse(ContentTooLarge)
-      else if (r.status == 429) refuseUntil(RateLimited, retryAt) else refuseUntil(ProviderUnavailable, retryAt)
+      else if (r.status == 429) { code: RateLimited, reason: ProviderRateLimited, wait: RetryAt({ retryAtMs: retryAt }) } else refuseUntil(ProviderUnavailable, retryAt)
   | _ => refuseUntil(ProviderUnavailable, retryAt)
 }
 pure def lawFailureRefusalsAreWellFormed(status: int, delivered: bool, retryAt: Millis): bool = {
@@ -340,6 +367,8 @@ pure def lawFailureRefusalsAreWellFormed(status: int, delivered: bool, retryAt: 
 }
 pure def lawOnlyAnUndeliveredProviderRateLimitIsARateLimit(status: int, delivered: bool, retryAt: Millis): bool =
   (failureRefusal(endOfFailure(status, delivered), retryAt).code == RateLimited) iff (status == 429 and not(delivered))
+pure def lawAProviderRateLimitNamesTheProvider(status: int, delivered: bool, retryAt: Millis): bool =
+  (failureRefusal(endOfFailure(status, delivered), retryAt).code == RateLimited) implies (failureRefusal(endOfFailure(status, delivered), retryAt).reason == ProviderRateLimited)
 pure val hintValues = Set(-1, 0, 1000, 4000, 4001, 59000)
 pure def lawProviderRetryTimeIsKept(status: int, hint: Millis): bool =
   if (hint >= 0) failureWait(status, hint) == hint

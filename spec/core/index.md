@@ -33,7 +33,7 @@ declined.
 | Plugins and registries | [Plugins](./plugins.md), [plugin epochs and services](./pluginServices.md), [runtime registries](./registries.md), [pipeline hooks](./hooks.md), [concurrent hooks](./concurrentHooks.md), [event hooks](./hookService.md) |
 | Services | [Services](./services.md), [service instances](./serviceInstances.md), [acquisition results](./serviceAcquisitionResult.md), [service stop observations](./serviceStopObservation.md), [eager startup](./eagerServices.md), [service builder](./serviceBuilder.md) |
 | Models and capabilities | [Model dispatch](./models.md), [model diagnostics](./modelDiagnostics.md), [model attempt leases](./modelAttemptLeases.md), [inference priority](./inferenceGate.md), [inference timing](./inferenceTiming.md), [timing registry](./timingRegistry.md), [prepared requests](./preparedRequests.md), [request serializers](./preparedRequestSerialization.md), [processing policy](./processingPolicy.md), [capability routing](./capabilityRouting.md), [capability strategies](./capabilityStrategies.md), [capability coordinator](./capabilityCoordinator.md), [capability dispatch authority](./capabilityAuthority.md), [catalog](./catalog.md), [providers](./providers/index.md) |
-| Request authority | [Request issuer](./requestIssuer.md), [request completion](./requestCompletions.md), [request authority](./requestAuthorityRegistry.md), [ambient managers](./ambientManagers.md) |
+| Ambient managers | [Ambient managers](./ambientManagers.md) |
 | Authorization and approvals | [Authorization](./authorization.md), [approvals](./approvals.md), [approval service](./approvalService.md), [approval retirement](./approvalRetirement.md), [trusted delivery audiences](./trustedAudience.md), [audience registry](./audienceRegistry.md) |
 | Connectors and messaging | [Connector dispatch](./messaging.md), [concurrent connectors](./concurrentConnectors.md), [account lifecycle and storage](./connectorStorage.md), [manager registry](./connectorManagers.md), [OAuth](./oauth/index.md), [operation queues](./connectorQueues.md), [source and profile registries](./connectorRegistries.md), [connector metadata](./connectorSources.md), [connection locks](./connectionLocks.md), [context taxonomy](./contextRegistry.md), [connector values](./accountValues.md), [connector handoff](./connectorHandoff.md), [account bridges](./accountBridges.md), [pairing](./pairing/index.md), [notifications](./notifications/index.md) |
 | Tasks and background work | [Scheduling](./scheduling.md), [missed occurrence window](./occurrenceWindow.md), [process scheduler](./processScheduler.md), [query drain ownership](./queryDrain.md), [scheduler and query drain](./sharedScheduler.md), [task service](./taskServiceOwners.md), [task drain](./taskDrain.md), [task event reader](./taskEventReader.md), [serialization](./serialisation.md), [interactive tasks](./interactiveTask.md), [interaction sessions](./sessions.md), [session store](./sessionStore.md), [post-delivery tasks](./postDelivery.md), [awareness cache](./awareness.md), [awareness registry](./awarenessRegistry.md) |
@@ -51,6 +51,8 @@ declined.
 The [legacy transition inventory](./baseline/legacy-transition-map.json)
 keeps the original target paths. These are the current owners for the three
 targets that were consolidated.
+
+### Each consolidated legacy target maps to its own current spec owner
 
 - **`ChannelTopicRetirement` (`topicRooms.md`).** The per-room model checks
   `RoomOrder` with `alwaysOnlyHeadIsActive`. The service model admits only
@@ -95,6 +97,19 @@ targets that were consolidated.
   errors remain adapter conformance boundaries. Composition across these
   owners remains a refinement obligation.
   [Dispatch cancellation and progress](./models.md#cancellation-follows-turn-identity-and-blocks-fallback) · [Room signal scan](./turnControllers.md#a-room-notice-follows-the-last-native-signal-callback) · [Nested events](./turnControllers.md#each-event-visits-the-live-listeners-in-order-and-finishes-nested-events-before-resuming) · [Continuation scope](./asyncContext.md#scope-restoration-and-peer-isolation-are-exact-for-every-context-value)
+
+```quint
+type LegacyTarget = ChannelTopicRetirement | EmbeddingWriteSettlement | TurnCancellation
+type ConsolidatedOwner = ChannelTopicsSpec | EmbeddingWriteSpec | TurnDispatchSpec
+
+pure def consolidatedOwner(target: LegacyTarget): ConsolidatedOwner =
+  if (target == ChannelTopicRetirement) ChannelTopicsSpec
+  else if (target == EmbeddingWriteSettlement) EmbeddingWriteSpec
+  else TurnDispatchSpec
+
+pure def lawEachLegacyTargetHasItsOwnConsolidatedOwner(a: LegacyTarget, b: LegacyTarget): bool =
+  (consolidatedOwner(a) == consolidatedOwner(b)) iff (a == b)
+```
 
 ## Story: Compose a kernel through explicit services
 

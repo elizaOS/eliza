@@ -49,7 +49,7 @@ ANDROID_SERIAL=emulator-5554 gradle -p packages/os/android/passwords/test/fixtur
 Run the focused journey from the Eliza root after `pnpm gen --owner cloud`:
 
 ```sh
-PASSWORD_ANDROID_FIXTURE=emulator-5554 pnpm --filter @elizaos/cloud exec \
+PASSWORD_ANDROID_FIXTURE=emulator-5554 pnpm --filter @elizaos/cloud-worker exec \
   vitest run test/password-backup.test.vibe -t 'Android cold start'
 ```
 
@@ -69,7 +69,7 @@ commands, examples and generated files. The MIT license is in [LICENSE](LICENSE)
 
 ## Contributing
 
-`vibestack` is the primary branch and the base for every pull request.
+The default branch is `develop`. Open contribution pull requests against `develop`.
 Verify through the application's normal entry points that the top-level
 stories, rules, and Quint models are fully implemented and integrated.
 Every change must follow them exactly. Run the full `pnpm verify` suite

@@ -1,16 +1,11 @@
 // spec/files/sourceReferences.md, "Story: Keep a source link and reopen the exact document I reviewed"; spec/files/scan/event.md, "Story: Turn a scanned poster into a Calendar draft I review"; spec/files/scan/links.md, "Story: Review links in my scanned text and open the one I choose"; spec/files/archive.md, "Story: Download exactly the files I selected"; spec/files/pdfInterpretation.md, "Story: Interpret the complete attachment only while it is still authorized"
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { fileArchive, mediaDownloads, type SelectedMedia } from "../src/documents/archive.vibe"
-import { blobOf, readBytes } from "../src/documents/images.vibe"
-import { interpretPdf, loadDocumentRuntime, PdfInterpretationFailed, type ParsedPage, type PdfPorts } from "../src/documents/pdf-interpretation.vibe"
-import { reviewScanAllDayEvent, reviewScanEvent, suggestScanEvent, suggestScanEventDetails } from "../src/documents/scan-event.vibe"
-import { scanLinkReview, scannedLinks } from "../src/documents/scan-links.vibe"
-import { copyScanTextLayers, scanTextLayer } from "../src/documents/scan-text-layer.vibe"
 import {
-  admitSourceReopen, documentSourceOf, recordingRevision, recordingSourceOf, retainedSourceReferences, reviewMailAttachment, sourceKeepSet,
-  sourceProvesPast, summarySourceOf, webSourceOf,
-} from "../src/documents/source-links.vibe"
+  fileArchive, mediaDownloads, type SelectedMedia, blobOf, readBytes, scanLinkReview, scannedLinks, copyScanTextLayers, scanTextLayer, admitSourceReopen, documentSourceOf, recordingRevision, recordingSourceOf, retainedSourceReferences, reviewMailAttachment, sourceKeepSet, sourceProvesPast, summarySourceOf, webSourceOf,
+  reviewScanAllDayEvent, reviewScanEvent, suggestScanEvent, suggestScanEventDetails,
+} from "@elizaos/plugin-files-client"
+import { interpretPdf, loadDocumentRuntime, PdfInterpretationFailed, type ParsedPage, type PdfPorts } from "../src/documents/pdf-interpretation.vibe"
 
 const pdfBytes = new TextEncoder().encode("%PDF-1.7\n1 0 obj<<>>endobj\n%%EOF\n")
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
@@ -172,7 +167,7 @@ it.effect('Interpret the complete attachment only while it is still authorized (
   }
 })
 
-it.effect('Turn a scanned poster into a Calendar draft I review (spec/files/scan/event.md, "Story: Turn a scanned poster into a Calendar draft I review"; spec/files/scan/event.md, "A date is suggested only when every date printed agrees, and a year, weekday or relative day is inferred only from the device\'s clock and disclosed"; spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device\'s zone or in one explicit zone it converts from"; spec/files/scan/event.md, "A repeat is only a hint the owner turns on"; spec/files/scan/event.md, "A draft holds only reviewed fields within their bounds, timed or all day as the owner reviewed it")', effect () => {
+it.effect(`Turn a scanned poster into a Calendar draft I review (spec/files/scan/event.md, "Story: Turn a scanned poster into a Calendar draft I review"; spec/files/scan/event.md, "A date is suggested only when every date printed agrees, and a year, weekday or relative day is inferred only from the device's clock and disclosed"; spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device's zone or in one explicit zone it converts from"; spec/files/scan/event.md, "A repeat is only a hint the owner turns on"; spec/files/scan/event.md, "A draft holds only reviewed fields within their bounds, timed or all day as the owner reviewed it")`, effect () => {
   const now = new Date("2026-10-03T15:00:00Z")
   const details = (text: string, timeZone = "America/New_York") => suggestScanEventDetails(text, { now, timeZone })
   const valid = { title: " Reviewed event ", date: "2027-01-02", time: "23:45", minutes: 90, location: " Hall " }
@@ -184,6 +179,11 @@ it.effect('Turn a scanned poster into a Calendar draft I review (spec/files/scan
   ].map((fields) => map(Effect.flip(reviewScanEvent(fields, "text")), (refused) => refused.answer)))
   const longNotes = try map(Effect.flip(reviewScanEvent(valid, "x".repeat(16_001))), (refused) => refused.answer)
   const converted = details("Launch\nOctober 10, 2026\n18:30\nTime zone: Europe/London")
+  const rangeText = "Launch\nOctober 10, 2026\n6–8 PM UTC+02:00"
+  const range = details(rangeText)
+  const rangeDraft = try reviewScanEvent(range.fields, rangeText, now)
+  const ambiguousRange = details("Launch\nOctober 10, 2026\n6–8:99 PM\n6 PM")
+  const ambiguousDraft = try map(Effect.flip(reviewScanEvent(ambiguousRange.fields, "Printed range unclear", now)), (refused) => refused.answer)
   const repeating = details("Yoga\nEvery Tuesday\n6 PM")
   try check(() => {
     assert.deepEqual(suggestScanEvent("Open studio\nOctober 10, 2026\nTime: 6:30 p.m.\nVenue: Main hall"), { title: "Open studio", date: "2026-10-10", time: "18:30", minutes: 60, location: "Main hall" })
@@ -196,6 +196,9 @@ it.effect('Turn a scanned poster into a Calendar draft I review (spec/files/scan
     assert.match(details("Open studio\nOctober 10\n7 PM").disclosures.join("\n"), /Year inferred/)
     assert.match(details("Event\nFriday, October 10, 2026\n7 PM").disclosures.join("\n"), /does not match/)
     assert.deepEqual({ date: converted.fields.date, time: converted.fields.time, sourceZone: converted.sourceZone }, { date: "2026-10-10", time: "13:30", sourceZone: "Europe/London" })
+    assert.deepEqual([rangeDraft.date, rangeDraft.time, rangeDraft.minutes, rangeDraft.notes, range.sourceZone], ["2026-10-10", "12:00", 120, rangeText, "UTC+02:00"])
+    assert.match(range.disclosures.join("\n"), /Start read as 18:00 by inferring PM/)
+    assert.deepEqual([ambiguousRange.allDay, ambiguousRange.fields.time, ambiguousDraft], [false, "", "DateAndTimeMissing"])
     assert.deepEqual(["Event\n2026-10-10\n18:30 ET", "Event\n2026-10-10\n18:30 UTC\nTime zone: Asia/Tokyo", "Event\n2026-03-08\n02:30\nTime zone: America/New_York"]
       .map((text) => { const found = details(text); return [found.fields.time, found.sourceZone, found.disclosures.length > 0] }), [["", null, true], ["", null, true], ["", null, true]])
     assert.deepEqual([details("Book fair\nOctober 10, 2026\nVenue: Library").allDay, details("Book fair\nOctober 10, 2026\nNoon").allDay], [true, false])
@@ -205,5 +208,20 @@ it.effect('Turn a scanned poster into a Calendar draft I review (spec/files/scan
     assert.deepEqual(allDay, { title: "Book fair", location: "Library", notes: "text", repeat: "weekly", date: "2026-10-10", dayOffset: 7, allDay: true })
     assert.deepEqual(refusals, ["TitleOrLocationOutOfBounds", "DayMissing", "YearOutOfRange", "DateAndTimeMissing", "DateAndTimeMissing", "DurationOutOfRange", "DurationOutOfRange", "TimedNeedsStart"])
     assert.equal(longNotes, "NotesTooLong")
+  })
+})
+
+it.effect(`Parse scanned time ranges with shared meridiem and single-digit hours (spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device's zone or in one explicit zone it converts from")`, effect () => {
+  try check(() => {
+    assert.deepEqual(suggestScanEvent("Late Show\nOctober 10, 2026\nTime: 10:00 - 11:30 PM"), { title: "Late Show", date: "2026-10-10", time: "22:00", minutes: 90, location: "" })
+    assert.deepEqual(suggestScanEvent("Workshop\nOctober 10, 2026\nTime: 6 - 8 PM"), { title: "Workshop", date: "2026-10-10", time: "18:00", minutes: 120, location: "" })
+    assert.deepEqual(suggestScanEvent("Talk\nOctober 10, 2026\n1:00 - 2:30 PM"), { title: "Talk", date: "2026-10-10", time: "13:00", minutes: 90, location: "" })
+    assert.deepEqual(suggestScanEvent("Brunch\nOctober 10, 2026\n11 - 1 PM"), { title: "Brunch", date: "2026-10-10", time: "11:00", minutes: 120, location: "" })
+    assert.deepEqual(suggestScanEvent("Midnight\nOctober 10, 2026\n12:00 - 1:30 AM"), { title: "Midnight", date: "2026-10-10", time: "00:00", minutes: 90, location: "" })
+    assert.deepEqual(suggestScanEvent("Mixed\nOctober 10, 2026\n13:00 - 2:00 PM"), { title: "Mixed", date: "2026-10-10", time: "13:00", minutes: 60, location: "" })
+    assert.deepEqual(suggestScanEvent("Midnight\nOctober 10, 2026\n00:00 - 1:30 AM"), { title: "Midnight", date: "2026-10-10", time: "00:00", minutes: 90, location: "" })
+    assert.deepEqual(["13 - 2:00 PM", "10 PM - 1 AM", "10 - 1 AM", "6 - 8 PM\n6 - 9 PM"].map((printed) =>
+      suggestScanEvent(`Event\nOctober 10, 2026\n${printed}`).time), ["", "", "", ""])
+    assert.deepEqual(suggestScanEvent("Numbers\nOctober 10, 2026\n10 - 11\n6 PM"), { title: "Numbers", date: "2026-10-10", time: "18:00", minutes: 60, location: "" })
   })
 })

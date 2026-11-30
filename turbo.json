@@ -49,11 +49,27 @@
         "storybook-static/**"
       ]
     },
-    "typecheck": {
+    "@elizaos/cloud-worker#build": {
       "dependsOn": [
         "gen",
         "//#gen",
         "^build"
+      ],
+      "outputs": [
+        "dist/**",
+        "generated/**"
+      ],
+      "env": [
+        "ELIZA_CLOUD_V4_PROFILE",
+        "ELIZA_CLOUD_PROFILE_FILE"
+      ]
+    },
+    "typecheck": {
+      "dependsOn": [
+        "gen",
+        "//#gen",
+        "^build",
+        "build"
       ],
       "outputs": [
         ".vibe/declarations/**"
@@ -72,6 +88,20 @@
         "VIBESTACK_QUINT_EVALUATOR"
       ]
     },
+    "@elizaos/os#test": {
+      "dependsOn": [
+        "gen",
+        "//#gen",
+        "^build"
+      ],
+      "cache": false,
+      "passThroughEnv": [
+        "ANDROID_HOME",
+        "ANDROID_SDK_ROOT",
+        "JAVA_HOME",
+        "VIBESTACK_QUINT_EVALUATOR"
+      ]
+    },
     "test:browser": {
       "dependsOn": [
         "gen",
@@ -81,6 +111,33 @@
       "outputs": [],
       "env": [
         "VIBESTACK_QUINT_EVALUATOR"
+      ]
+    },
+    "test:deploy": {
+      "dependsOn": [
+        "build"
+      ],
+      "cache": false,
+      "passThroughEnv": [
+        "ALCHEMY_*"
+      ]
+    },
+    "deploy": {
+      "dependsOn": [
+        "build"
+      ],
+      "cache": false,
+      "passThroughEnv": [
+        "CLOUDFLARE_*",
+        "ALCHEMY_*",
+        "R2_STATE_*",
+        "ELIZA_CLOUD_*",
+        "CLOUD_ENVIRONMENT",
+        "CLOUD_PROFILE",
+        "CLOUD_IDENTITY_DIGEST",
+        "PUBLIC_API_ORIGIN",
+        "WEB_ORIGIN",
+        "DATABASE_URL"
       ]
     },
     "check": {
@@ -131,7 +188,7 @@
         "!vibestack/{testing,stories,design}/test/**",
         "!vibestack/fixtures/**",
         "!vibestack/examples/**",
-        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,generated,storybook-static}/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
         "!**/.DS_Store",
         "!{apps,packages,vibestack/studio}/**/gen/**",
         "package.json",
@@ -144,12 +201,13 @@
     },
     "//#typecheck": {
       "dependsOn": [
-        "//#gen"
+        "//#gen",
+        "//#build"
       ],
       "inputs": [
         "vibestack/**",
         "!vibestack/examples/**",
-        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,generated,storybook-static}/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
         "!**/.DS_Store",
         "!{apps,packages,vibestack/studio}/**/gen/**",
         "package.json",
@@ -172,7 +230,7 @@
         "vibestack/**",
         "!vibestack/{examples,studio}/**",
         "!vibestack/selftests/{docs,examples}.ts",
-        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,generated,storybook-static}/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
         "!**/.DS_Store",
         "spec/**",
         "!spec/**/*.md",
@@ -199,7 +257,7 @@
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
         "!vibestack/selftests/{docs,examples}.ts",
-        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,generated,storybook-static,__traces__}/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
         "!**/.DS_Store",
         "!vibestack/{studio,examples}/**/gen/**",
         ".agents/**",
@@ -229,7 +287,7 @@
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
         "!vibestack/selftests/{docs,examples}.ts",
-        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,generated,storybook-static,__traces__}/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
         "!**/.DS_Store",
         "!vibestack/{studio,examples}/**/gen/**",
         ".agents/**",
@@ -260,7 +318,7 @@
         "vibestack/**",
         "!vibestack/examples/{assistant,dashboard,fullstack}/**",
         "!vibestack/selftests/{docs,examples}.ts",
-        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,generated,storybook-static,__traces__}/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
         "!**/.DS_Store",
         "!{packages,vibestack/studio,vibestack/examples}/**/gen/**",
         "patches/**",
@@ -287,7 +345,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "!.claude/worktrees/**",
-        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,generated,storybook-static,__traces__}/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
         "!{apps,packages,vibestack/studio,vibestack/examples}/**/gen/**"
       ],
       "outputs": []
@@ -299,7 +357,7 @@
         "!vibestack/selftests/{docs,tools}.ts",
         "!vibestack/{studio,fixtures}/**",
         "!vibestack/{testing,stories,design}/test/**",
-        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,generated,storybook-static,__traces__}/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static,__traces__}/**",
         "!**/.DS_Store",
         "!{apps,packages,vibestack/studio,vibestack/examples}/**/gen/**",
         "package.json"
@@ -320,46 +378,90 @@
         "@elizaos/core#build",
         "@elizaos/core#typecheck",
         "@elizaos/core#test",
+        "@elizaos/core-node#build",
+        "@elizaos/core-node#typecheck",
+        "@elizaos/core-node#test",
         "@elizaos/cloud#build",
         "@elizaos/cloud#typecheck",
         "@elizaos/cloud#test",
         "@elizaos/cloud#test:browser",
+        "@elizaos/cloud-worker#build",
+        "@elizaos/cloud-worker#typecheck",
+        "@elizaos/cloud-worker#test",
         "@elizaos/agent#build",
         "@elizaos/agent#typecheck",
         "@elizaos/agent#test",
+        "@elizaos/agent-host#build",
+        "@elizaos/agent-host#typecheck",
+        "@elizaos/agent-host#test",
         "@elizaos/os#build",
         "@elizaos/os#typecheck",
         "@elizaos/os#test",
+        "@elizaos/os-bridges#build",
+        "@elizaos/os-bridges#typecheck",
+        "@elizaos/os-bridges#test",
         "@elizaos/plugin-notes#build",
         "@elizaos/plugin-notes#typecheck",
         "@elizaos/plugin-notes#test",
+        "@elizaos/plugin-notes-client#build",
+        "@elizaos/plugin-notes-client#typecheck",
+        "@elizaos/plugin-notes-client#test",
+        "@elizaos/plugin-notes-client#test:browser",
         "@elizaos/plugin-personal-assistant#build",
         "@elizaos/plugin-personal-assistant#typecheck",
         "@elizaos/plugin-personal-assistant#test",
+        "@elizaos/plugin-assistant-client#build",
+        "@elizaos/plugin-assistant-client#typecheck",
+        "@elizaos/plugin-assistant-client#test",
         "@elizaos/plugin-browser#build",
         "@elizaos/plugin-browser#typecheck",
         "@elizaos/plugin-browser#test",
+        "@elizaos/plugin-browser-client#build",
+        "@elizaos/plugin-browser-client#typecheck",
+        "@elizaos/plugin-browser-client#test",
         "@elizaos/plugin-calendar#build",
         "@elizaos/plugin-calendar#typecheck",
         "@elizaos/plugin-calendar#test",
+        "@elizaos/plugin-calendar-client#build",
+        "@elizaos/plugin-calendar-client#typecheck",
+        "@elizaos/plugin-calendar-client#test",
         "@elizaos/plugin-files#build",
         "@elizaos/plugin-files#typecheck",
         "@elizaos/plugin-files#test",
-        "@elizaos/plugin-files#test:browser",
+        "@elizaos/plugin-files-client#build",
+        "@elizaos/plugin-files-client#typecheck",
+        "@elizaos/plugin-files-client#test",
+        "@elizaos/plugin-files-client#test:browser",
         "@elizaos/plugin-inbox#build",
         "@elizaos/plugin-inbox#typecheck",
         "@elizaos/plugin-inbox#test",
+        "@elizaos/plugin-inbox-client#build",
+        "@elizaos/plugin-inbox-client#typecheck",
+        "@elizaos/plugin-inbox-client#test",
         "@elizaos/plugin-local-inference#build",
         "@elizaos/plugin-local-inference#typecheck",
         "@elizaos/plugin-local-inference#test",
+        "@elizaos/plugin-local-inference-client#build",
+        "@elizaos/plugin-local-inference-client#typecheck",
+        "@elizaos/plugin-local-inference-client#test",
         "@elizaos/plugin-maps#build",
         "@elizaos/plugin-maps#typecheck",
         "@elizaos/plugin-maps#test",
+        "@elizaos/plugin-maps-client#build",
+        "@elizaos/plugin-maps-client#typecheck",
+        "@elizaos/plugin-maps-client#test",
         "@elizaos/plugin-workflow#build",
         "@elizaos/plugin-workflow#typecheck",
         "@elizaos/plugin-workflow#test",
+        "@elizaos/plugin-workflow-client#build",
+        "@elizaos/plugin-workflow-client#typecheck",
+        "@elizaos/plugin-workflow-client#test",
+        "@elizaos/plugin-workflow-worker#build",
+        "@elizaos/plugin-workflow-worker#typecheck",
+        "@elizaos/plugin-workflow-worker#test",
         "@elizaos/plugin-agent-orchestrator#build",
         "@elizaos/plugin-agent-orchestrator#typecheck",
+        "@elizaos/plugin-agent-orchestrator#test",
         "@elizaos/plugin-anthropic#build",
         "@elizaos/plugin-anthropic#typecheck",
         "@elizaos/plugin-blocker#build",
@@ -470,30 +572,53 @@
         "@elizaos/plugin-vision#typecheck",
         "@elizaos/plugin-wallet#build",
         "@elizaos/plugin-wallet#typecheck",
+        "@elizaos/plugin-wallet#test",
+        "@elizaos/plugin-wallet-client#build",
+        "@elizaos/plugin-wallet-client#typecheck",
+        "@elizaos/plugin-wallet-client#test",
         "@elizaos/plugin-web-search#build",
         "@elizaos/plugin-web-search#typecheck",
         "@elizaos/plugin-x#build",
         "@elizaos/plugin-x#typecheck"
       ],
-      "cache": false
+      "cache": false,
+      "passThroughEnv": [
+        "ANDROID_HOME",
+        "ANDROID_SDK_ROOT",
+        "JAVA_HOME"
+      ]
     },
     "//#lint:js": {
       "dependsOn": [
         "@repo/design-system#build",
         "@elizaos/core#typecheck",
+        "@elizaos/core-node#typecheck",
         "@elizaos/cloud#typecheck",
+        "@elizaos/cloud-worker#typecheck",
         "@elizaos/agent#typecheck",
+        "@elizaos/agent-host#typecheck",
         "@elizaos/os#typecheck",
+        "@elizaos/os-bridges#typecheck",
         "@elizaos/plugin-notes#typecheck",
+        "@elizaos/plugin-notes-client#typecheck",
         "vibestack-studio#typecheck",
         "@elizaos/plugin-personal-assistant#typecheck",
+        "@elizaos/plugin-assistant-client#typecheck",
         "@elizaos/plugin-browser#typecheck",
+        "@elizaos/plugin-browser-client#typecheck",
         "@elizaos/plugin-calendar#typecheck",
+        "@elizaos/plugin-calendar-client#typecheck",
         "@elizaos/plugin-files#typecheck",
+        "@elizaos/plugin-files-client#typecheck",
         "@elizaos/plugin-inbox#typecheck",
+        "@elizaos/plugin-inbox-client#typecheck",
         "@elizaos/plugin-local-inference#typecheck",
+        "@elizaos/plugin-local-inference-client#typecheck",
         "@elizaos/plugin-maps#typecheck",
+        "@elizaos/plugin-maps-client#typecheck",
         "@elizaos/plugin-workflow#typecheck",
+        "@elizaos/plugin-workflow-client#typecheck",
+        "@elizaos/plugin-workflow-worker#typecheck",
         "@elizaos/plugin-agent-orchestrator#typecheck",
         "@elizaos/plugin-anthropic#typecheck",
         "@elizaos/plugin-blocker#typecheck",
@@ -549,6 +674,7 @@
         "@elizaos/plugin-video#typecheck",
         "@elizaos/plugin-vision#typecheck",
         "@elizaos/plugin-wallet#typecheck",
+        "@elizaos/plugin-wallet-client#typecheck",
         "@elizaos/plugin-web-search#typecheck",
         "@elizaos/plugin-x#typecheck"
       ],
@@ -557,12 +683,13 @@
         "packages/**",
         "vibestack/**",
         "!vibestack/examples/**",
-        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,generated,storybook-static}/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
         "!**/.DS_Store",
         "!{apps,packages,vibestack/studio}/**/gen/**",
         "package.json",
         "pnpm-workspace.yaml",
         "tsconfig.json",
+        "alchemy.run.ts",
         "*.config.js",
         "*.config.ts"
       ],
@@ -573,7 +700,7 @@
         "**/*.css",
         "!.claude/**",
         "!packages/os/android/**/build/**",
-        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,generated,storybook-static}/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
         "!**/.DS_Store",
         "!{apps,packages,vibestack/studio}/**/gen/**",
         "!vibestack/{examples,fixtures}/**",
@@ -595,12 +722,13 @@
         "packages/**",
         "vibestack/**",
         "!vibestack/examples/**",
-        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,generated,storybook-static}/**",
+        "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**",
         "!**/.DS_Store",
         "!{apps,packages,vibestack/studio}/**/gen/**",
         "package.json",
         "pnpm-workspace.yaml",
         "tsconfig.json",
+        "alchemy.run.ts",
         "*.config.js",
         "*.config.ts",
         ".madgerc",
@@ -645,7 +773,8 @@
     "vibestack-studio#typecheck": {
       "dependsOn": [
         "gen",
-        "^build"
+        "^build",
+        "build"
       ],
       "outputs": [
         ".vibe/declarations/**"

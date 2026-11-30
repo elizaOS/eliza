@@ -13,6 +13,16 @@ async function journey(): Promise<ReadonlyMap<string, unknown>> {
   return new Map(lines.map((line) => [line.step, line.value]));
 }
 
+it('A native caller uses its allowed route and device headers on a plain JDK (spec/os/agentService/channel.md, "Only the device headers and client id the runtime client carries cross the channel")', async () => {
+  const main = "ai.eliza.os.agent.NativeAsk";
+  const output = execFileSync(javaTool("java"), ["-cp", await orgJsonAdapterClasspath(main), main], { encoding: "utf8", timeout: 120_000 });
+  expect(JSON.parse(output)).toEqual({
+    described: { "x-eliza-device-id": "device-1", "x-eliza-device-key": "a".repeat(64), "x-eliza-device-capabilities": "notes.query.v1" },
+    credential: "ROUTE_REFUSED",
+    bare: {},
+  });
+}, 180_000);
+
 const tools = androidTools();
 const skipped = tools.kind === "missing" ? tools.reason : null;
 

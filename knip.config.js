@@ -10,13 +10,11 @@
 //   root @repo/design-system                read as files by vibestack/design/test/design.test.ts
 //   tailwindcss (ui, design-system, studio, cloud)  resolved by @tailwindcss/vite and the lint plugin from CSS
 //   core @biomejs/biome                     resolved by path in src/catalog/generate.vibe
-//   os ruby, otool                           system binaries used by the Android toolchain
 //   entry *.meta.tsx, *.css (ui, cloud)     read by the design tool and the page's index.html
 //   entry *.schema, *.contract              imported by the tests vibestack/testing/generate.ts writes under .cache/
 //   design-system eslint, eslint-plugin-better-tailwindcss, typescript-eslint  loaded by name in vibestack/design/test/design.test.ts
 //   plugin root duplicate exports          named and default entry points for the same factory
 //   network @mockoon/cli                   spawned in the VibeLang relay test
-//   trajectory logger react, @types/react  automatic JSX runtime and types of the exported ./ui
 import vibelang from "vibelang/knip"
 
 export default {
@@ -31,8 +29,11 @@ export default {
     "packages/cloud/src/services/sse.ts": ["exports"],
     "packages/cloud/src/client/relay-frames.ts": ["exports"],
     "packages/plugin-assistant/src/host.vibe": ["exports"],
-    "packages/agent/test/support/product-plugin/entry.ts": ["unlisted"],
+    "packages/agent-host/test/support/product-plugin/entry.ts": ["unlisted"],
+    "packages/plugin-agent-orchestrator/src/index.vibe": ["duplicates"],
     "packages/plugin-anthropic/src/index.vibe": ["duplicates"],
+    "packages/plugin-coding-tools/src/index.vibe": ["duplicates"],
+    "packages/plugin-computeruse/src/index.vibe": ["duplicates"],
     "packages/plugin-discord/src/index.vibe": ["duplicates"],
     "packages/plugin-elizacloud/src/index.vibe": ["duplicates"],
     "packages/plugin-embeddings/src/index.vibe": ["duplicates"],
@@ -40,11 +41,11 @@ export default {
     "packages/plugin-imessage/src/index.vibe": ["duplicates"],
     "packages/plugin-openai/src/index.vibe": ["duplicates"],
     "packages/plugin-pdf/src/index.vibe": ["duplicates"],
+    "packages/plugin-pty/src/index.vibe": ["duplicates"],
     "packages/plugin-slack/src/index.vibe": ["duplicates"],
     "packages/plugin-telegram/src/index.vibe": ["duplicates"],
     "packages/plugin-video/src/index.vibe": ["duplicates"],
     "packages/plugin-vision/src/index.vibe": ["duplicates"],
-    "packages/plugin-wallet/src/index.vibe": ["duplicates"],
     "packages/plugin-web-search/src/index.vibe": ["duplicates"],
     "packages/plugin-x/src/index.vibe": ["duplicates"],
     "packages/plugin-assistant/src/index.vibe": ["duplicates"],
@@ -58,6 +59,7 @@ export default {
   "workspaces": {
     ".": {
       "entry": [
+        "alchemy.run.ts",
         "vibestack/design/cli.ts",
         "vibestack/stories/cli.ts",
         "vibestack/remote-cache.ts",
@@ -70,6 +72,8 @@ export default {
         "!vibestack/studio/**"
       ],
       "ignoreDependencies": [
+        "@alchemy.run/cloudflare",
+        "@alchemy.run/test",
         "lemmascript",
         "@vitest/browser",
         "@repo/design-system"
@@ -110,8 +114,6 @@ export default {
     },
     "packages/core": {
       "entry": [
-        "src/{index,protocol,logging,view-interaction,speech,read-memo,schema-types}.vibe",
-        "src/entry/{task-events,task-widgets}.vibe",
         "test/**/*.test.{ts,vibe}",
         "test/drivers/*.ts",
         "src/**/*.{schema,contract}.{ts,vibe}"
@@ -121,20 +123,44 @@ export default {
         "test/**/*.{ts,vibe,vibex}"
       ],
       "ignoreDependencies": [
-        "@effect/platform-node-shared",
         "@biomejs/biome"
+      ]
+    },
+    "packages/core-node": {
+      "entry": [
+        "test/**/*.test.{ts,vibe}"
+      ],
+      "project": [
+        "src/**/*.{ts,vibe,vibex}",
+        "test/**/*.{ts,vibe,vibex}"
+      ],
+      "ignoreDependencies": [
+        "@effect/platform-node-shared"
       ]
     },
     "packages/cloud": {
       "entry": [
+        "test/**/*.test.{ts,vibe}",
+        "src/**/*.{schema,contract}.{ts,vibe}"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx,vibe,vibex}",
+        "test/**/*.{ts,vibe,vibex}"
+      ]
+    },
+    "packages/cloud-worker": {
+      "ignoreBinaries": ["redis-server"],
+      "entry": [
+        "alchemy.run.ts",
+        "deploy/**/*.ts",
         "src/{index,main}.vibe",
         "src/pages/render.tsx",
         "src/pages/*.{meta.tsx,css}",
         "test/**/*.test.{ts,vibe}",
-        "test/drivers/*.ts",
-        "src/**/*.{schema,contract}.{ts,vibe}"
+        "test/drivers/*.ts"
       ],
       "project": [
+        "deploy/**/*.ts",
         "src/**/*.{ts,tsx,vibe,vibex,css}",
         "test/**/*.{ts,vibe,vibex}"
       ],
@@ -147,8 +173,20 @@ export default {
       "vitest": { "config": [] },
       "entry": [
         "vitest.config.ts",
+        "test/**/*.test.{ts,vibe}",
+        "test/drivers/*.ts",
+        "src/**/*.{schema,contract}.{ts,vibe}"
+      ],
+      "project": [
+        "src/**/*.{ts,vibe,vibex}",
+        "test/**/*.{ts,vibe,vibex}"
+      ]
+    },
+    "packages/agent-host": {
+      "vitest": { "config": [] },
+      "entry": [
+        "vitest.config.ts",
         "src/{index,bin}.vibe",
-        "src/{client,voice,tasks}/index.vibe",
         "test/**/*.test.{ts,vibe}",
         "test/drivers/*.ts",
         "src/**/*.{schema,contract}.{ts,vibe}"
@@ -164,23 +202,23 @@ export default {
     "packages/plugin-assistant": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
-    "packages/plugin-calendar": {
+    "packages/plugin-calendar-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
-    "packages/plugin-inbox": {
+    "packages/plugin-inbox-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
-    "packages/plugin-maps": {
+    "packages/plugin-maps-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-network": {
       "ignoreDependencies": ["@mockoon/cli"]
     },
-    "packages/plugin-notes": {
+    "packages/plugin-notes-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
-    "packages/plugin-trajectory-logger": {
-      "ignoreDependencies": ["react", "@types/react"]
+    "packages/plugin-wallet-client": {
+      "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-workflows": {
       "entry": ["src/worker/main.vibe", "src/**/*.{schema,contract}.{ts,vibe}"]
@@ -188,9 +226,6 @@ export default {
     "packages/os": {
       "entry": [
         "src/{index,cli}.vibe",
-        "src/{image,build,browser,app-update}/index.vibe",
-        "src/bridges/*.vibe",
-        "src/bridges/definitions/*.ts",
         "test/**/*.test.{ts,vibe}",
         "test/drivers/*.ts",
         "src/**/*.{schema,contract}.{ts,vibe}"
@@ -202,12 +237,18 @@ export default {
       "ignoreDependencies": [
         "@effect/platform-node-shared"
       ],
-      "ignoreBinaries": [
-        "ruby",
-        "otool"
-      ],
       "ignoreUnresolved": [
         "./runtime-config.mjs"
+      ]
+    },
+    "packages/os-bridges": {
+      "entry": [
+        "test/**/*.test.{ts,vibe}",
+        "src/**/*.{schema,contract}.{ts,vibe}"
+      ],
+      "project": [
+        "src/**/*.{ts,vibe,vibex}",
+        "test/**/*.{ts,vibe,vibex}"
       ]
     }
   }

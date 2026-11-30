@@ -1,0 +1,50 @@
+{
+  "origin": "walk 88 of seed 1",
+  "seed": 1,
+  "trace": [
+    [
+      "autofill",
+      {
+        "type": "offerFill",
+        "form": {
+          "admitted": true,
+          "withinBounds": true,
+          "passwordFields": 1,
+          "enteredPasswords": 1,
+          "enteredAgree": true,
+          "webDomains": 0,
+          "httpsOnly": true,
+          "loginFieldsWeb": false,
+          "fieldOriginsExact": false,
+          "topOrigins": 0,
+          "topHostMatches": false,
+          "requester": "OtherApp",
+          "appSignerKnown": true
+        },
+        "facet": "first.app"
+      }
+    ],
+    [
+      "autofill",
+      {
+        "type": "openFill",
+        "token": 1
+      }
+    ],
+    [
+      "autofill",
+      {
+        "type": "advanceClock",
+        "now": 120000
+      }
+    ],
+    [
+      "autofill",
+      {
+        "type": "answerPrompt",
+        "ticket": 1,
+        "accepted": true
+      }
+    ]
+  ]
+}

@@ -1,8 +1,6 @@
 // spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
-import { extractUserText, incomingMessagePersistenceSnapshot, unwrapUserMessageText, type Memory } from "@elizaos/core"
-import { ownerWordsSource } from "../gen/notes__records.effect.vibe"
-import { authoredNoteText } from "./format.vibe"
-import { reconstructNoteContent, type StickyNote } from "./types.vibe"
+import { authoredNoteText } from "@elizaos/plugin-notes-client"
+import { reconstructNoteContent, type StickyNote } from "@elizaos/plugin-notes-client"
 
 module edge {
   /** @throws {never} */
@@ -38,7 +36,7 @@ export function titleAppearsAsNamedPhrase(text: string, title: string): boolean 
 }
 
 function searchable(note: StickyNote): string {
-  return `${reconstructNoteContent(note)} ${authoredNoteText(note.format)} ${note.color}`
+  return `${reconstructNoteContent(note)} ${authoredNoteText(note.format)}`
 }
 
 function queryMatches(notes: readonly StickyNote[], value: string): Indexed[] {
@@ -54,9 +52,12 @@ function queryMatches(notes: readonly StickyNote[], value: string): Indexed[] {
   return tiers.find((tier) => tier.length > 0) ?? []
 }
 
-export function lookupMatches(notes: readonly StickyNote[], selector: NoteSelector, value: string): Indexed[] {
+export function lookupMatches(notes: readonly StickyNote[], selector: NoteSelector | "read-text", value: string): Indexed[] {
   const target = normalizedLookup(value)
   if (target === "") return []
+  if (selector === "read-text") {
+    return notes.flatMap((note, index) => normalizedLookup(searchable(note)).includes(target) ? [{ index, note }] : [])
+  }
   return selector === "title"
     ? notes.flatMap((note, index) => normalizedLookup(note.title) === target ? [{ index, note }] : [])
     : queryMatches(notes, value)
@@ -68,14 +69,4 @@ export function noteContentKey(note: StickyNote): string {
 
 export function notesNamedIn(text: string, notes: readonly StickyNote[]): StickyNote[] {
   return text === "" ? [] : notes.filter((note) => titleAppearsAsNamedPhrase(text, note.title))
-}
-
-export effect function ownerRequestText(message: Memory): string!! {
-  const bound = Effect.try(() => incomingMessagePersistenceSnapshot(message)) catch () => null
-  if (bound === null) return ""
-  const source = ownerWordsSource(bound !== undefined)
-  switch (source) {
-    case "BoundRequestWords": return bound === undefined ? "" : unwrapUserMessageText(bound)
-    case "MessageWords": return extractUserText(unwrapUserMessageText(message))
-  }
 }
