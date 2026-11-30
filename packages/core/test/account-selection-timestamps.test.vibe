@@ -1,0 +1,74 @@
+// spec/core/capabilityRouting.md, "A request uses only a connected account the agent holds"
+import { assert, it } from "@effect/vitest"
+import {
+  type AccountSelectionIntent,
+  type AccountSelectionPolicy,
+  type AccountSelectionSignal,
+  selectConnectedAccountOrThrow,
+} from "../src/capabilities/account-selection.vibe"
+import {
+  type ConnectedAccount,
+  PROVIDER_INTEGRATION_CONTRACT_VERSION,
+} from "../src/types/provider-integrations.vibe"
+
+const intent: AccountSelectionIntent = {
+  capabilityId: "calendar.read",
+  riskLevel: "R1",
+  requestedAccountId: null,
+}
+
+const policy: AccountSelectionPolicy = {
+  allowedModes: null,
+  allowedProviderIds: null,
+  blockedAccountIds: [],
+  maxRiskLevel: "R2",
+  preferredRegion: null,
+  maxUnitCostMicros: null,
+}
+
+const signal: AccountSelectionSignal = {
+  accountId: "acct-1",
+  healthy: true,
+  region: "us-east",
+  unitCostMicros: 100,
+}
+
+function accountWith(lastUsedAt: string | null): ConnectedAccount {
+  return {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    accountId: "acct-1",
+    providerId: "google",
+    mode: "cloud",
+    status: "connected",
+    displayName: "Primary",
+    capabilities: [{ capabilityId: "calendar.read", riskLevel: "R1", status: "available" }],
+    lastUsedAt,
+  }
+}
+
+it('selectConnectedAccount rejects impossible calendar days, out-of-range clocks, and non-ISO lastUsedAt timestamps while preserving valid ISO instants and null (spec/core/capabilityRouting.md, "A request uses only a connected account the agent holds")', () => {
+  const invalid = [
+    "2026-02-30T10:00:00Z",
+    "2026-02-29T10:00:00.000Z",
+    "2100-02-29T10:00:00Z",
+    "2026-04-31T10:00:00+02:00",
+    "2026-03-01T24:01:00Z",
+    "2026-03-01T25:00:00Z",
+    "2026-03-01T10:60:00Z",
+    "2026-03-01T10:00:00+25:00",
+    "March 2026",
+  ]
+
+  for (const stamp of invalid) {
+    assert.throws(
+      () => selectConnectedAccountOrThrow(intent, [accountWith(stamp)], policy, [signal]),
+      /lastUsedAt/,
+      `expected lastUsedAt=${stamp} to fail`,
+    )
+  }
+
+  for (const valid of [null, "2026-03-01T10:00:00.000Z", "2024-02-29T23:59:59Z", "2000-02-29T12:00:00+02:00"]) {
+    const result = selectConnectedAccountOrThrow(intent, [accountWith(valid)], policy, [signal])
+    assert.strictEqual(result.outcome, "selected")
+  }
+})

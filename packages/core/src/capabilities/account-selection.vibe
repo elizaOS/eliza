@@ -1,6 +1,7 @@
 // spec/core/capabilityRouting.md, "A request uses only a connected account the agent holds"; spec/core/capabilityRouting.md, "A pinned account is honored exactly or the request fails"; spec/core/capabilityRouting.md, "Without a pin the cheapest eligible account is chosen"
 import { thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
+import { parseIsoInstant } from "../types/effects.vibe"
 import {
   CAPABILITY_RISK_LEVELS,
   type CapabilityPolicyDenialCode,
@@ -138,7 +139,8 @@ effect function validateSelectionFacts(
     }
     if (
       account.lastUsedAt !== null
-      && Number.isNaN(Date.parse(account.lastUsedAt))
+      && (typeof account.lastUsedAt !== "string"
+        || typeof parseIsoInstant(account.lastUsedAt) !== "object")
     ) {
       throw invalidSelectionInput(
         "Connected account lastUsedAt must be a parseable timestamp or null.",
