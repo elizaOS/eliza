@@ -380,10 +380,11 @@ pure def lawTheListeningLinkThatClosesBeforeConnectedIsAnOutage(r: Relay): bool 
 
 ### Consent lasts five minutes, is bound to its account and credential, and is consumed atomically before a session is minted
 
-The consent row belongs to the signed-in account and credential. The
-session request that states the consent records it and spends it in the same
-transaction that inserts the session. A refused or failed mint rolls the consumption
-back. The session model starts unminted; that state never stands for consent.
+The consent row belongs to the signed-in account, organization and credential.
+The session request can record consent directly or use the nonce an installed
+client acquired earlier with that credential. The transaction that inserts
+the session also spends the consent. A refused or failed mint rolls the
+consumption back. The session starts unminted and minting requires spent consent.
 The initial window lives at most one minute and never past the credential.
 Only a digest of the newly drawn session token is stored.
 

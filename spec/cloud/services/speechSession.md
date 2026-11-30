@@ -7,10 +7,11 @@ the last receipt of its last window. The wire on its one socket is
 [the plan catalog's](../billing/plans.md). The device side is
 `spec/os/voice/cloudSpeech.md`.
 
-The routes are `POST /api/v1/voice/speech/session`, `GET
+The routes are `POST /api/v1/voice/speech/session`, `POST
+/api/v1/voice/speech/consent` for installed clients that request a nonce, `GET
 /api/v1/voice/speech/ws?sessionId=` and `POST
-/api/v1/voice/speech/session/:id/revoke`. The session request carries the
-consent itself, so starting speech costs one authenticated request. JSON, the token, its
+/api/v1/voice/speech/session/:id/revoke`. The session request can carry the
+consent itself, so current clients start speech in one authenticated request. JSON, the token, its
 digest, the socket, the provider calls and the database stay in
 `packages/cloud-worker/src/services/speech-session.vibe`. One session is one row of
 `speech_sessions`; the shell loads it, steps it with the generated adapter
@@ -21,7 +22,8 @@ The session route and the relay time their phases, by name and duration
 only, never by account or content. The session route has
 `speech_identity_rate` (request authentication and the plan's rate limit,
 until the route begins) and `speech_consent_mint` (the one transaction that
-records the consent and the session). The relay, under the upgrade's request
+spends consent and records the session). The nonce route adds
+`speech_consent_write` for recording a consent. The relay, under the upgrade's request
 id, has `speech_socket_claim` (accepting the socket), `speech_token_check`
 (the hello's token), `speech_first_window` (the one transaction that admits
 window 1 and marks its holds dispatched) and `speech_stt_connect` and
@@ -33,7 +35,7 @@ answer carries its phases in `Server-Timing` instead.
 ## Story: Start speech only from a consent I gave
 
 > As a person, I want a speech session to start only from a request that
-> states the consent I gave, with my own credential, once, so that nobody can
+> states or spends the consent I gave with my own credential, so that nobody can
 > start listening for me without my consent.
 
 ### Consent, mint and revoke admit a live device key or session of an active account
@@ -51,10 +53,12 @@ pure val speechRouteClass: Ra::RouteClass = Ra::KeyOrSessionRoute
 
 ### A consent lasts five minutes and belongs to the account and credential that asked for it
 
-The session request's body is `{"consent": true}`. The cloud records the
-consent under a fresh UUID with the account and credential that sent it, and
-spends it in the same transaction that mints the session, so no consent is
-ever left waiting to be spent.
+The session request's body is either `{"consent": true}` or
+`{"consentNonce": "..."}`. The first form records consent under a fresh
+UUID and spends it in the transaction that mints the session. An installed
+client can acquire the nonce at the consent route before sending the second
+form. That nonce is valid only for the account, organization and credential
+that issued it. The reaper removes expired unspent consents.
 
 ```quint
 pure val consentLifetime: Millis = 5 * millisPerMinute
@@ -83,10 +87,11 @@ expiresAt, wsUrl}` with the header `X-Eliza-Speech-Extend: 1`. The token is
 devices check before they open the socket, and only its digest is kept;
 `wsUrl` is `wss://<api host>/api/v1/voice/speech/ws?sessionId=<id>`. The
 deadline is one minute away, or the credential's expiry (the `expiresAt` of
-`requestAuth`'s `Caller`) if that is sooner. A request that does not state
-consent is `403 speech_consent_required`; a day with too little realtime
-speech left for the first window is `402 allowance_exhausted` with
-`resetsAt`, and no consent is recorded.
+`requestAuth`'s `Caller`) if that is sooner. Omitted consent, `false`, or a
+nonce that cannot be spent is `403 speech_consent_required`. Wrong field
+types or a body that mixes both forms are `400 invalid_request`. A day with
+too little realtime speech left for the first window is `402 allowance_exhausted`
+with `resetsAt`. The refusal leaves the consent unchanged.
 
 ```quint
 type Verdict = Granted | Declined({ refusal: Refusal })

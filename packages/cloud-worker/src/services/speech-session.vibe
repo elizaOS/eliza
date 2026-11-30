@@ -412,16 +412,31 @@ export effect function reapSessions(): number!!(Store | Deployment) {
     }
     if (done) reaped += 1
   }
+  store.transaction((tx) => tx.query("DELETE FROM speech_consents WHERE consumed_at IS NULL AND expires_at < $1", [now])) catch effect (failure) => {
+    try annotateLogs(logError("the speech reaper could not remove expired consents"), { failure: failure._tag })
+  }
   return reaped
 }
 
 export const speechReaper: Sweep = { name: "speech reaper", everyMs: reaperEveryMs, run: reapSessions() }
 
-schema SessionRequest { consent?: boolean }
+schema SessionRequest { consent?: boolean; consentNonce?: string }
 
-export type SpeechRoute = "speech-session" | "speech-relay"
+type ConsentSource = { readonly kind: "explicit" } | { readonly kind: "nonce"; readonly nonce: string }
+
+effect function consentSource(context: RouteContext): ConsentSource!Refused {
+  const { consent, consentNonce } = try jsonBody(context, SessionRequest)
+  if (consentNonce !== undefined) {
+    if (consent !== undefined) throw refused("InvalidRequest")
+    return { kind: "nonce", nonce: consentNonce }
+  }
+  if (consent !== true) throw refused("SpeechConsentRequired")
+  return { kind: "explicit" }
+}
+
+export type SpeechRoute = "speech-consent" | "speech-session" | "speech-relay"
 export type SpeechPhase =
-  | "speech_identity_rate" | "speech_consent_mint"
+  | "speech_identity_rate" | "speech_consent_write" | "speech_consent_mint"
   | "speech_socket_claim" | "speech_token_check" | "speech_first_window" | "speech_stt_connect" | "speech_tts_connect"
 interface PhaseSpan { readonly phase: SpeechPhase; readonly ms: number; readonly outcome: "returned" | "threw" }
 export interface PhaseLog { readonly context: RouteContext; readonly route: SpeechRoute; readonly spans: Array<PhaseSpan> }
@@ -438,8 +453,8 @@ export function phaseLogOf(context: RouteContext, route: SpeechRoute): PhaseLog 
   return { context, route, spans: [] }
 }
 
-effect function signedPhaseLog(context: RouteContext): PhaseLog!!Deployment {
-  const log = phaseLogOf(context, "speech-session")
+effect function signedPhaseLog(context: RouteContext, route: "speech-consent" | "speech-session"): PhaseLog!!Deployment {
+  const log = phaseLogOf(context, route)
   const entered = try Clock.currentTimeMillis
   try notePhase(log, { phase: "speech_identity_rate", ms: Math.max(0, entered - context.now), outcome: "returned" })
   return log
@@ -458,25 +473,52 @@ effect function phaseTimings(log: PhaseLog): Readonly<Record<string, string>>!!D
   return { "server-timing": log.spans.map((span) => `${span.phase};dur=${span.ms}`).join(", ") }
 }
 
+effect function recordConsent(tx: Tx, { caller, nonce, now, spent }: {
+  readonly caller: Signed; readonly nonce: string; readonly now: number; readonly spent: boolean
+}) {
+  const credential = credentialOf(caller)
+  const expiresAt = Math.min(now + consentLifetime, credential.expiresAt)
+  try tx.query(
+    "INSERT INTO speech_consents (nonce, user_id, organization_id, credential_kind, credential_ref, expires_at, consumed_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    [nonce, caller.userId, caller.organizationId, credential.kind, credential.ref, expiresAt, spent ? now : null, now]
+  )
+  return expiresAt
+}
+
+effect function acquireConsent(context: RouteContext) {
+  const log = try signedPhaseLog(context, "speech-consent")
+  const caller = try signer(context)
+  const store = try Store
+  const nonce = newId()
+  const expiresAt = try timedPhase(log, "speech_consent_write", store.transaction((tx) =>
+    recordConsent(tx, { caller, nonce, now: context.now, spent: false })
+  ))
+  return json({ consentNonce: nonce, expiresAt: iso(expiresAt) }, { headers: try phaseTimings(log) })
+}
+
 effect function mint(context: RouteContext) {
-  const log = try signedPhaseLog(context)
+  const log = try signedPhaseLog(context, "speech-session")
   const caller = try signer(context)
   const credential = credentialOf(caller)
-  const { consent } = try jsonBody(context, SessionRequest)
-  if (consent !== true) throw refused("SpeechConsentRequired")
+  const source = try consentSource(context)
   const store = try Store
   const sessionId = newId()
-  const consentNonce = newId()
+  const consentNonce = source.kind === "nonce" ? source.nonce : newId()
   const token = secretText("", 32, "base64url")
   const minted = try timedPhase(log, "speech_consent_mint", store.transaction(effect (tx: Tx) => {
+    if (source.kind === "nonce") try tx.query("SELECT nonce FROM speech_consents WHERE nonce = $1 FOR UPDATE", [consentNonce])
     const now = try Clock.currentTimeMillis
+    if (source.kind === "nonce") {
+      const consumed = try tx.query(
+        "UPDATE speech_consents SET consumed_at = $1 WHERE nonce = $2 AND user_id = $3 AND organization_id = $4 AND credential_kind = $5 AND credential_ref = $6 AND consumed_at IS NULL AND expires_at > $1 RETURNING nonce",
+        [now, consentNonce, caller.userId, caller.organizationId, credential.kind, credential.ref]
+      )
+      if (consumed.length !== 1) throw refused("SpeechConsentRequired")
+    }
     if (!realtimeSpeechAdmits(try usedToday(tx, caller.userId, utcDayStart(now), false), windowLength)) {
       throw refused("AllowanceExhausted", "NoReason", realtimeSpeechResetsAt(now))
     }
-    try tx.query(
-      "INSERT INTO speech_consents (nonce, user_id, organization_id, credential_kind, credential_ref, expires_at, consumed_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7)",
-      [consentNonce, caller.userId, caller.organizationId, credential.kind, credential.ref, Math.min(now + consentLifetime, credential.expiresAt), now]
-    )
+    if (source.kind === "explicit") try recordConsent(tx, { caller, nonce: consentNonce, now, spent: true })
     const expiresAt = firstSessionDeadline(now, credential.expiresAt)
     return try stepRow(tx, sessionRows, sessionId, { type: "mint", tokenDigest: tokenDigest(token), expiresAt, credentialExpiresAt: credential.expiresAt, now, consentConsumed: true }, (session) => ({
       ...sessionColumns(now)(session),
@@ -506,6 +548,7 @@ effect function revoke(context: RouteContext) {
 }
 
 export const sessionSpeechRoutes: ReadonlyArray<Route> = [
+  { method: "POST", path: `${speechPath}/consent`, auth: "ServiceAccess", area: "SpeechRelayRoutes", rateClass: "StandardRequests", handler: acquireConsent },
   { method: "POST", path: `${speechPath}/session`, auth: "ServiceAccess", area: "SpeechRelayRoutes", rateClass: "StandardRequests", handler: mint },
   { method: "POST", path: `${speechPath}/session/:sessionId/revoke`, auth: "ServiceAccess", area: "SpeechRelayRoutes", rateClass: "StandardRequests", handler: revoke }
 ]
