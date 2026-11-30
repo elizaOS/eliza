@@ -231,11 +231,12 @@ public class AgentService extends Service {
   }
 
   static CompletableFuture<WalletImportRequest.Outcome> finishWalletImport(WalletExportRequest.Owner expected,
-      WalletImportRequest.Preview preview, boolean commit) {
-    if (preview.expiresAt() <= System.currentTimeMillis()) return CompletableFuture.completedFuture(null);
+      WalletImportRequest.Preview preview, WalletImportRequest.Action action) {
+    if (action != WalletImportRequest.Action.RECOVER && preview.expiresAt() <= System.currentTimeMillis())
+      return CompletableFuture.completedFuture(null);
     return walletRequest(expected, ChannelPolicy.WALLET_IMPORT_FINISH_PATH,
-      (key, id, expiry) -> WalletImportRequest.finish(expected, preview, commit, key, id, expiry),
-      response -> WalletImportRequest.readFinish(response, preview, commit));
+      (key, id, expiry) -> WalletImportRequest.finish(expected, preview, action, key, id, expiry),
+      response -> WalletImportRequest.readFinish(response, preview, action));
   }
 
   private interface WalletBody {

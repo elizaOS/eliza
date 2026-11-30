@@ -30,6 +30,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -334,7 +335,7 @@ public final class WalletKeyDialog {
       entry.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
       AgentService.previewWalletImport(owner, family, secret).whenComplete((checked, failed) -> main.post(() -> {
         if (!live() || !entitled() || !AgentService.verifiedWalletOwner(owner)) {
-          if (checked != null) AgentService.finishWalletImport(owner, checked, false);
+          if (checked != null) AgentService.finishWalletImport(owner, checked, WalletImportRequest.Action.CANCEL);
           close("cancelled");
           return;
         }
@@ -367,21 +368,25 @@ public final class WalletKeyDialog {
       review.setCanceledOnTouchOutside(false);
       review.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
       review.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
-      AgentService.finishWalletImport(owner, checked, true).whenComplete((outcome, failed) -> main.post(() -> {
-        if (!live()) return;
-        if (!entitled() || !AgentService.verifiedWalletOwner(owner) || failed != null || outcome == null) {
-          close("unavailable");
-          return;
-        }
-        saved = new ImportResult(outcome.kind(), family.wire, outcome.target().address());
-        preview = null;
-        close(saved.kind());
-      }));
+      AgentService.finishWalletImport(owner, checked, WalletImportRequest.Action.COMMIT)
+        .thenCompose(outcome -> outcome == null
+          ? AgentService.finishWalletImport(owner, checked, WalletImportRequest.Action.RECOVER)
+          : CompletableFuture.completedFuture(outcome))
+        .whenComplete((outcome, failed) -> main.post(() -> {
+          if (!live()) return;
+          if (!entitled() || !AgentService.verifiedWalletOwner(owner) || failed != null || outcome == null) {
+            close("unavailable");
+            return;
+          }
+          saved = new ImportResult(outcome.kind(), family.wire, outcome.target().address());
+          preview = null;
+          close(saved.kind());
+        }));
     }
 
     @Override void clearProtectedValues() {
       if (input != null) input.getText().clear();
-      if (preview != null) AgentService.finishWalletImport(owner, preview, false);
+      if (preview != null && !confirming) AgentService.finishWalletImport(owner, preview, WalletImportRequest.Action.CANCEL);
       preview = null;
     }
 

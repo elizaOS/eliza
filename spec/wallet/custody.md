@@ -126,3 +126,18 @@ pure val nativeImportPreviewLifetime = 30000
 pure def nativeImportPreviewMatches(saved: ImportIdentity, asked: ImportIdentity, expiresAt: int, now: int): bool =
   now < expiresAt and saved.previewId == asked.previewId and saved.family == asked.family and saved.address == asked.address and saved.keyDigest == asked.keyDigest
 ```
+
+### A native owner can recover an exact durable import result
+
+When Save's reply is lost, a fresh native proof lets the serving wallet
+return the public outcome it durably recorded for that exact preview,
+family, confirmed address and key digest. The new sealed key carries the
+evidence when a key was added. An already-held key stays unchanged and
+gets a separate completion record. With no matching durable evidence the
+outcome stays unknown. Recovery reads the result after a preview expires
+or a resident restart, and never writes a key or returns private material.
+
+```quint
+pure def nativeImportRecoveryAllowed(c: Custody, approved: bool, exactDurableEvidence: bool): bool =
+  approved and walletServes(c) and exactDurableEvidence
+```
