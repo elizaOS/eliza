@@ -1,4 +1,5 @@
 // spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"; spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/index.md, "Story: Use a cloud speech session"; spec/cloud/index.md, "A speech window bounds the audio and text sent to providers"
+// spec/cloud/services/speechRelay.md, "Every end of a socket is one error and a close code for its cause, except a stop the device asked for, and only funding carries a reason"
 import { Socket } from "effect/socket"
 import {
   acceptsAudio, helloDeadline, isSttFrame, listeningLinkEnd, listeningTurnAfter, maxDownlinkPcmBytes, relayAtUpgrade, relayChannels, relaySampleRate, relayStep,

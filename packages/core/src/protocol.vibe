@@ -1619,6 +1619,7 @@ export {
   normalizeEffectReceiptOrThrow as normalizeEffectReceipt,
   normalizeEffectReceiptsOrThrow as normalizeEffectReceipts,
   normalizeUserFacingEffectReceiptIdsOrThrow as normalizeUserFacingEffectReceiptIds,
+  parseIsoInstant,
   type PreviewEffectReceipt,
   type ReplayedNoopEffectReceipt,
   resolveAppliedUserFacingEffectReceiptsOrThrow as resolveAppliedUserFacingEffectReceipts,
