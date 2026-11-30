@@ -27,6 +27,7 @@ const STAGING_HYPERDRIVE_ID = "328267e25f574e6a8c210804769b39e7"
 const DEFAULT_SIGN_IN_SENDER = "sign-in@cloud-mail.eliza.app"
 const REMOTE_COMPATIBILITY_DATE = "2026-11-25"
 const LOCAL_COMPATIBILITY_DATE = "2026-10-15"
+const privateBootstrap = process.env.ELIZA_CLOUD_PRIVATE_BOOTSTRAP === "true"
 const productionDomains = ["api.eliza.app", "api-v4.eliza.app", "cloud.eliza.app"] as const
 
 interface WranglerConfig {
@@ -283,11 +284,12 @@ function buildWorkerEnv(
     const releaseSha = process.env.GITHUB_SHA
     if (!releaseSha || !/^[a-f0-9]{40}$/.test(releaseSha)) throw new Error("Managed releases require their immutable Git revision")
     env.ELIZA_CLOUD_RELEASE_SHA = releaseSha
-    for (const name of ["INFERENCE_CACHE_URL", "INFERENCE_CACHE_TOKEN", "CEREBRAS_API_KEY", "CARTESIA_API_KEY"]) {
+    for (const name of ["INFERENCE_CACHE_URL", "INFERENCE_CACHE_TOKEN", "CEREBRAS_API_KEY"]) {
       const value = process.env[name]?.trim()
       if (!value) throw new Error(`Managed Eliza Cloud requires ${name}`)
       env[name] = Redacted.make(value)
     }
+    if (!privateBootstrap && process.env.ELIZA_CLOUD_VERIFIED_SPEECH !== "true") throw new Error("Managed releases require the verified external Cartesia binding")
     if (target.kind === "production") {
       let bootstrap: Record<string, unknown> | undefined
       try {
@@ -408,7 +410,8 @@ export default Alchemy.Stack(
     const isManagedRelease = stageTarget.kind === "staging" || stageTarget.kind === "production"
     const resolved = resolveCloudWorkerConfig(stageTarget, wranglerConfig)
     const canonicalOrigin = resolved.publicApiOrigin
-    const customDomain = stageTarget.kind === "production" ? "api-v4.eliza.app" : undefined
+    if (privateBootstrap && stageTarget.kind !== "production") throw new Error("Private bootstrap belongs to isolated production only")
+    const customDomain = stageTarget.kind === "production" && !privateBootstrap ? "api-v4.eliza.app" : undefined
     const prodHyperdriveIdOverride = process.env.ELIZA_CLOUD_PROD_HYPERDRIVE_ID?.trim()
     const productionIds = prodHyperdriveIdOverride && prodHyperdriveIdOverride !== PRODUCTION_HYPERDRIVE_ID
       ? [PRODUCTION_HYPERDRIVE_ID, prodHyperdriveIdOverride]
@@ -447,7 +450,7 @@ export default Alchemy.Stack(
       },
       workersDev: !isManagedRelease,
       ...(customDomain ? { domain: customDomain } : {}),
-      ...(isManagedRelease ? { crons: ["* * * * *"] } : {}),
+      ...(isManagedRelease && !privateBootstrap ? { crons: ["* * * * *"] } : {}),
       env: buildWorkerEnv(stageTarget, resolved, wranglerConfig),
     }).pipe(Alchemy.AdoptPolicy.adopt(stageTarget.kind === "staging"))
 
@@ -461,7 +464,7 @@ export default Alchemy.Stack(
       workerUrl: worker.url,
       versionId: worker.versionId,
       assetHash: pagesAssets.hash,
-      skip: process.env.ELIZA_CLOUD_SKIP_VERIFY === "1",
+      skip: privateBootstrap || process.env.ELIZA_CLOUD_SKIP_VERIFY === "1",
     })
 
     return {

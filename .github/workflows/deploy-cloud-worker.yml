@@ -13,6 +13,11 @@ on:
         options:
           - staging
           - production
+      private_bootstrap:
+        description: Create the isolated production Worker without traffic before its first speech binding
+        required: false
+        default: false
+        type: boolean
       dry_run:
         description: Run Alchemy plan without applying
         required: false
@@ -29,7 +34,7 @@ permissions:
   deployments: write
 
 concurrency:
-  group: deploy-cloud-worker-${{ github.event_name == 'workflow_dispatch' && inputs.stage || github.ref_name }}
+  group: eliza-cloud-v4-release-${{ github.event_name == 'workflow_dispatch' && inputs.stage || (github.ref_name == 'staging' && 'staging' || 'production') }}
   cancel-in-progress: false
 
 env:
@@ -43,6 +48,7 @@ jobs:
     environment: eliza-cloud-v4-${{ github.event_name == 'workflow_dispatch' && inputs.stage || (github.ref_name == 'staging' && 'staging' || 'production') }}
     env:
       CLOUD_ENVIRONMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.stage || (github.ref_name == 'staging' && 'staging' || 'production') }}
+      ELIZA_CLOUD_PRIVATE_BOOTSTRAP: ${{ github.event_name == 'workflow_dispatch' && inputs.private_bootstrap || false }}
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
       TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
       TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && 'local:rw,remote:r' || 'local:rw' }}
@@ -51,7 +57,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify staging promoted the exact source tree
-        if: github.event_name == 'push' && github.ref_name == 'main'
+        if: env.CLOUD_ENVIRONMENT == 'production' && env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -171,6 +177,62 @@ jobs:
           if (staging) await Promise.all([verifyHost("eliza.app", "api-staging.eliza.app"), verifyHost("elizacloud.ai", "api-staging.elizacloud.ai")])
           else await verifyHost("eliza.app", "api-v4.eliza.app")
           JS
+      - name: Verify the private bootstrap or existing protected speech qualification
+        id: speech
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DATABASE_IDENTITY: ${{ vars.ELIZA_CLOUD_V4_DATABASE_IDENTITY }}
+        run: |
+          if [[ "$ELIZA_CLOUD_PRIVATE_BOOTSTRAP" != true ]]; then
+            name="eliza-cloud-v4-$CLOUD_ENVIRONMENT-speech-binding"
+            run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f name="$name" -F per_page=100 --jq 'first(.artifacts[] | select(.expired == false) | .workflow_run.id)')
+            [[ $run =~ ^[0-9]+$ ]]
+            expected_branch=$([[ "$CLOUD_ENVIRONMENT" == staging ]] && echo staging-v3 || echo main-v3)
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg branch "$expected_branch" --arg repo "$GITHUB_REPOSITORY" '
+              .path == ".github/workflows/cloud-cf-deploy.yml" and .head_repository.full_name == $repo and .head_branch == $branch and .event == "workflow_dispatch" and .conclusion == "success"
+            ' >/dev/null
+            gh run download "$run" -n "$name" -D "$RUNNER_TEMP/v4-speech-binding"
+            jq -e --arg run "$run" --arg stage "$CLOUD_ENVIRONMENT" --arg digest "$DATABASE_IDENTITY" '
+              .run == $run and .stage == $stage and .digest == $digest and .audioBytes > 44
+            ' "$RUNNER_TEMP/v4-speech-binding/speech-binding.json" >/dev/null
+          fi
+          node --input-type=module <<'JS'
+          import { appendFile, readFile } from "node:fs/promises"
+          const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token, CLOUD_ENVIRONMENT: stage, ELIZA_CLOUD_PRIVATE_BOOTSTRAP: bootstrap } = process.env
+          const staging = stage === "staging"
+          const worker = staging ? "eliza-cloud-api-staging" : "eliza-cloud-v4-api-prod"
+          async function cf(path, allowMissing = false) {
+            const r = await fetch("https://api.cloudflare.com/client/v4/" + path, { headers: { authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(15000) })
+            const data = await r.json()
+            if (allowMissing && r.status === 404 && data.errors?.some(e => e.code === 10007)) return null
+            if (!r.ok || !data.success) throw new Error("Cloudflare target inventory failed (" + r.status + ")")
+            return data.result
+          }
+          const base = `accounts/${account}/workers/scripts/${worker}/`
+          if (bootstrap === "true") {
+            if (staging) throw new Error("Only the new isolated production Worker may bootstrap")
+            const existing = await cf(base + "settings", true)
+            if (existing) throw new Error("The isolated Worker already exists; use normal qualification")
+            const domains = await cf(`accounts/${account}/workers/domains?service=${worker}`)
+            if (domains.length !== 0) throw new Error("Private bootstrap cannot have any existing domain")
+            for (const name of ["eliza.app", "elizacloud.ai"]) {
+              const zones = await cf(`zones?name=${name}&account.id=${account}`)
+              if (zones.length !== 1 || zones[0].name !== name || zones[0].account.id !== account) throw new Error("Wrong Eliza bootstrap zone")
+              const routes = await cf(`zones/${zones[0].id}/workers/routes`)
+              if (routes.some(route => route.script === worker)) throw new Error("Private bootstrap cannot have any existing route")
+            }
+          } else {
+            const evidence = JSON.parse(await readFile(process.env.RUNNER_TEMP + "/v4-speech-binding/speech-binding.json", "utf8"))
+            const deployments = (await cf(base + "deployments")).deployments.sort((a,b) => b.created_on.localeCompare(a.created_on))
+            const active = deployments[0]?.versions
+            if (evidence.worker !== worker || active?.length !== 1 || active[0].percentage !== 100 || evidence.version !== active[0].version_id) throw new Error("Requalify the current v4 Worker speech binding")
+            const { resources } = await cf(base + "versions/" + evidence.version)
+            if (!resources.bindings.some(b => b.name === "CARTESIA_API_KEY" && b.type === "secret_text")) throw new Error("Missing qualified Cartesia binding")
+            await appendFile(process.env.GITHUB_OUTPUT, "verified=true\n")
+          }
+          JS
       - name: Build the deployable Worker with its verified environment profile
         env:
           ELIZA_CLOUD_V4_PROFILE: ${{ vars.ELIZA_CLOUD_V4_PROFILE }}
@@ -195,7 +257,7 @@ jobs:
           INFERENCE_CACHE_URL: ${{ secrets.INFERENCE_CACHE_URL }}
           INFERENCE_CACHE_TOKEN: ${{ secrets.INFERENCE_CACHE_TOKEN }}
           CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
-          CARTESIA_API_KEY: ${{ secrets.CARTESIA_API_KEY }}
+          ELIZA_CLOUD_VERIFIED_SPEECH: ${{ steps.speech.outputs.verified }}
           ELIZA_CLOUD_HYPERDRIVE_ID: ${{ vars.ELIZA_CLOUD_HYPERDRIVE_ID || '' }}
           ELIZA_CLOUD_HYPERDRIVE_NAME: ${{ vars.ELIZA_CLOUD_HYPERDRIVE_NAME || '' }}
           ELIZA_CLOUD_PROD_HYPERDRIVE_ID: ${{ vars.ELIZA_CLOUD_PROD_HYPERDRIVE_ID || '' }}
@@ -240,10 +302,18 @@ jobs:
             throw new Error("The live version does not match the release commit")
           }
           const names = new Set(uploaded.resources.bindings.filter(b => b.type === "secret_text").map(b => b.name))
-          for (const required of ["CARTESIA_API_KEY", "CEREBRAS_API_KEY", "INFERENCE_CACHE_URL", "INFERENCE_CACHE_TOKEN", "CLOUD_SEALING_KEY", "CLOUD_DIGEST_KEY", "CLOUD_ENTITLEMENT_PRIVATE_KEY"]) {
+          const bootstrap = process.env.ELIZA_CLOUD_PRIVATE_BOOTSTRAP === "true"
+          for (const required of [...(bootstrap ? [] : ["CARTESIA_API_KEY"]), "CEREBRAS_API_KEY", "INFERENCE_CACHE_URL", "INFERENCE_CACHE_TOKEN", "CLOUD_SEALING_KEY", "CLOUD_DIGEST_KEY", "CLOUD_ENTITLEMENT_PRIVATE_KEY"]) {
             if (!names.has(required)) throw new Error(`Missing protected binding ${required}`)
           }
-          for (const origin of origins) {
+          if (bootstrap) {
+            const subdomain = await read("subdomain")
+            if (subdomain.enabled !== false || subdomain.previews_enabled !== false) throw new Error("The bootstrap script has a public workers.dev route")
+            const domain = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/domains?service=${worker}`, { headers: { authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(15000) })
+            const inventory = await domain.json()
+            if (!domain.ok || !inventory.success || !Array.isArray(inventory.result) || inventory.result.length !== 0) throw new Error("Private v4 bootstrap unexpectedly exposes a custom domain")
+          }
+          for (const origin of bootstrap ? [] : origins) {
             const result = await fetch(origin + "/api/v1/auth/methods", { redirect: "error", signal: AbortSignal.timeout(15000) })
             if (!result.ok || typeof (await result.json()).email !== "boolean") throw new Error(`v4 sign-in unavailable on ${origin}`)
           }
@@ -253,7 +323,7 @@ jobs:
               if (!legacy.ok || !/^[a-f0-9]{40}$/.test((await legacy.json()).commit ?? "")) throw new Error(`Legacy API unavailable on ${origin}`)
             }
           }
-          await writeFile(process.env.RUNNER_TEMP + "/v4-deployment.json", JSON.stringify({ stage, worker, origins, version, sha: process.env.GITHUB_SHA }))
+          await writeFile(process.env.RUNNER_TEMP + "/v4-deployment.json", JSON.stringify({ stage, worker, origins: bootstrap ? [] : origins, version, privateBootstrap: bootstrap, sha: process.env.GITHUB_SHA }))
           JS
       - name: Retain the immutable v4 release record
         if: steps.alchemy.outputs.deployed == 'true'
