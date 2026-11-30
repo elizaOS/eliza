@@ -31,8 +31,9 @@ staging only: never of a boot, a signature or a device qualification.
 
 The reviewed privileged permissions are `android.permission.READ_PRIVILEGED_PHONE_STATE`
 and `android.permission.INSTALL_SELF_UPDATES`. A descriptor can name these permissions
-only in its privileged list. An absent list is empty and the shell refuses an explicit
-empty list.
+only in its privileged list, and neither list names a permission twice. Companions
+have distinct module and package names, none of them the launcher's, and each pins
+a valid digest. An absent list is empty and the shell refuses an explicit empty list.
 
 ```quint
 import apk.* from "./apk"
@@ -58,10 +59,12 @@ pure def descriptorValid(d: LauncherDescriptor): bool =
 
 ### The launcher is the descriptor's APK, home launcher and only signer, and declares every permission the descriptor names
 
-Every APK is a release build unless the call is a development staging. A
+Every APK is a release build, or a debuggable build when the call is a
+development staging; an APK whose build type cannot be read is never staged. A
 descriptor self-selected from the APK's own signer is taken only in
 development. Each companion is supplied exactly once, matches its digest
-and package, is not a home launcher and has the launcher's signer.
+and package, is not a home launcher and has the launcher's signer, and no
+APK is supplied for a companion the descriptor does not name.
 
 ```quint
 type NativeEntryCheck = EntryValid | EntryCompressed | EntryNotFlat | EntryNotElfForAbi | EntryCrcMismatch
@@ -87,10 +90,10 @@ A call that stages natives names the ABI and the install rules: `make`, or
 the `soong-app-native` rules that a Soong-only target needs and that need
 the reviewed `soong-app-native` patch admitted in the checkout
 ([source lock](./sourceLock.md)). `SoongDeferred` publishes `make` rules
-and converts them after product composition. Every native entry for the
-ABI is stored, a flat `lib*.so` name, a little-endian ELF64 for the ABI and
-CRC-checked; the APK carries `libeliza_node.so` for that ABI whenever it
-carries it at all.
+and converts them after product composition, so it too needs the patch. The
+APK has at least one native entry for the ABI, and every one is stored, a
+flat `lib*.so` name, a little-endian ELF64 for the ABI and CRC-checked; the
+APK carries `libeliza_node.so` for that ABI whenever it carries it at all.
 
 ```quint
 type NativeInstall = MakeRules | SoongRules | SoongDeferred
@@ -116,6 +119,14 @@ pure def requestAdmission(nativeRequest: NativeRequest, a: ApkObservation, targe
 ```
 
 ### A call is admitted only when every check above holds, and a refusal names the first that failed
+
+The checks run in this order: the descriptor, a self-selected descriptor
+outside development, the launcher's digest, its package and home activity,
+its build, its signer, the permissions it declares, the companions, and
+last the natives. The native checks run in this order too: no native entry
+for the ABI, the Node runtime missing for the ABI, an invalid entry, `make`
+rules on a Soong-only target, and last the patch not admitted. A call that
+stages no natives is refused only when the APK carries the Node runtime.
 
 ```quint
 type CallMode = StageOverlay | AdmissionOnly
@@ -173,11 +184,12 @@ pure def lawSoongOnlyTargetNeverUsesMakeRules(call: StagingCall): bool = (stagin
 
 The launcher and its companions go to the descriptor's partition. First-boot
 grants are written `fixed="false"`, so the owner can revoke them; companions
-get no grant and no allow-list. A privileged launcher gets
+get no grant and no allow-list. No first-boot grant is a reviewed privileged
+permission: those reach the launcher only through its allow-list. A privileged launcher gets
 `eliza_agent_socket.te` (`allow priv_app_all privapp_data_file:sock_file
 { create unlink getattr setattr write rename };`), because the agent service
-always talks over a filesystem socket. Native libraries keep their APK bytes
-and take their file mode from the [runtime payload](../build/runtimePayload.md):
+always talks over a filesystem socket. Native libraries go to the launcher's own app
+directory, keep their APK bytes and take their file mode from the [runtime payload](../build/runtimePayload.md):
 only the Node runtime is executable.
 
 ```quint
@@ -210,8 +222,10 @@ admission, and publishes it by `P::rename`; while rendered and waiting to
 publish, its private copy is complete and its publication receipt is still
 pending. An existing output makes the
 rename fail and stays untouched. A failed write (`WriteFailed`) or rename
-(`OutputNotPublished`) ends the call like a refusal. Cleanup removes the private directory
-whatever happened, and the caller's answer is the publication receipt.
+(`OutputNotPublished`) ends the call like a refusal. Once the call has tried to
+write, cleanup tries to remove the private directory whether or not the write or the
+rename succeeded, and the caller's answer is the publication receipt. A call
+refused at admission writes no overlay.
 `AdmissionOnly` stops at `Admitted` and writes nothing.
 
 ```quint
@@ -259,9 +273,10 @@ pure def sometimesRefusedAtAdmission(s: LauncherStaging): bool = refusedAtAdmiss
 ### A deferred Soong conversion runs once, only on a published overlay, and only over its unchanged admitted bytes
 
 `finalizeNative(output)` replaces the published `make` rules with the
-`soong-app-native` rules after product composition, when the launcher APK
-and every staged library still hash to the admitted digests (`intact`);
-otherwise it refuses and the output must not be built.
+`soong-app-native` rules after product composition, when the launcher APK,
+its companions and every staged library still hash to the admitted digests
+and the rendered files are unchanged (`intact`); otherwise it refuses and
+the output must not be built.
 
 ```quint
 pure def canFinalizeNative(s: LauncherStaging): bool = s.phase == Published and s.conversion == ConversionPending
@@ -275,8 +290,11 @@ pure def sometimesTamperedOverlayNotConverted(s: LauncherStaging): bool = s.conv
 
 ### The staging evidence names the staged APK and mode and nothing beyond staging
 
-The caller records it beside the overlay (`launcher.json`). It has no boot,
-signing or qualification variant: those are other specs' evidence.
+A published overlay's evidence names its APK digest, staging mode and Soong
+conversion, and the shell records it beside the overlay (`launcher.json`). An
+admission-only call that was admitted is evidence that the call was checked;
+every other call that was not published is evidence that nothing was staged. It has no boot, signing or qualification variant: those are
+other specs' evidence.
 
 ```quint
 type StagingEvidence = OverlayStaged({ apkSha256: Digest, stagingMode: StagingMode, conversion: SoongConversion }) | AdmissionChecked | NothingStaged
@@ -288,7 +306,10 @@ pure def evidenceOf(s: LauncherStaging): StagingEvidence =
 
 ### A call settles as published, refused or admission-checked, with its private copy cleaned up
 
-Admission, rendering, publication and cleanup are the call's own steps.
+Admission, rendering, publication and cleanup are the call's own steps. A call
+settles once it is admitted for an admission-only check, or once it is
+published, refused, or its write or rename failed, with nothing written or its
+cleanup done.
 
 ```quint
 pure val fair_admit = "weak"

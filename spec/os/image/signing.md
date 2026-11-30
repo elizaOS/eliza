@@ -236,8 +236,8 @@ pure def lawAdmittedDescriptorPinsAReleaseLock(r: ReleaseDescriptor): bool =
 
 ### A channel signs only for its product and device, under a pinned OTA certificate and the descriptor's AVB key, with downgrades refused
 
-The channel record also pins the stock factory image the device recovers
-to. Its drills and its known-good release are weighed only for
+The channel must be named, and its record also pins the stock factory image
+the device recovers to. Its drills and its known-good release are weighed only for
 distribution, below.
 
 ```quint

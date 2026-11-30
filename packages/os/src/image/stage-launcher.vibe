@@ -594,7 +594,7 @@ function refusalMessage(reason: StagingRefusal): string {
     case "SelfSelectedOutsideDevelopment": return "a descriptor taken from the APK's own signer is for development staging only"
     case "LauncherDigestMismatch": return "the APK is not the one the descriptor pins"
     case "NotTheLauncherPackage": return "the APK is not the descriptor's package with one exported, enabled MAIN/HOME/DEFAULT activity"
-    case "BuildNotAllowed": return "a debuggable or unreadable build is staged only in development"
+    case "BuildNotAllowed": return "a debuggable build is staged only in development, and an unreadable build never"
     case "SignerNotTheDescriptors": return "the APK does not have exactly the descriptor's signer"
     case "PermissionUndeclared": return "the APK does not declare every permission the descriptor grants"
     case "CompanionRefused": return "a companion is missing, supplied twice, not pinned, a home launcher, a disallowed build or another signer's"

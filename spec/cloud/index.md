@@ -37,12 +37,13 @@ and `services/models` specify it (`packages/cloud-worker/src/services/chat.vibe`
 
 ### A request needs an active account and sufficient funding for its quote
 
-The deployment checks funding against the quote before contacting a provider.
-A standalone deployment reserves the funds in its ledger. A cache-backed
-deployment reads account standing and its funding lane from the cached grant.
-It reserves the quote against the organization's active funding lease and
-records the [shared dispatch receipt](./shared/metering.md) before making the
-call. Its ledger reconciles actual usage asynchronously. A paid period supplies its remaining
+Only a signed-in caller is served, and the deployment checks funding against
+the quote before contacting a provider. A standalone deployment reserves a
+hold covering the quote in its ledger and marks it dispatched before making
+the call. A cache-backed deployment reads account standing and its funding
+lane from the cached grant. It reserves a hold covering the quote against the
+organization's active funding lease and records the
+[shared dispatch receipt](./shared/metering.md) before making the call. Its ledger reconciles actual usage asynchronously. A paid period supplies its remaining
 [allowance](./billing/allowance.md) first. Other readable plans use the
 account's [funded credits](./billing/funds.md). An active complimentary
 grant can sponsor inference through the same hold with the deployment as
@@ -69,14 +70,18 @@ working. Frames remain whole across upstream chunks, including split UTF-8
 characters. The cloud bounds frame and response size. A finished answer ends
 with one `[DONE]`, preceded by one reported usage chunk if the caller asked
 for it. A definite provider rejection before the stream starts is an HTTP
-refusal. A truncated or unreadable stream sends one error frame and then
-`[DONE]`.
-The original hold settles once at the billed cost when usable counts were
-reported, including after a stream failure. It settles at the quote when no
-usable report arrived. A caller disconnect releases the provider connection
-and charges the greater of quoted and reported input tokens, plus the
+refusal and is charged nothing. A truncated or unreadable stream sends one
+error frame and then `[DONE]`.
+A call that was never dispatched releases its hold uncharged. Once
+dispatched, the original hold settles once: at the billed cost when usable
+counts were reported, including after a stream failure, and at the quote when
+no usable report arrived. A caller disconnect releases the provider connection
+and is billed the greater of quoted and reported input tokens, plus the
 output tokens estimated from delivered text. Between dispatch and the
-provider's response headers, a disconnect charges only quoted input.
+provider's response headers, a disconnect is billed only quoted input. A
+billed cost beyond the hold is collected only from credits no other call
+holds, and the rest is left uncollected. For sponsored inference the
+deployment pays the billed cost in full.
 
 The [chat completion rules](./services/inference.md) define the framing,
 chunking and charge decisions. The [shared metering rules](./shared/metering.md)

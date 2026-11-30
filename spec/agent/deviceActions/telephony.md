@@ -92,10 +92,10 @@ of the words first, where it occurs as whole words and preferably last, never
 by a cut that would take away the proposed recipient; when the model reworded
 the text, no number inside it can be the recipient. When the owner's number
 reached the model only as a contact reference, digits the model wrote for it
-are invented: the model is told which reference to copy. When the owner wrote
-the proposed number's digits but not as one number ("415-555 0100 0199",
-"415/555/0100"), or wrote a run of digits longer than a dial form holds,
-the owner is asked to type it again with digits only.
+are invented: the model is told which reference to copy. Otherwise, when the
+owner wrote the proposed number's digits but not as one number ("415-555 0100
+0199", "415/555/0100"), or inside a run of digits longer than a dial form
+holds, the owner is asked to type it again with digits only.
 
 ```quint
 type NumberMatch = NoOwnerNumber | WrittenOwnerNumber | SpokenOwnerNumber | SeveralOwnerNumbers
