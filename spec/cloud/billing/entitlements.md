@@ -304,23 +304,25 @@ The shell renders it as `schemaVersion: 3` (`spec/cloud` plan, section
 subscription with its cancel `control` (`Sub::controlOf`), the grant, the
 allowance period and `funding {inference, speech, maps}`. The funding
 fields show the regular lane. The optional `sponsoredInference: true`
-field marks that the inference lane is sponsored. The allowance shows the
-latest period of the organization and how much the regular lane can spend.
+field marks either organization or personal inference sponsorship. The verified
+owner of an active personal grant also receives `complimentaryCompute` with
+zero price and no expiry. The allowance shows the organization's latest
+period and how much the regular lane can spend.
 
 ```quint
 type AllowanceView = NoAllowanceView | AllowanceShown({ phase: A::PeriodPhase, granted: Micros, available: Micros, startsAt: Millis, resetsAt: Millis })
-type Snapshot = { observedAt: Millis, account: Acc::AccountStatus, balance: Micros, policy: Policy, lane: M::FundingLane, allowance: AllowanceView, control: Sub::CancelControl }
-type BillingRead = BillingUnreadable | BillingReadable({ account: Acc::AccountStatus, funds: F::Funds, subscription: Sub::Subscription, grants: List[HeldGrant], period: A::Period })
+type Snapshot = { observedAt: Millis, account: Acc::AccountStatus, complimentaryCompute: bool, balance: Micros, policy: Policy, lane: M::FundingLane, allowance: AllowanceView, control: Sub::CancelControl }
+type BillingRead = BillingUnreadable | BillingReadable({ account: Acc::AccountStatus, complimentaryCompute: bool, funds: F::Funds, subscription: Sub::Subscription, grants: List[HeldGrant], period: A::Period })
 type SnapshotAnswer = SnapshotRefused({ refusal: Refusal }) | SnapshotOf({ snapshot: Snapshot })
 pure def allowanceViewOf(lane: M::FundingLane, period: A::Period, now: Millis): AllowanceView =
   if (period.phase == A::PeriodUnopened) NoAllowanceView
   else AllowanceShown({ phase: period.phase, granted: period.granted + period.adjustment, available: meteredAllowance(lane, period, now), startsAt: period.startsAt, resetsAt: period.endsAt })
-pure def snapshotFrom(account: Acc::AccountStatus, funds: F::Funds, subscription: Sub::Subscription, grants: List[HeldGrant], period: A::Period, now: Millis): Snapshot = {
+pure def snapshotFrom(account: Acc::AccountStatus, complimentaryCompute: bool, funds: F::Funds, subscription: Sub::Subscription, grants: List[HeldGrant], period: A::Period, now: Millis): Snapshot = {
   val p = policyFrom(subscription, grants, now)
-  { observedAt: now, account: account, balance: F::availableCredits(funds), policy: p, lane: laneOf(p), allowance: allowanceViewOf(laneOf(p), period, now), control: Sub::controlOf(subscription) }
+  { observedAt: now, account: account, complimentaryCompute: account == Acc::Active and complimentaryCompute, balance: F::availableCredits(funds), policy: p, lane: laneOf(p), allowance: allowanceViewOf(laneOf(p), period, now), control: Sub::controlOf(subscription) }
 }
 pure def billingSnapshot(billing: BillingRead, now: Millis): SnapshotAnswer = match billing {
-  | BillingReadable(r) => SnapshotOf({ snapshot: snapshotFrom(r.account, r.funds, r.subscription, r.grants, r.period, now) })
+  | BillingReadable(r) => SnapshotOf({ snapshot: snapshotFrom(r.account, r.complimentaryCompute, r.funds, r.subscription, r.grants, r.period, now) })
   | BillingUnreadable => SnapshotRefused({ refusal: policyRefusal })
 }
 ```
@@ -330,16 +332,24 @@ pure def billingSnapshot(billing: BillingRead, now: Millis): SnapshotAnswer = ma
 The device decides from the snapshot whether the account needs attention
 (`spec/cloud/client.md`): usable when the account is Active and its
 inference lane funds a 1 µUSD quote. Sponsorship can fund this call while
-both account balances are empty.
+both account balances are empty. A personal grant applies to its viewer. An
+organization inference sponsorship applies independently. Both leave the
+ordinary plan, allowance and Maps funding intact.
 
 ```quint
 pure def allowanceAvailable(v: AllowanceView): Micros = match v { | AllowanceShown(x) => x.available | NoAllowanceView => 0 }
 pure def accountUsable(s: Snapshot): bool =
-  s.account == Acc::Active and M::fundable(inferenceLaneOf(s.policy), 1, allowanceAvailable(s.allowance), s.balance)
+  s.account == Acc::Active and M::fundable(accountServiceLane(s.policy, MeteredInference, s.complimentaryCompute), 1, allowanceAvailable(s.allowance), s.balance)
 pure val fundsValues: Set[F::Funds] = Set({ creditBalance: 0, creditHeld: 0, collected: 0 }).union(Set({ creditBalance: 5, creditHeld: 0, collected: 0 })).union(Set({ creditBalance: 5, creditHeld: 5, collected: 0 }))
-pure def lawUsableExactlyWhenACallIsFunded(funds: F::Funds, subscription: Sub::Subscription, grants: List[HeldGrant], period: A::Period, now: Millis): bool = {
-  val s = snapshotFrom(Acc::Active, funds, subscription, grants, period, now)
+pure def lawPersonalApprovalOnlyChangesTheViewersGrant(account: Acc::AccountStatus, funds: F::Funds, subscription: Sub::Subscription, grants: List[HeldGrant], period: A::Period, now: Millis): bool = {
+  val ordinary = snapshotFrom(account, false, funds, subscription, grants, period, now)
+  snapshotFrom(account, true, funds, subscription, grants, period, now) == { ...ordinary, complimentaryCompute: account == Acc::Active }
+}
+pure def lawUsableExactlyWhenACallIsFunded(account: Acc::AccountStatus, complimentaryCompute: bool, funds: F::Funds, subscription: Sub::Subscription, grants: List[HeldGrant], period: A::Period, now: Millis): bool = {
+  val s = snapshotFrom(account, complimentaryCompute, funds, subscription, grants, period, now)
+  val policy = effectivePolicy(PolicyReadable({ subscription: subscription, grants: grants }), now)
+  val funded = M::fundable(fundingLane(policy), 1, allowanceAvailable(s.allowance), s.balance)
   (F::alwaysNeverOverdrawn(funds) and A::alwaysEveryMicroAccounted(period)) implies
-    (accountUsable(s) iff M::fundable(fundingLane(effectivePolicy(PolicyReadable({ subscription: subscription, grants: grants }), now)), 1, allowanceAvailable(s.allowance), s.balance))
+    (accountUsable(s) iff (account == Acc::Active and (complimentaryCompute or funded)))
 }
 ```
