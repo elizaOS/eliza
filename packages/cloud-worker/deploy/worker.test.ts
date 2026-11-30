@@ -307,12 +307,13 @@ test('accepts installed and direct speech consent offline and starts providers o
       }
       const installed = await installedConsent()
       const expired = await open(installed)
-      const cutoff = await speech.observeNextCutoff(expired.sessionId)
+      let cutoff: Awaited<ReturnType<typeof speech.observeNextCutoff>> | undefined
       try {
         const replay = await send("session", installed)
         const missing = await send("session", {})
         expect([replay.status, missing.status]).toEqual([403, 403])
         await Promise.all([replay.text(), missing.text()])
+        cutoff = await speech.observeNextCutoff(expired.sessionId)
         expired.relay.send({ t: "hello", token: expired.token, errorReasons: true, extend: true })
         const frames = await Promise.race([expired.relay.until((frame) => frame.kind === "close" || (frame.kind === "text" && frame.frame.t === "ready")),
           once(signal, "abort").then(() => { throw new Error("Timed out waiting for the expired speech relay") })])
@@ -324,7 +325,7 @@ test('accepts installed and direct speech consent offline and starts providers o
           .toEqual([{ kind: "known", actual: 0 }, { kind: "known", actual: 0 }])
       } finally {
         expired.relay.close()
-        await cutoff.restore()
+        await cutoff?.restore()
       }
       const readEnd = (session: Awaited<ReturnType<typeof open>>) => Promise.race([
         session.relay.until((frame) => frame.kind === "close"),
