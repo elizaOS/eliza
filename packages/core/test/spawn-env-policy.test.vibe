@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { isBlockedSpawnEnvKey, sanitizeSpawnEnv } from "../src/security/spawn-env-policy.vibe"
 
-it.effect('sanitizeSpawnEnv strips POSIX shell startup, Perl debugger, macOS dyld, Git/SSH hook, and CA bundle hijack keys while keeping ordinary keys unchanged (spec/core/security.md, "A spawned process never inherits a blocked environment key")', effect () => {
+it.effect('sanitizeSpawnEnv strips POSIX shell startup, Perl debugger, macOS dyld, Git/SSH hook, and CA bundle settings while keeping ordinary keys unchanged (spec/core/security.md, "A spawned process never inherits a blocked environment key")', effect () => {
   const blocked = [
     "ENV",
     "env",
@@ -37,7 +37,7 @@ it.effect('sanitizeSpawnEnv strips POSIX shell startup, Perl debugger, macOS dyl
 
   const input: Record<string, string | undefined> = { ...ordinary }
   for (const key of blocked) {
-    input[key] = "/tmp/attacker"
+    input[key] = "review-fixture"
   }
 
   const sanitized = sanitizeSpawnEnv(input)
