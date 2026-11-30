@@ -4367,15 +4367,17 @@ it.live("Retain recent diagnostics and redact secrets in log listeners (spec/cor
   }
   addLogListener(listener)
   const log = createLogger({ level: "info", namespace: "j12" })
+  const buildLabels = "Indexed xoxb-build-fixture123_notes and xapp-build-fixture123_notes"
   log.info("first")
   log.warn({ apiKey: "sk-j12-in-process-0123456789" }, "second")
   log.warn("Could not use Bearer sample/token~endingToken==.")
+  log.info(buildLabels)
   removeLogListener(listener)
   log.info("third")
-  const recent = recentLogs().split("\n").slice(-4).map((line) => line.replace(time, "<time>"))
+  const recent = recentLogs().split("\n").slice(-5).map((line) => line.replace(time, "<time>"))
   try Effect.try(() => assert.deepStrictEqual({ heard, recent }, {
-    heard: [[30, "#j12  first"], [40, "#j12  second (apiKey=[REDACTED])"], [40, "#j12  Could not use Bearer sample…en==."]],
-    recent: ["<time> info #j12  first", "<time> warn #j12  second (apiKey=[REDACTED])", "<time> warn #j12  Could not use Bearer sample…en==.", "<time> info #j12  third"],
+    heard: [[30, "#j12  first"], [40, "#j12  second (apiKey=[REDACTED])"], [40, "#j12  Could not use Bearer sample…en==."], [30, `#j12  ${buildLabels}`]],
+    recent: ["<time> info #j12  first", "<time> warn #j12  second (apiKey=[REDACTED])", "<time> warn #j12  Could not use Bearer sample…en==.", `<time> info #j12  ${buildLabels}`, "<time> info #j12  third"],
   }))
 }, 30_000)
 
