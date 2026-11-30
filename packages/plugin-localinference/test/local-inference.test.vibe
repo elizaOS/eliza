@@ -400,3 +400,22 @@ it.effect(`Hear each reply on its admitted route, on this phone when the network
     assert.strictEqual(try speakOnRoute(speaks), "DirectRoute")
   }
 })
+
+it.effect(`A reopened model whose file bytes no longer match the published digest stays absent (spec/localInference/models.md, "A download is installed only when every file matches its published digest")`, effect () => {
+  const published = hub()
+  const { engine } = fakeEngine()
+  provide NodeServices.layer, Layer.succeed(HttpClient.HttpClient, published.client), InferenceEngine = engine {
+    const { fs, path, state, modelsDirectory } = try modelState("local-inference-reopen-digest-")
+    published.serve("https://hub.test/bge-small-en-v1.5-f16.gguf", embeddingWeights)
+    const models = try openLocalModels(state, testCatalog)
+    try models.download("model2")
+    try settled(models, "model2")
+    assert.strictEqual(modelOf(try models.state(), "model2").install, "Installed")
+    try models.close()
+    try fs.writeFileString(path.join(modelsDirectory, "bge-small-en-v1.5-f16.gguf"), "local embedding weighZZ")
+    const reopened = try openLocalModels(state, testCatalog)
+    assert.strictEqual(modelOf(try reopened.state(), "model2").install, "NotInstalled")
+    assert.deepStrictEqual((try reopened.view()).models[1], { name: "bge-small-en-v1.5", role: "embedding", install: "absent", evalsPassed: false, active: false, slots: [] })
+    try reopened.close()
+  }
+})
