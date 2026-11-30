@@ -150,8 +150,37 @@ function conversationIdOf(message: Memory): string | undefined {
   return message.roomId !== undefined && message.roomId !== null ? String(message.roomId) : undefined
 }
 
-function globToRegExp(pattern: string): RegExp {
-  let regex = "^"
+function findMatchingBrace(pattern: string, openIndex: number): number {
+  let depth = 0
+  for (let i = openIndex; i < pattern.length; i += 1) {
+    if (pattern[i] === "{") depth += 1
+    else if (pattern[i] === "}") {
+      depth -= 1
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+function splitBraceAlternatives(inner: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]
+    if (ch === "{") depth += 1
+    else if (ch === "}") depth = Math.max(0, depth - 1)
+    else if (ch === "," && depth === 0) {
+      parts.push(inner.slice(start, i))
+      start = i + 1
+    }
+  }
+  parts.push(inner.slice(start))
+  return parts
+}
+
+function globFragmentToRegExp(pattern: string, depth = 0): string {
+  let regex = ""
   let i = 0
   while (i < pattern.length) {
     const ch = pattern[i]
@@ -171,17 +200,17 @@ function globToRegExp(pattern: string): RegExp {
     } else if (ch === "?") {
       regex += "[^/]"
       i += 1
-    } else if (ch === "{") {
-      const close = pattern.indexOf("}", i)
+    } else if (ch === "{" && depth < 4) {
+      const close = findMatchingBrace(pattern, i)
       if (close > i) {
-        const alts = pattern.slice(i + 1, close).split(",").map((s) => s.replace(/[.+^$()|[\]\\]/g, "\\$&"))
-        regex += `(?:${alts.join("|")})`
+        const alts = splitBraceAlternatives(pattern.slice(i + 1, close))
+        regex += `(?:${alts.map((alt) => globFragmentToRegExp(alt, depth + 1)).join("|")})`
         i = close + 1
       } else {
         regex += "\\{"
         i += 1
       }
-    } else if (/[.+^$()|[\]\\]/.test(ch)) {
+    } else if (/[.+^$()|[\]\\{}]/.test(ch)) {
       regex += `\\${ch}`
       i += 1
     } else {
@@ -189,8 +218,11 @@ function globToRegExp(pattern: string): RegExp {
       i += 1
     }
   }
-  regex += "$"
-  return new RegExp(regex)
+  return regex
+}
+
+function globToRegExp(pattern: string): RegExp {
+  return new RegExp(`^${globFragmentToRegExp(pattern)}$`)
 }
 
 function unsafeGlobPattern(pattern: string): string | undefined {
@@ -749,6 +781,7 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
   } catch (err) {
     return failureToActionResult({ reason: "io_error", message: `read failed: ${err instanceof Error ? err.message : String(err)}` }, { path: resolved })
   }
+  const baselineSecrets = new Set(detectSecrets(working).map((s) => `${s.name}:${s.preview}`))
 
   let totalReplacements = 0
   let firstLine = 1
@@ -793,6 +826,14 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
       : `${working.slice(0, idx)}${hunk.new_string}${working.slice(idx + hunk.old_string.length)}`
     totalReplacements += hunk.replace_all ? count : 1
     diffs.push(formatCompactEditDiff(resolved, hunkLine, hunk.old_string, hunk.new_string, 16))
+  }
+
+  const introducedSecrets = detectSecrets(working).filter((s) => !baselineSecrets.has(`${s.name}:${s.preview}`))
+  if (introducedSecrets.length > 0) {
+    return failureToActionResult(
+      { reason: "invalid_param", message: `refusing to introduce secrets: ${introducedSecrets.map((s) => s.name).join(", ")}` },
+      { path: resolved },
+    )
   }
 
   const committed = await commitAtomicFile(resolved, working, "edit")
