@@ -29,7 +29,7 @@ permissions:
   deployments: write
 
 concurrency:
-  group: deploy-cloud-worker-${{ github.event_name == 'workflow_dispatch' && inputs.stage || github.ref_name }}
+  group: deploy-cloud-worker-${{ github.event_name == 'workflow_dispatch' && inputs.stage || (github.ref_name == 'staging' && 'staging' || 'production') }}
   cancel-in-progress: false
 
 env:
@@ -47,11 +47,21 @@ jobs:
       TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
       TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && 'local:rw,remote:r' || 'local:rw' }}
     steps:
+      - name: Verify the deployment branch
+        run: |
+          case "$CLOUD_ENVIRONMENT:$GITHUB_REF" in
+            staging:refs/heads/staging|production:refs/heads/main) ;;
+            *)
+              echo "::error::Cloud staging deploys use staging and production deploys use main"
+              exit 1
+              ;;
+          esac
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Verify staging promoted the exact source tree
-        if: github.event_name == 'push' && github.ref_name == 'main'
+        if: env.CLOUD_ENVIRONMENT == 'production' && env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
