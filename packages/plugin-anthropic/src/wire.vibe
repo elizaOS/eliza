@@ -24,10 +24,35 @@ export interface AnthropicWireMessage {
   readonly content: string | AnthropicWireContentBlock[]
 }
 
-const DATA_IMAGE_RE = /^data:(image\/(?:png|jpeg|gif|webp));base64,(.+)$/i
-const DATA_PDF_RE = /^data:(application\/pdf);base64,(.+)$/i
-const DATA_TEXT_RE = /^data:(text\/plain)(?:;charset=[^;,]+)?;base64,(.+)$/i
+const DATA_IMAGE_RE = /^data:(image\/(?:png|jpeg|jpg|gif|webp))(?:;[^;,]+)*;base64,([\s\S]+)$/i
+const DATA_PDF_RE = /^data:(application\/pdf)(?:;[^;,]+)*;base64,([\s\S]+)$/i
+const DATA_TEXT_RE = /^data:(text\/plain)(?:;[^;,]+)*;base64,([\s\S]+)$/i
 const TRAJECTORY_CACHEABLE_TYPES = new Set(["text", "tool_use", "tool_result"])
+
+function normalizeImageMediaType(mediaType: string | undefined): string {
+  const base = mediaType?.split(";")[0]?.trim().toLowerCase() ?? ""
+  if (base === "image/jpg") return "image/jpeg"
+  return base || "image/png"
+}
+
+function stripBase64Whitespace(data: string): string {
+  return data.replace(/\s+/g, "")
+}
+
+function normalizeToolUseInput(raw: unknown): Record<string, unknown> {
+  if (raw === undefined || raw === null) return {}
+  if (typeof raw === "string") {
+    const trimmed = raw.trim()
+    if (trimmed === "") return {}
+    try {
+      const parsed: unknown = JSON.parse(trimmed)
+      return isRecord(parsed) ? parsed : { value: parsed }
+    } catch {
+      return { raw }
+    }
+  }
+  return isRecord(raw) ? raw : { value: raw }
+}
 
 module node {
   /** @throws {never} */
@@ -52,7 +77,7 @@ function uint8ToBase64(bytes: Uint8Array): string {
 }
 
 function isHttpUrl(value: string): boolean {
-  return value.startsWith("https://") || value.startsWith("http://")
+  return /^https?:\/\//i.test(value)
 }
 
 export function imageSourceForWire(
@@ -65,26 +90,30 @@ export function imageSourceForWire(
   if (input instanceof Uint8Array) {
     return {
       type: "base64",
-      media_type: mediaType || "image/png",
+      media_type: normalizeImageMediaType(mediaType),
       data: uint8ToBase64(input),
     }
   }
   const match = DATA_IMAGE_RE.exec(input)
   if (match) {
-    return { type: "base64", media_type: match[1].toLowerCase(), data: match[2] }
+    return {
+      type: "base64",
+      media_type: normalizeImageMediaType(match[1]),
+      data: stripBase64Whitespace(match[2]),
+    }
   }
   if (isHttpUrl(input)) {
     return { type: "url", url: input }
   }
   return {
     type: "base64",
-    media_type: mediaType || "image/png",
+    media_type: normalizeImageMediaType(mediaType),
     data: input,
   }
 }
 
 function attachmentToWireBlock(attachment: GenerateTextAttachment): AnthropicWireContentBlock {
-  const mime = attachment.mediaType.trim().toLowerCase()
+  const mime = attachment.mediaType.split(";")[0]?.trim().toLowerCase() ?? ""
   if (mime.startsWith("image/")) {
     return {
       type: "image",
@@ -100,7 +129,7 @@ function attachmentToWireBlock(attachment: GenerateTextAttachment): AnthropicWir
     } else {
       const pdfMatch = DATA_PDF_RE.exec(attachment.data)
       if (pdfMatch) {
-        source = { type: "base64", media_type: "application/pdf", data: pdfMatch[2] }
+        source = { type: "base64", media_type: "application/pdf", data: stripBase64Whitespace(pdfMatch[2]) }
       } else if (isHttpUrl(attachment.data)) {
         source = { type: "url", url: attachment.data }
       } else {
@@ -257,9 +286,9 @@ function normalizeContentPartForWire(part: unknown): AnthropicWireContentBlock |
   if (part.type === "tool-call" || part.type === "tool_use") {
     const id = typeof part.toolCallId === "string" ? part.toolCallId : typeof part.id === "string" ? part.id : undefined
     const name = typeof part.toolName === "string" ? part.toolName : typeof part.name === "string" ? part.name : undefined
-    const input = "input" in part ? part.input : "args" in part ? part.args : {}
+    const rawInput = "input" in part ? part.input : "args" in part ? part.args : {}
     if (id && name) {
-      return { type: "tool_use", id, name, input: input ?? {} }
+      return { type: "tool_use", id, name, input: normalizeToolUseInput(rawInput) }
     }
   }
   if (part.type === "tool-result" || part.type === "tool_result") {
@@ -320,19 +349,11 @@ function toWireMessage(message: ChatMessage): AnthropicWireMessage | undefined {
     }
     if (message.toolCalls?.length) {
       for (const call of message.toolCalls) {
-        let parsedInput: unknown = call.arguments
-        if (typeof call.arguments === "string") {
-          try {
-            parsedInput = JSON.parse(call.arguments)
-          } catch {
-            parsedInput = { raw: call.arguments }
-          }
-        }
         blocks.push({
           type: "tool_use",
           id: call.id,
           name: call.name,
-          input: parsedInput ?? {},
+          input: normalizeToolUseInput(call.arguments),
         })
       }
     }
