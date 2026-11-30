@@ -32,6 +32,7 @@ export type Handler = (context: RouteContext) => HttpServerResponse.HttpServerRe
 
 export interface Route {
   readonly method: Method
+  readonly upgrade?: "websocket"
   readonly path: `/${string}`
   readonly auth: RouteAuth
   readonly area?: RouteArea
@@ -91,7 +92,7 @@ export function matchRoute(routes: ReadonlyArray<Route>, method: string, pathnam
     const params = matchPath(route.path, pathname)
     return params === undefined ? [] : [{ route, params }]
   })
-  const exact = candidates.find((candidate) => candidate.route.method === method || (method === "HEAD" && candidate.route.method === "GET"))
+  const exact = candidates.find((candidate) => candidate.route.method === method || (method === "HEAD" && candidate.route.method === "GET" && candidate.route.upgrade === undefined))
   if (exact !== undefined) return { kind: "route", route: exact.route, params: exact.params }
   if (candidates.length > 0) return { kind: "methodNotAllowed", allowed: candidates.map((candidate) => candidate.route.method) }
   return { kind: "none" }

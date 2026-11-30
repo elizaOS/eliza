@@ -220,7 +220,9 @@ function clientAddress(request: HttpServerRequest.HttpServerRequest): Option.Opt
   return forwarded === undefined || forwarded === "" ? request.remoteAddress : Option.some(forwarded)
 }
 
-effect function served(source: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: "compute" | "cachedDeployment" | "database" = "database"): HttpServerResponse.HttpServerResponse!!(HttpServerRequest.HttpServerRequest | Scope.Scope) {
+type TableMode = "compute" | "cachedDeployment" | "database" | "methodNotAllowed"
+
+effect function served(source: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: TableMode = "database"): HttpServerResponse.HttpServerResponse!!(HttpServerRequest.HttpServerRequest | Scope.Scope) {
   if (lifetime !== undefined) {
     const scope = try Scope.Scope
     const completed = try Deferred.make<void>()
@@ -232,10 +234,10 @@ effect function served(source: Request, env: ProfileBindings & LegacyBindings, p
     const ready = try preparedFor(env)
     const request = try HttpServerRequest.HttpServerRequest
     const seen = request.modify({ remoteAddress: clientAddress(request) })
-    if (mode === "compute") {
-      const runtime = try computeRuntime(env, keepWorking(lifetime))
+    if (mode === "compute" || mode === "methodNotAllowed") {
+      const runtime = mode === "compute" ? try computeRuntime(env, keepWorking(lifetime)) : undefined
       provide platformLayer(env, ready, noRequestDatabase) {
-        return try provideService(respond(computeRoutes, { compute: runtime }), HttpServerRequest.HttpServerRequest, seen)
+        return try provideService(respond(mode === "compute" ? computeRoutes : relayRoutes, { compute: runtime }), HttpServerRequest.HttpServerRequest, seen)
       }
     }
     const { db, store } = try connected(env)
@@ -319,7 +321,7 @@ export function workerManagedGoogle(env: ProfileBindings): boolean {
   return ready !== undefined && capabilityEnabled(ready.profile.environments[ready.environment], "managedGoogle")
 }
 
-export function serveFromTable(request: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: "compute" | "cachedDeployment" | "database" = "database"): Promise<Response> {
+export function serveFromTable(request: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: TableMode = "database"): Promise<Response> {
   return HttpEffect.toWebHandler(served(request, env, providerFetch, lifetime, mode))(request)
 }
 

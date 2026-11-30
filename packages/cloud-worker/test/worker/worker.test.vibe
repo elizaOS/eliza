@@ -125,7 +125,7 @@ module cachedJourney {
   import { SecureRandom } from "effect/crypto"
   import { addCredits } from "../../src/billing/funds.vibe"
   import { signInWithProof } from "../../src/identity-store.vibe"
-  import { cachedCloudWorker, cachedGraceCloudWorker, graceCloudWorker, type CloudBindings } from "../../src/index.vibe"
+  import { cachedCloudWorker, cachedGraceCloudWorker, cloudWorker, graceCloudWorker, type CloudBindings } from "../../src/index.vibe"
   import { inferenceDrainKey } from "../../src/services/inference-cache.vibe"
   import { computeRuntime } from "../../src/worker/canonical.vibe"
   import { storeLayer } from "../../src/store/store.vibe"
@@ -190,6 +190,17 @@ module cachedJourney {
       const bearer = { authorization: "Bearer " + session.access }
       const call = (path: string, init: RequestInit, bindings: CloudBindings = offline) =>
         worker.fetch(new Request(api + "/api/v1/" + path, init), bindings, lifetime)
+      const socketUrl = api + "/api/v1/voice/speech/ws?sessionId=handshake"
+      for (const deployed of [worker, cloudWorker(), grace, graceCloudWorker()]) {
+        for (const method of ["HEAD", "POST", "OPTIONS"]) {
+          const headers = new Headers({ origin: web })
+          if (method === "OPTIONS") headers.set("access-control-request-method", "GET")
+          else headers.set("upgrade", "websocket")
+          const response = await deployed.fetch(new Request(socketUrl, { method, headers }), offline, lifetime)
+          assert.deepEqual([response.status, response.headers.get("access-control-allow-origin")], [method === "OPTIONS" ? 204 : 404, web])
+          await response.text()
+        }
+      }
       const list = { headers: bearer }
       const cold = await call("models", list, env)
       assert.equal(cold.status, 503)
@@ -199,6 +210,8 @@ module cachedJourney {
       const models = await call("models", list)
       assert.equal(models.status, 200, await models.clone().text())
       assert.match(await models.text(), /test-chat/)
+      const modelHeaders = await call("models", { ...list, method: "HEAD" })
+      assert.deepEqual([modelHeaders.status, await modelHeaders.text()], [200, ""])
       const sqlGrace = await graceCloudWorker().fetch(new Request(api + "/api/v1/models", list), offline, lifetime)
       assert.equal(sqlGrace.status, 503)
       await sqlGrace.text()

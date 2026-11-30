@@ -646,6 +646,6 @@ effect function relay(ports: RelayPorts, context: RouteContext): HttpServerRespo
 }
 
 export const relaySpeechRoutes: ReadonlyArray<Route> = [{
-  method: "GET", path: "/api/v1/voice/speech/ws", auth: "Public", area: "SpeechRelayRoutes",
+  method: "GET", upgrade: "websocket", path: "/api/v1/voice/speech/ws", auth: "Public", area: "SpeechRelayRoutes",
   handler: (context) => relay({ session: context.compute === undefined ? relaySession : cachedRelaySession(context.compute), links: { openStt, openTts } }, context),
 }]

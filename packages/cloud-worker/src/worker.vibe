@@ -4,7 +4,7 @@ import { cachedClefRequest } from "./clef-worker.vibe"
 import { workerFetch, type WorkerLifetime } from "./worker-platform.ts"
 import { computeRuntime, keepWorking, relayFromTable, serveFromTable, sweepTable, warmCredential, workerManagedGoogle, workerReady, type ProfileBindings } from "./worker/canonical.vibe"
 import { graceGoogleRoute, ownsWorkerOnly, workerOnlyRequest, type DeploymentExtension, type LegacyBindings, type WorkerPorts } from "./worker/legacy.vibe"
-import { answerOf, opensRelay, ownsComputePath } from "./worker/routes.vibe"
+import { answerOf, matchRelay, ownsComputePath } from "./worker/routes.vibe"
 
 export { nativeAssetLinks } from "./native-registry.vibe"
 export type { DeploymentExtension }
@@ -40,7 +40,9 @@ function workerWithRoutes<E extends CloudBindings>({ cached, graceGoogle }: { re
       const path = new URL(request.url).pathname
       const google = graceGoogle ? graceGoogleRoute(request.method, path) : undefined
       if (google === undefined) {
-        if (opensRelay(request.method, path)) {
+        const relay = matchRelay(request.method, path)
+        if (relay === "methodNotAllowed") return serveFromTable(request, env, providerFetch, execution, "methodNotAllowed")
+        if (relay === "route") {
           return relayFromTable(request, env, keepWorking(execution), cached)
         }
         if (cached && ownsComputePath(request.method, path)) return serveFromTable(request, env, providerFetch, execution, "compute")
