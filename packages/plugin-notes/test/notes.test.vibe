@@ -354,7 +354,7 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
     ["Trip �", "\nTent � poles 🏕", "Camp � trip", "\nTent � pegs � 🏕", "Hike �", titled.value.note.id])
 })
 
-it.effect('A text search matches a note\'s text, not its color (spec/notes/records.md, "A read by text the note contains, rather than by its title, searches every note\'s text")', effect () => {
+it.effect('Search notes by their written text (spec/notes/records.md, "A read by a title no saved note has reads nothing and offers the one note whose title holds it")', effect () => {
   const f = fixture()
   const notes = notesOver(f)
   try notes.create({ content: "Buy milk\ntwo litres", color: "yellow" })
