@@ -142,18 +142,20 @@ public final class WalletKeyDialog {
         return;
       }
       if (SystemClock.elapsedRealtime() >= authenticateBefore || !foreground(activity) || !lock.isDeviceSecure()
-          || lock.isDeviceLocked() || !AgentService.verifiedWalletAccount(owner.account())) {
+          || lock.isDeviceLocked()) {
         close("cancelled");
         return;
       }
+      AgentService.WalletAccountStatus account = AgentService.walletAccountStatus(owner.account());
+      if (account == AgentService.WalletAccountStatus.DENIED) { close("cancelled"); return; }
+      if (account == AgentService.WalletAccountStatus.UNKNOWN) return;
       WalletExportRequest.Owner current = AgentService.walletOwner();
-      if (current == null || current.equals(owner)) return;
-      if (!owner.account().equals(current.account()) || !AgentService.verifiedWalletOwner(current)
-          || !AgentService.walletImportAllowed()) {
+      if (current == null || current.epoch() <= owner.epoch()) return;
+      if (!owner.account().equals(current.account()) || !AgentService.walletImportAllowed()) {
         close("cancelled");
         return;
       }
-      if (!activity.hasWindowFocus()) return;
+      if (!activity.hasWindowFocus() || !AgentService.verifiedWalletOwner(current)) return;
       stopWaitingForFocus();
       owner = current;
       stage = Stage.AUTHENTICATING;

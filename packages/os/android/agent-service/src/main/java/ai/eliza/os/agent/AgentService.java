@@ -189,18 +189,25 @@ public class AgentService extends Service {
   }
 
   static boolean verifiedWalletOwner(WalletExportRequest.Owner expected) {
-    return expected.equals(walletOwner()) && verifiedWalletAccount(expected.account()) && expected.equals(walletOwner());
+    return expected.equals(walletOwner()) && walletAccountStatus(expected.account()) == WalletAccountStatus.AUTHORIZED
+      && expected.equals(walletOwner());
   }
 
-  static boolean verifiedWalletAccount(AgentCredentials.Account expected) {
+  enum WalletAccountStatus { UNKNOWN, AUTHORIZED, DENIED }
+
+  static WalletAccountStatus walletAccountStatus(AgentCredentials.Account expected) {
     AgentService service = live;
-    if (service == null) return false;
+    if (service == null) return WalletAccountStatus.UNKNOWN;
     try {
-      AgentCredentials.Active active = service.credentials().current();
-      return live == service && active != null && expected.equals(active.account())
+      AgentCredentials source = service.credentials();
+      if (source == AgentCredentials.NONE) return WalletAccountStatus.UNKNOWN;
+      AgentCredentials.Active active = source.current();
+      if (live != service) return WalletAccountStatus.UNKNOWN;
+      boolean matched = active != null && expected.equals(active.account())
         && (active.expiresAt() <= 0 || active.expiresAt() > System.currentTimeMillis());
+      return matched ? WalletAccountStatus.AUTHORIZED : WalletAccountStatus.DENIED;
     } catch (Exception unreadable) {
-      return false;
+      return WalletAccountStatus.UNKNOWN;
     }
   }
 
