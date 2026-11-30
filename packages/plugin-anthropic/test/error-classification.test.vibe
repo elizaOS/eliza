@@ -1,0 +1,72 @@
+// spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
+import { describe, expect, it } from "@effect/vitest"
+import {
+  classifyAnthropicErrorKind,
+  isRetryableModelError,
+  parseAnthropicHttpError,
+  toAnthropicStreamError,
+} from "../src/errors.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeHttpResponse(body: string, status: number, headers: Record<string, string>): Response {
+    return new Response(body, { status, headers })
+  }
+}
+import { makeHttpResponse } from node
+
+describe("Anthropic error classification and header parsing", () => {
+  it("classifies 4xx client errors as non-retryable even when the message mentions timeout or capacity", () => {
+    const badTimeoutParam = {
+      status: 400,
+      message: "invalid_request_error: timeout_seconds must be <= 600",
+    }
+    const capacityValidation = {
+      status: 400,
+      message: "invalid_request_error: prompt exceeds model capacity",
+    }
+    const notFoundOverload = {
+      status: 404,
+      message: "Model overload-test not found",
+    }
+
+    expect(classifyAnthropicErrorKind(badTimeoutParam)).toBe("ClientInvalidError")
+    expect(isRetryableModelError(badTimeoutParam)).toBe(false)
+    expect(classifyAnthropicErrorKind(capacityValidation)).toBe("ClientInvalidError")
+    expect(isRetryableModelError(capacityValidation)).toBe(false)
+    expect(classifyAnthropicErrorKind(notFoundOverload)).toBe("ClientInvalidError")
+    expect(isRetryableModelError(notFoundOverload)).toBe(false)
+
+    expect(classifyAnthropicErrorKind({ status: 408, message: "Request timed out" })).toBe("TimeoutError")
+    expect(classifyAnthropicErrorKind({ status: 529, message: "Overloaded" })).toBe("OverloadedError")
+    expect(classifyAnthropicErrorKind(new Error("Request timed out"))).toBe("TimeoutError")
+  })
+
+  it.effect("ignores empty retry-after headers instead of coercing them to 0ms", effect () => {
+    const emptyMsWithValidAfter = makeHttpResponse(JSON.stringify({ error: { message: "Rate limited" } }), 429, {
+      "retry-after-ms": "   ",
+      "retry-after": "3",
+    })
+    const errWithFallback = try parseAnthropicHttpError(emptyMsWithValidAfter, "https://api.anthropic.com/v1/messages")
+    expect(errWithFallback.retryAfterMs).toBe(3000)
+
+    const emptyBoth = makeHttpResponse(JSON.stringify({ error: { message: "Rate limited" } }), 429, {
+      "retry-after-ms": "",
+      "retry-after": "   ",
+    })
+    const errEmpty = try parseAnthropicHttpError(emptyBoth, "https://api.anthropic.com/v1/messages")
+    expect(errEmpty.retryAfterMs).toBeUndefined()
+  })
+
+  it("ignores prototype keys in stream error types and classifies credit errors as non-retryable", () => {
+    const protoKeyErr = toAnthropicStreamError({ type: "toString", message: "Unexpected stream error" })
+    expect("statusCode" in protoKeyErr ? protoKeyErr.statusCode : undefined).toBeUndefined()
+
+    const creditStreamErr = toAnthropicStreamError({
+      type: "api_error",
+      message: "Your credit balance is too low to access the Anthropic API.",
+    })
+    expect("isRetryable" in creditStreamErr ? creditStreamErr.isRetryable : undefined).toBe(false)
+    expect(isRetryableModelError(creditStreamErr)).toBe(false)
+  })
+})
