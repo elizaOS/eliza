@@ -375,7 +375,7 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
   const factored = factorResponseSchema({ type: "object", properties: { first: bigBranch, second: bigBranch }, required: ["first", "second"] })
   assert.ok(factored.$defs !== undefined)
 
-  const toolArgs = { n: 5, metadata: null, score: 80, restricted: 25, rating: null, wholeOnly: 3 }
+  const toolArgs = { n: 5, metadata: null, emptyMeta: null, score: 80, restricted: 25, rating: null, wholeOnly: 3 }
   let call = 0
   const srv = await startOpenAiTestServer((req, res) => {
     call += 1
@@ -424,6 +424,7 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
     assert.deepStrictEqual(JSON.parse(unionRes.text), { kind: "ok", n: 7 })
 
     const metadata: JSONSchema = { type: ["object", "null"], properties: { tag: { type: "string" } }, required: ["tag"], additionalProperties: false }
+    const emptyMeta: JSONSchema = { type: ["object", "null"] }
     const score: JSONSchema = { type: "number", minimum: 0, maximum: 100, description: "Quality score" }
     const restricted: JSONSchema = { minimum: 0, anyOf: [{ type: "integer", minimum: 20 }, { type: "null" }] }
     const rating: JSONSchema = { anyOf: [{ type: "integer", enum: [1, 4] }, { type: "null", description: "Unrated" }] }
@@ -431,8 +432,8 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
     const nullableScore: JSONSchema = { anyOf: [score, { type: "null" }] }
     const parameters: JSONSchema = {
       type: "object",
-      properties: { n: { type: "number" }, metadata, score: nullableScore, restricted, rating, wholeOnly },
-      required: ["n", "metadata", "score", "restricted", "rating", "wholeOnly"],
+      properties: { n: { type: "number" }, metadata, emptyMeta, score: nullableScore, restricted, rating, wholeOnly },
+      required: ["n", "metadata", "emptyMeta", "score", "restricted", "rating", "wholeOnly"],
       additionalProperties: false,
     }
     const dottedRes = await handler(rt, {
@@ -461,7 +462,11 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
     assert.deepStrictEqual([wire?.tools, assistant?.tool_calls], [
       [{ type: "function", function: { name: "math_factorial", strict: true, parameters: {
         ...parameters,
-        properties: { ...parameters.properties, score: { ...score, type: ["number", "null"] } },
+        properties: {
+          ...parameters.properties,
+          score: { ...score, type: ["number", "null"] },
+          emptyMeta: { type: ["object", "null"], additionalProperties: false, properties: {}, required: [] },
+        },
       } } }],
       [
         { id: "previous-v4", type: "function", function: { name: "math_factorial", arguments: '{"n":3}' } },
