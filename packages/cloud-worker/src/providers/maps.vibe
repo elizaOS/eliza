@@ -357,13 +357,13 @@ function googleMapsProvider(settings: GoogleSettings): MapsProvider {
       HttpClientRequest.bodyText(JSON.stringify({ mapType: "roadmap", language: "en-US", region: "US", scale: "scaleFactor2x", highDpi: true }), "application/json"))
     const got = send({ observed: 0 }, request, 0) catch effect (stop) => { throw new Refused({ code: stop._tag === "Refused" ? stop.code : "ProviderUnavailable" }) }
     const reply = try decoded(got, SessionReply)
-    const token = reply.session.trim()
+    const token = reply.session
     const rawExpiry = typeof reply.expiry === "string"
       ? (/^\d+$/.test(reply.expiry.trim()) ? Number(reply.expiry.trim()) : Number.NaN)
       : reply.expiry
     const expiresAt = rawExpiry * 1000
     const now = try Clock.currentTimeMillis
-    if (token === "" || !Number.isSafeInteger(rawExpiry) || rawExpiry <= 0 || !Number.isSafeInteger(expiresAt) || expiresAt <= now) {
+    if (token.trim() === "" || !Number.isSafeInteger(rawExpiry) || rawExpiry <= 0 || !Number.isSafeInteger(expiresAt) || expiresAt <= now) {
       throw new Refused({ code: "ProviderInvalidResponse" })
     }
     const format = reply.imageFormat?.trim().toLowerCase()
