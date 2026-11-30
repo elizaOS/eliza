@@ -30,8 +30,8 @@ const CONTROL_TAG_RE = new RegExp(
   "gi",
 )
 
-const STRAY_CLOSING_MACHINE_TAG_RE = new RegExp(
-  `</(?:${MACHINE_SYNTAX_TAG_ALTERNATION})\\s*>`,
+const STRAY_MACHINE_TAG_RE = new RegExp(
+  `</(?:${MACHINE_SYNTAX_TAG_ALTERNATION})\\s*>|<(?:${MACHINE_SYNTAX_TAG_ALTERNATION})\\s*/>`,
   "gi",
 )
 const STRAY_FINAL_TAG_RE = /<\/?final(?=[\s/>])[^>]*>/gi
@@ -218,7 +218,7 @@ effect function sanitizeOutboundTextWithLiterals(
     processed = stripUnclosedTagSuffix(processed, tag)
   }
 
-  processed = processed.replace(STRAY_CLOSING_MACHINE_TAG_RE, "")
+  processed = processed.replace(STRAY_MACHINE_TAG_RE, "")
   processed = processed.replace(STRAY_FINAL_TAG_RE, "")
 
   processed = processed.replace(/\n{3,}/g, "\n\n")

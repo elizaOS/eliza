@@ -5394,6 +5394,13 @@ it('wrapExternalContent sanitizes spoofed envelope markers using fullwidth under
 })
 
 it.effect('Clean reasoning and tool markup from a model reply (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  const ordinaryElement = "A guide to <final-step>review</final-step> comes next"
+  assert.deepEqual([
+    sanitizeOutboundText("Hello world</final>"),
+    sanitizeOutboundText("Hello</think> world"),
+    sanitizeOutboundText("Hello world<think/>"),
+    sanitizeOutboundText(ordinaryElement),
+  ], ["Hello world", "Hello world", "Hello world", ordinaryElement])
   const reasoning = "before <think>one <analysis>two</analysis> three</think> after"
   const tool = "before <tool_call>sample output</tool_call> after"
   assert.deepEqual([stripReasoningBlocks(reasoning), sanitizeOutboundText(tool), stripReasoningBlocks("Hi <think>x</thinking> answer")], ["before  after", "before  after", "Hi  answer"])
