@@ -133,6 +133,156 @@ pure def alwaysHoldSplitsExactly(h: Hold): bool =
 pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance > 0 and h.fromCredits > 0
 ```
 
+### A cached account can dispatch only against funding already held for its organization
+
+The database holds allowance and credits before the cache admits an
+account-funded call. Sponsored inference still uses a dispatch receipt,
+without reserving either source from the account.
+Each organization has one active funding lease shared by all its
+credentials. The cache allocates the allowance first for eligible calls,
+keeps every live reservation, and deducts settled charges from those same
+funds. A known charge beyond the reservation can use idle credits.
+An unknown charge uses the original quote. An undispatched release
+uses none of the hold. An expired or fenced lease refuses new reservations.
+
+Maps keeps its request and answer in the database. It first tries its
+normal reservation there. If it needs idle money from the active cache
+lease, the cache records a return against that lease for the same Maps
+request and moves those funds out of the pool. The database records the
+return in the lease sequence and reserves the Maps hold in the same
+transaction. If that request is interrupted, the next sweep can return
+the funds without admitting a Maps call.
+
+The database records settled charges, releases and returns in the order
+assigned by the cache. A replay must match the exact receipt previously
+recorded for that sequence. A gap, a different generation, or mismatched
+receipt content cannot advance the ledger. The database returns idle
+funds after the cache is fenced, all live reservations have ended, every
+receipt through the final sequence is recorded, and the remaining
+balances agree.
+During drain, it can release a prepared lease that is proven to have
+never activated.
+
+The shell binds receipt identity to the original hold or Maps request.
+SQL locks the organization's lease and changes its receipt cursor, balances
+and any Maps hold in the same transaction. The cache reserves and enqueues
+in one durable write. The model below gives the balance and disposition
+decisions for one organization's lease.
+
+```quint
+type EscrowBucket = { granted: Micros, held: Micros, spent: Micros, returned: Micros }
+type EscrowPhase = PreparedEscrow | OpenEscrow | FencedEscrow | ReleasedEscrow
+type FundingEscrow = { allowance: EscrowBucket, credit: EscrowBucket, phase: EscrowPhase, expiresAt: Millis }
+pure def escrowRemaining(bucket: EscrowBucket): Micros = bucket.granted - bucket.held - bucket.spent - bucket.returned
+pure def validEscrowBucket(bucket: EscrowBucket): bool =
+  bucket.held >= 0 and bucket.spent >= 0 and bucket.returned >= 0 and escrowRemaining(bucket) >= 0
+pure def validFundingEscrow(escrow: FundingEscrow): bool =
+  validEscrowBucket(escrow.allowance) and validEscrowBucket(escrow.credit)
+pure def escrowOffers(escrow: FundingEscrow, lane: FundingLane, quote: Micros, now: Millis): bool =
+  escrow.phase == OpenEscrow and now < escrow.expiresAt and validFundingEscrow(escrow) and
+    (lane == AllowanceThenCredits or lane == CreditsOnly) and
+    fundable(lane, quote, escrowRemaining(escrow.allowance), escrowRemaining(escrow.credit))
+pure def escrowReserve(escrow: FundingEscrow, lane: FundingLane, quote: Micros): FundingEscrow = {
+  val a = escrowRemaining(escrow.allowance)
+  val c = escrowRemaining(escrow.credit)
+  val parts = splitHold(lane, holdAmount(lane, quote, a, c), a)
+  { ...escrow,
+    allowance: { ...escrow.allowance, held: escrow.allowance.held + parts.allowancePart },
+    credit: { ...escrow.credit, held: escrow.credit.held + parts.creditPart } }
+}
+pure def unusedBucket(available: Micros): EscrowBucket = { granted: available, held: 0, spent: 0, returned: 0 }
+pure def escrowOf(allowanceAvailable: Micros, creditAvailable: Micros, phase: EscrowPhase, expiresAt: Millis): FundingEscrow =
+  { allowance: unusedBucket(allowanceAvailable), credit: unusedBucket(creditAvailable), phase: phase, expiresAt: expiresAt }
+pure val escrowValues = Set(escrowOf(0, 0, OpenEscrow, 900000), escrowOf(6, 10, FencedEscrow, 900000),
+  { allowance: { granted: 6, held: 2, spent: 1, returned: 1 }, credit: { granted: 10, held: 3, spent: 1, returned: 1 }, phase: OpenEscrow, expiresAt: 900000 })
+pure def lawCachedReservationsStayWithinLeasedFunding(escrow: FundingEscrow, lane: FundingLane, quote: Micros, now: Millis): bool =
+  escrowOffers(escrow, lane, quote, now) implies validFundingEscrow(escrowReserve(escrow, lane, quote))
+pure def lawFencedOrExpiredFundingCannotAdmit(allowanceAvailable: Micros, creditAvailable: Micros, lane: FundingLane, quote: Micros, now: Millis): bool =
+  not(escrowOffers(escrowOf(allowanceAvailable, creditAvailable, FencedEscrow, now + 1), lane, quote, now)) and
+  not(escrowOffers(escrowOf(allowanceAvailable, creditAvailable, OpenEscrow, now), lane, quote, now))
+
+type EscrowOutcome = MeasuredEscrow({ actual: Micros }) | QuotedEscrow | UndispatchedEscrow
+pure def terminalEscrowHold(escrow: FundingEscrow, hold: Hold, settlementKind: EscrowOutcome): Hold = match settlementKind {
+  | MeasuredEscrow(x) => settleKnown(hold, x.actual, escrowRemaining(escrow.credit))
+  | QuotedEscrow => settleUnknown(hold)
+  | UndispatchedEscrow => release(hold)
+}
+pure def escrowContainsHold(escrow: FundingEscrow, hold: Hold): bool =
+  validFundingEscrow(escrow) and not(hold.sponsored) and hold.quote >= 0 and
+    hold.fromAllowance >= 0 and hold.fromAllowance <= escrow.allowance.held and
+    hold.fromCredits >= 0 and hold.fromCredits <= escrow.credit.held and
+    hold.fromAllowance + hold.fromCredits == hold.reserved and hold.reserved >= hold.quote
+pure def escrowPays(escrow: FundingEscrow, hold: Hold, settlementKind: EscrowOutcome): bool =
+  escrowContainsHold(escrow, hold) and match settlementKind {
+    | MeasuredEscrow(x) => canSettleKnown(hold, x.actual, escrowRemaining(escrow.credit))
+    | QuotedEscrow => canSettleUnknown(hold)
+    | UndispatchedEscrow => canRelease(hold) and hold.charged == 0
+  }
+pure def settleEscrowBucket(bucket: EscrowBucket, reserved: Micros, charged: Micros): EscrowBucket =
+  { ...bucket, held: bucket.held - reserved, spent: bucket.spent + charged }
+pure def escrowAfterSettlement(escrow: FundingEscrow, hold: Hold, settlementKind: EscrowOutcome): FundingEscrow = {
+  val terminal = terminalEscrowHold(escrow, hold, settlementKind)
+  { ...escrow,
+    allowance: settleEscrowBucket(escrow.allowance, hold.fromAllowance, allowanceCharge(terminal)),
+    credit: settleEscrowBucket(escrow.credit, hold.fromCredits, creditCharge(terminal)) }
+}
+pure val escrowHoldValues: Set[Hold] = Set(
+  { ...initial, phase: Reserved, quote: 2, reserved: 3, fromAllowance: 1, fromCredits: 2 },
+  { ...initial, phase: Dispatched, quote: 2, reserved: 3, fromAllowance: 1, fromCredits: 2 })
+pure val escrowOutcomeValues = Set(MeasuredEscrow({ actual: 0 }), MeasuredEscrow({ actual: 9 }), QuotedEscrow, UndispatchedEscrow)
+pure def lawEscrowSettlementConservesFunding(escrow: FundingEscrow, escrowHold: Hold, escrowOutcome: EscrowOutcome): bool =
+  escrowPays(escrow, escrowHold, escrowOutcome) implies validFundingEscrow(escrowAfterSettlement(escrow, escrowHold, escrowOutcome))
+
+pure def escrowCanReturn(escrow: FundingEscrow, part: HoldSplit, now: Millis): bool =
+  escrow.phase == OpenEscrow and now < escrow.expiresAt and validFundingEscrow(escrow) and
+    part.allowancePart >= 0 and part.allowancePart <= escrowRemaining(escrow.allowance) and
+    part.creditPart >= 0 and part.creditPart <= escrowRemaining(escrow.credit)
+pure def escrowAfterReturn(escrow: FundingEscrow, part: HoldSplit): FundingEscrow =
+  { ...escrow,
+    allowance: { ...escrow.allowance, returned: escrow.allowance.returned + part.allowancePart },
+    credit: { ...escrow.credit, returned: escrow.credit.returned + part.creditPart } }
+pure val partValues: Set[HoldSplit] = Set({ allowancePart: 1, creditPart: 1 }, { allowancePart: 2, creditPart: 3 })
+pure def lawMapsReturnsOnlyIdleFunding(escrow: FundingEscrow, part: HoldSplit, now: Millis): bool =
+  escrowCanReturn(escrow, part, now) implies validFundingEscrow(escrowAfterReturn(escrow, part))
+
+type DispositionCourse = RecordDisposition | ReplayDisposition | RefuseDisposition
+pure def nextDisposition(appliedThrough: int, sequence: int): bool =
+  sequence > 0 and sequence == appliedThrough + 1
+pure def nextFencedDisposition(appliedThrough: int, sequence: int, fence: int): bool =
+  sequence <= fence and nextDisposition(appliedThrough, sequence)
+pure def dispositionCourse(appliedThrough: int, sequence: int, sameGeneration: bool, sameReceipt: bool): DispositionCourse =
+  if (not(sameGeneration) or sequence <= 0) RefuseDisposition
+  else if (nextDisposition(appliedThrough, sequence)) RecordDisposition
+  else if (sequence <= appliedThrough and sameReceipt) ReplayDisposition
+  else RefuseDisposition
+pure def lawFundingDispositionAdvancesOnlyOne(appliedThrough: int, sequence: int, sameGeneration: bool, sameReceipt: bool): bool =
+  (dispositionCourse(appliedThrough, sequence, sameGeneration, sameReceipt) == RecordDisposition) iff
+    (sameGeneration and nextDisposition(appliedThrough, sequence))
+pure def lawFundingDispositionReplaysOnlyTheSameReceipt(appliedThrough: int, sequence: int, sameGeneration: bool, sameReceipt: bool): bool =
+  (dispositionCourse(appliedThrough, sequence, sameGeneration, sameReceipt) == ReplayDisposition) iff
+    (sameGeneration and sameReceipt and sequence > 0 and sequence <= appliedThrough)
+pure def lawFundingDispositionCannotAdvancePastFence(appliedThrough: int, sequence: int, terminalSequence: int): bool =
+  sequence > terminalSequence implies not(nextFencedDisposition(appliedThrough, sequence, terminalSequence))
+pure def releaseBarrier(fenced: bool, noLiveHolds: bool, appliedThrough: int, terminalSequence: int, sameGeneration: bool, sameRemainder: bool): bool =
+  fenced and noLiveHolds and sameGeneration and sameRemainder and terminalSequence >= 0 and appliedThrough == terminalSequence
+pure def lawFundingCannotReleaseBeforeAllDispositions(fenced: bool, noLiveHolds: bool, appliedThrough: int, terminalSequence: int, sameGeneration: bool, sameRemainder: bool): bool =
+  releaseBarrier(fenced, noLiveHolds, appliedThrough, terminalSequence, sameGeneration, sameRemainder) implies
+    (fenced and noLiveHolds and appliedThrough == terminalSequence and sameGeneration and sameRemainder)
+pure def releaseEscrow(escrow: FundingEscrow, appliedThrough: int, terminalSequence: int, sameGeneration: bool, sameRemainder: bool): FundingEscrow =
+  if (validFundingEscrow(escrow) and releaseBarrier(escrow.phase == FencedEscrow,
+    escrow.allowance.held == 0 and escrow.credit.held == 0, appliedThrough, terminalSequence, sameGeneration, sameRemainder))
+    { ...escrowAfterReturn(escrow, { allowancePart: escrowRemaining(escrow.allowance), creditPart: escrowRemaining(escrow.credit) }), phase: ReleasedEscrow }
+  else escrow
+pure def lawLeaseReleaseReturnsOnlyRemainingFunding(escrow: FundingEscrow, appliedThrough: int, terminalSequence: int, sameGeneration: bool, sameRemainder: bool): bool = {
+  val after = releaseEscrow(escrow, appliedThrough, terminalSequence, sameGeneration, sameRemainder)
+  after != escrow implies (validFundingEscrow(after) and escrowRemaining(after.allowance) == 0 and escrowRemaining(after.credit) == 0 and
+    after.allowance.spent == escrow.allowance.spent and after.credit.spent == escrow.credit.spent)
+}
+pure val appliedThroughValues = Set(0, 1, 2, 4)
+pure val sequenceValues = Set(0, 1, 2, 4)
+pure val terminalSequenceValues = Set(0, 1, 2, 4)
+```
+
 ## Story: Settle every call once
 
 > As an account owner, I want every paid call charged once, for what it cost
@@ -141,10 +291,52 @@ pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance
 
 ### A call reaches its provider only after its hold is durably marked dispatched
 
+For a cache-backed deployment the durable dispatch record lives in the shared
+cache. It includes the request key, owner, quote, observed lane and, for an
+account-funded call, its exact reservation against a database funding lease.
+The ledger worker consumes the original reservation and outcome idempotently.
+It records the exact quote and charges the delegated funds. The provider
+call and response do not wait for the ledger.
+
+The cache for dispatch receipts must persist writes across process restarts
+and retain keys until the application removes them. Admission refuses a call
+when it cannot durably claim its key. After the ledger commits, the cache
+drops the pending receipt. It keeps a small replay marker for every chat:
+even when the server chooses the request ID it returns that ID in
+`X-Request-Id`, and callers can send it back on a later chat. An explicitly
+keyed synthesis keeps the same marker. Batch transcription and synthesis
+without an idempotency key use fresh private IDs, so their completion removes
+the marker too. A realtime window retains its marker until the session
+credential expires, after which the session can never open or resume again.
+Pending ledger receipts survive every replay deadline until acknowledged.
+
+At deployment cutover, stop admitting new metered calls on the old revision,
+including speech consent, session mint and socket claim, and drain work
+already admitted there before opening the cache-backed revision on the same
+ledger. Staging and production use distinct namespaces. On its first
+credential refresh for each organization the new deployment imports the
+ledger's replayable keys in bounded pages before making the grant available.
+Its persisted cursor lets another refresh resume after interruption.
+
+For rollback, set the durable `admission:drain` key in the deployment's
+cache namespace and keep its scheduled sweeps running. The cache refuses
+new chat, batch and realtime speech admissions and new Maps returns from
+the lease, while already admitted work can finish. Maps can still reserve
+available funds in the database outside the lease. The sweeps reconcile
+interrupted SQL retirement of existing cached tickets without migrating new
+tickets. Wait for those sweeps to finish, for the due queues for usage, Maps
+returns, funding leases, speech receipts and speech days to empty, and for
+the corresponding database ownership rows to be released before reopening
+admission on the database revision. The database keeps each daily quota and
+each settled idempotency key. Preserve the drained cache. A new cutover
+after database admission uses a fresh durable cache that imports from the
+reconciled ledger.
+
 The shell commits `markDispatched` before the first provider byte; a crash
-before that commit leaves a hold that was never dispatched. Each service
-checks standing (credential live, account active, lane unchanged) just before
-it calls `markDispatched` and releases the hold when standing is lost.
+before that commit leaves a hold that was never dispatched. Standalone services check
+standing (credential live, account active, lane unchanged) just before
+marking dispatch and release the hold when standing is lost. Cache-backed
+services use the standing and lane in the grant observed for this request.
 
 ```quint
 pure def canMarkDispatched(h: Hold, now: Millis): bool = h.phase == Reserved and now >= h.since
@@ -158,6 +350,9 @@ pure def sometimesDispatched(h: Hold): bool = h.phase == Dispatched
 `creditFree` is the credit balance not held by any hold at settlement. A
 dispatched call is never released: a refusal or terminal error after dispatch
 settles as a known outcome at its observed price, 0 when nothing was served.
+The cached worker uses idle leased credits when it records the outcome.
+If any measured cost remains, the ledger can collect it from credits outside
+the lease that are still free when the receipt is committed.
 For sponsored inference, the deployment pays the observed price in full,
 including any overage.
 

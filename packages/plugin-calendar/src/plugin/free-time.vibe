@@ -27,16 +27,22 @@ function civilDate(instant: string): LocalDate | undefined {
 }
 
 function occupied(event: CalendarEvent, timeZone: string): TimeWindow | undefined {
-  if (!event.isAllDay) {
-    const begin = Date.parse(event.startAt)
-    const finish = Date.parse(event.endAt)
-    return Number.isFinite(begin) && Number.isFinite(finish) ? { begin, finish } : undefined
-  }
-  const first = civilDate(event.startAt)
-  const last = civilDate(event.endAt)
+  const start = Date.parse(event.startAt)
+  const end = Date.parse(event.endAt)
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return undefined
+  if (!event.isAllDay) return { begin: start, finish: end }
+  const sourceZone = event.timezone
+  const localStart = sourceZone === null ? undefined : getZonedDateParts(new Date(start), sourceZone)
+  const localEnd = sourceZone === null ? undefined : getZonedDateParts(new Date(end), sourceZone)
+  const localMidnights = sourceZone !== null && localStart !== undefined && localEnd !== undefined
+    && start === startOfCivilDay(localStart, sourceZone) && end === startOfCivilDay(localEnd, sourceZone)
+  const first = localMidnights ? localStart : civilDate(event.startAt)
+  const last = localMidnights ? localEnd : civilDate(event.endAt)
   if (first === undefined || last === undefined) return undefined
   const begin = startOfCivilDay(first, timeZone)
-  const finish = startOfCivilDay(Date.parse(event.endAt) > Date.parse(event.startAt) ? last : addDaysToLocalDate(first, 1), timeZone)
+  const exclusiveEnd = end <= start ? addDaysToLocalDate(first, 1)
+    : localMidnights || end % dayMs === 0 ? last : addDaysToLocalDate(last, 1)
+  const finish = startOfCivilDay(exclusiveEnd, timeZone)
   return begin === undefined || finish === undefined ? undefined : { begin, finish }
 }
 

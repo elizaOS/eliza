@@ -28,7 +28,7 @@ These admission classes read their credential from
 session token (`eliza_session_` + 43 base64url, `identity/sessions`), a
 device lease's access token (`eliza_lease_` + 43 base64url, the same
 `identity/sessions`) or a device key (`eliza_mobile_` + 64 hex,
-`nativeClients/deviceKeys`); anything else, or no header, presents nothing. It matches the token's digest in the
+`nativeClients/deviceKeys`); anything else, or no header, presents nothing. During an authoritative check it matches the token's digest in the
 store and reads the account's status and both revocation epochs in the same
 store operation, and passes them here as the `Standing`. The token itself
 never enters the model. The device half, which decides what a refusal means
@@ -40,7 +40,8 @@ on the device, is os `signIn/credential.md`. The source is develop
 > As an account owner, I want the cloud to serve a request only for a
 > credential of mine that is still live, and a billing or sign-in change
 > only after I recently confirmed it is me, so that a lost device, a stolen
-> token or a closed account stops working at once.
+> token or a closed account stops working. For inference and speech an already
+> checked credential may make calls while the cloud refreshes its cached decision.
 
 ### Public and signed routes authenticate no one, and every other route needs a credential
 
@@ -306,4 +307,32 @@ pure def lawALiveKeyOnAMailRouteIsToldItIsNotAllowed(window: R::Window, lookup: 
   val presented = KeyBearer({ window: window, grantLookup: lookup })
   isLiveCredential(presented, standing, now) implies admit(MailRoute, presented, standing, now) == Denied({ refusal: refuseFor(AccessDenied, DeviceKeyNotAllowed) })
 }
+```
+
+### Inference reads one cached decision and refreshes it outside the request
+
+Chat, models, speech and Clef share the account decision for a credential
+and deployment. One cache operation admits against the applicable ingress,
+credential and organization rates and reads that decision. An opaque
+credential with no decision yet receives a retry while a background check
+loads its account, funding and prices. An admitted credential still expires
+at its own deadline. A decision at least one second old starts a coalesced
+refresh. Issuance can request an immediate refresh so that a new credential
+can replace an earlier refusal. An entry one minute old, dated in the
+future or belonging to a different credential cannot authorize a call.
+A failed refresh leaves the last decision in place until that deadline.
+The deployment permits up to 32 active refresh leases. Only the refresh
+reads the database, and only its current lease can publish its result.
+
+```quint
+type CacheCourse = UseCurrent | UseAndRefresh | WaitForRefresh
+pure val cacheRefreshAgeMs: Millis = 1000
+pure val cacheMaxAgeMs: Millis = 60000
+pure def cacheCourse(found: bool, checkedAt: Millis, now: Millis): CacheCourse =
+  if (not(found) or checkedAt > now or now - checkedAt >= cacheMaxAgeMs) WaitForRefresh
+  else if (now - checkedAt >= cacheRefreshAgeMs) UseAndRefresh
+  else UseCurrent
+pure def lawServingACachedDecisionRequiresABoundedObservation(found: bool, checkedAt: Millis, now: Millis): bool =
+  (cacheCourse(found, checkedAt, now) != WaitForRefresh) iff
+    (found and checkedAt <= now and now - checkedAt < cacheMaxAgeMs)
 ```

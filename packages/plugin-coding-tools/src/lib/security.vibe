@@ -371,11 +371,58 @@ const LONG_FLAG_ALIASES: Readonly<Record<string, Readonly<Record<string, string>
   chown: { "--recursive": "R" },
 }
 
+const FULL_LONG_OPTIONS: Readonly<Record<string, readonly string[]>> = {
+  rm: ["--force", "--interactive", "--one-file-system", "--no-preserve-root", "--preserve-root", "--recursive", "--dir", "--verbose", "--help", "--version"],
+  chmod: ["--changes", "--silent", "--quiet", "--verbose", "--no-preserve-root", "--preserve-root", "--reference", "--recursive", "--help", "--version"],
+  chown: ["--changes", "--silent", "--quiet", "--verbose", "--dereference", "--no-dereference", "--from", "--no-preserve-root", "--preserve-root", "--reference", "--recursive", "--help", "--version"],
+}
+
 const NESTED_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "fish", "su"])
+
+function longFlagMatches(token: string, flag: string): boolean {
+  const lower = token.toLowerCase()
+  return lower === flag || (lower.length >= 3 && flag.startsWith(lower))
+}
+
+function longFlagNameMatches(token: string, flag: string): boolean {
+  return longFlagMatches(token.split("=")[0], flag)
+}
+
+function isSplitStringFlag(token: string): boolean {
+  if (token.startsWith("--")) return longFlagNameMatches(token, "--split-string")
+  if (!/^-[A-Za-z0]/.test(token)) return false
+  for (const ch of token.slice(1)) {
+    if (ch === "S") return true
+    if (ch === "u" || ch === "C" || ch === "a") return false
+    if (!/[A-Za-z0]/.test(ch)) return false
+  }
+  return false
+}
+
+function envOptionConsumesValue(token: string): boolean {
+  if (token.startsWith("--")) {
+    if (token.includes("=")) return false
+    return longFlagMatches(token, "--unset") || longFlagMatches(token, "--chdir") || longFlagMatches(token, "--argv0")
+  }
+  const cluster = token.slice(1)
+  if (!/^[A-Za-z0]+$/.test(cluster)) return false
+  const firstValue = cluster.search(/[uCa]/)
+  return firstValue !== -1 && firstValue === cluster.length - 1
+}
 
 function longFlagAlias(head: string, flag: string): string | undefined {
   const table = Object.hasOwn(LONG_FLAG_ALIASES, head) ? LONG_FLAG_ALIASES[head] : undefined
-  return table && Object.hasOwn(table, flag) ? table[flag] : undefined
+  if (!table) return undefined
+  const full = Object.hasOwn(FULL_LONG_OPTIONS, head) ? FULL_LONG_OPTIONS[head] : undefined
+  if (full) {
+    const fullMatches = full.filter((name) => longFlagMatches(flag, name))
+    if (fullMatches.length !== 1) return undefined
+  }
+  const letters = new Set<string>()
+  for (const [name, letter] of Object.entries(table)) {
+    if (longFlagMatches(flag, name)) letters.add(letter)
+  }
+  return letters.size === 1 ? [...letters][0] : undefined
 }
 
 function normalizeShortFlag(head: string, letter: string): string {
@@ -515,29 +562,27 @@ function nestedShellScript(tokens: readonly string[]): string | undefined {
 
 function commandTokenLists(command: string, depth = 0): string[][] {
   if (depth > 8) return []
-  const lists: string[][] = []
-  for (const segment of splitForbiddenSegments(command)) {
-    const raw = tokenizeLoosely(segment)
-    const split = raw.findIndex((t) => t === "-S" || t.startsWith("--split-string"))
-    if (split !== -1 && raw.slice(0, split).some((t) => commandBaseName(t) === "env")) {
-      const flag = raw[split] ?? ""
-      const inline = flag.startsWith("--split-string=") ? flag.slice("--split-string=".length) : raw.slice(split + 1).join(" ")
-      lists.push(...commandTokenLists(inline, depth + 1))
-      continue
-    }
-    const unwrapped = unwrapCommand(raw)
-    const tokens = unwrapped.ok ? [...unwrapped.tokens] : raw
-    if (tokens.length === 0) continue
-    lists.push(tokens)
-    const head = commandBaseName(tokens[0])
-    const args = tokens.slice(1)
-    const nested = nestedShellScript(tokens)
-    if (nested !== undefined) lists.push(...commandTokenLists(nested, depth + 1))
-    if (head === "eval" && args.length > 0) lists.push(...commandTokenLists(args.join(" "), depth + 1))
-    if (head === "find") {
-      const execTokens = findExecCommand(args)
-      if (execTokens && execTokens.length > 0) lists.push(...commandTokenLists(execTokens.join(" "), depth + 1))
-    }
+  return splitForbiddenSegments(command).flatMap((segment) => commandArgvLists(tokenizeLoosely(segment), depth))
+}
+
+function commandArgvLists(raw: readonly string[], depth: number): string[][] {
+  if (depth > 8) return []
+  const command = unwrapCommand(raw)
+  if (command.kind === "env-split") {
+    const parsed = command.operand === undefined ? null : splitShellArgs(command.operand)
+    return parsed === null ? [] : commandArgvLists([...parsed, ...command.trailing], depth + 1)
+  }
+  const tokens = [...command.tokens]
+  if (tokens.length === 0) return []
+  const lists = [tokens]
+  const head = commandBaseName(tokens[0])
+  const args = tokens.slice(1)
+  const nested = nestedShellScript(tokens)
+  if (nested !== undefined) lists.push(...commandTokenLists(nested, depth + 1))
+  if (head === "eval" && args.length > 0) lists.push(...commandTokenLists(args.join(" "), depth + 1))
+  if (head === "find") {
+    const execTokens = findExecCommand(args)
+    if (execTokens && execTokens.length > 0) lists.push(...commandArgvLists(execTokens, depth + 1))
   }
   return lists
 }
@@ -561,7 +606,7 @@ function tokensMatchRule(tokens: readonly string[], rule: ForbiddenRule): boolea
     }
   }
   for (const flag of rule.flags) if (!flags.has(flag)) return false
-  for (const flag of rule.longFlags) if (!longFlags.has(flag)) return false
+  for (const flag of rule.longFlags) if (![...longFlags].some((t) => longFlagMatches(t, flag))) return false
   return rule.args.every((arg) =>
     positionals.some((p) => p === arg || (arg.includes("=") && p.startsWith(arg))),
   )
@@ -593,7 +638,7 @@ const STDIN_DATA_SINKS = new Set([
 const SHELL_SYNTAX = /[;&|<>`$(){}[\]*?!#~=\\\n\r]/
 
 function readsPatternFile(args: readonly string[]): boolean {
-  return args.some((a) => a === "-f" || a.startsWith("--file") || /^-[A-Za-z]*f/.test(a))
+  return args.some((a) => a === "-f" || a.startsWith("--file") || longFlagNameMatches(a, "--file") || /^-[A-Za-z]*f/.test(a))
 }
 
 export function classifyStdinTarget(command: string): StdinTarget {
@@ -756,17 +801,41 @@ function commandBaseName(token: string): string {
   return (token.split("/").pop() ?? "").toLowerCase()
 }
 
-function unwrapCommand(tokens: readonly string[]): { readonly ok: true; readonly tokens: readonly string[] } | { readonly ok: false; readonly reason: string } {
+function envSplitStringIndex(tokens: readonly string[], envIndex: number): number {
+  let idx = envIndex + 1
+  while (idx < tokens.length) {
+    const token = tokens[idx]
+    if (token === "--") return -1
+    if (isSplitStringFlag(token)) return idx
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) {
+      idx += 1
+      continue
+    }
+    if (!token.startsWith("-") || token === "-") return -1
+    idx += envOptionConsumesValue(token) ? 2 : 1
+  }
+  return -1
+}
+
+type UnwrappedCommand =
+  | { readonly kind: "argv"; readonly tokens: readonly string[] }
+  | { readonly kind: "env-split"; readonly operand: string | undefined; readonly trailing: readonly string[] }
+
+function unwrapCommand(tokens: readonly string[]): UnwrappedCommand {
   let idx = 0
   for (;;) {
     while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) idx += 1
     const wrapper = commandBaseName(tokens[idx] ?? "")
     const valueFlags = Object.hasOwn(WRAPPER_VALUE_FLAGS, wrapper) ? WRAPPER_VALUE_FLAGS[wrapper] : undefined
-    if (!valueFlags) return { ok: true, tokens: tokens.slice(idx) }
-    if (wrapper === "env" && tokens.slice(idx + 1).some((t) => t === "-S" || t.startsWith("--split-string"))) {
-      return { ok: false, reason: "env -S command strings require confirmation" }
+    if (!valueFlags) return { kind: "argv", tokens: tokens.slice(idx) }
+    const split = wrapper === "env" ? envSplitStringIndex(tokens, idx) : -1
+    if (split !== -1) {
+      const flag = tokens[split] ?? ""
+      const equal = flag.indexOf("=")
+      const inline = flag.startsWith("--") ? (equal === -1 ? undefined : flag.slice(equal + 1)) : flag.slice(flag.indexOf("S") + 1) || undefined
+      return { kind: "env-split", operand: inline ?? tokens[split + 1], trailing: tokens.slice(split + (inline === undefined ? 2 : 1)) }
     }
-    if (wrapper === "command" && tokens.slice(idx + 1).some((t) => t === "-v" || t === "-V")) return { ok: true, tokens: [] }
+    if (wrapper === "command" && tokens.slice(idx + 1).some((t) => t === "-v" || t === "-V")) return { kind: "argv", tokens: [] }
     idx += 1
     while (idx < tokens.length) {
       const token = tokens[idx]
@@ -779,7 +848,7 @@ function unwrapCommand(tokens: readonly string[]): { readonly ok: true; readonly
         continue
       }
       if (!token.startsWith("-") || token === "-") break
-      idx += valueFlags.has(token) ? 2 : 1
+      idx += (wrapper === "env" ? envOptionConsumesValue(token) : valueFlags.has(token)) ? 2 : 1
     }
     idx += WRAPPER_POSITIONALS[wrapper] ?? 0
   }
@@ -796,23 +865,28 @@ function gitSubcommand(args: readonly string[]): { readonly sub: string; readonl
 function classifyGit(args: readonly string[]): string | undefined {
   const { sub, rest } = gitSubcommand(args)
   const hasShortFlag = (flag: string) => rest.some((a) => /^-[A-Za-z]+$/.test(a) && a.includes(flag))
-  if (sub === "reset" && rest.includes("--hard")) return "git reset --hard discards uncommitted work"
-  if (sub === "clean" && (hasShortFlag("f") || rest.includes("--force"))) return "git clean removes untracked files"
+  const hasLongFlag = (flag: string) => rest.some((a) => longFlagMatches(a, flag))
+  if (sub === "reset" && hasLongFlag("--hard")) return "git reset --hard discards uncommitted work"
+  if (sub === "clean" && (hasShortFlag("f") || hasLongFlag("--force"))) return "git clean removes untracked files"
   if (sub === "push") {
     const positional = rest.filter((a) => !a.startsWith("-"))
     if (
       hasShortFlag("f") || hasShortFlag("d") ||
-      rest.some((a) => a.startsWith("--force") || a === "--mirror" || a === "--delete" || a === "--prune") ||
+      rest.some((a) => a.startsWith("--force") || longFlagMatches(a, "--force") || longFlagMatches(a, "--mirror") || longFlagMatches(a, "--delete") || longFlagMatches(a, "--prune")) ||
       positional.slice(1).some((ref) => ref.startsWith("+") || ref.startsWith(":"))
     ) {
       return "git push that forces, deletes, or mirrors remote refs rewrites remote history"
     }
   }
-  if (sub === "branch" && (hasShortFlag("D") || (rest.includes("--delete") && rest.includes("--force")))) return "git branch -D deletes an unmerged branch"
-  if (sub === "checkout" && (hasShortFlag("f") || rest.includes("--force") || rest.includes("--") || rest.includes("."))) return "git checkout discards working tree changes"
-  if (sub === "restore" && !(rest.includes("--staged") && !rest.includes("--worktree"))) return "git restore discards working tree changes"
+  if (sub === "branch" && (hasShortFlag("D") || (hasLongFlag("--delete") && hasLongFlag("--force")))) return "git branch -D deletes an unmerged branch"
+  if (sub === "checkout" && (hasShortFlag("f") || hasLongFlag("--force") || rest.includes("--") || rest.includes("."))) return "git checkout discards working tree changes"
+  if (sub === "restore") {
+    const separator = rest.indexOf("--")
+    const options = separator === -1 ? rest : rest.slice(0, separator)
+    if (!options.includes("--staged") || options.some((arg) => arg.startsWith("-") && arg !== "--staged")) return "git restore discards working tree changes"
+  }
   if (sub === "stash" && (rest[0] === "drop" || rest[0] === "clear")) return "git stash drop/clear deletes stashed work"
-  if (sub === "worktree" && rest[0] === "remove" && (rest.includes("-f") || rest.includes("--force"))) return "git worktree remove --force deletes uncommitted work"
+  if (sub === "worktree" && rest[0] === "remove" && (rest.includes("-f") || hasLongFlag("--force"))) return "git worktree remove --force deletes uncommitted work"
   if (sub === "update-ref" && rest.includes("-d")) return "git update-ref -d deletes a ref"
   if (sub === "filter-branch" || sub === "filter-repo") return "git history rewrite"
   return undefined
@@ -828,7 +902,7 @@ function findExecCommand(args: readonly string[]): readonly string[] | undefined
 
 function classifyTokens(raw: readonly string[], segment: string, dialect: ShellDialect): DestructiveVerdict {
   const unwrapped = unwrapCommand(raw)
-  if (!unwrapped.ok) return { destructive: true, reason: unwrapped.reason, targets: [] }
+  if (unwrapped.kind === "env-split") return { destructive: true, reason: "env -S command strings require confirmation", targets: [] }
   const tokens = unwrapped.tokens
   if (tokens.length === 0) return { destructive: false, targets: [] }
   if (tokens[0].includes("$")) return { destructive: true, reason: "command name from an expansion requires confirmation", targets: [] }
@@ -838,8 +912,8 @@ function classifyTokens(raw: readonly string[], segment: string, dialect: ShellD
     return { destructive: true, reason: `destructive binary '${head}'`, targets: args }
   }
   if (head === "rm") {
-    const hasRecursive = args.some((a) => a === "--recursive" || /^-[a-zA-Z]*[rR][a-zA-Z]*$/.test(a))
-    const hasForce = args.some((a) => a === "--force" || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(a))
+    const hasRecursive = args.some((a) => longFlagMatches(a, "--recursive") || /^-[a-zA-Z]*[rR][a-zA-Z]*$/.test(a))
+    const hasForce = args.some((a) => longFlagMatches(a, "--force") || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(a))
     const targets = args.filter((a) => !a.startsWith("-"))
     if (hasRecursive || (hasForce && targets.length > 0)) {
       return { destructive: true, reason: "recursive or forced file deletion (rm)", targets }

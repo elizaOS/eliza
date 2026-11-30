@@ -31,6 +31,14 @@ runs:
   steps:
     - id: setup-pnpm
       uses: pnpm/action-setup@v6
+    - name: Install Redis for Cloud Worker integration tests
+      if: inputs.job == 'test-deploy' || (inputs.verification == 'true' && (inputs.job == 'verify' || startsWith(inputs.job, 'test') || startsWith(inputs.job, 'check')))
+      shell: bash
+      run: |
+        if ! command -v redis-server >/dev/null || ! command -v redis-cli >/dev/null; then
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y redis-server redis-tools
+        fi
     - id: restore-dafny
       if: inputs.verification == 'true' && !startsWith(inputs.job, 'simulate-')
       continue-on-error: true

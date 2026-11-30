@@ -6,6 +6,8 @@ export const WorkerRequest = globalThis.Request
 export const WorkerHeaders = globalThis.Headers
 export const workerFetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
 
+export const cacheDeadline = () => AbortSignal.timeout(2500)
+
 export async function limitedBody(request: Pick<Request, "body">, limit: number): Promise<Uint8Array | null> {
   const reader = request.body?.getReader()
   if (!reader) return new Uint8Array()

@@ -12,8 +12,14 @@ module node {
     const day = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(date)
     const clock = /^([01]\d|2[0-3]):([0-5]\d)$/u.exec(time)
     if (day === null || clock === null) return undefined
+    const year = Number(day[1])
+    const monthIndex = Number(day[2]) - 1
+    const dayOfMonth = Number(day[3])
+    const wall = Date.UTC(year, monthIndex, dayOfMonth, Number(clock[1]), Number(clock[2]))
+    const normalizedDay = new Date(wall)
+    // spec/assistant/reminders.md, "A reminder intent is proposed with a plan and what the original message asked"
+    if (normalizedDay.getUTCFullYear() !== year || normalizedDay.getUTCMonth() !== monthIndex || normalizedDay.getUTCDate() !== dayOfMonth) return undefined
     try {
-      const wall = Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]), Number(clock[1]), Number(clock[2]))
       const guess = wall - offsetAt(wall, zone)
       const instant = wall - offsetAt(guess, zone)
       return instant + offsetAt(instant, zone) === wall ? instant : undefined

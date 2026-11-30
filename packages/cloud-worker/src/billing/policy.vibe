@@ -66,10 +66,10 @@ export effect function laneFor(tx: Tx, organizationId: string, serviceKind: Mete
   return serviceFundingLane(effectivePolicy(try readPolicyRead(tx, organizationId), now), serviceKind)
 }
 
-export effect function readLatestPeriod(tx: Tx, organizationId: string, now: number): Period!(StoreFailure | RowCorrupt) {
+export effect function readLatestPeriod(tx: Tx, organizationId: string, now: number): { readonly key: string | undefined; readonly period: Period }!(StoreFailure | RowCorrupt) {
   const key = toText((try tx.query(
     "SELECT key FROM allowance_periods WHERE organization_id = $1 ORDER BY (status = 'open' AND period_start <= $2 AND $2 < period_end) DESC, period_end DESC, key LIMIT 1",
     [organizationId, now]
   ))[0]?.key)
-  return key === undefined ? unopenedPeriod : (try loadRow(tx, periodRows, key, false)).state
+  return { key, period: key === undefined ? unopenedPeriod : (try loadRow(tx, periodRows, key, false)).state }
 }
