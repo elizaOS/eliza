@@ -420,14 +420,13 @@ module cachedJourney {
         lateHolds.add(args[3].slice(start + receiptPrefix.length))
         return true
       }
-      let lateRequests = 0
       const expiresDuring = async (matches: (args: ReadonlyArray<string | number>, result: unknown) => boolean, request: () => Promise<Response>, observedAt = checkedAt) => {
         const clock = vi.spyOn(Date, "now").mockReturnValue(observedAt + 59_999)
         let crossed = false
         afterReceipt = (args, result) => {
           if (!matches(args, result)) return
           crossed = true
-          clock.mockReturnValue(observedAt + 60_000 + lateRequests++)
+          clock.mockReturnValue(observedAt + 60_000)
         }
         try {
           const response = await request()
@@ -457,7 +456,7 @@ module cachedJourney {
         const clock = vi.spyOn(Date, "now").mockReturnValue(now)
         try { await grace.scheduled({ scheduledTime: now }, env) } finally { clock.mockRestore() }
       }
-      await sweepAt(checkedAt + 60_000 + lateRequests)
+      await sweepAt(checkedAt + 60_000)
       assert.equal(lateHolds.size, 4)
       const refusedHolds = await database.db.query(
         "SELECT service, charged::integer, outcome FROM usage_records WHERE hold_key = ANY($1::text[]) ORDER BY service",
@@ -617,7 +616,7 @@ module cachedJourney {
       } finally { socket.close() }
       await vi.waitFor(async () => {
         await drain()
-        await sweepAt(Math.max(Date.now(), approvedAt + 60_000 + lateRequests))
+        await sweepAt(Math.max(Date.now(), approvedAt + 60_000))
         const expiredKey = "%" + approvedExpiredId + "%"
         const expired = await database.db.query(
           "SELECT charged::integer, COALESCE(sponsored_cost, 0)::integer AS sponsored, outcome FROM usage_records WHERE user_id=$1 AND hold_key LIKE $2", [targetId, expiredKey]
