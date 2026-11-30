@@ -1,4 +1,5 @@
 // spec/core/taskServiceOwners.md, "Exclusive tasks observe every active invocation of the same task"; spec/core/taskServiceOwners.md, "Local timer replacement retains the earliest deadline and exact active tick"; spec/core/taskServiceOwners.md, "Stop joins scheduler drain, current tick, and then its pending-operation snapshot"; spec/core/scheduling.md, "Pausing affects later selections while admitted work retains its outcome"; spec/core/scheduling.md, "Retirement fences new admission and drains actual storage ownership"; spec/core/scheduling.md, "Worker bookkeeping changes its keys while retaining the operator pause"
+import { validOptionalIsoDay } from "../utils/calendar-day.vibe"
 import { errorText } from "../utils/errors.vibe"
 import { foreign, foreignSync, runDetached, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
@@ -15,30 +16,16 @@ import {
   unregisterTaskSchedulerRuntime,
 } from "./task-scheduler.vibe"
 
-const SCHEDULED_AT_ISO = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/
-
 function parseScheduledAt(value: unknown): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null
-  if (typeof value !== "string") return null
-  const m = SCHEDULED_AT_ISO.exec(value)
-  if (m === null) return null
-  const year = Number(m[1]), month = Number(m[2]), day = Number(m[3])
-  const hour = Number(m[4]), minute = Number(m[5]), second = Number(m[6])
-  if (month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) return null
-  const zone = m[7]
-  if (zone !== "Z" && (Number(zone.slice(1, 3)) > 23 || Number(zone.slice(4, 6)) > 59)) return null
-  const probeYear = 2000 + (year % 400)
-  const probe = new Date(Date.UTC(probeYear, month - 1, day))
-  if (probe.getUTCFullYear() !== probeYear || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return null
-  const ms = Date.parse(value)
-  return Number.isFinite(ms) ? ms : null
+  if (typeof value !== "string" || !validOptionalIsoDay(value)) return null
+  const at = Date.parse(value)
+  return Number.isFinite(at) ? at : null
 }
 
 function resolveDueTime(task: Task): number | null {
   if (task.dueAt != null) return Number(task.dueAt)
-  const scheduledAt = task.metadata?.scheduledAt
-  if (scheduledAt == null) return null
-  return parseScheduledAt(scheduledAt)
+  return parseScheduledAt(task.metadata?.scheduledAt)
 }
 
 function lastRanAt(task: Task): number {

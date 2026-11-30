@@ -1,6 +1,7 @@
 // spec/core/interactiveTask.md, "An empty task takes an explicit owner and authorized scope"; spec/core/interactiveTask.md, "Observations and proposals bind to the same revision and epoch"; spec/core/interactiveTask.md, "Interruption preserves uncertainty and final operation evidence"; spec/core/interactiveTask.md, "Scope extension and rebinding require fresh observations"
 import { thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
+import { validOptionalIsoDay } from "../utils/calendar-day.vibe"
 import type { MessageInteractionAuthorizationDecision, MessageInteractionBindings } from "./interaction-sessions.vibe"
 import { type TaskEvent, type TaskOperationStatus, type TaskStatus, validateTaskEvent } from "./task-events.vibe"
 
@@ -331,6 +332,10 @@ effect function validateProposal(value: TaskActionProposal): void!ElizaError {
   try counter(value.expiresAt)
 }
 
+function validAuthorizationTime(value: unknown): boolean {
+  return typeof value === "string" && Number.isFinite(Date.parse(value)) && validOptionalIsoDay(value)
+}
+
 effect function validateInteractiveTask(value: InteractiveTask): void!ElizaError {
   try shape(
     value,
@@ -373,8 +378,8 @@ effect function validateInteractiveTask(value: InteractiveTask): void!ElizaError
   try id(auth.decisionId)
   try id(auth.policyRevision)
   if (
-    !Number.isFinite(Date.parse(auth.decidedAt))
-    || (auth.revokedAt !== null && !Number.isFinite(Date.parse(auth.revokedAt)))
+    !validAuthorizationTime(auth.decidedAt)
+    || (auth.revokedAt !== null && !validAuthorizationTime(auth.revokedAt))
   ) {
     throw taskError("Invalid authorization time")
   }

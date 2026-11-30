@@ -1,58 +1,77 @@
-// spec/core/scheduling.md, "Pausing affects later selections while admitted work retains its outcome"
+// spec/core/scheduling.md, "Story: Execute due work within its owning agent"
 import { assert, it } from "@effect/vitest"
-import { TaskService, type IAgentRuntime, type Task, type TaskWorker } from "../src/index.vibe"
+import { ElizaError, TaskService, type TaskWorker } from "../src/index.vibe"
 import { host, kernel } from "./support/kernel.vibe"
 
-it.live("TaskService rejects impossible calendar dates and loose strings in metadata.scheduledAt instead of rolling them forward", () => scoped(effect {
+it.live('A persisted task runs at its stored deadline and refuses an impossible written date (spec/core/scheduling.md, "Story: Execute due work within its owning agent")', () => scoped(effect {
   const runtime = try kernel()
-  const executed: string[] = []
+  const executed: (string | number | undefined)[] = []
   const worker: TaskWorker = {
     name: "SCHEDULED_AT_VALIDATION_TEST",
-    execute: async (_rt: IAgentRuntime, _options: Record<string, unknown>, task: Task) => {
-      executed.push(String(task.metadata?.scheduledAt ?? ""))
-      return undefined
+    execute: async (_runtime, _options, task) => {
+      executed.push(task.metadata?.scheduledAt)
     },
   }
   try Effect.try(() => runtime.registerTaskWorker(worker))
 
-  const now = Date.UTC(2030, 0, 1, 0, 0, 0)
+  let now = Date.UTC(2110, 0, 1)
   const service = try Effect.try(() => new TaskService(runtime, { now: () => now, setTimeout: () => undefined, clearTimeout: () => {} }))
 
-  for (const [index, bad] of [
+  for (const [index, scheduledAt] of [
     "2026-02-30T00:00:00Z",
     "2026-02-29T00:00:00Z",
     "2100-02-29T00:00:00Z",
     "2026-04-31T00:00:00Z",
-    "2026-03-01T24:00:00Z",
+    "2026-02-30Z",
+    "2026-03-01T24:01:00Z",
     "2026-03-01T10:60:00Z",
     "2026-03-01T10:00:00+25:00",
-    "foo 2026",
+    "not a deadline",
   ].entries()) {
-    const taskId = try host(() => runtime.createTask({
+    const id = try host(() => runtime.createTask({
       name: worker.name,
-      description: `invalid scheduledAt ${index}`,
       tags: ["queue"],
-      metadata: { scheduledAt: bad },
+      dueAt: index === 0 ? now : undefined,
+      metadata: { scheduledAt },
     }))
-    const stored = (try host(() => runtime.getTasksByIds([taskId])))[0]
-    assert.ok(stored !== undefined)
-    const exit = try Effect.exit(host(() => service.runTick([stored])))
-    assert.strictEqual(executed.length, 0, `worker must not execute for invalid metadata.scheduledAt: ${bad}`)
-    assert.strictEqual(exit._tag, "Failure", `expected TASK_TICK_FAILED for invalid metadata.scheduledAt: ${bad}`)
-    try host(() => runtime.deleteTask(taskId))
+    const failure = try host(() => service.runDueTasks().then(() => undefined, (error: unknown) => error))
+    const inner: unknown = failure instanceof ElizaError && failure.cause instanceof AggregateError ? failure.cause.errors[0] : undefined
+    const kept = try host(() => runtime.getTask(id))
+    assert.deepStrictEqual([
+      failure instanceof ElizaError && failure.code,
+      inner instanceof ElizaError && [inner.code, inner.context?.field],
+      kept?.metadata?.scheduledAt,
+      executed,
+    ], ["TASK_TICK_FAILED", ["TASK_SCHEDULE_INVALID", "metadata.scheduledAt"], scheduledAt, []])
+    try host(() => runtime.deleteTask(id))
   }
 
-  for (const good of ["2028-02-29T12:00:00Z", "2026-03-01T14:00:00+02:00"]) {
-    const taskId = try host(() => runtime.createTask({
-      name: worker.name,
-      description: `valid scheduledAt ${good}`,
-      tags: ["queue"],
-      metadata: { scheduledAt: good },
-    }))
-    const stored = (try host(() => runtime.getTasksByIds([taskId])))[0]
-    assert.ok(stored !== undefined)
-    const beforeCount = executed.length
-    try host(() => service.runTick([stored]))
-    assert.strictEqual(executed.length, beforeCount + 1, `expected worker to execute for valid metadata.scheduledAt: ${good}`)
+  const march = Date.UTC(2026, 2, 1)
+  const midnight = Date.UTC(2026, 2, 2)
+  const supported: [string | number, number, number?][] = [
+    ["+002026-02-28T00:00:00.1234567890Z", Date.UTC(2026, 1, 28, 0, 0, 0, 123)],
+    ["2026-03-01", march],
+    ["2026-03-01t00:00z", march],
+    ["2026-03-01T00:00+0000", march],
+    ["Sun, 01 Mar 2026 00:00:00 GMT", march],
+    [march, march],
+    [march, march + 60_000, march + 60_000],
+    ["2026-03-01T14:00:00+02:00", Date.UTC(2026, 2, 1, 12)],
+    ["2026-03-01T24:00:00Z", midnight],
+    ["2028-02-29T12:00:00Z", Date.UTC(2028, 1, 29, 12)],
+  ]
+  for (const [scheduledAt, due, dueAt] of supported) {
+    const metadata: Record<string, string | number> = { scheduledAt }
+    const id = try host(() => runtime.createTask({ name: worker.name, tags: ["queue"], dueAt, metadata }))
+    const before = executed.length
+    now = due - 1
+    try host(() => service.runDueTasks())
+    const waiting = try host(() => runtime.getTask(id))
+    assert.deepStrictEqual([waiting?.metadata?.scheduledAt, executed.slice(before)], [scheduledAt, []])
+
+    now = due
+    try host(() => service.runDueTasks())
+    const done = try host(() => runtime.getTask(id))
+    assert.deepStrictEqual([done, executed.slice(before)], [null, [scheduledAt]])
   }
 }))

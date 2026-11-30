@@ -4723,6 +4723,34 @@ for (const stage of ["page", "finish"]) {
     assert.deepEqual(views.at(-1), { page: page("retry", 0), pending: false, failed: false });
   } finally { reader.stop(); }
 }`
+  const TRIGGER_TIMING = `import assert from "node:assert/strict";
+import { resolveScheduledAtIsoInTimeZone, resolveTriggerTiming } from "@elizaos/core";
+const now = Date.parse("2000-01-01T00:00:00Z");
+const trigger = { kind: "prompt", version: 1, triggerId: "00000000-0000-0000-0000-000000000001", displayName: "Check schedule", instructions: "Check the report", enabled: true, wakeMode: "inject_now", createdBy: "owner", runCount: 0, timezone: "America/New_York" };
+const cases = [
+  ["2026-02-30T10:00:00Z", null], ["2026-02-29T10:00:00Z", null], ["2100-02-29T10:00:00", null],
+  ["2026-04-31T10:00:00+02:00", null], ["2026-06-31T00:00Z", null], ["2026-02-30", null],
+  ["2026-02-30T10:00:00", null], ["2026-02-30Z", null], ["2026-04-31 10:00 GMT", null],
+  ["2026-03-01T24:01:00Z", null], ["2026-03-01T25:00:00", null], ["2026-03-01T10:60:00Z", null],
+  ["2026-03-01T24:00:00.0001Z", null], ["2026-03-01T10:00:00+25:00", null], ["2026-03-01T10:00:00+00:60", null],
+  ["2000-02-29T12:00:00+02:00", "2000-02-29T10:00:00.000Z"],
+  ["2024-02-29T10:30:00", "2024-02-29T15:30:00.000Z"],
+  ["2024-02-29T23:59:59.999Z", "2024-02-29T23:59:59.999Z"],
+  ["2026-03-15T09:00Z", "2026-03-15T09:00:00.000Z"],
+  ["2026-03-01 GMT", "2026-03-01T00:00:00.000Z"],
+  ["2026-03-01 10:00:00 +02:00", "2026-03-01T08:00:00.000Z"],
+  ["2028-02-29T24:00:00.0000", "2028-03-01T05:00:00.000Z"],
+  ["2028-02-29t09:00:00.123456+0930", "2028-02-28T23:30:00.123Z"],
+  ["+002028-02-29T24:00Z", "2028-03-01T00:00:00.000Z"],
+];
+const observed = cases.map(([input]) => {
+  const scheduledAtIso = resolveScheduledAtIsoInTimeZone(input, trigger.timezone);
+  const timing = resolveTriggerTiming({ ...trigger, triggerType: "once", scheduledAtIso }, now);
+  return [input, timing === null ? null : new Date(timing.nextRunAtMs).toISOString()];
+});
+assert.deepEqual(observed, cases);
+const recurring = resolveTriggerTiming({ ...trigger, triggerType: "cron", cronExpression: "15 9 * * *" }, now);
+assert.equal(new Date(recurring.nextRunAtMs).toISOString(), "2000-01-01T14:15:00.000Z");`
   const NATIVE_RECORDS = `import assert from "node:assert/strict";
 import { asObjectRecord, asRecord, hasPlainObjectTag, isObjectRecord, isPlainObject, validateMeetingArtifact } from "@elizaos/core";
 const prototypeFailure = new Error("native-record-prototype");
@@ -4955,6 +4983,8 @@ console.log(JSON.stringify({
   const readerDirectory = try scratch("eliza-core-packed-reader-recovery")
   const readerRecovery = try host(() => runNode({ script: READER_RECOVERY, args: [readerDirectory], cwd: consumer, timeoutMs: 300_000 }))
   const readerRecoveryChecks = try record("RuntimeConformance", "task-event observer recovery", readerRecovery.status === 0 && readerRecovery.signal === null && readerRecovery.stdout === "" && readerRecovery.stderr === "" ? [] : [JSON.stringify(readerRecovery)])
+  const triggerTiming = try host(() => runNode({ script: TRIGGER_TIMING, cwd: consumer, timeoutMs: 300_000 }))
+  const triggerTimingChecks = try record("RuntimeConformance", "trigger due instants", triggerTiming.status === 0 ? [] : [JSON.stringify(triggerTiming)])
 
   const catalogs = expectedEntries.filter((entry) => entry.startsWith("./catalog/")).map((entry) => [entry, manifest.exports[entry]?.default])
   const assets = (try node(consumer, ASSETS, [`${consumer}/node_modules/@elizaos/core`, catalogs, retiredCodeSubpaths])) as {
@@ -5047,12 +5077,13 @@ console.log(JSON.stringify({
   ])
 
   const passed = (kind: string, check: string) => ({ kind, check, candidate: selected, ok: true, detail: [] as string[] })
-  try Effect.try(() => assert.deepStrictEqual([exportMap, names, sourceImports, nativeRecordChecks, readerRecoveryChecks, assetChecks, browserSafe, rootBoundary, consumerTypes, sourceTypes, declarations, fields, copies], [
+  try Effect.try(() => assert.deepStrictEqual([exportMap, names, sourceImports, nativeRecordChecks, readerRecoveryChecks, triggerTimingChecks, assetChecks, browserSafe, rootBoundary, consumerTypes, sourceTypes, declarations, fields, copies], [
     passed("PackedImports", "export map"),
     passed("PackedImports", "runtime names"),
     passed("PackedImports", "source-condition imports"),
     passed("PackedImports", "native record observations"),
     passed("RuntimeConformance", "task-event observer recovery"),
+    passed("RuntimeConformance", "trigger due instants"),
     passed("PackedImports", "json assets and private subpath"),
     passed("PackedImports", "browser-safe root"),
     passed("PackedImports", "root boundary"),

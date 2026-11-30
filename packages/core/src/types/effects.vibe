@@ -1,6 +1,7 @@
 // spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"
 import { thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
+import { validGregorianDay } from "../utils/calendar-day.vibe"
 import { asObjectRecord } from "../utils/type-guards.vibe"
 
 export interface EffectResourceRef {
@@ -105,21 +106,15 @@ export const EFFECT_RECEIPT_REQUIRED_ACTION_TAG = "effect:receipt-required"
 
 const ISO_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-](\d{2}):(\d{2}))$/
 
-const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const
-
 export function parseIsoInstant(text: string): { readonly instant: string } | "malformed" | "out-of-range" {
   const match = ISO_TIMESTAMP_PATTERN.exec(text)
   if (!match) return "malformed"
   const year = Number(match[1])
   const month = Number(match[2])
   const day = Number(match[3])
-  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
-  const daysInMonth = month === 2 && leapYear ? 29 : DAYS_IN_MONTH[month - 1]
   const parsed = Date.parse(text)
   if (
-    daysInMonth === undefined
-    || day < 1
-    || day > daysInMonth
+    !validGregorianDay(year, month, day)
     || Number(match[4]) > 23
     || Number(match[5]) > 59
     || Number(match[6]) > 59

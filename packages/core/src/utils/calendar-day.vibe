@@ -1,0 +1,14 @@
+// spec/core/interactiveTask.md, "An empty task takes an explicit owner and authorized scope"; spec/core/services.md, "Story: Acquire a declared service"
+const ISO_DATE_PREFIX = /^\s*([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?!\d)/
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const
+
+export function validGregorianDay(year: number, month: number, day: number): boolean {
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const daysInMonth = month === 2 && leapYear ? 29 : DAYS_IN_MONTH[month - 1]
+  return daysInMonth !== undefined && day >= 1 && day <= daysInMonth
+}
+
+export function validOptionalIsoDay(value: string): boolean {
+  const written = ISO_DATE_PREFIX.exec(value)
+  return written === null || validGregorianDay(Number(written[1]), Number(written[2]), Number(written[3]))
+}

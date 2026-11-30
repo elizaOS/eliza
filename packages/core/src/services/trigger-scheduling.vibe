@@ -1,5 +1,6 @@
 // spec/core/services.md, "Story: Acquire a declared service"
 import { failingAs, thrown } from "../edge.vibe"
+import { validOptionalIsoDay } from "../utils/calendar-day.vibe"
 import { processEnv } from "../utils/environment.vibe"
 import type { TriggerConfig } from "../types/trigger.vibe"
 
@@ -361,8 +362,8 @@ effect function resolveScheduledAtIsoInTimeZone(
 ): string!InvalidTimeZone {
   const trimmed = scheduledAtIso.trim()
   if (!OFFSETLESS_ISO_DATE_TIME.test(trimmed)) return scheduledAtIso
-  const wallMs = Date.parse(`${trimmed}Z`)
-  if (!Number.isFinite(wallMs)) return scheduledAtIso
+  const wallMs = parseScheduledAtIso(`${trimmed}Z`)
+  if (wallMs === null) return scheduledAtIso
   const formatter = buildTzFormatter(timezone)
   if (!formatter) throw new InvalidTimeZone({ message: `Invalid time zone: ${timezone}` })
 
@@ -381,6 +382,7 @@ effect function resolveScheduledAtIsoInTimeZone(
 export const resolveScheduledAtIsoInTimeZoneOrThrow = thrown(failingAs(RangeError, resolveScheduledAtIsoInTimeZone))
 
 export function parseScheduledAtIso(scheduledAtIso: string): number | null {
+  if (!validOptionalIsoDay(scheduledAtIso)) return null
   const timestamp = Date.parse(scheduledAtIso)
   if (!Number.isFinite(timestamp)) return null
   return timestamp
