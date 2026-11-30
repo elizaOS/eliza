@@ -100,11 +100,11 @@ function spanDays(match: RegExpExecArray | null): number | undefined {
 function relativeDayOffset(text: string): number | undefined {
   if (/\bday after tomorrow\b/.test(text)) return 2
   if (/\bday before yesterday\b/.test(text)) return -2
-  const spanned = spanDays(spanAhead.exec(text) ?? spanFromToday.exec(text))
-  if (spanned !== undefined) return spanned
   const nextDay = spanFromNextDay.exec(text)
   const fromNextDay = spanDays(nextDay)
   if (nextDay !== null && fromNextDay !== undefined) return fromNextDay + (nextDay[3] === "tomorrow" ? 1 : -1)
+  const spanned = spanDays(spanAhead.exec(text) ?? spanFromToday.exec(text))
+  if (spanned !== undefined) return spanned
   if (/\btomorrow\b/.test(text)) return 1
   if (/\byesterday\b/.test(text)) return -1
   if (/\btoday\b/.test(text)) return 0
