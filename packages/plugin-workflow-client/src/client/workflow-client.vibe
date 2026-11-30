@@ -149,20 +149,35 @@ export effect function workflowSpecDigest(spec: unknown): string!! {
   return try workflowSha(spec)
 }
 
+const isoOffsetInstant = /^(\d{4}-\d\d-\d\d)T(?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?|24:00(?::00(?:\.0{1,3})?)?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
+const localDateTime = /^(\d{4}-\d\d-\d\d)T(?:[01]\d|2[0-3]):[0-5]\d$/
+
+function validCalendarDay(writtenDay: string): boolean {
+  const midnight = Date.parse(`${writtenDay}T00:00Z`)
+  return Number.isFinite(midnight) && new Date(midnight).toISOString().slice(0, 10) === writtenDay
+}
+
+export function isValidIsoInstant(value: unknown): value is string {
+  if (typeof value !== "string") return false
+  const writtenDay = isoOffsetInstant.exec(value)?.[1]
+  return writtenDay !== undefined && validCalendarDay(writtenDay) && Number.isFinite(Date.parse(value))
+}
+
 export function workflowOccurrenceNotRun(value: unknown, hostedDigest = false): WorkflowOccurrenceNotRun | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
   const p = value as Bag
   const status = p.status
   if (!(status === "missed" || status === "overlap" || (hostedDigest && status === "unavailable")) || typeof p.text !== "string"
-    || typeof p.scheduledAt !== "string" || !Number.isFinite(Date.parse(p.scheduledAt))) return undefined
-  const skipped = status === "missed" && typeof p.skippedLocalTime === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(p.skippedLocalTime) ? { skippedLocalTime: p.skippedLocalTime } : {}
+    || !isValidIsoInstant(p.scheduledAt)) return undefined
+  const skippedDay = status === "missed" && typeof p.skippedLocalTime === "string" ? localDateTime.exec(p.skippedLocalTime)?.[1] : undefined
+  const skipped = skippedDay !== undefined && validCalendarDay(skippedDay) ? { skippedLocalTime: p.skippedLocalTime as string } : {}
   return { status, scheduledAt: p.scheduledAt, text: p.text.slice(0, 1000), ...skipped }
 }
 
 export function isRecordedMissedExecution(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false
   const p = value as Bag
-  return p.finished === true && typeof p.missedOccurrenceAt === "string" && Number.isFinite(Date.parse(p.missedOccurrenceAt))
+  return p.finished === true && isValidIsoInstant(p.missedOccurrenceAt)
 }
 
 function hostedDigestInput(input: unknown): boolean {

@@ -1,0 +1,72 @@
+// spec/workflow/hostedDigest.md, "Parse the complete page before durable writes and bind its acknowledgement to its final incoming row"
+import { assert, it } from "@effect/vitest"
+import {
+  hostedDigestProtocol,
+  isRecordedMissedExecution,
+  workflowOccurrenceNotRun,
+  WorkflowResponseInvalid,
+} from "../src/index.vibe"
+
+it.effect(`Workflow occurrence and hosted digest decoders reject impossible calendar dates, out-of-range clocks, and non-ISO timestamps while keeping valid ISO-8601 instants (spec/workflow/hostedDigest.md, "Parse the complete page before durable writes and bind its acknowledgement to its final incoming row")`, effect () => {
+  assert.deepStrictEqual([
+    workflowOccurrenceNotRun({ status: "missed", scheduledAt: "2026-02-30T10:00:00Z", text: "missed" }),
+    workflowOccurrenceNotRun({ status: "missed", scheduledAt: "2026-02-29T10:00:00Z", text: "missed" }),
+    workflowOccurrenceNotRun({ status: "missed", scheduledAt: "2026-04-31T08:00:00-04:00", text: "missed" }),
+    workflowOccurrenceNotRun({ status: "overlap", scheduledAt: "2026-03-10T24:01:00Z", text: "overlap" }),
+    workflowOccurrenceNotRun({ status: "overlap", scheduledAt: "March 2026", text: "overlap" }),
+    isRecordedMissedExecution({ finished: true, missedOccurrenceAt: "2026-02-30T10:00:00Z" }),
+    isRecordedMissedExecution({ finished: true, missedOccurrenceAt: "next friday 2026" }),
+  ], [undefined, undefined, undefined, undefined, undefined, false, false])
+
+  const badSkipped = workflowOccurrenceNotRun({
+    status: "missed",
+    scheduledAt: "2026-03-10T10:00:00Z",
+    text: "missed",
+    skippedLocalTime: "2026-02-30T99:99",
+  })
+  const goodSkipped = workflowOccurrenceNotRun({
+    status: "missed",
+    scheduledAt: "2026-03-10T10:00:00+09:00",
+    text: "missed",
+    skippedLocalTime: "2026-03-10T07:30",
+  })
+  const goodEndOfDay = workflowOccurrenceNotRun({
+    status: "overlap",
+    scheduledAt: "2026-03-10T24:00:00Z",
+    text: "overlap",
+  })
+  const goodLeapDay = isRecordedMissedExecution({
+    finished: true,
+    missedOccurrenceAt: "2028-02-29T14:30:00.500Z",
+  })
+  assert.deepStrictEqual([
+    badSkipped?.skippedLocalTime,
+    goodSkipped?.skippedLocalTime,
+    goodEndOfDay?.scheduledAt,
+    goodLeapDay,
+  ], [undefined, "2026-03-10T07:30", "2026-03-10T24:00:00Z", true])
+
+  const makeProtocol = (reply: unknown) => hostedDigestProtocol(() => succeed(reply))
+  const rev = "a".repeat(64)
+  const badAccount = makeProtocol({
+    accounts: [{ accountId: "acct-1", accountRevision: rev, label: "Work", kinds: ["email"], expiresAt: "2026-02-30T10:00:00Z" }],
+  }).liveAccounts() catch ((error) => error instanceof WorkflowResponseInvalid ? error.message : "unexpected")
+  const badSource = makeProtocol({
+    sources: [{ id: "src-1", revision: rev, kind: "email", label: "Inbox", observedAt: "March 2026", expiresAt: "2026-03-10T10:00:00Z", revoked: false }],
+  }).sources() catch ((error) => error instanceof WorkflowResponseInvalid ? error.message : "unexpected")
+  const goodAccounts = try makeProtocol({
+    accounts: [{ accountId: "acct-1", accountRevision: rev, label: "Work", kinds: ["email"], expiresAt: "2026-03-10T10:00:00Z" }],
+  }).liveAccounts()
+
+  assert.deepStrictEqual([
+    badAccount,
+    badSource,
+    goodAccounts.length,
+    goodAccounts[0]?.expiresAt,
+  ], [
+    "Invalid live account",
+    "Invalid digest date",
+    1,
+    "2026-03-10T10:00:00Z",
+  ])
+})
