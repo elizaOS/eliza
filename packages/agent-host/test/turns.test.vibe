@@ -1574,7 +1574,10 @@ it.effect(`A standalone answer to a date question is judged on the phone's clock
     asked("2030-03-04T02:30:00+09:00"),
     asked("2030-03-04", "What's on my calendar?"),
     asked("2030-03-04", "What is the current date"),
-  ], [false, true, true, false, true, false, true, true, true, true, false, true, false, false, false, false, false, true]))
+    asked("2029-03-05"),
+    asked("March 5, 2029"),
+    asked("5 March 2031"),
+  ], [false, true, true, false, true, false, true, true, true, true, false, true, false, false, false, false, false, true, true, true, true]))
   const wrong = ungroundedTimeReply("Today is 2030-03-04.", "What's the date today?", clock)
   try Effect.try(() => assert.deepStrictEqual([wrong?.fixed, wrong?.note.includes("The clock reads "), wrong?.note.includes(clock.reading)], [`It's ${clock.reading}.`, true, true]))
 })
