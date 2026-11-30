@@ -214,7 +214,11 @@ test("a prepared named note keeps its prospective reply after reply grounding fa
   a.result.replyRecoveryRequired = true;
   const discovery = {
     toolCall: { name: "DISCOVER_ACTIONS" },
-    result: { success: true, transcriptVisibility: "internal", data: { readOnlyOperation: true } },
+    result: {
+      success: true,
+      transcriptVisibility: "internal",
+      data: { readOnlyOperation: true },
+    },
   };
   a.result.trajectory.steps.unshift(discovery);
   const selected = select(a);

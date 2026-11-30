@@ -493,7 +493,11 @@ export function preparedViewReply(args: {
   // Keep malformed and action-bearing records in the count.
   const actionSteps = args.steps.filter((step) => {
     if (!isObjectRecord(step)) return true;
-    if (step.terminalOnly === true && step.toolCall == null && step.result == null)
+    if (
+      step.terminalOnly === true &&
+      step.toolCall == null &&
+      step.result == null
+    )
       return false;
     const { toolCall, result } = step;
     return !(
@@ -506,7 +510,8 @@ export function preparedViewReply(args: {
       result.error == null &&
       !result.replyFailure &&
       (result.effectReceipts == null ||
-        (Array.isArray(result.effectReceipts) && result.effectReceipts.length === 0)) &&
+        (Array.isArray(result.effectReceipts) &&
+          result.effectReceipts.length === 0)) &&
       (result.userFacingEffectReceiptIds == null ||
         (Array.isArray(result.userFacingEffectReceiptIds) &&
           result.userFacingEffectReceiptIds.length === 0)) &&
@@ -594,7 +599,8 @@ export function preparedViewReply(args: {
   // The exact note ID already binds this editor handoff. The held response
   // can refer to that note naturally without naming the Notes app.
   if (
-    (!plannedNoteEditor && !replyNamesStructuredEffectDestination(reply, effect)) ||
+    (!plannedNoteEditor &&
+      !replyNamesStructuredEffectDestination(reply, effect)) ||
     !args.allow(reply)
   )
     return;

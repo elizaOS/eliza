@@ -969,10 +969,7 @@ test("voice warmup contracts: non-loading VAD probe, cloud PreBuffer FIFO/bounds
     localBridge,
     /protected final boolean prewarmLocalSpeech\(boolean ttsOnly\)/,
   );
-  assert.match(
-    localBridge,
-    /protected final boolean prewarmLiveCapture\(\)/,
-  );
+  assert.match(localBridge, /protected final boolean prewarmLiveCapture\(\)/);
 
   // Exercise CloudSpeechWire.PreBuffer bounded FIFO, ring eviction, and zeroing on the host JVM.
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "cloud-prebuffer-"));
