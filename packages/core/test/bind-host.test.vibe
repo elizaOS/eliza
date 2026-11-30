@@ -54,6 +54,8 @@ it.effect('bind-host strips IPv6 URL brackets and classifies non-canonical IPv6 
 
   const neither = [
     "127.0.0.256",
+    "127.0.0.01",
+    "127.000.000.001",
     "192.168.1.1",
     "::2",
     "::ffff:192.168.1.1",

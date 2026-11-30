@@ -1,59 +1,5 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/security.md, "Every element of a proxy client header must name this machine for a request to be trusted as local"
-function parseDecimalIpv4(value: string): readonly [number, number, number, number] | null {
-  const parts = value.split(".")
-  if (parts.length !== 4) return null
-  const octets: number[] = []
-  for (const part of parts) {
-    if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return null
-    const n = Number(part)
-    if (n > 255) return null
-    octets.push(n)
-  }
-  const [a, b, c, d] = octets
-  return a !== undefined && b !== undefined && c !== undefined && d !== undefined
-    ? [a, b, c, d]
-    : null
-}
-
-function parseIpv6Groups(address: string): readonly number[] | null {
-  if (!address.includes(":")) return null
-  const halves = address.split("::")
-  if (halves.length > 2) return null
-
-  const parseSide = (side: string, allowIpv4Tail: boolean): number[] | null => {
-    if (!side) return []
-    const tokens = side.split(":")
-    const groups: number[] = []
-    for (let i = 0; i < tokens.length; i++) {
-      const token = tokens[i]
-      if (token === undefined) return null
-      if (allowIpv4Tail && i === tokens.length - 1 && token.includes(".")) {
-        const ipv4 = parseDecimalIpv4(token)
-        if (!ipv4) return null
-        groups.push((ipv4[0] << 8) | ipv4[1], (ipv4[2] << 8) | ipv4[3])
-      } else {
-        if (!/^[0-9a-f]{1,4}$/.test(token)) return null
-        groups.push(Number.parseInt(token, 16))
-      }
-    }
-    return groups
-  }
-
-  const leftHalf = halves[0]
-  if (leftHalf === undefined) return null
-  if (halves.length === 1) {
-    const groups = parseSide(leftHalf, true)
-    return groups && groups.length === 8 ? groups : null
-  }
-  const rightHalf = halves[1]
-  if (rightHalf === undefined) return null
-  const left = parseSide(leftHalf, false)
-  const right = parseSide(rightHalf, true)
-  if (!left || !right) return null
-  const missing = 8 - (left.length + right.length)
-  if (missing < 1) return null
-  return [...left, ...new Array<number>(missing).fill(0), ...right]
-}
+import { parseIpv4, parseIpv6Hextets } from "../network/ssrf.vibe"
 
 function isIpv4MappedPrefix(groups: readonly number[]): boolean {
   return (
@@ -99,9 +45,9 @@ export function isLoopbackBindHost(host: string): boolean {
   if (!normalized) return true
   const bare = normalized.endsWith(".") ? normalized.slice(0, -1) : normalized
   if (bare === "localhost") return true
-  const ipv4 = parseDecimalIpv4(bare)
+  const ipv4 = parseIpv4(bare)
   if (ipv4) return ipv4[0] === 127
-  const groups = parseIpv6Groups(bare)
+  const groups = parseIpv6Hextets(bare)
   if (!groups) return false
   if (isIpv4MappedPrefix(groups)) {
     const high = groups[6]
@@ -123,7 +69,7 @@ export function isWildcardBindHost(host: string): boolean {
   const normalized = stripOptionalHostPort(host)
   if (!normalized) return false
   if (normalized === "0.0.0.0") return true
-  const groups = parseIpv6Groups(normalized)
+  const groups = parseIpv6Hextets(normalized)
   if (!groups) return false
   if (isIpv4MappedPrefix(groups)) {
     return groups[6] === 0 && groups[7] === 0
