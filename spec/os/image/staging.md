@@ -217,16 +217,18 @@ pure def lawAdmittedOverlayAllowsOnlyReviewedPrivilege(call: StagingCall): bool 
 
 ### Only an admitted, rendered overlay is published, once, and never over an existing output
 
-The call writes its private directory (`P::create`, `P::write`) only after
-admission, and publishes it by `P::rename`; while rendered and waiting to
-publish, its private copy is complete and its publication receipt is still
-pending. An existing output makes the
-rename fail and stays untouched. A failed write (`WriteFailed`) or rename
-(`OutputNotPublished`) ends the call like a refusal. Once the call has tried to
-write, cleanup tries to remove the private directory whether or not the write or the
-rename succeeded, and the caller's answer is the publication receipt. A call
-refused at admission writes no overlay.
-`AdmissionOnly` stops at `Admitted` and writes nothing.
+The call renders its private overlay (`P::create`, `P::write`) only after
+admission and publishes it by `P::rename`. While waiting to publish, the
+overlay is complete and the publication receipt is pending. An existing
+output makes the rename fail and stays untouched. A failed write
+(`WriteFailed`) or rename (`OutputNotPublished`) ends the call like a
+refusal. After a write attempt, cleanup tries to remove the private
+overlay and the caller gets the publication receipt.
+
+An admission refusal writes no overlay. An admitted `AdmissionOnly` check
+stops at `Admitted` without writing an overlay.
+The shell uses a private inspection directory to copy and inspect APKs
+before admission and attempts to remove it before returning.
 
 ```quint
 type StagePhase = Pending | Admitted | Rendered | Published | Refused({ reason: StagingRefusal }) | WriteFailed | OutputNotPublished

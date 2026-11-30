@@ -208,16 +208,15 @@ for the account that consented. The device lease is read-only. Only an
 authorized browser session may use the provider's write capabilities.
 The service keeps the refresh credential encrypted for that deployment,
 account and approved scopes. Disconnecting removes the local credential and any
-pending consent authorizations. Browser and native inference credentials
-have separate permissions: every `Mail` route refuses the device
-key with `403 device_key_not_allowed`, and Google write routes require a
-browser session, even beside a browser session, except
-the five the device itself calls with its key: inbox arrival notices,
-attachment handoff redemption, its reminder schedule, native connect and, on
-the Grace Google mount (`deployment`), disconnecting its own owner's
-connection. A device key never disconnects another account's connection. A
-request that carries an `Authorization` header is authenticated by that
-header alone, never by a cookie. The owner can search Inbox, Sent, Drafts or Trash.
+pending consent authorizations. A request with an `Authorization` header is
+authenticated by that header alone. A live device key on a `Mail` route
+receives `403 access_denied` with reason `device_key_not_allowed`, even if
+the request also carries a browser session cookie. Writes to Google through
+the connection require the owner's browser session. The device uses
+separate routes with its key for inbox arrival notices, attachment handoff
+redemption, its reminder schedule and native connect. The Grace Google
+mount (`deployment`) also lets a device key disconnect its own owner's
+connection only. The owner can search Inbox, Sent, Drafts or Trash.
 Counts show the provider’s unread Inbox messages and total draft messages across
 the mailbox, including messages beyond the displayed page. A Gmail message read returns named attachment
 descriptors without attachment bytes. Fetching a supported part requires the

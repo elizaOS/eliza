@@ -50,7 +50,7 @@ pure def lawAPathIsRefused(u: BaseUrl): bool = u.hasPath implies not(originAccep
 
 The client holds a getter, not a credential. Each call reads it once, just
 before sending, and sends `Authorization: Bearer <credential>`; a credential
-that os replaced is sent on the next call by the same client.
+that is replaced is sent on the next call by the same client.
 
 ```quint
 type HttpMethod = Get | Post | Patch | Delete
@@ -359,15 +359,20 @@ pure def lawRefreshLeadsExpiry(untilExpiry: Millis): bool =
 
 ### An account is usable when it is active, funded and its lane is open
 
-The device reads the billing snapshot (`GET /api/v1/billing/limits`) as this
-view. The account is usable for inference when it is Active and its
-inference lane (`./shared/metering`) is valid for inference and funds a
-1 µUSD quote. The optional `sponsoredInference: true` field denotes
-inference sponsorship. Speech sponsorship funds speech only. A free
-plan with credits is billed per request, and a paid plan from a
-subscription or a grant shows its key, with a warning while payment is
-late; a free plan with no credits needs a plan. An unread or unreadable
-snapshot admits nothing yet.
+The device reads the billing snapshot (`GET /api/v1/billing/limits`). The
+account is usable for inference when it is active and its inference lane
+(`./shared/metering`) is valid for inference and funds a 1 µUSD quote.
+The optional `complimentaryCompute` approval and `sponsoredInference: true`
+each select the sponsored inference lane. Speech sponsorship funds speech
+only.
+
+The view reports billing plan admission separately. A free plan uses credits
+for account-funded requests and reports `NeedsPlan` when the credit balance
+is zero or less. A paid subscription or grant shows its plan key, with a
+warning when subscription payment is late. An active account with
+complimentary approval can use inference even when its billing plan
+admission is `NeedsPlan`. Until a readable snapshot arrives, billing plan
+admission is unknown and the view does not report usable inference.
 
 ```quint
 type PlanSource = FromSubscription | FromGrant | FromFree
