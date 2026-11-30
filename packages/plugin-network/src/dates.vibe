@@ -1,4 +1,5 @@
 // spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"; spec/network/index.md, "Availability uses the member's own evidence and calendar window"
+import { parseIsoInstant } from "@elizaos/core"
 import { absentDay, statedNetworkWeekday, type AvailabilityWindow } from "../gen/network.effect.vibe"
 
 const dayMs = 86_400_000
@@ -13,13 +14,8 @@ type Reading =
 
 export function isoEpochDay(value: string | undefined): number {
   if (value === undefined || value === "") return absentDay
-  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/u.exec(value)
-  if (match === null) return -2
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  const calendar = new Date(Date.UTC(year, month - 1, day))
-  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() + 1 !== month || calendar.getUTCDate() !== day) return -2
+  const match = /^(\d{4}-\d{2}-\d{2})(?:T.*)?$/u.exec(value)
+  if (match === null || typeof parseIsoInstant(`${match[1]}T00:00:00Z`) !== "object") return -2
   const parsed = Date.parse(value)
   return Number.isFinite(parsed) ? Math.floor(parsed / dayMs) : -2
 }
