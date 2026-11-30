@@ -68,7 +68,10 @@ public final class GoogleBrokerJourney {
   private static String take(String what, Object value) { return CredentialJson.quote(what) + ":" + CredentialJson.quote(String.valueOf(value)); }
 
   private static long closedAfterMs(Socket socket) throws IOException {
-    long began = System.nanoTime();
+    return closedAfterMs(socket, System.nanoTime());
+  }
+
+  private static long closedAfterMs(Socket socket, long began) throws IOException {
     socket.setSoTimeout(10_000);
     try {
       if (socket.getInputStream().read() >= 0) throw new IllegalStateException("The broker answered a connection it should have closed");
@@ -192,15 +195,22 @@ public final class GoogleBrokerJourney {
       ending.end();
       seen.add(take("relaunchAfterEarlierServiceEnded", read(relaunched, ACCOUNTS)));
       seen.add(take("endedServiceOpens", opened(ending)));
-      List<Socket> idle = connections(relaunched, 8);
-      try (Socket beyond = new Socket(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), relaunched.port())) {
-        seen.add(take("beyondCapacityClosedAtOnce", closedAfterMs(beyond) < 2_000));
+      try (GoogleBrokerHost capacity = new GoogleBrokerHost(reads, failure -> reported.add(failure.getMessage()))) {
+        GoogleBroker.Endpoint empty = capacity.open(OWNER);
+        long idleBegan = System.nanoTime();
+        List<Socket> idle = connections(empty, 8);
+        try {
+          long overflowBegan = System.nanoTime();
+          try (Socket beyond = new Socket(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), empty.port())) {
+            seen.add(take("beyondCapacityClosedAtOnce", closedAfterMs(beyond, overflowBegan) < 2_000));
+          }
+          long idleClosed = closedAfterMs(idle.get(0), idleBegan);
+          seen.add(take("idleClosedAtDeadline", idleClosed > 3_000 && idleClosed < 9_000));
+        } finally {
+          for (Socket held : idle) held.close();
+        }
+        seen.add(take("readAfterIdle", readOnceAdmitted(empty, ACCOUNTS)));
       }
-      long idleClosed = closedAfterMs(idle.get(0));
-      seen.add(take("idleClosedAtDeadline", idleClosed > 3_000 && idleClosed < 9_000));
-      for (Socket held : idle) held.close();
-      String afterIdle = readOnceAdmitted(relaunched, ACCOUNTS);
-      seen.add(take("readAfterIdle", afterIdle));
       try (GoogleBrokerHost replacement = new GoogleBrokerHost(reads, failure -> reported.add(failure.getMessage()));
            GoogleBrokerHost third = new GoogleBrokerHost(reads, failure -> reported.add(failure.getMessage()))) {
         launches.install(replacement);
