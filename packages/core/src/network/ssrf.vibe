@@ -82,7 +82,7 @@ function normalizeHostnameSet(values?: string[]): Set<string> {
   )
 }
 
-function parseIpv4(address: string): number[] | null {
+export function parseIpv4(address: string): number[] | null {
   const parts = address.split(".")
   if (
     parts.length !== 4
