@@ -2,7 +2,7 @@
 
 The operator runs a deployment through the `elizaos-cloud` command line only;
 there is no HTTP admin route. The commands are `migrate`, `client
-register|update|apply|disable`, `grants mint|assign|disable|revoke`, `prices set|check`,
+register|update|apply|disable`, `grants mint|assign|complimentary-compute|disable|revoke`, `prices set|check`,
 `credits add --organization <id> --amount <µUSD> --request <id>` and
 `account delete|devices|revoke-devices --user <id>`; `serve` belongs to
 `deployment`. The organization or user named resolves to its one account

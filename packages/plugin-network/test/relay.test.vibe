@@ -52,7 +52,7 @@ it.effect("A valid Network relay receives a receipt and an altered retry is refu
   }
 }), 20_000)
 
-it.live('Set my availability using the dates in my own message (spec/network/index.md, "Story: Set my availability using the dates in my own message"; spec/network/index.md, "Availability uses the member\'s own evidence and calendar window")', () => scoped(effect {
+it.live(`Set my availability using the dates in my own message (spec/network/index.md, "Story: Set my availability using the dates in my own message"; spec/network/index.md, "Availability uses the member's own evidence and calendar window")`, () => scoped(effect {
   const fixture = try acquireRelease(tryPromise(signal => startMockoon(import.meta.dirname, signal)), fixture => promise(() => fixture.stop()))
   const service = { baseUrl: fixture.baseUrl, secret: Redacted.make("network-local-fixture-secret-32-bytes") }
   const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))

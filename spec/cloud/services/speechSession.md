@@ -376,7 +376,8 @@ pure val weight_renew = 4
 
 ### A stop, a revocation, a withdrawn credential, a deleting account, a failed relay or a passed deadline retires the session, and the relay hears each as its own end
 
-The device's `stop` ends a live session. The owner's revoke route, a
+The device's `stop` ends an active session, one whose first window was
+admitted. The owner's revoke route, a
 revoked credential or an account entering `Deleting` ends any minted
 session. A relay that ended on its own (no hello in time, a wrong token, a
 protocol break, a provider outage) retires an opened one. At the deadline

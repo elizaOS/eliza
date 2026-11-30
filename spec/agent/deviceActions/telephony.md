@@ -87,7 +87,8 @@ the owner wrote are matched first; a spoken reading ("four one five, five five
 five, oh one double oh", or the digits an ASR split up) is matched only when no
 written number is the same, so a written number is never made ambiguous by a
 spoken reading of the words around it. Two of the owner's numbers that both
-match are never chosen between. The text the owner asked to send is cut out
+match are never chosen between, unless one of them has exactly the proposed
+digits. The text the owner asked to send is cut out
 of the words first, where it occurs as whole words and preferably last, never
 by a cut that would take away the proposed recipient; when the model reworded
 the text, no number inside it can be the recipient. When the owner's number

@@ -105,8 +105,9 @@ route marked `Public` carries its proof in the body (code, verifier,
 challenge or refresh token, or a device lease's refresh as its bearer).
 `Mail` covers Google mail and calendar read, status, and account routes: it
 admits a session or the tablet's device lease and refuses the device key, so
-the native shell sends it with the lease's access token (Google write routes
-require `Session`, while native connect and inbox arrival use `KeyOrSession`). `SessionFamily` is logout: the handler checks
+the native shell sends it with the lease's access token (Google write routes,
+and reading a mail operation's state, require `Session`, while native connect
+and inbox arrival use `KeyOrSession`). `SessionFamily` is logout: the handler checks
 the presented access or refresh digest for the family it will end. The
 speech socket carries the session token in its `hello`. Routes the cloud
 calls itself, provider callbacks, the payment

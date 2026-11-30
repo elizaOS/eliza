@@ -245,9 +245,10 @@ pure def lawAnEntitlementNeverOutlivesItsPlanOrItsAllowance(p: Policy, period: A
 The device checks the header type, the signature against the published key
 of its `kid`, `iss` against the configured origin, `aud` against the
 environment's audience, and `sub` and `org` against the account it signed
-in with; each check reaches the spec as an observation. A later `ver` is
-accepted, since versions only add claims. `iat` may be up to 60 seconds in
-the device's future; expiry is strict.
+in with; each check reaches the spec as an observation. `ver` 3 and any
+later version are accepted, since versions only add claims; an earlier one
+is refused. `exp` must be after `iat` and at most an hour after it. `iat`
+may be up to 60 seconds in the device's future; expiry is strict.
 
 ```quint
 type EntitlementEvidence = { signedByPublishedKey: bool, typeMatches: bool, issuerMatches: bool, audienceMatches: bool, subjectMatches: bool, organizationMatches: bool, ver: int, issuedAt: int, expiresAt: int }

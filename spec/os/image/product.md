@@ -270,7 +270,7 @@ pure def lawEnabledOrChangedUpdaterIsNeverStaged(c: CompositionCall): bool =
 
 ### An enrollment enables updates from an HTTPS manifest on a listed host, for this product and device, under the channel's OTA certificate
 
-Hosts are non-empty and distinct. The product is the descriptor's, and the
+The host list is not empty and names no host twice. The product is the descriptor's, and the
 device is `stallion` for a Pixel and `vsoc_x86_64_only` for Cuttlefish. The
 OTA certificate is both the one the channel names and the one read from the
 consumer's public certificate.

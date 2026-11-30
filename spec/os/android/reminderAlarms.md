@@ -134,7 +134,11 @@ tap route stay the same. It removes the alarm and notice of a reminder being
 deleted and arms a scheduled reminder again under the same capability check.
 
 The model tracks one reminder and marks its boot after a successful repost.
-Android uses one boot marker for the entire store. Recovery tries to record
+A failed repost leaves the boot unmarked, so a later recovery tries again.
+Once the boot is marked, recovery leaves the notice of a reminder that is
+not being deleted as it is until the next reboot, so a notice the owner
+dismisses after it was restored stays dismissed. Android uses one boot
+marker for the entire store. Recovery tries to record
 the boot after a successful sweep or when it finds no eligible posted
 notice. If a sweep finds an eligible posted notice and records a failure,
 the next sweep retries eligible notices, including notices restored earlier

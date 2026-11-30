@@ -455,7 +455,8 @@ transaction, before either provider link opens; a renewed window is admitted
 ahead and dispatched when it begins to serve.
 
 The first window ends at the session's deadline. A later window ends one
-window after the moment it is admitted, never past the credential, so a
+window after the moment it is admitted, never past the credential, and a
+renewal that would not end later than the live window is refused. So a
 renewal asked for before the live window ends never reaches further than one
 window: the device refuses an `extended` end further away than that and its
 clock slack, and ends the session as a protocol error.
