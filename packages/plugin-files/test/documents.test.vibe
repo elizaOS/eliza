@@ -202,3 +202,15 @@ it.effect(`Turn a scanned poster into a Calendar draft I review (spec/files/scan
     assert.equal(longNotes, "NotesTooLong")
   })
 })
+
+it.effect(`Parse scanned time ranges with shared meridiem and single-digit hours (spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device's zone or in one explicit zone it converts from")`, effect () => {
+  try check(() => {
+    assert.deepEqual(suggestScanEvent("Late Show\nOctober 10, 2026\nTime: 10:00 - 11:30 PM"), { title: "Late Show", date: "2026-10-10", time: "22:00", minutes: 90, location: "" })
+    assert.deepEqual(suggestScanEvent("Workshop\nOctober 10, 2026\nTime: 6 - 8 PM"), { title: "Workshop", date: "2026-10-10", time: "18:00", minutes: 120, location: "" })
+    assert.deepEqual(suggestScanEvent("Talk\nOctober 10, 2026\n1:00 - 2:30 PM"), { title: "Talk", date: "2026-10-10", time: "13:00", minutes: 90, location: "" })
+    assert.deepEqual(suggestScanEvent("Brunch\nOctober 10, 2026\n11 - 1 PM"), { title: "Brunch", date: "2026-10-10", time: "11:00", minutes: 120, location: "" })
+    assert.deepEqual(suggestScanEvent("Midnight\nOctober 10, 2026\n12:00 - 1:30 AM"), { title: "Midnight", date: "2026-10-10", time: "00:00", minutes: 90, location: "" })
+    assert.deepEqual(suggestScanEvent("Mixed\nOctober 10, 2026\n13:00 - 2:00 PM"), { title: "Mixed", date: "2026-10-10", time: "", minutes: 60, location: "" })
+    assert.deepEqual(suggestScanEvent("Numbers\nOctober 10, 2026\n10 - 11\n6 PM"), { title: "Numbers", date: "2026-10-10", time: "18:00", minutes: 60, location: "" })
+  })
+})

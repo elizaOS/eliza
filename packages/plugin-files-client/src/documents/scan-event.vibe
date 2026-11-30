@@ -79,10 +79,19 @@ module edge {
     if (single !== undefined) return { time: single }
     const range = text.split(/\s*(?:[-–—]|\s+to\s+)\s*/i)
     if (range.length !== 2) return undefined
-    const start = clockTime((range[0] ?? "").trim())
-    const end = clockTime((range[1] ?? "").trim())
-    if (start === undefined || end === undefined) return undefined
+    const rawStart = (range[0] ?? "").trim()
+    const rawEnd = (range[1] ?? "").trim()
+    const end = clockTime(rawEnd)
+    if (end === undefined) return undefined
     const minute = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3))
+    const endMeridiem = /(a\.?m\.?|p\.?m\.?)$/i.exec(rawEnd)?.[1]
+    let start: string | undefined
+    if (endMeridiem !== undefined && !/(a\.?m\.?|p\.?m\.?)$/i.test(rawStart)) {
+      const sameHalf = clockTime(`${rawStart} ${endMeridiem}`)
+      if (sameHalf === undefined) return undefined
+      start = minute(sameHalf) > minute(end) ? clockTime(`${rawStart} ${/^p/i.test(endMeridiem) ? "am" : "pm"}`) : sameHalf
+    } else start = clockTime(rawStart)
+    if (start === undefined) return undefined
     const minutes = minute(end) - minute(start)
     return minutes < 15 || minutes > 1440 ? undefined : { time: start, minutes }
   }
@@ -264,7 +273,7 @@ module edge {
     const timeLines = lines
       .map((line) => line.replace(/^(?:\d{4}-\d{2}-\d{2}[T ]+)?(?:at\s+|time:\s*|starts?:\s*)?/i, ""))
       .map((line) => context === undefined ? line : line.replace(trailingZone, "").replace(new RegExp(`\\s*\\(?\\s*${abbreviation.source}\\s*\\)?$`, "i"), ""))
-      .filter((line) => /^\d{1,2}(?::|\s*[ap]\.?m)/i.test(line))
+      .filter((line) => /^\d{1,2}(?::|\s*[ap]\.?m|\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}(?::[0-5]\d)?\s*[ap]\.?m)/i.test(line))
     const windows = timeLines.map(timeWindow)
     const times = windows.map((window) => window?.time)
     const durations = windows.flatMap((window) => window?.minutes === undefined ? [] : [window.minutes])
