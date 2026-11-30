@@ -413,3 +413,26 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
     })
   }
 })
+
+it.effect("Refuse impossible calendar dates and out-of-range clock times in Files date filters", effect () => {
+  const invalid = [
+    { from: "2026-02-30" },
+    { to: "2026-02-29" },
+    { from: "2026-04-31" },
+    { from: "2026-02-30T10:00:00Z" },
+    { to: "2026-04-31T10:00:00-05:00" },
+    { from: "2026-03-01T24:00:00Z" },
+  ]
+  const valid = [
+    { from: "2028-02-29", to: "2028-02-29" },
+    { from: "2028-02-29T09:00:00.5-05:00", to: "2028-02-29T18:30Z" },
+    { from: "2026-11-23T12:00:00.123456+05:30" },
+  ]
+  const outcomes = try Effect.forEach(invalid, (input) => Effect.match(decodeFilesFilter(input), {
+    onFailure: (error) => error._tag,
+    onSuccess: () => "accepted",
+  }))
+  const accepted = try Effect.forEach(valid, (input) => decodeFilesFilter(input))
+  assert.deepEqual(outcomes, invalid.map(() => "FilterRefused"))
+  assert.deepEqual(accepted, valid)
+})

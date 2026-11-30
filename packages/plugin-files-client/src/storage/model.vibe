@@ -209,9 +209,18 @@ export function downloadsListing(folder: Exclude<DownloadFolder, "DownloadFolder
 export const FILTER_KINDS = ["image", "video", "audio", "document", "pdf", "folder"] as const
 export type FilterKind = typeof FILTER_KINDS[number]
 
+const filterDatePattern = /^(\d{4})-(\d{2})-(\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/
+function validFilterDate(value: string): boolean {
+  const match = filterDatePattern.exec(value)
+  if (match === null || !Number.isFinite(Date.parse(value))) return false
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  const date = new Date(0)
+  date.setUTCFullYear(year, month - 1, day)
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
+
 const FilterText = Schema.String.check(Schema.isMaxLength(120), Schema.makeFilter((text: string) => text.trim() !== "" && !filterControlCharacter.test(text)))
-const FilterDate = Schema.String.check(Schema.isMaxLength(40), Schema.isPattern(/^\d{4}-\d\d-\d\d(?:T[\d:.]+(?:Z|[+-]\d\d:\d\d))?$/),
-  Schema.makeFilter((value: string) => Number.isFinite(Date.parse(value))))
+const FilterDate = Schema.String.check(Schema.isMaxLength(40), Schema.isPattern(filterDatePattern), Schema.makeFilter(validFilterDate))
 const FilterFolder = Schema.String.check(Schema.makeFilter((value: string) => !value.startsWith("/") && validPath(value, true) !== undefined))
 const FilterFields = {
   text: Schema.optionalKey(FilterText),
