@@ -161,18 +161,30 @@ function isNeutralProxyClientAddress(raw: string): boolean {
   )
 }
 
+function isValidProxyPort(portText: string): boolean {
+  if (!/^\d+$/.test(portText)) return false
+  const port = Number(portText)
+  return Number.isInteger(port) && port >= 1 && port <= 65_535
+}
+
 function normalizeProxyClientIp(raw: string): string | null {
   let normalized = stripMatchingQuotes(raw).trim()
   if (!normalized) return null
 
   if (normalized.startsWith("[")) {
     const close = normalized.indexOf("]")
-    if (close > 0) {
-      normalized = normalized.slice(1, close)
+    if (close <= 1) return null
+    const suffix = normalized.slice(close + 1)
+    if (suffix) {
+      if (!suffix.startsWith(":") || !isValidProxyPort(suffix.slice(1))) {
+        return null
+      }
     }
+    normalized = normalized.slice(1, close)
   } else {
-    const ipv4HostPort = /^(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)$/.exec(normalized)
-    if (ipv4HostPort?.[1]) {
+    const ipv4HostPort = /^(\d{1,3}(?:\.\d{1,3}){3}):(\d+)$/.exec(normalized)
+    if (ipv4HostPort?.[1] && ipv4HostPort[2]) {
+      if (!isValidProxyPort(ipv4HostPort[2])) return null
       normalized = ipv4HostPort[1]
     }
   }
@@ -223,11 +235,13 @@ export function isLoopbackRemoteAddress(
   const normalized = remoteAddress.trim().toLowerCase()
   if (ipFamily(normalized) === 0) return false
   return (
-    normalized.startsWith("127.")
+    isLoopbackBindHost(normalized)
+    || normalized.startsWith("127.")
     || normalized === "::1"
     || normalized === "0:0:0:0:0:0:0:1"
     || normalized.startsWith("::ffff:127.")
     || normalized.startsWith("::ffff:0:127.")
+    || /^::ffff:0:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(normalized)
   )
 }
 

@@ -1,0 +1,49 @@
+// spec/core/security.md, "Story: Trust only a request from this machine"; spec/core/security.md, "Every element of a proxy client header must name this machine for a request to be trusted as local"
+import { assert, it } from "@effect/vitest"
+import {
+  isLoopbackRemoteAddress,
+  isTrustedLocalRequest,
+  proxyClientHeaderBlocksLocalTrust,
+} from "../src/security/loopback-trust.vibe"
+
+it.effect("loopback-trust rejects malformed bracketed proxy suffixes/ports and recognizes canonical IPv6 loopback (spec/core/security.md, \"Every element of a proxy client header must name this machine for a request to be trusted as local\")", effect () => {
+  const policy = { localAuthRequired: false, cloudProvisioned: false }
+
+  assert.deepStrictEqual({
+    bracketGarbageBlocks: proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": "[::1]garbage" }),
+    bracketBadPortBlocks: proxyClientHeaderBlocksLocalTrust({ forwarded: 'for="[::1]:notaport"' }),
+    bracketHighPortBlocks: proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": "[::1]:99999" }),
+    ipv4HighPortBlocks: proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": "127.0.0.1:99999" }),
+    trustedBracketGarbage: isTrustedLocalRequest(
+      { socket: { remoteAddress: "::1" }, headers: { "x-forwarded-for": "[::1]garbage" } },
+      policy,
+    ),
+    validBracketPortAllowed: proxyClientHeaderBlocksLocalTrust({ forwarded: 'for="[::1]:4000"' }),
+    validIpv4PortAllowed: proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": "127.0.0.1:8080" }),
+    mappedHexLoopback: isLoopbackRemoteAddress("::ffff:7f00:1"),
+    paddedV6Loopback: isLoopbackRemoteAddress("0000:0000:0000:0000:0000:0000:0000:0001"),
+    compressedV6Loopback: isLoopbackRemoteAddress("0::1"),
+    translatedHexLoopback: isLoopbackRemoteAddress("::ffff:0:7f00:1"),
+    trustedMappedHex: isTrustedLocalRequest(
+      { socket: { remoteAddress: "::ffff:7f00:1" }, headers: {} },
+      policy,
+    ),
+    remoteV4Rejected: isLoopbackRemoteAddress("203.0.113.5"),
+    unspecifiedV6Rejected: isLoopbackRemoteAddress("::"),
+  }, {
+    bracketGarbageBlocks: true,
+    bracketBadPortBlocks: true,
+    bracketHighPortBlocks: true,
+    ipv4HighPortBlocks: true,
+    trustedBracketGarbage: false,
+    validBracketPortAllowed: false,
+    validIpv4PortAllowed: false,
+    mappedHexLoopback: true,
+    paddedV6Loopback: true,
+    compressedV6Loopback: true,
+    translatedHexLoopback: true,
+    trustedMappedHex: true,
+    remoteV4Rejected: false,
+    unspecifiedV6Rejected: false,
+  })
+})
