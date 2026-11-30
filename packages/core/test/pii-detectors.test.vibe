@@ -42,8 +42,29 @@ it.effect('detectPii and SecretSwapSession detect and swap hyphen-terminated cre
     assert.strictEqual(swapped.includes(secret), false, `swapped leaked ${kind}: ${swapped}`)
     assert.strictEqual(swapped.includes("- done"), false, `swapped truncated trailing hyphen for ${kind}: ${swapped}`)
     assert.strictEqual(try restoreSecretText(session, swapped), input, `restored mismatch for ${kind}`)
+    const reference = swapped.slice("header ".length, -" done".length)
+    assert.strictEqual(try substituteSecretText(session, sample), `token=${reference} end`)
   }
 
   assert.deepStrictEqual(detectPii(`key AIza${"A".repeat(35)}X end`), [])
   assert.deepStrictEqual(detectPii(`key AIza${"A".repeat(35)}- end`), [])
+
+  const alias = "Review the xoxb-build-fixture123_notes label today."
+  const uri = "Fetch https://fixture-user:fixture-pass@example.test/jobs when ready."
+  const session = new SecretSwapSession()
+  const uriPrompt = try substituteSecretText(session, uri)
+  const aliasPrompt = try substituteSecretText(session, alias)
+  assert.deepStrictEqual({
+    aliases: detectPii(alias),
+    aliasPrompt,
+    uriPrompt: uriPrompt.replace(/__ELIZA_SECRET_[0-9a-f]+_\d+__/g, "[reference]"),
+    uriReply: session.restoreUserReplyText(uriPrompt),
+    uriHandlerArgument: try restoreSecretText(session, uriPrompt),
+  }, {
+    aliases: [],
+    aliasPrompt: alias,
+    uriPrompt: "Fetch https://[reference]@example.test/jobs when ready.",
+    uriReply: "Fetch https://[redacted credential]@example.test/jobs when ready.",
+    uriHandlerArgument: uri,
+  })
 })
