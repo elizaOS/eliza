@@ -163,7 +163,8 @@ export function parseExplicitLocalDate(value: string, timeZone: string, now: Dat
     const index = numeric.index ?? 0
     const year = raw === undefined ? leadingYear(text.slice(0, index), today.year) ?? today.year : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
     const date = { year, month: Number(numeric[1]), day: Number(numeric[3]) }
-    const timeRange = raw === undefined && numeric[2] === "-" && (hasDayWord || leadingMeridiem.test(text.slice(index + numeric[0].length)))
+    const clockPair = date.month >= 1 && date.month <= 12 && date.day >= 1 && date.day <= 12
+    const timeRange = raw === undefined && numeric[2] === "-" && clockPair && (hasDayWord || leadingMeridiem.test(text.slice(index + numeric[0].length)))
     if (realDay(date.year, date.month, date.day) && !timeRange) return date
   }
   const weekday = weekdayDate(text, today)
