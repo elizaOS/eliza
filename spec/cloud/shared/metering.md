@@ -2,8 +2,8 @@
 
 Every paid call (chat inference, batch and realtime speech, maps) runs over
 one hold: the cloud reserves the funding before the call, marks it dispatched before
-the provider is called, and settles it once. Sponsored inference records the
-provider's cost against the deployment. This spec owns the `Hold` machine
+the provider is called, and settles it once. Sponsored inference and speech
+record the provider's cost against the deployment. This spec owns the `Hold` machine
 and the one lost-reply and replay policy; the services keep only validation,
 quote, actual cost and admission order. `billing/funds` and `billing/allowance`
 apply each hold step to the credit balance and the allowance period in the
@@ -29,13 +29,17 @@ The quote is the service's estimate in µUSD, 0 or more. The hold is 150 % of
 it and at least 1 µUSD (develop's `COST_BUFFER` and `MIN_RESERVATION`), but
 never more than the lane offers, so a call the account can pay at its quote
 still runs; a free call on an empty lane holds 0. `billing/entitlements` chooses the
-lane and passes it in. Sponsored inference holds its buffered provider quote
+lane and passes it in. Sponsored inference and speech hold their buffered provider quote
 against the deployment with no account funding requirement. `Refused` means
 the plan could not be read and funds nothing.
 
 ```quint
 import types.* from "./types"
-type FundingLane = AllowanceThenCredits | CreditsOnly | Refused | SponsoredInference
+type FundingLane = AllowanceThenCredits | CreditsOnly | Refused | SponsoredInference | SponsoredSpeech
+pure def deploymentFunded(lane: FundingLane): bool = lane == SponsoredInference or lane == SponsoredSpeech
+pure def sponsorshipFits(lane: FundingLane, service: MeteredService): bool =
+  if (lane == SponsoredInference) service == MeteredInference
+  else if (lane == SponsoredSpeech) service == MeteredSpeech else true
 type HoldPhase = Unfunded | Reserved | Dispatched | Settled | Released
 type ChargeBasis = NotCharged | Measured | Quoted
 type Hold = { phase: HoldPhase, key: HoldKey, quote: Micros, reserved: Micros, fromAllowance: Micros, fromCredits: Micros, charged: Micros, uncollected: Micros, basis: ChargeBasis, since: Millis, sponsored: bool }
@@ -51,12 +55,12 @@ pure def laneOffers(lane: FundingLane, allowanceAvailable: Micros, creditAvailab
 pure def validAmounts(quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool =
   quote >= 0 and allowanceAvailable >= 0 and creditAvailable >= 0
 pure def fundable(lane: FundingLane, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool =
-  validAmounts(quote, allowanceAvailable, creditAvailable) and lane != Refused and (lane == SponsoredInference or laneOffers(lane, allowanceAvailable, creditAvailable) >= quote)
+  validAmounts(quote, allowanceAvailable, creditAvailable) and lane != Refused and (deploymentFunded(lane) or laneOffers(lane, allowanceAvailable, creditAvailable) >= quote)
 pure def holdAmount(lane: FundingLane, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): Micros =
-  if (lane == SponsoredInference) reservedFor(quote) else minOf(reservedFor(quote), laneOffers(lane, allowanceAvailable, creditAvailable))
+  if (deploymentFunded(lane)) reservedFor(quote) else minOf(reservedFor(quote), laneOffers(lane, allowanceAvailable, creditAvailable))
 pure def lawHoldCoversQuoteWithinOffer(lane: FundingLane, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool =
   fundable(lane, quote, allowanceAvailable, creditAvailable) implies (holdAmount(lane, quote, allowanceAvailable, creditAvailable) >= quote and
-    (if (lane == SponsoredInference) holdAmount(lane, quote, allowanceAvailable, creditAvailable) == reservedFor(quote) else holdAmount(lane, quote, allowanceAvailable, creditAvailable) <= laneOffers(lane, allowanceAvailable, creditAvailable)))
+    (if (deploymentFunded(lane)) holdAmount(lane, quote, allowanceAvailable, creditAvailable) == reservedFor(quote) else holdAmount(lane, quote, allowanceAvailable, creditAvailable) <= laneOffers(lane, allowanceAvailable, creditAvailable)))
 pure val quoteValues = Set(0, 1, 2, 3, 4)
 pure val allowanceAvailableValues = Set(0, 2, 5)
 pure val creditAvailableValues = Set(0, 1, 3, 6)
@@ -72,13 +76,13 @@ source, even when provider usage exceeds the quote.
 ```quint
 pure def splitHold(lane: FundingLane, reserved: Micros, allowanceAvailable: Micros): HoldSplit =
   if (lane == AllowanceThenCredits) { allowancePart: minOf(allowanceAvailable, reserved), creditPart: reserved - minOf(allowanceAvailable, reserved) }
-  else if (lane == SponsoredInference) { allowancePart: 0, creditPart: 0 }
+  else if (deploymentFunded(lane)) { allowancePart: 0, creditPart: 0 }
   else { allowancePart: 0, creditPart: reserved }
 pure def lawSplitStaysWithinEachSource(lane: FundingLane, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool = {
   val reserved = holdAmount(lane, quote, allowanceAvailable, creditAvailable)
   val parts = splitHold(lane, reserved, allowanceAvailable)
   fundable(lane, quote, allowanceAvailable, creditAvailable) implies
-    (parts.allowancePart + parts.creditPart == (if (lane == SponsoredInference) 0 else reserved) and
+    (parts.allowancePart + parts.creditPart == (if (deploymentFunded(lane)) 0 else reserved) and
       parts.allowancePart >= 0 and parts.allowancePart <= allowanceAvailable and parts.creditPart >= 0 and parts.creditPart <= creditAvailable)
 }
 pure def lawCreditsOnlyAfterTheAllowance(quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros): bool = {
@@ -112,11 +116,11 @@ pure def admission(h: Hold, sameRequest: bool, lane: FundingLane, quote: Micros,
 pure val initial: Hold = { phase: Unfunded, key: { service: MeteredInference, caller: "", requestId: "", part: WholeRequest }, quote: 0, reserved: 0, fromAllowance: 0, fromCredits: 0, charged: 0, uncollected: 0, basis: NotCharged, since: 0, sponsored: false }
 pure def holdKeyOf(h: Hold): HoldKey = { service: h.key.service, caller: h.key.caller, requestId: h.key.requestId, part: h.key.part }
 pure def canReserve(h: Hold, key: HoldKey, quote: Micros, lane: FundingLane, allowanceAvailable: Micros, creditAvailable: Micros, now: Millis): bool =
-  h.phase == Unfunded and now >= 0 and (lane != SponsoredInference or key.service == MeteredInference) and fundable(lane, quote, allowanceAvailable, creditAvailable)
+  h.phase == Unfunded and now >= 0 and sponsorshipFits(lane, key.service) and fundable(lane, quote, allowanceAvailable, creditAvailable)
 pure def reserve(h: Hold, key: HoldKey, quote: Micros, lane: FundingLane, allowanceAvailable: Micros, creditAvailable: Micros, now: Millis): Hold = {
   val reserved = holdAmount(lane, quote, allowanceAvailable, creditAvailable)
   val parts = splitHold(lane, reserved, allowanceAvailable)
-  { ...h, phase: Reserved, key: { service: key.service, caller: key.caller, requestId: key.requestId, part: key.part }, quote: quote, reserved: reserved, fromAllowance: parts.allowancePart, fromCredits: parts.creditPart, since: now, sponsored: lane == SponsoredInference }
+  { ...h, phase: Reserved, key: { service: key.service, caller: key.caller, requestId: key.requestId, part: key.part }, quote: quote, reserved: reserved, fromAllowance: parts.allowancePart, fromCredits: parts.creditPart, since: now, sponsored: deploymentFunded(lane) }
 }
 pure val keyValues = Set({ service: MeteredInference, caller: "c1", requestId: "r1", part: WholeRequest }, { service: MeteredSpeech, caller: "c1", requestId: "s1", part: SpeechWindow({ direction: Transcribe, window: 1 }) })
 pure val nowValues = Set(0, 900000, 8100000)
@@ -128,14 +132,14 @@ pure def stepTermsFixedOnceReserved(before: Hold, after: Hold): bool =
 
 ```quint
 pure def alwaysHoldSplitsExactly(h: Hold): bool =
-  h.phase != Unfunded implies (h.quote >= 0 and h.reserved >= h.quote and h.fromAllowance >= 0 and h.fromCredits >= 0 and h.fromAllowance + h.fromCredits == (if (h.sponsored) 0 else h.reserved) and h.since >= 0 and (h.sponsored implies h.key.service == MeteredInference))
+  h.phase != Unfunded implies (h.quote >= 0 and h.reserved >= h.quote and h.fromAllowance >= 0 and h.fromCredits >= 0 and h.fromAllowance + h.fromCredits == (if (h.sponsored) 0 else h.reserved) and h.since >= 0 and (h.sponsored implies (h.key.service == MeteredInference or h.key.service == MeteredSpeech)))
 pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance > 0 and h.fromCredits > 0
 ```
 
 ### A cached account can dispatch only against funding already held for its organization
 
 The database holds allowance and credits before the cache admits an
-account-funded call. Sponsored inference still uses a dispatch receipt,
+account-funded call. Sponsored inference and speech still use dispatch receipts,
 without reserving either source from the account.
 Each organization has one active funding lease shared by all its
 credentials. The cache allocates the allowance first for eligible calls,
@@ -352,7 +356,7 @@ settles as a known outcome at its observed price, 0 when nothing was served.
 The cached worker uses idle leased credits when it records the outcome.
 If any measured cost remains, the ledger can collect it from credits outside
 the lease that are still free when the receipt is committed.
-For sponsored inference, the deployment pays the observed price in full,
+For sponsored inference and speech, the deployment pays the observed price in full,
 including any overage.
 
 ```quint

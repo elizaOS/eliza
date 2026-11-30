@@ -1,8 +1,8 @@
 // spec/cloud/index.md, "Story: Ask for a bounded decision about a browser page"
 import type { InferenceRuntime } from "./services/inference-runtime.vibe"
-import type { InferenceGrant } from "./services/inference-admission.vibe"
+import { cachedGrantRefusal, type ObservedInferenceGrant } from "./services/inference-admission.vibe"
 import { inferenceCredential } from "./http/request-auth.vibe"
-import { refusalResponse, refused } from "./http/refusal.vibe"
+import { refusalResponse, refused, Refused } from "./http/refusal.vibe"
 import { browserNativeRegistration, type NativeRegistryEnv } from "./native-registry.vibe"
 import type { Client } from "pg"
 import { SecureRandom } from "effect/crypto"
@@ -172,7 +172,9 @@ count(KEYS[1], ARGV[2])
 count(KEYS[target], target == 2 and ARGV[4] or ARGV[6])
 return target == 2 and "organization-day" or "subscription-minute"`
 
-async function cachedQuota(runtime: InferenceRuntime, grant: InferenceGrant): Promise<Scope> {
+async function cachedQuota(runtime: InferenceRuntime, grant: ObservedInferenceGrant): Promise<Scope> {
+  const denied = cachedGrantRefusal(grant, Date.now())
+  if (denied !== undefined) throw denied
   const daily = decisionDailyLimit(grant.clefFunding)
   const extra = decisionContinuationLimit(grant.clefFunding.tag === "SubscribedDecisionFunding" ? grant.clefFunding.rpm : 0)
   const prefix = runtime.cache.prefix
@@ -225,6 +227,7 @@ async function answerDecision(request: Request, env: ClefEnv, account: string, q
   try {
     scope = await quota()
   } catch (error) {
+    if (error instanceof Refused) return HttpServerResponse.toWeb(refusalResponse(error.refusal, Date.now()))
     if (error instanceof DecisionLimited) return WorkerResponse.json({ error: "rate_limited" }, { status: 429, headers: { [scopeHeader]: error.scope } })
     if (error instanceof RateLimited) return WorkerResponse.json({ error: "rate_limited" }, { status: 429 })
     return unavailable("provider_error")

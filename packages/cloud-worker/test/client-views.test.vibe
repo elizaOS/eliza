@@ -82,7 +82,7 @@ describe("Cloud account views (spec/cloud/client.md, \"Story: Tell an account th
     const absentEntitlement = try cloud.call("/api/v1/subscription/entitlement", { headers: sponsoredHeaders })
     const decision = try cloud.inside(loadInferenceGrant(sponsoredHeaders.authorization))
     if (decision.kind !== "allowed" || fundingLeaseId === undefined) return try Effect.die("The billing test needs a funded credential")
-    const access: CachedInference = { cache, grant: { ...decision.grant, fundingLeaseId }, background: () => undefined }
+    const access: CachedInference = { cache, grant: { ...decision.grant, fundingLeaseId, checkedAt: try Clock.currentTimeMillis }, background: () => undefined }
     const ticket = try cachedDispatch(access, { service: "MeteredSpeech", caller: sponsor.organizationId, requestId: "hold-escrow-for-views", part: { tag: "WholeRequest" } },
       allowance + 1_000_000, try Clock.currentTimeMillis)
     const inFlight = try view()
