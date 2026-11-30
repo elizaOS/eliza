@@ -105,7 +105,7 @@ export function ungroundedTimeReply(reply: string, request: string, clock: TurnC
 
 const clockRange = /\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?\s*(?:-|–|—|to|until|till)\s*(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)(?![a-z])|\b([01]?\d|2[0-3]):([0-5]\d)\s*(?:-|–|—|to|until|till)\s*([01]?\d|2[0-3]):([0-5]\d)\b/gi
 const clockMention = /\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)(?![a-z])|\b(?:[01]?\d|2[0-3]):[0-5]\d\b/i
-const moveFrom = /\bmoved\b[^,;:.!?\n]{0,80}\bfrom\s+$/i
+const moveFrom = /\b(?:moved|rescheduled|rebooked|pushed|bumped|shifted|brought)\b[^,;:.!?\n]{0,80}\bfrom\s+$/i
 const intervalFrom = /\b(?:is|runs?|lasts?|now)\s+from\s+$/i
 const changeOperations: ReadonlySet<string> = new Set(["calendar.event.create", "calendar.event.update"])
 
