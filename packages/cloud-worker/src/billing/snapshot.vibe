@@ -12,7 +12,7 @@ import { loadRow, type RowCorrupt } from "../store/rows.vibe"
 import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
 import { fundsRows, type Funds } from "./funds.vibe"
 import { parsePlanKey, wirePlanKey, type PaidPlanKey, type WirePlanKey } from "./plans.vibe"
-import { planSummary, readLatestPeriod, readPolicyRead, type PlanSource } from "./policy.vibe"
+import { hasAccountCompute, planSummary, readLatestPeriod, readPolicyRead, type PlanSource } from "./policy.vibe"
 
 export type AccountStatus = "active" | "deleting" | "erased"
 export type WireSubscriptionStatus = "pending" | "incomplete" | "active" | "dunning" | "past_due" | "unpaid" | "canceled" | "incomplete_expired"
@@ -66,6 +66,7 @@ export interface BillingSnapshot {
   readonly allowance: SnapshotAllowance | null
   readonly funding: Readonly<Record<"inference" | "speech" | "maps", WireFundingLane>>
   readonly sponsoredInference?: true
+  readonly complimentaryCompute?: { readonly priceMicros: 0; readonly effectiveUntil: null }
 }
 
 error SnapshotUnreadable { organizationId: string; problem: string }
@@ -178,6 +179,7 @@ effect function readSnapshot(tx: Tx, caller: { readonly userId: string; readonly
   const account = wireAccountStatuses[snapshot.account]
   if (account === null) throw new SnapshotUnreadable({ organizationId: caller.organizationId, problem: "account row" })
   const lane = snapshot.lane === "AllowanceThenCredits" ? "allowanceThenCredits" : "creditsOnly"
+  const personal = try hasAccountCompute(tx, caller, now)
   return {
     schemaVersion: 3,
     observedAt: snapshot.observedAt,
@@ -188,7 +190,8 @@ effect function readSnapshot(tx: Tx, caller: { readonly userId: string; readonly
     grant: try grantView(tx, caller.organizationId, now),
     allowance: allowanceView(period, snapshot.allowance),
     funding: { inference: lane, speech: lane, maps: lane },
-    ...(snapshot.policy.sponsoredInference ? { sponsoredInference: true } : {})
+    ...(personal ? { complimentaryCompute: { priceMicros: 0 as const, effectiveUntil: null } } : {}),
+    ...(personal || snapshot.policy.sponsoredInference ? { sponsoredInference: true } : {})
   }
 }
 

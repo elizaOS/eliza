@@ -121,8 +121,17 @@ describe('Serve the deployment from a Worker (spec/cloud/deployment.md, "Story: 
 })
 
 module cachedJourney {
-  import { Effect, Schema } from "effect"
   import { vi } from "vitest"
+  import { ConfigProvider, Context, Effect, Exit, Layer, Schema, Scope } from "effect"
+  import { FetchHttpClient, HttpServer } from "effect/http"
+  import { listening } from "../../src/http/node-listener.vibe"
+  import { respond } from "../../src/http/transport.vibe"
+  import { relayRoutes } from "../../src/worker/routes.vibe"
+  import { openRelay } from "../support/relay-socket.ts"
+  import { deploymentLayer, parseProfile } from "@elizaos/cloud"
+  import { windowLength } from "../../gen/cloud__services__speechRelay.effect.vibe"
+  import { realtimeSpeechPerDay, utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
+  import { operate } from "../../src/operator/admin.vibe"
   import { SecureRandom } from "effect/crypto"
   import { addCredits } from "../../src/billing/funds.vibe"
   import { inferenceCredential } from "../../src/http/request-auth.vibe"
@@ -131,8 +140,9 @@ module cachedJourney {
   import { inferenceDrainKey } from "../../src/services/inference-cache.vibe"
   import { requestDigest } from "../../src/shared/dispatch-once.vibe"
   import { renderHoldKey } from "../../src/shared/metering.vibe"
+  import { minute, windowEndOf } from "../../src/shared/rate-limit.vibe"
   import { tokenDigest } from "../../src/shared/sealing.vibe"
-  import { computeRuntime } from "../../src/worker/canonical.vibe"
+  import { computeRuntime, keepWorking } from "../../src/worker/canonical.vibe"
   import { storeLayer } from "../../src/store/store.vibe"
   import { serveInferenceCache } from "../support/database.ts"
   import { startFakeServer, type FakeAnswer } from "../support/fakes.ts"
@@ -397,6 +407,8 @@ module cachedJourney {
       const credential = inferenceCredential(bearer.authorization)
       assert.ok(credential?.kind === "session")
       const grantKey = ledger.grantsPrefix + ":credential:session:" + credential.digest
+      const grantKeys = Schema.decodeUnknownSync(Schema.Array(Schema.String))(await ledger.command(["KEYS", ledger.grantsPrefix + ":credential:session:*"]))
+      assert.deepEqual(grantKeys, [grantKey])
       const grantObservation = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ checkedAt: Schema.Number })))
       const { checkedAt } = grantObservation(await ledger.command(["GET", grantKey]))
       const lateHolds = new Set<string>()
@@ -408,14 +420,13 @@ module cachedJourney {
         lateHolds.add(args[3].slice(start + receiptPrefix.length))
         return true
       }
-      let lateRequests = 0
-      const expiresDuring = async (matches: (args: ReadonlyArray<string | number>, result: unknown) => boolean, request: () => Promise<Response>) => {
-        const clock = vi.spyOn(Date, "now").mockReturnValue(checkedAt + 59_999)
+      const expiresDuring = async (matches: (args: ReadonlyArray<string | number>, result: unknown) => boolean, request: () => Promise<Response>, observedAt = checkedAt) => {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(observedAt + 59_999)
         let crossed = false
         afterReceipt = (args, result) => {
           if (!matches(args, result)) return
           crossed = true
-          clock.mockReturnValue(checkedAt + 60_000 + lateRequests++)
+          clock.mockReturnValue(observedAt + 60_000)
         }
         try {
           const response = await request()
@@ -441,12 +452,11 @@ module cachedJourney {
       await expiresDuring((args, result) => args[0] === "EVAL" && result === "organization-day", decide)
       assert.deepEqual([llm.bodies.length, speech.synthesized.length, speech.transcribed.length, clefModels.length], [2, 8, 1, 1])
       await drain()
-      const sweepClock = vi.spyOn(Date, "now").mockReturnValue(checkedAt + 60_000 + lateRequests)
-      try {
-        await cachedGraceCloudWorker().scheduled({ scheduledTime: Date.now() }, env)
-      } finally {
-        sweepClock.mockRestore()
+      const sweepAt = async (now: number) => {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(now)
+        try { await grace.scheduled({ scheduledTime: now }, env) } finally { clock.mockRestore() }
       }
+      await sweepAt(checkedAt + 60_000)
       assert.equal(lateHolds.size, 4)
       const refusedHolds = await database.db.query(
         "SELECT service, charged::integer, outcome FROM usage_records WHERE hold_key = ANY($1::text[]) ORDER BY service",
@@ -493,6 +503,135 @@ module cachedJourney {
       )
       assert.equal(repeats.rows.length, 2)
       assert.ok(repeats.rows.every((row) => row.charged === 0 && row.sponsored > 0))
+      await ledger.command(["DEL", inferenceDrainKey(ledger)])
+      await database.db.query("UPDATE model_prices SET input_per_1k=1000,cached_input_per_1k=500,output_per_1k=2000 WHERE model_id='test-chat'")
+      const identity = { provider: "email" as const, subject: "hosted-speech@example.test", email: "hosted-speech@example.test" }
+      const signIn = () => Effect.runPromise(signInWithProof(database.db, identity).pipe(Effect.provide(SecureRandom.layerWebCrypto)))
+      const target = await signIn()
+      const targetId = target.account.id
+      await database.db.query("INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1,$2,$3,$4)", [targetId, utcDayStart(Date.now()), realtimeSpeechPerDay, Date.now()])
+      const profile = await Effect.runPromise(parseProfile(JSON.parse(env.CLOUD_PROFILE)))
+      const deployment = Layer.merge(deploymentLayer(profile, "staging").pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)))), FetchHttpClient.layer)
+      const platform = Layer.merge(deployment, storeLayer({ kind: "pg", url: database.databaseUrl }))
+      const operator = (args: ReadonlyArray<string>) => Effect.runPromise(operate(args).pipe(Effect.provide(platform)))
+      const assignment = await operator(["grants", "complimentary-compute", "--user", targetId])
+      assert.equal(assignment.kind, "done")
+      const [grantId] = assignment.lines
+      assert.ok(grantId)
+      const targetCall = (access: string, path: string, body?: object, bindings: CloudBindings = offline, address?: string) => {
+        const headers = { authorization: "Bearer " + access, ...(address === undefined ? {} : { "cf-connecting-ip": address }) }
+        const request = body instanceof FormData ? { method: "POST", headers, body } :
+          body === undefined ? { headers } : { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) }
+        return grace.fetch(new Request(api + "/api/v1/" + path, request), bindings, lifetime)
+      }
+      const warm = async (access: string) => {
+        const cold = await targetCall(access, "models", undefined, env)
+        assert.equal(cold.status, 503, await cold.text())
+        await drain()
+        const hot = await targetCall(access, "models")
+        assert.equal(hot.status, 200, await hot.text())
+      }
+      await warm(target.access)
+      const peerIdentity = { provider: "email" as const, subject: "hosted-speech-peer@example.test", email: "hosted-speech-peer@example.test" }
+      const peer = await Effect.runPromise(signInWithProof(database.db, peerIdentity).pipe(Effect.provide(SecureRandom.layerWebCrypto)))
+      await warm(peer.access)
+      const owners = await database.db.query<{ key: string; organization_id: string }>("SELECT key, organization_id FROM accounts WHERE key IN ($1,$2)", [targetId, peer.account.id])
+      const targetOrg = owners.rows.find((row) => row.key === targetId)?.organization_id
+      const peerOrg = owners.rows.find((row) => row.key === peer.account.id)?.organization_id
+      assert.ok(targetOrg && peerOrg)
+      const question = { model: "test-chat", messages: [{ role: "user", content: "Hello" }], stream: true }
+      const rateEnd = windowEndOf(Date.now(), minute)
+      const counters = (name: string) => [rateEnd, rateEnd + minute].map((end) => `${ledger.prefix}:rate:${end}:${name}`)
+      const ingressAddress = "192.0.2.7"
+      const peerPlan = counters("plan:CompletionsRequests:" + peerOrg)
+      const targetRates = [
+        ...counters("plan:CompletionsRequests:" + targetOrg),
+        ...counters("plan:StandardRequests:" + targetOrg),
+        ...counters("ingress:" + tokenDigest(ingressAddress))
+      ]
+      for (const key of [...targetRates, ...peerPlan]) await ledger.command(["SET", key, 10000, "PX", 2 * minute])
+      const peerLimited = await targetCall(peer.access, "chat/completions", question)
+      const ingressLimited = await targetCall(target.access, "chat/completions", question, offline, ingressAddress)
+      assert.deepEqual([peerLimited.status, ingressLimited.status], [429, 429])
+      await Promise.all([peerLimited.text(), ingressLimited.text()])
+      await ledger.command(["DEL", ...peerPlan])
+      const peerUnfunded = await targetCall(peer.access, "chat/completions", question)
+      assert.equal(peerUnfunded.status, 402, await peerUnfunded.text())
+      const sponsoredChat = await targetCall(target.access, "chat/completions", question)
+      assert.equal(sponsoredChat.status, 200, await sponsoredChat.clone().text())
+      assert.match(await sponsoredChat.text(), /data: \[DONE\]/)
+      const approvedKey = ledger.grantsPrefix + ":credential:session:" + tokenDigest(target.access)
+      const { checkedAt: approvedAt } = grantObservation(await ledger.command(["GET", approvedKey]))
+      const approvedExpiredId = "00000000-0000-0000-0000-000000000098"
+      const attempts = llm.bodies.length
+      await expiresDuring(holdMarked, () => call("chat/completions", {
+        ...json(question), headers: { authorization: "Bearer " + target.access, "content-type": "application/json", "idempotency-key": approvedExpiredId }
+      }), approvedAt)
+      assert.equal(llm.bodies.length, attempts)
+      const spoken = await targetCall(target.access, "voice/tts", { text: "Good afternoon" })
+      assert.equal(spoken.status, 200, await spoken.clone().text())
+      assert.deepEqual(new Uint8Array(await spoken.arrayBuffer()), synthesizedAudio)
+      const transcribed = await targetCall(target.access, "voice/stt", recordingForm({}))
+      assert.equal(transcribed.status, 200, await transcribed.clone().text())
+      assert.match(await transcribed.text(), new RegExp(spokenTranscript))
+      const consent = await targetCall(target.access, "voice/speech/consent", {})
+      assert.equal(consent.status, 200, await consent.clone().text())
+      const { consentNonce } = Schema.decodeUnknownSync(Schema.Struct({ consentNonce: Schema.String }))(await consent.json())
+      const realtime = await targetCall(target.access, "voice/speech/session", { consentNonce })
+      assert.equal(realtime.status, 200, await realtime.clone().text())
+      const ticket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))(await realtime.json())
+      await ledger.command(["DEL", ...targetRates])
+      const sponsoredMap = await call("maps/geocode", { ...mapRequest(), headers: {
+        authorization: "Bearer " + target.access, "content-type": "application/json", "idempotency-key": "complimentary-maps"
+      } }, env)
+      assert.equal(sponsoredMap.status, 402, await sponsoredMap.text())
+      const runtime = await Effect.runPromise(computeRuntime(offline, keepWorking(lifetime)))
+      const serving = HttpServer.serve(respond(relayRoutes, { compute: runtime })).pipe(
+        Layer.provideMerge(listening(0, "127.0.0.1")),
+        Layer.provide(Layer.merge(deployment, storeLayer({ kind: "pg", url: offline.DATABASE_URL })))
+      )
+      const scope = await Effect.runPromise(Scope.make())
+      resources.defer(() => Effect.runPromise(Scope.close(scope, Exit.void)))
+      const server = await Effect.runPromise(Layer.buildWithScope(serving, scope))
+      const { address } = Context.get(server, HttpServer.HttpServer)
+      assert.ok("port" in address)
+      const socket = await openRelay("http://127.0.0.1:" + address.port, ticket.sessionId)
+      try {
+        socket.send({ t: "hello", token: ticket.token, errorReasons: true, extend: true })
+        const ready = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "ready")
+        assert.ok(ready.some((frame) => frame.kind === "text" && frame.frame.t === "ready"))
+        const revoked = await operator(["grants", "revoke", "--grant-id", grantId, "--reason", "End hosted access"])
+        assert.deepEqual(revoked, { kind: "done", lines: ["1 grants revoked"] })
+        socket.send(new Uint8Array(3_200))
+        const isTranscript = Schema.is(Schema.Struct({ transcript: Schema.Literal(spokenTranscript) }))
+        const heard = await socket.until((frame) => frame.kind === "text" && isTranscript(frame.frame.event))
+        assert.ok(heard.some((frame) => frame.kind === "text" && isTranscript(frame.frame.event)), JSON.stringify(heard))
+        socket.send({ t: "prepare", id: "greeting" })
+        socket.send({ t: "tts", id: "greeting", text: "Good afternoon", flush: true })
+        socket.send({ t: "finish", id: "greeting" })
+        const spoken = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "complete")
+        assert.ok(spoken.some((frame) => frame.kind === "binary"))
+        socket.send({ t: "stop" })
+        await socket.until((frame) => frame.kind === "close")
+      } finally { socket.close() }
+      await vi.waitFor(async () => {
+        await drain()
+        await sweepAt(Math.max(Date.now(), approvedAt + 60_000))
+        const expiredKey = "%" + approvedExpiredId + "%"
+        const expired = await database.db.query(
+          "SELECT charged::integer, COALESCE(sponsored_cost, 0)::integer AS sponsored, outcome FROM usage_records WHERE user_id=$1 AND hold_key LIKE $2", [targetId, expiredKey]
+        )
+        assert.deepEqual(expired.rows, [{ charged: 0, sponsored: 0, outcome: "known" }])
+        const receipts = await database.db.query("SELECT service, sponsored_cost > 0 AS deployment_paid, charged = 0 AND from_allowance = 0 AND from_credits = 0 AND uncollected = 0 AS account_free FROM usage_records WHERE user_id=$1 AND hold_key NOT LIKE $2 ORDER BY service", [targetId, expiredKey])
+        assert.deepEqual(receipts.rows, ["inference", "speech", "speech", "speech", "speech"].map((service) => ({ service, deployment_paid: true, account_free: true })))
+        const usage = await database.db.query("SELECT used_ms FROM speech_usage_days WHERE user_id=$1 AND usage_day=$2", [targetId, utcDayStart(Date.now())])
+        assert.equal(Number(usage.rows[0]?.used_ms), realtimeSpeechPerDay + windowLength)
+      }, { timeout: 45_000, interval: 1000 })
+      const next = await signIn()
+      assert.equal(next.account.id, targetId)
+      await warm(next.access)
+      const afterRevocation = await targetCall(next.access, "chat/completions", question)
+      assert.equal(afterRevocation.status, 402, await afterRevocation.text())
     } finally {
       await drain()
       await resources.disposeAsync()
@@ -501,4 +640,4 @@ module cachedJourney {
 }
 import { useCachedServices } from cachedJourney
 
-it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")', () => tryPromise(useCachedServices), 180_000)
+it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")', () => tryPromise(useCachedServices), 180_000)

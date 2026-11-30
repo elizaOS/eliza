@@ -1,4 +1,4 @@
-// spec/cloud/services/speechRelay.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/plans.md, "Story: Share realtime speech fairly"; spec/cloud/index.md, "Story: Use a cloud speech session"; spec/cloud/index.md, "Consent and an allowance are required before speech is sent"
+// spec/cloud/services/speechRelay.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/plans.md, "Story: Share realtime speech fairly"; spec/cloud/index.md, "Story: Use a cloud speech session"; spec/cloud/index.md, "Speech requires consent and the applicable daily allowance"
 import { apply, canClose, canSettleWindow, consentLifetime, decodeState, firstSessionDeadline, initial, nextWindowDeadline, Rejected, retryWindowAdmitted, windowLength, windowTtsChars, windowRequestAdmitted, type Event, type Session, type NotAState } from "../../gen/cloud__services__speechRelay.effect.vibe"
 import { realtimeSpeechAdmits, realtimeSpeechPerDay, realtimeSpeechResetsAt, utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
 import { providerUseOf, settlementOf } from "../../gen/cloud__services__speechSession.effect.vibe"
@@ -9,6 +9,7 @@ import { signed, type Signed } from "../http/request-auth.vibe"
 import { json, jsonBody, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
 import type { RelaySession, SessionEnd, WindowAdmission, WindowUsage } from "./speech-relay.vibe"
 import { Deployment } from "@elizaos/cloud"
+import { hasAccountCompute } from "../billing/policy.vibe"
 import { activateSpeechDay, applySpeechDayReceipt, claimSpeechDay, holdRows, lockLegacySpeechDay, markDispatchedIn, releaseSpeechDay, reserveIn, settle, type HoldOwner, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
 import { newId, sameText, secretText, tokenDigest } from "../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type RowConflict, type RowCorrupt } from "../store/rows.vibe"
@@ -264,7 +265,7 @@ effect function admitIn(tx: Tx, id: string, window: number, rates: Rates): Admit
   const expiresAt = nextWindowDeadline(current.state, window, now)
   if (!windowRequestAdmitted(current.state, window, expiresAt, now)) throw refused("SessionClosed")
   const used = try lockLegacySpeechDay(tx, { userId: current.userId, day, now })
-  const allowanceAvailable = realtimeSpeechAdmits(used, windowLength)
+  const allowanceAvailable = realtimeSpeechAdmits(used, windowLength, try hasAccountCompute(tx, current, now))
   if (!allowanceAvailable) return { admission: { kind: "short", shortfall: "AllowanceShort" }, reserved: [] }
   const holds = try reserveWindow(tx, { organizationId: current.organizationId, userId: current.userId }, id, window, rates, now)
   if (!holds.funded) throw refused("ServiceUnavailable", "NoReason", now + 5000)
@@ -525,7 +526,7 @@ local daily = redis.call('HMGET', KEYS[2], 'id', 'state', 'used', 'dayEndsAt')
 if daily[1] ~= ARGV[6] or daily[2] ~= 'open' or tonumber(daily[4]) <= tonumber(ARGV[9]) then return 'usage-unavailable' end
 local used = tonumber(daily[3])
 if not used or used < 0 then return 'usage-unavailable' end
-if used + tonumber(ARGV[7]) > tonumber(ARGV[8]) then return 'allowance' end
+if ARGV[10] ~= 'complimentary' and used + tonumber(ARGV[7]) > tonumber(ARGV[8]) then return 'allowance' end
 redis.call('HSET', KEYS[1], 'ticket', ARGV[2], 'owner', ARGV[3], 'status', 'minted', 'expires', ARGV[4])
 redis.call('PEXPIREAT', KEYS[1], ARGV[5])
 if nonce then redis.call('SET', nonce, 'spent:' .. ARGV[1], 'KEEPTTL') end
@@ -587,7 +588,7 @@ const closingSpeechDays = (cache: InferenceCache) => cache.prefix + 'speech:day:
 const decodeDailyUse = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({
   id: Schema.NonEmptyString, userId: Schema.NonEmptyString, day: Schema.Int, activationNonce: Schema.NonEmptyString,
   sequence: Schema.Int.check(Schema.isGreaterThan(0)), sessionId: Schema.NonEmptyString, window: Schema.Int.check(Schema.isGreaterThan(0)),
-  admittedAt: Schema.Int
+  admittedAt: Schema.Int, complimentary: Schema.optionalKey(Schema.Boolean)
 })))
 const decodeFrozenDay = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString, Schema.Int, Schema.NonEmptyString, Schema.Int, Schema.Int]))
 const consentOwner = (caller: Signed, credential: Credential) => JSON.stringify([caller.userId, caller.organizationId, credential.kind, credential.ref])
@@ -689,7 +690,8 @@ effect function cachedMint(context: RouteContext, access: CachedInference, calle
   const keys = [socketKey(access.cache, id), dayKey(access.cache, caller.userId, now), inferenceDrainKey(access.cache)]
   if (source.kind === "nonce") keys.push(consentKey(access.cache, source.nonce))
   const result = try cacheCommand(access.cache, ["EVAL", mintTicket, keys.length, ...keys,
-    consentOwner(caller, credential), JSON.stringify(ticket), caller.userId, expiresAt, expiresAt + consentLifetime, dayOwner, windowLength, realtimeSpeechPerDay, now])
+    consentOwner(caller, credential), JSON.stringify(ticket), caller.userId, expiresAt, expiresAt + consentLifetime, dayOwner, windowLength, realtimeSpeechPerDay, now,
+    access.grant.complimentaryCompute ? "complimentary" : "ordinary"])
   if (result === "consent") throw refused("SpeechConsentRequired")
   if (result === "allowance") throw refused("AllowanceExhausted", "NoReason", realtimeSpeechResetsAt(now))
   if (result !== "minted") throw refused("ServiceUnavailable", "NoReason", now + 1000)
@@ -918,7 +920,7 @@ effect function mint(context: RouteContext) {
       )
       if (consumed.length !== 1) throw refused("SpeechConsentRequired")
     }
-    if (!realtimeSpeechAdmits(try usedToday(tx, caller.userId, utcDayStart(now), false), windowLength)) {
+    if (!realtimeSpeechAdmits(try usedToday(tx, caller.userId, utcDayStart(now), false), windowLength, try hasAccountCompute(tx, caller, now))) {
       throw refused("AllowanceExhausted", "NoReason", realtimeSpeechResetsAt(now))
     }
     if (source.kind === "explicit") try recordConsent(tx, { caller, nonce: consentNonce, now, spent: true })
