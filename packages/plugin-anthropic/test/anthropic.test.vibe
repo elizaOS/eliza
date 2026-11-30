@@ -9,6 +9,7 @@ import {
   isModelProviderFallbackError,
   isRateLimitError,
   modelOutputIncompleteEvidence,
+  modelProviderErrorDetail,
   setAnthropicAccountPoolBridge,
   type GenerateTextResult,
   type IAgentRuntime,
@@ -363,6 +364,17 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       }
       assert.strictEqual((invalidCotErr as { code?: string })?.code, "ANTHROPIC_COT_BUDGET_INVALID")
       assert.strictEqual(server.requests.length, 6)
+
+      const compatibleModel = "anthropic/claude-opus-4.6"
+      const compatible = makeRuntime(server.baseUrl, { ANTHROPIC_LARGE_MODEL: compatibleModel })
+      assert.strictEqual(await handleTextLarge(compatible, { prompt: "use the proxy budget", maxTokens: 100_000 }), "ok")
+      const wire = server.requests.at(-1)?.json
+      assert.deepStrictEqual([wire?.model, wire?.max_tokens], [compatibleModel, 100_000])
+
+      const overflow = await handleTextLarge(compatible, { prompt: "above the proxy capacity", maxTokens: 128_001 })
+        .then(() => undefined, (error: unknown) => error)
+      assert.strictEqual((overflow as { code?: string })?.code, "ANTHROPIC_OUTPUT_BUDGET_UNSUPPORTED")
+      assert.strictEqual(server.requests.length, 7)
     } finally {
       await server.close()
     }
@@ -376,6 +388,7 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
     type Mode =
       | { kind: "credit-400" }
       | { kind: "http-401" }
+      | { kind: "http-client"; status: number; message: string }
       | { kind: "http-429" }
       | { kind: "sse-rate-limit" }
       | { kind: "sse-overloaded" }
@@ -394,6 +407,11 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
       if (mode.kind === "http-401") {
         res.writeHead(401, { "content-type": "application/json" })
         res.end(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }))
+        return
+      }
+      if (mode.kind === "http-client") {
+        res.writeHead(mode.status, { "content-type": "application/json" })
+        res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: mode.message } }))
         return
       }
       if (mode.kind === "http-429") {
@@ -493,16 +511,42 @@ describe('Anthropic credit balance, stream errors, failover, retries, and incomp
       )
       assert.strictEqual(isRateLimitError(sseRateErr), true)
 
-      mode = { kind: "sse-overloaded" }
       const failoverAgent = await makeAgent()
       failoverAgent.registerModel(ModelType.TEXT_LARGE, handleTextLarge, "anthropic", 10, { streamable: true })
-      failoverAgent.registerModel(ModelType.TEXT_LARGE, async () => "backup reply", "backup", 0)
+      let backupCalls = 0
+      failoverAgent.registerModel(ModelType.TEXT_LARGE, async () => {
+        backupCalls += 1
+        return "backup reply"
+      }, "backup", 0)
+      const clientRefusals = [
+        { status: 400, message: "timeout_seconds must be <= 600" },
+        { status: 404, message: "Overloaded model not found" },
+      ]
+      const observedRefusals = []
+      for (const refusal of clientRefusals) {
+        mode = { kind: "http-client", ...refusal }
+        const before = attempts
+        const result = await failoverAgent.useModel(ModelType.TEXT_LARGE, {
+          prompt: "Say hi",
+          stream: true,
+          onStreamChunk: () => undefined,
+        }).then((reply) => ({ reply }), (error: unknown) => ({ error }))
+        const detail = "error" in result ? modelProviderErrorDetail(result.error) : undefined
+        observedRefusals.push({ status: detail?.status, message: detail?.providerMessage, attempts: attempts - before })
+      }
+      assert.deepStrictEqual({ observedRefusals, backupCalls }, {
+        observedRefusals: clientRefusals.map((refusal) => ({ ...refusal, attempts: 1 })),
+        backupCalls: 0,
+      })
+
+      mode = { kind: "sse-overloaded" }
       const failoverOut = await failoverAgent.useModel(ModelType.TEXT_LARGE, {
         prompt: "Say hi",
         stream: true,
         onStreamChunk: () => undefined,
       })
       assert.strictEqual(failoverOut, "backup reply")
+      assert.strictEqual(backupCalls, 1)
 
       mode = { kind: "retry-then-ok" }
       attempts = 0
@@ -719,16 +763,56 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       const attachReply = await handleTextSmall(rt, {
         prompt: "Read attached PDF, text, and image",
         attachments: [
-          { mediaType: "application/pdf", data: "JVBERi0xLjQ=", filename: "doc.pdf" },
-          { mediaType: "image/png", data: "https://example.com/pic.png" },
+          { mediaType: "application/pdf; name=doc.pdf", data: "JVBE\r\nRi0x\tLjQ=", filename: "doc.pdf" },
+          { mediaType: "image/png", data: "HTTPS://example.com/pic.png" },
           { mediaType: "text/plain", data: `data:text/plain;base64,${utf8TextB64}`, filename: "note.txt" },
+          { mediaType: "image/jpg; name=photo.jpg", data: "AQID\r\n BAUG" },
+          { mediaType: "image/jpeg", data: "data:IMAGE/JPG;name=photo.jpg;base64,AQID\r\nBAUG" },
+          { mediaType: "application/pdf", data: "data:application/pdf;name=doc.pdf;base64,JVBERi0x\nLjQ=" },
         ],
       })
       assert.strictEqual(attachReply, "attachment-ok")
       const attachContent = (server.requests[0]?.json?.messages as Array<{ content: Array<Record<string, unknown>> }>)[0]?.content
-      assert.strictEqual(attachContent?.[1]?.type, "document")
-      assert.strictEqual(attachContent?.[2]?.type, "image")
-      assert.strictEqual((attachContent?.[3]?.source as { data?: string })?.data, "héllo 🐰")
+      assert.deepStrictEqual(attachContent?.slice(1), [
+        { type: "document", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0xLjQ=" }, title: "doc.pdf" },
+        { type: "image", source: { type: "url", url: "HTTPS://example.com/pic.png" } },
+        { type: "document", source: { type: "text", media_type: "text/plain", data: "héllo 🐰" }, title: "note.txt" },
+        { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AQIDBAUG" } },
+        { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AQIDBAUG" } },
+        { type: "document", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0xLjQ=" } },
+      ])
+
+      const replayReply = await handleTextSmall(rt, {
+        messages: [
+          { role: "user", content: "Resume the recorded tools" },
+          {
+            role: "assistant",
+            content: [
+              { type: "tool-call", toolCallId: "city", toolName: "weather", args: '{"city":"New York"}' },
+              { type: "tool_use", id: "batch", name: "weather", input: [1, 2] },
+              { type: "tool_use", id: "encoded", name: "weather", input: "null" },
+            ],
+            toolCalls: [
+              { id: "absent", name: "weather", arguments: "null" },
+              { id: "invalid", name: "weather", arguments: "{unparsed" },
+              { id: "legacy", name: "weather", arguments: { units: "metric" } },
+            ],
+          },
+          { role: "tool", content: ["city", "batch", "encoded", "absent", "invalid", "legacy"].map((id) => ({
+            type: "tool_result", tool_use_id: id, content: "done",
+          })) },
+        ],
+      })
+      assert.strictEqual(typeof replayReply === "string" ? replayReply : replayReply.text, "attachment-ok")
+      const replayMessages = server.requests.at(-1)?.json?.messages as Array<{ content: unknown }>
+      assert.deepStrictEqual(replayMessages[1]?.content, [
+        { type: "tool_use", id: "city", name: "weather", input: { city: "New York" } },
+        { type: "tool_use", id: "batch", name: "weather", input: { value: [1, 2] } },
+        { type: "tool_use", id: "encoded", name: "weather", input: {} },
+        { type: "tool_use", id: "absent", name: "weather", input: {} },
+        { type: "tool_use", id: "invalid", name: "weather", input: { raw: "{unparsed" } },
+        { type: "tool_use", id: "legacy", name: "weather", input: { units: "metric" } },
+      ])
 
       const described = await handleImageDescription(rt, { imageUrl: "https://example.com/bridge.png" })
       assert.deepStrictEqual(described, {

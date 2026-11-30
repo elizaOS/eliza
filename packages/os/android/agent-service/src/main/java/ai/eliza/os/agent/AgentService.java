@@ -37,7 +37,9 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.security.GeneralSecurityException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -60,6 +62,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -113,11 +116,16 @@ public class AgentService extends Service {
   private final BrokerLaunches.Launch brokerLaunch = BROKERS.launch(this::brokerReplaced);
   private AgentPolicy.Check checkAfterReap;
   private String token;
+  private volatile WalletLaunch walletLaunch;
   private Path socket;
   private HealthPolicy.HealthWatch watch = HealthPolicy.HealthWatch.FRESH;
   private CompletableFuture<Review> review;
   private int archived = -1;
   private AgentPolicy.UpdateTarget pendingHold;
+
+  private record WalletLaunch(WalletExportRequest.Owner owner, String accountScope, String key) {
+    @Override public String toString() { return "WalletLaunch(" + owner.epoch() + ")"; }
+  }
 
   public static void useCredentials(AgentCredentials source) { registered = Objects.requireNonNull(source); }
 
@@ -172,6 +180,105 @@ public class AgentService extends Service {
 
   public static CompletableFuture<AgentChannel.Response> request(String method, String path, byte[] body) {
     return CHANNEL.request(CallerKind.NATIVE, method, path, body);
+  }
+
+  static WalletExportRequest.Owner walletOwner() {
+    AgentService service = live;
+    WalletLaunch launch = service == null ? null : service.walletLaunch;
+    return launch != null && service.walletLaunchCurrent(launch) ? launch.owner() : null;
+  }
+
+  static boolean verifiedWalletOwner(WalletExportRequest.Owner expected) {
+    return expected.equals(walletOwner()) && walletAccountStatus(expected.account()) == WalletAccountStatus.AUTHORIZED
+      && expected.equals(walletOwner());
+  }
+
+  enum WalletAccountStatus { UNKNOWN, AUTHORIZED, DENIED }
+
+  static WalletAccountStatus walletAccountStatus(AgentCredentials.Account expected) {
+    AgentService service = live;
+    if (service == null) return WalletAccountStatus.UNKNOWN;
+    try {
+      AgentCredentials source = service.credentials();
+      if (source == AgentCredentials.NONE) return WalletAccountStatus.UNKNOWN;
+      AgentCredentials.Active active = source.current();
+      if (live != service) return WalletAccountStatus.UNKNOWN;
+      boolean matched = active != null && expected.equals(active.account())
+        && (active.expiresAt() <= 0 || active.expiresAt() > System.currentTimeMillis());
+      return matched ? WalletAccountStatus.AUTHORIZED : WalletAccountStatus.DENIED;
+    } catch (Exception unreadable) {
+      return WalletAccountStatus.UNKNOWN;
+    }
+  }
+
+  static boolean walletExportAllowed() {
+    return nativeWalletRoute(ChannelPolicy.WALLET_EXPORT_PATH);
+  }
+
+  static boolean walletImportAllowed() {
+    return nativeWalletRoute(ChannelPolicy.WALLET_IMPORT_PREVIEW_PATH) && nativeWalletRoute(ChannelPolicy.WALLET_IMPORT_FINISH_PATH);
+  }
+
+  private static boolean nativeWalletRoute(String path) {
+    RouteGate gate = CHANNEL.policy().gate(CallerKind.NATIVE);
+    return gate.admit(gate.request("POST", path, false, new byte[] { '{', '}' })).verdict() == RouteGate.Verdict.ADMITTED;
+  }
+
+  static CompletableFuture<String> exportWallet(WalletExportRequest.Owner expected, WalletExportRequest.Target target) {
+    return walletRequest(expected, ChannelPolicy.WALLET_EXPORT_PATH,
+      (key, id, expiry) -> WalletExportRequest.authorize(expected, target, key, id, expiry), target::read);
+  }
+
+  static CompletableFuture<WalletImportRequest.Preview> previewWalletImport(WalletExportRequest.Owner expected,
+      WalletExportRequest.Family family, String secret) {
+    try {
+      String digest = WalletImportRequest.digest(secret);
+      return walletRequest(expected, ChannelPolicy.WALLET_IMPORT_PREVIEW_PATH,
+        (key, id, expiry) -> WalletImportRequest.preview(expected, family, secret, digest, key, id, expiry),
+        response -> WalletImportRequest.readPreview(response, family, digest, System.currentTimeMillis()));
+    } catch (GeneralSecurityException unavailable) {
+      return CompletableFuture.completedFuture(null);
+    }
+  }
+
+  static CompletableFuture<Optional<WalletImportRequest.Outcome>> finishWalletImport(WalletExportRequest.Owner expected,
+      WalletImportRequest.Preview preview, WalletImportRequest.Action action) {
+    if (action != WalletImportRequest.Action.RECOVER && preview.expiresAt() <= System.currentTimeMillis())
+      return CompletableFuture.completedFuture(null);
+    return walletRequest(expected, ChannelPolicy.WALLET_IMPORT_FINISH_PATH,
+      (key, id, expiry) -> WalletImportRequest.finish(expected, preview, action, key, id, expiry),
+      response -> Optional.ofNullable(WalletImportRequest.readFinish(response, preview, action)));
+  }
+
+  private interface WalletBody {
+    byte[] create(String key, UUID id, long expiry) throws GeneralSecurityException;
+  }
+
+  private static <T> CompletableFuture<T> walletRequest(WalletExportRequest.Owner expected, String path,
+      WalletBody authorize, Function<AgentChannel.Response, T> read) {
+    if (!verifiedWalletOwner(expected)) return CompletableFuture.completedFuture(null);
+    synchronized (CHANNEL.policy()) {
+      AgentService service = live;
+      WalletLaunch launch = service == null ? null : service.walletLaunch;
+      if (launch == null || !launch.owner().equals(expected) || !service.walletLaunchCurrent(launch))
+        return CompletableFuture.completedFuture(null);
+      try {
+        long expiresAt = System.currentTimeMillis() + WalletExportRequest.EXPIRY_MILLIS;
+        byte[] body = authorize.create(launch.key(), UUID.randomUUID(), expiresAt);
+        return request("POST", path, body).handle((response, refused) -> {
+          Arrays.fill(body, (byte) 0);
+          return response == null ? null : read.apply(response);
+        });
+      } catch (GeneralSecurityException refused) {
+        return CompletableFuture.completedFuture(null);
+      }
+    }
+  }
+
+  private boolean walletLaunchCurrent(WalletLaunch launch) {
+    AgentPolicy.State current = policy.state();
+    return live == this && walletLaunch == launch && CHANNEL.policy().servingEpoch() == launch.owner().epoch()
+      && current.phase() == Phase.RUNNING && current.credentialHeld() && launch.accountScope().equals(current.account());
   }
 
   /** As {@link #request(String, String, byte[])}, carrying the device headers and client id the channel admits. */
@@ -376,6 +483,7 @@ public class AgentService extends Service {
     synchronized (LOCK) {
       synchronized (EPOCH_LOCK) { if (live == this) live = null; }
     }
+    walletLaunch = null;
     later(() -> {
       cancelTimers();
       if (child != null) {
@@ -635,9 +743,13 @@ public class AgentService extends Service {
     }
     if (!step(new AgentPolicy.LaunchHook(refusal != null, refusal)).accepted() || policy.state().phase() != Phase.CHECKING) return;
     String launchToken = LaunchFrame.newToken();
+    WalletLaunch nativeWallet = active != null && storageKey != null && (walletExportAllowed() || walletImportAllowed())
+      ? new WalletLaunch(new WalletExportRequest.Owner(epoch, active.account()),
+        AgentDirectories.accountDigest(active.account().userId(), active.account().organizationId()), LaunchFrame.newToken()) : null;
     LaunchFrame readyFrame;
     try {
-      readyFrame = config.initialFrame(launchToken, epoch, framed, storageKey);
+      LaunchFrame initial = config.initialFrame(launchToken, epoch, framed, storageKey);
+      readyFrame = nativeWallet == null ? initial : initial.withNativeWalletKey(nativeWallet.key());
     } catch (AgentConfig.Refused refused) {
       step(new AgentPolicy.Refuse(AgentPolicy.Cause.CONFIG, refused.getMessage()));
       return;
@@ -680,6 +792,7 @@ public class AgentService extends Service {
     }
     child = spawned;
     token = launchToken;
+    walletLaunch = nativeWallet;
     if (!step(new AgentPolicy.Spawned()).accepted()) spawned.kill();
   }
 
@@ -695,6 +808,7 @@ public class AgentService extends Service {
     if (!owns(launchEpoch) || policy.state().phase() != Phase.SPAWNED) return;
     CHANNEL.open(launchEpoch, token, socket);
     if (!step(new AgentPolicy.ObserveReady(launchEpoch)).accepted()) {
+      walletLaunch = null;
       CHANNEL.retire(launchEpoch);
       return;
     }
@@ -709,6 +823,7 @@ public class AgentService extends Service {
     if (!owns(launchEpoch)) return;
     child = null;
     token = null;
+    walletLaunch = null;
     brokerLaunch.revoke();
     cancelTimers();
     CHANNEL.retire(launchEpoch);

@@ -876,21 +876,27 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   const weekOn = try said("slot-20a", "Rename the standup a week from Wednesday to Retro, just this one", { ...standup, title: "Retro", recurrenceScope: "instance" })
   const awayFor = try said("slot-20b", "Rename the standup on my first day out for a week from Wednesday to Away, just this one", { ...standup, title: "Away", recurrenceScope: "instance" })
   const pastTomorrow = try said("slot-20c", "Rename the standup 3 days from tomorrow to Demo, just this one", { ...standup, title: "Demo", recurrenceScope: "instance" })
+  const inWeekFromYesterday = try said("slot-20d", "Rename the standup in a week from yesterday to Thursday focus, just this one", { ...standup, title: "Thursday focus", recurrenceScope: "instance" })
   const saturday = try said("slot-21", "Cancel Saturday's standup", { subaction: "delete_event", query: "standup" })
   const tomorrow = try said("slot-22", "Move Dentist tomorrow at 10am", { subaction: "update_event", query: "dentist", startAt: "2030-03-02T10:00", endAt: "2030-03-02T11:00", statedClock: "start" })
   const absent = try run("slot-23", { subaction: "update_event", query: "plumber", title: "Plumber, moved" })
-  assert.deepStrictEqual([span(thursday), at(anyDay.data, "candidates", "length"), at(anyScope.data, "missing"), at(anyScope.data, "startAt"), span(weekOn), span(awayFor), span(pastTomorrow), saturday.success, at(saturday.data, "candidates", "length"), span(tomorrow), at(absent.data, "code")],
-    [["2030-03-07T23:00:00.000Z", "2030-03-07T23:15:00.000Z"], 5, ["recurrenceScope"], "2030-03-04T16:00:00.000Z", ["2030-03-13T15:00:00.000Z", "2030-03-13T15:15:00.000Z"], ["2030-03-06T16:00:00.000Z", "2030-03-06T16:15:00.000Z"], ["2030-03-05T16:00:00.000Z", "2030-03-05T16:15:00.000Z"], false, 5, ["2030-03-02T18:00:00.000Z", "2030-03-02T19:00:00.000Z"], "CALENDAR_TARGET_NOT_FOUND"])
+  assert.deepStrictEqual([span(thursday), at(anyDay.data, "candidates", "length"), at(anyScope.data, "missing"), at(anyScope.data, "startAt"), span(weekOn), span(awayFor), span(pastTomorrow), span(inWeekFromYesterday), saturday.success, at(saturday.data, "candidates", "length"), span(tomorrow), at(absent.data, "code")],
+    [["2030-03-07T23:00:00.000Z", "2030-03-07T23:15:00.000Z"], 5, ["recurrenceScope"], "2030-03-04T16:00:00.000Z", ["2030-03-13T15:00:00.000Z", "2030-03-13T15:15:00.000Z"], ["2030-03-06T16:00:00.000Z", "2030-03-06T16:15:00.000Z"], ["2030-03-05T16:00:00.000Z", "2030-03-05T16:15:00.000Z"], ["2030-03-07T23:00:00.000Z", "2030-03-07T23:15:00.000Z"], false, 5, ["2030-03-02T18:00:00.000Z", "2030-03-02T19:00:00.000Z"], "CALENDAR_TARGET_NOT_FOUND"])
+
+  const statedInWeek = try said("slot-20e", "Rename the stretch in a week (3 days from tomorrow is too soon) to Friday recovery, just this one", { subaction: "update_event", query: "stretch", title: "Friday recovery", recurrenceScope: "instance" })
+  assert.deepStrictEqual([statedInWeek.success, at(statedInWeek.data, "event", "title"), ...span(statedInWeek)], [true, "Friday recovery", "2030-03-08T15:00:00.000Z", "2030-03-08T15:15:00.000Z"])
 
   try TestClock.setTime(Date.parse("2030-03-04T07:30:00Z"))
   const occurrence = { subaction: "update_event", recurrenceScope: "instance" }
   const nextWeek = try said("slot-27", "Rename the standup a week from tomorrow to Spring planning, just this one", { ...occurrence, query: "standup", title: "Spring planning" })
   const duration = try said("slot-28", "Rename the stretch on my first day out for about a week from tomorrow to Trail walk, just this one", { ...occurrence, query: "stretch", title: "Trail walk" })
   const fromYesterday = try said("slot-29", "Rename the stretch 3 days from yesterday to Recovery, just this one", { ...occurrence, query: "stretch", title: "Recovery" })
-  assert.deepStrictEqual([nextWeek, duration, fromYesterday].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+  const inDaysFromTomorrow = try said("slot-30", "Rename the standup in 4 days from tomorrow to Friday focus, just this one", { ...occurrence, query: "standup", title: "Friday focus" })
+  assert.deepStrictEqual([nextWeek, duration, fromYesterday, inDaysFromTomorrow].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
     [true, "Spring planning", "2030-03-11T15:00:00.000Z", "2030-03-11T15:15:00.000Z"],
     [true, "Trail walk", "2030-03-04T15:00:00.000Z", "2030-03-04T15:15:00.000Z"],
     [true, "Recovery", "2030-03-05T15:00:00.000Z", "2030-03-05T15:15:00.000Z"],
+    [true, "Friday focus", "2030-03-08T16:00:00.000Z", "2030-03-08T16:15:00.000Z"],
   ])
   try TestClock.setTime(Date.parse("2030-03-01T12:00:00Z"))
 

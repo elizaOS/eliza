@@ -57,7 +57,28 @@ it.effect('Review links in my scanned text and open the one I choose (spec/files
     assert.deepEqual(shown.urls, ["https://www.example.com/menu", "https://a.example/x"])
     assert.deepEqual(scannedLinks(Array.from({ length: 12 }, (_, n) => `https://s${n}.example`).join(" ")).length, 10)
     assert.deepEqual(scannedLinks("x".repeat(100_001)), [])
+    assert.deepEqual([
+      "(https://tickets.example/menu.)",
+      "https://tickets.example/menu.).",
+      "(https://tickets.example/menu,)",
+      "https://en.wikipedia.org/wiki/Foo_(bar).",
+    ].map((text) => scannedLinks(text)), [
+      ["https://tickets.example/menu"],
+      ["https://tickets.example/menu"],
+      ["https://tickets.example/menu"],
+      ["https://en.wikipedia.org/wiki/Foo_(bar)"],
+    ])
   })
+  const handed: string[] = []
+  const flyer = try scanLinkReview(effect (url) => {
+    handed.push(url)
+    return true
+  }, () => true)
+  const parenthetical = try flyer.update("RSVP (https://tickets.example/menu.).")
+  assert.deepEqual(parenthetical.urls, ["https://tickets.example/menu"])
+  assert.equal((try flyer.open("https://tickets.example/menu.")).status, "NoLinkStatus")
+  assert.equal((try flyer.open("https://tickets.example/menu")).status, "LinkOpened")
+  assert.deepEqual(handed, ["https://tickets.example/menu"])
   assert.equal((try review.open("https://elsewhere.example/")).status, "NoLinkStatus")
   assert.equal((try review.open("https://a.example/x")).status, "LinkOpened")
   active = false

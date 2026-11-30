@@ -1,11 +1,13 @@
-// spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/index.md, "Story: Transcribe a recording"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"
+// spec/cloud/services/speech.md, "Story: Speak a reply as audio"; spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/index.md, "Story: Transcribe a recording"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"
 import { Base64 } from "effect/encoding"
-import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
+import { maxTimedLineBytes } from "../../gen/cloud__services__speech.effect.vibe"
 import type { SttEventKind } from "../../gen/cloud__services__speechRelay.ts"
 import type { Millis } from "../../gen/cloud__shared__types.ts"
 import type { SpeechSettings as SpeechProfile } from "@elizaos/cloud"
 import { Deployment } from "@elizaos/cloud"
+import { Refused } from "../http/refusal.vibe"
 import { ProviderInvalidResponse, ProviderRefused, ProviderTimedOut, ProviderUnreachable, retryAfter } from "./llm.vibe"
 import { ClosedSocketWrite, guardProviderWebSocket, headerWebSocket } from "./socket.ts"
 
@@ -25,11 +27,6 @@ export interface Synthesis {
   readonly format: "mp3" | "wav"
   readonly speed: number
   readonly applyTextNormalization: "auto" | "off"
-}
-
-export interface SynthesizedAudio {
-  readonly audio: Uint8Array
-  readonly contentType: "audio/mpeg" | "audio/wav"
 }
 
 export interface Alignment {
@@ -99,15 +96,18 @@ const realtimeSampleRate = 16_000
 export service ProviderSockets {
   static readonly key = "@elizaos/cloud/providers/ProviderSockets"
   static readonly defaultValue = () => ({
-    open: (url: string, headers: Readonly<Record<string, string>>) => Socket.fromWebSocket(acquireRelease(
-      Effect.try({
-        try: () => guardProviderWebSocket(headerWebSocket(url, { headers })),
-        catch: (cause) => new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) }),
-      }),
+    open: (url: string, headers: Readonly<Record<string, string>>, beforeStart: void!Socket.SocketError) => Socket.fromWebSocket(acquireRelease(
+      effect {
+        try beforeStart
+        return try Effect.try({
+          try: () => guardProviderWebSocket(headerWebSocket(url, { headers })),
+          catch: (cause) => new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) }),
+        })
+      },
       (socket) => Effect.ignore(Effect.try(() => socket.close(1000)))
     ), { openTimeout: realtimeOpenBudget })
   })
-  readonly open: (url: string, headers: Readonly<Record<string, string>>) => Socket.Socket!!
+  readonly open: (url: string, headers: Readonly<Record<string, string>>, beforeStart: void!Socket.SocketError) => Socket.Socket!!
 }
 
 const restVersion = "2025-04-16"
@@ -273,12 +273,19 @@ module node {
 import { recordingForm } from node
 
 effect function released(response: HttpClientResponse.HttpClientResponse): void!! {
+  const native = HttpClientResponse.toWeb(response)
+  if (Option.isSome(native)) {
+    const body = native.value.body
+    if (body) try Effect.ignore(tryPromise(() => body.cancel()))
+    return
+  }
   Stream.runHead(response.stream) catch () => undefined
 }
 
-effect function accepted(settings: SpeechSettings, request: HttpClientRequest.HttpClientRequest): HttpClientResponse.HttpClientResponse!(ProviderRefused | ProviderUnreachable)!SpeechContext {
+effect function accepted(settings: SpeechSettings, request: HttpClientRequest.HttpClientRequest, beforeStart: void!Refused): HttpClientResponse.HttpClientResponse!(ProviderRefused | ProviderUnreachable | Refused)!SpeechContext {
   const key = try orDie((try Deployment).secret(settings.apiKeyEnv))
   const keyed = request.pipe(HttpClientRequest.setHeaders({ "x-api-key": key, "cartesia-version": restVersion }))
+  try beforeStart
   const response = Effect.provideService(HttpClient.execute(keyed), FetchHttpClient.RequestInit, { redirect: "manual" }) catch effect () => { throw new ProviderUnreachable() }
   if (response.status >= 200 && response.status < 300) return response
   try released(response)
@@ -286,38 +293,59 @@ effect function accepted(settings: SpeechSettings, request: HttpClientRequest.Ht
   throw new ProviderRefused(wait === undefined ? { status: response.status } : { status: response.status, retryAfter: wait })
 }
 
-effect function within<A, R>(budget: Millis, call: A!SpeechFailure!R): A!SpeechFailure!R {
+effect function within<A, E, R>(budget: Millis, call: A!E!R): A!(E | ProviderTimedOut)!R {
   return try timeoutOrElse(call, { duration: budget, orElse: () => fail(new ProviderTimedOut()) })
 }
 
-export effect function synthesize(settings: SpeechSettings, synthesis: Synthesis): SynthesizedAudio!SpeechFailure!SpeechContext {
-  return try within(synthesisBudget, effect {
-    const request = HttpClientRequest.post(`${settings.baseUrl}/tts/bytes`).pipe(HttpClientRequest.bodyText(JSON.stringify(synthesisBody(synthesis)), "application/json"))
-    const response = try accepted(settings, request)
-    const declared = (response.headers["content-type"] ?? "").toLowerCase()
-    const body = response.arrayBuffer catch effect () => { throw new ProviderUnreachable() }
-    if (body.byteLength === 0 || !declared.startsWith("audio/")) throw new ProviderInvalidResponse()
-    return { audio: new Uint8Array(body), contentType: synthesis.format === "mp3" ? "audio/mpeg" : "audio/wav" }
+export effect function synthesize(settings: SpeechSettings, synthesis: Synthesis, timed: boolean, beforeStart: void!Refused = Effect.void): Stream.Stream<Uint8Array, SpeechFailure>!(SpeechFailure | Refused)!SpeechContext {
+  const deadline = (try Clock.currentTimeMillis) + synthesisBudget
+  const request = HttpClientRequest.post(settings.baseUrl + (timed ? "/tts/timestamps" : "/tts/bytes")).pipe(HttpClientRequest.bodyText(JSON.stringify(synthesisBody(synthesis)), "application/json"))
+  const response = try within(synthesisBudget, accepted(settings, request, beforeStart))
+  if (!timed && !(response.headers["content-type"] ?? "").toLowerCase().startsWith("audio/")) {
+    try released(response)
+    throw new ProviderInvalidResponse()
+  }
+  const expired = effect {
+    try sleep(Math.max(0, deadline - (try Clock.currentTimeMillis)))
+    throw new ProviderTimedOut()
+  }
+  return response.stream.pipe(Stream.mapError((): SpeechFailure => new ProviderUnreachable()), Stream.interruptWhen(expired))
+}
+
+export function timedFrames(source: Stream.Stream<Uint8Array, SpeechFailure>): Stream.Stream<TimedFrame, SpeechFailure> {
+  const decoder = new TextDecoder()
+  let partial = ""
+  let lineBytes = 0
+  const lines = Stream.flatMap(source, (chunk) => {
+    const complete: Array<string | null> = []
+    let start = 0
+    while (start < chunk.byteLength) {
+      const newline = chunk.indexOf(10, start)
+      const end = newline < 0 ? chunk.byteLength : newline
+      lineBytes += end - start
+      if (lineBytes > maxTimedLineBytes) { complete.push(null); break }
+      partial += decoder.decode(chunk.subarray(start, end), { stream: newline < 0 })
+      if (newline < 0) break
+      complete.push(partial)
+      partial = ""
+      lineBytes = 0
+      start = newline + 1
+    }
+    return Stream.fromIterable(complete)
+  })
+  return Stream.flatMap(Stream.concat(lines, Stream.suspend(() => Stream.succeed(partial + decoder.decode()))), (line) => {
+    if (line === null) return Stream.fail(new ProviderInvalidResponse())
+    if (line.trim() === "") return Stream.empty
+    const frame = timedFrameOf(line)
+    return frame === undefined ? Stream.fail(new ProviderInvalidResponse()) : Stream.succeed(frame)
   })
 }
 
-export effect function synthesizeTimed(settings: SpeechSettings, synthesis: Synthesis): ReadonlyArray<TimedFrame>!SpeechFailure!SpeechContext {
-  return try within(synthesisBudget, effect {
-    const request = HttpClientRequest.post(`${settings.baseUrl}/tts/timestamps`).pipe(HttpClientRequest.bodyText(JSON.stringify(synthesisBody(synthesis)), "application/json"))
-    const response = try accepted(settings, request)
-    const text = response.text catch effect () => { throw new ProviderUnreachable() }
-    const frames = text.split("\n").filter((line) => line.trim().length > 0).map(timedFrameOf)
-    const valid = frames.filter((frame): frame is TimedFrame => frame !== undefined)
-    if (valid.length === 0 || valid.length !== frames.length) throw new ProviderInvalidResponse()
-    return valid
-  })
-}
-
-export effect function prepareTranscription(settings: SpeechSettings, recording: Recording): (Transcription!SpeechFailure!SpeechContext)!ProviderUnreachable {
+export effect function prepareTranscription(settings: SpeechSettings, recording: Recording): ((beforeStart: void!Refused) => Transcription!(SpeechFailure | Refused)!SpeechContext)!ProviderUnreachable {
   const form = try Effect.try({ try: () => recordingForm(recording.audio, recording.mimeType, batchSttModel, recording.languageCode === undefined ? undefined : (recording.languageCode.split("-")[0] ?? "").toLowerCase()), catch: () => new ProviderUnreachable() })
-  return within(transcriptionBudget, effect {
+  return (beforeStart) => within(transcriptionBudget, effect {
     const request = HttpClientRequest.post(`${settings.baseUrl}/stt`).pipe(HttpClientRequest.bodyFormData(form))
-    const response = try accepted(settings, request)
+    const response = try accepted(settings, request, beforeStart)
     const body = response.json catch effect () => { throw new ProviderInvalidResponse() }
     const transcription = transcriptionOf(body)
     if (transcription === undefined) throw new ProviderInvalidResponse()
@@ -354,11 +382,19 @@ effect function pump<A>(reader: Socket.Reader, edges: Edges<A>, closed: Deferred
   }
 }
 
-effect function connected<A>(url: string, version: string, decode: (chunk: string | Uint8Array) => Decoded<A>) {
+effect function connected<A>(url: string, version: string, decode: (chunk: string | Uint8Array) => Decoded<A>, beforeStart: void!Refused) {
   const settings = try speechSettings()
   const key = try orDie((try Deployment).secret(settings.apiKeyEnv))
-  const socket = try (try ProviderSockets).open(url, { "x-api-key": key, "cartesia-version": version })
-  const reader = socket.reader catch effect () => { throw new ProviderUnreachable() }
+  const authorized = effect {
+    beforeStart catch effect (cause) => {
+      throw new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) })
+    }
+  }
+  const socket = try (try ProviderSockets).open(url, { "x-api-key": key, "cartesia-version": version }, authorized)
+  const reader = socket.reader catch effect (failure) => {
+    if (failure.reason._tag === "SocketOpenError" && failure.reason.cause instanceof Refused) throw failure.reason.cause
+    throw new ProviderUnreachable()
+  }
   const writer = try socket.writer
   const edges = try Queue.unbounded<A, SpeechFailure | Cause.Done>()
   const closed = try Deferred.make<CloseCode>()
@@ -372,13 +408,13 @@ effect function connected<A>(url: string, version: string, decode: (chunk: strin
   return { settings, write, closed, closeCode: () => Deferred.await(closed), edges: Stream.fromQueue(edges) }
 }
 
-export effect function openStt(): SttLink!SpeechFailure!(Deployment | Scope.Scope) {
+export effect function openStt(beforeStart: void!Refused = Effect.void): SttLink!(SpeechFailure | Refused)!(Deployment | Scope.Scope) {
   const settings = try speechSettings()
   const query = new URLSearchParams({
     model: realtimeSttModel, encoding: "pcm_s16le", sample_rate: String(realtimeSampleRate), cartesia_version: sttVersion,
     turn_start_threshold: "0.5", turn_eager_end_threshold: "0.3", turn_end_threshold: "0.1", turn_end_timeout_ms: "8000"
   })
-  const link = try connected(`${settings.realtimeUrl}/stt/turns/websocket?${query.toString()}`, sttVersion, sttEdgeOf)
+  const link = try connected(`${settings.realtimeUrl}/stt/turns/websocket?${query.toString()}`, sttVersion, sttEdgeOf, beforeStart)
   return {
     send: (pcm: Uint8Array) => link.write(pcm),
     drain: effect () => {
@@ -391,9 +427,9 @@ export effect function openStt(): SttLink!SpeechFailure!(Deployment | Scope.Scop
   }
 }
 
-export effect function openTts(): TtsLink!SpeechFailure!(Deployment | Scope.Scope) {
+export effect function openTts(beforeStart: void!Refused = Effect.void): TtsLink!(SpeechFailure | Refused)!(Deployment | Scope.Scope) {
   const settings = try speechSettings()
-  const link = try connected(`${settings.realtimeUrl}/tts/websocket`, ttsVersion, ttsEdgeOf)
+  const link = try connected(`${settings.realtimeUrl}/tts/websocket`, ttsVersion, ttsEdgeOf, beforeStart)
   const phrase = (id: string, text: string, continuation: boolean, flush: boolean) => link.write(JSON.stringify({
     model_id: settings.tts.defaultModelId,
     transcript: text,

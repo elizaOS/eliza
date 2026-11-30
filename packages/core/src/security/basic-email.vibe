@@ -17,9 +17,13 @@ export function findBasicEmailSpans(
     const at = text.indexOf("@", i)
     if (at === -1) break
 
-    let start = at - 1
-    while (start >= 0 && isEmailAtomChar(text.charCodeAt(start))) start -= 1
-    start += 1
+    let start = at
+    while (start > 0 && isEmailAtomChar(text.charCodeAt(start - 1))) {
+      if (start >= 3 && text.startsWith("...", start - 3)) break
+      start -= 1
+    }
+    if (afterUriScheme(text, start)) start += 2
+    while (start < at && text.charCodeAt(start) === 46) start += 1
 
     let end = at + 1
     while (end < text.length && isDomainChar(text.charCodeAt(end))) end += 1
@@ -58,6 +62,18 @@ export function redactBasicEmails(
   }
   out += text.slice(last)
   return out
+}
+
+function afterUriScheme(text: string, start: number): boolean {
+  if (start < 2 || !text.startsWith("://", start - 1)) return false
+  let schemeStart = start - 2
+  while (schemeStart >= 0) {
+    const code = text.charCodeAt(schemeStart)
+    if (code !== 43 && !isDomainChar(code)) break
+    schemeStart -= 1
+  }
+  const initial = text.charCodeAt(schemeStart + 1)
+  return (initial >= 65 && initial <= 90) || (initial >= 97 && initial <= 122)
 }
 
 function containsAsciiWhitespace(value: string): boolean {

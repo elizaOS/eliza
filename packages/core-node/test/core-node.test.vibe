@@ -923,3 +923,16 @@ it.live('A request from this machine keeps its trust only while every proxy clie
     ["127.0.0.1, unknown", true],
   ]))
 }))
+
+it.effect('A browser request keeps local trust for the same IPv6 authority (spec/core/security.md, "Story: Trust only a request from this machine")', effect () => {
+  const policy = { localAuthRequired: false, cloudProvisioned: false }
+  const local = (headers: Record<string, string>) => isTrustedLocalRequest(fakeRequest("::1", headers), policy)
+  assert.deepStrictEqual([
+    local({ host: "[0:0:0:0:0:0:0:1]:3000", origin: "http://[::1]:3000" }),
+    local({ host: "[::0:1]:80", origin: "http://[::1]" }),
+    local({ host: "[0:0:0:0:0:ffff:127.0.0.1]:3000", referer: "http://[::ffff:7f00:1]:3000/settings" }),
+    local({ host: "localhost.:3000", origin: "http://localhost.:3000" }),
+    local({ host: "[0:0:0:0:0:0:0:1]:3000", origin: "http://[::1]:3001" }),
+    local({ host: "[0:0:0:0:0:0:0:1]:3000", origin: "http://localhost:3000" }),
+  ], [true, true, true, true, false, false])
+})

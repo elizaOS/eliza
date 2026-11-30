@@ -75,8 +75,9 @@ The original hold settles once at the billed cost when usable counts were
 reported, including after a stream failure. It settles at the quote when no
 usable report arrived. A caller disconnect releases the provider connection
 and charges the greater of quoted and reported input tokens, plus the
-output tokens estimated from delivered text. Between dispatch and the
-provider's response headers, a disconnect charges only quoted input.
+output tokens estimated from delivered text. Between transport start and the
+provider's response headers, a disconnect charges only quoted input. A
+durable dispatch with a confirmed unsent request settles at zero.
 
 The [chat completion rules](./services/inference.md) define the framing,
 chunking and charge decisions. The [shared metering rules](./shared/metering.md)
@@ -99,6 +100,7 @@ pure def lawInferenceStreamHangUpChargesDeliveredText(reportedInput: int, delive
 pure def lawInferenceStreamClosesTheOriginalHold(lane: Holds::FundingLane, quote: int, allowanceAvailable: int, creditAvailable: int,
   dispatched: bool, end: Chat::CompletionEnd, quoted: Models::TokenCounts, creditFree: int): bool =
   Chat::lawAMissingReportChargesTheQuote(dispatched, end, quoted)
+  and Chat::lawADispatchThatNeverStartsCostsNothing(quoted)
   and Chat::lawEveryCallClosesItsHoldOnce(lane, quote, allowanceAvailable, creditAvailable, dispatched, end, quoted, creditFree)
 ```
 
@@ -294,10 +296,12 @@ Both hosts answer it with the server's speech session and relay routes, as
 Worker runs the relay on a socket pair (`deployment`, "Story: Serve the
 deployment from a Worker").
 
-### Consent and an allowance are required before speech is sent
+### Speech requires consent and the applicable daily allowance
 
 The Cloud binds consent to the signed-in account and its current credential,
-and consumes the consent once to admit a bounded speech window. Signing out or
+and consumes the consent once to admit a bounded speech window. An approved
+complimentary account can exceed the daily speech cap. Each window still
+counts toward the day and has two funded provider receipts. Signing out or
 revoking that device credential prevents an unopened window from starting. Provider connections open only after the
 relay consumes the window credential. A session reaches its deadline,
 closes on request, and cannot open again.

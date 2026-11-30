@@ -1,0 +1,7 @@
+CERT Polska Warning List (NASK-PIB)
+https://cert.pl/en/warning-list/
+
+The list may be used for any purpose, including commercial use. It is
+provided without any warranty that it is complete or accurate.
+Attribution is not required. Naming the source implies no cooperation
+with, or endorsement by, NASK-PIB or CERT Polska.
