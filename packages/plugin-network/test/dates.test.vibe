@@ -10,6 +10,15 @@ const stated = (text: string, today: string) => {
 }
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
+it.effect(`rejects impossible ISO calendar dates instead of rolling them into the next month (spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar")`, effect () => {
+  try equal(["2026-02-29", "2026-02-30", "2026-04-31", "2026-02-30T12:00:00Z"].map(on), [-2, -2, -2, -2])
+  const spelled = ["2024-02-29", "2026-02-28", "0000-02-29", "0099-12-31", "2024-02-29T24:00:00Z"]
+  try equal(spelled.map((value) => new Date(on(value) * 86_400_000).toISOString().slice(0, 10)),
+    ["2024-02-29", "2026-02-28", "0000-02-29", "0099-12-31", "2024-03-01"])
+  const win = statedNetworkWindow("I'm in Lisbon until 2026-02-30", on("2026-02-15"))
+  try equal(win, { begins: -1, ends: -2 })
+})
+
 it.effect(`A weekday placed in next week, in any of its wordings or letter cases, ends on that weekday of the next calendar week, and a bare weekday on its next occurrence (spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar")`, effect () => {
   const wednesday = "2026-10-14"
   const texts = [
