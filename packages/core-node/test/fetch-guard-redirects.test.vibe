@@ -5,11 +5,11 @@ import { fetchWithSsrfGuardPromise } from "../src/network/fetch-guard.vibe"
 
 module node {
   /** @throws {never} */
-  export function makeRedirectResponse(location: string): Response {
-    return new Response(null, { status: 302, headers: { location } })
+  export function makeResponse(status: 204 | 302 | 303, location?: string): Response {
+    return new Response(null, { status, headers: location === undefined ? undefined : { location } })
   }
 }
-import { makeRedirectResponse } from node
+import { makeResponse } from node
 
 it.effect("fetchWithSsrfGuard detects self-redirect and initial-URL loops on the first return hop without duplicate fetch (spec/core/media.md, \"Fetching requires a screened endpoint and finishing requires complete bounded bytes\")", effect () => {
   const selfCalls: string[] = []
@@ -20,7 +20,7 @@ it.effect("fetchWithSsrfGuard detects self-redirect and initial-URL loops on the
         maxRedirects: 1,
         fetchImpl: async (input) => {
           selfCalls.push(String(input))
-          return makeRedirectResponse("https://loop.example/self")
+          return makeResponse(302, "https://loop.example/self")
         },
       })
       return null
@@ -38,7 +38,7 @@ it.effect("fetchWithSsrfGuard detects self-redirect and initial-URL loops on the
         fetchImpl: async (input) => {
           const url = String(input)
           twoHopCalls.push(url)
-          return makeRedirectResponse(url.endsWith("/a") ? "https://loop.example/b" : "https://loop.example/a")
+          return makeResponse(302, url.endsWith("/a") ? "https://loop.example/b" : "https://loop.example/a")
         },
       })
       return null
@@ -61,5 +61,56 @@ it.effect("fetchWithSsrfGuard detects self-redirect and initial-URL loops on the
     twoHopIsSsrf: true,
     twoHopMessage: "Redirect loop detected",
     twoHopCallCount: 2,
+  })
+
+  const fragmentUrl = "https://loop.example/fragment#first"
+  const fragmentCalls: string[] = []
+  const fragmentError = try Effect.promise(async () => {
+    try {
+      await fetchWithSsrfGuardPromise({
+        url: fragmentUrl,
+        maxRedirects: 1,
+        fetchImpl: async (input) => {
+          fragmentCalls.push(String(input))
+          return makeResponse(302, "#second")
+        },
+      })
+      return null
+    } catch (error) {
+      return error
+    }
+  })
+
+  const submitUrl = "https://loop.example/form"
+  const submitCalls: Array<{ readonly url: string; readonly method: string; readonly body: unknown }> = []
+  const submit = try Effect.promise(async () => {
+    try {
+      const { response } = await fetchWithSsrfGuardPromise({
+        url: submitUrl,
+        init: { method: "POST", body: "choice=daily" },
+        maxRedirects: 1,
+        fetchImpl: async (input, init) => {
+          submitCalls.push({ url: String(input), method: init?.method ?? "GET", body: init?.body })
+          return init?.method === "POST" ? makeResponse(303, submitUrl) : makeResponse(204)
+        },
+      })
+      return response.status
+    } catch (error) {
+      return error instanceof Error ? error.message : null
+    }
+  })
+  assert.deepStrictEqual({
+    fragmentError: fragmentError instanceof SsrfBlockedError ? fragmentError.message : null,
+    fragmentCalls,
+    submit,
+    submitCalls,
+  }, {
+    fragmentError: "Redirect loop detected",
+    fragmentCalls: [fragmentUrl],
+    submit: 204,
+    submitCalls: [
+      { url: submitUrl, method: "POST", body: "choice=daily" },
+      { url: submitUrl, method: "GET", body: undefined },
+    ],
   })
 })
