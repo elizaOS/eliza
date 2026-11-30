@@ -106,17 +106,18 @@ pure def nativeWalletExportCurrent(expiresAt: int, now: int, used: bool): bool =
 
 The native wallet authority binds a preview to its exact input digest and
 binds a finish to that digest, the preview identifier, the confirmed public
-address and the choice to commit or cancel. Each proof is for one launch,
+address and the choice to commit, cancel or recover the durable result. Each proof is for one launch,
 owner, chain family and operation. Each is fresh for at most 30 seconds and
 consumed once. A proof for one operation cannot authorize another.
 
 ```quint
-type NativeWalletOperation = NativeExport | NativeImportPreview | NativeImportCommit | NativeImportCancel
+type NativeWalletOperation = NativeExport | NativeImportPreview | NativeImportCommit | NativeImportCancel | NativeImportRecover
 pure def nativeWalletPurpose(operation: NativeWalletOperation): str = match operation {
   | NativeExport => "eliza.native.wallet-export.v1"
   | NativeImportPreview => "eliza.native.wallet-import-preview.v1"
   | NativeImportCommit => "eliza.native.wallet-import-commit.v1"
   | NativeImportCancel => "eliza.native.wallet-import-cancel.v1"
+  | NativeImportRecover => "eliza.native.wallet-import-recover.v1"
 }
 pure def lawNativeWalletApprovalIsPurposeBound(requested: NativeWalletOperation, approved: NativeWalletOperation): bool =
   nativeWalletPurpose(requested) == nativeWalletPurpose(approved) implies requested == approved

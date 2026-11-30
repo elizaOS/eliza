@@ -38,7 +38,7 @@ export type NativeWalletImportPreviewClaim = NativeWalletClaim & { readonly keyD
 export type NativeWalletImportFinishClaim = NativeWalletImportPreviewClaim & {
   readonly address: string
   readonly previewId: string
-  readonly action: "commit" | "cancel"
+  readonly action: "commit" | "cancel" | "recover"
 }
 
 export interface NativeWalletAuthorizations {

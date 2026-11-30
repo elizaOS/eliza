@@ -20,6 +20,11 @@ final class WalletImportRequest {
 
   record Preview(String id, WalletExportRequest.Target target, String digest, long expiresAt) {}
   record Outcome(String kind, WalletExportRequest.Target target) {}
+  enum Action {
+    COMMIT("commit"), CANCEL("cancel"), RECOVER("recover");
+    final String wire;
+    Action(String wire) { this.wire = wire; }
+  }
 
   private WalletImportRequest() {}
 
@@ -54,27 +59,26 @@ final class WalletImportRequest {
     return target == null ? null : new Preview(id, target, digest, expiryTime);
   }
 
-  static byte[] finish(WalletExportRequest.Owner owner, Preview preview, boolean commit, String encodedKey, UUID requestId,
+  static byte[] finish(WalletExportRequest.Owner owner, Preview preview, Action action, String encodedKey, UUID requestId,
       long expiresAt) throws GeneralSecurityException {
-    String action = commit ? "commit" : "cancel";
     String family = preview.target.family().wire;
     String address = preview.target.address();
     Map<String, Object> body = new LinkedHashMap<>();
-    body.put("action", action);
+    body.put("action", action.wire);
     body.put("previewId", preview.id);
     body.put("family", family);
     body.put("address", address);
     body.put("keyDigest", preview.digest);
-    String commitment = String.join("\n", CONTEXT + action + ".v1", Long.toString(owner.epoch()), owner.account().userId(),
+    String commitment = String.join("\n", CONTEXT + action.wire + ".v1", Long.toString(owner.epoch()), owner.account().userId(),
       owner.account().organizationId(), family, address, preview.digest, preview.id, requestId.toString(), Long.toString(expiresAt));
     return WalletExportRequest.sign(body, commitment, encodedKey, requestId, expiresAt);
   }
 
-  static Outcome readFinish(AgentChannel.Response response, Preview preview, boolean commit) {
+  static Outcome readFinish(AgentChannel.Response response, Preview preview, Action action) {
     JSONObject data = read(response);
     if (data == null || !preview.target.family().wire.equals(data.opt("family"))
         || !preview.target.address().equals(data.opt("address")) || !(data.opt("kind") instanceof String kind)) return null;
-    boolean expected = commit ? kind.equals("added") || kind.equals("alreadyHeld") : kind.equals("cancelled");
+    boolean expected = action == Action.CANCEL ? kind.equals("cancelled") : kind.equals("added") || kind.equals("alreadyHeld");
     return expected ? new Outcome(kind, preview.target) : null;
   }
 

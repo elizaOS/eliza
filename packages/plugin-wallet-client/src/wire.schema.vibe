@@ -63,7 +63,7 @@ export schema WalletNativeImportPreviewed {
 }
 
 export schema WalletNativeImportFinish {
-  readonly action: "commit" | "cancel"
+  readonly action: "commit" | "cancel" | "recover"
   readonly previewId: string
   readonly family: WalletFamilyName
   readonly address: string

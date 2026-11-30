@@ -90,6 +90,10 @@ describe.skipIf(skipped !== null)(`Only the device headers and client id the run
       "import-cancel-renderer-frames": 0,
       "import-cancel-native": 201,
       "import-cancel-proof": "d573a5bb13401164469a0a052c005e3ae6ea908896a29cfc611b1802387aeaeb",
+      "import-recover-renderer": "ROUTE_REFUSED",
+      "import-recover-renderer-frames": 0,
+      "import-recover-native": 201,
+      "import-recover-proof": "2c6035612880317120b1df6636c97f3c3e300faf0bd3f395d20f5edb5d723218",
     });
   });
 });

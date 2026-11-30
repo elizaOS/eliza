@@ -132,9 +132,9 @@ public final class NativeHeadersJourney {
     }
     var checked = new WalletImportRequest.Preview("675a4305-9f43-4a99-9078-36b76e52dea5", target,
       WalletImportRequest.digest(evm), 30_000);
-    for (boolean committing : new boolean[] { true, false }) {
-      String action = committing ? "commit" : "cancel";
-      byte[] finish = WalletImportRequest.finish(owner, checked, committing, frameKey, requestId, 20_000);
+    for (var operation : WalletImportRequest.Action.values()) {
+      String action = operation.wire;
+      byte[] finish = WalletImportRequest.finish(owner, checked, operation, frameKey, requestId, 20_000);
       int frames = agent.frames.size();
       emit("import-" + action + "-renderer",
         answered(channel.request(CallerKind.RENDERER, "POST", ChannelPolicy.WALLET_IMPORT_FINISH_PATH, finish)));
