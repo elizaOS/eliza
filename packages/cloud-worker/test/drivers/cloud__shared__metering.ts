@@ -5,7 +5,7 @@ import type { Driver, Options } from "../../gen/cloud__shared__metering.conforma
 import type { Event, FundingLane, Hold } from "../../gen/cloud__shared__metering.ts";
 import type { HoldKey } from "../../gen/cloud__shared__types.ts";
 import { addCredits, fundsRows, readFunds, stepFunds } from "../../src/billing/funds.vibe";
-import { assignSponsoredGrant } from "../../src/billing/grant-codes.vibe";
+import { assignSponsoredGrant, issueComplimentaryCompute } from "../../src/billing/grant-codes.vibe";
 import { laneFor } from "../../src/billing/policy.vibe";
 import { stepAccount } from "../../src/identity/accounts.vibe";
 import { holdRows, markDispatched, periodRows, reserve, settle, sweepHolds, type Settlement } from "../../src/shared/metering.vibe";
@@ -34,10 +34,14 @@ const refusedWhen = (done: Settled<unknown>, tags: ReadonlyArray<string>): "refu
   throw new Error(`the cloud failed with ${done.kind === "failed" ? done.tag : "nothing"}`, { cause: done.kind === "failed" ? done.error : undefined });
 };
 
-async function sponsorInference(key: string) {
+type SponsoredLane = Extract<FundingLane, "SponsoredInference" | "SponsoredSpeech">;
+
+const isSponsoredLane = (lane: FundingLane): lane is SponsoredLane => lane === "SponsoredInference" || lane === "SponsoredSpeech";
+
+async function provisionSponsorship(key: string, lane: SponsoredLane) {
   const { organizationId, userId } = owner(key);
   const email = `conformance-${key}@gmail.com`;
-  const issued = must("assigning sponsored inference", await cloud.run(within((tx) => Effect.gen(function* () {
+  const active = must("assigning sponsored funding", await cloud.run(within((tx) => Effect.gen(function* () {
     const existing = yield* tx.query("SELECT 1 FROM accounts WHERE key = $1", [userId]);
     if (existing.length === 0) {
       const unowned = { tag: "Unowned" } as const;
@@ -50,13 +54,16 @@ async function sponsorInference(key: string) {
       yield* tx.query("INSERT INTO referral_codes (code, user_id) VALUES ($1, $2)", [referralCode, userId]);
     }
     yield* tx.query("INSERT INTO funds (key, state, revision, updated_at) VALUES ($1, $2::jsonb, 1, 0) ON CONFLICT DO NOTHING", [organizationId, JSON.stringify(fundsRows.initial)]);
-    return yield* Effect.provide(assignSponsoredGrant(tx, email, `conformance-sponsor-${++requests}`, 0), sponsorshipDeployment);
+    if (lane === "SponsoredSpeech") return (yield* issueComplimentaryCompute(tx, userId, 0)) !== "assignment retired";
+    const issued = yield* Effect.provide(assignSponsoredGrant(tx, email, `conformance-sponsor-${++requests}`, 0), sponsorshipDeployment);
+    return issued.kind === "active";
   }))));
-  if (issued.kind !== "active") throw new Error(`the conformance assignment was ${issued.kind}`);
+  if (!active) throw new Error("the conformance sponsorship is not active");
 }
 
 async function fundOrganization(key: string, lane: FundingLane, allowanceAvailable: number, creditAvailable: number) {
-  const organizationId = owner(key).organizationId;
+  const { organizationId, userId } = owner(key);
+  await cloud.sql("DELETE FROM personal_compute_grants WHERE organization_id = $1 AND user_id = $2", [organizationId, userId]);
   await cloud.sql("DELETE FROM grants WHERE organization_id = $1", [organizationId]);
   await cloud.sql("DELETE FROM allowance_periods WHERE organization_id = $1", [organizationId]);
   await cloud.sql("DELETE FROM credit_entries WHERE organization_id = $1", [organizationId]);
@@ -64,7 +71,7 @@ async function fundOrganization(key: string, lane: FundingLane, allowanceAvailab
   await cloud.sql("UPDATE organizations SET credit_balance = 0 WHERE id = $1", [organizationId]);
   if (creditAvailable > 0) must("adding credits", await cloud.run(addCredits({ organizationId, amount: creditAvailable, requestKey: `setup-${++requests}` })));
   if (lane === "CreditsOnly") return;
-  if (lane === "SponsoredInference") return sponsorInference(key);
+  if (isSponsoredLane(lane)) return provisionSponsorship(key, lane);
   await cloud.sql(
     "INSERT INTO grants (id, organization_id, family, plan_key, effective_from, effective_until, created_at) VALUES ($1, $2, 'conformance', $3, 0, $4, 0)",
     [`grant-${organizationId}`, organizationId, lane === "Refused" ? "unknown_plan" : "pro_monthly", periodEnd]
@@ -120,8 +127,8 @@ async function dispatch(key: string, event: Event) {
       if (known === undefined) await fundOrganization(key, event.lane, event.allowanceAvailable, event.creditAvailable);
       cloud.at(event.now);
       const caller = owner(key);
-      if (known === undefined && event.lane === "SponsoredInference") {
-        const assembled = must("reading the sponsored lane", await cloud.run(within((tx) => laneFor(tx, caller.organizationId, event.key.service, event.now))));
+      if (known === undefined && isSponsoredLane(event.lane)) {
+        const assembled = must("reading the sponsored lane", await cloud.run(within((tx) => laneFor(tx, caller.organizationId, event.key.service, event.now, caller.userId))));
         if (assembled !== event.lane) return "refused";
       }
       const traceKey = known?.key ?? event.key;
