@@ -371,7 +371,9 @@ effect function arrivalRoute(context: RouteContext) {
 
 effect function threadRoute(context: RouteContext) {
   const threadId = try param(context, "threadId", providerId)
-  const offset = Number(context.query.get("offset") ?? "0")
+  const rawOffset = context.query.get("offset")
+  if (rawOffset !== null && !/^(?:0|[1-9]\d*)$/.test(rawOffset)) throw refused("InvalidRequest")
+  const offset = rawOffset === null ? 0 : Number(rawOffset)
   const expected = context.query.get("historyId") ?? undefined
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > threadMaxMessages || (offset > 0 && expected === undefined) ||
       (expected !== undefined && !historyPattern.test(expected))) throw refused("InvalidRequest")
@@ -428,11 +430,11 @@ effect function draftsRoute(context: RouteContext) {
     if (!providerId.test(entry.id)) throw refused("ProviderInvalidResponse")
     const draft = try parsed(Draft, try google(grant, `/drafts/${entry.id}?format=metadata`))
     if (draft.id !== entry.id || !providerId.test(draft.message.id)) throw refused("ProviderInvalidResponse")
-    const updated = Number(draft.message.internalDate ?? "")
+    const updatedAt = GoogleRead.isoMailDate(draft.message.internalDate)
     return {
       draftId: draft.id, messageId: draft.message.id, subject: header(draft.message.payload, "subject"),
       to: GoogleRead.mailAddresses(header(draft.message.payload, "to")), snippet: draft.message.snippet ?? "",
-      updatedAt: Number.isSafeInteger(updated) && updated > 0 ? new Date(updated).toISOString() : null
+      updatedAt: updatedAt !== null && Number(draft.message.internalDate) > 0 ? updatedAt : null
     }
   }, { concurrency: 8 })
   return json({ version: 1, drafts, nextPageToken: next ?? null })

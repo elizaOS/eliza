@@ -1,0 +1,102 @@
+// spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"
+import { assert, describe, it } from "@effect/vitest"
+import { deploymentLayer, parseProfile } from "@elizaos/cloud"
+import { scopeFor, type Owner } from "../src/services/google/grant-access.vibe"
+import { Store } from "../src/store/store.vibe"
+import { leasedCaller } from "./support/caller.vibe"
+import { check, testCloud } from "./support/cloud.vibe"
+import { googleFakeState, mountGoogleToken, seedGrant } from "./support/fakes/google.ts"
+import { linkedGrant } from "./support/google-mail.vibe"
+import { secrets, testProfile } from "./support/profile.ts"
+
+describe("Gmail read route input and timestamp validation", () => {
+  it.live("rejects non-canonical thread offsets and handles out-of-range or non-decimal draft internalDate without crashing", () => scoped(effect {
+    const now = try Clock.currentTimeMillis
+    const google = try sync(() => googleFakeState())
+    let draftInternalDate = "9000000000000000"
+    const cloud = try testCloud({
+      mount: (fakes) => {
+        fakes.mount("/google/", mountGoogleToken(google))
+        fakes.mount("/google/api/", (request) => {
+          if (request.path.endsWith("/gmail/v1/users/me/threads/thr-1")) {
+            return {
+              status: 200,
+              body: {
+                id: "thr-1",
+                historyId: "1001",
+                messages: [
+                  {
+                    id: "msg-1",
+                    threadId: "thr-1",
+                    historyId: "1001",
+                    internalDate: String(now - 5_000),
+                    labelIds: ["INBOX"],
+                    snippet: "hello",
+                    payload: { headers: [{ name: "From", value: "ada@example.org" }, { name: "Subject", value: "Hi" }] },
+                  },
+                ],
+              },
+            }
+          }
+          if (request.path.endsWith("/gmail/v1/users/me/drafts")) {
+            return { status: 200, body: { drafts: [{ id: "draft-1" }] } }
+          }
+          if (request.path.endsWith("/gmail/v1/users/me/drafts/draft-1")) {
+            return {
+              status: 200,
+              body: {
+                id: "draft-1",
+                message: {
+                  id: "msg-draft-1",
+                  internalDate: draftInternalDate,
+                  snippet: "draft text",
+                  payload: { headers: [{ name: "Subject", value: "Draft" }, { name: "To", value: "ada@example.org" }] },
+                },
+              },
+            }
+          }
+          return { status: 404, body: {} }
+        })
+      },
+    })
+    const caller = try leasedCaller(cloud, "mail-read-check")
+    const owner: Owner = { organizationId: "org-mail-read-check", userId: "user-mail-read-check" }
+    const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.gmail.triage"), ...scopeFor("google.gmail.drafts")]
+    const refreshToken = try sync(() => seedGrant(google, { subject: "subject-mail-read-check", email: "owner@example.com", scopes }))
+    const profile = try parseProfile(try sync(() => testProfile(cloud.fakes.url)))
+    const deployment = deploymentLayer(profile, "staging").pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ ...secrets }))))
+    provide Store = cloud.store, deployment {
+      try linkedGrant(cloud, owner, "conn-mail-read-check", refreshToken, scopes, now - 1000)
+    }
+    const call = (path: string) => cloud.call(`/api/v1/eliza/google/gmail${path}`, { headers: { authorization: `Bearer ${caller.bearer}` } })
+
+    const invalidOffsets = ["", "%20", "0x1", "1e1", "+0", "01"]
+    for (const raw of invalidOffsets) {
+      const reply = try call(`/inbox-v1/thread?threadId=thr-1&historyId=1001&offset=${raw}`)
+      try check(() => assert.deepStrictEqual(
+        [reply.status, (reply.body as { readonly error?: string }).error],
+        [400, "invalid_request"],
+        `expected 400 invalid_request for non-canonical offset=${raw}`,
+      ))
+    }
+
+    const validThread = try call("/inbox-v1/thread?threadId=thr-1&historyId=1001&offset=0")
+    try check(() => assert.equal(validThread.status, 200))
+
+    for (const badDate of ["9000000000000000", "0x1000", "0"]) {
+      draftInternalDate = badDate
+      const drafts = try call("/inbox-v1/drafts")
+      const rows = (drafts.body as { readonly drafts?: ReadonlyArray<{ readonly updatedAt: string | null }> }).drafts
+      try check(() => assert.deepStrictEqual(
+        [drafts.status, rows?.[0]?.updatedAt],
+        [200, null],
+        `expected 200 with null updatedAt for draft internalDate=${badDate}`,
+      ))
+    }
+
+    draftInternalDate = "1700000000000"
+    const goodDrafts = try call("/inbox-v1/drafts")
+    const goodRows = (goodDrafts.body as { readonly drafts?: ReadonlyArray<{ readonly updatedAt: string | null }> }).drafts
+    try check(() => assert.deepStrictEqual([goodDrafts.status, goodRows?.[0]?.updatedAt], [200, "2023-11-14T22:13:20.000Z"]))
+  }), 45_000)
+})
