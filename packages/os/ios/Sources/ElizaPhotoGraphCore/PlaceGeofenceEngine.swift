@@ -46,35 +46,130 @@ public final class PlaceGeofenceEngine: NSObject, CLLocationManagerDelegate, @un
     private func handleOvernightScan(task: BGProcessingTask) {
         scheduleOvernightScan()
         let scanTask = Task {
-            _ = try? await ScreenshotScanner.shared.scanLibrary(screenshotsOnly: true, limit: 300)
+            _ = try? await ScreenshotScanner.shared.scanLibrary(screenshotsOnly: true, batchSize: 120)
             task.setTaskCompleted(success: true)
         }
         task.expirationHandler = {
+            ScreenshotScanner.shared.cancelScan()
             scanTask.cancel()
             task.setTaskCompleted(success: false)
         }
     }
 
+    private static var hasAppBundleProxy: Bool {
+        let ext = Bundle.main.bundleURL.pathExtension.lowercased()
+        return ext == "app" || ext == "appex"
+    }
+
     public func requestPermissions() async {
-        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        if Self.hasAppBundleProxy {
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        }
         await MainActor.run {
             locationManager.requestAlwaysAuthorization()
         }
     }
 
-    public func geocode(placeQuery: String) async -> ResolvedPlace? {
-        let request = MKLocalSearch.Request()
-        request.naturalLanguageQuery = placeQuery
-        let search = MKLocalSearch(request: request)
-        guard let response = try? await search.start(),
-              let first = response.mapItems.first else {
-            return nil
+    public func geocode(placeQuery: String, timeoutSeconds: TimeInterval = 3.0) async -> ResolvedPlace? {
+        let trimmed = placeQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        final class LockedSearchState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var finished = false
+            private var continuation: CheckedContinuation<ResolvedPlace?, Never>?
+            private var timer: DispatchSourceTimer?
+            private var search: MKLocalSearch?
+
+            func attach(search: MKLocalSearch, continuation: CheckedContinuation<ResolvedPlace?, Never>, timer: DispatchSourceTimer) -> Bool {
+                lock.lock()
+                if finished {
+                    lock.unlock()
+                    timer.cancel()
+                    continuation.resume(returning: nil)
+                    return false
+                }
+                self.search = search
+                self.continuation = continuation
+                self.timer = timer
+                lock.unlock()
+                return true
+            }
+
+            func finish(with place: ResolvedPlace?) {
+                lock.lock()
+                guard !finished else {
+                    lock.unlock()
+                    return
+                }
+                finished = true
+                let cont = continuation
+                continuation = nil
+                let activeTimer = timer
+                timer = nil
+                search = nil
+                lock.unlock()
+                activeTimer?.cancel()
+                cont?.resume(returning: place)
+            }
+
+            func cancel() {
+                lock.lock()
+                guard !finished else {
+                    lock.unlock()
+                    return
+                }
+                finished = true
+                let cont = continuation
+                continuation = nil
+                let activeTimer = timer
+                timer = nil
+                let activeSearch = search
+                search = nil
+                lock.unlock()
+                activeTimer?.cancel()
+                activeSearch?.cancel()
+                cont?.resume(returning: nil)
+            }
         }
-        let coord = first.placemark.coordinate
-        let name = first.name ?? placeQuery
-        let locality = first.placemark.locality
-        let displayName = locality.map { "\(name), \($0)" } ?? name
-        return ResolvedPlace(latitude: coord.latitude, longitude: coord.longitude, displayName: displayName)
+
+        let state = LockedSearchState()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<ResolvedPlace?, Never>) in
+                let request = MKLocalSearch.Request()
+                request.naturalLanguageQuery = trimmed
+                let search = MKLocalSearch(request: request)
+
+                let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+                timer.schedule(deadline: .now() + max(0.5, timeoutSeconds))
+                timer.setEventHandler {
+                    state.cancel()
+                }
+
+                guard state.attach(search: search, continuation: continuation, timer: timer) else {
+                    return
+                }
+                timer.resume()
+
+                search.start { response, _ in
+                    guard let first = response?.mapItems.first else {
+                        state.finish(with: nil)
+                        return
+                    }
+                    let coord = first.placemark.coordinate
+                    let name = first.name ?? trimmed
+                    let locality = first.placemark.locality
+                    let displayName = locality.map { "\(name), \($0)" } ?? name
+                    state.finish(with: ResolvedPlace(
+                        latitude: coord.latitude,
+                        longitude: coord.longitude,
+                        displayName: displayName
+                    ))
+                }
+            }
+        } onCancel: {
+            state.cancel()
+        }
     }
 
     public func syncGeofencesAndDeadlines(database: MemoryGraphDatabase = .shared) async {
@@ -103,6 +198,7 @@ public final class PlaceGeofenceEngine: NSObject, CLLocationManagerDelegate, @un
             locationManager.startMonitoringVisits()
         }
 
+        guard Self.hasAppBundleProxy else { return }
         let center = UNUserNotificationCenter.current()
         for record in deadlineRecords.prefix(10) {
             guard let deadline = record.deadlineAt else { continue }

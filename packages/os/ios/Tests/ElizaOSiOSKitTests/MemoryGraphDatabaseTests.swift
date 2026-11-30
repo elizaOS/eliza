@@ -375,4 +375,75 @@ final class MemoryGraphDatabaseTests: XCTestCase {
         await fulfillment(of: [noOpExpectation], timeout: 0.25)
         NotificationCenter.default.removeObserver(noOpToken)
     }
+
+    func testScannedSkippedAssetsDedupAndClear() async throws {
+        let indexed = MemoryRecord(
+            id: "asset:shot-1",
+            source: .screenshot,
+            kind: .note,
+            title: "Indexed Shot",
+            summary: "Readable text",
+            rawText: "Readable screenshot text",
+            localAssetId: "shot-1"
+        )
+        try await database.upsert(indexed)
+        try await database.markAssetSkipped("shot-blank-1", reason: "no_text")
+        try await database.markAssetSkipped("shot-blank-2", reason: "no_text")
+        // Duplicate insert should replace cleanly without throwing
+        try await database.markAssetSkipped("shot-blank-1", reason: "no_text")
+
+        let indexedIDs = try await database.indexedAssetIDs()
+        let skippedIDs = try await database.skippedAssetIDs()
+        let processedIDs = try await database.processedAssetIDs()
+
+        XCTAssertEqual(indexedIDs, ["shot-1"])
+        XCTAssertEqual(skippedIDs, ["shot-blank-1", "shot-blank-2"])
+        XCTAssertEqual(processedIDs, ["shot-1", "shot-blank-1", "shot-blank-2"])
+
+        try await database.clearSkippedAssets()
+        let clearedSkipped = try await database.skippedAssetIDs()
+        XCTAssertTrue(clearedSkipped.isEmpty)
+        let remainingIndexed = try await database.indexedAssetIDs()
+        XCTAssertEqual(remainingIndexed, ["shot-1"])
+    }
+
+    func testSetPinnedUpdatesSortOrderAndGet() async throws {
+        let now = Date()
+        let older = MemoryRecord(
+            id: "rec-older",
+            source: .screenshot,
+            kind: .note,
+            title: "Older Note",
+            summary: "Old summary",
+            rawText: "Older text",
+            capturedAt: now.addingTimeInterval(-3600),
+            pinned: false
+        )
+        let newer = MemoryRecord(
+            id: "rec-newer",
+            source: .screenshot,
+            kind: .note,
+            title: "Newer Note",
+            summary: "New summary",
+            rawText: "Newer text",
+            capturedAt: now,
+            pinned: false
+        )
+        try await database.upsert(older)
+        try await database.upsert(newer)
+
+        let before = try await database.list()
+        XCTAssertEqual(before.map(\.id), ["rec-newer", "rec-older"])
+
+        try await database.setPinned(id: "rec-older", pinned: true)
+        let fetched = try await database.get(id: "rec-older")
+        XCTAssertEqual(fetched?.pinned, true)
+
+        let afterPin = try await database.list()
+        XCTAssertEqual(afterPin.map(\.id), ["rec-older", "rec-newer"])
+
+        try await database.setPinned(id: "rec-older", pinned: false)
+        let afterUnpin = try await database.list()
+        XCTAssertEqual(afterUnpin.map(\.id), ["rec-newer", "rec-older"])
+    }
 }

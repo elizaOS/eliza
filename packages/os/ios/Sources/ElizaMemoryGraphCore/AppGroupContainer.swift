@@ -47,6 +47,12 @@ public enum AppGroupContainer {
         return dir
     }
 
+    public static var thumbnailsDirectoryURL: URL {
+        let dir = sharedRootURL.appendingPathComponent("Thumbnails", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
     public static var sharedDefaults: UserDefaults {
         UserDefaults(suiteName: appGroupIdentifier) ?? .standard
     }

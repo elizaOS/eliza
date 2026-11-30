@@ -29,9 +29,9 @@ public final class SafariCopilotViewModel: ObservableObject {
         pendingActions = SafariBridgeStore.loadPendingActions()
         let fetched: [MemoryRecord]
         if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            fetched = (try? await MemoryGraphDatabase.shared.list(sources: [.safariPage], limit: 200)) ?? []
+            fetched = (try? await MemoryGraphDatabase.shared.list(sources: [.safariPage], limit: 500)) ?? []
         } else {
-            fetched = (try? await MemoryGraphDatabase.shared.search(query: searchText, sources: [.safariPage], limit: 100)) ?? []
+            fetched = (try? await MemoryGraphDatabase.shared.search(query: searchText, sources: [.safariPage], limit: 250)) ?? []
         }
         guard !Task.isCancelled else { return }
         self.pages = fetched
@@ -251,16 +251,21 @@ public struct SafariCopilotDashboardView: View {
                 }
 
                 if vm.pages.isEmpty {
+                    let isSearching = !vm.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     VStack(spacing: 10) {
-                        Image(systemName: "safari")
+                        Image(systemName: isSearching ? "magnifyingglass" : "safari")
                             .font(.largeTitle)
                             .foregroundStyle(Color.accentColor)
-                        Text("No Safari pages captured yet")
+                        Text(isSearching ? "No Matching Safari Pages" : "No Safari pages captured yet")
                             .font(.headline)
-                        Text("Enable \(appName) in Safari → Extensions, or tap Load Demo Tabs to test on-device BS-check and search right now.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
+                        Text(
+                            isSearching
+                                ? "Try another keyword or clear your search query."
+                                : "Enable \(appName) in Safari → Extensions, or tap Load Demo Tabs to test on-device BS-check and search right now."
+                        )
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(24)

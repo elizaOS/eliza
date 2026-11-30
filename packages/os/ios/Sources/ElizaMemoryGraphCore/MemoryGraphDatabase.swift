@@ -101,6 +101,13 @@ public actor MemoryGraphDatabase {
             tags_text
         );
         """)
+        try execute("""
+        CREATE TABLE IF NOT EXISTS scanned_skipped_assets (
+            local_asset_id TEXT PRIMARY KEY NOT NULL,
+            reason TEXT NOT NULL,
+            scanned_at REAL NOT NULL
+        );
+        """)
     }
 
     private func execute(_ sql: String) throws {
@@ -236,6 +243,83 @@ public actor MemoryGraphDatabase {
         return ids
     }
 
+    public func markAssetSkipped(_ localAssetId: String, reason: String = "no_text") throws {
+        let trimmed = localAssetId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let handle = try ensureOpen()
+        let sql = """
+        INSERT OR REPLACE INTO scanned_skipped_assets (local_asset_id, reason, scanned_at)
+        VALUES (?, ?, ?);
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw MemoryGraphDatabaseError.prepareFailed(String(cString: sqlite3_errmsg(handle)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, trimmed)
+        bindText(stmt, 2, reason)
+        sqlite3_bind_double(stmt, 3, Date().timeIntervalSince1970)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw MemoryGraphDatabaseError.stepFailed(String(cString: sqlite3_errmsg(handle)))
+        }
+    }
+
+    public func skippedAssetIDs() throws -> Set<String> {
+        let handle = try ensureOpen()
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "SELECT local_asset_id FROM scanned_skipped_assets;", -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw MemoryGraphDatabaseError.prepareFailed(String(cString: sqlite3_errmsg(handle)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        var ids = Set<String>()
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let cStr = sqlite3_column_text(stmt, 0) {
+                ids.insert(String(cString: cStr))
+            }
+        }
+        return ids
+    }
+
+    public func processedAssetIDs() throws -> Set<String> {
+        let indexed = try indexedAssetIDs()
+        let skipped = try skippedAssetIDs()
+        return indexed.union(skipped)
+    }
+
+    public func clearSkippedAssets() throws {
+        _ = try ensureOpen()
+        try execute("DELETE FROM scanned_skipped_assets;")
+    }
+
+    public func get(id: String) throws -> MemoryRecord? {
+        let handle = try ensureOpen()
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "SELECT * FROM memory_records WHERE id = ? LIMIT 1;", -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw MemoryGraphDatabaseError.prepareFailed(String(cString: sqlite3_errmsg(handle)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, id)
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        return decodeRow(stmt)
+    }
+
+    public func setPinned(id: String, pinned: Bool) throws {
+        let handle = try ensureOpen()
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "UPDATE memory_records SET pinned = ? WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw MemoryGraphDatabaseError.prepareFailed(String(cString: sqlite3_errmsg(handle)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int(stmt, 1, pinned ? 1 : 0)
+        bindText(stmt, 2, id)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw MemoryGraphDatabaseError.stepFailed(String(cString: sqlite3_errmsg(handle)))
+        }
+        if sqlite3_changes(handle) > 0 {
+            postDidChangeNotification()
+        }
+    }
+
     public func findByURL(_ url: String) throws -> MemoryRecord? {
         let handle = try ensureOpen()
         var stmt: OpaquePointer?
@@ -251,7 +335,7 @@ public actor MemoryGraphDatabase {
     public func list(
         sources: [MemorySource]? = nil,
         kind: MemoryKind? = nil,
-        limit: Int = 200
+        limit: Int = 500
     ) throws -> [MemoryRecord] {
         let handle = try ensureOpen()
         var clauses: [String] = []
@@ -354,7 +438,7 @@ public actor MemoryGraphDatabase {
         kind: MemoryKind?,
         limit: Int
     ) throws -> [MemoryRecord] {
-        let all = try list(sources: sources, kind: kind, limit: 500)
+        let all = try list(sources: sources, kind: kind, limit: 1000)
         let needle = query.lowercased()
         return Array(all.filter { record in
             record.title.lowercased().contains(needle)
@@ -390,18 +474,37 @@ public actor MemoryGraphDatabase {
     }
 
     public func geoTaggedRecords(sources: [MemorySource]? = nil) throws -> [MemoryRecord] {
-        let all = try list(sources: sources, limit: 500)
+        let all = try list(sources: sources, limit: 1000)
         return all.filter(\.hasLocation)
     }
 
     public func stats() throws -> MemoryGraphStats {
-        let all = try list(limit: 2000)
+        let handle = try ensureOpen()
+        let startOfToday = Calendar.current.startOfDay(for: Date()).timeIntervalSince1970
+        let sql = """
+        SELECT
+            COUNT(*),
+            COALESCE(SUM(CASE WHEN source = 'safari_page' THEN 1 ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN source IN ('screenshot', 'photo') THEN 1 ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN kind = 'place' OR (latitude IS NOT NULL AND longitude IS NOT NULL) THEN 1 ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN deadline_at IS NOT NULL AND deadline_at >= ? THEN 1 ELSE 0 END), 0)
+        FROM memory_records;
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw MemoryGraphDatabaseError.prepareFailed(String(cString: sqlite3_errmsg(handle)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_double(stmt, 1, startOfToday)
+        guard sqlite3_step(stmt) == SQLITE_ROW else {
+            return MemoryGraphStats()
+        }
         return MemoryGraphStats(
-            totalCount: all.count,
-            safariCount: all.filter { $0.source == .safariPage }.count,
-            screenshotCount: all.filter { $0.source == .screenshot || $0.source == .photo }.count,
-            placesCount: all.filter { $0.kind == .place || $0.hasLocation }.count,
-            deadlinesCount: all.filter { ($0.daysUntilDeadline ?? -999) >= 0 }.count
+            totalCount: Int(sqlite3_column_int64(stmt, 0)),
+            safariCount: Int(sqlite3_column_int64(stmt, 1)),
+            screenshotCount: Int(sqlite3_column_int64(stmt, 2)),
+            placesCount: Int(sqlite3_column_int64(stmt, 3)),
+            deadlinesCount: Int(sqlite3_column_int64(stmt, 4))
         )
     }
 

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 public enum ElizaTheme {
     public static let accent = Color(red: 0.98, green: 0.45, blue: 0.18)
@@ -16,6 +17,52 @@ public enum ElizaTheme {
         case .ticket: return Color(red: 0.76, green: 0.38, blue: 0.94)
         case .link: return .cyan
         case .note, .other: return .secondary
+        }
+    }
+}
+
+public struct AssetThumbnailView: View {
+    public let assetId: String
+    public let maxDimension: CGFloat
+    public let contentMode: ContentMode
+
+    @State private var image: UIImage?
+    @State private var didAttemptLoad = false
+
+    public init(
+        assetId: String,
+        maxDimension: CGFloat = 220,
+        contentMode: ContentMode = .fill
+    ) {
+        self.assetId = assetId
+        self.maxDimension = maxDimension
+        self.contentMode = contentMode
+        _image = State(initialValue: AssetImageCache.shared.cachedImage(forAssetId: assetId, maxDimension: maxDimension))
+    }
+
+    public var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: contentMode)
+            } else {
+                ZStack {
+                    Color.primary.opacity(0.06)
+                    Image(systemName: didAttemptLoad ? "photo" : "camera.viewfinder")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary.opacity(0.75))
+                }
+            }
+        }
+        .task(id: assetId) {
+            if image == nil {
+                let loaded = await AssetImageCache.shared.image(forAssetId: assetId, maxDimension: maxDimension)
+                if !Task.isCancelled {
+                    image = loaded
+                    didAttemptLoad = true
+                }
+            }
         }
     }
 }
@@ -96,7 +143,7 @@ public struct MemoryRecordCard: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 8) {
                 Label(record.kind.label, systemImage: record.kind.systemImage)
                     .font(.caption2.weight(.semibold))
@@ -108,6 +155,12 @@ public struct MemoryRecordCard: View {
                 Label(record.source.label, systemImage: record.source.systemImage)
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.secondary)
+
+                if record.pinned {
+                    Image(systemName: "pin.fill")
+                        .font(.caption2)
+                        .foregroundStyle(Color.accentColor)
+                }
 
                 Spacer()
 
@@ -125,34 +178,52 @@ public struct MemoryRecordCard: View {
                 }
             }
 
-            Text(record.title)
-                .font(.headline)
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-
-            Text(displayedSummary)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(3)
-
-            HStack(spacing: 10) {
-                if shouldShowFooterPlace, let place = record.placeName {
-                    Label(place, systemImage: record.hasLocation ? "location.fill" : "mappin")
-                        .font(.caption)
-                        .foregroundStyle(record.hasLocation ? Color.accentColor : .secondary)
-                        .lineLimit(1)
-                } else if let domain = record.domain {
-                    Label(domain, systemImage: "globe")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+            HStack(alignment: .top, spacing: 12) {
+                if let assetId = record.localAssetId, !assetId.isEmpty {
+                    AssetThumbnailView(assetId: assetId, maxDimension: 220, contentMode: .fill)
+                        .frame(width: 56, height: 74)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+                        )
                 }
 
-                Spacer()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(record.title)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
 
-                Text(record.capturedAt, style: .relative)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    Text(displayedSummary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(record.localAssetId != nil ? 2 : 3)
+                        .multilineTextAlignment(.leading)
+
+                    HStack(spacing: 8) {
+                        if shouldShowFooterPlace, let place = record.placeName {
+                            Label(place, systemImage: record.hasLocation ? "location.fill" : "mappin")
+                                .font(.caption)
+                                .foregroundStyle(record.hasLocation ? Color.accentColor : .secondary)
+                                .lineLimit(1)
+                        } else if let domain = record.domain {
+                            Label(domain, systemImage: "globe")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 4)
+
+                        Text(record.capturedAt, style: .relative)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(14)
@@ -164,21 +235,175 @@ public struct MemoryRecordCard: View {
     }
 }
 
+private struct FullScreenScreenshotLightbox: View {
+    let image: UIImage
+    let title: String
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var scale: CGFloat = 1.0
+    @State private var lastScale: CGFloat = 1.0
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            Image(uiImage: image)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .scaleEffect(scale)
+                .offset(offset)
+                .gesture(
+                    MagnificationGesture()
+                        .onChanged { value in
+                            scale = min(max(lastScale * value, 1.0), 5.0)
+                        }
+                        .onEnded { _ in
+                            if scale <= 1.05 {
+                                withAnimation(.spring(response: 0.25)) {
+                                    scale = 1.0
+                                    offset = .zero
+                                }
+                                lastScale = 1.0
+                                lastOffset = .zero
+                            } else {
+                                lastScale = scale
+                            }
+                        }
+                )
+                .simultaneousGesture(
+                    DragGesture()
+                        .onChanged { value in
+                            guard scale > 1.02 else { return }
+                            offset = CGSize(
+                                width: lastOffset.width + value.translation.width,
+                                height: lastOffset.height + value.translation.height
+                            )
+                        }
+                        .onEnded { _ in
+                            if scale <= 1.02 {
+                                offset = .zero
+                                lastOffset = .zero
+                            } else {
+                                lastOffset = offset
+                            }
+                        }
+                )
+                .onTapGesture(count: 2) {
+                    withAnimation(.spring(response: 0.28)) {
+                        if scale > 1.2 {
+                            scale = 1.0
+                            lastScale = 1.0
+                            offset = .zero
+                            lastOffset = .zero
+                        } else {
+                            scale = 2.5
+                            lastScale = 2.5
+                        }
+                    }
+                }
+                .padding(8)
+
+            VStack {
+                HStack(spacing: 12) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(.white.opacity(0.92))
+                    }
+                    .accessibilityLabel("Close")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(.ultraThinMaterial.opacity(0.9), in: Capsule())
+                .environment(\.colorScheme, .dark)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+
+                Spacer()
+
+                if scale == 1.0 {
+                    Text("Pinch or double-tap to zoom")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.black.opacity(0.55), in: Capsule())
+                        .padding(.bottom, 20)
+                }
+            }
+        }
+        .statusBarHidden(true)
+    }
+}
+
 public struct MemoryDetailSheet: View {
     public let record: MemoryRecord
     public let onDelete: (() -> Void)?
-    @Environment(\.dismiss) private var dismiss
+    public let onTogglePin: ((Bool) -> Void)?
 
-    public init(record: MemoryRecord, onDelete: (() -> Void)? = nil) {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    @State private var fullImage: UIImage?
+    @State private var isLoadingImage = false
+    @State private var showingLightbox = false
+    @State private var isPinned: Bool
+    @State private var copiedFeedback = false
+
+    public init(
+        record: MemoryRecord,
+        onDelete: (() -> Void)? = nil,
+        onTogglePin: ((Bool) -> Void)? = nil
+    ) {
         self.record = record
         self.onDelete = onDelete
+        self.onTogglePin = onTogglePin
+        _isPinned = State(initialValue: record.pinned)
+        if let assetId = record.localAssetId, !assetId.isEmpty {
+            _fullImage = State(
+                initialValue: AssetImageCache.shared.cachedImage(forAssetId: assetId, maxDimension: 1400)
+                    ?? AssetImageCache.shared.cachedImage(forAssetId: assetId, maxDimension: 220)
+            )
+        }
+    }
+
+    private var appleMapsURL: URL? {
+        guard record.hasLocation, let lat = record.latitude, let lon = record.longitude else {
+            return nil
+        }
+        let label = (record.placeName ?? record.title)
+            .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "Saved Spot"
+        return URL(string: "https://maps.apple.com/?ll=\(lat),\(lon)&q=\(label)")
+    }
+
+    private var shareText: String {
+        var parts = [record.title, record.summary]
+        if let url = record.url, !url.isEmpty {
+            parts.append(url)
+        } else if let place = record.placeName, !place.isEmpty {
+            parts.append(place)
+        }
+        return parts.joined(separator: "\n")
     }
 
     public var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    HStack {
+                    if let assetId = record.localAssetId, !assetId.isEmpty {
+                        screenshotHeroView(assetId: assetId)
+                    }
+
+                    HStack(spacing: 8) {
                         Label(record.kind.label, systemImage: record.kind.systemImage)
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 10)
@@ -190,17 +415,29 @@ public struct MemoryDetailSheet: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
 
+                        if isPinned {
+                            Label("Pinned", systemImage: "pin.fill")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.accentColor.opacity(0.16), in: Capsule())
+                                .foregroundStyle(Color.accentColor)
+                        }
+
                         Spacer()
                     }
 
                     Text(record.title)
                         .font(.title2.weight(.bold))
+                        .foregroundStyle(.primary)
 
                     Text(record.summary)
                         .font(.body)
                         .foregroundStyle(.secondary)
 
-                    if record.placeName != nil || record.amountText != nil || record.deadlineAt != nil || record.url != nil {
+                    quickActionsRow
+
+                    if record.placeName != nil || record.amountText != nil || record.deadlineAt != nil || record.url != nil || record.merchant != nil {
                         VStack(alignment: .leading, spacing: 10) {
                             if let place = record.placeName {
                                 LabeledContent("Place") {
@@ -241,13 +478,27 @@ public struct MemoryDetailSheet: View {
                         }
                         .padding(14)
                         .background(ElizaTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                        )
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Extracted Text")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .textCase(.uppercase)
+                        HStack {
+                            Text("Extracted Text")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .textCase(.uppercase)
+                            Spacer()
+                            Button {
+                                copyRawText()
+                            } label: {
+                                Label(copiedFeedback ? "Copied" : "Copy", systemImage: copiedFeedback ? "checkmark" : "doc.on.doc")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .tint(copiedFeedback ? .green : Color.accentColor)
+                        }
                         Text(record.rawText)
                             .font(.footnote.monospaced())
                             .foregroundStyle(.primary)
@@ -255,6 +506,10 @@ public struct MemoryDetailSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
                             .background(ElizaTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                            )
                     }
                 }
                 .padding()
@@ -276,6 +531,158 @@ public struct MemoryDetailSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                 }
+            }
+            .fullScreenCover(isPresented: $showingLightbox) {
+                if let fullImage {
+                    FullScreenScreenshotLightbox(image: fullImage, title: record.title)
+                }
+            }
+            .task(id: record.localAssetId) {
+                guard let assetId = record.localAssetId, !assetId.isEmpty else { return }
+                isLoadingImage = true
+                if let hiRes = await AssetImageCache.shared.fullImage(forAssetId: assetId, maxDimension: 1400) {
+                    if !Task.isCancelled {
+                        fullImage = hiRes
+                    }
+                }
+                isLoadingImage = false
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func screenshotHeroView(assetId: String) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            Group {
+                if let fullImage {
+                    Button {
+                        showingLightbox = true
+                    } label: {
+                        Image(uiImage: fullImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: .infinity, maxHeight: 360)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(ElizaTheme.surface)
+                            .frame(height: 200)
+                        if isLoadingImage {
+                            ProgressView()
+                        } else {
+                            VStack(spacing: 6) {
+                                Image(systemName: "photo")
+                                    .font(.title2)
+                                    .foregroundStyle(.secondary)
+                                Text("Original image unavailable")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .background(Color.primary.opacity(0.05))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+            )
+
+            if fullImage != nil {
+                Button {
+                    showingLightbox = true
+                } label: {
+                    Label("Zoom", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.black.opacity(0.65), in: Capsule())
+                }
+                .padding(10)
+            }
+        }
+    }
+
+    private var quickActionsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                if let mapsURL = appleMapsURL {
+                    Button {
+                        openURL(mapsURL)
+                    } label: {
+                        Label("Apple Maps", systemImage: "map.fill")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color.accentColor)
+                    .controlSize(.small)
+                }
+
+                Button {
+                    copyRawText()
+                } label: {
+                    Label(copiedFeedback ? "Copied" : "Copy Text", systemImage: copiedFeedback ? "checkmark.circle.fill" : "doc.on.doc")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .tint(copiedFeedback ? .green : .primary)
+                .controlSize(.small)
+
+                ShareLink(item: shareText) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    togglePin()
+                } label: {
+                    Label(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash.fill" : "pin")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .tint(isPinned ? Color.accentColor : .primary)
+                .controlSize(.small)
+
+                if let onDelete {
+                    Button(role: .destructive) {
+                        onDelete()
+                        dismiss()
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    private func copyRawText() {
+        UIPasteboard.general.string = record.rawText
+        copiedFeedback = true
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await MainActor.run {
+                copiedFeedback = false
+            }
+        }
+    }
+
+    private func togglePin() {
+        let next = !isPinned
+        isPinned = next
+        Task {
+            try? await MemoryGraphDatabase.shared.setPinned(id: record.id, pinned: next)
+            await MainActor.run {
+                onTogglePin?(next)
             }
         }
     }

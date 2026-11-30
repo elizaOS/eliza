@@ -9,10 +9,14 @@ public final class PhotoGraphViewModel: ObservableObject {
     @Published public var searchText = ""
     @Published public var selectedKind: MemoryKind?
     @Published public var isScanning = false
+    @Published public var scanProgress: ScreenshotScanProgress?
+    @Published public var remainingUnindexed = 0
+    @Published public var totalInLibrary = 0
     @Published public var statusBanner = "100% on-device Vision OCR + local SQLite FTS5"
 
     private let sourceFilter: [MemorySource]?
     private var reloadTask: Task<Void, Never>?
+    private var scanTask: Task<Void, Never>?
 
     public init(sourceFilter: [MemorySource]? = [.screenshot, .photo]) {
         self.sourceFilter = sourceFilter
@@ -28,41 +32,80 @@ public final class PhotoGraphViewModel: ObservableObject {
     public func reloadAsync() async {
         let fetched: [MemoryRecord]
         if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            fetched = (try? await MemoryGraphDatabase.shared.list(sources: sourceFilter, kind: selectedKind, limit: 200)) ?? []
+            fetched = (try? await MemoryGraphDatabase.shared.list(sources: sourceFilter, kind: selectedKind, limit: 500)) ?? []
         } else {
-            fetched = (try? await MemoryGraphDatabase.shared.search(query: searchText, sources: sourceFilter, kind: selectedKind, limit: 100)) ?? []
+            fetched = (try? await MemoryGraphDatabase.shared.search(query: searchText, sources: sourceFilter, kind: selectedKind, limit: 250)) ?? []
         }
         guard !Task.isCancelled else { return }
         let newStats = (try? await MemoryGraphDatabase.shared.stats()) ?? MemoryGraphStats()
+        let overview = await ScreenshotScanner.shared.libraryOverview(screenshotsOnly: true)
         guard !Task.isCancelled else { return }
         self.records = fetched
         self.stats = newStats
+        if !isScanning {
+            self.remainingUnindexed = overview.remainingUnindexed
+            self.totalInLibrary = overview.totalInLibrary
+        }
     }
 
-    public func scanRealPhotos() {
+    public func scanRealPhotos(batchSize: Int = 40) {
         guard !isScanning else { return }
         isScanning = true
-        Task {
+        scanProgress = ScreenshotScanProgress(
+            totalInLibrary: totalInLibrary,
+            batchTotal: min(batchSize, max(1, remainingUnindexed > 0 ? remainingUnindexed : batchSize)),
+            scannedInBatch: 0,
+            newlyIndexed: 0,
+            remainingUnindexed: remainingUnindexed,
+            isScanning: true,
+            statusText: "Preparing screenshot batch…"
+        )
+        statusBanner = "Preparing screenshot batch…"
+
+        scanTask = Task {
             do {
-                let result = try await ScreenshotScanner.shared.scanLibrary(screenshotsOnly: true, limit: 250) { progress in
-                    Task { @MainActor in
-                        self.statusBanner = progress.statusText
+                let result = try await ScreenshotScanner.shared.scanLibrary(
+                    screenshotsOnly: true,
+                    batchSize: batchSize,
+                    onProgress: { progress in
+                        Task { @MainActor in
+                            self.scanProgress = progress
+                            self.statusBanner = progress.statusText
+                            self.remainingUnindexed = progress.remainingUnindexed
+                            self.totalInLibrary = progress.totalInLibrary
+                        }
+                    },
+                    onRecordIndexed: { _ in
+                        Task { @MainActor in
+                            self.reload()
+                        }
                     }
-                }
+                )
+                self.scanProgress = result
                 self.statusBanner = result.statusText
+                self.remainingUnindexed = result.remainingUnindexed
+                self.totalInLibrary = result.totalInLibrary
             } catch {
                 self.statusBanner = "Scan failed: \(error.localizedDescription)"
             }
             self.isScanning = false
-            self.reload()
+            self.scanTask = nil
+            await self.reloadAsync()
         }
+    }
+
+    public func stopScan() {
+        ScreenshotScanner.shared.cancelScan()
+        scanTask?.cancel()
+        statusBanner = "Stopping scan…"
     }
 
     public func runDemoVisionOCRPack() {
         guard !isScanning else { return }
         isScanning = true
+        scanProgress = nil
         statusBanner = "Rendering synthetic screenshots & running live Apple Vision OCR…"
-        Task {
+        scanTask = Task {
             do {
                 let count = try await ScreenshotScanner.shared.runLiveVisionOCRSamplePack()
                 self.statusBanner = "Vision OCR indexed \(count) screenshots + geocoded spots + return deadlines."
@@ -70,14 +113,18 @@ public final class PhotoGraphViewModel: ObservableObject {
                 self.statusBanner = "Demo OCR failed: \(error.localizedDescription)"
             }
             self.isScanning = false
-            self.reload()
+            self.scanTask = nil
+            await self.reloadAsync()
         }
     }
 
     public func delete(_ record: MemoryRecord) {
         Task {
             try? await MemoryGraphDatabase.shared.delete(id: record.id)
-            reload()
+            if let assetId = record.localAssetId {
+                AssetImageCache.shared.removeCachedImages(forAssetId: assetId)
+            }
+            await reloadAsync()
         }
     }
 }
@@ -89,6 +136,17 @@ public struct PhotoGraphDashboardView: View {
 
     public init(sourceFilter: [MemorySource]? = [.screenshot, .photo]) {
         _vm = StateObject(wrappedValue: PhotoGraphViewModel(sourceFilter: sourceFilter))
+    }
+
+    private var primaryScanButtonLabel: String {
+        if vm.remainingUnindexed > 0 {
+            let nextCount = min(40, vm.remainingUnindexed)
+            if vm.stats.screenshotCount > 0 {
+                return "Scan Next \(nextCount) (\(vm.remainingUnindexed) left)"
+            }
+            return "Scan \(nextCount) Photos (\(vm.remainingUnindexed) left)"
+        }
+        return "Scan Photos"
     }
 
     public var body: some View {
@@ -117,44 +175,76 @@ public struct PhotoGraphDashboardView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Label(vm.isScanning ? "Scanning…" : "On-Device OCR Engine", systemImage: "viewfinder.circle.fill")
+                        Label(vm.isScanning ? "Scanning Screenshots…" : "On-Device OCR Engine", systemImage: "viewfinder.circle.fill")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
-                        if vm.isScanning {
+                        if vm.isScanning, let progress = vm.scanProgress, progress.batchTotal > 0 {
+                            Text("\(progress.scannedInBatch)/\(progress.batchTotal)")
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(Color.accentColor)
+                        } else if vm.isScanning {
                             ProgressView()
                                 .controlSize(.small)
+                        } else if vm.remainingUnindexed > 0 {
+                            Text("\(vm.remainingUnindexed) left")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                .foregroundStyle(Color.accentColor)
                         }
                     }
+
+                    if vm.isScanning, let progress = vm.scanProgress, progress.batchTotal > 0 {
+                        ProgressView(
+                            value: Double(min(progress.scannedInBatch, progress.batchTotal)),
+                            total: Double(max(1, progress.batchTotal))
+                        )
+                        .tint(Color.accentColor)
+                    }
+
                     Text(vm.statusBanner)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     HStack(spacing: 10) {
-                        Button {
-                            vm.scanRealPhotos()
-                        } label: {
-                            Label("Scan Photos", systemImage: "photo.stack")
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Color.accentColor)
-                        .disabled(vm.isScanning)
+                        if vm.isScanning {
+                            Button(role: .destructive) {
+                                vm.stopScan()
+                            } label: {
+                                Label("Stop Scan", systemImage: "stop.circle.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.red)
+                        } else {
+                            Button {
+                                vm.scanRealPhotos(batchSize: 40)
+                            } label: {
+                                Label(primaryScanButtonLabel, systemImage: "photo.stack")
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color.accentColor)
 
-                        Button {
-                            vm.runDemoVisionOCRPack()
-                        } label: {
-                            Label("Live OCR Demo", systemImage: "sparkles")
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                                .frame(maxWidth: .infinity)
+                            Button {
+                                vm.runDemoVisionOCRPack()
+                            } label: {
+                                Label("Live OCR Demo", systemImage: "sparkles")
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(Color.accentColor)
                         }
-                        .buttonStyle(.bordered)
-                        .tint(Color.accentColor)
-                        .disabled(vm.isScanning)
                     }
                 }
                 .padding(14)
@@ -178,16 +268,21 @@ public struct PhotoGraphDashboardView: View {
                 .padding(.horizontal, -16)
 
                 if vm.records.isEmpty {
+                    let isSearching = !vm.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || vm.selectedKind != nil
                     VStack(spacing: 12) {
-                        Image(systemName: "camera.viewfinder")
+                        Image(systemName: isSearching ? "magnifyingglass" : "camera.viewfinder")
                             .font(.largeTitle)
                             .foregroundStyle(Color.accentColor)
-                        Text("Zero Cold-Start Screenshot Graph")
+                        Text(isSearching ? "No Matching Screenshots" : "Zero Cold-Start Screenshot Graph")
                             .font(.headline)
-                        Text("Scan your iPhone screenshots 100% locally — or tap Live OCR Demo to run Apple Vision OCR on sample restaurants, receipts, and flights right now.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
+                        Text(
+                            isSearching
+                                ? "Try another search keyword or clear the category filter above."
+                                : "Scan your iPhone screenshots 100% locally — or tap Live OCR Demo to run Apple Vision OCR on sample restaurants, receipts, and flights right now."
+                        )
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(28)
@@ -226,9 +321,11 @@ public struct PhotoGraphDashboardView: View {
             }
         }
         .sheet(item: $selectedRecord) { rec in
-            MemoryDetailSheet(record: rec) {
-                vm.delete(rec)
-            }
+            MemoryDetailSheet(
+                record: rec,
+                onDelete: { vm.delete(rec) },
+                onTogglePin: { _ in vm.reload() }
+            )
         }
         .sheet(isPresented: $showingAsk) {
             AskMemorySheet(sources: [.screenshot, .photo])
@@ -347,7 +444,18 @@ public struct PlacesAndDeadlinesView: View {
         .background(ElizaTheme.background)
         .navigationTitle("Spots & Alerts")
         .sheet(item: $selectedRecord) { rec in
-            MemoryDetailSheet(record: rec)
+            MemoryDetailSheet(
+                record: rec,
+                onDelete: {
+                    Task {
+                        try? await MemoryGraphDatabase.shared.delete(id: rec.id)
+                        await reload()
+                    }
+                },
+                onTogglePin: { _ in
+                    Task { await reload() }
+                }
+            )
         }
         .refreshable {
             await reload()

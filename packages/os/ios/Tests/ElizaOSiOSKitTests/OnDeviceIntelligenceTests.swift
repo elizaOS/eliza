@@ -190,4 +190,70 @@ final class OnDeviceIntelligenceTests: XCTestCase {
             XCTAssertTrue(answer.answer.contains("Kyoto Ramen Alley"))
         }
     }
+
+    func testStripScreenshotChromeRemovesStatusBarAndSocialNoise() {
+        let noisyOCR = """
+        9:41
+        12:55
+        6:46 PM
+        9:41 5G 100%
+        LTE
+        4G
+        Wi-Fi
+        100%
+        < Back
+        Done
+        Cancel
+        Following
+        For You
+        Following | For You
+        Search or type URL
+        Ramen Nagi Palo Alto
+        541 Bryant St, Palo Alto, CA
+        Must try: Black King Ramen & Green King
+        Add comment
+        Add comment...
+        """
+
+        let cleaned = OnDeviceIntelligence.stripScreenshotChrome(noisyOCR)
+        let lines = cleaned.components(separatedBy: .newlines)
+
+        XCTAssertEqual(lines, [
+            "Ramen Nagi Palo Alto",
+            "541 Bryant St, Palo Alto, CA",
+            "Must try: Black King Ramen & Green King"
+        ])
+    }
+
+    func testExtractHeuristicallyUsesChromeStrippedTitleAndSummary() {
+        let realWorldOCR = """
+        9:41
+        5G 92%
+        < Back
+        Following
+        For You
+        Tartine Bakery
+        600 Guerrero St, San Francisco, CA
+        Best morning bun and country loaf in the Mission
+        Add comment
+        Done
+        """
+
+        let signal = OnDeviceIntelligence.extractHeuristically(
+            text: realWorldOCR,
+            titleHint: nil,
+            urlHint: nil,
+            capturedAt: Date()
+        )
+
+        XCTAssertEqual(signal.kind, .place)
+        XCTAssertEqual(signal.title, "Tartine Bakery")
+        XCTAssertFalse(signal.title.contains("9:41"))
+        XCTAssertFalse(signal.title.contains("5G"))
+        XCTAssertFalse(signal.summary.contains("9:41"))
+        XCTAssertFalse(signal.summary.contains("5G"))
+        XCTAssertFalse(signal.summary.contains("Following"))
+        XCTAssertFalse(signal.summary.contains("Add comment"))
+        XCTAssertTrue(signal.summary.contains("morning bun") || signal.summary.contains("600 Guerrero St"))
+    }
 }

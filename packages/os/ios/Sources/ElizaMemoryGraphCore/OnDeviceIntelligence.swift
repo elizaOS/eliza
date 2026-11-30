@@ -302,17 +302,135 @@ public enum OnDeviceIntelligence {
         return decoded.choices.first?.message.content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
-    public static func extractHeuristically(
-        text: String,
-        titleHint: String?,
-        urlHint: String?,
-        capturedAt: Date
-    ) -> ExtractedMemorySignal {
-        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lines = cleaned
+    private static let statusBarTokens: Set<String> = [
+        "5g", "5guw", "5ge", "4g", "3g", "lte", "wi-fi", "wifi", "sos",
+        "carrier", "at&t", "att", "verizon", "t-mobile", "sprint", "mint",
+        "visible", "vpn", "am", "pm", "uw", "uc", "hd", "silent"
+    ]
+
+    private static let noisyChromeLines: Set<String> = [
+        "back", "done", "cancel", "close", "skip", "next", "edit", "share", "save",
+        "saved", "more", "menu", "home", "search", "explore", "profile", "inbox",
+        "notifications", "settings", "dismiss", "ok", "got it", "continue",
+        "open", "open in app", "get the app", "view all", "see all", "show more",
+        "read more", "learn more", "no service", "airplane mode",
+        "search or type url", "search or enter website name", "aa", "reload",
+        "reader available", "private", "tabs", "bookmarks", "hide toolbar",
+        "following", "for you", "following for you", "for you following",
+        "live", "friends", "shop", "discover",
+        "add comment", "add a comment", "reply", "post", "repost", "retweet",
+        "like", "likes", "comment", "comments", "subscribe", "subscribed",
+        "follow", "message", "send", "send message", "imessage", "text message",
+        "type a message", "delivered", "read", "today", "yesterday",
+        "view all comments", "original sound", "promoted", "ad", "sponsored"
+    ]
+
+    public static func stripScreenshotChrome(_ text: String) -> String {
+        let rawLines = text
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+
+        let kept = rawLines.filter { !isScreenshotChromeLine($0) }
+        return kept.joined(separator: "\n")
+    }
+
+    private static func isScreenshotChromeLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+
+        // Drop lines with zero alphanumeric characters (pure glyphs/icons/dividers).
+        if trimmed.rangeOfCharacter(from: .alphanumerics) == nil {
+            return true
+        }
+
+        // Drop single-character stray OCR artifacts (e.g. "x", "<", "i").
+        if trimmed.count == 1 {
+            return true
+        }
+
+        // Drop iOS status bar lines (clock, signal, carrier, battery — standalone or merged).
+        if isStatusBarLine(trimmed) {
+            return true
+        }
+
+        let normalized = normalizeChromeCandidate(trimmed)
+        if normalized.isEmpty || normalized.count == 1 {
+            return true
+        }
+        if noisyChromeLines.contains(normalized) {
+            return true
+        }
+
+        // Handle chrome bars joined with dividers like "Following | For You" or "< Back · Done".
+        let dividerParts = trimmed
+            .components(separatedBy: CharacterSet(charactersIn: "|•·/"))
+            .map { normalizeChromeCandidate($0) }
+            .filter { !$0.isEmpty }
+        if dividerParts.count >= 2 && dividerParts.allSatisfy({ noisyChromeLines.contains($0) || isStatusBarLine($0) }) {
+            return true
+        }
+
+        return false
+    }
+
+    private static func normalizeChromeCandidate(_ line: String) -> String {
+        let chromeEdgeChars = CharacterSet(charactersIn: "<‹«←>›»→✕×✖•·….,!?|/+-—–:;()[]{}")
+            .union(.whitespacesAndNewlines)
+        let stripped = line.trimmingCharacters(in: chromeEdgeChars).lowercased()
+        return stripped
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    private static func isStatusBarLine(_ line: String) -> Bool {
+        let tokens = line
+            .components(separatedBy: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "|•·")))
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "()[]<>‹›←→✕×,.")) }
+            .filter { !$0.isEmpty }
+        guard !tokens.isEmpty else { return true }
+
+        var matchedStatusToken = false
+        for token in tokens {
+            let lower = token.lowercased()
+            if lower.rangeOfCharacter(from: .alphanumerics) == nil {
+                continue
+            }
+            if statusBarTokens.contains(lower) {
+                matchedStatusToken = true
+                continue
+            }
+            if lower.range(of: #"^\d{1,2}:\d{2}(?:[ap]m)?$"#, options: .regularExpression) != nil {
+                matchedStatusToken = true
+                continue
+            }
+            if lower.range(of: #"^\d{1,3}%$"#, options: .regularExpression) != nil {
+                matchedStatusToken = true
+                continue
+            }
+            return false
+        }
+        return matchedStatusToken
+    }
+
+    public static func extractHeuristically(
+        text: String,
+        titleHint: String? = nil,
+        urlHint: String? = nil,
+        capturedAt: Date = Date()
+    ) -> ExtractedMemorySignal {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawLines = cleaned
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let chromeStrippedText = stripScreenshotChrome(cleaned)
+        let strippedLines = chromeStrippedText
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let lines = strippedLines.isEmpty ? rawLines : strippedLines
         let lower = cleaned.lowercased()
 
         var entities: [MemoryEntity] = []

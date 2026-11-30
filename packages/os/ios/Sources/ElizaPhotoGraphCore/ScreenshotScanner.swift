@@ -5,23 +5,138 @@ import Vision
 import ElizaMemoryGraphCore
 
 public struct ScreenshotScanProgress: Sendable, Equatable {
-    public let totalAssets: Int
-    public let scannedAssets: Int
+    public let totalInLibrary: Int
+    public let batchTotal: Int
+    public let scannedInBatch: Int
     public let newlyIndexed: Int
+    public let skippedInBatch: Int
+    public let remainingUnindexed: Int
+    public let isScanning: Bool
     public let statusText: String
+    public let wasCancelled: Bool
 
-    public init(totalAssets: Int, scannedAssets: Int, newlyIndexed: Int, statusText: String) {
-        self.totalAssets = totalAssets
-        self.scannedAssets = scannedAssets
+    public var totalAssets: Int { totalInLibrary }
+    public var scannedAssets: Int { scannedInBatch }
+
+    public init(
+        totalInLibrary: Int,
+        batchTotal: Int,
+        scannedInBatch: Int,
+        newlyIndexed: Int,
+        skippedInBatch: Int = 0,
+        remainingUnindexed: Int,
+        isScanning: Bool,
+        statusText: String,
+        wasCancelled: Bool = false
+    ) {
+        self.totalInLibrary = totalInLibrary
+        self.batchTotal = batchTotal
+        self.scannedInBatch = scannedInBatch
         self.newlyIndexed = newlyIndexed
+        self.skippedInBatch = skippedInBatch
+        self.remainingUnindexed = remainingUnindexed
+        self.isScanning = isScanning
         self.statusText = statusText
+        self.wasCancelled = wasCancelled
+    }
+}
+
+public struct ScreenshotScanBatchPlan: Sendable, Equatable {
+    public let totalInLibrary: Int
+    public let alreadyProcessedCount: Int
+    public let batchIDs: [String]
+    public let remainingAfterBatch: Int
+
+    public init(
+        totalInLibrary: Int,
+        alreadyProcessedCount: Int,
+        batchIDs: [String],
+        remainingAfterBatch: Int
+    ) {
+        self.totalInLibrary = totalInLibrary
+        self.alreadyProcessedCount = alreadyProcessedCount
+        self.batchIDs = batchIDs
+        self.remainingAfterBatch = remainingAfterBatch
+    }
+}
+
+public struct ScreenshotLibraryOverview: Sendable, Equatable {
+    public let authorizationStatus: PHAuthorizationStatus
+    public let totalInLibrary: Int
+    public let indexedCount: Int
+    public let skippedCount: Int
+    public let remainingUnindexed: Int
+
+    public init(
+        authorizationStatus: PHAuthorizationStatus,
+        totalInLibrary: Int,
+        indexedCount: Int,
+        skippedCount: Int,
+        remainingUnindexed: Int
+    ) {
+        self.authorizationStatus = authorizationStatus
+        self.totalInLibrary = totalInLibrary
+        self.indexedCount = indexedCount
+        self.skippedCount = skippedCount
+        self.remainingUnindexed = remainingUnindexed
+    }
+}
+
+private final class AtomicScanControl: @unchecked Sendable {
+    private let lock = NSLock()
+    private var scanning = false
+    private var cancelRequested = false
+
+    var isScanning: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return scanning
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelRequested
+    }
+
+    func beginScan() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if scanning { return false }
+        scanning = true
+        cancelRequested = false
+        return true
+    }
+
+    func requestCancel() {
+        lock.lock()
+        cancelRequested = true
+        lock.unlock()
+    }
+
+    func endScan() {
+        lock.lock()
+        scanning = false
+        cancelRequested = false
+        lock.unlock()
     }
 }
 
 public actor ScreenshotScanner {
     public static let shared = ScreenshotScanner()
 
+    private let control = AtomicScanControl()
+    private var sessionTimedOutIDs: Set<String> = []
+
     public init() {}
+
+    public nonisolated var isScanningActive: Bool {
+        control.isScanning
+    }
+
+    public nonisolated func cancelScan() {
+        control.requestCancel()
+    }
 
     public func authorizationStatus() -> PHAuthorizationStatus {
         PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -31,75 +146,245 @@ public actor ScreenshotScanner {
         await PHPhotoLibrary.requestAuthorization(for: .readWrite)
     }
 
+    public static func planBatch(
+        libraryAssetIDs: [String],
+        indexedIDs: Set<String>,
+        skippedIDs: Set<String>,
+        batchSize: Int = 40
+    ) -> ScreenshotScanBatchPlan {
+        let processed = indexedIDs.union(skippedIDs)
+        let unindexed = libraryAssetIDs.filter { !processed.contains($0) }
+        let safeBatchSize = max(1, batchSize)
+        let batch = Array(unindexed.prefix(safeBatchSize))
+        let remaining = max(0, unindexed.count - batch.count)
+        return ScreenshotScanBatchPlan(
+            totalInLibrary: libraryAssetIDs.count,
+            alreadyProcessedCount: libraryAssetIDs.count - unindexed.count,
+            batchIDs: batch,
+            remainingAfterBatch: remaining
+        )
+    }
+
+    public func libraryOverview(
+        screenshotsOnly: Bool = true,
+        database: MemoryGraphDatabase = .shared
+    ) async -> ScreenshotLibraryOverview {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let indexedIDs = (try? await database.indexedAssetIDs()) ?? []
+        let skippedIDs = (try? await database.skippedAssetIDs()) ?? []
+        guard status == .authorized || status == .limited else {
+            return ScreenshotLibraryOverview(
+                authorizationStatus: status,
+                totalInLibrary: 0,
+                indexedCount: indexedIDs.count,
+                skippedCount: skippedIDs.count,
+                remainingUnindexed: 0
+            )
+        }
+
+        let fetchResult = fetchLibraryAssets(screenshotsOnly: screenshotsOnly)
+        let processed = indexedIDs.union(skippedIDs)
+        var remaining = 0
+        fetchResult.enumerateObjects { asset, _, _ in
+            if !processed.contains(asset.localIdentifier) {
+                remaining += 1
+            }
+        }
+        return ScreenshotLibraryOverview(
+            authorizationStatus: status,
+            totalInLibrary: fetchResult.count,
+            indexedCount: indexedIDs.count,
+            skippedCount: skippedIDs.count,
+            remainingUnindexed: remaining
+        )
+    }
+
     public func scanLibrary(
         screenshotsOnly: Bool = true,
-        limit: Int = 250,
+        limit: Int,
         database: MemoryGraphDatabase = .shared,
         onProgress: (@Sendable (ScreenshotScanProgress) -> Void)? = nil
     ) async throws -> ScreenshotScanProgress {
+        try await scanLibrary(
+            screenshotsOnly: screenshotsOnly,
+            batchSize: limit,
+            database: database,
+            onProgress: onProgress,
+            onRecordIndexed: nil
+        )
+    }
+
+    public func scanLibrary(
+        screenshotsOnly: Bool = true,
+        batchSize: Int = 40,
+        database: MemoryGraphDatabase = .shared,
+        onProgress: (@Sendable (ScreenshotScanProgress) -> Void)? = nil,
+        onRecordIndexed: (@Sendable (MemoryRecord) -> Void)? = nil
+    ) async throws -> ScreenshotScanProgress {
+        guard control.beginScan() else {
+            let busy = ScreenshotScanProgress(
+                totalInLibrary: 0,
+                batchTotal: 0,
+                scannedInBatch: 0,
+                newlyIndexed: 0,
+                skippedInBatch: 0,
+                remainingUnindexed: 0,
+                isScanning: true,
+                statusText: "A screenshot scan is already running."
+            )
+            return busy
+        }
+        defer { control.endScan() }
+
         let status = await requestAuthorization()
         guard status == .authorized || status == .limited else {
-            return ScreenshotScanProgress(
-                totalAssets: 0,
-                scannedAssets: 0,
+            let denied = ScreenshotScanProgress(
+                totalInLibrary: 0,
+                batchTotal: 0,
+                scannedInBatch: 0,
                 newlyIndexed: 0,
+                skippedInBatch: 0,
+                remainingUnindexed: 0,
+                isScanning: false,
                 statusText: "Photos permission not granted. Enable Full Photos access in Settings."
             )
+            onProgress?(denied)
+            return denied
         }
 
-        let options = PHFetchOptions()
-        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        options.fetchLimit = limit
-        if screenshotsOnly {
-            options.predicate = NSPredicate(
-                format: "(mediaSubtype & %d) != 0",
-                PHAssetMediaSubtype.photoScreenshot.rawValue
-            )
-        }
-
-        let fetchResult = PHAsset.fetchAssets(with: .image, options: options)
+        let fetchResult = fetchLibraryAssets(screenshotsOnly: screenshotsOnly)
         let existingIDs = try await database.indexedAssetIDs()
+        let skippedIDs = try await database.skippedAssetIDs()
+        let processedIDs = existingIDs.union(skippedIDs)
+        let timedOutSnapshot = sessionTimedOutIDs
 
-        var assetsToScan: [PHAsset] = []
+        var unindexedAssets: [PHAsset] = []
+        var retryableTimedOutAssets: [PHAsset] = []
         fetchResult.enumerateObjects { asset, _, _ in
-            if !existingIDs.contains(asset.localIdentifier) {
-                assetsToScan.append(asset)
+            let id = asset.localIdentifier
+            if processedIDs.contains(id) { return }
+            if timedOutSnapshot.contains(id) {
+                retryableTimedOutAssets.append(asset)
+            } else {
+                unindexedAssets.append(asset)
             }
         }
+        if unindexedAssets.isEmpty && !retryableTimedOutAssets.isEmpty {
+            sessionTimedOutIDs.removeAll()
+            unindexedAssets = retryableTimedOutAssets
+        }
 
-        let total = assetsToScan.count
-        var indexed = 0
+        let totalInLibrary = fetchResult.count
+        let totalUnindexedBeforeBatch = unindexedAssets.count + (unindexedAssets.isEmpty ? 0 : retryableTimedOutAssets.count)
+        let safeBatchSize = max(1, batchSize)
+        let batchAssets = Array(unindexedAssets.prefix(safeBatchSize))
+        let batchTotal = batchAssets.count
 
-        if total == 0 {
+        if batchTotal == 0 {
             let done = ScreenshotScanProgress(
-                totalAssets: fetchResult.count,
-                scannedAssets: fetchResult.count,
+                totalInLibrary: totalInLibrary,
+                batchTotal: 0,
+                scannedInBatch: 0,
                 newlyIndexed: 0,
-                statusText: fetchResult.count == 0
-                    ? "No screenshots found in Photos yet. Take a screenshot or run Demo OCR Scan."
-                    : "All \(fetchResult.count) screenshots are already indexed on-device."
+                skippedInBatch: 0,
+                remainingUnindexed: 0,
+                isScanning: false,
+                statusText: totalInLibrary == 0
+                    ? "No screenshots found in Photos yet. Take a screenshot or run Live OCR Demo."
+                    : "All \(totalInLibrary) screenshots are already indexed on-device."
             )
             onProgress?(done)
             return done
         }
 
-        for (index, asset) in assetsToScan.enumerated() {
-            onProgress?(ScreenshotScanProgress(
-                totalAssets: total,
-                scannedAssets: index,
-                newlyIndexed: indexed,
-                statusText: "Running Apple Vision OCR (\(index + 1)/\(total))…"
-            ))
+        onProgress?(ScreenshotScanProgress(
+            totalInLibrary: totalInLibrary,
+            batchTotal: batchTotal,
+            scannedInBatch: 0,
+            newlyIndexed: 0,
+            skippedInBatch: 0,
+            remainingUnindexed: totalUnindexedBeforeBatch,
+            isScanning: true,
+            statusText: "Scanning \(batchTotal) of \(totalUnindexedBeforeBatch) remaining screenshots…"
+        ))
 
-            guard let image = await loadCGImage(for: asset) else { continue }
-            let ocrText = await recognizeText(in: image)
-            guard !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+        var scannedInBatch = 0
+        var newlyIndexed = 0
+        var skippedInBatch = 0
+        var wasCancelled = false
+        var geocodeQueue: [(MemoryRecord, String)] = []
+
+        for asset in batchAssets {
+            if control.isCancelled || Task.isCancelled {
+                wasCancelled = true
+                break
+            }
+
+            let cgImage = await AssetImageCache.loadDownsampledCGImage(
+                for: asset,
+                maxDimension: 1400,
+                timeoutSeconds: 5.0
+            )
+
+            if control.isCancelled || Task.isCancelled {
+                wasCancelled = true
+                break
+            }
+
+            guard let cgImage else {
+                sessionTimedOutIDs.insert(asset.localIdentifier)
+                scannedInBatch += 1
+                skippedInBatch += 1
+                let remaining = max(0, totalUnindexedBeforeBatch - scannedInBatch)
+                onProgress?(ScreenshotScanProgress(
+                    totalInLibrary: totalInLibrary,
+                    batchTotal: batchTotal,
+                    scannedInBatch: scannedInBatch,
+                    newlyIndexed: newlyIndexed,
+                    skippedInBatch: skippedInBatch,
+                    remainingUnindexed: remaining,
+                    isScanning: true,
+                    statusText: "Scanned \(scannedInBatch)/\(batchTotal) · \(newlyIndexed) indexed (\(remaining) left)"
+                ))
+                continue
+            }
+
+            let ocrText = await recognizeText(in: cgImage)
+            if control.isCancelled || Task.isCancelled {
+                wasCancelled = true
+                break
+            }
+
+            let meaningfulText = OnDeviceIntelligence.stripScreenshotChrome(ocrText)
+            let hasReadableContent = meaningfulText.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count >= 3
+            guard !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasReadableContent else {
+                try? await database.markAssetSkipped(asset.localIdentifier, reason: "no_text")
+                scannedInBatch += 1
+                skippedInBatch += 1
+                let remaining = max(0, totalUnindexedBeforeBatch - scannedInBatch)
+                onProgress?(ScreenshotScanProgress(
+                    totalInLibrary: totalInLibrary,
+                    batchTotal: batchTotal,
+                    scannedInBatch: scannedInBatch,
+                    newlyIndexed: newlyIndexed,
+                    skippedInBatch: skippedInBatch,
+                    remainingUnindexed: remaining,
+                    isScanning: true,
+                    statusText: "Scanned \(scannedInBatch)/\(batchTotal) · \(newlyIndexed) indexed (\(remaining) left)"
+                ))
+                continue
+            }
 
             let capturedAt = asset.creationDate ?? Date()
-            let extracted = await OnDeviceIntelligence.extract(text: ocrText, capturedAt: capturedAt)
+            let extracted = OnDeviceIntelligence.extractHeuristically(
+                text: ocrText,
+                titleHint: nil,
+                urlHint: nil,
+                capturedAt: capturedAt
+            )
             let domain = extracted.url.flatMap { URL(string: $0)?.host }
 
-            var record = MemoryRecord(
+            let record = MemoryRecord(
                 id: "asset:\(asset.localIdentifier)",
                 source: screenshotsOnly ? .screenshot : .photo,
                 kind: extracted.kind,
@@ -120,30 +405,83 @@ public actor ScreenshotScanner {
                 capturedAt: capturedAt
             )
 
-            if !record.hasLocation, let place = record.placeName {
-                if let resolved = await PlaceGeofenceEngine.shared.geocode(placeQuery: place) {
-                    record = record.withCoordinates(
+            AssetImageCache.shared.cacheThumbnail(from: cgImage, forAssetId: asset.localIdentifier)
+            try await database.upsert(record)
+            newlyIndexed += 1
+            scannedInBatch += 1
+
+            if !record.hasLocation, let place = record.placeName, geocodeQueue.count < 8 {
+                geocodeQueue.append((record, place))
+            }
+
+            onRecordIndexed?(record)
+
+            let remaining = max(0, totalUnindexedBeforeBatch - scannedInBatch)
+            onProgress?(ScreenshotScanProgress(
+                totalInLibrary: totalInLibrary,
+                batchTotal: batchTotal,
+                scannedInBatch: scannedInBatch,
+                newlyIndexed: newlyIndexed,
+                skippedInBatch: skippedInBatch,
+                remainingUnindexed: remaining,
+                isScanning: true,
+                statusText: "Indexed \(newlyIndexed) · \(scannedInBatch)/\(batchTotal) scanned (\(remaining) left)"
+            ))
+
+            await Task.yield()
+        }
+
+        let remainingAfterBatch = max(0, totalUnindexedBeforeBatch - scannedInBatch)
+        let finalStatus: String
+        if wasCancelled {
+            finalStatus = "Stopped at \(scannedInBatch)/\(batchTotal) · \(newlyIndexed) indexed (\(remainingAfterBatch) left)"
+        } else if remainingAfterBatch > 0 {
+            finalStatus = "Indexed \(newlyIndexed) screenshot\(newlyIndexed == 1 ? "" : "s") · \(remainingAfterBatch) more ready to scan"
+        } else {
+            finalStatus = "Indexed \(newlyIndexed) screenshot\(newlyIndexed == 1 ? "" : "s") · All \(totalInLibrary) screenshots up to date"
+        }
+
+        let finalProgress = ScreenshotScanProgress(
+            totalInLibrary: totalInLibrary,
+            batchTotal: batchTotal,
+            scannedInBatch: scannedInBatch,
+            newlyIndexed: newlyIndexed,
+            skippedInBatch: skippedInBatch,
+            remainingUnindexed: remainingAfterBatch,
+            isScanning: false,
+            statusText: finalStatus,
+            wasCancelled: wasCancelled
+        )
+        onProgress?(finalProgress)
+
+        let candidatesToGeocode = geocodeQueue
+        Task.detached(priority: .utility) {
+            for (record, placeQuery) in candidatesToGeocode {
+                if let resolved = await PlaceGeofenceEngine.shared.geocode(placeQuery: placeQuery, timeoutSeconds: 3.0) {
+                    let updated = record.withCoordinates(
                         latitude: resolved.latitude,
                         longitude: resolved.longitude,
                         placeName: resolved.displayName
                     )
+                    try? await database.upsert(updated)
                 }
             }
-
-            try await database.upsert(record)
-            indexed += 1
+            await PlaceGeofenceEngine.shared.syncGeofencesAndDeadlines(database: database)
         }
 
-        await PlaceGeofenceEngine.shared.syncGeofencesAndDeadlines(database: database)
-
-        let finalProgress = ScreenshotScanProgress(
-            totalAssets: total,
-            scannedAssets: total,
-            newlyIndexed: indexed,
-            statusText: "Indexed \(indexed) screenshot\(indexed == 1 ? "" : "s") on-device with Vision OCR."
-        )
-        onProgress?(finalProgress)
         return finalProgress
+    }
+
+    private func fetchLibraryAssets(screenshotsOnly: Bool) -> PHFetchResult<PHAsset> {
+        let options = PHFetchOptions()
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        if screenshotsOnly {
+            options.predicate = NSPredicate(
+                format: "(mediaSubtype & %d) != 0",
+                PHAssetMediaSubtype.photoScreenshot.rawValue
+            )
+        }
+        return PHAsset.fetchAssets(with: .image, options: options)
     }
 
     public func indexImage(
@@ -159,13 +497,18 @@ public actor ScreenshotScanner {
         let ocrText = await recognizeText(in: cgImage)
         guard !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
 
-        let extracted = await OnDeviceIntelligence.extract(
+        if let assetID {
+            AssetImageCache.shared.storeImage(image, forAssetId: assetID)
+        }
+
+        let extracted = OnDeviceIntelligence.extractHeuristically(
             text: ocrText,
             titleHint: titleHint,
+            urlHint: nil,
             capturedAt: capturedAt
         )
         let domain = extracted.url.flatMap { URL(string: $0)?.host }
-        var record = MemoryRecord(
+        let record = MemoryRecord(
             id: assetID.map { "asset:\($0)" } ?? UUID().uuidString,
             source: source,
             kind: extracted.kind,
@@ -186,16 +529,6 @@ public actor ScreenshotScanner {
             capturedAt: capturedAt
         )
 
-        if !record.hasLocation, let place = record.placeName {
-            if let resolved = await PlaceGeofenceEngine.shared.geocode(placeQuery: place) {
-                record = record.withCoordinates(
-                    latitude: resolved.latitude,
-                    longitude: resolved.longitude,
-                    placeName: resolved.displayName
-                )
-            }
-        }
-
         try await database.upsert(record)
         return record
     }
@@ -206,6 +539,8 @@ public actor ScreenshotScanner {
         struct SampleCard {
             let id: String
             let title: String
+            let iconName: String
+            let accent: UIColor
             let body: [String]
             let daysAgo: Int
             let coordinate: (Double, Double)?
@@ -215,6 +550,8 @@ public actor ScreenshotScanner {
             SampleCard(
                 id: "demo-ramen-nagi",
                 title: "Ramen Nagi Palo Alto",
+                iconName: "mappin.and.ellipse",
+                accent: UIColor(red: 0.95, green: 0.34, blue: 0.26, alpha: 1),
                 body: [
                     "Ramen Nagi Palo Alto",
                     "541 Bryant St, Palo Alto, CA",
@@ -228,6 +565,8 @@ public actor ScreenshotScanner {
             SampleCard(
                 id: "demo-zara-receipt",
                 title: "Zara Online Order Receipt",
+                iconName: "receipt",
+                accent: UIColor(red: 0.96, green: 0.62, blue: 0.14, alpha: 1),
                 body: [
                     "Zara Order Confirmed #ZR-884120",
                     "Heavyweight Wool Overcoat - Size L",
@@ -241,6 +580,8 @@ public actor ScreenshotScanner {
             SampleCard(
                 id: "demo-tartine-bakery",
                 title: "Tartine Bakery",
+                iconName: "cup.and.saucer.fill",
+                accent: UIColor(red: 0.98, green: 0.45, blue: 0.18, alpha: 1),
                 body: [
                     "Tartine Bakery",
                     "600 Guerrero St, San Francisco, CA",
@@ -253,6 +594,8 @@ public actor ScreenshotScanner {
             SampleCard(
                 id: "demo-flight-itinerary",
                 title: "ANA Flight NH7 Boarding Pass",
+                iconName: "airplane",
+                accent: UIColor(red: 0.76, green: 0.38, blue: 0.94, alpha: 1),
                 body: [
                     "Boarding Pass - Flight NH7 SFO to NRT",
                     "Confirmation Code: K8X9LM",
@@ -265,6 +608,8 @@ public actor ScreenshotScanner {
             SampleCard(
                 id: "demo-crispy-chili-recipe",
                 title: "10-Min Chili Crisp Noodles Recipe",
+                iconName: "fork.knife",
+                accent: UIColor(red: 0.22, green: 0.74, blue: 0.46, alpha: 1),
                 body: [
                     "10-Min Chili Crisp Garlic Noodles Recipe",
                     "Ingredients: 2 tbsp chili crisp, 1 tbsp soy sauce, 1 tsp black vinegar",
@@ -277,7 +622,12 @@ public actor ScreenshotScanner {
 
         var count = 0
         for sample in samples {
-            let image = await renderSyntheticScreenshot(lines: sample.body)
+            let image = await renderSyntheticScreenshot(
+                iconName: sample.iconName,
+                accent: sample.accent,
+                lines: sample.body
+            )
+            AssetImageCache.shared.storeImage(image, forAssetId: sample.id)
             let capturedAt = Calendar.current.date(byAdding: .day, value: -sample.daysAgo, to: Date()) ?? Date()
             if try await indexImage(
                 image,
@@ -296,69 +646,90 @@ public actor ScreenshotScanner {
     }
 
     @MainActor
-    private func renderSyntheticScreenshot(lines: [String]) -> UIImage {
-        let size = CGSize(width: 900, height: 640)
+    private func renderSyntheticScreenshot(iconName: String, accent: UIColor, lines: [String]) -> UIImage {
+        let size = CGSize(width: 720, height: 960)
         let renderer = UIGraphicsImageRenderer(size: size)
         return renderer.image { ctx in
-            UIColor(red: 0.08, green: 0.09, blue: 0.11, alpha: 1).setFill()
-            ctx.fill(CGRect(origin: .zero, size: size))
+            let cg = ctx.cgContext
+            let bgColors = [
+                UIColor(red: 0.08, green: 0.09, blue: 0.13, alpha: 1).cgColor,
+                UIColor(red: 0.12, green: 0.14, blue: 0.20, alpha: 1).cgColor
+            ] as CFArray
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: bgColors, locations: [0, 1]) {
+                cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            } else {
+                UIColor(red: 0.08, green: 0.09, blue: 0.13, alpha: 1).setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+            }
 
-            var y: CGFloat = 56
+            accent.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 44, y: 52, width: size.width - 88, height: 10), cornerRadius: 5).fill()
+
+            let cardRect = CGRect(x: 36, y: 84, width: size.width - 72, height: size.height - 132)
+            UIColor.white.withAlphaComponent(0.06).setFill()
+            UIBezierPath(roundedRect: cardRect, cornerRadius: 28).fill()
+            UIColor.white.withAlphaComponent(0.14).setStroke()
+            let strokePath = UIBezierPath(roundedRect: cardRect, cornerRadius: 28)
+            strokePath.lineWidth = 2
+            strokePath.stroke()
+
+            let iconBg = CGRect(x: 64, y: 114, width: 64, height: 64)
+            accent.withAlphaComponent(0.22).setFill()
+            UIBezierPath(roundedRect: iconBg, cornerRadius: 18).fill()
+            let symConfig = UIImage.SymbolConfiguration(pointSize: 28, weight: .semibold)
+            if let sym = UIImage(systemName: iconName, withConfiguration: symConfig)?
+                .withTintColor(accent, renderingMode: .alwaysOriginal) {
+                let symSize = sym.size
+                let symOrigin = CGPoint(
+                    x: iconBg.midX - symSize.width / 2,
+                    y: iconBg.midY - symSize.height / 2
+                )
+                sym.draw(at: symOrigin)
+            }
+
+            var y: CGFloat = 204
             for (index, line) in lines.enumerated() {
                 let font: UIFont = index == 0
-                    ? .systemFont(ofSize: 40, weight: .bold)
-                    : .systemFont(ofSize: 28, weight: .regular)
-                let color: UIColor = index == 0 ? .white : UIColor(white: 0.90, alpha: 1)
+                    ? .systemFont(ofSize: 42, weight: .bold)
+                    : .systemFont(ofSize: 30, weight: .regular)
+                let color: UIColor = index == 0 ? .white : UIColor(white: 0.92, alpha: 1)
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: font,
                     .foregroundColor: color
                 ]
-                let rect = CGRect(x: 48, y: y, width: size.width - 96, height: 96)
-                NSString(string: line).draw(in: rect, withAttributes: attrs)
-                y += index == 0 ? 84 : 74
-            }
-        }
-    }
-
-    private func loadCGImage(for asset: PHAsset) async -> CGImage? {
-        await withCheckedContinuation { continuation in
-            let options = PHImageRequestOptions()
-            options.deliveryMode = .highQualityFormat
-            options.resizeMode = .fast
-            options.isNetworkAccessAllowed = true
-            options.isSynchronous = false
-            let targetSize = CGSize(width: 1400, height: 1400)
-            var resumed = false
-            PHImageManager.default().requestImage(
-                for: asset,
-                targetSize: targetSize,
-                contentMode: .aspectFit,
-                options: options
-            ) { image, info in
-                let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                if isDegraded { return }
-                guard !resumed else { return }
-                resumed = true
-                continuation.resume(returning: image?.cgImage)
+                let maxRect = CGRect(x: 64, y: y, width: size.width - 128, height: 140)
+                let measured = NSString(string: line).boundingRect(
+                    with: CGSize(width: maxRect.width, height: 220),
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: attrs,
+                    context: nil
+                )
+                NSString(string: line).draw(
+                    in: CGRect(x: maxRect.minX, y: y, width: maxRect.width, height: ceil(measured.height) + 8),
+                    withAttributes: attrs
+                )
+                y += ceil(measured.height) + (index == 0 ? 34 : 26)
             }
         }
     }
 
     public func recognizeText(in cgImage: CGImage) async -> String {
-        await withCheckedContinuation { continuation in
-            let request = VNRecognizeTextRequest { request, _ in
-                let observations = (request.results as? [VNRecognizedTextObservation]) ?? []
-                let lines = observations.compactMap { $0.topCandidates(1).first?.string }
-                continuation.resume(returning: lines.joined(separator: "\n"))
+        await Task.detached(priority: .userInitiated) {
+            await withCheckedContinuation { continuation in
+                let request = VNRecognizeTextRequest { request, _ in
+                    let observations = (request.results as? [VNRecognizedTextObservation]) ?? []
+                    let lines = observations.compactMap { $0.topCandidates(1).first?.string }
+                    continuation.resume(returning: lines.joined(separator: "\n"))
+                }
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = true
+                let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+                do {
+                    try handler.perform([request])
+                } catch {
+                    continuation.resume(returning: "")
+                }
             }
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
-            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-            do {
-                try handler.perform([request])
-            } catch {
-                continuation.resume(returning: "")
-            }
-        }
+        }.value
     }
 }
