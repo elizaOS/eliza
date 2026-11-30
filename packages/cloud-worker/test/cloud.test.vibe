@@ -284,7 +284,7 @@ describe("WP0 Foundation", () => {
     try check(() => assert.equal(standaloneWindow.kind, "admitted"))
     try cloud.inside(relaySession.dispatchWindow(standaloneTicket.sessionId, 1))
     try cloud.inside(relaySession.retire(standaloneTicket.sessionId))
-    try cloud.inside(relaySession.settleWindow(standaloneTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 12, sttFinal: true, ttsFinal: true, dispatched: true }))
+    try cloud.inside(relaySession.settleWindow(standaloneTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 12, sttFinal: true, ttsFinal: true, dispatched: true, started: { stt: true, tts: true } }))
     try warm(sponsored)
     try warm(ordinary)
     try tryPromise(() => Promise.all(work.splice(0)))
@@ -322,7 +322,7 @@ describe("WP0 Foundation", () => {
     try tryPromise(() => afterRevocation.text())
     try check(() => assert.equal(afterRevocation.status, 402))
     try cloud.inside(sponsorRelay.retire(sponsorTicket.sessionId))
-    try cloud.inside(sponsorRelay.settleWindow(sponsorTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 0, sttFinal: true, ttsFinal: false, dispatched: true }))
+    try cloud.inside(sponsorRelay.settleWindow(sponsorTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 0, sttFinal: true, ttsFinal: false, dispatched: true, started: { stt: true, tts: true } }))
     const interrupted = try signedCaller(cloud, "speech-cache-unprepared")
     const now = try Clock.currentTimeMillis
     try cloud.inside(addCredits({ organizationId: interrupted.organizationId, amount: 1000, requestKey: "unprepared-funding" }))
