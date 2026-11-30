@@ -1991,6 +1991,32 @@ it.effect('detectPii and SecretSwapSession keep a URL scheme and a prose ellipsi
   })
 })
 
+// spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
+it.effect('detectPii and SecretSwapSession keep case-insensitive multiline MAPSCARD and signed or degree-suffixed coordinates out of phone matches (spec/core/secretSession.md, "A map coordinate never becomes a contact reference")', effect () => {
+  const phonesIn = (text: string) => detectPii(text).filter((m) => m.kind === "phone").map((m) => m.value)
+  const lowercaseCard = '[mapscard]\n{"kind":"place","place":{"x":139.6917064}}\n[/mapscard]'
+  const multilineCard = '[MAPSCARD]\n{\n  "kind": "place",\n  "place": { "x": 139.6917064 }\n}\n[/MAPSCARD]'
+  const signedCoord = "Drop pin at +139.6917064 for pickup"
+  const degreeCoord = "Landmark stands at 139.6917064° E near the station"
+  const realPhone = "Call +1 415 555 0199 or 415.555.0199"
+  const session = new SecretSwapSession()
+  assert.deepStrictEqual({
+    lowercaseCard: phonesIn(lowercaseCard),
+    multilineCard: phonesIn(multilineCard),
+    signedCoord: phonesIn(signedCoord),
+    degreeCoord: phonesIn(degreeCoord),
+    swappedCard: try Effect.try(() => session.substituteText(multilineCard)),
+    realPhone: phonesIn(realPhone),
+  }, {
+    lowercaseCard: [],
+    multilineCard: [],
+    signedCoord: [],
+    degreeCoord: [],
+    swappedCard: multilineCard,
+    realPhone: ["+1 415 555 0199", "415.555.0199"],
+  })
+})
+
 // spec/core/models.md, "Story: Get a whole answer from a busy provider"; spec/core/models.md, "A model call takes no output cap from settings"; spec/core/models.md, "An extractor pass refused with a temporary rate limit waits it out, at most five seconds, and is sent once more"
 it.live("Get a whole answer from a busy provider: no setting caps output, an older character loads without its cap, and each extractor pass waits out a rate limit once (spec/core/models.md, \"Story: Get a whole answer from a busy provider\")", () => scoped(effect {
   const limited = () => Object.assign(new Error("Too many requests"), { status: 429, retryAfterMs: 200 })
