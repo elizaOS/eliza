@@ -53,7 +53,7 @@ effect function readObservedFunds(tx: Tx, signed: { readonly userId: string; rea
   const funds = try readFunds(tx, signed.organizationId, false)
   const [daily] = try tx.query("SELECT used_ms FROM speech_usage_days WHERE user_id=$1 AND usage_day=$2", [signed.userId, utcDayStart(now)])
   return { allowanceAvailable: meteredAllowance(laneOf(policy), period, now), creditAvailable: creditAvailable(funds),
-    expiresAt: inferenceFundingEnd(credentialEnd, policy.ends, period, now), speechUsedToday: toInt(daily?.used_ms) }
+    expiresAt: inferenceFundingEnd(credentialEnd, policy.ends, period, now), speechUsedToday: daily === undefined ? 0 : toInt(daily.used_ms) }
 }
 
 export effect function loadInferenceGrantFor(credential: InferenceCredential, readOnly = false) {
