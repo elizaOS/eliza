@@ -94,8 +94,14 @@ if window.complimentaryCompute ~= true and total > window.limit then return 'all
 local receipts = {cjson.decode(ARGV[2]), cjson.decode(ARGV[3])}
 local result = allocate(KEYS[6], ARGV[4], receipts)
 if result ~= 'fresh' then return result end
-save(KEYS[7], receipts[1], 'reserved')
-save(KEYS[8], receipts[2], 'reserved')
+local state = 'reserved'
+if window.opening == 'first' then
+  state = 'dispatched'
+  receipts[1].dispatchedAt = window.now
+  receipts[2].dispatchedAt = window.now
+end
+save(KEYS[7], receipts[1], state)
+save(KEYS[8], receipts[2], state)
 redis.call('ZADD', KEYS[5], ARGV[5], ARGV[6], ARGV[5], ARGV[7])
 local sequence = redis.call('HINCRBY', KEYS[2], 'sequence', 1)
 redis.call('HSET', KEYS[2], 'used', total)
@@ -516,27 +522,30 @@ export effect function cachedDispatch(access: CachedInference, key: HoldKey, quo
   throw refused("ServiceUnavailable", "NoReason", now + 1000)
 }
 
+export type SpeechWindowOpening = "first" | "renewal"
+
 interface SpeechWindowFunding {
   readonly socket: string
   readonly daily: { readonly key: string; readonly pending: string; readonly due: string }
   readonly terms: {
     readonly number: number; readonly now: number; readonly expiresAt: number; readonly retainUntil: number
-    readonly day: number; readonly dayOwnerId: string; readonly duration: number; readonly limit: number
+    readonly day: number; readonly dayOwnerId: string; readonly duration: number; readonly limit: number; readonly opening: SpeechWindowOpening
   }
   readonly transcribe: { readonly key: HoldKey; readonly quote: number }
   readonly synthesize: { readonly key: HoldKey; readonly quote: number }
 }
 
 type SpeechHolds = { readonly transcribe: string; readonly synthesize: string }
-type SpeechFunding = { readonly kind: "reserved"; readonly holds: SpeechHolds } | { readonly kind: "short"; readonly shortfall: "AllowanceShort" | "CreditsShort" }
+type SpeechFunding = { readonly kind: "funded"; readonly holds: SpeechHolds } | { readonly kind: "short"; readonly shortfall: "AllowanceShort" | "CreditsShort" }
 
-export effect function reserveCachedSpeechWindow({ cache, grant }: CachedInference, { socket, daily, terms, transcribe, synthesize }: SpeechWindowFunding): SpeechFunding!Refused {
+export effect function fundCachedSpeechWindow({ cache, grant }: CachedInference, { socket, daily, terms, transcribe, synthesize }: SpeechWindowFunding): SpeechFunding!Refused {
   const stt = try prepareReceipt(grant, transcribe.key, transcribe.quote, terms.now, { retain: true })
   const tts = try prepareReceipt(grant, synthesize.key, synthesize.quote, terms.now, { retain: true })
+  const due = terms.now + (terms.opening === "first" ? dispatchedTimeout : reservedTimeout)
   const result = try command(cache, ["EVAL", openSpeechWindow, 9, socket, daily.key, daily.pending, daily.due, queueKey(cache),
     fundingKey(cache, grant.caller.organizationId), receiptKey(cache, stt.key), receiptKey(cache, tts.key), inferenceDrainKey(cache), JSON.stringify({ ...terms, complimentaryCompute: grant.complimentaryCompute }),
-    stt.encoded, tts.encoded, grant.fundingLeaseId ?? "", terms.now + reservedTimeout, stt.key, tts.key])
-  if (result === "fresh") return { kind: "reserved", holds: { transcribe: stt.key, synthesize: tts.key } }
+    stt.encoded, tts.encoded, grant.fundingLeaseId ?? "", due, stt.key, tts.key])
+  if (result === "fresh") return { kind: "funded", holds: { transcribe: stt.key, synthesize: tts.key } }
   if (result === "allowance-short") return { kind: "short", shortfall: "AllowanceShort" }
   if (result === "funding-short") return { kind: "short", shortfall: "CreditsShort" }
   if (result === "session-closed") throw refused("SessionClosed")

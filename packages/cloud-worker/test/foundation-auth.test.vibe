@@ -22,7 +22,7 @@ import { addCredits } from "../src/billing/funds.vibe"
 import { operate } from "../src/operator/admin.vibe"
 import { landAccount } from "../src/identity/accounts.vibe"
 import { redeemResultFromResponse, snapshotFromResponse } from "@elizaos/cloud"
-import { admitWindow, openSocket, retire, settleWindow, sessionSpeechRoutes } from "../src/services/speech-session.vibe"
+import { admitWindow, openSocket, reapSessions, retire, settleWindow, sessionSpeechRoutes } from "../src/services/speech-session.vibe"
 import { manualClock } from "./support/clock.ts"
 import { migrate, Store, storeLayer } from "../src/store/store.vibe"
 import { startFakeServer, type FakeServer, type FakeHandler, type FakeAnswer } from "./support/fakes.ts"
@@ -1126,24 +1126,45 @@ describe("Speech session funding (spec/cloud/services/speechRelay.md, \"Story: S
       const cloud = try testHttp(sessionSpeechRoutes)
       const owners = ["speech-rich", "speech-poor"]
       const tokens = [sessionToken("r"), sessionToken("p")]
+      const live = { live: true, epoch: 0, authAt: now, accessExpiresAt: now + 30 * minuteMs, refreshExpiresAt: now + 30 * 24 * 60 * minuteMs, stepUpAt: now, mfaAt: now }
       for (const [index, owner] of owners.entries()) {
         try account(cloud, owner, "active", { sessions: 0, devices: 0 }, now)
-        try session(cloud, owner, tokens[index] ?? "", { live: true, epoch: 0, authAt: now, accessExpiresAt: now + 30 * minuteMs, refreshExpiresAt: now + 30 * 24 * 60 * minuteMs, stepUpAt: now, mfaAt: now }, now)
+        try session(cloud, owner, tokens[index] ?? "", live, now)
         try cloud.inside(addCredits({ organizationId: `org-${owner}`, amount: index === 0 ? 10_000_000 : 10_000, requestKey: `speech-credit-${owner}` }))
       }
-      const Consent = Schema.Struct({ consentNonce: Schema.String, expiresAt: Schema.String })
       const Minted = Schema.Struct({ sessionId: Schema.String, token: Schema.String, expiresAt: Schema.String })
+      const sessionPath = "/api/v1/voice/speech/session"
+      const refused = try Effect.forEach([{}, { consent: false }, { consent: "true" }, { consent: 1 }, { consent: null }],
+        (json) => cloud.call(sessionPath, tokens[0] ?? "", { json }))
+      try check(() => assert.deepStrictEqual(refused.map(outcome), [
+        "403 speech_consent_required", "403 speech_consent_required", "400 invalid_request", "400 invalid_request", "400 invalid_request"
+      ]))
+      const ownerToken = tokens[0] ?? ""
+      const otherCredential = sessionToken("s")
+      try session(cloud, owners[0] ?? "", otherCredential, live, now)
+      const Consent = Schema.Struct({ consentNonce: Schema.String, expiresAt: Schema.String })
+      const consentPath = "/api/v1/voice/speech/consent"
+      const consent = try cloud.call(consentPath, ownerToken, { json: {} })
+      const legacy = try Schema.decodeUnknownEffect(Consent)(consent.body)
+      const fromNonce = { json: { consentNonce: legacy.consentNonce } }
+      const foreignOwner = try cloud.call(sessionPath, tokens[1] ?? "", fromNonce)
+      const foreignCredential = try cloud.call(sessionPath, otherCredential, fromNonce)
+      const mixed = try cloud.call(sessionPath, ownerToken, { json: { consent: false, consentNonce: legacy.consentNonce } })
+      const raced = try Effect.all([cloud.call(sessionPath, ownerToken, fromNonce), cloud.call(sessionPath, ownerToken, fromNonce)], { concurrency: "unbounded" })
+      const legacyRows = try sql(cloud, "SELECT key FROM speech_sessions WHERE consent_nonce = $1", [legacy.consentNonce])
+      try check(() => assert.deepStrictEqual([
+        consent.status, Date.parse(legacy.expiresAt), outcome(foreignOwner), outcome(foreignCredential),
+        outcome(mixed), raced.map((answer) => answer.status === 200 ? "200" : outcome(answer)).sort(), legacyRows.length
+      ], [200, now + 5 * minuteMs, "403 speech_consent_required", "403 speech_consent_required",
+        "400 invalid_request", ["200", "403 speech_consent_required"], 1]))
+      const first = try Schema.decodeUnknownEffect(Minted)(raced.find((answer) => answer.status === 200)?.body)
       const mint = (token: string) => effect {
-        const consentAnswer = try cloud.call("/api/v1/voice/speech/consent", token, { json: {} })
-        const consent = try Schema.decodeUnknownEffect(Consent)(consentAnswer.body)
-        const answer = try cloud.call("/api/v1/voice/speech/session", token, { json: { consentNonce: consent.consentNonce } })
+        const answer = try cloud.call(sessionPath, token, { json: { consent: true } })
         const minted = try Schema.decodeUnknownEffect(Minted)(answer.body)
-        const replay = try cloud.call("/api/v1/voice/speech/session", token, { json: { consentNonce: consent.consentNonce } })
-        try check(() => assert.deepStrictEqual([consentAnswer.status, Date.parse(consent.expiresAt), answer.status, Date.parse(minted.expiresAt), replay.status], [200, now + 5 * minuteMs, 200, now + minuteMs, 403]))
+        try check(() => assert.deepStrictEqual([answer.status, Date.parse(minted.expiresAt)], [200, now + minuteMs]))
         return minted
       }
-      const first = try mint(tokens[0] ?? "")
-      const second = try mint(tokens[0] ?? "")
+      const second = try mint(ownerToken)
       const poor = try mint(tokens[1] ?? "")
       for (const sessionId of [first.sessionId, second.sessionId, poor.sessionId]) try cloud.inside(openSocket(sessionId))
       const duplicate = try Effect.all([cloud.inside(admitWindow(first.sessionId, 1)), cloud.inside(admitWindow(first.sessionId, 1))], { concurrency: "unbounded" })
@@ -1168,6 +1189,18 @@ describe("Speech session funding (spec/cloud/services/speechRelay.md, \"Story: S
       const closed = try sql(cloud, "SELECT phase, (state->>'admittedWindows')::int AS admitted, jsonb_array_length(state->'settledWindows') AS settled FROM speech_sessions WHERE key = $1", [first.sessionId])
       const released = try sql(cloud, "SELECT phase FROM holds WHERE organization_id = $1", ["org-speech-rich"])
       try check(() => assert.deepStrictEqual({ reopening, closed: closed.map((row) => [row.phase, Number(row.admitted) === Number(row.settled)]), released: released.every((row) => row.phase === "released") }, { reopening: "SessionClosed", closed: [["closed", true]], released: true }))
+      const later = try cloud.call(consentPath, ownerToken, { json: {} })
+      const last = try Schema.decodeUnknownEffect(Consent)(later.body)
+      const lastNonce = { json: { consentNonce: last.consentNonce } }
+      const cappedMint = try cloud.call(sessionPath, ownerToken, lastNonce)
+      const stillUnspent = try sql(cloud, "SELECT consumed_at FROM speech_consents WHERE nonce = $1", [last.consentNonce])
+      try sync(() => clock.set(Date.parse(last.expiresAt) + 1))
+      const expired = try cloud.call(sessionPath, ownerToken, lastNonce)
+      try cloud.inside(reapSessions())
+      const removed = try sql(cloud, "SELECT nonce FROM speech_consents WHERE nonce = $1", [last.consentNonce])
+      try check(() => assert.deepStrictEqual([cappedMint.status, stillUnspent, outcome(expired), removed], [
+        402, [{ consumed_at: null }], "403 speech_consent_required", []
+      ]))
     }
   }))
 })

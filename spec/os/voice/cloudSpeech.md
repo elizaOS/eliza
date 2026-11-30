@@ -1,7 +1,7 @@
 # Cloud speech
 
 The device client of cloud speech: one relay session for live talk, and
-batch requests that transcribe or synthesize. Consent nonces, minting,
+batch requests that transcribe or synthesize. Consent, minting,
 windows, budgets and the wire are the cloud's
 (`spec/cloud/services/speechRelay.md`). HTTP, the socket, PCM, tokens and
 clocks stay in the Java shell (`voice-io`), which reports what it observed.
@@ -85,25 +85,26 @@ pure def sometimesKeyChangeEndedSession(s: CloudSpeech): bool = s.bound >= 1 and
 
 ### Only a mint answer naming the deployment's own relay opens the socket, and a refused key is reported once and never retried
 
-Consent and mint answer here as one; a wrong shape or a `wsUrl` off the
-deployment origin is `Misdirected`. A `401` with a credential reason goes
+Consent and mint are one session request, `{"consent": true}`, and answer
+here as one; a wrong shape or a `wsUrl` off the deployment origin is
+`Misdirected`. A `401` with a credential reason goes
 to `C::rejected`; every refusal ends its request and passes on its retry
-or reset time (a `429` or `402` limit). The consent request comes before any
-paid admission and writes nothing before the cloud's rate limiter, so the
-shell sends it once more, and only once: after its connection was dropped
+or reset time (a `429` or `402` limit). The session request comes before any
+paid admission, and a session it minted but the shell never opened holds no
+funding and retires at its one-minute deadline, so the shell sends it once
+more, and only once: after its connection was dropped
 (reset by the peer, or a pooled connection that ended before its answer,
 OkHttp's "unexpected end of stream"), or after a `503` whose `Retry-After`
 is at most 2 s, once that wait is over, when the wait and one more request
 of 2 s still end before the startup deadline. A `503` without `Retry-After`
-or a second refusal ends the request as before; a mint request is never
-sent again. Before a session, the renderer may ask the shell to open its
+or a second refusal ends the request as before. Before a session, the renderer may ask the shell to open its
 connection to the deployment's own origin with `GET /api/health`, which
-carries no key and asks no consent, so that the consent request, the mint
-and the socket reuse it: at most once a minute for each origin, never while
+carries no key and asks no consent, so that the session request and the
+socket reuse it: at most once a minute for each origin, never while
 voice is closed, in the background, in a session or on a sensitive
 surface, bounded by 5 s and silent when it fails. The shell's content-free
-startup timings mark each consent and mint request's start, headers, body
-or failure, and a consent sent again. A session's marks up to and including
+startup timings mark the session request's start, headers, body or
+failure, and a session request sent again. A session's marks up to and including
 `ready` are kept apart from its later per-utterance marks, and the first
 session's start is kept apart from later sessions' starts, each with its own
 bound, so neither a long session's utterances nor later warm starts evict how

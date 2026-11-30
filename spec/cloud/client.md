@@ -192,7 +192,6 @@ pure val serviceRoutes: List[DeviceRoute] = List(
   keyed(Post, api(List("chat", "completions")), Set(idempotencyKey)),
   route(Post, api(List("voice", "tts")), KeyOrSession),
   route(Post, api(List("voice", "stt")), KeyOrSession),
-  route(Post, api(List("voice", "speech", "consent")), KeyOrSession),
   route(Post, api(List("voice", "speech", "session")), KeyOrSession),
   route(Get, api(List("voice", "speech", "ws")), Public),
   route(Post, apiWith(List("voice", "speech", "session"), List(Param({ name: "sessionId" }), Literal({ text: "revoke" }))), KeyOrSession),
