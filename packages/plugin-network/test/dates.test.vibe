@@ -65,19 +65,23 @@ it.effect(`Impossible ISO dates and out-of-range clock bounds are refused instea
     isoEpochDay("2026-02-29"),
     isoEpochDay("2026-04-31"),
     isoEpochDay("2026-02-30T10:00:00Z"),
-    isoEpochDay("2026-03-10T24:00:00Z"),
+    isoEpochDay("2026-03-10T24:00:01Z"),
     isoEpochDay("2026-03-10T10:60:00Z"),
     isoEpochDay("2026-03-10T10:00:00+25:00"),
     isoEpochDay("2028-02-29"),
     isoEpochDay("2028-02-29T09:00:00.5-05:00"),
     isoEpochDay("2026-03-10T23:59:59.999Z"),
     isoEpochDay("0099-12-31"),
+    isoEpochDay("2026-03-10T24:00:00.000Z"),
+    isoEpochDay("2026-03-10T23:00:00-0500"),
   ], [
     -2, -2, -2, -2, -2, -2, -2,
     Math.floor(Date.parse("2028-02-29T00:00:00Z") / 86_400_000),
     Math.floor(Date.parse("2028-02-29T09:00:00.5-05:00") / 86_400_000),
     Math.floor(Date.parse("2026-03-10T23:59:59.999Z") / 86_400_000),
     Math.floor(Date.parse("0099-12-31T00:00:00Z") / 86_400_000),
+    on("2026-03-11"),
+    on("2026-03-11"),
   ])
   const feb10 = on("2026-02-10")
   const text = "I'm away until 2026-02-30"

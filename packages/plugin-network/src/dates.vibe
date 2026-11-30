@@ -11,28 +11,14 @@ type Reading =
   | { readonly kind: "weekday"; readonly weekday: number; readonly nextWeek: boolean }
   | { readonly kind: "dayOfMonth"; readonly dayOfMonth: number }
 
-const isoDateOrInstant = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|([+-])(\d{2}):(\d{2}))?)?$/u
-
-function realCalendarDay(year: number, month: number, day: number): boolean {
-  if (month < 1 || month > 12 || day < 1 || day > 31) return false
-  const date = new Date(0)
-  date.setUTCFullYear(year, month - 1, day)
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-}
+const isoDateOrInstant = /^(\d{4}-\d{2}-\d{2})(?:T.*)?$/u
 
 export function isoEpochDay(value: string | undefined): number {
   if (value === undefined || value === "") return absentDay
-  const match = isoDateOrInstant.exec(value)
-  if (match === null) return -2
-  if (!realCalendarDay(Number(match[1]), Number(match[2]), Number(match[3]))) return -2
-  if (match[4] !== undefined) {
-    const hour = Number(match[4])
-    const minute = Number(match[5])
-    const second = match[6] === undefined ? 0 : Number(match[6])
-    const offsetHour = match[8] === undefined ? 0 : Number(match[8])
-    const offsetMinute = match[9] === undefined ? 0 : Number(match[9])
-    if (hour > 23 || minute > 59 || second > 59 || offsetHour > 23 || offsetMinute > 59) return -2
-  }
+  const writtenDay = isoDateOrInstant.exec(value)?.[1]
+  if (writtenDay === undefined) return -2
+  const midnight = Date.parse(`${writtenDay}T00:00Z`)
+  if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== writtenDay) return -2
   const parsed = Date.parse(value)
   return Number.isFinite(parsed) ? Math.floor(parsed / dayMs) : -2
 }
