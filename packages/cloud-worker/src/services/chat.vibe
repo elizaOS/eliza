@@ -6,10 +6,11 @@ import { signed } from "../http/request-auth.vibe"
 import { json, type CloudContext, type Route, type RouteContext } from "../http/routes.vibe"
 import { Deployment } from "@elizaos/cloud"
 import { complete, stream, type LlmFailure } from "../providers/llm.vibe"
-import { keepStanding, markDispatched, reserve, settle, type Settlement } from "../shared/metering.vibe"
+import type { Settlement } from "../shared/metering.vibe"
+import { dispatchInference } from "./inference-metering.vibe"
 import { Store } from "../store/connection.vibe"
 import { chatBody, chatIngressPerMinute, hasImage, quote, type ChatRequest } from "./chat-request.vibe"
-import { billedFromUsage, callCostFor, chooseFor, type Model } from "./models.vibe"
+import { billedFromUsage, callCostFor, chooseFor, choosePricedModel, type Model } from "./models.vibe"
 import { completionSettlement, faultBody, meteredChatStream, ProviderFaulted, providerRefusal } from "./chat-stream.vibe"
 
 const requestIdPattern = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
@@ -19,7 +20,6 @@ function providerBody({ max_tokens: _maxTokens, max_completion_tokens, ...body }
   if (max === undefined) return { ...body, model }
   return { ...body, model, ...(max_completion_tokens === undefined ? { max_tokens: max } : { max_completion_tokens: max }) }
 }
-
 
 function failureSettlement(failure: LlmFailure): Settlement {
   return failure._tag === "ProviderRefused" && endOfFailure(failure.status, false).tag === "ProviderRejected"
@@ -32,12 +32,6 @@ effect function priceUsage(model: Model, usage: unknown): (number | undefined)!!
   return billed.tag === "Reported" ? try callCostFor(model, billed.counts) : undefined
 }
 
-effect function settleAfterClose(holdKey: string, settlement: Settlement): void!!Store {
-  settle(holdKey, settlement) catch effect (failure) => {
-    try annotateLogs(logError("a chat hold could not settle when the connection closed"), { holdKey, failure: failure._tag })
-  }
-}
-
 effect function chat(context: RouteContext): HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!CloudContext {
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
@@ -46,44 +40,39 @@ effect function chat(context: RouteContext): HttpServerResponse.HttpServerRespon
   const settings = (try Deployment).settings.inference
   if (settings === undefined) throw refused("CapabilityUnavailable")
   const body = try chatBody(context)
-  const store = try Store
-  const { model, provider } = try store.transaction((tx) => chooseFor(tx, settings, body.model, hasImage(body)))
+  const { model, provider } = context.inference === undefined
+    ? try (try Store).transaction((tx) => chooseFor(tx, settings, body.model, hasImage(body)))
+    : try choosePricedModel(settings, context.inference.grant.prices, body.model, hasImage(body))
   const priced = try quote(body, model)
   const wire = wireOutputCap(priced.capped, provider.kind === "workers-ai", priced.outputCap)
   const payload = providerBody(body, model.upstreamModel, wire.tag === "AskFor" ? wire.tokens : undefined)
-  const ticket = try reserve(caller, { service: "MeteredInference", caller: caller.organizationId, requestId: id ?? context.requestId, part: { tag: "WholeRequest" } }, priced.micros)
-  if (ticket.replayed) throw refused("AlreadyDispatched")
-
-  let dispatched = false
+  const ticket = try dispatchInference(context, caller, { service: "MeteredInference", caller: caller.organizationId, requestId: id ?? context.requestId, part: { tag: "WholeRequest" } }, priced.micros, "chat")
   const work = effect {
-    try keepStanding(context.request.headers.authorization, caller, "MeteredInference", ticket)
-    try Effect.uninterruptible(effect {
-      try markDispatched(ticket.key)
-      dispatched = true
-    })
     if (body.stream === true) {
       const upstream = stream(provider, payload) catch effect (failure) => {
-        try settle(ticket.key, failureSettlement(failure))
+        try ticket.finish(failureSettlement(failure))
         throw providerRefusal(failure, try Clock.currentTimeMillis)
       }
       const bodyStream = meteredChatStream({
         upstream, publicModelId: model.id, quoted: priced.counts, holdKey: ticket.key,
         price: (counts) => callCostFor(model, counts),
-        finishHold: (settlement) => Effect.asVoid(Effect.provideService(settle(ticket.key, settlement), Store, store)),
+        finishHold: ticket.finish,
         includeUsage: body.stream_options?.include_usage === true
       })
       return HttpServerResponse.stream(bodyStream, { contentType: "text/event-stream", headers })
     }
     const answer = complete(provider, payload) catch effect (failure) => {
-      try settle(ticket.key, failureSettlement(failure))
+      try ticket.finish(failureSettlement(failure))
       throw providerRefusal(failure, try Clock.currentTimeMillis)
     }
-    try settle(ticket.key, completionSettlement(try priceUsage(model, answer.usage)))
+    try ticket.finish(completionSettlement(try priceUsage(model, answer.usage)))
     return json({ ...answer.json, model: model.id }, { headers })
   }
   return try Effect.onInterrupt(work, () => effect {
-    const actual = dispatched ? try callCostFor(model, hangUpCounts(priced.counts, 0, 0)) : undefined
-    try settleAfterClose(ticket.key, actual === undefined ? { kind: "release" } : { kind: "known", actual })
+    const actual = try callCostFor(model, hangUpCounts(priced.counts, 0, 0))
+    ticket.finish({ kind: "known", actual }) catch effect (failure) => {
+      try annotateLogs(logError("a chat hold could not settle when the connection closed"), { holdKey: ticket.key, failure: failure._tag })
+    }
   })
 }
 

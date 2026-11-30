@@ -350,6 +350,7 @@ effect function ack(context: RouteContext) {
   const body = try jsonBody(context, AckBody)
   const store = try Store
   const acknowledged = try store.transaction((tx: Tx) => acknowledgeGrant(tx, body))
+  context.credentialIssued?.(body.secret)
   return json(acknowledged.answer)
 }
 

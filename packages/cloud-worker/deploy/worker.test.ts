@@ -1,42 +1,91 @@
 // spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
-import fs from "node:fs"
+import { once } from "node:events"
 import path from "node:path"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import * as Test from "@alchemy.run/test/Vitest"
 import * as Alchemy from "alchemy"
+import { SecureRandom } from "effect/crypto"
 import * as Effect from "effect/Effect"
 import { afterAll as vitestAfterAll, beforeAll as vitestBeforeAll, expect } from "vitest"
 import { hashAssetDirectory, resolveStage, verifyDeploymentEndpoints } from "vibestack/alchemy"
-import { serveDatabase } from "../test/support/database.ts"
+import { addCredits } from "../dist/src/billing/funds.js"
+import { signInWithProof } from "../dist/src/identity-store.js"
+import { storeLayer } from "../dist/src/store/store.js"
+import { cachedCloudWorker } from "../dist/src/worker.js"
+import { serveInferenceCache } from "../test/support/database.ts"
+import { speechFake } from "../test/support/fake-speech.ts"
+import { startFakeServer } from "../test/support/fakes.ts"
+import { openBackupDatabase } from "../test/support/password-backup.ts"
 import { testDatabaseIdentity } from "../test/support/profile.ts"
+import { openRelay } from "../test/support/relay-socket.ts"
 import { workerBindings } from "../test/support/worker.ts"
 
 const packageDir = path.resolve(import.meta.dirname, "..")
 const pagesDir = path.join(packageDir, "dist/pages")
 const entryMain = path.join(packageDir, "dist/worker/entry.mjs")
-const migrationsDir = path.join(packageDir, "src/store/migrations")
 const stage = resolveStage({ mode: "test", cwd: packageDir }).stage
 
-let databaseUrl = ""
-let closeDatabase: (() => Promise<void>) | undefined
+const resources = new AsyncDisposableStack()
+const profile = { api: "https://api.staging.example.com", web: "https://www.staging.example.com", digest: testDatabaseIdentity }
+let databaseUrl: string
+let speech: Awaited<ReturnType<typeof prepareCachedSpeech>>
+
+async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBackupDatabase>>) {
+  const cache = await serveInferenceCache()
+  resources.defer(cache.close)
+  const network = await startFakeServer()
+  resources.defer(network.close)
+  const voice = speechFake()
+  const dispatched: number[] = []
+  async function redis(...args: string[]): Promise<unknown> {
+    const answer = await fetch(cache.url, { method: "POST", headers: { authorization: `Bearer ${cache.token}` },
+      body: JSON.stringify(args), signal: AbortSignal.timeout(2500) })
+    if (!answer.ok) throw new Error("Redis inspection failed")
+    const result: { readonly result: unknown } = await answer.json()
+    return result.result
+  }
+  voice.install({ ...network, upgrade(prefix, handler) {
+    network.upgrade(prefix, (request, socket, head) => {
+      void (async () => {
+        const keys = await redis("KEYS", "*usage:call:*")
+        if (!Array.isArray(keys) || !keys.every((key): key is string => typeof key === "string")) throw new Error("Redis returned invalid receipt keys")
+        const states = await Promise.all(keys.map((key) => redis("HGET", key, "state")))
+        dispatched.push(states.filter((state) => state === "dispatched").length)
+        handler(request, socket, head)
+      })().catch(() => socket.destroy())
+    })
+  } })
+  const { account, access } = await Effect.runPromise(Effect.provide(signInWithProof(database.db, {
+    provider: "email", subject: "workerd-speech@example.test", email: "workerd-speech@example.test",
+  }), SecureRandom.layerWebCrypto))
+  const organizationId: unknown = (await database.db.query("SELECT organization_id FROM accounts WHERE key=$1", [account.id])).rows[0]?.organization_id
+  if (typeof organizationId !== "string") throw new Error("Fixture account has no organization")
+  await database.db.query("INSERT INTO model_prices (model_id,input_per_1k,cached_input_per_1k,output_per_1k,updated_at) VALUES ('test-chat',1,1,2,1)")
+  await Effect.runPromise(Effect.provide(addCredits({ organizationId, amount: 2_000_000, requestKey: "workerd-cached-speech" }),
+    storeLayer({ kind: "pg", url: database.databaseUrl })))
+  const bindings = { ...workerBindings({ ...profile, fakeUrl: network.url }), DATABASE_URL: database.databaseUrl,
+    INFERENCE_CACHE_URL: cache.url, INFERENCE_CACHE_TOKEN: cache.token }
+  const headers = { authorization: `Bearer ${access}`, "content-type": "application/json", "cf-connecting-ip": "127.0.0.7" }
+  const delayed = new Set<Promise<unknown>>()
+  const warm = cachedCloudWorker()
+  const warming = await warm.fetch(new Request(`${profile.api}/api/v1/models`, { headers }), bindings, {
+    waitUntil(work) { delayed.add(work) },
+  })
+  expect(warming.status).toBe(503)
+  await warming.text()
+  await Promise.all(delayed)
+  return { bindings: { ...bindings, DATABASE_URL: "postgres://unavailable@127.0.0.1:1/unavailable" }, headers, dispatched, voice }
+}
 
 vitestBeforeAll(async () => {
-  const served = await serveDatabase(async (db) => {
-    await db.exec("CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at bigint NOT NULL)")
-    const names = fs.readdirSync(migrationsDir).filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/.test(name)).sort()
-    for (const name of names) {
-      await db.exec(fs.readFileSync(path.join(migrationsDir, name), "utf8"))
-      await db.query("INSERT INTO schema_migrations (name, applied_at) VALUES ($1, $2)", [name, 1])
-    }
-    await db.query("INSERT INTO cloud_identity (digest, environment, created_at) VALUES ($1, $2, $3)", [testDatabaseIdentity, "staging", 1])
-  })
-  databaseUrl = served.url
-  closeDatabase = served.close
+  const database = await openBackupDatabase()
+  resources.defer(database.close)
+  databaseUrl = database.databaseUrl
+  await database.db.query("INSERT INTO cloud_identity (digest, environment, created_at) VALUES ($1, $2, $3)", [testDatabaseIdentity, "staging", 1])
+  speech = await prepareCachedSpeech(database)
 }, 60_000)
 
-vitestAfterAll(async () => {
-  await closeDatabase?.()
-})
+vitestAfterAll(async () => { await resources.disposeAsync() })
 
 const CloudWorkerWorkerdStack = Alchemy.Stack(
   "ElizaCloudWorkerWorkerdTest",
@@ -46,11 +95,7 @@ const CloudWorkerWorkerdStack = Alchemy.Stack(
   },
   Effect.gen(function* () {
     const assets = hashAssetDirectory(pagesDir)
-    const bindings = workerBindings({
-      api: "https://api.staging.example.com",
-      web: "https://www.staging.example.com",
-      digest: testDatabaseIdentity,
-    })
+    const bindings = workerBindings(profile)
     const worker = yield* Cloudflare.Worker("ElizaCloudApi", {
       main: entryMain,
       bundle: false,
@@ -69,7 +114,14 @@ const CloudWorkerWorkerdStack = Alchemy.Stack(
         DATABASE_URL: databaseUrl,
       },
     })
-    return { url: worker.url, assetHash: assets.hash }
+    const cached = yield* Cloudflare.Worker("ElizaCachedCloudApi", {
+      main: entryMain,
+      bundle: false,
+      compatibility: { date: "2026-10-15", flags: ["nodejs_compat"] },
+      workersDev: true,
+      env: speech.bindings,
+    })
+    return { url: worker.url, assetHash: assets.hash, cachedUrl: cached.url }
   }),
 )
 
@@ -145,5 +197,39 @@ test(
     )
     expect(receipt.ok).toBe(true)
     expect(receipt.probes).toHaveLength(5)
+  }),
+)
+
+
+test('starts cached realtime speech without Postgres and dispatches both holds before provider upgrades (spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")',
+  Effect.gen(function* () {
+    const url = (yield* stack)?.cachedUrl
+    if (!url) throw new Error("Missing cached workerd URL")
+    yield* Effect.promise(async () => {
+      const signal = AbortSignal.timeout(25_000)
+      const models = await fetch(`${url}/api/v1/models`, { headers: speech.headers, signal })
+      expect(models.status).toBe(200)
+      await models.text()
+      const send = (route: string, body: object) => fetch(`${url}/api/v1/voice/speech/${route}`, {
+        method: "POST", headers: speech.headers, body: JSON.stringify(body), signal,
+      })
+      const consent = await send("consent", {})
+      expect(consent.status).toBe(200)
+      const { consentNonce }: { readonly consentNonce?: unknown } = await consent.json()
+      if (typeof consentNonce !== "string") throw new Error("Missing speech consent nonce")
+      const minted = await send("session", { consentNonce })
+      expect(minted.status).toBe(200)
+      const { sessionId, token }: { readonly sessionId?: unknown; readonly token?: unknown } = await minted.json()
+      if (typeof sessionId !== "string" || typeof token !== "string") throw new Error("Missing speech session ticket")
+      const relay = await openRelay(url, sessionId)
+      try {
+        relay.send({ t: "hello", token, errorReasons: true, extend: true })
+        const received = await Promise.race([relay.until((frame) => frame.kind === "text" && frame.frame.t === "ready"),
+          once(signal, "abort").then(() => { throw new Error("Timed out waiting for speech relay") })])
+        const ready = received.some((frame) => frame.kind === "text" && frame.frame.t === "ready")
+        expect({ ready, dispatched: speech.dispatched, providers: speech.voice.connections.length })
+          .toEqual({ ready: true, dispatched: [2, 2], providers: 2 })
+      } finally { relay.close() }
+    })
   }),
 )
