@@ -333,8 +333,10 @@ pure def lawAnAcceptedProfileServesCompleteDocuments(p: Profile, environment: En
 The Worker (`@elizaos/cloud-worker`) reads its profile from the
 `CLOUD_PROFILE` binding (the profile's JSON) and its environment from
 `CLOUD_ENVIRONMENT`, its secrets and named mail and inference bindings from
-the Worker's other bindings, and its database from Hyperdrive. Deployments
-select `cachedCloudWorker` for cache-backed inference. Grace deployments can
+the Worker's other bindings, and its database from Hyperdrive. The bundled
+Worker selects cache-backed inference when either inference cache binding is
+present and requires both valid bindings for those routes. With neither
+binding, it uses database admission. Grace deployments can
 select `cachedGraceCloudWorker` to use the same cache-backed routes with the
 Grace Google mount. `graceCloudWorker` uses database admission. On the
 cache-backed Workers, chat, model discovery, batch speech, the speech relay
