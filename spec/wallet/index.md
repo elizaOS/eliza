@@ -94,7 +94,10 @@ replacing an existing record. Older file-format reservations and signed
 transaction identities retain the same authority after an upgrade. An unsigned or
 interrupted reservation does not authorize a new signing attempt. Chain
 receipt settlement requires the exact original operation on the expected
-chain and canonical finality. On EVM, the receipt block must be canonical
+chain and canonical finality. The wallet authenticates each new reservation
+for the current agent and owner, including its exact sender, chain and
+commitment. The owner can still read and reconcile that operation if its
+signing key becomes unreadable. On EVM, the receipt block must be canonical
 and at or below the chain's finalized block. An EVM broadcast is submitted
 only when the RPC answers with the signed transaction's own hash, written
 as the JSON-RPC schema writes a 32-byte hash: `0x` and 64 lowercase hex

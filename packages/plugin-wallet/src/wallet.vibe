@@ -12,8 +12,8 @@ import { Machine as DeskMachine, requestAccount, stored as storedDesk, type Aske
 import { Machine, atMostAtomic, machine, parseState, validAtomicAmount, walletObservationMatches, type WalletFamily, type WalletIntent, type WalletRun } from "../gen/wallet.effect.vibe"
 import { assetId, type AssetTransfer, type ChainAccount, type ChainSigner, type TransferQuote, type WalletAsset } from "./chain.vibe"
 import { canonicalEvmAddress, evmAccountOf, evmSigns, newEvmKey, openEvmAccount, openEvmSigner } from "./evm.vibe"
-import { OperationOutcome, OperationTerms, claimDispatch, listJournal, openJournal, readJournalRow, reserveWalletSigning, walletDigest, walletJournalDirectory, writeJournalRow, type JournalRows } from "./journal.vibe"
-import { newSolanaSeed, openKeystore, type WalletKeys } from "./keystore.vibe"
+import { OperationOutcome, OperationReservation, OperationTerms, claimDispatch, listJournal, openJournal, readJournalRow, reserveWalletSigning, walletDigest, walletJournalDirectory, writeJournalRow, type JournalRows } from "./journal.vibe"
+import { newSolanaSeed, openKeystore, type Keystore, type WalletKeys } from "./keystore.vibe"
 import { allowedRecipients, familyNames, networkPlan, type NetworkPlan, type Setting } from "./networks.vibe"
 import { importedSolanaKeypair, openImportedSolanaSigner, openSolanaAccount, openSolanaSigner, solanaAccountOf, solanaKeypairText } from "./solana.vibe"
 
@@ -84,6 +84,7 @@ interface HoldingsScope {
 
 const reviewTtlMs = 60000
 const holdingsTtlMs = 30000
+const decodeReservation = Schema.decodeUnknownOption(OperationReservation, { onExcessProperty: "error" })
 const families: readonly WalletFamily[] = ["EvmWallet", "SolanaWallet"]
 const largest: Record<WalletFamily, string> = {
   EvmWallet: "115792089237316195423570985008687907853269984665640564039457584007913129639935",
@@ -112,12 +113,16 @@ function validSubmission(operationRef: string): boolean {
   return /^0x[a-fA-F0-9]{64}$/.test(operationRef) || /^[1-9A-HJ-NP-Za-km-z]{63,100}$/.test(operationRef)
 }
 
-function operationOf(rows: JournalRows, accounts: readonly WalletKeyAddress[]): HeldOperation[] {
-  const reserved = parseState(rows.reservation)
+function operationOf(rows: JournalRows, accounts: readonly WalletKeyAddress[], authenticates: Keystore["authenticatesOperation"]): HeldOperation[] {
+  const reservation = Option.getOrUndefined(decodeReservation(rows.reservation))
+  const reserved = parseState(reservation === undefined ? rows.reservation : reservation.run)
   const terms = Option.getOrUndefined(Schema.decodeUnknownOption(OperationTerms)(rows.terms))
   if (reserved === undefined || terms === undefined || terms.intentId !== reserved.intent.intentId) return []
   const { account, family, chainId, commitment, intentId } = reserved.intent
-  if (!accounts.some((held) => held.family === familyNames[family] && held.address === account)) return []
+  const owned = reservation === undefined
+    ? accounts.some((held) => held.family === familyNames[family] && held.address === account)
+    : authenticates(reserved.intent, reservation.ownershipSeal)
+  if (!owned) return []
   const submitted = parseState(rows.submission)
   const sent = submitted !== undefined && submitted.intent.intentId === intentId &&
     submitted.intent.family === family && submitted.intent.chainId === chainId && submitted.intent.account === account &&
@@ -183,7 +188,7 @@ effect function machinesAt(directory: string) {
 effect function walletCustody(host: WalletHost) {
   const directory = `${host.stateDirectory}/wallet`
   const journal = try checked(() => walletJournalDirectory(host.stateDirectory, host.agentId), "The wallet journal has no place on this device.")
-  const keystore = try checked(() => openKeystore(directory, host.storageKey, host.agentId), "The wallet keystore has no place on this device.")
+  const keystore = try checked(() => openKeystore(directory, host.storageKey, host.agentId, host.ownerId), "The wallet keystore has no place on this device.")
   const { custody, desk } = try machinesAt(`${directory}/state`)
   const turn = (try Semaphore.make(1)).withPermits(1)
   const reviews = new Map<number, OpenReview>()
@@ -493,7 +498,7 @@ function walletTerms(host: WalletHost) {
 }
 
 function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, priced }: ReturnType<typeof walletTerms>) {
-  const { host, journal, desk, turn, reviews, read, present, serving, planOf, reader, signer, heldAccount } = base
+  const { host, journal, desk, turn, reviews, read, present, serving, planOf, reader, signer, heldAccount, keystore } = base
 
   effect function quote(input: WalletTransferInput) {
     const state = try serving()
@@ -612,7 +617,8 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
       const reservation = try allowed(operation.send({
         type: "reserveWalletSigning", intentId: intent.intentId, commitment: intent.commitment, wallTime: try Clock.currentTimeMillis,
       }), "This wallet review expired.")
-      if (!(try reach(() => reserveWalletSigning(journal, reservation)))) {
+      const ownershipSeal = try checked(() => keystore.sealOperation(intent), "The wallet operation could not be bound to its owner.")
+      if (!(try reach(() => reserveWalletSigning(journal, reservation, ownershipSeal)))) {
         const previous = try journalEntry(intent.intentId)
         if (previous !== undefined) return { status: "unresolved", operationRef: previous.operationRef }
         throw new WalletRefused({ reason: "Another attempt already reserved this wallet operation." })
@@ -691,7 +697,7 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
     const imported = reach(() => keystore.imported()) catch (): WalletKeyAddress[] => []
     const held = families.map((family): WalletKeyAddress => ({ family: familyNames[family], address: accountOf(state, family) })).concat(imported)
     const rows = try reach(() => listJournal(journal))
-    return rows.flatMap((row) => operationOf(row, held)).sort((a, b) => b.reservedAt - a.reservedAt)
+    return rows.flatMap((row) => operationOf(row, held, keystore.authenticatesOperation)).sort((a, b) => b.reservedAt - a.reservedAt)
   }
 
   effect function activity() {

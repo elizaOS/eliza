@@ -334,7 +334,7 @@ function holdingsAt({ family, address }: WalletKeyAddress): string {
   return `${walletPaths.holdings}?family=${family}&account=${address}`
 }
 
-it.live('Confirm imported accounts from native, keep them across a restart, recover a lost confirmation, and use exactly the account reviewed (spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address"; spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"; spec/wallet/custody.md, "A native owner can recover an exact durable import result"; spec/agent/access/auth.md, "Each stage of a wallet key import carries its own native approval"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope")', () => effect {
+it.live('Confirm imported accounts from native, keep them across a restart, recover a lost confirmation, and use exactly the account reviewed (spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address"; spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"; spec/wallet/custody.md, "A native owner can recover an exact durable import result"; spec/agent/access/auth.md, "Each stage of a wallet key import carries its own native approval"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "A submitted operation retains one durable binding through reconciliation")', () => effect {
   const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
   const evm = try acquireRelease(promise(() => startChain()), (chain) => promise(() => chain.close()))
   const solana = try acquireRelease(promise(() => startSolanaChain()), (chain) => promise(() => chain.close()))
@@ -461,17 +461,24 @@ it.live('Confirm imported accounts from native, keep them across a restart, reco
   const wrongApproval = try promise(() => restart.call(`${walletPaths.requests}/${reviewB.requestId}/decide`, {
     decision: "approve", intentId: reviewA.intentId, commitment: reviewA.commitment,
   }))
+  evm.automine = false
   const sent = try Effect.forEach(reviewed, (review) => effect {
     const approved = try promise(() => restart.call(`${walletPaths.requests}/${review.requestId}/decide`, {
       decision: "approve", intentId: review.intentId, commitment: review.commitment,
     }))
     return try Effect.try(() => Schema.decodeUnknownSync(WalletDecided)(approved.value))
   })
+  try promise(() => damageImportedKey(files.directory, first))
+  const pendingHistory = try promise(() => restart.call(walletPaths.activity))
+  const pendingEvm = (try Effect.try(() => Schema.decodeUnknownSync(WalletActivity)(pendingHistory.value)))
+    .operations.find((operation) => operation.intentId === reviewA.intentId)
   evm.mine()
   solana.mine()
   solana.finalize()
   const history = try promise(() => restart.call(walletPaths.activity))
   const { operations } = try Effect.try(() => Schema.decodeUnknownSync(WalletActivity)(history.value))
+  const settledEvm = operations.find((operation) => operation.intentId === reviewA.intentId)
+  const originalRef = sent[0]?.status === "submitted" ? sent[0].operationRef : undefined
   try Effect.try(() => assert.deepStrictEqual({
     refused: [unknown.status, wrongAccount.status, wrongApproval.status],
     legacy: [legacy.account, legacy.intentId],
@@ -480,6 +487,7 @@ it.live('Confirm imported accounts from native, keep them across a restart, reco
     requested: senders.map(({ account }) => account),
     reviewed: reviewed.map(({ account }) => account),
     sent: sent.map(({ status }) => status),
+    damagedSource: [pendingEvm?.status, pendingEvm?.operationRef, settledEvm?.operationRef],
     kept: operations.map(({ account, status }) => ({ account, status })).sort((a, b) => (a.account ?? "").localeCompare(b.account ?? "")),
     paid: [evm.balance(evm.recipient), solana.balance(solanaRecipient)],
     primary: evm.balance(primary.address),
@@ -492,6 +500,7 @@ it.live('Confirm imported accounts from native, keep them across a restart, reco
     requested: addresses.map(({ address }) => address),
     reviewed: addresses.map(({ address }) => address),
     sent: ["submitted", "submitted"],
+    damagedSource: ["pending", originalRef, originalRef],
     kept: addresses.map(({ address: account }) => ({ account, status: "confirmed" })).sort((a, b) => a.account.localeCompare(b.account)),
     paid: [1_000_000_000_000_000n, 100_000_000n],
     primary: 1_000_000_000_000_000_000n,
@@ -500,7 +509,6 @@ it.live('Confirm imported accounts from native, keep them across a restart, reco
 
   const healthy = addresses.find(({ address }) => address !== first.address)
   if (healthy === undefined) return try Effect.die("No second fixture key")
-  try promise(() => damageImportedKey(files.directory, first))
   const partlyReadable = try promise(() => restart.call(walletPaths.wallet))
   const unreadable = try promise(() => restart.revealAt(first))
   const stillHeld = try promise(() => restart.revealAt(healthy))
