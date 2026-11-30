@@ -27,7 +27,7 @@ const price = Schema.Struct({ modelId: Schema.NonEmptyString, inputPer1K: nonneg
 const clef = Schema.Union([Schema.Struct({ tag: Schema.Literals(["BaseDecisionFunding", "FundedDecisionFunding"]) }), Schema.Struct({ tag: Schema.Literal("SubscribedDecisionFunding"), rpm: nonnegative })])
 const grantSchema = Schema.Struct({
   caller, prices: Schema.Array(price), planKey: Schema.Literals(["Free", "PlusMonthly", "ProMonthly"]),
-  inference: Schema.Literals(["SponsoredInference", "AllowanceThenCredits", "CreditsOnly"]), speech: Schema.Literals(["AllowanceThenCredits", "CreditsOnly"]),
+  inference: Schema.Literals(["SponsoredInference", "AllowanceThenCredits", "CreditsOnly"]), speech: Schema.Literals(["SponsoredSpeech", "AllowanceThenCredits", "CreditsOnly"]),
   expiresAt: nonnegative,
   fundingLeaseId: Schema.optionalKey(Schema.NonEmptyString),
   speechDayOwnerId: Schema.optionalKey(Schema.NonEmptyString),
