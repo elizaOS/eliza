@@ -116,7 +116,7 @@ const zoneBeforeRange = new RegExp(String.raw`(?:^|[ \t,(])(?:(in|at)[ \t]+)?(${
 const zoneOpensSentence = new RegExp(String.raw`(?:^|[.!?][ \t]+)(?:(in|at)[ \t]+)?(${zoneToken})${zoneBoundary}${zoneTimeLabel}[ \t]*[,:][ \t]*[^;.!?\r\n]*$`, "i")
 const signedZone = /^(?:(?:UTC|GMT)[ \t]*)?[+−-]/i
 const zoneOffset = /^(?:(UTC|GMT)[ \t]*)?[+−-][ \t]*(\d{1,2})(?::[0-5]\d|([0-5]\d))?$/i
-const shortZone = /^(?:UTC|GMT|Z|MSK|[A-Z]{2,3}T|[A-Z]{3}\d[A-Z]{3})$/i
+const shortZone = /^(?:UTC|GMT|Z|MSK|[A-Z]{2,3}T|[A-Z]{3}\d[A-Z]{3})$/
 
 function statedZone(word: string | undefined, qualified: boolean): boolean {
   if (word === undefined) return false

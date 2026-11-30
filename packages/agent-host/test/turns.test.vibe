@@ -2254,6 +2254,7 @@ it.live(`A reply that misstates the time a calendar change got is asked for once
     "Done, your dentist is now 3–4 PM UTC+99.",
     "Done, your dentist is now 3–4 PM GMT+05:30:99.",
     "Your Egypt trip is now 3–4 PM, Turkey was mentioned earlier.",
+    "Done, your lunch with Art is now 3–4 PM.",
   ]
   const incidental = try Effect.forEach(incidentalReplies, effect (said) => {
     const answer = try turn(said, correction)
