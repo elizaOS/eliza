@@ -630,7 +630,7 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
             status: 200,
             url,
             contentType: "application/json",
-            text: url.endsWith("/array-json") ? '[{"id":7}]' : url.endsWith("/object-json") ? '{"user":{"name":"Ada"}}' : JSON.stringify({ market: { btc: { usd: 95000 } } }),
+            text: url.endsWith("/array-json") ? '[{"id":7}]' : url.endsWith("/object-json") ? '{"user":{"name":"Ada"},"items":[{"id":7}]}' : JSON.stringify({ market: { btc: { usd: 95000 } } }),
           }
         }
         return {
@@ -654,6 +654,7 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       const emptySegment = try rootArray("[0]..id")
       const objectPath = (extract: string) => tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: "https://api.example.com/object-json", extract }))
       const objectName = try objectPath("user.name")
+      const nestedItem = try objectPath("items[0].id")
       const malformedObjectPaths: boolean[] = []
       for (const extract of ["user..name", ".user.name", "user.", "."]) {
         const result = try objectPath(extract)
@@ -844,8 +845,8 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.equal(jsonExtract.success, true)
         assert.equal(jsonExtract.text, "95000")
         assert.deepStrictEqual(
-          [arrayItem.success, arrayItem.text, emptySegment.success, objectName.success, objectName.text, malformedObjectPaths],
-          [true, "7", false, true, "Ada", [false, false, false, false]],
+          [arrayItem.success, arrayItem.text, emptySegment.success, objectName.success, objectName.text, nestedItem.success, nestedItem.text, malformedObjectPaths],
+          [true, "7", false, true, "Ada", true, "7", [false, false, false, false]],
         )
         assert.equal(htmlRead.success, true)
         assert.match(htmlRead.text ?? "", /Doc & Guide/)
