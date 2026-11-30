@@ -357,25 +357,24 @@ database's registrations. Its return pages are the package's built pages
 assets `ASSETS`, with the Worker run first so no template is served bare;
 `serve` reads the same files from the package.
 
-### Public Eliza Cloud sends every hosted chat model to Cerebras
+### Public Eliza Cloud serves each chat model through its configured provider
 
-The standalone release bundles one reviewed profile covering staging and
-production. Both environments enable inference and speech. Each catalog
-includes `qwen-3.8-27b`. Every public chat model, including any alias,
-dispatches over HTTPS to the Cerebras `qwen-3.8-27b` model using
-`CEREBRAS_API_KEY`. The speech profile refers to `CARTESIA_API_KEY`. The bundle owns
-the active profile for its lifetime. Clef uses its separate decision binding.
+The standalone release bundles a reviewed profile for staging and production.
+Each environment enables inference and speech. Every advertised chat model names
+a provider in that environment and a nonempty upstream model. This allows
+multiple providers and preserves the model a caller selects. Alpha and Grace
+select their Cerebras Qwen routes in their own product profiles. The standalone
+speech adapter uses the environment's Cartesia binding and Clef uses its
+separate decision binding.
 
 ```quint
-pure val publicChatModel = "qwen-3.8-27b"
-pure val publicChatEndpoint = "https://api.cerebras.ai/v1"
-pure def publicChatRoute(http: bool, endpoint: str, upstream: str): bool =
-  http and endpoint == publicChatEndpoint and upstream == publicChatModel
-pure def lawPublicChatUsesTheReviewedHttpRoute(http: bool, endpoint: str, upstream: str): bool =
-  publicChatRoute(http, endpoint, upstream) implies (http and endpoint == publicChatEndpoint and upstream == publicChatModel)
-pure val httpValues = Set(false, true)
-pure val endpointValues = Set(publicChatEndpoint, "https://other.example/v1")
-pure val upstreamValues = Set(publicChatModel, "other")
+pure def publicChatRoute(configuredProviders: Set[str], publicProvider: str, upstream: str): bool =
+  configuredProviders.contains(publicProvider) and publicProvider != "" and upstream != ""
+pure def lawPublicChatUsesTheConfiguredProvider(configuredProviders: Set[str], publicProvider: str, upstream: str): bool =
+  publicChatRoute(configuredProviders, publicProvider, upstream) iff (configuredProviders.contains(publicProvider) and publicProvider != "" and upstream != "")
+pure val configuredProvidersValues = Set(Set("cerebras"), Set("openai", "openrouter"), Set("cerebras", "anthropic"))
+pure val publicProviderValues = Set("", "cerebras", "openai", "openrouter", "anthropic")
+pure val upstreamValues = Set("", "qwen-3.8-27b", "another-model")
 ```
 
 ### A Worker serves only after the server's own start checks pass and its bindings agree with its profile

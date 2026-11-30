@@ -1,8 +1,8 @@
-// spec/cloud/deployment.md, "Public Eliza Cloud sends every hosted chat model to Cerebras"
+// spec/cloud/deployment.md, "Public Eliza Cloud serves each chat model through its configured provider"
 import fs from "node:fs"
 import { parseProfile } from "@elizaos/cloud"
 import { Effect } from "effect"
-import { publicChatModel, publicChatRoute } from "../dist/gen/cloud__deployment.js"
+import { publicChatRoute } from "../dist/gen/cloud__deployment.js"
 import { builtinModules } from "node:module"
 import path from "node:path"
 import { build, type Plugin } from "esbuild"
@@ -46,13 +46,14 @@ function readBundledProfile(): string | undefined {
   const { environments } = Effect.runSync(parseProfile(input))
   for (const [stage, settings] of Object.entries(environments)) {
     const { inference, speech } = settings
-    if (!speech || speech.apiKeyEnv !== "CARTESIA_API_KEY" || !inference?.models.some((model) => model.id === publicChatModel)) {
-      throw new Error(`Eliza Cloud ${stage} requires its Cartesia speech binding and the public Cerebras model`)
+    if (!settings.capabilities.includes("inference") || !settings.capabilities.includes("speech") ||
+      !inference?.models.length || speech?.apiKeyEnv !== "CARTESIA_API_KEY") {
+      throw new Error(`Eliza Cloud ${stage} requires a chat catalog and its Cartesia speech binding`)
     }
+    const providers = inference.providers.map(({ id }) => id)
     for (const model of inference.models) {
-      const provider = inference.providers.find((entry) => entry.id === model.provider)
-      if (!provider || provider.kind === "workers-ai" || provider.apiKeyEnv !== "CEREBRAS_API_KEY" || !publicChatRoute(true, provider.baseUrl, model.upstreamModel)) {
-        throw new Error(`Eliza Cloud ${stage} model ${model.id} must use the reviewed Cerebras route`)
+      if (!publicChatRoute(providers, model.provider, model.upstreamModel)) {
+        throw new Error(`Eliza Cloud ${stage} model ${model.id} has no configured upstream route`)
       }
     }
   }
