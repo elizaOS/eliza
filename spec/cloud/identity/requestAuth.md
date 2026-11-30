@@ -315,9 +315,10 @@ Chat, models, speech and Clef share the account decision for a credential
 and deployment. One cache operation admits against the applicable ingress,
 credential and organization rates and reads that decision. An opaque
 credential with no decision yet receives a retry while a background check
-loads its account, funding and prices. The authorization deadline is the
-earlier of credential expiry and 60 seconds after its authoritative
-observation. A revoked credential can remain admissible until that deadline
+loads its account, funding and prices. In deployments that reserve funds
+before dispatch, authorization expires at the earlier of credential expiry
+and 60 seconds after its authoritative observation. Read-only deployments
+use the verified credential and funding deadlines described below. A revoked credential can remain admissible until that deadline
 if refresh is delayed. Admission, each provider dispatch, and each new
 speech window check the deadline at their current time. A decision at least
 one second old starts a coalesced refresh. Issuance can request immediate
