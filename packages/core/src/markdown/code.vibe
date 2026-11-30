@@ -141,7 +141,11 @@ export function isSafeFenceBreak(
 
 type CompactCodeFenceBody = { body: string; openingPayload: string }
 
-type WholeCodeFenceBodies = { formalBody?: string; compactBody?: CompactCodeFenceBody }
+type WholeCodeFenceBodies = {
+  formalBody?: string
+  compactBody?: CompactCodeFenceBody
+  attachedLabelPayload?: string
+}
 
 function hasInnerBacktickFence(body: string, markerLength: number): boolean {
   let quoted = false
@@ -191,12 +195,17 @@ export function unwrapWholeCodeFence(
 
   let formalBody: string | undefined
   if (span) {
-    const info = span.openLine.slice(span.indent.length + span.marker.length).trim()
+    const opening = span.openLine.slice(span.indent.length + span.marker.length)
+    const info = opening.trim()
     const label = info.split(/\s+/u)[0]?.toLowerCase() ?? ""
+    const body = value.slice(value.indexOf("\n") + 1, span.closeStart).trim()
     if (!label || allowed.includes(label)) {
-      formalBody = value.slice(value.indexOf("\n") + 1, span.closeStart).trim()
+      formalBody = body
     } else if (/^[a-z0-9_+.-]+$/u.test(label)) {
-      return {}
+      const prefix = allowed.find((language) => label.startsWith(language))
+      return prefix && value[0] === "`" && opening.startsWith(info) && info.length === label.length && body === ""
+        ? { attachedLabelPayload: info.slice(prefix.length) }
+        : {}
     }
   }
 

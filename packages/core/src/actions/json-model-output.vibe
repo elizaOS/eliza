@@ -15,8 +15,8 @@ function stripReasoningPreamble(candidate: string): string {
 
 export function parseJsonModelOutput(raw: string): unknown | null {
   const text = stripReasoningPreamble(raw.trim())
-  const { formalBody, compactBody } = unwrapWholeCodeFence(text, ["json", "json5"])
-  for (const candidate of [formalBody, compactBody?.body, text]) {
+  const { formalBody, compactBody, attachedLabelPayload } = unwrapWholeCodeFence(text, ["json", "json5"])
+  for (const candidate of [formalBody, compactBody?.body, attachedLabelPayload, text]) {
     if (!candidate) continue
     try {
       return JSON.parse(candidate) as unknown
