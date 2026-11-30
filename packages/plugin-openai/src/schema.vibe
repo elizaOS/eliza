@@ -223,9 +223,13 @@ module node {
   }
 
   function enforceStrictObject(node: Record<string, unknown>): void {
-    const isObject = node.type === "object" || node.properties !== undefined
+    const hasObjectType = node.type === "object"
+      || (isPlainArray(node.type) && ownArrayValues(node.type).includes("object"))
+    const isObject = hasObjectType || node.properties !== undefined
     if (!isObject) return
-    node.type = "object"
+    if (node.type === undefined) {
+      node.type = "object"
+    }
     if (node.additionalProperties === undefined || node.additionalProperties === true) {
       node.additionalProperties = false
     }
@@ -244,9 +248,14 @@ module node {
     if (!Array.isArray(node.anyOf)) return
     const items = node.anyOf as unknown[]
     if (items.length !== 2) return
-    const hasNull = items.some((entry) => isPlainRecord(entry) && entry.type === "null")
+    const nullEntry = items.find((entry) => isPlainRecord(entry) && entry.type === "null")
     const numEntry = items.find((entry) => isPlainRecord(entry) && (entry.type === "number" || entry.type === "integer"))
-    if (hasNull && isPlainRecord(numEntry)) {
+    if (isPlainRecord(nullEntry) && isPlainRecord(numEntry)) {
+      for (const [key, value] of Object.entries(numEntry)) {
+        if (key !== "type" && !(key in node)) {
+          defineData(node, key, value)
+        }
+      }
       node.type = [numEntry.type as string, "null"]
       delete node.anyOf
     }
@@ -783,7 +792,9 @@ function normalizeMessageContentToWire(
               type: "function",
               function: {
                 name: toWellFormedUnicode(wireName),
-                arguments: serializeToolCallArguments("input" in record ? record.input : record.arguments),
+                arguments: serializeToolCallArguments(
+                  "input" in record ? record.input : "args" in record ? record.args : record.arguments,
+                ),
               },
             })
           }

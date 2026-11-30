@@ -1,0 +1,81 @@
+// spec/openai/index.md, "An attempt can change upstream only before publishing any output"
+import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { buildWireMessages, isWireStrictSchema, normalizeSchemaForCerebras } from "../src/schema.vibe"
+
+describe("OpenAI/Cerebras strict schema normalization and tool-call args serialization", () => {
+  it("preserves nullable object types, closes bare nullable objects, and preserves numeric constraints on nullable numbers", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        metadata: {
+          type: ["object", "null"],
+          properties: { tag: { type: "string" } },
+          required: ["tag"],
+          additionalProperties: false,
+        },
+        emptyMeta: {
+          type: ["object", "null"],
+        },
+        score: {
+          anyOf: [
+            { type: "number", minimum: 0, maximum: 100, description: "Quality score" },
+            { type: "null" },
+          ],
+        },
+      },
+      required: ["metadata", "emptyMeta", "score"],
+      additionalProperties: false,
+    }
+
+    const normalized = normalizeSchemaForCerebras(schema, true, { strict: true }) as {
+      properties: {
+        metadata: Record<string, unknown>
+        emptyMeta: Record<string, unknown>
+        score: Record<string, unknown>
+      }
+    }
+
+    assert.deepStrictEqual(
+      normalized.properties.metadata.type,
+      ["object", "null"],
+      "expected nullable object type array to preserve null",
+    )
+    assert.deepStrictEqual(normalized.properties.emptyMeta.type, ["object", "null"])
+    assert.strictEqual(normalized.properties.emptyMeta.additionalProperties, false)
+    assert.strictEqual(isWireStrictSchema(normalized), true, "expected normalized schema to satisfy isWireStrictSchema")
+
+    assert.deepStrictEqual(normalized.properties.score.type, ["number", "null"])
+    assert.strictEqual(normalized.properties.score.minimum, 0)
+    assert.strictEqual(normalized.properties.score.maximum, 100)
+    assert.strictEqual(normalized.properties.score.description, "Quality score")
+  })
+
+  it("serializes tool-call content part args when neither input nor arguments is present", () => {
+    const stubRuntime = { character: undefined } as unknown as IAgentRuntime
+    const messages = buildWireMessages(
+      stubRuntime,
+      {
+        messages: [
+          {
+            role: "assistant",
+            content: [
+              {
+                type: "tool-call",
+                toolCallId: "call_1",
+                toolName: "lookup_weather",
+                args: { city: "Tokyo", units: "metric" },
+              },
+            ] as unknown as string,
+          },
+        ],
+      },
+      undefined,
+      new Map(),
+    )
+
+    const toolCall = messages[0]?.tool_calls?.[0]
+    assert.isDefined(toolCall)
+    assert.strictEqual(toolCall?.function.arguments, "{\"city\":\"Tokyo\",\"units\":\"metric\"}")
+  })
+})
