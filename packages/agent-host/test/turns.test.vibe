@@ -2214,9 +2214,9 @@ it.live(`A reviewed email and a bound voice-note transcript flag reach the model
 
 it.effect(`A calendar change is reported at the time it got, and the model is asked again with the change's own words before they replace its reply (spec/agent/conversation/planning.md, "A reply that gives a just-changed calendar event a time range other than the one it got is asked for again, and the change's own words are the last resort")`, effect () => {
   const own = "Updated Dentist, Mar 4, 2030, 9:00 AM."
-  const changed = (id: string, version = "v2", receipt = true): ActionResult => ({
+  const changed = (id: string, version = "v2", receipt = true, title = "Dentist"): ActionResult => ({
     success: true, text: own,
-    data: { event: { id, agentId: "agent-1", isAllDay: false, startAt: "2030-03-04T17:00:00.000Z", endAt: "2030-03-04T18:00:00.000Z", timezone: "America/Los_Angeles", title: "Dentist", metadata: { etag: version } } },
+    data: { event: { id, agentId: "agent-1", isAllDay: false, startAt: "2030-03-04T17:00:00.000Z", endAt: "2030-03-04T18:00:00.000Z", timezone: "America/Los_Angeles", title, metadata: { etag: version } } },
     effectReceipts: receipt ? [{
       receiptId: `receipt-${id}`, operation: "calendar.event.update", resource: { kind: "calendar.event", id, version }, artifacts: [], idempotency: { key: id, replayed: false },
       observedAt: "2030-03-01T00:00:00.000Z", outcome: "applied", commit: { kind: "durable", id, committedAt: "2030-03-01T00:00:00.000Z" },
@@ -2235,9 +2235,14 @@ it.effect(`A calendar change is reported at the time it got, and the model is as
     reply("Done, your dentist is now 3–4 PM.", [changed("e1"), changed("e2")]),
     reply("Done, your dentist is now 3–4 PM.", [changed("e1", "v2", false)]),
     reply("Done, your dentist is now 3–4 PM.", [{ ...changed("e1"), data: { event: { ...(changed("e1").data?.event as object), agentId: "agent-2" } } }]),
+    reply("Done, your Japan trip is now 3–4 PM.", [changed("e1", "v2", true, "Japan trip")]),
+    reply("Done, your Japan trip is now 1–2 AM Asia/Tokyo.", [changed("e1", "v2", true, "Japan trip")]),
+    reply("In Japan, your Japan trip is now 1–2 AM.", [changed("e1", "v2", true, "Japan trip")]),
+    reply("Done, your dentist is now 3–4 PM. Enjoy Japan!", [changed("e1")]),
   ], [
     own, "Done, your dentist is now 9–10 AM.", "Done, your dentist is now 09:00-10:00.", own, "Done, your dentist is now 3–4 PM UTC.", "Done, your dentist is now at 3 PM.",
     "Done, your dentist is now 3–4 PM.", "Done, your dentist is now 3–4 PM.", "Done, your dentist is now 3–4 PM.", "Done, your dentist is now 3–4 PM.",
+    own, "Done, your Japan trip is now 1–2 AM Asia/Tokyo.", "In Japan, your Japan trip is now 1–2 AM.", own,
   ]))
   try Effect.try(() => assert.include(note, JSON.stringify(own)))
 })
@@ -2263,6 +2268,29 @@ it.live(`A reply that misstates the time a calendar change got is asked for once
   const correctedMove = try turn("Done, your dentist moved from 3 PM to 4 PM.", moved)
   const movedRange = "I moved your dentist and it now runs from 9 AM to 10 AM."
   const rightRangeAfterMove = try turn(movedRange)
+  const qualifiedReplies = [
+    "Done, your dentist is now 3–4 PM (America/Argentina/Buenos_Aires).",
+    "Done, your dentist is now 3–4 PM +09.",
+    "Done, your dentist moved from 3 PM to 4 PM UTC+05:30.",
+    "In Japan, your dentist is now 3–4 PM.",
+    "Japan time: your dentist is now 3–4 PM.",
+  ]
+  const qualified = try Effect.forEach(qualifiedReplies, effect (said) => {
+    const answer = try turn(said)
+    return [answer.reply, answer.calls]
+  })
+  const correction = "Done, your dentist is now 9–10 AM."
+  const incidentalReplies = [
+    "Done, your dentist is now 3–4 PM, Japan was mentioned earlier.",
+    "Done, your dentist is now 3–4 PM UTC+99.",
+    "Done, your dentist is now 3–4 PM GMT+05:30:99.",
+    "Your Egypt trip is now 3–4 PM, Turkey was mentioned earlier.",
+    "Done, your lunch with Art is now 3–4 PM.",
+  ]
+  const incidental = try Effect.forEach(incidentalReplies, effect (said) => {
+    const answer = try turn(said, correction)
+    return [answer.reply, answer.calls, answer.note.includes(JSON.stringify(movedDentist))]
+  })
   try Effect.try(() => assert.deepStrictEqual({
     right: [right.reply, right.calls],
     corrected: [corrected.reply, corrected.calls, corrected.note.includes(JSON.stringify(movedDentist))],
@@ -2270,6 +2298,8 @@ it.live(`A reply that misstates the time a calendar change got is asked for once
     rightMove: [rightMove.reply, rightMove.calls],
     correctedMove: [correctedMove.reply, correctedMove.calls, correctedMove.note.includes("another start time")],
     rightRangeAfterMove: [rightRangeAfterMove.reply, rightRangeAfterMove.calls],
+    qualified,
+    incidental,
   }, {
     right: ["Done, your dentist is now 9–10 AM.", 2],
     corrected: ["Sorry, your dentist is now 9–10 AM.", 3, true],
@@ -2277,6 +2307,8 @@ it.live(`A reply that misstates the time a calendar change got is asked for once
     rightMove: [moved, 2],
     correctedMove: [moved, 3, true],
     rightRangeAfterMove: [movedRange, 2],
+    qualified: qualifiedReplies.map((said) => [said, 2]),
+    incidental: incidentalReplies.map(() => [correction, 3, true]),
   }))
 }, 120_000)
 
