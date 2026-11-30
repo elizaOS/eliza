@@ -39,6 +39,7 @@ it.effect("readCloudError rejects malformed and impossible-date Retry-After head
     "Wed, 21 Oct 2026 24:00:00 GMT",
     "Wed, 21 Oct 2026 12:60:00 GMT",
     "Wed, 21 Oct 2026 12:00:60 GMT",
+    "Sun Nov  6 08:49:37 2026",
   ]) {
     const err = try Effect.promise(() => readCloudError(rateLimitedResponse(invalid), NOW))
     assert.strictEqual(err.failure.tag, "CloudRateLimited")
@@ -71,7 +72,7 @@ it.effect("readCloudError rejects malformed and impossible-date Retry-After head
     assert.strictEqual(rfc850Err.failure.retryAt, Date.UTC(1994, 10, 6, 8, 49, 37))
   }
 
-  const asctimeErr = try Effect.promise(() => readCloudError(rateLimitedResponse("Sun Nov  6 08:49:37 2026"), NOW))
+  const asctimeErr = try Effect.promise(() => readCloudError(rateLimitedResponse("Fri Nov  6 08:49:37 2026"), NOW))
   assert.strictEqual(asctimeErr.failure.tag, "CloudRateLimited")
   if (asctimeErr.failure.tag === "CloudRateLimited") {
     assert.strictEqual(asctimeErr.failure.retryAt, Date.UTC(2026, 10, 6, 8, 49, 37))
