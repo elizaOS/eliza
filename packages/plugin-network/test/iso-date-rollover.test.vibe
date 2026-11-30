@@ -1,0 +1,28 @@
+// spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"
+import { assert, it } from "@effect/vitest"
+import { isoEpochDay, statedNetworkWindow } from "../src/dates.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+it.effect(`rejects impossible ISO calendar dates instead of rolling them into the next month (spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar")`, effect () => {
+  try equal(
+    [
+      isoEpochDay("2026-02-29"),
+      isoEpochDay("2026-02-30"),
+      isoEpochDay("2026-04-31"),
+      isoEpochDay("2026-02-30T12:00:00Z"),
+    ],
+    [-2, -2, -2, -2],
+  )
+
+  try equal(
+    [
+      new Date(isoEpochDay("2024-02-29") * 86_400_000).toISOString().slice(0, 10),
+      new Date(isoEpochDay("2026-02-28") * 86_400_000).toISOString().slice(0, 10),
+    ],
+    ["2024-02-29", "2026-02-28"],
+  )
+
+  const win = statedNetworkWindow("I'm in Lisbon until 2026-02-30", isoEpochDay("2026-02-15"))
+  try equal(win, { begins: -1, ends: -2 })
+})

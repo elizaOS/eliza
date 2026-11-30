@@ -13,7 +13,13 @@ type Reading =
 
 export function isoEpochDay(value: string | undefined): number {
   if (value === undefined || value === "") return absentDay
-  if (!/^\d{4}-\d{2}-\d{2}(?:T.*)?$/u.test(value)) return -2
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/u.exec(value)
+  if (match === null) return -2
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const calendar = new Date(Date.UTC(year, month - 1, day))
+  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() + 1 !== month || calendar.getUTCDate() !== day) return -2
   const parsed = Date.parse(value)
   return Number.isFinite(parsed) ? Math.floor(parsed / dayMs) : -2
 }
