@@ -8,6 +8,7 @@ import {
   runWithStreamingContext,
   type GenerateTextResult,
   type IAgentRuntime,
+  type JSONSchema,
   type TextStreamResult,
 } from "@elizaos/core"
 import { installNodeRuntimeAdapters } from "@elizaos/core-node"
@@ -835,10 +836,10 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
 })
 
 it('Wire strict gating inspects objects nested in combinator and definition subschemas (spec/openai/index.md, "Tools are sent strict only when every tool in the request is strict")', async () => {
-  const closedObject = { type: "object", additionalProperties: false, properties: { a: { type: "string" } }, required: ["a"] }
-  const unclosedObject = { type: "object", properties: { a: { type: "string" } }, required: ["a"] }
+  const closedObject: JSONSchema = { type: "object", additionalProperties: false, properties: { a: { type: "string" } }, required: ["a"] }
+  const unclosedObject: JSONSchema = { type: "object", properties: { a: { type: "string" } }, required: ["a"] }
   const underRequiredObject = { type: "object", additionalProperties: false, properties: { a: { type: "string" }, b: { type: "string" } }, required: ["a"] }
-  const wrap = (value: unknown) => ({ type: "object", additionalProperties: false, properties: { v: value }, required: ["v"] })
+  const wrap = (value: JSONSchema): JSONSchema => ({ type: "object", additionalProperties: false, properties: { v: value }, required: ["v"] })
 
   assert.strictEqual(isWireStrictSchema(closedObject), true)
   assert.strictEqual(isWireStrictSchema(wrap({ anyOf: [closedObject, { type: "string" }] })), true)
@@ -880,39 +881,30 @@ it('Wire strict gating inspects objects nested in combinator and definition subs
       strict: true,
       parameters: { type: "object", additionalProperties: false, properties: { path: { type: "string" } }, required: ["path"] },
     }
-    await handler(runtime, {
-      prompt: "Pick",
-      tools: [
-        strictRead,
-        {
-          name: "PICK",
-          description: "Pick",
-          strict: true,
-          parameters: wrap({ anyOf: [unclosedObject] }),
-        },
-      ],
-    })
-    await handler(runtime, {
-      prompt: "Pick closed",
-      tools: [
-        {
-          name: "PICK",
-          description: "Pick",
-          strict: true,
-          parameters: wrap({ anyOf: [closedObject, { type: "string" }] }),
-        },
-      ],
-    })
-    const hiddenTools = srv.requests[0]?.json?.tools as Array<{ function: { name: string; strict?: boolean } }>
-    const closedTools = srv.requests[1]?.json?.tools as Array<{ function: { name: string; strict?: boolean } }>
-    assert.deepStrictEqual(
-      hiddenTools.map((tool) => [tool.function.name, "strict" in tool.function ? tool.function.strict : undefined]),
-      [["READ", undefined], ["PICK", undefined]],
-    )
-    assert.deepStrictEqual(
-      closedTools.map((tool) => [tool.function.name, "strict" in tool.function ? tool.function.strict : undefined]),
-      [["PICK", true]],
-    )
+    const hidden: readonly JSONSchema[] = [
+      wrap({ anyOf: [unclosedObject] }),
+      wrap({ type: ["object", "null"] }),
+      wrap({ type: ["array", "null"], items: unclosedObject }),
+      wrap({ items: unclosedObject }),
+      wrap({ type: "array", items: [closedObject] }),
+      { ...closedObject, dependencies: { a: ["b"] } },
+      { ...closedObject, dependentSchemas: { a: closedObject } },
+      { ...closedObject, dependentRequired: { a: ["b"] } },
+    ]
+    const strict: readonly JSONSchema[] = [
+      wrap({ anyOf: [closedObject, { type: "string" }] }),
+      wrap({ type: ["array", "null"], items: { ...closedObject, type: ["object", "null"] } }),
+    ]
+    for (const parameters of [...hidden, ...strict]) {
+      await handler(runtime, { prompt: "Pick", tools: [strictRead, { name: "PICK", description: "Pick", strict: true, parameters }] })
+    }
+    const decodeTools = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({
+      function: Schema.Struct({ name: Schema.String, strict: Schema.optionalKey(Schema.Boolean) }),
+    })))
+    assert.deepStrictEqual(srv.requests.map((request) => decodeTools(request.json?.tools).map(({ function: tool }) => [tool.name, tool.strict])), [
+      ...hidden.map(() => [["READ", undefined], ["PICK", undefined]]),
+      ...strict.map(() => [["READ", true], ["PICK", true]]),
+    ])
   } finally {
     await srv.stop()
   }
