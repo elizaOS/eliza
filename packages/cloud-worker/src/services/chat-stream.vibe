@@ -28,6 +28,12 @@ function deliveredCharsOf(choice: unknown): number {
   return (content?.length ?? 0) + (reasoning_content?.length ?? 0) + (reasoning?.length ?? 0) + calls
 }
 
+function providerChoiceFailed(choice: unknown): boolean {
+  return choice != null && typeof choice === "object" && (
+    ("finish_reason" in choice && choice.finish_reason === "error") || ("error" in choice && choice.error != null)
+  )
+}
+
 export error ProviderFaulted { refusal: Refusal; fault: ProviderFault }
 
 export function providerRefusal(failure: LlmFailure, now: number): Refused | ProviderFaulted {
@@ -93,7 +99,12 @@ export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, pr
       return encoder.encode(usageFrame + doneFrame)
     }
     const payload = readLlmObject(decoder.decode(Uint8Array.from(frame)))
-    if (payload === undefined || !Array.isArray(payload.choices)) throw new ProviderInvalidResponse()
+    const choices = payload?.choices
+    if (payload?.error != null || (Array.isArray(choices) && choices.some(providerChoiceFailed))) {
+      const now = try Clock.currentTimeMillis
+      throw new Refused({ refusal: failureRefusal(providerFailed, now + failureWait(0, -1)) })
+    }
+    if (payload === undefined || !Array.isArray(choices)) throw new ProviderInvalidResponse()
     const { usage, ...delta } = payload
     const served = { ...delta, model: publicModelId }
     if (usage != null && reported === undefined) {
@@ -103,8 +114,8 @@ export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, pr
         if (includeUsage) usageFrame = chunkFrame(JSON.stringify({ ...served, choices: [], usage }))
       }
     }
-    if (payload.choices.length === 0) return undefined
-    for (const choice of payload.choices) deliveredChars += deliveredCharsOf(choice)
+    if (choices.length === 0) return undefined
+    for (const choice of choices) deliveredChars += deliveredCharsOf(choice)
     return encoder.encode(chunkFrame(JSON.stringify(served)))
   })).pipe(Stream.filter((bytes) => bytes !== undefined))
   const terminal = Stream.suspend(() => settled ? Stream.empty : Stream.fail(new ProviderInvalidResponse()))
@@ -112,7 +123,8 @@ export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, pr
   return Stream.concat(replies, terminal).pipe(
     Stream.catch((failure) => Stream.fromEffect(effect {
       failed = true
-      const refusal = failure instanceof ProviderInvalidResponse || failure instanceof ProviderUnreachable || failure instanceof ProviderTimedOut || failure instanceof ProviderRefused
+      const refusal = failure instanceof Refused ? failure
+        : failure instanceof ProviderInvalidResponse || failure instanceof ProviderUnreachable || failure instanceof ProviderTimedOut || failure instanceof ProviderRefused
         ? providerRefusal(failure, try Clock.currentTimeMillis) : refused("ServiceUnavailable")
       const body = refusal instanceof ProviderFaulted ? faultBody(refusal) : refusalBody(refusal.refusal)
       return encoder.encode(errorFrame(JSON.stringify(body)) + doneFrame)

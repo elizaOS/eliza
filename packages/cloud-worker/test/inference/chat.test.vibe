@@ -351,6 +351,34 @@ describe("WP5 Inference: chat completions", () => {
         usage: [["known", 50, 31], ["unknown", 50, 50], ["known", 50, 14], ["known", 50, 43]]
       }
     ))
+
+    try sync(() => llm.script(
+      { kind: "reject", status: 400, body: { error: { code: "context_length_exceeded", param: "messages", message: "upstream diagnostic", metadata: { trace: "provider fixture" } } } },
+      { kind: "streamFailure", reportUsage: true },
+      { kind: "streamFailure" },
+    ))
+    const preHeaderFault = try chat({ ...request, stream: true })
+    const reportedFailure = try chat({ ...request, stream: true, stream_options: { include_usage: true } })
+    const unknownFailure = try chat({ ...request, stream: true })
+    const failures = [reportedFailure, unknownFailure]
+    const ledger = try settledCount(cloud, "org-owner", 7)
+    try check(() => assert.deepStrictEqual([preHeaderFault.status, preHeaderFault.headers["content-type"]?.split(";")[0], preHeaderFault.body], [400, "application/json", {
+      error: "invalid_request", errorDescription: "Invalid request.", retryable: false, code: "context_length_exceeded", param: "messages",
+    }]))
+    for (const result of failures) {
+      const payloads = frames(String(result.body))
+      const body = try Effect.try((): unknown => JSON.parse(payloads.at(-2) ?? "{}"))
+      const retryAt = typeof body === "object" && body !== null && "retryAt" in body ? body.retryAt : undefined
+      const contentDeltas = try Effect.try(() => payloads.slice(0, 3).map((part): Chunk => JSON.parse(part)))
+      const content = contentDeltas.flatMap((part) => part.choices.map((choice) => choice.delta.content ?? "")).join("")
+      const expected = { error: "provider_unavailable", errorDescription: "Provider unavailable.", retryable: true, retryAt }
+      try check(() => assert.deepStrictEqual({
+        http: result.status, media: result.headers["content-type"], content, body, timed: typeof retryAt === "number", frames: payloads.length, last: payloads.at(-1),
+      }, {
+        http: 200, media: "text/event-stream", content: replyText, body: expected, timed: true, frames: 5, last: "[DONE]",
+      }))
+    }
+    try check(() => assert.deepStrictEqual(ledger.slice(4), [["known", 50, 0], ["known", 50, 31], ["unknown", 50, 50]]))
   }), 90_000)
 })
 

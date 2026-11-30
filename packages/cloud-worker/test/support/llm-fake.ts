@@ -9,6 +9,7 @@ export type LlmScript =
   | { readonly kind: "stream"; readonly duplicateUsage?: boolean }
   | { readonly kind: "streamWithoutUsage" }
   | { readonly kind: "truncated"; readonly reportUsage?: boolean }
+  | { readonly kind: "streamFailure"; readonly reportUsage?: boolean }
   | { readonly kind: "malformedFrame" }
   | { readonly kind: "oversizedFrame" }
   | { readonly kind: "refuse"; readonly retryAfterSeconds?: number; readonly retryAfterHeader?: string }
@@ -91,6 +92,13 @@ function answerFor(script: LlmScript, cut: () => void): FakeAnswer {
       return { status: 200, chunks: [...contentFrames, doneFrame] };
     case "truncated":
       return { status: 200, chunks: script.reportUsage ? [...contentFrames, usageFrame] : contentFrames };
+    case "streamFailure": {
+      const error = { code: 502, message: "upstream diagnostic", metadata: { trace: "provider fixture" } };
+      const terminal = script.reportUsage
+        ? { ...chunk({}, "error"), error }
+        : { ...chunk({}, "error"), choices: [{ index: 0, delta: {}, finish_reason: "error", error }] };
+      return { status: 200, chunks: [...contentFrames.slice(0, -1), ...(script.reportUsage ? [usageFrame] : []), frame(terminal), frame(chunk({ content: "later output" }, "stop")), doneFrame] };
+    }
     case "malformedFrame":
       return { status: 200, chunks: [contentFrames[0] + frame("not JSON"), doneFrame] };
     case "oversizedFrame":
