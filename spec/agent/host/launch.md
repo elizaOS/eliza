@@ -257,8 +257,9 @@ The host writes one JSON line on stdin and closes it:
 `{version: 1, token, epoch, credential?: {version, value}, storageKey?, nativeWalletKey?}`.
 The credential is the cloud device key for a cloud launch and the owner's
 provider key for an own-key launch; the storage key seals the task store.
-The optional native wallet key is a separate 32-byte base64url value for
-native wallet approvals on that launch.
+The wire schema accepts the optional native wallet key only as the canonical
+base64url encoding of 32 bytes. The model receives either that opaque key
+for native approvals on this launch or `NoNativeWalletKey`.
 The frame is admitted only at version 1 with a positive epoch and, when a
 credential is given, a positive credential version; the schema refuses an
 empty token or storage key, and a credential that is not 8 to 16,384
@@ -299,6 +300,10 @@ type FrameView = { epoch: int, credentialVersion: int }
 pure def frameView(f: LaunchFrame): FrameView = { epoch: f.epoch, credentialVersion: credentialVersion(f) }
 pure def lawFrameViewIsTheSameForAnyTokenAndKey(f: LaunchFrame, token: SecretLaunchToken): bool =
   frameView({ ...f, token: token, storageKey: NoStorageKey, nativeWalletKey: NoNativeWalletKey }) == frameView(f)
+pure def lawFrameViewDependsOnlyOnThePublicVersions(first: LaunchFrame, second: LaunchFrame): bool =
+  (first.epoch == second.epoch and credentialVersion(first) == credentialVersion(second)) implies frameView(first) == frameView(second)
+pure val firstValues = fValues
+pure val secondValues = fValues
 pure val tokenValues = Set("t", "u")
 ```
 
