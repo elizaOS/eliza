@@ -143,43 +143,45 @@ export function unwrapWholeCodeFence(
   value: string,
   languages: readonly string[],
 ): string | null {
+  const allowed = new Set(languages.map((language) => language.toLowerCase()))
+  if (value.includes("\n")) {
+    const spans = parseClosedFenceSpans(value)
+    if (spans.length !== 1) return null
+    const span = spans[0]
+    if (span.start !== 0 || span.end !== value.length) return null
+    const info = span.openLine
+      .slice(span.indent.length + span.marker.length)
+      .trim()
+    const label = info.split(/\s+/u)[0]?.toLowerCase() ?? ""
+    if (label && !allowed.has(label)) return null
+    const firstNewline = value.indexOf("\n")
+    return value.slice(firstNewline + 1, span.closeStart).trim()
+  }
+
+  const markerChar = value[0]
+  if (markerChar !== "`" && markerChar !== "~") return null
   let fenceLength = 0
-  while (value[fenceLength] === "`") fenceLength += 1
-  if (fenceLength < 3 || value.length < fenceLength * 2) {
+  while (value[fenceLength] === markerChar) fenceLength += 1
+  if (fenceLength < 3 || value.length < fenceLength * 2) return null
+
+  let end = value.length
+  while (end > fenceLength && value[end - 1] === markerChar) end -= 1
+  if (value.length - end < fenceLength) return null
+
+  const inner = value.slice(fenceLength, end)
+  if (inner.includes(markerChar.repeat(fenceLength))) return null
+
+  const trimmedStart = inner.trimStart()
+  const tokenMatch = /^([A-Za-z0-9_+.-]+)(?=\s|$)/u.exec(trimmedStart)
+  if (tokenMatch && allowed.has(tokenMatch[1].toLowerCase())) {
+    return trimmedStart.slice(tokenMatch[1].length).trim()
+  }
+  if (
+    inner.length === trimmedStart.length
+    && tokenMatch
+    && /\s/u.test(inner[tokenMatch[1].length] ?? "")
+  ) {
     return null
   }
-
-  let longestLanguage = 0
-  for (const language of languages) {
-    longestLanguage = Math.max(longestLanguage, language.length)
-  }
-  const lowerLabel = value
-    .slice(fenceLength, fenceLength + longestLanguage)
-    .toLowerCase()
-  const acceptedLanguage = [...languages]
-    .sort((left, right) => right.length - left.length)
-    .find((language) => lowerLabel.startsWith(language.toLowerCase()))
-  let cursor = acceptedLanguage
-    ? fenceLength + acceptedLanguage.length
-    : fenceLength
-  if (!acceptedLanguage) {
-    while (
-      cursor < value.length - fenceLength
-      && /[A-Za-z0-9]/.test(value[cursor])
-    ) {
-      cursor += 1
-    }
-    const language = value.slice(fenceLength, cursor)
-
-    if (language && /\s/u.test(value[cursor] ?? "")) return null
-    cursor = fenceLength
-  }
-  while (cursor < value.length - fenceLength && /\s/u.test(value[cursor])) {
-    cursor += 1
-  }
-  let end = value.length
-  while (end > cursor && value[end - 1] === "`") end -= 1
-  if (value.length - end < fenceLength) return null
-  while (end > cursor && /\s/u.test(value[end - 1])) end -= 1
-  return value.slice(cursor, end)
+  return inner.trim()
 }

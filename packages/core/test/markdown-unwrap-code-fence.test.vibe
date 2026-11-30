@@ -1,0 +1,68 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseJsonModelOutput } from "../src/actions/json-model-output.vibe"
+import { unwrapWholeCodeFence } from "../src/markdown/code.vibe"
+import { parseJsonObject } from "../src/runtime/json-output.vibe"
+
+it.effect("unwrapWholeCodeFence handles tilde fences, info attributes, exact language boundaries, and rejects multi-block text (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  const tildeJson = [
+    "~~~json",
+    '{"ok": true}',
+    "~~~",
+  ].join("\n")
+  const attributedJson = [
+    '```json title="response.json"',
+    '{"ok": true}',
+    "```",
+  ].join("\n")
+  const spacedLangJson = [
+    "``` json",
+    '{"ok": true}',
+    "```",
+  ].join("\n")
+  const jsonlBlock = [
+    "```jsonl",
+    '{"ok": true}',
+    "```",
+  ].join("\n")
+  const cppBlock = [
+    "```c++",
+    "int main() { return 0; }",
+    "```",
+  ].join("\n")
+  const twoBlocks = [
+    "```json",
+    '{"a": 1}',
+    "```",
+    "between",
+    "```json",
+    '{"b": 2}',
+    "```",
+  ].join("\n")
+
+  assert.deepStrictEqual({
+    tildeUnwrap: unwrapWholeCodeFence(tildeJson, ["json"]),
+    attrUnwrap: unwrapWholeCodeFence(attributedJson, ["json"]),
+    spacedUnwrap: unwrapWholeCodeFence(spacedLangJson, ["json"]),
+    jsonlUnwrap: unwrapWholeCodeFence(jsonlBlock, ["json"]),
+    cppUnwrap: unwrapWholeCodeFence(cppBlock, ["json"]),
+    twoBlocksUnwrap: unwrapWholeCodeFence(twoBlocks, ["json"]),
+    modelTilde: parseJsonModelOutput(tildeJson),
+    modelAttr: parseJsonModelOutput(attributedJson),
+    runtimeAttr: parseJsonObject(attributedJson),
+    inlineJson: unwrapWholeCodeFence('```json {"ok": true} ```', ["json"]),
+    unlabeled: unwrapWholeCodeFence('```\n{"ok": true}\n```', ["json"]),
+  }, {
+    tildeUnwrap: '{"ok": true}',
+    attrUnwrap: '{"ok": true}',
+    spacedUnwrap: '{"ok": true}',
+    jsonlUnwrap: null,
+    cppUnwrap: null,
+    twoBlocksUnwrap: null,
+    modelTilde: { ok: true },
+    modelAttr: { ok: true },
+    runtimeAttr: { ok: true },
+    inlineJson: '{"ok": true}',
+    unlabeled: '{"ok": true}',
+  })
+})
