@@ -148,7 +148,7 @@ pure def lawClassesNeverShareALimit(a: RateClass, b: RateClass): bool = planRate
 
 All devices of an account share the day beginning at midnight UTC. A
 deployment with durable reservations counts a full window at admission,
-enforcing the daily cap across simultaneous sessions. Alpha and Grace
+enforcing the daily cap across simultaneous sessions. Read-only Workers
 check the recorded day once per window and count usage after the window
 ends. Concurrent windows can see the same remaining minutes. A Worker
 that terminates before recording a window can leave it uncounted.

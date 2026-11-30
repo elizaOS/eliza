@@ -376,7 +376,7 @@ pure def lawServingACachedDecisionRequiresABoundedObservation(found: bool, check
 
 ### A read-only deployment returns inference before accounting and revalidates verified accounts after idle time
 
-The Alpha and Grace inference Workers check a credential, its current permissions,
+The public Eliza, Alpha and Grace inference Workers check a credential, its current permissions,
 observed rate counters and known replay state in a single read-only cache request.
 An eligible call dispatches without reserving funds. Concurrent requests can both
 dispatch, and a Worker that terminates before saving the outcome can lose its charge.

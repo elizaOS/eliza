@@ -2,8 +2,8 @@
 
 `POST /api/v1/chat/completions` answers a live credential with an
 OpenAI-compatible chat completion, streamed or whole, from a model of
-[the price table](./models.md), charged over one hold of
-[metering](../shared/metering.md). It is the only inference route; an image
+[the price table](./models.md), with [metering](../shared/metering.md) tracking
+charges by organization and request ID. It is the only inference route; an image
 description is a chat completion with an image part. Sources are develop
 `packages/cloud/api/v1/chat/completions/route.ts`,
 `packages/cloud/shared/src/lib/services/{ai-billing,inference-provider-outcome}.ts`
@@ -20,8 +20,8 @@ sends the provider request. Completing
 the call stores its terminal outcome there. Background delivery settles the
 ledger once and removes the pending receipt after the transaction commits.
 A pending dispatch with no final outcome takes the usual dispatched timeout
-and the quote. Alpha and Grace use [read-only admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time).
-One lookup supplies the funding, limits, prices and known replay state. The
+and the quote. With [read-only admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time),
+one lookup supplies the funding, limits, prices and known replay state. The
 Worker sends an eligible call directly to the provider and returns its reply
 while usage recording and account refresh are deferred. The hold's caller is
 the organization. The
@@ -40,7 +40,7 @@ answer is `Cache-Control: no-store`.
 > my account twice.
 
 A deployment that reserves funds claims the key before sending the request.
-Alpha and Grace check for a recorded key at admission. Concurrent retries can
+A Worker using read-only admission checks for a recorded key at admission. Concurrent retries can
 reach the provider before either outcome has been recorded.
 
 ### A request passes the ingress limit, authentication, the plan limit, the body, the model, the quote and the hold in that order, and the first that fails answers
@@ -60,7 +60,7 @@ same way). The model is the one `Mo::chooseModel` gives. A standalone hold
 reads `funding` in the hold's transaction: the allowance as
 `E::meteredAllowance` gives it and the free credit balance. A deployment
 with durable cache reservations uses the funds available in the active lease.
-Alpha and Grace use the allowance and credits observed in the cached grant.
+A Worker using read-only admission uses the allowance and credits observed in the cached grant.
 Both apply the grant's funding lane. A request refused at the ingress limit
 or at authentication is answered before
 its plan window is counted or its body read. Direct complimentary approval

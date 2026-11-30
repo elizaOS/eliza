@@ -38,9 +38,9 @@ and `services/models` specify it (`packages/cloud-worker/src/services/chat.vibe`
 ### A request needs an active account and sufficient funding for its quote
 
 The deployment checks funding against the quote before contacting a provider.
-Alpha and Grace check the cached funding, limits and replay state in a single
+The read-only Workers check cached funding, limits and replay state in a single
 read. Eligible requests can reach the provider concurrently. Their responses
-finish independently of account validation and usage recording. A standalone
+finish independently of account validation and usage recording. A database-backed
 deployment reserves funds in its ledger. A Worker with durable reservations
 reads the cached grant, reserves the quote against the organization's active
 funding lease and records the [shared dispatch receipt](./shared/metering.md) before making the
@@ -321,7 +321,7 @@ pure def canOpenCloudSpeech(credentialMatches: bool, windowOpen: bool, alreadyOp
 ### A speech window bounds the audio and text sent to providers
 
 A window checks both directional quotes at the reviewed provider rates.
-Reservation-backed deployments hold the funds at admission. Alpha and Grace
+Reservation-backed deployments hold the funds at admission. Read-only Workers
 check observed funding at admission and record usage after the window ends. A window allows at most sixty seconds of 16 kHz mono
 PCM16, 4,096 text characters and eight MiB of generated audio. The relay
 records the PCM and text attempted with the providers. The metering owner

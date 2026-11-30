@@ -2,8 +2,8 @@
 
 One consented realtime speech session, from the consent a person gives to
 the last receipt of its last window. The wire on its one socket is
-[the relay protocol](./speechRelay.md); each window's money is two holds of
-[metering](../shared/metering.md); the daily realtime allowance is
+[the relay protocol](./speechRelay.md). [Metering](../shared/metering.md)
+accounts for each window's two speech directions. The daily realtime allowance is
 [the plan catalog's](../billing/plans.md). The device side is
 `spec/os/voice/cloudSpeech.md`.
 
@@ -41,8 +41,8 @@ until the route begins) and `speech_consent_mint` (the atomic operation that
 spends consent and records the session). The nonce route adds
 `speech_consent_write` for recording a consent. The relay, under the upgrade's request
 id, has `speech_socket_claim` (accepting the socket), `speech_token_check`
-(the hello's token), `speech_first_window` (the atomic operation that admits
-window 1 and marks its holds dispatched) and `speech_stt_connect` and
+(the hello's token), `speech_first_window` (admitting window 1 and, with
+reservation-backed admission, atomically marking both holds dispatched) and `speech_stt_connect` and
 `speech_tts_connect` (each provider link it opens). In production each phase
 is logged as it ends, `cloud_speech_phase_v1` with the route, the request id,
 the duration and whether the phase returned or threw; in staging an HTTP
@@ -71,9 +71,9 @@ pure val speechRouteClass: Ra::RouteClass = Ra::KeyOrSessionRoute
 
 The session request's body is either `{"consent": true}` or
 `{"consentNonce": "..."}`. The first form gives consent in the same request
-that mints the session. The deployment records and spends that consent under
-a fresh UUID in the mint transaction. An installed
-client can acquire the nonce at the consent route before sending the second
+that mints the session. A database-backed deployment records the spent consent
+under a fresh UUID in the mint transaction. A cache-backed deployment issues
+the ticket directly from the signed request. An installed client can acquire the nonce at the consent route before sending the second
 form. That nonce is valid only for the account, organization and credential
 that issued it. The reaper removes expired unspent consents.
 
@@ -217,9 +217,9 @@ in that admission. A refusal ends the session before audio. Later windows renew 
 before the deadline, only for a hello with `extend` and at most 10 in all;
 a renewed window ends one window after it is renewed, never past the
 credential; the relay then sends `extended`. Each admission checks both full-window quotes. A recorded window counts
-in full even when its credential ends the window early. Alpha and
-Grace read day usage, funding and socket status together, then record the
-window after it ends. A deployment with durable reservations holds both quotes at admission. A refused renewal keeps the session to
+in full even when its credential ends the window early. A Worker using
+read-only admission reads day usage, funding and socket status together, then
+records the window after it ends. A deployment with durable reservations holds both quotes at admission. A refused renewal keeps the session to
 its old deadline.
 
 On deployments with durable reservations, the database gives one cache

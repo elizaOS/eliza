@@ -673,7 +673,7 @@ module cachedJourney {
         lateHolds.add(args[3].slice(start + receiptPrefix.length))
         return true
       }
-      const expiresDuring = async (matches: (args: ReadonlyArray<string | number>, result: unknown) => boolean, request: () => Promise<Response>, observedAt = checkedAt) => {
+      const expiresDuring = async (matches: (args: ReadonlyArray<string | number>, result: unknown) => boolean, request: () => Promise<Response | void>, observedAt = checkedAt) => {
         const clock = vi.spyOn(Date, "now").mockReturnValue(observedAt + 59_999)
         let crossed = false
         afterReceipt = (args, result) => {
@@ -684,7 +684,7 @@ module cachedJourney {
         try {
           const response = await request()
           assert.equal(crossed, true)
-          assert.equal(response.status, 503, await response.text())
+          if (response) assert.equal(response.status, 503, await response.text())
         } finally {
           afterReceipt = undefined
           clock.mockRestore()
@@ -703,13 +703,34 @@ module cachedJourney {
       }
       await expiresDuring(lateHoldMarked, () => call("voice/stt", { method: "POST", headers: bearer, body: recordingForm({}) }))
       await expiresDuring((args, result) => args[0] === "EVAL" && result === "organization-day", decide)
+      const windowHolds: string[] = []
+      await expiresDuring((args, result) => args[0] === "EVAL" && args[2] === 9 && result === "fresh" && windowHolds.length === 2 &&
+        windowHolds.every((hold) => args.includes(ledger.prefix + "usage:call:" + hold)), async () => {
+        const minted = await call("voice/speech/session", json({ consent: true }))
+        assert.equal(minted.status, 200, await minted.clone().text())
+        const ticket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))(await minted.json())
+        for (const direction of ["Transcribe", "Synthesize"] as const) {
+          windowHolds.push(renderHoldKey({ organizationId: org }, {
+            service: "MeteredSpeech", caller: org, requestId: ticket.sessionId, part: { tag: "SpeechWindow", direction, window: 1 }
+          }))
+        }
+        const before = speech.connections.length
+        const socket = await openSpeechRelay(ticket.sessionId)
+        try {
+          socket.send({ t: "hello", token: ticket.token, errorReasons: true, extend: true })
+          const frames = await socket.until((frame) => frame.kind === "close" || (frame.kind === "text" && frame.frame.t === "ready"))
+          assert.deepEqual(frames, [{ kind: "text", frame: { t: "error", code: "unavailable" } }, { kind: "close", code: 1008 }])
+          assert.equal(speech.connections.length, before)
+        } finally { socket.close() }
+      })
+      for (const hold of windowHolds) lateHolds.add(hold)
       assert.deepEqual([llm.bodies.length, speech.synthesized.length, speech.transcribed.length, clefModels.length], [2, 8, 1, 1])
       await drain()
       const sweepAt = async (now: number) => {
         const clock = vi.spyOn(Date, "now").mockReturnValue(now)
         try { await grace.scheduled({ scheduledTime: now }, env) } finally { clock.mockRestore() }
       }
-      assert.equal(lateHolds.size, 4)
+      assert.equal(lateHolds.size, 6)
       let sweepTime = checkedAt
       await vi.waitFor(async () => {
         sweepTime += minute
@@ -720,7 +741,7 @@ module cachedJourney {
         )
         assert.deepEqual(refusedHolds.rows, [
           { service: "inference", charged: 0, outcome: "known" },
-          ...Array.from({ length: 3 }, () => ({ service: "speech", charged: 0, outcome: "known" }))
+          ...Array.from({ length: 5 }, () => ({ service: "speech", charged: 0, outcome: "known" }))
         ])
       }, { timeout: 45_000, interval: 1000 })
       const google = (cookie?: string) => new Request(api + "/api/v1/eliza/google/connect/initiate", {
@@ -756,7 +777,7 @@ module cachedJourney {
       assert.equal(kept.status, 200, await kept.clone().text())
       assert.deepEqual(await kept.json(), wireReply)
       const rows = await database.db.query("SELECT service, outcome, COUNT(*)::integer AS calls FROM usage_records GROUP BY service, outcome ORDER BY service, outcome")
-      assert.deepEqual(rows.rows, [{service:"inference", outcome:"known", calls:3},{service:"maps", outcome:"known", calls:1},{service:"speech", outcome:"known", calls:9},{service:"speech", outcome:"unknown", calls:3}])
+      assert.deepEqual(rows.rows, [{service:"inference", outcome:"known", calls:3},{service:"maps", outcome:"known", calls:1},{service:"speech", outcome:"known", calls:11},{service:"speech", outcome:"unknown", calls:3}])
       const repeats = await database.db.query<{ charged: number; sponsored: number }>(
         "SELECT charged::integer, sponsored_cost::integer AS sponsored FROM usage_records WHERE service = 'speech' AND sponsored_cost IS NOT NULL"
       )
@@ -877,6 +898,6 @@ module cachedJourney {
 }
 import { useCachedServices } from cachedJourney
 
-it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")', () => tryPromise(() => useCachedServices(false)), 180_000)
+it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")', () => tryPromise(() => useCachedServices(false)), 180_000)
 
 it.live('Chat and batch speech deliver first and final bytes, and a realtime window delivers transcript and audio, with one account read while cache writes are held (spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => tryPromise(() => useCachedServices(true)), 180_000)

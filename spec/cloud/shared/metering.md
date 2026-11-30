@@ -2,7 +2,7 @@
 
 For reservation-backed chat, batch and realtime speech, and Maps, the cloud
 reserves funding and marks a hold dispatched before calling the provider.
-It settles that hold once. Alpha and Grace use [read-only admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time)
+It settles that hold once. The public Eliza, Alpha and Grace Workers use [read-only admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time)
 for chat and speech. Their calls can share a funding observation and finish
 before the Worker records an outcome. Sponsored inference and speech
 record the provider's cost against the deployment. This spec owns the `Hold` machine

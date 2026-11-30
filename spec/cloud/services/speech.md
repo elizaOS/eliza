@@ -5,8 +5,8 @@ into text (`POST /api/v1/voice/stt`) for a signed-in device. One provider of
 each direction serves a deployment, named with its voices, models, languages
 and prices by the deployment's speech profile, with no fallback. Each request
 belongs to its organization. Reservation-backed deployments settle it through
-one [metering hold](../shared/metering.md). Alpha and Grace use [read-only
-admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time) and record the outcome after responding. The device side is os `voice/cloudSpeech`;
+one [metering hold](../shared/metering.md). A Worker using [read-only
+admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time) records the outcome after responding. The device side is os `voice/cloudSpeech`;
 realtime speech is [the speech relay](./speechRelay.md). Sources are develop
 `packages/cloud/api/v1/voice/{tts,stt}/route.ts`,
 `packages/cloud/shared/src/lib/services/{timed-speech-stream,tts-synthesis-options}.ts`
@@ -250,9 +250,9 @@ pure def lawALongerRecordingNeverCostsLess(profile: SpeechProfile, shorter: Mill
 ### Batch speech uses its organization request key and the applicable standard limit
 
 Batch speech uses the account's applicable standard limit. Direct
-complimentary approval exempts that plan counter. Alpha and Grace observe
-the applicable counters, funding lane and known replay state in one cache
-read. A Worker with durable reservations atomically
+complimentary approval exempts that plan counter. With read-only admission,
+one cache read supplies the applicable counters, funding lane and known replay
+state. A Worker with durable reservations atomically
 reserves the quote in the organization's funding lease, claims
 the same hold key and stores a pending receipt before calling the speech
 provider. It retains the outcome for background ledger delivery across
