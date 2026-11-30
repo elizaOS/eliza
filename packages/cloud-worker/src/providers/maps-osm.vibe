@@ -263,7 +263,14 @@ export function osmMapsProvider(settings: OsmSettings): MapsProvider {
       q: request.query,
       limit: String(request.limit ?? 10),
       ...(addressesOnly ? { layer: "address" } : {}),
-      ...(near === undefined ? {} : { viewbox: [near.longitude - 0.1, near.latitude + 0.1, near.longitude + 0.1, near.latitude - 0.1].join(",") }),
+      ...(near === undefined ? {} : {
+        viewbox: [
+          Math.max(-180, near.longitude - 0.1),
+          Math.min(90, near.latitude + 0.1),
+          Math.min(180, near.longitude + 0.1),
+          Math.max(-90, near.latitude - 0.1),
+        ].join(","),
+      }),
     }))
     const found = reply(outcome, (json) => candidatesOf(json, false), (candidates) => candidates)
     if (found.kind !== "answered") return found
