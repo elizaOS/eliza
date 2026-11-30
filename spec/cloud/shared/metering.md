@@ -25,14 +25,13 @@ allowanceAvailable)`, `allowanceCharge` and `creditCharge`.
 
 ### A hold reserves half again the quote, capped at what the funding lane offers
 
-The quote is the service's estimate in µUSD, 0 or more. The buffered quote
-is 150 % of that estimate, rounded down, with a minimum of 1 µUSD.
+The quote is the service's estimate in µUSD, 0 or more. The buffered
+quote is 150 % of that estimate, rounded down, with a minimum of 1 µUSD.
 `billing/entitlements` chooses the funding lane. An account-funded hold
 reserves the smaller of the buffered quote and the available funds, so a
-call the account can fund at its quote still runs, and a free call on an
-empty account holds 0. Sponsored inference and speech reserve the whole
-buffered quote against the deployment. `Refused` means the plan could not be
-read and funds nothing.
+free call on an empty account holds 0. Sponsored inference and speech
+reserve the whole buffered quote against the deployment, without using
+account funds. `Refused` means the plan could not be read and funds nothing.
 
 ```quint
 import types.* from "./types"
@@ -105,8 +104,8 @@ matches; inference always passes true, D16), else `409 idempotency_conflict`.
 A fresh key is refused `503 service_unavailable` when the plan is unreadable
 or an amount is negative. Otherwise an account-funded request is refused
 `402 insufficient_credits` if its available funds fall below the quote.
-Sponsored inference admits the quote even when both account balances are
-zero. No row is written for a refusal.
+Sponsored inference and speech admit the quote even when both account
+balances are zero. No row is written for a refusal.
 
 ```quint
 type Admission = AdmitHold | ReplayHold | RefuseHold({ code: RefusalCode })
