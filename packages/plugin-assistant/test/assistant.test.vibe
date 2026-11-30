@@ -107,6 +107,48 @@ it.effect(`Refuse a reminder for a day that is not on the calendar, distinguish 
   }
 })
 
+it.effect(`Refuse an absolute-instant reminder whose calendar day or clock hour is invalid, while keeping valid leap-day and offset instants (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminders.md, "Story: Move the reminder I just saved")`, effect () => {
+  const seen = ports()
+  const roomId = "room-5" as UUID
+  const invalidInstants = [
+    "2030-02-30T10:00:00Z",
+    "2030-02-29T10:00:00Z",
+    "2030-04-31T10:00:00-05:00",
+    "2030-03-01T24:00:00Z",
+    "2030-03-01T24:00Z",
+    "0099-12-31T10:00:00Z",
+  ]
+  provide portsLayer(seen) {
+    const schemaErrors = try Effect.try(() => invalidInstants.map((instant) => validateToolArgs(ownerRemindersAction, { op: "create", plan: { title: "Send report", due: { kind: "at", instant } } }).errors))
+    const outcomes: ActionResult[] = []
+    for (const instant of invalidInstants) {
+      seen.answers.push(check({ clock: "utc" }))
+      outcomes.push(reminderReply(try createReminder({ ...asked("at-bad"), roomId, plan: { title: "Send report", due: { kind: "at", instant } } })))
+    }
+    seen.answers.push(check({ clock: "utc" }))
+    const pastOutcome = outcomeOf(reminderReply(try createReminder({ ...asked("at-past"), roomId, plan: { title: "Send report", due: { kind: "at", instant: "0999-12-31T10:00:00Z" } } }))).outcome
+    try equal({ schemaErrors, savedCount: rowsOf(seen, reminderKind).length, outcomes: outcomes.map((r) => outcomeOf(r).outcome), pastOutcome }, {
+      schemaErrors: [[], [], [], [], [], []],
+      savedCount: 0,
+      outcomes: invalidInstants.map(() => "REMINDER_TIME_INVALID"),
+      pastOutcome: "REMINDER_TIME_PASSED",
+    })
+    seen.answers.push(check({ clock: "utc" }))
+    const created = reminderReply(try createReminder({ ...asked("at-leap"), roomId, plan: { title: "File taxes", due: { kind: "at", instant: "2028-02-29T09:00:00.5-05:00" } } }))
+    const [saved] = rowsOf(seen, reminderKind)
+    const moveInvalid = try moveReminder({ target: "that", due: { kind: "at", instant: "2030-02-30T10:00:00Z" } }, { messageId: "m-at", text: "move it to Feb 30", roomId, askedAt: seen.now })
+    try equal({
+      created: [created.success, saved.trigger],
+      moveOutcome: outcomeOf(moveInvalid).outcome,
+      unchanged: seen.tasks.get(saved.taskId)?.trigger,
+    }, {
+      created: [true, { kind: "once", atIso: "2028-02-29T14:00:00.500Z" }],
+      moveOutcome: "REMINDER_TIME_INVALID",
+      unchanged: { kind: "once", atIso: "2028-02-29T14:00:00.500Z" },
+    })
+  }
+})
+
 it.effect(`Show Reminders while a reminder I asked for in chat is saved, and save it from any owner chat but never for another role (spec/agent/conversation/planning.md, "A tool's progress names its app only when one labelled app applies, and never its arguments or results"; spec/assistant/reminders.md, "A reminder intent is proposed with a plan and what the original message asked")`, effect () => {
   const runtime = { contexts: try Effect.try(() => new ContextRegistry()) } as unknown as IAgentRuntime
   try Effect.try(() => runtime.contexts.tryRegister(remindersContext))
