@@ -321,9 +321,11 @@ credential with no decision yet receives a retry while a background check
 loads its account, funding and prices. The authorization deadline is the
 earlier of credential expiry and 60 seconds after its authoritative
 observation. A revoked credential can remain admissible until that deadline
-if refresh is delayed. Admission, each provider dispatch, and each new
-speech window check the deadline at their current time. A decision at least
-one second old starts a coalesced refresh. Issuance can request immediate
+if refresh is delayed. Admission and each new speech window check the
+deadline at their current time. The provider boundary checks it again
+after awaiting the dispatch record and other preparation. A request cannot
+start new provider work at or after that deadline. A decision at least one
+second old starts a coalesced refresh. Issuance can request immediate
 refresh so that a new credential can replace an earlier refusal. Only an
 observation for the exact credential at or before the current time can
 authorize a call.
@@ -339,6 +341,11 @@ pure def cacheCourse(found: bool, checkedAt: Millis, now: Millis): CacheCourse =
   if (not(found) or checkedAt > now or now - checkedAt >= cacheMaxAgeMs) WaitForRefresh
   else if (now - checkedAt >= cacheRefreshAgeMs) UseAndRefresh
   else UseCurrent
+pure def cachedProviderStartAllowed(checkedAt: Millis, expiresAt: Millis, now: Millis): bool =
+  cachedCredentialLive(expiresAt, now) and cacheCourse(true, checkedAt, now) != WaitForRefresh
+pure def lawProviderStartRequiresBothDeadlines(checkedAt: Millis, expiresAt: Millis, now: Millis): bool =
+  cachedProviderStartAllowed(checkedAt, expiresAt, now) iff
+    (checkedAt <= now and now - checkedAt < cacheMaxAgeMs and now < expiresAt)
 pure def lawServingACachedDecisionRequiresABoundedObservation(found: bool, checkedAt: Millis, now: Millis): bool =
   (cacheCourse(found, checkedAt, now) != WaitForRefresh) iff
     (found and checkedAt <= now and now - checkedAt < cacheMaxAgeMs)

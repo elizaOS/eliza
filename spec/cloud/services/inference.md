@@ -229,11 +229,13 @@ pure def lawAnAdmittedCallIsHeldAtItsQuote(ingress: R::Window, auth: RA::Admissi
 ### A connected call dispatches under the standing and lane observed for this request
 
 A cache-backed request uses the credential standing and funding lane observed
-at its single grant lookup. Provider dispatch requires the earlier of the
-credential and the [observation deadline](../identity/requestAuth.md) to be
-in the future. Later lookups use refreshed standing and funding as soon as
-the background check publishes them. A standalone request reads its credential and lane again just
-before dispatch. A caller who has gone gets no answer (the log records 499), a lost
+at its single grant lookup. It starts provider work only while the
+credential and [observation deadline](../identity/requestAuth.md) are both
+in the future. If the deadline passes after the durable dispatch record
+but before provider work starts, the record settles at a known zero. Later
+lookups use refreshed standing and funding as soon as the background check
+publishes them. A standalone request reads its credential and lane again
+just before dispatch. A caller who has gone gets no answer (the log records 499), a lost
 credential answers what `requestAuth` answers now, a changed lane answers
 `409 billing_state_conflict`, and each releases the hold.
 
