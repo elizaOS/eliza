@@ -139,49 +139,67 @@ export function isSafeFenceBreak(
   return !findFenceSpanAt(spans, index)
 }
 
+type CompactCodeFenceBody = { body: string; openingPayload: string }
+
+type WholeCodeFenceBodies = { formalBody?: string; compactBody?: CompactCodeFenceBody }
+
+function hasInnerBacktickFence(body: string, markerLength: number): boolean {
+  let quoted = false
+  let run = 0
+  for (let cursor = 0; cursor < body.length; cursor += 1) {
+    const char = body[cursor]
+    if (quoted && char === "\\") {
+      cursor += 1
+      continue
+    }
+    if (char === '"') quoted = !quoted
+    run = !quoted && char === "`" ? run + 1 : 0
+    if (run === markerLength) return true
+  }
+  return false
+}
+
+function compactBacktickBody(value: string, languages: readonly string[]): CompactCodeFenceBody | undefined {
+  let markerLength = 0
+  while (value[markerLength] === "`") markerLength += 1
+  if (markerLength < 3) return undefined
+
+  let end = value.length
+  while (end > markerLength && value[end - 1] === "`") end -= 1
+  if (value.length - end < markerLength) return undefined
+
+  const inner = value.slice(markerLength, end)
+  const opening = inner.replace(/^[ \t]*/u, "")
+  const labelStart = opening.slice(0, languages[0]?.length ?? 0).toLowerCase()
+  const language = languages.find((name) => labelStart.startsWith(name))
+  if (language === undefined && /^[A-Za-z0-9]+\s/u.test(inner)) return undefined
+  const rawBody = language === undefined ? inner : opening.slice(language.length)
+  const body = rawBody.trim()
+  if (hasInnerBacktickFence(body, markerLength)) return undefined
+  return { body, openingPayload: rawBody.split("\n", 1)[0].trim() }
+}
+
 export function unwrapWholeCodeFence(
   value: string,
   languages: readonly string[],
-): string | null {
-  const allowed = new Set(languages.map((language) => language.toLowerCase()))
-  if (value.includes("\n")) {
-    const spans = parseClosedFenceSpans(value)
-    if (spans.length !== 1) return null
-    const span = spans[0]
-    if (span.start !== 0 || span.end !== value.length) return null
-    const info = span.openLine
-      .slice(span.indent.length + span.marker.length)
-      .trim()
+): WholeCodeFenceBodies {
+  const allowed = languages.map((language) => language.toLowerCase()).sort((left, right) => right.length - left.length)
+  const spans = value.includes("\n") ? parseClosedFenceSpans(value) : []
+  if (spans.length > 1) return {}
+  const span = spans[0]
+  if (span && (span.start !== 0 || span.end !== value.length)) return {}
+
+  let formalBody: string | undefined
+  if (span) {
+    const info = span.openLine.slice(span.indent.length + span.marker.length).trim()
     const label = info.split(/\s+/u)[0]?.toLowerCase() ?? ""
-    if (label && !allowed.has(label)) return null
-    const firstNewline = value.indexOf("\n")
-    return value.slice(firstNewline + 1, span.closeStart).trim()
+    if (!label || allowed.includes(label)) {
+      formalBody = value.slice(value.indexOf("\n") + 1, span.closeStart).trim()
+    } else if (/^[a-z0-9_+.-]+$/u.test(label)) {
+      return {}
+    }
   }
 
-  const markerChar = value[0]
-  if (markerChar !== "`" && markerChar !== "~") return null
-  let fenceLength = 0
-  while (value[fenceLength] === markerChar) fenceLength += 1
-  if (fenceLength < 3 || value.length < fenceLength * 2) return null
-
-  let end = value.length
-  while (end > fenceLength && value[end - 1] === markerChar) end -= 1
-  if (value.length - end < fenceLength) return null
-
-  const inner = value.slice(fenceLength, end)
-  if (inner.includes(markerChar.repeat(fenceLength))) return null
-
-  const trimmedStart = inner.trimStart()
-  const tokenMatch = /^([A-Za-z0-9_+.-]+)(?=\s|$)/u.exec(trimmedStart)
-  if (tokenMatch && allowed.has(tokenMatch[1].toLowerCase())) {
-    return trimmedStart.slice(tokenMatch[1].length).trim()
-  }
-  if (
-    inner.length === trimmedStart.length
-    && tokenMatch
-    && /\s/u.test(inner[tokenMatch[1].length] ?? "")
-  ) {
-    return null
-  }
-  return inner.trim()
+  const compactBody = compactBacktickBody(value, allowed)
+  return { formalBody, compactBody: compactBody?.body === formalBody ? undefined : compactBody }
 }

@@ -3,8 +3,9 @@ import { assert, it } from "@effect/vitest"
 import { parseJsonModelOutput } from "../src/actions/json-model-output.vibe"
 import { unwrapWholeCodeFence } from "../src/markdown/code.vibe"
 import { parseJsonObject } from "../src/runtime/json-output.vibe"
+import { parseToonKeyValue } from "../src/utils.vibe"
 
-it.effect("unwrapWholeCodeFence handles tilde fences, info attributes, exact language boundaries, and rejects multi-block text (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+it.effect("Read whole model responses with formal and compact fences (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
   const tildeJson = [
     "~~~json",
     '{"ok": true}',
@@ -40,18 +41,53 @@ it.effect("unwrapWholeCodeFence handles tilde fences, info attributes, exact lan
     "```",
   ].join("\n")
 
+  const jsonFenceBody = (value: string) => {
+    const { formalBody, compactBody } = unwrapWholeCodeFence(value, ["json"])
+    return formalBody ?? compactBody?.body ?? null
+  }
+  const compactPayloads = [
+    '```json{"ok":true}```',
+    '```json["sample"]```',
+    '```json-12```',
+    '```jsonfalse```',
+    '```json {\n"ok":true\n}\n```',
+    '```json{\n"ok":true\n}\n```',
+    '```json\n{\n"ok":true\n}```',
+    '```json {"sample":"```"} ```',
+  ]
+  const compactSiblings = '```json {"a":1} ``` ```json {"b":2} ```'
+  const attributedWithObject = [
+    "```json title='{\"meta\":true}'",
+    '{"ok":true}',
+    "```",
+  ].join("\n")
+  const nestedOnOpener = '```json {"nested":\n{"ok":true}}\n```'
+  const toonPayloads = [
+    '```toon title: Sample\ncount: 2\n```',
+    '```toon\ntitle: Sample\ncount: 2```',
+    '```toon caption: "```" ```',
+  ]
+
   assert.deepStrictEqual({
-    tildeUnwrap: unwrapWholeCodeFence(tildeJson, ["json"]),
-    attrUnwrap: unwrapWholeCodeFence(attributedJson, ["json"]),
-    spacedUnwrap: unwrapWholeCodeFence(spacedLangJson, ["json"]),
-    jsonlUnwrap: unwrapWholeCodeFence(jsonlBlock, ["json"]),
-    cppUnwrap: unwrapWholeCodeFence(cppBlock, ["json"]),
-    twoBlocksUnwrap: unwrapWholeCodeFence(twoBlocks, ["json"]),
+    tildeUnwrap: jsonFenceBody(tildeJson),
+    attrUnwrap: jsonFenceBody(attributedJson),
+    spacedUnwrap: jsonFenceBody(spacedLangJson),
+    jsonlUnwrap: jsonFenceBody(jsonlBlock),
+    cppUnwrap: jsonFenceBody(cppBlock),
+    twoBlocksUnwrap: jsonFenceBody(twoBlocks),
     modelTilde: parseJsonModelOutput(tildeJson),
     modelAttr: parseJsonModelOutput(attributedJson),
     runtimeAttr: parseJsonObject(attributedJson),
-    inlineJson: unwrapWholeCodeFence('```json {"ok": true} ```', ["json"]),
-    unlabeled: unwrapWholeCodeFence('```\n{"ok": true}\n```', ["json"]),
+    compact: compactPayloads.map(parseJsonModelOutput),
+    compactSiblings: jsonFenceBody(compactSiblings),
+    mixedResponse: parseJsonModelOutput(twoBlocks),
+    refusedFormalLabel: parseJsonModelOutput('```json42\n\n```'),
+    runtimeNested: parseJsonObject(nestedOnOpener),
+    runtimeSalvage: parseJsonObject('```json {"ok":true} and an explanation\n```'),
+    runtimeIgnoresInfoValue: parseJsonObject(attributedWithObject),
+    toon: toonPayloads.map(parseToonKeyValue),
+    inlineJson: jsonFenceBody('```json {"ok": true} ```'),
+    unlabeled: jsonFenceBody('```\n{"ok": true}\n```'),
   }, {
     tildeUnwrap: '{"ok": true}',
     attrUnwrap: '{"ok": true}',
@@ -62,6 +98,14 @@ it.effect("unwrapWholeCodeFence handles tilde fences, info attributes, exact lan
     modelTilde: { ok: true },
     modelAttr: { ok: true },
     runtimeAttr: { ok: true },
+    compact: [{ ok: true }, ["sample"], -12, false, { ok: true }, { ok: true }, { ok: true }, { sample: "```" }],
+    compactSiblings: null,
+    mixedResponse: null,
+    refusedFormalLabel: null,
+    runtimeNested: { nested: { ok: true } },
+    runtimeSalvage: { ok: true },
+    runtimeIgnoresInfoValue: { ok: true },
+    toon: [{ title: "Sample", count: "2" }, { title: "Sample", count: "2" }, { caption: "```" }],
     inlineJson: '{"ok": true}',
     unlabeled: '{"ok": true}',
   })
