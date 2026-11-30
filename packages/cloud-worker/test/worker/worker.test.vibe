@@ -126,6 +126,7 @@ module cachedJourney {
   import { addCredits } from "../../src/billing/funds.vibe"
   import { signInWithProof } from "../../src/identity-store.vibe"
   import { cachedCloudWorker, cachedGraceCloudWorker, cachedGraceReadOnlyCloudWorker, cloudWorker, graceCloudWorker, readOnlyCloudWorker, type CloudBindings } from "../../src/index.vibe"
+  import { inferenceCredential } from "../../src/services/inference-admission.vibe"
   import { inferenceDrainKey } from "../../src/services/inference-cache.vibe"
   import { computeRuntime } from "../../src/worker/canonical.vibe"
   import { storeLayer } from "../../src/store/store.vibe"
@@ -337,7 +338,51 @@ module cachedJourney {
         })
         await worker.scheduled({ scheduledTime: Date.now() }, env)
         const rows = await database.db.query("SELECT service, COUNT(*)::integer AS calls FROM usage_records GROUP BY service ORDER BY service")
-        assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"speech", calls:4}])
+        assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"speech", calls:5}])
+        const repeats = await database.db.query<{charged: number; sponsored: number}>(
+          "SELECT charged::integer, sponsored_cost::integer AS sponsored FROM usage_records WHERE service='speech' AND sponsored_cost IS NOT NULL"
+        )
+        assert.equal(repeats.rows.length, 1)
+        assert.equal(repeats.rows[0]?.charged, 0)
+        assert.ok((repeats.rows[0]?.sponsored ?? 0) > 0)
+
+        const runtime = await Effect.runPromise(computeRuntime(env, lifetime.waitUntil, Promise.resolve()))
+        const credential = inferenceCredential(bearer.authorization)
+        assert.ok(credential)
+        const decision = await runtime.lookup(credential)
+        assert.ok(decision.kind === "allowed" && decision.grant.caller.kind === "session")
+        const { grant } = decision
+        const grantKey = runtime.cache.grantsPrefix + ":observed:credential:" + credential.kind + ":" + credential.digest
+        const upload = new Request(api, { method: "POST", body: recordingForm({}) })
+        const bytes = new Uint8Array(await upload.arrayBuffer())
+        await drain()
+        for (const deadline of ["credential", "funding"]) {
+          const expiresAt = Date.now() + 2_000
+          const caller = deadline === "credential" ? { ...grant.caller, accessExpiresAt: expiresAt } : grant.caller
+          const expires = { ...decision, grant: { ...grant, caller, expiresAt } }
+          await runtime.cache.command(["SET", grantKey, JSON.stringify({ digest: credential.digest, checkedAt: Date.now(), decision: expires }), "PX", 60_000])
+          await withBlockedWrites(1, 0, async () => {
+            const reading = Promise.withResolvers<void>()
+            const release = Promise.withResolvers<void>()
+            const body = new ReadableStream<Uint8Array>({ async pull(control) {
+              reading.resolve()
+              await release.promise
+              control.enqueue(bytes)
+              control.close()
+            } }, { highWaterMark: 0 })
+            const init = { method: "POST", headers: { ...bearer, "content-type": upload.headers.get("content-type") ?? "" }, body, duplex: "half" }
+            const response = call("voice/stt", init)
+            try {
+              assert.equal(await Promise.race([reading.promise.then(() => true), response.then(() => false)]), true)
+              await Effect.runPromise(Effect.sleep(Math.max(0, expiresAt - Date.now() + 1)))
+            } finally {
+              release.resolve()
+            }
+            const refused = await response
+            assert.equal(refused.status, deadline === "credential" ? 401 : 503)
+            assert.match(await refused.text(), deadline === "credential" ? /credential_expired/ : /service_unavailable/)
+          })
+        }
         return
       }
       await drain()
