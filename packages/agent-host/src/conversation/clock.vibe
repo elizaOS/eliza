@@ -12,7 +12,7 @@ export interface TurnClock {
 
 const monthNames = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
 const weekdayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
-const timeQuestion = /^(?:what(?:['’]s|s| is)?\s+(?:the\s+)?(?:(?:current|local|today['’]s)\s+)?(?:time|day|date)(?:\s+is it)?|what day of the week is it)(?:\s+(?:right now|now|today|for me|please))*[?.!]*$/i
+const timeQuestion = /^(?:what(?:['’]s|s| is)?\s+(?:the\s+)?(?:(?:current|local|today['’]s)\s+)?(?:time|day|date|today)(?:\s+and\s+(?:the\s+)?(?:time|day|date))?(?:\s+is\s+(?:it|today))?|what day of the week(?:\s+is\s+(?:it|today))?)(?:\s+(?:right now|now|today|for me|please))*[?.!]*$/i
 const monthDay = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?!\d)(?:,?\s*(\d{4}))?/gi
 const clockTime = /\b(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(AM|PM|a\.m\.|p\.m\.)|(?<![+-])\b(0\d|1[3-9]|2[0-3]):([0-5]\d)(?::\d{2})?\b/gi
 const weekday = /\b(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)\b/gi

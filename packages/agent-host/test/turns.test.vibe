@@ -1613,6 +1613,29 @@ it.effect(`A standalone answer to a time question is judged on the phone's clock
   try Effect.try(() => assert.deepStrictEqual([wrong?.fixed, wrong?.note.includes("The clock reads "), wrong?.note.includes(clock.reading)], [`It's ${clock.reading}.`, true, true]))
 })
 
+it.effect(`A current-time question asked as "what's today", "what day is today", "what day of the week" or "what's the time and date" is judged like "what time is it": a standalone date, weekday or clock the phone's clock did not observe is asked for again on that clock, an answer it observed is kept, and a calendar, possession or zone question keeps its answer (${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort")`, effect () => {
+  const phone = { id: "00000000-0000-4000-8000-000000000033" as UUID, content: { text: "What day is today?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } } as unknown as Memory
+  // Tokyo reads Monday 2030-03-04 15:09; the owner's launch zone is a day behind.
+  const afternoon = "2030-03-04T06:09:00.000Z"
+  const clock = turnClock(phone, "America/New_York", true, Date.parse(afternoon))
+  const asked = (reply: string, request: string) => ungroundedTimeReply(reply, request, clock) !== undefined
+  try Effect.try(() => assert.deepStrictEqual([
+    asked("Tuesday.", "what's today"),
+    asked("March 4.", "what is today"),
+    asked("March 5", "what day is today"),
+    asked("Monday", "what day is today"),
+    asked("Wednesday", "what day of the week is today"),
+    asked("Tuesday", "what day of the week"),
+    asked("It's 16:09 GMT+9.", "what's the time and date"),
+    asked("It's 15:09 GMT+9.", "what's the date and time"),
+    asked("Tuesday.", "what day is my dentist appointment?"),
+    asked("Tuesday", "what's today's weather?"),
+    asked("It's 16:09 GMT+9.", "what time is it in Tokyo?"),
+  ], [true, false, true, false, true, true, true, false, false, false, false]))
+  const wrong = ungroundedTimeReply("Tuesday.", "what day is today?", clock)
+  try Effect.try(() => assert.deepStrictEqual([wrong?.fixed, wrong?.note.includes("The clock reads "), wrong?.note.includes(clock.reading)], [`It's ${clock.reading}.`, true, true]))
+})
+
 it.live(`A current-time question hears the phone's clock, else the owner's launch zone, an answer the clock observed is the model's own, a date the clock did not observe is asked for once more and replaced by its reading only when that answer is still wrong, and what the person said earlier is read with its minute on that clock (${planning}, "Each turn's model sees the clock of the phone's zone, else the launch zone, else the host's, and it is the owner's local time only from the phone or, for the owner, the launch"; ${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort"; ${planning}, "What the person said earlier reaches the model with the minute it was said, on the turn's clock"; spec/core/context.md, "A message's stamp is its local date and minute, with the year only when it is not the newest year and an offset only when the minute alone names no one instant")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const agent = try startInProcess({
