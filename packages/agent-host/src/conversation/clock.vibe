@@ -13,10 +13,13 @@ export interface TurnClock {
 const monthNames = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
 const weekdayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
 const timeQuestion = /^(?:what(?:['’]s|s| is)?\s+(?:the\s+)?(?:(?:current|local|today['’]s)\s+)?(?:time|day|date)(?:\s+is it)?|what day of the week is it)(?:\s+(?:right now|now|today|for me|please))*[?.!]*$/i
-const monthDay = /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?/gi
+const monthDay = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?!\d)(?:,?\s*(\d{4}))?/gi
 const clockTime = /\b(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(AM|PM|a\.m\.|p\.m\.)/gi
 const weekday = /\b(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)\b/gi
 const filler = /\b(?:it['’]s|it is|today is|currently|right now|about|at|for you|in your local time|your local time|AM|PM|EST|EDT|CST|CDT|MST|MDT|PST|PDT|AKST|AKDT|HST|HAST|HADT|AST|ADT|(?:UTC|GMT)(?:[+-]\d{1,2}(?::\d{2})?)?)\b/gi
+
+const dayMonth = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?(?:,?\s*(\d{4}))?(?!\d)/gi
+const isoDay = /\b(\d{4})-(\d{2})-(\d{2})\b/g
 
 function fullReading(instant: number, zone: string): string {
   return new Intl.DateTimeFormat("en-US", { timeZone: zone, dateStyle: "full", timeStyle: "long" }).format(new Date(instant))
@@ -60,20 +63,30 @@ function localClockOf(clock: TurnClock): LocalClock {
   }
 }
 
+function monthNumber(name: string): number {
+  return monthNames.findIndex((month) => month.startsWith(name.toLowerCase())) + 1
+}
+
 function statedTimes(reply: string): StatedTime[] {
   return [
     ...Array.from(reply.matchAll(monthDay), (found): StatedTime => ({
-      tag: "StatedDay", month: monthNames.indexOf(found[1].toLowerCase()) + 1, day: Number(found[2]), year: found[3] === undefined ? 0 : Number(found[3]),
+      tag: "StatedDay", month: monthNumber(found[1]), day: Number(found[2]), year: found[3] === undefined ? 0 : Number(found[3]),
     })),
     ...Array.from(reply.matchAll(weekday), (found): StatedTime => ({ tag: "StatedWeekday", weekday: weekdayNames.indexOf(found[1].toLowerCase()) })),
     ...Array.from(reply.matchAll(clockTime), (found): StatedTime => ({
       tag: "StatedClock", minuteOfDay: (Number(found[1]) % 12) * 60 + Number(found[2] ?? "0") + (/^p/i.test(found[3]) ? 720 : 0),
     })),
+    ...Array.from(reply.matchAll(dayMonth), (found): StatedTime => ({
+      tag: "StatedDay", month: monthNumber(found[2]), day: Number(found[1]), year: found[3] === undefined ? 0 : Number(found[3]),
+    })),
+    ...Array.from(reply.matchAll(isoDay), (found): StatedTime => ({
+      tag: "StatedDay", month: Number(found[2]), day: Number(found[3]), year: Number(found[1]),
+    })),
   ]
 }
 
 function standalone(reply: string): boolean {
-  return reply.replace(monthDay, " ").replace(weekday, " ").replace(clockTime, " ").replace(filler, " ").replace(/[\s,.!():]/g, "") === ""
+  return reply.replace(isoDay, " ").replace(monthDay, " ").replace(dayMonth, " ").replace(weekday, " ").replace(clockTime, " ").replace(filler, " ").replace(/[\s,.!():]/g, "") === ""
 }
 
 export interface Ungrounded {

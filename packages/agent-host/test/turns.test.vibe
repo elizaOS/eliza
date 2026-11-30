@@ -6,7 +6,7 @@ import type { ActionResult, Memory, UUID } from "@elizaos/core"
 import { wrapExternalContent } from "@elizaos/core"
 import { answerJson, cutOff, held, insufficientCredits, rateLimited, refusal, requestFault, text, toolCalls, unavailable, type CloudFake, type CloudReply } from "./support/cloud-fake.ts"
 import { cutOffReply, unavailableNotice } from "../gen/agent__conversation__planning.ts"
-import { ungroundedEventReply } from "../src/conversation/clock.vibe"
+import { turnClock, ungroundedEventReply, ungroundedTimeReply } from "../src/conversation/clock.vibe"
 import { reportNote } from "../src/conversation/planning.vibe"
 import { composeReply } from "../src/conversation/reply-text.vibe"
 import { groundTelephonyTarget } from "../src/device-actions/proposal/telephony/grounding.vibe"
@@ -1550,6 +1550,35 @@ it.effect(`Only a card block with its own markers around one JSON object is a ca
   }))
 })
 
+it.effect(`A standalone answer to a date question is judged on the phone's clock at a fixed instant: a date written as the clock line's own YYYY-MM-DD, abbreviated or day-first is read as itself and asked for again when the clock did not observe it, the UTC date is not the phone's when the two differ, a month with a year alone, a numeric M/D or a timestamp is not read as a date, and another question is never judged (${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort")`, effect () => {
+  const phone = { id: "00000000-0000-4000-8000-000000000032" as UUID, content: { text: "What's the date today?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } } as unknown as Memory
+  const evening = "2030-03-04T17:30:00.000Z"
+  const clock = turnClock(phone, "America/New_York", true, Date.parse(evening))
+  const asked = (reply: string, request = "What's the date today?") => ungroundedTimeReply(reply, request, clock) !== undefined
+  try Effect.try(() => assert.deepStrictEqual([
+    asked("2030-03-05"),
+    asked("2030-03-04"),
+    asked("Today is 2030-03-04."),
+    asked("It is 2030-03-05."),
+    asked("March 4, 2030."),
+    asked("March 5"),
+    asked("Mar 4"),
+    asked("Mar. 4, 2030"),
+    asked("4 March 2030"),
+    asked("4 Mar 2030"),
+    asked("5 Mar"),
+    asked("Monday"),
+    asked("Tuesday"),
+    asked("March 2030"),
+    asked("3/4/2030"),
+    asked("2030-03-04T02:30:00+09:00"),
+    asked("2030-03-04", "What's on my calendar?"),
+    asked("2030-03-04", "What is the current date"),
+  ], [false, true, true, false, true, false, true, true, true, true, false, true, false, false, false, false, false, true]))
+  const wrong = ungroundedTimeReply("Today is 2030-03-04.", "What's the date today?", clock)
+  try Effect.try(() => assert.deepStrictEqual([wrong?.fixed, wrong?.note.includes("The clock reads "), wrong?.note.includes(clock.reading)], [`It's ${clock.reading}.`, true, true]))
+})
+
 it.live(`A current-time question hears the phone's clock, else the owner's launch zone, an answer the clock observed is the model's own, a date the clock did not observe is asked for once more and replaced by its reading only when that answer is still wrong, and what the person said earlier is read with its minute on that clock (${planning}, "Each turn's model sees the clock of the phone's zone, else the launch zone, else the host's, and it is the owner's local time only from the phone or, for the owner, the launch"; ${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort"; ${planning}, "What the person said earlier reaches the model with the minute it was said, on the turn's clock"; spec/core/context.md, "A message's stamp is its local date and minute, with the year only when it is not the newest year and an offset only when the minute alone names no one instant")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const agent = try startInProcess({
@@ -1588,6 +1617,10 @@ it.live(`A current-time question hears the phone's clock, else the owner's launc
   const { answer: launched, calls: launchedCalls } = try callsFor({ text: "What day is it?" })
   const launchPrompt = lastTurnPrompt(cloud, 2)
   const launchHistory = lastTurnHistory(cloud, 2)
+  const tomorrowInTokyo = localDay("Asia/Tokyo", 1)
+  try Effect.sync(() => cloud.script(text(`It's ${tomorrowInTokyo.date}.`), text(`[answer] It's ${today.tokyo.weekday}, ${today.tokyo.monthDay}.`)))
+  const { answer: writtenDate, calls: writtenDateCalls } = try callsFor({ text: "What's the date today?", metadata: tokyo })
+
   const saidIn = (history: readonly { readonly role: string; readonly text: string }[]) => history.filter(({ role }) => role === "user").map(({ text: said }) => said)
 
   try Effect.try(() => assert.deepStrictEqual({
@@ -1599,6 +1632,7 @@ it.live(`A current-time question hears the phone's clock, else the owner's launc
     phoneDays: phonePrompt.includes(`Today in Asia/Tokyo is ${today.tokyo.weekday} ${today.tokyo.date}. Next 7 days: ${[1, 2, 3, 4, 5, 6, 7].map((ahead) => localDay("Asia/Tokyo", ahead)).map(({ weekday, date }) => `${weekday} ${date}`).join(", ")}.`),
     clause: [clause.text, clauseCalls],
     launched: [launched.text, launchedCalls],
+    writtenDate: [writtenDate.text, writtenDateCalls],
     launchClock: launchPrompt.includes(`Local date: ${today.home.date} (America/New_York). `),
     launchToday: launchPrompt.includes(`Today in America/New_York is ${today.home.weekday} ${today.home.date}. Next 7 days: `),
     saidOnThePhoneClock: saidIn(phoneHistory).slice(0, dated.length),
@@ -1614,6 +1648,7 @@ it.live(`A current-time question hears the phone's clock, else the owner's launc
     phoneDays: true,
     clause: [`It's ${awayTokyo.weekday}.`, 1],
     launched: [`Today is ${today.home.weekday}.`, 2],
+    writtenDate: [`It's ${today.tokyo.weekday}, ${today.tokyo.monthDay}.`, 2],
     launchClock: true,
     launchToday: true,
     saidOnThePhoneClock: [
