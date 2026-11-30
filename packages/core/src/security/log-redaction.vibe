@@ -99,10 +99,23 @@ const HTTP_AUTH_PARAM_LIST_PATTERN =
   `(?:,${HTTP_BWS_PATTERN})*${HTTP_AUTH_PARAM_PATTERN}(?:(?:${HTTP_BWS_PATTERN},)+${HTTP_BWS_PATTERN}${HTTP_AUTH_PARAM_PATTERN})*(?:${HTTP_BWS_PATTERN},)*`
 const HTTP_TOKEN68_PATTERN = String.raw`[A-Za-z0-9._~+/\-]+={0,}`
 
+// An escape-aware value treats a backslash as literal unless it escapes a quote or a line break.
 const DOUBLE_QUOTED_VALUE_CHAR_PATTERN = String.raw`[^"\\\r\n]|\\.`
-const QUOTED_VALUE_PATTERN = String.raw`(?:"((?:${DOUBLE_QUOTED_VALUE_CHAR_PATTERN})+)"|'((?:[^'\\\r\n]|\\.)+)')`
-const QUOTED_JSON_VALUE_PATTERN = String.raw`"((?:${DOUBLE_QUOTED_VALUE_CHAR_PATTERN}|[\r\n]|\\[\r\n\u2028\u2029])+)"`
-const QUOTED_OR_BARE_VALUE_PATTERN = String.raw`(?:${QUOTED_VALUE_PATTERN}|([^\s"'\\]+))`
+const SINGLE_QUOTED_VALUE_CHAR_PATTERN = String.raw`[^'\\\r\n]|\\.`
+const MULTILINE_VALUE_CHAR_PATTERN = String.raw`|[\r\n]|\\[\r\n\u2028\u2029]`
+// A quoted value that carries backslashes closes only where a quoted token can end; otherwise `"C:\dir\"` runs on to a later quote.
+const QUOTED_VALUE_END_PATTERN = String.raw`(?=[\s,.;:!?"')\]}&|]|$)`
+// Backslash-free values close at the nearest quote, matching the pre-existing literal redaction.
+const QUOTED_VALUE_FALLBACK_PATTERN = String.raw`(?:"([^"'\s\r\n]+)"|'([^'\s\r\n]+)')`
+const QUOTED_VALUE_PATTERN = String.raw`(?:${QUOTED_VALUE_FALLBACK_PATTERN}|"((?:${DOUBLE_QUOTED_VALUE_CHAR_PATTERN})+)"${QUOTED_VALUE_END_PATTERN}|'((?:${SINGLE_QUOTED_VALUE_CHAR_PATTERN})+)'${QUOTED_VALUE_END_PATTERN})`
+// JSON values and quoted-key values may span lines; the literal alternatives keep the pre-existing nearest-quote redaction.
+const JSON_QUOTED_VALUE_PATTERN = String.raw`"([^"]+)"`
+const MULTILINE_QUOTED_VALUE_FALLBACK_PATTERN = String.raw`(?:"([^"'\\]+)"|'([^'"\\]+)')`
+const QUOTED_JSON_VALUE_PATTERN = String.raw`(?:"((?:${DOUBLE_QUOTED_VALUE_CHAR_PATTERN}${MULTILINE_VALUE_CHAR_PATTERN})+)"${QUOTED_VALUE_END_PATTERN}|${JSON_QUOTED_VALUE_PATTERN})`
+const QUOTED_MULTILINE_VALUE_PATTERN = String.raw`(?:${MULTILINE_QUOTED_VALUE_FALLBACK_PATTERN}|"((?:${DOUBLE_QUOTED_VALUE_CHAR_PATTERN}${MULTILINE_VALUE_CHAR_PATTERN})+)"${QUOTED_VALUE_END_PATTERN}|'((?:${SINGLE_QUOTED_VALUE_CHAR_PATTERN}${MULTILINE_VALUE_CHAR_PATTERN})+)'${QUOTED_VALUE_END_PATTERN})`
+// Bare values keep backslashes, so an unquoted path-like secret is redacted whole.
+const QUOTED_OR_BARE_VALUE_PATTERN = String.raw`(?:${QUOTED_VALUE_PATTERN}|([^\s"']+))`
+const CLI_FLAG_VALUE_PATTERN = String.raw`(?:${QUOTED_VALUE_PATTERN}|([^\s"']+))`
 
 export const SENSITIVE_ASSIGNMENT_PATTERNS: readonly string[] = [
   String
@@ -116,9 +129,9 @@ export const SENSITIVE_TEXT_PATTERNS: readonly string[] = [
   String
     .raw`"(?:apiKey|token|secret|password|passwd|accessToken|access_token|refreshToken|refresh_token|mnemonic|seedPhrase|passphrase|privateKey|credential|clientSecret|client_secret|sessionKey|session_key|authToken|auth_token|botToken|bot_token|connectionString|connection_string|webhookUrl|webhook_url)"\s*:\s*${QUOTED_JSON_VALUE_PATTERN}`,
   String
-    .raw`(["'])(?:[A-Za-z0-9]+[_.\-]){0,8}(?:api[_.\-]?key|access[_.\-]?token|refresh[_.\-]?token|auth[_.\-]?token|bot[_.\-]?token|session[_.\-]?key|private[_.\-]?key|client[_.\-]?secret|seed[_.\-]?phrase|passphrase|password|passwd|mnemonic|credential|secret|token|key)\1\s*[:=]\s*${QUOTED_VALUE_PATTERN}`,
+    .raw`(["'])(?:[A-Za-z0-9]+[_.\-]){0,8}(?:api[_.\-]?key|access[_.\-]?token|refresh[_.\-]?token|auth[_.\-]?token|bot[_.\-]?token|session[_.\-]?key|private[_.\-]?key|client[_.\-]?secret|seed[_.\-]?phrase|passphrase|password|passwd|mnemonic|credential|secret|token|key)\1\s*[:=]\s*${QUOTED_MULTILINE_VALUE_PATTERN}`,
   String
-    .raw`--(?:api[-_]?key|token|secret|password|passwd)(?:\s+|=)(?:${QUOTED_VALUE_PATTERN}|([^\s"']+))`,
+    .raw`--(?:api[-_]?key|token|secret|password|passwd)(?:\s+|=)${CLI_FLAG_VALUE_PATTERN}`,
   String.raw`(?:Proxy-)?Authorization\s*[:=]\s*Bearer\s+([A-Za-z0-9._\-+=/~]+)`,
   String.raw`(?:Proxy-)?Authorization\s*[:=]\s*Basic[ \t]+(${HTTP_TOKEN68_PATTERN})(?=[ \t]|[\r\n]|$)`,
   String

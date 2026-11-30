@@ -4440,6 +4440,13 @@ it.live("Retain recent diagnostics and redact secrets in log listeners (spec/cor
   const quotedSecrets = 'passphrase: "correct horse battery staple" password=\'my secret words\' PASSWORD: "abc def" --password "my secret two" token: abc is the next word'
   const serializedCredential = JSON.stringify({ password: 'demo "ok"', room: "lobby" })
   const redactedCredential = JSON.stringify({ password: "***", room: "lobby" })
+  // A trailing backslash before the closing quote must not hide the value; a quoted-key value may span lines.
+  const quotedEdgeCases = "--password \"C:\\dir\\\" next --password 'C:\\dir\\' \"password\":\"C:\\dir\\\" password=\"x\\\""
+  const redactedEdgeCases = "--password \"***\" next --password '***' \"password\":\"***\" password=\"***\""
+  const multilineQuotedSecret = "db config 'db_password': \"line one\nline two\" end"
+  // Prose holding a stray quote keeps its words; only the later flag value is redacted.
+  const proseBeforeFlag = "'password': 'say \"hi\" next --password 'C:\\dir\\'"
+  const redactedProseBeforeFlag = "'password': 'say \"hi\" next --password '***'"
   log.info("first")
   log.warn({ apiKey: "sk-j12-in-process-0123456789" }, "second")
   log.warn("Could not use Bearer sample/token~endingToken==.")
@@ -4447,15 +4454,19 @@ it.live("Retain recent diagnostics and redact secrets in log listeners (spec/cor
   log.warn(hyphenEndedKeys)
   log.warn(quotedSecrets)
   log.warn(serializedCredential)
+  log.warn(quotedEdgeCases)
   removeLogListener(listener)
   log.info("third")
-  const recent = recentLogs().split("\n").slice(-8).map((line) => line.replace(time, "<time>"))
-  try Effect.try(() => assert.deepStrictEqual({ heard, recent, text: redactSensitiveText(hyphenEndedKeys), quoted: redactSensitiveText(quotedSecrets), serialized: redactSensitiveText(serializedCredential) }, {
-    heard: [[30, "#j12  first"], [40, "#j12  second (apiKey=[REDACTED])"], [40, "#j12  Could not use Bearer sample…en==."], [30, `#j12  ${buildLabels}`], [40, "#j12  keys AIzaSy…123- 123456…678-"], [40, "#j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word"], [40, `#j12  ${redactedCredential}`]],
-    recent: ["<time> info #j12  first", "<time> warn #j12  second (apiKey=[REDACTED])", "<time> warn #j12  Could not use Bearer sample…en==.", `<time> info #j12  ${buildLabels}`, "<time> warn #j12  keys AIzaSy…123- 123456…678-", "<time> warn #j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word", `<time> warn #j12  ${redactedCredential}`, "<time> info #j12  third"],
+  const recent = recentLogs().split("\n").slice(-9).map((line) => line.replace(time, "<time>"))
+  try Effect.try(() => assert.deepStrictEqual({ heard, recent, text: redactSensitiveText(hyphenEndedKeys), quoted: redactSensitiveText(quotedSecrets), serialized: redactSensitiveText(serializedCredential), edgeCases: redactSensitiveText(quotedEdgeCases), multiline: redactSensitiveText(multilineQuotedSecret), prose: redactSensitiveText(proseBeforeFlag) }, {
+    heard: [[30, "#j12  first"], [40, "#j12  second (apiKey=[REDACTED])"], [40, "#j12  Could not use Bearer sample…en==."], [30, `#j12  ${buildLabels}`], [40, "#j12  keys AIzaSy…123- 123456…678-"], [40, "#j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word"], [40, `#j12  ${redactedCredential}`], [40, `#j12  ${redactedEdgeCases}`]],
+    recent: ["<time> info #j12  first", "<time> warn #j12  second (apiKey=[REDACTED])", "<time> warn #j12  Could not use Bearer sample…en==.", `<time> info #j12  ${buildLabels}`, "<time> warn #j12  keys AIzaSy…123- 123456…678-", "<time> warn #j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word", `<time> warn #j12  ${redactedCredential}`, `<time> warn #j12  ${redactedEdgeCases}`, "<time> info #j12  third"],
     text: "keys AIzaSy…123- 123456…678-",
     quoted: "passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word",
     serialized: redactedCredential,
+    edgeCases: redactedEdgeCases,
+    multiline: "db config 'db_password': \"***\" end",
+    prose: redactedProseBeforeFlag,
   }))
 }, 30_000)
 
