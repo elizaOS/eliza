@@ -3,28 +3,13 @@ import { deploymentLayer, parseProfile } from "@elizaos/cloud";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 import type { Driver, Options } from "../../gen/cloud__services__google__connection.conformance.ts";
-import type { Connection, Event, GoogleScope } from "../../gen/cloud__services__google__connection.ts";
+import type { Connection, Event } from "../../gen/cloud__services__google__connection.ts";
 import { sealTokens } from "../../src/providers/google.vibe";
-import { connectionColumns, connectionRows, disconnectGrant, storeGrant } from "../../src/services/google/grant-access.vibe";
-import { loadRow, stepRow } from "../../src/store/rows.vibe";
+import { connectionRows, disconnectGrant, scopeName, stepConnection, storeGrant } from "../../src/services/google/grant-access.vibe";
+import { loadRow } from "../../src/store/rows.vibe";
 import { startFakeServer } from "../support/fakes.ts";
 import { identityDriverLedger, within } from "../support/ledger.ts";
 import { secrets, testProfile } from "../support/profile.ts";
-
-const auth = "https://www.googleapis.com/auth/";
-const scopeUrl: Readonly<Record<GoogleScope, string>> = {
-  ScopeOpenId: "openid",
-  ScopeUserinfoEmail: `${auth}userinfo.email`,
-  ScopeUserinfoProfile: `${auth}userinfo.profile`,
-  ScopeCalendarReadonly: `${auth}calendar.readonly`,
-  ScopeCalendarEvents: `${auth}calendar.events`,
-  ScopeCalendar: `${auth}calendar`,
-  ScopeGmailMetadata: `${auth}gmail.metadata`,
-  ScopeGmailReadonly: `${auth}gmail.readonly`,
-  ScopeGmailCompose: `${auth}gmail.compose`,
-  ScopeGmailModify: `${auth}gmail.modify`,
-  ScopeGmailSend: `${auth}gmail.send`,
-};
 
 const keys = ["a", "b"];
 const cloud = identityDriverLedger();
@@ -53,7 +38,7 @@ async function dispatch(key: string, event: Event): Promise<"accepted" | "refuse
       owner: who,
       subject: event.subject,
       email: event.subject === "" ? "" : `${event.subject}@example.com`,
-      grantedScopes: event.granted.map((scope) => scopeUrl[scope]),
+      grantedScopes: event.granted.map(scopeName),
       tokens: {
         accessToken: "access-token",
         refreshToken: event.refreshable ? "refresh-token" : "",
@@ -78,24 +63,19 @@ async function dispatch(key: string, event: Event): Promise<"accepted" | "refuse
   const done = await cloud.run(within((tx) => Effect.provide(Effect.gen(function* () {
     const loaded = yield* loadRow(tx, connectionRows, id, true);
     const current = loaded.state;
-    const sealed = event.type === "accountResult" && event.success && !event.subjectHeld && current.exchange.tag === "Exchanged"
-      ? yield* sealTokens({ accessToken: "access-token", refreshToken: current.exchange.refreshable ? "refresh-token" : "", expiresAt: current.exchange.accessUntil })
-      : event.type === "finishRefresh" && event.answer === "Refreshed" && current.tokens.tag === "SealedTokens"
-        ? yield* sealTokens({ accessToken: "access-token", refreshToken: current.tokens.hasRefreshToken ? "refresh-token" : "", expiresAt: current.now + event.lifetime })
-        : undefined;
-    return yield* stepRow(tx, connectionRows, id, { at: 0, event }, (state) => ({
-      ...connectionColumns({
-        organization_id: who.organizationId,
-        user_id: who.userId,
-        subject: state.subject,
-        email: state.subject === "" ? "" : `${state.subject}@example.com`,
-        granted_scopes: JSON.stringify(state.scopes.map((scope) => scopeUrl[scope])),
-        ...(sealed !== undefined ? { tokens: sealed } : {}),
-        ...(event.type === "accountResult" && state.status === "Active" ? { linked_at: state.now } : {}),
-      })(state),
-      ...(state.status === "Pending" ? { expires_at: state.stateExpiresAt } : {}),
-      ...(state.refreshing ? { refreshing_until: state.now + 15_000 } : {}),
-    }));
+    const columns = { organization_id: who.organizationId, user_id: who.userId };
+    if (event.type === "accountResult" && event.success && !event.subjectHeld && current.exchange.tag === "Exchanged") {
+      const { subject, refreshable, accessUntil } = current.exchange;
+      const tokens = yield* sealTokens({ accessToken: "access-token", refreshToken: refreshable ? "refresh-token" : "", expiresAt: accessUntil });
+      return yield* stepConnection(tx, id, current.now, event, {
+        ...columns, subject, email: `${subject}@example.com`, granted_scopes: JSON.stringify(current.offered.map(scopeName)), tokens, linked_at: current.now,
+      });
+    }
+    if (event.type === "finishRefresh" && event.answer === "Refreshed" && current.tokens.tag === "SealedTokens") {
+      const tokens = yield* sealTokens({ accessToken: "access-token", refreshToken: current.tokens.hasRefreshToken ? "refresh-token" : "", expiresAt: current.now + event.lifetime });
+      return yield* stepConnection(tx, id, current.now, event, { ...columns, tokens, last_used_at: current.now });
+    }
+    return yield* stepConnection(tx, id, current.now, event, columns);
   }), deployment)));
   if (done.kind === "done") return "accepted";
   if (done.tag === "Rejected") return "refused";
