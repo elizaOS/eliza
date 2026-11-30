@@ -15,7 +15,7 @@ import { loadRow, machineRows, stepRow, type RowConflict, type RowCorrupt } from
 import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
 import { inspectKey } from "../native-clients/grants.vibe"
 
-import { inferenceCredential } from "./inference-admission.vibe"
+import { cachedGrantRefusal, inferenceCredential } from "./inference-admission.vibe"
 import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainKey, type InferenceCache } from "./inference-cache.vibe"
 import { admission, initial as emptyHold } from "../../gen/cloud__shared__metering.effect.vibe"
 import { readOnlyDispatch, dispatchCachedSpeechWindow, finishInference, reserveCachedSpeechWindow, type CachedInference } from "./inference-metering.vibe"
@@ -628,6 +628,8 @@ effect function cachedMint(context: RouteContext, access: CachedInference, calle
   const digest = inferenceCredential(context.request.headers.authorization)
   if (digest === undefined || digest.kind === "lease") throw refused("AuthenticationRequired", "CredentialUnknown")
   const now = try Clock.currentTimeMillis
+  const denied = cachedGrantRefusal(access.grant, now, access.readOnly !== undefined)
+  if (denied !== undefined) throw denied
   const day = utcDayStart(now)
   const prior = access.readOnly ? (access.grant.speechUsageDay === day ? access.grant.speechUsedToday : 0) : access.grant.speechDayOwnerId
   if (prior === undefined || (!access.readOnly && access.grant.speechUsageDay !== day)) throw refused("ServiceUnavailable", "NoReason", now + 1000)
@@ -803,6 +805,8 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       if (!known) throw refused("SessionClosed")
       const now = try Clock.currentTimeMillis
       if (known.receipt.kind === "reserved") {
+        const denied = cachedGrantRefusal(known.access.grant, now)
+        if (denied !== undefined) throw denied
         try dispatchCachedSpeechWindow(cache, socketKey(cache, id), known.receipt.holds, now)
       } else {
         if (!ticket) throw refused("SessionClosed")
@@ -860,6 +864,10 @@ effect function consent(context: RouteContext) {
   const nonce = newId()
   const expiresAt = Math.min(context.now + consentLifetime, credential.expiresAt)
   const access = context.inference
+  if (access !== undefined) {
+    const denied = cachedGrantRefusal(access.grant, try Clock.currentTimeMillis, access.readOnly !== undefined)
+    if (denied !== undefined) throw denied
+  }
   const record: unknown!(Refused | StoreFailure) = access ? cacheCommand(access.cache, ["EVAL", createConsent, 2, consentKey(access.cache, nonce), inferenceDrainKey(access.cache),
     consentOwner(caller, credential), expiresAt]) : (try Store).transaction((tx) => tx.query(
     "INSERT INTO speech_consents (nonce, user_id, organization_id, credential_kind, credential_ref, expires_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",

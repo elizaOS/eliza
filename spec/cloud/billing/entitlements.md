@@ -177,10 +177,12 @@ lifetime complimentary compute even when its ordinary plan is free.
 
 ```quint
 pure def personalFunding(personal: bool, service: MeteredService, normal: M::FundingLane): M::FundingLane =
-  if (personal and (service == MeteredInference or service == MeteredSpeech) and normal != M::Refused) M::SponsoredInference else normal
+  if (not(personal) or normal == M::Refused) normal
+  else if (service == MeteredInference) M::SponsoredInference
+  else if (service == MeteredSpeech) M::SponsoredSpeech else normal
 pure def lawAPersonalGrantSponsorsBothComputeServices(normal: M::FundingLane): bool =
   normal != M::Refused implies (personalFunding(true, MeteredInference, normal) == M::SponsoredInference and
-    personalFunding(true, MeteredSpeech, normal) == M::SponsoredInference)
+    personalFunding(true, MeteredSpeech, normal) == M::SponsoredSpeech)
 pure def lawPersonalComputePreservesMaps(personal: bool, normal: M::FundingLane): bool =
   personalFunding(personal, MeteredMaps, normal) == normal
 ```

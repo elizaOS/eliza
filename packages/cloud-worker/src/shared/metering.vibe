@@ -1,5 +1,5 @@
 // spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/shared/metering.md, "A known key answers its hold unchanged, and a fresh key is admitted only when the lane can fund its quote"; spec/cloud/billing/allowance.md, "Story: Lose the allowance of a refunded invoice, and get it back if I win the dispute"
-import { type NotAState, type Rejected, admission, apply, decodeState, initial, holdAmount, laneOffers, allowanceCharge, creditCharge, nextDisposition, nextFencedDisposition, reservedTimeout, dispatchedTimeout, type Event, type Hold } from "../../gen/cloud__shared__metering.effect.vibe"
+import { type NotAState, type Rejected, admission, apply, decodeState, deploymentFunded, initial, holdAmount, laneOffers, allowanceCharge, creditCharge, nextDisposition, nextFencedDisposition, reservedTimeout, dispatchedTimeout, type Event, type Hold } from "../../gen/cloud__shared__metering.effect.vibe"
 import { NotAState as NotAPeriod, type Rejected as PeriodRejected, apply as applyPeriod, decodeState as decodePeriod, initial as initialPeriod, type ClawbackCause, type Event as PeriodEvent, type Period, type PeriodPhase } from "../../gen/cloud__billing__allowance.effect.vibe"
 import { utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
 import { dailySpeechAfterReceipt, payableDailySpeechReceipt } from "../../gen/cloud__services__speechSession.effect.vibe"
@@ -182,10 +182,11 @@ effect function reserveWithFunding(tx: Tx, owner: HoldOwner, requested: HoldKey,
   const lane = deliveredLane ?? (try laneFor(tx, owner.organizationId, key.service, now, owner.userId))
   if (returned !== undefined && lane !== returned.lane) throw refused("BillingStateConflict")
   const applied = returned === undefined ? false : try applyMapsFundingReturnIn(tx, returned, now)
-  const credit = lane === "SponsoredInference" ? 0 : creditAvailable(try readFunds(tx, owner.organizationId))
+  const sponsored = deploymentFunded(lane)
+  const credit = sponsored ? 0 : creditAvailable(try readFunds(tx, owner.organizationId))
   const open = lane === "AllowanceThenCredits" ? try openPeriod(tx, owner.organizationId, now) : undefined
   const allowanceAvailable = open?.period.available ?? 0
-  const heldQuote = deliveredLane !== undefined && lane !== "SponsoredInference" ? Math.min(quote, laneOffers(lane, allowanceAvailable, credit)) : quote
+  const heldQuote = deliveredLane !== undefined && !sponsored ? Math.min(quote, laneOffers(lane, allowanceAvailable, credit)) : quote
   const admitted = admission(initial, true, lane, heldQuote, allowanceAvailable, credit)
   const lease = deliveredLane === undefined ? try readActiveFundingLease(tx, owner.organizationId) : undefined
   if (lease !== undefined) {

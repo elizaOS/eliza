@@ -11,7 +11,7 @@ import { newId } from "../shared/sealing.vibe"
 import type { InferenceRuntime } from "../services/inference-runtime.vibe"
 import type { InferenceCache } from "../services/inference-cache.vibe"
 import { prepareSynthesis, type PreparedSynthesis } from "../services/speech.vibe"
-import { countInferenceRate, type InferenceGrant, type InferenceRate } from "../services/inference-admission.vibe"
+import { countInferenceRate, type ObservedInferenceGrant, type InferenceRate } from "../services/inference-admission.vibe"
 import { Store } from "../store/connection.vibe"
 import { refusalResponse, refused, Refused } from "./refusal.vibe"
 import { authenticate, inferenceCredential, type Caller } from "./request-auth.vibe"
@@ -97,7 +97,7 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
     if (compatible !== undefined) return compatible
   }
   let caller: Caller
-  let grant: InferenceGrant | undefined
+  let grant: ObservedInferenceGrant | undefined
   let synthesis: PreparedSynthesis | undefined
   let replay: string | undefined
   if (compute !== undefined && route.auth !== "Public") {

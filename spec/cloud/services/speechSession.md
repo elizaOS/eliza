@@ -265,7 +265,7 @@ pure def bothDirectionsFunded(funds: M::FundingEscrow, lane: M::FundingLane, stt
   M::escrowOffers(funds, lane, sttQuote, now) and M::escrowOffers(M::escrowReserve(funds, lane, sttQuote), lane, ttsQuote, now)
 pure def admitHostedWindow(hosted: HostedWindow, generation: str, lane: M::FundingLane, sttQuote: Micros, ttsQuote: Micros, now: Millis): HostedWindow =
   if (hosted.owner.phase != HostedDay or hosted.owner.generation != generation or hosted.owner.utcDay != utcDayStart(now) or
-    not(realtimeSpeechAdmits(planSpeechUsed(lane == M::SponsoredInference, hosted.owner.used), windowLength)) or not(bothDirectionsFunded(hosted.funds, lane, sttQuote, ttsQuote, now))) hosted
+    not(realtimeSpeechAdmits(planSpeechUsed(lane == M::SponsoredSpeech, hosted.owner.used), windowLength)) or not(bothDirectionsFunded(hosted.funds, lane, sttQuote, ttsQuote, now))) hosted
   else { owner: { ...hosted.owner, used: hosted.owner.used + windowLength, accepted: hosted.owner.accepted + 1 },
     funds: M::escrowReserve(M::escrowReserve(hosted.funds, lane, sttQuote), lane, ttsQuote) }
 pure def lawAnUnfundedSpeechDirectionAdmitsNothing(hosted: HostedWindow, generation: str, lane: M::FundingLane, sttQuote: Micros, ttsQuote: Micros, now: Millis): bool =

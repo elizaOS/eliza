@@ -1,7 +1,8 @@
-// spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/index.md, "Story: Transcribe a recording"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"
+// spec/cloud/services/speech.md, "Story: Speak a reply as audio"; spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/index.md, "Story: Transcribe a recording"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"
 import { Base64 } from "effect/encoding"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
+import { maxTimedLineBytes } from "../../gen/cloud__services__speech.effect.vibe"
 import type { SttEventKind } from "../../gen/cloud__services__speechRelay.ts"
 import type { Millis } from "../../gen/cloud__shared__types.ts"
 import type { SpeechSettings as SpeechProfile } from "@elizaos/cloud"
@@ -85,7 +86,6 @@ export interface TtsLink {
 }
 
 const synthesisBudget: Millis = 30_000
-const maxTimedLineBytes = 16 * 1024 * 1024
 const transcriptionBudget: Millis = 120_000
 export const realtimeOpenBudget: Millis = 8_000
 const drainBudget: Millis = 1_500
