@@ -331,6 +331,27 @@ it.effect(`Hear, rename, skip and snooze the reminders I keep: a list changes no
   }
 })
 
+it.effect('Deliver the current title of a renamed reminder and preserve every supplied body (spec/assistant/reminders.md, "Listing reminders changes nothing, and a rename changes the title of the one reminder named")', effect () => {
+  const seen = ports()
+  seen.answers.push(check({}), check({}), check({}))
+  provide portsLayer(seen) {
+    try createReminder({ ...asked("rn1"), plan: { ...plan, title: "Pay rent" } })
+    try createReminder({ ...asked("rn2"), plan: { ...plan, title: "Buy milk", body: "Buy milk" } })
+    try createReminder({ ...asked("rn3"), plan: { ...plan, title: "Dentist", body: "Bring insurance card" } })
+    const rent = try renameReminder("Pay rent", "Pay the rent", "rn4")
+    const milk = try renameReminder("Buy milk", "Buy oat milk", "rn5")
+    const dentist = try renameReminder("Dentist", "Orthodontist", "rn6")
+    for (const row of rowsOf(seen, reminderKind)) try deliverReminder(row)
+    try equal({
+      renamed: [rent.success, milk.success, dentist.success],
+      delivered: seen.presented.map((posted) => posted.presentation.chatText),
+    }, {
+      renamed: [true, true, true],
+      delivered: ["Pay the rent", "Buy milk", "Bring insurance card"],
+    })
+  }
+})
+
 it.effect('A reminder I named nudges me again on the channels I chose until I answer it, and a phone nudge inside my quiet hours is held (spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours"; spec/assistant/reminderEscalation.md, "A requested channel takes only the requested steps, and every other channel keeps its steps"; spec/assistant/reminderEscalation.md, "New steps keep the quiet hours of the reminder"; spec/assistant/reminderEscalation.md, "A step nudges only while its firing is unanswered, and a phone step inside quiet hours is held")', effect () => {
   const seen = ports()
   seen.answers.push(check({}))
