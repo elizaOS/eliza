@@ -216,9 +216,14 @@ module cachedJourney {
       assert.match(await graceReply.text(), /data: \[DONE\]/)
       const replay = await worker.fetch(graceChat(), offline, lifetime)
       assert.equal(replay.status, 409, await replay.text())
-      const audio = await call("voice/tts", json({ text: "Read this aloud" }))
-      assert.equal(audio.status, 200)
-      assert.deepEqual(new Uint8Array(await audio.arrayBuffer()), synthesizedAudio)
+      const speak = () => call("voice/tts", {
+        ...json({ text: "Read this aloud" }),
+        headers: { ...bearer, "content-type": "application/json", "idempotency-key": "cached-synthesis-1" }
+      })
+      for (const audio of [await speak(), await speak()]) {
+        assert.equal(audio.status, 200)
+        assert.deepEqual(new Uint8Array(await audio.arrayBuffer()), synthesizedAudio)
+      }
       const heard = await call("voice/stt", { method:"POST", headers:bearer, body:recordingForm({}) })
       assert.equal(heard.status, 200, await heard.clone().text())
       assert.match(await heard.text(), new RegExp(spokenTranscript))
@@ -231,7 +236,7 @@ module cachedJourney {
       assert.deepEqual(clefModels, ["@cf/cloudflare/clef-flash"])
       await decision.text()
       assert.deepEqual(llm.bodies.map((body) => body.model), [upstreamModel, upstreamModel])
-      assert.deepEqual([speech.synthesized.length, speech.transcribed.length], [1, 1])
+      assert.deepEqual([speech.synthesized.length, speech.transcribed.length], [2, 1])
       await drain()
       await cachedGraceCloudWorker().scheduled({ scheduledTime: Date.now() }, env)
       const google = (cookie?: string) => new Request(api + "/api/v1/eliza/google/connect/initiate", {
@@ -266,7 +271,13 @@ module cachedJourney {
       assert.equal(kept.status, 200, await kept.clone().text())
       assert.deepEqual(await kept.json(), wireReply)
       const rows = await database.db.query("SELECT service, COUNT(*)::integer AS calls FROM usage_records GROUP BY service ORDER BY service")
-      assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"maps", calls:1},{service:"speech", calls:2}])
+      assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"maps", calls:1},{service:"speech", calls:3}])
+      const repeats = await database.db.query<{ charged: number; sponsored: number }>(
+        "SELECT charged::integer, sponsored_cost::integer AS sponsored FROM usage_records WHERE service = 'speech' AND sponsored_cost IS NOT NULL"
+      )
+      assert.equal(repeats.rows.length, 1)
+      assert.equal(repeats.rows[0]?.charged, 0)
+      assert.ok((repeats.rows[0]?.sponsored ?? 0) > 0)
     } finally {
       await drain()
       await resources.disposeAsync()

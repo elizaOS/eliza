@@ -64,18 +64,23 @@ export function isCerebrasSchemaUnbounded(error: unknown): boolean {
 
 const WIRE_STRICT_LIST_KEYS = ["anyOf", "oneOf", "allOf", "prefixItems"] as const
 const WIRE_STRICT_SINGLE_KEYS = ["additionalProperties", "additionalItems", "contains", "propertyNames", "not", "if", "then", "else"] as const
-const WIRE_STRICT_MAP_KEYS = ["patternProperties", "$defs", "definitions", "dependentSchemas"] as const
+const WIRE_STRICT_MAP_KEYS = ["patternProperties", "$defs", "definitions"] as const
 
 function checkWireStrictSchema(schema: unknown, visiting: Set<object>): boolean {
-  if (typeof schema !== "object" || schema === null) return false
+  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return false
   if (visiting.has(schema)) return false
   visiting.add(schema)
   try {
     const record = schema as Record<string, unknown>
-    if (record.type === "object" || record.properties !== undefined) {
+    if (record.dependencies !== undefined || record.dependentSchemas !== undefined || record.dependentRequired !== undefined) return false
+    const isObject = record.type === "object"
+      || (Array.isArray(record.type) && record.type.includes("object"))
+      || record.properties !== undefined
+    if (isObject) {
       if (record.additionalProperties !== false) return false
       const props = record.properties
-      if (typeof props === "object" && props !== null) {
+      if (props !== undefined) {
+        if (typeof props !== "object" || props === null || Array.isArray(props)) return false
         const required = new Set(
           Array.isArray(record.required)
             ? record.required.filter((item): item is string => typeof item === "string")
@@ -86,7 +91,7 @@ function checkWireStrictSchema(schema: unknown, visiting: Set<object>): boolean 
         }
       }
     }
-    if (record.type === "array" && record.items !== undefined && !checkWireStrictSchema(record.items, visiting)) return false
+    if (record.items !== undefined && !checkWireStrictSchema(record.items, visiting)) return false
     for (const key of WIRE_STRICT_LIST_KEYS) {
       const list = record[key]
       if (Array.isArray(list)) {

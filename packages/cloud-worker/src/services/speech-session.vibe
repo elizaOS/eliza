@@ -14,7 +14,7 @@ import { loadRow, machineRows, stepRow, type RowConflict, type RowCorrupt } from
 import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
 import { inspectKey } from "../native-clients/grants.vibe"
 
-import { inferenceCredential } from "./inference-admission.vibe"
+import { cachedGrantRefusal, inferenceCredential } from "./inference-admission.vibe"
 import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainKey, type InferenceCache } from "./inference-cache.vibe"
 import { dispatchCachedSpeechWindow, finishInference, fundCachedSpeechWindow, type CachedInference, type SpeechWindowOpening } from "./inference-metering.vibe"
 import type { InferenceRuntime } from "./inference-runtime.vibe"
@@ -670,6 +670,8 @@ effect function cachedMint(context: RouteContext, access: CachedInference, calle
   const digest = inferenceCredential(context.request.headers.authorization)
   if (digest === undefined || digest.kind === "lease") throw refused("AuthenticationRequired", "CredentialUnknown")
   const now = try Clock.currentTimeMillis
+  const denied = cachedGrantRefusal(access.grant, now)
+  if (denied !== undefined) throw denied
   const dayOwner = access.grant.speechDayOwnerId
   if (dayOwner === undefined || access.grant.speechUsageDay !== utcDayStart(now)) throw refused("ServiceUnavailable", "NoReason", now + 1000)
   const expiresAt = firstSessionDeadline(now, credential.expiresAt)
@@ -771,11 +773,12 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
   }
   effect function admitCachedWindow(id: string, window: number, opening: SpeechWindowOpening) {
     const opened = ticket
-    const now = try Clock.currentTimeMillis
-    const expiresAt = nextWindowDeadline(state, window, now)
-    if (opened === undefined || !windowRequestAdmitted(state, window, expiresAt, now)) throw refused("SessionClosed")
+    if (opened === undefined) throw refused("SessionClosed")
     const access = try standing(opened)
     const rates = try speechRates()
+    const now = try Clock.currentTimeMillis
+    const expiresAt = nextWindowDeadline(state, window, now)
+    if (!windowRequestAdmitted(state, window, expiresAt, now)) throw refused("SessionClosed")
     const day = utcDayStart(now)
     const dayOwnerId = access.grant.speechDayOwnerId
     if (dayOwnerId === undefined || access.grant.speechUsageDay !== day) throw refused("ServiceUnavailable", "NoReason", now + 1000)
@@ -810,6 +813,8 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       const known = windows.get(window)
       if (!known) throw refused("SessionClosed")
       const now = try Clock.currentTimeMillis
+      const denied = cachedGrantRefusal(known.access.grant, now)
+      if (denied !== undefined) throw denied
       try dispatchCachedSpeechWindow(cache, socketKey(cache, id), known.holds, now)
     },
     settleWindow: (_id, window, usage) => effect {
@@ -849,6 +854,10 @@ effect function acquireConsent(context: RouteContext) {
   const nonce = newId()
   const expiresAt = Math.min(context.now + consentLifetime, credential.expiresAt)
   const access = context.inference
+  if (access !== undefined) {
+    const denied = cachedGrantRefusal(access.grant, try Clock.currentTimeMillis)
+    if (denied !== undefined) throw denied
+  }
   const record: unknown!(Refused | StoreFailure) = access ? cacheCommand(access.cache, ["EVAL", createConsent, 2, consentKey(access.cache, nonce), inferenceDrainKey(access.cache),
     consentOwner(caller, credential), expiresAt]) : (try Store).transaction((tx) =>
     recordConsent(tx, { caller, nonce, now: context.now, spent: false })
