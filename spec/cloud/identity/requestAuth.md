@@ -323,8 +323,9 @@ before dispatch, authorization expires at the earlier of credential expiry
 and 60 seconds after its authoritative observation. Read-only deployments
 use the verified credential and funding deadlines described below. A revoked credential can remain admissible until that deadline
 if refresh is delayed. Admission, each provider dispatch, and each new
-speech window check the deadline at their current time. A decision at least
-one second old starts a coalesced refresh. Issuance can request immediate
+speech window check the deadline at their current time. When the applicable
+rate checks pass, a decision at least one second old schedules a coalesced
+refresh. Issuance can request immediate
 refresh so that a new credential can replace an earlier refusal. Only an
 observation for the exact credential at or before the current time can
 authorize a call.

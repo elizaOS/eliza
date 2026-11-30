@@ -53,9 +53,11 @@ refused `400 invalid_request` with reason `unsupported_field`, and so are
 empty `messages` and an image part with neither a URL nor a data URL (an
 unknown part kind fails the schema the same way). The model is the one
 `Mo::chooseModel` gives. A standalone hold uses the allowance as
-`E::meteredAllowance` gives it and the free credit balance. Cached admission
-uses the funds still available in the active lease, under the lane in the grant. A
-request refused at the ingress limit or at authentication is answered before
+`E::meteredAllowance` gives it and the free credit balance. A deployment
+with durable cache reservations uses the funds available in the active lease.
+Alpha and Grace use the allowance and credits observed in the cached grant.
+Both apply the grant's funding lane. A request refused at the ingress limit
+or at authentication is answered before
 its plan window is counted or its body read. Direct complimentary approval
 skips the plan window. Its funding still follows the signed account's
 inference lane.
