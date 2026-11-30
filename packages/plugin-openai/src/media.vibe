@@ -508,7 +508,7 @@ export function handleResearch(runtime: IAgentRuntime, params: ResearchParams): 
     const status = raw.status
     return {
       id: researchString(raw.id) ?? "",
-      text: researchString(raw.output_text) || fallbackText,
+      text: researchString(raw.output_text) ?? fallbackText,
       annotations,
       outputItems,
       status: status === "queued" || status === "in_progress" || status === "completed" || status === "failed" ? status : undefined,

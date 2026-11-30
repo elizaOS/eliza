@@ -718,31 +718,32 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
     if (req.url.endsWith("/responses")) {
       res.writeHead(200, { "content-type": "application/json" })
       const citation = { url: "https://example.com/report?x=1", title: "Example Report", start_index: 0, end_index: 16 }
-      const replies: Record<string, unknown> = {
-        "mixed research": {
-          id: "resp_2",
-          status: "completed",
-          output_text: "",
-          output: [
+      const mixedResearch = {
+        id: "resp_2",
+        status: "completed",
+        output: [
+          null,
+          { type: "message", content: [
+            { type: "refusal", refusal: "partial refusal", text: "Not report text" },
             null,
-            { type: "message", content: [
-              { type: "refusal", refusal: "partial refusal", text: "Not report text" },
-              null,
-              { type: "output_text", text: false },
-              { type: "output_text", text: "Verified summary from sources.", annotations: [
-                { type: "file_citation", file_id: "file_123", filename: "report.pdf", index: 10 },
-                { type: "file_citation", ...citation },
-                { type: "url_citation", ...citation, url: "not a URL" },
-                { type: "url_citation", ...citation, url: "mailto:report@example.com" },
-                { type: "url_citation", ...citation, start_index: -1 },
-                { type: "url_citation", ...citation, end_index: 1.5 },
-                { type: "url_citation", ...citation, start_index: 17 },
-                { type: "url_citation", ...citation, end_index: undefined },
-                { type: "url_citation", ...citation },
-              ] },
+            { type: "output_text", text: false },
+            { type: "output_text", text: "Verified summary from sources.", annotations: [
+              { type: "file_citation", file_id: "file_123", filename: "report.pdf", index: 10 },
+              { type: "file_citation", ...citation },
+              { type: "url_citation", ...citation, url: "not a URL" },
+              { type: "url_citation", ...citation, url: "mailto:report@example.com" },
+              { type: "url_citation", ...citation, start_index: -1 },
+              { type: "url_citation", ...citation, end_index: 1.5 },
+              { type: "url_citation", ...citation, start_index: 17 },
+              { type: "url_citation", ...citation, end_index: undefined },
+              { type: "url_citation", ...citation },
             ] },
-          ],
-        },
+          ] },
+        ],
+      }
+      const replies: Record<string, unknown> = {
+        "mixed research": mixedResearch,
+        "empty research text": { ...mixedResearch, output_text: "" },
         "research file results": {
           output: [
             { id: "file_search_1", type: "file_search_call", query: "report", results: { unexpected: true } },
@@ -871,6 +872,9 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
       annotations: [reported],
       outputItems: [{ type: "message", content: [{ type: "output_text", text: "Verified summary from sources.", annotations: [reported] }] }],
     })
+
+    const empty = await handleResearch(rt, { input: "empty research text" })
+    assert.deepStrictEqual(empty, { ...mixed, text: "" })
 
     const fileResults = await handleResearch(rt, { input: "research file results" })
     assert.deepStrictEqual(fileResults.outputItems, [
