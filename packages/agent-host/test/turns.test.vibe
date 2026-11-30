@@ -1715,12 +1715,14 @@ it.live(`A document reaches the model whole when it fits, a larger document reac
   const unread = (name: string, type: string) =>
     `The person attached a file whose contents cannot be read here. Its name and type follow:\n${wrapExternalContent(`${JSON.stringify(name)} (${type})`, { source: "unknown" })}`
 
+  const multilingualNote = "# Cafe\u0301\nBring ２ cups. Γειά, привет 👩‍💻"
+  const firstAnswer = "The café note asks for ２ cups. Γεια σας 👩‍💻"
   try Effect.sync(() => cloud.script(
-    text("Read them."), text("Read those too."), text("Read the agenda."), text(`The agenda says to meet at nine. The other file was too long to read.\n[reported: "The other file was too long to read."]`),
+    text(firstAnswer), text("Read those too."), text("Read the agenda."), text(`The agenda says to meet at nine. The other file was too long to read.\n[reported: "The other file was too long to read."]`),
     text("Read the first file."), requestFault("invalid_request"),
   ))
   const first = try send(agent, id, { text: "What do these say?", images: [
-    attached("notes.md", "text/markdown", "# Café\nBring 2 cups."), attached("plan.json", "application/json", '{"day":"Friday"}'),
+    attached("notes.md", "text/markdown", multilingualNote), attached("plan.json", "application/json", '{"day":"Friday"}'),
     attached("photo.png", "image/png", "not really a png"), attached("brief.pdf", "application/pdf", "%PDF-1.4 brief"),
   ] })
   const firstParts = turnParts()
@@ -1745,12 +1747,14 @@ it.live(`A document reaches the model whole when it fits, a larger document reac
     `The person attached a file whose contents exceeded this turn's context allowance. Its name and type follow:\n${wrapExternalContent(`${JSON.stringify(name)} (text/plain)`, { source: "unknown" })}`
   try Effect.try(() => assert.deepStrictEqual({
     statuses: [first.status, second.status, third.status, fourth.status], firstParts, secondParts, thirdParts, fourthParts,
+    ordinaryText: [firstParts[0]?.includes(multilingualNote), replyOf(first).text],
     reply: replyOf(third).text, thirdNote: typeof thirdNote === "string" && thirdNote.endsWith(`Some attached documents exceeded the amount of text you can read in this turn, and the reply must tell the person.\n${reportNote}`),
     fourth: replyOf(fourth).text, wireFits,
   }, {
     statuses: [200, 200, 200, 200],
+    ordinaryText: [true, firstAnswer],
     firstParts: [
-      file("notes.md", "text/markdown", "# Café\nBring 2 cups."), file("plan.json", "application/json", '{"day":"Friday"}'),
+      file("notes.md", "text/markdown", multilingualNote), file("plan.json", "application/json", '{"day":"Friday"}'),
       `data:image/png;base64,${encoded("not really a png")}`, unread("brief.pdf", "application/pdf"),
     ],
     secondParts: [
