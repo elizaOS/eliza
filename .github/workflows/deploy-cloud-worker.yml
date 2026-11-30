@@ -53,8 +53,18 @@ jobs:
       TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
       TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && 'local:rw,remote:r' || 'local:rw' }}
     steps:
+      - name: Verify the deployment branch
+        run: |
+          case "$CLOUD_ENVIRONMENT:$GITHUB_REF" in
+            staging:refs/heads/staging|production:refs/heads/main) ;;
+            *)
+              echo "::error::Cloud staging deploys use staging and production deploys use main"
+              exit 1
+              ;;
+          esac
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Verify staging promoted the exact source tree
         if: env.CLOUD_ENVIRONMENT == 'production' && env.DRY_RUN != 'true'
@@ -68,7 +78,7 @@ jobs:
             exit 1
           }
           run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-cloud-worker.yml/runs" \
-            --method GET -f branch=staging -f event=push -f head_sha="$staging_sha" -f per_page=1 \
+            --method GET -f branch=staging -f event=push -f head_sha="$staging_sha" -f status=success -f per_page=1 \
             --jq '.workflow_runs[0] | select(.conclusion == "success") | .id')
           [[ $run_id =~ ^[0-9]+$ ]] || {
             echo "::error::The exact staging head lacks a successful Deploy Eliza Cloud Worker run"
@@ -274,6 +284,16 @@ jobs:
             console.log(`Qualified ${upstream} (${result.usage.prompt_tokens} input tokens, ${result.usage.completion_tokens} output tokens)`)
           }
           JS
+      - name: Verify the deployment branch still points to this revision
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq '.object.sha')
+          test "$branch_sha" = "$GITHUB_SHA" || {
+            echo "::error::The release branch moved since this run started"
+            exit 1
+          }
       - name: Deploy Eliza Cloud Worker with Alchemy
         id: alchemy
         working-directory: packages/cloud-worker
