@@ -43,6 +43,7 @@ import {
 
 module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+  import { vi } from "vitest"
 
   export interface CapturedRequest {
     readonly url: string
@@ -56,6 +57,23 @@ module node {
     readonly endpoint: string
     readonly requests: CapturedRequest[]
     stop(): Promise<void>
+  }
+
+  export function oversizedWave(header: Uint8Array): Blob {
+    const recording = new Uint8Array(25 * 1024 * 1024 + 1)
+    recording.set(header)
+    return new Blob([recording], { type: "audio/wav" })
+  }
+
+  export function captureTranscriptionPosts() {
+    const requests: Array<{ address: string; filename?: string; bytes?: number }> = []
+    const post = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const file = init?.body instanceof FormData ? init.body.get("file") : null
+      const address = String(input)
+      requests.push(file instanceof File ? { address, filename: file.name, bytes: file.size } : { address })
+      return Response.json({ text: "EvoLink transcript" })
+    })
+    return { requests, restore: () => { post.mockRestore() } }
   }
 
   export async function startOpenAiTestServer(
@@ -97,7 +115,7 @@ module node {
     }
   }
 }
-import { startOpenAiTestServer } from node
+import { captureTranscriptionPosts, oversizedWave, startOpenAiTestServer } from node
 
 interface RecordedEvent {
   readonly event: string
@@ -667,18 +685,6 @@ it(`Transient retries, flat Cerebras 400 enrichment, permanent quota/parser non-
   }
 })
 
-it('Transcription rejects audio larger than 25 MB before uploading it', async () => {
-  const rt = makeRuntime({ OPENAI_API_KEY: "test-key" })
-  let sizeErr: unknown
-  try {
-    await handleTranscription(rt, new Uint8Array(25 * 1024 * 1024 + 1))
-  } catch (err) {
-    sizeErr = err
-  }
-  assert.ok(sizeErr instanceof OpenAiFailure)
-  assert.ok(sizeErr.reason.includes("25 MB"))
-})
-
 it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tokenizer work end to end (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"; spec/openai/index.md, "Tokenizer cache keys distinguish concrete model encodings")', async () => {
   const srv = await startOpenAiTestServer((req, res) => {
     if (req.url.endsWith("/embeddings")) {
@@ -805,6 +811,27 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
     assert.strictEqual(jsonTx, "json transcript")
     const textTx = await handleTranscription(rt, { audio: wavBytes, responseFormat: "text" })
     assert.strictEqual(textTx, "plain transcript")
+
+    const oversized = oversizedWave(wavBytes)
+    const posted = captureTranscriptionPosts()
+    try {
+      const openai = makeRuntime({ ELIZA_PROVIDER: "openai", OPENAI_API_KEY: "test-key", OPENAI_BASE_URL: "https://api.openai.com/v1" })
+      const sizeErr = await handleTranscription(openai, oversized).then(() => undefined, (failure: unknown) => failure)
+      assert.ok(sizeErr instanceof OpenAiFailure && !sizeErr.retryable && sizeErr.reason.includes("25 MB"))
+      assert.deepStrictEqual(posted.requests, [])
+
+      const evolink = makeRuntime({ ELIZA_PROVIDER: "evolink", EVOLINK_API_KEY: "test-key", OPENAI_BASE_URL: "https://direct.evolink.ai/v1" })
+      assert.strictEqual(await handleTranscription(evolink, oversized), "EvoLink transcript")
+      assert.deepStrictEqual(posted.requests, [{ address: "https://direct.evolink.ai/v1/audio/transcriptions", filename: "recording.wav", bytes: oversized.size }])
+    } finally {
+      posted.restore()
+    }
+    const requestsBeforeOversize = srv.requests.length
+    assert.strictEqual(await handleTranscription(rt, oversized), "json transcript")
+    const uploaded = srv.requests[requestsBeforeOversize]
+    assert.strictEqual(srv.requests.length, requestsBeforeOversize + 1)
+    assert.strictEqual(uploaded.url, "/v1/audio/transcriptions")
+    assert.ok(uploaded.rawBody.length > oversized.size && uploaded.rawBody.includes('name="file"; filename="recording.wav"'))
 
     let emptyUrlErr: unknown
     try {

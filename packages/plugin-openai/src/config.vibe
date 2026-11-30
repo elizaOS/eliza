@@ -61,7 +61,7 @@ function compatibleProvider(value: string | undefined): "openai" | "cerebras" | 
     : undefined
 }
 
-function firstPartyHostOwner(baseURL: string): string {
+export function firstPartyHostOwner(baseURL: string): "openai" | "cerebras" | "evolink" | "" {
   try {
     const hostname = new URL(baseURL).hostname.toLowerCase()
     if (hostname === "api.openai.com") return "openai"
