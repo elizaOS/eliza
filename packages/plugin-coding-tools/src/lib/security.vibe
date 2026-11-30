@@ -553,11 +553,130 @@ function tokenizeLoosely(segment: string): string[] {
   return splitShellArgs(segment) ?? segment.split(/\s+/).map((t) => t.replace(/["'\\]/g, "")).filter((t) => t.length > 0)
 }
 
-function nestedShellScript(tokens: readonly string[]): string | undefined {
-  if (!NESTED_SHELLS.has(commandBaseName(tokens[0] ?? ""))) return undefined
+const POSIX_SHELL_VALUE_FLAGS = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file", "--emulate"])
+const INLINE_O_SHELLS = new Set(["zsh", "ksh", "mksh"])
+const FISH_VALUE_FLAGS = new Set(["-f", "--features", "-d", "--debug", "-o", "--debug-output", "-p", "--profile", "--profile-startup", "-D", "--debug-stack-frames"])
+const SU_LONG_VALUE_FLAGS = new Set(["--whitelist-environment", "--group", "--supp-group"])
+
+function setTargetShell(current: string, value: string): string {
+  const nextShell = commandBaseName(value)
+  return NESTED_SHELLS.has(nextShell) && nextShell !== "su" ? nextShell : current
+}
+
+function nestedShellScripts(tokens: readonly string[]): string[] {
+  const head = commandBaseName(tokens[0] ?? "")
+  if (!NESTED_SHELLS.has(head)) return []
   const args = tokens.slice(1)
-  const cIdx = args.findIndex((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a))
-  return cIdx === -1 ? undefined : args[cIdx + 1]
+  if (head === "su") {
+    let targetShell = "sh"
+    let sawUser = false
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i]
+      if (arg === "--") {
+        let rest = args.slice(i + 1)
+        if (!sawUser) {
+          if (rest[0] === "-") rest = rest.slice(1)
+          rest = rest.slice(1)
+        }
+        return rest.length > 0 ? nestedShellScripts([targetShell, ...rest]) : []
+      }
+      if (!arg.includes("=") && (longFlagMatches(arg, "--command") || longFlagMatches(arg, "--session-command"))) {
+        return args[i + 1] !== undefined ? [args[i + 1]] : []
+      }
+      if (arg.includes("=") && (longFlagNameMatches(arg, "--command") || longFlagNameMatches(arg, "--session-command"))) {
+        return [arg.slice(arg.indexOf("=") + 1)]
+      }
+      if (!arg.includes("=") && longFlagMatches(arg, "--shell")) {
+        targetShell = setTargetShell(targetShell, args[i + 1] ?? "")
+        i += 1
+        continue
+      }
+      if (arg.includes("=") && longFlagNameMatches(arg, "--shell")) {
+        targetShell = setTargetShell(targetShell, arg.slice(arg.indexOf("=") + 1))
+        continue
+      }
+      if (!arg.includes("=") && [...SU_LONG_VALUE_FLAGS].some((f) => longFlagMatches(arg, f))) {
+        i += 1
+        continue
+      }
+      if (arg.startsWith("-") && !arg.startsWith("--") && arg.length > 1) {
+        for (let j = 1; j < arg.length; j += 1) {
+          const ch = arg[j]
+          if (ch === "c") {
+            if (j + 1 < arg.length) return [arg.slice(j + 1)]
+            return args[i + 1] !== undefined ? [args[i + 1]] : []
+          }
+          if (ch === "s") {
+            if (j + 1 < arg.length) {
+              targetShell = setTargetShell(targetShell, arg.slice(j + 1))
+            } else {
+              targetShell = setTargetShell(targetShell, args[i + 1] ?? "")
+              i += 1
+            }
+            break
+          }
+          if (ch === "w" || ch === "g" || ch === "G") {
+            if (j + 1 === arg.length) i += 1
+            break
+          }
+        }
+        continue
+      }
+      if (arg !== "-" && !arg.startsWith("-")) sawUser = true
+    }
+    return []
+  }
+  if (head === "fish") {
+    const scripts: string[] = []
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i]
+      if (arg === "--" || arg === "-" || !arg.startsWith("-")) break
+      if (arg.includes("=") && (longFlagNameMatches(arg, "--command") || longFlagNameMatches(arg, "--init-command"))) {
+        scripts.push(arg.slice(arg.indexOf("=") + 1))
+      } else if ((!arg.includes("=") && (longFlagMatches(arg, "--command") || longFlagMatches(arg, "--init-command"))) || /^-[a-zA-Z]*[cC][a-zA-Z]*$/.test(arg)) {
+        if (args[i + 1] !== undefined) scripts.push(args[i + 1])
+        i += 1
+      } else if ((!arg.includes("=") && [...FISH_VALUE_FLAGS].some((f) => f.startsWith("--") ? longFlagMatches(arg, f) : arg === f)) || /^-[a-zA-Z]*[dopfD]$/.test(arg)) {
+        i += 1
+      }
+    }
+    return scripts
+  }
+  let sawC = false
+  let i = 0
+  while (i < args.length) {
+    const arg = args[i]
+    if (arg === "--") {
+      i += 1
+      break
+    }
+    if (arg === "-" || (!arg.startsWith("-") && !arg.startsWith("+"))) break
+    if (arg.startsWith("--")) {
+      i += POSIX_SHELL_VALUE_FLAGS.has(arg) ? 2 : 1
+      continue
+    }
+    let extraArgs = 0
+    if (/^[-+][a-zA-Z]/.test(arg)) {
+      const flags = arg.slice(1)
+      const inlineO = INLINE_O_SHELLS.has(head)
+      for (let j = 0; j < flags.length; j += 1) {
+        const ch = flags[j]
+        if (ch === "o") {
+          if (inlineO && j + 1 < flags.length) break
+          extraArgs += 1
+        } else if (ch === "O" && !inlineO) {
+          extraArgs += 1
+        } else if (head === "mksh" && arg.startsWith("-") && ch === "T") {
+          if (j + 1 < flags.length) break
+          extraArgs += 1
+        } else if (arg.startsWith("-") && ch === "c") {
+          sawC = true
+        }
+      }
+    }
+    i += 1 + extraArgs
+  }
+  return sawC && args[i] !== undefined ? [args[i]] : []
 }
 
 function commandTokenLists(command: string, depth = 0): string[][] {
@@ -577,8 +696,9 @@ function commandArgvLists(raw: readonly string[], depth: number): string[][] {
   const lists = [tokens]
   const head = commandBaseName(tokens[0])
   const args = tokens.slice(1)
-  const nested = nestedShellScript(tokens)
-  if (nested !== undefined) lists.push(...commandTokenLists(nested, depth + 1))
+  for (const nested of nestedShellScripts(tokens)) {
+    lists.push(...commandTokenLists(nested, depth + 1))
+  }
   if (head === "eval" && args.length > 0) lists.push(...commandTokenLists(args.join(" "), depth + 1))
   if (head === "find") {
     const execTokens = findExecCommand(args)
@@ -854,10 +974,12 @@ function unwrapCommand(tokens: readonly string[]): UnwrappedCommand {
   }
 }
 
+const GIT_GLOBAL_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"])
+
 function gitSubcommand(args: readonly string[]): { readonly sub: string; readonly rest: readonly string[] } {
   let idx = 0
   while (idx < args.length && args[idx].startsWith("-")) {
-    idx += args[idx] === "-C" || args[idx] === "-c" ? 2 : 1
+    idx += GIT_GLOBAL_VALUE_FLAGS.has(args[idx]) ? 2 : 1
   }
   return { sub: (args[idx] ?? "").toLowerCase(), rest: args.slice(idx + 1) }
 }
@@ -945,13 +1067,9 @@ function classifyTokens(raw: readonly string[], segment: string, dialect: ShellD
     const reason = classifyGit(args)
     if (reason) return { destructive: true, reason, targets: args }
   }
-  if (["sh", "bash", "zsh", "dash", "ksh", "su"].includes(head)) {
-    const cIdx = args.findIndex((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a))
-    const nested = cIdx === -1 ? undefined : args[cIdx + 1]
-    if (typeof nested === "string") {
-      const inner = classifyDestructiveCommand(nested, "posix")
-      if (inner.destructive) return inner
-    }
+  for (const nested of nestedShellScripts(tokens)) {
+    const inner = classifyDestructiveCommand(nested, "posix")
+    if (inner.destructive) return inner
   }
   if (head === "eval") return { destructive: true, reason: "high-risk command 'eval'", targets: args }
   if (head === "dd" && args.some((a) => a.startsWith("of="))) {

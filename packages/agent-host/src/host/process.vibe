@@ -1,6 +1,7 @@
 // spec/agent/host/process.md, "Story: Boot from a launch and serve only when ready"; spec/agent/host/process.md, "Story: Tell the host whether the agent can answer"; spec/agent/host/process.md, "Story: Stop on a signal and exit with an honest code"; spec/agent/host/launch.md, "Story: Start the agent from one launch document"; spec/agent/host/launch.md, "Local embeddings boot only when the device serves them: no operator endpoint or chosen hosted service takes precedence, and the local inference plugin is listed"; spec/agent/plugins/profile.md, "A load list names only plugins the bundle carries or the agent's own modules"; spec/agent/plugins/profile.md, "Host runtime services register with storage before every listed plugin, never under an agent service's name, and a pinned worker is the workflow-worker service"
 // spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "Only a confirmed review settles an uncertain request"
 // spec/agent/conversation/events.md, "Story: Hear about my conversations while my screen is open"; spec/agent/conversation/events.md, "Story: Learn when something keeps going wrong"
+// spec/agent/access/auth.md, "A wallet key export carries one fresh native approval for this launch and address"
 
 module node {
   import { deviceEmbeddingsPlugin, embeddingServer, localEmbeddingsBoot, type BootFailure, type LaunchFrame as FrameModel } from "../../gen/agent__host__launch.ts"
@@ -48,10 +49,11 @@ module node {
   import { Effect, Redacted, Result } from "effect"
   import { AgentEventService, AgentRuntime, EventType, NotificationService, QUIET_ERROR_CODES, TaskService, createCharacter, logger, privacyPlugin, stringToUuid, systemNoticeText, validateUuid, type ErrorReportedPayload, type ServiceClass } from "@elizaos/core"
   import { canRequestStop, exitedCode, healthReply, healthStatus } from "../../gen/agent__host__process.ts"
+  import { nativeWalletOwner } from "../../gen/agent__access__auth.ts"
   import { builtinModules, hostServicesAdmitted, storagePlugin } from "../../gen/agent__plugins__profile.effect.vibe"
   import { hostModulesAdmitted } from "../../gen/agent__plugins__bundle.effect.vibe"
   import { runStateOf, statusRoutes } from "./status.vibe"
-  import { authRoutes } from "../access/auth.vibe"
+  import { authRoutes, nativeWalletAuthorizations } from "../access/auth.vibe"
   import { createRouter } from "../access/router.vibe"
   import { listenOnSocket } from "../access/socket.vibe"
   import { feedsOver } from "../access/event-feeds.vibe"
@@ -81,6 +83,7 @@ module node {
       version: frame.version, token: String(frame.token), epoch: frame.epoch,
       credential: frame.credential === undefined ? { tag: "NoCredential" } : { tag: "Keyed", version: frame.credential.version, value: String(frame.credential.value), units: Redacted.value(frame.credential.value).length },
       storageKey: frame.storageKey === undefined ? { tag: "NoStorageKey" } : { tag: "StorageKey", key: String(frame.storageKey) },
+      nativeWalletKey: frame.nativeWalletKey === undefined ? { tag: "NoNativeWalletKey" } : { tag: "NativeWalletKey", key: String(frame.nativeWalletKey) },
     }
   }
 
@@ -174,7 +177,8 @@ module node {
       return Result.fail(causeOf(lifecycle.get()))
     }
 
-    if (signal.aborted || lifecycle.send({ type: "readLaunch", doc: launchModel(launch), f: frameModel(authority) }).failure.tag !== "NoFailure") return failed()
+    const modeledLaunch = launchModel(launch)
+    if (signal.aborted || lifecycle.send({ type: "readLaunch", doc: modeledLaunch, f: frameModel(authority) }).failure.tag !== "NoFailure") return failed()
     const models = await Effect.runPromise(bindModels(launch, authority))
 
     const opened = await openDeviceStorage({
@@ -214,12 +218,17 @@ module node {
     const user = launch.account ? (validateUuid(launch.account.userId) ?? stringToUuid(`account:${launch.account.userId}`)) : stringToUuid(`device-owner:${agentId}`)
     const ownerId = role === "OWNER" ? user : agentId
     const conversationOwner = { user, world: stringToUuid(`device:${agentId}`) }
+    const walletOwner = nativeWalletOwner({ localSocket: binding.kind === "socket", role: modeledLaunch.callerRole,
+      hasStorageKey: authority.storageKey !== undefined, account: modeledLaunch.account })
+    const nativeWallet = walletOwner.tag === "SignedIn" && authority.nativeWalletKey !== undefined
+      ? nativeWalletAuthorizations({ nativeWalletKey: authority.nativeWalletKey, epoch: authority.epoch, userId: walletOwner.userId, organizationId: walletOwner.organizationId }) : undefined
     const events = createEventHub()
     let detachReports = () => {}
     let detachInbox = () => {}
     const formed = await Effect.runPromise(Effect.result(composeAgent({
       agentId, character, settings: { ...launch.environment }, bundled: sources.bundled, modules: sources.modules, hostRoutes: reservedHostPrefixes,
       context: { launch, stateDirectory, timeZone: launch.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, epoch: authority.epoch, ...(authority.storageKey === undefined ? {} : { storageKey: authority.storageKey }),
+        ...(nativeWallet === undefined ? {} : { nativeWallet }),
         ownerEntityId: ownerId, conversationOwner, binding: () => Effect.runSync(models.state()), publishEvent: events.publishFromModule, viewFeeds: events.viewFeeds,
         conversationNews: { updated: events.conversationUpdated, proactive: events.proactiveMessage } },
       storage: { name: storagePlugin, description: "Own the device database", services: [...agentServices, events.PublishEventService, ...runtimeServices], init: async (_config, runtime) => {

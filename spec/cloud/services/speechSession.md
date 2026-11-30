@@ -7,9 +7,11 @@ the last receipt of its last window. The wire on its one socket is
 [the plan catalog's](../billing/plans.md). The device side is
 `spec/os/voice/cloudSpeech.md`.
 
-The routes are `POST /api/v1/voice/speech/consent`, `POST
-/api/v1/voice/speech/session`, `GET /api/v1/voice/speech/ws?sessionId=`
-and `POST /api/v1/voice/speech/session/:id/revoke`. JSON, the token, its
+The routes are `POST /api/v1/voice/speech/session`, `POST
+/api/v1/voice/speech/consent` for installed clients that request a nonce, `GET
+/api/v1/voice/speech/ws?sessionId=` and `POST
+/api/v1/voice/speech/session/:id/revoke`. The session request can carry the
+consent itself, so current clients start speech in one authenticated request. JSON, the token, its
 digest, the socket, the provider calls and the database stay in
 `packages/cloud-worker/src/services/speech-session.vibe`. On a database-backed deployment, one session is one row of
 `speech_sessions`; the shell loads it, steps it with the generated adapter
@@ -27,21 +29,25 @@ background maintenance transfers still-live consents and unclaimed sockets from 
 earlier store while holding their row locks. A retry leaves spent consents, claimed
 sockets and revoked sessions spent, claimed and revoked through their expiry.
 
-The consent and mint routes time their phases, by name and duration only,
-never by account or content: `speech_identity_rate` (request
-authentication and the plan's rate limit, until the route begins),
-`speech_consent_write` (a consent's insert) and, for a mint,
-`speech_consent_consume` (the one transaction that consumes the consent and
-records the session). In production each phase is logged as it ends,
-`cloud_speech_phase_v1` with the route, the request id, the duration and
-whether the phase returned or threw; in staging an answer carries its
-phases in `Server-Timing` instead.
+The session route and the relay time their phases, by name and duration
+only, never by account or content. The session route has
+`speech_identity_rate` (request authentication and the plan's rate limit,
+until the route begins) and `speech_consent_mint` (the atomic operation that
+spends consent and records the session). The nonce route adds
+`speech_consent_write` for recording a consent. The relay, under the upgrade's request
+id, has `speech_socket_claim` (accepting the socket), `speech_token_check`
+(the hello's token), `speech_first_window` (the atomic operation that admits
+window 1 and marks its holds dispatched) and `speech_stt_connect` and
+`speech_tts_connect` (each provider link it opens). In production each phase
+is logged as it ends, `cloud_speech_phase_v1` with the route, the request id,
+the duration and whether the phase returned or threw; in staging an HTTP
+answer carries its phases in `Server-Timing` instead.
 
 ## Story: Start speech only from a consent I gave
 
-> As a person, I want a speech session to start only from a fresh consent I
-> gave with my own credential, once, so that nobody can start listening for
-> me by sending a session request alone.
+> As a person, I want a speech session to start only from a request that
+> states or spends the consent I gave with my own credential, so that nobody can
+> start listening for me without my consent.
 
 ### Consent, mint and revoke admit a live device key or session of an active account
 
@@ -58,9 +64,13 @@ pure val speechRouteClass: Ra::RouteClass = Ra::KeyOrSessionRoute
 
 ### A consent lasts five minutes and belongs to the account and credential that asked for it
 
-The answer is `{consentNonce, expiresAt}`: a fresh UUID and an ISO time.
-The nonce names this session's row; only the credential that asked can
-spend it.
+The session request's body is either `{"consent": true}` or
+`{"consentNonce": "..."}`. The first form gives consent in the same request
+that mints the session. The database records and spends that consent under
+a fresh UUID in the mint transaction. An installed
+client can acquire the nonce at the consent route before sending the second
+form. That nonce is valid only for the account, organization and credential
+that issued it. The reaper removes expired unspent consents.
 
 ```quint
 pure val consentLifetime: Millis = 5 * millisPerMinute
@@ -83,16 +93,17 @@ pure val nowValues = Set(0, 50000, 55000, 60000, 110000, 170000, 400000)
 
 ### A session is minted once, only by the credential that consented, before the consent expires, and only while the day's speech is left
 
-Minting spends the consent and answers `{version: 1, sessionId, token,
+Minting spends that consent and answers `{version: 1, sessionId, token,
 expiresAt, wsUrl}` with the header `X-Eliza-Speech-Extend: 1`. The token is
 32 random bytes as 43 unpadded base64url characters with no prefix, which
 devices check before they open the socket, and only its digest is kept;
 `wsUrl` is `wss://<api host>/api/v1/voice/speech/ws?sessionId=<id>`. The
 deadline is one minute away, or the credential's expiry (the `expiresAt` of
-`requestAuth`'s `Caller`) if that is sooner. A missing, foreign, spent or
-expired consent is `403 speech_consent_required`; a day with too little
-realtime speech left for a full window is `402 allowance_exhausted`
-with `resetsAt`, and the consent stays unspent.
+`requestAuth`'s `Caller`) if that is sooner. Omitted consent, `false`, or a
+nonce that cannot be spent is `403 speech_consent_required`. Wrong field
+types or a body that mixes both forms are `400 invalid_request`. A day with
+too little realtime speech left for a full window is `402 allowance_exhausted`
+with `resetsAt`. The refusal leaves the consent unchanged.
 
 ```quint
 type Verdict = Granted | Declined({ refusal: Refusal })
@@ -192,8 +203,9 @@ pure val pcmBytesValues = Set(0, 1920000, 1920032)
 ### A window is admitted only when the day has room for it and both its holds are funded
 
 The day is checked first: no room is `allowance_exhausted`, an unfunded
-hold is `insufficient_credits`. Window 1 is admitted after the hello; its
-refusal ends the session before audio. Later windows renew 10 s or less
+hold is `insufficient_credits`. Window 1 is admitted after the hello, in
+the atomic operation that marks its holds dispatched. Its refusal ends the
+session before audio. Later windows renew 10 s or less
 before the deadline, only for a hello with `extend` and at most 10 in all;
 a renewed window ends one window after it is renewed, never past the
 credential; the relay then sends `extended`. Each admission counts a full
@@ -206,8 +218,9 @@ The cache starts with the usage already recorded there. While the cache
 owns that day, database admission refuses new windows for the same user,
 including requests from another organization. The cache admits the
 window, reserves its two directional holds, and records a daily-use
-receipt in one operation. It commits both dispatch markers before audio
-can go to a provider.
+receipt in one operation. The first admission commits both dispatch markers
+in that operation before either provider connection starts. Later windows
+are marked dispatched when the relay starts using them.
 
 The database applies each window receipt once in sequence. The cache
 keeps pending receipts until the database has recorded them, including
@@ -389,25 +402,40 @@ pure def sometimesEndedAtTheOldDeadlineAfterARefusal(s: Session): bool = isRetir
 
 ### Each window settles each direction once, an earlier window while the next one serves and the live one while retiring, and a session closes only with every receipt
 
-Each hold is settled by metering: never dispatched, `M::release` (0);
-transcription dispatched without a graceful drain, `M::settleUnknown` (the
-quote); otherwise `M::settleKnown` with PCM bytes / 32000 seconds or the
-TTS `CharCount` submitted. Recording a receipt here follows that settle in
-the same transaction.
+A direction whose hold was never marked dispatched releases it. A direction
+marked dispatched that the live relay confirms never started settles at
+known zero. When the provider was attempted, a final outcome settles the
+measured PCM bytes / 32000 seconds or TTS `CharCount` submitted. An attempt
+with no final outcome settles its quote. A crash sweeper with an unresolved
+dispatch marker and no live observation also settles the quote. The session
+records a direction's receipt after metering settles the hold.
 
 A window that a renewal replaced settles while the session is active, once
-its own end passes and the next window serves: its audio and text are final
-then, so it is charged as measured, and a renewal needs credit for the live
-window and the next one, not for every window so far. The live window
-settles only while retiring, and it alone carries the quote for a
-transcription that did not drain.
+its own end passes and the next window serves. Its audio and text are final
+then, so attempted directions settle as measured. A renewal needs credit for
+the live window and the next one, not for every window so far. The live
+window settles only while retiring and can still have an unknown provider
+outcome.
 
 ```quint
-type Settlement = ReleaseHold | ChargeQuote | ChargeMeasured
-pure def settlementOf(direction: SpeechDirection, dispatched: bool, drained: bool): Settlement =
-  if (not(dispatched)) ReleaseHold else if (direction == Transcribe and not(drained)) ChargeQuote else ChargeMeasured
-pure def endedWindowSettlement(dispatched: bool): Settlement = if (dispatched) ChargeMeasured else ReleaseHold
-pure def lawAnEndedWindowIsNeverChargedItsQuote(dispatched: bool): bool = endedWindowSettlement(dispatched) != ChargeQuote
+type ProviderUse = NotDispatched | ConfirmedUnsent | ProviderAttempted({ finalOutcome: bool })
+type Settlement = ReleaseHold | ChargeZero | ChargeQuote | ChargeMeasured
+pure def providerUseOf(dispatched: bool, started: bool, finalOutcome: bool): ProviderUse =
+  if (not(dispatched)) NotDispatched
+  else if (not(started)) ConfirmedUnsent
+  else ProviderAttempted({ finalOutcome: finalOutcome })
+pure def settlementOf(provider: ProviderUse): Settlement =
+  match provider {
+    | NotDispatched => ReleaseHold
+    | ConfirmedUnsent => ChargeZero
+    | ProviderAttempted(result) => if (result.finalOutcome) ChargeMeasured else ChargeQuote
+  }
+pure def lawAnEndedWindowIsNeverChargedItsQuote(dispatched: bool, started: bool): bool =
+  settlementOf(providerUseOf(dispatched, started, true)) != ChargeQuote
+pure def lawAConfirmedUnsentDirectionSettlesZero(finalOutcome: bool): bool =
+  settlementOf(providerUseOf(true, false, finalOutcome)) == ChargeZero
+pure def lawAnUnconfirmedProviderAttemptSettlesItsQuote(finalOutcome: bool): bool =
+  not(finalOutcome) implies settlementOf(providerUseOf(true, true, finalOutcome)) == ChargeQuote
 pure def settledIn(s: Session, direction: SpeechDirection): Set[int] = if (direction == Transcribe) s.sttSettled else s.ttsSettled
 pure def canRecordReceipt(s: Session, window: int, direction: SpeechDirection): bool =
   (isRetiring(s.phase) or (s.phase == Active and window < s.windows))

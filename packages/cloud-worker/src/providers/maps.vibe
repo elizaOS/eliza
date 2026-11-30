@@ -357,7 +357,17 @@ function googleMapsProvider(settings: GoogleSettings): MapsProvider {
       HttpClientRequest.bodyText(JSON.stringify({ mapType: "roadmap", language: "en-US", region: "US", scale: "scaleFactor2x", highDpi: true }), "application/json"))
     const got = send({ observed: 0 }, request, 0) catch effect (stop) => { throw new Refused({ code: stop._tag === "Refused" ? stop.code : "ProviderUnavailable" }) }
     const reply = try decoded(got, SessionReply)
-    return { token: reply.session, expiresAt: Number(reply.expiry) * 1000, format: reply.imageFormat === "jpeg" ? "image/jpeg" : reply.imageFormat === "webp" ? "image/webp" : "image/png" } satisfies TileSession
+    const token = reply.session
+    const rawExpiry = typeof reply.expiry === "string"
+      ? (/^\d+$/.test(reply.expiry.trim()) ? Number(reply.expiry.trim()) : Number.NaN)
+      : reply.expiry
+    const expiresAt = rawExpiry * 1000
+    const now = try Clock.currentTimeMillis
+    if (token.trim() === "" || !Number.isSafeInteger(rawExpiry) || rawExpiry <= 0 || !Number.isSafeInteger(expiresAt) || expiresAt <= now) {
+      throw new Refused({ code: "ProviderInvalidResponse" })
+    }
+    const format = reply.imageFormat?.trim().toLowerCase()
+    return { token, expiresAt, format: format === "jpeg" ? "image/jpeg" : format === "webp" ? "image/webp" : "image/png" } satisfies TileSession
   }
 
   effect function settleTileSession(created: Deferred.Deferred<TileSession, Refused>): void!!MapsContext {
@@ -492,7 +502,7 @@ function googleMapsProvider(settings: GoogleSettings): MapsProvider {
     tile: (address) => metered(effect (meter) => {
       const { session, got } = try withSession(meter, `/v1/2dtiles/${address.z}/${address.x}/${address.y}`, {}, tilePrice)
       if (got.status === 404) throw new Refused({ code: "UnsupportedRegion" })
-      const declared = got.contentType?.split(";")[0].trim()
+      const declared = got.contentType?.split(";")[0].trim().toLowerCase()
       const contentType = declared === "image/png" || declared === "image/jpeg" || declared === "image/webp" ? declared : session.format
       return { bytes: got.bytes, contentType, attribution: tileAttribution } satisfies MapsTile
     }),

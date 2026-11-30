@@ -10,7 +10,7 @@ import { admit, minute } from "../shared/rate-limit.vibe"
 import { newId } from "../shared/sealing.vibe"
 import type { InferenceRuntime } from "../services/inference-runtime.vibe"
 import type { InferenceCache } from "../services/inference-cache.vibe"
-import { countInferenceRate, type InferenceGrant } from "../services/inference-admission.vibe"
+import { countInferenceRate, type ObservedInferenceGrant } from "../services/inference-admission.vibe"
 import { Store } from "../store/connection.vibe"
 import { refusalResponse, refused, Refused } from "./refusal.vibe"
 import { authenticate, inferenceCredential, type Caller } from "./request-auth.vibe"
@@ -93,7 +93,7 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
     if (compatible !== undefined) return compatible
   }
   let caller: Caller
-  let grant: InferenceGrant | undefined
+  let grant: ObservedInferenceGrant | undefined
   if (compute !== undefined && route.auth !== "Public") {
     const ingress = route.ingressPerMinute === undefined ? undefined : { subject: Option.getOrElse(request.remoteAddress, () => "unknown"), limit: route.ingressPerMinute }
     const decision = try tryPromise({

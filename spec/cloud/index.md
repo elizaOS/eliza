@@ -72,16 +72,18 @@ with one `[DONE]`, preceded by one reported usage chunk if the caller asked
 for it. A definite provider rejection before the stream starts is an HTTP
 refusal and is charged nothing. A truncated or unreadable stream sends one
 error frame and then `[DONE]`.
-A call that was never dispatched releases its hold uncharged. Once
-dispatched, the original hold settles once: at the billed cost when usable
-counts were reported, including after a stream failure, and at the quote when
-no usable report arrived. A caller disconnect releases the provider connection
-and is billed the greater of quoted and reported input tokens, plus the
-output tokens estimated from delivered text. Between dispatch and the
-provider's response headers, a disconnect is billed only quoted input. A
-billed cost beyond the hold is collected only from credits no other call
-holds, and the rest is left uncollected. For sponsored inference the
-deployment pays the billed cost in full.
+
+A call that was never dispatched releases its hold uncharged. A durable
+dispatch confirmed to have ended before provider transport started settles
+at zero. Once transport starts, the original hold settles once at the
+reported cost for usable usage counts, including after a stream failure,
+or at the quote when a finished or failed response has no usable report.
+A caller disconnect cancels the provider exchange and charges the larger of
+quoted and reported input tokens, plus output tokens estimated from
+delivered text. A disconnect after transport starts but before response
+headers charges only quoted input. Account-funded overage is collected only
+from credits no other call holds. Any remainder is left uncollected. The
+deployment pays the full billed cost of sponsored inference.
 
 The [chat completion rules](./services/inference.md) define the framing,
 chunking and charge decisions. The [shared metering rules](./shared/metering.md)
@@ -104,6 +106,7 @@ pure def lawInferenceStreamHangUpChargesDeliveredText(reportedInput: int, delive
 pure def lawInferenceStreamClosesTheOriginalHold(lane: Holds::FundingLane, quote: int, allowanceAvailable: int, creditAvailable: int,
   dispatched: bool, end: Chat::CompletionEnd, quoted: Models::TokenCounts, creditFree: int): bool =
   Chat::lawAMissingReportChargesTheQuote(dispatched, end, quoted)
+  and Chat::lawADispatchThatNeverStartsCostsNothing(quoted)
   and Chat::lawEveryCallClosesItsHoldOnce(lane, quote, allowanceAvailable, creditAvailable, dispatched, end, quoted, creditFree)
 ```
 

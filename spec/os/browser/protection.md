@@ -204,6 +204,21 @@ pure val resultValues: Set[DownloadResult] = Set(Downloaded({ downloadedAt: 6000
 pure val nowValues = Set(0, 60000, 21600000, 21700000)
 ```
 
+### The warning shows the oldest known publication date when a loaded list was published more than seven days ago
+
+The warning uses the publication dates supplied by the loaded lists and
+ignores missing dates. The age disclosure leaves the existing rules in use.
+
+```quint
+pure val publicationNoticeAfterMs = 604800000
+pure def publishedListIsStale(publishedAt: int, now: int): bool =
+  now - publishedAt > publicationNoticeAfterMs
+pure def lawAtSevenDaysPublicationNoticeIsHidden(publishedAt: int): bool =
+  not(publishedListIsStale(publishedAt, publishedAt + publicationNoticeAfterMs))
+pure def lawAfterSevenDaysPublicationNoticeIsShown(publishedAt: int): bool =
+  publishedListIsStale(publishedAt, publishedAt + publicationNoticeAfterMs + 1)
+```
+
 ### A hit in any loaded list blocks, a loaded list without a hit is no known threat, and with no list loaded the site is unscanned, never clean
 
 Only an HTTPS web address of at most 4,096 units is checked; a host with

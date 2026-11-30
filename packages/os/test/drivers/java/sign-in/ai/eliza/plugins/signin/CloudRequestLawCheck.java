@@ -43,7 +43,7 @@ public final class CloudRequestLawCheck {
     "[{\"prefixes\":[\"/api/v1\"],\"routes\":[{\"method\":\"POST\",\"path\":\"/api/v1/auth/refresh\"}]}]",
     "[{\"prefixes\":[\"/api/v1\"],\"routes\":[{\"method\":\"GET\",\"path\":\"/api/v1/agents\"}]}]",
     "[{\"prefixes\":[\"/api/v1\"],\"routes\":[{\"method\":\"POST\",\"path\":\"/api/v1/chat/completions\",\"stream\":true}]}]",
-    "[{\"prefixes\":[\"/api/v1\"],\"routes\":[{\"method\":\"POST\",\"path\":\"/api/v1/voice/speech/consent\"}]}]");
+    "[{\"prefixes\":[\"/api/v1\"],\"routes\":[{\"method\":\"POST\",\"path\":\"/api/v1/voice/speech/session\"}]}]");
   private static final List<String[]> WIRE_CALLS = List.of(
     new String[] {"GET", "/api/v1/user", null}, new String[] {"GET", "/api/v1/user?x=1", null},
     new String[] {"GET", "/api/v1/eliza/google/calendar/feed?timeMin=2026-01-01", null},

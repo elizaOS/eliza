@@ -1,6 +1,6 @@
 // spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"; spec/os/agentService/channel.md, "Story: Stream a reply and stop it"; spec/os/agentService/channel.md, "Story: Receive the agent's live events for my screen"
 import { BridgeUnavailable, nativeReply, settled } from "./bridge.vibe"
-import type { AgentEvents, AgentStatus, ElizaAgentPlugin } from "./definitions/agent.ts"
+import type { AgentEvents, AgentStatus, ElizaAgentPlugin, WalletPrivateKeyImport, WalletPrivateKeyReveal } from "./definitions/agent.ts"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -51,6 +51,15 @@ const Review = Schema.Union([
   Unavailable,
 ])
 const Archive = Schema.Union([Schema.Struct({ kind: Schema.Literal("archived"), archivedCount: Schema.Int }), Unavailable])
+const WalletExport: Schema.Codec<WalletPrivateKeyReveal> = Schema.Struct({ kind: Schema.Literals(["shown", "cancelled", "unavailable"]) })
+const WalletImport: Schema.Codec<WalletPrivateKeyImport> = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literals(["added", "alreadyHeld"]),
+    family: Schema.Literals(["evm", "solana"]),
+    address: Schema.String,
+  }),
+  Schema.Struct({ kind: Schema.Literals(["cancelled", "unavailable"]) }),
+])
 const events: { [Name in keyof AgentEvents]: Schema.Codec<AgentEvents[Name]> } = {
   status: Status,
   streamData: StreamData,
@@ -81,6 +90,14 @@ export function agentClient(plugin: ElizaAgentPlugin = agentPlugin()): ElizaAgen
     unsubscribeEvents: (options) => settled(nativeReply(PLUGIN, "unsubscribeEvents", Abort, () => plugin.unsubscribeEvents(options))),
     reviewRecovery: () => settled(nativeReply(PLUGIN, "reviewRecovery", Review, () => plugin.reviewRecovery())),
     archiveRecovery: (options) => settled(nativeReply(PLUGIN, "archiveRecovery", Archive, () => plugin.archiveRecovery(options))),
+    revealWalletPrivateKey: (options) => settled(Effect.catchIf(
+      nativeReply(PLUGIN, "revealWalletPrivateKey", WalletExport, () => plugin.revealWalletPrivateKey(options)),
+      (failure) => failure instanceof BridgeUnavailable, () => Effect.succeed({ kind: "unavailable" } satisfies WalletPrivateKeyReveal),
+    )),
+    importWalletPrivateKey: (options) => settled(Effect.catchIf(
+      nativeReply(PLUGIN, "importWalletPrivateKey", WalletImport, () => plugin.importWalletPrivateKey({ family: options.family })),
+      (failure) => failure instanceof BridgeUnavailable, () => Effect.succeed({ kind: "unavailable" } satisfies WalletPrivateKeyImport),
+    )),
     addListener: (eventName, listener) => plugin.addListener(eventName, heard(eventName, listener)),
   }
 }
