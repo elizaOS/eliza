@@ -201,6 +201,11 @@ function failureClassOf(error: unknown): FailureClass {
   if (isModelCancellationError(error)) return "CallCancelled"
   if (isModelProviderRetryBudgetExhaustedError(unwrapped)) return "RetryBudgetSpent"
 
+  const status = modelProviderErrorStatus(error)
+  if (status !== undefined && Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+    return "UnclassedFailure"
+  }
+
   const localFailure = asErrorObject(unwrapped)
 
   if (hasModelErrorCode(unwrapped, TRANSIENT_NETWORK_ERROR_CODES)) return "SocketRefused"
