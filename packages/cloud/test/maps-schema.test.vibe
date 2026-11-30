@@ -1,0 +1,44 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/shared/types.md, "Story: Use one vocabulary across the cloud"
+import { assert, it } from "@effect/vitest"
+import { MapsTransitDetails, RoutesRequest, strictParse } from "../src/services/maps.schema.ts"
+
+const decodeRoutes = Schema.decodeUnknownOption(RoutesRequest, strictParse)
+const decodeTransit = Schema.decodeUnknownOption(MapsTransitDetails, strictParse)
+
+const baseRoute = {
+  from: { latitude: 37.7955, longitude: -122.3937 },
+  to: { latitude: 37.8024, longitude: -122.4058 },
+  mode: "transit" as const,
+}
+
+const baseTransit = {
+  line: "N Judah",
+  vehicle: "tram",
+  departureStop: "Embarcadero",
+  arrivalStop: "Civic Center",
+}
+
+it('Maps instant schemas reject impossible calendar days and out-of-range clocks while keeping valid offsets, leap days, and 24:00 end-of-day (spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once")', () => {
+  for (const invalid of [
+    "2026-02-30T10:00:00Z",
+    "2026-02-29T10:00:00Z",
+    "2026-04-31T10:00:00+02:00",
+    "2026-03-01T24:00:01Z",
+    "2026-03-01T25:00:00Z",
+    "2026-03-01T10:00:00+24:00",
+  ]) {
+    assert.strictEqual(decodeRoutes({ ...baseRoute, departAt: invalid })._tag, "None", `departAt=${invalid}`)
+    assert.strictEqual(decodeTransit({ ...baseTransit, departureTime: invalid })._tag, "None", `departureTime=${invalid}`)
+    assert.strictEqual(decodeTransit({ ...baseTransit, arrivalTime: invalid })._tag, "None", `arrivalTime=${invalid}`)
+  }
+
+  for (const valid of [
+    "2024-02-29T09:30:00Z",
+    "2026-03-01T10:00+02:00",
+    "2026-03-01T24:00:00Z",
+    "2026-03-01T08:15:30.123456789Z",
+  ]) {
+    assert.strictEqual(decodeRoutes({ ...baseRoute, departAt: valid })._tag, "Some", `departAt=${valid}`)
+    assert.strictEqual(decodeTransit({ ...baseTransit, departureTime: valid, arrivalTime: valid })._tag, "Some", `transit=${valid}`)
+  }
+})

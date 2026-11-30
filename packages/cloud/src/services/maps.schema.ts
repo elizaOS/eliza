@@ -7,9 +7,19 @@ const between = (minimum: number, maximum: number) => Schema.Finite.check(Schema
 const int = (minimum: number, maximum: number) => Schema.Int.check(Schema.isBetween({ minimum, maximum }));
 const nonNegative = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const meters = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const isoInstantPattern = /^(\d{4})-(\d{2})-(\d{2})T(?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?|24:00(?::00(?:\.0{1,9})?)?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+function validIsoInstant(value: string): boolean {
+  const match = isoInstantPattern.exec(value);
+  if (match === null || !Number.isFinite(Date.parse(value))) return false;
+  const year = 2000 + (Number(match[1]) % 400);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month, day));
+  return date.getUTCMonth() === month && date.getUTCDate() === day;
+}
 const instant = Schema.String.check(
-  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/),
-  Schema.makeFilter((value: string) => Number.isFinite(Date.parse(value))),
+  Schema.isPattern(isoInstantPattern),
+  Schema.makeFilter(validIsoInstant),
 );
 
 export const strictParse = { onExcessProperty: "error" } as const;
