@@ -57,8 +57,9 @@ function normalizeWhitespace(text: string): string {
 }
 
 export function htmlToReadableText(html: string): string {
-  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)
-  const withoutNoise = stripHtmlRawTextElements(html)
+  const cleaned = stripHtmlRawTextElements(html, { readableText: true })
+  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(cleaned)
+  const withoutNoise = cleaned
     .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, " ")
     .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
     .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " ")
@@ -81,7 +82,7 @@ function resolveJsonPath(root: unknown, expr: string): unknown {
   if (parts.length > 16) return undefined
   for (const part of parts) {
     const match = /^([^.[\]]*)((?:\[(?:0|[1-9]\d*)\])*)$/.exec(part)
-    if (!match) return undefined
+    if (!match || (!match[1] && !match[2])) return undefined
     if (match[1]) {
       if (typeof current !== "object" || current === null || !Object.hasOwn(current, match[1])) return undefined
       current = (current as Record<string, unknown>)[match[1]]
