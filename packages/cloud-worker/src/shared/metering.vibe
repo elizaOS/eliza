@@ -3,6 +3,7 @@ import { type NotAState, type Rejected, admission, apply, decodeState, deploymen
 import { NotAState as NotAPeriod, type Rejected as PeriodRejected, apply as applyPeriod, decodeState as decodePeriod, initial as initialPeriod, type ClawbackCause, type Event as PeriodEvent, type Period, type PeriodPhase } from "../../gen/cloud__billing__allowance.effect.vibe"
 import { utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
 import { dailySpeechAfterReceipt, payableDailySpeechReceipt } from "../../gen/cloud__services__speechSession.effect.vibe"
+import { synthesisCourseOf, synthesisReplayLane } from "../../gen/cloud__services__speech.effect.vibe"
 import type { HoldKey } from "../../gen/cloud__shared__types.ts"
 import { creditAvailable, readFunds, stepFunds, type FundsFailure } from "../billing/funds.vibe"
 import { laneFor, type FundingLane } from "../billing/policy.vibe"
@@ -12,6 +13,7 @@ import { recheckAccess, type Signed } from "../http/request-auth.vibe"
 import { loadRow, machineRows, type RowConflict, RowCorrupt, stepRow } from "../store/rows.vibe"
 import { Store, type Row, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
 import { requestDigest } from "./dispatch-once.vibe"
+import { newId } from "./sealing.vibe"
 
 export type { Hold, HoldKey, WireAllowanceState }
 
@@ -158,8 +160,10 @@ effect function priorHold(tx: Tx, owner: HoldOwner, key: HoldKey, rendered: stri
   return found === undefined ? undefined : try storedHold(tx, owner, found)
 }
 
-export effect function reserveIn(tx: Tx, owner: HoldOwner, requested: HoldKey, quote: number, now: number, digest?: string, deliveredLane?: FundingLane): HoldTicket!MeteringFailure {
-  return try reserveWithFunding(tx, owner, requested, quote, now, digest, deliveredLane)
+type ReservationPayer = { readonly kind: "projected"; readonly lane: FundingLane } | { readonly kind: "synthesisRepeat" }
+
+export effect function reserveIn(tx: Tx, owner: HoldOwner, requested: HoldKey, quote: number, now: number, digest?: string): HoldTicket!MeteringFailure {
+  return try reserveWithFunding(tx, owner, requested, quote, now, digest)
 }
 
 export effect function reserveMapsFromLeaseIn(tx: Tx, owner: HoldOwner, key: HoldKey, quote: number, now: number, digest: string, returned: MapsFundingReturn): HoldTicket!MeteringFailure {
@@ -168,7 +172,7 @@ export effect function reserveMapsFromLeaseIn(tx: Tx, owner: HoldOwner, key: Hol
   return try reserveWithFunding(tx, owner, key, quote, now, digest, undefined, returned)
 }
 
-effect function reserveWithFunding(tx: Tx, owner: HoldOwner, requested: HoldKey, quote: number, now: number, digest?: string, deliveredLane?: FundingLane, returned?: MapsFundingReturn): HoldTicket!MeteringFailure {
+effect function reserveWithFunding(tx: Tx, owner: HoldOwner, requested: HoldKey, quote: number, now: number, digest?: string, payer?: ReservationPayer, returned?: MapsFundingReturn): HoldTicket!MeteringFailure {
   const key = requested.service === "MeteredMaps" ? requested : { ...requested, caller: owner.organizationId }
   const rendered = renderHoldKey(owner, key)
   try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [owner.organizationId])
@@ -179,16 +183,18 @@ effect function reserveWithFunding(tx: Tx, owner: HoldOwner, requested: HoldKey,
     if (returned !== undefined) try applyMapsFundingReturnIn(tx, returned, now)
     return { key: prior.key, hold: prior.hold, replayed: true }
   }
-  const lane = deliveredLane ?? (try laneFor(tx, owner.organizationId, key.service, now))
+  const lane = payer?.kind === "synthesisRepeat"
+    ? synthesisReplayLane
+    : payer?.lane ?? (try laneFor(tx, owner.organizationId, key.service, now))
   if (returned !== undefined && lane !== returned.lane) throw refused("BillingStateConflict")
   const applied = returned === undefined ? false : try applyMapsFundingReturnIn(tx, returned, now)
   const sponsored = deploymentFunded(lane)
   const credit = sponsored ? 0 : creditAvailable(try readFunds(tx, owner.organizationId))
   const open = lane === "AllowanceThenCredits" ? try openPeriod(tx, owner.organizationId, now) : undefined
   const allowanceAvailable = open?.period.available ?? 0
-  const heldQuote = deliveredLane !== undefined && !sponsored ? Math.min(quote, laneOffers(lane, allowanceAvailable, credit)) : quote
+  const heldQuote = payer?.kind === "projected" && !sponsored ? Math.min(quote, laneOffers(lane, allowanceAvailable, credit)) : quote
   const admitted = admission(initial, true, lane, heldQuote, allowanceAvailable, credit)
-  const lease = deliveredLane === undefined ? try readActiveFundingLease(tx, owner.organizationId) : undefined
+  const lease = payer?.kind === "projected" ? undefined : try readActiveFundingLease(tx, owner.organizationId)
   if (lease !== undefined) {
     if (key.service !== "MeteredMaps") throw refused("ServiceUnavailable", "NoReason", now + 5000)
     const coordinated = applied && returned?.allowanceExhausted === true && returned.leaseId === lease.id && lease.phase === "open" && now < lease.expiresAt
@@ -230,6 +236,24 @@ export effect function markDispatched(key: string): Hold!MeteringFailure!Store {
   const store = try Store
   const now = try Clock.currentTimeMillis
   return try store.transaction((tx) => markDispatchedIn(tx, key, now))
+}
+
+// spec/cloud/services/speech.md, "Each batch request holds once under its organization and its request id, and spends one request of the plan's standard limit"
+export effect function dispatchSynthesisRepeat(authorization: string | undefined, caller: Signed, parent: Extract<HoldTicket, { replayed: true }>, quote: number) {
+  try recheckAccess(authorization, caller, "ServiceAccess")
+  const store = try Store
+  return try store.transaction(effect (tx: Tx) => {
+    try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [caller.organizationId])
+    const now = try Clock.currentTimeMillis
+    const key = { ...parent.hold.key, caller: caller.organizationId }
+    if (key.service !== "MeteredSpeech" || key.part.tag !== "WholeRequest") throw refused("IdempotencyConflict")
+    const original = try priorHold(tx, caller, key, renderHoldKey(caller, key), now)
+    if (original === undefined || original.key !== parent.key || synthesisCourseOf(true, original.hold) !== "SpeakAgain") throw refused("IdempotencyConflict")
+    const attempt = try reserveWithFunding(tx, caller, { ...key, requestId: newId() }, quote, now, undefined, { kind: "synthesisRepeat" })
+    if (attempt.replayed) throw refused("IdempotencyConflict")
+    try markDispatchedIn(tx, attempt.key, now)
+    return attempt.key
+  })
 }
 
 export type Settlement =
@@ -288,7 +312,7 @@ export effect function settle(key: string, settlement: Settlement): Hold!Meterin
 export effect function recordDeliveredUsage(owner: HoldOwner, requested: HoldKey, quote: number, lane: FundingLane, at: number, settlement: Settlement, now: number) {
   const store = try Store
   try store.transaction(effect (tx: Tx) => {
-    const ticket = try reserveIn(tx, owner, requested, quote, at, undefined, lane)
+    const ticket = try reserveWithFunding(tx, owner, requested, quote, at, undefined, { kind: "projected", lane })
     if (ticket.hold.phase === "Released" || ticket.hold.phase === "Settled") return
     if (settlement.kind !== "release" && ticket.hold.phase === "Reserved") try markDispatchedIn(tx, ticket.key, at)
     const outcome = settlement.kind === "unknown" && ticket.hold.quote < quote ? { kind: "known" as const, actual: quote } : settlement
