@@ -1,6 +1,6 @@
 // spec/core/index.md, "Story: Compose a kernel through explicit services"
 import { assert, it } from "@effect/vitest"
-import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent } from "../src/index.vibe"
+import { type Action, addLogListener, asyncContextStorageFactoryFor, AsyncContextUnavailableError, type AgentEventPayload, AgentEventService, type AgentNotification, AgentRuntime, annotateActiveTrajectoryStep, type ApprovalRequest, type ApprovalResult, ApprovalService, BatchProcessor, bindIncomingMessagePersistence, bridgeActionCompletedToStreams, bridgeActionStartedToStreams, bridgeRunEndedToStreams, bridgeRunStartedToStreams, buildPairingReplyMessage, buildPlannerActionGrammarStrict, callModelWithValidation, canModifyRole, ChannelTopicsService, ChannelType, checkPairingAllowed, clearSaltCache, collectMessageContentSegmentIds, compactHistoricalReceiptSegments, completionContextSources, type ConnectorAccount, type ConnectorAccountProvider, type Content, type ContextObject, createCharacter, createLogger, createMessageMemory, createModelAttemptAllowance, createPreparedModelRequestGuard, createService, createUniqueUuid, decryptStringValue, detectPii, effectDeliveryBindingIsValid, effectDeliveryBindingProvesApplication, ElizaError, EmbeddingGenerationService, EncryptedCachePseudonymMapStore, ensureAgentVoice, ensureTaskTrajectory, EventType, executePlannedToolCall, getConnectorAccountManager, getEmbeddingVectorSpace, getTrajectoryContext, getWorldSettings, type HandlerCallback, handoffTaskSchedulerAdapter, type IAgentRuntime, identifyEmbeddingVector, incomingMessagePersistenceSnapshot, inheritIncomingMessagePersistence, isElizaError, isInAllowlist, isScrubDone, logActiveTrajectoryLlmCall, type LogEntry, type Memory, MESSAGE_CONTENT_SEGMENT_MAX_BYTES, MESSAGE_CONTENT_SEGMENT_TABLE, type MessageHandlerResult, MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED, ModelType, NoModelProviderConfiguredError, nodeSecretCipher, normalizeEffectReceipt, type NotificationInboxSnapshot, NotificationNativeError, NotificationService, PairingService, persistIncomingMessageMemory, PiiScrubService, promoteSubactionsToActions, PseudonymSession, type PipelineHookContext, type Plugin, recentLogs, recordLlmCall, redactBasicEmails, registerProxyInspector, registerScheduledProcessTask, registerSecretCipher, removeLogListener, requireConfirmation, resolveCanonicalOwnerId, resolveEntityRole, resolveOwnerEntityIdOrDefault, type ResponseHandlerFieldEvaluator, ResponseHandlerFieldRegistry, Role, ROLE_WRITE_AUDIT_LOG_TYPE, type RoleName, RoomHandlerQueueAbortedError, RoomHandlerQueueClosedError, runExtractorPipeline, runResponseHandlerEvaluators, RunTerminalOwner, runWithStreamingContext, runWithTrajectoryContext, sanitizeOutboundText, selectCompletionContext, Service, type ServiceClass, ServiceType, setEntityRoleCas, SecretCipherUnavailableError, SecretSwapSession, STANDARD_OPTIONS, startTaskScheduler, stopTaskScheduler, type StreamingContext, stringToUuid, stripReasoningBlocks, TaskDrain, TaskService, type TaskWorker, type TrajectoryContext, TurnAbortedError, updateWorldSettings, type UUID, VoiceCancellationRegistry, withEvaluatorStep, withRoomDeliverySettlement, withStandaloneTrajectory, withVisibleComponents, type World, containsExternalEnvelopeMaterial, wrapExternalContent } from "../src/index.vibe"
 import { coreDir, installPacked, packCandidate, runNode, sha256File } from "./support/child.ts"
 import { host, kernel, scratch, withEnv } from "./support/kernel.vibe"
 import { providerError, scriptedModels, type ScriptedReply, type SeenCall } from "./support/models.ts"
@@ -894,6 +894,9 @@ it.live("Answer a message: compose, plan, act, deliver, cancel (spec/core/journe
   const juiceTurn = try host(() => juicePending)
   unsubscribe?.()
   try host(() => runtime.sendMessageToTarget({ source: "chat", roomId: dm, accountId: "acct-other" }, { text: "fallback route" }))
+  const literalReply = "Example: ``use `foo` with <think>example</think>`` and <final-step>review</final-step>"
+  const replyAfterStandaloneTag = `Headline. ${literalReply}`
+  try host(() => runtime.sendMessageToTarget({ source: "chat", roomId: dm, accountId: "acct-other" }, { text: `<final>Headline.<think/> ${literalReply}</tool_call>` }))
   const missing = try host(() => runtime.sendMessageToTarget({ source: "nowhere", roomId: dm }, { text: "lost" }).then(() => "sent", (error: unknown) => error instanceof ElizaError ? error.code : String(error)))
   const editOutcome = (accountId: string) => host(() => runtime.editMessageOnTarget({ source: "chat", roomId: dm, accountId }, "j02-sent-1", { text: "edited" }).then(() => "edited", (error: unknown) => error instanceof Error ? error.message : String(error)))
   const edits = [try editOutcome("acct-primary"), try editOutcome("acct-other"), log.filter((entry) => entry === "edit:default").length]
@@ -907,7 +910,7 @@ it.live("Answer a message: compose, plan, act, deliver, cancel (spec/core/journe
     whileChildPending,
     terminalMarks(),
   ], [
-    [["account", "acct-primary", "Saved: juice"], ["default", "acct-other", "fallback route"]],
+    [["account", "acct-primary", "Saved: juice"], ["default", "acct-other", "fallback route"], ["default", "acct-other", replyAfterStandaloneTag]],
     "SEND_HANDLER_NOT_FOUND",
     ["Connector does not support edit_message (source: chat accountId: acct-primary)", "edited", 1],
     ["run_start", "action_start", "action_end", "run_end"],
@@ -1845,6 +1848,54 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
     gatedWriteStored: true,
     unicodeStored: true,
   }))
+
+  const socketRefusal = try Effect.try(() => providerError("socket"))
+  const refusals = [
+    { status: 400, message: "timeout_seconds must be <= 600", fallback: false },
+    { status: 401, message: "Credential rejected", cause: socketRefusal, fallback: false },
+    { status: 402, message: "The credit check is temporarily unavailable", fallback: false },
+    { status: 403, message: "Rate limit applies to another account", fallback: false },
+    { status: 404, message: "Overloaded model not found", fallback: false },
+    { status: 408, message: "Request timed out", fallback: true },
+    { status: 429, message: "Provider refusal", fallback: true },
+    { status: 504, message: "Provider refusal", fallback: true },
+    { status: 529, message: "Provider refusal", fallback: true },
+  ]
+  const earlierRefusal = Object.assign(new Error("Earlier request was rejected"), { status: 400 })
+  const retryFailure = { errors: [earlierRefusal, socketRefusal], lastError: socketRefusal }
+  const refusalCases = [
+    ...refusals.map(({ status, message, cause, fallback }) => ({
+      label: `HTTP ${status}`,
+      error: Object.assign(new Error(message, { cause }), { status }),
+      fallback,
+    })),
+    { label: "Retry ended with a socket refusal", error: Object.assign(new Error("Retry ended"), retryFailure), fallback: true },
+    { label: "Retry wrapper reports HTTP 401", error: Object.assign(new Error("Credential rejected"), retryFailure, { statusCode: 401 }), fallback: false },
+  ]
+  const refusalPrimary = try Effect.try(() => scriptedModels("http-primary", 10, {
+    [ModelType.TEXT_LARGE]: refusalCases.map(({ error: fail }) => ({ fail })),
+  }))
+  const refusalBackup = try Effect.try(() => scriptedModels("http-backup", 0, {
+    [ModelType.TEXT_LARGE]: refusalCases.map(() => ({ reply: "backup reply" })),
+  }))
+  const refusalRuntime = try kernel({ plugins: [refusalPrimary.plugin, refusalBackup.plugin] })
+  const statusResults: { label: string; primaryRefusal: boolean; backupReply: boolean; backupCalls: number }[] = []
+  for (const { label, error } of refusalCases) {
+    const before = refusalBackup.seen.length
+    const settled = try host(() => outcome(refusalRuntime.useModel(ModelType.TEXT_LARGE, { prompt: label })))
+    statusResults.push({
+      label,
+      primaryRefusal: failure(settled) === error,
+      backupReply: valueOf(settled) === "backup reply",
+      backupCalls: refusalBackup.seen.length - before,
+    })
+  }
+  try Effect.try(() => assert.deepStrictEqual(statusResults, refusalCases.map(({ label, fallback }) => ({
+    label,
+    primaryRefusal: !fallback,
+    backupReply: fallback,
+    backupCalls: Number(fallback),
+  }))))
 }), 60_000)
 
 // spec/core/secretSession.md, "Every new secret has one stable placeholder in its session"
@@ -1911,6 +1962,32 @@ it.effect('detectPii and SecretSwapSession detect and swap hyphen-terminated cre
     uriPrompt: "Fetch https://[reference]@example.test/jobs when ready.",
     uriReply: "Fetch https://[redacted credential]@example.test/jobs when ready.",
     uriHandlerArgument: uri,
+  })
+})
+
+// spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies"
+it.effect('detectPii and SecretSwapSession keep a URL scheme and a prose ellipsis outside an email span (spec/core/secretSession.md, "Story: Restore known placeholders while keeping credentials out of replies")', effect () => {
+  const emailsIn = (text: string) => detectPii(text).filter((m) => m.kind === "email").map((m) => m.value)
+  const urlText = "Visit https://alice@example.com/profile for details"
+  const mailbox = "/billing//west@example.test"
+  const message = `Please email ${mailbox}.`
+  const ellipsisText = "Reach out...alice@example.com"
+  const session = new SecretSwapSession()
+  const swapped = try Effect.try(() => session.substituteText(message))
+  assert.deepStrictEqual({
+    url: emailsIn(urlText),
+    urlRedacted: redactBasicEmails(urlText),
+    mailbox: emailsIn(message),
+    substituted: swapped.replace(/__ELIZA_CONTACT_[0-9a-f]+_\d+__/g, "[reference]"),
+    restored: try Effect.try(() => session.restoreText(swapped)),
+    ellipsis: emailsIn(ellipsisText),
+  }, {
+    url: ["alice@example.com"],
+    urlRedacted: "Visit https://[EMAIL]/profile for details",
+    mailbox: [mailbox],
+    substituted: "Please email [reference].",
+    restored: message,
+    ellipsis: ["alice@example.com"],
   })
 })
 
@@ -5405,7 +5482,25 @@ it('wrapExternalContent sanitizes spoofed envelope markers using fullwidth under
 })
 
 it.effect('Clean reasoning and tool markup from a model reply (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  const ordinaryElement = "A guide to <final-step>review</final-step> comes next"
+  assert.deepEqual([
+    sanitizeOutboundText("Hello world</final>"),
+    sanitizeOutboundText("Hello</think> world"),
+    sanitizeOutboundText("Hello world<think/>"),
+    sanitizeOutboundText(ordinaryElement),
+  ], ["Hello world", "Hello world", "Hello world", ordinaryElement])
   const reasoning = "before <think>one <analysis>two</analysis> three</think> after"
   const tool = "before <tool_call>sample output</tool_call> after"
   assert.deepEqual([stripReasoningBlocks(reasoning), sanitizeOutboundText(tool), stripReasoningBlocks("Hi <think>x</thinking> answer")], ["before  after", "before  after", "Hi  answer"])
+  assert.deepEqual([
+    stripReasoningBlocks("before <think>one <think>two</think> three</think> after"),
+    stripReasoningBlocks("before <think>one <analysis>two</think> three</analysis> after"),
+    stripReasoningBlocks("before <think>one</analysis> two</think> after"),
+    stripReasoningBlocks("before <think>one</thinking> middle <analysis>two</reasoning> after"),
+    stripReasoningBlocks("draft text</analysis> after"),
+    sanitizeOutboundText("before <tool_call>one <tool_call>two</tool_call> three</tool_call> after"),
+    stripReasoningBlocks("<think/>Visible answer<think>hidden</think>"),
+    stripReasoningBlocks("Hello <think /> world"),
+  ], ["before  after", "before  after", "before  after", "before  middle  after", "after", "before  after", "<think/>Visible answer", "Hello <think /> world"])
+  assert.strictEqual(stripReasoningBlocks("before <think>one <analysis>two</thinking> unclosed draft"), "before")
 })

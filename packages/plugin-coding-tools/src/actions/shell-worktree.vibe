@@ -227,11 +227,12 @@ async function gateBackgroundStdin(params: {
   readonly stdin: string
 }): Promise<{ readonly ok: true } | { readonly ok: false; readonly result: ActionResult }> {
   if (params.target === "StdinData") return { ok: true }
-  const forbidden = isForbiddenCommand(params.stdin, extraDeniedCommands(params.runtime))
+  const dialect = platformShellDialect()
+  const forbidden = isForbiddenCommand(params.stdin, extraDeniedCommands(params.runtime), dialect)
   if (forbidden !== undefined) {
     return { ok: false, result: failureToActionResult({ reason: "path_blocked", message: `stdin denied by policy: ${forbidden}` }) }
   }
-  const verdict = classifyDestructiveCommand(params.stdin, "posix")
+  const verdict = classifyDestructiveCommand(params.stdin, dialect)
   const confirmation = await requireOwnerConfirmation({
     runtime: params.runtime,
     message: params.message,
@@ -414,7 +415,8 @@ export const shellAction: Action = {
       return failureToActionResult({ reason: "missing_param", message: "command is required" })
     }
 
-    const deniedPattern = isForbiddenCommand(command, extraDeniedCommands(runtime))
+    const dialect = platformShellDialect()
+    const deniedPattern = isForbiddenCommand(command, extraDeniedCommands(runtime), dialect)
     if (deniedPattern) {
       return failureToActionResult({ reason: "path_blocked", message: `command denied by policy: ${deniedPattern}` })
     }
@@ -423,7 +425,7 @@ export const shellAction: Action = {
     if (!cwdRes.ok) return cwdRes.result
     const cwd = cwdRes.cwd
 
-    const verdict = classifyDestructiveCommand(command, platformShellDialect())
+    const verdict = classifyDestructiveCommand(command, dialect)
     if (verdict.destructive) {
       const confirmation = await requireOwnerConfirmation({ runtime, message, options, callback, command, cwd, reason: verdict.reason ?? "high risk" })
       if (!confirmation.ok) return confirmation.result

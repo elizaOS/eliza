@@ -9,9 +9,11 @@ import {
   isModelFundingAuthorityError,
   isProviderContextOverflowFailure,
   modelProviderErrorStatus,
+  readHttpStatus,
 } from "../utils/model-errors.vibe"
 import {
   findNextCloseTag,
+  findNextOpenTag,
   REASONING_TAG_ALTERNATION,
   stripPairedTagBlocks,
   stripUnclosedTagSuffix,
@@ -201,6 +203,12 @@ function failureClassOf(error: unknown): FailureClass {
   if (isModelCancellationError(error)) return "CallCancelled"
   if (isModelProviderRetryBudgetExhaustedError(unwrapped)) return "RetryBudgetSpent"
 
+  const wrapper = asErrorObject(error)
+  const status = (wrapper && readHttpStatus(wrapper)) ?? modelProviderErrorStatus(unwrapped)
+  if (status !== undefined && Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+    return "UnclassedFailure"
+  }
+
   const localFailure = asErrorObject(unwrapped)
 
   if (hasModelErrorCode(unwrapped, TRANSIENT_NETWORK_ERROR_CODES)) return "SocketRefused"
@@ -346,7 +354,9 @@ export function buildFailureReplyPrompt(
 
 function stripLeadingCloseOnlyResidue(text: string): string {
   const close = findNextCloseTag(text, 0, REASONING_TAG_ALTERNATION)
-  return close ? text.slice(close.end) : text
+  if (close === null) return text
+  const open = findNextOpenTag(text, 0, REASONING_TAG_ALTERNATION)
+  return open === null || close.start < open.start ? text.slice(close.end) : text
 }
 
 export function stripReasoningBlocks(raw: string): string {

@@ -89,7 +89,10 @@ The shell reads one class from a failed call, in this order. Refused
 funding, a processing-policy denial and a cancelled call are never
 eligible, and neither is any failure of a text-to-speech request. A
 provider whose retry budget is spent is eligible, and leaves the chain as
-above. A connection the network refused is eligible: the socket codes
+above. A reported integer HTTP status from 400 through 499 ends dispatch
+with that registration, except for 408 and 429. This decision precedes
+checking socket codes or error wording. A connection the network refused
+is eligible: the socket codes
 `ECONNREFUSED`, `ECONNRESET`, `ENETUNREACH`, `EHOSTUNREACH`, `EAI_AGAIN`
 and `ETIMEDOUT`, and the runtime's `ConnectionRefused`, `ConnectionClosed`
 and `FailedToOpenSocket`. A local inference refusal is eligible only when
