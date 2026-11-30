@@ -98,17 +98,11 @@ effect function applyPeriods(tx: Tx, organizationId: string, out: ReadonlyArray<
   return deployment.value.environment
 }
 
-effect function sendSubscription(tx: Tx, organizationId: string, event: Event, now: number) {
+export effect function sendSubscription(tx: Tx, organizationId: string, event: Event, now: number) {
   try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [organizationId])
   const held = try load(tx, organizationId)
   const stepped = try apply(held.state, event)
   try keep(tx, organizationId, held, stepped.state, stepped.out, now)
-  return stepped
-}
-
-export effect function stepSubscription(tx: Tx, organizationId: string, event: Event, now: number) {
-  const stepped = try sendSubscription(tx, organizationId, event, now)
-  try applyPeriods(tx, organizationId, stepped.out, now)
   return stepped
 }
 

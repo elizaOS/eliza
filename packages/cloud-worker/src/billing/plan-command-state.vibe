@@ -5,7 +5,6 @@ import { StripePlanBinding, StripeScheduleBinding, StripeScheduleOrigin, type St
 import { toText, type Tx } from "../store/connection.vibe"
 import { RowCorrupt } from "../store/rows.vibe"
 import { adjustForUpgrade } from "./allowance.vibe"
-import { wirePlanKey } from "./plans.vibe"
 import { claimLiveCommand, releaseLiveCommand, scheduleDowngrade } from "./subscriptions.vibe"
 
 export interface PlanCommandRecord {
@@ -17,14 +16,6 @@ export interface PlanCommandRecord {
   readonly attachOrigin?: StripeScheduleOrigin
   readonly configureOrigin?: StripeScheduleOrigin
   readonly confirmationDigest?: string
-}
-
-export interface PlanCommandStepContext {
-  readonly organizationId: string
-  readonly userId: string
-  readonly binding: StripePlanBinding
-  readonly commandId?: string
-  readonly now: number
 }
 
 export function commandAt(command: Command, now: number): Command {
@@ -41,8 +32,7 @@ export function planCommandStatusAt(command: Command, now: number) {
 
 export function planCommandView(row: PlanCommandRecord, now: number) {
   const command = row.command
-  const kind: "cancel" | "undo" | "downgrade" | "upgrade" = command.kind === "CancelCommand" ? "cancel"
-    : command.kind === "UndoCommand" ? "undo"
+  const kind: "undo" | "downgrade" | "upgrade" = command.kind === "UndoCommand" ? "undo"
     : command.kind === "DowngradeCommand" ? "downgrade"
     : "upgrade"
   return {
@@ -87,7 +77,7 @@ export effect function readPlanCommand(tx: Tx, commandId: string, lock: boolean)
   const confirmationDigest = toText(row.quote_confirmation_digest)
   const expectedScheduleId = command?.schedule.tag === "ReviewedExisting" || command?.schedule.tag === "ScheduleVerified"
     ? command.schedule.scheduleId : undefined
-  if (command === undefined || (command.kind !== "CancelCommand" && command.kind !== "UpgradeCommand" && command.kind !== "DowngradeCommand" && command.kind !== "UndoCommand") || command.commandId !== commandId ||
+  if (command === undefined || (command.kind !== "UpgradeCommand" && command.kind !== "DowngradeCommand" && command.kind !== "UndoCommand") || command.commandId !== commandId ||
       planCommandActor(command).agentId !== organizationId || planCommandActor(command).actorId === "" ||
       (command.kind === "DowngradeCommand" && (confirmationDigest === undefined ||
         (Option.isSome(schedule) ? schedule.value.scheduleId : undefined) !== expectedScheduleId)) ||
@@ -126,72 +116,25 @@ export effect function savePlanCommand(tx: Tx, row: PlanCommandRecord, now: numb
   )
 }
 
-export effect function loadPlanCommandState(tx: Tx, organizationId: string, commandId: string | undefined, now: number, lock: boolean) {
-  if (commandId !== undefined) {
-    const existing = try readPlanCommand(tx, commandId, lock)
-    if (existing !== undefined) return { kind: "command" as const, record: existing, state: existing.command }
-  }
-  const quoteRow = (try tx.query(
-    `SELECT reviewed_command FROM quotes WHERE organization_id=$1 AND reviewer_user_id IS NOT NULL${lock ? " FOR UPDATE" : ""}`,
-    [organizationId]
-  ))[0]
-  if (quoteRow !== undefined) {
-    const quoted = parseState(quoteRow.reviewed_command)
-    if (quoted === undefined) throw new RowCorrupt({ table: "quotes", key: organizationId, cause: "reviewed plan quote" })
-    return { kind: "quote" as const, state: quoted }
-  }
-  return { kind: "none" as const, state: commandAt(initial, now) }
+export function newPlanReview(now: number) {
+  return commandAt(initial, now)
 }
 
-export effect function stepPlanCommand(tx: Tx, context: PlanCommandStepContext, event: Event, by: SessionOwner) {
-  try lockOrganization(tx, context.organizationId)
-  const current = try loadPlanCommandState(tx, context.organizationId, context.commandId, context.now, true)
-  const stepped = try apply(current.state, event, by)
-  const state = stepped.state
-  const now = state.receipt.session.now
-  if (state.phase === "Quoted") {
-    const terms = state.quote
-    const kind = state.kind === "UndoCommand" ? "undo" : state.kind === "DowngradeCommand" ? "downgrade" : "upgrade"
-    const schedule = state.schedule.tag === "ReviewedExisting"
-      ? { scheduleId: state.schedule.scheduleId, phaseDigest: "reviewed", currentProration: "none" as const }
-      : undefined
-    try tx.query("DELETE FROM quotes WHERE organization_id=$1 AND reviewer_user_id IS NOT NULL", [context.organizationId])
-    try tx.query(
-      "INSERT INTO quotes (id,organization_id,command_kind,target_plan_key,proration_date,due_now_cents,recurring_cents,adjustment_micros,expires_at,reviewer_user_id,reviewed_command,stripe_plan_binding,stripe_schedule_binding) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
-      [terms.quoteId, context.organizationId, kind, wirePlanKey(terms.targetPlanKey), Math.floor(terms.effectiveAt / 1000),
-        terms.dueNowCents, terms.recurringCents, terms.adjustment, terms.expiresAt, context.userId,
-        JSON.stringify(state), JSON.stringify(context.binding), schedule === undefined ? null : JSON.stringify(schedule)]
-    )
-  } else if (state.phase !== "NoCommand") {
-    const schedule = state.schedule.tag === "ReviewedExisting" || state.schedule.tag === "ScheduleVerified"
-      ? { scheduleId: state.schedule.scheduleId, phaseDigest: "reviewed", currentProration: "none" as const }
-      : undefined
-    const record: PlanCommandRecord = {
-      organizationId: context.organizationId,
-      command: state,
-      binding: current.kind === "command" ? current.record.binding : context.binding,
-      ...(schedule === undefined ? {} : { schedule }),
-      ...(state.kind === "DowngradeCommand" ? { confirmationDigest: "downgrade" } : {})
-    }
-    if (current.kind === "command") try savePlanCommand(tx, record, now)
-    else {
-      try tx.query("DELETE FROM quotes WHERE organization_id=$1 AND reviewer_user_id IS NOT NULL", [context.organizationId])
-      try insertPlanCommand(tx, record, now)
-    }
-  }
+export effect function stepPlanCommand(tx: Tx, organizationId: string, command: Command, event: Event, by: SessionOwner, now: number) {
+  const stepped = try apply(command, event, by)
   for (const action of stepped.out) {
     switch (action.tag) {
       case "ClaimSlot":
-        try claimLiveCommand(tx, context.organizationId, action.kind, action.commandId, action.expectedRevision, now)
+        try claimLiveCommand(tx, organizationId, action.kind, action.commandId, action.expectedRevision, now)
         break
       case "ReleaseSlot":
-        try releaseLiveCommand(tx, context.organizationId, action.commandId, now)
+        try releaseLiveCommand(tx, organizationId, action.commandId, now)
         break
       case "ScheduleDowngrade":
-        try scheduleDowngrade(tx, context.organizationId, action.commandId, action.planKey, now)
+        try scheduleDowngrade(tx, organizationId, action.commandId, action.planKey, now)
         break
       case "AdjustAllowance":
-        try adjustForUpgrade(tx, context.organizationId, action.planKey, action.effectiveAt, action.reviewed, now, state.quote)
+        try adjustForUpgrade(tx, organizationId, action.planKey, action.effectiveAt, action.reviewed, now, stepped.state.quote)
         break
       default: {
         const _exhaustive: never = action

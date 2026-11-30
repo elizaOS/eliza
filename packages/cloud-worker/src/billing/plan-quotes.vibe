@@ -1,6 +1,6 @@
 // spec/cloud/billing/subscriptionCommands.md, "A review quotes an upgrade, a downgrade or an undo of a live, active subscription with no command running"; spec/cloud/billing/subscriptionCommands.md, "An upgrade quote moves up a plan and adds exactly the allowance difference left in the period; a downgrade takes effect at the period end and an undo quotes the renewal time"
 // spec/cloud/billing/subscriptionCommands.md, "A command starts only while its quote holds, the subscription is at the reviewed revision and no other command is live"
-import { canReview, elapse, initial, parseState, recordScheduleReview, review, type Command } from "../../gen/cloud__billing__subscriptionCommands.effect.vibe"
+import { canReview, parseState, recordScheduleReview, review, type Command } from "../../gen/cloud__billing__subscriptionCommands.effect.vibe"
 import { amountCentsOf } from "../../gen/cloud__billing__plans.effect.vibe"
 import { authenticate, type Caller } from "../http/request-auth.vibe"
 import { refused } from "../http/refusal.vibe"
@@ -10,6 +10,7 @@ import { requestDigest } from "../shared/dispatch-once.vibe"
 import { newId } from "../shared/sealing.vibe"
 import { Store, toText, type Row, type Tx } from "../store/connection.vibe"
 import { RowCorrupt } from "../store/rows.vibe"
+import { newPlanReview } from "./plan-command-state.vibe"
 import { parsePlanKey, wirePlanKey, type PaidPlanKey } from "./plans.vibe"
 import { readSubscription } from "./subscriptions.vibe"
 
@@ -62,6 +63,17 @@ effect function reviewedQuote(row: Row | undefined, quoteId: string) {
   if (row.stripe_schedule_binding != null && Option.isNone(schedule))
     throw new RowCorrupt({ table: "quotes", key: quoteId, cause: "reviewed provider schedule" })
   return { command, binding: binding.value, ...(Option.isSome(schedule) ? { schedule: schedule.value } : {}) } satisfies ReviewedPlanQuote
+}
+
+export effect function saveReviewedPlanQuote(tx: Tx, owner: ReviewOwner, kind: ReviewPlanChange["kind"], quote: ReviewedPlanQuote) {
+  const terms = quote.command.quote
+  try tx.query("DELETE FROM quotes WHERE organization_id=$1 AND reviewer_user_id IS NOT NULL", [owner.organizationId])
+  try tx.query(
+    "INSERT INTO quotes (id,organization_id,command_kind,target_plan_key,proration_date,due_now_cents,recurring_cents,adjustment_micros,expires_at,reviewer_user_id,reviewed_command,stripe_plan_binding,stripe_schedule_binding) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+    [terms.quoteId, owner.organizationId, wireKind[kind], wirePlanKey(terms.targetPlanKey),
+      Math.floor(terms.effectiveAt / 1000), terms.dueNowCents, terms.recurringCents, terms.adjustment, terms.expiresAt, owner.userId,
+      JSON.stringify(quote.command), JSON.stringify(quote.binding), quote.schedule === undefined ? null : JSON.stringify(quote.schedule)]
+  )
 }
 
 export effect function readReviewedPlanQuote(tx: Tx, owner: ReviewOwner, quoteId: string) {
@@ -125,7 +137,7 @@ export effect function reviewPlanChange(authorization: string | undefined, reque
   if (targetBinding === undefined) throw refused("CapabilityUnavailable")
   if (sourceBinding === undefined) throw refused("BillingStateConflict")
   const reviewedAt = Math.floor((try Clock.currentTimeMillis) / 1000) * 1000
-  const clocked = elapse(initial, reviewedAt)
+  const clocked = newPlanReview(reviewedAt)
   const quoteId = newId()
   if (!canReview(clocked, subscription, request.kind, target, quoteId, 0, true)) throw refused("BillingStateConflict")
   const binding = bindPlanChange({
@@ -177,13 +189,7 @@ export effect function reviewPlanChange(authorization: string | undefined, reque
       current.customer.tag !== "PinnedCustomer" || current.customer.customerId !== binding.customerId ||
       !canReview(clocked, current, request.kind, target, quoteId, dueNow, true) || (try Clock.currentTimeMillis) >= terms.expiresAt)
       throw refused("BillingStateConflict")
-    try tx.query("DELETE FROM quotes WHERE organization_id=$1 AND reviewer_user_id IS NOT NULL", [caller.organizationId])
-    try tx.query(
-      "INSERT INTO quotes (id,organization_id,command_kind,target_plan_key,proration_date,due_now_cents,recurring_cents,adjustment_micros,expires_at,reviewer_user_id,reviewed_command,stripe_plan_binding,stripe_schedule_binding) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
-      [quoteId, caller.organizationId, wireKind[request.kind], targetKey,
-        terms.effectiveAt / 1000, terms.dueNowCents, terms.recurringCents, terms.adjustment, terms.expiresAt, caller.userId,
-        JSON.stringify(command), JSON.stringify(binding), schedule === undefined ? null : JSON.stringify(schedule)]
-    )
+    try saveReviewedPlanQuote(tx, caller, request.kind, { command, binding, schedule })
   })
   if (request.kind === "UndoCommand") return {
     kind: "renewal_estimate" as const, quoteId, subscriptionId: command.subscriptionId,

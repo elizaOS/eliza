@@ -5,7 +5,10 @@ import type { Driver, Options } from "../../gen/cloud__billing__subscriptionComm
 import type { Command, CommandEffect, Event } from "../../gen/cloud__billing__subscriptionCommands.ts";
 import type { CommandKind, Subscription } from "../../gen/cloud__billing__subscriptions.ts";
 import { openRenewal } from "../../src/billing/allowance.vibe";
-import { loadPlanCommandState, stepPlanCommand } from "../../src/billing/plan-command-state.vibe";
+import { commandRow, prepareCancellation, stepCommand } from "../../src/billing/commands.vibe";
+import { requestDigest } from "../../src/shared/dispatch-once.vibe";
+import { consumeReviewedPlanQuote, readReviewedPlanQuote, saveReviewedPlanQuote } from "../../src/billing/plan-quotes.vibe";
+import { insertPlanCommand, lockOrganization, newPlanReview, readPlanCommand, savePlanCommand, stepPlanCommand } from "../../src/billing/plan-command-state.vibe";
 import { wirePlanKey } from "../../src/billing/plans.vibe";
 import { readSubscription } from "../../src/billing/subscriptions.vibe";
 import type { Tx } from "../../src/store/connection.vibe";
@@ -26,8 +29,9 @@ const binding = {
 const profile = await Effect.runPromise(parseProfile(testProfile("http://127.0.0.1:9")));
 const deployment = deploymentLayer(profile, "staging").pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(secrets))));
 
-let commandId: string | undefined;
-let now = 0;
+const owner = { organizationId, userId };
+type Position = { kind: "empty"; now: number } | { kind: "quote" | "reviewed" | "cancel"; id: string };
+let position: Position = { kind: "empty", now: 0 };
 let emitted: ReadonlyArray<CommandEffect> = [];
 
 function seedSubscription(tx: Tx, sub: Subscription, kind: CommandKind, at: number) {
@@ -65,42 +69,108 @@ function seedSubscription(tx: Tx, sub: Subscription, kind: CommandKind, at: numb
   });
 }
 
-async function dispatch(_key: string, event: Event, by: unknown): Promise<"accepted" | "refused"> {
-  const actor = sender(by);
-  const done = await cloud.run(within((tx) => Effect.gen(function* () {
-    if (event.type === "confirm" && commandId === undefined) {
-      yield* seedSubscription(tx, event.sub, event.kind, now);
-    }
-    const stepped = yield* stepPlanCommand(tx, { organizationId, userId, binding, commandId, now }, event, actor);
-    if (stepped.state.phase !== "NoCommand" && stepped.state.phase !== "Quoted") {
-      const sub = yield* readSubscription(tx, organizationId);
-      const holding = stepped.state.phase === "Running" || stepped.state.phase === "AwaitingPayment";
-      if (holding ? sub.liveCommand.tag !== "Live" || sub.liveCommand.commandId !== stepped.state.commandId : sub.liveCommand.tag !== "NoLiveCommand") {
-        throw new Error(`subscription liveCommand ${JSON.stringify(sub.liveCommand)} disagrees with command phase ${stepped.state.phase}`);
+function current(tx: Tx, position: Position): Effect.Effect<Command, unknown> {
+  return Effect.gen(function* () {
+    switch (position.kind) {
+      case "empty": return newPlanReview(position.now);
+      case "quote": return (yield* readReviewedPlanQuote(tx, owner, position.id)).command;
+      case "reviewed": {
+        const record = yield* readPlanCommand(tx, position.id, false);
+        if (record === undefined || record.organizationId !== organizationId) throw new Error("Missing reviewed command");
+        return record.command;
+      }
+      case "cancel": {
+        const row = yield* commandRow(tx, position.id, false);
+        const sub = yield* readSubscription(tx, organizationId);
+        if (row?.kind !== "cancel" || row.organizationId !== organizationId ||
+            row.receipt.providerKey.providerId !== `${sub.subscriptionId}:${position.id}`) throw new Error("Invalid stored cancellation");
+        const { receipt } = row;
+        return {
+          ...newPlanReview(0), kind: "CancelCommand", commandId: row.commandId, subscriptionId: sub.subscriptionId,
+          expectedRevision: row.expectedRevision, resultRevision: row.resultRevision ?? 0, createdAt: row.createdAt,
+          phase: sub.liveCommand.tag === "Live" ? "Running" : receipt.settlement === "Succeeded" ? "Applied" : "Failed",
+          receipt: { ...receipt, providerKey: { ...receipt.providerKey, providerId: row.commandId } },
+        } satisfies Command;
       }
     }
-    return stepped;
+  });
+}
+
+async function dispatch(_key: string, event: Event, rawSender: unknown): Promise<"accepted" | "refused"> {
+  const by = sender(rawSender);
+  const done = await cloud.run(within((tx) => Effect.gen(function* () {
+    yield* lockOrganization(tx, organizationId);
+    const before = yield* current(tx, position);
+    const now = before.receipt.session.now;
+    if (event.type === "confirm" && (position.kind === "quote" || position.kind === "empty")) {
+      yield* seedSubscription(tx, event.sub, event.kind, now);
+    }
+    const { state, out } = yield* stepPlanCommand(tx, organizationId, before, event, by, now);
+    let next: Position;
+    if (state.phase === "NoCommand") {
+      next = { kind: "empty", now: state.receipt.session.now };
+    } else if (state.phase === "Quoted") {
+      if (state.kind !== "UpgradeCommand" && state.kind !== "DowngradeCommand" && state.kind !== "UndoCommand") throw new Error("Unexpected quoted command kind");
+      const schedule = scheduleBinding(state);
+      yield* saveReviewedPlanQuote(tx, owner, state.kind, { command: state, binding, schedule });
+      next = { kind: "quote", id: state.quote.quoteId };
+    } else if (state.kind === "CancelCommand") {
+      const row = { commandId: state.commandId, organizationId, kind: "cancel" as const, expectedRevision: state.expectedRevision, createdAt: state.createdAt };
+      if (event.type === "confirm") {
+        const prepared = prepareCancellation(state.subscriptionId, state.commandId, event.digest, now);
+        yield* stepCommand(tx, row, { event: prepared, by, now });
+        yield* stepCommand(tx, row, { event: { type: "claim" }, by, now });
+      } else if (event.type === "finish") {
+        if (event.resultRevision > 0) yield* tx.query("UPDATE subscription_commands SET result_revision=$2 WHERE key=$1", [row.commandId, event.resultRevision]);
+      } else if (event.type === "elapse" || event.type === "send" || event.type === "receiveReply" || event.type === "resolve" || event.type === "loseExecutor") {
+        yield* stepCommand(tx, row, { event, by, now });
+      } else throw new Error(`Unexpected cancellation event ${event.type}`);
+      next = { kind: "cancel", id: state.commandId };
+    } else {
+      const schedule = scheduleBinding(state);
+      if (event.type === "confirm") {
+        const quote = yield* consumeReviewedPlanQuote(tx, owner, state.quote.quoteId);
+        yield* insertPlanCommand(tx, { organizationId, ...quote, command: state, confirmationDigest: event.digest }, now);
+      } else {
+        const record = yield* readPlanCommand(tx, state.commandId, true);
+        if (record === undefined || record.organizationId !== organizationId) throw new Error("Missing reviewed command");
+        yield* savePlanCommand(tx, { ...record, command: state, schedule }, now);
+      }
+      next = { kind: "reviewed", id: state.commandId };
+    }
+    if (next.kind === "cancel" || next.kind === "reviewed") {
+      const sub = yield* readSubscription(tx, organizationId);
+      const holding = state.phase === "Running" || state.phase === "AwaitingPayment";
+      if (holding ? sub.liveCommand.tag !== "Live" || sub.liveCommand.commandId !== next.id : sub.liveCommand.tag !== "NoLiveCommand") {
+        throw new Error(`Subscription command slot disagrees with ${state.phase}`);
+      }
+    }
+    return { next, out };
   })));
   emitted = done.kind === "done" ? done.value.out : [];
   if (done.kind === "done") {
-    now = done.value.state.receipt.session.now;
-    if (done.value.state.commandId !== "") commandId = done.value.state.commandId;
+    position = done.value.next;
     return "accepted";
   }
   if (done.tag === "Rejected") return "refused";
-  throw new Error(`stepping the subscription command failed with ${done.tag}`, { cause: done.error });
+  throw new Error(`Stepping the subscription command failed with ${done.tag}`, { cause: done.error });
+}
+
+function scheduleBinding(command: Command) {
+  const work = command.schedule;
+  if (work.tag !== "ReviewedExisting" && work.tag !== "ScheduleVerified") return undefined;
+  return { scheduleId: work.scheduleId, phaseDigest: requestDigest({ schedule: work.scheduleId }), currentProration: "none" as const };
 }
 
 async function observe(): Promise<Command> {
-  const done = await cloud.run(within((tx) => loadPlanCommandState(tx, organizationId, commandId, now, false)));
-  if (done.kind === "failed") throw new Error(`reading the subscription command failed with ${done.tag}`, { cause: done.error });
-  return done.value.state;
+  const done = await cloud.run(within((tx) => current(tx, position)));
+  if (done.kind === "failed") throw new Error(`Reading the subscription command failed with ${done.tag}`, { cause: done.error });
+  return done.value;
 }
 
 export const driver: Driver & AsyncDisposable = {
   reset: async () => {
-    commandId = undefined;
-    now = 0;
+    position = { kind: "empty", now: 0 };
     emitted = [];
     await cloud.reset([organizationId]);
     await cloud.sql("INSERT INTO accounts (key, state, revision, organization_id, status, created_at, updated_at) VALUES ($1, '{}'::jsonb, 1, $2, 'active', 0, 0)", [userId, organizationId]);

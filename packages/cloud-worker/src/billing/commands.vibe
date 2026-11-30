@@ -1,6 +1,6 @@
 // spec/cloud/billing/subscriptionCommands.md, "Story: Change or cancel my plan without paying twice"; spec/cloud/billing/subscriptionCommands.md, "Story: See my commands"; spec/cloud/billing/subscriptions.md, "Story: Change my plan one command at a time"; spec/cloud/shared/dispatchOnce.md, "Story: Send a change once and recover its outcome without sending it again"
 import { Rejected, apply, connectorOf, decodeState, elapse, initial, receiptStatus, staleAt, type Event, type LookupResult, type ProviderReply as Reply, type Receipt, type ReceiptStatus, type RefusalCause } from "../../gen/cloud__shared__dispatchOnce.effect.vibe"
-import { apply as applyReview, canConfirm as canConfirmReview, canFinish as canFinishReview, canReceiveReply as canReceiveReviewReply,
+import { apply as applyReview, commandLifetime, commandStaleAfter, canConfirm as canConfirmReview, canFinish as canFinishReview, canReceiveReply as canReceiveReviewReply,
   alwaysCommandIsWellFormed, alwaysOutcomeFollowsTheReceipt, alwaysQuoteIsTheReviewedEstimate, alwaysReceiptIsSound, isStarted,
   canResolve as canResolveReview, isFinished as isReviewFinished, parseState as parsePlanState } from "../../gen/cloud__billing__subscriptionCommands.effect.vibe"
 import { canClaimCommand, holdsCommand, type Rejected as SubscriptionRejected, type CommandKind, type Subscription } from "../../gen/cloud__billing__subscriptions.effect.vibe"
@@ -16,7 +16,7 @@ import { loadRow, stepRow, type RowConflict, RowCorrupt, type MachineRows } from
 import { Store, type Row, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
 import { consumeReviewedPlanQuote, freshOwner, readLatestUndoQuote, readReviewedPlanQuote, recheckUndoPlanQuote,
   reviewPlanChange, type ReviewedPlanQuote } from "./plan-quotes.vibe"
-import { commandAt, insertPlanCommand, lockOrganization, planCommandStatusAt, planCommandView, readPlanCommand, savePlanCommand, type PlanCommandRecord } from "./plan-command-state.vibe"
+import { commandAt, stepPlanCommand, insertPlanCommand, lockOrganization, planCommandStatusAt, planCommandView, readPlanCommand, savePlanCommand, type PlanCommandRecord } from "./plan-command-state.vibe"
 import { claimLiveCommand, observeSubscription, readSubscription, reconcileSubscription, releaseLiveCommand } from "./subscriptions.vibe"
 
 export type WireCommandKind = "cancel" | "undo" | "upgrade" | "downgrade"
@@ -87,7 +87,6 @@ const cursorPattern = /^(\d{1,16})\.(cmd_[0-9a-f]{32})$/
 export const idempotencyKeyPattern = /^[\x21-\x7e]{1,200}$/
 
 export const providerTimeout = 30_000
-const commandLifetime = 24 * 60 * 60_000
 
 function statusAt(receipt: Receipt, now: number): ReceiptStatus {
   return receiptStatus(now > receipt.session.now ? elapse(receipt, now - receipt.session.now) : receipt)
@@ -141,7 +140,7 @@ function wireKindOf(input: unknown): WireCommandKind | undefined {
   return input === "cancel" || input === "undo" || input === "upgrade" || input === "downgrade" ? input : undefined
 }
 
-effect function commandRow(tx: Tx, commandId: string, lock: boolean): (CommandRow | undefined)!(StoreFailure | RowCorrupt) {
+export effect function commandRow(tx: Tx, commandId: string, lock: boolean): (CommandRow | undefined)!(StoreFailure | RowCorrupt) {
   const row = (try tx.query(`SELECT organization_id, kind, expected_revision, result_revision, created_at FROM subscription_commands WHERE key = $1${lock ? " FOR UPDATE" : ""}`, [commandId]))[0]
   if (row === undefined) return undefined
   const kind = wireKindOf(row.kind)
@@ -159,7 +158,7 @@ effect function commandRow(tx: Tx, commandId: string, lock: boolean): (CommandRo
   }
 }
 
-effect function stepCommand(tx: Tx, row: Omit<CommandRow, "receipt" | "resultRevision">, sent: Sent): Receipt!(StoreFailure | RowCorrupt | RowConflict | Rejected) {
+export effect function stepCommand(tx: Tx, row: Omit<CommandRow, "receipt" | "resultRevision">, sent: Sent): Receipt!(StoreFailure | RowCorrupt | RowConflict | Rejected) {
   return (try stepRow(tx, commandRows, row.commandId, sent, (receipt) => ({
     organization_id: row.organizationId,
     kind: row.kind,
@@ -228,11 +227,7 @@ effect function settleReviewedUndo(store: Store.Shape, row: PlanCommandRecord, e
         throw refused("BillingStateConflict")
       const revision = observation === undefined ? 0 : (try reconcileSubscription(tx, row.organizationId, observation, now)).revision
       if (!canFinishReview(next, "NoUpgradeInvoice", revision)) throw refused("BillingStateConflict")
-      const stepped = try applyReview(next, { type: "finish", invoice: "NoUpgradeInvoice", resultRevision: revision }, actor)
-      for (const action of stepped.out) {
-        if (action.tag !== "ReleaseSlot") throw refused("BillingStateConflict")
-        try releaseLiveCommand(tx, row.organizationId, action.commandId, now)
-      }
+      const stepped = try stepPlanCommand(tx, row.organizationId, next, { type: "finish", invoice: "NoUpgradeInvoice", resultRevision: revision }, actor, now)
       finished = stepped.state
     }
     try savePlanCommand(tx, { ...current, command: finished }, now)
@@ -299,12 +294,8 @@ effect function confirmReviewedUndo(request: CommandRequest, quoteId: string | u
     const sub = try readSubscription(tx, request.organizationId)
     const now = try Clock.currentTimeMillis
     try undoFits(quote, sub, request, commandId, by, now)
-    const confirmed = try applyReview(commandAt(quote.command, now), { type: "confirm", sub, kind: "UndoCommand",
-      commandId, quoteId: retainedId, expectedRevision: request.expectedRevision, attachmentProviderId: "", digest, freshOwner: true }, by)
-    for (const action of confirmed.out) {
-      if (action.tag !== "ClaimSlot") throw refused("BillingStateConflict")
-      try claimLiveCommand(tx, request.organizationId, action.kind, action.commandId, action.expectedRevision, now)
-    }
+    const confirmed = try stepPlanCommand(tx, request.organizationId, commandAt(quote.command, now), { type: "confirm", sub, kind: "UndoCommand",
+      commandId, quoteId: retainedId, expectedRevision: request.expectedRevision, attachmentProviderId: "", digest, freshOwner: true }, by, now)
     const sent = try applyReview(confirmed.state, { type: "send", claimToken: confirmed.state.receipt.session.currentClaim }, by)
     const row = { organizationId: request.organizationId, command: sent.state, binding: quote.binding } satisfies PlanCommandRecord
     try insertPlanCommand(tx, row, now)
@@ -324,11 +315,15 @@ effect function checkUndoReplay(row: PlanCommandRecord, request: CommandRequest,
       row.command.receipt.session.owner.actorId !== request.userId || row.command.receipt.digest !== digest) throw refused("IdempotencyConflict")
 }
 
+export function prepareCancellation(subscriptionId: string, commandId: string, digest: string, now: number, policy = cancelCommand): Extract<Event, { readonly type: "prepare" }> {
+  return { type: "prepare", digest, providerKey: { providerKind: policy.providerKind, providerId: `${subscriptionId}:${commandId}` },
+    staleAfter: policy.staleAfter, expiresAt: now + commandLifetime }
+}
+
 effect function admit(spec: CommandSpec, request: CommandRequest, commandId: string, by: SessionOwner, now: number): void!(StoreFailure | RowCorrupt | RowConflict | Rejected | SubscriptionRejected | Refused | CommandReplayed)!Store {
   const store = try Store
   const digest = commandDigest(spec.kind, request)
-  const providerKey = { providerKind: spec.providerKind, providerId: `${request.subscriptionId}:${commandId}` }
-  const prepare: Event = { type: "prepare", digest, providerKey, staleAfter: spec.staleAfter, expiresAt: now + commandLifetime }
+  const prepare = prepareCancellation(request.subscriptionId, commandId, digest, now, spec)
   try store.transaction(effect (tx: Tx) => {
     try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [request.organizationId])
     try refuseRetainedCommandConflict(tx, request.organizationId, commandId)
@@ -580,7 +575,7 @@ function cancellation(kind: "CancelCommand" | "UndoCommand"): CommandSpec {
   return {
     kind,
     providerKind: "SubscriptionUpdate",
-    staleAfter: 5 * 60_000,
+    staleAfter: commandStaleAfter,
     send: (subscription, idempotencyKey, deadline) => stripe({
       method: "POST",
       path: `/v1/subscriptions/${encodeURIComponent(subscription.subscriptionId)}`,
