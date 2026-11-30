@@ -35,6 +35,7 @@ import {
   fileMutationResult,
   isAbsolutePath,
   pathRelative,
+  redactShellText,
   sha256Hex,
 } from "../lib/security.vibe"
 import {
@@ -203,9 +204,10 @@ function globFragmentToRegExp(pattern: string, depth = 0): string {
     } else if (ch === "{" && depth < 4) {
       const close = findMatchingBrace(pattern, i)
       if (close > i) {
-        const alts = splitBraceAlternatives(pattern.slice(i + 1, close))
-        regex += `(?:${alts.map((alt) => globFragmentToRegExp(alt, depth + 1)).join("|")})`
-        i = close + 1
+        const alternatives = splitBraceAlternatives(pattern.slice(i + 1, close))
+        const separator = pattern[close + 1] === "/" ? "/" : ""
+        regex += `(?:${alternatives.map((alternative) => globFragmentToRegExp(alternative + separator, depth + 1)).join("|")})`
+        i = close + 1 + separator.length
       } else {
         regex += "\\{"
         i += 1
@@ -703,6 +705,15 @@ export async function readFileHandler(runtime: IAgentRuntime, message: Memory, _
   return successActionResult(val.content, data, data)
 }
 
+function fileContentRefusal(content: string, path: string): ActionResult | undefined {
+  const secrets = detectSecrets(content)
+  if (secrets.length === 0) return undefined
+  return failureToActionResult(
+    { reason: "invalid_param", message: `refusing to write detected secrets: ${secrets.map((s) => s.name).join(", ")}` },
+    { path },
+  )
+}
+
 export async function writeFileHandler(runtime: IAgentRuntime, message: Memory, _state?: State, options?: unknown, callback?: HandlerCallback): Promise<ActionResult> {
   const content = readStringParam(options, "content")
   if (content === undefined) return failureToActionResult({ reason: "missing_param", message: "content is required" })
@@ -716,13 +727,8 @@ export async function writeFileHandler(runtime: IAgentRuntime, message: Memory, 
     )
   }
 
-  const secrets = detectSecrets(content)
-  if (secrets.length > 0) {
-    return failureToActionResult(
-      { reason: "invalid_param", message: `refusing to write detected secrets: ${secrets.map((s) => s.name).join(", ")}` },
-      { path: resolved },
-    )
-  }
+  const refusal = fileContentRefusal(content, resolved)
+  if (refusal) return refusal
 
   const committed = await commitAtomicFile(resolved, content, "write")
   if (!committed.ok) return committed.result
@@ -781,8 +787,8 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
   } catch (err) {
     return failureToActionResult({ reason: "io_error", message: `read failed: ${err instanceof Error ? err.message : String(err)}` }, { path: resolved })
   }
-  const baselineSecrets = new Set(detectSecrets(working).map((s) => `${s.name}:${s.preview}`))
 
+  const showDiff = detectSecrets(working).length === 0
   let totalReplacements = 0
   let firstLine = 1
   const diffs: string[] = []
@@ -825,22 +831,18 @@ export async function editFileHandler(runtime: IAgentRuntime, message: Memory, _
       ? working.split(hunk.old_string).join(hunk.new_string)
       : `${working.slice(0, idx)}${hunk.new_string}${working.slice(idx + hunk.old_string.length)}`
     totalReplacements += hunk.replace_all ? count : 1
-    diffs.push(formatCompactEditDiff(resolved, hunkLine, hunk.old_string, hunk.new_string, 16))
+    if (showDiff) diffs.push(formatCompactEditDiff(resolved, hunkLine, hunk.old_string, hunk.new_string, 16))
   }
 
-  const introducedSecrets = detectSecrets(working).filter((s) => !baselineSecrets.has(`${s.name}:${s.preview}`))
-  if (introducedSecrets.length > 0) {
-    return failureToActionResult(
-      { reason: "invalid_param", message: `refusing to introduce secrets: ${introducedSecrets.map((s) => s.name).join(", ")}` },
-      { path: resolved },
-    )
-  }
+  const refusal = fileContentRefusal(working, resolved)
+  if (refusal) return refusal
 
   const committed = await commitAtomicFile(resolved, working, "edit")
   if (!committed.ok) return committed.result
   const meta = await fileState.recordWrite(conversationId, resolved, "edit")
-  const diffPreview = truncateHead(diffs.join("\n"), 40, 4096).text
-  const text = `Edited ${resolved} (${totalReplacements} replacement${totalReplacements === 1 ? "" : "s"}, line ${firstLine}, rev=${meta.revision})\n${diffPreview}`
+  const diffPreview = truncateHead(redactShellText(runtime, diffs.join("\n")), 40, 4096).text
+  const summaryText = `Edited ${resolved} (${totalReplacements} replacement${totalReplacements === 1 ? "" : "s"}, line ${firstLine}, rev=${meta.revision})`
+  const text = diffPreview.length > 0 ? `${summaryText}\n${diffPreview}` : summaryText
   const summary: ProviderDataRecord = {
     path: resolved,
     replacements: totalReplacements,
