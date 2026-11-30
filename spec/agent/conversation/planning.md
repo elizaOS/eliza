@@ -1733,10 +1733,14 @@ pure def lawWhatThePersonSaidAtAKnownTimeIsStamped(storedAt: int): bool = stored
 
 ### A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort
 
-The question is the whole message: `what time is it`, `what's the time`,
-`what is the current`, `local` or `today's` `time`, `day` or `date`, or
-`what day of the week is it`, followed only by `right now`, `now`,
-`today`, `for me` or `please` and closing punctuation. "What time is it now
+The question is the whole message. It starts with `what`, `what is`, `what's`
+or `whats`, followed by `time`, `day`, `date` or `today`. An optional
+`the` and an optional `current`, `local` or `today's` can precede that
+word in that order.
+`And` with an optional `the` can join a second `time`, `day` or `date`.
+`What day of the week` also qualifies. Either form can end in `is it` or
+`is today`, followed only by `right now`, `now`, `today`, `for me` or
+`please` and closing punctuation. "What time is it now
 that the meeting has ended?" is not one. The answer is standalone when
 nothing is left after removing its month-day dates, weekdays and clock
 times (minutes optional, so `5 PM` is one), the fillers `it's`, `it is`,

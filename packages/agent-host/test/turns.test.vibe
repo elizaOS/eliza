@@ -14,7 +14,7 @@ import { ownerWords } from "../src/device-actions/proposal/turn.vibe"
 import { basicActionsModuleName } from "../src/plugins/basic-actions.vibe"
 import { builtinModuleFactories } from "../src/plugins/profile.vibe"
 import { viewsModuleName } from "../src/views/module.vibe"
-import { answerOf, call, cloudFake, deviceKey, host, scratch, startInProcess, type InProcess } from "./support/kernel.vibe"
+import { answerOf, call, cloudFake, deviceKey, host, scratch, startInProcess, stream, type InProcess } from "./support/kernel.vibe"
 import type { Scratch } from "./support/scratch.ts"
 
 interface Reply {
@@ -1615,7 +1615,6 @@ it.effect(`A standalone answer to a time question is judged on the phone's clock
 
 it.effect(`A current-time question asked as "what's today", "what day is today", "what day of the week" or "what's the time and date" is judged like "what time is it": a standalone date, weekday or clock the phone's clock did not observe is asked for again on that clock, an answer it observed is kept, and a calendar, possession or zone question keeps its answer (${planning}, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort")`, effect () => {
   const phone = { id: "00000000-0000-4000-8000-000000000033" as UUID, content: { text: "What day is today?", metadata: { observation: { view: "home", revision: 1, sensitive: false, timeZone: "Asia/Tokyo" } } } } as unknown as Memory
-  // Tokyo reads Monday 2030-03-04 15:09; the owner's launch zone is a day behind.
   const afternoon = "2030-03-04T06:09:00.000Z"
   const clock = turnClock(phone, "America/New_York", true, Date.parse(afternoon))
   const asked = (reply: string, request: string) => ungroundedTimeReply(reply, request, clock) !== undefined
@@ -1677,6 +1676,26 @@ it.live(`A current-time question hears the phone's clock, else the owner's launc
   const tomorrowInTokyo = localDay("Asia/Tokyo", 1)
   try Effect.sync(() => cloud.script(text(`It's ${tomorrowInTokyo.date}.`), text(`[answer] It's ${today.tokyo.weekday}, ${today.tokyo.monthDay}.`)))
   const { answer: writtenDate, calls: writtenDateCalls } = try callsFor({ text: "What's the date today?", metadata: tokyo })
+
+  const currentDay = `It's ${today.tokyo.weekday}.`
+  const anotherDay = `It's ${awayTokyo.weekday}.`
+  try Effect.sync(() => cloud.script(text(anotherDay), text(`[answer] ${currentDay}`)))
+  const askedToday = try callsFor({ text: "What's today?", metadata: tokyo })
+  try Effect.try(() => assert.deepStrictEqual([askedToday.answer.text, askedToday.calls], [currentDay, 2]))
+
+  const weekdayRequest = { text: "What day of the week is today?", metadata: tokyo, clientMessageId: "owner-clock-weekday" }
+  try Effect.sync(() => cloud.script(text(anotherDay), text(`[answer] ${currentDay}`)))
+  const beforeStream = completions(cloud)
+  const streamedClock = try stream(agent, { method: "POST", path: `/api/conversations/${id}/messages/stream`, body: weekdayRequest })
+  const clockFrame = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ type: Schema.Literal("done"), fullText: Schema.String, messageId: Schema.String })))
+  const terminal = streamedClock.text.split("\n\n").flatMap((frame) => frame.startsWith("data: ") ? Option.toArray(clockFrame(frame.slice(6))) : [])
+  const replayedClock = try callsFor(weekdayRequest)
+  try Effect.try(() => assert.deepStrictEqual([streamedClock.status, terminal, replayedClock.answer.text, replayedClock.calls, completions(cloud) - beforeStream],
+    [200, [{ type: "done", fullText: currentDay, messageId: replayedClock.answer.messageId }], currentDay, 0, 2]))
+
+  try Effect.sync(() => cloud.script(text(anotherDay)))
+  const appointmentDay = try callsFor({ text: "What day of the week was the appointment?", metadata: tokyo })
+  try Effect.try(() => assert.deepStrictEqual([appointmentDay.answer.text, appointmentDay.calls], [anotherDay, 1]))
 
   const saidIn = (history: readonly { readonly role: string; readonly text: string }[]) => history.filter(({ role }) => role === "user").map(({ text: said }) => said)
 
