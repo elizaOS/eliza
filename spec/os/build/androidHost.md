@@ -370,19 +370,11 @@ pure def lawSignedReleaseNeedsCompleteSigning(setup: NamedSet, variablesSet: int
   releasePublication(setup, variablesSet, outputSigned) == PublishSignedRelease implies (setup == AllNamed and variablesSet == signingNameCount and outputSigned)
 ```
 
-### A host without local inference carries no model, inference library, model server or model directory
-
-The agent bundle's manifest says whether the agent runs local inference; an
-APK that breaks this is refused before it is published.
-
-```quint
-type PayloadEntry = OrdinaryEntry | ModelEntry | InferenceLibraryEntry | ModelServerEntry | ModelDirectoryEntry
-pure def hostPayloadAdmitted(localInference: bool, payload: Set[PayloadEntry]): bool = localInference or payload.forall(e => e == OrdinaryEntry)
-```
-
 ### The APK manifest lists each flavor's own published APK of this build once, fresh, with its digest and one shared signer unless the release is unsigned
 
-A row names the APK this run publishes for its own flavor: the release APK
+Cloud-only payload restrictions (forbidding models, inference libraries, and
+model directories when local inference is off) belong to
+[runtime payload](./runtimePayload.md). A row names the APK this run publishes for its own flavor: the release APK
 in a release build, the debug APK otherwise. A row is fresh when the APK's
 bytes and signer are the ones it states. An unsigned release has no signer,
 so each of its rows states none.

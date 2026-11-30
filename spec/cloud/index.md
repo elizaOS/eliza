@@ -18,11 +18,11 @@ differ only where a spec says so.
 | --- | --- |
 | Shared | [Vocabulary and refusals](./shared/types.md), [metering holds](./shared/metering.md), [provider change dispatched once](./shared/dispatchOnce.md), [rate limiter](./shared/rateLimit.md) |
 | Deployment and operation | [Deployment profile](./deployment.md), [operator commands](./operator.md), [hosted return pages](./returnPages.md), [cloud client](./client.md) |
-| Identity | [Accounts](./identity/accounts.md), [request authentication](./identity/requestAuth.md), [sessions](./identity/sessions.md), [code challenges](./identity/codeChallenges.md), [Google sign-in](./identity/federatedSignIn.md), [second factor](./identity/secondFactor.md), [sign-in methods](./identity/signInMethods.md), [account deletion](./identity/deletion.md) |
+| Identity | [Accounts](./identity/accounts.md), [sessions and request authentication](./identity/sessions.md), [code challenges](./identity/codeChallenges.md), [Google sign-in](./identity/federatedSignIn.md), [second factor](./identity/secondFactor.md), [sign-in methods](./identity/signInMethods.md), [account deletion](./identity/deletion.md) |
 | Native clients | [Registered native clients](./nativeClients/registry.md), [device keys](./nativeClients/deviceKeys.md) |
 | Billing | [Plan catalog](./billing/plans.md), [entitlements](./billing/entitlements.md), [funds](./billing/funds.md), [plan allowance](./billing/allowance.md), [subscriptions](./billing/subscriptions.md), [subscription checkout](./billing/checkout.md), [subscription commands](./billing/subscriptionCommands.md), [payment provider events](./billing/providerEvents.md), [grant codes](./billing/grantCodes.md) |
 | Inference | [Chat models and prices](./services/models.md), [chat completions](./services/inference.md) |
-| Speech | [Batch speech](./services/speech.md), [realtime speech session](./services/speechSession.md), [speech relay protocol](./services/speechRelay.md) |
+| Speech | [Batch speech](./services/speech.md), [realtime speech session and relay protocol](./services/speechRelay.md) |
 | Maps | [Hosted maps](./services/maps.md) |
 | Managed Google | [Connection](./services/google/connection.md), [Gmail reads](./services/google/mailRead.md), [reviewed Gmail changes](./services/google/mailOperations.md), [Calendar](./services/google/calendar.md) |
 
@@ -223,28 +223,30 @@ pure def canReadCloudGoogle(ownerSessionOrLeaseActive: bool, connectionPresent: 
 ### Managed mail dispatch requires separate consent and explicit approval
 
 The owner may separately grant permission to send email. A request from the
-owner's browser session or the device's mail lease dispatches one reviewed
+owner's signed-in browser session dispatches one reviewed
 plain-text draft to one exact address through the current Gmail connection.
 A reply is threaded only after Cloud re-reads the
 selected message and matches the reviewed recipient and subject. Cloud builds
-the thread headers from that verified message. The device inference key cannot dispatch a draft.
+the thread headers from that verified message. Neither the device inference
+key nor a read-only device lease can dispatch a draft.
 Cloud reserves the operation ID before calling Gmail and records provider
 acceptance by message ID. An unknown outcome cannot cause the operation to be
 dispatched again.
 
 ```quint
-pure def canSendCloudGoogle(ownerSessionOrLeaseActive: bool, grantMatches: bool, sendConsent: bool, confirmedDraft: bool, reserved: bool): bool =
-  ownerSessionOrLeaseActive and grantMatches and sendConsent and confirmedDraft and not(reserved)
+pure def canSendCloudGoogle(ownerSessionActive: bool, grantMatches: bool, sendConsent: bool, confirmedDraft: bool, reserved: bool): bool =
+  ownerSessionActive and grantMatches and sendConsent and confirmedDraft and not(reserved)
 ```
 
 ### Trash and calendar changes require their own permissions
 
 Moving a message to Trash and undoing that change requires Gmail modify
-permission and the owner's browser session or the device's mail lease. Google requires Gmail modify scope for Trash. Undo names the successful Trash receipt and checks the current
+permission and the owner's signed-in browser session (a device lease is read-only). Google requires Gmail modify scope for Trash. Undo names the successful Trash receipt and checks the current
 provider revision. Cloud offers no permanent deletion here.
 
 Creating, changing or removing an appointment requires Calendar event
-permission for calendars their account owns. Changes target the primary
+permission for calendars their account owns and the owner's signed-in browser
+session. Changes target the primary
 calendar and appointments without guests. A new series can repeat weekly or
 monthly. Timed series retain the reviewed local time in the named time zone.
 Cloud verifies the recurrence and time zone on the saved series before
@@ -254,8 +256,8 @@ reviewed event version, and Google must accept that version. Cloud reports
 success only after provider evidence matches the selected event.
 
 ```quint
-pure def canChangeCloudGoogle(ownerSessionOrLeaseActive: bool, grantMatches: bool, allowed: bool, reviewedTarget: bool, versionMatches: bool): bool =
-  ownerSessionOrLeaseActive and grantMatches and allowed and reviewedTarget and versionMatches
+pure def canChangeCloudGoogle(ownerSessionActive: bool, grantMatches: bool, allowed: bool, reviewedTarget: bool, versionMatches: bool): bool =
+  ownerSessionActive and grantMatches and allowed and reviewedTarget and versionMatches
 ```
 
 ### A device reminder follows the reviewed event occurrence
@@ -274,77 +276,6 @@ receipt does not indicate that Android has delivered a notification.
 ```quint
 pure def canReadCloudCalendarReminder(activeDevice: bool, ownerMatches: bool, grantCurrent: bool, occurrenceCurrent: bool, revisionCurrent: bool): bool =
   activeDevice and ownerMatches and grantCurrent and occurrenceCurrent and revisionCurrent
-```
-
-## Story: Use a cloud speech session
-
-> As a signed-in person with a subscription or funded pilot account, I can
-> explicitly allow a bounded microphone and speech playback session. The
-> app can stop the session and never receives the voice provider's keys.
-
-Both hosts answer it with the server's speech session and relay routes, as
-`services/speechSession` and `services/speechRelay` specify them
-(`packages/cloud-worker/src/services/speech-session.vibe`, `packages/cloud-worker/src/services/speech-relay.vibe`); a
-Worker runs the relay on a socket pair (`deployment`, "Story: Serve the
-deployment from a Worker").
-
-### Consent and an allowance are required before speech is sent
-
-The Cloud binds consent to the signed-in account and its current credential,
-and consumes the consent once to admit a bounded speech window. Signing out or
-revoking that device credential prevents an unopened window from starting. Provider connections open only after the
-relay consumes the window credential. A session reaches its deadline,
-closes on request, and cannot open again.
-
-```quint
-pure def canMintCloudSpeech(ownerMatches: bool, consentUnused: bool, consentLive: bool, accountEntitled: bool, windowAvailable: bool): bool =
-  ownerMatches and consentUnused and consentLive and accountEntitled and windowAvailable
-
-pure def canOpenCloudSpeech(credentialMatches: bool, windowOpen: bool, alreadyOpened: bool, revoked: bool): bool =
-  credentialMatches and windowOpen and not(alreadyOpened) and not(revoked)
-```
-
-### A speech window bounds the audio and text sent to providers
-
-The service reserves funds at the deployment's reviewed provider rate before
-admitting the window. A window allows at most sixty seconds of 16 kHz mono
-PCM16, 4,096 text characters and eight MiB of generated audio. The relay
-records the PCM and text attempted with the providers. The metering owner
-settles a confirmed outcome as measured and an uncertain one at its quote.
-
-```quint
-pure def cloudSpeechUsageFits(pcmBytes: int, textCharacters: int, outputBytes: int): bool =
-  pcmBytes >= 0 and pcmBytes <= 1920000 and textCharacters >= 0 and textCharacters <= 4096 and outputBytes >= 0 and outputBytes <= 8388608
-```
-
-## Story: Transcribe a recording
-
-> As a person sending a recording, I want a failure to prepare it to leave
-> my funding untouched, so that I pay only after a provider call may have
-> started.
-
-### A recording is prepared before reserving funding or dispatching its provider call
-
-The service parses the upload and prepares the provider's multipart body
-before entering the funded-call path. A preparation failure returns a typed
-unavailable answer without reserving funding or contacting a provider. A
-prepared call still needs the current authenticated account, a fresh hold
-and a committed dispatch. The [provider deadline](./services/speech.md#story-transcribe-a-recording)
-starts when the service runs the prepared provider request.
-
-Discovered during boundary review: building the multipart body after marking
-the hold dispatched would treat a local preparation failure as an unknown
-provider outcome and charge its quote.
-
-```quint
-pure def mayReservePreparedSpeech(recordingPrepared: bool, authenticated: bool): bool =
-  recordingPrepared and authenticated
-pure def mayDispatchPreparedSpeech(recordingPrepared: bool, authenticated: bool, freshHold: bool, dispatchCommitted: bool): bool =
-  recordingPrepared and mayDispatchFundedRequest(authenticated, freshHold, dispatchCommitted)
-pure def lawUnpreparedRecordingReservesAndDispatchesNothing(authenticated: bool, freshHold: bool, dispatchCommitted: bool): bool =
-  not(mayReservePreparedSpeech(false, authenticated)) and not(mayDispatchPreparedSpeech(false, authenticated, freshHold, dispatchCommitted))
-pure def lawPreparedSpeechStillRequiresFunding(authenticated: bool, freshHold: bool, dispatchCommitted: bool): bool =
-  mayDispatchPreparedSpeech(true, authenticated, freshHold, dispatchCommitted) == mayDispatchFundedRequest(authenticated, freshHold, dispatchCommitted)
 ```
 
 ## Story: Back up my passwords for another device
@@ -598,7 +529,7 @@ pure def lawReservedDecisionCandidateIsRefused(candidates: List[DecisionCandidat
 ### A dispatch uses the current account and its available quota slots
 
 The current shared credential admission supplies the account; a supplied
-decisionExpected account must equal it. A missing provider binding makes no quota
+expected account must equal it. A missing provider binding makes no quota
 attempt. With a binding, the transaction admits only an active account and
 counts it against the account's thirty-per-minute limit. The organization's
 daily limit is two thousand. An organization with at least five dollars of

@@ -1,6 +1,6 @@
 # iMessage
 
-The plugin reads macOS Messages or receives signed Blooio events for its configured channel. It follows `plugins/plugin-imessage/src/{service,chatdb-reader,blooio-transport,config}.ts` on `develop` at `51aad7ee8a82e1b8e6fa1908ed76d0c344c75d55`.
+The plugin reads macOS Messages or receives signed Blooio events for its configured channel.
 
 ## Story: Store incoming iMessages without sending unsolicited replies
 
@@ -45,7 +45,10 @@ pure def observeIMessageRow(s: IMessageCursor, rowId: int, nativeResult: IMessag
 pure def alwaysIMessageRetryBeyondCursor(s: IMessageCursor): bool = s.retryRow == 0 or s.retryRow > s.committedRow
 pure def alwaysIMessageRetriesBounded(s: IMessageCursor): bool = s.writeAttempts >= 0 and s.writeAttempts <= 4 and s.mediaAttempts >= 0 and s.mediaAttempts <= 5 and s.tolerateMissingMedia == (s.mediaAttempts == 5)
 pure def stepIMessageCursorDoesNotRewind(before: IMessageCursor, after: IMessageCursor): bool = after.committedRow >= before.committedRow
+pure def lawIMessageBatchRejectsStaleFirstRow(committedRow: int, firstRow: int): bool = firstRow <= committedRow implies not(imessageBatchValid(committedRow, List(firstRow)))
 pure def sometimesIMessageCursorAdvances(s: IMessageCursor): bool = s.committedRow > 0
+pure def sometimesIMessageMediaFallback(s: IMessageCursor): bool = s.tolerateMissingMedia
+pure val eval_witness_sometimesIMessageMediaFallback = (("observeIMessageRow", 1, IMessageNativeRetryMedia), ("observeIMessageRow", 1, IMessageNativeRetryMedia), ("observeIMessageRow", 1, IMessageNativeRetryMedia), ("observeIMessageRow", 1, IMessageNativeRetryMedia), ("observeIMessageRow", 1, IMessageNativeRetryMedia))
 ```
 
 ## Story: Ignore already processed Blooio deliveries and preserve signed-channel isolation

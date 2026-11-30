@@ -166,18 +166,21 @@ Every unlock, from a picker, a save review or elsewhere (the vault page,
 Settings), begins a new challenge generation; while one is pending another
 is refused as busy. Only the pending generation's own answer can grant, and
 the grant then ends on expiry, on its owner's lock, or on the next
-challenge. A failed prompt ends its picker and returns its save review to
+challenge. A failed prompt, or a prompt answered after its fill offer expired, ends its
+picker and locks its grant; a failed save prompt returns its save review to
 the owner's choice.
 
 ```quint
 pure def canBeginOtherUnlock(s: NativeAutofill): bool = s.grant.phase != GrantChallenging
 pure def beginOtherUnlock(s: NativeAutofill): NativeAutofill = { ...s, grant: { phase: GrantChallenging, generation: s.grant.generation + 1 } }
 pure def canAnswerPrompt(s: NativeAutofill, ticket: int, accepted: bool): bool = s.grant.phase == GrantChallenging and grantOwnedBy(s.grant, ticket)
-pure def answerPrompt(s: NativeAutofill, ticket: int, accepted: bool): NativeAutofill =
-  { ...s, grant: { ...s.grant, phase: if (accepted) GrantLive else GrantIdle },
-    fill: if (not(accepted) and s.fill.ticket == ticket) noFill else s.fill,
+pure def answerPrompt(s: NativeAutofill, ticket: int, accepted: bool): NativeAutofill = {
+  val fillExpired = s.fill.phase == FillPicking and s.fill.ticket == ticket and not(fresh(s.fill.created, s.elapsed, fillWindow))
+  { ...s, grant: { ...s.grant, phase: if (accepted and not(fillExpired)) GrantLive else GrantIdle },
+    fill: if ((not(accepted) or fillExpired) and s.fill.ticket == ticket) noFill else s.fill,
     review: if (s.review.phase == ReviewUnlocking and s.review.ticket == ticket)
       (if (accepted) { ...s.review, phase: ReviewWriting } else { ...s.review, phase: Reviewing, ticket: 0 }) else s.review }
+}
 pure def canExpireGrant(s: NativeAutofill): bool = s.grant.phase == GrantLive
 pure def expireGrant(s: NativeAutofill): NativeAutofill = { ...s, grant: { ...s.grant, phase: GrantIdle } }
 pure val ticketValues = Set(1, 2, 3)

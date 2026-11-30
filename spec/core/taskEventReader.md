@@ -12,7 +12,7 @@ The immutable polling interval is checked when the reader is constructed (see th
 
 ### Replay is idempotent and histories reject conflicting duplicates or gaps
 
-The initial event is create at sequence/epoch zero with active status, or a checkpoint. Further distinct events increment sequence by one and never decrease epoch. An identical sequence replay is ignored only when every event field agrees. A page contains at most 128 incoming events, but retained history has no truncation. Task head revision/epoch never decrease; a nonterminal page must advance the cursor, while the last page must reach the head revision.
+The initial event is create at sequence/epoch zero with active status, or a checkpoint. Further distinct events increment sequence by one and never decrease epoch. An identical sequence replay is ignored only when every event field agrees. A page contains at most 128 incoming events, but retained history has no truncation. Task head revision/epoch never decrease; a nonterminal page must advance the cursor, while the last page must reach the head revision. `OperationStatus` includes `CancelledOperation` (corresponding to `OperationCancelled` in [interactive tasks](./interactiveTask.md)) for shared reader status typing, while `CancelEvent` carries `NoOperation` so `validEvent` never admits a task event with `CancelledOperation`.
 
 ```quint
 import numbers as Num from "./numbers"
@@ -39,6 +39,8 @@ pure def acceptsPage(task: str, previous: TaskPage, incoming: TaskPage): bool = 
   incoming.task == task and incoming.events.length() <= 128 and incoming.cursor >= -1 and incoming.cursor <= Num::maxSafeInteger and safeCounter(incoming.revision) and safeCounter(incoming.epoch) and incoming.revision >= previous.revision and incoming.epoch >= previous.epoch and merged.valid and incoming.cursor == cursor and cursor <= incoming.revision and (if (incoming.hasMore) cursor > previous.cursor else cursor == incoming.revision)
 }
 pure def combinePage(task: str, previous: TaskPage, incoming: TaskPage): TaskPage = { ...incoming, events: mergedEvents(task, previous.events, incoming.events).events }
+pure def lawCancelledOperationNotInTaskEvent(activity: TaskEvent): bool = activity.operationStatus == CancelledOperation implies not(validEvent(activity))
+pure val activityValues = Set({ task: "task1", sequence: 0, epoch: 0, at: 0, status: ActiveTask, kind: CreateEvent, operationId: "", operationStatus: NoOperation, origin: "" }, { task: "task1", sequence: 1, epoch: 0, at: 1, status: CancelledTask, kind: CancelEvent, operationId: "", operationStatus: CancelledOperation, origin: "" }, { task: "task1", sequence: 1, epoch: 0, at: 1, status: ActiveTask, kind: ResultEvent, operationId: "op1", operationStatus: CancelledOperation, origin: "" })
 ```
 
 ### Only an integer from 1 through 2,147,483,647 ms is a valid polling interval, and the 2,000 ms default is one

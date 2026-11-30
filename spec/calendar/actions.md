@@ -48,8 +48,10 @@ repeating create also requires support for saving the reviewed rules. A
 create without the required support is refused before reaching Google.
 The agent edits one occurrence at a time, at its reviewed revision. A series
 master with its own recurrence rule cannot be the target of an occurrence
-edit. It cannot email attendees, answer invitations or delete events. An
-agent without the cloud link lists only the resident calendar.
+edit. As a chat-action policy, it does not email attendees, answer
+invitations or delete managed Google events (synchronized shadow deletes are
+handled by [linked reconciliation](./linkedReconcile.md)). An agent without
+the cloud link lists only the resident calendar.
 
 ```quint
 type ManagedChange = ManagedCreate | ManagedEdit | ManagedDelete | ManagedAnswer

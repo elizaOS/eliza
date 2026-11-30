@@ -8,7 +8,7 @@ note's operations say otherwise.
 
 | Area | Specifications |
 | --- | --- |
-| Editing and reading | [Canonical Notes client](./client.md), [draft retention](./draftRecovery.md), [search and selected reads](./read.md), [list filter](./listFilter.md) |
+| Editing and reading | [Canonical Notes client](./client.md), [search and selected reads](./read.md) |
 | Records | [The agent's canonical collection](./records.md), [organizing and recording on the device](./organize.md) |
 | Deletion | [Trash and recording custody](./trash.md) |
 | Recordings | [Device audio and transcription windows](./audioCustody.md) |

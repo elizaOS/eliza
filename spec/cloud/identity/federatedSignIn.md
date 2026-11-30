@@ -410,7 +410,10 @@ pure def sometimesNativeBackupProven(a: GoogleAttempt): bool =
 
 ### A native connect stores tokens only for the signed-in account's own Google identity and only the selected scopes Google granted
 
-The device sends Google's one-use `serverAuthCode` for the account it
+This rule governs enrolled native-Google sign-in continuations (standalone
+`connect/native` from a browser session or a client without `native_google`
+follows [Google connection](../services/google/connection.md)). The device
+sends Google's one-use `serverAuthCode` for the account it
 signed in with, and the cloud redeems it. After a second factor the request
 uses the device's acknowledged key, and the cloud finds its native app
 registration from that key. The connection is stored only when

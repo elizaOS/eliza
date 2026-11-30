@@ -1,6 +1,6 @@
 # GitHub
 
-The connected GitHub account supplies pull requests, inbox notifications and issue operations. It may be the owner's selected account or the agent's selected account. This specification follows the promoted `GITHUB` actions in `plugins/plugin-github/src/actions/` on `develop` at `51aad7ee8a82e1b8e6fa1908ed76d0c344c75d55`. See also [device sign-in](./deviceFlow.md).
+The connected GitHub account supplies pull requests, inbox notifications and issue operations. It may be the owner's selected account or the agent's selected account. See also [device sign-in](./deviceFlow.md).
 
 ## Story: List pull requests and triage notifications under the selected account
 
@@ -76,16 +76,20 @@ pure def alwaysGitHubHasAtMostOneDispatch(s: GitHubOperation): bool = s.dispatch
 
 ### A GitHub completion applies only to the dispatched request and uses the provider's receipt
 
-Only the adapter reports completion. It must carry the same request, account, credential epoch, target and operation. A confirmed provider rejection is recorded as such. A successful provider reply need not have applied every requested label or assignee. The reported omissions are the difference between the requested and provider-observed names.
+Only the adapter reports completion. It must carry the same request, account, credential epoch, target and operation. A confirmed success requires a non-empty provider receipt, while a confirmed provider rejection may settle without a receipt identifier. Once settled as applied or refused, the operation remains terminal. A successful provider reply need not have applied every requested label or assignee. The reported omissions are the difference between the requested and provider-observed names.
 
 ```quint
 type GitHubObservation = GitHubSuccess({ providerReceipt: str }) | GitHubRejection({ providerReceipt: str })
-pure val observationValues = Set(GitHubSuccess({ providerReceipt: "provider-123" }), GitHubRejection({ providerReceipt: "provider-reject" }), GitHubSuccess({ providerReceipt: "" }))
+pure val observationValues = Set(GitHubSuccess({ providerReceipt: "provider-123" }), GitHubRejection({ providerReceipt: "provider-reject" }), GitHubRejection({ providerReceipt: "" }), GitHubSuccess({ providerReceipt: "" }))
 pure def githubReceipt(observation: GitHubObservation): str = match observation {
   | GitHubSuccess(r) => r.providerReceipt
   | GitHubRejection(r) => r.providerReceipt
 }
-pure def canObserveGitHub(s: GitHubOperation, by: GitHubCaller, proposal: GitHubRequest, observation: GitHubObservation): bool = by == GitHubAdapter and s.phase == GitHubUnknown and s.proposal == proposal and githubReceipt(observation) != ""
+pure def validGitHubObservation(observation: GitHubObservation): bool = match observation {
+  | GitHubSuccess(r) => r.providerReceipt != ""
+  | GitHubRejection(_) => true
+}
+pure def canObserveGitHub(s: GitHubOperation, by: GitHubCaller, proposal: GitHubRequest, observation: GitHubObservation): bool = by == GitHubAdapter and s.phase == GitHubUnknown and s.proposal == proposal and validGitHubObservation(observation)
 pure def observeGitHub(s: GitHubOperation, by: GitHubCaller, proposal: GitHubRequest, observation: GitHubObservation): GitHubOperation = {
   val nextPhase = match observation { | GitHubSuccess(_) => GitHubApplied | GitHubRejection(_) => GitHubRefused }
   { ...s, phase: nextPhase, receiptId: githubReceipt(observation) }
@@ -94,6 +98,9 @@ pure def githubMissingNames(requested: List[str], observed: List[str]): List[str
 pure def lawGitHubOmissionsWereRequested(requested: List[str], observed: List[str]): bool = githubMissingNames(requested, observed).every(name => requested.includes(name) and not(observed.includes(name)))
 pure def alwaysGitHubSuccessHasReceipt(s: GitHubOperation): bool = s.phase == GitHubApplied implies (s.dispatchCount == 1 and s.receiptId != "")
 pure def alwaysGitHubUnknownHasDispatch(s: GitHubOperation): bool = s.phase == GitHubUnknown implies s.dispatchCount == 1
+pure def stepGitHubTerminalRemains(before: GitHubOperation, after: GitHubOperation): bool = (before.phase == GitHubApplied or before.phase == GitHubRefused) implies after == before
 pure def sometimesGitHubDelivered(s: GitHubOperation): bool = s.phase == GitHubApplied
 pure val eval_witness_sometimesGitHubDelivered = (("previewGitHub", GitHubAdapter, sampleRequest), ("decideGitHub", GitHubOwner, sampleRequest, true, 1), ("reserveGitHub", GitHubAdapter, 1), ("dispatchGitHub", GitHubAdapter, 1), ("observeGitHub", GitHubAdapter, sampleRequest, GitHubSuccess({ providerReceipt: "provider-123" })))
+pure def sometimesGitHubRefusedWithoutReceipt(s: GitHubOperation): bool = s.phase == GitHubRefused and s.dispatchCount == 1 and s.receiptId == ""
+pure val eval_witness_sometimesGitHubRefusedWithoutReceipt = (("previewGitHub", GitHubAdapter, sampleRequest), ("decideGitHub", GitHubOwner, sampleRequest, true, 1), ("reserveGitHub", GitHubAdapter, 1), ("dispatchGitHub", GitHubAdapter, 1), ("observeGitHub", GitHubAdapter, sampleRequest, GitHubRejection({ providerReceipt: "" })))
 ```

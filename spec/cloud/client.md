@@ -188,9 +188,9 @@ pure val billingRoutes: List[DeviceRoute] = List(
   route(Get, apiWith(List("billing", "invoices"), List(Param({ name: "invoiceId" }))), KeyOrSession))
 pure val serviceRoutes: List[DeviceRoute] = List(
   route(Get, api(List("models")), KeyOrSession),
-  route(Post, api(List("decisions")), KeyOrSession),
+  keyed(Post, api(List("decisions")), Set("X-Eliza-Account")),
   keyed(Post, api(List("chat", "completions")), Set(idempotencyKey)),
-  route(Post, api(List("voice", "tts")), KeyOrSession),
+  keyed(Post, api(List("voice", "tts")), Set(idempotencyKey)),
   route(Post, api(List("voice", "stt")), KeyOrSession),
   route(Post, api(List("voice", "speech", "consent")), KeyOrSession),
   route(Post, api(List("voice", "speech", "session")), KeyOrSession),

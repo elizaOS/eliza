@@ -376,9 +376,10 @@ With the microphone open a turn goes out at the first pause. When a
 barge-in is confirmed while that turn still awaits its reply, the person
 was not finished: the aborted turn's text is carried into the utterance in
 progress, so the next turn sends the carried text joined with what was
-said since, and names the aborted turn's `clientMessageId` in
-`supersedes`, so the host replaces the aborted message with the joined
-one. The carried text is sent even when the resumed speech turns out to be
+said since, and passes the aborted turn's `clientMessageId` in
+`supersedes` on the voice turn port to identify the aborted send it
+continues (stored conversation rows remain immutable per
+[conversations](../conversation/conversations.md)). The carried text is sent even when the resumed speech turns out to be
 filler. Nothing of the aborted request is spoken. A reply that has started
 playing is cut and reported instead, and its speech becomes a turn of its
 own; a Stop or a failed capture carries nothing.

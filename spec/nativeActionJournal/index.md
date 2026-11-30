@@ -57,6 +57,12 @@ pure def canFinish(entry: Entry, receipt: Receipt): bool = match entry {
 }
 pure def finish(entry: Entry, receipt: Receipt): Entry =
   if (canFinish(entry, receipt)) Terminal({ reserved: receipt.reserved, terminal: receipt.terminal, summaryDigest: receipt.summaryDigest, resultDigest: receipt.resultDigest }) else entry
+pure def alwaysNonVacantHasValidReservation(entry: Entry): bool = match entry {
+  | Vacant => true
+  | Reserved(saved) => validReservation({ ownerScope: saved.ownerScope, proposalId: saved.proposalId, operationId: saved.operationId, operationHash: saved.operationHash, recordDigest: saved.recordDigest })
+  | Applying(saved) => validReservation(saved.reserved) and saved.attemptId != ""
+  | Terminal(saved) => validReservation(saved.reserved)
+}
 pure def stepTerminalReceiptStaysFinal(before: Entry, after: Entry): bool = match before {
   | Terminal(saved) => after == before
   | _ => true

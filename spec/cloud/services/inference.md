@@ -48,14 +48,14 @@ its plan window is counted or its body read.
 import types.* from "../shared/types"
 import metering as M from "../shared/metering"
 import rateLimit as R from "../shared/rateLimit"
-import requestAuth as RA from "../identity/requestAuth"
+import sessions as S from "../identity/sessions"
 import entitlements as E from "../billing/entitlements"
 import plans as P from "../billing/plans"
 import models as Mo from "./models"
 type ContentPart = TextPart | ImagePart | SourcelessImagePart
 type TokenAsk = NoAsk | AskFor({ tokens: int })
 type ChatBody = { fields: Set[str], model: str, messageCount: int, parts: List[ContentPart], inputChars: CharCount, maxCompletionTokens: TokenAsk, maxTokens: TokenAsk }
-type Arrival = { ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, organization: str, requestId: str, now: Millis }
+type Arrival = { ingress: R::Window, auth: S::RequestAdmission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, organization: str, requestId: str, now: Millis }
 type Catalog = { profile: List[Mo::ProfiledModel], prices: List[Mo::PriceRow] }
 type Funding = { allowanceAvailable: Micros, creditAvailable: Micros }
 type Stage = AtIngress | AtAuth | AtPlanLimit | AtBody | AtModel | AtQuote | AtHold
@@ -109,17 +109,17 @@ pure def admitCompletion(a: Arrival, catalog: Catalog, funding: Funding): Comple
   val auth = a.auth
   if (not(R::admitsAll(ingress, a.now))) RefusedAt({ stage: AtIngress, refusal: R::groupRefusal(ingress, a.now) })
   else match auth {
-    | Caller(c) => afterAuth(a, catalog, funding)
-    | Denied(d) => RefusedAt({ stage: AtAuth, refusal: d.refusal })
-    | Anonymous => RefusedAt({ stage: AtAuth, refusal: refuseFor(AuthenticationRequired, CredentialUnknown) })
+    | CredentialAccepted => afterAuth(a, catalog, funding)
+    | RequestRefused(d) => RefusedAt({ stage: AtAuth, refusal: d.refusal })
+    | AnonymousRequest => RefusedAt({ stage: AtAuth, refusal: refuseFor(AuthenticationRequired, CredentialUnknown) })
   }
 }
-pure def arrivalOf(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody): Arrival =
+pure def arrivalOf(ingress: R::Window, auth: S::RequestAdmission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody): Arrival =
   { ingress: ingress, auth: auth, policy: policy, planWindow: planWindow, body: body, organization: "o1", requestId: "r1", now: 1000 }
-pure def authWellFormed(auth: RA::Admission): bool = match auth { | Denied(d) => wellFormed(d.refusal) | _ => true }
-pure def isCaller(auth: RA::Admission): bool = match auth { | Caller(c) => true | _ => false }
+pure def authWellFormed(auth: S::RequestAdmission): bool = match auth { | RequestRefused(d) => wellFormed(d.refusal) | _ => true }
+pure def isCaller(auth: S::RequestAdmission): bool = match auth { | CredentialAccepted => true | _ => false }
 pure def isEarlyRefusal(a: Arrival): bool = not(isCaller(a.auth)) or not(R::admitsAll(checkOf(a.ingress, ingressLimit), a.now))
-pure def lawEarlyRefusalsIgnoreLaterStages(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, otherBody: ChatBody, catalog: Catalog, funding: Funding): bool = {
+pure def lawEarlyRefusalsIgnoreLaterStages(ingress: R::Window, auth: S::RequestAdmission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, otherBody: ChatBody, catalog: Catalog, funding: Funding): bool = {
   val a = arrivalOf(ingress, auth, policy, planWindow, body)
   isEarlyRefusal(a) implies admitCompletion({ ...a, planWindow: R::initial, body: otherBody, policy: E::PolicyUnavailable }, catalog, funding) == admitCompletion(a, catalog, funding)
 }
@@ -127,7 +127,7 @@ pure val fullIngress: R::Window = { start: 0, end: 60000, count: 600, ceiling: 6
 pure val fullPlan: R::Window = { start: 0, end: 60000, count: 60, ceiling: 60, clock: 0, last: R::Admitted }
 pure val ingressValues: Set[R::Window] = Set(R::initial, fullIngress)
 pure val planWindowValues: Set[R::Window] = Set(R::initial, fullPlan)
-pure val authValues: Set[RA::Admission] = Set(RA::Caller({ kind: DeviceKeyCredential, expiresAt: 900000 }), RA::Anonymous, RA::Denied({ refusal: refuseFor(AuthenticationRequired, CredentialRevoked) }))
+pure val authValues: Set[S::RequestAdmission] = Set(S::CredentialAccepted, S::AnonymousRequest, S::RequestRefused({ refusal: refuseFor(AuthenticationRequired, CredentialRevoked) }))
 pure val policyValues: Set[E::PolicyAnswer] = E::pValues.map(p => E::PolicyOf({ policy: p })).union(Set(E::PolicyUnavailable))
 pure val textBody: ChatBody = { fields: Set("model", "messages"), model: "m1", messageCount: 1, parts: List(TextPart), inputChars: 40, maxCompletionTokens: NoAsk, maxTokens: NoAsk }
 pure val bodyValues: Set[ChatBody] = Set(textBody, { ...textBody, parts: List(TextPart, ImagePart), maxTokens: AskFor({ tokens: 100 }) },
@@ -164,7 +164,7 @@ for it is refused `400 model_unavailable` before any hold or provider call.
 A side that is negative or over `Mo::maxTokensPerSide` is refused
 `400 invalid_request`. A fresh server request id names no hold, so
 `M::admission` is asked about `M::initial` and never replays. Refusals of the
-rate limiter, `requestAuth` and metering pass through unchanged.
+rate limiter, request authentication and metering pass through unchanged.
 
 ```quint
 pure def tokensOf(chars: CharCount): int = if (chars <= 0) 0 else (chars + 3) / 4
@@ -178,7 +178,7 @@ pure val uncappedHoldTokens: int = 500
 pure def callerCapped(b: ChatBody): bool = b.maxCompletionTokens != NoAsk or b.maxTokens != NoAsk
 pure def heldOutput(capped: bool, outputCap: int): int = if (capped) outputCap else M::minOf(outputCap, uncappedHoldTokens)
 pure def wireOutputCap(capped: bool, workersAi: bool, outputCap: int): TokenAsk = if (capped or workersAi) AskFor({ tokens: outputCap }) else NoAsk
-pure def lawAnUncappedCallHoldsAtMostItsEstimateAndCapsOnlyWorkersAi(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, catalog: Catalog, funding: Funding): bool = {
+pure def lawAnUncappedCallHoldsAtMostItsEstimateAndCapsOnlyWorkersAi(ingress: R::Window, auth: S::RequestAdmission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, catalog: Catalog, funding: Funding): bool = {
   val a = arrivalOf(ingress, auth, policy, planWindow, body)
   val result = admitCompletion(a, catalog, funding)
   match result {
@@ -193,11 +193,11 @@ pure def lawAnUncappedCallHoldsAtMostItsEstimateAndCapsOnlyWorkersAi(ingress: R:
 }
 pure val charsValues = Set(-1, 0, 1, 4, 5, 8000000, 8000001)
 pure def lawEveryInputCharacterIsQuoted(chars: CharCount): bool = chars >= 0 implies (tokensOf(chars) * 4 >= chars and tokensOf(chars) * 4 < chars + 4)
-pure def lawAnAdmittedCallIsHeldAtItsQuote(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, catalog: Catalog, funding: Funding): bool = {
+pure def lawAnAdmittedCallIsHeldAtItsQuote(ingress: R::Window, auth: S::RequestAdmission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, catalog: Catalog, funding: Funding): bool = {
   val a = arrivalOf(ingress, auth, policy, planWindow, body)
   val result = admitCompletion(a, catalog, funding)
   authWellFormed(auth) implies match result {
-    | Admit(x) => not(RA::isAnonymous(auth)) and policy != E::PolicyUnavailable and R::admitsAll(checkOf(planWindow, planLimit(planOf(policy))), a.now)
+    | Admit(x) => auth != S::AnonymousRequest and policy != E::PolicyUnavailable and R::admitsAll(checkOf(planWindow, planLimit(planOf(policy))), a.now)
         and bodyAccepted(body) and x.call.model.id == body.model and (hasImage(body) implies x.call.model.vision)
         and Mo::countsInBound(x.call.counts) and x.call.quote == Mo::callCost(x.call.model, x.call.counts) and x.call.lane == E::fundingLane(policy)
         and x.call.hold.phase == M::Reserved and x.call.hold.quote == x.call.quote and x.call.hold.reserved >= x.call.quote
@@ -209,9 +209,10 @@ pure def lawAnAdmittedCallIsHeldAtItsQuote(ingress: R::Window, auth: RA::Admissi
 
 ### A call reaches the provider only while its caller is connected and its standing and lane are unchanged
 
-Just before `M::markDispatched` the shell runs `requestAuth` again and reads
+Just before `M::markDispatched` the shell rechecks request admission
+([sessions](../identity/sessions.md)) and reads
 the lane. A caller who has gone gets no answer (the log records 499), a lost
-credential answers what `requestAuth` answers now, a changed lane answers
+credential answers what request admission answers now, a changed lane answers
 `409 billing_state_conflict`, and each releases the hold.
 
 The chosen provider receives the chat payload with the model's upstream ID.
@@ -224,16 +225,16 @@ settlement. The provider call is cancelled after 800 seconds.
 ```quint
 type DispatchVerdict = Dispatch | Withdraw({ refusal: Refusal }) | CallerGone
 pure val providerTimeout: Millis = 800 * millisPerSecond
-pure def dispatchVerdict(standing: RA::Admission, heldLane: M::FundingLane, laneNow: M::FundingLane, connected: bool): DispatchVerdict =
+pure def dispatchVerdict(standing: S::RequestAdmission, heldLane: M::FundingLane, laneNow: M::FundingLane, connected: bool): DispatchVerdict =
   if (not(connected)) CallerGone
   else match standing {
-    | Caller(c) => if (laneNow == heldLane) Dispatch else Withdraw({ refusal: refuse(BillingStateConflict) })
-    | Denied(d) => Withdraw({ refusal: d.refusal })
-    | Anonymous => Withdraw({ refusal: refuseFor(AuthenticationRequired, CredentialUnknown) })
+    | CredentialAccepted => if (laneNow == heldLane) Dispatch else Withdraw({ refusal: refuse(BillingStateConflict) })
+    | RequestRefused(d) => Withdraw({ refusal: d.refusal })
+    | AnonymousRequest => Withdraw({ refusal: refuseFor(AuthenticationRequired, CredentialUnknown) })
   }
-pure val standingValues: Set[RA::Admission] = authValues
+pure val standingValues: Set[S::RequestAdmission] = authValues
 pure def withdrawnWellFormed(v: DispatchVerdict): bool = match v { | Withdraw(w) => wellFormed(w.refusal) | _ => true }
-pure def lawAWithdrawnCallIsAnsweredWellFormed(standing: RA::Admission, heldLane: M::FundingLane, laneNow: M::FundingLane, connected: bool): bool =
+pure def lawAWithdrawnCallIsAnsweredWellFormed(standing: S::RequestAdmission, heldLane: M::FundingLane, laneNow: M::FundingLane, connected: bool): bool =
   authWellFormed(standing) implies withdrawnWellFormed(dispatchVerdict(standing, heldLane, laneNow, connected))
 ```
 

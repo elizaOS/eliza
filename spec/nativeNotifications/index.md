@@ -8,15 +8,16 @@ The [Android notification mirror](../os/android/notificationMirror.md), [notice 
 
 ### The mirror withholds rows when collection or the current owner's display is unavailable
 
-Complete reads return an explicit limit refusal above the supported bound. Previews arise only from the current opted-in local row policy. Native action intents are supplied and validated by Android.
+Complete reads stay within the mirror's active row bound (`Mirror::maxActiveRows`, 100) and return an explicit limit refusal above it rather than truncating silently. Previews arise only from the current opted-in local row policy. Native action intents are supplied and validated by Android.
 
 ```quint
+import notificationMirror as Mirror from "../os/android/notificationMirror"
 type NativeNoticeFence = { optedIn: bool, listenerGranted: bool, listenerConnected: bool, paused: bool, unlocked: bool, foreground: bool }
 type MirrorListResult = MirrorWithheld | MirrorOverLimit | MirrorRows
 pure def mirrorListOutcome(fence: NativeNoticeFence, selectedRows: int): MirrorListResult =
   if (not(fence.optedIn and fence.listenerGranted and fence.listenerConnected and not(fence.paused) and
       fence.unlocked and fence.foreground) or selectedRows < 0) MirrorWithheld
-  else if (selectedRows > 100) MirrorOverLimit else MirrorRows
+  else if (selectedRows > Mirror::maxActiveRows) MirrorOverLimit else MirrorRows
 type NoticeRowAccess = { liveHandle: bool, sameUser: bool, signerMatches: bool, ownPostingUid: bool, secretNotice: bool }
 pure def mayExposeNoticePreview(access: NoticeRowAccess, previewsEnabled: bool): bool =
   access.liveHandle and access.sameUser and access.signerMatches and access.ownPostingUid and
@@ -24,7 +25,7 @@ pure def mayExposeNoticePreview(access: NoticeRowAccess, previewsEnabled: bool):
 pure def lawSecretNoticeHasNoPreview(access: NoticeRowAccess, previewsEnabled: bool): bool =
   access.secretNotice implies not(mayExposeNoticePreview(access, previewsEnabled))
 pure def lawNoticeMirrorNeverReturnsPartial(fence: NativeNoticeFence, selectedRows: int): bool =
-  selectedRows > 100 implies mirrorListOutcome(fence, selectedRows) != MirrorRows
+  selectedRows > Mirror::maxActiveRows implies mirrorListOutcome(fence, selectedRows) != MirrorRows
 pure val accessValues = Set(
   { liveHandle: true, sameUser: true, signerMatches: true, ownPostingUid: true, secretNotice: false },
   { liveHandle: true, sameUser: true, signerMatches: true, ownPostingUid: true, secretNotice: true },

@@ -132,7 +132,7 @@ describe("WP1 Identity: sign-in methods", () => {
     ))
   }))
 
-  it.live("Remove a method only after a fresh step-up and while another remains, ending every other session (spec/cloud/identity/signInMethods.md, \"Story: Review, link and remove my sign-in methods\"; spec/cloud/identity/sessions.md, \"Story: Confirm it is me before a sensitive change\")", () => scoped(effect {
+  it.live("Remove a method only after a fresh step-up and while another remains, ending every other session (spec/cloud/identity/signInMethods.md, \"Story: Review, link and remove my sign-in methods\"; spec/cloud/identity/sessions.md, \"Story: Record a fresh confirmation on my session\")", () => scoped(effect {
     const cloud = try testCloud()
     const ada = try signedIn(cloud, "ada@example.com")
     const other = try signedIn(cloud, "ada@example.com")

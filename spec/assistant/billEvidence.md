@@ -19,7 +19,7 @@ pure def sameBill(evidence: BillEvidence, observation: BillObservation): bool =
 pure def submissionMayBePrepared(evidence: BillEvidence, observation: BillObservation): bool =
   sameBill(evidence, observation) and evidence.progress == ReviewedBill
 pure def reconcileBillOutcome(evidence: BillEvidence, observation: BillObservation): BillEvidence =
-  if (sameBill(evidence, observation) and evidence.progress == SubmissionUnknown)
+  if (sameBill(evidence, observation) and evidence.progress == SubmissionUnknown and observation.observedReference != "")
     { ...evidence, progress: SavedOutcome, outcomeRef: observation.observedReference }
   else evidence
 pure def lawUnknownSubmissionCannotBePreparedAgain(evidence: BillEvidence, observation: BillObservation): bool =
@@ -28,6 +28,8 @@ pure def lawReconciliationCannotChangeAnotherBill(evidence: BillEvidence, observ
   not(sameBill(evidence, observation)) implies reconcileBillOutcome(evidence, observation) == evidence
 pure def lawPriorOutcomeIsNeverAttributedToThisSubmission(evidence: BillEvidence, observation: BillObservation): bool =
   evidence.progress == PriorOutcome implies reconcileBillOutcome(evidence, observation) == evidence
+pure def lawEmptyReferenceNeverSavesOutcome(evidence: BillEvidence, observation: BillObservation): bool =
+  observation.observedReference == "" implies reconcileBillOutcome(evidence, observation) == evidence
 ```
 
 ### Only a saved outcome with a reference can look up a receipt within the attempt budget
@@ -43,5 +45,9 @@ pure def mayLookUpBillReceipt(evidence: BillEvidence, attempts: int, lastAttempt
 pure def lawBillReceiptBudgetIsBounded(evidence: BillEvidence, attempts: int, lastAttemptAt: int, now: int): bool =
   attempts >= receiptAttemptLimit implies not(mayLookUpBillReceipt(evidence, attempts, lastAttemptAt, now))
 pure val evidenceValues = Set({ billKey: "invoice-1", billOwner: "owner", sourceRef: "mail-1", progress: SubmissionUnknown, outcomeRef: "" }, { billKey: "invoice-1", billOwner: "owner", sourceRef: "mail-1", progress: SavedOutcome, outcomeRef: "receipt-1" })
-pure val observationValues = Set({ observedBill: "invoice-1", observedOwner: "owner", observedSource: "mail-1", observedReference: "receipt-1" }, { observedBill: "invoice-1", observedOwner: "other", observedSource: "mail-1", observedReference: "" })
+pure val observationValues = Set(
+  { observedBill: "invoice-1", observedOwner: "owner", observedSource: "mail-1", observedReference: "receipt-1" },
+  { observedBill: "invoice-1", observedOwner: "owner", observedSource: "mail-1", observedReference: "" },
+  { observedBill: "invoice-1", observedOwner: "other", observedSource: "mail-1", observedReference: "" }
+)
 ```

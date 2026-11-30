@@ -86,7 +86,8 @@ pure def snapshotStatus(s: EvaluatorProgress, handle: int): ProgressFailure =
   else if (s.snapshot.expected != s.record.epoch) ProgressConflict
   else if (not(evidenceCurrent(s.snapshot.evidence, s.observed))) StaleEvidence
   else NoProgressFailure
-pure def canStageOutput(s: EvaluatorProgress, handle: int, payload: int): bool = s.snapshot.handle > 0 and payload > 0
+pure def canStageOutput(s: EvaluatorProgress, handle: int, payload: int): bool =
+  s.snapshot.handle > 0 and payload > 0 and (s.plan.phase == NoReconciliation or s.plan.phase == ReconciliationRecorded)
 pure def stageOutput(s: EvaluatorProgress, handle: int, payload: int, binding: str, durable: bool): EvaluatorProgress = {
   val status = snapshotStatus(s, handle)
   val pending = s.record.pending
@@ -122,7 +123,8 @@ outside this contract.
 pure def acknowledged(prior: List[SourceRevision], evidence: Evidence): List[SourceRevision] =
   prior.select(source => not(evidence.removed.includes(source.sourceId)) and
     not(evidence.selected.some(selected => selected.sourceId == source.sourceId))).concat(evidence.selected)
-pure def canCommitProgress(s: EvaluatorProgress, handle: int, checkpoint: int): bool = s.snapshot.handle > 0 and checkpoint >= 0
+pure def canCommitProgress(s: EvaluatorProgress, handle: int, checkpoint: int): bool =
+  s.snapshot.handle > 0 and checkpoint >= 0 and (s.plan.phase == NoReconciliation or s.plan.phase == ReconciliationRecorded)
 pure def commitProgress(s: EvaluatorProgress, handle: int, effectsSucceeded: bool, checkpoint: int, durable: bool): EvaluatorProgress = {
   val status = snapshotStatus(s, handle)
   val epoch = s.record.epoch + 1
@@ -186,9 +188,13 @@ pure def canFinishReconciliation(s: EvaluatorProgress): bool = s.plan.phase == P
 pure def finishReconciliation(s: EvaluatorProgress, durable: bool): EvaluatorProgress =
   if (not(durable)) { ...s, failure: ReconciliationWriteFailed }
   else { ...s, plan: { ...s.plan, phase: ReconciliationRecorded }, failure: NoProgressFailure }
+pure def canAbortReconciliation(s: EvaluatorProgress): bool =
+  (s.plan.phase == PreparedReconciliation or s.plan.phase == ReducersRetired) and s.failure != NoProgressFailure
+pure def abortReconciliation(s: EvaluatorProgress): EvaluatorProgress = { ...s, plan: noPlan, failure: NoProgressFailure }
 pure def alwaysRetiredProgressLinksAudit(s: EvaluatorProgress): bool =
   s.plan.phase == ProgressRetired or s.plan.phase == ReconciliationRecorded implies s.record.audit == s.plan.audit
 pure def stepFailedReconciliationKeepsOriginal(before: EvaluatorProgress, via: str, after: EvaluatorProgress): bool =
   (via == "retireReducers" or via == "retireProgress" or via == "finishReconciliation") implies after.plan.previous == before.plan.previous
 pure def sometimesAuditRecoversAfterWriteFailure(s: EvaluatorProgress): bool = s.plan.phase == ProgressRetired and s.failure == ReconciliationWriteFailed and s.record.audit == s.plan.audit
+pure def sometimesFailedReconciliationAborts(s: EvaluatorProgress): bool = s.plan.phase == NoReconciliation and s.nextAudit > 1
 ```

@@ -17,7 +17,7 @@ Push accepts at most 1,048,576 code units per chunk, the source's explicit `CHUN
 ```quint
 import streamUnits as U from "./streamUnits"
 type StreamLife = Streaming | Retrying | Complete | Failed
-type FieldStatus = PendingField | PartialField | CompleteField | InvalidField
+type FieldStatus = PendingField | PartialField | CompleteField
 type FieldRecord = { name: str, content: List[int], emitted: List[int], hasContent: bool, hasEmitted: bool, status: FieldStatus }
 type FieldChunk = { name: str, units: List[int], accumulated: List[int], revision: int }
 type FieldDone = { name: str, units: List[int] }
@@ -79,7 +79,9 @@ pure def finishFlush(s: StructuredState): StructuredState = {
   val output = if (s.level >= 2) s.selected.foldl({ fieldRows: closed, chunks: earlier }, (emission, name) => flushSelected(emission, name, s.revision)) else { fieldRows: closed, chunks: earlier }
   { ...s, life: Complete, fieldRows: output.fieldRows, chunks: output.chunks, validated: if (s.currentField != "") s.validated.union(Set(s.currentField)) else s.validated, currentField: "", currentTracked: "", done: if (s.currentTracked != "") s.done.union(Set(s.currentTracked)) else s.done, doneValues: if (s.currentTracked != "" and not(s.done.contains(s.currentTracked))) s.doneValues.append({ name: s.currentTracked, units: fieldAt(closed, s.currentTracked).content }) else s.doneValues, flushing: false }
 }
+pure def canSignalRetry(s: StructuredState): bool = s.configured and s.life != Failed
 pure def signalRetry(s: StructuredState): StructuredState = { ...s, life: Retrying }
+pure def canSignalError(s: StructuredState): bool = s.configured
 pure def signalError(s: StructuredState): StructuredState = { ...s, life: Failed }
 pure def canReset(s: StructuredState, revision: int): bool = s.configured and revision > 0
 pure def reset(s: StructuredState, revision: int): StructuredState = { ...initial, configured: true, schema: s.schema, selected: s.selected, level: s.level, revision: revision, fieldRows: s.fieldRows.listMap(entry => { ...entry, content: List(), emitted: List(), hasContent: false, hasEmitted: false, status: if (s.schema.includes(entry.name)) PendingField else entry.status }) }

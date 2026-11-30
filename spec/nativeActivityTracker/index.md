@@ -44,6 +44,8 @@ pure def canObserveCollectorExit(s: CollectorState, generation: int): bool =
   s.running and generation == s.generation
 pure def observeCollectorExit(s: CollectorState, generation: int): CollectorState =
   { ...s, running: false }
+pure def alwaysCollectorGenerationValid(s: CollectorState): bool =
+  s.generation >= 0 and (s.running implies s.generation > 0)
 pure def stepCollectorGenerationNeverDecreases(before: CollectorState, after: CollectorState): bool =
   before.generation <= after.generation
 pure def sometimesCollectorRuns(s: CollectorState): bool = s.running

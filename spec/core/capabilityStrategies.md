@@ -26,6 +26,11 @@ pure def capabilityReference(strategy: CapabilityStrategy, capability: str): int
 pure def chosenReference(s: StrategyRouter, capability: str): int = capabilityReference(s.strategies.select(strategy => capabilityReference(strategy, capability) != 0).nthOr(0, s.fallback), capability)
 pure def currentEnvironment(s: StrategyRouter): str = s.strategies.nthOr(0, s.fallback).environment
 pure def availabilityOwner(s: StrategyRouter): int = s.fallback.id
+pure val firstValues = fallbackValues
+pure val restValues = strategiesValues
+pure def lawFirstStrategyOwnsEnvironment(first: CapabilityStrategy, rest: List[CapabilityStrategy], fallback: CapabilityStrategy): bool = currentEnvironment({ strategies: List(first).concat(rest), fallback: fallback }) == first.environment
+pure def lawFallbackEnvironmentWhenEmpty(fallback: CapabilityStrategy): bool = currentEnvironment({ strategies: List(), fallback: fallback }) == fallback.environment
+pure def lawAvailabilityAlwaysFromFallback(strategies: List[CapabilityStrategy], fallback: CapabilityStrategy): bool = availabilityOwner({ strategies: strategies, fallback: fallback }) == fallback.id
 pure def stepSettersIndependent(before: StrategyRouter, via: str, after: StrategyRouter): bool = (via == "setStrategies" implies after.fallback == before.fallback) and (via == "setFallback" implies after.strategies == before.strategies)
 pure def sometimesCapabilityDiffersFromEnvironment(s: StrategyRouter): bool = s.strategies.length() > 1 and chosenReference(s, "pty") != capabilityReference(s.strategies.nthOr(0, emptyStrategy), "pty")
 ```

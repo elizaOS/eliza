@@ -33,13 +33,13 @@ pure def rowAt(rows: List[SkeletonField], name: str): SkeletonField = matchingRo
 pure def writeRow(rows: List[SkeletonField], row: SkeletonField): List[SkeletonField] = if (rows.some(previous => previous.name == row.name)) rows.listMap(previous => if (previous.name == row.name) row else previous) else rows.append(row)
 pure def canConfigure(s: SkeletonState, selected: List[StreamKey], unordered: bool, gated: bool, revision: int): bool = not(s.configured) and (not(gated) or unordered) and revision > 0 and selected.every(key => selected.select(other => other.name == key.name).length() == 1)
 pure def configure(s: SkeletonState, selected: List[StreamKey], spans: List[SkeletonSpan], unordered: bool, gated: bool, revision: int): SkeletonState = { ...s, configured: true, selected: selected, spans: spans, unordered: unordered, gated: gated, revision: revision }
-pure def heldState(s: SkeletonState): SkeletonState = { ...s, held: true, buffer: List(), gateHead: List(), activeField: "", partsField: "" }
+pure def heldState(decided: bool, s: SkeletonState): SkeletonState = { ...s, held: true, gateDecided: decided, buffer: List(), gateHead: List(), activeField: "", partsField: "" }
 pure def canPush(s: SkeletonState, units: List[int]): bool = s.configured and s.life == SkeletonStreaming and units.length() <= 1048576 and units.every(code => code >= 0 and code <= 65535)
-pure def push(s: SkeletonState, units: List[int]): SkeletonState = if (s.held) s else if (s.gated and not(s.gateDecided) and s.gateHead.length() + units.length() > 65536) heldState(s) else { ...s, buffer: s.buffer.concat(units), gateHead: if (s.gated and not(s.gateDecided)) s.gateHead.concat(units) else s.gateHead }
+pure def push(s: SkeletonState, units: List[int]): SkeletonState = if (s.held) s else if (s.gated and not(s.gateDecided) and s.gateHead.length() + units.length() > 65536) heldState(s.gateDecided, s) else { ...s, buffer: s.buffer.concat(units), gateHead: if (s.gated and not(s.gateDecided)) s.gateHead.concat(units) else s.gateHead }
 pure def canDecideFormat(s: SkeletonState): bool = s.life == SkeletonStreaming and not(s.held) and not(s.formatDecided) and U::dropLeadingWhitespace(s.buffer).length() > 0
 pure def decideFormat(s: SkeletonState): SkeletonState = { ...s, formatDecided: true, passthrough: not(List(123, 91, 60).includes(U::dropLeadingWhitespace(s.buffer).nthOr(0, 0))) }
 pure def canDecideGate(s: SkeletonState): bool = s.gated and not(s.gateDecided) and not(s.held)
-pure def decideGate(s: SkeletonState, prefixDecodable: bool, resultTrue: bool): SkeletonState = if (prefixDecodable and resultTrue) { ...s, gateDecided: true, gateHead: List() } else heldState({ ...s, gateDecided: true })
+pure def decideGate(s: SkeletonState, prefixDecodable: bool, resultTrue: bool): SkeletonState = if (prefixDecodable and resultTrue) { ...s, gateDecided: true, gateHead: List() } else heldState(true, s)
 pure def canDrainProse(s: SkeletonState): bool = s.passthrough and not(s.held) and (not(s.gated) or s.gateDecided) and s.buffer.length() > 0
 pure def drainProse(s: SkeletonState, finalChunk: bool): SkeletonState = {
   val retain = not(finalChunk) and U::high(s.buffer.nthOr(s.buffer.length() - 1, -1))
@@ -125,6 +125,7 @@ pure def flushSurrogate(s: SkeletonState, name: str): SkeletonState = {
   val accumulated = prior.emitted.concat(chunk)
   { ...s, fieldRows: writeRow(s.fieldRows, { ...prior, content: accumulated, emitted: accumulated, hasContent: true, hasEmitted: true }), chunks: s.chunks.append({ name: name, units: chunk, accumulated: accumulated, revision: s.revision }) }
 }
+pure def canSignalError(s: SkeletonState): bool = s.configured and s.life != SkeletonFailed
 pure def signalError(s: SkeletonState): SkeletonState = { ...s, life: SkeletonFailed }
 pure def canReset(s: SkeletonState, revision: int): bool = s.configured and revision > 0
 pure def reset(s: SkeletonState, revision: int): SkeletonState = { ...initial, configured: true, selected: s.selected, spans: s.spans, unordered: s.unordered, gated: s.gated, revision: revision }
@@ -161,12 +162,12 @@ pure def searchUnordered(s: SkeletonState, finalChunk: bool, prefixDecodable: bo
   val keep = if (maxKeyLength(s) > 0) maxKeyLength(s) - 1 else 0
   val opening = afterColon.nthOr(0, -1)
   val accepted = (matched.parts and opening == 91) or (not(matched.parts) and opening == 34)
-  if (s.gated and s.gateDecided) heldState(s)
+  if (s.gated and s.gateDecided) heldState(s.gateDecided, s)
   else if (not(matched.found)) { ...s, buffer: if (finalChunk) List() else U::sliceUnits(s.buffer, s.buffer.length() - keep, s.buffer.length()), life: if (finalChunk) SkeletonComplete else s.life }
   else if (afterKey.length() == 0 or (afterKey.nthOr(0, -1) == 58 and afterColon.length() == 0)) { ...s, buffer: if (finalChunk) List() else U::sliceUnits(s.buffer, matched.start, s.buffer.length()) }
   else if (afterKey.nthOr(0, -1) != 58) { ...s, buffer: U::sliceUnits(s.buffer, matched.end, s.buffer.length()) }
   else if (not(accepted)) { ...s, buffer: U::sliceUnits(s.buffer, valueAt, s.buffer.length()) }
-  else if (s.gated and not(prefixDecodable and resultTrue)) heldState({ ...s, gateDecided: true })
+  else if (s.gated and not(prefixDecodable and resultTrue)) heldState(true, s)
   else { ...s, gateDecided: s.gateDecided or s.gated, gateHead: if (s.gated) List() else s.gateHead, buffer: U::sliceUnits(s.buffer, valueAt + 1, s.buffer.length()), activeField: if (matched.parts) "" else matched.name, partsField: if (matched.parts) matched.name else "", partsPosition: PartElement }
 }
 ```
@@ -191,16 +192,16 @@ pure def partsStep(s: SkeletonState, finalChunk: bool, keyIsKind: bool, keyIsVal
   else if (s.partsPosition == PartElement and code == 93) { ...s, buffer: U::sliceUnits(buffer, 1, buffer.length()), partsField: "" }
   else if (code == 44) { ...s, buffer: U::sliceUnits(buffer, 1, buffer.length()) }
   else if (s.partsPosition == PartElement and code == 123) { ...s, buffer: U::sliceUnits(buffer, 1, buffer.length()), partsPosition: PartKey, hasPartKind: false, partKind: List() }
-  else if (s.partsPosition == PartElement) heldState(s)
+  else if (s.partsPosition == PartElement) heldState(s.gateDecided, s)
   else if (code == 125) { ...s, buffer: U::sliceUnits(buffer, 1, buffer.length()), partsPosition: PartElement }
-  else if (code != 34) heldState(s)
-  else if (afterKey.length() > 0 and afterKey.nthOr(0, -1) != 58) heldState(s)
+  else if (code != 34) heldState(s.gateDecided, s)
+  else if (afterKey.length() > 0 and afterKey.nthOr(0, -1) != 58) heldState(s.gateDecided, s)
   else if (keyEnd < 0 or value.length() == 0) { ...s, buffer: buffer, partsField: if (finalChunk) "" else s.partsField, finalResidue: finalChunk }
   else if (keyIsKind and value.nthOr(0, -1) == 34 and kindEnd < 0) { ...s, buffer: buffer, partsField: if (finalChunk) "" else s.partsField, finalResidue: finalChunk }
   else if (keyIsKind and value.nthOr(0, -1) == 34) { ...s, buffer: U::sliceUnits(buffer, valueAt + kindEnd, buffer.length()), hasPartKind: validKindString, partKind: if (validKindString) decodedKind else List() }
   else if (keyIsValue and value.nthOr(0, -1) == 34 and s.hasPartKind and definition.kinds.includes(s.partKind)) { ...s, buffer: U::sliceUnits(buffer, valueAt + 1, buffer.length()), activeField: s.partsField }
-  else heldState(s)
-  if (decoded.held) heldState(s) else { ...decoded, held: false, fieldRows: s.fieldRows, pendingEscape: s.pendingEscape }
+  else heldState(s.gateDecided, s)
+  if (decoded.held) heldState(s.gateDecided, s) else { ...decoded, held: false, fieldRows: s.fieldRows, pendingEscape: s.pendingEscape }
 }
 pure val decodedKindValues = Set(List(116,101,120,116))
 ```
@@ -237,5 +238,9 @@ pure def canDiscardFinalResidue(s: SkeletonState): bool = s.finalResidue and s.a
 pure def discardFinalResidue(s: SkeletonState): SkeletonState = { ...s, buffer: List(), finalResidue: false }
 pure def canFinish(s: SkeletonState): bool = s.configured and s.life != SkeletonFailed and s.buffer.length() == 0 and s.activeField == "" and s.partsField == "" and (s.held or s.fieldRows.every(row => (row.insideReasoning or row.filterPending.length() == 0) and row.content.length() == row.emitted.length()))
 pure def finish(s: SkeletonState): SkeletonState = { ...s, life: SkeletonComplete, pendingEscape: List(), gateHead: List() }
+pure def sometimesStreamCompleted(s: SkeletonState): bool = s.life == SkeletonComplete
+pure def sometimesStreamFailed(s: SkeletonState): bool = s.life == SkeletonFailed
+pure def sometimesStreamHeld(s: SkeletonState): bool = s.held
+pure def sometimesChunkEmitted(s: SkeletonState): bool = s.chunks.length() > 0
 pure val decodedValueEndValues = Set(-1, 0, 1, 2)
 ```

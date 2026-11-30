@@ -169,12 +169,14 @@ type AppRefusal = DevelopmentFlagOnRelease | DevelopmentBuildRefused | OwnedBuil
 type AppVerdict = AppAdmitted | AppRefused({ why: AppRefusal })
 pure val browserPin: ApkPin = { packageName: "browser", sha256: "d1", signer: "s1" }
 pure val providerPin: ApkPin = { packageName: "provider", sha256: "d2", signer: "s2" }
+pure val emptyPin: ApkPin = { packageName: "browser", sha256: "", signer: "s1" }
 pure def factsOf(pin: ApkPin): ApkFacts = { packageName: pin.packageName, sha256: pin.sha256, signers: List(pin.signer), abisCovered: true }
 pure val wrongSigner: ApkFacts = { packageName: "browser", sha256: "d1", signers: List("s2"), abisCovered: true }
-pure val appValues = Set({ pin: browserPin, channel: Stable, kind: UpstreamBuild }, { pin: browserPin, channel: Development, kind: OwnedBuild }, { pin: browserPin, channel: Stable, kind: OwnedBuild })
-pure val evidenceValues = Set({ apk: factsOf(browserPin), provenanceMatches: true }, { apk: factsOf(browserPin), provenanceMatches: false }, { apk: wrongSigner, provenanceMatches: true })
+pure val appValues = Set({ pin: browserPin, channel: Stable, kind: UpstreamBuild }, { pin: browserPin, channel: Development, kind: OwnedBuild }, { pin: browserPin, channel: Stable, kind: OwnedBuild }, { pin: emptyPin, channel: Stable, kind: UpstreamBuild })
+pure val evidenceValues = Set({ apk: factsOf(browserPin), provenanceMatches: true }, { apk: factsOf(browserPin), provenanceMatches: false }, { apk: wrongSigner, provenanceMatches: true }, { apk: factsOf(emptyPin), provenanceMatches: true })
 pure val imageValues = Set({ variant: ReleaseImage, allowDevelopment: false }, { variant: ReleaseImage, allowDevelopment: true }, { variant: DebuggableImage, allowDevelopment: true }, { variant: DebuggableImage, allowDevelopment: false })
-pure def matchesPin(apk: ApkFacts, pin: ApkPin): bool = apk.packageName == pin.packageName and apk.sha256 == pin.sha256 and apk.signers == List(pin.signer) and apk.abisCovered
+pure def matchesPin(apk: ApkFacts, pin: ApkPin): bool =
+  pin.packageName != "" and pin.sha256 != "" and pin.signer != "" and apk.packageName == pin.packageName and apk.sha256 == pin.sha256 and apk.signers == List(pin.signer) and apk.abisCovered
 pure def admitApp(app: AppPin, evidence: AppEvidence, image: ImageAdmission): AppVerdict =
   if (image.variant == ReleaseImage and image.allowDevelopment) AppRefused({ why: DevelopmentFlagOnRelease })
   else if (app.channel == Development and not(image.allowDevelopment)) AppRefused({ why: DevelopmentBuildRefused })
@@ -184,6 +186,8 @@ pure def admitApp(app: AppPin, evidence: AppEvidence, image: ImageAdmission): Ap
   else AppAdmitted
 pure def lawReleaseImageTakesOnlyStableUpstreamApps(app: AppPin, evidence: AppEvidence, image: ImageAdmission): bool =
   admitApp(app, evidence, image) == AppAdmitted implies (matchesPin(evidence.apk, app.pin) and (app.kind == OwnedBuild implies evidence.provenanceMatches) and (image.variant == ReleaseImage implies (app.channel == Stable and app.kind == UpstreamBuild)))
+pure def lawEmptyPinMatchesNothing(app: AppPin, evidence: AppEvidence, image: ImageAdmission): bool =
+  (app.pin.packageName == "" or app.pin.sha256 == "" or app.pin.signer == "") implies not(matchesPin(evidence.apk, app.pin)) and admitApp(app, evidence, image) != AppAdmitted
 ```
 
 ## Story: Replace the image's WebView provider only with the pinned one

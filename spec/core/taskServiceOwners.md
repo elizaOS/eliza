@@ -49,13 +49,13 @@ pure def sometimesNonblockingOverlap(s: TaskServiceOwners): bool = s.executions.
 Serverless start installs no timer. Daemon start registers the service; local start validates the configured maximum sleep, then arms the first 1,000 ms wake. The local timer replaces a later deadline but keeps an earlier one. A timer that fires during an active tick waits for that exact tick and then requests a 1,000 ms wake. Empty query results disarm polling until markDirty; query failures retain the retry wake. One-shot clock adapters are responsible for waking only after their deadline; the system adapter rechecks wall time in pieces at most 1,000 ms.
 
 ```quint
-pure def armed(s: TaskServiceOwners, at: int): TaskServiceOwners = if (s.stopped or not(s.localTimer) or (s.hasTimer and s.timerAt <= at)) s else { ...s, hasTimer: true, timerAt: at }
+pure def armed(at: int, s: TaskServiceOwners): TaskServiceOwners = if (s.stopped or not(s.localTimer) or (s.hasTimer and s.timerAt <= at)) s else { ...s, hasTimer: true, timerAt: at }
 pure def startTimer(s: TaskServiceOwners, serverless: bool, daemon: bool, maximum: int): TaskServiceOwners =
   if (s.stopped or serverless) s
   else if (daemon) { ...s, sharedRegistrations: s.sharedRegistrations + 1 }
   else if (maximum < 1000 or maximum > 2147483647) { ...s, failures: s.failures + 1 }
-  else armed({ ...s, localTimer: true, hasTimer: false, maxTick: maximum }, s.now + 1000)
-pure def markDirty(s: TaskServiceOwners, daemon: bool): TaskServiceOwners = if (daemon) s else armed(s, s.now + 1000)
+  else armed(s.now + 1000, { ...s, localTimer: true, hasTimer: false, maxTick: maximum })
+pure def markDirty(s: TaskServiceOwners, daemon: bool): TaskServiceOwners = if (daemon) s else armed(s.now + 1000, s)
 pure def canBeginHostTick(s: TaskServiceOwners, id: int): bool = s.configured and not(s.stopped) and s.activeTick == 0 and id > 0 and not(s.ticks.some(tick => tick.id == id))
 pure def beginHostTick(s: TaskServiceOwners, id: int): TaskServiceOwners = { ...s, activeTick: id, ticks: s.ticks.append({ id: id, timerDriven: false, completed: false, hasWake: false, wakeAt: 0 }) }
 pure def canFireTimer(s: TaskServiceOwners, id: int): bool = s.hasTimer and s.now >= s.timerAt and id > 0 and not(s.ticks.some(tick => tick.id == id))
@@ -71,10 +71,10 @@ pure def canFinishTick(s: TaskServiceOwners, id: int): bool = s.ticks.some(tick 
 pure def finishTick(s: TaskServiceOwners, id: int): TaskServiceOwners = {
   val tick = s.ticks.select(entry => entry.id == id).nthOr(0, { id: 0, timerDriven: false, completed: true, hasWake: false, wakeAt: 0 })
   val finished = { ...s, activeTick: if (s.activeTick == id) 0 else s.activeTick, ticks: s.ticks.listMap(entry => if (entry.id == id) { ...entry, completed: true } else entry) }
-  if (tick.timerDriven and tick.hasWake) armed(finished, tick.wakeAt) else finished
+  if (tick.timerDriven and tick.hasWake) armed(tick.wakeAt, finished) else finished
 }
 pure def canResumeTimerWaiter(s: TaskServiceOwners, id: int): bool = s.wakeWaiters.contains(id) and s.ticks.some(tick => tick.id == id and tick.completed)
-pure def resumeTimerWaiter(s: TaskServiceOwners, id: int): TaskServiceOwners = armed({ ...s, wakeWaiters: s.wakeWaiters.exclude(Set(id)) }, s.now + 1000)
+pure def resumeTimerWaiter(s: TaskServiceOwners, id: int): TaskServiceOwners = armed(s.now + 1000, { ...s, wakeWaiters: s.wakeWaiters.exclude(Set(id)) })
 pure def alwaysActiveTickOwned(s: TaskServiceOwners): bool = s.activeTick == 0 or s.ticks.some(tick => tick.id == s.activeTick and not(tick.completed))
 pure def alwaysStoppedHasNoTimer(s: TaskServiceOwners): bool = s.stopped implies not(s.localTimer) and not(s.hasTimer)
 ```

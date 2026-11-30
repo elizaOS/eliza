@@ -1,4 +1,4 @@
-// spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"; spec/cloud/index.md, "Story: Transcribe a recording"
+// spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"; spec/cloud/services/speech.md, "Story: Transcribe a recording"
 import { assert, describe, it } from "@effect/vitest"
 import { openStt, openTts, prepareTranscription, synthesize, synthesizeTimed } from "../src/providers/speech.vibe"
 import { FetchHttpClient } from "effect/http"
@@ -9,7 +9,7 @@ import { secrets, testProfile } from "./support/profile.ts"
 import { outcomeTag as failureTag } from "./support/cloud.vibe"
 
 describe("WP6 Speech provider (spec/cloud/services/speechRelay.md)", () => {
-  it.live("Speak, time, transcribe and stream turns through the provider, and type every refusal (spec/cloud/services/speechRelay.md, \"Story: Speak the relay protocol on one socket\"; spec/cloud/index.md, \"Story: Transcribe a recording\")", () => scoped(effect {
+  it.live("Speak, time, transcribe and stream turns through the provider, and type every refusal (spec/cloud/services/speechRelay.md, \"Story: Speak the relay protocol on one socket\"; spec/cloud/services/speech.md, \"Story: Transcribe a recording\")", () => scoped(effect {
     const fake = try sync(() => speechFake())
     const fakes = try acquireRelease(promise(() => startFakeServer()), (server) => promise(() => server.close()))
     try sync(() => fake.install(fakes))

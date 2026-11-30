@@ -60,7 +60,7 @@ pure def lawAnyValueArraysStopAtTheLimit(depth: int): bool =
 
 ### An invocation can be sent once only after its original schema accepts the arguments
 
-A callback carries the exact tool, server generation and invocation identifier. Validation may ask the model to repair arguments. Exhausting the bounded attempts or a transport ambiguity does not authorize another submission.
+The shell correlates each callback with the exact tool, server generation and invocation identifier. Validation may ask the model to repair arguments. Exhausting the bounded attempts refuses the invocation, and neither refusal nor a transport ambiguity authorizes another submission.
 
 ```quint
 type InvocationPhase = NeedsArguments | ReadyToInvoke | InvocationSent | InvocationRefused
@@ -77,7 +77,11 @@ pure def alwaysOnlyValidArgumentsSend(s: McpInvocation): bool = s.dispatched > 0
 pure def alwaysAtMostOneInvocation(s: McpInvocation): bool =
   (s.dispatched == 0 or s.dispatched == 1) and (s.dispatched == 1 iff s.phase == InvocationSent)
 pure def alwaysArgumentAttemptsAreBounded(s: McpInvocation): bool = s.attempts >= 0 and s.attempts <= maxArgumentsAttempts
+pure def stepMcpTerminalRemains(before: McpInvocation, after: McpInvocation): bool =
+  (before.phase == InvocationSent or before.phase == InvocationRefused) implies after == before
 pure def sometimesArgumentsAcceptedOnRetry(s: McpInvocation): bool = s.phase == InvocationSent and s.attempts == 2
+pure def sometimesInvocationRefused(s: McpInvocation): bool = s.phase == InvocationRefused
 pure val eval_witness_sometimesArgumentsAcceptedOnRetry = (("observeArguments", false), ("observeArguments", true), "authorizeInvocation")
+pure val eval_witness_sometimesInvocationRefused = (("observeArguments", false), ("observeArguments", false), ("observeArguments", false))
 pure val serverValues = Set({ serverId: "calendar", serverEpoch: 1, transport: HttpTransport, enabled: true }, { serverId: "calendar", serverEpoch: 2, transport: StdioTransport, enabled: false })
 ```

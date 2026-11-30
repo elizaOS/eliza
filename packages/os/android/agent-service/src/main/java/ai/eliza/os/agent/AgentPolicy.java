@@ -47,11 +47,15 @@ public final class AgentPolicy {
   public record FailUnclassified(String reason) implements Event {}
   public record RestartUnhealthy() implements Event {}
   public record StableReset() implements Event {}
-  public record CredentialArrived(long version) implements Event {}
+  public record CredentialArrived(long version, String account) implements Event {
+    public CredentialArrived(long version) { this(version, null); }
+  }
   public record CredentialReplaced(long version) implements Event {}
   public record SignedOut() implements Event {}
   public record CredentialExpired() implements Event {}
-  public record AccountChanged(String account) implements Event {}
+  public record AccountChanged(String account, long version) implements Event {
+    public AccountChanged(String account) { this(account, 0); }
+  }
   public record BrokerReplaced() implements Event {}
   public record ReviewRecovery(boolean focused, String nonce) implements Event {}
   public record ArchiveRecovery(RecoveryToken token) implements Event {}
@@ -87,10 +91,18 @@ public final class AgentPolicy {
   }
 
   AgentPolicy(String account, UpdateTarget hold, long epoch, long staleEpoch, EpochReservation reservation) {
+    this(account, hold, epoch, staleEpoch, 0, false, 0, 0, reservation);
+  }
+
+  AgentPolicy(String account, UpdateTarget hold, long epoch, long staleEpoch, int attempt, boolean credentialHeld, long credentialVersion, long delivered, EpochReservation reservation) {
     this.account = account;
     this.hold = hold;
     this.epoch = epoch;
     this.staleEpoch = staleEpoch;
+    this.attempt = attempt;
+    this.credentialHeld = credentialHeld;
+    this.credentialVersion = credentialVersion;
+    this.delivered = delivered;
     this.reservation = reservation;
   }
 
@@ -145,10 +157,10 @@ public final class AgentPolicy {
     if (event instanceof FailUnclassified unclassified) return failUnclassified(unclassified.reason());
     if (event instanceof RestartUnhealthy) return phase == Phase.RUNNING && kill(AfterExit.RESTART, null, null);
     if (event instanceof StableReset) return stableReset();
-    if (event instanceof CredentialArrived arrived) return credentialArrived(arrived.version());
+    if (event instanceof CredentialArrived arrived) return credentialArrived(arrived.version(), arrived.account());
     if (event instanceof CredentialReplaced replaced) return credentialReplaced(replaced.version());
     if (event instanceof SignedOut || event instanceof CredentialExpired) return credentialLost();
-    if (event instanceof AccountChanged changed) return accountChanged(changed.account());
+    if (event instanceof AccountChanged changed) return accountChanged(changed.account(), changed.version());
     if (event instanceof BrokerReplaced) return (phase == Phase.SPAWNED || phase == Phase.RUNNING) && kill(AfterExit.START, null, null);
     if (event instanceof ReviewRecovery review) return reviewRecovery(review.focused(), review.nonce());
     if (event instanceof ArchiveRecovery archive) return archiveRecovery(archive.token());
@@ -312,13 +324,14 @@ public final class AgentPolicy {
     return true;
   }
 
-  private boolean credentialArrived(long version) {
+  private boolean credentialArrived(long version, String nextAccount) {
     if (version <= 0) return false;
     if (credentialHeld) return credentialReplaced(version);
     credentialHeld = true;
     credentialVersion = Math.max(credentialVersion, version);
+    if (nextAccount != null && !nextAccount.isEmpty()) account = nextAccount;
     if (phase == Phase.FAILED && failure == Cause.STORAGE) recovery = null;
-    if (phase == Phase.FAILED && failure == Cause.CREDENTIAL) return hold == null ? begin(attempt, 0) : stopped();
+    if (phase == Phase.FAILED && failure == Cause.CREDENTIAL) return hold == null ? begin(0, 0) : stopped();
     if (phase == Phase.STOPPING && afterExit == AfterExit.FAIL && afterExitCause == Cause.CREDENTIAL) {
       afterExit = AfterExit.START;
       afterExitCause = null;
@@ -342,36 +355,40 @@ public final class AgentPolicy {
       case CHECKING -> fail(Cause.CREDENTIAL, reason);
       case SPAWNED, RUNNING -> kill(AfterExit.FAIL, Cause.CREDENTIAL, reason);
       case STOPPING -> {
-        if (afterExit == AfterExit.START || afterExit == AfterExit.RESTART) {
+        if (afterExit != AfterExit.STOP) {
           afterExit = AfterExit.FAIL;
           afterExitCause = Cause.CREDENTIAL;
           error = reason;
         }
       }
-      case STOPPED, FAILED -> { }
+      case FAILED -> {
+        if (failure != Cause.STORAGE) fail(Cause.CREDENTIAL, reason);
+      }
+      case STOPPED -> { }
     }
     return true;
   }
 
-  private boolean accountChanged(String next) {
+  private boolean accountChanged(String next, long version) {
     if (next == null || next.isEmpty() || next.equals(account)) return false;
     account = next;
+    if (version > 0) credentialVersion = Math.max(credentialVersion, version);
     switch (phase) {
-      case CHECKING -> {
-        if (credentialHeld) begin(0, 0);
-      }
+      case CHECKING, STOPPED -> { }
       case SPAWNED, RUNNING -> kill(AfterExit.START, null, null);
+      case STOPPING -> {
+        if (afterExit == AfterExit.RESTART) afterExit = AfterExit.START;
+      }
       case FAILED -> {
         if (failure == Cause.STORAGE) stopped();
       }
-      case STOPPED, STOPPING -> { }
     }
     recovery = null;
     return true;
   }
 
   private boolean reviewRecovery(boolean focused, String nonce) {
-    if (phase != Phase.FAILED || failure != Cause.STORAGE || !focused || nonce == null || nonce.isEmpty()) return false;
+    if (phase != Phase.FAILED || failure != Cause.STORAGE || staleEpoch != 0 || !focused || nonce == null || nonce.isEmpty()) return false;
     if (recovery != null && recovery.archiving()) return false;
     RecoveryToken token = new RecoveryToken(epoch, nonce);
     recovery = new Recovery(token, false);

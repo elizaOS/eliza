@@ -72,3 +72,4 @@ pure def chooseMime(sniff: MimeCandidate, extension: MimeCandidate, header: Mime
 pure def lawSpecificSniffWins(sniffed: str, extension: str, header: str): bool = chooseMime({ present: true, generic: false, value: sniffed }, { present: true, generic: false, value: extension }, { present: true, generic: false, value: header }) == sniffed
 pure def lawContainerDefersToExtension(sniffed: str, extension: str, header: str): bool = chooseMime({ present: true, generic: true, value: sniffed }, { present: true, generic: false, value: extension }, { present: true, generic: false, value: header }) == extension
 pure def lawAbsentMimeStaysAbsent(candidate: str): bool = chooseMime({ present: false, generic: true, value: candidate }, { present: false, generic: true, value: candidate }, { present: false, generic: true, value: candidate }) == ""
+```

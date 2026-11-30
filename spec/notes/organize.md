@@ -3,8 +3,7 @@
 The agent can propose to filter the device's Notes list, move a note to a
 folder, create a folder, restore a note from Recently deleted, and start or
 stop a voice note. Each proposal travels as a
-[device action](../agent/deviceActions/operations.md); the
-[list filter](./listFilter.md) owns the canonical list review. The device
+[device action](../agent/deviceActions/operations.md). The device
 owns the folder list, and the agent names a folder only by the name the
 device sent.
 

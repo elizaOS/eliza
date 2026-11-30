@@ -2,8 +2,8 @@
 
 `@elizaos/plugin-local-inference` runs models on the device the agent runs
 on: it downloads curated models, installs and activates one, serves text
-generation and embeddings from it, speaks replies through the device's
-audio output, and keeps the privacy of the transcripts it records.
+generation and embeddings from it, and speaks replies through the device's
+audio output.
 
 Microphone capture and the live transcription session belong to the
 device's voice path ([voice capture](../agent/voice/clientAudio.md)); this package receives what
@@ -17,4 +17,3 @@ models from here.
 | Text generation and embeddings | [Text and embeddings](./textAndEmbeddings.md) |
 | Speaking replies on the device | [Speech output](./speechOutput.md) |
 | Choosing the route a reply is heard on, and falling back to the device | [Speech route](./speechRoute.md) |
-| Consent, redaction and sharing of transcripts | [Transcript privacy](./transcriptPrivacy.md) |

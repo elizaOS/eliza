@@ -943,6 +943,34 @@ lemma acquireKey_ensures(s: Reconciliations, id: int, armedAt: int)
   }
 }
 
+lemma {:induction false} LockReleaseCursor(s: Reconciliations, t: Reconciliations, i: int, d: Reconciliation)
+  requires alwaysAcquisitionCursor(s) && alwaysCallbackOwnsEveryKey(s)
+  requires 0 <= i < |s.calls| && t.calls == s.calls[i := d]
+  requires d.position == s.calls[i].position && d.recordKeys == s.calls[i].recordKeys
+  requires !d.phase.AcquiringRecords? && !d.phase.ExecutingRecords?
+  ensures alwaysAcquisitionCursor(t) && alwaysCallbackOwnsEveryKey(t)
+{
+  hide *;
+  reveal alwaysAcquisitionCursor, alwaysCallbackOwnsEveryKey;
+  forall call | call in t.calls
+    ensures call.position >= 0 && call.position <= |call.recordKeys| && (!call.phase.AcquiringRecords? || call.position < |call.recordKeys|) && (!(call.phase.AcquiringRecords? || call.phase.ExecutingRecords?) || |call.held| == call.position) && (!call.phase.ExecutingRecords? || |call.held| == |call.recordKeys|)
+  {
+    var j :| 0 <= j < |t.calls| && t.calls[j] == call;
+    assert s.calls[j] in s.calls;
+  }
+}
+
+lemma {:induction false} LockReleaseHeldEntry(s: Reconciliations, i: int, r: int)
+  requires alwaysHeldTicketsAreRunning(s) && alwaysQueueMutualExclusion(s)
+  requires 0 <= i < |s.calls| && r in s.calls[i].held
+  ensures exists er :: er in s.queue.entries && er.ticket == r && er.running && !er.complete
+  ensures core__connectorQueues_canFinish(s.queue, r)
+{
+  hide *;
+  reveal alwaysHeldTicketsAreRunning, alwaysQueueMutualExclusion, core__connectorQueues_alwaysCompletedEntrySettled, core__connectorQueues_canFinish;
+  assert s.calls[i] in s.calls;
+}
+
 lemma releaseKey_ensures(s: Reconciliations, id: int)
   ensures (inv(s) ==> canReleaseKey(s, id) ==> alwaysWarnedTimersWereDue(releaseKey(s, id)))
   ensures (inv(s) ==> canReleaseKey(s, id) ==> alwaysOneTimerPerAcquiredTicket(releaseKey(s, id)))
@@ -959,7 +987,9 @@ lemma releaseKey_ensures(s: Reconciliations, id: int)
   ensures (inv(s) ==> canReleaseKey(s, id) ==> stepWarningRetainsAllLocks(s, "releaseKey", releaseKey(s, id)))
   ensures (inv(s) ==> canReleaseKey(s, id) ==> stepCleanupRetainsOtherTails(s, "releaseKey", releaseKey(s, id)))
 {
+  hide *;
   if inv(s) && canReleaseKey(s, id) {
+    reveal inv, canReleaseKey, alwaysQueueMutualExclusion, core__connectorQueues_inv, core__connectorQueues_canFinish, stepWarningRetainsAllLocks, stepCleanupRetainsOtherTails;
     var after := releaseKey(s, id);
     LockCallAt(s, id);
     var i :| 0 <= i < |s.calls| && s.calls[i] == callAt(s, id) && s.calls[i].id == id && (forall j :: 0 <= j < |s.calls| && j != i ==> s.calls[j].id != id);
@@ -967,10 +997,12 @@ lemma releaseKey_ensures(s: Reconciliations, id: int)
     var r := c.held[|c.held| - 1];
     var d := c.(held := ProofLib.Filter((value: int) => (value != r), c.held), phase := (if (|c.held| == 1) then ReconcilePhase.Reconciled else ReconcilePhase.ReleasingRecords));
     LockReleaseShape(s, after, i, r);
-    assert c in s.calls && r in c.held;
+    assert r in c.held;
+    LockReleaseHeldEntry(s, i, r);
     var er :| er in s.queue.entries && er.ticket == r && er.running;
     core__connectorQueues_finish_ensures(s.queue, r, !(c.failed));
     LockReleaseCalls(s, after, i, d, r);
+    LockReleaseCursor(s, after, i, d);
     LockReleaseOthers(s, i, r);
     LockReleaseTimers(s, after, i, d, r);
     LockReleaseQueue(s, after, i, d, r, er);

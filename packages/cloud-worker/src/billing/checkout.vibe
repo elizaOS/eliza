@@ -93,11 +93,11 @@ effect function applyAt(state: Checkout, sent: CheckoutSent): CheckoutStep!Rejec
   return try apply(current, sent.event, sent.by)
 }
 
-const checkoutRows: MachineRows<Checkout, CheckoutSent, CheckoutStep, Rejected, NotAState> = {
+export const checkoutRows: MachineRows<Checkout, CheckoutSent, CheckoutStep, Rejected, NotAState> = {
   table: "checkouts", initial, decodeState, apply: applyAt, next: (stepped) => stepped.state
 }
 
-function columnsOf(state: Checkout, now: number): Columns {
+export function checkoutColumns(state: Checkout, now: number): Columns {
   return {
     status: wireStatus[state.phase],
     plan_key: paidWire(state.planKey) ?? "",
@@ -163,7 +163,7 @@ effect function perform(tx: Tx, organizationId: string, out: CheckoutEffect, now
 }
 
 export effect function stepCheckout(tx: Tx, organizationId: string, commandId: string, sent: CheckoutSent, fixed: Columns = {}) {
-  const stepped = try stepRow(tx, checkoutRows, commandId, sent, (state) => ({ ...fixed, ...columnsOf(state, sent.now) }))
+  const stepped = try stepRow(tx, checkoutRows, commandId, sent, (state) => ({ ...fixed, ...checkoutColumns(state, sent.now) }))
   for (const out of stepped.out.out) try perform(tx, organizationId, out, sent.now)
   return stepped.state
 }

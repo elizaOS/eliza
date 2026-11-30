@@ -46,7 +46,6 @@ pure val owner1: StoreAccount = OwnerAccount({ userId: "user1", organizationId: 
 pure val prune: LogRetention = Prune({ ageMs: 86400, maxRowsPerRoom: 1 })
 pure val launchValues = Set(
   { persist: false, account: NoAccount, embeddingDimensions: 0, retention: prune },
-  { persist: false, account: NoAccount, embeddingDimensions: 0, retention: Prune({ ageMs: 86400, maxRowsPerRoom: 0 }) },
   { persist: true, account: owner1, embeddingDimensions: 384, retention: prune },
   { persist: true, account: owner1, embeddingDimensions: 384, retention: KeepAll })
 pure val bundleValues = Set({ migrations: List(Additive, Additive), snapshotVersion: 2 }, { migrations: List(Additive, Additive), snapshotVersion: 1 }, { migrations: List(Additive, Destructive), snapshotVersion: 0 })
@@ -62,7 +61,7 @@ pure def identified(agentId: str, s: Store): Store = {
   val known = { ...s, agentId: agentId, candidate: "" }
   if (s.launch.persist) { ...known, phase: Locking } else startEmpty(agentId, known)
 }
-pure def validRetention(r: LogRetention): bool = match r { | Prune(x) => x.ageMs >= 0 and x.maxRowsPerRoom >= 0 and (x.ageMs > 0 or x.maxRowsPerRoom > 0) | KeepAll => true }
+pure def validRetention(r: LogRetention): bool = match r { | Prune(x) => x.ageMs > 0 and x.maxRowsPerRoom > 0 | KeepAll => true }
 pure def canOpen(s: Store, launch: StoreLaunch, bundle: Bundle): bool = s.phase == Unopened and bundle.snapshotVersion >= 0 and validRetention(launch.retention)
 pure def open(s: Store, launch: StoreLaunch, bundle: Bundle): Store = { ...s, phase: ReadingIdentity, launch: launch, bundle: bundle }
 pure def canReadIdentity(s: Store, entry: IdentityEntry, freshId: str): bool = s.phase == ReadingIdentity and freshId != ""
@@ -300,8 +299,9 @@ pure def lawAClosedStoreRunsNoWrite(text: WriteText, completed: bool): bool = re
 With `retention` set, a sweep runs every `intervalMinutes` as a core
 exclusive scheduled task, so two sweeps never overlap. It deletes every log
 row older than `days` and, in each room, every row beyond the newest
-`maxRowsPerRoom` (newer means a later time, then a higher id). A bound of 0
-is off, and a `Prune` with both off is refused at open. It reads only ids,
+`maxRowsPerRoom` (newer means a later time, then a higher id). Both bounds
+are positive (`host/launch`), and a `Prune` with either non-positive is
+refused at open. It reads only ids,
 rooms and times. Rows written while it runs stay unless already targeted.
 The shell turns the launch's `retention` into `Prune` with
 `ageMs = days × 86,400,000`; `KeepLogs` becomes `KeepAll`, which never sweeps.

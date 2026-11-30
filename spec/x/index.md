@@ -1,6 +1,6 @@
 # X
 
-The X plugin handles mentions, timeline actions, posting and direct messages through environment credentials, account OAuth or a managed broker. The rules follow `plugins/plugin-x/src/{environment,direct-messages,dm-policy,post,timeline}.ts` and `utils/provider-receipt.ts` on `develop` at `51aad7ee8a82e1b8e6fa1908ed76d0c344c75d55`.
+The X plugin handles mentions, timeline actions, posting and direct messages through environment credentials, account OAuth or a managed broker.
 
 ## Story: Read recent X direct messages without replaying old messages on first connection
 
@@ -8,30 +8,34 @@ The X plugin handles mentions, timeline actions, posting and direct messages thr
 
 ### X cursors compare complete decimal provider IDs and stay with the selected session
 
-The shell parses decimal provider IDs as digits so ordering does not lose precision. First connection seeds the cursor at the newest visible event without creating a turn. A later event advances the cursor after its handler settles. A malformed, self-sent or non-message event can be consumed without sending. Account and credential rotation withdraw the previous poller's authority.
+The shell parses decimal provider IDs as digits so ordering does not lose precision. First connection seeds the cursor at the newest visible event without creating a turn. A later event advances the cursor after its handler settles. A malformed, self-sent or non-message event can be consumed without sending. Disconnecting, or rotating account and credentials, withdraws the previous poller's authority.
 
 ```quint
 type XAuthorization = XEnvironment | XOauth | XBroker
 type XCaller = XAdapter | XExternal
 type XSession = { accountId: str, epoch: int, auth: XAuthorization }
 type XDigitScan = { digitIndex: int, ordering: int }
-type XCursor = { binding: XSession, cursor: List[int], initialized: bool }
+type XCursor = { binding: XSession, cursor: List[int], initialized: bool, connected: bool }
 pure val sampleXSession: XSession = { accountId: "x-one", epoch: 1, auth: XBroker }
-pure val initial: XCursor = { binding: { ...sampleXSession, accountId: "", epoch: 0 }, cursor: List(), initialized: false }
+pure val initial: XCursor = { binding: { ...sampleXSession, accountId: "", epoch: 0 }, cursor: List(), initialized: false, connected: false }
 pure val bindingValues = Set(sampleXSession, { ...sampleXSession, epoch: 2 }, { ...sampleXSession, accountId: "x-other" })
 pure val eventIdValues = Set(List(1), List(2), List(1, 0), List(1, 0, 0), List(0, 1))
 pure def validXId(digits: List[int]): bool = digits.length() > 0 and digits.nthOr(0, 0) > 0 and digits.every(digit => digit >= 0 and digit <= 9)
 pure def laterXId(left: List[int], right: List[int]): bool = if (left.length() != right.length()) left.length() > right.length() else left.foldl({ digitIndex: 0, ordering: 0 }, (scan, digit) => { digitIndex: scan.digitIndex + 1, ordering: if (scan.ordering != 0) scan.ordering else digit - right.nthOr(scan.digitIndex, 0) }).ordering > 0
 pure def canBindX(s: XCursor, by: XCaller, binding: XSession): bool = by == XAdapter and binding.accountId != "" and binding.epoch > s.binding.epoch
-pure def bindX(s: XCursor, by: XCaller, binding: XSession): XCursor = { binding: binding, cursor: if (binding.accountId == s.binding.accountId) s.cursor else List(), initialized: binding.accountId == s.binding.accountId and s.initialized }
-pure def canSeedXCursor(s: XCursor, by: XCaller, binding: XSession, eventId: List[int]): bool = by == XAdapter and s.binding == binding and binding.epoch > 0 and not(s.initialized) and validXId(eventId)
+pure def bindX(s: XCursor, by: XCaller, binding: XSession): XCursor = { binding: binding, cursor: if (binding.accountId == s.binding.accountId) s.cursor else List(), initialized: binding.accountId == s.binding.accountId and s.initialized, connected: true }
+pure def canDisconnectX(s: XCursor, by: XCaller): bool = by == XAdapter and s.connected
+pure def disconnectX(s: XCursor, by: XCaller): XCursor = { ...s, connected: false }
+pure def canSeedXCursor(s: XCursor, by: XCaller, binding: XSession, eventId: List[int]): bool = by == XAdapter and s.connected and s.binding == binding and binding.epoch > 0 and not(s.initialized) and validXId(eventId)
 pure def seedXCursor(s: XCursor, by: XCaller, binding: XSession, eventId: List[int]): XCursor = { ...s, cursor: eventId, initialized: true }
-pure def canAdvanceXCursor(s: XCursor, by: XCaller, binding: XSession, eventId: List[int], eventFinalized: bool): bool = by == XAdapter and s.binding == binding and s.initialized and eventFinalized and validXId(eventId) and laterXId(eventId, s.cursor)
+pure def canAdvanceXCursor(s: XCursor, by: XCaller, binding: XSession, eventId: List[int], eventFinalized: bool): bool = by == XAdapter and s.connected and s.binding == binding and s.initialized and eventFinalized and validXId(eventId) and laterXId(eventId, s.cursor)
 pure def advanceXCursor(s: XCursor, by: XCaller, binding: XSession, eventId: List[int], eventFinalized: bool): XCursor = { ...s, cursor: eventId }
-pure def alwaysXInitializedHasCursor(s: XCursor): bool = s.initialized implies validXId(s.cursor)
-pure def stepXCursorMovesOnlyWithinItsAccount(before: XCursor, after: XCursor): bool = (before.initialized and before.binding.accountId == after.binding.accountId) implies (after.cursor == before.cursor or laterXId(after.cursor, before.cursor))
+pure def alwaysXInitializedHasCursor(s: XCursor): bool = s.binding.epoch >= 0 and (s.connected implies s.binding.accountId != "" and s.binding.epoch > 0) and (s.initialized implies validXId(s.cursor))
+pure def stepXCursorMovesOnlyWithinItsAccount(before: XCursor, after: XCursor): bool = after.binding.epoch >= before.binding.epoch and ((before.initialized and before.binding.accountId == after.binding.accountId) implies (after.cursor == before.cursor or laterXId(after.cursor, before.cursor)))
 pure def sometimesXCursorAdvances(s: XCursor): bool = s.cursor == List(2)
 pure val eval_witness_sometimesXCursorAdvances = (("bindX", XAdapter, sampleXSession), ("seedXCursor", XAdapter, sampleXSession, List(1)), ("advanceXCursor", XAdapter, sampleXSession, List(2), true))
+pure def sometimesXDisconnected(s: XCursor): bool = not(s.connected) and s.binding.epoch > 0
+pure val eval_witness_sometimesXDisconnected = (("bindX", XAdapter, sampleXSession), ("disconnectX", XAdapter))
 ```
 
 ## Story: Respect the X account's direct-message and autonomous publishing policy

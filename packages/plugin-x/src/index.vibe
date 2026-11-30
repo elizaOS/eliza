@@ -35,15 +35,14 @@ export effect function connectXAccount(runtime: IAgentRuntime, config: XAccount)
   const cache = `twitter/${config.binding.accountId}/${ownId}`
   const durableCursor = try tryPromise(() => runtime.getCache<string>(`${cache}/dm_cursor`))
   const restored = digits(durableCursor ?? "")
-  const state = try Ref.make(validXId(restored) ? { binding: config.binding, cursor: restored, initialized: true } : initial)
-  const active = try Ref.make(true)
+  const state = try Ref.make(validXId(restored) ? { binding: config.binding, cursor: restored, initialized: true, connected: true } : initial)
   const poller = try machineOver(() => Ref.get(state), next => Ref.set(state, next))
   if (!validXId(restored)) try poller.send({ type: "bindX", binding: config.binding }, "XAdapter")
 
   effect function send(target: TargetInfo, content: Content, runtimeKey?: string): SendHandlerOutcome!XRequestFailed {
     const text = content.text?.trim() ?? ""
     const recipient = target.channelId
-    if (xWriteDecision("XSendDm", config.policy) !== "XDoWrite" || target.accountId !== undefined && target.accountId !== config.binding.accountId || recipient === undefined || text === "" || !(try Ref.get(active)) || (content.attachments?.length ?? 0) > 0) return { kind: "not_delivered", code: "X_DM_UNAVAILABLE", message: "The selected X account cannot send this direct message." }
+    if (xWriteDecision("XSendDm", config.policy) !== "XDoWrite" || target.accountId !== undefined && target.accountId !== config.binding.accountId || recipient === undefined || text === "" || !(try poller.get()).connected || (content.attachments?.length ?? 0) > 0) return { kind: "not_delivered", code: "X_DM_UNAVAILABLE", message: "The selected X account cannot send this direct message." }
     const parts: string[] = []
     let part = ""
     for (const unit of text) {
@@ -59,7 +58,7 @@ export effect function connectXAccount(runtime: IAgentRuntime, config: XAccount)
       if (!saved) throw new XRequestFailed({ stage: "journal-save" })
     }
     for (const textPart of parts) {
-      journal = xDispatchDmPart(try Ref.get(active), journal)
+      journal = xDispatchDmPart((try poller.get()).connected, journal)
       if (journal.phase !== "XAwaitingPart") break
       const outcome = try exit(tryPromise(() => recipient.includes("-") ? client.v2.sendDmInConversation(recipient, { text: textPart }) : client.v2.sendDmToParticipant(recipient, { text: textPart })))
       if (Exit.isSuccess(outcome)) {
@@ -107,7 +106,7 @@ export effect function connectXAccount(runtime: IAgentRuntime, config: XAccount)
       if (pairing.replyMessage) send({ source: "twitter", channelId: sender }, { text: pairing.replyMessage }) catch () => undefined
       decision = xDmDecision(scope, config.dmMode, allowlisted, pairing.allowed, conversation)
     }
-    if (decision !== "XAcceptDm" || !(try Ref.get(active))) return
+    if (decision !== "XAcceptDm" || !(try poller.get()).connected) return
     const bound = `${cache}/${conversation || sender}`
     const { id, roomId, worldId, entityId } = try Effect.try(() => ({ id: createUniqueUuid(runtime, `${bound}/event/${event.id}`), roomId: createUniqueUuid(runtime, `${bound}/room`), worldId: createUniqueUuid(runtime, `${cache}/world`), entityId: createUniqueUuid(runtime, `${cache}/user/${sender}`) }))
     const channelType = group ? ChannelType.GROUP : ChannelType.DM
@@ -135,7 +134,7 @@ export effect function connectXAccount(runtime: IAgentRuntime, config: XAccount)
       try tryPromise(() => page.fetchNext(50))
     }
     const events = page.events.filter(event => validXId(digits(event.id))).toSorted((left, right) => left.id === right.id ? 0 : laterXId(digits(left.id), digits(right.id)) ? 1 : -1)
-    if (!(try Ref.get(active))) return
+    if (!(try poller.get()).connected) return
     if (!before.initialized) {
       const newest = events.at(-1)
       if (newest === undefined) return
@@ -144,12 +143,12 @@ export effect function connectXAccount(runtime: IAgentRuntime, config: XAccount)
       return
     }
     for (const candidate of events) {
-      if (!(try Ref.get(active))) return
+      if (!(try poller.get()).connected) return
       const eventId = digits(candidate.id)
       if (!laterXId(eventId, (try poller.get()).cursor)) continue
       const event = Schema.decodeUnknownEffect(ProviderEvent)(candidate) catch () => undefined
       if (event) try handle(event)
-      if (!(try Ref.get(active))) return
+      if (!(try poller.get()).connected) return
       if (!(try tryPromise(() => runtime.setCache(`${cache}/dm_cursor`, candidate.id)))) throw new XRequestFailed({ stage: "cursor-save" })
       try poller.send({ type: "advanceXCursor", binding: config.binding, eventId, eventFinalized: true }, "XAdapter")
     }
@@ -157,20 +156,20 @@ export effect function connectXAccount(runtime: IAgentRuntime, config: XAccount)
 
   effect function publish(content: Content) {
     const text = content.text?.trim() ?? ""
-    if (text === "" || (content.attachments?.length ?? 0) > 0 || xWriteDecision("XPublishPost", config.policy) !== "XDoWrite" || !(try Ref.get(active))) throw new XRequestFailed({ stage: "post-not-authorized" })
+    if (text === "" || (content.attachments?.length ?? 0) > 0 || xWriteDecision("XPublishPost", config.policy) !== "XDoWrite" || !(try poller.get()).connected) throw new XRequestFailed({ stage: "post-not-authorized" })
     const result = try tryPromise({ try: () => client.v2.tweet(text), catch: () => new XRequestFailed({ stage: "publish" }) })
     if (result.data.id === "") throw new XRequestFailed({ stage: "delivery-unknown" })
     return result.data.id
   }
 
   const worker = fork.detached effect {
-    while (try Ref.get(active)) {
+    while ((try poller.get()).connected) {
       poll() catch () => undefined
       try sleep(Duration.seconds(config.pollSeconds))
     }
   }
   try Effect.try(() => runtime.registerMessageConnector({ source: "twitter", accountId: config.binding.accountId, accountRouting: "connector", label: "X", sendHandler: (_runtime, target, content) => runPromise(send(target, content)) }))
-  return { send, publish, effect stop() { try Ref.set(active, false); try Fiber.interrupt(worker) } }
+  return { send, publish, effect stop() { poller.send({ type: "disconnectX" }, "XAdapter") catch () => undefined; try Fiber.interrupt(worker) } }
 }
 
 class XConnector extends Service {

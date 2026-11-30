@@ -255,8 +255,8 @@ type CorsGrant = NoCorsGrant | CredentialedGrant
 pure def corsGrant(row: EnvironmentProfile, requestOrigin: RequestOrigin): CorsGrant =
   match requestOrigin { | FromOrigin(o) => if (row.firstPartyOrigins.includes(o.origin)) CredentialedGrant else NoCorsGrant | NoOrigin => NoCorsGrant }
 pure val allowedMethods: List[str] = List("GET", "POST", "PATCH", "DELETE")
-pure val allowedRequestHeaders: List[str] = List("Authorization", "Idempotency-Key", "If-Match", "X-Request-Id", "Traceparent", "Tracestate", "Content-Type")
-pure val exposedResponseHeaders: List[str] = List("X-Request-Id", "ETag", "Retry-After", "X-Eliza-Speech-Extend", "X-Eliza-TTS-Provider", "X-Eliza-STT-Provider", "X-Eliza-TTS-Speed", "X-Eliza-TTS-Timing")
+pure val allowedRequestHeaders: List[str] = List("Authorization", "Idempotency-Key", "If-Match", "X-Request-Id", "X-Eliza-Account", "X-Renewed-Credential-Id", "Traceparent", "Tracestate", "Content-Type")
+pure val exposedResponseHeaders: List[str] = List("X-Request-Id", "ETag", "Retry-After", "X-Eliza-Speech-Extend", "X-Eliza-TTS-Provider", "X-Eliza-STT-Provider", "X-Eliza-TTS-Speed", "X-Eliza-TTS-Timing", "X-Clef-Rate-Limit-Scope")
 pure def lawNoCredentialsAcrossEnvironments(p: Profile, environment: Environment): bool = {
   val row = rowOf(p, environment)
   val other = rowOf(p, otherEnvironment(environment))

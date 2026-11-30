@@ -116,3 +116,52 @@ lemma PlanNarrowedFilter(params: seq<string>, narrowed: seq<string>)
 {
 }
 
+lemma StripPlannerCueMember(paramKeys: seq<string>, k: string)
+  ensures k in stripPlannerCue(paramKeys) <==> k in paramKeys && k != plannerCueField
+{
+  var stripped := ProofLib.Filter((set_x: string) => !((set_x in [plannerCueField])), paramKeys);
+  assert stripped == stripPlannerCue(paramKeys);
+  ProofLib.FilterMember((set_x: string) => !((set_x in [plannerCueField])), paramKeys, k);
+}
+
+lemma lawAnEmptyClosedObjectAcceptsNoActionKey_ensures(paramKeys: seq<string>)
+  ensures (lawAnEmptyClosedObjectAcceptsNoActionKey(paramKeys) == true)
+{
+  if |stripPlannerCue(paramKeys)| > 0 {
+    assert stripPlannerCue(paramKeys)[0] in stripPlannerCue(paramKeys);
+  }
+}
+
+lemma PlannerCueFilterBridge(schema: ObjectSchema, paramKeys: seq<string>)
+  ensures lawPlannerCueIsStrippedBeforeActionKeyCheck(schema, paramKeys) ==
+    (objectAcceptsKeys(schema, paramKeys + ProofLib.Filter((set_x: string) => !((set_x in paramKeys)), [plannerCueField])) == objectAcceptsKeys(schema, paramKeys))
+{
+}
+
+lemma lawPlannerCueIsStrippedBeforeActionKeyCheck_ensures(schema: ObjectSchema, paramKeys: seq<string>)
+  ensures (lawPlannerCueIsStrippedBeforeActionKeyCheck(schema, paramKeys) == true)
+{
+  PlannerCueFilterBridge(schema, paramKeys);
+  var extra := ProofLib.Filter((set_x: string) => !((set_x in paramKeys)), [plannerCueField]);
+  var added := paramKeys + extra;
+  forall k: string
+    ensures k in stripPlannerCue(added) <==> k in stripPlannerCue(paramKeys)
+  {
+    ProofLib.FilterMember((set_x: string) => !((set_x in paramKeys)), [plannerCueField], k);
+    StripPlannerCueMember(added, k);
+    StripPlannerCueMember(paramKeys, k);
+  }
+}
+
+lemma lawEveryNamedFieldIsAccepted_ensures(schema: ObjectSchema, paramKeys: seq<string>)
+  ensures (lawEveryNamedFieldIsAccepted(schema, paramKeys) == true)
+{
+  if schema.ClosedObject? {
+    forall k | k in stripPlannerCue(paramKeys)
+      ensures k in paramKeys
+    {
+      StripPlannerCueMember(paramKeys, k);
+    }
+  }
+}
+

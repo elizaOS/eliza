@@ -3,12 +3,13 @@
 One message in, one reply out. `POST /api/conversations/:id/messages`
 (Root) takes `{text, images?, channelType, metadata?, task?,
 clientMessageId?}` and answers `{text, agentName, messageId, userMessageId,
-actionResults: [{action, data}], taskChoices?, failureKind?, planAction?,
-retryAfterMs?}`. The boundary
+actionResults: [{action, data}], taskChoices?, failureKind?, cloudCode?,
+planAction?, retryAfterMs?, cutOffEffect?, action?}`. The boundary
 checks the body before this machine sees it: `channelType` is `DM` or
 `VOICE_DM`; images follow core's chat-upload limits; `metadata` is a JSON
 object of at most 64 KiB stored with the user message, of which only
-`observation` and `voiceUi` are decoded ([turn context](./turnContext.md))
+`observation`, `voiceUi` and `browserPage` ([turn context](./turnContext.md))
+and `replyToMessageId` (below) are decoded
 and no key grants anything; `clientMessageId` has at most 128 characters;
 the optional header `X-ElizaOS-Client-Id` (`[A-Za-z0-9._-]{1,128}`) binds
 view interactions of this turn to one client; `task` goes to the tasks

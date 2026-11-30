@@ -141,7 +141,8 @@ pure def lawFailedExtractionReturnsNoCommit(commit: str, rootExact: bool, paths:
 
 ### The host profile chooses native modules and names their source roots
 
-`android/consumer-host.mjs` builds from an explicit identity, native module
+The legacy `android/consumer-host.mjs` generator (superseded for schema-2
+profiles by [Android host profile](./androidHost.md)) builds from an explicit identity, native module
 list, source sets, manifests, resources and distribution variants. Module
 names are unique and the app module name is reserved. Inputs must match
 their declared consumer, upstream or dependency root, including after

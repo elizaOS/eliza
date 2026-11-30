@@ -1,4 +1,4 @@
-// spec/cloud/identity/secondFactor.md, "Story: Set up and change my second factor"; spec/cloud/identity/secondFactor.md, "Story: Finish sign-in with my second factor"; spec/cloud/identity/secondFactor.md, "Story: Confirm it is me before a sensitive change"; spec/cloud/identity/sessions.md, "Story: Confirm it is me before a sensitive change"
+// spec/cloud/identity/secondFactor.md, "Story: Set up and change my second factor"; spec/cloud/identity/secondFactor.md, "Story: Finish sign-in with my second factor"; spec/cloud/identity/secondFactor.md, "Story: Confirm it is me before a sensitive change"; spec/cloud/identity/sessions.md, "Story: Record a fresh confirmation on my session"
 import {
   apply, challengeRefusal, decodeState, enrollmentOf, factorCodeAccepted, hasFactor, initial, isConfirmed, mayChangeFactors, noTotpStep, setupLive, totpStepAt, totpWindow,
   type NotAState, Rejected, type Event, type FactorMethod, type FactorStep, type SecondFactor

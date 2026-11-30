@@ -107,7 +107,12 @@ pure def publishVideo(s: VideoRun, sourceRef: str, job: VideoJob, formatName: st
 pure def canFailVideo(s: VideoRun): bool = s.phase == ProcessingVideo
 pure def failVideo(s: VideoRun): VideoRun = { ...s, phase: VideoJobFailed }
 pure def alwaysVideoHasOnlyReadyArtifact(s: VideoRun): bool =
-  (s.artifactRef != "") iff (s.phase == VideoArtifactReady)
+  ((s.artifactRef != "") iff (s.phase == VideoArtifactReady)) and
+    (s.phase != VideoIdle implies s.sourceRef != "" and s.formatName != "")
+pure def stepVideoTerminalRemains(before: VideoRun, after: VideoRun): bool =
+  (before.phase == VideoArtifactReady or before.phase == VideoJobFailed) implies after == before
 pure def sometimesTranscriptReady(s: VideoRun): bool = s.phase == VideoArtifactReady and s.job == BuildTranscript
+pure def sometimesVideoFailed(s: VideoRun): bool = s.phase == VideoJobFailed
 pure val eval_witness_sometimesTranscriptReady = (("beginVideo", "video", BuildTranscript, "text", true), ("publishVideo", "video", BuildTranscript, "text", "captions", true))
+pure val eval_witness_sometimesVideoFailed = (("beginVideo", "video", BuildTranscript, "text", true), "failVideo")
 ```

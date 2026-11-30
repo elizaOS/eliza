@@ -1652,7 +1652,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     ]))
   }), 60_000)
 
-  it.effect("Consent, mint and open one socket, hear connected before turns, speak, renew while each ended window settles at its use, and end on refused funding; a spent allowance refuses the mint (spec/cloud/services/speechRelay.md, \"Story: Start speech only from a consent I gave\"; spec/cloud/services/speechRelay.md, \"Story: Speak the relay protocol on one socket\"; spec/cloud/services/speechRelay.md, \"Story: Keep a live session funded and close it with receipts\"; spec/cloud/services/speechRelay.md, \"Each admitted window settles once, and a retiring session closes only after all its receipts\"; spec/cloud/services/speechSession.md, \"A window is admitted only when the day has room for it and both its holds are funded\")", () => scoped(effect {
+  it.effect("Consent, mint and open one socket, hear connected before turns, speak, renew while each ended window settles at its use, and end on refused funding; a spent allowance refuses the mint (spec/cloud/services/speechRelay.md, \"Story: Start speech only from a consent I gave\"; spec/cloud/services/speechRelay.md, \"Story: Speak the relay protocol on one socket\"; spec/cloud/services/speechRelay.md, \"Story: Keep a live session funded and close it with receipts\"; spec/cloud/services/speechRelay.md, \"Window funding, daily use and the admitted window commit together\"; spec/cloud/services/speechRelay.md, \"Each admitted window settles once, and a retiring session closes only after all its receipts\")", () => scoped(effect {
     const { speech, cloud } = try relayCloud()
     const caller = try signedCaller(cloud, "talker")
     const reservedPerWindow = reservedFor(60 * 100) + reservedFor(4096 * 30)
@@ -1834,7 +1834,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     })
   }), 60_000)
 
-  it.effect("A provider socket that closes while idle is opened again when it is next needed and Talk goes on, one that closes under an unfinished reply still ends as an outage, and a dropped link can leave this window's audio uncertain (spec/cloud/services/speechRelay.md, \"A provider link that closes while idle is opened again when it is next needed, and one that closes under an unfinished utterance is an outage\"; spec/cloud/services/speechSession.md, \"Each window settles each direction once, an earlier window while the next one serves and the live one while retiring, and a session closes only with every receipt\")", () => scoped(effect {
+  it.effect("A provider socket that closes while idle is opened again when it is next needed and Talk goes on, one that closes under an unfinished reply still ends as an outage, and a dropped link can leave this window's audio uncertain (spec/cloud/services/speechRelay.md, \"A provider link that closes while idle is opened again when it is next needed, and one that closes under an unfinished utterance is an outage\"; spec/cloud/services/speechRelay.md, \"Each admitted window settles once, and a retiring session closes only after all its receipts\")", () => scoped(effect {
     const { speech, cloud } = try relayCloud()
     const idleFor = effect (route: "stt" | "tts", code?: number) => {
       try TestClock.withLive(sleep(Duration.millis(400)))
@@ -5447,7 +5447,7 @@ it.live('A reviewed link decision stays within the current account and candidate
 }, 30_000)
 
 
-it.live('Use Grace Google consent on the web and tablet, send once, then disconnect (spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/identity/accounts.md, "A sign-in lands on the account holding its subject, else on the one holding its proven address, else on a new account, and never on an account that is not active"; spec/cloud/identity/federatedSignIn.md, "Story: Connect mail and calendar from the same Google sheet"; spec/cloud/identity/federatedSignIn.md, "A native connect stores tokens only for the signed-in account\'s own Google identity and only the selected scopes Google granted"; spec/cloud/identity/sessions.md, "A mail or calendar route admits a session or a device lease, and refuses the device key"; spec/cloud/index.md, "An approved connection grants the owner only the selected reads")', () => effect {
+it.live(`Use Grace Google consent on the web and tablet, send once, then disconnect (spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/identity/accounts.md, "A sign-in lands on the account holding its subject, else on the one holding its proven address, else on a new account, and never on an account that is not active"; spec/cloud/identity/federatedSignIn.md, "Story: Connect mail and calendar from the same Google sheet"; spec/cloud/identity/federatedSignIn.md, "A native connect stores tokens only for the signed-in account's own Google identity and only the selected scopes Google granted"; spec/cloud/identity/sessions.md, "A mail or calendar route admits a session or a device lease, and refuses the device key"; spec/cloud/index.md, "An approved connection grants the owner only the selected reads")`, () => effect {
   const got = try tryPromise(() => openGraceGoogleConnector())
   try check(() => assert.deepStrictEqual(got, {
     refusals: [403, 403, 401, 401, 404, 404],
@@ -5471,7 +5471,7 @@ it.live('Use Grace Google consent on the web and tablet, send once, then disconn
   }))
 }, 120_000)
 
-it.live('Read complete mail text, open the selected named attachment, watch for new mail and read the connected calendar from a signed-in tablet (spec/cloud/identity/sessions.md, "Story: Keep a tablet signed in to mail and calendar"; spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; "Story: Notice new mail while I sign in privately"; spec/cloud/identity/requestAuth.md, "A device key is limited to 120 requests a minute before it is looked up"; spec/cloud/index.md, "A device reminder follows the reviewed event occurrence")', () => effect {
+it.live('Read complete mail text, open the selected named attachment, watch for new mail and read the connected calendar from a signed-in tablet (spec/cloud/identity/sessions.md, "Story: Keep a tablet signed in to mail and calendar"; spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; "Story: Notice new mail while I sign in privately"; spec/cloud/identity/sessions.md, "A device key is limited to 120 requests a minute before it is looked up"; spec/cloud/index.md, "A device reminder follows the reviewed event occurrence")', () => effect {
   const got = try tryPromise(() => readSelectedAttachment())
   try check(() => assert.deepStrictEqual(
     {

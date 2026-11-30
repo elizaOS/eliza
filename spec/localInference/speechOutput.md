@@ -12,7 +12,11 @@ state with one another, modeled side by side in one machine:
 
 Priming the audio output before the first reply, and trimming each
 utterance's silent lead, belong to the device's voice path:
-[speech output](../os/voice/speechOutput.md). Device audio
+[speech output](../os/voice/speechOutput.md). The device's cloud-speech
+audio bridge belongs to [OS cloud speech](../os/voice/cloudSpeech.md), and
+server-side consent, session minting, funding and relay enforcement belong
+to [cloud speech relay](../cloud/services/speechRelay.md); `Bootstrap`
+here models only the client's three-step HTTP connection reuse. Device audio
 hardware, the actual timings and network latency are outside this model.
 
 ## Story: Speak a reply without cutting off what is playing

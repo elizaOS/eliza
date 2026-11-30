@@ -59,20 +59,18 @@ select one eligible fallback. An output-size failure, invalid response
 shape, provider terminal rejection, or failure after visible progress
 cannot be turned into success by concatenating responses from different
 attempts. A caller's abort ends the request, and terminal phases remain
-final. Outgoing tool definitions request wire strict mode only when the
-request contains tools and every tool in the batch satisfies strict wire
-schema rules.
+final.
 
 ```quint
 type OpenAiPhase = AwaitingOpenAi | CallingOpenAi | PartialOpenAi | CompleteOpenAi | FailedOpenAi | CancelledOpenAi
 type OpenAiAttempt = PrimaryOpenAi | FallbackOpenAi
 type OpenAiFailure = RetryableOpenAi | ProviderRefusedOpenAi | InvalidShapeOpenAi | OutputIncompleteOpenAi
-type OpenAiRun = { phase: OpenAiPhase, attempt: OpenAiAttempt, fallbackEligible: bool, requiresSchema: bool, confidentiality: bool }
-pure val initial: OpenAiRun = { phase: AwaitingOpenAi, attempt: PrimaryOpenAi, fallbackEligible: false, requiresSchema: false, confidentiality: false }
+type OpenAiRun = { phase: OpenAiPhase, attempt: OpenAiAttempt, fallbackEligible: bool, requiresSchema: bool }
+pure val initial: OpenAiRun = { phase: AwaitingOpenAi, attempt: PrimaryOpenAi, fallbackEligible: false, requiresSchema: false }
 pure def canBeginOpenAi(s: OpenAiRun, primary: OpenAiEndpoint, needsSchema: bool, needsConfidential: bool): bool =
   s.phase == AwaitingOpenAi and suitableOpenAiEndpoint(primary, needsSchema, needsConfidential)
 pure def beginOpenAi(s: OpenAiRun, primary: OpenAiEndpoint, fallback: OpenAiEndpoint, needsSchema: bool, needsConfidential: bool): OpenAiRun =
-  { ...s, phase: CallingOpenAi, fallbackEligible: fallback != primary and suitableOpenAiEndpoint(fallback, needsSchema, needsConfidential), requiresSchema: needsSchema, confidentiality: needsConfidential }
+  { ...s, phase: CallingOpenAi, fallbackEligible: fallback != primary and suitableOpenAiEndpoint(fallback, needsSchema, needsConfidential), requiresSchema: needsSchema }
 pure def canPublishOpenAiPiece(s: OpenAiRun, attempt: OpenAiAttempt): bool =
   (s.phase == CallingOpenAi or s.phase == PartialOpenAi) and s.attempt == attempt and not(s.requiresSchema)
 pure def publishOpenAiPiece(s: OpenAiRun, attempt: OpenAiAttempt): OpenAiRun =
@@ -89,16 +87,16 @@ pure def failOpenAi(s: OpenAiRun, attempt: OpenAiAttempt, failure: OpenAiFailure
   else { ...s, phase: FailedOpenAi }
 pure def canCancelOpenAi(s: OpenAiRun): bool = s.phase == CallingOpenAi or s.phase == PartialOpenAi
 pure def cancelOpenAi(s: OpenAiRun): OpenAiRun = { ...s, phase: CancelledOpenAi }
+pure def alwaysOpenAiRunValid(s: OpenAiRun): bool =
+  (s.phase == AwaitingOpenAi implies s.attempt == PrimaryOpenAi) and
+    (s.phase == PartialOpenAi implies not(s.requiresSchema)) and
+    (s.attempt == FallbackOpenAi implies s.fallbackEligible)
 pure def stepPartialOpenAiKeepsAttempt(before: OpenAiRun, after: OpenAiRun): bool =
   before.phase == PartialOpenAi implies after.attempt == before.attempt
 pure def stepOpenAiNeverUncancels(before: OpenAiRun, after: OpenAiRun): bool =
   before.phase == CancelledOpenAi implies before == after
 pure def stepOpenAiTerminalRemains(before: OpenAiRun, after: OpenAiRun): bool =
   (before.phase == CompleteOpenAi or before.phase == FailedOpenAi or before.phase == CancelledOpenAi) implies before == after
-pure def openAiBatchToolsStrict(toolCount: int, allToolsStrict: bool): bool =
-  toolCount > 0 and allToolsStrict
-pure def lawMixedToolsNeverEmitStrict(toolCount: int): bool =
-  not(openAiBatchToolsStrict(toolCount, false))
 pure val primaryValues = Set({ address: "primary", modelId: "text", acceptsOperation: true, acceptsSchema: true, confidential: true })
 pure val fallbackValues = Set({ address: "", modelId: "", acceptsOperation: false, acceptsSchema: false, confidential: false }, { address: "backup", modelId: "text", acceptsOperation: true, acceptsSchema: true, confidential: true })
 pure def sometimesOpenAiFallbackFinishes(s: OpenAiRun): bool = s.phase == CompleteOpenAi and s.attempt == FallbackOpenAi
@@ -169,16 +167,18 @@ pure def lawOpenAiTerminalClassesNeverRetry(status: int, transientMessage: bool)
 ### Tools are sent strict only when every tool in the request is strict
 
 OpenAI applies strict structured outputs per request, so a tool is sent with
-`strict: true` only when every tool in that request is strict and wire-strict
-(every object closed, every property required); otherwise no tool carries
-`strict`.
+`strict: true` only when the request contains tools and every tool in that
+request is strict and wire-strict (every object closed, every property
+required); otherwise no tool carries `strict`.
 
 ```quint
-pure def sendStrict(toolCount: int, strictCount: int): bool = toolCount > 0 and strictCount == toolCount
-pure def lawMixedBatchSendsNoStrict(toolCount: int, strictCount: int): bool =
-  strictCount < toolCount implies not(sendStrict(toolCount, strictCount))
+pure def openAiBatchToolsStrict(toolCount: int, allToolsStrict: bool): bool =
+  toolCount > 0 and allToolsStrict
+pure def lawMixedToolsNeverEmitStrict(toolCount: int): bool =
+  not(openAiBatchToolsStrict(toolCount, false))
+pure def lawEmptyBatchNeverEmitsStrict(allToolsStrict: bool): bool =
+  not(openAiBatchToolsStrict(0, allToolsStrict))
 pure val toolCountValues = Set(0, 1, 3)
-pure val strictCountValues = Set(0, 1, 3)
 ```
 
 ### Reported usage carries the cached prompt tokens the provider reports

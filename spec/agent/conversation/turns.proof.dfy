@@ -279,29 +279,60 @@ lemma HeldUnansweredRecord(s: Turns, room: int, key: string, t: int)
   reveal viewOf, holdOf, runningTurn;
 }
 
-lemma SendKeyedSettled(s: Turns, room: int, key: string, fingerprint: int, now: int, inferenceReady: bool)
+lemma SendSettledShape(s: Turns, room: int, key: string, fingerprint: int, now: int, inferenceReady: bool)
+  requires var view := viewOf(s, room, key, timeAt(s, now));
+    var adm := decide(inferenceReady, view, (key != ""), roomBusy(s, room), fingerprint, s.nextId);
+    adm.Settled? && view.HeldUnanswered?
+  ensures var after := send(s, room, key, fingerprint, now, inferenceReady).state;
+    after.turns == s.turns
+    && after.nextId == s.nextId + 1
+    && |after.records| == |s.records|
+    && forall i :: 0 <= i < |s.records| ==>
+      after.records[i] == (if s.records[i].room == room && s.records[i].key == key then s.records[i].(phase := KeyAnswered(s.nextId, timeAt(s, now), s.boot)) else s.records[i])
+{
+  hide *;
+  reveal send;
+}
+
+lemma SendKeyedSettledRecords(s: Turns, room: int, key: string, fingerprint: int, now: int, inferenceReady: bool)
   requires inv(s) && canSend(s, room, key, fingerprint, now, inferenceReady)
   requires var view := viewOf(s, room, key, timeAt(s, now));
     var adm := decide(inferenceReady, view, (key != ""), roomBusy(s, room), fingerprint, s.nextId);
     adm.Settled? && view.HeldUnanswered?
-  ensures alwaysKeyedTurnsHoldTheirRecord(send(s, room, key, fingerprint, now, inferenceReady).state)
+  ensures var after := send(s, room, key, fingerprint, now, inferenceReady).state;
+    ProofLib.DistinctBy(after.records, (q: KeyRecord) => (q.room, q.key))
+    && forall q :: q in after.records ==> q.key != "" && q.room >= 1 && q.userMessage >= 1 && q.userMessage < after.nextId && (runningTurn(q.phase) > 0 ==> q.userMessage == runningTurn(q.phase) && exists t :: t in after.turns && t.id == runningTurn(q.phase) && t.room == q.room && t.key == q.key)
 {
   hide *;
-  reveal inv, send, runningTurn, ProofLib.DistinctBy;
-  TurnsExtract(s);
+  reveal inv, runningTurn, ProofLib.DistinctBy;
   RecordsExtract(s);
-  RecordAtSpec(s, room, key);
-  HeldUnansweredRecord(s, room, key, timeAt(s, now));
+  SendSettledShape(s, room, key, fingerprint, now, inferenceReady);
   var after := send(s, room, key, fingerprint, now, inferenceReady).state;
-  var rec := recordAt(s, room, key);
-  assert rec in s.records && rec.room == room && rec.key == key && runningTurn(rec.phase) == 0;
-  assert ProofLib.DistinctBy(after.records, (q: KeyRecord) => (q.room, q.key));
   forall q | q in after.records
     ensures q.key != "" && q.room >= 1 && q.userMessage >= 1 && q.userMessage < after.nextId && (runningTurn(q.phase) > 0 ==> q.userMessage == runningTurn(q.phase) && exists t :: t in after.turns && t.id == runningTurn(q.phase) && t.room == q.room && t.key == q.key)
   {
     var i :| 0 <= i < |s.records| && after.records[i] == q;
     assert s.records[i] in s.records;
   }
+}
+
+lemma SendKeyedSettledTurns(s: Turns, room: int, key: string, fingerprint: int, now: int, inferenceReady: bool)
+  requires inv(s) && canSend(s, room, key, fingerprint, now, inferenceReady)
+  requires var view := viewOf(s, room, key, timeAt(s, now));
+    var adm := decide(inferenceReady, view, (key != ""), roomBusy(s, room), fingerprint, s.nextId);
+    adm.Settled? && view.HeldUnanswered?
+  ensures var after := send(s, room, key, fingerprint, now, inferenceReady).state;
+    forall t :: t in after.turns ==> t.key != "" ==> exists q :: q in after.records && q.room == t.room && q.key == t.key && runningTurn(q.phase) == t.id
+{
+  hide *;
+  reveal inv, runningTurn, ProofLib.DistinctBy;
+  TurnsExtract(s);
+  RecordsExtract(s);
+  RecordAtSpec(s, room, key);
+  HeldUnansweredRecord(s, room, key, timeAt(s, now));
+  SendSettledShape(s, room, key, fingerprint, now, inferenceReady);
+  var after := send(s, room, key, fingerprint, now, inferenceReady).state;
+  var rec := recordAt(s, room, key);
   forall t | t in after.turns && t.key != ""
     ensures exists q :: q in after.records && q.room == t.room && q.key == t.key && runningTurn(q.phase) == t.id
   {
@@ -310,11 +341,24 @@ lemma SendKeyedSettled(s: Turns, room: int, key: string, fingerprint: int, now: 
     var j :| 0 <= j < |s.records| && s.records[j] == rec;
     if orig.room == room && orig.key == key {
       assert i == j && orig == rec;
+      assert t.id >= 1;
       assert false;
     }
     assert after.records[i] in after.records && after.records[i] == orig;
   }
-  RecordsProveKeyed(after);
+}
+
+lemma SendKeyedSettled(s: Turns, room: int, key: string, fingerprint: int, now: int, inferenceReady: bool)
+  requires inv(s) && canSend(s, room, key, fingerprint, now, inferenceReady)
+  requires var view := viewOf(s, room, key, timeAt(s, now));
+    var adm := decide(inferenceReady, view, (key != ""), roomBusy(s, room), fingerprint, s.nextId);
+    adm.Settled? && view.HeldUnanswered?
+  ensures alwaysKeyedTurnsHoldTheirRecord(send(s, room, key, fingerprint, now, inferenceReady).state)
+{
+  hide *;
+  SendKeyedSettledRecords(s, room, key, fingerprint, now, inferenceReady);
+  SendKeyedSettledTurns(s, room, key, fingerprint, now, inferenceReady);
+  RecordsProveKeyed(send(s, room, key, fingerprint, now, inferenceReady).state);
 }
 
 lemma SendKeyed(s: Turns, room: int, key: string, fingerprint: int, now: int, inferenceReady: bool)
@@ -387,17 +431,25 @@ lemma send_ensures(s: Turns, room: int, key: string, fingerprint: int, now: int,
   }
 }
 
-lemma EndTurnFreshAndKeyed(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: int)
-  requires inv(s) && canEndTurn(s, turn, kind, now)
-  ensures alwaysOneTurnPerRoomWithFreshIds(endTurn(s, turn, kind, units, now).state)
-  ensures alwaysKeyedTurnsHoldTheirRecord(endTurn(s, turn, kind, units, now).state)
+lemma EndTurnShape(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: int)
+  ensures var after := endTurn(s, turn, kind, units, now).state;
+    after.turns == ProofLib.Filter((x: Turn) => (x.id != turn), s.turns)
+    && after.records == settleKey(s.records, turn, KeyAnswered(s.nextId, timeAt(s, now), s.boot))
+    && after.replies == s.replies + [Reply(s.nextId, turnAt(s, turn).room, turn, units, kind, Heard.NotReported)]
+    && after.nextId == s.nextId + 1
 {
   hide *;
-  reveal inv, canEndTurn, endTurn, settleKey, runningTurn, ProofLib.DistinctBy, ProofLib.Filter;
+  reveal endTurn, ProofLib.Filter;
+}
+
+lemma EndTurnFresh(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: int)
+  requires alwaysOneTurnPerRoomWithFreshIds(s)
+  ensures alwaysOneTurnPerRoomWithFreshIds(endTurn(s, turn, kind, units, now).state)
+{
+  hide *;
+  reveal ProofLib.DistinctBy;
   TurnsExtract(s);
-  RecordsExtract(s);
-  TurnAtSpec(s, turn);
-  var cur := turnAt(s, turn);
+  EndTurnShape(s, turn, kind, units, now);
   var after := endTurn(s, turn, kind, units, now).state;
   var neq := (x: Turn) => (x.id != turn);
   ProofLib.FilterKeepsDistinctBy(neq, s.turns, (t: Turn) => t.room);
@@ -407,29 +459,112 @@ lemma EndTurnFreshAndKeyed(s: Turns, turn: int, kind: ReplyKind, units: seq<int>
   }
   assert ProofLib.DistinctBy(after.replies, (r: Reply) => r.id);
   TurnsProveFresh(after);
-  assert ProofLib.DistinctBy(after.records, (q: KeyRecord) => (q.room, q.key));
+}
+
+lemma EndTurnKeyedTurns(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: int)
+  requires alwaysKeyedTurnsHoldTheirRecord(s)
+  ensures var after := endTurn(s, turn, kind, units, now).state;
+    forall t :: t in after.turns ==> t.key != "" ==> exists q :: q in after.records && q.room == t.room && q.key == t.key && runningTurn(q.phase) == t.id
+{
+  hide *;
+  reveal settleKey, runningTurn;
+  RecordsExtract(s);
+  EndTurnShape(s, turn, kind, units, now);
+  var after := endTurn(s, turn, kind, units, now).state;
+  var neq := (x: Turn) => (x.id != turn);
   forall t | t in after.turns && t.key != ""
     ensures exists q :: q in after.records && q.room == t.room && q.key == t.key && runningTurn(q.phase) == t.id
   {
+    ProofLib.FilterMember(neq, s.turns, t);
     var orig :| orig in s.records && orig.room == t.room && orig.key == t.key && runningTurn(orig.phase) == t.id;
     var i :| 0 <= i < |s.records| && s.records[i] == orig;
     assert after.records[i] in after.records && after.records[i] == orig;
   }
-  forall q | q in after.records && runningTurn(q.phase) > 0
-    ensures q.userMessage == runningTurn(q.phase) && exists t :: t in after.turns && t.id == runningTurn(q.phase) && t.room == q.room && t.key == q.key
+}
+
+lemma EndTurnKeyedRecords(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: int)
+  requires alwaysKeyedTurnsHoldTheirRecord(s)
+  ensures var after := endTurn(s, turn, kind, units, now).state;
+    forall q :: q in after.records ==> q.key != "" && q.room >= 1 && q.userMessage >= 1 && q.userMessage < after.nextId && (runningTurn(q.phase) > 0 ==> q.userMessage == runningTurn(q.phase) && exists t :: t in after.turns && t.id == runningTurn(q.phase) && t.room == q.room && t.key == q.key)
+{
+  hide *;
+  reveal settleKey, runningTurn;
+  RecordsExtract(s);
+  EndTurnShape(s, turn, kind, units, now);
+  var after := endTurn(s, turn, kind, units, now).state;
+  var neq := (x: Turn) => (x.id != turn);
+  forall q | q in after.records
+    ensures q.key != "" && q.room >= 1 && q.userMessage >= 1 && q.userMessage < after.nextId && (runningTurn(q.phase) > 0 ==> q.userMessage == runningTurn(q.phase) && exists t :: t in after.turns && t.id == runningTurn(q.phase) && t.room == q.room && t.key == q.key)
   {
     var i :| 0 <= i < |s.records| && after.records[i] == q;
     var orig := s.records[i];
-    assert runningTurn(orig.phase) != turn && q == orig;
-    var t :| t in s.turns && t.id == runningTurn(orig.phase) && t.room == orig.room && t.key == orig.key;
-    ProofLib.FilterMember(neq, s.turns, t);
+    assert orig in s.records;
+    if runningTurn(q.phase) > 0 {
+      assert runningTurn(orig.phase) != turn && q == orig;
+      var t :| t in s.turns && t.id == runningTurn(orig.phase) && t.room == orig.room && t.key == orig.key;
+      ProofLib.FilterMember(neq, s.turns, t);
+    }
   }
-  RecordsProveKeyed(after);
+}
+
+lemma EndTurnKeyed(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: int)
+  requires alwaysKeyedTurnsHoldTheirRecord(s)
+  ensures alwaysKeyedTurnsHoldTheirRecord(endTurn(s, turn, kind, units, now).state)
+{
+  hide *;
+  RecordsExtract(s);
+  EndTurnShape(s, turn, kind, units, now);
+  SettleKeyDistinct(s.records, turn, KeyAnswered(s.nextId, timeAt(s, now), s.boot));
+  EndTurnKeyedTurns(s, turn, kind, units, now);
+  EndTurnKeyedRecords(s, turn, kind, units, now);
+  RecordsProveKeyed(endTurn(s, turn, kind, units, now).state);
+}
+
+lemma RunningRecordMatchesTurn(s: Turns, turn: int, orig: KeyRecord)
+  requires inv(s) && turn >= 1 && turnAt(s, turn).id == turn
+  requires orig in s.records && runningTurn(orig.phase) == turn
+  ensures orig.room == turnAt(s, turn).room && orig.userMessage == turn
+{
+  hide *;
+  reveal inv, ProofLib.DistinctBy;
+  TurnsExtract(s);
+  RecordsExtract(s);
+  TurnAtSpec(s, turn);
+  var cur := turnAt(s, turn);
+  var t :| t in s.turns && t.id == turn && t.room == orig.room && t.key == orig.key;
+  var a :| 0 <= a < |s.turns| && s.turns[a] == t;
+  var b :| 0 <= b < |s.turns| && s.turns[b] == cur;
+  assert a == b && t == cur;
+}
+
+lemma EndTurnAnswered(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: int)
+  requires inv(s) && canEndTurn(s, turn, kind, now)
+  ensures alwaysAnsweredKeysNameTheirReply(endTurn(s, turn, kind, units, now).state)
+{
+  hide *;
+  reveal inv, canEndTurn, settleKey, runningTurn, answeredReply, alwaysAnsweredKeysNameTheirReply;
+  EndTurnShape(s, turn, kind, units, now);
+  var cur := turnAt(s, turn);
+  var after := endTurn(s, turn, kind, units, now).state;
+  forall q | q in after.records && answeredReply(q.phase) > 0
+    ensures exists r :: r in after.replies && r.id == answeredReply(q.phase) && r.room == q.room && r.userMessage == q.userMessage
+  {
+    var i :| 0 <= i < |s.records| && after.records[i] == q;
+    var orig := s.records[i];
+    assert orig in s.records;
+    if runningTurn(orig.phase) == turn {
+      RunningRecordMatchesTurn(s, turn, orig);
+      var newReply := after.replies[|s.replies|];
+      assert newReply in after.replies && newReply.id == s.nextId && newReply.room == cur.room && newReply.userMessage == turn;
+    } else {
+      var r :| r in s.replies && r.id == answeredReply(orig.phase) && r.room == orig.room && r.userMessage == orig.userMessage;
+      assert r in after.replies;
+    }
+  }
 }
 
 lemma EndTurnRest(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: int)
   requires inv(s) && canEndTurn(s, turn, kind, now)
-  ensures alwaysAnsweredKeysNameTheirReply(endTurn(s, turn, kind, units, now).state)
   ensures alwaysHeardBoundaryInsideTheReply(endTurn(s, turn, kind, units, now).state)
   ensures stepRefusalsAndRepeatsStoreNothing(s, "endTurn", endTurn(s, turn, kind, units, now).state, endTurn(s, turn, kind, units, now).out)
   ensures stepARecordedKeyNeverRunsAgain(s, endTurn(s, turn, kind, units, now).state)
@@ -437,12 +572,11 @@ lemma EndTurnRest(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: in
   ensures stepStoredRepliesStayWhole(s, endTurn(s, turn, kind, units, now).state)
 {
   hide *;
-  reveal inv, canEndTurn, endTurn, settleKey, stopAnswerOnEnd, stopPending, stopWindowOpen, timeAt, roomBusy, runningTurn, answeredReply, boundaryOf, heardBoundary,
-    alwaysAnsweredKeysNameTheirReply, alwaysHeardBoundaryInsideTheReply,
+  reveal inv, canEndTurn, endTurn, settleKey, stopAnswerOnEnd, stopPending, stopWindowOpen, timeAt, roomBusy, runningTurn, boundaryOf, heardBoundary,
+    alwaysHeardBoundaryInsideTheReply,
     stepRefusalsAndRepeatsStoreNothing, stepARecordedKeyNeverRunsAgain, stepStopAnswersAreTrue, stepStoredRepliesStayWhole,
     ProofLib.DistinctBy, ProofLib.Filter;
   TurnsExtract(s);
-  RecordsExtract(s);
   TurnAtSpec(s, turn);
   var cur := turnAt(s, turn);
   var after := endTurn(s, turn, kind, units, now).state;
@@ -452,20 +586,6 @@ lemma EndTurnRest(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now: in
     var i :| 0 <= i < |s.turns| && s.turns[i] == t;
     var j :| 0 <= j < |s.turns| && s.turns[j] == cur;
     assert i != j;
-  }
-  forall q | q in after.records && answeredReply(q.phase) > 0
-    ensures exists r :: r in after.replies && r.id == answeredReply(q.phase) && r.room == q.room && r.userMessage == q.userMessage
-  {
-    var i :| 0 <= i < |s.records| && after.records[i] == q;
-    var orig := s.records[i];
-    if runningTurn(orig.phase) == turn {
-      var t :| t in s.turns && t.id == turn && t.room == orig.room && t.key == orig.key;
-      var a :| 0 <= a < |s.turns| && s.turns[a] == t;
-      var b :| 0 <= b < |s.turns| && s.turns[b] == cur;
-      assert a == b && t == cur;
-      var newReply := after.replies[|s.replies|];
-      assert newReply in after.replies && newReply.id == s.nextId && newReply.room == cur.room && newReply.userMessage == turn;
-    }
   }
 }
 
@@ -481,21 +601,33 @@ lemma endTurn_ensures(s: Turns, turn: int, kind: ReplyKind, units: seq<int>, now
 {
   hide *;
   if inv(s) && canEndTurn(s, turn, kind, now) {
-    EndTurnFreshAndKeyed(s, turn, kind, units, now);
+    assert alwaysOneTurnPerRoomWithFreshIds(s) && alwaysKeyedTurnsHoldTheirRecord(s) by { reveal inv; }
+    EndTurnFresh(s, turn, kind, units, now);
+    EndTurnKeyed(s, turn, kind, units, now);
+    EndTurnAnswered(s, turn, kind, units, now);
     EndTurnRest(s, turn, kind, units, now);
   }
 }
 
-lemma EndWithoutReplyFreshAndKeyed(s: Turns, turn: int, now: int)
-  requires inv(s) && canEndWithoutReply(s, turn)
-  ensures alwaysOneTurnPerRoomWithFreshIds(endWithoutReply(s, turn, now).state)
-  ensures alwaysKeyedTurnsHoldTheirRecord(endWithoutReply(s, turn, now).state)
+lemma EndWithoutReplyShape(s: Turns, turn: int, now: int)
+  ensures var after := endWithoutReply(s, turn, now).state;
+    after.turns == ProofLib.Filter((x: Turn) => (x.id != turn), s.turns)
+    && after.records == settleKey(s.records, turn, KeyPhase.KeyUnanswered)
+    && after.replies == s.replies
+    && after.nextId == s.nextId
 {
   hide *;
-  reveal inv, canEndWithoutReply, endWithoutReply, settleKey, runningTurn, ProofLib.DistinctBy, ProofLib.Filter;
+  reveal endWithoutReply, ProofLib.Filter;
+}
+
+lemma EndWithoutReplyFresh(s: Turns, turn: int, now: int)
+  requires alwaysOneTurnPerRoomWithFreshIds(s)
+  ensures alwaysOneTurnPerRoomWithFreshIds(endWithoutReply(s, turn, now).state)
+{
+  hide *;
+  reveal ProofLib.DistinctBy;
   TurnsExtract(s);
-  RecordsExtract(s);
-  TurnAtSpec(s, turn);
+  EndWithoutReplyShape(s, turn, now);
   var after := endWithoutReply(s, turn, now).state;
   var neq := (x: Turn) => (x.id != turn);
   ProofLib.FilterKeepsDistinctBy(neq, s.turns, (t: Turn) => t.room);
@@ -504,24 +636,84 @@ lemma EndWithoutReplyFreshAndKeyed(s: Turns, turn: int, now: int)
     ProofLib.FilterMember(neq, s.turns, t);
   }
   TurnsProveFresh(after);
-  assert ProofLib.DistinctBy(after.records, (q: KeyRecord) => (q.room, q.key));
+}
+
+lemma SettleKeyDistinct(records: seq<KeyRecord>, turn: int, p: KeyPhase)
+  requires ProofLib.DistinctBy(records, (q: KeyRecord) => (q.room, q.key))
+  ensures ProofLib.DistinctBy(settleKey(records, turn, p), (q: KeyRecord) => (q.room, q.key))
+{
+  hide *;
+  reveal settleKey, ProofLib.DistinctBy;
+}
+
+lemma EndWithoutReplyKeyedTurns(s: Turns, turn: int, now: int)
+  requires alwaysKeyedTurnsHoldTheirRecord(s)
+  ensures var after := endWithoutReply(s, turn, now).state;
+    forall t :: t in after.turns ==> t.key != "" ==> exists q :: q in after.records && q.room == t.room && q.key == t.key && runningTurn(q.phase) == t.id
+{
+  hide *;
+  reveal settleKey, runningTurn;
+  RecordsExtract(s);
+  EndWithoutReplyShape(s, turn, now);
+  var after := endWithoutReply(s, turn, now).state;
+  var neq := (x: Turn) => (x.id != turn);
   forall t | t in after.turns && t.key != ""
     ensures exists q :: q in after.records && q.room == t.room && q.key == t.key && runningTurn(q.phase) == t.id
   {
+    ProofLib.FilterMember(neq, s.turns, t);
     var orig :| orig in s.records && orig.room == t.room && orig.key == t.key && runningTurn(orig.phase) == t.id;
     var i :| 0 <= i < |s.records| && s.records[i] == orig;
     assert after.records[i] in after.records && after.records[i] == orig;
   }
-  forall q | q in after.records && runningTurn(q.phase) > 0
-    ensures q.userMessage == runningTurn(q.phase) && exists t :: t in after.turns && t.id == runningTurn(q.phase) && t.room == q.room && t.key == q.key
+}
+
+lemma EndWithoutReplyKeyedRecords(s: Turns, turn: int, now: int)
+  requires alwaysKeyedTurnsHoldTheirRecord(s)
+  ensures var after := endWithoutReply(s, turn, now).state;
+    forall q :: q in after.records ==> q.key != "" && q.room >= 1 && q.userMessage >= 1 && q.userMessage < after.nextId && (runningTurn(q.phase) > 0 ==> q.userMessage == runningTurn(q.phase) && exists t :: t in after.turns && t.id == runningTurn(q.phase) && t.room == q.room && t.key == q.key)
+{
+  hide *;
+  reveal settleKey, runningTurn;
+  RecordsExtract(s);
+  EndWithoutReplyShape(s, turn, now);
+  var after := endWithoutReply(s, turn, now).state;
+  var neq := (x: Turn) => (x.id != turn);
+  forall q | q in after.records
+    ensures q.key != "" && q.room >= 1 && q.userMessage >= 1 && q.userMessage < after.nextId && (runningTurn(q.phase) > 0 ==> q.userMessage == runningTurn(q.phase) && exists t :: t in after.turns && t.id == runningTurn(q.phase) && t.room == q.room && t.key == q.key)
   {
     var i :| 0 <= i < |s.records| && after.records[i] == q;
     var orig := s.records[i];
-    assert runningTurn(orig.phase) != turn && q == orig;
-    var t :| t in s.turns && t.id == runningTurn(orig.phase) && t.room == orig.room && t.key == orig.key;
-    ProofLib.FilterMember(neq, s.turns, t);
+    assert orig in s.records;
+    if runningTurn(q.phase) > 0 {
+      assert runningTurn(orig.phase) != turn && q == orig;
+      var t :| t in s.turns && t.id == runningTurn(orig.phase) && t.room == orig.room && t.key == orig.key;
+      ProofLib.FilterMember(neq, s.turns, t);
+    }
   }
-  RecordsProveKeyed(after);
+}
+
+lemma EndWithoutReplyKeyed(s: Turns, turn: int, now: int)
+  requires alwaysKeyedTurnsHoldTheirRecord(s)
+  ensures alwaysKeyedTurnsHoldTheirRecord(endWithoutReply(s, turn, now).state)
+{
+  hide *;
+  RecordsExtract(s);
+  EndWithoutReplyShape(s, turn, now);
+  SettleKeyDistinct(s.records, turn, KeyPhase.KeyUnanswered);
+  EndWithoutReplyKeyedTurns(s, turn, now);
+  EndWithoutReplyKeyedRecords(s, turn, now);
+  RecordsProveKeyed(endWithoutReply(s, turn, now).state);
+}
+
+lemma EndWithoutReplyFreshAndKeyed(s: Turns, turn: int, now: int)
+  requires inv(s) && canEndWithoutReply(s, turn)
+  ensures alwaysOneTurnPerRoomWithFreshIds(endWithoutReply(s, turn, now).state)
+  ensures alwaysKeyedTurnsHoldTheirRecord(endWithoutReply(s, turn, now).state)
+{
+  hide *;
+  reveal inv;
+  EndWithoutReplyFresh(s, turn, now);
+  EndWithoutReplyKeyed(s, turn, now);
 }
 
 lemma EndWithoutReplyRest(s: Turns, turn: int, now: int)
@@ -597,28 +789,44 @@ lemma restart_ensures(s: Turns)
   }
 }
 
-lemma RequestStopFreshAndKeyed(s: Turns, room: int, now: int)
-  requires inv(s) && canRequestStop(s, room, now)
+lemma RequestStopFresh(s: Turns, room: int, now: int)
+  requires alwaysOneTurnPerRoomWithFreshIds(s)
   ensures alwaysOneTurnPerRoomWithFreshIds(requestStop(s, room, now).state)
-  ensures alwaysKeyedTurnsHoldTheirRecord(requestStop(s, room, now).state)
 {
   hide *;
-  reveal inv, canRequestStop, requestStop, stopPending, runningTurn, ProofLib.DistinctBy;
+  reveal requestStop, ProofLib.DistinctBy;
   TurnsExtract(s);
-  RecordsExtract(s);
-  TurnInRoomSpec(s, room);
   var cur := turnInRoom(s, room);
   var after := requestStop(s, room, now).state;
   if cur.id != 0 && !stopPending(cur.phase) {
     assert ProofLib.DistinctBy(after.turns, (t: Turn) => t.room);
     assert ProofLib.DistinctBy(after.turns, (t: Turn) => t.id);
     TurnsProveFresh(after);
+  }
+}
+
+lemma RequestStopKeyed(s: Turns, room: int, now: int)
+  requires alwaysKeyedTurnsHoldTheirRecord(s)
+  ensures alwaysKeyedTurnsHoldTheirRecord(requestStop(s, room, now).state)
+{
+  hide *;
+  reveal requestStop;
+  RecordsExtract(s);
+  var cur := turnInRoom(s, room);
+  var after := requestStop(s, room, now).state;
+  if cur.id != 0 && !stopPending(cur.phase) {
     forall q | q in after.records && runningTurn(q.phase) > 0
       ensures exists t :: t in after.turns && t.id == runningTurn(q.phase) && t.room == q.room && t.key == q.key
     {
       var orig :| orig in s.turns && orig.id == runningTurn(q.phase) && orig.room == q.room && orig.key == q.key;
       var i :| 0 <= i < |s.turns| && s.turns[i] == orig;
       assert after.turns[i] in after.turns;
+    }
+    forall t | t in after.turns && t.key != ""
+      ensures exists q :: q in after.records && q.room == t.room && q.key == t.key && runningTurn(q.phase) == t.id
+    {
+      var i :| 0 <= i < |s.turns| && after.turns[i] == t;
+      assert s.turns[i] in s.turns;
     }
     RecordsProveKeyed(after);
   }
@@ -652,9 +860,68 @@ lemma requestStop_ensures(s: Turns, room: int, now: int)
 {
   hide *;
   if inv(s) && canRequestStop(s, room, now) {
-    RequestStopFreshAndKeyed(s, room, now);
+    assert alwaysOneTurnPerRoomWithFreshIds(s) && alwaysKeyedTurnsHoldTheirRecord(s) by { reveal inv; }
+    RequestStopFresh(s, room, now);
+    RequestStopKeyed(s, room, now);
     RequestStopRest(s, room, now);
   }
+}
+
+lemma StopDeadlineFresh(s: Turns, room: int, now: int)
+  requires alwaysOneTurnPerRoomWithFreshIds(s)
+  ensures alwaysOneTurnPerRoomWithFreshIds(stopDeadline(s, room, now).state)
+{
+  hide *;
+  reveal stopDeadline, ProofLib.DistinctBy;
+  TurnsExtract(s);
+  var after := stopDeadline(s, room, now).state;
+  assert ProofLib.DistinctBy(after.turns, (t: Turn) => t.room);
+  assert ProofLib.DistinctBy(after.turns, (t: Turn) => t.id);
+  TurnsProveFresh(after);
+}
+
+lemma StopDeadlineKeyed(s: Turns, room: int, now: int)
+  requires alwaysKeyedTurnsHoldTheirRecord(s)
+  ensures alwaysKeyedTurnsHoldTheirRecord(stopDeadline(s, room, now).state)
+{
+  hide *;
+  reveal stopDeadline;
+  RecordsExtract(s);
+  var after := stopDeadline(s, room, now).state;
+  forall q | q in after.records && runningTurn(q.phase) > 0
+    ensures exists t :: t in after.turns && t.id == runningTurn(q.phase) && t.room == q.room && t.key == q.key
+  {
+    var orig :| orig in s.turns && orig.id == runningTurn(q.phase) && orig.room == q.room && orig.key == q.key;
+    var i :| 0 <= i < |s.turns| && s.turns[i] == orig;
+    assert after.turns[i] in after.turns;
+  }
+  forall t | t in after.turns && t.key != ""
+    ensures exists q :: q in after.records && q.room == t.room && q.key == t.key && runningTurn(q.phase) == t.id
+  {
+    var i :| 0 <= i < |s.turns| && after.turns[i] == t;
+    assert s.turns[i] in s.turns;
+  }
+  RecordsProveKeyed(after);
+}
+
+lemma StopDeadlineRest(s: Turns, room: int, now: int)
+  requires inv(s) && canStopDeadline(s, room, now)
+  ensures alwaysAnsweredKeysNameTheirReply(stopDeadline(s, room, now).state)
+  ensures alwaysHeardBoundaryInsideTheReply(stopDeadline(s, room, now).state)
+  ensures stepRefusalsAndRepeatsStoreNothing(s, "stopDeadline", stopDeadline(s, room, now).state, stopDeadline(s, room, now).out)
+  ensures stepARecordedKeyNeverRunsAgain(s, stopDeadline(s, room, now).state)
+  ensures stepStopAnswersAreTrue(s, "stopDeadline", stopDeadline(s, room, now).state, stopDeadline(s, room, now).out)
+  ensures stepStoredRepliesStayWhole(s, stopDeadline(s, room, now).state)
+{
+  hide *;
+  reveal inv, canStopDeadline, stopDeadline, stopPending, noTurn,
+    alwaysAnsweredKeysNameTheirReply, alwaysHeardBoundaryInsideTheReply,
+    stepRefusalsAndRepeatsStoreNothing, stepARecordedKeyNeverRunsAgain, stepStopAnswersAreTrue, stepStoredRepliesStayWhole;
+  var p := (t: Turn) => (t.room == room);
+  TurnInRoomFilter(s, room, p);
+  var f := ProofLib.Filter(p, s.turns);
+  assert |f| > 0;
+  ProofLib.FilterMember(p, s.turns, f[0]);
 }
 
 lemma stopDeadline_ensures(s: Turns, room: int, now: int)
@@ -668,30 +935,11 @@ lemma stopDeadline_ensures(s: Turns, room: int, now: int)
   ensures (inv(s) ==> canStopDeadline(s, room, now) ==> stepStoredRepliesStayWhole(s, stopDeadline(s, room, now).state))
 {
   hide *;
-  reveal inv, canStopDeadline, stopDeadline, stopPending, stopWindowOpen, timeAt, roomBusy, runningTurn, answeredReply, noTurn,
-    alwaysAnsweredKeysNameTheirReply, alwaysHeardBoundaryInsideTheReply,
-    stepRefusalsAndRepeatsStoreNothing, stepARecordedKeyNeverRunsAgain, stepStopAnswersAreTrue, stepStoredRepliesStayWhole,
-    ProofLib.DistinctBy;
   if inv(s) && canStopDeadline(s, room, now) {
-    TurnsExtract(s);
-    RecordsExtract(s);
-    var p := (t: Turn) => (t.room == room);
-    TurnInRoomFilter(s, room, p);
-    var f := ProofLib.Filter(p, s.turns);
-    assert |f| > 0;
-    ProofLib.FilterMember(p, s.turns, f[0]);
-    var after := stopDeadline(s, room, now).state;
-    assert ProofLib.DistinctBy(after.turns, (t: Turn) => t.room);
-    assert ProofLib.DistinctBy(after.turns, (t: Turn) => t.id);
-    TurnsProveFresh(after);
-    forall q | q in after.records && runningTurn(q.phase) > 0
-      ensures exists t :: t in after.turns && t.id == runningTurn(q.phase) && t.room == q.room && t.key == q.key
-    {
-      var orig :| orig in s.turns && orig.id == runningTurn(q.phase) && orig.room == q.room && orig.key == q.key;
-      var i :| 0 <= i < |s.turns| && s.turns[i] == orig;
-      assert after.turns[i] in after.turns;
-    }
-    RecordsProveKeyed(after);
+    assert alwaysOneTurnPerRoomWithFreshIds(s) && alwaysKeyedTurnsHoldTheirRecord(s) by { reveal inv; }
+    StopDeadlineFresh(s, room, now);
+    StopDeadlineKeyed(s, room, now);
+    StopDeadlineRest(s, room, now);
   }
 }
 

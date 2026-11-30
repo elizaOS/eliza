@@ -1,12 +1,9 @@
 # Document scan review, drafts and export
 
-A consumer imports `createScanDocument`, image admission and scan limits
-from Eliza's `plugins/plugin-native-camera/src/scan-document.ts`. Its
-[camera](../../os/index.md) adapter also imports `createScanCapture` from that
-file. The consumer binds `plugins/plugin-files/src/documents/scan-draft.ts`
-to a consumer-named device database. The editor runs on the native and
-browser surfaces. The native surface enables autosave and native save
-pickers.
+The document scanner supplies `createScanDocument`, `createScanCapture`,
+image admission and scan limits, and binds scan drafts to a consumer-named
+device database. The editor runs on the native and browser surfaces. The
+native surface enables autosave and native save pickers.
 
 ## Story: Assemble a document and retain a reviewable draft
 

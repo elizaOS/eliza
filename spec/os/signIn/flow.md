@@ -108,7 +108,6 @@ type Verdict = CodeOnItsWay | FactorAsked | SignedInAs({ credentialId: str, goog
 type SignInEffect = Settled({ request: int, attempt: int, verdict: Verdict }) | ConnectGoogle | AbandonExchange({ abandoned: int })
   | HandSession({ account: C::Account, accessExpiresAt: T::Millis })
 type SignInStep = { state: SignIn, out: List[SignInEffect] }
-pure def unchanged(s: SignIn): SignInStep = { state: s, out: List() }
 pure def rest(phase: SignInPhase, verdict: Verdict, s: SignIn): SignInStep =
   { state: { ...s, phase: phase, open: 0 }, out: List(Settled({ request: s.open, attempt: s.attempt, verdict: verdict })) }
 pure def isSettled(e: SignInEffect): bool = match e { | Settled(x) => true | _ => false }
@@ -181,17 +180,17 @@ pure def sendAnswered(fallback: int, reply: CloudReply, s: SignIn): SignInStep =
   | Delivered => rest(CodeSent, CodeOnItsWay, s)
   | Refused(r) => sendFailed(fallback, failureOf(false, r.code, r.reason), s)
   | Unanswered => sendFailed(fallback, Unavailable, s)
-  | _ => unchanged(s) }
+  | _ => { state: s, out: List() } }
 pure def checkAnswered(stage: Stage, reply: CloudReply, s: SignIn): SignInStep = match reply {
   | Authenticated(a) => authenticated(stage, a.userId, a.credentialAttempt, a.accessExpiresAt, a.google, s)
   | FactorRequired => rest(SecondFactor, FactorAsked, s)
   | Refused(r) => checkRefused(stage, failureOf(stage != GoogleStage, r.code, r.reason), s)
   | Unanswered => checkRefused(stage, Unavailable, s)
-  | Delivered => unchanged(s) }
+  | Delivered => { state: s, out: List() } }
 pure def canCloudAnswered(s: SignIn, attempt: int, reply: CloudReply): bool = attempt >= 1 and attempt == s.attempt and replyFits(s.phase, reply)
 pure def cloudAnswered(s: SignIn, attempt: int, reply: CloudReply): SignInStep = {
   val phase = s.phase
-  match phase { | Sending(x) => sendAnswered(x.fallback, reply, s) | Verifying(v) => checkAnswered(v.stage, reply, s) | _ => unchanged(s) } }
+  match phase { | Sending(x) => sendAnswered(x.fallback, reply, s) | Verifying(v) => checkAnswered(v.stage, reply, s) | _ => { state: s, out: List() } } }
 pure val replyValues = Set(Delivered, FactorRequired, Unanswered,
   Authenticated({ userId: "u1", credentialAttempt: 1, accessExpiresAt: 900000, google: GoogleConnected }),
   Authenticated({ userId: "u2", credentialAttempt: 2, accessExpiresAt: 900000, google: GoogleRefused }),
@@ -358,7 +357,7 @@ pure def ownsCancel(s: SignIn, attempt: int): bool = cancellable(s.phase) and (a
 pure def abandonedOf(phase: SignInPhase): int = match phase { | Exchanging(e) => e.credentialAttempt | _ => 0 }
 pure def canCancel(s: SignIn, attempt: int): bool = attempt >= 1 and attempt <= s.lastAttempt
 pure def cancel(s: SignIn, attempt: int): SignInStep =
-  if (not(ownsCancel(s, attempt))) unchanged(s)
+  if (not(ownsCancel(s, attempt))) { state: s, out: List() }
   else { state: { ...endedState(Cancelled, s), phase: Idle, attempt: 0 },
     out: (if (s.open != 0) List(Settled({ request: s.open, attempt: s.attempt, verdict: Ended({ problem: Cancelled }) })) else List())
       .concat(if (abandonedOf(s.phase) >= 1) List(AbandonExchange({ abandoned: abandonedOf(s.phase) })) else List()) }

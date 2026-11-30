@@ -1,0 +1,18 @@
+{
+  "origin": "journey \"Story: Approve a device request once and learn exactly what happened\" / \"Only a confirmed review settles an uncertain request\"",
+  "seed": 1,
+  "trace": [
+    [
+      "device",
+      {
+        "type": "elapse",
+        "elapsed": 0,
+        "by": {
+          "agentId": "agent1",
+          "actorId": "owner2",
+          "connector": "agent1"
+        }
+      }
+    ]
+  ]
+}

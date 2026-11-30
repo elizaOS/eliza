@@ -823,6 +823,49 @@ lemma KeyReportReceiptShape(answer: CloudAnswer, version: int)
   }
 }
 
+lemma CredentialChangedStateInvariants(s: CloudSpeech, version: int)
+  requires inv(s) && canCredentialChanged(s, version)
+  ensures alwaysConsentIsAskedAtMostTwiceWithinItsDeadline(credentialChanged(s, version).state)
+  ensures alwaysOpenWorkUsesTheCurrentKey(credentialChanged(s, version).state)
+  ensures alwaysOnlyALiveSessionCaptures(credentialChanged(s, version).state)
+  ensures alwaysAReplyNeverPlaysAheadOfItsAudio(credentialChanged(s, version).state)
+  ensures alwaysAnEndingSaysWhetherAudioStarted(credentialChanged(s, version).state)
+  ensures alwaysADeviceEndIsAFailure(credentialChanged(s, version).state)
+  ensures stepTheSessionOpensInOrder(s, credentialChanged(s, version).state)
+{
+  hide *;
+  reveal inv, canCredentialChanged, keyGone, isOpen;
+  var actual := credentialChanged(s, version);
+  var prior := s.batches;
+  var changed := seq(|prior|, i requires 0 <= i < |prior| => keyGone(prior[i]));
+  var ending := if s.audioStarted then FailedAfterAudio(core__capabilityRouting_Failure.AccountIneligible) else FailedBeforeAudio(core__capabilityRouting_Failure.AccountIneligible);
+  var closed := closeWith(ending, s, [], cloud__shared__types_WaitTime.NoWait);
+  assert actual.state == (if isOpen(s.phase) then closed.state else s).(credential := version, batches := changed) by {
+    reveal credentialChanged, failWith, closeWith;
+  }
+  assert alwaysConsentIsAskedAtMostTwiceWithinItsDeadline(actual.state) by {
+    reveal closeWith, asksOf, waitedOf, alwaysConsentIsAskedAtMostTwiceWithinItsDeadline;
+  }
+  assert alwaysOpenWorkUsesTheCurrentKey(actual.state) by {
+    reveal closeWith, alwaysOpenWorkUsesTheCurrentKey;
+  }
+  assert alwaysOnlyALiveSessionCaptures(actual.state) by {
+    reveal closeWith, turnOwner, alwaysOnlyALiveSessionCaptures;
+  }
+  assert alwaysAReplyNeverPlaysAheadOfItsAudio(actual.state) by {
+    reveal closeWith, alwaysAReplyNeverPlaysAheadOfItsAudio;
+  }
+  assert alwaysAnEndingSaysWhetherAudioStarted(actual.state) by {
+    reveal closeWith, endingOf, hasEnded, failedAfterAudio, failedBeforeAudio, alwaysAnEndingSaysWhetherAudioStarted;
+  }
+  assert alwaysADeviceEndIsAFailure(actual.state) by {
+    reveal closeWith, endingOf, failureOfEnding, alwaysADeviceEndIsAFailure;
+  }
+  assert stepTheSessionOpensInOrder(s, actual.state) by {
+    reveal closeWith, stepTheSessionOpensInOrder, openingRank;
+  }
+}
+
 lemma credentialChanged_ensures(s: CloudSpeech, version: int)
   ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysConsentIsAskedAtMostTwiceWithinItsDeadline(credentialChanged(s, version).state))
   ensures (inv(s) ==> canCredentialChanged(s, version) ==> alwaysOpenWorkUsesTheCurrentKey(credentialChanged(s, version).state))
@@ -841,6 +884,7 @@ lemma credentialChanged_ensures(s: CloudSpeech, version: int)
   hide *;
   reveal inv, canCredentialChanged, keyGone, isOpen, ProofLib.Filter;
   if inv(s) && canCredentialChanged(s, version) {
+    CredentialChangedStateInvariants(s, version);
     var actual := credentialChanged(s, version);
     var prior := s.batches;
     var changed := seq(|prior|, i requires 0 <= i < |prior| => keyGone(prior[i]));
@@ -879,27 +923,6 @@ lemma credentialChanged_ensures(s: CloudSpeech, version: int)
     assert forall i :: 0 <= i < |receipts| ==> settledId(receipts[i]) == waiting[i].requestId by { reveal settledId; }
     assert forall n :: n in suffix ==> settledId(n) == 0 && heardCapture(n) == -1;
     KeyChangeSettlesWaitingBatches(s, actual.state, waiting, receipts, suffix);
-    assert alwaysConsentIsAskedAtMostTwiceWithinItsDeadline(actual.state) by {
-      reveal closeWith, asksOf, waitedOf, alwaysConsentIsAskedAtMostTwiceWithinItsDeadline;
-    }
-    assert alwaysOpenWorkUsesTheCurrentKey(actual.state) by {
-      reveal closeWith, alwaysOpenWorkUsesTheCurrentKey;
-    }
-    assert alwaysOnlyALiveSessionCaptures(actual.state) by {
-      reveal closeWith, turnOwner, alwaysOnlyALiveSessionCaptures;
-    }
-    assert alwaysAReplyNeverPlaysAheadOfItsAudio(actual.state) by {
-      reveal closeWith, alwaysAReplyNeverPlaysAheadOfItsAudio;
-    }
-    assert alwaysAnEndingSaysWhetherAudioStarted(actual.state) by {
-      reveal closeWith, endingOf, hasEnded, failedAfterAudio, failedBeforeAudio, alwaysAnEndingSaysWhetherAudioStarted;
-    }
-    assert alwaysADeviceEndIsAFailure(actual.state) by {
-      reveal closeWith, endingOf, failureOfEnding, alwaysADeviceEndIsAFailure;
-    }
-    assert stepTheSessionOpensInOrder(s, actual.state) by {
-      reveal closeWith, stepTheSessionOpensInOrder, openingRank;
-    }
     assert stepOnlyTheCaptureATurnBeganInPublishesIt(s, "credentialChanged", actual.state, actual.out) by {
       reveal stepOnlyTheCaptureATurnBeganInPublishesIt, heardCapture;
     }

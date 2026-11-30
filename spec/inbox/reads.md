@@ -25,6 +25,7 @@ credential, folder, search and load attempt can adopt the page. A
 missing connection or an empty folder cannot start a read.
 
 ```quint
+import grants as G from "./grants"
 type MailboxQuery = { connection: int, folder: str, query: str }
 type MailboxFeed = { key: MailboxQuery, load: int, messages: List[str], seen: List[str], history: str, cursor: str, shifted: bool }
 type MailboxPage = { messages: List[str], providerHistory: str, nextCursor: str }
@@ -95,10 +96,12 @@ type MailReadKey = { session: str, credential: str, account: str, keyPart: str }
 type GrantRead = { session: str, account: str, readable: bool }
 pure def sameCacheKey(left: MailReadKey, right: MailReadKey): bool =
   left.session == right.session and left.credential == right.credential and left.account == right.account and left.keyPart == right.keyPart
+pure def readIdentity(grant: GrantRead): G::ReadIdentity =
+  { session: grant.session, connection: grant.account, readable: grant.readable }
 pure def liveReadKey(grant: GrantRead): bool =
-  grant.session != "" and grant.account != "" and grant.readable
+  G::readKeyed(readIdentity(grant))
 pure def grantKeepsCache(priorGrant: GrantRead, nextGrant: GrantRead): bool =
-  liveReadKey(priorGrant) and liveReadKey(nextGrant) and priorGrant.session == nextGrant.session and priorGrant.account == nextGrant.account
+  not(G::readCacheDropped(readIdentity(priorGrant), readIdentity(nextGrant)))
 pure def droppedRead(priorGrant: GrantRead, nextGrant: GrantRead, previousSelection: str, nextSelection: str): bool =
   previousSelection != nextSelection or (previousSelection != "" and not(grantKeepsCache(priorGrant, nextGrant)))
 pure def lawForeignCacheKey(left: MailReadKey, right: MailReadKey): bool =

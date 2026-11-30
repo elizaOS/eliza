@@ -14,8 +14,10 @@ reminders are owned elsewhere ([agent scheduled tasks](../agent/schedule/schedul
 [device action custody](../agent/deviceActions/execution.md),
 [device reminder alarms](../os/android/deepLinks.md)); the specs here say what
 the assistant asks of them and what it keeps itself. Guided bill evidence
-belongs to this package. Household, family, travel, health and blocking
-services belong to their domain owners.
+belongs to this package. Household, family, travel booking and itinerary,
+health and blocking services belong to their domain owners; assistant travel
+tracks only the owner's away dates and travel time zone for reminders and
+briefs.
 
 | Area | Specification |
 | --- | --- |

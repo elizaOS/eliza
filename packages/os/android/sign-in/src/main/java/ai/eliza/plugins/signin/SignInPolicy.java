@@ -177,7 +177,6 @@ public final class SignInPolicy {
   public sealed interface Event {
     record Load(Registration registration, BuildKind build) implements Event {}
     record Start(Environment environment, Method method, Readiness readiness, DeviceFacts device) implements Event {}
-    record Unchanged() implements Event {}
     record Verify(int attempt) implements Event {}
     record CloudAnswered(int attempt, CloudReply reply) implements Event {}
     record ExchangeSettled(int credentialAttempt, KeyOutcome key) implements Event {}
@@ -404,7 +403,6 @@ public final class SignInPolicy {
     return switch (event) {
       case Event.Load load -> s.plugin().tag() == PluginTag.NOT_LOADED;
       case Event.Start start -> canStart(s, start.environment(), start.method(), start.readiness(), start.device());
-      case Event.Unchanged unchanged -> true;
       case Event.Verify verify -> canVerify(s, verify.attempt());
       case Event.CloudAnswered answered -> canCloudAnswered(s, answered.attempt(), answered.reply());
       case Event.ExchangeSettled settled -> canExchangeSettled(s, settled.credentialAttempt(), settled.key());
@@ -425,7 +423,6 @@ public final class SignInPolicy {
           : Plugin.REGISTRATION_REFUSED, s.lastRequest(), s.open(), s.lastAttempt(), s.attempt(), s.environment(), s.method(), s.purpose(), s.phase(),
         s.serverCode(), s.google(), s.credentialId()), List.of());
       case Event.Start start -> new Step(opened(start.environment(), start.method(), Purpose.SIGN_IN, s), List.of());
-      case Event.Unchanged unchanged -> unchanged(s);
       case Event.Verify verify -> new Step(verify(s), List.of());
       case Event.CloudAnswered answered -> cloudAnswered(s, answered.reply());
       case Event.ExchangeSettled settled -> exchangeSettled(s, settled.key());

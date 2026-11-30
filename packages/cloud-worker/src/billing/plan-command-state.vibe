@@ -1,8 +1,23 @@
 // spec/cloud/billing/subscriptionCommands.md, "Story: Change or cancel my plan without paying twice"; spec/cloud/billing/subscriptionCommands.md, "Story: See my commands"
-import { attachmentReceipt, commandStatus, elapse, parseState, type Command } from "../../gen/cloud__billing__subscriptionCommands.effect.vibe"
+import { apply, attachmentReceipt, commandStatus, decodeState, elapse, initial, parseState, type Command, type CommandStep, type Event, type NotAState, type Rejected } from "../../gen/cloud__billing__subscriptionCommands.effect.vibe"
+import type { SessionOwner } from "../../gen/core__sessions.effect.vibe"
 import { StripePlanBinding, StripeScheduleBinding, StripeScheduleOrigin, type StripeUpgradeOrigin, type StripeUpgradeTerms } from "../providers/stripe.vibe"
 import { toText, type Tx } from "../store/connection.vibe"
-import { RowCorrupt } from "../store/rows.vibe"
+import { RowCorrupt, type MachineRows } from "../store/rows.vibe"
+
+export interface PlanCommandSent {
+  readonly event: Event
+  readonly by: SessionOwner
+  readonly now: number
+}
+
+effect function applyCommandAt(state: Command, sent: PlanCommandSent): CommandStep!Rejected {
+  return try apply(commandAt(state, sent.now), sent.event, sent.by)
+}
+
+export const planCommandRows: MachineRows<Command, PlanCommandSent, CommandStep, Rejected, NotAState> = {
+  table: "subscription_commands", initial, decodeState, apply: applyCommandAt, next: (stepped) => stepped.state
+}
 
 export interface PlanCommandRecord {
   readonly organizationId: string

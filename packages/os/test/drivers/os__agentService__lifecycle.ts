@@ -43,6 +43,7 @@ export interface LifecycleView {
 interface AdapterState extends LifecycleView {
   readonly account: string | null;
   readonly child: boolean;
+  readonly specState?: AgentService;
 }
 
 const nativeView = (state: AdapterState): LifecycleView => ({
@@ -68,26 +69,51 @@ function expectedHold(hold: AgentService["hold"]): LifecycleView["hold"] {
 
 function nativeEffects(output: unknown, state: AdapterState): ServiceEffect[] {
   if (!Array.isArray(output)) throw new Error("The native lifecycle adapter did not return an effect list");
-  return output.map((value: unknown) => {
+  const mapped: ServiceEffect[] = [];
+  for (const value of output) {
     if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid native lifecycle effect");
-    const { tag, epoch, delayMs, account } = value as Record<string, unknown>;
-    if (tag !== "Check" && tag !== "Kill") throw new Error(`Unsupported native lifecycle effect ${JSON.stringify(tag)}`);
-    if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 1) throw new Error("Invalid native lifecycle effect epoch");
+    const { tag, epoch, delayMs, account, version, token } = value as Record<string, unknown>;
+    if (tag === "RecoveryReview") continue;
     if (tag === "Kill") {
-      if (epoch !== state.epoch || state.child !== true) throw new Error("Native kill does not own the observed launch");
-      return { tag: "KillChild" };
+      if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 1 || epoch !== state.epoch || state.child !== true)
+        throw new Error("Native kill does not own the observed launch");
+      mapped.push({ tag: "KillChild" });
+      continue;
     }
-    if (typeof delayMs !== "number" || !Number.isSafeInteger(delayMs) || delayMs < 0
-      || (typeof account !== "string" && account !== null) || account !== state.account) {
-      throw new Error("Invalid native lifecycle check effect");
+    if (tag === "Check") {
+      if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 1
+        || typeof delayMs !== "number" || !Number.isSafeInteger(delayMs) || delayMs < 0
+        || (typeof account !== "string" && account !== null) || account !== state.account)
+        throw new Error("Invalid native lifecycle check effect");
+      mapped.push({ tag: "BeginCheck", epoch, delayMs });
+      continue;
     }
-    return { tag: "BeginCheck", epoch, delayMs };
-  });
+    if (tag === "PushCredential") {
+      if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 1
+        || typeof version !== "number" || !Number.isSafeInteger(version) || version < 1)
+        throw new Error("Invalid native lifecycle push effect");
+      mapped.push({ tag: "PushCredential", pushEpoch: epoch, version });
+      continue;
+    }
+    if (tag === "Archive") {
+      if (token === null || typeof token !== "object" || Array.isArray(token)) throw new Error("Invalid native lifecycle archive effect");
+      const { epoch: archiveEpoch, nonce } = token as Record<string, unknown>;
+      const parsedToken = typeof nonce === "string" ? Number(nonce) : Number.NaN;
+      if (typeof archiveEpoch !== "number" || !Number.isSafeInteger(archiveEpoch) || archiveEpoch < 1
+        || !Number.isSafeInteger(parsedToken) || parsedToken < 1)
+        throw new Error("Invalid native lifecycle archive token");
+      mapped.push({ tag: "ArchiveData", token: parsedToken, archiveEpoch });
+      continue;
+    }
+    throw new Error(`Unsupported native lifecycle effect ${JSON.stringify(tag)}`);
+  }
+  return mapped;
 }
 
 const adapter = jvmDriver<LifecycleEvent, AdapterState>("ai.eliza.os.agent.LifecycleAdapter", {
   receives: true,
-  recreateAfter: (event) => typeof event === "object" && event !== null && "type" in event && event.type === "processRestarted",
+  recreateAfter: (event) => typeof event === "object" && event !== null && "type" in event
+    && (event.type === "processRestarted" || event.type === "processRestartedWithReservedEpoch"),
 });
 
 export const driver: Driver<LifecycleEvent, LifecycleView> & AsyncDisposable = {
@@ -98,6 +124,8 @@ export const driver: Driver<LifecycleEvent, LifecycleView> & AsyncDisposable = {
 
 export const options: Options<LifecycleView> = {
   keys: [KEY],
+  walks: 25,
+  steps: 25,
   view: ({ phase, epoch, attempt, hold, key, delivered }) => ({
     phase: phase.tag === "Starting" ? { tag: "Starting", stage: phase.step }
       : phase.tag === "Stopping" ? { tag: "Stopping" }
@@ -111,4 +139,13 @@ export const options: Options<LifecycleView> = {
   }),
 };
 
-if (import.meta.main) await answerDriverLines(driver, KEY, (key) => adapter.observeOutput?.(key));
+const specDriver = {
+  ...adapter,
+  observe: async (key: string) => {
+    const state = await adapter.observe(key);
+    if (state.specState === undefined) throw new Error("The native lifecycle adapter did not report specState");
+    return state.specState;
+  },
+};
+
+if (import.meta.main) await answerDriverLines(specDriver, KEY, async (key) => nativeEffects(await adapter.observeOutput?.(key), await adapter.observe(key)));

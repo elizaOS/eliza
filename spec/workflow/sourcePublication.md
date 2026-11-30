@@ -51,8 +51,10 @@ pure def canReleaseSource(s: SourcePublication, custody: int, inodeExact: bool):
   s.reservation > 0 and not(s.crashed) and custody == s.reservation and inodeExact
 pure def releaseSource(s: SourcePublication, custody: int, inodeExact: bool): SourcePublication =
   { ...s, phase: if (s.phase == SourceDurable or s.phase == SourceRenamed) s.phase else SourceVacant, reservation: 0, stagedKey: "" }
-pure def canCrashPublisher(s: SourcePublication): bool = s.reservation > 0
+pure def canCrashPublisher(s: SourcePublication): bool = s.reservation > 0 and not(s.crashed)
 pure def crashPublisher(s: SourcePublication): SourcePublication = { ...s, crashed: true }
+pure def canRecoverPublisher(s: SourcePublication): bool = s.crashed
+pure def recoverPublisher(s: SourcePublication): SourcePublication = { ...s, crashed: false }
 pure val custodyValues = Set(1, 2, 3)
 pure val sourceKeyValues = Set("", "sha-a", "sha-b")
 pure def alwaysSourcePublicationCoordinates(s: SourcePublication): bool =

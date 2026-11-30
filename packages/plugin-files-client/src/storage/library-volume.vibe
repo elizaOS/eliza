@@ -219,9 +219,13 @@ export function libraryVolume(archiveName = "Files.zip") {
       const id = try allocateId
       const journal = try journalOf(id, trashId, { name: row.name, origin: path, directory: row.directory, size: row.directory ? 0 : row.size, mimeType: row.directory ? "" : row.mimeType })
       try orDie(journal.send({ type: "journal", op: "Trash", row: facts, at: try now }))
-      const moved = try succeeded(commit(placePlan({ id: row.id, expectedRevision: row.revision, destinationId: trashId, name: id }, try now)))
-      try orDie(journal.send({ type: "moveToTrash", acknowledged: moved }))
-      if (moved) return { path, status: "trashed", to: id }
+      const moveOutcome = try Effect.match(commit(placePlan({ id: row.id, expectedRevision: row.revision, destinationId: trashId, name: id }, try now)), {
+        onSuccess: () => "MoveSucceeded" as const,
+        onFailure: (failure) => failure.status === "unavailable" ? "MoveUnknownOutcome" as const : "MoveFailedOutcome" as const,
+      })
+      try orDie(journal.send({ type: "moveToTrash", moveOutcome }))
+      if (moveOutcome === "MoveSucceeded") return { path, status: "trashed", to: id }
+      if (moveOutcome === "MoveUnknownOutcome") return { path, status: "unknown" }
       try orDie(journal.send({ type: "undoFailedJournal" }))
       try eraseRecord(id)
       return { path, status: "failed" }
@@ -344,7 +348,11 @@ export function libraryVolume(archiveName = "Files.zip") {
           const into = placed === undefined ? "" : wanted
           const name = validName(kept.name) === undefined ? undefined : (freeIn(placed ?? LIBRARY_ROOT, kept.name, kept.directory) catch () => undefined)
           const moved = name !== undefined && (try succeeded(commit(placePlan({ id: data.id, expectedRevision: data.revision, destinationId: placed ?? LIBRARY_ROOT, name }, try now))))
-          if (moved) try eraseRecord(id)
+          if (moved) {
+            const { row: _row, ...base } = kept
+            try orDie((try journalOf(id, data.parentId, base)).send({ type: "restoreFromTrash" }))
+            try eraseRecord(id)
+          }
           outcomes.push(moved && name !== undefined ? { path: id, status: "restored", to: joinPath(into, name) } : { path: id, status: "failed" })
         }
         return outcomes

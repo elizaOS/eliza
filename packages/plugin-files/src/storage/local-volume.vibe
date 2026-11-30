@@ -31,6 +31,68 @@ function journalIds(files: readonly string[]): string[] {
   return files.filter((file) => file.endsWith(".json")).map((file) => file.slice(0, -".json".length)).filter((id) => localTrashId.test(id))
 }
 
+function localStorageTree(fs: FileSystem.FileSystem, at: (path: string) => string) {
+  effect function entry(path: string): (StorageEntry | undefined)!! {
+    const info = (fs.stat(at(path)) catch () => undefined)
+    if (info === undefined) return undefined
+    const directory = info.type === "Directory"
+    return {
+      path, name: baseName(path), directory, mimeType: directory ? "" : mimeFromName(baseName(path)), size: directory ? 0 : Number(info.size),
+      modified: Option.match(info.mtime, { onNone: () => 0, onSome: (date) => date.getTime() }),
+    }
+  }
+
+  effect function children(folder: string) {
+    const names = (fs.readDirectory(at(folder)) catch () => undefined)
+    if (names === undefined) return { entries: [] as StorageEntry[], known: false }
+    const entries: StorageEntry[] = []
+    let known = true
+    for (const child of names) {
+      if (folder === "" && child === TRASH) continue
+      const found = try entry(joinPath(folder, child))
+      if (found === undefined) known = false
+      else entries.push(found)
+    }
+    return { entries, known }
+  }
+
+  effect function walk(from: string, keep: (entry: StorageEntry) => boolean) {
+    const found: StorageEntry[] = []
+    const queue = [from]
+    let known = true
+    let visited = 0
+    while (queue.length > 0) {
+      const folder = queue.shift() ?? ""
+      const listed = try children(folder)
+      known &&= listed.known
+      for (const child of listed.entries) {
+        visited++
+        if (keep(child)) found.push(child)
+        if (child.directory) queue.push(child.path)
+      }
+      if (visited >= WALK_LIMIT) return { found, known, partial: true }
+    }
+    return { found, known, partial: false }
+  }
+
+  effect function folderPath(value: string): string!VolumeRefused {
+    const folder = validPath(value, true)
+    if (folder === undefined || folder.split("/")[0] === TRASH) throw refused("invalid", "Invalid folder")
+    const found = folder === "" ? undefined : try entry(folder)
+    if (folder !== "" && found?.directory !== true) throw refused("missing", "The folder is not there")
+    return folder
+  }
+
+  effect function placed(dest: string, source: string, directory: boolean): string!VolumeRefused {
+    const taken = (try children(dest)).entries.map((child) => child.name)
+    const free = freeName(baseName(source), taken, directory)
+    if (free === undefined) throw refused("exists", "No free name")
+    return joinPath(dest, free)
+  }
+
+  return { entry, children, walk, folderPath, placed }
+}
+
 export function localVolume(root: string, name = "Internal storage") {
   return Layer.effect(FilesVolume, effect {
     const fs = try FileSystem.FileSystem
@@ -41,57 +103,7 @@ export function localVolume(root: string, name = "Internal storage") {
     const trashInfo = (id: string) => paths.join(root, TRASH, "info", `${id}.json`)
     const exists = (path: string) => Effect.catch(fs.exists(path), () => Effect.succeed(false))
     const identity = (path: string) => promise(() => identityOf(at(path)))
-
-    effect function entry(path: string): (StorageEntry | undefined)!! {
-      const info = (fs.stat(at(path)) catch () => undefined)
-      if (info === undefined) return undefined
-      const directory = info.type === "Directory"
-      return {
-        path, name: baseName(path), directory, mimeType: directory ? "" : mimeFromName(baseName(path)), size: directory ? 0 : Number(info.size),
-        modified: Option.match(info.mtime, { onNone: () => 0, onSome: (date) => date.getTime() }),
-      }
-    }
-
-    effect function children(folder: string) {
-      const names = (fs.readDirectory(at(folder)) catch () => undefined)
-      if (names === undefined) return { entries: [] as StorageEntry[], known: false }
-      const entries: StorageEntry[] = []
-      let known = true
-      for (const child of names) {
-        if (folder === "" && child === TRASH) continue
-        const found = try entry(joinPath(folder, child))
-        if (found === undefined) known = false
-        else entries.push(found)
-      }
-      return { entries, known }
-    }
-
-    effect function walk(from: string, keep: (entry: StorageEntry) => boolean) {
-      const found: StorageEntry[] = []
-      const queue = [from]
-      let known = true
-      let visited = 0
-      while (queue.length > 0) {
-        const folder = queue.shift() ?? ""
-        const listed = try children(folder)
-        known &&= listed.known
-        for (const child of listed.entries) {
-          visited++
-          if (keep(child)) found.push(child)
-          if (child.directory) queue.push(child.path)
-        }
-        if (visited >= WALK_LIMIT) return { found, known, partial: true }
-      }
-      return { found, known, partial: false }
-    }
-
-    effect function folderPath(value: string): string!VolumeRefused {
-      const folder = validPath(value, true)
-      if (folder === undefined || folder.split("/")[0] === TRASH) throw refused("invalid", "Invalid folder")
-      const found = folder === "" ? undefined : try entry(folder)
-      if (folder !== "" && found?.directory !== true) throw refused("missing", "The folder is not there")
-      return folder
-    }
+    const { entry, children, walk, folderPath, placed } = localStorageTree(fs, at)
 
     effect function rowCheck(op: FilesOp, raw: string, token: string | undefined, dest: string): { row: FilesRowCheck; path: string }!! {
       const path = validPath(raw) ?? ""
@@ -103,13 +115,6 @@ export function localVolume(root: string, name = "Internal storage") {
         validPath: valid, pathExists: found !== undefined, reviewRequired: token !== undefined, reviewMatches, currentOwner: current,
         sameFolder: op === "Move" && parentOf(path) === dest, descendant: found?.directory === true && within(dest, path),
       } }
-    }
-
-    effect function placed(dest: string, source: string, directory: boolean): string!VolumeRefused {
-      const taken = (try children(dest)).entries.map((child) => child.name)
-      const free = freeName(baseName(source), taken, directory)
-      if (free === undefined) throw refused("exists", "No free name")
-      return joinPath(dest, free)
     }
 
     effect function record(id: string) {
@@ -137,9 +142,13 @@ export function localVolume(root: string, name = "Internal storage") {
       fs.makeDirectory(paths.join(root, TRASH, "info"), { recursive: true }) catch () => undefined
       const journal = try journalOf(id, { name: origin.name, origin: origin.path, directory: origin.directory, size: origin.size, mimeType: origin.mimeType })
       try orDie(journal.send({ type: "journal", op: "Trash", row, at: try Clock.currentTimeMillis }))
-      const moved = try succeeded(fs.rename(at(path), trashFile(id)))
-      try orDie(journal.send({ type: "moveToTrash", acknowledged: moved }))
-      if (moved) return { path, status: "trashed", to: id }
+      const moveOutcome = try Effect.match(fs.rename(at(path), trashFile(id)), {
+        onSuccess: () => "MoveSucceeded" as const,
+        onFailure: (failure) => failure.reason._tag === "Unknown" ? "MoveUnknownOutcome" as const : "MoveFailedOutcome" as const,
+      })
+      try orDie(journal.send({ type: "moveToTrash", moveOutcome }))
+      if (moveOutcome === "MoveSucceeded") return { path, status: "trashed", to: id }
+      if (moveOutcome === "MoveUnknownOutcome") return { path, status: "unknown" }
       try orDie(journal.send({ type: "undoFailedJournal" }))
       fs.remove(trashInfo(id)) catch () => undefined
       return { path, status: "failed" }
@@ -217,7 +226,8 @@ export function localVolume(root: string, name = "Internal storage") {
           if (read === undefined || resident === undefined) throw refused("unavailable", "The Trash item could not be read")
           if (listUnreadable(items, id, read, resident) || kept === undefined) continue
           if (!resident) {
-            fs.remove(trashInfo(id)) catch () => undefined
+            if (kept.row.phase === "Expiring") try orDie(apply(kept.row, { type: "completePrune", writeAcknowledged: try succeeded(fs.remove(trashInfo(id))) }))
+            else if (kept.row.phase !== "MoveUnknown") (fs.remove(trashInfo(id)) catch () => undefined)
             continue
           }
           if (canPrune(kept.row, now)) {
@@ -242,7 +252,11 @@ export function localVolume(root: string, name = "Internal storage") {
           fs.makeDirectory(at(folder), { recursive: true }) catch () => undefined
           const target = (placed(folder, kept.name, kept.directory) catch () => undefined)
           const moved = target !== undefined && (try succeeded(fs.rename(trashFile(id), at(target))))
-          if (moved) (fs.remove(trashInfo(id)) catch () => undefined)
+          if (moved) {
+            const { row: _row, ...base } = kept
+            try orDie((try journalOf(id, base)).send({ type: "restoreFromTrash" }))
+            fs.remove(trashInfo(id)) catch () => undefined
+          }
           outcomes.push(moved && target !== undefined ? { path: id, status: "restored", to: target } : { path: id, status: "failed" })
         }
         return outcomes

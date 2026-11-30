@@ -34,11 +34,15 @@ outcome, and a success of another record supersedes nothing.
 ```quint
 pure def supersedes(later: TurnResult, failed: TurnResult): bool =
   later.ended == EndApplied and ((failed.target != "" and later.target == failed.target) or (failed.target == "" and later.actionName == failed.actionName))
-pure def provesNotDone(results: List[TurnResult], failed: TurnResult): bool =
-  (failed.ended == EndRefused or failed.ended == EndPreviewed) and not(results.some(r => supersedes(r, failed)))
+type SupersedeScan = { idx: int, found: bool }
+pure def supersededAfter(results: List[TurnResult], failed: TurnResult, cited: int): bool =
+  results.foldl({ idx: 0, found: false }, (acc, r) =>
+    { idx: acc.idx + 1, found: acc.found or (acc.idx > cited and supersedes(r, failed)) }).found
+pure def provesNotDone(results: List[TurnResult], failed: TurnResult, cited: int): bool =
+  (failed.ended == EndRefused or failed.ended == EndPreviewed) and not(supersededAfter(results, failed, cited))
 pure def claimSupported(results: List[TurnResult], claim: ClaimKind, target: str, cited: int): bool =
   if (claim == ClaimedDone) committedTo(results, target)
-  else cited >= 0 and cited < results.length() and provesNotDone(results, results.nthOr(cited, noResult))
+  else cited >= 0 and cited < results.length() and provesNotDone(results, results.nthOr(cited, noResult), cited)
 pure val failedValues: Set[TurnResult] = List(
   { actionName: "SAVE", target: "r1", ended: EndRefused }, { actionName: "SAVE", target: "r1", ended: EndUnknown },
   { actionName: "SAVE", target: "", ended: EndRefused }, { actionName: "SAVE", target: "r1", ended: EndPreviewed },
@@ -51,6 +55,8 @@ pure val laterValues: Set[TurnResult] = List(
 ).foldl(Set(), (acc, r) => acc.union(Set(r)))
 pure def lawALaterCommitToTheSameRecordSupersedesAFailure(failed: TurnResult, later: TurnResult): bool =
   supersedes(later, failed) implies not(claimSupported(List(failed, later), ClaimedNotDone, failed.target, 0))
+pure def lawAnEarlierCommitDoesNotSupersedeALaterFailure(failed: TurnResult, later: TurnResult): bool =
+  (failed.ended == EndRefused or failed.ended == EndPreviewed) implies claimSupported(List(later, failed), ClaimedNotDone, failed.target, 1)
 pure def lawASuccessOfAnotherRecordSupersedesNothing(failed: TurnResult, later: TurnResult): bool =
   (failed.ended == EndRefused and failed.target != "" and later.target != failed.target) implies claimSupported(List(failed, later), ClaimedNotDone, failed.target, 0)
 pure def lawAnUnknownAcceptanceProvesNeither(failed: TurnResult, later: TurnResult): bool =

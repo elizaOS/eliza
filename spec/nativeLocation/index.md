@@ -26,22 +26,28 @@ pure def lawCachedFixNeedsAgeAllowance(grant: LocationGrant, fix: LocationFix, n
   (fix.fromCache and maxAgeMs <= 0) implies not(mayUseLocation(grant, fix, nowMs, maxAgeMs))
 ```
 
-### A watch reports under the identifier it acquired until that watch is cleared
+### A watch reports under the identifier and generation it acquired until that watch is cleared
 
 ```quint
-type LocationWatch = { watchId: str, watching: bool }
-pure val initial: LocationWatch = { watchId: "", watching: false }
+type LocationWatch = { watchId: str, watching: bool, generation: int }
+pure val initial: LocationWatch = { watchId: "", watching: false, generation: 0 }
 pure def canRegisterWatch(s: LocationWatch, watchId: str, grant: LocationGrant): bool =
   not(s.watching) and watchId != "" and grant != NoLocation
 pure def registerWatch(s: LocationWatch, watchId: str, grant: LocationGrant): LocationWatch =
-  { watchId: watchId, watching: true }
+  { watchId: watchId, watching: true, generation: s.generation + 1 }
 pure def canClearWatch(s: LocationWatch, watchId: str): bool = s.watching and s.watchId == watchId
-pure def clearWatch(s: LocationWatch, watchId: str): LocationWatch = { ...s, watching: false }
-pure def mayPublishWatch(s: LocationWatch, watchId: str, grant: LocationGrant): bool =
-  s.watching and s.watchId == watchId and grant != NoLocation
-pure def alwaysWatchHasIdentity(s: LocationWatch): bool = s.watching implies s.watchId != ""
+pure def clearWatch(s: LocationWatch, watchId: str): LocationWatch = { ...s, watchId: "", watching: false }
+pure def mayPublishWatch(s: LocationWatch, watchId: str, generation: int, grant: LocationGrant): bool =
+  s.watching and s.watchId == watchId and s.generation == generation and grant != NoLocation
+pure def alwaysWatchHasIdentity(s: LocationWatch): bool =
+  s.generation >= 0 and (s.watching implies s.watchId != "" and s.generation > 0)
+pure def stepWatchGenerationNeverDecreases(before: LocationWatch, after: LocationWatch): bool =
+  after.generation >= before.generation
 pure def sometimesLocationWatchRuns(s: LocationWatch): bool = s.watching
+pure def sometimesLocationWatchCleared(s: LocationWatch): bool = not(s.watching) and s.generation > 0
+pure val eval_witness_sometimesLocationWatchCleared = (("registerWatch", "first", PreciseLocation), ("clearWatch", "first"))
 pure val watchIdValues = Set("", "first", "second")
+pure val generationValues = Set(0, 1, 2)
 pure val fixValues = Set(
   { latitudeMillionths: 40712800, longitudeMillionths: -74006000, accuracyMm: 12000, measuredAtMs: 1000, fromCache: true },
   { latitudeMillionths: 40712800, longitudeMillionths: -74006000, accuracyMm: 12000, measuredAtMs: 2000, fromCache: false },

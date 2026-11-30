@@ -1,6 +1,6 @@
 # Slack
 
-Slack accepts events for an authenticated installation and routes messages to the same workspace, account, channel and thread. This specification follows `plugins/plugin-slack/src/{policy,service,inbound-files}.ts` on `develop` at `51aad7ee8a82e1b8e6fa1908ed76d0c344c75d55`.
+Slack accepts events for an authenticated installation and routes messages to the same workspace, account, channel and thread.
 
 ## Story: Answer one Slack message through its proper installation and thread
 
@@ -36,18 +36,18 @@ pure def lawSlackWorkspaceMismatchesAreDenied(installation: SlackInstallation, i
 
 ### A public or private mention takes the app-mention lane and replies to the captured thread
 
-A channel message also delivered as an app mention enters only through the mention lane. The durable claim uses the verified installation and channel timestamp. A channel's top-level message sets a thread anchor at its own timestamp. A direct message without a thread stays top-level. Connector callbacks cannot move the write to a different account or channel.
+A channel message also delivered as an app mention enters only through the mention lane. The durable claim uses the verified installation and channel timestamp. A channel's top-level message sets a thread anchor at its own timestamp. A direct message without a thread stays top-level. Disconnecting retires the session and clears pending claim authority. Connector callbacks cannot move the write to a different account or channel.
 
 ```quint
 type SlackCaller = SlackSocket | SlackUntrusted
 type SlackMessageKey = { keyChannel: str, keyTimestamp: str }
-type SlackSession = { installation: SlackInstallation, claims: List[SlackMessageKey] }
+type SlackSession = { installation: SlackInstallation, connected: bool, claims: List[SlackMessageKey] }
 type SlackDestination = { targetAccount: str, targetChannel: str, targetThread: str }
 type SlackDispatch = { inbound: SlackInbound, replyTarget: SlackDestination }
 type SlackEffect = DeliverSlackEvent(SlackDispatch)
 type SlackStep = { state: SlackSession, out: List[SlackEffect] }
 pure val slackSampleInstallation: SlackInstallation = { accountId: "slack-1", teamId: "T1", enterpriseId: "E1", botUserId: "U0", epoch: 1 }
-pure val initial: SlackSession = { installation: { ...slackSampleInstallation, accountId: "", teamId: "", botUserId: "", epoch: 0 }, claims: List() }
+pure val initial: SlackSession = { installation: { ...slackSampleInstallation, accountId: "", teamId: "", botUserId: "", epoch: 0 }, connected: false, claims: List() }
 pure val installationValues = Set(slackSampleInstallation, { ...slackSampleInstallation, epoch: 2 })
 pure val sampleSlackInbound: SlackInbound = { eventAccount: "slack-1", eventEpoch: 1, eventTeam: "T1", eventEnterprise: "E1", channelId: "C1", messageTs: "1.001", threadTs: "", senderId: "U1", conversation: SlackPublic, eventKind: SlackMention, mentionsBot: true, fromBot: false }
 pure val sampleSlackPolicy: SlackAdmission = { allowBots: false, dmMode: SlackDmPairing, dmEnabled: true, dmAllowlisted: false, dmPaired: false, groupDmEnabled: false, groupDmAllowed: false, channelAllowed: true, channelUserAllowed: true, requireMention: true }
@@ -56,13 +56,18 @@ pure val policyValues = Set(sampleSlackPolicy, { ...sampleSlackPolicy, channelAl
 pure def slackReplyTarget(inbound: SlackInbound): SlackDestination = { targetAccount: inbound.eventAccount, targetChannel: inbound.channelId, targetThread: if (inbound.threadTs != "") inbound.threadTs else if (slackIsChannel(inbound.conversation)) inbound.messageTs else "" }
 pure def slackMessageKey(inbound: SlackInbound): SlackMessageKey = { keyChannel: inbound.channelId, keyTimestamp: inbound.messageTs }
 pure def canBindSlack(s: SlackSession, by: SlackCaller, installation: SlackInstallation): bool = by == SlackSocket and installation.accountId != "" and installation.teamId != "" and installation.botUserId != "" and installation.epoch > s.installation.epoch
-pure def bindSlack(s: SlackSession, by: SlackCaller, installation: SlackInstallation): SlackSession = { installation: installation, claims: List() }
-pure def canClaimSlack(s: SlackSession, by: SlackCaller, inbound: SlackInbound, policy: SlackAdmission): bool = by == SlackSocket and (inbound.eventKind == SlackMessage or inbound.eventKind == SlackMention) and slackShouldIngest(s.installation, inbound, policy) and not(s.claims.includes(slackMessageKey(inbound)))
+pure def bindSlack(s: SlackSession, by: SlackCaller, installation: SlackInstallation): SlackSession = { installation: installation, connected: true, claims: List() }
+pure def canDisconnectSlack(s: SlackSession, by: SlackCaller): bool = by == SlackSocket and s.connected
+pure def disconnectSlack(s: SlackSession, by: SlackCaller): SlackSession = { installation: { ...initial.installation, epoch: s.installation.epoch }, connected: false, claims: List() }
+pure def canClaimSlack(s: SlackSession, by: SlackCaller, inbound: SlackInbound, policy: SlackAdmission): bool = by == SlackSocket and s.connected and (inbound.eventKind == SlackMessage or inbound.eventKind == SlackMention) and slackShouldIngest(s.installation, inbound, policy) and not(s.claims.includes(slackMessageKey(inbound)))
 pure def claimSlack(s: SlackSession, by: SlackCaller, inbound: SlackInbound, policy: SlackAdmission): SlackStep = { state: { ...s, claims: s.claims.append(slackMessageKey(inbound)) }, out: List(DeliverSlackEvent({ inbound: inbound, replyTarget: slackReplyTarget(inbound) })) }
-pure def slackEffectHasInstallation(s: SlackSession, deliveryEffect: SlackEffect): bool = match deliveryEffect { | DeliverSlackEvent(d) => slackWorkspaceMatches(s.installation, d.inbound) and d.replyTarget == slackReplyTarget(d.inbound) }
-pure def stepSlackKeepsWorkspaceAndTarget(before: SlackSession, after: SlackSession, out: List[SlackEffect]): bool = out.every(deliveryEffect => slackEffectHasInstallation(before, deliveryEffect))
+pure def slackEffectHasInstallation(s: SlackSession, deliveryEffect: SlackEffect): bool = match deliveryEffect { | DeliverSlackEvent(d) => s.connected and slackWorkspaceMatches(s.installation, d.inbound) and d.replyTarget == slackReplyTarget(d.inbound) }
+pure def alwaysSlackConnectedHasInstallation(s: SlackSession): bool = s.installation.epoch >= 0 and (s.connected implies (s.installation.accountId != "" and s.installation.teamId != "" and s.installation.botUserId != "" and s.installation.epoch > 0)) and (not(s.connected) implies s.claims.length() == 0)
+pure def stepSlackKeepsWorkspaceAndTarget(before: SlackSession, after: SlackSession, out: List[SlackEffect]): bool = after.installation.epoch >= before.installation.epoch and out.every(deliveryEffect => slackEffectHasInstallation(before, deliveryEffect))
 pure def sometimesSlackMentionClaims(s: SlackSession): bool = s.claims.length() > 0
 pure val eval_witness_sometimesSlackMentionClaims = (("bindSlack", SlackSocket, slackSampleInstallation), ("claimSlack", SlackSocket, sampleSlackInbound, sampleSlackPolicy))
+pure def sometimesSlackDisconnected(s: SlackSession): bool = not(s.connected) and s.installation.epoch > 0
+pure val eval_witness_sometimesSlackDisconnected = (("bindSlack", SlackSocket, slackSampleInstallation), ("disconnectSlack", SlackSocket))
 ```
 
 ### The agent reads the &, < and > a Slack member typed

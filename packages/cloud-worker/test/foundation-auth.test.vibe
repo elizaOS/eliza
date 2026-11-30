@@ -364,7 +364,7 @@ describe("WP0 Foundation: request authentication", () => {
     ))
   }))
 
-  it.live("Answer a failed credential or revocation lookup as an outage (spec/cloud/identity/requestAuth.md, \"A failed credential or revocation lookup is an outage, never a credential refusal\")", () => scoped(effect {
+  it.live("Answer a failed credential or revocation lookup as an outage (spec/cloud/identity/sessions.md, \"A failed credential or revocation lookup is an outage, never a credential refusal\")", () => scoped(effect {
     const reached: Array<string> = []
     const cloud = try testHttp(probes(reached))
     const call = cloud.call

@@ -13,7 +13,7 @@ framing and its heartbeats. The frames are:
 | `status` | `{activity}`: what the turn is doing, display only |
 | `tool` | `{name, label}`: a tool the turn runs and its label for the owner, `Using <app>` or `Working` ([planning](./planning.md)), display only |
 | `reply_ready` | `{fullText, actionResults}`: the stored reply ahead of the terminal frame |
-| `done` | `{fullText, messageId, userMessageId, agentName, actionResults, taskChoices?, failureKind?, cloudCode?, planAction?, retryAfterMs?, cutOffEffect?}`, with Cloud's own funding code, the fix, live wait and negotiated effect marker of [turns](./turns.md) |
+| `done` | `{fullText, messageId, userMessageId, agentName, actionResults, taskChoices?, failureKind?, cloudCode?, planAction?, retryAfterMs?, cutOffEffect?, action?}`, with Cloud's own funding code, the fix, live wait and negotiated effect marker of [turns](./turns.md) and the voice action label of [planning](./planning.md) |
 | `error` | `{code, message}`: the turn left no reply; text it already settled stays as written |
 
 One machine follows one request. The turn itself (admission, deadline,
@@ -277,7 +277,7 @@ pure def stepReadyAtMostOnce(before: ReplyStream, after: ReplyStream, out: List[
   (isReadySent(before.ready) implies (after.ready == before.ready and not(written(out).some(f => isReadyFrame(f))))) and
   (written(out).some(f => isReadyFrame(f)) implies isReadySent(after.ready))
 pure def doneAgrees(e: Ending, r: Readiness): bool = match e {
-  | Done(x) => r == NotReady or (x.failure == "" and x.results == announcedResults(r)) | Errored(_) => true }
+  | Done(x) => r == NotReady or (x.failure == "" and x.results == announcedResults(r)) | Errored(_) => r == NotReady }
 pure def alwaysAnAnnouncedReplyEndsAnswered(s: ReplyStream): bool =
   (isFinishing(s.phase) or isSent(s.phase)) implies doneAgrees(ending(s.phase), s.ready)
 pure def sometimesReadyThenDone(s: ReplyStream): bool = s.ready != NotReady and not(readyPending(s.ready)) and isSent(s.phase)
@@ -299,7 +299,7 @@ pure def canFinish(s: ReplyStream, reply: int, kind: T::ReplyKind, results: int)
   (s.ready != NotReady implies (announcedResults(s.ready) == results and T::failureKind(kind) == ""))
 pure def finish(s: ReplyStream, reply: int, units: List[int], kind: T::ReplyKind, results: int): StreamStep =
   writeNext(false, { ...s, progress: NoProgress, phase: Finishing({ end: Done({ reply: reply, fullText: units, results: results, failure: T::failureKind(kind) }) }) })
-pure def canAnswerError(s: ReplyStream, code: str): bool = (s.role == Streams or s.role == Waits) and isOpen(s.phase) and code != ""
+pure def canAnswerError(s: ReplyStream, code: str): bool = (s.role == Streams or s.role == Waits) and isOpen(s.phase) and s.ready == NotReady and code != ""
 pure def answerError(s: ReplyStream, code: str): StreamStep =
   writeNext(false, { ...s, progress: NoProgress, phase: Finishing({ end: Errored({ code: code }) }) })
 pure val replyValues = Set(3)

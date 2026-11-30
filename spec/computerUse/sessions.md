@@ -200,6 +200,9 @@ pure def stepMonotonicProgress(before: SessionMachine, after: SessionMachine): b
 pure def stepReopenAdvancesEpoch(before: SessionMachine, after: SessionMachine): bool =
   (before.status == Closed and after.status != Closed) implies after.epoch > before.epoch
 
+pure def stepTargetKindFixedWhileOpen(before: SessionMachine, after: SessionMachine): bool =
+  (before.status != Closed and after.status != Closed) implies after.targetKind == before.targetKind
+
 pure def sometimesRunningObservedAction(s: SessionMachine): bool =
   s.status == Running and s.observationSeq > 0
 
@@ -207,7 +210,7 @@ pure def sometimesReopenedAfterClose(s: SessionMachine): bool =
   s.status == Idle and s.epoch >= 2 and s.closedCount >= 1
 
 pure def sometimesLeaseRenewedAfterExpiry(s: SessionMachine): bool =
-  s.status == Paused and not(s.leaseActive)
+  s.status == Paused and s.leaseActive and s.sequence >= 4
 
 pure val expectedEpochValues = Set(0, 1, 2, 3)
 pure val expectedSeqValues = Set(0, 1, 2, 3, 4, 5, 6)
@@ -216,5 +219,5 @@ pure val forActionSeqValues = Set(0, 1, 2, 3, 4, 5, 6)
 pure val eval_witness_sometimesRunningObservedAction = (("openSession", HostTarget), "recordObservation", ("beginAction", 1, 2, true))
 pure val eval_witness_canCompleteAction = (("openSession", HostTarget), "recordObservation", ("beginAction", 1, 2, true), ("completeAction", 1, 3))
 pure val eval_witness_sometimesReopenedAfterClose = (("openSession", HostTarget), "closeSession", ("openSession", BrowserTarget))
-pure val eval_witness_sometimesLeaseRenewedAfterExpiry = (("openSession", HostTarget), "pauseSession", "expireLease")
+pure val eval_witness_sometimesLeaseRenewedAfterExpiry = (("openSession", HostTarget), "pauseSession", "expireLease", "renewLease")
 ```

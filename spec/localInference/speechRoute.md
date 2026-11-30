@@ -153,8 +153,8 @@ pure def stepAnEndedTurnHoldsNothingNew(before: SpeechRouting, via: str, after: 
 ### A hold belongs to the key that failed, lapses at its time, and lifts when the device cannot speak
 
 A changed account or key is not held by another key's failure. When the
-device turns out to be unable to speak, the network route is all there is,
-so its hold is lifted.
+device reports that it is unable to speak, the network route is all there
+is, so any active hold is lifted (`holdLifted`).
 
 ```quint
 pure def canHoldLifted(s: SpeechRouting): bool = s.hold != NoSpeechHold

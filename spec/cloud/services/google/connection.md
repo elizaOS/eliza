@@ -212,13 +212,17 @@ pure def sometimesExpiredAttemptShownOnTheCloud(c: Connection): bool = callbackA
 
 `connect/native` exchanges the device's one-time server auth code (Google
 refuses a used one) for Cloud's configured native server client, with no
-browser redirect. The grant lands for the authenticated cloud owner on the
+browser redirect. For a standalone session or non-enrolled native client,
+the grant lands for the authenticated cloud owner on the
 row of its verified Google subject when held, else on a fresh row with no
-attempt. A native sign-in continuation can provide `expectedGoogleSubject`.
-A different returned subject stores nothing. The answer names the connection
+attempt; `expectedGoogleSubject` is optional, a different returned subject
+stores nothing, and if Google omits a refresh token, a verified refresh token
+from the same active grant can be retained only with the same reported scopes.
+For an enrolled native-Google sign-in continuation, the stricter enrolled-subject,
+fresh-refresh-token, rate-limit and scope-pairing rules in
+[Google sign-in](../../identity/federatedSignIn.md) apply before landing the
+grant here. The answer names the connection
 and its reported scopes, with verified email and display name when available.
-If Google omits a refresh token, a verified refresh token from the same
-active grant can be retained only with the same reported scopes.
 
 ```quint
 pure def canReceiveGrant(c: Connection, subject: str, lifetime: Millis): bool =

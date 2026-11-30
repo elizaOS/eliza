@@ -1,4 +1,4 @@
-// spec/core/modelAttemptLeases.md, "Only host-issued leases bind an existing allowance to a turn"; spec/core/modelAttemptLeases.md, "Each qualified attempt consumes the tariff reservation atomically"; spec/core/streamDepth.md, "Entering and leaving a chunk scope preserve inherited depth exactly"; spec/core/ambientManagers.md, "A symbol slot is the single source of manager identity"
+// spec/core/modelAttemptLeases.md, "Only host-issued leases bind an existing allowance to a turn"; spec/core/modelAttemptLeases.md, "Each qualified attempt consumes the tariff reservation atomically"; spec/core/asyncContext.md, "Entering and leaving a chunk scope preserve inherited depth exactly"; spec/core/ambientManagers.md, "A symbol slot is the single source of manager identity"
 import { Foreign, foreign, foreignSync, thrown } from "./edge.vibe"
 import { getAmbientSingleton, setAmbientSingleton } from "./ambient-context.vibe"
 import { ElizaError } from "./errors.vibe"

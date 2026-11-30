@@ -1,4 +1,4 @@
-// spec/os/build/androidBuild.md, "Story: Replace published APKs only with this run's verified set"; spec/os/build/androidHost.md, "A host without local inference carries no model, inference library, model server or model directory"
+// spec/os/build/androidBuild.md, "Story: Replace published APKs only with this run's verified set"; spec/os/build/runtimePayload.md, "The bundle carries no Node-API addon and a cloud-only payload carries no model or inference library"
 import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import {
@@ -21,8 +21,8 @@ import {
   type RequestRefusal,
   type StagedPayload,
 } from "../../gen/os__build__androidBuild.effect.vibe"
-import { hostPayloadAdmitted, signingNameCount, type NamedSet, type PayloadEntry, type PublishedApk } from "../../gen/os__build__androidHost.effect.vibe"
-import { modelSuffixes } from "../../gen/os__build__runtimePayload.effect.vibe"
+import { signingNameCount, type NamedSet, type PublishedApk } from "../../gen/os__build__androidHost.effect.vibe"
+import { contentAllowed, modelSuffixes, type FileKind } from "../../gen/os__build__runtimePayload.effect.vibe"
 import { assertAndroidArtifactSnapshotUnchanged, isUnsignedBuildApk, listAndroidArtifactEntries, parseDigest, readApkSignerDigest, snapshotAndroidArtifact } from "../image/apk.vibe"
 import { PROFILE_DOCUMENT } from "./android-host.vibe"
 import { INFERENCE_LIBRARY, INVENTORY_ASSET } from "./runtime-payload.vibe"
@@ -196,12 +196,11 @@ function capitalized(name: string): string {
   return `${name.slice(0, 1).toUpperCase()}${name.slice(1)}`
 }
 
-function entryKind(entry: string): PayloadEntry {
+function entryKind(entry: string): FileKind {
   const name = entry.slice(entry.lastIndexOf("/") + 1).toLowerCase()
-  if (modelSuffixes.some((suffix) => name.endsWith(suffix))) return "ModelEntry"
-  if (MODEL_SERVER.test(name)) return "ModelServerEntry"
-  if (INFERENCE_LIBRARY.test(name)) return "InferenceLibraryEntry"
-  return MODEL_DIRECTORY.test(entry) ? "ModelDirectoryEntry" : "OrdinaryEntry"
+  if (modelSuffixes.some((suffix) => name.endsWith(suffix)) || MODEL_DIRECTORY.test(entry)) return "ModelFile"
+  if (MODEL_SERVER.test(name) || INFERENCE_LIBRARY.test(name)) return "InferenceLibrary"
+  return "BundleFile"
 }
 
 function optionProblems(options: BuildAndroid): string[] {
@@ -533,9 +532,10 @@ effect function publishedRow(run: AndroidBuildRun, row: ManifestRow, apks: reado
 
 effect function carriesNoInference(run: AndroidBuildRun, apks: readonly string[], local: boolean) {
   const path = try Path.Path
+  const profile = local ? "LocalInference" : "CloudOnly"
   for (const apk of apks) {
     const entries = (listAndroidArtifactEntries(path.join(run.work, NEXT, apk)) catch () => ["unreadable.gguf"])
-    if (!hostPayloadAdmitted(local, entries.map(entryKind))) return false
+    if (!entries.every((entry) => contentAllowed(profile, { path: entry, kind: entryKind(entry), sha256: "", size: 0 }))) return false
   }
   return true
 }

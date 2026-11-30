@@ -3,7 +3,9 @@
 The PDF service extracts native text and metadata locally. Complete
 extraction additionally renders every page through the
 runtime's image description capability. The calling host owns file
-admission and revocable operation authority.
+admission and revocable operation authority; document-task artifact loading,
+per-page visual evidence classification, and envelope interpretation belong to
+[PDF interpretation](../files/pdfInterpretation.md).
 
 ## Story: Read text and metadata from a PDF
 
@@ -86,5 +88,9 @@ pure def stepPdfTerminalOutcomeRemains(before: PdfRead, after: PdfRead): bool =
   (before.phase == PdfReady or before.phase == PdfCancelled or before.phase == PdfRefused) implies after == before
 pure val documentValues = Set("", "pdf-a", "pdf-b")
 pure def sometimesCompletePdfPublishes(s: PdfRead): bool = s.phase == PdfReady and s.kind == CompleteDocument
+pure def sometimesPdfCancelled(s: PdfRead): bool = s.phase == PdfCancelled
+pure def sometimesPdfRefused(s: PdfRead): bool = s.phase == PdfRefused
 pure val eval_witness_sometimesCompletePdfPublishes = (("beginPdfRead", CompleteDocument, "pdf-a", 1, 1, 1, true), ("recordPdfPage", "pdf-a", 1, true, true), ("publishPdfRead", true))
+pure val eval_witness_sometimesPdfCancelled = (("beginPdfRead", NativeText, "pdf-a", 1, 1, 1, true), "cancelPdfRead")
+pure val eval_witness_sometimesPdfRefused = (("beginPdfRead", NativeText, "pdf-a", 1, 1, 1, true), "failPdfRead")
 ```

@@ -13,7 +13,7 @@ This machine is the registered plugin: [bridge admission](./bridge.md) gives
 the device facts, the write outcome and the write gate, and
 [keyset paging](./paging.md), imported as `Pg`, gives the page order and the
 cursor. The capability name `contacts.write.v1` belongs to the agent's
-`deviceActions/capabilities.md`; this spec keeps only the Android check
+[capabilities](../../agent/deviceActions/capabilities.md); this spec keeps only the Android check
 behind it. The system Contacts editor handoff is a bridge handoff
 (`Opened`), never a write.
 

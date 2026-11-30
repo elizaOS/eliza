@@ -135,15 +135,17 @@ pure def alwaysAssignedModelsAreInstalled(s: LocalModels): bool =
 
 ### A model whose files cannot be read is reported unreadable, never as absent
 
-A model directory, file or install record that exists but cannot be read,
-for a permission or input/output failure rather than a missing path, leaves
-the model unreadable, with the failure's code. The agent keeps running
-without it: nothing downloads over it, no slot or activation names it, and
-its install record is kept for when the device can read it again. A model
-file staged on the device before the agent first ran is treated the same:
-one that exists but cannot be read is unreadable, so no download replaces
-the packaged model. When the models directory or the install record itself
-cannot be read, every model is unreadable.
+A model directory, file or install record that exists on disk when the
+device scans unloaded models at startup, but cannot be read for a permission
+or input/output failure rather than a missing path, leaves the model
+unreadable for that session, with the failure's code. The agent keeps
+running without it: nothing downloads over it, no slot or activation names
+it, and its on-disk install record is kept untouched for a later restart
+when the device can read it again. A model file staged on the device before
+the agent first ran is treated the same: one that exists but cannot be read
+is unreadable, so no download replaces the packaged model. When the models
+directory or the install record itself cannot be read, every model is
+unreadable.
 
 ```quint
 pure def canModelUnreadable(s: LocalModels, modelId: str): bool = catalog.contains(modelId) and modelOf(s, modelId).install == NotInstalled

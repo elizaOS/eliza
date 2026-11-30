@@ -27,8 +27,9 @@ everything as it was. A load the app asks for (`navigate`, `reloadSurface`,
 waiting dialog, since a held dialog would block the load. `goBack` and
 `goForward` approve the origin of the entry they move to; `navigate`,
 `reloadSurface` and `stopLoading` end any pending approval, and
-`stopLoading` keeps the dialog. `navigate` loads with GET, puts the page
-on the address's origin and ends a security block (`lifecycle.md`).
+`stopLoading` keeps the dialog. `navigate` loads with GET and puts the page
+on the address's origin; both `navigate` and `reloadSurface` end a security
+block (`lifecycle.md`).
 
 ```quint
 import lifecycle as L from "./lifecycle"
@@ -51,7 +52,10 @@ pure def navigate(s: SurfaceCommands, realm: L::Realm, id: str, href: str, origi
   afterHostChange(startedHost, { ...cleared, controls: cleared.controls.listMap(c => if (forId(s, id, c)) { ...c, origin: origin } else c) })
 }
 pure def canReloadSurface(s: SurfaceCommands, realm: L::Realm, id: str): bool = L::owns(s.host, realm, id)
-pure def reloadSurface(s: SurfaceCommands, realm: L::Realm, id: str): SurfaceCommands = load(id, s, NoApproval, true)
+pure def reloadSurface(s: SurfaceCommands, realm: L::Realm, id: str): SurfaceCommands = {
+  val startedHost = { ...s.host, surfaces: s.host.surfaces.listMap(x => if (x.id == id) { ...x, page: { ...x.page, result: L::PageLoading } } else x) }
+  afterHostChange(startedHost, load(id, s, NoApproval, true))
+}
 pure def canGoBack(s: SurfaceCommands, realm: L::Realm, id: str, origin: str): bool = L::owns(s.host, realm, id) and origin != ""
 pure def goBack(s: SurfaceCommands, realm: L::Realm, id: str, origin: str): SurfaceCommands = load(id, s, ApprovedOrigin({ origin: origin }), true)
 pure def canGoForward(s: SurfaceCommands, realm: L::Realm, id: str, origin: str): bool = L::owns(s.host, realm, id) and origin != ""

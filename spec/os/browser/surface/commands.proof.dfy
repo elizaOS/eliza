@@ -362,6 +362,66 @@ lemma navigate_ensures(s: SurfaceCommands, realm: os__browser__surface__lifecycl
   }
 }
 
+lemma ReloadSurfaceSingleChanged(s: SurfaceCommands, realm: os__browser__surface__lifecycle_Realm, id: string)
+  requires inv(s) && canReloadSurface(s, realm, id)
+  ensures stepACommandChangesOnlyTheSurfaceItNames(s, "reloadSurface", reloadSurface(s, realm, id))
+{
+  hide *;
+  reveal inv, canReloadSurface, reloadSurface, load, forId, keepValid, ready, mayHoldDialog, hostCommand, os__browser__surface__lifecycle_owns, os__browser__surface__lifecycle_alwaysIssuedOnce, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages;
+  OneRecordBridge(s);
+  var local_0 := s.host.(surfaces := (var s_map := s.host.surfaces; seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var x := s_map[i_map]; (if (x.id == id) then x.(page := x.page.(result := os__browser__surface__lifecycle_PageResult.PageLoading)) else x))));
+  var mid := load(id, s, Approval.NoApproval, true);
+  var after := reloadSurface(s, realm, id);
+  AfterHostChangeBridge(local_0, mid);
+  var keepC := (c: SurfaceControl) => (exists x :: x in local_0.surfaces && (x.gen == c.gen));
+  var s_map := ProofLib.Filter(keepC, mid.controls);
+  forall x | x in s.host.surfaces && x.id != id
+    ensures x in after.host.surfaces
+    ensures forall c :: c in s.controls && c.gen == x.gen ==> c in after.controls
+  {
+    var xi :| 0 <= xi < |s.host.surfaces| && s.host.surfaces[xi] == x;
+    assert local_0.surfaces[xi] == x;
+    forall c | c in s.controls && c.gen == x.gen
+      ensures c in after.controls
+    {
+      var ci :| 0 <= ci < |s.controls| && s.controls[ci] == c;
+      assert !forId(s, id, c);
+      assert mid.controls[ci] == c;
+      ProofLib.FilterMember(keepC, mid.controls, c);
+      var ki :| 0 <= ki < |s_map| && s_map[ki] == c;
+      forall y | y in local_0.surfaces && y.gen == c.gen
+        ensures y == x
+      {
+        var yi :| 0 <= yi < |s.host.surfaces| && local_0.surfaces[yi] == y;
+        assert s.host.surfaces[yi] in s.host.surfaces && s.host.surfaces[yi].gen == x.gen;
+        assert s.host.surfaces[yi] == x;
+      }
+      KeepValidPresent(c, c, local_0.surfaces, x);
+      assert keepValid(c, x) == c;
+      assert after.controls[ki] == c;
+    }
+  }
+  SingleChangedSurface(s, "reloadSurface", after, id);
+}
+
+lemma ReloadSurfaceOriginUnchanged(s: SurfaceCommands, id: string, after: SurfaceCommands)
+  requires alwaysEachSurfaceHasOneRecord(s)
+  requires forall c :: c in after.controls ==> exists b :: b in load(id, s, Approval.NoApproval, true).controls && b.gen == c.gen && c.origin == b.origin
+  ensures stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "reloadSurface", after)
+{
+  hide *;
+  reveal load;
+  var mid := load(id, s, Approval.NoApproval, true);
+  forall c | c in after.controls
+    ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin
+  {
+    var b :| b in mid.controls && b.gen == c.gen && c.origin == b.origin;
+    var i :| 0 <= i < |s.controls| && mid.controls[i] == b;
+    assert s.controls[i] in s.controls && s.controls[i].gen == b.gen && s.controls[i].origin == b.origin;
+  }
+  OriginUnchanged(s, "reloadSurface", after);
+}
+
 lemma reloadSurface_ensures(s: SurfaceCommands, realm: os__browser__surface__lifecycle_Realm, id: string)
   ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> alwaysEachSurfaceHasOneRecord(reloadSurface(s, realm, id)))
   ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> alwaysObservationsAreOnReadyPages(reloadSurface(s, realm, id)))
@@ -372,8 +432,18 @@ lemma reloadSurface_ensures(s: SurfaceCommands, realm: os__browser__surface__lif
   ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "reloadSurface", reloadSurface(s, realm, id)))
   ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "reloadSurface", reloadSurface(s, realm, id), []))
 {
+  hide *;
+  reveal inv, canReloadSurface, reloadSurface, load, refOf, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
   if inv(s) && canReloadSurface(s, realm, id) {
-    LoadPreserves(id, s, "reloadSurface", Approval.NoApproval, true);
+    OneRecordBridge(s);
+    var local_0 := s.host.(surfaces := (var s_map := s.host.surfaces; seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var x := s_map[i_map]; (if (x.id == id) then x.(page := x.page.(result := os__browser__surface__lifecycle_PageResult.PageLoading)) else x))));
+    var mid := load(id, s, Approval.NoApproval, true);
+    var after := reloadSurface(s, realm, id);
+    MapControlsKeepsOneRecord(s, mid.controls, s.issued);
+    HostMapPreserves(s.host, local_0);
+    AfterHostChangePreserves(local_0, mid, "reloadSurface");
+    ReloadSurfaceOriginUnchanged(s, id, after);
+    ReloadSurfaceSingleChanged(s, realm, id);
   }
 }
 

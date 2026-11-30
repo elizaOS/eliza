@@ -12,7 +12,7 @@ realtime speech is [the speech relay](./speechRelay.md). Sources are develop
 and `pricing-constants.ts`.
 
 The shell handles a request in this order: for transcription the body cap,
-then `requestAuth` on a key-or-session route (`speechEntry`), the deployment's
+then request authentication ([sessions](../identity/sessions.md)) on a `ServiceAccess` route (`speechEntry`), the deployment's
 capability gate, the plan's standard request limit (`speechLimit`), the body
 (`ttsCheck` or `sttCheck`), the quote, `M::admission` on a fresh hold, the
 standing check and `M::markDispatched` that metering requires, the provider,
@@ -42,7 +42,7 @@ provider does not render options; any other fault is `400 invalid_request`.
 import types.* from "../shared/types"
 import metering as M from "../shared/metering"
 import rateLimit as R from "../shared/rateLimit"
-import requestAuth as RA from "../identity/requestAuth"
+import sessions as S from "../identity/sessions"
 import plans as P from "../billing/plans"
 type TtsFormat = Mp3 | Wav
 type Normalization = DefaultNormalization | AutoNormalization | ForcedNormalization | NoNormalization
@@ -167,19 +167,43 @@ that budget starts.
 ### A transcription body over 25 MiB is refused 413 before its credential is read
 
 Below the cap, and for every synthesis, the credential is checked as
-`requestAuth` checks a key-or-session route, and its refusal is the answer.
+[sessions](../identity/sessions.md) checks a `ServiceAccess` route, and its refusal is the answer.
 
 ```quint
 type BatchSpeech = TtsRoute | SttRoute
-type SpeechEntry = RecordingTooLarge | Authenticated({ admission: RA::Admission })
+type SpeechEntry = RecordingTooLarge | Authenticated({ admission: S::RequestAdmission })
 pure val maxSttBodyBytes: int = 25 * 1024 * 1024
 pure val tooLargeRefusal: Refusal = refuse(ContentTooLarge)
-pure def speechEntry(route: BatchSpeech, bodyBytes: int, presented: RA::Presented, standing: RA::Standing, now: Millis): SpeechEntry =
+pure def speechEntry(route: BatchSpeech, bodyBytes: int, view: S::CredentialView, now: Millis): SpeechEntry =
   if (route == SttRoute and bodyBytes > maxSttBodyBytes) RecordingTooLarge
-  else Authenticated({ admission: RA::admit(RA::KeyOrSessionRoute, presented, standing, now) })
+  else Authenticated({ admission: S::admitRequest(view, S::ServiceAccess, now) })
 pure val bodyBytesValues = Set(0, 26214400, 26214401)
-pure def lawAnOversizeRecordingIsRefusedWhoeverSendsIt(bodyBytes: int, presented: RA::Presented, standing: RA::Standing, now: Millis): bool =
-  bodyBytes > maxSttBodyBytes implies (speechEntry(SttRoute, bodyBytes, presented, standing, now) == RecordingTooLarge and wellFormed(tooLargeRefusal) and statusOf(tooLargeRefusal.code) == 413)
+pure def lawAnOversizeRecordingIsRefusedWhoeverSendsIt(bodyBytes: int, view: S::CredentialView, now: Millis): bool =
+  bodyBytes > maxSttBodyBytes implies (speechEntry(SttRoute, bodyBytes, view, now) == RecordingTooLarge and wellFormed(tooLargeRefusal) and statusOf(tooLargeRefusal.code) == 413)
+```
+
+### A recording is prepared before reserving funding or dispatching its provider call
+
+The service parses the upload and prepares the provider's multipart body
+before entering the funded-call path. A preparation failure returns a typed
+unavailable answer without reserving funding or contacting a provider. A
+prepared call still needs the current authenticated account, a fresh hold
+and a committed dispatch. The 120-second provider deadline starts when the
+service runs the prepared provider request.
+
+Discovered during boundary review: building the multipart body after marking
+the hold dispatched would treat a local preparation failure as an unknown
+provider outcome and charge its quote.
+
+```quint
+pure def mayReservePreparedSpeech(recordingPrepared: bool, authenticated: bool): bool =
+  recordingPrepared and authenticated
+pure def mayDispatchPreparedSpeech(recordingPrepared: bool, authenticated: bool, freshHold: bool, dispatchCommitted: bool): bool =
+  recordingPrepared and authenticated and freshHold and dispatchCommitted
+pure def lawUnpreparedRecordingReservesAndDispatchesNothing(authenticated: bool, freshHold: bool, dispatchCommitted: bool): bool =
+  not(mayReservePreparedSpeech(false, authenticated)) and not(mayDispatchPreparedSpeech(false, authenticated, freshHold, dispatchCommitted))
+pure def lawPreparedSpeechStillRequiresFunding(authenticated: bool, freshHold: bool, dispatchCommitted: bool): bool =
+  mayDispatchPreparedSpeech(true, authenticated, freshHold, dispatchCommitted) == (authenticated and freshHold and dispatchCommitted)
 ```
 
 ### A transcription needs one audio part of an accepted type whose bytes match it, and names only a language the profile lists and only the deployment's provider
@@ -316,7 +340,7 @@ pure def lawAnUndispatchedRequestIsChargedNothing(lane: M::FundingLane, quote: M
 
 A refused or unclear provider call before any audio or transcript answers
 `503 provider_unavailable` with `Retry-After`; an unreadable transcription
-answers `502 provider_invalid_response`. The refusals of `requestAuth`,
+answers `502 provider_invalid_response`. The refusals of request authentication,
 the rate limiter and metering pass through unchanged.
 
 ```quint

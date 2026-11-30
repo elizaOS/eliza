@@ -143,15 +143,21 @@ attempts a failed update before throwing. A successful exchange performs its
 terminal update after account persistence, and a throwing success update
 preserves the stored account. A missing row on that success update returns
 the original pending flow. Successful terminal row updates may carry a
-provider-selected flow status. Verifier cleanup runs when the provider
-exchange finishes, including failures; pre-provider exits rely on the
-storage terminal cleanup path.
+provider-selected flow status (aligning with `FlowStatus` in
+[connector storage](../connectorStorage.md)), defaulting to `CompletedState`
+when none is selected so an acknowledged success never persists or returns
+`NoFlow`. Verifier cleanup runs when the provider exchange finishes, including
+failures; pre-provider exits rely on the storage terminal cleanup path.
 
 ```quint
 pure def canWriteFailure(s: OAuthFlow): bool = s.phase == FailureWritePending
 pure def writeFailure(s: OAuthFlow, write: FlowWrite): OAuthFlow = { ...s, flowState: if (write == WriteAcknowledged) FailedState else s.flowState, persistenceFailed: s.persistenceFailed or write != WriteAcknowledged, phase: if (s.providerFailed or s.persistenceFailed or write == WriteThrew) FlowThrown else FlowReturned, returnedFlow: if (write == WriteAcknowledged) FailedState else s.originalFlow, verifierReleased: s.verifierReleased or s.providerFailed or s.providerSucceeded }
 pure def canWriteSuccess(s: OAuthFlow): bool = s.phase == SuccessWritePending
-pure def writeSuccess(s: OAuthFlow, write: FlowWrite, selectedStatus: FlowState): OAuthFlow = { ...s, flowState: if (write == WriteAcknowledged) selectedStatus else s.flowState, returnedFlow: if (write == WriteAcknowledged) selectedStatus else s.originalFlow, persistenceFailed: write != WriteAcknowledged, phase: if (write == WriteThrew) FlowThrown else FlowReturned, verifierReleased: true }
+pure def writeSuccess(s: OAuthFlow, write: FlowWrite, selectedStatus: FlowState): OAuthFlow = {
+  val nextStatus = if (selectedStatus == NoFlow) CompletedState else selectedStatus
+  { ...s, flowState: if (write == WriteAcknowledged) nextStatus else s.flowState, returnedFlow: if (write == WriteAcknowledged) nextStatus else s.originalFlow, persistenceFailed: write != WriteAcknowledged, phase: if (write == WriteThrew) FlowThrown else FlowReturned, verifierReleased: true }
+}
+pure def alwaysAcknowledgedSuccessHasFlowState(s: OAuthFlow): bool = s.providerSucceeded and s.phase == FlowReturned and not(s.persistenceFailed) implies s.flowState != NoFlow and s.returnedFlow != NoFlow
 pure def alwaysProviderTerminalReleasesVerifier(s: OAuthFlow): bool = (s.phase == FlowReturned or s.phase == FlowThrown) and (s.providerSucceeded or s.providerFailed) implies s.verifierReleased
 pure def sometimesAccountSurvivesTerminalWriteFailure(s: OAuthFlow): bool = s.accountStored and s.phase == FlowThrown and s.persistenceFailed
 pure def sometimesProviderFailureRecorded(s: OAuthFlow): bool = s.providerFailed and s.flowState == FailedState and s.phase == FlowThrown

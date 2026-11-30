@@ -60,12 +60,11 @@ export effect function connectSlackAccount(runtime: IAgentRuntime, config: Slack
   if (identity.team_id === undefined || identity.user_id === undefined) throw new SlackRequestFailed({ stage: "identity" })
   const installation = { accountId: config.accountId, teamId: identity.team_id, enterpriseId: identity.enterprise_id ?? "", botUserId: identity.user_id, epoch: 1 }
   const state = try Ref.make(initial)
-  const active = try Ref.make(true)
   const admission = try machineOver(() => Ref.get(state), next => Ref.set(state, next))
   try admission.send({ type: "bindSlack", installation }, "SlackSocket")
 
   effect function send(target: TargetInfo, content: Content): SendHandlerOutcome!SlackRequestFailed {
-    if (target.accountId !== undefined && target.accountId !== installation.accountId || !(try Ref.get(active))) return { kind: "not_delivered", code: "SLACK_ACCOUNT_GONE", message: "The selected Slack account is no longer active." }
+    if (target.accountId !== undefined && target.accountId !== installation.accountId || !(try admission.get()).connected) return { kind: "not_delivered", code: "SLACK_ACCOUNT_GONE", message: "The selected Slack account is no longer active." }
     const text = content.text?.trim() ?? ""
     const attachments = content.attachments ?? []
     if ((text === "" && attachments.length === 0) || target.channelId === undefined || attachments.length > 10 || attachments.some(attachment => attachment.url.trim() === "")) return { kind: "not_delivered", code: "SLACK_INVALID_CONTENT", message: "Slack needs a channel and text or attachments." }
@@ -80,14 +79,14 @@ export effect function connectSlackAccount(runtime: IAgentRuntime, config: Slack
     const observed: SlackPartReceipt[] = []
     const ids: string[] = []
     for (const part of parts) {
-      if (!(try Ref.get(active))) break
+      if (!(try admission.get()).connected) break
       const response = tryPromise(() => writer.chat.postMessage({ channel: channelId, text: part, unfurl_links: false, unfurl_media: false, ...(target.threadId ? { thread_ts: target.threadId } : {}) })) catch () => undefined
       if (response === undefined || typeof response.ts !== "string" || response.ts === "") { observed.push({ tag: "SlackPartUnknown" }); break }
       ids.push(response.ts)
       observed.push({ tag: "SlackPartAccepted", receiptId: response.ts })
     }
     if (ids.length === parts.length) for (const attachment of attachments) {
-      if (!(try Ref.get(active))) break
+      if (!(try admission.get()).connected) break
       const media = tryPromise(signal => fetchRemoteMedia({ url: attachment.url, maxBytes: 20 * 1024 * 1024, signal })) catch () => undefined
       if (media === undefined) { observed.push({ tag: "SlackPartRefused" }); continue }
       const upload = { channel_id: channelId, file: media.buffer, filename: media.fileName ?? attachment.filename ?? "attachment" }
@@ -111,7 +110,7 @@ export effect function connectSlackAccount(runtime: IAgentRuntime, config: Slack
   }
 
   effect function inbound(input: unknown, requestBody: unknown) {
-    if (!(try Ref.get(active))) return
+    if (!(try admission.get()).connected) return
     const body = Schema.decodeUnknownEffect(envelope)(requestBody) catch () => undefined
     const raw = Schema.decodeUnknownEffect(slackEvent)(input) catch () => undefined
     const messageService = runtime.messageService
@@ -141,7 +140,7 @@ export effect function connectSlackAccount(runtime: IAgentRuntime, config: Slack
     const memory: Memory = { id, entityId, roomId, worldId, agentId: runtime.agentId, createdAt: Math.trunc(Number(raw.ts) * 1000), content: { text: decodeSlackText(text), source: "slack", channelType }, metadata: { type: "message", slackClaimToken: claimToken } }
     try tryPromise(() => runtime.createMemory(memory, "messages"))
     const kept = try tryPromise(() => runtime.getMemoryById(id))
-    if (kept?.metadata === undefined || !("slackClaimToken" in kept.metadata) || kept.metadata.slackClaimToken !== claimToken || !(try Ref.get(active))) return
+    if (kept?.metadata === undefined || !("slackClaimToken" in kept.metadata) || kept.metadata.slackClaimToken !== claimToken || !(try admission.get()).connected) return
     const claimed = admission.send(admit, "SlackSocket") catch () => undefined
     if (claimed === undefined) return
     try tryPromise(() => messageService.handleMessage(runtime, memory, async reply => {
@@ -154,7 +153,7 @@ export effect function connectSlackAccount(runtime: IAgentRuntime, config: Slack
   app.event("app_mention", ({ event, body }) => runPromise(inbound(event, body)))
   try tryPromise({ try: () => app.start(), catch: () => new SlackRequestFailed({ stage: "start" }) })
   try Effect.try(() => runtime.registerMessageConnector({ source: "slack", accountId: installation.accountId, accountRouting: "connector", label: "Slack", sendHandler: (_runtime, target, content) => runPromise(send(target, content)) }))
-  return { send, effect stop() { try Ref.set(active, false); try tryPromise(() => app.stop()) } }
+  return { send, effect stop() { admission.send({ type: "disconnectSlack" }, "SlackSocket") catch () => undefined; try tryPromise(() => app.stop()) } }
 }
 
 function slackIds(input: unknown): Set<string> {

@@ -18,7 +18,7 @@ events to feeds; it never reaches the wire. The streams are:
 | `conversation` | `conversation-updated`, `proactive-message`, `system-notice` | the agent |
 | `notification` | an acknowledged inbox change `{id}` | core notifications' fan-out |
 | `view-interact` | `{clientId, frame}` for one client | the agent's view routes |
-| `voice-transcript` | speech-start, partial, final, error | a plugin, through the agent's `publishEvent` service |
+| `voice-transcript` | speech-start, speech-end, partial, final, error | the agent's live recognition route ([live ASR](../voice/liveAsr.md)) or a plugin, through the agent's `publishEvent` service |
 
 Delivery is live only: nothing is buffered for replay, and a client that
 sees its feed end subscribes again.
@@ -34,9 +34,8 @@ sees its feed end subscribes again.
 A request naming only `view-interact` with a client id
 (`[A-Za-z0-9._-]{1,128}`, checked at the boundary) is a renderer feed. Any
 other request names one or more of the remaining streams; the boundary
-drops repeated names, as develop does. An empty list, an unknown name, or
-`view-interact` beside another stream is refused: develop accepted the
-last and never fed it.
+drops repeated names. An empty list, an unknown name, or
+`view-interact` beside another stream is refused.
 
 ```quint
 type StreamName = ConversationStream | NotificationStream | ViewInteractStream | VoiceTranscriptStream
@@ -226,8 +225,7 @@ announced as `system-notice` on the conversation stream. Its text is core
 cause is `capability-disabled`;
 otherwise `runtime-error`. A diagnostic-only report and a quiet code
 (core's internal, self-healing codes) are folded by the shell into `quiet`
-and count nothing. Develop's threshold and window settings are dropped
-(plan D22 keeps this one rule).
+and count nothing.
 
 ```quint
 pure val escalationThreshold = 3

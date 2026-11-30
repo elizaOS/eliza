@@ -47,31 +47,39 @@ pure def lawFilesAdmitsExactlyWhatTheDeviceAdmits(op: St::FilesOp, row: St::File
 Trash operations share the same namespace lock with listing and pruning.
 They write origin and deletion-time metadata first, move to the trash
 container, and remove that journal row if the move fails. Unknown outcomes
-remain explicit. Listing exposes only rows with metadata and actual trash
-residency. A row expires at 30 days; deletion and journal cleanup are
-separate receipts.
+remain explicit and retain their journal entry. A trashed row can be
+restored back to visible, clearing its journal entry. Listing exposes only
+rows with metadata and actual trash residency. A row expires at 30 days;
+deletion and journal cleanup are separate receipts.
 
 ```quint
-type TrashPhase = Visible | Journaled | InTrash | MoveFailed | Expiring | Gone
+type TrashPhase = Visible | Journaled | InTrash | MoveFailed | MoveUnknown | Expiring | Gone
+type MoveOutcome = MoveSucceeded | MoveFailedOutcome | MoveUnknownOutcome
 pure val expiryMillis = 2592000000
 type TrashRow = { phase: TrashPhase, journal: bool, resident: bool, deletedAt: int }
 pure val initial: TrashRow = { phase: Visible, journal: false, resident: false, deletedAt: 0 }
 pure def canJournal(s: TrashRow, op: St::FilesOp, row: St::FilesRowCheck, at: int): bool = s.phase == Visible and at >= 0 and op == St::Trash and classifyRow(op, row) == St::Admitted
 pure def journal(s: TrashRow, op: St::FilesOp, row: St::FilesRowCheck, at: int): TrashRow = { ...s, phase: Journaled, journal: true, deletedAt: at }
 pure def canMoveToTrash(s: TrashRow): bool = s.phase == Journaled
-pure def moveToTrash(s: TrashRow, acknowledged: bool): TrashRow = { ...s, phase: if (acknowledged) InTrash else MoveFailed, resident: acknowledged }
+pure def moveToTrash(s: TrashRow, moveOutcome: MoveOutcome): TrashRow =
+  if (moveOutcome == MoveSucceeded) { ...s, phase: InTrash, resident: true }
+  else if (moveOutcome == MoveFailedOutcome) { ...s, phase: MoveFailed, resident: false }
+  else { ...s, phase: MoveUnknown, resident: false }
 pure def canUndoFailedJournal(s: TrashRow): bool = s.phase == MoveFailed
 pure def undoFailedJournal(s: TrashRow): TrashRow = initial
+pure def canRestoreFromTrash(s: TrashRow): bool = s.phase == InTrash
+pure def restoreFromTrash(s: TrashRow): TrashRow = initial
 pure def canPrune(s: TrashRow, at: int): bool = s.phase == InTrash and at - s.deletedAt >= expiryMillis
 pure def prune(s: TrashRow, at: int, erased: bool): TrashRow = if (erased) { ...s, phase: Expiring, resident: false } else s
 pure def canCompletePrune(s: TrashRow): bool = s.phase == Expiring
 pure def completePrune(s: TrashRow, writeAcknowledged: bool): TrashRow = if (writeAcknowledged) { ...s, phase: Gone, journal: false } else s
-pure def alwaysJournalPrecedesResidency(s: TrashRow): bool = s.resident == (s.phase == InTrash) and (s.journal == (s.phase == Journaled or s.phase == InTrash or s.phase == MoveFailed or s.phase == Expiring))
+pure def alwaysJournalPrecedesResidency(s: TrashRow): bool = s.resident == (s.phase == InTrash) and (s.journal == (s.phase == Journaled or s.phase == InTrash or s.phase == MoveFailed or s.phase == MoveUnknown or s.phase == Expiring))
 pure def listed(s: TrashRow, at: int): bool = s.resident and s.journal and at - s.deletedAt < expiryMillis
 pure def lawExpiredIsNotListed(s: TrashRow, at: int): bool = at - s.deletedAt >= expiryMillis implies not(listed(s, at))
 pure val atValues = Set(0, 1, 2592000000, 2592000001)
 pure def sometimesTrashed(s: TrashRow): bool = s.phase == InTrash
 pure def sometimesFailedMoveRetainsJournal(s: TrashRow): bool = s.phase == MoveFailed and s.journal
+pure def sometimesUnknownMoveRetainsJournal(s: TrashRow): bool = s.phase == MoveUnknown and s.journal
 pure def sometimesMetadataCleanupRemainsPending(s: TrashRow): bool = s.phase == Expiring and s.journal and not(s.resident)
 ```
 

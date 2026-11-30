@@ -1,9 +1,7 @@
 # Shared cloud vocabulary
 
 The words every cloud spec uses: units, keys, secrets, sign-in methods and the
-one refusal language. Sources are develop `packages/cloud/shared/src/lib/api/`
-(`cloud-worker-errors.ts`, `mobile-client.ts`) and the refusal tables of the
-old `spec/cloud/nativeClients.md` and `spec/auth/index.md`. Downstream readers
+one refusal language. Downstream readers
 of the refusal body are the products' cloud gateways and voice clients.
 
 This library has no state. String formats (such as the client idempotency
@@ -42,7 +40,6 @@ is exact only for whole cents, so a caller states `isWholeCents` of each
 amount it converts. Amounts due arrive from the payment provider in cents.
 
 ```quint
-pure def microsOfCents(cents: int): Micros = cents * microsPerCent
 pure def isWholeCents(amount: Micros): bool = amount % microsPerCent == 0
 pure def centsOf(amount: Micros): int = amount / microsPerCent
 ```
@@ -80,20 +77,6 @@ type IdempotencyKey = str
 > As an account owner, I want my codes, tokens and keys kept out of logs,
 > receipts and any answer that does not hand them to me, so that nobody who
 > reads those can act as me.
-
-### Codes, tokens, device keys, verifiers and provider tokens are secret
-
-A value of these types may reach only another secret place; `model` refuses
-any spec that lets one reach a public field. The one answer that hands a
-device key or a token to its owner declassifies it in the spec that mints it.
-
-```quint
-type SecretCode = str
-type SecretToken = str
-type SecretDeviceKey = str
-type SecretVerifier = str
-type SecretProviderToken = str
-```
 
 ### A sealed value names its purpose and its key and nothing of its plaintext
 

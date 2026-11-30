@@ -116,7 +116,7 @@ describe("WP1 Identity: second factor", () => {
     ))
   }))
 
-  it.live("Confirm it is me before a sensitive change (spec/cloud/identity/secondFactor.md, \"Story: Confirm it is me before a sensitive change\"; spec/cloud/identity/sessions.md, \"Story: Confirm it is me before a sensitive change\")", () => scoped(effect {
+  it.live("Confirm it is me before a sensitive change (spec/cloud/identity/secondFactor.md, \"Story: Confirm it is me before a sensitive change\"; spec/cloud/identity/sessions.md, \"Story: Record a fresh confirmation on my session\")", () => scoped(effect {
     const cloud = try testCloud()
     const first = try signedIn(cloud, "ada@example.com")
     const token = first.accessToken
@@ -223,7 +223,7 @@ describe("WP1 Identity: second factor", () => {
     ))
   }), 180_000)
 
-  it.live("An SMS step-up on a live session keeps the token and reports stepUpAt (spec/cloud/identity/secondFactor.md, \"Story: Confirm it is me before a sensitive change\"; spec/cloud/identity/sessions.md, \"Story: Confirm it is me before a sensitive change\")", () => scoped(effect {
+  it.live("An SMS step-up on a live session keeps the token and reports stepUpAt (spec/cloud/identity/secondFactor.md, \"Story: Confirm it is me before a sensitive change\"; spec/cloud/identity/sessions.md, \"Story: Record a fresh confirmation on my session\")", () => scoped(effect {
     const cloud = try testCloud()
     const phone = "+15555550123"
     const first = try signedIn(cloud, "sam@example.com")

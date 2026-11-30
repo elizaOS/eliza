@@ -1,6 +1,6 @@
 # Discord
 
-Discord connects account-scoped bot and managed transports to text channels, threads, direct messages, voice and server management. The rules follow `plugins/plugin-discord/{allowlist,dm-access,staleness,message-coalesce,service}.ts` on `develop` at `51aad7ee8a82e1b8e6fa1908ed76d0c344c75d55`.
+Discord connects account-scoped bot and managed transports to text channels, threads, direct messages, voice and server management.
 
 ## Story: Route Discord messages and commands through the account that received them
 
@@ -65,7 +65,9 @@ pure def discordEffectMatches(s: DiscordSession, deliveryEffect: DiscordEffect):
 pure def stepDiscordNeverMovesTurn(before: DiscordSession, after: DiscordSession, out: List[DiscordEffect]): bool = out.every(deliveryEffect => before.connected and discordEffectMatches(before, deliveryEffect))
 pure def alwaysDiscordConnectedHasAccount(s: DiscordSession): bool = s.epoch >= 0 and (s.connected implies s.accountId != "" and s.epoch > 0)
 pure def sometimesDiscordIngested(s: DiscordSession): bool = s.accepted > 0
+pure def sometimesDiscordDisconnected(s: DiscordSession): bool = not(s.connected) and s.epoch > 0
 pure val eval_witness_sometimesDiscordIngested = (("connectDiscord", DiscordGateway, "discord-1"), ("admitDiscord", DiscordGateway, sampleDiscordInbound, sampleDiscordPolicy))
+pure val eval_witness_sometimesDiscordDisconnected = (("connectDiscord", DiscordGateway, "discord-1"), ("disconnectDiscord", DiscordGateway))
 ```
 
 ## Story: Keep Discord replies useful as the conversation moves on

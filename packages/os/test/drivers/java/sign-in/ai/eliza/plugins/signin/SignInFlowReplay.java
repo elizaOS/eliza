@@ -111,7 +111,6 @@ public final class SignInFlowReplay {
       }
       case "start" -> new Event.Start(named(Environment.class, raw.get("environment")), method(object(raw, "method")),
         readiness(object(raw, "readiness")), device(object(raw, "device")));
-      case "unchanged" -> new Event.Unchanged();
       case "verify" -> new Event.Verify(CredentialJson.small(raw, "attempt"));
       case "cloudAnswered" -> new Event.CloudAnswered(CredentialJson.small(raw, "attempt"), reply(object(raw, "reply")));
       case "exchangeSettled" -> new Event.ExchangeSettled(CredentialJson.small(raw, "credentialAttempt"), key(object(raw, "key")));

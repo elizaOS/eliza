@@ -1,6 +1,6 @@
 # Network
 
-The Network plugin handles member availability, updates and relays in conversations whose member, application and route have already been verified by the host. The Network service owns introductions, moderation and delivery. The operations follow `plugins/plugin-network/src/actions/`, `routing/authz.ts` and `backend/contract.ts` on `develop` at `51aad7ee8a82e1b8e6fa1908ed76d0c344c75d55`.
+The Network plugin handles member availability, updates and relays in conversations whose member, application and route have already been verified by the host. The Network service owns introductions, moderation and delivery.
 
 ## Story: Set my availability using the dates in my own message
 
@@ -86,22 +86,21 @@ pure def lawANextWeekWeekdayIsInTheNextCalendarWeek(today: int, weekday: int): b
 The member ID, app, route generation and message ID come from host turn authority. A state write sends the effective state and window. A relay forwards the member's original nonempty text of up to 2,000 code units and the exact active item selected in the turn, or delegates target selection to the service. Repeated operations have the same stable keys and cannot change their request after dispatch.
 
 ```quint
-type NetworkApp = NtwrkApp | SlopApp | PeonApp | FriendsApp
 type NetworkCaller = NetworkHost | NetworkService | NetworkExternal
-type MemberTurn = { memberId: str, app: NetworkApp, routeGeneration: int, messageId: str, activeItemIds: List[str], messageUnits: List[int] }
+type MemberTurn = { memberId: str, appId: str, routeGeneration: int, messageId: str, activeItemIds: List[str], messageUnits: List[int] }
 type NetworkAction = SetAvailability({ availability: Availability, window: AvailabilityWindow }) | RelayToActiveItem({ itemId: str, messageUnits: List[int] })
 type NetworkPhase = NetworkCold | NetworkReady | NetworkAwaitingReceipt | NetworkComplete
 type NetworkOperation = { turn: MemberTurn, operation: NetworkAction, phase: NetworkPhase, result: NetworkOutcome }
 type NetworkOutcome = NetworkPending | AvailabilityCommitted({ eventId: str }) | AvailabilityUnchanged | RelayDelivered({ deliveryRequestId: str }) | RelayHeld | RelayBlocked | RelayNotRequested | RelayUnconfirmed
 type NetworkEffect = SendNetworkRequest({ turn: MemberTurn, operation: NetworkAction })
 type NetworkStep = { state: NetworkOperation, out: List[NetworkEffect] }
-pure val sampleTurn: MemberTurn = { memberId: "m1", app: NtwrkApp, routeGeneration: 1, messageId: "msg-1", activeItemIds: List("match"), messageUnits: List(98, 117, 115, 121) }
+pure val sampleTurn: MemberTurn = { memberId: "m1", appId: "network-app", routeGeneration: 1, messageId: "msg-1", activeItemIds: List("match"), messageUnits: List(98, 117, 115, 121) }
 pure val noAction = RelayToActiveItem({ itemId: "", messageUnits: List() })
-pure val initial: NetworkOperation = { turn: { ...sampleTurn, memberId: "", routeGeneration: 0, messageId: "" }, operation: noAction, phase: NetworkCold, result: NetworkPending }
-pure val turnValues = Set(sampleTurn, { ...sampleTurn, memberId: "other" }, { ...sampleTurn, routeGeneration: 2 }, { ...sampleTurn, messageId: "" })
+pure val initial: NetworkOperation = { turn: { ...sampleTurn, memberId: "", appId: "", routeGeneration: 0, messageId: "" }, operation: noAction, phase: NetworkCold, result: NetworkPending }
+pure val turnValues = Set(sampleTurn, { ...sampleTurn, memberId: "other" }, { ...sampleTurn, appId: "" }, { ...sampleTurn, routeGeneration: 2 }, { ...sampleTurn, messageId: "" })
 pure val availabilityRequestValues = Set({ requested: PausedAvailability, suggested: { begins: -1, ends: 13 }, words: { bodyUnits: sampleTurn.messageUnits, quoteUnits: List(98, 117, 115, 121), quoteOffset: 0, cue: BusyCue, statedWindow: { begins: -1, ends: 12 } }, today: 10 })
 pure val itemIdValues = Set("", "match", "missing")
-pure def canBindNetworkTurn(s: NetworkOperation, by: NetworkCaller, turn: MemberTurn): bool = by == NetworkHost and s.phase == NetworkCold and turn.memberId != "" and turn.messageId != "" and turn.routeGeneration > 0
+pure def canBindNetworkTurn(s: NetworkOperation, by: NetworkCaller, turn: MemberTurn): bool = by == NetworkHost and s.phase == NetworkCold and turn.memberId != "" and turn.appId != "" and turn.messageId != "" and turn.routeGeneration > 0
 pure def bindNetworkTurn(s: NetworkOperation, by: NetworkCaller, turn: MemberTurn): NetworkOperation = { ...s, turn: turn, phase: NetworkReady }
 pure def networkRequest(operation: NetworkAction, s: NetworkOperation): NetworkStep = { state: { ...s, operation: operation, phase: NetworkAwaitingReceipt }, out: List(SendNetworkRequest({ turn: s.turn, operation: operation })) }
 pure def canSetNetworkAvailability(s: NetworkOperation, by: NetworkCaller, availabilityRequest: AvailabilityRequest): bool = by == NetworkHost and s.phase == NetworkReady and availabilityRequest.words.bodyUnits == s.turn.messageUnits and validNetworkAvailability(availabilityRequest)
@@ -127,6 +126,8 @@ pure def observeNetworkAction(s: NetworkOperation, by: NetworkCaller, turn: Memb
 pure def alwaysNetworkCompleteHasMatchingReceipt(s: NetworkOperation): bool = s.phase == NetworkComplete implies validNetworkReceipt(s.operation, s.result)
 pure def sometimesNetworkRelayHeld(s: NetworkOperation): bool = s.phase == NetworkComplete and s.result == RelayHeld
 pure val eval_witness_sometimesNetworkRelayHeld = (("bindNetworkTurn", NetworkHost, sampleTurn), ("relayNetwork", NetworkHost, "match"), ("observeNetworkAction", NetworkService, sampleTurn, RelayToActiveItem({ itemId: "match", messageUnits: sampleTurn.messageUnits }), RelayHeld))
+pure def sometimesNetworkAvailabilityCommitted(s: NetworkOperation): bool = s.phase == NetworkComplete and s.result == AvailabilityCommitted({ eventId: "event-1" })
+pure val eval_witness_sometimesNetworkAvailabilityCommitted = (("bindNetworkTurn", NetworkHost, sampleTurn), ("setNetworkAvailability", NetworkHost, { requested: PausedAvailability, suggested: { begins: -1, ends: 13 }, words: { bodyUnits: sampleTurn.messageUnits, quoteUnits: List(98, 117, 115, 121), quoteOffset: 0, cue: BusyCue, statedWindow: { begins: -1, ends: 12 } }, today: 10 }), ("observeNetworkAction", NetworkService, sampleTurn, SetAvailability({ availability: BusyAvailability, window: { begins: -1, ends: 12 } }), AvailabilityCommitted({ eventId: "event-1" })))
 ```
 
 ## Story: See my new Network updates

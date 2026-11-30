@@ -126,3 +126,15 @@ lemma lawPeerContextUnchanged_ensures(s: ContextScopes, id: string, peerId: stri
     }
   }
 }
+
+lemma lawChunkScopeEnterThenLeaveRestores_ensures(s: ContextScopes, id: string)
+  ensures (lawChunkScopeEnterThenLeaveRestores(s, id) == true)
+{
+  lawEnterThenLeaveRestores_ensures(s, id, "chunk");
+}
+
+lemma lawChunkScopePeerUnchanged_ensures(s: ContextScopes, id: string, peerId: string)
+  ensures (lawChunkScopePeerUnchanged(s, id, peerId) == true)
+{
+  lawPeerContextUnchanged_ensures(s, id, peerId, "chunk");
+}

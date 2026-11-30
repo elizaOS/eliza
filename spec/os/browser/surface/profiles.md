@@ -19,7 +19,7 @@ a profile directory once Android releases it (retrying, and at the next
 process start), and refuses an isolated surface on a WebView without
 multi-profile support. Here a profile's `name` stands for one life of a
 profile: a keyed profile opened again after a purge starts a new life
-with a new name. Sources: `GI:plugins/plugin-native-browser-surface`
+with a new name. Sources: `packages/os/android/browser-surface`
 (`BrowserProfilePolicy.java`, `purgeProfiles` in
 `BrowserSurfacePlugin.kt`, `definitions.ts`).
 

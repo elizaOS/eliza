@@ -108,13 +108,24 @@ interface RecordedModelReg {
   readonly provider: string
 }
 
+const ISOLATED_PROVIDER_DEFAULTS: Readonly<Record<string, string>> = {
+  ELIZA_PROVIDER: "",
+  OPENAI_API_KEY: "",
+  OPENAI_BASE_URL: "",
+  CEREBRAS_API_KEY: "",
+  CEREBRAS_BASE_URL: "",
+  EVOLINK_API_KEY: "",
+  EVOLINK_BASE_URL: "",
+  OPENAI_IMAGE_DESCRIPTION_BASE_URL: "",
+}
+
 function makeRuntime(
   settings: Record<string, string | undefined>,
   events: RecordedEvent[] = [],
   registeredModels: RecordedModelReg[] = [],
 ): IAgentRuntime {
   return {
-    getSetting: (key: string) => settings[key],
+    getSetting: (key: string) => (key in settings ? settings[key] : ISOLATED_PROVIDER_DEFAULTS[key]),
     emitEvent: async (event: string, payload: Record<string, unknown>) => {
       events.push({ event, payload })
     },

@@ -358,7 +358,7 @@ pure val ackPerIp: R::RateLimit = R::perMinute("deviceKeyAckPerIp", 10)
 
 ### A key is accepted only while acknowledged, unexpired and of the person's current device epoch
 
-`requestAuth` refuses every other key `401 authentication_required`: an
+Request authentication ([sessions](../identity/sessions.md)) refuses every other key `401 authentication_required`: an
 unacknowledged or lapsed key is unknown, a key signed out or issued before
 the person's current device epoch is revoked, and an acknowledged key past
 its lifetime is expired. The shell answers `credential_unknown` for a key

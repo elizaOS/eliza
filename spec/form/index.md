@@ -42,7 +42,9 @@ pure def confirmAnswer(s: FormSession, ownerId: str, version: int, at: int, ques
   { ...s, revision: s.revision + 1, answers: s.answers.foldl(List(), (entries, a) =>
     entries.append(if (a.question == question) { ...a, certainty: ConfirmedAnswer } else a)) }
 pure def alwaysAnswersVisible(s: FormSession): bool =
-  (s.formPhase == UnstartedForm implies s.answers.length() == 0) and s.requiredFields.subseteq(s.visibleFields) and s.answers.every(a => s.visibleFields.contains(a.question) and a.answerText != "")
+  (s.formPhase == UnstartedForm implies s.answers.length() == 0) and
+  (s.formPhase != UnstartedForm implies s.ownerId != "" and s.formId != "" and s.revision >= 1) and
+  s.requiredFields.subseteq(s.visibleFields) and s.answers.every(a => s.visibleFields.contains(a.question) and a.answerText != "")
 pure def alwaysOneAnswerPerField(s: FormSession): bool =
   s.answers.every(a => s.answers.select(b => a.question == b.question).length() == 1)
 ```
@@ -57,7 +59,12 @@ pure def canSubmitForm(s: FormSession, ownerId: str, version: int, at: int): boo
 pure def submitForm(s: FormSession, ownerId: str, version: int, at: int): FormSession =
   { ...s, formPhase: SubmittedForm, revision: s.revision + 1 }
 pure def alwaysSubmittedFormHasRequiredAnswers(s: FormSession): bool = s.formPhase == SubmittedForm implies requiredAnswersConfirmed(s)
-pure def stepSubmittedAnswersDoNotChange(before: FormSession, after: FormSession): bool = before.formPhase == SubmittedForm implies (after.formPhase == SubmittedForm and before.revision == after.revision and before.answers == after.answers)
+pure def stepSubmittedAnswersDoNotChange(before: FormSession, after: FormSession): bool =
+  (before.formPhase == SubmittedForm or before.formPhase == CancelledForm or before.formPhase == ExpiredForm) implies
+    (after.formPhase == before.formPhase and after.ownerId == before.ownerId and after.formId == before.formId and
+      after.revision == before.revision and after.expiresAt == before.expiresAt and after.answers == before.answers and
+      after.visibleFields.subseteq(before.visibleFields) and before.visibleFields.subseteq(after.visibleFields) and
+      after.requiredFields.subseteq(before.requiredFields) and before.requiredFields.subseteq(after.requiredFields))
 pure def sometimesFormSubmitted(s: FormSession): bool = s.formPhase == SubmittedForm and s.answers.length() > 0
 pure val eval_witness_sometimesFormSubmitted = (("startForm", "person", "intake", Set("name"), Set("name"), 20), ("recordAnswer", "person", 1, 10, "name", "Ada", false, Set("name"), Set("name")), ("confirmAnswer", "person", 2, 10, "name"), ("submitForm", "person", 3, 10))
 ```
@@ -82,4 +89,8 @@ pure def canExpireForm(s: FormSession, at: int): bool =
 pure def expireForm(s: FormSession, at: int): FormSession = { ...s, formPhase: ExpiredForm, revision: s.revision + 1 }
 pure def stepStashAndResumeKeepAnswers(before: FormSession, via: str, after: FormSession): bool =
   (via == "stashForm" or via == "resumeForm") implies before.answers == after.answers
+pure def sometimesFormStashedAndResumed(s: FormSession): bool = s.formPhase == WorkingForm and s.revision >= 3
+pure def sometimesFormExpired(s: FormSession): bool = s.formPhase == ExpiredForm
+pure val eval_witness_sometimesFormStashedAndResumed = (("startForm", "person", "intake", Set("name"), Set("name"), 20), ("stashForm", "person", 1, 10), ("resumeForm", "person", 2, 10))
+pure val eval_witness_sometimesFormExpired = (("startForm", "person", "intake", Set("name"), Set("name"), 20), ("expireForm", 20))
 ```

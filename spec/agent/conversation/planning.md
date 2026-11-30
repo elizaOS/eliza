@@ -86,6 +86,27 @@ before the call's arguments are checked, the action runs or the action's
 arguments are recorded; the step's record keeps it apart, as its own first
 argument (below).
 
+```quint
+type ObjectSchema = ClosedObject({ namedFields: Set[str] }) | OpenObject
+pure val plannerCueField: str = "cue"
+pure def stripPlannerCue(paramKeys: Set[str]): Set[str] = paramKeys.exclude(Set(plannerCueField))
+pure def objectAcceptsKeys(schema: ObjectSchema, paramKeys: Set[str]): bool = match schema {
+  | OpenObject => true
+  | ClosedObject(x) => stripPlannerCue(paramKeys).subseteq(x.namedFields)
+}
+pure val schemaValues: Set[ObjectSchema] = Set(ClosedObject({ namedFields: Set() }), ClosedObject({ namedFields: Set("query") }), ClosedObject({ namedFields: Set("query", "limit") }), OpenObject)
+pure val paramKeysValues: Set[Set[str]] = Set(Set(), Set("cue"), Set("query"), Set("cue", "query"), Set("query", "extra"))
+pure def lawAnEmptyClosedObjectAcceptsNoActionKey(paramKeys: Set[str]): bool =
+  objectAcceptsKeys(ClosedObject({ namedFields: Set() }), paramKeys) iff stripPlannerCue(paramKeys).size() == 0
+pure def lawPlannerCueIsStrippedBeforeActionKeyCheck(schema: ObjectSchema, paramKeys: Set[str]): bool =
+  objectAcceptsKeys(schema, paramKeys.union(Set(plannerCueField))) == objectAcceptsKeys(schema, paramKeys)
+pure def lawAnOpenObjectAcceptsAnyKeys(paramKeys: Set[str]): bool = objectAcceptsKeys(OpenObject, paramKeys)
+pure def lawEveryNamedFieldIsAccepted(schema: ObjectSchema, paramKeys: Set[str]): bool = match schema {
+  | OpenObject => objectAcceptsKeys(schema, paramKeys)
+  | ClosedObject(x) => paramKeys.subseteq(x.namedFields) implies objectAcceptsKeys(schema, paramKeys)
+}
+```
+
 ### Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history
 
 The system prompt is the character's: its system text, bio, style and

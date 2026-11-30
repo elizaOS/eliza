@@ -15,7 +15,11 @@ specs in this directory import this library. The shell keeps
 the provider calls; the importing machines hold the token tables and feed
 the ladder the evidence each provider step returned.
 
-## Expiring one-shot tokens
+## Story: Issue expiring one-shot tokens once
+
+> As the person, I want each media confirmation or page cursor to work once
+> within a bounded lifetime, so that stale or replayed calls never act on my
+> library.
 
 A token is the only authority a later call carries, so it must work once,
 for a bounded time, and the table that holds them must stay small.
@@ -83,7 +87,11 @@ pure def lawIssueKeepsBoundedLiveDistinctTable(table: List[OneShotToken], tokenI
 }
 ```
 
-## Guarded row writes
+## Story: Write a row only at its listed revision
+
+> As the person, I want a media row written only when it still matches the
+> revision I reviewed, so that an unknown or stale write is never reported as
+> applied.
 
 A row the person saw listed is changed only if it is still that row, and
 the reply says honestly whether the change happened.

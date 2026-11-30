@@ -1,4 +1,4 @@
-// spec/cloud/identity/sessions.md, "Story: Stay signed in"; spec/cloud/identity/sessions.md, "Story: Sign out here, or end my other sessions"; spec/cloud/identity/sessions.md, "Story: Confirm it is me before a sensitive change"; spec/cloud/identity/sessions.md, "Story: Keep a tablet signed in to mail and calendar"
+// spec/cloud/identity/sessions.md, "Story: Stay signed in"; spec/cloud/identity/sessions.md, "Story: Sign out here, or end my other sessions"; spec/cloud/identity/sessions.md, "Story: Record a fresh confirmation on my session"; spec/cloud/identity/sessions.md, "Story: Keep a tablet signed in to mail and calendar"
 import type { Driver, Options } from "../../gen/cloud__identity__sessions.conformance.ts";
 import type { Event, Family } from "../../gen/cloud__identity__sessions.ts";
 import { familyRows, stepFamily } from "../../src/identity/sessions.vibe";

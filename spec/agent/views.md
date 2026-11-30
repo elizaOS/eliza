@@ -6,8 +6,8 @@ plugins loaded before this module declare, fixed at boot. A renderer reaches the
 /api/views/interact-claim` and `POST /api/views/interact-result`.
 [Core views](../core/views.md) own the request lifecycle and the rule that
 a completion matches its request, renderer, installation and view; the
-renderer's own queue and fences are core `viewNavigation`, which this
-machine does not hold. This machine decides which requests the agent waits
+renderer's own completed-action handoff deduplication and navigation fences
+are core `viewNavigation`, which this machine does not hold. This machine decides which requests the agent waits
 on and which binding claims and answers each. The routes are Root, so the one owner is the only caller: a
 binding routes a claim or a result to its request and carries no owner, and
 no role gate is checked at claim or result (`access/routes.md`).

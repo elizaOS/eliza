@@ -10,7 +10,7 @@ export const ANSWERS: Readonly<Record<FileOutcome, RowStatus>> = {
   Invalid: "invalid", Missing: "missing", Changed: "changed", Unchanged: "unchanged", Admitted: "failed",
   Copied: "copied", Moved: "moved", Trashed: "trashed", Failed: "failed",
 }
-schema JournalRow { phase: "Visible" | "Journaled" | "InTrash" | "MoveFailed" | "Expiring" | "Gone"; journal: boolean; resident: boolean; deletedAt: number }
+schema JournalRow { phase: "Visible" | "Journaled" | "InTrash" | "MoveFailed" | "MoveUnknown" | "Expiring" | "Gone"; journal: boolean; resident: boolean; deletedAt: number }
 export schema TrashRecord { name: string; origin: string; directory: boolean; size: number; mimeType: string; row: JournalRow }
 export const decodeRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(TrashRecord))
 

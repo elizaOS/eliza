@@ -23,6 +23,7 @@ export interface TelegramConnection {
   readonly ownerId: string
   readonly apiRoot?: string
   readonly dmPolicy: TelegramDmPolicy
+  readonly allowedDirectSenders?: ReadonlySet<string>
   readonly accountChats: ReadonlySet<string>
   readonly globalChats: TelegramChatList
   readonly mode: TelegramMode
@@ -86,11 +87,11 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
     const acceptedAt = try Clock.currentTimeMillis
     poller.send({ type: "observeTelegramUpdate", claim, updatedAt: acceptedAt }, "TelegramHost") catch () => undefined
     const chat = String(ctx.chat.id)
+    const sender = String(ctx.from.id)
     const scope = ctx.chat.type === "private" ? "TelegramDirect" : ctx.chat.type === "channel" ? "TelegramChannel" : row.is_topic_message === true ? "TelegramTopic" : "TelegramGroup"
-    const policy = { accountList, globalList: config.globalChats, dmPolicy: config.dmPolicy, pairedSender: false }
+    const policy = { accountList, globalList: config.globalChats, dmPolicy: config.dmPolicy, dmAllowlisted: config.allowedDirectSenders?.has(sender) === true, pairedSender: false }
     const pending = telegramChatAdmission(scope, chat, policy)
     if (pending === "TelegramDenied") return
-    const sender = String(ctx.from.id)
     const pairing = pending === "TelegramNeedsPairing" ? tryPromise(() => checkPairingAllowed(runtime, { channel: "telegram", senderId: sender })) catch () => undefined : undefined
     const command: TelegramCommand = /^\/[a-z0-9_]+(?:@[a-z0-9_]+)?(?:\s|$)/i.test(text) ? "TelegramPublicCommand" : "TelegramOrdinary"
     if (pending === "TelegramNeedsPairing" && pairing?.allowed !== true) {

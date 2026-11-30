@@ -11,20 +11,24 @@ The [Android vault](../os/android/passwords/vault.md), [Autofill policy](../os/a
 Sensitive native operations require app ownership and a fresh unlock. A reveal or copy additionally needs Android's own affordance. A secret value never appears in the public schema.
 
 ```quint
+type SecretVaultPassword = str
 type VaultAction = VaultStatus | ListVaultMetadata | OpenVaultEditor | RemoveVaultEntry | ResetVault | OpenNativeReveal | OpenNativeCopy | OpenAutofillSettings
 type VaultAuthority = { appOwner: bool, freshUnlock: bool, nativeAffordance: bool, expectedRevisionMatches: bool }
-type VaultPayload = PublicVaultStatus | PublicVaultMetadata | VaultReceipt | PlaintextPassword
+type VaultPayload = PublicVaultStatus | PublicVaultMetadata | VaultReceipt
 pure def mayUseVault(authority: VaultAuthority, operation: VaultAction): bool =
   authority.appOwner and
   (operation == VaultStatus or operation == OpenAutofillSettings or
    (authority.freshUnlock and
     (operation != RemoveVaultEntry or authority.expectedRevisionMatches) and
     ((operation != OpenNativeReveal and operation != OpenNativeCopy) or authority.nativeAffordance)))
-pure def mayReturnVaultPayload(payload: VaultPayload): bool = payload != PlaintextPassword
-pure def lawPublicVaultCannotReturnPlaintext(payload: VaultPayload): bool =
-  mayReturnVaultPayload(payload) implies payload != PlaintextPassword
+pure def publicVaultResponse(operation: VaultAction): VaultPayload =
+  if (operation == VaultStatus) PublicVaultStatus
+  else if (operation == ListVaultMetadata) PublicVaultMetadata
+  else VaultReceipt
 pure def lawNativeRevealNeedsAffordance(authority: VaultAuthority): bool =
   mayUseVault(authority, OpenNativeReveal) implies authority.freshUnlock and authority.nativeAffordance
+pure def lawVaultRemoveRequiresMatchingRevision(authority: VaultAuthority): bool =
+  mayUseVault(authority, RemoveVaultEntry) implies authority.freshUnlock and authority.expectedRevisionMatches
 pure val authorityValues = Set(
   { appOwner: true, freshUnlock: true, nativeAffordance: true, expectedRevisionMatches: true },
   { appOwner: true, freshUnlock: true, nativeAffordance: false, expectedRevisionMatches: true },

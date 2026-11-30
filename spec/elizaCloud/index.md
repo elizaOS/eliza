@@ -63,10 +63,10 @@ clears displayed data.
 
 ```quint
 type CloudLink = { accountId: str, originId: str, epoch: int }
-type CloudObservation = ProfileSummary | CreditSummary | AccountKeys | AgentInventory
-type CloudView = { link: CloudLink, profileReady: bool, creditsReady: bool, keysReady: bool, inventoryReady: bool }
+type CloudObservation = ProfileSummary | CreditSummary | AccountKeys
+type CloudView = { link: CloudLink, profileReady: bool, creditsReady: bool, keysReady: bool }
 pure val emptyCloudLink: CloudLink = { accountId: "", originId: "", epoch: 0 }
-pure val initial: CloudView = { link: emptyCloudLink, profileReady: false, creditsReady: false, keysReady: false, inventoryReady: false }
+pure val initial: CloudView = { link: emptyCloudLink, profileReady: false, creditsReady: false, keysReady: false }
 pure def canAttachCloud(s: CloudView, accountId: str, originId: str, epoch: int, originAllowed: bool): bool =
   accountId != "" and originId != "" and epoch > s.link.epoch and originAllowed
 pure def attachCloud(s: CloudView, accountId: str, originId: str, epoch: int, originAllowed: bool): CloudView =
@@ -81,13 +81,14 @@ pure def observeCloud(s: CloudView, accountId: str, originId: str, epoch: int, o
     | ProfileSummary => { ...s, profileReady: true }
     | CreditSummary => { ...s, creditsReady: true }
     | AccountKeys => { ...s, keysReady: true }
-    | AgentInventory => { ...s, inventoryReady: true }
   }
 pure def alwaysSignedOutCloudHasNoObservations(s: CloudView): bool =
-  s.link.accountId == "" implies not(s.profileReady or s.creditsReady or s.keysReady or s.inventoryReady)
+  s.link.accountId == "" implies not(s.profileReady or s.creditsReady or s.keysReady)
 pure def stepCloudEpochNeverRewinds(before: CloudView, after: CloudView): bool = before.link.epoch <= after.link.epoch
 pure def sometimesCloudCreditVisible(s: CloudView): bool = s.creditsReady
 pure val eval_witness_sometimesCloudCreditVisible = (("attachCloud", "owner", "cloud", 1, true), ("observeCloud", "owner", "cloud", 1, CreditSummary))
+pure def sometimesCloudDetached(s: CloudView): bool = s.link.accountId == "" and s.link.epoch > 0
+pure val eval_witness_sometimesCloudDetached = (("attachCloud", "owner", "cloud", 1, true), "detachCloud")
 pure val accountIdValues = Set("", "owner", "other")
 pure val originIdValues = Set("", "cloud", "outside")
 ```

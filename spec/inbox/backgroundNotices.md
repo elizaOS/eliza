@@ -132,14 +132,14 @@ pure def finishConsume(s: NoticeTap, consumeEvidence: ConsumeEvidence): NoticeTa
   { ...s, spent: consumeEvidence.acknowledged,
     phase: if (not(consumeEvidence.acknowledged and consumeEvidence.scopeCurrent)) ClosedAsk
       else if (not(s.asks)) OpenedList
-      else if (consumeEvidence.composerSucceeded) ComposedAsk else ClosedAsk }
+      else if (not(s.canceled) and consumeEvidence.composerSucceeded) ComposedAsk else ClosedAsk }
 type AskFailure = NoAskFailure | ChangedNotice | CouldNotKeep
 pure def askFailure(confirmationInProgress: bool, s: NoticeTap): AskFailure =
   if (not(confirmationInProgress and s.asks) or s.phase != ClosedAsk) NoAskFailure
   else if (s.spent) CouldNotKeep else ChangedNotice
 pure def alwaysSpentTapIsTerminal(s: NoticeTap): bool =
   s.spent implies s.phase == ClosedAsk or s.phase == OpenedList or s.phase == ComposedAsk
-pure def alwaysCompositionAfterConsume(s: NoticeTap): bool = s.phase == ComposedAsk implies s.spent and s.asks
+pure def alwaysCompositionAfterConsume(s: NoticeTap): bool = s.phase == ComposedAsk implies s.spent and s.asks and not(s.canceled)
 pure def alwaysReleaseRetainsTap(s: NoticeTap): bool = s.releaseRequested implies s.phase == ClosedAsk and s.canceled and not(s.spent)
 pure def stepOnlyConsumptionSpends(before: NoticeTap, via: str, after: NoticeTap): bool =
   not(before.spent) and after.spent implies via == "finishConsume"

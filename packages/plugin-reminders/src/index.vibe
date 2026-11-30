@@ -1,5 +1,6 @@
 // spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy"
 import { escalationDue, mayImportReminder, validReminderDelivery, type ReminderDelivery } from "../gen/reminders.effect.vibe"
+import type { QuietHours, ReminderChannel } from "../gen/assistant__reminderEscalation.effect.vibe"
 
 export error ReminderRecordsUnavailable { reason: string }
 
@@ -16,10 +17,10 @@ export effect function importReminder(ownerId: string, row: ReminderDelivery) {
   return try records.insertMissing(row)
 }
 
-export effect function overdueReminders(ownerId: string) {
+export effect function overdueReminders(ownerId: string, channel: ReminderChannel = "Push", quiet: QuietHours = { tag: "NoQuietHours" }, minuteOfDay = 0) {
   if (ownerId === "") return []
   const at = try Clock.currentTimeMillis
   const records = try ReminderRecords
   const pending = try records.pendingForOwner(ownerId)
-  return pending.filter((row) => row.ownerId === ownerId && validReminderDelivery(row) && escalationDue(row, at))
+  return pending.filter((row) => row.ownerId === ownerId && validReminderDelivery(row) && escalationDue(row, at, channel, quiet, minuteOfDay))
 }

@@ -1,6 +1,6 @@
 # Telegram
 
-Telegram supplies bot updates and account-backed message history. The rules follow `plugins/plugin-telegram/{README.md,src/poller-lock.ts,src/dm-policy.ts,src/messageManager.ts,src/sender-auth.ts}` on `develop` at `51aad7ee8a82e1b8e6fa1908ed76d0c344c75d55`.
+Telegram supplies bot updates and account-backed message history.
 
 ## Story: Run one Telegram long-poller for each bot credential
 
@@ -51,16 +51,23 @@ type TelegramChatScope = TelegramDirect | TelegramGroup | TelegramTopic | Telegr
 type TelegramDmPolicy = TelegramOpen | TelegramPairing | TelegramAllowlist | TelegramDisabled
 type TelegramChatList = TelegramNoList | TelegramInvalidList | TelegramConfigured({ chats: Set[str] })
 type TelegramAdmission = TelegramAdmitted | TelegramNeedsPairing | TelegramDenied
-type TelegramChatPolicy = { accountList: Set[str], globalList: TelegramChatList, dmPolicy: TelegramDmPolicy, pairedSender: bool }
+type TelegramChatPolicy = { accountList: Set[str], globalList: TelegramChatList, dmPolicy: TelegramDmPolicy, dmAllowlisted: bool, pairedSender: bool }
 pure def telegramChatAdmission(scope: TelegramChatScope, chatId: str, policy: TelegramChatPolicy): TelegramAdmission = {
   val globalChats = policy.globalList
   if (chatId == "") TelegramDenied else if (policy.accountList.size() > 0) (if (policy.accountList.contains(chatId)) TelegramAdmitted else TelegramDenied) else match globalChats {
   | TelegramInvalidList => TelegramDenied
   | TelegramConfigured(config) => if (config.chats.contains(chatId)) TelegramAdmitted else TelegramDenied
-  | TelegramNoList => if (scope != TelegramDirect or policy.dmPolicy == TelegramOpen or (policy.dmPolicy == TelegramPairing and policy.pairedSender)) TelegramAdmitted else if (policy.dmPolicy == TelegramPairing) TelegramNeedsPairing else TelegramDenied
+  | TelegramNoList =>
+    if (scope != TelegramDirect or policy.dmPolicy == TelegramOpen or
+        (policy.dmPolicy == TelegramAllowlist and policy.dmAllowlisted) or
+        (policy.dmPolicy == TelegramPairing and (policy.dmAllowlisted or policy.pairedSender))) TelegramAdmitted
+    else if (policy.dmPolicy == TelegramPairing) TelegramNeedsPairing
+    else TelegramDenied
   }
 }
-pure def lawTelegramEmptyListDenies(scope: TelegramChatScope, chatId: str): bool = telegramChatAdmission(scope, chatId, { accountList: Set(), globalList: TelegramConfigured({ chats: Set() }), dmPolicy: TelegramOpen, pairedSender: true }) == TelegramDenied
+pure def lawTelegramEmptyListDenies(scope: TelegramChatScope, chatId: str): bool = telegramChatAdmission(scope, chatId, { accountList: Set(), globalList: TelegramConfigured({ chats: Set() }), dmPolicy: TelegramOpen, dmAllowlisted: true, pairedSender: true }) == TelegramDenied
+pure def lawTelegramAllowlistAdmitsListedSender(chatId: str): bool =
+  chatId != "" implies telegramChatAdmission(TelegramDirect, chatId, { accountList: Set(), globalList: TelegramNoList, dmPolicy: TelegramAllowlist, dmAllowlisted: true, pairedSender: false }) == TelegramAdmitted
 ```
 
 ### An admitted command keeps its sender and a reply stays in its account, chat and topic
@@ -82,7 +89,7 @@ pure def telegramCommandAllowed(command: TelegramCommand, role: TelegramRole): b
 pure def telegramMessageDisposition(inbound: TelegramInbound, policy: TelegramChatPolicy, role: TelegramRole, autoReply: bool, passive: bool): TelegramReplyMode = if (inbound.eventAccount == "" or inbound.eventMessageId == "" or inbound.senderEntity == "" or (inbound.chatScope == TelegramTopic and inbound.topicId == "") or telegramChatAdmission(inbound.chatScope, inbound.eventChat, policy) != TelegramAdmitted or not(telegramCommandAllowed(inbound.command, role))) TelegramIgnore else if (inbound.command != TelegramOrdinary or (autoReply and not(passive))) TelegramReply else TelegramStore
 pure def telegramReplyAddress(inbound: TelegramInbound): TelegramAddress = { accountId: inbound.eventAccount, chatId: inbound.eventChat, threadId: if (inbound.chatScope == TelegramTopic) inbound.topicId else "", replyTo: inbound.eventMessageId }
 pure val inboundValues = Set({ eventAccount: "bot", eventChat: "123", topicId: "", eventMessageId: "message", senderEntity: "sender", chatScope: TelegramDirect, command: TelegramOrdinary }, { eventAccount: "bot", eventChat: "-456", topicId: "7", eventMessageId: "message", senderEntity: "admin", chatScope: TelegramTopic, command: TelegramAdminCommand })
-pure val policyValues = Set({ accountList: Set(), globalList: TelegramNoList, dmPolicy: TelegramOpen, pairedSender: false }, { accountList: Set(), globalList: TelegramConfigured({ chats: Set("123") }), dmPolicy: TelegramPairing, pairedSender: false }, { accountList: Set("-456"), globalList: TelegramInvalidList, dmPolicy: TelegramDisabled, pairedSender: false })
+pure val policyValues = Set({ accountList: Set(), globalList: TelegramNoList, dmPolicy: TelegramOpen, dmAllowlisted: false, pairedSender: false }, { accountList: Set(), globalList: TelegramNoList, dmPolicy: TelegramAllowlist, dmAllowlisted: true, pairedSender: false }, { accountList: Set(), globalList: TelegramConfigured({ chats: Set("123") }), dmPolicy: TelegramPairing, dmAllowlisted: false, pairedSender: false }, { accountList: Set("-456"), globalList: TelegramInvalidList, dmPolicy: TelegramDisabled, dmAllowlisted: false, pairedSender: false })
 pure val roleValues = Set({ isOwner: false, isAdmin: false }, { isOwner: true, isAdmin: true })
 pure def lawTelegramPassiveOrdinaryDoesNotReply(inbound: TelegramInbound, policy: TelegramChatPolicy, role: TelegramRole): bool = inbound.command == TelegramOrdinary implies telegramMessageDisposition(inbound, policy, role, true, true) != TelegramReply
 pure def lawTelegramReplyKeepsAccountAndChat(inbound: TelegramInbound): bool = telegramReplyAddress(inbound).accountId == inbound.eventAccount and telegramReplyAddress(inbound).chatId == inbound.eventChat

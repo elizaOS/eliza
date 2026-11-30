@@ -27,7 +27,13 @@ pure def mayObserveSignal(s: MobileMonitor, generation: int, grants: SignalGrant
    else grants.deviceAllowed)
 pure def lawRetiredMonitorCannotPublish(s: MobileMonitor, generation: int, grants: SignalGrants, signal: MobileSignal): bool =
   generation != s.generation implies not(mayObserveSignal(s, generation, grants, signal))
+pure def alwaysMobileMonitorGenerationValid(s: MobileMonitor): bool =
+  s.generation >= 0 and (s.running implies s.generation > 0)
+pure def stepMonitorGenerationNeverDecreases(before: MobileMonitor, after: MobileMonitor): bool =
+  after.generation >= before.generation
 pure def sometimesMobileMonitorRuns(s: MobileMonitor): bool = s.running
+pure def sometimesMobileMonitorStops(s: MobileMonitor): bool = not(s.running) and s.generation > 0
+pure val eval_witness_sometimesMobileMonitorStops = (("startMonitoring", true), "stopMonitoring")
 pure val sValues = Set({ running: true, generation: 1 }, { running: true, generation: 2 }, { running: false, generation: 2 })
 pure val generationValues = Set(0, 1, 2)
 pure val grantsValues = Set(

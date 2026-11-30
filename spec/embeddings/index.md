@@ -91,35 +91,35 @@ results from the active endpoint.
 
 ```quint
 type EmbeddingAttempt = PrimaryAttempt | FallbackAttempt
-type EmbeddingPhase = Awaiting | EmbeddingSucceeded | EmbeddingExhausted | EmbeddingCancelled
+type EmbeddingPhase = EmbeddingIdle | Awaiting | EmbeddingSucceeded | EmbeddingExhausted | EmbeddingCancelled
 type EmbeddingRun = { phase: EmbeddingPhase, attempt: EmbeddingAttempt, count: int, width: int, hasFallback: bool }
-pure val initial: EmbeddingRun = { phase: Awaiting, attempt: PrimaryAttempt, count: 0, width: 0, hasFallback: false }
+pure val initial: EmbeddingRun = { phase: EmbeddingIdle, attempt: PrimaryAttempt, count: 0, width: 0, hasFallback: false }
 pure def canBeginEmbedding(s: EmbeddingRun, inputCount: int, width: int): bool =
-  s.phase == Awaiting and s.count == 0 and inputCount > 0 and isValidVectorWidth(width)
+  s.phase == EmbeddingIdle and inputCount > 0 and isValidVectorWidth(width)
 pure def beginEmbedding(s: EmbeddingRun, inputCount: int, width: int, hasFallback: bool): EmbeddingRun =
-  { ...s, count: inputCount, width: width, hasFallback: hasFallback }
+  { ...s, phase: Awaiting, count: inputCount, width: width, hasFallback: hasFallback }
 pure def canFinishEmbedding(s: EmbeddingRun, attempt: EmbeddingAttempt, rows: List[VectorObservation]): bool =
   s.phase == Awaiting and s.attempt == attempt and embeddingRowsMatch(rows, s.count, s.width)
 pure def finishEmbedding(s: EmbeddingRun, attempt: EmbeddingAttempt, rows: List[VectorObservation]): EmbeddingRun =
   { ...s, phase: EmbeddingSucceeded }
 pure def canFailEmbedding(s: EmbeddingRun, attempt: EmbeddingAttempt): bool =
-  s.phase == Awaiting and s.count > 0 and s.attempt == attempt
+  s.phase == Awaiting and s.attempt == attempt
 pure def failEmbedding(s: EmbeddingRun, attempt: EmbeddingAttempt, allowFallback: bool): EmbeddingRun =
   if (s.attempt == PrimaryAttempt and s.hasFallback and allowFallback) { ...s, attempt: FallbackAttempt }
   else { ...s, phase: EmbeddingExhausted }
 pure def canCancelEmbedding(s: EmbeddingRun): bool = s.phase == Awaiting
 pure def cancelEmbedding(s: EmbeddingRun): EmbeddingRun = { ...s, phase: EmbeddingCancelled }
 pure def alwaysRunShapeValid(s: EmbeddingRun): bool =
-  s.count >= 0 and
-    (if (s.count == 0) (s.width == 0 and s.attempt == PrimaryAttempt and (s.phase == Awaiting or s.phase == EmbeddingCancelled))
-     else isValidVectorWidth(s.width)) and
+  (s.phase == EmbeddingIdle iff s.count == 0) and
+    (if (s.phase == EmbeddingIdle) (s.width == 0 and s.attempt == PrimaryAttempt and not(s.hasFallback))
+     else (s.count > 0 and isValidVectorWidth(s.width))) and
     (s.attempt == FallbackAttempt implies s.hasFallback)
 pure def stepFallbackNeverReturnsToPrimary(before: EmbeddingRun, after: EmbeddingRun): bool =
   before.attempt == FallbackAttempt implies after.attempt == FallbackAttempt
 pure def stepCancelledEmbeddingStaysCancelled(before: EmbeddingRun, after: EmbeddingRun): bool =
   before.phase == EmbeddingCancelled implies after == before
 pure def stepTerminalPhaseStaysTerminal(before: EmbeddingRun, after: EmbeddingRun): bool =
-  before.phase != Awaiting implies after == before
+  (before.phase == EmbeddingSucceeded or before.phase == EmbeddingExhausted or before.phase == EmbeddingCancelled) implies after == before
 pure val widthValues = Set(-1, 0, 100, 384, 1536)
 pure val rowsValues = Set(
   List(),

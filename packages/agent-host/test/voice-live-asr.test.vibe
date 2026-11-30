@@ -1,4 +1,4 @@
-// spec/agent/voice/clientAudio.md, "Story: Have my words recognised on this device while I speak"
+// spec/agent/voice/liveAsr.md, "Story: Have my words recognised on this device while I speak"
 import { assert, it } from "@effect/vitest"
 import { Base64 } from "effect/encoding"
 import { ModelType, type IAgentRuntime } from "@elizaos/core"
@@ -6,7 +6,7 @@ import type { AgentPlugin } from "../src/host/module.vibe"
 import { liveAsrPath, liveAsrStatusPath } from "../src/voice/live-asr.vibe"
 import { answerOf, call, startInProcess, type InProcess } from "./support/kernel.vibe"
 
-const rule = 'spec/agent/voice/clientAudio.md, "A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open"'
+const rule = 'spec/agent/voice/liveAsr.md, "A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open"'
 
 function recognizerPlugin(beforeRecognise: () => Promise<void>, heard: Uint8Array[]): AgentPlugin {
   return {

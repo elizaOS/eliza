@@ -7,10 +7,13 @@ lemma TakeFoldExact(f: (PagePrefix, RowKey) -> PagePrefix, xs: seq<RowKey>, init
     else res == PagePrefix(limit, init.kept + xs[..(limit - init.count)])
   decreases |xs|
 {
+  hide *;
+  reveal Std.Collections.Seq.FoldLeft;
   if |xs| == 0 {
     assert init.kept + xs == init.kept;
   } else {
     var next := f(init, xs[0]);
+    assert Std.Collections.Seq.FoldLeft(f, init, xs) == Std.Collections.Seq.FoldLeft(f, next, xs[1..]);
     TakeFoldExact(f, xs[1..], next, limit);
     if limit > init.count {
       if init.count + |xs| <= limit {

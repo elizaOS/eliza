@@ -43,7 +43,6 @@ const UpdatesReceipt = Schema.Struct({ items: Schema.Array(Schema.Struct({ summa
 const SetStateParameters = Schema.Struct({ state: Schema.Literals(["open", "busy", "traveling", "paused"]), from: Schema.optionalKey(Schema.String), until: Schema.optionalKey(Schema.String), evidence: Schema.optionalKey(Schema.String), note: Schema.optionalKey(Schema.String) })
 const RelayParameters = Schema.Struct({ itemId: Schema.optionalKey(Schema.String) })
 
-const application = { NtwrkApp: "ntwrk", SlopApp: "slop", PeonApp: "peon", FriendsApp: "friends" } as const
 const stateName: Record<Availability, string> = { OpenAvailability: "open", BusyAvailability: "busy", TravelingAvailability: "traveling", PausedAvailability: "paused" }
 const availabilityOf = { open: "OpenAvailability", busy: "BusyAvailability", traveling: "TravelingAvailability", paused: "PausedAvailability" } as const
 const failed = (text: string): ActionResult => ({ success: false, text, continueChain: false })
@@ -83,7 +82,7 @@ function cue(text: string): AvailabilityCue {
 export function createNetworkEdgePlugin(options: { readonly service: NetworkServiceOptions; readonly authority: NetworkTurnAuthority; readonly actionsEnabled?: boolean }): Plugin {
   const host = options.authority
   const turn: MemberTurn = { ...host.turn, messageUnits: units(host.text) }
-  const bound = { ...(host.route === undefined ? {} : { networkAuthority: host.route }), memberId: turn.memberId, channel: host.channel, app: application[turn.app], messageId: turn.messageId }
+  const bound = { ...(host.route === undefined ? {} : { networkAuthority: host.route }), memberId: turn.memberId, channel: host.channel, app: turn.appId, messageId: turn.messageId }
   const isCurrent = (message: Memory) => typeof message.content.text === "string" && message.content.text.trim() === host.text.trim()
   effect function run(action: "state" | "relay" | "updates", message: Memory, raw: unknown) {
     if (!isCurrent(message)) return failed("The Network request no longer matches the member's turn.")

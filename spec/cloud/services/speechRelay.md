@@ -380,6 +380,15 @@ pure def lawTheListeningLinkThatClosesBeforeConnectedIsAnOutage(r: Relay): bool 
 
 ### Consent lasts five minutes, is bound to its account and credential, and is consumed atomically before a session is minted
 
+The routes are `POST /api/v1/voice/speech/consent`, `POST
+/api/v1/voice/speech/session`, `GET /api/v1/voice/speech/ws?sessionId=`
+and `POST /api/v1/voice/speech/session/:id/revoke`. Consent, mint and revoke
+admit a `ServiceAccess` credential (`identity/sessions`); the socket itself
+authenticates only by the token in its hello. Minting answers `{version: 1,
+sessionId, token, expiresAt, wsUrl}` with `X-Eliza-Speech-Extend: 1`.
+The consent and mint routes time `speech_identity_rate`,
+`speech_consent_write` and `speech_consent_consume` (logged in production as
+`cloud_speech_phase_v1` and returned in `Server-Timing` in staging).
 The consent row belongs to the signed-in account and credential. Minting
 checks that binding, its expiry and unused status in the same transaction
 that inserts the session. A refused or failed mint rolls the consumption
@@ -391,7 +400,14 @@ Only a digest of the newly drawn session token is stored.
 pure val consentLifetime: Millis = 5 * millisPerMinute
 pure val sessionLifetime: Millis = millisPerMinute
 pure val windowLength: Millis = millisPerMinute
+pure val windowSttBytes = 60 * 32000
 pure val windowTtsChars: CharCount = 4096
+pure val windowOutputBytes = 8 * 1024 * 1024
+pure def sttMillis(pcmBytes: int): Millis = pcmBytes / 32
+pure def withinWindowBudget(pcmBytes: int, ttsChars: CharCount, outputBytes: int): bool =
+  pcmBytes >= 0 and pcmBytes <= windowSttBytes and ttsChars >= 0 and ttsChars <= windowTtsChars and outputBytes >= 0 and outputBytes <= windowOutputBytes
+pure val pcmBytesValues = Set(0, 1920000, 1920032)
+pure def lawAudioWithinBudgetFitsTheWindow(pcmBytes: int): bool = withinWindowBudget(pcmBytes, 0, 0) implies sttMillis(pcmBytes) <= windowLength
 type SessionPhase = Unminted | Minted | Starting | Active | Retiring | Closed
 type Session = { phase: SessionPhase, tokenDigest: str, mintedAt: Millis, expiresAt: Millis, credentialExpiresAt: Millis, admittedWindows: int, settledWindows: Set[int] }
 pure val initial: Session = { phase: Unminted, tokenDigest: "", mintedAt: 0, expiresAt: 0, credentialExpiresAt: 0, admittedWindows: 0, settledWindows: Set() }
@@ -535,4 +551,20 @@ pure def stepReceiptsNeverDisappear(before: Session, after: Session): bool = bef
 pure def sometimesEarlierWindowSettledWhileActive(s: Session): bool = s.phase == Active and s.settledWindows.size() >= 1
 pure def sometimesSessionRetiring(s: Session): bool = s.phase == Retiring
 pure def sometimesSessionClosed(s: Session): bool = s.phase == Closed
+type RetireCause = DeviceStopped | OwnerRevoked | CredentialWithdrawn | AccountDeleting | RelayFailed | DeadlinePassed | FundingEnded({ funding: Shortfall })
+pure def relayInputsOf(retireCause: RetireCause): List[RelayInput] = match retireCause {
+  | FundingEnded(f) => List(FundingRefused({ funding: f.funding }))
+  | CredentialWithdrawn => List(CredentialRefused)
+  | DeviceStopped => List()
+  | RelayFailed => List()
+  | _ => List(SessionOver)
+}
+pure val retireCauseValues = Set(DeviceStopped, OwnerRevoked, CredentialWithdrawn, AccountDeleting, RelayFailed, DeadlinePassed, FundingEnded({ funding: CreditsShort }), FundingEnded({ funding: AllowanceShort }))
+pure def lawOnlyARevokedCredentialEndsTheRelayAsUnauthorized(retireCause: RetireCause): bool =
+  relayInputsOf(retireCause).includes(CredentialRefused) iff retireCause == CredentialWithdrawn
+type WindowSettlement = ReleaseHold | ChargeQuote | ChargeMeasured
+pure def settlementOf(direction: SpeechDirection, dispatched: bool, drained: bool): WindowSettlement =
+  if (not(dispatched)) ReleaseHold else if (direction == Transcribe and not(drained)) ChargeQuote else ChargeMeasured
+pure def endedWindowSettlement(dispatched: bool): WindowSettlement = if (dispatched) ChargeMeasured else ReleaseHold
+pure def lawAnEndedWindowIsNeverChargedItsQuote(dispatched: bool): bool = endedWindowSettlement(dispatched) != ChargeQuote
 ```

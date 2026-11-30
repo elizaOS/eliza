@@ -85,7 +85,7 @@ lemma searchUnordered_ensures(s: SkeletonState, finalChunk: bool, prefixDecodabl
 {
   if inv(s) && canSearchUnordered(s) {
     var after := searchUnordered(s, finalChunk, prefixDecodable, resultTrue);
-    assert after == heldState(s) || after == heldState(s.(gateDecided := true)) || !after.held;
+    assert after == heldState(s.gateDecided, s) || after == heldState(true, s) || !after.held;
     assert after.fieldRows == s.fieldRows && after.pendingEscape == s.pendingEscape;
   }
 }

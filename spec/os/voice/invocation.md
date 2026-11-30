@@ -213,4 +213,14 @@ type Screen = { unlocked: bool, visible: bool, dialogOpen: bool, connectionPromp
 pure def isVoiceStart(a: Answer): bool = match a { | VoiceStart(v) => true | _ => false }
 pure def listenerStartsVoice(a: Answer, screen: Screen): bool =
   isVoiceStart(a) and screen.unlocked and screen.visible and not(screen.dialogOpen) and not(screen.connectionPrompt) and not(screen.voiceActive)
+pure val aValues = Set(NoAnswer, OpenOnly({ arrival: 1 }), VoiceStart({ origin: Listener, arrival: 1, claim: WarmClaim, age: 1000 }))
+pure val screenValues = Set(
+  { unlocked: true, visible: true, dialogOpen: false, connectionPrompt: false, voiceActive: false },
+  { unlocked: false, visible: true, dialogOpen: false, connectionPrompt: false, voiceActive: false },
+  { unlocked: true, visible: false, dialogOpen: false, connectionPrompt: false, voiceActive: false },
+  { unlocked: true, visible: true, dialogOpen: true, connectionPrompt: false, voiceActive: false },
+  { unlocked: true, visible: true, dialogOpen: false, connectionPrompt: true, voiceActive: false },
+  { unlocked: true, visible: true, dialogOpen: false, connectionPrompt: false, voiceActive: true })
+pure def lawListenerStartsVoiceOnlyWhenReadyAndFree(a: Answer, screen: Screen): bool =
+  listenerStartsVoice(a, screen) iff (isVoiceStart(a) and screen.unlocked and screen.visible and not(screen.dialogOpen) and not(screen.connectionPrompt) and not(screen.voiceActive))
 ```

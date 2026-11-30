@@ -34,7 +34,7 @@ pure def sometimesStartupRetries(s: ServiceState): bool = s.phase == Running and
 
 ### An observer failure retains the running service
 
-SERVICE_STARTED follows publication and an observer error is diagnostic.
+`SERVICE_STARTED` event emission follows publication and an observer error is diagnostic: the service instance stays published and running. Post-publication `registerSendHandlers` throws and multi-class identity are modeled in [service instances](./serviceInstances.md).
 
 ```quint
 pure def canFailObserver(s: ServiceState): bool = s.phase == Running

@@ -218,8 +218,6 @@ pure def lawAShownFilesChangeNeedsTheShownTarget(t: OperationType, neg: Negotiat
   (family(t) == FilesFamily and meets(neg, operationNeed(t, true))) implies (negotiatedHas(neg, FilesShownTargetV1) and negotiatedHas(neg, FilesBrowserV1))
 pure def lawClosingEveryTabNeedsItsOwnCapability(neg: Negotiation): bool =
   meets(neg, operationNeed(BrowserTabClose, true)) implies (negotiatedHas(neg, BrowserTabsCloseAllV1) and negotiatedHas(neg, BrowserTabsV1))
-pure def lawANewTabNeedsItsCapability(neg: Negotiation): bool =
-  meets(neg, operationNeed(BrowserNavigate, true)) implies negotiatedHas(neg, BrowserOpenNewTabV1)
 pure def lawTheTabListNeedsOnlyItsCapability(versionTwo: bool, neg: Negotiation): bool =
   meets(neg, operationNeed(BrowserTabsShow, versionTwo)) iff negotiatedHas(neg, BrowserTabsShowV1)
 ```

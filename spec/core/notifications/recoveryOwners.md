@@ -19,6 +19,7 @@ pure val attemptIdValues = Set(1, 2, 3)
 pure def owned(s: Owners, attemptId: int): OwnedRecovery = s.records.select(record => record.id == attemptId).nthOr(0, absent)
 pure def mappedBusy(s: Owners): bool = owned(s, s.mapped).returning or owned(s, s.mapped).recovery.phase == R::Loading or owned(s, s.mapped).recovery.phase == R::FailureCleanup
 pure def mappedCooling(s: Owners): bool = s.mapped != 0 and owned(s, s.mapped).recovery.remainingMs > 0
+pure def canSetAvailability(s: Owners, availability: R::Availability): bool = availability != R::Registering
 pure def setAvailability(s: Owners, availability: R::Availability): Owners = { ...s, availability: availability }
 pure def request(s: Owners): Owners = {
   val mappedRecord = owned(s, s.mapped)

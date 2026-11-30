@@ -29,7 +29,7 @@ case-sensitive Solana identifiers. Quote and simulation modes cannot sign.
 type WalletActionKind = AssetTransfer | TokenSwap | BridgeTransfer | GovernanceWrite | TokenLaunch | OpenLiquidity | CloseLiquidity | RepositionLiquidity | LendAsset | WithdrawLoan | OpenPerpetual | ClosePerpetual | PredictionTrade | PayForService | RawWalletCall
 type WalletIntentMode = WalletQuote | WalletSimulation | WalletExecution
 type WalletFamily = EvmWallet | SolanaWallet
-type WalletBackend = LocalSigner | StewardSigner
+type WalletBackend = LocalSigner | CustodianSigner
 type WalletIntent = { intentId: str, commitment: str, account: str, chainId: str, family: WalletFamily, backend: WalletBackend, operation: WalletActionKind, intentMode: WalletIntentMode }
 pure def validWalletIntent(intent: WalletIntent): bool =
   intent.intentId != "" and intent.commitment != "" and intent.account != "" and intent.chainId != ""
@@ -49,7 +49,7 @@ dispatch. The shell passes verified approval, policy and time evidence
 from its custody and does not accept it from the model caller.
 
 ```quint
-type WalletPhase = WalletIdle | WalletPreview | AwaitingWalletApproval | ApprovedWallet | WalletSigning | WalletInFlight | WalletUncertain | WalletFinal | WalletDeclined
+type WalletPhase = WalletIdle | WalletPreview | AwaitingWalletApproval | ApprovedWallet | WalletSigning | WalletInFlight | WalletUncertain | WalletFinal | WalletFailed | WalletDeclined
 type WalletRun = { phase: WalletPhase, intent: WalletIntent, quoteUntil: int, operationRef: str }
 pure val emptyWalletIntent: WalletIntent = { intentId: "", commitment: "", account: "", chainId: "", family: EvmWallet, backend: LocalSigner, operation: AssetTransfer, intentMode: WalletQuote }
 pure val initial: WalletRun = { phase: WalletIdle, intent: emptyWalletIntent, quoteUntil: 0, operationRef: "" }
@@ -73,10 +73,11 @@ pure def canDispatchWallet(s: WalletRun, intentId: str, commitment: str, operati
     operationRef != "" and wallTime >= 0 and wallTime <= s.quoteUntil and policyAllows
 pure def dispatchWallet(s: WalletRun, intentId: str, commitment: str, operationRef: str, wallTime: int, policyAllows: bool): WalletRun =
   { ...s, phase: WalletInFlight, operationRef: operationRef }
-pure def canDeclineWallet(s: WalletRun): bool = s.phase == AwaitingWalletApproval or s.phase == ApprovedWallet
+pure def canDeclineWallet(s: WalletRun): bool =
+  s.phase == AwaitingWalletApproval or s.phase == ApprovedWallet or s.phase == WalletSigning
 pure def declineWallet(s: WalletRun): WalletRun = { ...s, phase: WalletDeclined }
 pure def alwaysWalletPreviewNeverDispatches(s: WalletRun): bool =
-  (s.phase == WalletSigning or s.phase == WalletInFlight or s.phase == WalletUncertain or s.phase == WalletFinal) implies s.intent.intentMode == WalletExecution
+  (s.phase == WalletSigning or s.phase == WalletInFlight or s.phase == WalletUncertain or s.phase == WalletFinal or s.phase == WalletFailed) implies s.intent.intentMode == WalletExecution
 ```
 
 ## Story: Recover the real outcome of an on-chain operation
@@ -112,19 +113,30 @@ pure def canSettleWallet(s: WalletRun, operationRef: str, chainId: str, commitme
     s.intent.chainId == chainId and s.intent.commitment == commitment and receiptFinal
 pure def settleWallet(s: WalletRun, operationRef: str, chainId: str, commitment: str, receiptFinal: bool): WalletRun =
   { ...s, phase: WalletFinal }
+pure def canFailWallet(s: WalletRun, operationRef: str, chainId: str, commitment: str, failureFinal: bool): bool =
+  (s.phase == WalletInFlight or s.phase == WalletUncertain) and s.operationRef == operationRef and
+    s.intent.chainId == chainId and s.intent.commitment == commitment and failureFinal
+pure def failWallet(s: WalletRun, operationRef: str, chainId: str, commitment: str, failureFinal: bool): WalletRun =
+  { ...s, phase: WalletFailed }
 pure def alwaysWalletOperationRefMatchesPhase(s: WalletRun): bool =
-  (s.operationRef != "") iff (s.phase == WalletInFlight or s.phase == WalletUncertain or s.phase == WalletFinal)
+  (s.operationRef != "") iff (s.phase == WalletInFlight or s.phase == WalletUncertain or s.phase == WalletFinal or s.phase == WalletFailed)
 pure def stepWalletOperationBindingNeverChanges(before: WalletRun, after: WalletRun): bool =
   before.operationRef != "" implies before.operationRef == after.operationRef and before.intent == after.intent
+pure def stepWalletTerminalRemains(before: WalletRun, after: WalletRun): bool =
+  (before.phase == WalletFinal or before.phase == WalletFailed or before.phase == WalletDeclined) implies after == before
 pure val intentValues = Set(
   { intentId: "op", commitment: "quote-a", account: "acct", chainId: "chain", family: EvmWallet, backend: LocalSigner, operation: AssetTransfer, intentMode: WalletExecution },
-  { intentId: "op", commitment: "quote-a", account: "acct", chainId: "chain", family: SolanaWallet, backend: StewardSigner, operation: TokenSwap, intentMode: WalletSimulation })
+  { intentId: "op", commitment: "quote-a", account: "acct", chainId: "chain", family: SolanaWallet, backend: CustodianSigner, operation: TokenSwap, intentMode: WalletSimulation })
 pure val intentIdValues = Set("", "op", "other")
 pure val commitmentValues = Set("quote-a", "quote-b")
 pure val operationRefValues = Set("", "send-id", "other")
 pure val chainIdValues = Set("chain", "other")
 pure def sometimesWalletReconciles(s: WalletRun): bool = s.phase == WalletFinal
 pure val eval_witness_sometimesWalletReconciles = (("prepareWallet", { intentId: "op", commitment: "quote-a", account: "acct", chainId: "chain", family: EvmWallet, backend: LocalSigner, operation: AssetTransfer, intentMode: WalletExecution }, 5), ("approveWallet", "op", "quote-a", 2, true), ("reserveWalletSigning", "op", "quote-a", 3), ("dispatchWallet", "op", "quote-a", "send-id", 3, true), ("markWalletUncertain", "send-id"), ("settleWallet", "send-id", "chain", "quote-a", true))
+pure def sometimesWalletFailsFinally(s: WalletRun): bool = s.phase == WalletFailed
+pure val eval_witness_sometimesWalletFailsFinally = (("prepareWallet", { intentId: "op", commitment: "quote-a", account: "acct", chainId: "chain", family: EvmWallet, backend: LocalSigner, operation: AssetTransfer, intentMode: WalletExecution }, 5), ("approveWallet", "op", "quote-a", 2, true), ("reserveWalletSigning", "op", "quote-a", 3), ("dispatchWallet", "op", "quote-a", "send-id", 3, true), ("failWallet", "send-id", "chain", "quote-a", true))
+pure def sometimesWalletDeclinedFromSigning(s: WalletRun): bool = s.phase == WalletDeclined
+pure val eval_witness_sometimesWalletDeclinedFromSigning = (("prepareWallet", { intentId: "op", commitment: "quote-a", account: "acct", chainId: "chain", family: EvmWallet, backend: LocalSigner, operation: AssetTransfer, intentMode: WalletExecution }, 5), ("approveWallet", "op", "quote-a", 2, true), ("reserveWalletSigning", "op", "quote-a", 3), "declineWallet")
 ```
 
 ## Story: Enforce exact spend limits when making a payment

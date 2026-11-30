@@ -154,4 +154,9 @@ pure def reviewNotice(status: str, messageChars: int, messageBlank: bool): Revie
   else if (status == "cancelled") NativeCancelled
   else if (status == "unavailable") NativeUnavailable
   else ShellUnavailable
+pure val statusValues = Set("cancelled", "unavailable", "other")
+pure val messageCharsValues = Set(0, 1, 500, 501)
+pure def lawOnlyBoundedNamedStatusShowsNativeNotice(status: str, messageChars: int, messageBlank: bool): bool =
+  reviewNotice(status, messageChars, messageBlank) != ShellUnavailable iff
+    (not(messageBlank) and messageChars >= 1 and messageChars <= maxReviewMessageChars and (status == "cancelled" or status == "unavailable"))
 ```
