@@ -95,18 +95,23 @@ export async function handleCloudWarmRoute(
     agent &&
     result.warmed &&
     !primedRuntimes.has(agent) &&
-    agent.getModelRegistrations().some(
-      (r) => r.provider === CLOUD_PROVIDER && r.modelType === ModelType.TEXT_SMALL
-    )
+    agent
+      .getModelRegistrations()
+      .some((r) => r.provider === CLOUD_PROVIDER && r.modelType === ModelType.TEXT_SMALL)
   ) {
     primedRuntimes.add(agent);
-    void agent.useModel(ModelType.TEXT_SMALL, {
-      prompt: "Reply OK.",
-      maxTokens: 1,
-      temperature: 0,
-      voiceOutput: "internal",
-      signal: AbortSignal.timeout(CLOUD_WARM_TIMEOUT_MS),
-    }, CLOUD_PROVIDER).catch(() => {
+    const runModel = agent.useModel.bind(agent);
+    void runModel(
+      ModelType.TEXT_SMALL,
+      {
+        prompt: "Reply OK.",
+        maxTokens: 1,
+        temperature: 0,
+        voiceOutput: "internal",
+        signal: AbortSignal.timeout(CLOUD_WARM_TIMEOUT_MS),
+      },
+      CLOUD_PROVIDER
+    ).catch(() => {
       logger.debug("[ELIZAOS_CLOUD] model pre-warm did not complete");
     });
   }
