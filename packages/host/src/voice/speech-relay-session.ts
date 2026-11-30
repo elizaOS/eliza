@@ -117,6 +117,7 @@ export interface SpeechRelayPorts {
     nonce: string,
   ): Promise<boolean>;
   usageStore: VoiceUsageStore;
+  observedWindowEnd?: () => number;
   usageLimits: VoiceUsageLimits;
   reserveCredits(
     identity: Readonly<SpeechRelayIdentity>,
@@ -969,13 +970,15 @@ export async function createSpeechRelaySession(
     // Join superseded-window settlement only briefly, so a slow settlement
     // cannot carry this renewal past `deadline`; it keeps running behind.
     let wait: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([
-      settleSuperseded(),
-      new Promise<void>((resolve) => {
-        wait = setTimeout(resolve, SPEECH_RELAY_SETTLE_WAIT_MS);
-        wait.unref?.();
-      }),
-    ]);
+    if (ports.observedWindowEnd) void settleSuperseded().catch(() => {});
+    else
+      await Promise.race([
+        settleSuperseded(),
+        new Promise<void>((resolve) => {
+          wait = setTimeout(resolve, SPEECH_RELAY_SETTLE_WAIT_MS);
+          wait.unref?.();
+        }),
+      ]);
     clearTimeout(wait);
     if (closed) return;
     // The renewal's quota minute and reservation belong to a window only once
@@ -1102,6 +1105,8 @@ export async function createSpeechRelaySession(
       reservations.push(credits);
     })();
     await preparation;
+    if (ports.observedWindowEnd)
+      deadline = Math.min(deadline, ports.observedWindowEnd());
     current();
     unsubscribe = ports.subscribeRevoked(scope, retire);
     current();

@@ -2,6 +2,8 @@
 
 import { randomBytes } from "node:crypto";
 import { requireUserOrApiKeyWithOrg } from "@elizaos/cloud-shared/auth";
+import { getPresentedMobileApiKeySecret } from "@elizaos/cloud-shared/lib/auth/mobile-api-key";
+import { inferenceSessionExpiresAt } from "@elizaos/cloud-shared/lib/services/readonly-inference";
 import {
   CONSENT_NONCE_TTL_SECONDS,
   consumeConsentNonce,
@@ -218,6 +220,16 @@ app.post("/session", async (c) => {
         ? caller.credential.expiresAt
         : Number.POSITIVE_INFINITY,
     );
+  const credentialEnd =
+    caller.credential.kind === "api_key"
+      ? (caller.credential.expiresAt ?? Number.MAX_SAFE_INTEGER)
+      : inferenceSessionExpiresAt(c.req.raw);
+  if (!credentialEnd || credentialEnd <= Date.now())
+    return c.json({ error: "credential_expired" }, 401);
+  const observedUntil = Math.min(
+    credentialEnd,
+    expiresAt + (speechRelayMaxWindows(c.env) - 1) * 60000,
+  );
   const preparedConsent =
     recovering &&
     recoveryId ===
@@ -242,7 +254,11 @@ app.post("/session", async (c) => {
             ...(recovering
               ? { consentDigest: speechTokenDigest(consentNonce) }
               : {}),
-            expiresAt,
+            expiresAt: Math.min(expiresAt, observedUntil),
+            observedUntil,
+            ...(getPresentedMobileApiKeySecret(c.req.raw) && {
+              mobileCredential: true,
+            }),
             caller,
             ...(proofVersion ? { proofVersion } : {}),
           }),
@@ -282,7 +298,7 @@ app.post("/session", async (c) => {
       ...(proofVersion ? { retirementProofVersion: proofVersion } : {}),
       sessionId,
       token,
-      expiresAt: new Date(expiresAt).toISOString(),
+      expiresAt: new Date(Math.min(expiresAt, observedUntil)).toISOString(),
       wsUrl: url.href,
     }),
   );
@@ -350,11 +366,14 @@ app.get("/ws", async (c) => {
   const sessionId = c.req.query("sessionId");
   if (!sessionId || !UUID.test(sessionId))
     return c.json({ error: "invalid_speech_session" }, 400);
-  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket")
+  if (
+    c.req.method !== "GET" ||
+    c.req.header("Upgrade")?.toLowerCase() !== "websocket"
+  )
     return c.json({ error: "websocket_required" }, 426);
   return c.env
     .SPEECH_RELAY_SESSIONS!.getByName(sessionId)
-    .fetch(new Request("https://speech-relay.internal/ws", c.req.raw));
+    .fetch(new Request("https://speech-relay.internal/ws/observed", c.req.raw));
 });
 app.post("/session/:sessionId/revoke", async (c) => {
   const sessionId = c.req.param("sessionId");

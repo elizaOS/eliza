@@ -124,6 +124,30 @@ export class VoiceUsageState {
     const { keys, args, operation } = input;
     const prefix = Array.isArray(keys) ? this.userPrefix(keys[0]) : null;
     if (
+      operation === "observe" &&
+      prefix &&
+      Array.isArray(keys) &&
+      keys.length === 2 &&
+      typeof keys[1] === "string" &&
+      keys[1].startsWith(prefix) &&
+      keys[1].length > prefix.length &&
+      Array.isArray(args) &&
+      args.length === 0
+    ) {
+      return Response.json(
+        keys.map(
+          (key) =>
+            this.state.storage.sql
+              .exec<{ value: number }>(
+                "SELECT value FROM voice_counters WHERE key=? AND expires_at>?",
+                key,
+                Date.now(),
+              )
+              .toArray()[0]?.value ?? 0,
+        ),
+      );
+    }
+    if (
       (operation !== "reserve" && operation !== "release") ||
       !Array.isArray(keys) ||
       keys.length !== 2 ||

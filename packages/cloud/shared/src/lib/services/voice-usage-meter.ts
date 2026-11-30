@@ -33,6 +33,8 @@ export {
 } from "@elizaos/host/voice/usage";
 export interface AtomicVoiceUsageRedis extends EvalCapableRedis {}
 
+const OBSERVE_LUA = `return {redis.call('GET',KEYS[1]) or '0',redis.call('GET',KEYS[2]) or '0'}`;
+
 const RELEASE_LUA = `
 for _, key in ipairs(KEYS) do
   local current = tonumber(redis.call('GET', key) or '0')
@@ -72,7 +74,13 @@ class CloudflareVoiceUsageTransport implements AtomicVoiceUsageRedis {
   constructor(private readonly namespace: RuntimeDurableObjectNamespace) {}
   async eval(script: string, keys: string[], args: Array<string | number>): Promise<unknown> {
     const operation =
-      script === CHECK_AND_RECORD_LUA ? "reserve" : script === RELEASE_LUA ? "release" : null;
+      script === CHECK_AND_RECORD_LUA
+        ? "reserve"
+        : script === RELEASE_LUA
+          ? "release"
+          : script === OBSERVE_LUA
+            ? "observe"
+            : null;
     if (!operation || keys.length !== 2)
       throw new VoiceUsageStateError("Unsupported voice usage operation");
     const response = await this.namespace
@@ -123,6 +131,30 @@ export class RedisVoiceUsageStore implements VoiceUsageStore {
     private readonly redis: AtomicVoiceUsageRedis,
     private readonly now: () => number = Date.now,
   ) {}
+
+  async observe(identity: VoiceUsageIdentity) {
+    const { day } = resolveDay(this.now());
+    const prefix = `voice-usage:${day}`;
+    const raw = await this.redis.eval(
+      OBSERVE_LUA,
+      [
+        `${prefix}:org:${identity.organizationId}`,
+        `${prefix}:user:${identity.organizationId}:${identity.userId}`,
+      ],
+      [],
+    );
+    if (
+      !Array.isArray(raw) ||
+      raw.length !== 2 ||
+      raw.some((n) => !Number.isSafeInteger(Number(n)) || Number(n) < 0)
+    )
+      throw new VoiceUsageStateError("Invalid voice usage observation");
+    return {
+      day,
+      organizationUsedMinutes: Number(raw[0]) / COUNTER_SCALE,
+      userUsedMinutes: Number(raw[1]) / COUNTER_SCALE,
+    };
+  }
 
   async checkAndRecord(
     identity: VoiceUsageIdentity,

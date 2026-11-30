@@ -48,6 +48,54 @@ export function inferenceRateLimitConfig(
   };
 }
 
+export async function loadSpeechRelayStanding(
+  organizationId: string,
+  credential: import("./inference-credential-revocation").InferenceCredentialCheck,
+  mobile: boolean,
+) {
+  const { adminService } = await import("./admin");
+  let expiresAt: number | null = null;
+  if (credential.kind === "api_key") {
+    const { apiKeysRepository } = await import("../../db/repositories/api-keys");
+    const { requireInferenceApiKeyHashWithOrg } = await import("./inference-api-key-auth");
+    const row = await apiKeysRepository.findByIdConsistent(credential.credentialId);
+    if (!row) return null;
+    let denied = false;
+    try {
+      const { user, apiKey } = await requireInferenceApiKeyHashWithOrg(row.key_hash, mobile, {
+        rejected: () => {
+          denied = true;
+        },
+      });
+      if (
+        user.id !== credential.userId ||
+        user.organization_id !== organizationId ||
+        apiKey.id !== credential.credentialId ||
+        apiKey.organization_id !== organizationId
+      )
+        return null;
+      expiresAt = apiKey.expires_at?.getTime() ?? null;
+    } catch (error) {
+      if (denied) return null;
+      throw error;
+    }
+  } else {
+    const { usersRepository } = await import("../../db/repositories/users");
+    const user = await usersRepository.findByStewardIdWithOrganizationForWrite(
+      credential.stewardUserId,
+    );
+    if (
+      !user?.is_active ||
+      !user.organization?.is_active ||
+      user.id !== credential.userId ||
+      user.organization_id !== organizationId
+    )
+      return null;
+  }
+  if (await adminService.shouldBlockUserConsistent(credential.userId)) return null;
+  return { funding: await loadInferenceAdmissionSnapshot(organizationId), expiresAt };
+}
+
 export async function loadInferenceAdmissionSnapshot(
   organizationId: string,
 ): Promise<InferenceAdmissionSnapshot> {

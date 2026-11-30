@@ -11,14 +11,30 @@ import {
   speechTokenDigest,
 } from "../src/speech-relay-coordinator";
 import { CARTESIA_PUBLISHED_USD_PER_CREDIT } from "../v1/voice/stt/cartesia-pricing";
+import { startInferenceRedis } from "./helpers/inference-redis";
 
 let worker: Miniflare;
 let bundledSpeechScript: string;
 let outboundAttempts = 0;
+let redis: Awaited<ReturnType<typeof startInferenceRedis>>;
+let commands: string[] = [];
+let blockWrites = false;
 const common = `const stats=()=>globalThis.__speechStats??={};
 const bootstrap=(name)=>{const s=stats();if(s.locked)throw Error('DB/auth/admission on live speech path');s[name]=(s[name]??0)+1;};`;
 beforeAll(async () => {
+  redis = await startInferenceRedis(async (name) => {
+    commands.push(name);
+    if (blockWrites && name !== "GET")
+      throw Error("Unexpected cache write before final audio");
+  });
   const sources: Array<[RegExp, string]> = [
+    [
+      /\/services\/inference-admission-snapshot\.ts$/,
+      `${common}
+      export async function loadSpeechRelayStanding(){bootstrap('fundingReads');return {expiresAt:null,funding:{
+      authority:{source:"legacy",generation:"1",sourceSubscriptionId:null,sourceRevision:null,projectionRevision:null,catalogVersion:null,effectiveFrom:"2020-01-01T00:00:00.000Z",effectiveUntil:null},
+      subscriptionFunded:false,balance:{balanceUsd:10,balanceAt:Date.now(),balanceRevision:"1"},rateLimits:{completionsRpm:60,embeddingsRpm:60,standardRpm:60,strictRpm:10},billingHold:false}};}`,
+    ],
     [
       /\/services\/inference-billing-fast-path\.ts$/,
       `export class InferenceBillingUnavailableError extends Error {}`,
@@ -37,7 +53,7 @@ beforeAll(async () => {
     ],
     [
       /\/services\/credits\.ts$/,
-      `export class InsufficientCreditsError extends Error {}`,
+      `export class InsufficientCreditsError extends Error {}; export class BillingHoldActiveError extends InsufficientCreditsError {}`,
     ],
     [
       /\/lib\/pricing-constants\.ts$/,
@@ -46,6 +62,7 @@ beforeAll(async () => {
     [
       /\/db\/client\.ts$/,
       `import {AsyncLocalStorage} from 'node:async_hooks';${common}
+const inaccessible=new Proxy({},{get(){throw Error('Primary SQL touched on speech path');}});export const db=inaccessible,dbRead=inaccessible,dbWrite=inaccessible;export function getDbConnectionInfo(){throw Error('Primary SQL unavailable');}
 const dbContexts=new AsyncLocalStorage();
 export function testDbContext(){return dbContexts.getStore();}
 export async function runWithDbCacheAsync(run){bootstrap('dbContexts');return dbContexts.run(stats().dbContexts,run);}`,
@@ -57,7 +74,7 @@ export async function runWithDbCacheAsync(run){bootstrap('dbContexts');return db
       `import {InsufficientCreditsError} from '@elizaos/cloud-shared/lib/services/credits';
 import {getCloudBinding} from '@elizaos/cloud-shared/lib/runtime/cloud-bindings';
 import {testDbContext} from '@elizaos/cloud-shared/db/client';${common}
-export async function admitOrganizationInference(input){bootstrap('admissions');if(stats().decline)throw new InsufficientCreditsError('private provider details');const openedIn=testDbContext();let settled=false;
+export class AllowanceExhaustedError extends InsufficientCreditsError {};export async function admitOrganizationInference(input){bootstrap('admissions');if(stats().decline)throw new InsufficientCreditsError('private provider details');const openedIn=testDbContext();let settled=false;
 const account=()=>{const s=stats();if(getCloudBinding('HYPERDRIVE')?.connectionString!=='postgres://boundary-test.invalid/not-used'||!testDbContext())throw Error('Missing settlement binding/context');if(settled)throw Error('Duplicate admission settlement');settled=true;(s.settlementContexts??=[]).push({openedIn,settledIn:testDbContext(),hasHyperdrive:true});};
 return {async markProviderDispatched(){bootstrap('dispatches');},async settle(cost){account();const s=stats();s.settlements=(s.settlements??0)+1;(s.settledAmounts??=[]).push({model:input.context.model,cost});(s.allSettlementCalls??=[]).push({requestId:input.context.requestId,model:input.context.model,cost,kind:'actual'});},async settleUnknown(){account();const s=stats();s.unknown=(s.unknown??0)+1;(s.allSettlementCalls??=[]).push({requestId:input.context.requestId,model:input.context.model,cost:input.flatCost.totalCost,kind:'unknown'});}};}`,
     ],
@@ -67,7 +84,7 @@ return {async markProviderDispatched(){bootstrap('dispatches');},async settle(co
     ],
     [
       /\/services\/voice-usage-meter\.ts$/,
-      `${common} export function createDurableVoiceUsageStore(){bootstrap('quotaStore');return {async checkAndRecord(){bootstrap('quota');return {allowed:true};},async release(){stats().released=true;}};}`,
+      `${common} export function createDurableVoiceUsageStore(){bootstrap('quotaStore');return {async observe(){bootstrap('observations');return {day:new Date().toISOString().slice(0,10),organizationUsedMinutes:0,userUsedMinutes:0};},async checkAndRecord(){bootstrap('quota');return {allowed:true};},async release(){stats().released=true;}};}`,
     ],
     [
       /\/utils\/logger\.ts$/,
@@ -124,7 +141,7 @@ return {async markProviderDispatched(){bootstrap('dispatches');},async settle(co
         );`;
               const opening = `      ]);
       this.current();
-      await runWithCloudBindingsAsync`;
+      const runOpening =`;
               if (
                 contents.split(upgrade).length !== 2 ||
                 contents.split(closing).length !== 2 ||
@@ -145,7 +162,7 @@ return {async markProviderDispatched(){bootstrap('dispatches');},async settle(co
                   opening,
                   `      ]).then((modules) => testDeliverSpeechImport(this, modules, "opening"));
       this.current();
-      await runWithCloudBindingsAsync`,
+      const runOpening =`,
                 );
               contents += `
 async function testDeliverSpeechImport(coordinator, modules, kind) {
@@ -175,12 +192,24 @@ async function testDeliverSpeechImport(coordinator, modules, kind) {
     throw new AggregateError(result.logs, "Speech worker build failed");
   bundledSpeechScript = await result.outputs[0].text();
   worker = new Miniflare({
-    outboundService() {
+    async outboundService(request: Request) {
+      if (new URL(request.url).origin === redis.bindings.KV_REST_API_URL) {
+        const result = await fetch(request.url, {
+          method: request.method,
+          headers: Object.fromEntries(request.headers),
+          body: await request.arrayBuffer(),
+        });
+        return new Response(await result.arrayBuffer(), {
+          status: result.status,
+          headers: result.headers,
+        });
+      }
       outboundAttempts++;
       throw new Error("Unexpected outbound request in speech fixture");
     },
-    modules: true,
-    script: bundledSpeechScript,
+    modules: [
+      { type: "ESModule", path: "worker.mjs", contents: bundledSpeechScript },
+    ],
     compatibilityDate: "2026-04-01",
     compatibilityFlags: ["nodejs_compat"],
     durableObjects: {
@@ -191,6 +220,7 @@ async function testDeliverSpeechImport(coordinator, modules, kind) {
       },
     },
     bindings: {
+      ...redis.bindings,
       VOICE_SPEECH_RELAY_ENABLED: "true",
       HYPERDRIVE: {
         connectionString: "postgres://boundary-test.invalid/not-used",
@@ -204,6 +234,7 @@ async function testDeliverSpeechImport(coordinator, modules, kind) {
 });
 afterAll(async () => {
   await worker?.dispose();
+  await redis?.close();
   expect(outboundAttempts).toBe(0);
 });
 const account = {
@@ -283,6 +314,7 @@ test("ready speech streams PCM and multiple TTS contexts without another DB/auth
         sessionId: "33333333-3333-4333-8333-333333333333",
         tokenDigest: digest,
         expiresAt: Date.now() + 60000,
+        observedUntil: Date.now() + 120000,
         caller: {
           user: account,
           apiKeyId: null,
@@ -298,7 +330,7 @@ test("ready speech streams PCM and multiple TTS contexts without another DB/auth
     ).status,
   ).toBe(200);
   const refused = await worker.dispatchFetch(
-    "https://speech-relay.internal/ws",
+    "https://speech-relay.internal/ws/observed",
     { headers: { Upgrade: "websocket" } },
   );
   const wrong = refused.webSocket!;
@@ -315,8 +347,14 @@ test("ready speech streams PCM and multiple TTS contexts without another DB/auth
     unknown
   >;
   expect(untouched.admissions).toBeUndefined();
+  commands = [];
+  blockWrites = true;
+  const baseline = (await (await call("/test-lock-observed")).json()) as Record<
+    string,
+    any
+  >;
   const upgraded = await worker.dispatchFetch(
-    "https://speech-relay.internal/ws",
+    "https://speech-relay.internal/ws/observed",
     { headers: { Upgrade: "websocket" } },
   );
   expect(upgraded.status).toBe(101);
@@ -329,11 +367,8 @@ test("ready speech streams PCM and multiple TTS contexts without another DB/auth
     sampleRate: 16000,
     version: 1,
   });
-  const baseline = (await (
-    await call("/test-lock-bootstrap")
-  ).json()) as Record<string, any>;
-  expect(baseline.admissions).toBe(2);
-  expect(baseline.dispatches).toBe(2);
+  expect(commands).toEqual(["GET"]);
+  expect(baseline.admissions).toBeUndefined();
   const transcript = next(socket as any, (value) => value.t === "stt");
   for (const length of [1024, 1024, 1024, 128])
     socket.send(new Uint8Array(length));
@@ -374,10 +409,13 @@ test("ready speech streams PCM and multiple TTS contexts without another DB/auth
   expect(after.dbContexts).toBe(baseline.dbContexts);
   expect(after.admissions).toBe(baseline.admissions);
   expect(after.dispatches).toBe(baseline.dispatches);
+  expect(commands).toEqual(["GET"]);
+  expect(after.durableTouches).toBeUndefined();
   expect(after.pcmBytes).toBe(3200);
   expect(after.ttsOpened).toBe(2);
   // Final accounting may use the primary store after providers stop. The
   // no-DB assertion above concerns live frames and repeated TTS turns.
+  blockWrites = false;
   await call("/test-allow-settlement");
   expect(
     (
@@ -397,7 +435,7 @@ test("ready speech streams PCM and multiple TTS contexts without another DB/auth
   ).toBe(200);
   expect(
     (
-      await worker.dispatchFetch("https://speech-relay.internal/ws", {
+      await worker.dispatchFetch("https://speech-relay.internal/ws/observed", {
         headers: { Upgrade: "websocket" },
       })
     ).status,
@@ -1182,6 +1220,7 @@ test("a renewed proof-required session survives the original deadline and its st
       sessionId: "88888888-8888-4888-8888-888888888888",
       tokenDigest: new Bun.CryptoHasher("sha256").update(token).digest("hex"),
       expiresAt: mintedEnd,
+      observedUntil: mintedEnd + 60000,
       proofVersion: 1,
       caller: {
         user: account,
@@ -1196,8 +1235,14 @@ test("a renewed proof-required session survives the original deadline and its st
       },
     }),
   });
+  commands = [];
+  blockWrites = true;
+  await worker.dispatchFetch(
+    "https://speech-relay.internal/test-lock-observed",
+    { headers: session },
+  );
   const upgraded = await worker.dispatchFetch(
-    "https://speech-relay.internal/ws",
+    "https://speech-relay.internal/ws/observed",
     { headers: { ...session, Upgrade: "websocket" } },
   );
   const socket = upgraded.webSocket!;
@@ -1216,8 +1261,14 @@ test("a renewed proof-required session survives the original deadline and its st
       headers: session,
     })
   ).json()) as Record<string, number>;
-  // Two admissions (STT + TTS) per window: bootstrap and one renewal.
-  expect(after.admissions - (before.admissions ?? 0)).toBe(4);
+  expect(commands).toEqual(["GET", "GET"]);
+  expect(after.admissions).toBe(before.admissions);
+  expect(after.durableTouches).toBe(before.durableTouches);
+  blockWrites = false;
+  await worker.dispatchFetch(
+    "https://speech-relay.internal/test-allow-settlement",
+    { headers: session },
+  );
   // Exercise audio after the original expiry, which can otherwise race a
   // renewal that already returned an acknowledgement.
   await Bun.sleep(Math.max(0, mintedEnd + 100 - Date.now()));
@@ -1229,8 +1280,8 @@ test("a renewed proof-required session survives the original deadline and its st
     { headers: session },
   );
   expect(await ledger.json()).toMatchObject({
-    phase: "active",
-    expiresAt: Date.parse(renewal.expiresAt),
+    phase: "starting",
+    expiresAt: mintedEnd,
   });
   const audio = next(
     socket as any,
@@ -1723,8 +1774,9 @@ test("a new host cannot revoke an old legacy session; the retained namespace can
   const runtime = new Miniflare({
     workers: ["old-api", "lean-speech"].map((name) => ({
       name,
-      modules: true,
-      script: bundledSpeechScript,
+      modules: [
+        { type: "ESModule", path: "worker.mjs", contents: bundledSpeechScript },
+      ],
       compatibilityDate: "2026-04-01",
       compatibilityFlags: ["nodejs_compat"],
       outboundService() {

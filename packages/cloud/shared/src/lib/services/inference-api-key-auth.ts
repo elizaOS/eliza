@@ -54,7 +54,18 @@ export async function requireInferenceApiKeyWithOrg(
   rawKey: string,
   options: InferenceApiKeyAuthOptions = {},
 ): Promise<InferenceApiKeyAuthResult> {
-  const keyHash = createHash("sha256").update(rawKey).digest("hex");
+  return requireInferenceApiKeyHashWithOrg(
+    createHash("sha256").update(rawKey).digest("hex"),
+    isMobileApiKeySecret(rawKey),
+    options,
+  );
+}
+
+export async function requireInferenceApiKeyHashWithOrg(
+  keyHash: string,
+  mobile: boolean,
+  options: InferenceApiKeyAuthOptions = {},
+): Promise<InferenceApiKeyAuthResult> {
   const identityStartedAt = performance.now();
   let identity: Awaited<ReturnType<typeof apiKeysRepository.findIdentityByHashConsistent>>;
   try {
@@ -76,7 +87,7 @@ export async function requireInferenceApiKeyWithOrg(
     reject(options, new ForbiddenError("API key is inactive"), "credential_inactive");
   }
 
-  if (isMobileApiKeySecret(rawKey) && !isUsableMobileApiKey(apiKey)) {
+  if (mobile && !isUsableMobileApiKey(apiKey)) {
     reject(
       options,
       new AuthenticationError("Invalid or expired mobile API key"),

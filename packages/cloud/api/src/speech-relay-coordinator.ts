@@ -26,6 +26,7 @@ import {
 import { parseCartesiaUsdPerCredit } from "../v1/voice/stt/cartesia-pricing";
 import { resolveCartesiaVoiceId } from "../v1/voice/tts/provider-selection";
 import type { GenerativeRouteCaller } from "./lib/generative-route-auth";
+import { observedSpeechWindows } from "./speech-relay-observed";
 import {
   beginSpeechRetirement,
   claimSpeechOpening,
@@ -44,6 +45,8 @@ export interface SpeechRelayBootstrap {
   expiresAt: number;
   caller: GenerativeRouteCaller;
   proofVersion?: 1;
+  observedUntil?: number;
+  mobileCredential?: true;
   consentDigest?: string;
 }
 /** Server-side bootstrap spans. Workers clocks advance on I/O, so these are I/O waits. */
@@ -142,6 +145,8 @@ export class SpeechRelayCoordinator {
   private relay?: Awaited<ReturnType<typeof createSpeechRelaySession>>;
   private socket?: WebSocket;
   private pendingSocket = false;
+  private observed?: ReturnType<typeof observedSpeechWindows>;
+  private mintedClaim?: string;
   private readonly pendingPublicSockets = new Set<WebSocket>();
   private closeTask?: Promise<void>;
   private closeFailed = false;
@@ -185,8 +190,13 @@ export class SpeechRelayCoordinator {
       }
       return next;
     });
-    this.ledger = ledger;
-    return ledger;
+    this.ledger =
+      this.observed &&
+      this.ledger?.phase === "active" &&
+      ledger.phase === "starting"
+        ? { ...ledger, phase: "active", expiresAt: this.ledger.expiresAt }
+        : ledger;
+    return this.ledger;
   }
   private current() {
     if (
@@ -212,6 +222,19 @@ export class SpeechRelayCoordinator {
       retry && (!this.closeTask || this.closeFailed);
     this.stopped = true;
     this.closeFailed = false;
+    if (this.observed) {
+      for (const socket of this.pendingPublicSockets) {
+        try {
+          socket.close(1000, "Speech session retired");
+        } catch {}
+      }
+      try {
+        this.socket?.close(1000, "Speech session retired");
+      } catch {}
+      this.unsubscribeRevocation?.();
+      const retiring = this.retirementHandle?.close();
+      if (retiring) this.state.waitUntil(retiring.catch(() => {}));
+    }
     const attempt = runWithCloudBindingsAsync(
       this.env as Record<string, unknown>,
       async () => {
@@ -220,6 +243,8 @@ export class SpeechRelayCoordinator {
         );
         return runWithDbCacheAsync(async () => {
           let admitted = true;
+          if (this.observed)
+            this.state.waitUntil(this.observed.refresh().catch(() => {}));
           const started = await this.update((record) => {
             if (!record) throw Error("Speech session missing");
             // Check the actual stored generation/count in the same transaction
@@ -234,6 +259,18 @@ export class SpeechRelayCoordinator {
                 Date.now() >= (record.retirement?.retryDeadlineAt ?? 0))
             );
             if (!admitted) return record;
+            if (
+              this.mintedClaim &&
+              record.retirement?.openingClaim === this.mintedClaim
+            ) {
+              record = {
+                ...record,
+                retirement: {
+                  ...record.retirement,
+                  acquisition: "never_started",
+                },
+              };
+            }
             const next = beginSpeechRetirement(record, retryCompletedAttempt);
             if (
               !next.retirement ||
@@ -376,6 +413,15 @@ export class SpeechRelayCoordinator {
     return attempt;
   }
   async alarm() {
+    if (
+      this.observed &&
+      !this.stopped &&
+      this.ledger &&
+      Date.now() < this.ledger.expiresAt
+    ) {
+      await this.state.storage.setAlarm(this.ledger.expiresAt);
+      return;
+    }
     const due = await this.state.storage.transaction(async (storage) => {
       const ledger = await storage.get<Ledger>("session");
       if (!ledger) return false;
@@ -439,6 +485,21 @@ export class SpeechRelayCoordinator {
               !/^[0-9a-f]{64}$/.test(input.consentDigest))
           )
             return response(400, "invalid_preparation");
+          const horizon = input.observedUntil;
+          if (
+            horizon !== undefined &&
+            (preparing ||
+              !Number.isSafeInteger(horizon) ||
+              horizon < input.expiresAt ||
+              horizon >
+                Date.now() + speechRelayMaxWindows(this.env) * 60000 + 5000)
+          )
+            return response(400, "invalid_session");
+          const claim = horizon === undefined ? undefined : crypto.randomUUID();
+          const arm = (record: Ledger): Ledger =>
+            claim
+              ? claimSpeechOpening({ ...record, observedUntil: horizon }, claim)
+              : record;
           try {
             await this.update((record) => {
               if (input.consentDigest !== undefined) {
@@ -453,37 +514,67 @@ export class SpeechRelayCoordinator {
                     input.caller.user.organization_id
                 )
                   throw Error("Speech preparation is absent or retired");
-                return {
+                return arm({
                   ...record,
                   phase: "minted",
                   tokenDigest: input.tokenDigest,
                   expiresAt: input.expiresAt,
                   caller: input.caller,
-                };
+                });
               }
               if (record?.phase === "prepared" && !preparing)
                 throw Error("Prepared speech requires its original consent");
-              return initializeSpeechRecord(
-                record,
-                {
-                  sessionId: input.sessionId,
-                  tokenDigest: input.tokenDigest,
-                  expiresAt: input.expiresAt,
-                  caller: input.caller,
-                  ...(input.proofVersion
-                    ? { proofVersion: input.proofVersion }
-                    : {}),
-                  phase: preparing ? "prepared" : "minted",
-                },
-                Date.now(),
+              return arm(
+                initializeSpeechRecord(
+                  record,
+                  {
+                    sessionId: input.sessionId,
+                    tokenDigest: input.tokenDigest,
+                    expiresAt: input.expiresAt,
+                    caller: input.caller,
+                    ...(input.proofVersion
+                      ? { proofVersion: input.proofVersion }
+                      : {}),
+                    phase: preparing ? "prepared" : "minted",
+                  },
+                  Date.now(),
+                ),
               );
             }, input.expiresAt);
           } catch {
             return response(409, "session_exists");
           }
+          if (horizon !== undefined && claim) {
+            this.mintedClaim = claim;
+            try {
+              this.observed = observedSpeechWindows(input, horizon, this.env);
+              const [fence, projection] = await Promise.allSettled([
+                this.subscribeFence(this.ledger!, horizon, () => {
+                  void this.close();
+                }),
+                this.observed.refresh(),
+              ]);
+              if (fence.status === "fulfilled")
+                this.unsubscribeRevocation = fence.value;
+              if (
+                fence.status === "rejected" ||
+                projection.status === "rejected" ||
+                this.stopped
+              ) {
+                this.unsubscribeRevocation?.();
+                throw Error("Speech control unavailable");
+              }
+            } catch {
+              await this.close().catch(() => {});
+              return response(503, "speech_session_unavailable");
+            }
+          }
           return Response.json({ initialized: true });
         }
-        const ledger = await this.load();
+        const observedSocket = url.pathname === "/ws/observed";
+        if (observedSocket && (!this.observed || !this.mintedClaim))
+          return response(410, "session_closed");
+        const ledger = observedSocket ? this.ledger : await this.load();
         if (!ledger) return response(404, "session_not_found");
         if (url.pathname === "/revoke" && request.method === "POST") {
           const owner = (await request.json()) as {
@@ -534,7 +625,8 @@ export class SpeechRelayCoordinator {
           return Response.json({ revoked: true });
         }
         if (
-          url.pathname !== "/ws" ||
+          (!observedSocket && url.pathname !== "/ws") ||
+          request.method !== "GET" ||
           request.headers.get("Upgrade")?.toLowerCase() !== "websocket"
         )
           return response(400, "websocket_required");
@@ -544,7 +636,9 @@ export class SpeechRelayCoordinator {
         if (
           this.stopped ||
           Date.now() >= ledger.expiresAt ||
-          ledger.phase !== "minted" ||
+          (observedSocket
+            ? ledger.phase !== "starting"
+            : ledger.phase !== "minted") ||
           this.pendingSocket
         )
           return response(410, "session_closed");
@@ -732,6 +826,13 @@ export class SpeechRelayCoordinator {
       return previousEnd;
     // The new fence is live before the old one is released, so revocation is
     // never unobserved; releasing the old fence never retires this session.
+    if (this.observed) {
+      const end = Math.min(expiresAt, this.observed.fundingEnd());
+      if (end <= previousEnd) return previousEnd;
+      this.ledger = { ...this.ledger!, expiresAt: end };
+      this.windows++;
+      return end;
+    }
     const unsubscribe = await this.subscribeFence(ledger, expiresAt, retire);
     if (this.stopped) {
       unsubscribe();
@@ -776,11 +877,15 @@ export class SpeechRelayCoordinator {
     const startedAt = performance.now();
     const elapsed = (from: number) => Math.round(performance.now() - from);
     const phases: Partial<Record<SpeechRelayBootstrapPhase, number>> = {};
-    const claim = crypto.randomUUID();
-    ledger = await this.update((record) => {
-      if (!record) throw Error("Speech session missing");
-      return claimSpeechOpening(record, claim);
-    });
+    const observed = this.observed;
+    const claim = observed ? this.mintedClaim : crypto.randomUUID();
+    if (!claim) throw Error("Speech opening was already claimed");
+    this.mintedClaim = undefined;
+    if (!observed)
+      ledger = await this.update((record) => {
+        if (!record) throw Error("Speech session missing");
+        return claimSpeechOpening(record, claim);
+      });
     const generation = ledger.retirement?.generation;
     const openingOwner =
       generation === undefined
@@ -801,8 +906,11 @@ export class SpeechRelayCoordinator {
         import("@elizaos/cloud-shared/lib/services/credits"),
       ]);
       this.current();
+      const runOpening = observed
+        ? <T>(open: () => Promise<T>) => open()
+        : runWithDbCacheAsync;
       await runWithCloudBindingsAsync(this.env as Record<string, unknown>, () =>
-        runWithDbCacheAsync(async () => {
+        runOpening(async () => {
           const key = this.env.CARTESIA_API_KEY?.trim(),
             voiceId =
               this.env.VOICE_REALTIME_CARTESIA_VOICE_ID?.trim() ||
@@ -812,7 +920,8 @@ export class SpeechRelayCoordinator {
           const price = parseCartesiaUsdPerCredit(
             this.env.CARTESIA_STT_USD_PER_CREDIT,
           );
-          const usageStore = createDurableVoiceUsageStore(this.env);
+          const usageStore =
+            observed?.usageStore ?? createDurableVoiceUsageStore(this.env);
           if (!usageStore) throw Error("Durable voice quota unavailable");
           let retireSpeech = () => {
             void this.close();
@@ -823,19 +932,21 @@ export class SpeechRelayCoordinator {
           // Start the fence now and join it before any provider opens, so a
           // provider still never starts without a live revocation subscription.
           const fenceStartedAt = performance.now();
-          const fence = this.subscribeFence(ledger, ledger.expiresAt, () => {
-            try {
-              this.send({ t: "error", code: "unauthorized" });
-            } catch {}
-            retireSpeech();
-          }).then((unsubscribe) => {
-            phases.revocationMs = elapsed(fenceStartedAt);
-            if (this.stopped) {
-              unsubscribe();
-              throw Error("Speech opening retired");
-            }
-            this.unsubscribeRevocation = unsubscribe;
-          });
+          const fence = observed
+            ? Promise.resolve()
+            : this.subscribeFence(ledger, ledger.expiresAt, () => {
+                try {
+                  this.send({ t: "error", code: "unauthorized" });
+                } catch {}
+                retireSpeech();
+              }).then((unsubscribe) => {
+                phases.revocationMs = elapsed(fenceStartedAt);
+                if (this.stopped) {
+                  unsubscribe();
+                  throw Error("Speech opening retired");
+                }
+                this.unsubscribeRevocation = unsubscribe;
+              });
           void fence.catch(() => {});
           if (ledger.proofVersion === 1) {
             await fence;
@@ -881,6 +992,7 @@ export class SpeechRelayCoordinator {
               assertCurrent: () => this.current(),
               consumeConsent: async () => true,
               usageStore,
+              ...(observed && { observedWindowEnd: observed.fundingEnd }),
               usageLimits: resolveVoiceUsageLimits(this.env),
               expiresAt: ledger.expiresAt,
               maxWindows,
@@ -949,7 +1061,9 @@ export class SpeechRelayCoordinator {
               reserveCredits: async () => {
                 const budgetWindow = this.reservations++;
                 const reserve = async () => {
-                  const reservation = await reserveSpeechRelayAdmission({
+                  const reservation = await (
+                    observed?.reserve ?? reserveSpeechRelayAdmission
+                  )({
                     caller: ledger.caller,
                     sessionId: ledger.sessionId,
                     window: budgetWindow,
@@ -983,9 +1097,17 @@ export class SpeechRelayCoordinator {
                       runWithCloudBindingsAsync(
                         this.env as Record<string, unknown>,
                         () =>
-                          runWithDbCacheAsync(() =>
-                            reservation.settle(details, kinds),
-                          ),
+                          runWithDbCacheAsync(() => {
+                            const task = reservation.settle(details, kinds);
+                            if (observed)
+                              this.state.waitUntil(
+                                task
+                                  .catch(() => {})
+                                  .then(() => observed.refresh())
+                                  .catch(() => {}),
+                              );
+                            return task;
+                          }),
                       ),
                   };
                 };
@@ -1061,12 +1183,21 @@ export class SpeechRelayCoordinator {
           phases.relayMs = elapsed(relayStartedAt);
           this.current();
           const activeStartedAt = performance.now();
-          await this.update((record) => {
+          const activate = (record: Ledger | undefined) => {
             if (!record) throw Error("Speech session missing");
             const owned = markSpeechOwned(record, claim, generation);
             if (!owned) throw Error("Speech opening was retired");
             return owned;
-          });
+          };
+          if (observed)
+            this.ledger = {
+              ...activate(this.ledger),
+              expiresAt: Math.min(
+                this.ledger!.expiresAt,
+                observed.fundingEnd(),
+              ),
+            };
+          else await this.update(activate);
           phases.activateMs = elapsed(activeStartedAt);
           phases.openMs = elapsed(startedAt);
           ready = true;
@@ -1075,7 +1206,7 @@ export class SpeechRelayCoordinator {
             version: 1,
             sampleRate: 16000,
             channels: 1,
-            expiresAt: new Date(ledger.expiresAt).toISOString(),
+            expiresAt: new Date(this.ledger!.expiresAt).toISOString(),
           });
           // Durations only, and only for a staging client that asked in hello.
           if (reportTimings && this.env.ENVIRONMENT === "staging")
