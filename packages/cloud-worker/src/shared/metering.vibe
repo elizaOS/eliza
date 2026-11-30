@@ -1,5 +1,5 @@
 // spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/shared/metering.md, "A known key answers its hold unchanged, and a fresh key is admitted only when the lane can fund its quote"; spec/cloud/billing/allowance.md, "Story: Lose the allowance of a refunded invoice, and get it back if I win the dispute"
-import { type NotAState, type Rejected, admission, apply, decodeState, initial, holdAmount, laneOffers, allowanceCharge, creditCharge, reservedTimeout, dispatchedTimeout, type Event, type Hold } from "../../gen/cloud__shared__metering.effect.vibe"
+import { type NotAState, type Rejected, admission, apply, decodeState, initial, holdAmount, laneOffers, allowanceCharge, creditCharge, nextDisposition, nextFencedDisposition, reservedTimeout, dispatchedTimeout, type Event, type Hold } from "../../gen/cloud__shared__metering.effect.vibe"
 import { NotAState as NotAPeriod, type Rejected as PeriodRejected, apply as applyPeriod, decodeState as decodePeriod, initial as initialPeriod, type ClawbackCause, type Event as PeriodEvent, type Period, type PeriodPhase } from "../../gen/cloud__billing__allowance.effect.vibe"
 import { utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
 import { dailySpeechAfterReceipt, payableDailySpeechReceipt } from "../../gen/cloud__services__speechSession.effect.vibe"
@@ -499,8 +499,7 @@ export effect function applyFundingReceipt(receipt: FundingReceipt) {
       return (try storedHold(tx, owner, key)).hold
     }
     const valid = try terminalOf(receipt)
-    if ((lease.phase !== "open" && lease.phase !== "fenced") || sequence !== lease.appliedThrough + 1 ||
-      (lease.fenceThrough !== null && sequence > lease.fenceThrough) || hold.key.caller !== owner.organizationId ||
+    if ((lease.phase !== "open" && lease.phase !== "fenced") || !advancesFundingLease(lease, sequence) || hold.key.caller !== owner.organizationId ||
       admittedAt < lease.issuedAt || admittedAt >= lease.expiresAt || hold.since < admittedAt || hold.fromAllowance > lease.remainingAllowanceMicros ||
       hold.fromCredits > lease.remainingCreditMicros || creditCharge(hold) > lease.remainingCreditMicros ||
       requestDigest(valid) !== requestDigest(hold) || (try priorHold(tx, owner, hold.key, key, now)) !== undefined) {
@@ -526,6 +525,10 @@ export effect function applyFundingReceipt(receipt: FundingReceipt) {
   })
 }
 
+function advancesFundingLease(lease: FundingLease, sequence: number): boolean {
+  return lease.fenceThrough === null ? nextDisposition(lease.appliedThrough, sequence) : nextFencedDisposition(lease.appliedThrough, sequence, lease.fenceThrough)
+}
+
 effect function advanceFundingLease(tx: Tx, leaseId: string, sequence: number, allowance: number, credits: number) {
   try tx.query(
     `UPDATE metering_leases SET applied_through = $2, remaining_allowance_micros = remaining_allowance_micros - $3,
@@ -548,8 +551,8 @@ effect function applyMapsFundingReturnIn(tx: Tx, input: MapsFundingReturn, now: 
     if (seen?.digest !== digest || seen.return_id !== receiptId) throw new FundingLeaseConflict({ leaseId })
     return false
   }
-  if ((lease.phase !== "open" && lease.phase !== "fenced") || sequence !== lease.appliedThrough + 1 ||
-    (lease.fenceThrough !== null && sequence > lease.fenceThrough) || allowanceMicros > lease.remainingAllowanceMicros || creditMicros > lease.remainingCreditMicros) {
+  if ((lease.phase !== "open" && lease.phase !== "fenced") || !advancesFundingLease(lease, sequence) ||
+    allowanceMicros > lease.remainingAllowanceMicros || creditMicros > lease.remainingCreditMicros) {
     throw new FundingLeaseConflict({ leaseId })
   }
   const receipt = try tx.query(
