@@ -6,10 +6,12 @@ import { migrate, Store, storeLayer } from "../../src/store/store.vibe"
 import { cloudWorker, graceCloudWorker, type CloudBindings } from "../../src/worker.vibe"
 import { serveAdmissionCache } from "../support/admission-cache.ts"
 import { llmFake } from "../support/llm-fake.ts"
+import { speechFake, spokenTranscript, synthesizedAudio } from "../support/fake-speech.ts"
+import { recordingForm } from "../support/recording.ts"
 import { signedCaller } from "../support/caller.vibe"
 import { addCredits } from "../../src/billing/funds.vibe"
 import { check, fakeServer } from "../support/cloud.vibe"
-import { serveDatabase } from "../support/database.ts"
+import { serveDatabase, isolatedDatabaseProbe } from "../support/database.ts"
 import { stripeCatalog } from "../support/fakes.ts"
 import { webRequest } from "../support/password-backup.ts"
 import { catalogPrices, secrets, testDatabaseIdentity, testProfile } from "../support/profile.ts"
@@ -42,11 +44,29 @@ effect function body(response: Response) {
 }
 
 it.live("Use a prepaid completion once during a database outage and settle when the database returns (spec/cloud/shared/metering.md, \"A cached credential can use a prepaid service ticket only before both expire\")", () => scoped(effect {
-  const cache = try acquireRelease(promise(() => serveAdmissionCache()), (it) => promise(() => it.close()))
+  const names: string[] = []
+  const observedAtDispatch: string[][] = []
+  const resumed = Promise.withResolvers<void>()
+  const moreAudio = Promise.withResolvers<void>()
+  let blocked = false
+  const cache = try acquireRelease(promise(() => serveAdmissionCache(async (command) => {
+    const name = String(command[0])
+    names.push(name)
+    if (blocked && name !== "EVAL_RO") await resumed.promise
+  })), (it) => promise(() => it.close()))
+  const pg = try acquireRelease(promise(() => isolatedDatabaseProbe()), (probe) => promise(() => probe.close()))
+  const speech = try sync(() => speechFake())
   const llm = try sync(() => llmFake())
   const fakes = try fakeServer()
   try sync(() => {
-    fakes.mount("/llm/", llm.handler)
+    speech.install(fakes)
+    fakes.mount("/llm/", async (request) => {
+      observedAtDispatch.push(names.slice())
+      const answer = await llm.handler(request)
+      return answer?.chunks === undefined ? answer : { ...answer, afterChunk: async (index: number) => {
+        if (index === 0) await moreAudio.promise
+      } }
+    })
     fakes.mount("/stripe/", stripeCatalog(catalogPrices))
   })
   const database = try acquireRelease(promise(() => serveDatabase()), (db) => promise(() => db.close()))
@@ -65,33 +85,81 @@ it.live("Use a prepaid completion once during a database outage and settle when 
     INFERENCE_CACHE_REST_URL: cache.origin, INFERENCE_CACHE_REST_TOKEN: cache.token, CHAT_MODEL: "test-chat", CHAT_INPUT_MICROS_PER_1K: "450", CHAT_OUTPUT_MICROS_PER_1K: "3200" } satisfies CloudBindings
   const worker = graceCloudWorker()
   const key = "00000000-0000-4000-8000-100000000010"
-  const body = JSON.stringify({model:"test-chat",messages:[{role:"user",content:"Hello"}],max_tokens:16})
-  const request = (account = caller.userId) => webRequest(api+"/api/v1/chat/completions",{ method:"POST", headers:{...caller.headers, origin:web, "x-eliza-account-id":account, "content-type":"application/json","idempotency-key":key}, body })
+  const request = (account = caller.userId, id = key, stream = false) => webRequest(api+"/api/v1/chat/completions", {
+    method: "POST", headers: { ...caller.headers, origin:web, "x-eliza-account-id":account, "content-type":"application/json","idempotency-key":id },
+    body: JSON.stringify({model:"test-chat",messages:[{role:"user",content:"Hello"}],max_tokens:16,stream})
+  })
+  const voice = (service: "stt" | "tts") => webRequest(api+"/api/v1/voice/"+service, {
+    method: "POST", headers: { ...caller.headers, ...(service === "tts" ? {"content-type":"application/json"} : {}) },
+    body: service === "tts" ? JSON.stringify({text:"Hello there"}) : recordingForm({})
+  })
   const pending: Promise<unknown>[] = []
   const lifetime = { waitUntil: (work:Promise<unknown>) => { pending.push(work) } }
   const drain = () => promise(async () => { while (pending.length > 0) await Promise.all(pending.splice(0)) })
-  const cold = try promise(() => worker.fetch(request(), env, lifetime))
-  try promise(() => cold.text())
-  try check(() => assert.deepEqual([cold.status, cold.headers.get("x-eliza-admission"), llm.bodies.length], [503, "warming", 0]))
-  try drain()
-  const unavailable = {...env, DATABASE_URL:"postgres://fixture@127.0.0.1:9/absent"}
+  for (const initial of [request(),voice("stt"),voice("tts")]) {
+    const cold = try promise(() => worker.fetch(initial, env, lifetime))
+    try promise(() => cold.text())
+    try check(() => assert.deepEqual([cold.status,cold.headers.get("x-eliza-admission")],[503,"warming"]))
+    try drain()
+  }
+  const unavailable = {...env, DATABASE_URL:pg.url}
   const crossed = try promise(() => worker.fetch(request("another-user"), unavailable, lifetime))
   try promise(() => crossed.text())
-  try check(() => assert.deepEqual([crossed.status,llm.bodies.length],[403,0]))
-  const accepted = try promise(() => worker.fetch(request(), unavailable, lifetime))
-  const answer = try promise(() => accepted.text())
+  try check(() => assert.deepEqual([crossed.status,llm.bodies.length,pg.connections],[403,0,0]))
+  try addFinalizer(() => sync(() => { moreAudio.resolve(); resumed.resolve() }))
+  blocked = true
+  names.length = 0
+  const one = try promise(() => worker.fetch(request(), unavailable, lifetime))
+  const delivered = try promise(() => one.text())
+  const two = try promise(() => worker.fetch(request(), unavailable, lifetime))
+  try promise(() => two.text())
+  const streamKey = "00000000-0000-4000-8000-100000000011"
+  const streaming = try promise(() => worker.fetch(request(caller.userId,streamKey,true), unavailable, lifetime))
+  const reader = try Effect.try(() => streaming.body?.getReader())
+  if (reader === undefined) return try Effect.die("streamed completion returned no body")
+  const first = try promise(() => reader.read())
+  try check(() => {
+    assert.deepEqual(observedAtDispatch[0],["EVAL_RO"])
+    assert.equal(first.done,false)
+    assert.equal(pg.connections,0)
+    assert.match(delivered,/Héllo/)
+    assert.deepEqual([one.status,two.status,streaming.status],[200,200,200])
+  })
+  moreAudio.resolve()
+  let rest = ""
+  while (true) {
+    const frame = try promise(() => reader.read())
+    if (frame.done) break
+    rest += try Effect.try(() => new TextDecoder().decode(frame.value))
+  }
+  const sound = try promise(() => worker.fetch(voice("tts"),unavailable,lifetime))
+  const pcm = try promise(() => sound.arrayBuffer())
+  const hearing = try promise(() => worker.fetch(voice("stt"),unavailable,lifetime))
+  const transcript = try promise(() => hearing.text())
+  try check(() => {
+    assert.equal(pg.connections,0)
+    assert.equal(names.filter((name) => name === "EVAL_RO").length,5)
+    assert.match(rest,/\[DONE\]/)
+    assert.deepEqual([sound.status,hearing.status],[200,200])
+    assert.deepEqual(new Uint8Array(pcm),synthesizedAudio)
+    assert.match(transcript,new RegExp(spokenTranscript))
+  })
+  resumed.resolve()
+  try drain()
   const repeated = try promise(() => worker.fetch(request(), unavailable, lifetime))
   try promise(() => repeated.text())
-  try check(() => {
-    assert.equal(accepted.status,200,answer)
-    assert.match(answer,/Héllo/)
-    assert.deepEqual([repeated.status,llm.bodies.length],[409,1])
-  })
-  try drain()
+  try check(() => assert.deepEqual([repeated.status,llm.bodies.length],[409,3]))
   try Effect.provide(effect { return try (try Store).transaction((tx) => tx.query("UPDATE cached_service_tickets SET expires_at=0 WHERE organization_id=$1", [caller.organizationId])) }, db)
   try promise(() => worker.scheduled({ scheduledTime: 60000 },env))
   const billed = try Effect.provide(effect { return try (try Store).transaction((tx) => tx.query("SELECT charged FROM usage_records WHERE organization_id=$1 AND charged>0", [caller.organizationId])) }, db)
-  try check(() => assert.equal(billed.length,1))
+  const day = Math.floor((try Clock.currentTimeMillis)/86_400_000)
+  const absorbed = (service: string) => promise(() => cache.command("HGET",`{admission:${testDatabaseIdentity}}:platform-usage:${service}:${day}`,"absorbed_micros"))
+  const duplicate = try absorbed("chat")
+  const overQuote = try absorbed("stt")
+  try check(() => {
+    assert.deepEqual(billed.map((row) => Number(row.charged)).sort((a,b) => a-b),[33,33,120,396])
+    assert.deepEqual([Number(duplicate),Number(overQuote)],[33,240])
+  })
 }), 300000)
 
 describe('Serve the deployment from a Worker (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker")', () => {

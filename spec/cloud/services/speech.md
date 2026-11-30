@@ -238,6 +238,11 @@ pure def lawALongerRecordingNeverCostsLess(profile: SpeechProfile, shorter: Mill
 > charged once, nothing when it never reached the provider or the provider
 > refused it, so that a failed request costs me nothing it did not use.
 
+The Grace Worker observes its cached credential and prepaid quote ceiling in
+one read-only operation. Revalidation, rate increments and settlement run
+outside the provider response. The shared metering rule caps the charge at the
+quote and absorbs duplicates or unconfirmed usage.
+
 ### Each batch request holds once under its organization and its request id, and spends one request of the plan's standard limit
 
 A transcription's request id is minted per request, so a resent recording

@@ -49,13 +49,14 @@ export function completionSettlement(actual: number | undefined): ChatSettlement
   return actual === undefined ? { kind: "unknown" } : { kind: "known", actual }
 }
 
-export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, price, finishHold, includeUsage }: {
+export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, price, finishHold, includeUsage, measuredOnly }: {
   readonly upstream: Stream.Stream<Uint8Array, LlmFailure>
   readonly publicModelId: string
   readonly quoted: TokenCounts
   readonly holdKey: string
   readonly price: (counts: TokenCounts) => number!!
   readonly finishHold: (settlement: ChatSettlement) => void!({ readonly _tag: string })
+  readonly measuredOnly?: boolean
   readonly includeUsage: boolean
 }) {
   let pending = segmenter()
@@ -118,7 +119,7 @@ export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, pr
     })),
     Stream.ensuring(effect {
       if (settled) return
-      const counts = failed ? reported : hangUpCounts(quoted, reported === undefined ? 0 : reported.inputTokens + reported.cachedTokens, deliveredChars)
+      const counts = failed || measuredOnly ? reported : hangUpCounts(quoted, reported === undefined ? 0 : reported.inputTokens + reported.cachedTokens, deliveredChars)
       const actual = counts === undefined ? undefined : try price(counts)
       finishHold(completionSettlement(actual)) catch effect (failure) => {
         try annotateLogs(logError("a chat hold could not settle when the connection closed"), { holdKey, failure: failure._tag })

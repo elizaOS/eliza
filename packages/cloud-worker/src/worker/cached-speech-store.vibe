@@ -9,15 +9,13 @@ type HttpCredential = InferenceCredential & { readonly source: string }
 export type CachedSpeechOperation = { readonly id: string } & (
   | ({ readonly op: "consent" | "revoke" } & HttpCredential)
   | ({ readonly op: "mint"; readonly nonce: string; readonly proof: string } & HttpCredential)
-  | { readonly op: "open" | "watch" | "retire" }
-  | { readonly op: "hello"; readonly proof: string }
-  | { readonly op: "window" | "dispatch"; readonly window: number }
+  | { readonly op: "open" }
+  | { readonly op: "retire"; readonly releaseFirst: boolean }
+  | { readonly op: "window"; readonly window: number }
   | { readonly op: "settle"; readonly window: number; readonly sttReceipt: string; readonly ttsReceipt: string }
 )
 
-const script = `
-${admissionMiss}
-${admissionRate}
+const sessionView = `
 local ns = KEYS[1]
 local q = cjson.decode(ARGV[1])
 local time = redis.call('TIME')
@@ -28,19 +26,65 @@ local function missing() return {'closed'} end
 local function alive()
   return redis.call('EXISTS', session) == 1 and not read('ended') and tonumber(read('deadline')) > now
 end
+local function account(digest,kind)
+  local entry = redis.call('GET',ns..'credential:'..digest)
+  local snapshot = entry and cjson.decode(entry)
+  if not snapshot or tonumber(snapshot.validUntil) <= now then return 'expired' end
+  local principal = snapshot.principal
+  if type(principal) ~= 'table' or not ((principal.kind == 'deviceKey' and kind == 'device') or
+    (principal.kind == 'session' and kind == 'session')) or type(principal.userId) ~= 'string' or type(principal.organizationId) ~= 'string' then return 'denied' end
+  local expires = tonumber(principal.expiresAt or principal.accessExpiresAt)
+  if not expires or expires <= now then return 'denied' end
+  if redis.call('EXISTS',ns..'ledger') ~= 1 then return 'expired' end
+  return 'ok',snapshot,principal.userId,principal.organizationId,expires
+end
+`
+
+const observation = `
+${sessionView}
+local fields = redis.call('HMGET',session,'ended','deadline','opened','credential','kind','user','org','token','1:stt','1:tts')
+local ended,deadline,opened,digest,kind,owner,organization,token,stt,tts = unpack(fields)
+if ended or not opened or not deadline or tonumber(deadline) <= now then return missing() end
+local status,snapshot,user,org = account(digest,kind)
+if status ~= 'ok' then return {status,kind,digest} end
+if user ~= owner or org ~= organization then return {'denied'} end
+if q.proof then
+  if token ~= q.proof or not stt or not tts then return {'denied'} end
+  return {'ok',deadline}
+end
+if tonumber(snapshot.validUntil)-now <= 12000 then return {'ok','refresh',kind,digest} end
+return {'ok'}
+`
+
+const script = `
+${sessionView}
+${admissionMiss}
+${admissionRate}
 if q.op == 'retire' then
-  if redis.call('EXISTS',session) == 1 then redis.call('HSET',session,'ended',1) end
+  if redis.call('EXISTS',session) == 0 then return {'ok'} end
+  redis.call('HSET',session,'ended',1)
+  if q.releaseFirst and read('opened') and not read('1:settled') then
+    local stt,tts = read('1:stt'),read('1:tts')
+    local day = read('1:day')
+    if day and tonumber(redis.call('GET',day) or 0) >= ${windowLength} then redis.call('DECRBY',day,${windowLength}) end
+    redis.call('HDEL',ns..'ticket:'..stt,'speechDay','speechMillis')
+    for _,key in ipairs({stt,tts}) do
+      local ticket = ns..'ticket:'..key
+      if redis.call('EXISTS',ticket) == 1 then redis.call('HSETNX',ticket,'settlement','{"kind":"release"}') end
+    end
+    redis.call('HSET',session,'1:settled',1)
+    return {'settled',stt,tts}
+  end
   return {'ok'}
 end
 if q.op == 'settle' then
   local prefix = tostring(q.window)..':'
   local stt, tts = read(prefix..'stt'), read(prefix..'tts')
   if not stt or not tts then return missing() end
-  local dispatched = read(prefix..'dispatched')
   for _,pair in ipairs({{stt,q.sttReceipt},{tts,q.ttsReceipt}}) do
     local ticket = ns..'ticket:'..pair[1]
     if redis.call('EXISTS',ticket) == 1 then
-      redis.call('HSETNX',ticket,'settlement',dispatched and pair[2] or '{"kind":"release"}')
+      redis.call('HSETNX',ticket,'settlement',pair[2])
     end
   end
   redis.call('HSET',session,prefix..'settled',1)
@@ -50,23 +94,11 @@ local http = q.op == 'consent' or q.op == 'mint' or q.op == 'revoke'
 if not http and not alive() then return missing() end
 local digest = http and q.digest or read('credential')
 local kind = http and q.kind or read('kind')
-local entry = redis.call('GET', ns..'credential:'..digest)
-local snapshot = entry and cjson.decode(entry)
-if not snapshot or tonumber(snapshot.validUntil) <= now then
-  if http then return onMiss(ns,digest,q.source,now) end
-  return {'expired',kind,digest}
+local status,snapshot,user,org,expires = account(digest,kind)
+if status ~= 'ok' then
+  if status == 'expired' and http then return onMiss(ns,digest,q.source,now) end
+  return {status,kind,digest}
 end
-local principal = snapshot.principal
-if type(principal) ~= 'table' or not ((principal.kind == 'deviceKey' and kind == 'device') or
-    (principal.kind == 'session' and kind == 'session')) or
-    type(principal.userId) ~= 'string' or type(principal.organizationId) ~= 'string' then return {'denied'} end
-local expires = tonumber(principal.expiresAt or principal.accessExpiresAt)
-if not expires or expires <= now then return {'denied'} end
-if redis.call('EXISTS',ns..'ledger') ~= 1 then
-  if http then return onMiss(ns,digest,q.source,now) end
-  return missing()
-end
-local user, org = principal.userId, principal.organizationId
 if not http and (read('user') ~= user or read('org') ~= org) then return {'denied'} end
 local function refreshed(result)
   if redis.call('SET',ns..'speech:warm:'..digest,1,'NX','PX',8000) then
@@ -91,22 +123,6 @@ if q.op == 'consent' then
   if not redis.call('SET',ns..'speech:consent:'..q.id,digest,'NX','PXAT',deadline) then return {'collision'} end
   return refreshed({'consent',tostring(deadline)})
 end
-if q.op == 'open' then
-  if redis.call('HSETNX',session,'opened',1) ~= 1 then return missing() end
-  return refreshed({'ok'})
-end
-if q.op == 'hello' then
-  if read('token') ~= q.proof or not read('opened') then return {'denied'} end
-  redis.call('HSET',session,'verified',1)
-  return {'ok'}
-end
-if q.op == 'watch' then return refreshed({'ok'}) end
-if q.op == 'dispatch' then
-  local prefix = tostring(q.window)..':'
-  if not read(prefix..'stt') or read(prefix..'settled') then return missing() end
-  redis.call('HSET',session,prefix..'dispatched',1)
-  return {'ok'}
-end
 local day = ns..'speech:day:'..user..':'..math.floor(now/86400000)
 local used = tonumber(redis.call('GET',day))
 local function refill()
@@ -115,9 +131,11 @@ local function refill()
 end
 if q.op == 'mint' then
   if redis.call('GET',ns..'speech:consent:'..q.nonce) ~= digest then return {'consent-required'} end
+elseif q.op == 'open' then
+  if read('opened') then return missing() end
 else
-  if not read('verified') then return missing() end
-  local current = tonumber(read('windows'))
+  if not read('opened') then return missing() end
+  local current = tonumber(read('preparedWindows'))
   if q.window == current and not read(tostring(current)..':settled') then return {'admitted',read('deadline')} end
   if q.window ~= current+1 then return missing() end
 end
@@ -136,34 +154,54 @@ local function available(service,quote)
   local short = tonumber(redis.call('GET',ns..'short:'..org..':'..user..':'..service))
   return short and quote >= short and 'short' or nil
 end
-local stt,tts = available('stt',q.stt),available('tts',q.tts)
-if stt == 'short' or tts == 'short' then return {'credits'} end
-if not stt or not tts then return refill() end
+local function prepared(service)
+  local id = read('1:'..service)
+  if id and redis.call('EXISTS',ns..'ticket:'..id) == 1 then return {id,'',ns..'ticket:'..id} end
+end
+local stt,tts
+if q.op == 'open' then
+  stt,tts = prepared('stt'),prepared('tts')
+  if not stt or not tts then return missing() end
+else
+  stt,tts = available('stt',q.stt),available('tts',q.tts)
+  if stt == 'short' or tts == 'short' then return {'credits'} end
+  if not stt or not tts then return refill() end
+end
 if q.op == 'mint' then
   if redis.call('EXISTS',session) == 1 then return {'collision'} end
   local deadline = math.min(now+${sessionLifetime},expires)
-  redis.call('HSET',session,'user',user,'org',org,'credential',digest,'kind',kind,'token',q.proof,'deadline',deadline,'expires',expires,'windows',0)
+  redis.call('HSET',session,'user',user,'org',org,'credential',digest,'kind',kind,'token',q.proof,'deadline',deadline,'expires',expires,'preparedWindows',0,'1:stt',stt[1],'1:tts',tts[1])
+  for _,ticket in ipairs({stt,tts}) do
+    redis.call('ZREM',ticket[2],ticket[1])
+    redis.call('HSET',ticket[3],'until',math.max(deadline,tonumber(redis.call('HGET',ticket[3],'until'))))
+  end
   redis.call('PEXPIREAT',session,deadline+600000)
   redis.call('DEL',ns..'speech:consent:'..q.nonce)
   return refreshed({'minted',tostring(deadline)})
 end
 local previous = tonumber(read('deadline'))
-local deadline = q.window == 1 and previous or math.min(previous+${windowLength},tonumber(read('expires')),expires)
-if deadline <= now or (q.window > 1 and deadline <= previous) then return missing() end
-local prefix = tostring(q.window)..':'
+local window = q.op == 'open' and 1 or q.window
+local deadline = window == 1 and previous or math.min(previous+${windowLength},tonumber(read('expires')),expires)
+if deadline <= now or (window > 1 and deadline <= previous) then return missing() end
+local prefix = tostring(window)..':'
 for _,part in ipairs({{stt,'stt',q.stt},{tts,'tts',q.tts}}) do
   local ticket,service,quote = part[1],part[2],part[3]
-  redis.call('ZREM',ticket[2],ticket[1])
+  if window > 1 then redis.call('ZREM',ticket[2],ticket[1]) end
   redis.call('HSET',ticket[3],'request',session..':'..prefix..service,'caller',user,'quote',quote,'claimedAt',now)
   redis.call('HSET',session,prefix..service,ticket[1])
 end
 redis.call('HSET',stt[3],'speechDay',math.floor(now/86400000)*86400000,'speechMillis',${windowLength})
 redis.call('INCRBY',day,${windowLength})
-redis.call('HSET',session,'deadline',deadline,'windows',q.window)
+redis.call('HSET',session,'deadline',deadline,'preparedWindows',window,prefix..'day',day)
 redis.call('PEXPIREAT',session,deadline+600000)
+if q.op == 'open' then redis.call('HSET',session,'opened',1); return {'ok'} end
 return refreshed({'admitted',tostring(deadline)})
 `
 
 export function cachedSpeechStep(cache: AdmissionCache, input: CachedSpeechOperation, prices: { readonly stt: number; readonly tts: number }) {
   return cacheCommand(cache, ["EVAL", script, 1, cache.namespace, JSON.stringify({ ...input, ...prices })], Schema.Array(Schema.String))
+}
+
+export function observeCachedSpeech(cache: AdmissionCache, id: string, observationInput: { readonly op: "hello"; readonly proof: string } | { readonly op: "watch" }) {
+  return cacheCommand(cache, ["EVAL_RO", observation, 1, cache.namespace, JSON.stringify({ id, ...observationInput })], Schema.Array(Schema.String))
 }

@@ -1,5 +1,7 @@
 // spec/cloud/shared/metering.md, "A cached credential can use a prepaid service ticket only before both expire"; spec/cloud/shared/metering.md, "Story: Never overdraw an account"
 import { dispatchedTimeout } from "../../gen/cloud__shared__metering.effect.vibe"
+import { Deployment } from "@elizaos/cloud"
+import { activateSponsoredAssignments } from "../billing/grant-codes.vibe"
 import { planRpm } from "../billing/plans.vibe"
 import { readPolicy } from "../billing/policy.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
@@ -75,7 +77,11 @@ export effect function warmTickets(cache: AdmissionCache, credential: InferenceC
   const published = try store.transaction(readPriceRows)
   const priceVersion = tokenDigest(JSON.stringify(prices))
   if (prices.some((price) => !published.some((row) => row.modelId === price.modelId && row.inputPer1K === price.inputPer1K && row.outputPer1K === price.outputPer1K && row.cachedInputPer1K === price.cachedInputPer1K))) throw refused("ModelUnavailable")
-  const policy = try store.transaction((tx) => readPolicy(tx, caller.organizationId, at))
+  const billing = (try Deployment).settings.capabilities.includes("billing")
+  const policy = try store.transaction(effect (tx) => {
+    if (billing && service === "chat") try activateSponsoredAssignments(tx, caller, at)
+    return try readPolicy(tx, caller.organizationId, at)
+  })
   if (service !== "chat") {
     const day = Math.floor(at / 86_400_000)
     const [usage] = try store.transaction((tx) => tx.query("SELECT used_ms FROM speech_usage_days WHERE user_id=$1 AND usage_day=$2", [caller.userId, day * 86_400_000]))
@@ -86,6 +92,7 @@ export effect function warmTickets(cache: AdmissionCache, credential: InferenceC
     chatRpm: planRpm(policy.planKey, "CompletionsRequests"), standardRpm: planRpm(policy.planKey, "StandardRequests") })
   const quote = Math.max(1, requested)
   const available = try admissionCommands.available(cache, poolOf(caller), service, quote)
+  if (available > 0) try admissionCommands.ceiling(cache, poolOf(caller), service, quote)
   if (available >= readyTickets) return
   const tickets = try store.transaction(effect (tx) => {
     try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [caller.organizationId])
@@ -114,6 +121,7 @@ export effect function warmTickets(cache: AdmissionCache, credential: InferenceC
   for (const ticket of tickets.offers) {
     try admissionCommands.ticket(cache, poolOf(caller), service, ticket.key, ticket.until, ticket.quote)
   }
+  if (tickets.offers.length > 0) try admissionCommands.ceiling(cache, poolOf(caller), service, quote)
 }
 
 export effect function reconcileTicket(cache: AdmissionCache, key: string) {

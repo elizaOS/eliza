@@ -67,6 +67,13 @@ jobs:
       TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && 'local:rw,remote:rw' || 'local:rw,remote:r') || 'local:rw' }}
     steps: &verification-steps
       - uses: actions/checkout@v7
+      - name: Install Redis for cloud integration tests
+        if: matrix.name == 'verify'
+        run: |
+          if ! command -v redis-server || ! command -v redis-cli; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends redis-server redis-tools
+          fi
       - id: setup
         uses: ./.github/actions/setup
         with:

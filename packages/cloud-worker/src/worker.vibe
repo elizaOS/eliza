@@ -1,7 +1,9 @@
 // spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"
+import { CLEF_DECISIONS_PATH } from "@elizaos/cloud"
+import { cachedClef } from "./worker/cached-clef.vibe"
 import { accessCookie, readCookie } from "./identity-store.vibe"
 import { inferenceCredential } from "./http/request-auth.vibe"
-import { workerFetch, type WorkerLifetime } from "./worker-platform.ts"
+import { WorkerResponse, workerFetch, type WorkerLifetime } from "./worker-platform.ts"
 import { relayFromTable, serveFromTable, sweepTable, workerManagedGoogle, workerReady, warmEntry, type ProfileBindings } from "./worker/canonical.vibe"
 import { graceGoogleRoute, ownsWorkerOnly, workerOnlyRequest, type DeploymentExtension, type LegacyBindings, type WorkerPorts } from "./worker/legacy.vibe"
 import { answerOf, opensRelay } from "./worker/routes.vibe"
@@ -59,7 +61,12 @@ function workerWithRoutes<E extends CloudBindings>(product: "Cloud" | "Grace", e
     },
     async fetch(request: Request, env: E, execution?: WorkerExecution): Promise<Response> {
       const path = new URL(request.url).pathname
+      if (product === "Grace" && path === CLEF_DECISIONS_PATH) {
+        const ready = Promise.withResolvers<void>()
+        return workerOnlyRequest(request, env, ports, undefined, (incoming) => cachedClef(incoming, env, execution && ((work) => execution.waitUntil(ready.promise.then(work))))).finally(ready.resolve)
+      }
       if (opensRelay(request.method, path)) {
+        if (product === "Grace" && execution === undefined) return WorkerResponse.json({ error: "service_unavailable" }, { status: 503 })
         return relayFromTable(request, env, (work) => execution === undefined ? void work.then(() => undefined, () => undefined) : execution.waitUntil(work), product === "Grace")
       }
       const google = product === "Grace" ? graceGoogleRoute(request.method, path) : undefined

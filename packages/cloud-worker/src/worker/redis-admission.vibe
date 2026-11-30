@@ -14,7 +14,7 @@ export function admissionCache(origin: string | undefined, token: string | undef
     ? { origin: url.origin, token, namespace: `{admission:${digest}}:` } : undefined
 }
 
-export effect function cacheCommand<A>(cache: AdmissionCache, args: readonly RedisArg[], result: Schema.Codec<A>): A!Refused!HttpClient.HttpClient {
+export effect function cacheCommand<A, Encoded>(cache: AdmissionCache, args: readonly RedisArg[], result: Schema.Codec<A, Encoded>): A!Refused!HttpClient.HttpClient {
   const request = HttpClientRequest.post(cache.origin).pipe(HttpClientRequest.bearerToken(cache.token), HttpClientRequest.bodyJsonUnsafe(args))
   const response = HttpClient.execute(request) catch effect () => { throw refused("ServiceUnavailable") }
   if (response.status !== 200) throw refused("ServiceUnavailable")
@@ -48,57 +48,113 @@ local function limited(key,limit)
 end
 `
 
-const claim = `
-${admissionRate}
-${admissionMiss}
+const inspect = `
 local ns = KEYS[1]
-local time = redis.call('TIME')
-local now = time[1]*1000 + math.floor(time[2]/1000)
-local credential = ns..'credential:'..ARGV[1]
-local entry = redis.call('GET', credential)
-if not entry then return onMiss(ns,ARGV[1],ARGV[2],now) end
+local at = redis.call('TIME')
+local now = at[1]*1000+math.floor(at[2]/1000)
+local entry = redis.call('GET',ns..'credential:'..ARGV[1])
+if not entry then return {'miss'} end
 local snapshot = cjson.decode(entry)
-if now >= snapshot.validUntil then return onMiss(ns,ARGV[1],ARGV[2],now) end
-if type(snapshot.principal) ~= 'table' then return {'denied'} end
-if ARGV[7] ~= '' and snapshot.principal.userId ~= ARGV[7] then return {'account'} end
-if redis.call('EXISTS',ns..'ledger') == 0 or snapshot.priceVersion ~= ARGV[6] then return onMiss(ns,ARGV[1],ARGV[2],now) end
-local org = snapshot.principal.organizationId
-local request = ns..'request:'..org..':'..ARGV[3]..':'..ARGV[4]
-local prior = redis.call('GET', request)
-local funding = ns..'short:'..org..':'..snapshot.principal.userId..':'..ARGV[3]
-local short = tonumber(redis.call('GET',funding) or -1)
+if now >= snapshot.validUntil then return {'miss'} end
+local principal = snapshot.principal
+if type(principal) ~= 'table' then return {'denied'} end
+if ARGV[7] ~= '' and principal.userId ~= ARGV[7] then return {'account'} end
+if redis.call('EXISTS',ns..'ledger') == 0 or snapshot.priceVersion ~= ARGV[6] then return {'miss'} end
+local org,user,service = principal.organizationId,principal.userId,ARGV[3]
 local minute = math.floor(now/60000)
-if ARGV[3] == 'chat' and limited(ns..'chat-ingress:'..ARGV[2]..':'..minute,600) then return {'rate'} end
-if snapshot.principal.kind == 'deviceKey' and limited(ns..'device-rate:'..ARGV[1]..':'..minute,120) then return {'rate'} end
-local scope = ARGV[3] == 'chat' and 'chat' or 'speech'
-local rpm = scope == 'chat' and snapshot.chatRpm or snapshot.standardRpm
-if limited(ns..'rate:'..org..':'..scope..':'..minute,rpm) then return {'rate'} end
+local function count(key) return tonumber(redis.call('GET',key) or 0) end
+local scope = service == 'chat' and 'chat' or 'speech'
+if (service == 'chat' and count(ns..'chat-ingress:'..ARGV[2]..':'..minute) >= 600)
+  or (principal.kind == 'deviceKey' and count(ns..'device-rate:'..ARGV[1]..':'..minute) >= 120)
+  or count(ns..'rate:'..org..':'..scope..':'..minute) >= (service=='chat' and snapshot.chatRpm or snapshot.standardRpm) then return {'rate'} end
+local prior=redis.call('GET',ns..'request:'..org..':'..service..':'..ARGV[4])
 if prior then
-  if prior == 'historical-repeat' and ARGV[3] == 'tts' then return {'repeat', prior} end
-  local settled = redis.call('HGET', ns..'ticket:'..prior, 'settlement')
-  if not settled and ARGV[3] == 'tts' and redis.call('HEXISTS',ns..'ticket:'..prior,'claimedAt') == 1 then return {'repeat', prior} end
-  if ARGV[3] == 'tts' and settled then
-    local endOf = cjson.decode(settled)
-    if (endOf.kind == 'known' and endOf.actual > 0) or endOf.kind == 'unknown' then return {'repeat', prior} end
-  end
+  if service ~= 'tts' then return {'replayed'} end
+  local settled=redis.call('HGET',ns..'ticket:'..prior,'settlement')
+  if prior=='historical-repeat' or (settled and cjson.decode(settled).kind == 'known' and cjson.decode(settled).actual > 0) then return {'admitted',org,user,principal.kind} end
   return {'replayed'}
 end
-local pool = ns..'tickets:'..org..':'..snapshot.principal.userId..':'..ARGV[3]
-local available = redis.call('ZRANGEBYSCORE', pool, ARGV[5], '+inf', 'LIMIT', 0, 8)
-for _, id in ipairs(available) do
-  local ticket = ns..'ticket:'..id
-  local expiry = tonumber(redis.call('HGET', ticket, 'until') or 0)
-  redis.call('ZREM', pool, id)
-  if expiry > now and redis.call('HSETNX', ticket, 'request', request) == 1 then
-    redis.call('SET', request, id)
-    redis.call('HSET', ticket, 'caller', snapshot.principal.userId, 'quote', ARGV[5], 'claimedAt', now)
-    local refresh = redis.call('SET',ns..'refresh-active:'..ARGV[1]..':'..ARGV[3],1,'NX','PX',2000)
-    return {'admitted', id, refresh and 'refresh' or 'current'}
-  end
-end
+local pool=org..':'..user..':'..service
+local ceiling=tonumber(redis.call('GET',ns..'funded:'..pool) or -1)
+if tonumber(ARGV[5]) <= ceiling then return {'admitted',org,user,principal.kind} end
+local short=tonumber(redis.call('GET',ns..'short:'..pool) or -1)
 if short >= 0 and tonumber(ARGV[5]) >= short then return {'funding'} end
-local refill = ns..'refill:'..org..':'..snapshot.principal.userId..':'..ARGV[3]
-return {redis.call('SET', refill, 1, 'NX', 'PX', 2000) and 'refill' or 'empty'}
+return {'refill'}
+`
+
+const refreshRequest = `
+${admissionMiss}
+local t=redis.call('TIME')
+local now=t[1]*1000+math.floor(t[2]/1000)
+if ARGV[4]=='miss' then return onMiss(KEYS[1],ARGV[1],ARGV[2],now)[1] end
+return redis.call('SET',KEYS[1]..'refresh-active:'..ARGV[1]..':'..ARGV[3],1,'NX','PX',2000) and 'warm' or 'current'
+`
+
+const record = `
+local ns=KEYS[1]
+local digest,source,service,requestId,org,user,kind,attempt=unpack(ARGV,1,8)
+local quote=tonumber(ARGV[9])
+local outcome=cjson.decode(ARGV[10])
+local size=outcome.kind=='known' and outcome.actual or 0
+local stamp=redis.call('TIME')
+local now=stamp[1]*1000+math.floor(stamp[2]/1000)
+local minute=math.floor(now/60000)
+local once=ns..'attempt:'..attempt
+local saved=redis.call('GET',once)
+if saved then return saved end
+if redis.call('EXISTS',ns..'ledger') == 0 then return 'offline' end
+local function count(key)
+  if redis.call('INCR',key)==1 then redis.call('PEXPIRE',key,60000) end
+end
+if service=='chat' then count(ns..'chat-ingress:'..source..':'..minute) end
+if kind=='deviceKey' then count(ns..'device-rate:'..digest..':'..minute) end
+count(ns..'rate:'..org..':'..(service=='chat' and 'chat' or 'speech')..':'..minute)
+local request=ns..'request:'..org..':'..service..':'..requestId
+local result='absorbed'
+local excess=size
+if not redis.call('GET',request) then
+  local pool=ns..'tickets:'..org..':'..user..':'..service
+  for _,id in ipairs(redis.call('ZRANGEBYSCORE',pool,quote,'+inf','LIMIT',0,16)) do
+    local ticket=ns..'ticket:'..id
+    local expiry=tonumber(redis.call('HGET',ticket,'until') or 0)
+    redis.call('ZREM',pool,id)
+    if expiry>now and redis.call('HSETNX',ticket,'request',request)==1 then
+      local bill=math.min(size,quote)
+      local receipt=outcome.kind=='known' and cjson.encode({kind='known',actual=bill}) or '{"kind":"release"}'
+      redis.call('HSET',ticket,'caller',user,'quote',quote,'claimedAt',now,'settlement',receipt)
+      redis.call('SET',request,id)
+      excess=size-bill
+      result=id
+      break
+    end
+  end
+  if result=='absorbed' then redis.call('SET',request,size>0 and 'historical-repeat' or 'historical') end
+end
+if excess>0 or outcome.kind=='unknown' then
+  local month=ns..'platform-usage:'..service..':'..math.floor(now/86400000)
+  redis.call('HINCRBY',month,outcome.kind=='unknown' and 'unknown_calls' or 'absorbed_micros',outcome.kind=='unknown' and 1 or excess)
+end
+redis.call('SET',once,result,'PX',86400000)
+return result
+`
+
+const available = `
+local ns=KEYS[1]
+local pool=ns..'tickets:'..ARGV[1]..':'..ARGV[2]
+local stamp=redis.call('TIME')
+local now=stamp[1]*1000+math.floor(stamp[2]/1000)
+local count=0
+for _,id in ipairs(redis.call('ZRANGEBYSCORE',pool,ARGV[3],'+inf','LIMIT',0,64)) do
+  if tonumber(redis.call('HGET',ns..'ticket:'..id,'until') or 0)>now then count=count+1 else redis.call('ZREM',pool,id) end
+end
+return count
+`
+
+const publishCeiling = `
+local key=KEYS[1]..'funded:'..ARGV[1]..':'..ARGV[2]
+local prior=tonumber(redis.call('GET',key) or -1)
+if tonumber(ARGV[3]) >= prior then redis.call('SET',key,ARGV[3],'PX',30000) end
+return 1
 `
 
 const publishCredential = `
@@ -131,12 +187,6 @@ if tonumber(ARGV[4]) <= at[1]*1000 + math.floor(at[2]/1000) then return 0 end
 redis.call('HSET', ticket, 'until', ARGV[4], 'pool', ARGV[1], 'service', ARGV[2])
 redis.call('ZADD', KEYS[1]..'tickets:'..ARGV[1]..':'..ARGV[2], ARGV[5], ARGV[3])
 return 1
-`
-
-const finish = `
-local ticket = KEYS[1]..'ticket:'..ARGV[1]
-if not redis.call('HGET', ticket, 'request') then return 0 end
-return redis.call('HSETNX', ticket, 'settlement', ARGV[2])
 `
 
 const retire = `
@@ -197,20 +247,24 @@ export const admissionCommands = {
     cacheCommand(cache, ["EVAL", activate, 1, cache.namespace, epoch], Schema.Int),
   entry: (cache: AdmissionCache, digest: string) => cacheCommand(cache,
     ["SET", cache.namespace+"entry:"+digest, 1, "NX", "PX", 5000], Schema.NullOr(Schema.String)),
-  claim: (cache: AdmissionCache, digest: string, source: string, service: string, request: string, quote: number, priceVersion: string, account: string) =>
-    cacheCommand(cache, ["EVAL", claim, 1, cache.namespace, digest, source, service, request, quote, priceVersion, account], Schema.Array(Schema.String)),
+  inspect: (cache: AdmissionCache, digest: string, source: string, service: string, request: string, quote: number, priceVersion: string, account: string) =>
+    cacheCommand(cache, ["EVAL_RO", inspect, 1, cache.namespace, digest, source, service, request, quote, priceVersion, account], Schema.Array(Schema.String)),
+  refresh: (cache: AdmissionCache, digest: string, source: string, service: string, mode: string) =>
+    cacheCommand(cache, ["EVAL", refreshRequest, 1, cache.namespace, digest, source, service, mode], Schema.String),
+  record: (cache: AdmissionCache, digest: string, source: string, service: string, request: string, org: string, user: string, kind: string, attempt: string, quote: number, end: string) =>
+    cacheCommand(cache, ["EVAL", record, 1, cache.namespace, digest, source, service, request, org, user, kind, attempt, quote,end], Schema.String),
+  ceiling: (cache: AdmissionCache, pool: string, service: string, quote: number) =>
+    cacheCommand(cache, ["EVAL", publishCeiling, 1, cache.namespace, pool,service,quote], Schema.Int),
   credential: (cache: AdmissionCache, digest: string, snapshot: { readonly checkedAt: number; readonly validUntil: number; readonly principal: unknown; readonly chatRpm: number; readonly standardRpm: number; readonly priceVersion: string }) =>
     cacheCommand(cache, ["EVAL", publishCredential, 1, cache.namespace, digest, snapshot.checkedAt, JSON.stringify(snapshot), snapshot.validUntil], Schema.Int),
   day: (cache: AdmissionCache, user: string, day: number, used: number) =>
     cacheCommand(cache, ["EVAL", seedDay, 1, cache.namespace, user, day, used, (day+1)*86_400_000], Schema.Int),
   available: (cache: AdmissionCache, pool: string, service: string, quote: number) =>
-    cacheCommand(cache, ["ZCOUNT", cache.namespace+"tickets:"+pool+":"+service, quote, "+inf"], Schema.Int),
+    cacheCommand(cache, ["EVAL", available, 1, cache.namespace, pool, service, quote], Schema.Int),
   short: (cache: AdmissionCache, pool: string, service: string, quote: number) =>
     cacheCommand(cache, ["EVAL", noteShort, 1, cache.namespace, pool, service, quote], Schema.Int),
   ticket: (cache: AdmissionCache, org: string, service: string, key: string, until: number, amount: number) =>
     cacheCommand(cache, ["EVAL", publishTicket, 1, cache.namespace, org, service, key, until, amount], Schema.Int),
-  finish: (cache: AdmissionCache, key: string, settlement: string) =>
-    cacheCommand(cache, ["EVAL", finish, 1, cache.namespace, key, settlement], Schema.Int),
   retire: (cache: AdmissionCache, key: string, timeout: number) =>
     cacheCommand(cache, ["EVAL", retire, 1, cache.namespace, key, timeout], Schema.Array(Schema.String))
 }

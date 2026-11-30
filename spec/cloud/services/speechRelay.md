@@ -440,14 +440,20 @@ pure def sometimesSocketClaimed(s: Session): bool = s.phase == Starting
 
 ### Window funding, daily use and the admitted window commit together
 
-The Worker checks the cache clock and account-wide UTC allowance, claims one
-prepaid ticket for each direction and advances the session window atomically.
-Missing funding leaves both directions unclaimed. The SQL server locks the
-organization and session rows and commits the equivalent accounting in one
-transaction, including the first window of the day. An unsettled, current window can be retried while the
-session is active and before its deadline without reserving or counting it
-again. An expired or settled window cannot be reopened. A failed admission
-rolls back its own funding; it never releases another attempt's holds.
+The Worker prepares both prepaid directions when it mints the lease. The one-use
+socket upgrade claims the prepared pair and reserves the account’s UTC window
+allowance atomically. A rejected first hello releases that reservation. Once the
+socket has upgraded, one read-only cache operation verifies the hello token,
+current account, deadline and prepared grant. Opening the providers, forwarding
+PCM and handling utterances all use the admitted window in memory. Renewal and
+revocation run separately from audio forwarding, and completed windows settle in
+the background. Missing funding leaves both directions unclaimed. The SQL server
+locks the organization and session rows and commits the equivalent accounting in
+one transaction, including the first window of the day. An unsettled, current
+window can be retried while the session is active and before its deadline without
+reserving or counting it again. An expired or settled window cannot be reopened. A
+failed admission rolls back its own funding; it never releases another attempt's
+holds.
 
 The first window ends at the session's deadline. A later window ends one
 window after the moment it is admitted, never past the credential, so a

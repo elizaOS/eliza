@@ -1,4 +1,4 @@
-// spec/cloud/index.md, "Story: Use inference on my subscription or funded pilot account"; spec/cloud/index.md, "A request needs an active account and sufficient funding for its quote"; spec/cloud/index.md, "A streamed answer sends complete OpenAI frames and settles the same hold"; spec/cloud/shared/metering.md, "A call reaches its provider only after its hold is durably marked dispatched"; spec/cloud/services/inference.md, "A provider's refusal of the request passes on its listed code and parameter and nothing else"
+// spec/cloud/index.md, "Story: Use inference on my subscription or funded pilot account"; spec/cloud/index.md, "A request needs an active account and sufficient funding for its quote"; spec/cloud/index.md, "A streamed answer sends complete OpenAI frames and settles the same hold"; spec/cloud/shared/metering.md, "Transactional admission marks the hold dispatched before calling its provider"; spec/cloud/services/inference.md, "A provider's refusal of the request passes on its listed code and parameter and nothing else"
 import { endOfFailure, hangUpCounts, wireOutputCap } from "../../gen/cloud__services__inference.effect.vibe"
 import { statusOf } from "../../gen/cloud__shared__types.effect.vibe"
 import { refused } from "../http/refusal.vibe"
@@ -63,7 +63,7 @@ effect function chat(context: RouteContext): HttpServerResponse.HttpServerRespon
       const bodyStream = meteredChatStream({
         upstream, publicModelId: model.id, quoted: priced.counts, holdKey: ticket.key,
         price: (counts) => callCostFor(model, counts),
-        finishHold: ticket.settle,
+        finishHold: ticket.settle, measuredOnly: context.paid !== undefined,
         includeUsage: body.stream_options?.include_usage === true
       })
       return HttpServerResponse.stream(bodyStream, { contentType: "text/event-stream", headers })
@@ -76,6 +76,7 @@ effect function chat(context: RouteContext): HttpServerResponse.HttpServerRespon
     return json({ ...answer.json, model: model.id }, { headers })
   }
   return try Effect.onInterrupt(work, () => effect {
+    if (context.paid !== undefined) return try settleAfterClose(ticket, { kind: "unknown" })
     const actual = try callCostFor(model, hangUpCounts(priced.counts, 0, 0))
     try settleAfterClose(ticket, { kind: "known", actual })
   })

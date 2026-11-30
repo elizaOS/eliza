@@ -18,6 +18,7 @@ export interface FakeAnswer {
   readonly headers?: Readonly<Record<string, string>>;
   readonly chunks?: ReadonlyArray<string | Uint8Array>;
   readonly hangAfter?: number;
+  readonly afterChunk?: (index: number) => Promise<void>;
   readonly onClose?: (finished: boolean) => void;
 }
 
@@ -52,8 +53,9 @@ async function sendChunks(response: ServerResponse, answer: FakeAnswer, chunks: 
   }));
   response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", ...answer.headers });
   response.flushHeaders();
-  for (const chunk of chunks.slice(0, answer.hangAfter ?? chunks.length)) {
+  for (const [index, chunk] of chunks.slice(0, answer.hangAfter ?? chunks.length).entries()) {
     await new Promise<void>((resolve) => response.write(chunk, () => resolve()));
+    await answer.afterChunk?.(index);
   }
   if (answer.hangAfter === undefined) response.end();
   await closed;

@@ -118,7 +118,7 @@ effect function funding(db: Client, organization: string, now: number) {
   return decisionFundingOf(subscribedRpm, toInt(added[0]?.total ?? 0))
 }
 
-effect function admit(db: Client, account: string) {
+effect function admit(db: Client, account: string, count: boolean) {
   const { rows: found } = try authQuery<{ organization_id: string }>(db, "SELECT organization_id FROM accounts WHERE key = $1 AND status = 'active'", [account])
   const organization = found[0]?.organization_id
   if (!organization) return undefined
@@ -143,7 +143,7 @@ effect function admit(db: Client, account: string) {
       if (!decisionCounterFits(counts.account, decisionAccountLimit, now)) throw new RateLimited()
       throw new DecisionLimited({ scope: decided.tag === "SubscribedDecisionFunding" ? "subscription-minute" : "organization-day" })
     }
-    for (const key of ["account", "organization", "continuation"] as const) {
+    if (count) for (const key of ["account", "organization", "continuation"] as const) {
       const counted = dispatch.counts[key]
       if (counted.hits !== counts[key].hits || counted.expiresAt !== counts[key].expiresAt) try writeCounter(tx, rowsOf[key], counted)
     }
@@ -151,7 +151,23 @@ effect function admit(db: Client, account: string) {
   })
 }
 
-export async function clefRequest(request: Request, env: ClefEnv, db: Client, account: string): Promise<Response> {
+export const ClefAdmission = Schema.Literals(["inactive", "account-limit", "day-limit", "minute-limit", "organization-day", "subscription-minute"])
+export type ClefAdmission = typeof ClefAdmission.Type
+
+export effect function clefQuota(db: Client, account: string, count: boolean) {
+  const scope = admit(db, account, count) catch effect (failure) => {
+    if (failure instanceof RateLimited) return "account-limit" as const
+    if (failure instanceof DecisionLimited) return failure.scope === "subscription-minute" ? "minute-limit" as const : "day-limit" as const
+    throw failure
+  }
+  return scope ?? "inactive"
+}
+
+export function clefRequest(request: Request, env: ClefEnv, db: Client, account: string): Promise<Response> {
+  return serveClef(request, env, account, () => Effect.runPromise(Effect.provide(clefQuota(db, account, true), SecureRandom.layerWebCrypto)))
+}
+
+export async function serveClef(request: Request, env: ClefEnv, account: string, authorize: () => Promise<ClefAdmission>): Promise<Response> {
   const expected = request.headers.get("x-eliza-account")
   if (!decisionAccountMatches(account, expected === null ? { tag: "AnyCurrentDecisionAccount" } : { tag: "ExpectedDecisionAccount", id: expected })) return WorkerResponse.json({ error: "account_mismatch" }, { status: 403 })
   if (request.method !== "POST") return WorkerResponse.json({ error: "method_not_allowed" }, { status: 405, headers: { allow: "POST" } })
@@ -167,15 +183,13 @@ export async function clefRequest(request: Request, env: ClefEnv, db: Client, ac
   if (Option.isNone(decoded)) return WorkerResponse.json({ error: "invalid_decision" }, { status: 400 })
   const binding = env.AI
   if (!binding) return unavailable("disabled")
-  let scope: Scope | undefined
-  try {
-    scope = await Effect.runPromise(Effect.provide(admit(db, account), SecureRandom.layerWebCrypto))
-  } catch (error) {
-    if (error instanceof DecisionLimited) return WorkerResponse.json({ error: "rate_limited" }, { status: 429, headers: { [scopeHeader]: error.scope } })
-    if (error instanceof RateLimited) return WorkerResponse.json({ error: "rate_limited" }, { status: 429 })
-    return unavailable("provider_error")
-  }
-  if (scope === undefined) return WorkerResponse.json({ error: "authentication_required" }, { status: 401 })
+  let scope: ClefAdmission
+  try { scope = await authorize() } catch { return unavailable("provider_error") }
+  if (scope === "account-limit") return WorkerResponse.json({ error: "rate_limited" }, { status: 429 })
+  if (scope === "day-limit" || scope === "minute-limit") return WorkerResponse.json({ error: "rate_limited" }, {
+    status: 429, headers: { [scopeHeader]: scope === "day-limit" ? "organization-day" : "subscription-minute" }
+  })
+  if (scope === "inactive") return WorkerResponse.json({ error: "authentication_required" }, { status: 401 })
   try {
     const answer = await Effect.runPromise(Effect.timeout(Effect.tryPromise(() =>
       binding.run(modelId, { model, ...question(decoded.value) })), providerDeadlineMs), { signal: request.signal })

@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 
 const execute = promisify(execFile);
 
-export async function serveAdmissionCache() {
+export async function serveAdmissionCache(before?: (command: readonly (string | number)[]) => void | Promise<void>) {
   const dir = await mkdtemp(path.join(tmpdir(), "eliza-paid-"));
   const socket = path.join(dir, "redis.sock");
   const key = path.join(dir, "key.pem");
@@ -48,6 +48,7 @@ export async function serveAdmissionCache() {
         for await (const chunk of request) chunks.push(Buffer.from(chunk));
         const args: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         if (!Array.isArray(args) || !args.every((arg): arg is string | number => typeof arg === "string" || typeof arg === "number")) throw new Error("invalid command");
+        await before?.(args);
         const result = await command(...args);
         response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ result }));
       } catch {
