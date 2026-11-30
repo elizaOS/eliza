@@ -31,11 +31,17 @@ function occupied(event: CalendarEvent, timeZone: string): TimeWindow | undefine
   const end = Date.parse(event.endAt)
   if (!Number.isFinite(start) || !Number.isFinite(end)) return undefined
   if (!event.isAllDay) return { begin: start, finish: end }
-  const first = civilDate(event.startAt)
-  const last = civilDate(event.endAt)
+  const sourceZone = event.timezone
+  const localStart = sourceZone === null ? undefined : getZonedDateParts(new Date(start), sourceZone)
+  const localEnd = sourceZone === null ? undefined : getZonedDateParts(new Date(end), sourceZone)
+  const localMidnights = sourceZone !== null && localStart !== undefined && localEnd !== undefined
+    && start === startOfCivilDay(localStart, sourceZone) && end === startOfCivilDay(localEnd, sourceZone)
+  const first = localMidnights ? localStart : civilDate(event.startAt)
+  const last = localMidnights ? localEnd : civilDate(event.endAt)
   if (first === undefined || last === undefined) return undefined
   const begin = startOfCivilDay(first, timeZone)
-  const exclusiveEnd = end > start && (end - start) % dayMs === 0 ? last : addDaysToLocalDate(last, 1)
+  const exclusiveEnd = end <= start ? addDaysToLocalDate(first, 1)
+    : localMidnights || end % dayMs === 0 ? last : addDaysToLocalDate(last, 1)
   const finish = startOfCivilDay(exclusiveEnd, timeZone)
   return begin === undefined || finish === undefined ? undefined : { begin, finish }
 }
