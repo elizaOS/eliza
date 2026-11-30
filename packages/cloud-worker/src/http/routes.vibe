@@ -107,8 +107,12 @@ export function sessionReply(context: RouteContext, reply: { readonly accessToke
   return json(reply)
 }
 
+export function baseType(contentType: string): string {
+  return (contentType.split(";")[0] ?? "").trim().toLowerCase()
+}
+
 export effect function jsonBody<A>(context: RouteContext, schema: Schema.Codec<A>): A!Refused {
-  if (!(context.request.headers["content-type"] ?? "").startsWith("application/json")) throw refused("InvalidRequest")
+  if (baseType(context.request.headers["content-type"] ?? "") !== "application/json") throw refused("InvalidRequest")
   const raw = context.request.json catch effect () => { throw refused("InvalidRequest") }
   return Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" })(raw) catch effect () => { throw refused("InvalidRequest") }
 }

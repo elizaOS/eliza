@@ -276,3 +276,40 @@ it.effect('Send only the inspected device target and hold an uncertain write (sp
   assert.equal(try device.observeRead({ ...read, eventIds: ["row-1"] }), true)
   assert.deepStrictEqual(try device.edit(inline, fail(new DeviceBridgeFault({ invoked: true }))), { status: "sent", reply: "fault", applied: false, uncertain: true })
 })
+
+it.effect(`Validate this_and_following start times, preserve duration on start-only moves, and prune removed attendee responses (spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/actions.md, "A change that moves only the start keeps the event's length")`, effect () => {
+  const mint = minter()
+  const hour = 3_600_000
+  const friday = occurrenceId("standup", begin + 4 * day)
+  const weekendFollowing = try Effect.flip(saveScopedEdit([{ ...standup, repeat: "weekdays" }], { id: friday, revision: "r1" }, "this_and_following",
+    { begin: begin + 5 * day, end: begin + 5 * day + 1_800_000 }, mint, "standup-weekend"))
+  const boundedSeries: CalendarRow = { ...standup, until: begin + 4 * day }
+  const pastUntil = try Effect.flip(saveScopedEdit([boundedSeries], { id: third, revision: "r1" }, "this_and_following",
+    { begin: begin + 4 * day, end: begin + 4 * day + 1_800_000 }, mint, "standup-past"))
+  const movedFollowing = try saveScopedEdit([standup], { id: third, revision: "r1" }, "this_and_following", { begin: begin + 2 * day + hour }, mint, "standup-moved")
+  const movedSeries = try saveScopedEdit([standup], { id: second, revision: "r1" }, "series", { begin: begin + day + hour }, mint, "unused")
+  const expanded = expandDocumentCalendar(movedFollowing.rows, { start: "2026-03-04T00:00:00.000Z", end: "2026-03-05T00:00:00.000Z" })
+  const withGuests: CalendarRow = { ...standup, who: ["amy", "bo"], responses: { amy: "yes", bo: "no" } }
+  const prunedFollowing = try saveScopedEdit([withGuests], { id: third, revision: "r1" }, "this_and_following", { who: ["amy"] }, mint, "standup-guests")
+  assert.deepStrictEqual([
+    weekendFollowing instanceof InvalidSeriesTime,
+    pastUntil instanceof InvalidSeriesTime,
+    findRow(movedFollowing.rows, movedFollowing.selected)?.begin,
+    findRow(movedFollowing.rows, movedFollowing.selected)?.end,
+    expanded?.rows.length,
+    findRow(movedSeries.rows, movedSeries.selected)?.begin,
+    findRow(movedSeries.rows, movedSeries.selected)?.end,
+    findRow(prunedFollowing.rows, "standup-guests")?.who,
+    findRow(prunedFollowing.rows, "standup-guests")?.responses,
+  ], [
+    true,
+    true,
+    begin + 2 * day + hour,
+    begin + 2 * day + hour + 1_800_000,
+    1,
+    begin + day + hour,
+    begin + day + hour + 1_800_000,
+    ["amy"],
+    { amy: "yes" },
+  ])
+})

@@ -3,7 +3,7 @@ import { Sink } from "effect"
 import { addFrame, providerRetryMs, replyOf, settlementOf, speechHoldKey, sttCheck, sttCost, sttMeasured, ttsCheck, ttsHeaders, ttsQuote, type Pick, type ProviderReply, type SpeechProfile, type SpeechSettlement, type TimedStream, type TtsRequest } from "../../gen/cloud__services__speech.effect.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
 import { signed } from "../http/request-auth.vibe"
-import { jsonBody, type CloudContext, type Route, type RouteContext } from "../http/routes.vibe"
+import { baseType, jsonBody, type CloudContext, type Route, type RouteContext } from "../http/routes.vibe"
 import { Deployment, type EnvironmentProfile, IdempotencyKey, SynthesisBody } from "@elizaos/cloud"
 import { synthesize, timedFrames, prepareTranscription, ProviderInvalidResponse, type SpeechFailure, type Synthesis, type Transcription } from "../providers/speech.vibe"
 import { requestDigest } from "../shared/dispatch-once.vibe"
@@ -242,10 +242,6 @@ effect function speak(context: RouteContext): HttpServerResponse.HttpServerRespo
   return HttpServerResponse.stream(timed ? Stream.catch(delivered, () => Stream.empty) : delivered, {
     status: 200, headers, contentType: timed ? "application/x-ndjson" : synthesis.format === "mp3" ? "audio/mpeg" : "audio/wav"
   })
-}
-
-function baseType(contentType: string): string {
-  return (contentType.split(";")[0] ?? "").trim().toLowerCase()
 }
 
 effect function readUpload(context: RouteContext, profile: SpeechProfile): Upload!Refused {

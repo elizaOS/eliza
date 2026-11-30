@@ -15,6 +15,11 @@ export schema OperationOutcome {
   readonly receipt: "confirmed" | "failed"
 }
 
+export schema OperationReservation {
+  readonly run: Schema.Unknown
+  readonly ownershipSeal: string
+}
+
 export interface JournalRows {
   readonly reservation: unknown
   readonly submission: unknown
@@ -95,8 +100,8 @@ module node {
     })))
   }
 
-  export function reserveWalletSigning(directory: string, record: WalletRun): Promise<boolean> {
-    return writeJournalRow(directory, record.intent.intentId, "reservation", record)
+  export function reserveWalletSigning(directory: string, run: WalletRun, ownershipSeal: string): Promise<boolean> {
+    return writeJournalRow(directory, run.intent.intentId, "reservation", { run, ownershipSeal })
   }
 
   export function claimDispatch(directory: string, record: WalletRun): Promise<boolean> {

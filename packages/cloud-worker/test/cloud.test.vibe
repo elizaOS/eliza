@@ -10,7 +10,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { addCredits, stepFunds } from "../src/billing/funds.vibe"
 import { drainProviderEvents, queuedState, webhookPath } from "../src/billing/provider-events.vibe"
 import { createStripeFake, fakeSecretKey } from "./support/fakes/stripe.ts"
-import { refusalBody } from "../src/http/refusal.vibe"
+import { Refused, refusalBody } from "../src/http/refusal.vibe"
 import { claimSpeechDay, issueFundingLease, markDispatched, reserve, settle } from "../src/shared/metering.vibe"
 import { migrate, observeIdentity, Store, StoreFailure, storeLayer, type StoreLocation, type Tx } from "../src/store/store.vibe"
 import { migrateDeployment } from "../src/operator/admin.vibe"
@@ -56,6 +56,8 @@ import { secrets } from "./support/profile.ts"
 import { leasedCaller, signedCaller } from "./support/caller.vibe"
 import { callCloud, callDeclaring, openCloud } from "./support/http.ts"
 import { speechFake, spokenTranscript } from "./support/fake-speech.ts"
+import { ProviderSockets } from "../src/providers/speech.vibe"
+import { Socket } from "effect/socket"
 import { holdFirstTtsClose } from "./support/held-provider-close.ts"
 import { oneSecondWav, recordingBytes, recordingForm } from "./support/recording.ts"
 import { openRelay, upgradeStatus, type Received, type RelaySocket } from "./support/relay-socket.ts"
@@ -63,7 +65,7 @@ import { realtimeSpeechPerDay, utcDayStart } from "../gen/cloud__billing__plans.
 import { googleMapsFake, tilePng } from "./support/maps-fake.ts"
 import { mapsSweeps } from "../src/services/maps.vibe"
 import { osmFake } from "./support/maps-osm-fake.ts"
-import { refused, type Refused } from "../src/http/refusal.vibe"
+import { refused } from "../src/http/refusal.vibe"
 import { matchRoute, type Route } from "../src/http/routes.vibe"
 import { ownsWorkerOnly } from "../src/worker/legacy.vibe"
 import { areas } from "../src/http/server.vibe"
@@ -245,14 +247,18 @@ describe("WP0 Foundation", () => {
     const offered = try send(offline, "consent")
     const nonce = try consentNonce(try tryPromise(() => offered.json()))
     const competing = try.all [send(offline, "session", nonce), send(offline, "session", nonce)]
-    try check(() => assert.deepStrictEqual([cold.kind, minted.status, duplicate.status, offered.status, competing.map((response) => response.status).sort()], ["denied", 200, 403, 200, [200, 403]]))
+    const explicit = try send(offline, "session", { consent: true })
+    const impossible = try send(offline, "session", { ...nonce, consent: false })
+    try check(() => assert.deepStrictEqual([
+      cold.kind, minted.status, duplicate.status, offered.status, competing.map((response) => response.status).sort(), explicit.status, impossible.status,
+    ], ["denied", 200, 403, 200, [200, 403], 200, 400]))
     const relay = cachedRelaySession(runtime)
     try cloud.inside(relay.openSocket(oldTicket.sessionId))
     const same = try cloud.inside(relay.tokenMatches(oldTicket.sessionId, oldTicket.token))
     const other = try cloud.inside(relay.tokenMatches(oldTicket.sessionId, "wrong"))
     const replay = try cloud.inside(Effect.flip(cachedRelaySession(runtime).openSocket(oldTicket.sessionId)))
-    const window = try cloud.inside(relay.admitWindow(oldTicket.sessionId, 1))
-    try cloud.inside(relay.dispatchWindow(oldTicket.sessionId, 1))
+    const window = try cloud.inside(relay.openFirstWindow(oldTicket.sessionId))
+    const repeatedDispatch = try cloud.inside(Effect.flip(relay.dispatchWindow(oldTicket.sessionId, 1)))
     const interrupted = try signedCaller(cloud, "speech-cache-unprepared")
     const now = try Clock.currentTimeMillis
     try cloud.inside(addCredits({ organizationId: interrupted.organizationId, amount: 1000, requestKey: "unprepared-funding" }))
@@ -281,9 +287,10 @@ describe("WP0 Foundation", () => {
     try cloud.inside(relay.settleWindow(oldTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 12, sttFinal: true, ttsFinal: true, dispatched: true, started: { stt: true, tts: true } }))
     try cloud.inside(migrateSpeechTickets(runtime.cache))
     const closed = try cloud.inside(Effect.flip(cachedRelaySession(runtime).openSocket(oldTicket.sessionId)))
-    try check(() => assert.deepStrictEqual([same, other, replay.refusal.code, window.kind, refusedWhileDraining.status, stopped.status, closed.refusal.code],
-      [true, false, "SessionClosed", "admitted", 503, 200, "SessionClosed"]))
-    try tryPromise(() => Promise.all([duplicate, refusedWhileDraining, stopped, ...competing].map((response) => response.arrayBuffer())))
+    const dispatched = repeatedDispatch instanceof Refused ? repeatedDispatch.refusal.code : repeatedDispatch._tag
+    try check(() => assert.deepStrictEqual([same, other, replay.refusal.code, window.kind, dispatched, refusedWhileDraining.status, stopped.status, closed.refusal.code],
+      [true, false, "SessionClosed", "admitted", "AlreadyDispatched", 503, 200, "SessionClosed"]))
+    try tryPromise(() => Promise.all([duplicate, explicit, impossible, refusedWhileDraining, stopped, ...competing].map((response) => response.arrayBuffer())))
     try promise(() => Promise.all(work))
     const before = try sql(cloud, "SELECT used_ms FROM speech_usage_days WHERE user_id = $1", [caller.userId])
     try cloud.inside(flushInferenceUsage(runtime.cache))
@@ -1731,10 +1738,10 @@ describe("WP6 Speech batch (spec/cloud/services/speech.md)", () => {
     ))
   }), 60_000)
 })
-effect function relayCloud(options?: Parameters<typeof speechFake>[0]) {
+effect function relayCloud(options?: Parameters<typeof speechFake>[0], providerSockets?: ProviderSockets.Shape) {
   try TestClock.setTime(Date.UTC(2026, 10, 19, 12))
   const speech = try sync(() => speechFake(options))
-  const cloud = try testCloud({ mount: (fakes) => speech.install(fakes) })
+  const cloud = try testCloud({ mount: (fakes) => speech.install(fakes), ...providerSockets === undefined ? {} : { providerSockets } })
   try TestClock.adjust(Duration.seconds(5))
   return { speech, cloud }
 }
@@ -1749,12 +1756,17 @@ effect function closedPhase(cloud: TestCloud, sessionId: string) {
 }
 
 describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
-  it.effect('A listening socket that closes before connected ends the relay as unavailable (spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => scoped(effect {
-    const { speech, cloud } = try relayCloud({ sendSttConnected: false })
+  it.effect('Close an unavailable speech relay and settle by whether each provider was attempted (spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"; spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts")', () => scoped(effect {
+    let refuseBeforeOpen = false
+    const defaultSockets = ProviderSockets.defaultValue()
+    const { speech, cloud } = try relayCloud({ sendSttConnected: false }, {
+      open: (url, headers, beforeStart) => refuseBeforeOpen
+        ? Socket.fromWebSocket(fail(new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause: "provider did not start" }) })))
+        : defaultSockets.open(url, headers, beforeStart)
+    })
     const caller = try signedCaller(cloud, "startup-close")
     try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: "startup-close-funding" }))
-    const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string; readonly expiresAt: string }
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
     try sync(() => socket.send({ t: "hello", token: session.token, errorReasons: true, extend: true }))
@@ -1768,6 +1780,26 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
       { kind: "text", frame: { t: "error", code: "unavailable" } },
       { kind: "close", code: 1008 },
     ]))
+    const firstPhase = try closedPhase(cloud, session.sessionId)
+    const before = speech.connections.length
+    try sync(() => { refuseBeforeOpen = true })
+    const secondMint = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
+    const second = secondMint.body as { readonly sessionId: string; readonly token: string }
+    const blocked = try acquireRelease(promise(() => openRelay(cloud.url, second.sessionId)), (relay) => sync(() => relay.close()))
+    try sync(() => blocked.send({ t: "hello", token: second.token, errorReasons: true, extend: true }))
+    const refusedStream = try TestClock.withLive(timeout(promise(() => blocked.until((received) => received.kind === "close")), "5 seconds"))
+    const secondPhase = try closedPhase(cloud, second.sessionId)
+    const records = (sessionId: string) => sql(cloud, `SELECT u.outcome, u.charged::int AS charged, u.quote::int AS quote
+      FROM speech_windows w JOIN usage_records u ON u.hold_key IN (w.transcribe_hold, w.synthesize_hold)
+      WHERE w.session_id = $1 ORDER BY u.quote`, [sessionId])
+    const attempted = try records(session.sessionId)
+    const unsent = try records(second.sessionId)
+    try check(() => assert.deepStrictEqual([
+      firstPhase, secondMint.status, secondPhase, before, speech.connections.length, refusedStream, attempted, unsent,
+    ], ["closed", 200, "closed", 2, 2, ending,
+      [{ outcome: "unknown", charged: 6000, quote: 6000 }, { outcome: "unknown", charged: 122880, quote: 122880 }],
+      [{ outcome: "known", charged: 0, quote: 6000 }, { outcome: "known", charged: 0, quote: 122880 }],
+    ]))
   }), 60_000)
 
   it.effect("Consent, mint and open one socket, hear connected before turns, speak, renew while each ended window settles at its use, and end on refused funding; a spent allowance refuses the mint (spec/cloud/services/speechRelay.md, \"Story: Start speech only from a consent I gave\"; spec/cloud/services/speechRelay.md, \"Story: Speak the relay protocol on one socket\"; spec/cloud/services/speechRelay.md, \"Story: Keep a live session funded and close it with receipts\"; spec/cloud/services/speechRelay.md, \"Each admitted window settles once, and a retiring session closes only after all its receipts\"; spec/cloud/services/speechSession.md, \"A window is admitted only when the day has room for it and both its holds are funded\")", () => scoped(effect {
@@ -1775,8 +1807,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const caller = try signedCaller(cloud, "talker")
     const reservedPerWindow = reservedFor(60 * 100) + reservedFor(4096 * 30)
     try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * reservedPerWindow + 1_000, requestKey: "talk-funding" }))
-    const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string; readonly expiresAt: string; readonly wsUrl: string }
     const mintedAt = Date.parse(session.expiresAt) - 60_000
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
@@ -1809,7 +1840,20 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     try promise(() => socket.until((received) => received.kind === "text" && received.frame.t === "complete"))
     try TestClock.adjust(Duration.seconds(40))
     const extendedAgain = try promise(() => socket.next())
-    for (const step of [10, 40, 10]) {
+    try sql(cloud, "CREATE SEQUENCE blocked_window_settlement", [])
+    try sql(cloud, "ALTER TABLE usage_records ADD CONSTRAINT block_window_settlement CHECK (nextval('blocked_window_settlement') < 1) NOT VALID", [])
+    try TestClock.adjust(Duration.seconds(10))
+    const earlierSettlementFailed = effect {
+      for (;;) {
+        const [attempt] = try sql(cloud, "SELECT is_called FROM blocked_window_settlement", [])
+        if (attempt?.is_called === true) return
+        try sleep(Duration.millis(20))
+      }
+    }
+    try TestClock.withLive(timeout(earlierSettlementFailed, "5 seconds"))
+    try sql(cloud, "ALTER TABLE usage_records DROP CONSTRAINT block_window_settlement", [])
+    try sql(cloud, "DROP SEQUENCE blocked_window_settlement", [])
+    for (const step of [40, 10]) {
       try TestClock.withLive(sleep(Duration.millis(200)))
       try TestClock.adjust(Duration.seconds(step))
     }
@@ -1825,14 +1869,13 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const now = try Clock.currentTimeMillis
     const today = try Effect.try(() => utcDayStart(now))
     try sql(cloud, "INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1, $2, $3, $4)", [spender.userId, today, realtimeSpeechPerDay, now])
-    const spentConsent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: spender.headers })
-    const spent = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (spentConsent.body as { readonly consentNonce: string }).consentNonce }, headers: spender.headers })
+    const spent = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: spender.headers })
 
     const shown = (seen: ReadonlyArray<Received>) => seen.map((received) => received.kind === "text" ? received.frame : received.kind === "binary" ? { audio: received.bytes.length, head: Array.from(received.bytes.subarray(0, 9)) } : { close: received.code })
     try check(() => assert.deepStrictEqual(
       {
         minted: [minted.status, minted.headers["x-eliza-speech-extend"], session.wsUrl.endsWith(`/api/v1/voice/speech/ws?sessionId=${session.sessionId}`), /^[A-Za-z0-9_-]{43}$/.test(session.token)],
-        phases: [consent.headers["server-timing"], minted.headers["server-timing"]].map((value) => (value ?? "").split(", ").map((entry) => entry.replace(/;dur=\d+$/, ""))),
+        phases: [minted.headers["server-timing"]].map((value) => (value ?? "").split(", ").map((entry) => entry.replace(/;dur=\d+$/, ""))),
         second: [second.status, (second.body as { readonly error?: string }).error],
         opened: shown(opened),
         heard: shown(heard),
@@ -1847,7 +1890,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
       },
       {
         minted: [200, "1", true, true],
-        phases: [["speech_identity_rate", "speech_consent_write"], ["speech_identity_rate", "speech_consent_consume"]],
+        phases: [["speech_identity_rate", "speech_consent_mint"]],
         second: [410, "session_closed"],
         opened: [
           { t: "ready", version: 1, sampleRate: 16_000, channels: 1, expiresAt: session.expiresAt },
@@ -1883,8 +1926,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const { cloud } = try relayCloud()
     const caller = try signedCaller(cloud, "stopper")
     try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 4 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: "stop-funding" }))
-    const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string }
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
     try sync(() => socket.send({ t: "hello", token: session.token, errorReasons: true, extend: true }))
@@ -1905,8 +1947,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const { speech, cloud } = try relayCloud()
     const caller = try signedCaller(cloud, "closed-first-write")
     try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: "closed-first-write-funding" }))
-    const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string }
     const gate = try acquireRelease(sync(() => holdFirstTtsClose(cloud.fakes.url)), (held) => sync(held.restore))
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
@@ -1963,8 +2004,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const talk = effect (who: string) => {
       const caller = try signedCaller(cloud, who)
       try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: `${who}-funding` }))
-      const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-      const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+      const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
       const session = minted.body as { readonly sessionId: string; readonly token: string; readonly expiresAt: string }
       const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
       try sync(() => socket.send({ t: "hello", token: session.token, errorReasons: true, extend: true }))
@@ -2087,8 +2127,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
       amount: reservedFor(60 * 100) + reservedFor(4096 * 30),
       requestKey: "interrupted-listener-funding"
     }))
-    const consent = try cloud.call("/api/v1/voice/speech/consent", { json: {}, headers: caller.headers })
-    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consentNonce: (consent.body as { readonly consentNonce: string }).consentNonce }, headers: caller.headers })
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string }
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
     try sync(() => {
@@ -2539,6 +2578,63 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
         quotes: [32_000, 32_000, 32_000]
       }
     ))
+  }), 60_000)
+
+  it.live('Reject invalid Google tile sessions at zero cost and forward a fresh session exactly (spec/cloud/services/maps.md, "Every tile a process serves shares one provider tile session, started beside the hold and renewed only near its expiry or when it is refused")', () => scoped(effect {
+    const now = Math.floor((try Clock.currentTimeMillis) / 1000)
+    const expires = now + 7200
+    const token = " opaque +/=_tile "
+    const badSessions = [
+      { session: token, expiry: "not-a-number" },
+      { session: token, expiry: String(now - 5) },
+      { session: token, expiry: String(Number.MAX_SAFE_INTEGER) },
+      { session: "   ", expiry: expires },
+    ]
+    let session: { session: string; expiry: number | string; imageFormat?: string } = badSessions[0]
+    let tileHeader: string | undefined = "Image/WebP; charset=binary"
+    let sessions = 0
+    const forwarded: Array<string | null> = []
+    const cloud = try testCloud({ mount: (fakes) => fakes.mount("/maps/", (request) => {
+      if (request.path === "/tile.googleapis.com/v1/createSession") {
+        sessions += 1
+        return { status: 200, body: session }
+      }
+      if (request.path === "/tile.googleapis.com/v1/2dtiles/1/1/0") {
+        const sent = request.query.get("session")
+        forwarded.push(sent)
+        if (sent !== token) return { status: 401 }
+        return {
+          status: 200,
+          ...(tileHeader === undefined ? {} : { headers: { "content-type": tileHeader } }),
+          body: "tile-bytes",
+        }
+      }
+      return undefined
+    }) })
+    const caller = try signedCaller(cloud, "tile-session")
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 100_000, requestKey: "tile-session-funds" }))
+    const tile = (key: string) => cloud.call("/api/v1/maps/tiles/1/1/0", { headers: { ...caller.headers, "idempotency-key": key } })
+    const refusals: Array<readonly [number, unknown]> = []
+    for (const [index, bad] of badSessions.entries()) {
+      session = bad
+      const reply = try tile(`bad-session-${index}`)
+      refusals.push([reply.status, reply.body])
+    }
+    const attemptedBeforeValid = forwarded.length
+    const refusedUsage = try sql(cloud, "SELECT count(*)::int AS settled, sum(u.charged)::int AS charged FROM maps_requests r JOIN usage_records u ON u.hold_key = r.hold_key WHERE r.operation = 'tile' AND r.status = 'refused' AND u.outcome = 'known' AND r.result IS NULL", [])
+
+    session = { session: token, expiry: expires, imageFormat: "JPEG" }
+    const mixedCase = try tile("mixed-case-tile-type")
+    const sessionsAfterFirst = sessions
+    tileHeader = undefined
+    const fallback = try tile("negotiated-tile-type")
+
+    try check(() => {
+      assert.deepStrictEqual(refusals.map(([status, body]) => [status, (body as { readonly error?: string }).error]), badSessions.map(() => [502, "provider_invalid_response"]))
+      assert.deepStrictEqual([attemptedBeforeValid, Number(refusedUsage[0]?.settled), Number(refusedUsage[0]?.charged)], [0, badSessions.length, 0])
+      assert.deepStrictEqual([mixedCase.status, mixedCase.headers["content-type"], mixedCase.headers["cache-control"], mixedCase.body], [200, "image/webp", "no-store", "tile-bytes"])
+      assert.deepStrictEqual([fallback.status, fallback.headers["content-type"], fallback.headers["cache-control"], fallback.body, sessions - sessionsAfterFirst, forwarded], [200, "image/jpeg", "no-store", "tile-bytes", 0, [token, token]])
+    })
   }), 60_000)
 })
 describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story: Connect my Google account with the access I chose\")", () => {

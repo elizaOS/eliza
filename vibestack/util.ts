@@ -210,13 +210,14 @@ export type Inputs = "tests" | "types";
 const PROSE = /^spec\/.*\.md$|^gen\/[^/]*\.qnt$|^(?:README|AGENTS|CLAUDE|CONTRIBUTING|SPEC)\.md$/;
 
 /** A package and the workspace packages it depends on, and theirs, each once: by its real directory and the name it is depended on by. */
-export function workspacePackages(root: string): { directory: string; name: string }[] {
+export function workspacePackages(root: string, observe?: (directory: string) => void): { directory: string; name: string }[] {
   const found = new Map<string, string>();
   const pending = [{ directory: root, name: "." }];
   for (const { directory, name } of pending) {
     const from = fs.realpathSync(directory);
     if (found.has(from)) continue;
     found.set(from, name);
+    observe?.(from);
     const pkg = manifest(from);
     for (const [dependency, version] of Object.entries({ ...pkg.peerDependencies, ...pkg.devDependencies, ...pkg.dependencies, ...pkg.optionalDependencies }).sort(([a], [b]) => a.localeCompare(b))) {
       const at = path.join(from, "node_modules", dependency);
