@@ -8,7 +8,7 @@ import { boundedText } from "./bounded-body.vibe"
 
 export type LlmProvider = (typeof InferenceSettings.Type)["providers"][number]
 export type ChatBody = Readonly<Record<string, unknown>>
-type ProviderBody = ChatBody & { readonly model: string; readonly max_completion_tokens?: number }
+type ProviderBody = ChatBody & { readonly model: string; readonly max_tokens?: number; readonly max_completion_tokens?: number }
 
 export error ProviderRefused { status: number; retryAfter?: Millis; fault?: ProviderFault }
 export error ProviderUnreachable
@@ -93,9 +93,14 @@ effect function workersAiResponse<E>(name: string, { model, max_completion_token
 
 effect function httpResponse<E>(provider: Exclude<LlmProvider, { kind: "workers-ai" }>, body: ProviderBody, beforeStart: void!E) {
   const key = try orDie((try Deployment).secret(provider.apiKeyEnv))
+  let input = body
+  if (body.max_tokens !== undefined && new URL(provider.baseUrl).origin === "https://api.openai.com") {
+    const { max_tokens, ...remaining } = body
+    input = { ...remaining, max_completion_tokens: body.max_completion_tokens ?? max_tokens }
+  }
   const request = HttpClientRequest.post(`${provider.baseUrl}/chat/completions`).pipe(
     HttpClientRequest.bearerToken(key),
-    HttpClientRequest.bodyText(JSON.stringify(body), "application/json")
+    HttpClientRequest.bodyText(JSON.stringify(input), "application/json")
   )
   try beforeStart
   return Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "manual" }) catch effect () => { throw new ProviderUnreachable() }

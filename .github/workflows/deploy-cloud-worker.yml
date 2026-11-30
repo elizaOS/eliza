@@ -243,6 +243,37 @@ jobs:
         run: |
           : "${ELIZA_CLOUD_V4_PROFILE:?Missing reviewed Eliza Cloud profile}"
           pnpm all '@elizaos/cloud-worker#build'
+      - name: Qualify the public chat models against their configured providers
+        if: env.DRY_RUN != 'true'
+        env:
+          ELIZA_CLOUD_V4_PROFILE: ${{ vars.ELIZA_CLOUD_V4_PROFILE }}
+          CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          const { providers, models } = JSON.parse(process.env.ELIZA_CLOUD_V4_PROFILE).environments[process.env.CLOUD_ENVIRONMENT].inference
+          const targets = [
+            ["https://api.cerebras.ai/v1", "CEREBRAS_API_KEY", "qwen-3.8-27b", { max_tokens: 512 }],
+            ["https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-5.4-mini", { max_completion_tokens: 128, reasoning_effort: "none" }],
+            ["https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "anthropic/claude-haiku-4.5", { max_tokens: 128 }]
+          ]
+          for (const [base, binding, upstream, limits] of targets) {
+            const configured = providers.find(p => p.baseUrl === base && p.apiKeyEnv === binding)
+            if (!configured || !models.some(m => m.provider === configured.id && m.upstreamModel === upstream)) continue
+            const key = process.env[binding]
+            if (!key) throw new Error(`Missing protected qualification binding for ${upstream}`)
+            const response = await fetch(base + "/chat/completions", {
+              method: "POST", redirect: "error", signal: AbortSignal.timeout(60000),
+              headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+              body: JSON.stringify({ model: upstream, messages: [{ role: "user", content: "Reply with the single word OK." }], ...limits })
+            })
+            if (!response.ok) throw new Error(`Provider qualification for ${upstream} returned ${response.status}`)
+            const result = await response.json()
+            if (!result.choices?.[0]?.message?.content?.trim() || !(result.usage?.prompt_tokens > 0) || !(result.usage?.completion_tokens > 0)) throw new Error(`Missing completion or usage from ${upstream}`)
+            console.log(`Qualified ${upstream} (${result.usage.prompt_tokens} input tokens, ${result.usage.completion_tokens} output tokens)`)
+          }
+          JS
       - name: Deploy Eliza Cloud Worker with Alchemy
         id: alchemy
         working-directory: packages/cloud-worker
