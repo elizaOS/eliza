@@ -4437,18 +4437,21 @@ it.live("Retain recent diagnostics and redact secrets in log listeners (spec/cor
   const log = createLogger({ level: "info", namespace: "j12" })
   const buildLabels = "Indexed xoxb-build-fixture123_notes and xapp-build-fixture123_notes"
   const hyphenEndedKeys = "keys AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz123- 1234567890:ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678-"
+  const quotedSecrets = 'passphrase: "correct horse battery staple" password=\'my secret words\' PASSWORD: "abc def" --password "my secret two" token: abc is the next word'
   log.info("first")
   log.warn({ apiKey: "sk-j12-in-process-0123456789" }, "second")
   log.warn("Could not use Bearer sample/token~endingToken==.")
   log.info(buildLabels)
   log.warn(hyphenEndedKeys)
+  log.warn(quotedSecrets)
   removeLogListener(listener)
   log.info("third")
-  const recent = recentLogs().split("\n").slice(-6).map((line) => line.replace(time, "<time>"))
-  try Effect.try(() => assert.deepStrictEqual({ heard, recent, text: redactSensitiveText(hyphenEndedKeys) }, {
-    heard: [[30, "#j12  first"], [40, "#j12  second (apiKey=[REDACTED])"], [40, "#j12  Could not use Bearer sample…en==."], [30, `#j12  ${buildLabels}`], [40, "#j12  keys AIzaSy…123- 123456…678-"]],
-    recent: ["<time> info #j12  first", "<time> warn #j12  second (apiKey=[REDACTED])", "<time> warn #j12  Could not use Bearer sample…en==.", `<time> info #j12  ${buildLabels}`, "<time> warn #j12  keys AIzaSy…123- 123456…678-", "<time> info #j12  third"],
+  const recent = recentLogs().split("\n").slice(-7).map((line) => line.replace(time, "<time>"))
+  try Effect.try(() => assert.deepStrictEqual({ heard, recent, text: redactSensitiveText(hyphenEndedKeys), quoted: redactSensitiveText(quotedSecrets) }, {
+    heard: [[30, "#j12  first"], [40, "#j12  second (apiKey=[REDACTED])"], [40, "#j12  Could not use Bearer sample…en==."], [30, `#j12  ${buildLabels}`], [40, "#j12  keys AIzaSy…123- 123456…678-"], [40, "#j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word"]],
+    recent: ["<time> info #j12  first", "<time> warn #j12  second (apiKey=[REDACTED])", "<time> warn #j12  Could not use Bearer sample…en==.", `<time> info #j12  ${buildLabels}`, "<time> warn #j12  keys AIzaSy…123- 123456…678-", "<time> warn #j12  passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word", "<time> info #j12  third"],
     text: "keys AIzaSy…123- 123456…678-",
+    quoted: "passphrase: \"correc…aple\" password='***' PASSWORD: \"***\" --password \"***\" token: *** is the next word",
   }))
 }, 30_000)
 
