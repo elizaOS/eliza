@@ -96,12 +96,15 @@ it.live("Use a prepaid completion once during a database outage and settle when 
   const pending: Promise<unknown>[] = []
   const lifetime = { waitUntil: (work:Promise<unknown>) => { pending.push(work) } }
   const drain = () => promise(async () => { while (pending.length > 0) await Promise.all(pending.splice(0)) })
-  for (const initial of [request(),voice("stt"),voice("tts")]) {
-    const cold = try promise(() => worker.fetch(initial, env, lifetime))
-    try promise(() => cold.text())
-    try check(() => assert.deepEqual([cold.status,cold.headers.get("x-eliza-admission")],[503,"warming"]))
-    try drain()
-  }
+  const prepare = (identity: typeof caller) => promise(() => worker.fetch(webRequest(api+"/api/v1/user", { headers: identity.headers }), env, lifetime))
+  const cold = try promise(() => worker.fetch(request(), env, lifetime))
+  try promise(() => cold.text())
+  try check(() => assert.deepEqual([cold.status,cold.headers.get("x-eliza-admission")],[503,"warming"]))
+  try drain()
+  const prepared = try prepare(caller)
+  try promise(() => prepared.text())
+  try check(() => assert.equal(prepared.status,200))
+  try drain()
   const unavailable = {...env, DATABASE_URL:pg.url}
   const crossed = try promise(() => worker.fetch(request("another-user"), unavailable, lifetime))
   try promise(() => crossed.text())
@@ -172,11 +175,11 @@ it.live("Use a prepaid completion once during a database outage and settle when 
     try promise(() => cache.command("SET",counter,10000,"PX",60000))
   }
   const calls = [() => request(complimentary.userId,key,false,complimentary), () => voice("stt",complimentary), () => voice("tts",complimentary)]
+  const preparedComplimentary = try prepare(complimentary)
+  try promise(() => preparedComplimentary.text())
+  try check(() => assert.equal(preparedComplimentary.status,200))
+  try drain()
   for (const call of calls) {
-    const cold = try promise(() => worker.fetch(call(),env,lifetime))
-    try promise(() => cold.text())
-    try check(() => assert.equal(cold.status,503))
-    try drain()
     const admitted = try promise(() => worker.fetch(call(),env,lifetime))
     try promise(() => admitted.arrayBuffer())
     try check(() => assert.equal(admitted.status,200))

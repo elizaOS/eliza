@@ -1,7 +1,9 @@
 // spec/cloud/shared/metering.md, "A cached credential can use a prepaid service ticket only before both expire"; spec/cloud/shared/metering.md, "Story: Never overdraw an account"
 import { dispatchedTimeout } from "../../gen/cloud__shared__metering.effect.vibe"
 import { planRpm } from "../billing/plans.vibe"
-import { readPolicy } from "../billing/policy.vibe"
+import { claimsAllowance } from "../../gen/cloud__billing__entitlements.effect.vibe"
+import { creditAvailable, readFunds } from "../billing/funds.vibe"
+import { readLatestPeriod, readPolicy } from "../billing/policy.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
 import { authenticateDigest, type InferenceCredential, type Signed } from "../http/request-auth.vibe"
 import { holdRows, markDispatchedIn, reserveIn, settleIn, type Settlement } from "../shared/metering.vibe"
@@ -63,7 +65,7 @@ export effect function warmTickets(cache: AdmissionCache, credential: InferenceC
   const digest = credential.digest
   const caller = authenticateDigest(credential) catch effect (failure) => {
     if (failure instanceof Refused && failure.refusal.code === "AuthenticationRequired") {
-      try admissionCommands.credential(cache, digest, { checkedAt: at, validUntil: at + 5000, principal: null, complimentaryCompute: false, standardRpm: 0, chatRpm: 0, priceVersion: "" })
+      try admissionCommands.credential(cache, digest, { checkedAt: at, validUntil: at + 5000, principal: null, complimentaryCompute: false, availableMicros: 0, standardRpm: 0, chatRpm: 0, priceVersion: "" })
     }
     throw failure
   }
@@ -71,7 +73,15 @@ export effect function warmTickets(cache: AdmissionCache, credential: InferenceC
   const published = try store.transaction(readPriceRows)
   const priceVersion = tokenDigest(JSON.stringify(prices))
   if (prices.some((price) => !published.some((row) => row.modelId === price.modelId && row.inputPer1K === price.inputPer1K && row.outputPer1K === price.outputPer1K && row.cachedInputPer1K === price.cachedInputPer1K))) throw refused("ModelUnavailable")
-  const policy = try store.transaction((tx) => readPolicy(tx, caller.organizationId, at, caller.userId))
+  const { policy, availableMicros, validUntil } = try store.transaction(effect (tx) => {
+    const policy = try readPolicy(tx, caller.organizationId, at, caller.userId)
+    if (policy.complimentaryCompute) return { policy, availableMicros: 0, validUntil: projectionEnd(caller, at) }
+    const period = try readLatestPeriod(tx, caller.organizationId, at)
+    const allowance = claimsAllowance(policy, period, at) ? period.available : 0
+    const credits = creditAvailable(try readFunds(tx, caller.organizationId, false))
+    const validUntil = Math.min(projectionEnd(caller, at), policy.ends.tag === "PlanEndsAt" ? policy.ends.endsAtMs : Infinity, allowance > 0 ? period.endsAt : Infinity)
+    return { policy, availableMicros: credits + allowance, validUntil }
+  })
   const sponsored = policy.complimentaryCompute
   const pool = `${caller.organizationId}:${caller.userId}`
   const poolService = sponsored ? `${service}:sponsored` : service
@@ -81,7 +91,7 @@ export effect function warmTickets(cache: AdmissionCache, credential: InferenceC
     try admissionCommands.day(cache, caller.userId, day, usage === undefined ? 0 : toInt(usage.used_ms))
   }
   try activateAdmission(cache)
-  try admissionCommands.credential(cache, digest, { principal: caller, priceVersion, complimentaryCompute: sponsored, checkedAt: at, validUntil: projectionEnd(caller, at),
+  try admissionCommands.credential(cache, digest, { principal: caller, complimentaryCompute: sponsored, priceVersion, checkedAt: at, validUntil, availableMicros,
     chatRpm: planRpm(policy.planKey, "CompletionsRequests"), standardRpm: planRpm(policy.planKey, "StandardRequests") })
   const quote = Math.max(1, requested)
   const available = try admissionCommands.available(cache, pool, poolService, quote)

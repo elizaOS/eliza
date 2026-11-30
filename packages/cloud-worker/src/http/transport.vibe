@@ -85,7 +85,7 @@ effect function dispatch(routes: ReadonlyArray<Route>, fallback: Route | undefin
     HttpServerRequest.MaxBodySize,
     ByteSize.bytes(limit)
   ) catch effect (failure) => {
-    if (failure instanceof AdmissionWarming) return HttpServerResponse.setHeader(refusalResponse(refused("ServiceUnavailable", "NoReason", failure.retryAt).refusal, now), "x-eliza-admission", "warming")
+    if (failure instanceof AdmissionWarming) return HttpServerResponse.setHeader(refusalResponse(refused("ServiceUnavailable", "NoReason", failure.observedAt + 1000).refusal, failure.observedAt), "x-eliza-admission", "warming")
     if (isRefused(failure)) throw failure
     try annotateLogs(logError("a route failed"), { requestId, path: route.path, failure: failure._tag })
     throw refused("ServiceUnavailable", "NoReason", now + 5000)

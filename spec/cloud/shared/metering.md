@@ -93,16 +93,18 @@ pure def lawSponsoredHoldsNeverChargeAccountFunds(h: Hold): bool =
 
 ### A cached credential can use a prepaid service ticket only before both expire
 
-The Grace Worker observes the verified credential, its prepaid service quote
-ceiling, the account's rate and any recorded request ID in one read-only cache
-operation. Provider dispatch and every response byte require no database or
-cache writes. A mismatched expected public account ID refuses the chat. An
-unknown credential cannot spend. Credential and budget projections expire
-independently, and a failed refresh cannot extend either deadline. A lifetime
-complimentary compute account uses a separate sponsored ticket pool for chat,
-batch speech, and realtime windows. It keeps its ingress and device limits
-while exempt from plan request and daily speech limits. Each issued ticket
-retains its original funding source through settlement and expiry.
+The Grace Worker observes the verified credential, the authenticated account's
+spendable funding, the service's prepaid quote ceiling, rate and recorded
+request ID in one read-only cache operation. A fresh account can use a quote
+covered by its available credits and policy-eligible allowance during a
+ticket refill. A known shortfall refuses an uncovered quote. Provider
+dispatch and response bytes require no database or cache writes. A
+mismatched expected public account ID refuses the chat. Unknown and expired
+credentials cannot spend. The account projection expires within 30 seconds
+and by the applicable credential, plan or allowance deadline. A lifetime complimentary
+compute account can use a quote while its sponsored ticket pool refills. It
+keeps its ingress and device limits while exempt from plan request and daily
+speech limits. Each ticket retains its funding source through settlement.
 
 The Worker schedules the account refresh and usage accounting through its
 execution lifetime after the response headers are ready. Concurrent requests
@@ -119,6 +121,9 @@ pure def lawAnExpiredProjectionCannotSpend(now: Millis, verifiedUntil: Millis, t
   now >= verifiedUntil implies not(ticketCovers(now, verifiedUntil, ticketUntil, available, quote))
 pure def cachedUsageCharge(uniqueFundedReceipt: bool, measured: Micros, quote: Micros): Micros =
   if (uniqueFundedReceipt and measured >= 0 and quote >= 0) minOf(measured, quote) else 0
+pure def lawASpendableAccountCanDispatchDuringRefill(now: Millis, verifiedUntil: Millis, spendable: Micros, quote: Micros): bool =
+  (0 <= now and now < verifiedUntil and spendable > 0 and 0 <= quote and quote <= spendable) implies
+    ticketCovers(now, verifiedUntil, verifiedUntil, spendable, quote)
 pure def lawACachedRequestCannotChargeMoreThanItsQuote(uniqueFundedReceipt: bool, measured: Micros, quote: Micros): bool =
   quote >= 0 implies cachedUsageCharge(uniqueFundedReceipt, measured, quote) <= quote
 pure def lawAnAbsorbedCompletionCannotCharge(measured: Micros, quote: Micros): bool =
