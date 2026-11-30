@@ -883,6 +883,9 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   assert.deepStrictEqual([span(thursday), at(anyDay.data, "candidates", "length"), at(anyScope.data, "missing"), at(anyScope.data, "startAt"), span(weekOn), span(awayFor), span(pastTomorrow), span(inWeekFromYesterday), saturday.success, at(saturday.data, "candidates", "length"), span(tomorrow), at(absent.data, "code")],
     [["2030-03-07T23:00:00.000Z", "2030-03-07T23:15:00.000Z"], 5, ["recurrenceScope"], "2030-03-04T16:00:00.000Z", ["2030-03-13T15:00:00.000Z", "2030-03-13T15:15:00.000Z"], ["2030-03-06T16:00:00.000Z", "2030-03-06T16:15:00.000Z"], ["2030-03-05T16:00:00.000Z", "2030-03-05T16:15:00.000Z"], ["2030-03-07T23:00:00.000Z", "2030-03-07T23:15:00.000Z"], false, 5, ["2030-03-02T18:00:00.000Z", "2030-03-02T19:00:00.000Z"], "CALENDAR_TARGET_NOT_FOUND"])
 
+  const statedInWeek = try said("slot-20e", "Rename the stretch in a week (3 days from tomorrow is too soon) to Friday recovery, just this one", { subaction: "update_event", query: "stretch", title: "Friday recovery", recurrenceScope: "instance" })
+  assert.deepStrictEqual([statedInWeek.success, at(statedInWeek.data, "event", "title"), ...span(statedInWeek)], [true, "Friday recovery", "2030-03-08T15:00:00.000Z", "2030-03-08T15:15:00.000Z"])
+
   try TestClock.setTime(Date.parse("2030-03-04T07:30:00Z"))
   const occurrence = { subaction: "update_event", recurrenceScope: "instance" }
   const nextWeek = try said("slot-27", "Rename the standup a week from tomorrow to Spring planning, just this one", { ...occurrence, query: "standup", title: "Spring planning" })
