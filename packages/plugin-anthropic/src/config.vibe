@@ -310,19 +310,15 @@ export function isTemperatureLockedModel(runtime: IAgentRuntime, modelName: stri
   return raw.split(",").some((entry) => entry.trim().toLowerCase() === target)
 }
 
+const HIGH_OUTPUT_LIMIT_MODELS = new Set([
+  "claude-fable-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6",
+  "claude-sonnet-5", "claude-sonnet-4-6",
+])
+
 export function getAnthropicModelOutputLimit(modelName: string): number {
-  const name = modelName.toLowerCase()
-  if (
-    name === "claude-fable-5"
-    || name === "claude-opus-5"
-    || name === "claude-opus-4-8"
-    || name === "claude-opus-4-7"
-    || name === "claude-opus-4-6"
-    || name === "claude-sonnet-5"
-    || name === "claude-sonnet-4-6"
-  ) {
-    return 128_000
-  }
+  const name = modelName.trim().toLowerCase()
+  const publishedId = name.startsWith("anthropic/") ? name.slice("anthropic/".length).replace(".", "-") : name
+  if (HIGH_OUTPUT_LIMIT_MODELS.has(publishedId)) return 128_000
   return isOpus4Model(modelName) ? 32_000 : 64_000
 }
 
