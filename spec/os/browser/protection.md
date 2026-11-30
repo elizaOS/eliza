@@ -166,7 +166,8 @@ pure def lawRepeatedListIsRefused(id: str): bool = not(feedsConfigured(List(id, 
 
 A loaded list counts at any age; a refresh is due when none is loaded or
 it is six hours old or dated over five minutes ahead. One refresh per list
-runs at a time.
+runs at a time. Once the oldest saved list is more than seven days old, the
+warning page names its publication date; the list keeps applying.
 
 ```quint
 type FeedSnapshot = NoList | LoadedList({ downloadedAt: int })

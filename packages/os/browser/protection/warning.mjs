@@ -1,3 +1,6 @@
+/** Script for the browser's warning page: names the stopped host, reports the state
+ * of the saved protection lists, and gates the temporary open of the page. */
+import { staleListTime } from "./policy.mjs";
 const address = location.hash.slice(1),
   host = document.querySelector("#host");
 try {
@@ -9,10 +12,15 @@ try {
 const { protection } = await chrome.storage.local
   .get("protection")
   .catch(() => ({}));
+// Saved rules apply at any age; a list that is no longer recent is named by its date.
+const publishedAt = staleListTime(protection?.publishedAt);
 document.querySelector("#status").textContent =
-  protection?.status === "current"
+  (protection?.status === "current"
     ? "The page has not been opened."
-    : "The page has not been opened. Protection updates are unavailable; this warning uses the last saved list.";
+    : "The page has not been opened. Protection updates are unavailable; this warning uses the last saved list.") +
+  (Number.isNaN(publishedAt)
+    ? ""
+    : ` The threat list behind this warning was last updated on ${new Date(publishedAt).toISOString().slice(0, 10)} and may miss newer sites.`);
 document.querySelector("#back").onclick = () =>
   history.length > 1
     ? history.back()
