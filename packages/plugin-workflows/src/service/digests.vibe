@@ -2,10 +2,10 @@
 import * as A from "../../gen/workflow__admission.effect.vibe"
 import * as L from "../../gen/workflow__lifecycle.effect.vibe"
 import * as X from "../../gen/workflow__execution.effect.vibe"
-import { nativeWindow, providerDigestCursor } from "../../gen/workflow__hostedDigest.effect.vibe"
+import { nativeWindow, providerDigestCursor, sourceFreshness } from "../../gen/workflow__hostedDigest.effect.vibe"
 import {
   DIGEST_MISSED_TEXT, DIGEST_OVERLAP_TEXT, DIGEST_PAGE_LIMIT, DIGEST_PAUSED_TEXT, DIGEST_SOURCE_UNAVAILABLE_TEXT, HOSTED_TEMPLATE_VERSION,
-  digestCron, digestId, digestKeys, digestOccurrenceMissed, digestPhoneSpec, digestRecord, digestSourceState, digestSourceType, digestText, validateDigestSpec, type DigestRefused,
+  digestCron, digestId, digestKeys, digestOccurrenceMissed, digestPhoneSpec, digestRecord, digestSourceType, digestText, validateDigestSpec, type DigestRefused,
   type DigestSourceRecord, type DigestSpec, type HostedNativeSelection,
 } from "@elizaos/plugin-workflow-client"
 import { phoneWorkflowBytes, validatePhoneWorkflowSpec, workflowSha, workflowUuid } from "@elizaos/plugin-workflow-client"
@@ -15,19 +15,26 @@ import { PHONE_COMPILER_REVISION, versionId, WorkflowRefused, type WorkflowServi
 
 type Bag = Record<string, unknown>
 const nativeKeys = ["provider", "ownerId", "agentId", "installationId", "enrollmentId", "sourceId", "revision"]
-const digestIsoPattern = /^(\d{4})-(\d{2})-(\d{2})T(?:(?:([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.\d+)?)|(24):(00):(00)(?:\.0+)?)(?:[Zz]|([+-])([01]\d|2[0-3]):([0-5]\d))$/
+const digestWrittenDay = /^\s*([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?!\d)/
 
-function parseDigestTimestamp(value: string): number {
-  const match = digestIsoPattern.exec(value)
-  if (match === null) return Number.NaN
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  if (month < 1 || month > 12 || day < 1 || day > 31) return Number.NaN
-  const probeYear = 2000 + (year % 400)
-  const check = new Date(Date.UTC(probeYear, month - 1, day))
-  if (check.getUTCFullYear() !== probeYear || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return Number.NaN
+function parseDigestTimestamp(value: unknown): number {
+  if (typeof value !== "string") return Number.NaN
+  const match = digestWrittenDay.exec(value)
+  if (match !== null) {
+    const month = Number(match[2]) - 1
+    const day = Number(match[3])
+    const written = new Date(Date.UTC(2000 + Number(match[1]) % 400, month, day))
+    if (written.getUTCMonth() !== month || written.getUTCDate() !== day) return Number.NaN
+  }
   return Date.parse(value)
+}
+
+function storedSourceWindow(source: DigestSourceRecord, at: number) {
+  const expiresAt = parseDigestTimestamp(source.expiresAt)
+  const valid = Number.isFinite(expiresAt) && Number.isFinite(parseDigestTimestamp(source.observedAt))
+  const state = sourceFreshness(source.revoked, valid ? expiresAt : at, at)
+  return state === "SourceCurrent" ? { state: "current", expiresAt } as const
+    : { state: state === "SourceRevoked" ? "revoked" : "expired" } as const
 }
 
 effect function refused<A>(call: A!DigestRefused): A!WorkflowRefused {
@@ -142,7 +149,7 @@ export function hostedDigests(service: WorkflowService) {
         const source = all.find((candidate) => candidate.id === spec.sourceId)
         return {
           id: row.id, versionId: versionId(row.admission.version), name: row.name, spec, active: row.admission.active, removed: row.lifecycleState.removed,
-          sourceState: source === undefined ? "revoked" : digestSourceState(source, at),
+          sourceState: source === undefined ? "revoked" : storedSourceWindow(source, at).state,
         }
       }),
     }
@@ -201,13 +208,14 @@ export function hostedDigests(service: WorkflowService) {
       if (source.revision !== spec.sourceRevision) throw new WorkflowRefused({ status: 409, message: "Reviewed snapshot revision changed" })
       if (source.live?.provider === "google" && spec.enabled) {
         const google = host.google
-        if (google === undefined || source.revoked || Date.parse(source.expiresAt) <= (try now)) throw new WorkflowRefused({ status: 409, message: "Selected Google source is unavailable" })
+        if (google === undefined || storedSourceWindow(source, try now).state !== "current") throw new WorkflowRefused({ status: 409, message: "Selected Google source is unavailable" })
         try assertHostedGoogleSource(google, source.live)
       }
       if (source.live?.provider === "native" && spec.enabled) {
         const native = host.nativeDigests
-        if (native === undefined || source.revoked || Date.parse(source.expiresAt) <= (try now)) throw new WorkflowRefused({ status: 409, message: "Native source grant expired or revoked" })
-        const grant = try mapError(native.grant(source.live, Date.parse(source.expiresAt)), () => new WorkflowRefused({ status: 409, message: "Native source grant expired or revoked" }))
+        const window = storedSourceWindow(source, try now)
+        if (native === undefined || window.state !== "current") throw new WorkflowRefused({ status: 409, message: "Native source grant expired or revoked" })
+        const grant = try mapError(native.grant(source.live, window.expiresAt), () => new WorkflowRefused({ status: 409, message: "Native source grant expired or revoked" }))
         if (grant.timeZone !== spec.timeZone) throw new WorkflowRefused({ status: 409, message: "Review a native source grant for this schedule time zone" })
       }
       return { receipt: try digestMutation(mutationId, spec, source, id, expected) }
@@ -270,7 +278,7 @@ export function hostedDigests(service: WorkflowService) {
     if (host.nextCron(digestCron(spec), scheduledAt - 60000, spec.timeZone) !== scheduledAt) return
     const runs = try db(store.runs({ owner, workflowId: row.id }))
     if (runs.some((candidate) => candidate.hostedDigest?.scheduledAt === new Date(scheduledAt).toISOString())) return
-    const state = digestSourceState(source, at)
+    const state = storedSourceWindow(source, at).state
     if (state !== "current") {
       try record(row, spec, source, scheduledAt, { status: "unavailable", sourceState: state, paused: true, text: DIGEST_PAUSED_TEXT[state] })
       try lock(effect {
@@ -320,12 +328,13 @@ export function hostedDigests(service: WorkflowService) {
       const defined = existing === undefined ? undefined : try service.definitionOf(String(existing.data.workflowId))
       const prior = defined === undefined ? undefined : A.readSubmission(try service.project(defined.row), owner, mutationId)
       if (defined !== undefined && prior?.reply === "ExistingRun") return { replayed: try service.runOf(`${defined.row.id}-r${prior.replyRun}`) }
-      if (digestSourceState(source, try now) !== "current") throw new WorkflowRefused({ status: 409, message: "Review a current native source for this dossier" })
-      return { source, live: source.live, defined }
+      const window = storedSourceWindow(source, try now)
+      if (window.state !== "current") throw new WorkflowRefused({ status: 409, message: "Review a current native source for this dossier" })
+      return { source, live: source.live, defined, expiresAt: window.expiresAt }
     }
     const reviewed = try lock(bound)
     if (reviewed.replayed !== undefined) return { execution: service.runView(reviewed.replayed) }
-    const grant = try mapError(native.grant(reviewed.live, Date.parse(reviewed.source.expiresAt)), () => new WorkflowRefused({ status: 409, message: "Review a current native source for this dossier" }))
+    const grant = try mapError(native.grant(reviewed.live, reviewed.expiresAt), () => new WorkflowRefused({ status: 409, message: "Review a current native source for this dossier" }))
     const prepared = try lock(effect {
       const current = try bound
       if (current.replayed !== undefined) return { replayed: current.replayed }
