@@ -28,11 +28,20 @@ module node {
 
   /** @throws {never} */
   export function lookupModelEncoding(modelName: string): string {
-    try {
-      return getEncodingNameForModel(modelName as TiktokenModel)
-    } catch {
-      return ""
+    const normalized = modelName.trim().toLowerCase()
+    if (!normalized) return ""
+    const slash = normalized.lastIndexOf("/")
+    const candidates = slash >= 0 && slash + 1 < normalized.length
+      ? [normalized, normalized.slice(slash + 1)]
+      : [normalized]
+    for (const candidate of candidates) {
+      try {
+        return getEncodingNameForModel(candidate as TiktokenModel)
+      } catch {
+        continue
+      }
     }
+    return ""
   }
 
   export function loadEncoder(encoding: TiktokenEncoding): Promise<BpeEncoder> {
@@ -141,8 +150,8 @@ export function handleTokenizerDecode(runtime: IAgentRuntime, params: Detokenize
     if (params.tokens.length === 0) return ""
     for (let i = 0; i < params.tokens.length; i++) {
       const token = params.tokens[i]
-      if (typeof token !== "number" || !Number.isFinite(token)) {
-        throw new OpenAiFailure({ reason: `Invalid token at index ${i}: expected finite number.`, retryable: false })
+      if (typeof token !== "number" || !Number.isSafeInteger(token) || token < 0) {
+        throw new OpenAiFailure({ reason: `Invalid token at index ${i}: expected non-negative integer.`, retryable: false })
       }
     }
     const encoder = try resolveSlotEncoder(runtime, params.modelType)
