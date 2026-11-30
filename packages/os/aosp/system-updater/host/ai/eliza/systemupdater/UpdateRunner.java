@@ -92,6 +92,7 @@ final class UpdateRunner {
                     || current.phase == UpdateJournal.Phase.REBOOT_INTENT) {
                 finish(run, "An earlier system update needs review"); return;
             }
+            UpdateCache.reclaim(directory, current);
             UpdateChannel channel = new UpdateChannel(context.getString(R.string.os_update_manifest),
                     context.getResources().getStringArray(R.array.os_update_hosts),
                     context.getString(R.string.os_update_product), context.getString(R.string.os_update_device));
@@ -110,9 +111,7 @@ final class UpdateRunner {
                 UpdateJournal idle = current.cancelUnapplied();
                 store.write(current, idle); current = idle;
             }
-            UpdateChannel.keepOnly(directory, current.phase == UpdateJournal.Phase.IDLE
-                    || current.phase == UpdateJournal.Phase.COMPLETE
-                    || current.phase == UpdateJournal.Phase.SOURCE_RETAINED ? "" : current.packageSha256);
+            UpdateCache.reclaim(directory, current);
             if (candidate == null) {
                 finish(run, current.phase == UpdateJournal.Phase.REBOOT_READY
                         ? heldOfferStatus(null) : "No newer system update was offered");
