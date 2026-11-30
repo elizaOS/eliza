@@ -1,0 +1,48 @@
+{
+  "name": "@elizaos/capacitor-safari-extension",
+  "version": "4.0.0-alpha.0",
+  "private": true,
+  "type": "module",
+  "description": "Bridges the iOS and macOS Safari Web Extension with the local on-device Memory Graph and owner-approved browser actions.",
+  "license": "MIT",
+  "scripts": {
+    "build": "vibelang -p tsconfig.build.json",
+    "typecheck": "vibelang --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@capacitor/core": "8.4.0",
+    "@elizaos/core": "workspace:*",
+    "@elizaos/os-bridges": "workspace:*",
+    "effect": "4.1.1",
+    "vibelang-runtime": "0.0.13"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.1.1",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vibelang": "0.0.13",
+    "vibestack": "workspace:*",
+    "vitest": "catalog:"
+  },
+  "exports": {
+    ".": {
+      "eliza-source": "./src/index.vibe",
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js",
+      "default": "./dist/src/index.js"
+    }
+  },
+  "capacitor": {
+    "ios": {
+      "src": "ios",
+      "podName": "ElizaosCapacitorSafariExtension"
+    }
+  },
+  "files": [
+    "dist",
+    "extension",
+    "ios/Sources",
+    "*.podspec"
+  ]
+}

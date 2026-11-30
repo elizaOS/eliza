@@ -71,6 +71,8 @@ The optional integrations and native bridge contracts are specified below.
 | `@elizaos/capacitor-notification-mirror` | [Native notifications](./nativeNotifications/) |
 | `@elizaos/capacitor-passwords` | [Native passwords](./nativePasswords/) |
 | `@elizaos/plugin-native-phone` | [Native phone](./nativePhone/) |
+| `@elizaos/capacitor-photo-graph` | [Native photo graph](./nativePhotoGraph/) |
+| `@elizaos/capacitor-safari-extension` | [Native Safari extension](./nativeSafariExtension/) |
 | `@elizaos/plugin-native-settings` | [Native settings](./nativeSettings/) |
 | `@elizaos/native-plugin-shared-types` | [Native plugin shared types](./nativeSharedTypes/) |
 | `@elizaos/capacitor-swabble` | [Native wake detection](./nativeSwabble/) |

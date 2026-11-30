@@ -1,0 +1,46 @@
+export interface SafariPageSummary {
+  readonly id: string
+  readonly url: string
+  readonly domain: string
+  readonly title: string
+  readonly summary: string
+  readonly kind: string
+  readonly amountText: string | null
+  readonly capturedAt: string
+}
+
+export interface SafariExtensionStatus {
+  readonly ok: boolean
+  readonly engine: string
+  readonly passiveCaptureEnabled: boolean
+  readonly overlayPillEnabled: boolean
+  readonly allowedDomains: readonly string[]
+  readonly blockedDomains: readonly string[]
+  readonly activeTabUrl: string | null
+  readonly activeTabTitle: string | null
+  readonly capturedCount: number
+}
+
+export interface SafariActionPayload {
+  readonly id?: string
+  readonly kind: "navigate" | "click" | "type" | "submit" | "scroll" | "extract"
+  readonly targetDomain: string
+  readonly selector?: string
+  readonly value?: string
+  readonly url?: string
+  readonly reason: string
+  readonly approvedByOwner?: boolean
+}
+
+export interface SafariExtensionPlugin {
+  getStatus(): Promise<SafariExtensionStatus>
+  getCapturedPages(options?: { readonly query?: string; readonly limit?: number }): Promise<{ readonly pages: readonly SafariPageSummary[] }>
+  updatePolicy(options: {
+    readonly passiveCaptureEnabled?: boolean
+    readonly overlayPillEnabled?: boolean
+    readonly allowedDomains?: readonly string[]
+    readonly blockedDomains?: readonly string[]
+  }): Promise<{ readonly ok: boolean }>
+  enqueueAction(options: SafariActionPayload): Promise<{ readonly ok: boolean; readonly id: string }>
+  analyzeActiveTab(options?: { readonly question?: string }): Promise<{ readonly ok: boolean; readonly answer: string; readonly engine: string }>
+}

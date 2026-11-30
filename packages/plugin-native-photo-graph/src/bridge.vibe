@@ -1,0 +1,174 @@
+// spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"
+import { nativeReply } from "@elizaos/os-bridges"
+import {
+  Machine,
+  geofenceBudgetCount,
+  machine,
+  maxGeofenceRegions,
+  mayRegisterGeofence,
+  mayScanPhotos,
+  needsAssetOCR,
+  type PhotoAccess,
+} from "../gen/nativePhotoGraph.effect.vibe"
+import type { PhotoGraphPlugin, PhotoGraphRecord } from "./native-contract.vibe"
+
+module capacitor {
+  import { registerPlugin } from "@capacitor/core"
+  import type { PhotoGraphPlugin } from "./native-contract.vibe"
+
+  export const native = registerPlugin<PhotoGraphPlugin>("ElizaPhotoGraph")
+}
+import { native } from capacitor
+
+export const PhotoGraph = native
+
+export error PhotoGraphRefused { reason: string }
+
+schema PhotoGraphRecordSchema {
+  readonly id: string
+  readonly source: string
+  readonly kind: string
+  readonly title: string
+  readonly summary: string
+  readonly url: string | null
+  readonly placeName: string | null
+  readonly merchant: string | null
+  readonly amountText: string | null
+  readonly latitude: number | null
+  readonly longitude: number | null
+  readonly deadlineAt: string | null
+  readonly capturedAt: string
+}
+
+schema PhotoGraphScanResultSchema {
+  readonly totalAssets: number
+  readonly scannedAssets: number
+  readonly newlyIndexed: number
+  readonly statusText: string
+}
+
+schema PhotoGraphRecordsReplySchema {
+  readonly records: readonly PhotoGraphRecordSchema[]
+}
+
+schema PhotoGraphPlacesReplySchema {
+  readonly places: readonly PhotoGraphRecordSchema[]
+}
+
+schema PhotoGraphDeadlinesReplySchema {
+  readonly deadlines: readonly PhotoGraphRecordSchema[]
+}
+
+schema PhotoGraphAskReplySchema {
+  readonly answer: string
+  readonly engine: string
+}
+
+schema PhotoGraphOkReplySchema {
+  readonly ok: boolean
+}
+
+schema PhotoGraphDemoReplySchema {
+  readonly indexed: number
+}
+
+export function filterUnindexedAssetIds(
+  candidateIds: readonly string[],
+  indexedIds: readonly string[],
+): readonly string[] {
+  const seen = [...new Set(indexedIds.map((id) => id.trim()).filter((id) => id !== ""))]
+  const pending: string[] = []
+  for (const rawId of candidateIds) {
+    const id = rawId.trim()
+    if (needsAssetOCR(id, seen)) {
+      seen.push(id)
+      pending.push(id)
+    }
+  }
+  return pending
+}
+
+export function selectGeofenceCandidates<
+  T extends Pick<PhotoGraphRecord, "id" | "latitude" | "longitude">,
+>(places: readonly T[], configuredCap = 18): readonly T[] {
+  const uniqueIds = new Set<string>()
+  const eligible: T[] = []
+  for (const place of places) {
+    const id = place.id.trim()
+    if (id === "" || place.latitude === null || place.longitude === null || uniqueIds.has(id)) continue
+    uniqueIds.add(id)
+    eligible.push(place)
+  }
+  const budget = geofenceBudgetCount(eligible.length, configuredCap)
+  return eligible.slice(0, budget)
+}
+
+export effect function scanDeviceScreenshots(
+  limit = 250,
+  port: PhotoGraphPlugin = PhotoGraph,
+  access: PhotoAccess = "PhotosAuthorized",
+) {
+  if (!Number.isSafeInteger(limit) || !mayScanPhotos(access, limit)) {
+    throw new PhotoGraphRefused({
+      reason: access === "PhotosDenied"
+        ? "Photos access is denied; grant Limited or Full Photos access before scanning."
+        : "Screenshot scan limit must be a positive integer.",
+    })
+  }
+  return try nativeReply("ElizaPhotoGraph", "scanScreenshots", PhotoGraphScanResultSchema, () => port.scanScreenshots({
+    screenshotsOnly: true,
+    limit,
+  }))
+}
+
+export effect function runPhotoGraphDemoOCR(port: PhotoGraphPlugin = PhotoGraph) {
+  return try nativeReply("ElizaPhotoGraph", "runDemoOCR", PhotoGraphDemoReplySchema, () => port.runDemoOCR())
+}
+
+export effect function searchPhotoGraph(query: string, limit = 40, port: PhotoGraphPlugin = PhotoGraph) {
+  const boundedLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 40
+  return try nativeReply("ElizaPhotoGraph", "searchMemory", PhotoGraphRecordsReplySchema, () => port.searchMemory({
+    query: query.trim(),
+    limit: boundedLimit,
+  }))
+}
+
+export effect function listSavedPlaces(port: PhotoGraphPlugin = PhotoGraph) {
+  return try nativeReply("ElizaPhotoGraph", "getSavedPlaces", PhotoGraphPlacesReplySchema, () => port.getSavedPlaces())
+}
+
+export effect function listUpcomingDeadlines(withinDays = 45, port: PhotoGraphPlugin = PhotoGraph) {
+  const boundedDays = Number.isSafeInteger(withinDays) && withinDays > 0 ? Math.min(withinDays, 365) : 45
+  return try nativeReply("ElizaPhotoGraph", "getUpcomingDeadlines", PhotoGraphDeadlinesReplySchema, () => port.getUpcomingDeadlines({
+    withinDays: boundedDays,
+  }))
+}
+
+export effect function armPhotoGraphGeofences(port: PhotoGraphPlugin = PhotoGraph, configuredCap = 18) {
+  const saved = try listSavedPlaces(port)
+  const selected = selectGeofenceCandidates(saved.places, configuredCap)
+  const effectiveCap = Math.min(Math.max(0, configuredCap), maxGeofenceRegions)
+  provide machine() {
+    const gate = try Machine
+    let armed = 0
+    for (const place of selected) {
+      if (!mayRegisterGeofence(armed, effectiveCap)) break
+      gate.send({ type: "armGeofence", regionId: place.id }) catch effect () => {
+        throw new PhotoGraphRefused({ reason: `Geofence limit exceeded while arming "${place.id}".` })
+      }
+      armed += 1
+    }
+  }
+  const reply = try nativeReply("ElizaPhotoGraph", "armGeofences", PhotoGraphOkReplySchema, () => port.armGeofences())
+  return { ok: reply.ok, monitoredCount: selected.length }
+}
+
+export effect function askPhotoGraph(question: string, port: PhotoGraphPlugin = PhotoGraph) {
+  const trimmed = question.trim()
+  if (trimmed === "") {
+    throw new PhotoGraphRefused({ reason: "Provide a non-empty question for the Photo Graph." })
+  }
+  return try nativeReply("ElizaPhotoGraph", "askMemory", PhotoGraphAskReplySchema, () => port.askMemory({
+    question: trimmed,
+  }))
+}

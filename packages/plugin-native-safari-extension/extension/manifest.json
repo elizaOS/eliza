@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "Eliza Safari Co-Pilot",
+  "version": "1.0.0",
+  "description": "Private on-device Safari memory graph, BS/fee checker, and owner-approved browser co-pilot.",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "https://*.amazon.com/*",
+    "https://*.zillow.com/*",
+    "https://*.airbnb.com/*",
+    "https://*.reddit.com/*",
+    "https://*.yelp.com/*",
+    "https://*.eliza.how/*",
+    "https://*.alphaphone.dev/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.amazon.com/*",
+        "https://*.zillow.com/*",
+        "https://*.airbnb.com/*",
+        "https://*.reddit.com/*",
+        "https://*.yelp.com/*",
+        "https://*.eliza.how/*",
+        "https://*.alphaphone.dev/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Eliza Safari Co-Pilot"
+  }
+}

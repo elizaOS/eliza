@@ -1,0 +1,231 @@
+// spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"
+import type { Action, ActionResult, Plugin, Provider, ProviderResult } from "@elizaos/core"
+import {
+  PhotoGraph,
+  PhotoGraphRefused,
+  askPhotoGraph,
+  listSavedPlaces,
+  listUpcomingDeadlines,
+  searchPhotoGraph,
+  selectGeofenceCandidates,
+} from "./bridge.vibe"
+import type { PhotoGraphPlugin, PhotoGraphRecord } from "./native-contract.vibe"
+
+type Params = Readonly<Record<string, unknown>>
+
+function paramsOf(options: unknown): Params {
+  const raw = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : options
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw) ? { ...raw } : {}
+}
+
+function readString(params: Params, key: string): string | undefined {
+  const value = params[key]
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+}
+
+function readInteger(params: Params, key: string): number | undefined {
+  const value = params[key]
+  return typeof value === "number" && Number.isSafeInteger(value) ? value : undefined
+}
+
+function failureMessage(error: unknown): string {
+  if (error instanceof PhotoGraphRefused) return error.reason
+  if (typeof error === "object" && error !== null && "reason" in error && typeof error.reason === "string") return error.reason
+  if (typeof error === "object" && error !== null && "issue" in error && typeof error.issue === "string") return error.issue
+  return "Photo Graph native bridge is unavailable on this device."
+}
+
+function formatRecordLine(record: PhotoGraphRecord): string {
+  const meta: string[] = [record.kind]
+  if (record.placeName !== null) meta.push(record.placeName)
+  if (record.amountText !== null) meta.push(record.amountText)
+  if (record.deadlineAt !== null) meta.push(`deadline ${record.deadlineAt}`)
+  return `- [${meta.join(" · ")}] ${record.title}: ${record.summary}`
+}
+
+export function createPhotoGraphProvider(port: PhotoGraphPlugin = PhotoGraph): Provider {
+  return {
+    name: "PHOTO_GRAPH_MEMORY_CONTEXT",
+    description: "Geo-tagged saved places and upcoming return or travel deadlines extracted on-device from screenshots.",
+    descriptionCompressed: "saved screenshot places and upcoming deadlines",
+    position: -4,
+    contexts: ["photos", "general", "memory"],
+    roleGate: { minRole: "OWNER" },
+    get: () => runPromise(Effect.orElseSucceed(effect {
+      const saved = try listSavedPlaces(port)
+      const deadlines = try listUpcomingDeadlines(45, port)
+      const geofenced = selectGeofenceCandidates(saved.places)
+      const lines = [
+        "# Photo Graph Memory",
+        `Saved geo-tagged places: ${saved.places.length} (${geofenced.length} within geofence cap). Upcoming deadlines (45d): ${deadlines.deadlines.length}.`,
+        ...deadlines.deadlines.slice(0, 5).map(formatRecordLine),
+        ...saved.places.slice(0, 5).map(formatRecordLine),
+      ]
+      return {
+        text: lines.join("\n"),
+        values: {
+          photoGraphAvailable: true,
+          savedPlacesCount: saved.places.length,
+          upcomingDeadlinesCount: deadlines.deadlines.length,
+        },
+        data: {
+          savedPlaces: [...saved.places],
+          upcomingDeadlines: [...deadlines.deadlines],
+        },
+      } satisfies ProviderResult
+    }, () => ({
+      text: "",
+      values: { photoGraphAvailable: false, savedPlacesCount: 0, upcomingDeadlinesCount: 0 },
+      data: { savedPlaces: [], upcomingDeadlines: [] },
+    }) satisfies ProviderResult)),
+  }
+}
+
+export function createPhotoGraphActions(port: PhotoGraphPlugin = PhotoGraph): Action[] {
+  const searchAction: Action = {
+    name: "PHOTO_GRAPH_SEARCH",
+    similes: ["SEARCH_SCREENSHOTS", "SEARCH_PHOTO_MEMORY"],
+    description: "Search OCR-indexed screenshots and photos in the owner's local on-device SQLite FTS5 memory graph.",
+    contexts: ["photos", "general", "memory"],
+    roleGate: { minRole: "OWNER" },
+    tags: ["resource:photo-graph", "capability:read"],
+    parameters: [
+      { name: "query", description: "Keywords to search across OCR text, places, merchants, recipes, and receipts.", required: true, schema: { type: "string", maxLength: 500 } },
+      { name: "limit", description: "Maximum records to return (default 15).", required: false, schema: { type: "integer", minimum: 1, maximum: 100 } },
+    ],
+    validate: async () => true,
+    handler: (_runtime, _message, _state, options) => runPromise(effect {
+      return (effect {
+        const params = paramsOf(options)
+        const query = readString(params, "query") ?? ""
+        const limit = readInteger(params, "limit") ?? 15
+        const result = try searchPhotoGraph(query, limit, port)
+        const lines = result.records.length === 0
+          ? [`No indexed screenshots matched "${query}".`]
+          : [
+              `Found ${result.records.length} indexed screenshot memor${result.records.length === 1 ? "y" : "ies"}:`,
+              ...result.records.map(formatRecordLine),
+            ]
+        return {
+          success: true,
+          text: lines.join("\n"),
+          data: { actionName: "PHOTO_GRAPH_SEARCH", readOnlyOperation: true, query, count: result.records.length, records: [...result.records] },
+        } satisfies ActionResult
+      }) catch (error) => ({
+        success: false,
+        text: failureMessage(error),
+        data: { actionName: "PHOTO_GRAPH_SEARCH", code: "PHOTO_GRAPH_UNAVAILABLE" },
+      }) satisfies ActionResult
+    }),
+  }
+
+  const savedPlacesAction: Action = {
+    name: "PHOTO_GRAPH_SAVED_PLACES",
+    similes: ["LIST_SAVED_PLACES", "SAVED_SPOTS"],
+    description: "List geo-tagged restaurants, bakeries, and spots extracted from the owner's screenshots and Safari captures.",
+    contexts: ["photos", "general", "memory"],
+    roleGate: { minRole: "OWNER" },
+    tags: ["resource:photo-graph", "capability:read"],
+    parameters: [
+      { name: "geofenceCap", description: "Optional cap (clamped to <= 20) for geofence-eligible spots.", required: false, schema: { type: "integer", minimum: 1, maximum: 20 } },
+    ],
+    validate: async () => true,
+    handler: (_runtime, _message, _state, options) => runPromise(effect {
+      return (effect {
+        const params = paramsOf(options)
+        const cap = readInteger(params, "geofenceCap")
+        const result = try listSavedPlaces(port)
+        const places = cap === undefined ? result.places : selectGeofenceCandidates(result.places, cap)
+        const lines = places.length === 0
+          ? ["No geo-tagged places have been saved yet."]
+          : [`Saved places (${places.length}):`, ...places.map(formatRecordLine)]
+        return {
+          success: true,
+          text: lines.join("\n"),
+          data: { actionName: "PHOTO_GRAPH_SAVED_PLACES", readOnlyOperation: true, count: places.length, places: [...places] },
+        } satisfies ActionResult
+      }) catch (error) => ({
+        success: false,
+        text: failureMessage(error),
+        data: { actionName: "PHOTO_GRAPH_SAVED_PLACES", code: "PHOTO_GRAPH_UNAVAILABLE" },
+      }) satisfies ActionResult
+    }),
+  }
+
+  const deadlinesAction: Action = {
+    name: "PHOTO_GRAPH_UPCOMING_DEADLINES",
+    similes: ["LIST_RETURN_DEADLINES", "UPCOMING_DEADLINES"],
+    description: "List upcoming return windows, receipts, and flight check-in deadlines extracted from screenshots and web pages.",
+    contexts: ["photos", "general", "memory"],
+    roleGate: { minRole: "OWNER" },
+    tags: ["resource:photo-graph", "capability:read"],
+    parameters: [
+      { name: "withinDays", description: "Look-ahead window in days (default 45).", required: false, schema: { type: "integer", minimum: 1, maximum: 365 } },
+    ],
+    validate: async () => true,
+    handler: (_runtime, _message, _state, options) => runPromise(effect {
+      return (effect {
+        const params = paramsOf(options)
+        const withinDays = readInteger(params, "withinDays") ?? 45
+        const result = try listUpcomingDeadlines(withinDays, port)
+        const lines = result.deadlines.length === 0
+          ? [`No deadlines found in the next ${withinDays} days.`]
+          : [`Upcoming deadlines within ${withinDays} days (${result.deadlines.length}):`, ...result.deadlines.map(formatRecordLine)]
+        return {
+          success: true,
+          text: lines.join("\n"),
+          data: { actionName: "PHOTO_GRAPH_UPCOMING_DEADLINES", readOnlyOperation: true, withinDays, count: result.deadlines.length, deadlines: [...result.deadlines] },
+        } satisfies ActionResult
+      }) catch (error) => ({
+        success: false,
+        text: failureMessage(error),
+        data: { actionName: "PHOTO_GRAPH_UPCOMING_DEADLINES", code: "PHOTO_GRAPH_UNAVAILABLE" },
+      }) satisfies ActionResult
+    }),
+  }
+
+  const askAction: Action = {
+    name: "PHOTO_GRAPH_ASK",
+    similes: ["ASK_MEMORY_GRAPH", "ASK_SCREENSHOTS"],
+    description: "Answer a natural-language question using the owner's local on-device screenshot and Safari memory graph.",
+    contexts: ["photos", "general", "memory"],
+    roleGate: { minRole: "OWNER" },
+    tags: ["resource:photo-graph", "capability:read"],
+    parameters: [
+      { name: "question", description: "Natural-language question about saved spots, receipts, recipes, or flights.", required: true, schema: { type: "string", maxLength: 500 } },
+    ],
+    validate: async () => true,
+    handler: (_runtime, _message, _state, options) => runPromise(effect {
+      return (effect {
+        const params = paramsOf(options)
+        const question = readString(params, "question") ?? ""
+        const answer = try askPhotoGraph(question, port)
+        return {
+          success: true,
+          text: answer.answer,
+          data: { actionName: "PHOTO_GRAPH_ASK", readOnlyOperation: true, engine: answer.engine, answer: answer.answer },
+        } satisfies ActionResult
+      }) catch (error) => ({
+        success: false,
+        text: failureMessage(error),
+        data: {
+          actionName: "PHOTO_GRAPH_ASK",
+          code: error instanceof PhotoGraphRefused ? "PHOTO_GRAPH_REFUSED" : "PHOTO_GRAPH_UNAVAILABLE",
+        },
+      }) satisfies ActionResult
+    }),
+  }
+
+  return [searchAction, savedPlacesAction, deadlinesAction, askAction]
+}
+
+export function createPhotoGraphPlugin(port: PhotoGraphPlugin = PhotoGraph): Plugin {
+  return {
+    name: "@elizaos/capacitor-photo-graph",
+    description: "On-device Apple Vision OCR screenshot memory graph, saved places geofence radar, and upcoming return/travel deadlines.",
+    actions: createPhotoGraphActions(port),
+    providers: [createPhotoGraphProvider(port)],
+  }
+}
+
+export const photoGraphPlugin: Plugin = createPhotoGraphPlugin()

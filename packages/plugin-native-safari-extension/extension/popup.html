@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Eliza Safari Co-Pilot</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="wrap">
+    <header class="hdr">
+      <div class="brand">
+        <span class="dot"></span>
+        <h1>Eliza Co-Pilot</h1>
+      </div>
+      <span id="engineBadge" class="badge">On-Device</span>
+    </header>
+
+    <section class="actions">
+      <button id="bsBtn" class="btn primary">BS & Fee Check</button>
+      <button id="saveBtn" class="btn">Save to Memory</button>
+    </section>
+
+    <section class="askBox">
+      <input id="questionInput" type="text" placeholder="Ask about this page or your screenshots…" />
+      <button id="askBtn" class="btn">Ask</button>
+    </section>
+
+    <section id="output" class="output">Ready — private on-device Safari &amp; Screenshot memory graph.</section>
+
+    <footer id="statsBar" class="stats">Loading local graph stats…</footer>
+  </main>
+  <script src="popup.js" type="module"></script>
+</body>
+</html>
