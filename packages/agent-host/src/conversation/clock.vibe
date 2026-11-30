@@ -108,45 +108,53 @@ interface StatedEventTime {
   readonly zoneStated: boolean
 }
 
-const zoneAfterRange = /^\s*(?:\(\s*|,\s*|\bin\s+|\bat\s+)?([A-Za-z]+(?:[+\/\-][A-Za-z0-9]+(?::[0-9]+)?)*)\s*(?:\b(?:time|local)\b)?\s*\)?/i
-const zoneBeforeRange = /(?:\bin\s+)?([A-Za-z]+(?:[+\/\-][A-Za-z0-9]+(?::[0-9]+)?)*)\s*(?:\b(?:time|local)\b)?\s*[,:(]?\s*(?:(?:\bthat(?:['’]s| is)|\bit(?:['’]s| is)|\bwhich is|\bis|\bwas|\bwould be|\bwill be|\bat|\bnow|\bthen)\s*)*$/i
-const zoneOpensSentence = /(?:^|[.!?]\s+)(?:in\s+)?([A-Za-z]+(?:[+\/\-][A-Za-z0-9]+(?::[0-9]+)?)*)\s*(?:\b(?:time|local)\b)?\s*,\s*[^.!?]*$/i
+const zoneToken = String.raw`(?:(?:UTC|GMT)[ \t]*[+−-][ \t]*[\w:]+|[+−-]\d[\w:]*|[A-Za-z][\w/+−-]*)`
+const zoneBoundary = String.raw`(?=$|[\s,.;:!?()])`
+const zoneTimeLabel = String.raw`(?:[ \t]+(time|local)\b)?`
+const zoneAfterRange = new RegExp(String.raw`^[ \t]*(\(|,)?[ \t]*(?:(in|at)[ \t]+)?(${zoneToken})${zoneBoundary}${zoneTimeLabel}[ \t]*(\))?`, "i")
+const zoneBeforeRange = new RegExp(String.raw`(?:^|[ \t,(])(?:(in|at)[ \t]+)?(${zoneToken})${zoneBoundary}${zoneTimeLabel}[ \t]*([,:])?[ \t]*(?:(?:that(?:['’]s| is)|it(?:['’]s| is)|which is|is|was|would be|will be|at|now|then)\b[ \t]*)*$`, "i")
+const zoneOpensSentence = new RegExp(String.raw`(?:^|[.!?][ \t]+)(?:(in|at)[ \t]+)?(${zoneToken})${zoneBoundary}${zoneTimeLabel}[ \t]*[,:][ \t]*[^;.!?\r\n]*$`, "i")
+const signedZone = /^(?:(?:UTC|GMT)[ \t]*)?[+−-]/i
+const zoneOffset = /^(?:(UTC|GMT)[ \t]*)?[+−-][ \t]*(\d{1,2})(?::[0-5]\d|([0-5]\d))?$/i
+const shortZone = /^(?:UTC|GMT|Z|MSK|[A-Z]{2,3}T|[A-Z]{3}\d[A-Z]{3})$/i
 
-function isZone(word: string): boolean {
-  if (/^(?:UTC|GMT)[+-]/i.test(word)) return true
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: word })
-    return true
-  } catch {
-    return false
+function statedZone(word: string | undefined, qualified: boolean): boolean {
+  if (word === undefined) return false
+  if (signedZone.test(word)) {
+    const offset = zoneOffset.exec(word)
+    return offset !== null && Number(offset[2]) < 24 && (offset[2].length === 2 || (offset[1] !== undefined && offset[3] === undefined))
   }
+  return (qualified || word.includes("/") || shortZone.test(word)) && (/^z$/i.test(word) || knownZone(word))
 }
 
-// ICU takes plain words as legacy zone IDs (Japan, Turkey, Egypt), so a reply states a zone only where it gives its
-// range in that zone: right after the range ("1–2 AM Tokyo", "1–2 AM (Asia/Tokyo)", "1–2 AM in Tokyo time"), right
-// before it ("Tokyo time: 1–2 AM", "Japan, that's 1–2 AM"), or opening its sentence ("In Japan, your Japan trip is
-// now 1–2 AM"). "Your Japan trip is now 3–4 PM" and "3–4 PM. Enjoy Japan!" state no zone.
-function zoneNextToRange(reply: string, range: RegExpMatchArray): boolean {
-  const at = range.index
-  if (at === undefined) return false
-  const after = zoneAfterRange.exec(reply.slice(at + range[0].length))?.[1]
-  const lead = reply.slice(0, at)
-  const before = [zoneBeforeRange.exec(lead)?.[1], zoneOpensSentence.exec(lead)?.[1]].find((word) => word !== undefined && isZone(word))
-  return (after !== undefined && isZone(after)) || before !== undefined
+function eventZoneContext(lead: string, tail: string) {
+  const after = zoneAfterRange.exec(tail)
+  const before = zoneBeforeRange.exec(lead)
+  const opening = zoneOpensSentence.exec(lead)
+  const attached = after !== null && (after[1] !== "," || after[2] !== undefined || /^(?:$|[,.;!?])/.test(tail.slice(after[0].length)))
+  const immediateLabel = before?.[4] === ":" || (before?.[4] === "," && before.index === 0)
+  const zoneStated = (attached && statedZone(after[3], after[2] !== undefined || after[4] !== undefined || (after[1] === "(" && after[5] === ")"))) ||
+    statedZone(before?.[2], before?.[1] !== undefined || before?.[3] !== undefined || immediateLabel) ||
+    statedZone(opening?.[2], opening?.[1] !== undefined || opening?.[3] !== undefined)
+  const beforeOffset = before !== null && signedZone.test(before[2]) ? lead.slice(0, before.index) : lead
+  const afterOffset = attached && signedZone.test(after[3]) ? tail.slice(after[0].length) : tail
+  return { zoneStated, otherText: `${beforeOffset} ${afterOffset}` }
 }
 
 function statedEventTime(reply: string): StatedEventTime | undefined {
   const found = [...reply.matchAll(clockRange)]
   const [only] = found
-  if (only === undefined || found.length !== 1 || clockMention.test(reply.replace(only[0], " "))) return undefined
+  if (only === undefined || only.index === undefined || found.length !== 1) return undefined
+  const lead = reply.slice(0, only.index)
+  const { zoneStated, otherText } = eventZoneContext(lead, reply.slice(only.index + only[0].length))
+  if (clockMention.test(otherText)) return undefined
   const start = only[1] !== undefined ? minuteOf(only[1], only[2], only[3] ?? only[6]) : minuteOf(only[7], only[8], undefined)
   const end = only[1] !== undefined ? minuteOf(only[4], only[5], only[6]) : minuteOf(only[9], only[10], undefined)
   if (start === undefined || end === undefined) return undefined
-  const lead = reply.slice(0, only.index)
   const claim: EventTimeClaim = /\bto\b/i.test(only[0]) && moveFrom.test(lead) && !intervalFrom.test(lead)
     ? { tag: "EventMoveStart", start: end }
     : { tag: "EventTimeRange", start, end }
-  return { claim, zoneStated: zoneNextToRange(reply, only) }
+  return { claim, zoneStated }
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {

@@ -2237,6 +2237,28 @@ it.live(`A reply that misstates the time a calendar change got is asked for once
   const correctedMove = try turn("Done, your dentist moved from 3 PM to 4 PM.", moved)
   const movedRange = "I moved your dentist and it now runs from 9 AM to 10 AM."
   const rightRangeAfterMove = try turn(movedRange)
+  const qualifiedReplies = [
+    "Done, your dentist is now 3–4 PM (America/Argentina/Buenos_Aires).",
+    "Done, your dentist is now 3–4 PM +09.",
+    "Done, your dentist moved from 3 PM to 4 PM UTC+05:30.",
+    "In Japan, your dentist is now 3–4 PM.",
+    "Japan time: your dentist is now 3–4 PM.",
+  ]
+  const qualified = try Effect.forEach(qualifiedReplies, effect (said) => {
+    const answer = try turn(said)
+    return [answer.reply, answer.calls]
+  })
+  const correction = "Done, your dentist is now 9–10 AM."
+  const incidentalReplies = [
+    "Done, your dentist is now 3–4 PM, Japan was mentioned earlier.",
+    "Done, your dentist is now 3–4 PM UTC+99.",
+    "Done, your dentist is now 3–4 PM GMT+05:30:99.",
+    "Your Egypt trip is now 3–4 PM, Turkey was mentioned earlier.",
+  ]
+  const incidental = try Effect.forEach(incidentalReplies, effect (said) => {
+    const answer = try turn(said, correction)
+    return [answer.reply, answer.calls, answer.note.includes(JSON.stringify(movedDentist))]
+  })
   try Effect.try(() => assert.deepStrictEqual({
     right: [right.reply, right.calls],
     corrected: [corrected.reply, corrected.calls, corrected.note.includes(JSON.stringify(movedDentist))],
@@ -2244,6 +2266,8 @@ it.live(`A reply that misstates the time a calendar change got is asked for once
     rightMove: [rightMove.reply, rightMove.calls],
     correctedMove: [correctedMove.reply, correctedMove.calls, correctedMove.note.includes("another start time")],
     rightRangeAfterMove: [rightRangeAfterMove.reply, rightRangeAfterMove.calls],
+    qualified,
+    incidental,
   }, {
     right: ["Done, your dentist is now 9–10 AM.", 2],
     corrected: ["Sorry, your dentist is now 9–10 AM.", 3, true],
@@ -2251,6 +2275,8 @@ it.live(`A reply that misstates the time a calendar change got is asked for once
     rightMove: [moved, 2],
     correctedMove: [moved, 3, true],
     rightRangeAfterMove: [movedRange, 2],
+    qualified: qualifiedReplies.map((said) => [said, 2]),
+    incidental: incidentalReplies.map(() => [correction, 3, true]),
   }))
 }, 120_000)
 
