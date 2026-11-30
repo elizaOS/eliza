@@ -2028,6 +2028,42 @@ it.effect('detectPii and SecretSwapSession keep a URL scheme and a prose ellipsi
   })
 })
 
+// spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
+it.effect('Keep explicit degree-and-direction coordinates while swapping nearby contacts (spec/core/secretSession.md, "A map coordinate never becomes a contact reference")', effect () => {
+  const phonesIn = (text: string) => detectPii(text).filter((m) => m.kind === "phone").map((m) => m.value)
+  const contact = "(415) 555-0199"
+  const card = `[MAPSCARD]\n${JSON.stringify({ kind: "place", place: { latitude: 37.7749295, longitude: 139.6917064 } })}\n[/MAPSCARD]`
+  const message = `The entrance is at 139.6917064° E. Call ${contact}.\n${card}`
+  const truncatedCard = `[MAPSCARD]\n{\nCall ${contact}.\n${card}`
+  const session = new SecretSwapSession()
+  const swapped = try Effect.try(() => session.substituteText(message))
+  assert.deepStrictEqual({
+    message: phonesIn(message),
+    truncatedCard: phonesIn(truncatedCard),
+    ordinaryContact: phonesIn("Call +415.5550199 for details."),
+    exactLimit: phonesIn("The boundary is at 180.0000000° W."),
+    beyondLimit: phonesIn("Recorded as 180.0000001° E."),
+    wrongDirection: phonesIn("Recorded as 139.6917064° N."),
+    noDirection: phonesIn("Recorded as 139.6917064°."),
+    directionWord: phonesIn("Recorded as 139.6917064° East."),
+    separateLine: phonesIn("Recorded as 139.6917064\n° E."),
+    swapped: swapped.replace(/__ELIZA_CONTACT_[0-9a-f]+_\d+__/g, "[reference]"),
+    restored: try Effect.try(() => session.restoreText(swapped)),
+  }, {
+    message: [contact],
+    truncatedCard: [contact],
+    ordinaryContact: ["415.5550199"],
+    exactLimit: [],
+    beyondLimit: ["180.0000001"],
+    wrongDirection: ["139.6917064"],
+    noDirection: ["139.6917064"],
+    directionWord: ["139.6917064"],
+    separateLine: ["139.6917064"],
+    swapped: `The entrance is at 139.6917064° E. Call [reference].\n${card}`,
+    restored: message,
+  })
+})
+
 // spec/core/models.md, "Story: Get a whole answer from a busy provider"; spec/core/models.md, "A model call takes no output cap from settings"; spec/core/models.md, "An extractor pass refused with a temporary rate limit waits it out, at most five seconds, and is sent once more"
 it.live("Get a whole answer from a busy provider: no setting caps output, an older character loads without its cap, and each extractor pass waits out a rate limit once (spec/core/models.md, \"Story: Get a whole answer from a busy provider\")", () => scoped(effect {
   const limited = () => Object.assign(new Error("Too many requests"), { status: 429, retryAfterMs: 200 })

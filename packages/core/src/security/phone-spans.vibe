@@ -1,11 +1,14 @@
 // spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
+import { mapCoordinate } from "../../gen/core__secretSession.effect.vibe"
+
 export const PHONE_PATTERN = /(?<!\d)(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]?\d{4}(?!\d)|\+[1-9]\d{7,14}(?!\d)/g
 
 const MAPS_CARD = /\[[ \t]*MAPSCARD[ \t]*\][ \t]*\r?\n[ \t]*\{[^\n]*\}[ \t]*(?=\r?\n|$)(?:\r?\n[ \t]*\[[ \t]*\/[ \t]*MAPSCARD[ \t]*\])?/g
 const COORDINATE_KEY_BEFORE = /(?:^|[^\p{L}\p{N}_])(?:lat|lng|lon|long|latitude|longitude)\\?["']?\s*[:=]\s*\\?["']?\s*[-+]?\s*$/iu
 const GEO_WORD = /(?:^|[^\p{L}])(?:lat|lng|lon|latitude|longitude|coordinates?|coords?|geo(?:json|location)?|bbox|bounds|center|centre|location|waypoints?|polyline)(?![\p{L}])/iu
 const GEO_WORD_WINDOW = 160
-const COORDINATE_DECIMAL = /^\d{1,3}\.\d{4,}$/
+const COORDINATE_DECIMAL = /^(\d{1,3})\.(\d{4,})$/
+const DEGREE_DIRECTION = /[ \t]*°[ \t]*([NnSsEeWw])(?![\p{L}\p{M}\p{N}_])/uy
 
 function mapsCards(text: string): Array<readonly [number, number]> {
   if (!/MAPSCARD/i.test(text)) return []
@@ -13,12 +16,21 @@ function mapsCards(text: string): Array<readonly [number, number]> {
 }
 
 function coordinateDecimal(text: string, start: number, end: number): boolean {
-  if (!COORDINATE_DECIMAL.test(text.slice(start, end).trim())) return false
+  const decimal = COORDINATE_DECIMAL.exec(text.slice(start, end).trim())
+  if (!decimal) return false
   const before = text.slice(Math.max(0, start - GEO_WORD_WINDOW), start)
-  return /-\s*$/.test(before)
+  if (/-\s*$/.test(before)
     || /\d\.\d{4,}\s*[,;/]\s*[-+]?\s*$/.test(before)
     || /^\s*[,;/]\s*[-+]?\d{1,3}\.\d{4,}/.test(text.slice(end, end + 24))
-    || GEO_WORD.test(before)
+    || GEO_WORD.test(before)) return true
+  DEGREE_DIRECTION.lastIndex = end
+  const direction = DEGREE_DIRECTION.exec(text)?.[1]
+  return direction !== undefined && mapCoordinate({
+    tag: "DegreeDecimal",
+    axis: /[NnSs]/.test(direction) ? "LatitudeAxis" : "LongitudeAxis",
+    wholeDegrees: Number(decimal[1]),
+    fractionNonzero: /[1-9]/.test(decimal[2]),
+  })
 }
 
 export function findPhoneSpans(text: string): Array<{ value: string; start: number; end: number }> {
