@@ -189,14 +189,25 @@ public class AgentService extends Service {
   }
 
   static boolean verifiedWalletOwner(WalletExportRequest.Owner expected) {
+    return expected.equals(walletOwner()) && walletAccountStatus(expected.account()) == WalletAccountStatus.AUTHORIZED
+      && expected.equals(walletOwner());
+  }
+
+  enum WalletAccountStatus { UNKNOWN, AUTHORIZED, DENIED }
+
+  static WalletAccountStatus walletAccountStatus(AgentCredentials.Account expected) {
     AgentService service = live;
-    if (service == null || !expected.equals(walletOwner())) return false;
+    if (service == null) return WalletAccountStatus.UNKNOWN;
     try {
-      AgentCredentials.Active active = service.credentials().current();
-      return active != null && (active.expiresAt() <= 0 || active.expiresAt() > System.currentTimeMillis())
-        && expected.account().equals(active.account()) && expected.equals(walletOwner());
+      AgentCredentials source = service.credentials();
+      if (source == AgentCredentials.NONE) return WalletAccountStatus.UNKNOWN;
+      AgentCredentials.Active active = source.current();
+      if (live != service) return WalletAccountStatus.UNKNOWN;
+      boolean matched = active != null && expected.equals(active.account())
+        && (active.expiresAt() <= 0 || active.expiresAt() > System.currentTimeMillis());
+      return matched ? WalletAccountStatus.AUTHORIZED : WalletAccountStatus.DENIED;
     } catch (Exception unreadable) {
-      return false;
+      return WalletAccountStatus.UNKNOWN;
     }
   }
 
@@ -230,13 +241,13 @@ public class AgentService extends Service {
     }
   }
 
-  static CompletableFuture<WalletImportRequest.Outcome> finishWalletImport(WalletExportRequest.Owner expected,
+  static CompletableFuture<Optional<WalletImportRequest.Outcome>> finishWalletImport(WalletExportRequest.Owner expected,
       WalletImportRequest.Preview preview, WalletImportRequest.Action action) {
     if (action != WalletImportRequest.Action.RECOVER && preview.expiresAt() <= System.currentTimeMillis())
       return CompletableFuture.completedFuture(null);
     return walletRequest(expected, ChannelPolicy.WALLET_IMPORT_FINISH_PATH,
       (key, id, expiry) -> WalletImportRequest.finish(expected, preview, action, key, id, expiry),
-      response -> WalletImportRequest.readFinish(response, preview, action));
+      response -> Optional.ofNullable(WalletImportRequest.readFinish(response, preview, action)));
   }
 
   private interface WalletBody {

@@ -1,4 +1,4 @@
-// spec/os/agentService/channel.md, "A call is refused before any I/O unless the agent is serving, its id is free and its list admits it"
+// spec/os/agentService/channel.md, "A call is refused before any I/O unless the agent is serving, its id is free and its list admits it"; spec/wallet/custody.md, "A native owner can recover an exact durable import result"
 package ai.eliza.os.agent;
 
 import android.app.Activity;
@@ -19,6 +19,7 @@ import android.text.InputFilter;
 import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
@@ -30,7 +31,6 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -38,7 +38,7 @@ import java.util.function.Consumer;
 public final class WalletKeyDialog {
   public record ImportResult(String kind, String family, String address) {}
 
-  private enum Stage { AUTHENTICATING, WAITING_FOR_FOREGROUND, AUTHORIZED }
+  private enum Stage { WAITING_FOR_RESIDENT, AUTHENTICATING, WAITING_FOR_FOREGROUND, AUTHORIZED }
 
   private static final long AUTHENTICATION_TIMEOUT = 120_000;
   private static final long VISIBLE_MILLIS = 30_000;
@@ -73,7 +73,7 @@ public final class WalletKeyDialog {
         return;
       }
       active = attempt.apply(lock, owner);
-      active.prompt();
+      active.start();
     });
   }
 
@@ -95,13 +95,14 @@ public final class WalletKeyDialog {
 
   private abstract class Attempt implements Application.ActivityLifecycleCallbacks {
     final Activity activity;
-    final WalletExportRequest.Owner owner;
-    private final KeyguardManager lock;
-    private final long authenticateBefore = SystemClock.elapsedRealtime() + AUTHENTICATION_TIMEOUT;
+    WalletExportRequest.Owner owner;
+    final KeyguardManager lock;
+    private final long authenticateBefore;
     private final CancellationSignal cancellation = new CancellationSignal();
     private final Runnable deadline = () -> close("cancelled");
     private final Runnable watch = this::watch;
-    private Stage stage = Stage.AUTHENTICATING;
+    private final ViewTreeObserver.OnWindowFocusChangeListener focus = focused -> { if (focused) refreshOwner(); };
+    private Stage stage;
     private AutoCloseable observation;
     private ActivityResultLauncher<Intent> deviceCredential;
     private AlertDialog dialog;
@@ -109,7 +110,13 @@ public final class WalletKeyDialog {
     private boolean wasFocused;
 
     Attempt(Activity activity, KeyguardManager lock, WalletExportRequest.Owner owner) {
+      this(activity, lock, owner, Stage.AUTHENTICATING, SystemClock.elapsedRealtime() + AUTHENTICATION_TIMEOUT);
+    }
+
+    Attempt(Activity activity, KeyguardManager lock, WalletExportRequest.Owner owner, Stage stage, long authenticateBefore) {
       this.activity = activity; this.lock = lock; this.owner = owner;
+      this.stage = stage;
+      this.authenticateBefore = authenticateBefore;
     }
 
     abstract String title();
@@ -118,10 +125,51 @@ public final class WalletKeyDialog {
     abstract void clearProtectedValues();
     abstract void answer(String kind);
 
-    private void prompt() {
+    private void start() {
       activity.getApplication().registerActivityLifecycleCallbacks(this);
-      observation = AgentService.observe(() -> main.post(() -> { if (!ownerCurrent()) close("cancelled"); }));
-      main.postDelayed(deadline, AUTHENTICATION_TIMEOUT);
+      observation = AgentService.observe(() -> main.post(this::refreshOwner));
+      main.postDelayed(deadline, Math.max(0, authenticateBefore - SystemClock.elapsedRealtime()));
+      if (stage == Stage.WAITING_FOR_RESIDENT) {
+        activity.getWindow().getDecorView().getViewTreeObserver().addOnWindowFocusChangeListener(focus);
+        refreshOwner();
+      } else prompt();
+    }
+
+    private void refreshOwner() {
+      if (!live()) return;
+      if (stage != Stage.WAITING_FOR_RESIDENT) {
+        if (!ownerCurrent()) ownerLost();
+        return;
+      }
+      if (SystemClock.elapsedRealtime() >= authenticateBefore || !foreground(activity) || !lock.isDeviceSecure()
+          || lock.isDeviceLocked()) {
+        close("cancelled");
+        return;
+      }
+      AgentService.WalletAccountStatus account = AgentService.walletAccountStatus(owner.account());
+      if (account == AgentService.WalletAccountStatus.DENIED) { close("cancelled"); return; }
+      if (account == AgentService.WalletAccountStatus.UNKNOWN) return;
+      WalletExportRequest.Owner current = AgentService.walletOwner();
+      if (current == null || current.epoch() <= owner.epoch()) return;
+      if (!owner.account().equals(current.account()) || !AgentService.walletImportAllowed()) {
+        close("cancelled");
+        return;
+      }
+      if (!activity.hasWindowFocus() || !AgentService.verifiedWalletOwner(current)) return;
+      stopWaitingForFocus();
+      owner = current;
+      stage = Stage.AUTHENTICATING;
+      prompt();
+    }
+
+    void ownerLost() { close("cancelled"); }
+
+    private void stopWaitingForFocus() {
+      ViewTreeObserver observer = activity.getWindow().getDecorView().getViewTreeObserver();
+      if (observer.isAlive()) observer.removeOnWindowFocusChangeListener(focus);
+    }
+
+    private void prompt() {
       try {
         if (Build.VERSION.SDK_INT < 30) {
           promptScreenLock(title(), detail());
@@ -162,7 +210,7 @@ public final class WalletKeyDialog {
       afterAuthentication();
     }
 
-    private boolean ownerCurrent() { return owner.equals(AgentService.walletOwner()); }
+    final boolean ownerCurrent() { return owner.equals(AgentService.walletOwner()); }
 
     final boolean live() { return active == this; }
 
@@ -185,10 +233,7 @@ public final class WalletKeyDialog {
     final boolean present(AlertDialog next, long duration, boolean entry) {
       if (!entitled()) { close("cancelled"); return false; }
       try {
-        if (dialog != null) {
-          dialog.setOnDismissListener(null);
-          dialog.dismiss();
-        }
+        hideDialog();
         dialog = next;
         dialog.setOwnerActivity(activity);
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -219,22 +264,47 @@ public final class WalletKeyDialog {
       wasFocused |= focused;
     }
 
-    final void close(String kind) {
-      if (!live()) return;
+    private void hideDialog() {
+      main.removeCallbacks(watch);
+      if (dialog == null) return;
+      dialog.setOnDismissListener(null);
+      dialog.dismiss();
+      dialog = null;
+    }
+
+    final long awaitImportResult() {
+      hideDialog();
+      main.removeCallbacks(deadline);
+      main.postDelayed(deadline, AUTHENTICATION_TIMEOUT);
+      return SystemClock.elapsedRealtime() + AUTHENTICATION_TIMEOUT;
+    }
+
+    final void replaceWith(Attempt next) {
+      if (!dispose()) return;
+      active = next;
+      next.start();
+    }
+
+    final boolean dispose() {
+      if (!live()) return false;
       active = null;
       main.removeCallbacks(deadline);
-      main.removeCallbacks(watch);
+      if (stage == Stage.WAITING_FOR_RESIDENT) stopWaitingForFocus();
       cancellation.cancel();
       if (deviceCredential != null) deviceCredential.unregister();
       activity.getApplication().unregisterActivityLifecycleCallbacks(this);
       if (observation != null) try { observation.close(); } catch (Exception ignored) { }
       clearProtectedValues();
-      if (dialog != null) dialog.dismiss();
-      answer(kind);
+      hideDialog();
+      return true;
     }
 
+    final void close(String kind) { if (dispose()) answer(kind); }
+
     @Override public void onActivityResumed(Activity resumed) { if (resumed == activity) main.post(this::afterAuthentication); }
-    @Override public void onActivityPaused(Activity paused) { if (paused == activity && dialog != null) close("cancelled"); }
+    @Override public void onActivityPaused(Activity paused) {
+      if (paused == activity && stage != Stage.AUTHENTICATING && stage != Stage.WAITING_FOR_FOREGROUND) close("cancelled");
+    }
     @Override public void onActivityStopped(Activity stopped) {
       if (stopped == activity && (activity.isFinishing() || stage == Stage.AUTHORIZED)) close("cancelled");
     }
@@ -289,8 +359,7 @@ public final class WalletKeyDialog {
     private final Consumer<ImportResult> completion;
     private EditText input;
     private WalletImportRequest.Preview preview;
-    private ImportResult saved;
-    private boolean confirming;
+    private long recoverBefore;
 
     ImportAttempt(Activity activity, KeyguardManager lock, WalletExportRequest.Family family,
         WalletExportRequest.Owner owner, Consumer<ImportResult> completion) {
@@ -357,41 +426,94 @@ public final class WalletKeyDialog {
         .setMessage(activity.getString(R.string.eliza_wallet_import_address, family.label, checked.target().address()))
         .setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.eliza_wallet_import_save, null).create();
       if (present(review, Math.min(remaining, VISIBLE_MILLIS), false))
-        review.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(ignored -> save(review, checked));
+        review.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(ignored -> save(checked));
     }
 
-    private void save(AlertDialog review, WalletImportRequest.Preview checked) {
-      if (!entitled() || !AgentService.verifiedWalletOwner(owner)) { close("cancelled"); return; }
-      if (confirming) return;
-      confirming = true;
-      review.setCancelable(false);
-      review.setCanceledOnTouchOutside(false);
-      review.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
-      review.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
-      AgentService.finishWalletImport(owner, checked, WalletImportRequest.Action.COMMIT)
-        .thenCompose(outcome -> outcome == null
-          ? AgentService.finishWalletImport(owner, checked, WalletImportRequest.Action.RECOVER)
-          : CompletableFuture.completedFuture(outcome))
+    private void save(WalletImportRequest.Preview checked) {
+      WalletExportRequest.Owner approved = owner;
+      if (!entitled() || !AgentService.verifiedWalletOwner(approved)) { close("cancelled"); return; }
+      if (recoverBefore != 0) return;
+      recoverBefore = awaitImportResult();
+      AgentService.finishWalletImport(approved, checked, WalletImportRequest.Action.COMMIT)
         .whenComplete((outcome, failed) -> main.post(() -> {
-          if (!live()) return;
-          if (!entitled() || !AgentService.verifiedWalletOwner(owner) || failed != null || outcome == null) {
-            close("unavailable");
-            return;
-          }
-          saved = new ImportResult(outcome.kind(), family.wire, outcome.target().address());
-          preview = null;
-          close(saved.kind());
+          if (!maySettle(checked)) return;
+          if (outcome != null && outcome.isPresent()) { complete(outcome.get()); return; }
+          AgentService.finishWalletImport(approved, checked, WalletImportRequest.Action.RECOVER)
+            .whenComplete((read, unavailable) -> main.post(() -> {
+              if (!maySettle(checked)) return;
+              if (read == null) recover(checked);
+              else read.ifPresentOrElse(this::complete, () -> close("unavailable"));
+            }));
         }));
+    }
+
+    private boolean maySettle(WalletImportRequest.Preview checked) {
+      if (!live()) return false;
+      if (SystemClock.elapsedRealtime() >= recoverBefore) close("unavailable");
+      else if (!ownerCurrent()) recover(checked);
+      else if (entitled() && AgentService.verifiedWalletOwner(owner)) return true;
+      else close("unavailable");
+      return false;
+    }
+
+    private void complete(WalletImportRequest.Outcome outcome) {
+      if (dispose()) completion.accept(importResult(outcome));
+    }
+
+    @Override void ownerLost() {
+      if (recoverBefore != 0 && preview != null) recover(preview);
+      else super.ownerLost();
+    }
+
+    private void recover(WalletImportRequest.Preview checked) {
+      replaceWith(new RecoveryAttempt(activity, lock, owner, checked, recoverBefore, completion));
     }
 
     @Override void clearProtectedValues() {
       if (input != null) input.getText().clear();
-      if (preview != null && !confirming) AgentService.finishWalletImport(owner, preview, WalletImportRequest.Action.CANCEL);
+      if (preview != null && recoverBefore == 0) AgentService.finishWalletImport(owner, preview, WalletImportRequest.Action.CANCEL);
       preview = null;
     }
 
     @Override void answer(String kind) {
-      completion.accept(saved != null ? saved : new ImportResult(confirming ? "unavailable" : kind, null, null));
+      completion.accept(new ImportResult(recoverBefore != 0 ? "unavailable" : kind, null, null));
     }
+  }
+
+  private final class RecoveryAttempt extends Attempt {
+    private final WalletImportRequest.Preview preview;
+    private final Consumer<ImportResult> completion;
+
+    RecoveryAttempt(Activity activity, KeyguardManager lock, WalletExportRequest.Owner owner, WalletImportRequest.Preview preview,
+        long recoverBefore, Consumer<ImportResult> completion) {
+      super(activity, lock, owner, Stage.WAITING_FOR_RESIDENT, recoverBefore);
+      this.preview = preview;
+      this.completion = completion;
+    }
+
+    @Override String title() { return activity.getString(R.string.eliza_wallet_import_recovery); }
+    @Override String detail() {
+      var target = preview.target();
+      return activity.getString(R.string.eliza_wallet_import_address, target.family().label, target.address());
+    }
+
+    @Override void authorized() {
+      AgentService.finishWalletImport(owner, preview, WalletImportRequest.Action.RECOVER)
+        .whenComplete((outcome, failed) -> main.post(() -> {
+          if (!live()) return;
+          if (!entitled() || !AgentService.verifiedWalletOwner(owner) || outcome == null || outcome.isEmpty()) {
+            close("unavailable");
+          } else if (dispose()) {
+            completion.accept(importResult(outcome.get()));
+          }
+        }));
+    }
+
+    @Override void clearProtectedValues() {}
+    @Override void answer(String kind) { completion.accept(new ImportResult("unavailable", null, null)); }
+  }
+
+  private static ImportResult importResult(WalletImportRequest.Outcome outcome) {
+    return new ImportResult(outcome.kind(), outcome.target().family().wire, outcome.target().address());
   }
 }

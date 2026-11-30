@@ -143,12 +143,38 @@ public final class NativeHeadersJourney {
         answered(channel.request(CallerKind.NATIVE, "POST", ChannelPolicy.WALLET_IMPORT_FINISH_PATH, finish)));
       emit("import-" + action + "-proof", proof(agent));
     }
+    emit("import-old-launch-retired", channel.retire(channel.policy().servingEpoch()));
+    byte[] staleRecovery = WalletImportRequest.finish(owner, checked, WalletImportRequest.Action.RECOVER, frameKey, requestId, 20_000);
+    int whileUnavailable = agent.frames.size();
+    emit("import-between-launches",
+      answered(channel.request(CallerKind.NATIVE, "POST", ChannelPolicy.WALLET_IMPORT_FINISH_PATH, staleRecovery)));
+    emit("import-between-launches-frames", agent.frames.size() - whileUnavailable);
+    long nextEpoch = 4;
+    String nextToken = "restarted-token-for-the-journey";
+    emit("import-new-launch-opened", channel.open(nextEpoch, nextToken, Path.of("agent-restarted.sock")));
+    Arrays.fill(fixtureKey, (byte) 9);
+    String nextKey = Base64.getUrlEncoder().withoutPadding().encodeToString(fixtureKey);
+    var nextOwner = new WalletExportRequest.Owner(nextEpoch, owner.account());
+    byte[] recover = WalletImportRequest.finish(nextOwner, checked, WalletImportRequest.Action.RECOVER, nextKey,
+      UUID.fromString("e88f197d-179d-4aff-88d5-fc02b9bd765b"), 50_000);
+    int beforeRecovery = agent.frames.size();
+    emit("import-restart-renderer",
+      answered(channel.request(CallerKind.RENDERER, "POST", ChannelPolicy.WALLET_IMPORT_FINISH_PATH, recover)));
+    emit("import-restart-native",
+      answered(channel.request(CallerKind.NATIVE, "POST", ChannelPolicy.WALLET_IMPORT_FINISH_PATH, recover)));
+    emit("import-restart-frames", agent.frames.size() - beforeRecovery);
+    emit("import-restart-token", headersOf(agent.last()) instanceof JSONObject headers ? headers.opt("authorization") : null);
+    emit("import-restart-body", walletBody(agent));
   }
 
   private static Object proof(Agent agent) {
+    return json(() -> walletBody(agent).getString("proof"));
+  }
+
+  private static JSONObject walletBody(Agent agent) {
     return json(() -> {
       byte[] wire = Base64.getDecoder().decode(agent.last().getJSONObject("payload").getString("bodyBase64"));
-      return new JSONObject(new String(wire, StandardCharsets.UTF_8)).getString("proof");
+      return new JSONObject(new String(wire, StandardCharsets.UTF_8));
     });
   }
 
