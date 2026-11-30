@@ -1945,6 +1945,43 @@ it.effect('detectPii and SecretSwapSession detect and swap hyphen-terminated cre
   assert.deepStrictEqual(detectPii(`key AIza${"A".repeat(35)}X end`), [])
   assert.deepStrictEqual(detectPii(`key AIza${"A".repeat(35)}- end`), [])
 
+  const lowerIban = "de89 3704 0044 0532 0130 00"
+  const compactLowerIban = "gb82west12345698765432"
+  const shortBasic = "YWRtaW46cHc="
+  assert.deepStrictEqual(
+    detectPii(`wire ${lowerIban} EUR or ${compactLowerIban} with Authorization: Basic ${shortBasic}`).map((m) => [m.kind, m.value]),
+    [
+      ["iban", lowerIban],
+      ["iban", compactLowerIban],
+      ["basic-auth-header", shortBasic],
+    ],
+  )
+  assert.deepStrictEqual(detectPii("Authorization: Basic YWJjZGVm"), [])
+  const piiSession = new SecretSwapSession()
+  const piiInput = `send to ${lowerIban} using Authorization: Basic ${shortBasic}`
+  const piiSwapped = try Effect.try(() => piiSession.substituteText(piiInput))
+  assert.strictEqual(piiSwapped.includes(lowerIban), false)
+  assert.strictEqual(piiSwapped.includes(shortBasic), false)
+  assert.strictEqual(try Effect.try(() => piiSession.restoreText(piiSwapped)), piiInput)
+
+  const syntheticIban = "PL04" + "0".repeat(24)
+  const label = "Please record "
+  for (const value of [syntheticIban, syntheticIban.toLowerCase()]) {
+    const input = `${label}${value} soon.`
+    const spans = detectPii(input).filter((match) => match.kind === "iban")
+    const swap = new SecretSwapSession()
+    const substituted = try Effect.try(() => swap.substituteText(input))
+    assert.deepStrictEqual({
+      spans: spans.map(({ start, end }) => [start, end]),
+      hidden: !substituted.includes(value),
+      prose: substituted.startsWith(label) && substituted.endsWith(" soon."),
+      restored: try Effect.try(() => swap.restoreText(substituted)) === input,
+    }, { spans: [[label.length, label.length + value.length]], hidden: true, prose: true, restored: true })
+  }
+  for (const legacy of ["ZZ66" + "0".repeat(24), "PL04" + "0".repeat(20)]) {
+    assert.strictEqual(detectPii(legacy).some(({ kind, value }) => kind === "iban" && value === legacy), true)
+  }
+
   const alias = "Review the xoxb-build-fixture123_notes label today."
   const uri = "Fetch https://fixture-user:fixture-pass@example.test/jobs when ready."
   const session = new SecretSwapSession()
