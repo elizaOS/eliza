@@ -139,9 +139,9 @@ export function isSafeFenceBreak(
   return !findFenceSpanAt(spans, index)
 }
 
-type CompactCodeFenceBody = { body: string; openingPayload: string }
+export type CompactCodeFenceBody = { body: string; openingPayload: string }
 
-type WholeCodeFenceBodies = {
+export type WholeCodeFenceBodies = {
   formalBody?: string
   compactBody?: CompactCodeFenceBody
   attachedLabelPayload?: string
@@ -174,7 +174,7 @@ function compactBacktickBody(value: string, languages: readonly string[]): Compa
 
   const inner = value.slice(markerLength, end)
   const opening = inner.replace(/^[ \t]*/u, "")
-  const labelStart = opening.slice(0, languages[0]?.length ?? 0).toLowerCase()
+  const labelStart = opening.slice(0, Math.max(...languages.map((language) => language.length))).toLowerCase()
   const language = languages.find((name) => labelStart.startsWith(name))
   if (language === undefined && /^[A-Za-z0-9]+\s/u.test(inner)) return undefined
   const rawBody = language === undefined ? inner : opening.slice(language.length)
