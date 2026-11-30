@@ -1,5 +1,5 @@
 // spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"; spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"
-import type { RouteArea } from "../../gen/cloud__deployment.effect.vibe"
+import { routeMethodMatches, type RouteArea } from "../../gen/cloud__deployment.effect.vibe"
 import type { RateClass } from "../billing/plans.vibe"
 import type { Deployment } from "@elizaos/cloud"
 import type { CachedInference } from "../services/inference-metering.vibe"
@@ -94,7 +94,7 @@ export function matchRoute(routes: ReadonlyArray<Route>, method: string, pathnam
     const params = matchPath(route.path, pathname)
     return params === undefined ? [] : [{ route, params }]
   })
-  const exact = candidates.find((candidate) => candidate.route.method === method || (method === "HEAD" && candidate.route.method === "GET" && candidate.route.upgrade === undefined))
+  const exact = candidates.find((candidate) => routeMethodMatches(candidate.route.method, method, candidate.route.upgrade === "websocket"))
   if (exact !== undefined) return { kind: "route", route: exact.route, params: exact.params }
   if (candidates.length > 0) return { kind: "methodNotAllowed", allowed: candidates.map((candidate) => candidate.route.method) }
   return { kind: "none" }

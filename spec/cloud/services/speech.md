@@ -264,10 +264,11 @@ normalization and timing. Any other key is refused `400 invalid_request`.
 The same key with other words, another voice or other options is a new paid
 request. A synthesis whose hold already exists, a retry after a lost
 answer, is spoken again without another debit to the account. The first
-request's settlement stands. On the cache-backed deployment, the new
-provider attempt receives its own deployment-funded receipt before dispatch,
-in the same cache operation that checks the original hold's replay status.
-It is spoken again only while that hold is dispatched or has been
+request's settlement stands. The new provider attempt receives its own
+deployment-funded receipt before dispatch. The database transaction or
+cache operation checks the original hold's current replay status and marks
+the new attempt dispatched together. Both follow their funding ownership
+fences. It is spoken again only while the original hold is dispatched or has been
 charged; one released, or settled at nothing because the provider refused
 it, is refused `409 idempotency_conflict` with no provider call, since
 nothing paid for it.
@@ -279,18 +280,21 @@ pure def lawSpeechSharesTheStandardLimitAndNoHold(plan: P::PlanKey, organization
   R::validLimit(speechLimit(plan)) and speechLimit(plan).name == P::planRateLimitName(P::StandardRequests)
     and (speechHoldKey(organization, requestId) == speechHoldKey(other, requestId) implies organization == other)
 type SynthesisCourse = SpeakFresh | SpeakAgain | RefuseSpeechRepeat
-pure val cachedSynthesisReplayLane = M::SponsoredSpeech
+pure val synthesisReplayLane = M::SponsoredSpeech
 pure def synthesisCourseOf(replayed: bool, earlier: M::Hold): SynthesisCourse =
   if (not(replayed)) SpeakFresh
   else if (earlier.phase == M::Dispatched or (earlier.phase == M::Settled and earlier.charged + earlier.uncollected > 0)) SpeakAgain
   else RefuseSpeechRepeat
 pure val earlierValues: Set[M::Hold] = Set(M::initial, { ...M::initial, phase: M::Reserved, quote: 9, reserved: 9 }, { ...M::initial, phase: M::Dispatched, quote: 9, reserved: 9 },
   { ...M::initial, phase: M::Settled, quote: 9, reserved: 9, charged: 9 }, { ...M::initial, phase: M::Settled, quote: 9, reserved: 9 }, { ...M::initial, phase: M::Released, quote: 9, reserved: 9 })
+pure def lawARepeatHasNoAccountFunding(replayed: bool, earlier: M::Hold, quoted: Micros): bool =
+  synthesisCourseOf(replayed, earlier) == SpeakAgain implies
+    M::splitHold(synthesisReplayLane, M::reservedFor(quoted), 0) == { allowancePart: 0, creditPart: 0 }
 pure def lawOnlyAFreshSynthesisHolds(replayed: bool, earlier: M::Hold): bool =
   (synthesisCourseOf(replayed, earlier) == SpeakFresh iff not(replayed))
     and (synthesisCourseOf(replayed, earlier) == SpeakAgain implies
       ((earlier.phase == M::Dispatched or earlier.phase == M::Settled) and
-        M::deploymentFunded(cachedSynthesisReplayLane) and M::sponsorshipFits(cachedSynthesisReplayLane, MeteredSpeech)))
+        M::deploymentFunded(synthesisReplayLane) and M::sponsorshipFits(synthesisReplayLane, MeteredSpeech)))
     and (earlier.phase == M::Released implies synthesisCourseOf(replayed, earlier) != SpeakAgain)
 ```
 

@@ -397,9 +397,13 @@ pure def lawAWorkerNeverOpensTheOtherEnvironmentsDatabase(p: Profile, environmen
 The table is every route `serve` mounts. The relay socket
 (`services/speechRelay`) runs the same route on the server half of a Worker
 socket pair, answered `101` once the route upgrades and kept running after
-that answer with the session state of the selected deployment; the provider's realtime sockets
-are dialed by fetch upgrade, the Worker's way to send handshake headers. The
-Worker-only routes are the device enrollment
+that answer with the session state of the selected deployment. Only GET can
+enter the speech WebSocket route. Ordinary GET routes also accept HEAD.
+Other methods on the speech socket path receive the usual HTTP refusal or
+CORS preflight response before the Worker connects to the database or claims
+a speech session. The provider's realtime sockets are dialed by fetch
+upgrade, the Worker's way to send handshake headers. The Worker-only routes
+are the device enrollment
 under `/api/auth/` with the native Google challenge, password backup,
 bounded decisions, the device's calendar reminders and selected Google
 attachments, a product's own `/api/product/` routes and `/health`. A path in
@@ -428,6 +432,16 @@ Other Workers and other paths use the server table and Worker-only routes
 in their usual order.
 
 ```quint
+pure def routeMethodMatches(declared: str, received: str, websocket: bool): bool =
+  if (websocket) declared == "GET" and received == "GET"
+  else received == declared or (received == "HEAD" and declared == "GET")
+pure val declaredValues = Set("GET", "POST", "PATCH", "DELETE")
+pure val receivedValues = Set("GET", "HEAD", "OPTIONS", "POST", "PATCH", "DELETE")
+pure def lawOnlyGetMatchesAWebSocketRoute(declared: str, received: str): bool =
+  routeMethodMatches(declared, received, true) iff (declared == "GET" and received == "GET")
+pure def lawHeadCanMatchAnOrdinaryGet(declared: str): bool =
+  routeMethodMatches(declared, "HEAD", false) iff (declared == "GET" or declared == "HEAD")
+
 type WorkerAnswer = FromGraceGoogle | FromServerTable | FromWorkerOnly | FromServerFallback
 pure def workerAnswer(inTable: bool, workerOnly: bool, graceGoogle: bool): WorkerAnswer =
   if (graceGoogle) FromGraceGoogle else if (inTable) FromServerTable else if (workerOnly) FromWorkerOnly else FromServerFallback
