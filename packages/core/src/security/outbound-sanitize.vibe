@@ -19,8 +19,6 @@ const QUICK_TAG_RE = new RegExp(
 )
 const CODE_BLOCK_RE = /```[\s\S]*?```/g
 
-const INLINE_CODE_RE = /(`+)[^`\n]+?\1(?!`)/g
-
 const CODE_SENTINEL_PREFIX = "\x00CB"
 const CODE_SENTINEL_NAMESPACE_RE = new RegExp(
   `${CODE_SENTINEL_PREFIX}(\\d+):`,
@@ -31,6 +29,43 @@ const CONTROL_TAG_RE = new RegExp(
   `</?(?:${MACHINE_SYNTAX_TAG_ALTERNATION}|final)\\b[^>]*(?:>|$)`,
   "gi",
 )
+
+const STRAY_MACHINE_TAG_RE = new RegExp(
+  `</(?:${MACHINE_SYNTAX_TAG_ALTERNATION})\\s*>|<(?:${MACHINE_SYNTAX_TAG_ALTERNATION})\\s*/>`,
+  "gi",
+)
+const STRAY_FINAL_TAG_RE = /<\/?final(?=[\s/>])[^>]*>/gi
+
+function protectInlineCodeSpans(
+  input: string,
+  saveSpan: (match: string) => string,
+): string {
+  return input.split("\n").map((line) => {
+    const runs = [...line.matchAll(/`+/g)]
+    if (runs.length < 2) return line
+
+    const closest = new Map<number, number>()
+    const closingRuns: (number | undefined)[] = []
+    for (let index = runs.length - 1; index >= 0; index--) {
+      const length = runs[index][0].length
+      closingRuns[index] = closest.get(length)
+      closest.set(length, index)
+    }
+
+    let output = ""
+    let offset = 0
+    for (let index = 0; index < runs.length; index++) {
+      const close = closingRuns[index]
+      if (close === undefined) continue
+      const start = runs[index].index
+      const end = runs[close].index + runs[close][0].length
+      output += line.slice(offset, start) + saveSpan(line.slice(start, end))
+      offset = end
+      index = close
+    }
+    return output + line.slice(offset)
+  }).join("\n")
+}
 
 const PSEUDO_LINK_START_RE = /\[LINK:/i
 
@@ -172,7 +207,7 @@ effect function sanitizeOutboundTextWithLiterals(
   })
   processed += text.slice(cursor)
   processed = processed.replace(CODE_BLOCK_RE, saveSpan)
-  processed = processed.replace(INLINE_CODE_RE, saveSpan)
+  processed = protectInlineCodeSpans(processed, saveSpan)
 
   processed = processed.replace(SELF_CLOSING_ARTIFACTS_RE, "")
 
@@ -183,7 +218,8 @@ effect function sanitizeOutboundTextWithLiterals(
     processed = stripUnclosedTagSuffix(processed, tag)
   }
 
-  processed = processed.replace(/<final\b[^>]*>([\s\S]*?)<\/final>/gi, "$1")
+  processed = processed.replace(STRAY_MACHINE_TAG_RE, "")
+  processed = processed.replace(STRAY_FINAL_TAG_RE, "")
 
   processed = processed.replace(/\n{3,}/g, "\n\n")
 
