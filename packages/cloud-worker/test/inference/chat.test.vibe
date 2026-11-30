@@ -120,7 +120,10 @@ describe("WP5 Inference: chat completions", () => {
       try tx.query("ALTER TABLE metering_speech_day_receipts DROP COLUMN complimentary")
       try tx.query("ALTER TABLE complimentary_compute_assignments DROP COLUMN revoked_at, DROP COLUMN revoke_reason")
     })
-    try cloud.inside(migrate({ digest: testDatabaseIdentity, environment: "staging", now }))
+    const deployment = { digest: testDatabaseIdentity, environment: "staging", now } as const
+    const first = try cloud.inside(migrate(deployment))
+    const second = try cloud.inside(migrate(deployment))
+    try check(() => assert.deepStrictEqual([first.applied, second.applied], [["0132_personal_compute_grants.sql"], []]))
     const limits = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers: { authorization: "Bearer " + owner.accessToken } })).body)
     const periods = try sql(cloud, "SELECT split_part(key,'/',2) AS grant, status, count(*)::int AS n FROM allowance_periods WHERE organization_id=$1 GROUP BY 1,2 ORDER BY 1,2", [owner.organizationId])
     try check(() => assert.deepStrictEqual([limits.grant?.id, limits.plan.key, limits.complimentaryCompute, periods],
@@ -132,7 +135,8 @@ describe("WP5 Inference: chat completions", () => {
     const speech = try sync(() => speechFake())
     try sync(() => speech.install(cloud.fakes))
     const email = "compute-owner@example.test"
-    const pending = try cloud.inside(operate(["grants", "complimentary-compute", "--email", email]))
+    const offer = ["grants", "complimentary-compute", "--email", email]
+    const pending = try Effect.all([cloud.inside(operate(offer)), cloud.inside(operate(offer))], { concurrency: 2 })
     const other = try signedIn(cloud, "unrelated@example.test")
     const otherLimits = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers: { authorization: "Bearer " + other.accessToken } })).body)
     const retiredEmail = "retired-offer@example.test"
@@ -143,8 +147,12 @@ describe("WP5 Inference: chat completions", () => {
     const owner = try signedIn(cloud, email)
     const headers = { authorization: "Bearer " + owner.accessToken }
     const limits = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers })).body)
-    const issued = try cloud.inside(operate(["grants", "complimentary-compute", "--user", owner.user.id]))
-    const repeated = try cloud.inside(operate(["grants", "complimentary-compute", "--email", email]))
+    const [issued, repeated] = try Effect.all([cloud.inside(operate(["grants", "complimentary-compute", "--user", owner.user.id])), cloud.inside(operate(offer))], { concurrency: 2 })
+    const invalid = try Effect.all([
+      cloud.inside(Effect.flip(operate([...offer, "--user", owner.user.id]))),
+      cloud.inside(Effect.flip(operate([...offer, "--reason", "missing revocation switch"]))),
+      cloud.inside(Effect.flip(operate([...offer, "--revoke"])))
+    ])
     try cloud.inside(operate(["prices", "set", "--model", request.model, "--input-per-1k", "1000", "--output-per-1k", "1000"]))
     const completion = try chat(request, {}, owner.accessToken)
     const audio = try cloud.call("/api/v1/voice/tts", { headers, json: { text: "Hello" } })
@@ -158,10 +166,15 @@ describe("WP5 Inference: chat completions", () => {
     try settledCount(cloud, owner.organizationId, 3)
     const usage = try sql(cloud, "SELECT service,charged,from_allowance,from_credits,sponsored_cost FROM usage_records WHERE organization_id=$1 ORDER BY service", [owner.organizationId])
     const grantId = issued.kind === "done" ? issued.lines[0] ?? "" : ""
-    const revoked = try cloud.inside(operate(["grants", "revoke", "--grant-id", grantId, "--reason", "finish verified account journey"]))
+    try sql(cloud, "INSERT INTO grants (id,organization_id,family,plan_key,effective_from,effective_until,created_at) VALUES ($1,$2,'existing','pro_monthly',$3,NULL,$3)", [grantId, other.organizationId, now])
+    const revoke = ["grants", "revoke", "--grant-id", grantId, "--reason", "finish verified account journey"]
+    const revoked = try cloud.inside(operate(revoke))
+    const again = try cloud.inside(operate(revoke))
+    const independent = try sql(cloud, "SELECT revoked FROM grants WHERE id=$1 AND organization_id=$2", [grantId, other.organizationId])
     const ended = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers })).body)
     try check(() => {
-      assert.deepStrictEqual(pending, { kind: "done", lines: ["assignment pending verified sign-in"] })
+      assert.deepStrictEqual(pending, Array(2).fill({ kind: "done", lines: ["assignment pending verified sign-in"] }))
+      assert.deepStrictEqual(invalid.map((error) => error._tag), Array(3).fill("OperatorUsageInvalid"))
       assert.deepStrictEqual([otherLimits.complimentaryCompute, retiredLimits.complimentaryCompute, limits.grant, limits.allowance, limits.sponsoredInference], [undefined, undefined, null, null, true])
       assert.deepStrictEqual(limits.complimentaryCompute, { priceMicros: 0, effectiveUntil: null })
       assert.deepStrictEqual([limits.plan, limits.subscription, issued, repeated], [{ key: "free", source: "free", effectiveUntil: null }, null,
@@ -169,7 +182,7 @@ describe("WP5 Inference: chat completions", () => {
       assert.deepStrictEqual([completion.status, audio.status, heard.status, session.status], [200, 200, 200, 200])
       assert.deepStrictEqual(usage.map((r) => [r.service, Number(r.charged), Number(r.from_allowance), Number(r.from_credits), Number(r.sponsored_cost) > 0]),
         [["inference",0,0,0,true],["speech",0,0,0,true],["speech",0,0,0,true]])
-      assert.deepStrictEqual([revoked, ended.complimentaryCompute], [{ kind: "done", lines: ["1 grants revoked"] }, undefined])
+      assert.deepStrictEqual([revoked, again, independent, ended.complimentaryCompute], [{ kind: "done", lines: ["1 grants revoked"] }, { kind: "done", lines: ["0 grants revoked"] }, [{ revoked: false }], undefined])
     })
   }), 120_000)
 

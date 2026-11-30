@@ -80,7 +80,7 @@ export effect function loadInferenceGrantFor(credential: InferenceCredential, re
   const deployment = try Deployment
   const store = try Store
   const grant = try store.transaction(effect (tx) => {
-    try activateSponsoredAssignments(tx, signed, now, deployment.settings.capabilities.includes("billing"))
+    try activateSponsoredAssignments(tx, signed, now, { processGrantCodes: deployment.settings.capabilities.includes("billing") })
     const policy = try readPolicy(tx, signed.organizationId, now)
     const complimentaryCompute = try hasComplimentaryCompute(tx, signed.userId, signed.organizationId)
     const day = utcDayStart(now)

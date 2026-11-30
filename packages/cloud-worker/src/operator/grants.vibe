@@ -68,6 +68,7 @@ effect function complimentaryCompute(tx: Tx, flags: OperatorFlags, now: number) 
   const userId = flags.values("user")[0]
   const email = flags.values("email")[0]
   if ((userId === undefined) === (email === undefined)) throw new OperatorUsageInvalid({ problem: "choose one verified account ID or recipient email" })
+  if (flags.has("reason") && !flags.has("revoke")) throw new OperatorUsageInvalid({ problem: "--reason requires --revoke" })
   if (flags.has("revoke")) {
     const reason = (try flags.required("reason")).trim()
     if (!email || !reason) throw new OperatorUsageInvalid({ problem: "revoking an email assignment requires its recipient and a reason" })

@@ -154,7 +154,9 @@ export effect function disableGrantCodes(tx: Tx, selection: CodeSelection) {
 }
 
 effect function selectedGrants(tx: Tx, grantIds: ReadonlyArray<string>) {
-  const found = try tx.query("SELECT id, organization_id, code_key FROM grants WHERE id = ANY($1::text[]) AND NOT revoked", [grantIds])
+  const found = try tx.query(
+    `SELECT g.id, g.organization_id, g.code_key FROM grants g WHERE g.id=ANY($1::text[]) AND NOT g.revoked
+     AND NOT EXISTS (SELECT 1 FROM personal_compute_grants personal WHERE personal.id=g.id)`, [grantIds])
   const grants: SelectedGrant[] = []
   for (const row of found) {
     const grantId = toText(row.id), organizationId = toText(row.organization_id), codeKey = toText(row.code_key)
@@ -395,8 +397,10 @@ export effect function offerComplimentaryCompute(tx: Tx, raw: string, now: numbe
   const verified = (try tx.query(`SELECT a.key FROM accounts a WHERE lower(a.email)=$1 AND ${verifiedComputeOwner} FOR UPDATE OF a`, [email]))[0]
   const userId = toText(verified?.key)
   const intended = try recipientDigest(email)
-  try tx.query("INSERT INTO complimentary_compute_assignments (recipient_digest,created_at) VALUES ($1,$2) ON CONFLICT DO NOTHING", [intended, now])
-  const applied = (try tx.query("SELECT claimed_user,revoked_at FROM complimentary_compute_assignments WHERE recipient_digest=$1 FOR UPDATE", [intended]))[0]
+  const applied = (try tx.query(
+    `INSERT INTO complimentary_compute_assignments (recipient_digest,created_at) VALUES ($1,$2)
+     ON CONFLICT (recipient_digest) DO UPDATE SET recipient_digest=EXCLUDED.recipient_digest RETURNING claimed_user,revoked_at`,
+    [intended, now]))[0]
   if (applied?.revoked_at !== null) return "assignment retired"
   const bound = toText(applied.claimed_user)
   if (bound) return try issueComplimentaryCompute(tx, bound, now)
@@ -404,11 +408,11 @@ export effect function offerComplimentaryCompute(tx: Tx, raw: string, now: numbe
   return undefined
 }
 
-export effect function activateSponsoredAssignments(tx: Tx, caller: RecipientAccount, now: number, includeGrantCodes = true) {
+export effect function activateSponsoredAssignments(tx: Tx, caller: RecipientAccount, now: number, options: { readonly processGrantCodes: boolean }) {
   const account = (try tx.query(`SELECT a.email, (${verifiedComputeOwner}) AS verified FROM accounts a WHERE a.key=$1 AND a.organization_id=$2 AND a.status='active'`, [caller.userId, caller.organizationId]))[0]
   const verified = toText(account?.email)?.trim().toLowerCase()
   if (account?.verified === true && verified) try claimComplimentaryCompute(tx, try recipientDigest(verified), caller.userId, now, verified)
-  if (!includeGrantCodes) return
+  if (!options.processGrantCodes) return
   const email = gmailAddress(verified)
   if (email === undefined) return
   const intended = try recipientDigest(email)

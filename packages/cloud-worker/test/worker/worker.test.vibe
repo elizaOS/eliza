@@ -277,10 +277,11 @@ module cachedJourney {
         assert.ok("port" in address)
         return openRelay("http://127.0.0.1:" + address.port, sessionId)
       }
-      const speakOnRelay = async (socket: Awaited<ReturnType<typeof openRelay>>, token: string) => {
+      const speakOnRelay = async (socket: Awaited<ReturnType<typeof openRelay>>, token: string, afterReady?: () => Promise<void>) => {
         socket.send({ t: "hello", token, errorReasons: true, extend: true })
         const ready = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "ready")
         assert.ok(ready.some((frame) => frame.kind === "text" && frame.frame.t === "ready"))
+        if (afterReady) await afterReady()
         if (readOnly) await Effect.runPromise(Effect.sleep(10_100))
         socket.send(new Uint8Array(3_200))
         const isTranscript = Schema.is(Schema.Struct({ transcript: Schema.Literal(spokenTranscript) }))
@@ -623,7 +624,10 @@ module cachedJourney {
       const ticket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))(await realtime.json())
       const socket = await openSpeechRelay(ticket.sessionId)
       try {
-        await speakOnRelay(socket, ticket.token)
+        await speakOnRelay(socket, ticket.token, async () => {
+          const revoked = await operator(["grants", "revoke", "--grant-id", grantId, "--reason", "End hosted access"])
+          assert.deepEqual(revoked, { kind: "done", lines: ["1 grants revoked"] })
+        })
         socket.send({ t: "stop" })
         await socket.until((frame) => frame.kind === "close")
       } finally { socket.close() }
@@ -635,8 +639,6 @@ module cachedJourney {
         const usage = await database.db.query("SELECT used_ms FROM speech_usage_days WHERE user_id=$1 AND usage_day=$2", [targetId, utcDayStart(Date.now())])
         assert.equal(Number(usage.rows[0]?.used_ms), realtimeSpeechPerDay + windowLength)
       }, { timeout: 45_000, interval: 1000 })
-      const revoked = await operator(["grants", "revoke", "--grant-id", grantId, "--reason", "End hosted access"])
-      assert.equal(revoked.kind, "done")
       const next = await signIn()
       assert.equal(next.account.id, targetId)
       await warm(next.access)
