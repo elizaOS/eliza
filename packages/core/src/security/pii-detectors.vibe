@@ -166,16 +166,17 @@ function findIbanSpans(
     match;
     match = IBAN_CANDIDATE.exec(text)
   ) {
-    let value = match[0]
-    if (!ibanValid(value)) {
-      const length = IBAN_LENGTH_BY_COUNTRY.get(value.slice(0, 2).toUpperCase()) ?? 0
-      while (value.replace(/ /g, "").length > length && value.includes(" ")) {
-        value = value.slice(0, value.lastIndexOf(" "))
-      }
-      if (value.replace(/ /g, "").length !== length || !ibanValid(value)) {
-        continue
+    const candidate = match[0]
+    const countryLength = IBAN_LENGTH_BY_COUNTRY.get(candidate.slice(0, 2).toUpperCase())
+    let countrySpan = candidate
+    if (countryLength !== undefined) {
+      while (countrySpan.replace(/ /g, "").length > countryLength && countrySpan.includes(" ")) {
+        countrySpan = countrySpan.slice(0, countrySpan.lastIndexOf(" "))
       }
     }
+    const validCountrySpan = countrySpan.replace(/ /g, "").length === countryLength && ibanValid(countrySpan)
+    if (!validCountrySpan && !ibanValid(candidate)) continue
+    const value = validCountrySpan ? countrySpan : candidate
     spans.push({ value, start: match.index, end: match.index + value.length })
     IBAN_CANDIDATE.lastIndex = match.index + value.length
   }
