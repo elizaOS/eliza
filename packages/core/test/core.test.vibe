@@ -8,6 +8,7 @@ import { scriptedOAuthProvider } from "./support/oauth.ts"
 import { loopback } from "./support/servers.ts"
 import { DatabaseAdapter } from "../src/database.vibe"
 import { parseAndValidateCharacter } from "../src/character-schema.vibe"
+import { computeNextCronRunAtMs, parseCronExpression } from "../src/services/trigger-scheduling.vibe"
 import { actionToJsonSchemaOrThrow } from "../src/actions/action-schema.vibe"
 import { validateToolArgsOrThrow } from "../src/actions/validate-tool-args.vibe"
 import { SqliteAdapter, SqliteStore } from "./support/sqlite-adapter.ts"
@@ -5250,5 +5251,30 @@ it.effect('Open-ended object schemas allow arbitrary keys while closed objects w
     openValid: true,
     closedValid: false,
     typedExtraValid: false,
+  })
+})
+
+it.effect(`Stepped day-of-week cron fields stop at Saturday instead of wrapping onto Sunday (spec/core/scheduling.md, "Story: Execute due work within its owning agent")`, () => effect {
+  const days = (expr: string) => [...(parseCronExpression(expr)?.dayOfWeek ?? [])].sort((a, b) => a - b)
+  const fridayNine = Date.parse("2026-06-12T09:00:00.000Z")
+  const nextRun = computeNextCronRunAtMs("0 9 * * 1/2", fridayNine, "UTC")
+  assert.deepStrictEqual({
+    monStep2: days("0 9 * * 1/2"),
+    friStep2: days("0 9 * * 5/2"),
+    monStep3: days("0 9 * * 1/3"),
+    sunSevenStep2: days("0 9 * * 7/2"),
+    sunSeven: days("0 9 * * 7"),
+    friThroughSun: days("0 9 * * 5-7"),
+    friThroughSunStep2: days("0 9 * * 5-7/2"),
+    nextAfterFriday: nextRun === null ? null : new Date(nextRun).toISOString(),
+  }, {
+    monStep2: [1, 3, 5],
+    friStep2: [5],
+    monStep3: [1, 4],
+    sunSevenStep2: [0, 2, 4, 6],
+    sunSeven: [0],
+    friThroughSun: [0, 5, 6],
+    friThroughSunStep2: [0, 5],
+    nextAfterFriday: "2026-06-15T09:00:00.000Z",
   })
 })
