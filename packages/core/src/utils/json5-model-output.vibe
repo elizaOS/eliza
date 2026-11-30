@@ -44,9 +44,9 @@ effect function extractFencedJson5(text: string, allowArray: boolean) {
 
   let untagged: JsonContainer | null = null
   for (const span of parseClosedFenceSpans(text)) {
-    if (!span.marker.startsWith("`")) continue
     const label = span.openLine.slice(span.indent.length + span.marker.length).trim().toLowerCase()
-    const tagged = label === "json" || label === "json5"
+    const infoToken = label.split(/\s+/)[0] ?? ""
+    const tagged = infoToken === "json" || infoToken === "json5"
     if (!tagged && (label !== "" || untagged !== null)) continue
     const source = text.slice(span.start + span.openLine.length, span.closeStart).trim()
     if (source === legacy) continue
