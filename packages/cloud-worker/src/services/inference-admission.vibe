@@ -2,7 +2,7 @@
 import { Deployment } from "@elizaos/cloud"
 import { decisionFundingOf } from "../../gen/cloud.effect.vibe"
 import { inferenceLaneOf, laneOf } from "../../gen/cloud__billing__entitlements.effect.vibe"
-import { cacheMaxAgeMs, cacheCourse } from "../../gen/cloud__identity__requestAuth.effect.vibe"
+import { cacheMaxAgeMs, cacheCourse, cachedCredentialLive } from "../../gen/cloud__identity__requestAuth.effect.vibe"
 import { utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
 import { activateSponsoredAssignments } from "../billing/grant-codes.vibe"
 import { isPaid, planRpm, type RateClass } from "../billing/plans.vibe"
@@ -225,7 +225,9 @@ export async function readInferenceGrant(input: ReadGrant): Promise<InferenceDec
   const decision = entry.decision
   if (decision.kind === "allowed") {
     const caller = decision.grant.caller
-    if (input.now >= Math.min(decision.grant.expiresAt, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt)) return denial(refused("AuthenticationRequired", "CredentialExpired").refusal)
+    if (!cachedCredentialLive(Math.min(decision.grant.expiresAt, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt), input.now)) {
+      return denial(refused("AuthenticationRequired", "CredentialExpired").refusal)
+    }
   }
   return decision
 }

@@ -1,5 +1,6 @@
 // spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"
 import { apply, dispatchedTimeout, initial, reservedFor, reservedTimeout } from "../../gen/cloud__shared__metering.effect.vibe"
+import { cachedCredentialLive } from "../../gen/cloud__identity__requestAuth.effect.vibe"
 import { synthesisCourseOf } from "../../gen/cloud__services__speech.effect.vibe"
 import { refused, type Refused } from "../http/refusal.vibe"
 import type { Signed } from "../http/request-auth.vibe"
@@ -479,6 +480,7 @@ interface CachedDispatch {
 }
 
 effect function prepareReceipt(grant: InferenceGrant, key: HoldKey, quote: number, now: number, retain: boolean) {
+  if (!cachedCredentialLive(grant.expiresAt, now)) throw refused("AuthenticationRequired", "CredentialExpired")
   if (!Number.isSafeInteger(quote) || quote < 0) throw refused("ServiceUnavailable")
   const target = try Effect.try({ try: () => reservedFor(quote), catch: () => refused("ServiceUnavailable") })
   const owner = { userId: grant.caller.userId, organizationId: grant.caller.organizationId }
@@ -593,7 +595,7 @@ export effect function dispatchInference(context: RouteContext, caller: Signed, 
   const access = context.inference
   if (access !== undefined) {
     const retain = replayPolicy === "chat" || (replayPolicy === "synthesis" && context.request.headers["idempotency-key"] !== undefined)
-    const ticket = try cachedDispatch(access, key, quote, context.now, retain)
+    const ticket = try cachedDispatch(access, key, quote, try Clock.currentTimeMillis, retain)
     if (ticket.replay === "fresh") return { key: ticket.key, finish: (outcome) => finishInference(access, ticket.key, outcome) }
     if (replayPolicy !== "synthesis" || ticket.replay !== "chargeable") throw refused(denied)
     return { key: ticket.key, finish: () => Effect.void }

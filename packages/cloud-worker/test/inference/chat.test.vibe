@@ -130,6 +130,7 @@ describe("WP5 Inference: chat completions", () => {
     const access: CachedInference = { grant: { ...decision.grant, fundingLeaseId }, cache, background: (work) => { pending.push(work) } }
     const otherAccess: CachedInference = { ...access, grant: { ...secondDecision.grant, fundingLeaseId: otherLeaseId } }
     const now = try Clock.currentTimeMillis
+    const expired = cachedDispatch(otherAccess, requestKey("one"), quote, otherAccess.grant.expiresAt) catch (failure) => failure.refusal.reason
     const legacy = try cachedDispatch(access, requestKey("legacy"), 1, now)
     const first = try cachedDispatch(access, requestKey("one"), quote, now)
     const duplicate = try cachedDispatch(otherAccess, requestKey("one"), quote, now)
@@ -138,8 +139,8 @@ describe("WP5 Inference: chat completions", () => {
     const second = try cachedDispatch(otherAccess, requestKey("two"), remaining, now)
     try finishInference(otherAccess, second.key, { kind: "unknown" })
     const before = try usageRows(cloud, caller.organizationId)
-    try check(() => assert.deepStrictEqual([otherLeaseId, legacy.replay, first.replay, duplicate.replay, overspend, second.replay, before],
-      [fundingLeaseId, "free", "fresh", "chargeable", "InsufficientCredits", "fresh", [["known", 1, 0]]]))
+    try check(() => assert.deepStrictEqual([otherLeaseId, expired, legacy.replay, first.replay, duplicate.replay, overspend, second.replay, before],
+      [fundingLeaseId, "CredentialExpired", "free", "fresh", "chargeable", "InsufficientCredits", "fresh", [["known", 1, 0]]]))
     for (const delivery of pending.slice(0, 1)) try cloud.inside(delivery)
     try cloud.inside(flushInferenceUsage(cache))
     for (const delivery of pending) try cloud.inside(delivery)

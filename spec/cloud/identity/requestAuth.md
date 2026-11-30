@@ -315,9 +315,10 @@ Chat, models, speech and Clef share the account decision for a credential
 and deployment. One cache operation admits against the applicable ingress,
 credential and organization rates and reads that decision. An opaque
 credential with no decision yet receives a retry while a background check
-loads its account, funding and prices. An admitted credential still expires
-at its own deadline. A decision at least one second old starts a coalesced
-refresh. Issuance can request an immediate refresh so that a new credential
+loads its account, funding and prices. Cached admission and a later provider
+claim each check the credential's expiry at their current time. A decision
+at least one second old starts a coalesced refresh. Issuance can request an
+immediate refresh so that a new credential
 can replace an earlier refusal. An entry one minute old, dated in the
 future or belonging to a different credential cannot authorize a call.
 A failed refresh leaves the last decision in place until that deadline.
@@ -328,6 +329,7 @@ reads the database, and only its current lease can publish its result.
 type CacheCourse = UseCurrent | UseAndRefresh | WaitForRefresh
 pure val cacheRefreshAgeMs: Millis = 1000
 pure val cacheMaxAgeMs: Millis = 60000
+pure def cachedCredentialLive(expiresAt: Millis, now: Millis): bool = now < expiresAt
 pure def cacheCourse(found: bool, checkedAt: Millis, now: Millis): CacheCourse =
   if (not(found) or checkedAt > now or now - checkedAt >= cacheMaxAgeMs) WaitForRefresh
   else if (now - checkedAt >= cacheRefreshAgeMs) UseAndRefresh
