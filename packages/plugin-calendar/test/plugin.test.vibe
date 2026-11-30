@@ -540,7 +540,7 @@ it.effect(`Answer an invitation only as its invitee (spec/calendar/actions.md, "
   assert.deepStrictEqual([organizer.status, at(organizer.body, "code")], [403, "CALENDAR_NOT_INVITEE"])
 })
 
-it.effect(`Change my calendar only as I asked and know it happened, from the owner's client (spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/actions.md, "Declining an invitation never deletes the event"; spec/calendar/seriesScope.md, "Story: Change one occurrence without changing its siblings")`, effect () => {
+it.effect(`Change my calendar only as I asked and know it happened, from the owner's client (spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/actions.md, "Declining an invitation never deletes the event"; spec/calendar/seriesScope.md, "Story: Change one occurrence without changing its siblings"; spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/actions.md, "A change that moves only the start keeps the event's length")`, effect () => {
   const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
   const routes = calendarRoutes(async () => host)
   const call = (method: string, path: string, input: Partial<CalendarRouteInput> = {}) => {
@@ -581,6 +581,34 @@ it.effect(`Change my calendar only as I asked and know it happened, from the own
   assert.deepStrictEqual([updated.status, at(updated.body, "code"), at(updated.body, "event", "id")], [200, undefined, secondId])
   assert.deepStrictEqual((at(try overlapFeed(), "events") as CalendarEvent[]).map((event) => [event.startAt, event.title]),
     [[starts[0], "On call"], [starts[1], "On call, second shift"], [starts[2], "On call"]])
+
+  const weekdays = try call("POST", "/api/lifeops/calendar/events", { body: {
+    title: "Weekday sync", startAt: "2030-03-04T17:00:00Z", endAt: "2030-03-04T17:30:00Z", timeZone: "UTC",
+    recurrence: { rule: "weekdays" }, idempotencyKey: "weekday-create",
+  } })
+  const weekdayWindow = new Map([["timeMin", "2030-03-08T16:00:00.000Z"], ["timeMax", "2030-03-10T00:00:00.000Z"]])
+  const weekdaysInRange = effect () => {
+    const response = try call("GET", "/api/lifeops/calendar/feed", { query: weekdayWindow })
+    const events = at(response.body, "events")
+    return Array.isArray(events) ? events.filter((event) => at(event, "title") === "Weekday sync") : []
+  }
+  const reviewed = try weekdaysInRange()
+  const occurrence = new Map([["eventId", String(at(reviewed[0], "id"))]])
+  const following = {
+    recurrenceScope: "this_and_following",
+    expectedProviderVersion: String(at(reviewed[0], "metadata", "etag")),
+  }
+  assert.deepStrictEqual([weekdays.status, reviewed.length, at(reviewed[0], "startAt")], [200, 1, "2030-03-08T17:00:00.000Z"])
+  const saturday = try call("PATCH", path, { parameters: occurrence, body: {
+    ...following, startAt: "2030-03-09T18:00:00Z", idempotencyKey: "weekday-saturday-refused",
+  } })
+  assert.deepStrictEqual([at(saturday.body, "code"), try weekdaysInRange()], ["CALENDAR_SERIES_TIME_INVALID", reviewed])
+  const friday = try call("PATCH", path, { parameters: occurrence, body: {
+    ...following, startAt: "2030-03-08T18:00:00Z", idempotencyKey: "weekday-friday-moved",
+  } })
+  const readBack = try weekdaysInRange()
+  assert.deepStrictEqual([friday.status, readBack.map((event) => [at(event, "startAt"), at(event, "endAt")])],
+    [200, [["2030-03-08T18:00:00.000Z", "2030-03-08T18:30:00.000Z"]]])
 })
 
 it.effect(`Create a repeating event through the reviewed create (spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it"; spec/calendar/actions.md, "A write goes to the active account's writable calendar, at once only for the resident calendar"; spec/calendar/seriesScope.md, "A chat change to a repeating event asks which occurrences unless the request says"; spec/calendar/actions.md, "A change finds its one event from a year back to five years ahead, and never calls an unread calendar empty"; spec/calendar/actions.md, "A resident delete runs at once only for the one event the owner named, and otherwise asks in chat")`, effect () => {
