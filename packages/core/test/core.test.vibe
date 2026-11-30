@@ -4551,6 +4551,27 @@ it.live("Retain recent diagnostics and redact secrets in log listeners (spec/cor
   }))
 }, 30_000)
 
+// spec/core/security.md, "A secret never appears in a log line"
+it("Redact multi-word quoted values followed by characters outside the closing delimiter set (spec/core/security.md, \"A secret never appears in a log line\")", () => {
+  const quotedValueFollowers: Array<[string, string]> = [
+    ['password="two words"/', 'password="***"/'],
+    ["password: 'two words'>", "password: '***'>"],
+    ['--password "three words"-', '--password "***"-'],
+    ["'db_password': \"it's two words\"/", "'db_password': \"***\"/"],
+    ['password="demo\\"ok"x', 'password="***"x'],
+    ['--password "abc\\"def ghi"x', '--password "***"x'],
+    ["password: 'two words' --password \"three words\"/>", "password: '***' --password \"***\"/>"],
+    // An apostrophe inside a single-quoted value does not close it.
+    ["password='it's two words'", "password='***'"],
+    // A contraction closes no value, so prose stays intact; a suffix after the text still closes one.
+    ["password: 'cause I forgot, it's fine", "password: 'cause I forgot, it's fine"],
+    ["secret: 'two words's", "secret: '***'s"],
+  ]
+  for (const [input, expected] of quotedValueFollowers) {
+    assert.deepStrictEqual(redactSensitiveText(input), expected)
+  }
+})
+
 // spec/core/voice.md, "Story: Interrupt one voice turn across its consumers"; spec/core/voice.md, "Reason ownership precedes unlinking and signal abortion follows callbacks"; spec/core/voiceRegistry.md, "Story: Replace and cancel the active voice turn by room"; spec/core/outboundStyle.md, "Story: Reuse scoped rephrasing while retaining original text on failure"; spec/core/outboundStyle.md, "Cache hits move to most recent and capacity evicts only the oldest key"
 it.live("Speak a reply and interrupt it (spec/core/voice.md, \"Story: Interrupt one voice turn across its consumers\"; spec/core/voiceRegistry.md, \"Story: Replace and cancel the active voice turn by room\"; spec/core/outboundStyle.md, \"Story: Reuse scoped rephrasing while retaining original text on failure\")", () => scoped(effect {
   let arrivals = 0
