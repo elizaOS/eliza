@@ -29,7 +29,19 @@ const releaseRecordKind = "aosp-release-compatibility"
 const hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
 const nonEmpty = Schema.String.check(Schema.isMinLength(1))
 const label = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/))
-const calendar = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/))
+const calendarPattern = /^(\d{4})-(\d{2})-(\d{2})$/
+function validCalendarDay(value: string): boolean {
+  const fields = calendarPattern.exec(value)
+  if (fields === null) return false
+  const year = Number(fields[1])
+  if (year === 0) return false
+  const yearInGregorianCycle = 2000 + year % 400
+  const month = Number(fields[2]) - 1
+  const day = Number(fields[3])
+  const writtenDay = new Date(Date.UTC(yearInGregorianCycle, month, day))
+  return writtenDay.getUTCMonth() === month && writtenDay.getUTCDate() === day
+}
+const calendar = Schema.String.check(Schema.makeFilter(validCalendarDay))
 const bytes = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
 const timestamp = Schema.String.check(Schema.isPattern(/^(0|[1-9][0-9]{0,14})$/))
 const rollback = Schema.String.check(Schema.isPattern(/^(0|[1-9][0-9]{0,19})$/))

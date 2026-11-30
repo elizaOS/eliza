@@ -1,0 +1,81 @@
+// spec/os/image/signing.md, "The release record binds the target files, the signed outputs and the certificates by digest and carries no key material"
+import { assert, it } from "@effect/vitest"
+import { releaseChannel, releaseRecordProblems } from "../src/image/signing-record.vibe"
+
+const digestA = "a".repeat(64)
+const digestB = "b".repeat(64)
+const digestC = "c".repeat(64)
+const digestD = "d".repeat(64)
+const digestE = "e".repeat(64)
+
+function sampleRecord(securityPatch: string, vendorSecurityPatch: string | null = null) {
+  const fingerprint = "eliza/example_device:16/BP2A.260305.001/1:user/release-keys"
+  const dateUtc = "1772668800"
+  return {
+    schema: 1,
+    kind: "aosp-release-compatibility",
+    product: "eliza_phone",
+    device: "example_device",
+    channel: "stable",
+    build: {
+      fingerprint,
+      vendorFingerprint: null,
+      id: "BP2A.260305.001",
+      incremental: "1",
+      androidRelease: "16",
+      sdk: "36",
+      securityPatch,
+      vendorSecurityPatch,
+      dateUtc,
+    },
+    artifacts: {
+      signedTargetFiles: { file: "target-files.zip", sha256: digestC },
+      ota: { file: "ota.zip", sha256: digestD, type: "full", incrementalFrom: null },
+    },
+    verifiedBoot: {
+      publicKeySha256: digestB,
+      rollbackIndexes: [{ partition: "vbmeta", location: 0, index: "1" }],
+    },
+    payload: {
+      metadata: { "post-build": fingerprint, "post-timestamp": dateUtc },
+    },
+    certificates: { releasekey: digestA },
+    downgradeAllowed: false,
+    problems: [],
+    imageBooted: false,
+    signedUpdateApplied: false,
+    releaseQualified: false,
+    deviceAcceptanceVerified: false,
+  }
+}
+
+it.effect('releaseRecordProblems rejects impossible Gregorian calendar dates in securityPatch and vendorSecurityPatch (spec/os/image/signing.md, "The release record binds the target files, the signed outputs and the certificates by digest and carries no key material")', effect () => {
+  const { model: channel } = try releaseChannel({
+    schema: 1,
+    channel: "stable",
+    product: "eliza_phone",
+    device: "example_device",
+    otaCertificateSha256: digestA,
+    avbPublicKeySha256: digestB,
+    downgradeAllowed: false,
+    recovery: { stockFactoryImage: { filename: "factory.zip", sha256: digestE } },
+  })
+
+  for (const valid of ["2026-03-05", "2024-02-29", "2000-02-29"]) {
+    assert.deepStrictEqual(try releaseRecordProblems(sampleRecord(valid, valid), channel), [], `expected valid date ${valid}`)
+  }
+
+  const invalid = ["2026-02-30", "2026-02-29", "2100-02-29", "2026-04-31", "2026-13-01", "2026-00-10", "0000-01-01"]
+  for (const bad of invalid) {
+    assert.deepStrictEqual(
+      try releaseRecordProblems(sampleRecord(bad, null), channel),
+      ["The release record is missing, invalid, or makes an evidence claim"],
+      `expected securityPatch=${bad} to be rejected`,
+    )
+    assert.deepStrictEqual(
+      try releaseRecordProblems(sampleRecord("2026-03-05", bad), channel),
+      ["The release record is missing, invalid, or makes an evidence claim"],
+      `expected vendorSecurityPatch=${bad} to be rejected`,
+    )
+  }
+})
