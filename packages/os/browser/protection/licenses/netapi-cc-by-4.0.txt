@@ -1,0 +1,10 @@
+NetAPI Compromised Domains
+https://netapi.com/api2/netapi-compromised-domains-short.txt
+
+Copyright (c) NetAPI. Licensed under the Creative Commons
+Attribution 4.0 International License (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+
+You are free to share and adapt the feed, even commercially,
+as long as you give appropriate credit to NetAPI, provide a
+link to the license, and indicate if changes were made.
