@@ -317,8 +317,14 @@ pure def courseOf(replayed: bool, sameRequest: bool, kept: bool): MapsCourse =
 
 ### Every maps refusal is well formed, and only a provider outage is retryable
 
-The refusals of `requestAuth` (`401`), the rate limiter (`429`) and metering
-(`402`, `503`) pass through unchanged.
+Maps' own refusals are the provider's (`422 no_route`, `422 unsupported_mode`,
+`422 unsupported_region`, `502 provider_invalid_response`,
+`503 provider_unavailable`), `404 capability_unavailable`,
+`400 invalid_request`, `409 idempotency_conflict` and
+`409 billing_state_conflict`. Each is well formed, and only
+`503 provider_unavailable` is retryable. The refusals of `requestAuth`
+(`401`), the rate limiter (`429`) and metering (`402`, `503`) pass through
+unchanged.
 
 ```quint
 pure def isMapsRefusal(code: RefusalCode): bool =
