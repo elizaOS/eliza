@@ -251,9 +251,11 @@ module cachedJourney {
           text += decoder.decode(next.value, { stream: true })
         }
       }
+      const prompt = { model: "test-chat", messages: [{ role: "user", content: "Speak now" }] }
       if (readOnly) {
         const calls = () => llm.bodies.length + speech.synthesized.length + speech.transcribed.length + clefModels.length
         const withBlockedWrites = async (expectedReads: number, expectedCalls: number, run: () => Promise<void>) => {
+          await drain()
           const gate = Promise.withResolvers<void>()
           const before = calls()
           const early: string[] = []
@@ -272,7 +274,6 @@ module cachedJourney {
             await drain()
           }
         }
-        const prompt = { model: "test-chat", messages: [{ role: "user", content: "Speak now" }] }
         await withBlockedWrites(1, 1, () => withHeldProvider("chat/completions", json({ ...prompt, stream: true }), undefined, async (first, reader, release) => {
           assert.match(new TextDecoder().decode(first), /data: /)
           release()
@@ -339,11 +340,30 @@ module cachedJourney {
         assert.deepEqual(rows.rows, [{service:"inference", calls:2},{service:"speech", calls:4}])
         return
       }
-      await withHeldProvider("chat/completions", json({ model:"test-chat", messages:[{role:"user",content:"Hi"}], stream:true }), undefined, async (first, reader, release) => {
+      await drain()
+      const started = llm.bodies.length
+      const blocked = Promise.withResolvers<string>()
+      const releaseWrites = Promise.withResolvers<void>()
+      const seenWrites: string[] = []
+      beforeCommand = (name) => {
+        if (name === "GET" || name === "EVAL_RO") return
+        seenWrites.push(name)
+        blocked.resolve(name)
+        return releaseWrites.promise
+      }
+      const durableChat = withHeldProvider("chat/completions", json({ ...prompt, stream:true }), undefined, async (first, reader, release) => {
         assert.match(new TextDecoder().decode(first), /data: /)
         release()
         assert.match(await remainingText(reader), /data: \[DONE\]\s*$/)
       })
+      try {
+        const first = await Promise.race([blocked.promise, durableChat.then(() => "response")])
+        assert.deepEqual([first, seenWrites, llm.bodies.length - started], ["EVAL", ["EVAL"], 0])
+      } finally {
+        beforeCommand = undefined
+        releaseWrites.resolve()
+        await durableChat
+      }
       const graceChat = () => new Request(api + "/api/v1/chat/completions", {
         ...json({ model: "test-chat", messages: [{ role: "user", content: "Hi from Grace" }], stream: true }),
         headers: { ...bearer, "content-type": "application/json", "idempotency-key": "00000000-0000-0000-0000-000000000001" }
