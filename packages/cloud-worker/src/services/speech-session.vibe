@@ -417,7 +417,7 @@ export effect function reapSessions(): number!!(Store | Deployment) {
 
 export const speechReaper: Sweep = { name: "speech reaper", everyMs: reaperEveryMs, run: reapSessions() }
 
-schema SessionRequest { consent: boolean }
+schema SessionRequest { consent?: boolean }
 
 export type SpeechRoute = "speech-session" | "speech-relay"
 export type SpeechPhase =
@@ -463,7 +463,7 @@ effect function mint(context: RouteContext) {
   const caller = try signer(context)
   const credential = credentialOf(caller)
   const { consent } = try jsonBody(context, SessionRequest)
-  if (!consent) throw refused("SpeechConsentRequired")
+  if (consent !== true) throw refused("SpeechConsentRequired")
   const store = try Store
   const sessionId = newId()
   const consentNonce = newId()
