@@ -639,8 +639,8 @@ const cityZones = zoneCities()
 const ianaName = /\b([A-Z][A-Za-z_]+(?:\/[A-Z][A-Za-z_-]+){1,2})\b/u
 const offsetZone = /\b(?:UTC|GMT)\s*([+−-])\s*(\d{1,2})(?::?(\d{2}))?\b/iu
 const cityTime = /(?<=\S\s+)([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+time\b/u
-const knownZoneAbbreviation = /\b(?:[ECMPA][SD]T|AK[SD]T|HST|BST|IST|[CEW]ES?T|[CEW]EDT|JST|KST|HKT|SGT|A[ECW][SD]T|NZ[SD]T|MSK|UTC|GMT)\b/gu
-const abbreviation = /\b\d{1,2}(?::\d{2}(?:\s*[aApP]\.?[mM]\.?)?|\s*[aApP]\.?[mM]\.?)\s*([A-Z]{1,5})\b|\b([A-Z]{2,5})\s+time\b|\b\d{1,2}(?::\d{2})?\s*(Z)\b/gu
+const ambiguousZoneAbbreviation = /^(?:BST|IST|AWDT|WEDT)$/u
+const abbreviation = /\b\d{1,2}(?::\d{2}(?:\s*[aApP]\.?[mM]\.?)?|\s*[aApP]\.?[mM]\.?)\s*([A-Z]{1,5})\b|\b\d{1,2}\s*((?![ECMP]T\b)[A-Z]{1,5})\b|\b([A-Z]{2,5})\s+time\b/gu
 
 export function zoneNamedIn(text: string): NamedZone {
   if (!namesAZone(text)) return { kind: "none" }
@@ -656,17 +656,13 @@ export function zoneNamedIn(text: string): NamedZone {
   const cityZone = city === undefined ? undefined : cityZones[city]
   if (cityZone !== undefined) return { kind: "zone", zone: cityZone }
   const zones = new Set<string>()
-  for (const match of text.matchAll(knownZoneAbbreviation)) {
-    const zone = singleZoneAbbreviations[match[0]]
-    if (zone === undefined) return { kind: "unknown" }
-    zones.add(zone)
-  }
   for (const match of text.matchAll(abbreviation)) {
     const token = match[1] ?? match[2] ?? match[3] ?? ""
+    if (ambiguousZoneAbbreviation.test(token)) return { kind: "unknown" }
     const zone = singleZoneAbbreviations[token]
     if (zone !== undefined) zones.add(zone)
   }
-  if (/\b(?:utc|gmt)\b/iu.test(text)) zones.add("UTC")
-  if (zones.size === 1) return { kind: "zone", zone: [...zones][0]! }
-  return { kind: "unknown" }
+  const [only, other] = zones
+  if (only !== undefined) return other === undefined ? { kind: "zone", zone: only } : { kind: "unknown" }
+  return /\b(?:utc|gmt)\b/iu.test(text) ? { kind: "zone", zone: "UTC" } : { kind: "unknown" }
 }
