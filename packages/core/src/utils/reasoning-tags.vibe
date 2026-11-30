@@ -25,8 +25,8 @@ function tagRegexes(tagAlternation: string): { open: RegExp; close: RegExp } {
   let cached = tagRegexCache.get(tagAlternation)
   if (!cached) {
     cached = {
-      open: new RegExp(`<\\s*(?:${tagAlternation})(?=[\\s/>])`, "gi"),
-      close: new RegExp(`<\\s*\\/\\s*(?:${tagAlternation})(?=[\\s>])`, "gi"),
+      open: new RegExp(`<\\s*(${tagAlternation})(?=[\\s/>])`, "gi"),
+      close: new RegExp(`<\\s*\\/\\s*(${tagAlternation})(?=[\\s>])`, "gi"),
     }
     tagRegexCache.set(tagAlternation, cached)
   }
@@ -40,26 +40,43 @@ export interface TagMatch {
   closing: boolean
 }
 
-export function findNextOpenTag(
-  text: string,
-  from: number,
-  tagAlternation: string,
-): TagMatch | null {
-  const openRe = tagRegexes(tagAlternation).open
-  openRe.lastIndex = from
-  const match = openRe.exec(text)
-  if (!match) return null
-  const headEnd = match.index + match[0].length
-  const terminator = text.indexOf(">", headEnd)
-  if (terminator === -1) return null
-  return { start: match.index, end: terminator + 1, closing: false }
+interface NamedTagMatch extends TagMatch {
+  name: string
 }
 
-export function findNextCloseTag(
+function findNextOpenTagNamed(
   text: string,
   from: number,
   tagAlternation: string,
-): TagMatch | null {
+): NamedTagMatch | null {
+  const openRe = tagRegexes(tagAlternation).open
+  let pos = from
+  while (pos < text.length) {
+    openRe.lastIndex = pos
+    const match = openRe.exec(text)
+    if (!match) return null
+    const headEnd = match.index + match[0].length
+    const terminator = text.indexOf(">", headEnd)
+    if (terminator === -1) return null
+    if (text.slice(headEnd, terminator).trimEnd().endsWith("/")) {
+      pos = terminator + 1
+      continue
+    }
+    return {
+      start: match.index,
+      end: terminator + 1,
+      closing: false,
+      name: (match[1] ?? "").toLowerCase(),
+    }
+  }
+  return null
+}
+
+function findNextCloseTagNamed(
+  text: string,
+  from: number,
+  tagAlternation: string,
+): NamedTagMatch | null {
   const closeRe = tagRegexes(tagAlternation).close
   let pos = from
   while (pos <= text.length) {
@@ -69,10 +86,57 @@ export function findNextCloseTag(
     const headEnd = match.index + match[0].length
     const afterWs = skipWhitespace(text, headEnd)
     if (text[afterWs] === ">") {
-      return { start: match.index, end: afterWs + 1, closing: true }
+      return {
+        start: match.index,
+        end: afterWs + 1,
+        closing: true,
+        name: (match[1] ?? "").toLowerCase(),
+      }
     }
 
     pos = afterWs
+  }
+  return null
+}
+
+export function findNextOpenTag(
+  text: string,
+  from: number,
+  tagAlternation: string,
+): TagMatch | null {
+  const match = findNextOpenTagNamed(text, from, tagAlternation)
+  return match ? { start: match.start, end: match.end, closing: false } : null
+}
+
+export function findNextCloseTag(
+  text: string,
+  from: number,
+  tagAlternation: string,
+): TagMatch | null {
+  const match = findNextCloseTagNamed(text, from, tagAlternation)
+  return match ? { start: match.start, end: match.end, closing: true } : null
+}
+
+function findMatchingCloseTag(
+  text: string,
+  from: number,
+  tagName: string,
+  limitEnd: number,
+): NamedTagMatch | null {
+  let depth = 1
+  let scan = from
+  while (scan < limitEnd) {
+    const nextClose = findNextCloseTagNamed(text, scan, tagName)
+    if (!nextClose || nextClose.end > limitEnd) return null
+    const nextOpen = findNextOpenTagNamed(text, scan, tagName)
+    if (nextOpen && nextOpen.start < nextClose.start) {
+      depth += 1
+      scan = nextOpen.end
+      continue
+    }
+    depth -= 1
+    if (depth === 0) return nextClose
+    scan = nextClose.end
   }
   return null
 }
@@ -100,11 +164,13 @@ export function stripPairedTagBlocks(
   let cursor = 0
   let pos = 0
   while (pos < lastCloseEnd) {
-    const open = findNextOpenTag(text, pos, tagAlternation)
+    const open = findNextOpenTagNamed(text, pos, tagAlternation)
     if (!open || open.start >= lastCloseEnd) break
-    const nameMatch = /^<\s*([A-Za-z][A-Za-z0-9_-]*)/.exec(text.slice(open.start, open.end))
-    const close = (nameMatch ? findNextCloseTag(text, open.end, nameMatch[1]) : null) ?? findNextCloseTag(text, open.end, tagAlternation)
-    if (!close || close.end > lastCloseEnd) break
+    const close = findMatchingCloseTag(text, open.end, open.name, lastCloseEnd)
+    if (!close) {
+      pos = open.end
+      continue
+    }
     out += text.slice(cursor, open.start)
     cursor = close.end
     pos = close.end
