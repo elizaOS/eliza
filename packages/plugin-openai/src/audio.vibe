@@ -267,17 +267,18 @@ export function handleTranscription(runtime: IAgentRuntime, input: Transcription
       })
     }
 
+    if (blob.size > TRANSCRIPTION_AUDIO_MAX_BYTES) {
+      throw new OpenAiFailure({
+        reason: "Transcription audio exceeds the 25 MB upload limit. Compress it or split it into smaller files.",
+        retryable: false,
+      })
+    }
+
     const declaredMime = blob.type || "audio/webm"
     const providedName = "name" in blob && typeof (blob as { name?: unknown }).name === "string"
       ? (blob as { name: string }).name
       : ""
     const filename = providedName || getFilenameForMimeType(try resolveUploadMimeType(blob, declaredMime))
-    if (blob.size > 25 * 1024 * 1024) {
-      throw new OpenAiFailure({
-        reason: "Audio input exceeds the 25 MB direct-upload limit; upload the audio to storage and submit a remote URL instead.",
-        retryable: false,
-      })
-    }
     const formData = buildTranscriptionFormData({
       blob,
       filename,

@@ -667,20 +667,7 @@ it(`Transient retries, flat Cerebras 400 enrichment, permanent quota/parser non-
   }
 })
 
-it('Transcription rejects audio larger than 25 MB before uploading it', async () => {
-  const rt = makeRuntime({ OPENAI_API_KEY: "test-key" })
-  const blob = new Blob([new Uint8Array(25 * 1024 * 1024 + 1)])
-  let sizeErr: unknown
-  try {
-    await handleTranscription(rt, { audio: blob })
-  } catch (err) {
-    sizeErr = err
-  }
-  assert.ok(sizeErr instanceof OpenAiFailure)
-  assert.ok(sizeErr.reason.includes("25 MB direct-upload limit"))
-})
-
-it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tokenizer work end to end (spec/openai/index.md, "Tokenizer cache keys distinguish concrete model encodings")', async () => {
+it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tokenizer work end to end (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"; spec/openai/index.md, "Tokenizer cache keys distinguish concrete model encodings")', async () => {
   const srv = await startOpenAiTestServer((req, res) => {
     if (req.url.endsWith("/embeddings")) {
       res.writeHead(200, { "content-type": "application/json" })
@@ -806,6 +793,17 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
     assert.strictEqual(jsonTx, "json transcript")
     const textTx = await handleTranscription(rt, { audio: wavBytes, responseFormat: "text" })
     assert.strictEqual(textTx, "plain transcript")
+
+    const requestsBeforeOversize = srv.requests.length
+    const oversized = new Uint8Array(25 * 1024 * 1024 + 1)
+    let oversizedErr: unknown
+    try {
+      await handleTranscription(rt, { audio: oversized })
+    } catch (err) {
+      oversizedErr = err
+    }
+    assert.ok(oversizedErr instanceof OpenAiFailure && !oversizedErr.retryable && oversizedErr.reason.includes("25 MB"))
+    assert.strictEqual(srv.requests.length, requestsBeforeOversize)
 
     let emptyUrlErr: unknown
     try {
