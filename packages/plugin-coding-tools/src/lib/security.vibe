@@ -371,9 +371,6 @@ const LONG_FLAG_ALIASES: Readonly<Record<string, Readonly<Record<string, string>
   chown: { "--recursive": "R" },
 }
 
-// Full GNU long-option grammar for the aliased commands. An abbreviation is
-// only resolved when it matches exactly one option in the full grammar;
-// ambiguous or unknown abbreviations keep the conservative no-alias behavior.
 const FULL_LONG_OPTIONS: Readonly<Record<string, readonly string[]>> = {
   rm: ["--force", "--interactive", "--one-file-system", "--no-preserve-root", "--preserve-root", "--recursive", "--dir", "--verbose", "--help", "--version"],
   chmod: ["--changes", "--silent", "--quiet", "--verbose", "--no-preserve-root", "--preserve-root", "--reference", "--recursive", "--help", "--version"],
@@ -394,8 +391,6 @@ function longFlagNameMatches(token: string, flag: string): boolean {
 function isSplitStringFlag(token: string): boolean {
   if (token.startsWith("--")) return longFlagNameMatches(token, "--split-string")
   if (!/^-[A-Za-z0]/.test(token)) return false
-  // GNU env reads the cluster left to right: -u/-C/-a take the rest of the
-  // word as their value, so an S after one of them is data, not the flag.
   for (const ch of token.slice(1)) {
     if (ch === "S") return true
     if (ch === "u" || ch === "C" || ch === "a") return false
@@ -567,46 +562,27 @@ function nestedShellScript(tokens: readonly string[]): string | undefined {
 
 function commandTokenLists(command: string, depth = 0): string[][] {
   if (depth > 8) return []
-  const lists: string[][] = []
-  for (const segment of splitForbiddenSegments(command)) {
-    const raw = tokenizeLoosely(segment)
-    // Only an `env` at the parsed command position is a wrapper; the same
-    // word as an argument (echo env ...) must stay an argument.
-    const pos = commandPositionIndex(raw)
-    const envIndex = commandBaseName(raw[pos] ?? "") === "env" ? pos : -1
-    const split = envIndex === -1 ? -1 : envSplitStringIndex(raw, envIndex)
-    if (split !== -1) {
-      const flag = raw[split] ?? ""
-      const rest = raw.slice(split + 1)
-      const eq = flag.indexOf("=")
-      // GNU env appends argv tokens after the split string, so an inline
-      // value (--split-string=rm, -Srm) must keep the trailing tokens.
-      let inline: string
-      if (eq !== -1) {
-        inline = [flag.slice(eq + 1), ...rest].join(" ")
-      } else if (!flag.startsWith("--")) {
-        const sIdx = flag.indexOf("S")
-        const suffix = sIdx === -1 ? "" : flag.slice(sIdx + 1)
-        inline = suffix ? [suffix, ...rest].join(" ") : rest.join(" ")
-      } else {
-        inline = rest.join(" ")
-      }
-      lists.push(...commandTokenLists(inline, depth + 1))
-      continue
-    }
-    const unwrapped = unwrapCommand(raw)
-    const tokens = unwrapped.ok ? [...unwrapped.tokens] : raw
-    if (tokens.length === 0) continue
-    lists.push(tokens)
-    const head = commandBaseName(tokens[0])
-    const args = tokens.slice(1)
-    const nested = nestedShellScript(tokens)
-    if (nested !== undefined) lists.push(...commandTokenLists(nested, depth + 1))
-    if (head === "eval" && args.length > 0) lists.push(...commandTokenLists(args.join(" "), depth + 1))
-    if (head === "find") {
-      const execTokens = findExecCommand(args)
-      if (execTokens && execTokens.length > 0) lists.push(...commandTokenLists(execTokens.join(" "), depth + 1))
-    }
+  return splitForbiddenSegments(command).flatMap((segment) => commandArgvLists(tokenizeLoosely(segment), depth))
+}
+
+function commandArgvLists(raw: readonly string[], depth: number): string[][] {
+  if (depth > 8) return []
+  const command = unwrapCommand(raw)
+  if (command.kind === "env-split") {
+    const parsed = command.operand === undefined ? null : splitShellArgs(command.operand)
+    return parsed === null ? [] : commandArgvLists([...parsed, ...command.trailing], depth + 1)
+  }
+  const tokens = [...command.tokens]
+  if (tokens.length === 0) return []
+  const lists = [tokens]
+  const head = commandBaseName(tokens[0])
+  const args = tokens.slice(1)
+  const nested = nestedShellScript(tokens)
+  if (nested !== undefined) lists.push(...commandTokenLists(nested, depth + 1))
+  if (head === "eval" && args.length > 0) lists.push(...commandTokenLists(args.join(" "), depth + 1))
+  if (head === "find") {
+    const execTokens = findExecCommand(args)
+    if (execTokens && execTokens.length > 0) lists.push(...commandArgvLists(execTokens, depth + 1))
   }
   return lists
 }
@@ -825,27 +801,6 @@ function commandBaseName(token: string): string {
   return (token.split("/").pop() ?? "").toLowerCase()
 }
 
-function commandPositionIndex(tokens: readonly string[]): number {
-  let idx = 0
-  for (;;) {
-    while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) idx += 1
-    const wrapper = commandBaseName(tokens[idx] ?? "")
-    const valueFlags = Object.hasOwn(WRAPPER_VALUE_FLAGS, wrapper) ? WRAPPER_VALUE_FLAGS[wrapper] : undefined
-    if (!valueFlags || wrapper === "env") return idx
-    idx += 1
-    while (idx < tokens.length) {
-      const token = tokens[idx]
-      if (token === "--") {
-        idx += 1
-        break
-      }
-      if (!token.startsWith("-") || token === "-") break
-      idx += valueFlags.has(token) ? 2 : 1
-    }
-    idx += WRAPPER_POSITIONALS[wrapper] ?? 0
-  }
-}
-
 function envSplitStringIndex(tokens: readonly string[], envIndex: number): number {
   let idx = envIndex + 1
   while (idx < tokens.length) {
@@ -862,17 +817,25 @@ function envSplitStringIndex(tokens: readonly string[], envIndex: number): numbe
   return -1
 }
 
-function unwrapCommand(tokens: readonly string[]): { readonly ok: true; readonly tokens: readonly string[] } | { readonly ok: false; readonly reason: string } {
+type UnwrappedCommand =
+  | { readonly kind: "argv"; readonly tokens: readonly string[] }
+  | { readonly kind: "env-split"; readonly operand: string | undefined; readonly trailing: readonly string[] }
+
+function unwrapCommand(tokens: readonly string[]): UnwrappedCommand {
   let idx = 0
   for (;;) {
     while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) idx += 1
     const wrapper = commandBaseName(tokens[idx] ?? "")
     const valueFlags = Object.hasOwn(WRAPPER_VALUE_FLAGS, wrapper) ? WRAPPER_VALUE_FLAGS[wrapper] : undefined
-    if (!valueFlags) return { ok: true, tokens: tokens.slice(idx) }
-    if (wrapper === "env" && envSplitStringIndex(tokens, idx) !== -1) {
-      return { ok: false, reason: "env -S command strings require confirmation" }
+    if (!valueFlags) return { kind: "argv", tokens: tokens.slice(idx) }
+    const split = wrapper === "env" ? envSplitStringIndex(tokens, idx) : -1
+    if (split !== -1) {
+      const flag = tokens[split] ?? ""
+      const equal = flag.indexOf("=")
+      const inline = flag.startsWith("--") ? (equal === -1 ? undefined : flag.slice(equal + 1)) : flag.slice(flag.indexOf("S") + 1) || undefined
+      return { kind: "env-split", operand: inline ?? tokens[split + 1], trailing: tokens.slice(split + (inline === undefined ? 2 : 1)) }
     }
-    if (wrapper === "command" && tokens.slice(idx + 1).some((t) => t === "-v" || t === "-V")) return { ok: true, tokens: [] }
+    if (wrapper === "command" && tokens.slice(idx + 1).some((t) => t === "-v" || t === "-V")) return { kind: "argv", tokens: [] }
     idx += 1
     while (idx < tokens.length) {
       const token = tokens[idx]
@@ -917,7 +880,11 @@ function classifyGit(args: readonly string[]): string | undefined {
   }
   if (sub === "branch" && (hasShortFlag("D") || (hasLongFlag("--delete") && hasLongFlag("--force")))) return "git branch -D deletes an unmerged branch"
   if (sub === "checkout" && (hasShortFlag("f") || hasLongFlag("--force") || rest.includes("--") || rest.includes("."))) return "git checkout discards working tree changes"
-  if (sub === "restore" && !(hasLongFlag("--staged") && !hasLongFlag("--worktree"))) return "git restore discards working tree changes"
+  if (sub === "restore") {
+    const separator = rest.indexOf("--")
+    const options = separator === -1 ? rest : rest.slice(0, separator)
+    if (!options.includes("--staged") || options.some((arg) => arg.startsWith("-") && arg !== "--staged")) return "git restore discards working tree changes"
+  }
   if (sub === "stash" && (rest[0] === "drop" || rest[0] === "clear")) return "git stash drop/clear deletes stashed work"
   if (sub === "worktree" && rest[0] === "remove" && (rest.includes("-f") || hasLongFlag("--force"))) return "git worktree remove --force deletes uncommitted work"
   if (sub === "update-ref" && rest.includes("-d")) return "git update-ref -d deletes a ref"
@@ -935,7 +902,7 @@ function findExecCommand(args: readonly string[]): readonly string[] | undefined
 
 function classifyTokens(raw: readonly string[], segment: string, dialect: ShellDialect): DestructiveVerdict {
   const unwrapped = unwrapCommand(raw)
-  if (!unwrapped.ok) return { destructive: true, reason: unwrapped.reason, targets: [] }
+  if (unwrapped.kind === "env-split") return { destructive: true, reason: "env -S command strings require confirmation", targets: [] }
   const tokens = unwrapped.tokens
   if (tokens.length === 0) return { destructive: false, targets: [] }
   if (tokens[0].includes("$")) return { destructive: true, reason: "command name from an expansion requires confirmation", targets: [] }

@@ -921,6 +921,10 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
       assert.equal(classifyDestructiveCommand(command).destructive, true, command)
     }
     assert.equal(classifyDestructiveCommand("git restore --staged file.txt").destructive, false)
+    assert.equal(classifyDestructiveCommand("git restore --sta file.txt").destructive, true)
+    const spacedArgument = 'env -S printf "example value"'
+    assert.isUndefined(isForbiddenCommand(spacedArgument, ["printf example"]))
+    assert.equal(isForbiddenCommand(spacedArgument, ['printf "example value"']), 'printf "example value"')
     assert.equal(classifyDestructiveCommand("env echo --sp").destructive, false)
     assert.equal(classifyDestructiveCommand("env rm --for /tmp/x --sp").reason, "recursive or forced file deletion (rm)")
     for (const command of ["cat", "head -n 1", "wc -l", "sort -u", "grep -i needle", "jq .items", "base64 -d", "gzip -c"]) {
