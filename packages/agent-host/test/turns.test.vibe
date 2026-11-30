@@ -1577,9 +1577,9 @@ it.live(`A current-time question hears the phone's clock, else the owner's launc
   const tokyoClock = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date())
   const [tokyoHour, tokyoMinute] = tokyoClock.split(":")
   const wrongHour = String((Number(tokyoHour) + 1) % 24).padStart(2, "0")
-  try Effect.sync(() => cloud.script(text(`It's ${today.tokyo.weekday}, ${today.tokyo.monthDay} at ${wrongHour}:${tokyoMinute} GMT+9.`), text(`[answer] It's ${today.tokyo.weekday}, ${today.tokyo.monthDay}.`)))
+  try Effect.sync(() => cloud.script(text(`It's ${today.tokyo.weekday}, ${today.tokyo.monthDay} at ${wrongHour}:${tokyoMinute} GMT+09:00.`), text(`[answer] It's ${today.tokyo.weekday}, ${today.tokyo.monthDay}.`)))
   const { answer: twentyFourHour, calls: twentyFourHourCalls } = try callsFor({ text: "What time is it now?", metadata: tokyo })
-  try Effect.sync(() => cloud.script(text(`It's ${today.tokyo.weekday}, ${today.tokyo.monthDay} at ${tokyoClock} GMT+9.`)))
+  try Effect.sync(() => cloud.script(text(`It's ${today.tokyo.weekday}, ${today.tokyo.monthDay} at ${tokyoClock} GMT+09:00.`)))
   const { answer: twentyFourHourObserved, calls: twentyFourHourObservedCalls } = try callsFor({ text: "What time is it now?", metadata: tokyo })
   const dated = [
     ["New Year's Eve.", "2025-01-01T04:30:00.000Z"], ["Spring.", "2025-03-09T07:30:00.000Z"], ["First 1:30.", "2025-11-02T05:30:00.000Z"],
@@ -1620,7 +1620,7 @@ it.live(`A current-time question hears the phone's clock, else the owner's launc
     inventedCalls: 2,
     inventedNote: true,
     twentyFourHour: [`It's ${today.tokyo.weekday}, ${today.tokyo.monthDay}.`, 2],
-    twentyFourHourObserved: [`It's ${today.tokyo.weekday}, ${today.tokyo.monthDay} at ${tokyoClock} GMT+9.`, 1],
+    twentyFourHourObserved: [`It's ${today.tokyo.weekday}, ${today.tokyo.monthDay} at ${tokyoClock} GMT+09:00.`, 1],
     phoneClock: true,
     phoneDays: true,
     clause: [`It's ${awayTokyo.weekday}.`, 1],
