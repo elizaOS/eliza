@@ -176,12 +176,19 @@ export function createCloudStreamingSpeech(
               });
               check();
             }
-            if (capture && capture === listening && !closingCapture && !capture.signal.aborted)
+            if (
+              capture &&
+              capture === listening &&
+              !closingCapture &&
+              !capture.signal.aborted
+            )
               await port.setCloudSpeechMuted({ sessionId, muted: false });
           })();
           recoveringExpiry = recovery;
           void recovery.then(
-            () => { if (recoveringExpiry === recovery) recoveringExpiry = undefined; },
+            () => {
+              if (recoveringExpiry === recovery) recoveringExpiry = undefined;
+            },
             (error) => {
               if (recoveringExpiry === recovery) recoveringExpiry = undefined;
               if (!retired) fail(error);
@@ -468,7 +475,8 @@ export function createCloudStreamingSpeech(
         retiring = Promise.resolve()
           .then(() =>
             port.cancelCloudSpeech({
-              sessionId: utterances.get(utteranceId)?.transportId ?? utteranceSessionId,
+              sessionId:
+                utterances.get(utteranceId)?.transportId ?? utteranceSessionId,
               utteranceId,
             }),
           )

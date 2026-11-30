@@ -73,7 +73,12 @@ describe("native speech capture recovery", () => {
     const onStarted = vi.fn();
     const speech = createCloudStreamingSpeech(
       { environment: "test", credentialId: "c", assertCurrent() {} },
-      { ...fake.port, startCloudSpeech: start, stopCloudSpeech: stop, speakCloudSpeech: speak },
+      {
+        ...fake.port,
+        startCloudSpeech: start,
+        stopCloudSpeech: stop,
+        speakCloudSpeech: speak,
+      },
     );
     const capture = await speech.listen({
       signal: new AbortController().signal,
@@ -83,16 +88,27 @@ describe("native speech capture recovery", () => {
       onEnd,
     });
     await capture.close();
-    const pending = speech.speak("The named note is open.", new AbortController().signal, onStarted);
+    const pending = speech.speak(
+      "The named note is open.",
+      new AbortController().signal,
+      onStarted,
+    );
     await flush();
     const original = speak.mock.calls[0][0];
-    fake.emit({ sessionId: original.sessionId, type: "error", code: "expired" });
+    fake.emit({
+      sessionId: original.sessionId,
+      type: "error",
+      code: "expired",
+    });
     await flush();
     const next = start.mock.calls[1][0];
     expect(stop).toHaveBeenCalledWith({ sessionId: original.sessionId });
     expect(next).toMatchObject({ muted: true, credentialId: "c" });
     expect(next.sessionId).not.toBe(original.sessionId);
-    expect(speak.mock.calls[1][0]).toEqual({ ...original, sessionId: next.sessionId });
+    expect(speak.mock.calls[1][0]).toEqual({
+      ...original,
+      sessionId: next.sessionId,
+    });
     fake.emit({ ...original, type: "audio-start" });
     expect(onStarted).not.toHaveBeenCalled();
     fake.emit({ ...original, sessionId: next.sessionId, type: "audio-start" });
