@@ -304,12 +304,13 @@ pure def evidenceOf(s: LauncherStaging): StagingEvidence =
   else NothingStaged
 ```
 
-### A call settles as published, refused or admission-checked, with its private copy cleaned up
+### A call settles as published, refused or admission-checked after any needed cleanup is attempted
 
 Admission, rendering, publication and cleanup are the call's own steps. A call
 settles once it is admitted for an admission-only check, or once it is
-published, refused, or its write or rename failed, with nothing written or its
-cleanup done.
+published, refused, or its write or rename failed. If cleanup is needed, its
+attempt completes before the call settles. A failed removal can leave
+temporary data and preserves the publication receipt.
 
 ```quint
 pure val fair_admit = "weak"
