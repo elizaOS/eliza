@@ -7,7 +7,7 @@ const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
 const OWNER_ID = "00000000-0000-4000-8000-000000000002" as UUID
 const VIEWER_ID = "00000000-0000-4000-8000-000000000003" as UUID
 
-it.effect("resolveArtifactDisclosure applies the most restrictive grant when multiple grants exist for the same entity", effect () => {
+it.effect("resolveArtifactDisclosure applies the most restrictive grant when multiple grants exist for the same entity (spec/core/authorization.md, \"Memory and artifact scopes preserve their distinct compatibility decisions\")", effect () => {
   const fullThenRedacted = resolveArtifactDisclosure(
     {
       scope: "owner-private",
@@ -37,7 +37,7 @@ it.effect("resolveArtifactDisclosure applies the most restrictive grant when mul
   assert.strictEqual(redactedThenFull, "redacted")
 })
 
-it.effect("An explicit empty artifact grant list takes precedence over legacy grants", effect () => {
+it.effect("An explicit empty artifact grant list takes precedence over legacy grants (spec/core/authorization.md, \"Memory and artifact scopes preserve their distinct compatibility decisions\")", effect () => {
   const record = {
     scope: "owner-private",
     scopedEntityId: OWNER_ID,
