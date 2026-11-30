@@ -1,0 +1,57 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseProviderRateLimit, parseProviderResetAt } from "../src/utils/model-retry.vibe"
+
+it('parseProviderResetAt rejects impossible calendar days and out-of-range clocks while keeping valid ISO instants (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  const rejected = [
+    "2026-02-30T10:00:00Z",
+    "2026-02-29T10:00:00Z",
+    "2100-02-29T10:00:00Z",
+    "2026-04-31T10:00:00+02:00",
+    "2026-06-31T00:00Z",
+    "2026-03-01T24:01:00Z",
+    "2026-03-01T25:00:00Z",
+    "2026-03-01T10:60:00Z",
+    "2026-03-01T10:00:60Z",
+    "2026-03-01T10:00:00+24:00",
+    "2026-03-01T10:00:00-05:60",
+  ]
+  for (const bad of rejected) {
+    assert.strictEqual(parseProviderResetAt(bad), undefined, `expected undefined for ${bad}`)
+  }
+
+  assert.strictEqual(parseProviderResetAt("2026-03-01T10:00Z"), "2026-03-01T10:00:00.000Z")
+  assert.strictEqual(parseProviderResetAt("2024-02-29T23:59:59.123456Z"), "2024-02-29T23:59:59.123Z")
+  assert.strictEqual(parseProviderResetAt("2000-02-29T10:00:00Z"), "2000-02-29T10:00:00.000Z")
+  assert.strictEqual(parseProviderResetAt("2026-03-01T10:00:00+0200"), "2026-03-01T08:00:00.000Z")
+  assert.strictEqual(parseProviderResetAt("2026-03-01T10:00:00-05:30"), "2026-03-01T15:30:00.000Z")
+  assert.strictEqual(parseProviderResetAt("2026-03-01T24:00:00Z"), "2026-03-02T00:00:00.000Z")
+
+  const rolledRateLimit = parseProviderRateLimit({
+    kind: "rate_limited",
+    retryAfterMs: 1_000,
+    scope: "period",
+    resetAt: "2026-02-30T10:00:00Z",
+    resetAfterSeconds: 60,
+  })
+  assert.deepStrictEqual(rolledRateLimit, {
+    kind: "rate_limited",
+    retryAfterMs: 1_000,
+    scope: "period",
+  })
+
+  const validRateLimit = parseProviderRateLimit({
+    kind: "rate_limited",
+    retryAfterMs: 1_000,
+    scope: "period",
+    resetAt: "2026-03-01T10:00:00+02:00",
+    resetAfterSeconds: 60,
+  })
+  assert.deepStrictEqual(validRateLimit, {
+    kind: "rate_limited",
+    retryAfterMs: 1_000,
+    scope: "period",
+    resetAt: "2026-03-01T08:00:00.000Z",
+    resetAfterSeconds: 60,
+  })
+})
