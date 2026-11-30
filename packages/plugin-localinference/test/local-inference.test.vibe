@@ -175,6 +175,41 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
       ["installed", true, ["TEXT_SMALL", "TEXT_LARGE", "TEXT_TO_SPEECH", "TRANSCRIPTION"]], ["installed", true, ["TEXT_EMBEDDING"]],
     ])
 
+    try reopened.close()
+
+    const bundleDirectory = path.join(modelsDirectory, "eliza-1-2b")
+    const textFile = path.join(bundleDirectory, "text", "eliza-1-e2b-128k.gguf")
+    const voiceFile = path.join(bundleDirectory, "tts", "voice.gguf")
+    try fs.writeFileString(textFile, textWeights.slice(0, -1) + "Z")
+    try fs.remove(voiceFile)
+    try fs.makeDirectory(voiceFile)
+    const mixed = try openLocalModels(state, testCatalog)
+    const mixedRoutes = localInferenceRoutes(mixed, engine)
+    const choice = { body: { modelId: "eliza-1-2b" } }
+    assert.deepStrictEqual(try call(mixedRoutes, "GET", "/api/local-inference/models"), { status: 200, body: try mixed.view() })
+    const mixedView = try mixed.view()
+    assert.deepStrictEqual([mixedView.models[0].install, typeof mixedView.unreadable, mixedView.models[1].install], ["unreadable", "string", "installed"])
+    const requests = published.requested.length
+    assert.strictEqual((try call(mixedRoutes, "POST", "/api/local-inference/active", choice))?.status, 409)
+    assert.strictEqual((try call(mixedRoutes, "POST", "/api/local-inference/downloads", choice))?.status, 409)
+    assert.strictEqual(published.requested.length, requests)
+    try mixed.close()
+
+    try fs.remove(voiceFile, { recursive: true })
+    try fs.writeFileString(voiceFile, voiceWeights)
+    const corrupt = try openLocalModels(state, testCatalog)
+    const recoveryRoutes = localInferenceRoutes(corrupt, engine)
+    assert.strictEqual((try corrupt.view()).models[0].install, "absent")
+    assert.strictEqual((try call(recoveryRoutes, "POST", "/api/local-inference/active", choice))?.status, 409)
+    assert.strictEqual((try call(recoveryRoutes, "POST", "/api/local-inference/downloads", choice))?.status, 202)
+    try settled(corrupt, "model1")
+    assert.strictEqual(try fs.readFileString(textFile), textWeights)
+    controls.failLoad = false
+    assert.strictEqual((try call(recoveryRoutes, "POST", "/api/local-inference/active", choice))?.status, 202)
+    assert.strictEqual(try loaded(corrupt), "ActiveReady")
+    assert.strictEqual((try call(recoveryRoutes, "DELETE", "/api/local-inference/active"))?.status, 200)
+    try corrupt.close()
+
     try fs.writeFileString(assignmentsFile, "{ not json")
     const unreadable = try openLocalModels(state, testCatalog)
     assert.isFalse((try unreadable.view()).assignmentsReadable)
@@ -411,6 +446,7 @@ it.effect(`A reopened model whose file bytes no longer match the published diges
     try models.download("model2")
     try settled(models, "model2")
     assert.strictEqual(modelOf(try models.state(), "model2").install, "Installed")
+    try models.assign("EmbeddingSlot", "model2")
     try models.close()
     try fs.writeFileString(path.join(modelsDirectory, "bge-small-en-v1.5-f16.gguf"), "local embedding weighZZ")
     const reopened = try openLocalModels(state, testCatalog)
