@@ -1,11 +1,12 @@
-// spec/core/security.md, "Every element of a proxy client header must name this machine for a request to be trusted as local"
+// spec/core/security.md, "Story: Trust only a request from this machine"
 import { assert, it } from "@effect/vitest"
 import { isLoopbackBindHost, isWildcardBindHost, stripOptionalHostPort } from "../src/security/bind-host.vibe"
 
-it.effect('bind-host strips IPv6 URL brackets and classifies non-canonical IPv6 loopback and wildcard addresses accurately (spec/core/security.md, "Every element of a proxy client header must name this machine for a request to be trusted as local")', effect () => {
+it.effect('Bind host configuration accepts equivalent IPv6 spellings (spec/core/security.md, "Story: Trust only a request from this machine")', effect () => {
   assert.strictEqual(stripOptionalHostPort("http://[::]:3000"), "::")
   assert.strictEqual(stripOptionalHostPort("http://[::1]:3000"), "::1")
   assert.strictEqual(stripOptionalHostPort("http://[::ffff:127.0.0.1]:3000"), "::ffff:7f00:1")
+  assert.strictEqual(stripOptionalHostPort("[0:0:0:0:0:0:0:1]:3000"), "::1")
 
   const wildcards = [
     "0.0.0.0",
@@ -55,12 +56,13 @@ it.effect('bind-host strips IPv6 URL brackets and classifies non-canonical IPv6 
   const neither = [
     "127.0.0.256",
     "127.0.0.01",
+    "127.0.0.001",
     "127.000.000.001",
     "192.168.1.1",
     "::2",
     "::ffff:192.168.1.1",
     "::ffff:0a00:1",
-    "127.0.0.1.evil.com",
+    "127.0.0.1.example.com",
     "example.com",
     ":::1",
   ]

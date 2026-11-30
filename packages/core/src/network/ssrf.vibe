@@ -222,7 +222,7 @@ function isPrivateIpv4(parts: number[]): boolean {
   return false
 }
 
-export function parseIpv6Hextets(address: string): number[] | null {
+function parseIpv6Hextets(address: string): number[] | null {
   let input = address
 
   if (input.includes(".")) {

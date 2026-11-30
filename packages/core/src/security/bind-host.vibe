@@ -1,78 +1,42 @@
-// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/security.md, "Every element of a proxy client header must name this machine for a request to be trusted as local"
-import { parseIpv4, parseIpv6Hextets } from "../network/ssrf.vibe"
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/security.md, "Story: Trust only a request from this machine"
+import { parseIpv4 } from "../network/ssrf.vibe"
 
-function isIpv4MappedPrefix(groups: readonly number[]): boolean {
-  return (
-    groups[0] === 0
-    && groups[1] === 0
-    && groups[2] === 0
-    && groups[3] === 0
-    && groups[4] === 0
-    && groups[5] === 0xffff
-  )
+const BRACKETED_HOST = /^\[([^\]]+)\](?::\d+)?$/
+const IPV6_LITERAL = /^[0-9a-f:.]+$/
+const MAPPED_LOOPBACK = /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/
+
+function urlHostname(raw: string): string | null {
+  try {
+    const hostname = new URL(raw).hostname
+    return hostname.startsWith("[") ? hostname.slice(1, -1) : hostname
+  } catch {
+    return null
+  }
+}
+
+function canonicalIpv6(address: string): string | null {
+  return address.includes(":") && IPV6_LITERAL.test(address)
+    ? urlHostname(`http://[${address}]/`)
+    : null
 }
 
 export function stripOptionalHostPort(value: string): string {
-  const trimmed = value.trim()
-  if (!trimmed) return ""
+  const host = value.trim().toLowerCase()
+  if (host.startsWith("http://") || host.startsWith("https://")) return urlHostname(host) ?? host
 
-  const lower = trimmed.toLowerCase()
-  if (lower.startsWith("http://") || lower.startsWith("https://")) {
-    try {
-      const hostname = new URL(lower).hostname.toLowerCase()
-      return hostname.startsWith("[") && hostname.endsWith("]")
-        ? hostname.slice(1, -1)
-        : hostname
-    } catch {
-      return lower
-    }
-  }
-
-  if (lower.startsWith("[")) {
-    const close = lower.indexOf("]")
-    return close > 0 ? lower.slice(1, close) : lower.slice(1)
-  }
-
-  if ((lower.match(/:/g) || []).length >= 2) {
-    return lower
-  }
-
-  return lower.replace(/:\d+$/, "")
+  const bracketed = BRACKETED_HOST.exec(host)?.[1]
+  if (bracketed !== undefined) return canonicalIpv6(bracketed) ?? host
+  return canonicalIpv6(host) ?? host.replace(/^([^:]+):\d+$/, "$1")
 }
 
 export function isLoopbackBindHost(host: string): boolean {
-  const normalized = stripOptionalHostPort(host)
-  if (!normalized) return true
-  const bare = normalized.endsWith(".") ? normalized.slice(0, -1) : normalized
-  if (bare === "localhost") return true
-  const ipv4 = parseIpv4(bare)
-  if (ipv4) return ipv4[0] === 127
-  const groups = parseIpv6Hextets(bare)
-  if (!groups) return false
-  if (isIpv4MappedPrefix(groups)) {
-    const high = groups[6]
-    return high !== undefined && (high >> 8) === 127
-  }
-  return (
-    groups[0] === 0
-    && groups[1] === 0
-    && groups[2] === 0
-    && groups[3] === 0
-    && groups[4] === 0
-    && groups[5] === 0
-    && groups[6] === 0
-    && groups[7] === 1
-  )
+  const address = stripOptionalHostPort(host)
+  return address === "" || address === "localhost" || address === "localhost."
+    || address === "::1" || MAPPED_LOOPBACK.test(address)
+    || parseIpv4(address)?.[0] === 127
 }
 
 export function isWildcardBindHost(host: string): boolean {
-  const normalized = stripOptionalHostPort(host)
-  if (!normalized) return false
-  if (normalized === "0.0.0.0") return true
-  const groups = parseIpv6Hextets(normalized)
-  if (!groups) return false
-  if (isIpv4MappedPrefix(groups)) {
-    return groups[6] === 0 && groups[7] === 0
-  }
-  return groups.every((group) => group === 0)
+  const address = stripOptionalHostPort(host)
+  return address === "0.0.0.0" || address === "::" || address === "::ffff:0:0"
 }
