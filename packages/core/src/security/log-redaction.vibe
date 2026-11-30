@@ -102,7 +102,7 @@ const HTTP_TOKEN68_PATTERN = String.raw`[A-Za-z0-9._~+/\-]+={0,}`
 const DOUBLE_QUOTED_VALUE_CHAR_PATTERN = String.raw`[^"\\\r\n]|\\.`
 const SINGLE_QUOTED_VALUE_CHAR_PATTERN = String.raw`[^'\\\r\n]|\\.`
 const MULTILINE_VALUE_CHAR_PATTERN = String.raw`[\r\n]|\\[\r\n\u2028\u2029]`
-const QUOTED_VALUE_END_PATTERN = String.raw`(?=[\s,.;:!?"')\]}&|\u2013\u2014]|$)`
+const QUOTED_VALUE_END_PATTERN = String.raw`(?=[\s,.;:!?"')\]}&|/<>#+\`\u2013\u2014]|$)`
 const BACKSLASH_FREE_QUOTED_VALUE_PATTERN = String.raw`(?:"([^"'\\\s]+)"|'([^"'\\\s]+)')`
 const QUOTED_VALUE_FALLBACK_PATTERN = String.raw`(?:"([^"'\s]+)"|'([^"'\s]+)')`
 const QUOTED_VALUE_PATTERN = String.raw`(?:${BACKSLASH_FREE_QUOTED_VALUE_PATTERN}|"((?:${DOUBLE_QUOTED_VALUE_CHAR_PATTERN})+)"${QUOTED_VALUE_END_PATTERN}|'((?:${SINGLE_QUOTED_VALUE_CHAR_PATTERN})+)'${QUOTED_VALUE_END_PATTERN}|${QUOTED_VALUE_FALLBACK_PATTERN})`
