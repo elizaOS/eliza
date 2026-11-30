@@ -1,11 +1,12 @@
 // spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"; spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/index.md, "Story: Use a cloud speech session"; spec/cloud/index.md, "A speech window bounds the audio and text sent to providers"
+// spec/cloud/services/speechRelay.md, "Every end of a socket is one error and a close code for its cause, except a stop the device asked for, and only funding carries a reason"
 import { Socket } from "effect/socket"
 import {
   acceptsAudio, helloDeadline, isSttFrame, listeningLinkEnd, listeningTurnAfter, maxDownlinkPcmBytes, relayAtUpgrade, relayChannels, relaySampleRate, relayStep,
   speaking, speakingLinkEnd, stageIs, windowLength, windowTtsChars, type ProviderLink, type Relay, type RelayAnswer, type RelayInput, type ServerFrame, type Shortfall
 } from "../../gen/cloud__services__speechRelay.effect.vibe"
 import { readDevice, validUplink, writeRelay, type RelayWire } from "@elizaos/cloud"
-import { refused, type Refused } from "../http/refusal.vibe"
+import { refused, Refused } from "../http/refusal.vibe"
 import type { CloudContext, Route, RouteContext } from "../http/routes.vibe"
 import { openStt, openTts, realtimeOpenBudget, type CloseCode, type SpeechWriteFailure, type SttEdge, type SttLink, type TtsEdge, type TtsLink } from "../providers/speech.vibe"
 import { cachedRelaySession, phaseLogOf, relaySession, timedPhase, type PhaseLog } from "./speech-session.vibe"
@@ -404,7 +405,10 @@ effect function openProviders(shell: Shell, ports: RelayPorts, sessionId: string
 effect function openFirstWindow(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals) {
   openProviders(shell, ports, sessionId, arrivals) catch effect (failure) => {
     try annotateLogs(logError("a speech relay could not open its first window"), { sessionId, failure: failure._tag })
-    try Queue.offer(arrivals, providerFailed)
+    const code = failure instanceof Refused ? failure.refusal.code : undefined
+    const input: RelayInput = code === "AuthenticationRequired" ? { tag: "CredentialRefused" }
+      : code === "SessionClosed" ? { tag: "SessionOver" } : { tag: "ProviderFailed" }
+    try Queue.offer(arrivals, { kind: "edge", input })
   }
 }
 
