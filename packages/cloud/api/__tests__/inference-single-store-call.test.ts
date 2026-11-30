@@ -312,6 +312,7 @@ async function seedChatProjection(
       ctx,
       payer: { kind: "organization" },
       expiresAt,
+      checkedAt: Date.now(),
       poolCredentialId: pooled,
     }),
   );
@@ -964,6 +965,21 @@ test("an expired key is refused with 401 from the entry's own expiry", async () 
   expect(providerCalls).toBe(0);
   expect(call.beforeResponse.gateCalls).toBe(0);
   expect(call.beforeResponse.primary).toBe(0);
+});
+
+test("stale standing refuses paid inference even with a live credential and Redis TTL", async () => {
+  const key = newKey();
+  await seedEntry(key, snapshot());
+  const projection = chatProjectionKey(key.rawKey);
+  const grant = JSON.parse((await redisClient.get(projection))!);
+  for (const checkedAt of [undefined, Date.now() - 60_000, Date.now() + 600_000]) {
+    await redisClient.set(projection, JSON.stringify({ ...grant, checkedAt }), "EX", 3600);
+    const call = await chat(key.rawKey);
+    expect(call.response.status).toBe(503);
+    expect(call.beforeResponse).toEqual({ cacheReads: 1, gateCalls: 0, primary: 0 });
+    expect(providerCalls).toBe(0);
+    await finish(call);
+  }
 });
 
 test("an entry with less credit than the request's estimate is refused before the provider", async () => {
