@@ -99,7 +99,9 @@ const HTTP_AUTH_PARAM_LIST_PATTERN =
   `(?:,${HTTP_BWS_PATTERN})*${HTTP_AUTH_PARAM_PATTERN}(?:(?:${HTTP_BWS_PATTERN},)+${HTTP_BWS_PATTERN}${HTTP_AUTH_PARAM_PATTERN})*(?:${HTTP_BWS_PATTERN},)*`
 const HTTP_TOKEN68_PATTERN = String.raw`[A-Za-z0-9._~+/\-]+={0,}`
 
-const QUOTED_VALUE_PATTERN = String.raw`(?:"((?:[^"\\\r\n]|\\.)+)"|'((?:[^'\\\r\n]|\\.)+)')`
+const DOUBLE_QUOTED_VALUE_CHAR_PATTERN = String.raw`[^"\\\r\n]|\\.`
+const QUOTED_VALUE_PATTERN = String.raw`(?:"((?:${DOUBLE_QUOTED_VALUE_CHAR_PATTERN})+)"|'((?:[^'\\\r\n]|\\.)+)')`
+const QUOTED_JSON_VALUE_PATTERN = String.raw`"((?:${DOUBLE_QUOTED_VALUE_CHAR_PATTERN}|[\r\n]|\\[\r\n\u2028\u2029])+)"`
 const QUOTED_OR_BARE_VALUE_PATTERN = String.raw`(?:${QUOTED_VALUE_PATTERN}|([^\s"'\\]+))`
 
 export const SENSITIVE_ASSIGNMENT_PATTERNS: readonly string[] = [
@@ -112,7 +114,7 @@ export const SENSITIVE_ASSIGNMENT_PATTERNS: readonly string[] = [
 export const SENSITIVE_TEXT_PATTERNS: readonly string[] = [
   ...SENSITIVE_ASSIGNMENT_PATTERNS,
   String
-    .raw`"(?:apiKey|token|secret|password|passwd|accessToken|access_token|refreshToken|refresh_token|mnemonic|seedPhrase|passphrase|privateKey|credential|clientSecret|client_secret|sessionKey|session_key|authToken|auth_token|botToken|bot_token|connectionString|connection_string|webhookUrl|webhook_url)"\s*:\s*"([^"]+)"`,
+    .raw`"(?:apiKey|token|secret|password|passwd|accessToken|access_token|refreshToken|refresh_token|mnemonic|seedPhrase|passphrase|privateKey|credential|clientSecret|client_secret|sessionKey|session_key|authToken|auth_token|botToken|bot_token|connectionString|connection_string|webhookUrl|webhook_url)"\s*:\s*${QUOTED_JSON_VALUE_PATTERN}`,
   String
     .raw`(["'])(?:[A-Za-z0-9]+[_.\-]){0,8}(?:api[_.\-]?key|access[_.\-]?token|refresh[_.\-]?token|auth[_.\-]?token|bot[_.\-]?token|session[_.\-]?key|private[_.\-]?key|client[_.\-]?secret|seed[_.\-]?phrase|passphrase|password|passwd|mnemonic|credential|secret|token|key)\1\s*[:=]\s*${QUOTED_VALUE_PATTERN}`,
   String
