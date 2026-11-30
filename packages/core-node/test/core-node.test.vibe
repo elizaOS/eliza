@@ -9,9 +9,12 @@ import {
   EventType,
   getStreamingContext,
   getTrajectoryContext,
+  isLoopbackBindHost,
+  isWildcardBindHost,
   runWithStreamingContext,
   runWithTrajectoryContext,
   SsrfBlockedError,
+  stripOptionalHostPort,
 } from "@elizaos/core"
 import {
   createHash,
@@ -924,9 +927,22 @@ it.live('A request from this machine keeps its trust only while every proxy clie
   ]))
 }))
 
-it.effect('A browser request keeps local trust for the same IPv6 authority (spec/core/security.md, "Story: Trust only a request from this machine")', effect () => {
+it.effect('Bind settings and browser requests preserve the local authority boundary (spec/core/security.md, "Story: Trust only a request from this machine")', effect () => {
   const policy = { localAuthRequired: false, cloudProvisioned: false }
   const local = (headers: Record<string, string>) => isTrustedLocalRequest(fakeRequest("::1", headers), policy)
+  assert.deepStrictEqual([
+    ["localhost:0", "localhost.:65535", "::1", "[::1]:0", "127.0.0.1:65535", "[::ffff:127.0.0.1]:65535"].filter(isLoopbackBindHost),
+    ["0.0.0.0:0", "[::]:0", "[::ffff:0:0]:0"].filter(isWildcardBindHost),
+    ["localhost:65536", "[::1]:65536", "service.localhost", "::ffff:0:7f00:1"].filter(isLoopbackBindHost),
+    ["[::]:65536", "::ffff:0:0:0"].filter(isWildcardBindHost),
+    ["localhost:0", "[::1]:65535", "localhost:65536"].map(stripOptionalHostPort),
+  ], [
+    ["localhost:0", "localhost.:65535", "::1", "[::1]:0", "127.0.0.1:65535", "[::ffff:127.0.0.1]:65535"],
+    ["0.0.0.0:0", "[::]:0", "[::ffff:0:0]:0"],
+    [],
+    [],
+    ["localhost", "::1", "localhost:65536"],
+  ])
   assert.deepStrictEqual([
     local({ host: "[0:0:0:0:0:0:0:1]:3000", origin: "http://[::1]:3000" }),
     local({ host: "[::0:1]:80", origin: "http://[::1]" }),
@@ -934,5 +950,8 @@ it.effect('A browser request keeps local trust for the same IPv6 authority (spec
     local({ host: "localhost.:3000", origin: "http://localhost.:3000" }),
     local({ host: "[0:0:0:0:0:0:0:1]:3000", origin: "http://[::1]:3001" }),
     local({ host: "[0:0:0:0:0:0:0:1]:3000", origin: "http://localhost:3000" }),
-  ], [true, true, true, true, false, false])
+    local({ host: "[::1]:65535" }),
+    local({ host: "localhost:0" }),
+    local({ host: "[::1]:65536" }),
+  ], [true, true, true, true, false, false, true, false, false])
 })

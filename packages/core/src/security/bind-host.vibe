@@ -4,18 +4,11 @@ import { parseIpv4 } from "../network/ssrf.vibe"
 const BRACKETED_HOST = /^\[([^\]]+)\](?::(\d+))?$/
 const HOST_PORT = /^([^:]+):(\d+)$/
 const IPV6_LITERAL = /^[0-9a-f:.]+$/
-const MAPPED_LOOPBACK = /^::ffff:(?:0:)?7f[0-9a-f]{2}:[0-9a-f]{1,4}$/
+const MAPPED_LOOPBACK = /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/
 
 function isValidPort(raw: string): boolean {
   const port = Number(raw)
   return Number.isInteger(port) && port >= 0 && port <= 65535
-}
-
-function isLocalhostDomain(address: string): boolean {
-  const bare = address.endsWith(".") ? address.slice(0, -1) : address
-  if (bare === "localhost") return true
-  if (!bare.endsWith(".localhost")) return false
-  return bare.split(".").every((label) => label.length > 0)
 }
 
 function urlHostname(raw: string): string | null {
@@ -53,12 +46,12 @@ export function stripOptionalHostPort(value: string): string {
 
 export function isLoopbackBindHost(host: string): boolean {
   const address = stripOptionalHostPort(host)
-  return address === "" || isLocalhostDomain(address)
+  return address === "" || address === "localhost" || address === "localhost."
     || address === "::1" || MAPPED_LOOPBACK.test(address)
     || parseIpv4(address)?.[0] === 127
 }
 
 export function isWildcardBindHost(host: string): boolean {
   const address = stripOptionalHostPort(host)
-  return address === "0.0.0.0" || address === "::" || address === "::ffff:0:0" || address === "::ffff:0:0:0"
+  return address === "0.0.0.0" || address === "::" || address === "::ffff:0:0"
 }

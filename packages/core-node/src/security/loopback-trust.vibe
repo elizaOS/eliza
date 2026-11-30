@@ -338,7 +338,7 @@ export function isTrustedLocalRequest(
   if (proxyClientHeaderBlocksLocalTrust(req.headers)) return false
 
   const host = firstHeaderValue(req.headers.host)
-  if (host && !isLoopbackBindHost(host)) return false
+  if (host && !parseLoopbackHostAuthority(host)) return false
 
   const secFetchSite = firstHeaderValue(
     req.headers["sec-fetch-site"],
