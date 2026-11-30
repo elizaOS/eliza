@@ -70,7 +70,7 @@ effect function retainLegacyInference(cloud: TestCloud, owner: HoldOwner, reques
 }
 
 describe("WP0 Foundation: metering and funds", () => {
-  it.live('Spend a delegated hold once and refund only a fully accounted fenced lease (spec/cloud/shared/metering.md, "A cached account can dispatch only against funding already held for its organization"; spec/cloud/shared/metering.md, "Story: Settle every call once")', () => scoped(effect {
+  it.live('Spend a delegated hold once and refund only a fully accounted fenced lease (spec/cloud/shared/metering.md, "Durable cache admission requires reserved organization funds for an account-funded call"; spec/cloud/shared/metering.md, "Story: Settle every call once")', () => scoped(effect {
     const cloud = try testCloud()
     const organizationId = "org-metering-lease"
     const owner = { organizationId, userId: "metering-owner" }
@@ -156,7 +156,7 @@ describe("WP0 Foundation: metering and funds", () => {
     }
   }))
 
-  it.live('Renew the same funding lease only while open and within its original allowance period (spec/cloud/shared/metering.md, "A cached account can dispatch only against funding already held for its organization")', () => scoped(effect {
+  it.live('Renew the same funding lease only while open and within its original allowance period (spec/cloud/shared/metering.md, "Durable cache admission requires reserved organization funds for an account-funded call")', () => scoped(effect {
     const cloud = try testCloud()
     const organizationId = "org-renew-leased-funding"
     const topupOrg = "org-renew-topup"
@@ -202,7 +202,7 @@ describe("WP0 Foundation: metering and funds", () => {
     }
   }))
 
-  it.live('Spend unescrowed Maps funds and return idle hosted funding once alongside paid receipts (spec/cloud/shared/metering.md, "Story: Never overdraw an account"; spec/cloud/shared/metering.md, "A cached account can dispatch only against funding already held for its organization")', () => scoped(effect {
+  it.live('Spend unescrowed Maps funds and return idle hosted funding once alongside paid receipts (spec/cloud/shared/metering.md, "Story: Never overdraw an account"; spec/cloud/shared/metering.md, "Durable cache admission requires reserved organization funds for an account-funded call")', () => scoped(effect {
     const cloud = try testCloud()
     const organizationId = "org-maps-coexist"
     const owner = { organizationId, userId: "maps-owner" }
@@ -259,7 +259,7 @@ describe("WP0 Foundation: metering and funds", () => {
     }
   }))
 
-  it.live(`Preserve Maps allowance-first funding while allowance is held in the cache (spec/cloud/billing/allowance.md, "Story: Spend my plan's allowance before my credits, and never carry it over"; spec/cloud/shared/metering.md, "A cached account can dispatch only against funding already held for its organization")`, () => scoped(effect {
+  it.live(`Preserve Maps allowance-first funding while allowance is held in the cache (spec/cloud/billing/allowance.md, "Story: Spend my plan's allowance before my credits, and never carry it over"; spec/cloud/shared/metering.md, "Durable cache admission requires reserved organization funds for an account-funded call")`, () => scoped(effect {
     const cloud = try testCloud()
     const organizationId = "org-maps-allowance"
     const owner = { organizationId, userId: "maps-allowance-owner" }

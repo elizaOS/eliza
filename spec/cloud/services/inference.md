@@ -171,7 +171,7 @@ pure val catalogValues: Set[Catalog] = {
 pure val fundingValues: Set[Funding] = Set({ allowanceAvailable: 0, creditAvailable: 0 }, { allowanceAvailable: 0, creditAvailable: 20 }, { allowanceAvailable: 5, creditAvailable: 5 }, { allowanceAvailable: 0, creditAvailable: -1 })
 ```
 
-### A request is admitted only for a live caller under its plan limit, held under the policy's lane at its quote, and otherwise refused well formed
+### A chat request needs a live caller and must pass its applicable rate and funding checks before dispatch
 
 The output cap is the output the request allows: `max_completion_tokens`,
 else `max_tokens`, else the selected upstream model’s configured maximum

@@ -140,7 +140,7 @@ pure def alwaysHoldSplitsExactly(h: Hold): bool =
 pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance > 0 and h.fromCredits > 0
 ```
 
-### A cached account can dispatch only against funding already held for its organization
+### Durable cache admission requires reserved organization funds for an account-funded call
 
 On deployments with durable reservations, the database holds allowance and
 credits before the cache admits an account-funded call. Sponsored inference and speech still use dispatch receipts,

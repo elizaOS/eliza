@@ -326,7 +326,7 @@ export effect function recordDeliveredUsage(owner: HoldOwner, requested: HoldKey
   })
 }
 
-// spec/cloud/shared/metering.md, "A cached account can dispatch only against funding already held for its organization"
+// spec/cloud/shared/metering.md, "Durable cache admission requires reserved organization funds for an account-funded call"
 const Unsigned = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const FundingLeaseShape = Schema.Struct({
   id: Schema.NonEmptyString, organizationId: Schema.NonEmptyString, cacheScope: Schema.NonEmptyString, allowancePeriod: Schema.NullOr(Schema.NonEmptyString),
