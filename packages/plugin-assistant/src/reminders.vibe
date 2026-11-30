@@ -290,7 +290,10 @@ function metadataText(task: TaskRow, name: string): string {
 }
 
 export effect function deliverReminder(task: TaskRow) {
-  const body = metadataText(task, "body").trim() || metadataText(task, "title").trim() || task.promptInstructions.trim()
+  const originalTitle = metadataText(task, "title").trim()
+  const title = task.promptInstructions.trim() || originalTitle
+  const customBody = metadataText(task, "body").trim()
+  const body = customBody !== "" && customBody !== originalTitle ? customBody : title
   const presentation = Effect.try({ try: () => createReminderPresentation(body, body, "Reminder"), catch: () => "unpresentable" }) catch () => undefined
   if (presentation === undefined) return { kind: "undeliverable", error: "The reminder has no text to present" } satisfies DeliveryAnswer
   const room = task.metadata.roomId
