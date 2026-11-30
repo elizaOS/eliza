@@ -9,6 +9,7 @@ import { Aead, Digest, SecureRandom } from "effect/crypto"
 import { Base64 } from "effect/encoding"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpServerResponse, HttpServerRequest, HttpIncomingMessage } from "effect/http"
 import { attachmentSelection, gmailSearchInput, googleCalendarFeed, googleCalendarItem, googleGmailAttachment, googleGmailMessage, googleGmailSearch, googleGmailTriage, googleReplyTarget, hasControlCharacter, mailAddress, GoogleAttachmentMissing, GoogleAttachmentStale, GoogleAttachmentUnsupported, GoogleReadInput, GoogleReadTooLarge, GoogleMailboxResponse, type GoogleReadApi } from "./google-read.vibe"
+import { parseCalendarTime } from "./services/google/calendar-time.vibe"
 
 import { boundedText, ProviderBodyTooLarge } from "./providers/bounded-body.vibe"
 import { rateLimit, RateLimited, StorageUnavailable } from "./identity-store.vibe"
@@ -507,12 +508,9 @@ effect function cancelChangedReminders(db: Client, account: string, grant: strin
 }
 
 function validChangeTime(allDay: boolean, value: string): boolean {
-  const timePattern = allDay ? /^(\d{4}-\d{2}-\d{2})$/ : /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
-  const day = timePattern.exec(value)?.[1]
-  if (day === undefined) return false
-  const writtenDay = new Date(`${day}T00:00:00.000Z`)
-  const instant = new Date(value)
-  return Number.isFinite(writtenDay.getTime()) && writtenDay.toISOString().slice(0, 10) === day && instant.getUTCFullYear() <= 9999
+  if (!allDay && !/\.\d{3}Z$/.test(value)) return false
+  const instant = parseCalendarTime(value, allDay, 3)
+  return instant !== null && new Date(instant).getUTCFullYear() <= 9999
 }
 
 effect function changeCalendar(request: Request, env: GoogleEnv, db: Client, account: string) {
