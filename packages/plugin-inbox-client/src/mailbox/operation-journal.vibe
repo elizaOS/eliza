@@ -3,10 +3,10 @@ import {
   brokerReviewSizeAllowed, canAdoptProviderReference, canCancelReview, decodeState, emptyCopy, emptyJournal, enabled, initial, machineOver,
   observedPhase, step as stepModel, type Copy, type Event, type MailKind, type MailPhase, type MailReceipt, type MailState,
 } from "../../gen/inbox__drafts.effect.vibe"
-import { requestChoice, reviewAccepted, reviewBinding as bindingOf, type ReviewBinding as Binding } from "../../gen/inbox__outgoing.effect.vibe"
+import { outgoingCheck, requestChoice, reviewAccepted, reviewBinding as bindingOf, type ReviewBinding as Binding } from "../../gen/inbox__outgoing.effect.vibe"
 import {
   checkOutgoingAttachments, outgoingAttachmentLimits,
-  type MailAttachmentReviewer, type OutgoingAttachmentsRefused, type OutgoingMailAttachment, type ReviewedMailAttachment,
+  type MailAttachmentReviewer, type OutgoingAttachmentsRefused, type OutgoingMailAttachment, type OutgoingPolicy, type ReviewedMailAttachment,
 } from "./attachments.vibe"
 import { canonicalUuid, freshRequestId, sha256Hex, utf8Length } from "./digest.vibe"
 import type { MailFailure } from "./failures.vibe"
@@ -281,21 +281,31 @@ effect function reviewedAttachments(deps: InboxOperationDependencies, saved: Inb
   return { matches: (files.length <= 1 || Array.isArray(review.attachments)) && same(checked.map(shape), listed.map(shape)), checked }
 }
 
-function forwardMatches(saved: InboxOperationRecord, review: Bag, localBytes: number, localCount: number): { readonly matches: boolean; readonly within: boolean } {
+function forwardMatches(
+  saved: InboxOperationRecord,
+  review: Bag,
+  localFiles: readonly Omit<ReviewedMailAttachment, "text">[],
+  policy: OutgoingPolicy | undefined,
+): { readonly matches: boolean; readonly within: boolean } {
   const forward = saved.proposal.forwardAttachments
   const reviewed = review.forwardedAttachments
   if (forward === undefined) return { matches: reviewed === undefined || same(reviewed, []), within: true }
   if (typeof forward !== "object" || forward === null || saved.proposal.mode !== "forward") return { matches: false, within: false }
   const { messageId, historyId, partIds } = forward as Bag
+  const policyFiles = policy?.maximumOutgoing ?? outgoingAttachmentLimits.maximumFiles
+  const policyBytes = policy?.maximumTotalBytes ?? outgoingAttachmentLimits.maximumTotalBytes
+  const maxFiles = Math.min(policyFiles, outgoingAttachmentLimits.maximumFiles)
   if (typeof messageId !== "string" || typeof historyId !== "string" || !Array.isArray(partIds) || partIds.length === 0 ||
-    partIds.length > outgoingAttachmentLimits.maximumFiles || partIds.some((id) => typeof id !== "string") || !Array.isArray(reviewed)) {
+    partIds.length > maxFiles || partIds.some((id) => typeof id !== "string") || !Array.isArray(reviewed)) {
     return { matches: false, within: false }
   }
   const rows = reviewed as readonly Bag[]
   const exact = same(rows.map((row) => row?.partId), partIds) &&
     rows.every((row) => typeof row.name === "string" && typeof row.size === "number" && typeof row.sha256 === "string" && sha.test(row.sha256))
+  const names = [...localFiles.map((file) => file.name.toLowerCase()), ...rows.map((row) => typeof row.name === "string" ? row.name.toLowerCase() : "")]
+  const localBytes = localFiles.reduce((sum, file) => sum + file.size, 0)
   const total = localBytes + rows.reduce((sum, row) => sum + (typeof row.size === "number" ? row.size : 0), 0)
-  return { matches: exact, within: total <= outgoingAttachmentLimits.maximumTotalBytes && localCount + rows.length <= outgoingAttachmentLimits.maximumFiles }
+  return { matches: exact, within: outgoingCheck(names.length, new Set(names).size === names.length, total, policyFiles, policyBytes) === "OutgoingFits" }
 }
 
 function fieldsEchoed(proposal: Bag, review: Bag, kind: GmailInboxOperationKind): boolean {
@@ -397,8 +407,7 @@ export effect function inboxOperation(deps: InboxOperationDependencies): InboxOp
     try check()
     const review = result.review
     const attachments: Checked = composerKind(kind) ? try reviewedAttachments(deps, saved, review) : { matches: review.attachments === undefined, checked: [] }
-    const localBytes = attachments.checked.reduce((sum, file) => sum + file.size, 0)
-    const forward = forwardMatches(saved, review, localBytes, attachments.checked.length)
+    const forward = forwardMatches(saved, review, attachments.checked, deps.capabilities()?.attachmentPolicy)
     const accepted = reviewAccepted({
       receiptMatches: result.receipt.requestId === saved.requestId && result.receipt.kind === kind && sha.test(result.receipt.reviewDigest),
       fieldsEchoed: fieldsEchoed(saved.proposal, review, kind),

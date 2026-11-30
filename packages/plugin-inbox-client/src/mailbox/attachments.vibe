@@ -63,7 +63,7 @@ export effect function checkOutgoingAttachments(
 ): void!OutgoingAttachmentsRefused {
   const names = [...files, ...forwarded].map((file) => file.name.toLowerCase())
   const total = files.reduce((sum, file) => sum + attachmentBytes(file), 0) + forwarded.reduce((sum, file) => sum + file.size, 0)
-  const check = outgoingCheck(files.length, new Set(names).size === names.length, total, policy.maximumOutgoing, policy.maximumTotalBytes)
+  const check = outgoingCheck(names.length, new Set(names).size === names.length, total, policy.maximumOutgoing, policy.maximumTotalBytes)
   if (check !== "OutgoingFits") {
     throw new OutgoingAttachmentsRefused({
       check,

@@ -569,3 +569,73 @@ it.effect(`Read managed mail through the device's broker when the host names one
   assert.strictEqual(try failureOf(200, JSON.stringify({ padding: "x".repeat(8_388_608) })), "unavailable")
   assert.isFalse(fake.sent.some((sent) => sent.url.includes(bearer)), "the bearer never travels in a URL")
 })
+
+it.effect(`Count forwarded originals against outgoing file limits, account policy, and duplicate names (${story.outgoing})`, effect () => {
+  const localOne = [{ name: "a.pdf", dataBase64: "QUJD" }]
+  const policyOne = Effect.as(checkOutgoingAttachments(localOne, { maximumOutgoing: 1, maximumTotalBytes: 5_242_880 }, [{ name: "b.pdf", size: 3 }]), "fits") catch (refusal) => refusal.check
+  assert.equal(policyOne, "TooManyFiles")
+
+  const sixLocal = Array.from({ length: 6 }, (_, index) => ({ name: `l${index}.pdf`, dataBase64: "QUJD" }))
+  const fiveForwarded = Array.from({ length: 5 }, (_, index) => ({ name: `f${index}.pdf`, size: 3 }))
+  const elevenTotal = Effect.as(checkOutgoingAttachments(sixLocal, undefined, fiveForwarded), "fits") catch (refusal) => refusal.check
+  assert.equal(elevenTotal, "TooManyFiles")
+
+  const tenTotal = Effect.as(checkOutgoingAttachments(sixLocal.slice(0, 5), undefined, fiveForwarded), "fits") catch (refusal) => refusal.check
+  assert.equal(tenTotal, "fits")
+
+  const cloud = fakeCloud()
+  const connector = cloud.state.connections[0]
+  if (connector !== undefined) connector.capabilities = [...modify]
+  const baseCaps = try cloud.client.gmailInboxCapabilities("grant-a")
+  const localFile = { name: "Report.pdf", mimeType: "application/pdf", dataBase64: "QUJD" }
+  const reviewedLocal = try cloud.transport.reviewAttachment(localFile)
+  const forwardSha = "a".repeat(64)
+
+  const checkForwardReview = effect (policy: { readonly maximumOutgoing: number; readonly maximumTotalBytes: number }, forwarded: readonly { readonly partId: string; readonly name: string; readonly size: number; readonly sha256: string }[]) => {
+    const store = memoryStore()
+    const client = {
+      ...cloud.client,
+      effect gmailPrepareOperation(_grantId: string, requestId: string, proposal: Readonly<Record<string, unknown>>) {
+        const review = {
+          from: "ana@example.com",
+          to: proposal.to ?? [],
+          cc: proposal.cc ?? [],
+          bcc: proposal.bcc ?? [],
+          subject: proposal.subject,
+          bodyText: proposal.bodyText,
+          attachments: [{ name: reviewedLocal.name, mimeType: reviewedLocal.mimeType, size: reviewedLocal.size, sha256: reviewedLocal.sha256 }],
+          forwardedAttachments: forwarded,
+        }
+        const digest = try sha256Hex(JSON.stringify({ requestId, review }))
+        return {
+          version: 1,
+          receipt: {
+            requestId, kind: "send" as const, reviewDigest: digest, state: "prepared" as const,
+            providerResult: null, rejectionCode: null, createdAt: "2026-11-20T10:00:00.000Z", dispatchedAt: null, finishedAt: null,
+          },
+          review,
+          providerExactlyOnce: false,
+        }
+      },
+    }
+    const operation = try inboxOperation({
+      owner: "ana", grantId: "grant-a", active: () => true,
+      capabilities: () => ({ ...baseCaps, attachmentPolicy: { ...baseCaps.attachmentPolicy, ...policy } }),
+      store, client, reviewAttachment: cloud.transport.reviewAttachment,
+    })
+    const proposal = {
+      kind: "send", mode: "forward", to: ["bo@example.com"], subject: "Fwd: Report", bodyText: "See attached",
+      attachments: [localFile],
+      forwardAttachments: { messageId: "m1", historyId: "41", partIds: forwarded.map((row) => row.partId) },
+    }
+    return try Effect.match(operation.prepare(proposal), {
+      onFailure: (failure) => failure._tag === "OperationRefused" ? failure.reason : failure._tag,
+      onSuccess: (snapshot) => snapshot?.phase ?? "empty",
+    })
+  }
+
+  assert.equal(try checkForwardReview({ maximumOutgoing: 1, maximumTotalBytes: 5_242_880 }, [{ partId: "p1", name: "orig.pdf", size: 3, sha256: forwardSha }]), "review-mismatch")
+  assert.equal(try checkForwardReview({ maximumOutgoing: 5, maximumTotalBytes: 5 }, [{ partId: "p1", name: "orig.pdf", size: 3, sha256: forwardSha }]), "review-mismatch")
+  assert.equal(try checkForwardReview({ maximumOutgoing: 5, maximumTotalBytes: 5_242_880 }, [{ partId: "p1", name: "report.pdf", size: 3, sha256: forwardSha }]), "review-mismatch")
+  assert.equal(try checkForwardReview({ maximumOutgoing: 2, maximumTotalBytes: 10 }, [{ partId: "p1", name: "orig.pdf", size: 3, sha256: forwardSha }]), "review")
+})
