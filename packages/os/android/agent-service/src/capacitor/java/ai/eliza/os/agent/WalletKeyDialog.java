@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Application;
 import android.app.KeyguardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.hardware.biometrics.BiometricManager;
@@ -18,9 +19,11 @@ import android.os.SystemClock;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
+import android.view.ContextThemeWrapper;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
+import android.view.contentcapture.ContentCaptureManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.ScrollView;
@@ -84,13 +87,23 @@ public final class WalletKeyDialog {
       && owner.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
   }
 
+  private static Context protectedViewContext(Activity activity) {
+    if (Build.VERSION.SDK_INT >= 30) return activity;
+    String captureService = activity.getSystemServiceName(ContentCaptureManager.class);
+    return new ContextThemeWrapper(activity, activity.getTheme()) {
+      @Override public Object getSystemService(String name) {
+        return name.equals(captureService) ? null : super.getSystemService(name);
+      }
+    };
+  }
+
   private static void protect(View value) {
     value.setFilterTouchesWhenObscured(true);
     value.setSaveEnabled(false);
     value.setSaveFromParentEnabled(false);
     value.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
     value.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-    value.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
+    if (Build.VERSION.SDK_INT >= 30) value.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
   }
 
   private abstract class Attempt implements Application.ActivityLifecycleCallbacks {
@@ -336,16 +349,17 @@ public final class WalletKeyDialog {
         if (!live()) return;
         if (!entitled() || !AgentService.verifiedWalletOwner(owner)) { close("cancelled"); return; }
         if (failed != null || secret == null) { close("unavailable"); return; }
-        value = new TextView(activity);
+        Context context = protectedViewContext(activity);
+        value = new TextView(context);
         value.setTypeface(Typeface.MONOSPACE);
         value.setTextIsSelectable(false);
         protect(value);
         value.setText(secret);
         int padding = Math.round(24 * activity.getResources().getDisplayMetrics().density);
         value.setPadding(padding, padding, padding, padding);
-        ScrollView values = new ScrollView(activity);
+        ScrollView values = new ScrollView(context);
         values.addView(value);
-        shown = present(new AlertDialog.Builder(activity).setTitle(R.string.eliza_wallet_export_title)
+        shown = present(new AlertDialog.Builder(context).setTitle(R.string.eliza_wallet_export_title)
           .setView(values).setPositiveButton(R.string.eliza_wallet_export_hide, null).create(), VISIBLE_MILLIS, false);
       }));
     }
@@ -371,7 +385,8 @@ public final class WalletKeyDialog {
     @Override String detail() { return activity.getString(R.string.eliza_wallet_import_target, family.label); }
 
     @Override void authorized() {
-      input = new EditText(activity) {
+      Context context = protectedViewContext(activity);
+      input = new EditText(context) {
         @Override public boolean onTextContextMenuItem(int action) {
           if (action == android.R.id.cut || action == android.R.id.copy || action == android.R.id.shareText) return false;
           return super.onTextContextMenuItem(action);
@@ -384,7 +399,7 @@ public final class WalletKeyDialog {
       input.setTransformationMethod(PasswordTransformationMethod.getInstance());
       input.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
       input.setHint(R.string.eliza_wallet_import_hint);
-      AlertDialog entry = new AlertDialog.Builder(activity).setTitle(title()).setView(input)
+      AlertDialog entry = new AlertDialog.Builder(context).setTitle(title()).setView(input)
         .setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.eliza_wallet_import_preview, null).create();
       if (present(entry, AUTHENTICATION_TIMEOUT, true)) {
         input.requestFocus();
