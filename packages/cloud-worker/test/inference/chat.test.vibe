@@ -4,6 +4,11 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { addCredits } from "../../src/billing/funds.vibe"
 import { checkEntitlement, parseEntitlementKeys, parseProfile, snapshotFromResponse } from "@elizaos/cloud"
 import { operate } from "../../src/operator/admin.vibe"
+import { loadInferenceGrant } from "../../src/services/inference-admission.vibe"
+import { inferenceCache } from "../../src/services/inference-cache.vibe"
+import { cachedDispatch, finishInference, flushInferenceUsage, primeInferenceReplay, type CachedInference } from "../../src/services/inference-metering.vibe"
+import { markDispatched, reserve, settle, type HoldKey } from "../../src/shared/metering.vibe"
+import { serveInferenceCache } from "../support/database.ts"
 import { setModelPrice } from "../../src/services/models.vibe"
 import { Store, storeLayer } from "../../src/store/store.vibe"
 import { check, sql, testCloud, type TestCloud } from "../support/cloud.vibe"
@@ -95,6 +100,40 @@ effect function hangUpAfterFirstBytes(url: string, key: string) {
 }
 
 describe("WP5 Inference: chat completions", () => {
+  it.live('Deliver cached calls while the ledger is paused and reconcile their outcomes once (spec/cloud/shared/metering.md, "Story: Settle every call once")', () => scoped(effect {
+    const cloud = try testCloud()
+    const caller = try signedCaller(cloud, "concurrent-cache")
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 100, requestKey: "pilot" }))
+    const decision = try cloud.inside(loadInferenceGrant(caller.headers.authorization))
+    if (decision.kind !== "allowed") return try Effect.die("the funded credential was refused")
+    const served = try acquireRelease(promise(() => serveInferenceCache()), (fixture) => promise(() => fixture.close()))
+    const cache = inferenceCache({ INFERENCE_CACHE_URL: served.url, INFERENCE_CACHE_TOKEN: served.token }, "test-deployment", "test-policy")
+    if (cache === undefined) return try Effect.die("the cache endpoint was refused")
+    const pending: Array<void!{ readonly _tag: string }!Store> = []
+    const access: CachedInference = { grant: decision.grant, cache, background: (work) => { pending.push(work) } }
+    const now = try Clock.currentTimeMillis
+    const requestKey = (id: string): HoldKey => ({ service: "MeteredInference", requestId: id, caller: caller.organizationId, part: { tag: "WholeRequest" } })
+    const retired = try cloud.inside(reserve(caller, requestKey("legacy"), 1))
+    try cloud.inside(markDispatched(retired.key))
+    try cloud.inside(settle(retired.key, { kind: "known", actual: 0 }))
+    try cloud.inside(primeInferenceReplay(cache, caller.organizationId))
+    const legacy = try cachedDispatch(access, requestKey("legacy"), 1, now)
+    const first = try cachedDispatch(access, requestKey("one"), 75, now)
+    const duplicate = try cachedDispatch(access, requestKey("one"), 75, now)
+    const second = try cachedDispatch(access, requestKey("two"), 75, now)
+    try finishInference(access, first.key, { kind: "known", actual: 80 })
+    try finishInference(access, second.key, { kind: "unknown" })
+    const before = try usageRows(cloud, caller.organizationId)
+    try check(() => assert.deepStrictEqual([legacy.replay, first.replay, duplicate.replay, second.replay, before], ["free", "fresh", "chargeable", "fresh", [["known", 1, 0]]]))
+    for (const delivery of pending.slice(0, 1)) try cloud.inside(delivery)
+    try cloud.inside(flushInferenceUsage(cache))
+    for (const delivery of pending) try cloud.inside(delivery)
+    const replay = try cachedDispatch(access, requestKey("two"), 75, now)
+    const rows = try sql(cloud, "SELECT quote, charged, uncollected, outcome FROM usage_records WHERE organization_id = $1 ORDER BY hold_key", [caller.organizationId])
+    try check(() => assert.deepStrictEqual([replay.replay, rows.map((row) => [Number(row.quote), Number(row.charged), Number(row.uncollected), row.outcome])],
+      ["chargeable", [[1, 0, 0, "known"], [75, 80, 0, "known"], [75, 20, 55, "unknown"]]]))
+  }))
+
   it.live("Answer a chat completion once and charge it once, including provider errors, rate limits and cached prompt reads (spec/cloud/services/inference.md, \"Story: Answer a chat completion once and charge it once\"; spec/cloud/services/models.md, \"Each side costs its tokens at its price plus 20 percent, rounded half up to a whole micro-dollar\"; spec/cloud/services/inference.md, \"A dispatched call is charged its reported usage, what it delivered when the caller hung up, and its quote when nothing was reported\"; spec/cloud/services/inference.md, \"A call never dispatched releases its hold, and a provider rejection before any output is charged nothing and answered with a well-formed refusal\"; spec/cloud/services/inference.md, \"A provider's refusal of the request passes on its listed code and parameter and nothing else\"; spec/cloud/services/inference.md, \"A request passes the ingress limit, authentication, the plan limit, the body, the model, the quote and the hold in that order, and the first that fails answers\")", () => scoped(effect {
     const { cloud, llm, chat } = try chatCloud(true)
     const { model, messages } = request

@@ -7,7 +7,7 @@ import {
 import { clientCheck, nativeGoogleCheck, nativeGoogleRefusal, type ClientRequest } from "../../gen/cloud__nativeClients__registry.effect.vibe"
 import type { FirstFactorOutcome } from "../../gen/cloud__identity__secondFactor.effect.vibe"
 import { refused, Refused, wireName, type Refusal } from "../http/refusal.vibe"
-import { json, jsonBody, type Handler, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
+import { json, sessionReply, jsonBody, type Handler, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
 import { admitClient, parseReturn, readRegistry, returnText, servedEnvironment } from "../native-clients/registry.vibe"
 import { Deployment, rowOf } from "@elizaos/cloud"
 import { authorizeUrl, exchangeGoogleCode, readIdToken, type GoogleProfile } from "../providers/google-identity.vibe"
@@ -491,7 +491,7 @@ export const routes: ReadonlyArray<Route> = [
     auth: "Public",
     handler: perAddress((context) => effect {
       const body = try jsonBody(context, ExchangeBody)
-      return json(try settle(try inTransaction((tx: Tx) => redeem(tx, body, context.now))))
+      return sessionReply(context, try settle(try inTransaction((tx: Tx) => redeem(tx, body, context.now))))
     })
   },
   {

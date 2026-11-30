@@ -11,10 +11,21 @@ The routes are `POST /api/v1/voice/speech/consent`, `POST
 /api/v1/voice/speech/session`, `GET /api/v1/voice/speech/ws?sessionId=`
 and `POST /api/v1/voice/speech/session/:id/revoke`. JSON, the token, its
 digest, the socket, the provider calls and the database stay in
-`packages/cloud-worker/src/services/speech-session.vibe`. One session is one row of
+`packages/cloud-worker/src/services/speech-session.vibe`. On a database-backed deployment, one session is one row of
 `speech_sessions`; the shell loads it, steps it with the generated adapter
 and writes it back by compare-and-set, in the same transaction as the
 window's holds and the day's usage.
+
+On a cache-backed deployment the consent, socket claim, revocation and UTC
+day counter live in the environment's shared cache. One atomic operation
+spends the consent and publishes the session. One socket claims it before
+the hello deadline and runs the session machine until it closes. Its
+windows queue receipts for settlement in the background. The relay checks
+cached credential validity on renewal and while listening for revocation.
+After the [metered admission cutover](../shared/metering.md#a-call-reaches-its-provider-only-after-its-hold-is-durably-marked-dispatched),
+background maintenance transfers still-live consents and unclaimed sockets from the
+earlier store while holding their row locks. A retry leaves spent consents, claimed
+sockets and revoked sessions spent, claimed and revoked through their expiry.
 
 The consent and mint routes time their phases, by name and duration only,
 never by account or content: `speech_identity_rate` (request

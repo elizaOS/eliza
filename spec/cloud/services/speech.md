@@ -240,6 +240,11 @@ pure def lawALongerRecordingNeverCostsLess(profile: SpeechProfile, shorter: Mill
 
 ### Each batch request holds once under its organization and its request id, and spends one request of the plan's standard limit
 
+The cache-backed deployment admits the quote from the cached account grant.
+It atomically claims the same hold key and stores a pending receipt in the
+shared cache before calling the speech provider. It retains the outcome for
+background ledger delivery across restarts and retries.
+
 A transcription's request id is minted per request, so a resent recording
 is a new paid request and an `Idempotency-Key` sent with it is ignored. A
 synthesis sent without an `Idempotency-Key` is minted an id the same way.

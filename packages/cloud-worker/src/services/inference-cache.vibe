@@ -1,0 +1,37 @@
+// spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
+import { sha256Hex } from "../shared/credential-crypto.vibe"
+import { cacheDeadline, workerFetch } from "../worker-platform.ts"
+
+export interface InferenceCache {
+  readonly prefix: string
+  readonly grantsPrefix: string
+  command(args: ReadonlyArray<string | number>): Promise<unknown>
+}
+
+export interface InferenceCacheBindings {
+  readonly INFERENCE_CACHE_URL?: string
+  readonly INFERENCE_CACHE_TOKEN?: string
+}
+
+export function inferenceCache(env: InferenceCacheBindings, deployment: string, policy: string): InferenceCache | undefined {
+  const endpoint = env.INFERENCE_CACHE_URL && URL.parse(env.INFERENCE_CACHE_URL)
+  const token = env.INFERENCE_CACHE_TOKEN
+  if (!endpoint || !token || endpoint.username || endpoint.password || endpoint.hash || endpoint.search) return undefined
+  const local = endpoint.hostname === "127.0.0.1" || endpoint.hostname === "[::1]"
+  if (endpoint.protocol !== "https:" && !(local && endpoint.protocol === "http:")) return undefined
+  const prefix = `inference:{${sha256Hex(deployment)}}:`
+  return {
+    prefix,
+    grantsPrefix: `${prefix}grants:${sha256Hex(policy)}:`,
+    async command(args) {
+      const response = await workerFetch(endpoint, {
+        method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(args), redirect: "error", signal: cacheDeadline()
+      })
+      if (!response.ok) throw new Error("inference cache unavailable")
+      const reply: unknown = await response.json()
+      if (reply === null || typeof reply !== "object" || "error" in reply || !("result" in reply)) throw new Error("inference cache command failed")
+      return reply.result
+    }
+  }
+}

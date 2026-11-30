@@ -140,10 +140,46 @@ pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance
 
 ### A call reaches its provider only after its hold is durably marked dispatched
 
+For a cache-backed deployment the durable dispatch record lives in the shared
+cache. It includes the request key, owner, quote and observed funding lane.
+The ledger worker consumes its outcome idempotently. If other requests have
+spent the cached balance in the meantime it reserves the remaining funds,
+records the original quote and records the outstanding cost as uncollected.
+The provider call and response do not wait for the ledger.
+
+The cache for dispatch receipts must persist writes across process restarts
+and retain keys until the application removes them. Admission refuses a call
+when it cannot durably claim its key. After the ledger commits, the cache
+drops the pending receipt. It keeps a small replay marker for every chat:
+even when the server chooses the request ID it returns that ID in
+`X-Request-Id`, and callers can send it back on a later chat. An explicitly
+keyed synthesis keeps the same marker. Batch transcription and synthesis
+without an idempotency key use fresh private IDs, so their completion removes
+the marker too. A realtime window retains its marker until the session
+credential expires, after which the session can never open or resume again.
+Pending ledger receipts survive every replay deadline until acknowledged.
+
+At deployment cutover, stop admitting new metered calls on the old revision,
+including speech consent, session mint and socket claim, and drain work
+already admitted there before opening the cache-backed revision on the same
+ledger. Staging and production
+use distinct namespaces. On its first credential refresh for each
+organization the new deployment imports the ledger's replayable keys in
+bounded pages before making the grant available. Its persisted cursor lets
+another refresh resume after interruption. Overlapping revisions would
+otherwise be able to send the same request to a provider: each could admit it
+before a receipt in its own store was visible, although the ledger enforces
+a single usage row for the key. Rollback likewise stops new cached admissions,
+drains in-flight calls and commits pending receipts before reopening database
+admission. Preserve the cache through rollback. If the database-admission
+revision has since accepted calls, reimport from the reconciled ledger into
+a fresh durable cache before switching admission again.
+
 The shell commits `markDispatched` before the first provider byte; a crash
-before that commit leaves a hold that was never dispatched. Each service
-checks standing (credential live, account active, lane unchanged) just before
-it calls `markDispatched` and releases the hold when standing is lost.
+before that commit leaves a hold that was never dispatched. Standalone services check
+standing (credential live, account active, lane unchanged) just before
+marking dispatch and release the hold when standing is lost. Cache-backed
+services use the standing and lane in the grant observed for this request.
 
 ```quint
 pure def canMarkDispatched(h: Hold, now: Millis): bool = h.phase == Reserved and now >= h.since

@@ -119,3 +119,106 @@ describe('Serve the deployment from a Worker (spec/cloud/deployment.md, "Story: 
     })
   }), 60_000)
 })
+
+module cachedJourney {
+  import { Effect } from "effect"
+  import { SecureRandom } from "effect/crypto"
+  import { addCredits } from "../../src/billing/funds.vibe"
+  import { signInWithProof } from "../../src/identity-store.vibe"
+  import { cachedCloudWorker, type CloudBindings } from "../../src/worker.vibe"
+  import { storeLayer } from "../../src/store/store.vibe"
+  import { serveInferenceCache } from "../support/database.ts"
+  import { startFakeServer } from "../support/fakes.ts"
+  import { speechFake, spokenTranscript, synthesizedAudio } from "../support/fake-speech.ts"
+  import { llmFake } from "../support/llm-fake.ts"
+  import { openBackupDatabase } from "../support/password-backup.ts"
+  import { recordingForm } from "../support/recording.ts"
+  import { workerBindings } from "../support/worker.ts"
+  import assert from "node:assert/strict"
+
+  export async function useCachedServices() {
+    const resources = new AsyncDisposableStack()
+    const work = new Set<Promise<unknown>>()
+    const lifetime = { waitUntil(task: Promise<unknown>) { work.add(task) } }
+    const drain = async () => {
+      while (work.size) {
+        const jobs = [...work]
+        work.clear()
+        await Promise.all(jobs)
+      }
+    }
+    try {
+      const cache = await serveInferenceCache()
+      resources.defer(() => cache.close())
+      const network = await startFakeServer()
+      resources.defer(() => network.close())
+      const database = await openBackupDatabase()
+      resources.defer(() => database.close())
+      const llm = llmFake()
+      network.mount("/llm/", llm.handler)
+      const speech = speechFake()
+      speech.install(network)
+      const digest = "d".repeat(64)
+      await database.db.query("INSERT INTO cloud_identity (digest, environment, created_at) VALUES ($1, 'staging', 1)", [digest])
+      const session = await Effect.runPromise(signInWithProof(database.db, {
+        provider: "email", subject: "fast@example.test", email: "fast@example.test"
+      }).pipe(Effect.provide(SecureRandom.layerWebCrypto)))
+      const org = (await database.db.query<{organization_id: string}>("SELECT organization_id FROM accounts WHERE key=$1", [session.account.id])).rows[0].organization_id
+      await database.db.query("INSERT INTO model_prices (model_id,input_per_1k,cached_input_per_1k,output_per_1k,updated_at) VALUES ('test-chat',1,1,2,1)")
+      await Effect.runPromise(addCredits({ organizationId: org, amount: 2_000_000, requestKey: "cached-worker-fixture" }).pipe(Effect.provide(storeLayer({kind:"pg", url:database.databaseUrl}))))
+      const api = "https://api.example.test"
+      const web = "https://app.example.test"
+      const worker = cachedCloudWorker()
+      const env = { ...workerBindings({api, web, digest, fakeUrl: network.url}), DATABASE_URL: database.databaseUrl, INFERENCE_CACHE_URL: cache.url, INFERENCE_CACHE_TOKEN: cache.token }
+      const clefModels: string[] = []
+      const AI = { async run(id: string) {
+        clefModels.push(id)
+        return { model: "clef-flash", answers: { ask: { type: "noul", noul: 1 } } }
+      } }
+      const offline = { ...env, AI, DATABASE_URL: "postgres://unavailable@127.0.0.1:1/unavailable" }
+      const bearer = { authorization: "Bearer " + session.access }
+      const call = (path: string, init: RequestInit, bindings: CloudBindings = offline) =>
+        worker.fetch(new Request(api + "/api/v1/" + path, init), bindings, lifetime)
+      const list = { headers: bearer }
+      const cold = await call("models", list, env)
+      assert.equal(cold.status, 503)
+      assert.ok(cold.headers.get("retry-after"))
+      await cold.text()
+      await drain()
+      const models = await call("models", list)
+      assert.equal(models.status, 200, await models.clone().text())
+      assert.match(await models.text(), /test-chat/)
+      const json = (body: unknown): RequestInit => ({
+        method: "POST", headers: { ...bearer, "content-type": "application/json" }, body: JSON.stringify(body)
+      })
+      const chat = await call("chat/completions", json({ model:"test-chat", messages:[{role:"user",content:"Hi"}], stream:true }))
+      assert.equal(chat.status, 200, await chat.clone().text())
+      assert.match(await chat.text(), /data: \[DONE\]/)
+      const audio = await call("voice/tts", json({ text: "Read this aloud" }))
+      assert.equal(audio.status, 200)
+      assert.deepEqual(new Uint8Array(await audio.arrayBuffer()), synthesizedAudio)
+      const heard = await call("voice/stt", { method:"POST", headers:bearer, body:recordingForm({}) })
+      assert.equal(heard.status, 200, await heard.clone().text())
+      assert.match(await heard.text(), new RegExp(spokenTranscript))
+      const decision = await call("decisions", {
+        method: "POST", headers: { origin: web, cookie: "__Host-eliza-session=" + session.access, "content-type": "application/json" },
+        body: JSON.stringify({ kind: "mode", action: "Send an email" })
+      })
+      assert.equal(decision.status, 200, await decision.clone().text())
+      assert.equal(decision.headers.get("x-clef-rate-limit-scope"), "organization-day")
+      assert.deepEqual(clefModels, ["@cf/cloudflare/clef-flash"])
+      await decision.text()
+      assert.deepEqual([llm.bodies.length, speech.synthesized.length, speech.transcribed.length], [1, 1, 1])
+      await drain()
+      await worker.scheduled({ scheduledTime: Date.now() }, env)
+      const rows = await database.db.query("SELECT service, COUNT(*)::integer AS calls FROM usage_records GROUP BY service ORDER BY service")
+      assert.deepEqual(rows.rows, [{service:"inference", calls:1},{service:"speech", calls:2}])
+    } finally {
+      await drain()
+      await resources.disposeAsync()
+    }
+  }
+}
+import { useCachedServices } from cachedJourney
+
+it.live('Chat, transcription and synthesis finish from cached admission while Postgres is offline (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker")', () => tryPromise(useCachedServices), 180_000)

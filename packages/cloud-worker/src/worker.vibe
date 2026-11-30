@@ -1,8 +1,10 @@
 // spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"
+import { CLEF_DECISIONS_PATH } from "@elizaos/cloud"
+import { cachedClefRequest } from "./clef-worker.vibe"
 import { workerFetch, type WorkerLifetime } from "./worker-platform.ts"
-import { relayFromTable, serveFromTable, sweepTable, workerManagedGoogle, workerReady, type ProfileBindings } from "./worker/canonical.vibe"
+import { computeRuntime, keepWorking, relayFromTable, serveFromTable, sweepTable, warmCredential, workerManagedGoogle, workerReady, type ProfileBindings } from "./worker/canonical.vibe"
 import { graceGoogleRoute, ownsWorkerOnly, workerOnlyRequest, type DeploymentExtension, type LegacyBindings, type WorkerPorts } from "./worker/legacy.vibe"
-import { answerOf, opensRelay } from "./worker/routes.vibe"
+import { answerOf, opensRelay, ownsComputePath } from "./worker/routes.vibe"
 
 export { nativeAssetLinks } from "./native-registry.vibe"
 export type { DeploymentExtension }
@@ -15,27 +17,44 @@ export function cloudWorker<E extends CloudBindings>(extension?: DeploymentExten
   return workerWithRoutes("Cloud", extension, providerFetch)
 }
 
+export function cachedCloudWorker<E extends CloudBindings>(extension?: DeploymentExtension<E>, providerFetch: typeof fetch = workerFetch) {
+  return workerWithRoutes("CachedCloud", extension, providerFetch)
+}
+
 export function graceCloudWorker<E extends CloudBindings>(extension?: DeploymentExtension<E>, providerFetch: typeof fetch = workerFetch) {
   return workerWithRoutes("Grace", extension, providerFetch)
 }
 
-function workerWithRoutes<E extends CloudBindings>(product: "Cloud" | "Grace", extension: DeploymentExtension<E> | undefined, providerFetch: typeof fetch) {
+function workerWithRoutes<E extends CloudBindings>(product: "Cloud" | "CachedCloud" | "Grace", extension: DeploymentExtension<E> | undefined, providerFetch: typeof fetch) {
   const ports: WorkerPorts<E> = { extension, providerFetch }
   return {
     scheduled(event: { readonly scheduledTime: number }, env: E): Promise<void> {
-      return sweepTable(env, event.scheduledTime)
+      return sweepTable(env, event.scheduledTime, product === "CachedCloud")
     },
     async fetch(request: Request, env: E, execution?: WorkerExecution): Promise<Response> {
       const path = new URL(request.url).pathname
+      const cached = product === "CachedCloud"
       if (opensRelay(request.method, path)) {
-        return relayFromTable(request, env, (work) => execution === undefined ? void work.then(() => undefined, () => undefined) : execution.waitUntil(work))
+        return relayFromTable(request, env, keepWorking(execution), cached)
+      }
+      if (cached && ownsComputePath(request.method, path)) return serveFromTable(request, env, providerFetch, execution, "compute")
+      if (cached && path === CLEF_DECISIONS_PATH) {
+        return workerOnlyRequest(request, env, ports, undefined, async () => cachedClefRequest(request, env, await runPromise(computeRuntime(env, keepWorking(execution)))))
       }
       const google = product === "Grace" ? graceGoogleRoute(request.method, path) : undefined
       const answer = answerOf(request.method, path, ownsWorkerOnly(path, ports), google !== undefined)
-      if (answer !== "FromWorkerOnly" && answer !== "FromGraceGoogle") return serveFromTable(request, env, providerFetch, execution)
+      if (answer !== "FromWorkerOnly" && answer !== "FromGraceGoogle") return serveFromTable(request, env, providerFetch, execution, cached ? "cachedDeployment" : "database")
       const unready = await workerReady(env)
       if (unready !== undefined) return unready
-      return workerOnlyRequest(request, env, ports, google === undefined ? undefined : { access: google, enabled: workerManagedGoogle(env) })
+      const response = await workerOnlyRequest(request, env, ports, google === undefined ? undefined : { access: google, enabled: workerManagedGoogle(env) })
+      if (cached && response.status < 400) {
+        if (path === "/api/auth/device/ack") warmCredential(env, request.headers.get("authorization")?.replace(/^Bearer /, ""), execution)
+        for (const cookie of response.headers.getSetCookie()) {
+          const token = /^__Host-eliza-session=([^;]+)/.exec(cookie)?.[1]
+          if (token) warmCredential(env, token, execution)
+        }
+      }
+      return response
     }
   }
 }

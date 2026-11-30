@@ -2,6 +2,8 @@
 import type { RouteArea } from "../../gen/cloud__deployment.effect.vibe"
 import type { RateClass } from "../billing/plans.vibe"
 import type { Deployment } from "@elizaos/cloud"
+import type { CachedInference } from "../services/inference-metering.vibe"
+import type { InferenceRuntime } from "../services/inference-runtime.vibe"
 import type { Store } from "../store/connection.vibe"
 import { refused, type Refused } from "./refusal.vibe"
 import type { Caller, RouteAuth } from "./request-auth.vibe"
@@ -13,6 +15,9 @@ export type Method = "GET" | "POST" | "PATCH" | "DELETE"
 export type CloudContext = Store | Deployment | HttpClient.HttpClient
 
 export interface RouteContext {
+  readonly credentialIssued?: (token: string) => void
+  readonly compute?: InferenceRuntime
+  readonly inference?: CachedInference
   readonly request: HttpServerRequest.HttpServerRequest
   readonly params: Readonly<Record<string, string>>
   readonly query: URLSearchParams
@@ -92,6 +97,11 @@ export function matchRoute(routes: ReadonlyArray<Route>, method: string, pathnam
 
 export function json(body: unknown, options: { readonly status?: number; readonly headers?: Readonly<Record<string, string>> } = {}): HttpServerResponse.HttpServerResponse {
   return HttpServerResponse.jsonUnsafe(body, { status: options.status ?? 200, headers: { "cache-control": "no-store", ...options.headers } })
+}
+
+export function sessionReply(context: RouteContext, reply: { readonly accessToken: string } | { readonly status: string }) {
+  if ("accessToken" in reply) context.credentialIssued?.(reply.accessToken)
+  return json(reply)
 }
 
 export effect function jsonBody<A>(context: RouteContext, schema: Schema.Codec<A>): A!Refused {

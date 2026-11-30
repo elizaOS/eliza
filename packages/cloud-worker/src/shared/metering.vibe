@@ -1,5 +1,5 @@
 // spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/shared/metering.md, "A known key answers its hold unchanged, and a fresh key is admitted only when the lane can fund its quote"; spec/cloud/billing/allowance.md, "Story: Lose the allowance of a refunded invoice, and get it back if I win the dispute"
-import { type NotAState, type Rejected, admission, apply, decodeState, initial, allowanceCharge, creditCharge, reservedTimeout, dispatchedTimeout, type Event, type Hold } from "../../gen/cloud__shared__metering.effect.vibe"
+import { type NotAState, type Rejected, admission, apply, decodeState, initial, laneOffers, allowanceCharge, creditCharge, reservedTimeout, dispatchedTimeout, type Event, type Hold } from "../../gen/cloud__shared__metering.effect.vibe"
 import { NotAState as NotAPeriod, type Rejected as PeriodRejected, apply as applyPeriod, decodeState as decodePeriod, initial as initialPeriod, type ClawbackCause, type Event as PeriodEvent, type Period, type PeriodPhase } from "../../gen/cloud__billing__allowance.effect.vibe"
 import type { HoldKey } from "../../gen/cloud__shared__types.ts"
 import { creditAvailable, readFunds, stepFunds, type FundsFailure } from "../billing/funds.vibe"
@@ -77,7 +77,7 @@ export type HoldTicket = {
   | { readonly replayed: false; readonly lane: FundingLane }
 )
 
-export function renderHoldKey(owner: HoldOwner, key: HoldKey): string {
+export function renderHoldKey(owner: Pick<HoldOwner, "organizationId">, key: HoldKey): string {
   const part = key.part.tag === "WholeRequest" ? "request" : [key.part.direction, key.part.window].join("-")
   return [owner.organizationId, serviceName(key.service), key.caller, key.requestId, part].map(encodeURIComponent).join("/")
 }
@@ -155,21 +155,22 @@ effect function priorHold(tx: Tx, owner: HoldOwner, key: HoldKey, rendered: stri
   return found === undefined ? undefined : try storedHold(tx, owner, found)
 }
 
-export effect function reserveIn(tx: Tx, owner: HoldOwner, requested: HoldKey, quote: number, now: number, digest?: string): HoldTicket!MeteringFailure {
+export effect function reserveIn(tx: Tx, owner: HoldOwner, requested: HoldKey, quote: number, now: number, digest?: string, deliveredLane?: FundingLane): HoldTicket!MeteringFailure {
   const key = requested.service === "MeteredMaps" ? requested : { ...requested, caller: owner.organizationId }
   const rendered = renderHoldKey(owner, key)
   try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [owner.organizationId])
   const prior = try priorHold(tx, owner, key, rendered, now)
-  const lane = try laneFor(tx, owner.organizationId, key.service, now)
+  const lane = deliveredLane ?? (try laneFor(tx, owner.organizationId, key.service, now))
   const credit = lane === "SponsoredInference" ? 0 : creditAvailable(try readFunds(tx, owner.organizationId))
   const open = lane === "AllowanceThenCredits" ? try openPeriod(tx, owner.organizationId, now) : undefined
   const allowanceAvailable = open?.period.available ?? 0
+  const heldQuote = deliveredLane !== undefined && lane !== "SponsoredInference" ? Math.min(quote, laneOffers(lane, allowanceAvailable, credit)) : quote
   const sameRequest = digest === undefined || prior?.digest === undefined || prior.digest === digest
-  const admitted = admission(prior?.hold ?? initial, sameRequest, lane, quote, allowanceAvailable, credit)
+  const admitted = admission(prior?.hold ?? initial, sameRequest, lane, heldQuote, allowanceAvailable, credit)
   if (admitted.tag === "RefuseHold") throw refused(admitted.code, "NoReason", admitted.code === "ServiceUnavailable" ? now + 5000 : 0)
   if (admitted.tag === "ReplayHold" && prior !== undefined) return { key: prior.key, hold: prior.hold, replayed: true }
   const row: HoldRow = { organizationId: owner.organizationId, userId: owner.userId, service: serviceName(key.service), period: open?.key, createdAt: now }
-  const { state: hold } = try stepRow(tx, holdRows, rendered, { type: "reserve", key, quote, lane, allowanceAvailable, creditAvailable: credit, now }, (reserved) => ({ ...columns(row, now)(reserved), request_digest: digest ?? null }))
+  const { state: hold } = try stepRow(tx, holdRows, rendered, { type: "reserve", key, quote: heldQuote, lane, allowanceAvailable, creditAvailable: credit, now }, (reserved) => ({ ...columns(row, now)(reserved), request_digest: digest ?? null }))
   if (hold.fromAllowance > 0 && open !== undefined) try stepPeriod(tx, open.key, { type: "reserveHold", amount: hold.fromAllowance, now }, now)
   if (hold.fromCredits > 0) try stepFunds(tx, owner.organizationId, { type: "holdCredits", fromCredits: hold.fromCredits }, now, rendered)
   return { key: rendered, hold, replayed: false, lane }
@@ -250,6 +251,20 @@ export effect function settle(key: string, settlement: Settlement): Hold!Meterin
   const store = try Store
   const now = try Clock.currentTimeMillis
   return try store.transaction((tx) => settleIn(tx, key, settlement, now))
+}
+
+export effect function recordDeliveredUsage(owner: HoldOwner, requested: HoldKey, quote: number, lane: FundingLane, at: number, settlement: Settlement, now: number) {
+  const store = try Store
+  try store.transaction(effect (tx: Tx) => {
+    const ticket = try reserveIn(tx, owner, requested, quote, at, undefined, lane)
+    if (ticket.hold.phase === "Released" || ticket.hold.phase === "Settled") return
+    if (settlement.kind !== "release" && ticket.hold.phase === "Reserved") try markDispatchedIn(tx, ticket.key, at)
+    const outcome = settlement.kind === "unknown" && ticket.hold.quote < quote ? { kind: "known" as const, actual: quote } : settlement
+    try settleIn(tx, ticket.key, outcome, now)
+    if (ticket.hold.quote !== quote) {
+      try tx.query("UPDATE usage_records SET quote = $2, outcome = $3 WHERE hold_key = $1", [ticket.key, quote, settlement.kind === "release" ? "released" : settlement.kind])
+    }
+  })
 }
 
 export effect function keepStanding(authorization: string | undefined, caller: Signed, service: HoldKey["service"], ticket: Extract<HoldTicket, { replayed: false }>) {

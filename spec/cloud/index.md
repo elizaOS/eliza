@@ -37,8 +37,11 @@ and `services/models` specify it (`packages/cloud-worker/src/services/chat.vibe`
 
 ### A request needs an active account and sufficient funding for its quote
 
-The deployment uses the [shared hold](./shared/metering.md) to reserve the
-quote before contacting a provider. A paid period supplies its remaining
+The deployment checks funding against the quote before contacting a provider.
+A standalone deployment reserves the funds in its ledger. A cache-backed
+deployment reads the observed balance from its grant and records the
+[shared dispatch receipt](./shared/metering.md) before making the call.
+Its ledger reconciles actual usage asynchronously. A paid period supplies its remaining
 [allowance](./billing/allowance.md) first. Other readable plans use the
 account's [funded credits](./billing/funds.md). An active complimentary
 grant can sponsor inference through the same hold with the deployment as

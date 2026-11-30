@@ -15,7 +15,13 @@ import { markDispatched, reserve, settle } from "../src/shared/metering.vibe"
 import { migrate, observeIdentity, Store, StoreFailure, storeLayer, type StoreLocation, type Tx } from "../src/store/store.vibe"
 import { migrateDeployment } from "../src/operator/admin.vibe"
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
-import { serveDatabase } from "./support/database.ts"
+import { serveDatabase, serveInferenceCache } from "./support/database.ts"
+import { workerBindings } from "./support/worker.ts"
+import { webRequest } from "./support/password-backup.ts"
+import { cachedCloudWorker } from "../src/worker.vibe"
+import { computeRuntime, keepWorking } from "../src/worker/canonical.vibe"
+import { loadInferenceGrant, readInferenceGrant } from "../src/services/inference-admission.vibe"
+import { cachedRelaySession, migrateSpeechTickets } from "../src/services/speech-session.vibe"
 import { check, clientFailure, organization, outcomeTag, serveOnStore, sql, testCloud, type Answer, type FakeServer, type ProfileEdit, type TestCloud } from "./support/cloud.vibe"
 import { seeded } from "./support/seeding.vibe"
 import type { FakeRequest } from "./support/fakes.ts"
@@ -191,6 +197,62 @@ describe("WP0 Foundation", () => {
   }))
 
   const withoutLoopback: ProfileEdit = (profile) => ({ ...profile, environments: { ...profile.environments, staging: { ...profile.environments.staging, mail: profile.environments.production.mail, sms: { kind: "none" } } } })
+
+  it.live('Carry consent across the cache handoff and claim and revoke a speech session while Postgres is offline (spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded")', () => scoped(effect {
+    const cloud = try testCloud()
+    const redis = try acquireRelease(promise(() => serveInferenceCache()), (served) => promise(() => served.close()))
+    const caller = try signedCaller(cloud, "speech-cache")
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 1_000_000, requestKey: "speech-funding" }))
+    const api = "https://api.staging.example.com"
+    const deployment = try Effect.try(() => workerBindings({ api, web: "https://www.staging.example.com", digest: testDatabaseIdentity, fakeUrl: cloud.fakes.url }))
+    const offline = { ...deployment, DATABASE_URL: "postgres://127.0.0.1:1/unavailable", INFERENCE_CACHE_URL: redis.url, INFERENCE_CACHE_TOKEN: redis.token }
+    const worker = cachedCloudWorker()
+    const work: Promise<unknown>[] = []
+    const lifetime = { waitUntil: (task: Promise<unknown>) => { work.push(task) } }
+    const path = "/api/v1/voice/speech/"
+    const send = (env: typeof offline, route: string, body: unknown = {}) =>
+      tryPromise(() => worker.fetch(webRequest(api + path + route, { method: "POST", headers: { ...caller.headers, "Content-Type": "application/json" }, body: JSON.stringify(body) }), env, lifetime))
+    const consentNonce = Schema.decodeUnknownEffect(Schema.Struct({ consentNonce: Schema.String }))
+    const session = Schema.decodeUnknownEffect(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))
+    const offeredBeforeCutover = try consentNonce((try cloud.call(path + "consent", { headers: caller.headers, json: {} })).body)
+    const olderSocket = try session((try cloud.call(path + "session", { headers: caller.headers, json: offeredBeforeCutover })).body)
+    const prior = try consentNonce((try cloud.call(path + "consent", { headers: caller.headers, json: {} })).body)
+    const runtime = try computeRuntime(offline, keepWorking(lifetime))
+    const cold = try promise(() => readInferenceGrant({ cache: runtime.cache, authorization: caller.headers.authorization, now: Date.now(),
+      waitUntil: lifetime.waitUntil, refresh: () => runPromise(cloud.inside(loadInferenceGrant(caller.headers.authorization))) }))
+    try tryPromise(() => Promise.all(work.splice(0)))
+    try cloud.inside(migrateSpeechTickets(runtime.cache))
+    const migratedSocket = cachedRelaySession(runtime)
+    try cloud.inside(migratedSocket.openSocket(olderSocket.sessionId))
+    const migratedHello = try cloud.inside(migratedSocket.tokenMatches(olderSocket.sessionId, olderSocket.token))
+    try check(() => assert.strictEqual(migratedHello, true))
+    try cloud.inside(migratedSocket.retire(olderSocket.sessionId))
+    const minted = try send(offline, "session", prior)
+    const answer = try tryPromise(() => minted.json())
+    try check(() => assert.strictEqual(minted.status, 200, JSON.stringify(answer)))
+    const oldTicket = try session(answer)
+    const duplicate = try send(offline, "session", prior)
+    const offered = try send(offline, "consent")
+    const nonce = try consentNonce(try tryPromise(() => offered.json()))
+    const competing = try.all [send(offline, "session", nonce), send(offline, "session", nonce)]
+    try check(() => assert.deepStrictEqual([cold.kind, minted.status, duplicate.status, offered.status, competing.map((response) => response.status).sort()], ["denied", 200, 403, 200, [200, 403]]))
+    const relay = cachedRelaySession(runtime)
+    try cloud.inside(relay.openSocket(oldTicket.sessionId))
+    const same = try cloud.inside(relay.tokenMatches(oldTicket.sessionId, oldTicket.token))
+    const other = try cloud.inside(relay.tokenMatches(oldTicket.sessionId, "wrong"))
+    const replay = try cloud.inside(Effect.flip(cachedRelaySession(runtime).openSocket(oldTicket.sessionId)))
+    const window = try cloud.inside(relay.admitWindow(oldTicket.sessionId, 1))
+    try cloud.inside(relay.dispatchWindow(oldTicket.sessionId, 1))
+    const stopped = try send(offline, "session/" + oldTicket.sessionId + "/revoke")
+    try cloud.inside(relay.retire(oldTicket.sessionId))
+    try cloud.inside(relay.settleWindow(oldTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 12, sttFinal: true, ttsFinal: true, dispatched: true }))
+    try cloud.inside(migrateSpeechTickets(runtime.cache))
+    const closed = try cloud.inside(Effect.flip(cachedRelaySession(runtime).openSocket(oldTicket.sessionId)))
+    try check(() => assert.deepStrictEqual([same, other, replay.refusal.code, window.kind, stopped.status, closed.refusal.code],
+      [true, false, "SessionClosed", "admitted", 200, "SessionClosed"]))
+    try tryPromise(() => Promise.all([duplicate, stopped, ...competing].map((response) => response.arrayBuffer())))
+    try promise(() => Promise.all(work))
+  }), 90_000)
 
   it.live("Refuse an unreadable or different deployment database before reading the catalog (spec/cloud/deployment.md, \"Story: Configure a deployment from one reviewed profile\")", () => scoped(effect {
     const productionDigest = "b".repeat(64)

@@ -18,6 +18,12 @@ const workerAreas: ReadonlyArray<Area> = [foundation, identity, nativeClients, c
 
 export const workerRoutes: ReadonlyArray<Route> = workerAreas.flatMap((each) => each.routes)
 
+export const computeRoutes = [...inference.routes, ...speech.routes]
+
+export function ownsComputePath(method: string, path: string): boolean {
+  return matchRoute(computeRoutes, method, path).kind !== "none"
+}
+
 export const relayRoutes: ReadonlyArray<Route> = relaySpeechRoutes
 
 export function opensRelay(method: string, pathname: string): boolean {
