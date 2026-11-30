@@ -2,7 +2,7 @@
 import { Deployment } from "@elizaos/cloud"
 import { decisionFundingOf } from "../../gen/cloud.effect.vibe"
 import { inferenceLaneOf, laneOf } from "../../gen/cloud__billing__entitlements.effect.vibe"
-import { cacheMaxAgeMs, cacheCourse, cachedCredentialLive } from "../../gen/cloud__identity__requestAuth.effect.vibe"
+import { cacheMaxAgeMs, cacheCourse, cachedCredentialLive, cachedProviderStartAllowed } from "../../gen/cloud__identity__requestAuth.effect.vibe"
 import { utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
 import { activateSponsoredAssignments } from "../billing/grant-codes.vibe"
 import { isPaid, planRpm, type RateClass } from "../billing/plans.vibe"
@@ -45,10 +45,11 @@ const warming = (now: number) => denial(refused("ServiceUnavailable", "NoReason"
 
 export function cachedGrantRefusal(grant: ObservedInferenceGrant, now: number): Refused | undefined {
   const caller = grant.caller
-  if (!cachedCredentialLive(Math.min(grant.expiresAt, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt), now)) {
-    return refused("AuthenticationRequired", "CredentialExpired")
-  }
-  return cacheCourse(true, grant.checkedAt, now) === "WaitForRefresh" ? refused("ServiceUnavailable", "NoReason", now + 1000) : undefined
+  const expiry = Math.min(grant.expiresAt, caller.kind === "deviceKey" ? caller.expiresAt : caller.accessExpiresAt)
+  if (cachedProviderStartAllowed(grant.checkedAt, expiry, now)) return undefined
+  return cachedCredentialLive(expiry, now)
+    ? refused("ServiceUnavailable", "NoReason", now + 1000)
+    : refused("AuthenticationRequired", "CredentialExpired")
 }
 
 export effect function loadInferenceGrantFor(credential: InferenceCredential) {

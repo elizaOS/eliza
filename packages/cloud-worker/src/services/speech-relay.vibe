@@ -22,6 +22,7 @@ export interface WindowUsage {
   readonly sttFinal: boolean
   readonly ttsFinal: boolean
   readonly dispatched: boolean
+  readonly started: Readonly<{ stt: boolean; tts: boolean }>
 }
 
 export type SessionEnd = "SessionOver" | "CredentialRefused"
@@ -32,14 +33,15 @@ export interface RelaySession {
   readonly openFirstWindow: (sessionId: string) => WindowAdmission!Failure!CloudContext
   readonly admitWindow: (sessionId: string, window: number) => WindowAdmission!Failure!CloudContext
   readonly dispatchWindow: (sessionId: string, window: number) => void!Failure!CloudContext
+  readonly beforeProviderStart: (window: number) => void!Refused
   readonly settleWindow: (sessionId: string, window: number, usage: WindowUsage) => void!Failure!CloudContext
   readonly retire: (sessionId: string) => void!Failure!CloudContext
   readonly ended: (sessionId: string) => SessionEnd!!CloudContext
 }
 
 interface SpeechLinks {
-  readonly openStt: () => SttLink!Failure!(Scope.Scope | CloudContext)
-  readonly openTts: () => TtsLink!Failure!(Scope.Scope | CloudContext)
+  readonly openStt: (beforeStart: void!Refused) => SttLink!Failure!(Scope.Scope | CloudContext)
+  readonly openTts: (beforeStart: void!Refused) => TtsLink!Failure!(Scope.Scope | CloudContext)
 }
 
 interface RelayPorts {
@@ -68,6 +70,7 @@ interface Window {
   readonly number: number
   readonly expiresAt: number
   dispatched: boolean
+  readonly started: { stt: boolean; tts: boolean }
   settled: boolean
   pcmBytes: number
   sttUncertain: boolean
@@ -159,7 +162,7 @@ function windowOf(shell: Shell, number: number): Window | undefined {
 }
 
 function openWindow(number: number, expiresAt: number): Window {
-  return { number, expiresAt, dispatched: false, settled: false, pcmBytes: 0, sttUncertain: false, ttsChars: 0, outputBytes: 0 }
+  return { number, expiresAt, dispatched: false, started: { stt: false, tts: false }, settled: false, pcmBytes: 0, sttUncertain: false, ttsChars: 0, outputBytes: 0 }
 }
 
 function iso(at: number): string {
@@ -263,7 +266,7 @@ effect function deviceEffects(shell: Shell, ports: RelayPorts, sessionId: string
   switch (frame.kind) {
     case "audio": {
       if (!acceptsAudio(before) || after.phase !== "RelayLive" || window === undefined) return
-      const stt = try sttLink(shell, ports, sessionId, arrivals)
+      const stt = try sttLink(shell, ports, sessionId, arrivals, window)
       const accepted = try providerWrite(stt.link.send(frame.pcm), () => {
         window.pcmBytes += frame.pcm.length
         stt.lastAudioWindow = window
@@ -273,15 +276,15 @@ effect function deviceEffects(shell: Shell, ports: RelayPorts, sessionId: string
     }
     case "tts": {
       if (!stageIs(after, frame.id, "UtteranceOpen") || window === undefined) return
-      const link = try ttsLink(shell, ports, sessionId, arrivals)
+      const link = try ttsLink(shell, ports, sessionId, arrivals, window)
       const accepted = try providerWrite(link.speak(frame.id, frame.text, frame.flush), () => { window.ttsChars += frame.text.length })
       if (!accepted) return { kind: "waiting", from: link }
       shell.spoken.add(frame.id)
       return
     }
     case "finish": {
-      if (!stageIs(before, frame.id, "UtteranceOpen") || !stageIs(after, frame.id, "UtteranceFinishing")) return
-      const link = try ttsLink(shell, ports, sessionId, arrivals)
+      if (!stageIs(before, frame.id, "UtteranceOpen") || !stageIs(after, frame.id, "UtteranceFinishing") || window === undefined) return
+      const link = try ttsLink(shell, ports, sessionId, arrivals, window)
       const accepted = try providerWrite(link.finish(frame.id))
       if (!accepted) return { kind: "waiting", from: link }
       shell.spoken.add(frame.id)
@@ -351,20 +354,26 @@ effect function pump<A>(sessionId: string, arrivals: Arrivals, link: ProviderLin
   try Queue.offer(arrivals, { kind: "closed", code, from })
 }
 
-effect function sttLink(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals): SttConnection!Failure!(Scope.Scope | CloudContext) {
+effect function sttLink(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals, window: Window): SttConnection!Failure!(Scope.Scope | CloudContext) {
   const open = shell.stt
   if (open !== undefined) return open
-  const link = try timedPhase(shell.phases, "speech_stt_connect", ports.links.openStt())
+  const link = try timedPhase(shell.phases, "speech_stt_connect", ports.links.openStt(effect {
+    try ports.session.beforeProviderStart(window.number)
+    window.started.stt = true
+  }))
   const stt: SttConnection = { link, lastAudioWindow: undefined, turnOpen: false }
   shell.stt = stt
   fork.scoped pump(sessionId, arrivals, "ListeningLink", link, link.edges, (edge) => ({ kind: "stt", edge }))
   return stt
 }
 
-effect function ttsLink(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals): TtsLink!Failure!(Scope.Scope | CloudContext) {
+effect function ttsLink(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals, window: Window): TtsLink!Failure!(Scope.Scope | CloudContext) {
   const open = shell.tts
   if (open !== undefined) return open
-  const tts = try timedPhase(shell.phases, "speech_tts_connect", ports.links.openTts())
+  const tts = try timedPhase(shell.phases, "speech_tts_connect", ports.links.openTts(effect {
+    try ports.session.beforeProviderStart(window.number)
+    window.started.tts = true
+  }))
   shell.tts = tts
   fork.scoped pump(sessionId, arrivals, "SpeakingLink", tts, tts.edges, (edge) => ({ kind: "tts", edge }))
   return tts
@@ -376,9 +385,11 @@ effect function openProviders(shell: Shell, ports: RelayPorts, sessionId: string
     try Queue.offer(arrivals, { kind: "edge", input: { tag: "FundingRefused", funding: admission.shortfall } })
     return
   }
-  shell.windows.push({ ...openWindow(1, admission.expiresAt), dispatched: true })
+  const window = { ...openWindow(1, admission.expiresAt), dispatched: true }
+  shell.windows.push(window)
   shell.current = 1
-  try Effect.all([sttLink(shell, ports, sessionId, arrivals), ttsLink(shell, ports, sessionId, arrivals)], { concurrency: "unbounded" })
+  try ports.session.beforeProviderStart(window.number)
+  try Effect.all([sttLink(shell, ports, sessionId, arrivals, window), ttsLink(shell, ports, sessionId, arrivals, window)], { concurrency: "unbounded" })
   try Queue.offer(arrivals, { kind: "opened" })
 }
 
@@ -427,7 +438,7 @@ effect function settleEnded(shell: Shell, ports: RelayPorts, sessionId: string, 
   shell.settling = settling
   fork.scoped ensuring(effect {
     if (previous !== undefined) try Deferred.await(previous)
-    const usage: WindowUsage = { pcmBytes: window.pcmBytes, ttsChars: window.ttsChars, sttFinal: true, ttsFinal: true, dispatched: window.dispatched }
+    const usage: WindowUsage = { pcmBytes: window.pcmBytes, ttsChars: window.ttsChars, sttFinal: true, ttsFinal: true, dispatched: window.dispatched, started: window.started }
     const settled = (effect {
       try ports.session.settleWindow(sessionId, window.number, usage)
       return true
@@ -455,6 +466,8 @@ effect function windowEnds(shell: Shell, ports: RelayPorts, sessionId: string, a
     return
   }
   next.dispatched = true
+  next.started.stt = shell.stt !== undefined
+  next.started.tts = shell.tts !== undefined
   shell.current = next.number
   fork.scoped watchWindow(shell, ports, sessionId, arrivals, next)
   const ended = windowOf(shell, number)
@@ -568,7 +581,7 @@ effect function settleAll(shell: Shell, ports: RelayPorts, sessionId: string) {
   for (const window of shell.windows) {
     if (window.settled) continue
     const sttFinal = window.number < shell.current || (shell.graceful && !window.sttUncertain && (stt?.lastAudioWindow !== window || drained))
-    const usage: WindowUsage = { pcmBytes: window.pcmBytes, ttsChars: window.ttsChars, sttFinal, ttsFinal, dispatched: window.dispatched }
+    const usage: WindowUsage = { pcmBytes: window.pcmBytes, ttsChars: window.ttsChars, sttFinal, ttsFinal, dispatched: window.dispatched, started: window.started }
     ports.session.settleWindow(sessionId, window.number, usage) catch effect (failure) => {
       try annotateLogs(logError("a speech window could not be settled"), { sessionId, window: window.number, failure: failure._tag })
     }

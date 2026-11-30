@@ -610,7 +610,22 @@ export effect function finishInference(access: CachedInference, key: string, set
 
 interface Dispatch {
   readonly key: string
+  readonly beforeProviderStart: void!Refused
   readonly finish: (settlement: Settlement) => void!{ readonly _tag: string }
+}
+
+function cachedTicket(access: CachedInference, key: string): Dispatch {
+  const finish = (outcome: Settlement) => finishInference(access, key, outcome)
+  return {
+    key,
+    finish,
+    beforeProviderStart: effect {
+      const denied = cachedGrantRefusal(access.grant, try Clock.currentTimeMillis)
+      if (denied === undefined) return
+      try Effect.uninterruptible(finish({ kind: "known", actual: 0 }))
+      throw denied
+    }
+  }
 }
 
 export effect function dispatchInference(context: RouteContext, caller: Signed, key: HoldKey, quote: number, replayPolicy: "chat" | "synthesis" | "transcription"): Dispatch!{ readonly _tag: string }!Store {
@@ -619,16 +634,16 @@ export effect function dispatchInference(context: RouteContext, caller: Signed, 
   if (access !== undefined) {
     const retain = replayPolicy === "chat" || (replayPolicy === "synthesis" && context.request.headers["idempotency-key"] !== undefined)
     const ticket = try cachedDispatch(access, key, quote, try Clock.currentTimeMillis, { retain })
-    if (ticket.replay === "fresh") return { key: ticket.key, finish: (outcome) => finishInference(access, ticket.key, outcome) }
+    if (ticket.replay === "fresh") return cachedTicket(access, ticket.key)
     if (replayPolicy !== "synthesis" || ticket.replay !== "chargeable") throw refused(denied)
     const attempt = try cachedDispatch(access, { ...key, requestId: newId() }, quote, try Clock.currentTimeMillis, {
       retain: false, parent: ticket.key,
     })
     if (attempt.replay !== "fresh") throw refused(denied)
-    return { key: attempt.key, finish: (outcome) => finishInference(access, attempt.key, outcome) }
+    return cachedTicket(access, attempt.key)
   }
   const store = try Store
-  const answer = (holdKey: string): Dispatch => ({ key: holdKey,
+  const answer = (holdKey: string): Dispatch => ({ key: holdKey, beforeProviderStart: Effect.void,
     finish: (outcome) => Effect.asVoid(Effect.provideService(settle(holdKey, outcome), Store, store)) })
   const ticket = try reserve(caller, key, quote)
   if (ticket.replayed) {
