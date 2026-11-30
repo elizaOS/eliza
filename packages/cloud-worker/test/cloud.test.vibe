@@ -2537,6 +2537,63 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
       }
     ))
   }), 60_000)
+
+  it.live('Reject invalid Google tile sessions at zero cost and forward a fresh session exactly (spec/cloud/services/maps.md, "Every tile a process serves shares one provider tile session, started beside the hold and renewed only near its expiry or when it is refused")', () => scoped(effect {
+    const now = Math.floor((try Clock.currentTimeMillis) / 1000)
+    const expires = now + 7200
+    const token = " opaque +/=_tile "
+    const badSessions = [
+      { session: token, expiry: "not-a-number" },
+      { session: token, expiry: String(now - 5) },
+      { session: token, expiry: String(Number.MAX_SAFE_INTEGER) },
+      { session: "   ", expiry: expires },
+    ]
+    let session: { session: string; expiry: number | string; imageFormat?: string } = badSessions[0]
+    let tileHeader: string | undefined = "Image/WebP; charset=binary"
+    let sessions = 0
+    const forwarded: Array<string | null> = []
+    const cloud = try testCloud({ mount: (fakes) => fakes.mount("/maps/", (request) => {
+      if (request.path === "/tile.googleapis.com/v1/createSession") {
+        sessions += 1
+        return { status: 200, body: session }
+      }
+      if (request.path === "/tile.googleapis.com/v1/2dtiles/1/1/0") {
+        const sent = request.query.get("session")
+        forwarded.push(sent)
+        if (sent !== token) return { status: 401 }
+        return {
+          status: 200,
+          ...(tileHeader === undefined ? {} : { headers: { "content-type": tileHeader } }),
+          body: "tile-bytes",
+        }
+      }
+      return undefined
+    }) })
+    const caller = try signedCaller(cloud, "tile-session")
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 100_000, requestKey: "tile-session-funds" }))
+    const tile = (key: string) => cloud.call("/api/v1/maps/tiles/1/1/0", { headers: { ...caller.headers, "idempotency-key": key } })
+    const refusals: Array<readonly [number, unknown]> = []
+    for (const [index, bad] of badSessions.entries()) {
+      session = bad
+      const reply = try tile(`bad-session-${index}`)
+      refusals.push([reply.status, reply.body])
+    }
+    const attemptedBeforeValid = forwarded.length
+    const refusedUsage = try sql(cloud, "SELECT count(*)::int AS settled, sum(u.charged)::int AS charged FROM maps_requests r JOIN usage_records u ON u.hold_key = r.hold_key WHERE r.operation = 'tile' AND r.status = 'refused' AND u.outcome = 'known' AND r.result IS NULL", [])
+
+    session = { session: token, expiry: expires, imageFormat: "JPEG" }
+    const mixedCase = try tile("mixed-case-tile-type")
+    const sessionsAfterFirst = sessions
+    tileHeader = undefined
+    const fallback = try tile("negotiated-tile-type")
+
+    try check(() => {
+      assert.deepStrictEqual(refusals.map(([status, body]) => [status, (body as { readonly error?: string }).error]), badSessions.map(() => [502, "provider_invalid_response"]))
+      assert.deepStrictEqual([attemptedBeforeValid, Number(refusedUsage[0]?.settled), Number(refusedUsage[0]?.charged)], [0, badSessions.length, 0])
+      assert.deepStrictEqual([mixedCase.status, mixedCase.headers["content-type"], mixedCase.headers["cache-control"], mixedCase.body], [200, "image/webp", "no-store", "tile-bytes"])
+      assert.deepStrictEqual([fallback.status, fallback.headers["content-type"], fallback.headers["cache-control"], fallback.body, sessions - sessionsAfterFirst, forwarded], [200, "image/jpeg", "no-store", "tile-bytes", 0, [token, token]])
+    })
+  }), 60_000)
 })
 describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story: Connect my Google account with the access I chose\")", () => {
   it.live('Notice new inbox mail through the Node service (spec/cloud/services/google/mailRead.md, "Story: Notice new mail while I sign in privately")', () => scoped(effect {

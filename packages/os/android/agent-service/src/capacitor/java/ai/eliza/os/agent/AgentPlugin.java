@@ -21,6 +21,7 @@ import org.json.JSONTokener;
 @CapacitorPlugin(name = "ElizaAgent")
 public class AgentPlugin extends Plugin {
   private final String owner = "screen-" + UUID.randomUUID();
+  private final WalletKeyDialog wallet = new WalletKeyDialog();
   private AutoCloseable observation;
 
   @Override public void load() {
@@ -34,6 +35,19 @@ public class AgentPlugin extends Plugin {
   @PluginMethod public void stop(PluginCall call) { command(call, () -> AgentService.stop(getContext())); }
 
   @PluginMethod public void restart(PluginCall call) { command(call, () -> AgentService.restart(getContext())); }
+
+  @PluginMethod public void revealWalletPrivateKey(PluginCall call) {
+    wallet.reveal(getActivity(), call.getString("family"), call.getString("address"),
+      kind -> call.resolve(new JSObject().put("kind", kind)));
+  }
+
+  @PluginMethod public void importWalletPrivateKey(PluginCall call) {
+    wallet.importKey(getActivity(), call.getString("family"), result -> {
+      JSObject reply = new JSObject().put("kind", result.kind());
+      if (result.address() != null) reply.put("family", result.family()).put("address", result.address());
+      call.resolve(reply);
+    });
+  }
 
   @PluginMethod public void request(PluginCall call) {
     String id = call.getString("id", "");
@@ -106,6 +120,7 @@ public class AgentPlugin extends Plugin {
   }
 
   @Override protected void handleOnDestroy() {
+    wallet.retire();
     AgentService.channel().abandon(owner);
     if (observation != null) try { observation.close(); } catch (Exception ignored) { }
   }

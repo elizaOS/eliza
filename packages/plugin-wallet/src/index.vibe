@@ -38,6 +38,7 @@ export function walletPlugin(wallet: Wallet, ownerId: string): AgentPlugin {
 export const walletModule: ModuleFactory<FileSystem.FileSystem | Path.Path> = effect (context) => {
   const runtime: IAgentRuntime = context.runtime
   const storageKey = context.storageKey
+  const native = context.nativeWallet
   const host: WalletHost = {
     agentId: runtime.agentId,
     ownerId: context.ownerEntityId,
@@ -48,6 +49,11 @@ export const walletModule: ModuleFactory<FileSystem.FileSystem | Path.Path> = ef
       return typeof value === "string" ? value.trim() : ""
     },
     ownerPresent: () => Promise.resolve(true),
+    ...(native === undefined ? {} : {
+      authorizeExport: native.exportKey,
+      authorizeImportPreview: native.previewImport,
+      authorizeImportFinish: native.finishImport,
+    }),
   }
   const wallet = openWallet(host) catch () => undefined
   return { name: walletModuleName, plugin: wallet === undefined ? unopenedPlugin : walletPlugin(wallet, context.ownerEntityId) } satisfies AgentModule

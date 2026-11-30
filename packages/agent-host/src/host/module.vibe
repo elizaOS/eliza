@@ -26,6 +26,27 @@ export interface ConversationNews {
   readonly proactive: (payload: unknown) => void
 }
 
+interface NativeWalletClaim {
+  readonly family: string
+  readonly requestId: string
+  readonly expiresAt: number
+  readonly proof: string
+}
+
+export type NativeWalletExportClaim = NativeWalletClaim & { readonly address: string }
+export type NativeWalletImportPreviewClaim = NativeWalletClaim & { readonly keyDigest: string }
+export type NativeWalletImportFinishClaim = NativeWalletImportPreviewClaim & {
+  readonly address: string
+  readonly previewId: string
+  readonly action: "commit" | "cancel" | "recover"
+}
+
+export interface NativeWalletAuthorizations {
+  exportKey(claim: NativeWalletExportClaim, now: number): boolean
+  previewImport(claim: NativeWalletImportPreviewClaim, now: number): boolean
+  finishImport(claim: NativeWalletImportFinishClaim, now: number): boolean
+}
+
 export interface ModuleContext {
   readonly runtime: AgentRuntime
   readonly launch: LaunchDocument
@@ -39,6 +60,7 @@ export interface ModuleContext {
   readonly publishEvent?: PublishEvent | undefined
   readonly conversationNews?: ConversationNews | undefined
   readonly viewFeeds?: ViewFeeds | undefined
+  readonly nativeWallet?: NativeWalletAuthorizations
 }
 
 export type ModuleFactory<R> = (context: ModuleContext) => AgentModule!ModuleRefused!R

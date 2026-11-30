@@ -73,6 +73,21 @@ export type AgentRecoveryArchive =
   | { kind: "archived"; archivedCount: number }
   | { kind: "unavailable" };
 
+export type WalletKeyFamily = "evm" | "solana";
+
+export interface WalletPrivateKeyTarget {
+  readonly family: WalletKeyFamily;
+  readonly address: string;
+}
+
+export interface WalletPrivateKeyReveal {
+  readonly kind: "shown" | "cancelled" | "unavailable";
+}
+
+export type WalletPrivateKeyImport =
+  | { readonly kind: "added" | "alreadyHeld"; readonly family: WalletKeyFamily; readonly address: string }
+  | { readonly kind: "cancelled" | "unavailable" };
+
 export interface AgentEvents {
   status: AgentStatus;
   streamData: AgentStreamData;
@@ -92,6 +107,8 @@ export interface ElizaAgentPlugin {
   unsubscribeEvents(options: AgentCallId): Promise<AgentAbort>;
   reviewRecovery(): Promise<AgentRecoveryReview>;
   archiveRecovery(options: { reviewToken: string }): Promise<AgentRecoveryArchive>;
+  revealWalletPrivateKey(options: WalletPrivateKeyTarget): Promise<WalletPrivateKeyReveal>;
+  importWalletPrivateKey(options: Pick<WalletPrivateKeyTarget, "family">): Promise<WalletPrivateKeyImport>;
   addListener<Name extends keyof AgentEvents>(
     eventName: Name,
     listener: (event: AgentEvents[Name]) => void,
