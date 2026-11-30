@@ -40,7 +40,7 @@ import types.* from "./shared/types"
 import deployment.* from "./deployment"
 import accounts as A from "./identity/accounts"
 type OperatorCommand =
-  Migrate | RegisterClient | DisableClient | MintGrantCodes | AssignGrant | DisableGrantCodes | RevokeGrants
+  Migrate | RegisterClient | DisableClient | MintGrantCodes | AssignGrant | AssignComplimentaryCompute | DisableGrantCodes | RevokeGrants
   | SetPrices | CheckPrices | AddCredits | RequestDeletion | ListDevices | RevokeDevices
 pure def namesAnAccount(command: OperatorCommand): bool = Set(AddCredits, RequestDeletion, ListDevices, RevokeDevices).contains(command)
 ```
@@ -142,6 +142,45 @@ and redemption.
 ```quint
 pure def lawAssignmentDoesNotRequireAnExistingAccount(accepted: bool, identity: StoreIdentity, account: A::AccountStatus): bool =
   runs(decide(accepted, identity, AssignGrant, account, false, 0)) iff (accepted and identity == MatchingDatabase)
+```
+
+### A complimentary offer can revoke only the grant it issued
+
+`grants complimentary-compute --user <account-id>` grants lifetime chat and
+speech to an active verified account. The alternate `--email <recipient>`
+records an offer for that verified address. A verified recipient claims a
+pending offer once. If the account already has a personal grant, the
+operator gets its existing answer. The offer retains the account ID and
+records the grant ID only when the claim created that grant.
+
+`grants revoke --grant-id <id> --reason <reason>` ends the selected grant.
+`grants complimentary-compute --email <recipient> --revoke --reason <reason>`
+retires the offer and ends its recorded grant, when present. The previously
+claimed offers that predate grant provenance can still be retired, and their
+grants can be revoked by exact grant ID. Retirement prevents a pending offer
+from being claimed. An ended grant stays ended.
+
+Before migrating a database with personal compute recorded as ordinary
+grants, stop the previous grant issuer and allowance sweep and let their
+active batches finish. `elizaos-cloud migrate` preserves the personal grant
+IDs and closes their former allowance windows. The ordinary sweep can resume
+after the migration commits.
+
+```quint
+type ComputeOfferClaim = PendingComputeClaim | ExistingComputeClaim({ userId: str }) |
+  IssuedComputeClaim({ userId: str, grantId: str })
+pure def computeOfferClaim(userId: str, grantId: str, created: bool): ComputeOfferClaim =
+  if (created) IssuedComputeClaim({ userId: userId, grantId: grantId }) else ExistingComputeClaim({ userId: userId })
+pure def offerOwnsComputeGrant(claim: ComputeOfferClaim, userId: str, grantId: str): bool = match claim {
+  | PendingComputeClaim => false
+  | ExistingComputeClaim(_) => false
+  | IssuedComputeClaim(issued) => issued.userId == userId and issued.grantId == grantId
+}
+pure def lawAnExistingGrantIsOutsideTheOffer(userId: str, grantId: str, targetUser: str, targetGrant: str): bool =
+  not(offerOwnsComputeGrant(computeOfferClaim(userId, grantId, false), targetUser, targetGrant))
+pure def lawAnIssuedOfferOwnsExactlyItsGrant(userId: str, grantId: str, targetUser: str, targetGrant: str): bool =
+  offerOwnsComputeGrant(computeOfferClaim(userId, grantId, true), targetUser, targetGrant) iff
+    (userId == targetUser and grantId == targetGrant)
 ```
 
 ### The device list shows each key only by its name and dates

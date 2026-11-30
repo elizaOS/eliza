@@ -51,7 +51,9 @@ unknown part kind fails the schema the same way). The model is the one
 `E::meteredAllowance` gives it and the free credit balance. Cached admission
 uses the funds still available in the active lease, under the lane in the grant. A
 request refused at the ingress limit or at authentication is answered before
-its plan window is counted or its body read.
+its plan window is counted or its body read. Direct complimentary approval
+skips the plan window. Its funding still follows the signed account's
+inference lane.
 
 ```quint
 import types.* from "../shared/types"
@@ -64,7 +66,7 @@ import models as Mo from "./models"
 type ContentPart = TextPart | ImagePart | SourcelessImagePart
 type TokenAsk = NoAsk | AskFor({ tokens: int })
 type ChatBody = { fields: Set[str], model: str, messageCount: int, parts: List[ContentPart], inputChars: CharCount, maxCompletionTokens: TokenAsk, maxTokens: TokenAsk }
-type Arrival = { ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, organization: str, requestId: str, now: Millis }
+type Arrival = { ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, complimentaryCompute: bool, planWindow: R::Window, body: ChatBody, organization: str, requestId: str, now: Millis }
 type Catalog = { profile: List[Mo::ProfiledModel], prices: List[Mo::PriceRow] }
 type Funding = { allowanceAvailable: Micros, creditAvailable: Micros }
 type Stage = AtIngress | AtAuth | AtPlanLimit | AtBody | AtModel | AtQuote | AtHold
@@ -81,8 +83,15 @@ pure def hasImage(b: ChatBody): bool = b.parts.includes(ImagePart)
 pure def bodyAccepted(b: ChatBody): bool = b.fields.subseteq(acceptedFields) and b.messageCount >= 1 and not(b.parts.includes(SourcelessImagePart))
 pure def bodyRefusal(b: ChatBody): Refusal = if (b.fields.subseteq(acceptedFields)) refuse(InvalidRequest) else refuseFor(InvalidRequest, UnsupportedField)
 pure def inferenceHoldKey(organization: str, requestId: str): HoldKey = { service: MeteredInference, caller: organization, requestId: requestId, part: WholeRequest }
+pure def arrivalLane(a: Arrival): M::FundingLane = {
+  val policy = a.policy
+  match policy {
+    | PolicyOf(x) => E::accountServiceLane(x.policy, MeteredInference, a.complimentaryCompute)
+    | PolicyUnavailable => M::Refused
+  }
+}
 pure def holdStage(a: Arrival, model: Mo::Model, counts: Mo::TokenCounts, outputCap: int, funding: Funding): CompletionAdmission = {
-  val lane = E::fundingLane(a.policy)
+  val lane = arrivalLane(a)
   val quote = Mo::callCost(model, counts)
   val verdict = M::admission(M::initial, true, lane, quote, funding.allowanceAvailable, funding.creditAvailable)
   match verdict {
@@ -106,7 +115,7 @@ pure def afterAuth(a: Arrival, catalog: Catalog, funding: Funding): CompletionAd
   val plan = checkOf(a.planWindow, planLimit(planOf(a.policy)))
   val choice = Mo::chooseModel(catalog.profile, catalog.prices, a.body.model, hasImage(a.body))
   if (a.policy == E::PolicyUnavailable) RefusedAt({ stage: AtPlanLimit, refusal: E::policyRefusal })
-  else if (not(R::admitsAll(plan, a.now))) RefusedAt({ stage: AtPlanLimit, refusal: R::groupRefusal(plan, a.now) })
+  else if (P::organizationRateApplies(a.complimentaryCompute, true) and not(R::admitsAll(plan, a.now))) RefusedAt({ stage: AtPlanLimit, refusal: R::groupRefusal(plan, a.now) })
   else if (not(bodyAccepted(a.body))) RefusedAt({ stage: AtBody, refusal: bodyRefusal(a.body) })
   else match choice {
     | Unavailable => RefusedAt({ stage: AtModel, refusal: Mo::modelRefusal })
@@ -123,13 +132,13 @@ pure def admitCompletion(a: Arrival, catalog: Catalog, funding: Funding): Comple
     | Anonymous => RefusedAt({ stage: AtAuth, refusal: refuseFor(AuthenticationRequired, CredentialUnknown) })
   }
 }
-pure def arrivalOf(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody): Arrival =
-  { ingress: ingress, auth: auth, policy: policy, planWindow: planWindow, body: body, organization: "o1", requestId: "r1", now: 1000 }
+pure def arrivalOf(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, complimentaryCompute: bool): Arrival =
+  { ingress: ingress, auth: auth, policy: policy, complimentaryCompute: complimentaryCompute, planWindow: planWindow, body: body, organization: "o1", requestId: "r1", now: 1000 }
 pure def authWellFormed(auth: RA::Admission): bool = match auth { | Denied(d) => wellFormed(d.refusal) | _ => true }
 pure def isCaller(auth: RA::Admission): bool = match auth { | Caller(c) => true | _ => false }
 pure def isEarlyRefusal(a: Arrival): bool = not(isCaller(a.auth)) or not(R::admitsAll(checkOf(a.ingress, ingressLimit), a.now))
-pure def lawEarlyRefusalsIgnoreLaterStages(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, otherBody: ChatBody, catalog: Catalog, funding: Funding): bool = {
-  val a = arrivalOf(ingress, auth, policy, planWindow, body)
+pure def lawEarlyRefusalsIgnoreLaterStages(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, otherBody: ChatBody, catalog: Catalog, funding: Funding, complimentaryCompute: bool): bool = {
+  val a = arrivalOf(ingress, auth, policy, planWindow, body, complimentaryCompute)
   isEarlyRefusal(a) implies admitCompletion({ ...a, planWindow: R::initial, body: otherBody, policy: E::PolicyUnavailable }, catalog, funding) == admitCompletion(a, catalog, funding)
 }
 pure val fullIngress: R::Window = { start: 0, end: 60000, count: 600, ceiling: 600, clock: 0, last: R::Admitted }
@@ -187,8 +196,8 @@ pure val uncappedHoldTokens: int = 500
 pure def callerCapped(b: ChatBody): bool = b.maxCompletionTokens != NoAsk or b.maxTokens != NoAsk
 pure def heldOutput(capped: bool, outputCap: int): int = if (capped) outputCap else M::minOf(outputCap, uncappedHoldTokens)
 pure def wireOutputCap(capped: bool, workersAi: bool, outputCap: int): TokenAsk = if (capped or workersAi) AskFor({ tokens: outputCap }) else NoAsk
-pure def lawAnUncappedCallHoldsAtMostItsEstimateAndCapsOnlyWorkersAi(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, catalog: Catalog, funding: Funding): bool = {
-  val a = arrivalOf(ingress, auth, policy, planWindow, body)
+pure def lawAnUncappedCallHoldsAtMostItsEstimateAndCapsOnlyWorkersAi(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, catalog: Catalog, funding: Funding, complimentaryCompute: bool): bool = {
+  val a = arrivalOf(ingress, auth, policy, planWindow, body, complimentaryCompute)
   val result = admitCompletion(a, catalog, funding)
   match result {
     | Admit(x) => x.call.counts.outputTokens <= x.call.outputCap
@@ -202,13 +211,14 @@ pure def lawAnUncappedCallHoldsAtMostItsEstimateAndCapsOnlyWorkersAi(ingress: R:
 }
 pure val charsValues = Set(-1, 0, 1, 4, 5, 8000000, 8000001)
 pure def lawEveryInputCharacterIsQuoted(chars: CharCount): bool = chars >= 0 implies (tokensOf(chars) * 4 >= chars and tokensOf(chars) * 4 < chars + 4)
-pure def lawAnAdmittedCallIsHeldAtItsQuote(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, catalog: Catalog, funding: Funding): bool = {
-  val a = arrivalOf(ingress, auth, policy, planWindow, body)
+pure def lawAnAdmittedCallIsHeldAtItsQuote(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, catalog: Catalog, funding: Funding, complimentaryCompute: bool): bool = {
+  val a = arrivalOf(ingress, auth, policy, planWindow, body, complimentaryCompute)
   val result = admitCompletion(a, catalog, funding)
   authWellFormed(auth) implies match result {
-    | Admit(x) => not(RA::isAnonymous(auth)) and policy != E::PolicyUnavailable and R::admitsAll(checkOf(planWindow, planLimit(planOf(policy))), a.now)
+    | Admit(x) => not(RA::isAnonymous(auth)) and policy != E::PolicyUnavailable
+        and (P::organizationRateApplies(complimentaryCompute, true) implies R::admitsAll(checkOf(planWindow, planLimit(planOf(policy))), a.now))
         and bodyAccepted(body) and x.call.model.id == body.model and (hasImage(body) implies x.call.model.vision)
-        and Mo::countsInBound(x.call.counts) and x.call.quote == Mo::callCost(x.call.model, x.call.counts) and x.call.lane == E::fundingLane(policy)
+        and Mo::countsInBound(x.call.counts) and x.call.quote == Mo::callCost(x.call.model, x.call.counts) and x.call.lane == arrivalLane(a)
         and x.call.hold.phase == M::Reserved and x.call.hold.quote == x.call.quote and x.call.hold.reserved >= x.call.quote
         and M::holdKeyOf(x.call.hold) == inferenceHoldKey(a.organization, a.requestId)
     | RefusedAt(r) => wellFormed(r.refusal)
