@@ -72,7 +72,7 @@ effect function complimentaryCompute(tx: Tx, flags: OperatorFlags, now: number) 
   if (flags.has("revoke")) {
     const reason = (try flags.required("reason")).trim()
     if (!email || !reason) throw new OperatorUsageInvalid({ problem: "revoking an email assignment requires its recipient and a reason" })
-    return [try revokeComplimentaryOffer(tx, email, reason, now)]
+    return [try revokeComplimentaryOffer(tx, email, reason)]
   }
   const assignment = email === undefined ? try issueComplimentaryCompute(tx, try flags.required("user"), now) : try offerComplimentaryCompute(tx, email, now)
   return [assignment ?? "assignment pending verified sign-in"]

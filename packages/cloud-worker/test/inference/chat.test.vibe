@@ -177,7 +177,20 @@ describe("WP5 Inference: chat completions", () => {
     try settledCount(cloud, owner.organizationId, 3)
     const usage = try sql(cloud, "SELECT service,charged,from_allowance,from_credits,sponsored_cost FROM usage_records WHERE organization_id=$1 ORDER BY service", [owner.organizationId])
     const grantId = issued.kind === "done" ? issued.lines[0] ?? "" : ""
-    const revoked = try cloud.inside(operate(["grants", "complimentary-compute", "--email", email, "--revoke", "--reason", "finish verified account journey"]))
+    const [claim] = try sql(cloud, "SELECT granted_at FROM personal_compute_grants WHERE id=$1", [grantId])
+    const grantedAt = Number(claim?.granted_at)
+    try check(() => assert.ok(Number.isSafeInteger(grantedAt) && grantedAt > 0))
+    const retirementAt = grantedAt + 1
+    const liveClock = try Clock.Clock
+    let sampled = grantedAt - 1
+    const retirementClock = { ...liveClock, currentTimeMillis: Effect.sync(() => {
+      const observed = sampled
+      sampled = retirementAt
+      return observed
+    }) }
+    const retireOffer = cloud.inside(operate(["grants", "complimentary-compute", "--email", email, "--revoke", "--reason", "finish verified account journey"]))
+    const revoked = try provideService(retireOffer, Clock.Clock, retirementClock)
+    const [retiredGrant] = try sql(cloud, "SELECT revoked_at FROM personal_compute_grants WHERE id=$1", [grantId])
     const noOffer = try cloud.inside(operate(["grants", "complimentary-compute", "--email", email, "--revoke", "--reason", "repeat retirement"]))
     const noGrant = try cloud.inside(operate(["grants", "revoke", "--grant-id", grantId, "--reason", "repeat grant retirement"]))
     const ended = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers })).body)
@@ -199,8 +212,8 @@ describe("WP5 Inference: chat completions", () => {
         [["inference",0,0,0,true],["speech",0,0,0,true],["speech",0,0,0,true]])
       assert.deepStrictEqual([otherGrant.kind, otherOffer, retirement, unchanged.complimentaryCompute],
         ["done", otherGrant, { kind: "done", lines: ["assignment revoked"] }, limits.complimentaryCompute])
-      assert.deepStrictEqual([revoked, noOffer, noGrant, ended.complimentaryCompute], [
-        { kind: "done", lines: ["assignment revoked"] }, { kind: "done", lines: ["no active assignment"] },
+      assert.deepStrictEqual([revoked, Number(retiredGrant?.revoked_at), noOffer, noGrant, ended.complimentaryCompute], [
+        { kind: "done", lines: ["assignment revoked"] }, retirementAt, { kind: "done", lines: ["no active assignment"] },
         { kind: "done", lines: ["0 grants revoked"] }, undefined
       ])
       assert.deepStrictEqual([directRevoked, directAgain, independent], [

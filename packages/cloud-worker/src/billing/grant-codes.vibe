@@ -424,7 +424,7 @@ effect function personalRecipient(raw: string) {
   return email
 }
 
-export effect function revokeComplimentaryOffer(tx: Tx, raw: string, reason: string, now: number) {
+export effect function revokeComplimentaryOffer(tx: Tx, raw: string, reason: string) {
   const intended = try recipientDigest(try personalRecipient(raw))
   const [offer] = try tx.query(
     `SELECT c.claimed_user, c.claimed_grant_id, g.organization_id FROM complimentary_compute_assignments c
@@ -436,6 +436,7 @@ export effect function revokeComplimentaryOffer(tx: Tx, raw: string, reason: str
     if (organizationId === undefined) throw new RowCorrupt({ table: "complimentary_compute_assignments", key: intended, cause: "grant binding" })
     try lockOrganization(tx, organizationId)
   }
+  const now = try Clock.currentTimeMillis
   const retired = try tx.query(
     `UPDATE complimentary_compute_assignments SET revoked_at=$2, revoke_reason=$3 WHERE recipient_digest=$1 AND revoked_at IS NULL
        AND claimed_user IS NOT DISTINCT FROM $4::text AND claimed_grant_id IS NOT DISTINCT FROM $5::text RETURNING recipient_digest`,
