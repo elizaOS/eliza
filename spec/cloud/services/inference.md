@@ -34,10 +34,14 @@ answer is `Cache-Control: no-store`.
 
 ## Story: Answer a chat completion once and charge it once
 
-> As the developer of an agent's cloud provider, I want each chat completion
-> admitted only when my account or its sponsor can pay for it, sent to the provider once
-> and charged once for what it used, so that a refused, cancelled or failed
-> call never costs more than it should.
+> As the developer of an agent's cloud provider, I want a chat completion
+> admitted when the funding check covers its quote and at most one customer
+> charge for the same request key, so that retrying the request cannot bill
+> my account twice.
+
+A deployment that reserves funds claims the key before sending the request.
+Alpha and Grace check for a recorded key at admission. Concurrent retries can
+reach the provider before either outcome has been recorded.
 
 ### A request passes the ingress limit, authentication, the plan limit, the body, the model, the quote and the hold in that order, and the first that fails answers
 
