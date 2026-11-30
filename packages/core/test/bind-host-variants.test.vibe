@@ -1,0 +1,41 @@
+// spec/core/security.md, "Story: Trust only a request from this machine"
+import { assert, it } from "@effect/vitest"
+import { isLoopbackBindHost, isWildcardBindHost, stripOptionalHostPort } from "../src/security/bind-host.vibe"
+
+it.effect("bind-host recognizes .localhost subdomains, IPv4-translated loopback and wildcard addresses, and rejects invalid ports (spec/core/security.md, \"Story: Trust only a request from this machine\")", effect () => {
+  assert.deepStrictEqual({
+    subdomain: isLoopbackBindHost("app.localhost"),
+    subdomainPort: isLoopbackBindHost("app.localhost:8080"),
+    subdomainDot: isLoopbackBindHost("sub.localhost."),
+    leadingDotSubdomain: isLoopbackBindHost(".localhost"),
+    emptyLabelSubdomain: isLoopbackBindHost("a..localhost"),
+    translatedLoopback: isLoopbackBindHost("::ffff:0:127.0.0.1"),
+    translatedLoopbackBracketPort: isLoopbackBindHost("[::ffff:0:127.0.0.1]:8080"),
+    translatedLoopbackHex: isLoopbackBindHost("::ffff:0:7f00:1"),
+    translatedRemote: isLoopbackBindHost("::ffff:0:192.0.2.1"),
+    translatedWildcard: isWildcardBindHost("::ffff:0:0.0.0.0"),
+    translatedWildcardBracketPort: isWildcardBindHost("[::ffff:0:0.0.0.0]:8080"),
+    invalidPortLocalhost: isLoopbackBindHost("localhost:99999"),
+    invalidPortIpv6: isLoopbackBindHost("[::1]:99999"),
+    validEphemeralPort: isLoopbackBindHost("localhost:0"),
+    strippedValidPort: stripOptionalHostPort("app.localhost:8080"),
+    strippedInvalidPort: stripOptionalHostPort("localhost:99999"),
+  }, {
+    subdomain: true,
+    subdomainPort: true,
+    subdomainDot: true,
+    leadingDotSubdomain: false,
+    emptyLabelSubdomain: false,
+    translatedLoopback: true,
+    translatedLoopbackBracketPort: true,
+    translatedLoopbackHex: true,
+    translatedRemote: false,
+    translatedWildcard: true,
+    translatedWildcardBracketPort: true,
+    invalidPortLocalhost: false,
+    invalidPortIpv6: false,
+    validEphemeralPort: true,
+    strippedValidPort: "app.localhost",
+    strippedInvalidPort: "localhost:99999",
+  })
+})
