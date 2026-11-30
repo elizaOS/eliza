@@ -63,13 +63,99 @@ const EXTERNAL_SOURCE_LABELS: Record<ExternalContentSource, string> = {
 }
 
 const FULLWIDTH_ASCII_OFFSET = 0xfee0
+const INVISIBLE_CODE_POINTS = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g
+const INVISIBLE_CHAR = /[\u200B-\u200D\u2060\uFEFF\u00AD]/
 
-function foldMarkerText(input: string): string {
-  return input.replace(/[\uFF21-\uFF3A\uFF41-\uFF5A\uFF1C\uFF1E]/g, (char) => {
-    if (char === "\uFF1C") return "<"
-    if (char === "\uFF1E") return ">"
-    return String.fromCharCode(char.charCodeAt(0) - FULLWIDTH_ASCII_OFFSET)
-  })
+const CONFUSABLE_TO_LATIN: Record<string, string> = {
+  А: "A",
+  В: "B",
+  Е: "E",
+  Ѕ: "S",
+  І: "I",
+  Ј: "J",
+  К: "K",
+  М: "M",
+  Н: "H",
+  О: "O",
+  Р: "P",
+  С: "C",
+  Т: "T",
+  У: "Y",
+  Х: "X",
+
+  а: "a",
+  в: "b",
+  е: "e",
+  ѕ: "s",
+  і: "i",
+  ј: "j",
+  к: "k",
+  м: "m",
+  н: "h",
+  о: "o",
+  р: "p",
+  с: "c",
+  т: "t",
+  у: "y",
+  х: "x",
+
+  Α: "A",
+  Β: "B",
+  Ε: "E",
+  Ζ: "Z",
+  Η: "H",
+  Ι: "I",
+  Κ: "K",
+  Μ: "M",
+  Ν: "N",
+  Ο: "O",
+  Ρ: "P",
+  Τ: "T",
+  Υ: "Y",
+  Χ: "X",
+
+  α: "a",
+  β: "b",
+  ε: "e",
+  ζ: "z",
+  η: "n",
+  ι: "i",
+  κ: "k",
+  μ: "m",
+  ν: "v",
+  ο: "o",
+  ρ: "p",
+  τ: "t",
+  υ: "u",
+  χ: "x",
+}
+
+const CONFUSABLE_PATTERN = new RegExp(
+  `[${Object.keys(CONFUSABLE_TO_LATIN).join("")}]`,
+  "g",
+)
+
+function foldSingleMarkerChar(char: string): string {
+  if (char === "\uFF1C") return "<"
+  if (char === "\uFF1E") return ">"
+  if (char === "\uFF3F") return "_"
+  const code = char.charCodeAt(0)
+  if ((code >= 0xff21 && code <= 0xff3a) || (code >= 0xff41 && code <= 0xff5a)) {
+    return String.fromCharCode(code - FULLWIDTH_ASCII_OFFSET)
+  }
+  return Object.hasOwn(CONFUSABLE_TO_LATIN, char) ? CONFUSABLE_TO_LATIN[char] : char
+}
+
+function foldMarkerTextWithIndices(input: string): { folded: string; indices: number[] } {
+  let folded = ""
+  const indices: number[] = []
+  for (let i = 0; i < input.length; i += 1) {
+    const char = input[i]
+    if (INVISIBLE_CHAR.test(char)) continue
+    folded += foldSingleMarkerChar(char)
+    indices.push(i)
+  }
+  return { folded, indices }
 }
 
 const MARKER_REPLACEMENTS: readonly { regex: RegExp; value: string }[] = [
@@ -84,7 +170,7 @@ const MARKER_REPLACEMENTS: readonly { regex: RegExp; value: string }[] = [
 ]
 
 function replaceMarkers(content: string): string {
-  const folded = foldMarkerText(content)
+  const { folded, indices } = foldMarkerTextWithIndices(content)
   if (!/external_untrusted_content/i.test(folded)) {
     return content
   }
@@ -94,8 +180,8 @@ function replaceMarkers(content: string): string {
     let match = pattern.regex.exec(folded)
     while (match !== null) {
       replacements.push({
-        start: match.index,
-        end: match.index + match[0].length,
+        start: indices[match.index],
+        end: indices[match.index + match[0].length - 1] + 1,
         value: pattern.value,
       })
       match = pattern.regex.exec(folded)
@@ -185,77 +271,6 @@ const ENVELOPE_MARKER_NEEDLE = "external_untrusted_content"
 const ENVELOPE_WARNING_NEEDLE = "security notice: the following content is from an external, untrusted source"
 
 const MARKER_PROXIMITY_WINDOW = 64
-
-const INVISIBLE_CODE_POINTS = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g
-
-const CONFUSABLE_TO_LATIN: Record<string, string> = {
-  А: "A",
-  В: "B",
-  Е: "E",
-  Ѕ: "S",
-  І: "I",
-  Ј: "J",
-  К: "K",
-  М: "M",
-  Н: "H",
-  О: "O",
-  Р: "P",
-  С: "C",
-  Т: "T",
-  У: "Y",
-  Х: "X",
-
-  а: "a",
-  в: "b",
-  е: "e",
-  ѕ: "s",
-  і: "i",
-  ј: "j",
-  к: "k",
-  м: "m",
-  н: "h",
-  о: "o",
-  р: "p",
-  с: "c",
-  т: "t",
-  у: "y",
-  х: "x",
-
-  Α: "A",
-  Β: "B",
-  Ε: "E",
-  Ζ: "Z",
-  Η: "H",
-  Ι: "I",
-  Κ: "K",
-  Μ: "M",
-  Ν: "N",
-  Ο: "O",
-  Ρ: "P",
-  Τ: "T",
-  Υ: "Y",
-  Χ: "X",
-
-  α: "a",
-  β: "b",
-  ε: "e",
-  ζ: "z",
-  η: "n",
-  ι: "i",
-  κ: "k",
-  μ: "m",
-  ν: "v",
-  ο: "o",
-  ρ: "p",
-  τ: "t",
-  υ: "u",
-  χ: "x",
-}
-
-const CONFUSABLE_PATTERN = new RegExp(
-  `[${Object.keys(CONFUSABLE_TO_LATIN).join("")}]`,
-  "g",
-)
 
 function buildEnvelopeDetectionSkeleton(text: string): string {
   return text
