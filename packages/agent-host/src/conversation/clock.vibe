@@ -103,7 +103,39 @@ function minuteOf(hour: string | undefined, minute: string | undefined, half: st
   return h >= 1 && h <= 12 ? ((h % 12) + (/^p/i.test(half) ? 12 : 0)) * 60 + m : undefined
 }
 
-function statedEventTime(reply: string): EventTimeClaim | undefined {
+interface StatedEventTime {
+  readonly claim: EventTimeClaim
+  readonly zoneStated: boolean
+}
+
+const zoneAfterRange = /^\s*(?:\(\s*|,\s*|\bin\s+|\bat\s+)?([A-Za-z]+(?:[+\/\-][A-Za-z0-9]+(?::[0-9]+)?)*)\s*(?:\b(?:time|local)\b)?\s*\)?/i
+const zoneBeforeRange = /(?:\bin\s+)?([A-Za-z]+(?:[+\/\-][A-Za-z0-9]+(?::[0-9]+)?)*)\s*(?:\b(?:time|local)\b)?\s*[,:(]?\s*(?:(?:\bthat(?:['’]s| is)|\bit(?:['’]s| is)|\bwhich is|\bis|\bwas|\bwould be|\bwill be|\bat|\bnow|\bthen)\s*)*$/i
+const zoneOpensSentence = /(?:^|[.!?]\s+)(?:in\s+)?([A-Za-z]+(?:[+\/\-][A-Za-z0-9]+(?::[0-9]+)?)*)\s*(?:\b(?:time|local)\b)?\s*,\s*[^.!?]*$/i
+
+function isZone(word: string): boolean {
+  if (/^(?:UTC|GMT)[+-]/i.test(word)) return true
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: word })
+    return true
+  } catch {
+    return false
+  }
+}
+
+// ICU takes plain words as legacy zone IDs (Japan, Turkey, Egypt), so a reply states a zone only where it gives its
+// range in that zone: right after the range ("1–2 AM Tokyo", "1–2 AM (Asia/Tokyo)", "1–2 AM in Tokyo time"), right
+// before it ("Tokyo time: 1–2 AM", "Japan, that's 1–2 AM"), or opening its sentence ("In Japan, your Japan trip is
+// now 1–2 AM"). "Your Japan trip is now 3–4 PM" and "3–4 PM. Enjoy Japan!" state no zone.
+function zoneNextToRange(reply: string, range: RegExpMatchArray): boolean {
+  const at = range.index
+  if (at === undefined) return false
+  const after = zoneAfterRange.exec(reply.slice(at + range[0].length))?.[1]
+  const lead = reply.slice(0, at)
+  const before = [zoneBeforeRange.exec(lead)?.[1], zoneOpensSentence.exec(lead)?.[1]].find((word) => word !== undefined && isZone(word))
+  return (after !== undefined && isZone(after)) || before !== undefined
+}
+
+function statedEventTime(reply: string): StatedEventTime | undefined {
   const found = [...reply.matchAll(clockRange)]
   const [only] = found
   if (only === undefined || found.length !== 1 || clockMention.test(reply.replace(only[0], " "))) return undefined
@@ -111,23 +143,10 @@ function statedEventTime(reply: string): EventTimeClaim | undefined {
   const end = only[1] !== undefined ? minuteOf(only[4], only[5], only[6]) : minuteOf(only[9], only[10], undefined)
   if (start === undefined || end === undefined) return undefined
   const lead = reply.slice(0, only.index)
-  return /\bto\b/i.test(only[0]) && moveFrom.test(lead) && !intervalFrom.test(lead)
+  const claim: EventTimeClaim = /\bto\b/i.test(only[0]) && moveFrom.test(lead) && !intervalFrom.test(lead)
     ? { tag: "EventMoveStart", start: end }
     : { tag: "EventTimeRange", start, end }
-}
-
-function namesAZone(reply: string): boolean {
-  return reply.split(/[\s,;()]+/).some((token) => {
-    const zone = token.replace(/[.!?"'“”‘’]+$/g, "")
-    if (zone === "" || /^(?:am|pm)$/i.test(zone)) return false
-    if (/^(?:UTC|GMT)[+-]/i.test(zone)) return true
-    try {
-      new Intl.DateTimeFormat("en-US", { timeZone: zone })
-      return true
-    } catch {
-      return false
-    }
-  })
+  return { claim, zoneStated: zoneNextToRange(reply, only) }
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -173,9 +192,9 @@ export function ungroundedEventReply(reply: string, request: string, results: re
   })).values()]
   const [event] = changed
   if (event === undefined || stated === undefined || !eventTimeIsUngrounded(
-    timeQuestion.test(request.trim()), true, namesAZone(reply), changed.length, eventTimeMatches(stated, event.start, event.end)
+    timeQuestion.test(request.trim()), true, stated.zoneStated, changed.length, eventTimeMatches(stated.claim, event.start, event.end)
   )) return undefined
-  const claim = stated.tag === "EventMoveStart" ? "start time" : "time range"
+  const claim = stated.claim.tag === "EventMoveStart" ? "start time" : "time range"
   return {
     note: `The calendar change this turn applied reports ${JSON.stringify(event.words)}, and the reply gave that event another ${claim}. State the time the change reports.`,
     fixed: event.words,
