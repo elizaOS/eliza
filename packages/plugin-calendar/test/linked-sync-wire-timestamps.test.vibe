@@ -1,5 +1,6 @@
 // spec/calendar/linkedReconcile.md, "A push retains its operation and uses the exact provider preconditions"; spec/calendar/linkedSync.md, "A link writes only to a verified owner destination, and a saved destination never switches"
 import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
 import {
   CalendarLinkedStore, googleCalendarSyncPort,
   type CalendarLinkStorage, type CalendarSyncBinding, type CalendarSyncClient, type LinkedCalendarEventRecord,
@@ -52,20 +53,28 @@ function wireClient(event: Record<string, unknown>): CalendarSyncClient {
   }
 }
 
-function memoryStorage(): CalendarLinkStorage & { readonly slots: Map<string, unknown> } {
-  const slots = new Map<string, unknown>()
-  return {
-    slots,
-    read: async (slot) => structuredClone(slots.get(slot) ?? null),
-    async compareExchange(slot, expected, value) {
-      if (JSON.stringify(slots.get(slot) ?? null) !== JSON.stringify(expected)) return { status: "conflict" }
-      slots.set(slot, structuredClone(value))
-      return { status: "saved" }
-    },
+effect function fileStorage() {
+  const files = try FileSystem.FileSystem
+  const root = try files.makeTempDirectoryScoped({ prefix: "calendar-linked-" })
+  const file = `${root}/links.json`
+  effect function read() {
+    if (!(try files.exists(file))) return null
+    const raw = try files.readFileString(file)
+    return try Effect.try((): unknown => JSON.parse(raw))
   }
+  const write = (value: unknown) => files.writeFileString(file, JSON.stringify(value))
+  const storage: CalendarLinkStorage = {
+    read: () => Effect.runPromise(read()),
+    compareExchange: (_slot, expected, value) => Effect.runPromise(effect {
+      if (JSON.stringify(try read()) !== JSON.stringify(expected)) return { status: "conflict" }
+      try write(value)
+      return { status: "saved" }
+    }),
+  }
+  return { storage, write }
 }
 
-it.effect('Linked-sync wire schemas reject impossible calendar days and non-ISO timestamps in timed events, all-day events, and link records (spec/calendar/linkedReconcile.md, "A push retains its operation and uses the exact provider preconditions")', effect () => {
+it.effect('Refuse malformed linked events and reopen older link timestamps (spec/calendar/linkedReconcile.md, "A push retains its operation and uses the exact provider preconditions")', effect () => {
   const timedBase = {
     title: "Standup", description: "", location: "", isAllDay: false,
     startAt: "2024-02-29T10:00:00Z", endAt: "2024-02-29T13:00:00+02:00",
@@ -83,14 +92,25 @@ it.effect('Linked-sync wire schemas reject impossible calendar days and non-ISO 
 
   const allDayPort = try googleCalendarSyncPort(wireClient(allDayBase), binding, () => true)
   const validAllDay = try allDayPort.get(linkRecord)
-  assert.strictEqual(validAllDay?.eventId, "evt-1")
+  assert.deepStrictEqual([validAllDay?.eventId, validAllDay?.event.startAt, validAllDay?.event.endAt], ["evt-1", allDayBase.startAt, allDayBase.endAt])
 
-  const storage = memoryStorage()
+  const { storage, write } = try effect {
+    provide NodeServices.layer { return try fileStorage() }
+  }
   const store = try CalendarLinkedStore.open(binding, () => true, storage)
-  try store.link("local-1", "rev-1")
-  assert.strictEqual((try store.list()).length, 1)
-  const slotKey = [...storage.slots.keys()][0] ?? ""
-  const savedDoc = structuredClone(storage.slots.get(slotKey)) as { links: Array<Record<string, unknown>> }
+  const seeded = try store.link("local-1", "rev-1")
+  const document = (row: LinkedCalendarEventRecord) => ({ version: 1, owner: store.scope, links: [row] })
+  const history = { ...seeded, createdAt: "Sun, 01 Mar 2026 00:00:00 GMT", updatedAt: "2026-03-01T01:30:00.123456789012+0130" }
+  try write(document(history))
+  const reopened = try CalendarLinkedStore.open(binding, () => true, storage)
+  assert.deepStrictEqual(try reopened.list(), [history])
+  const saved = try reopened.save(history, { localRevision: "rev-2" })
+  assert.deepStrictEqual([saved.id, saved.createdAt, saved.localRevision, Date.parse(saved.updatedAt) > Date.parse(history.updatedAt)], [history.id, history.createdAt, "rev-2", true])
+
+  const extendedTimes = { startAt: "+001996-02-29T23:30:00.123456789012+05:45", endAt: "+001996-02-29T24:00:00.000000000000+05:45" }
+  const extendedPort = try googleCalendarSyncPort(wireClient({ ...timedBase, ...extendedTimes }), binding, () => true)
+  const extended = try extendedPort.get(linkRecord)
+  assert.deepStrictEqual([extended?.event.startAt, extended?.event.endAt], [extendedTimes.startAt, extendedTimes.endAt])
 
   for (const invalidTimed of [
     "2026-02-30T10:00:00Z",
@@ -98,17 +118,18 @@ it.effect('Linked-sync wire schemas reject impossible calendar days and non-ISO 
     "2100-02-29T10:00:00Z",
     "2026-04-31T10:00:00+02:00",
     "2026-01-01T25:00:00Z",
-    "March 1, 2026 00:00:00+00:00",
+    "2026-04-31T24:00:00.000+02:00",
   ]) {
     const badTimedPort = try googleCalendarSyncPort(wireClient({ ...timedBase, startAt: invalidTimed, endAt: "2026-12-01T00:00:00Z" }), binding, () => true)
     const timedExit = try Effect.exit(badTimedPort.get(linkRecord))
     assert.strictEqual(timedExit._tag, "Failure", `TimedEvent.startAt=${invalidTimed}`)
-    const tampered = structuredClone(savedDoc)
-    const first = tampered.links[0]
-    if (first !== undefined) first.createdAt = invalidTimed
-    storage.slots.set(slotKey, tampered)
+    try write(document({ ...seeded, createdAt: invalidTimed }))
     const linkExit = try Effect.exit(store.list())
     assert.strictEqual(linkExit._tag, "Failure", `LinkRecord.createdAt=${invalidTimed}`)
+  }
+  for (const invalidWire of ["March 1, 2026 00:00:00+00:00", "2026-03-01T00:30:00+0030"]) {
+    const port = try googleCalendarSyncPort(wireClient({ ...timedBase, startAt: invalidWire, endAt: "2026-12-01T00:00:00Z" }), binding, () => true)
+    assert.strictEqual((try Effect.exit(port.get(linkRecord)))._tag, "Failure", invalidWire)
   }
 
   for (const invalidCivil of [

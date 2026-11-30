@@ -78,11 +78,6 @@ const decodeCapabilities = Schema.decodeUnknownEffect(SyncCapabilities)
 const decodeEnvelope = Schema.decodeUnknownEffect(SyncEnvelope)
 const refusal = Schema.decodeUnknownOption(SyncRefusal)
 
-function civilRoundTrips(date: string): boolean {
-  const stamp = Date.parse(date)
-  return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0, 10) === date
-}
-
 effect function eventSnapshot(value: unknown, canonical: (lines: readonly string[], allDay: boolean) => string[]): LinkedCalendarProviderSnapshot!ProviderUncertain {
   const incomplete = () => new ProviderUncertain({ message: "Google returned an incomplete Calendar event. Nothing was applied." })
   const wire = try mapError(decodeEvent(value), incomplete)
@@ -90,9 +85,6 @@ effect function eventSnapshot(value: unknown, canonical: (lines: readonly string
   const start = Date.parse(event.startAt)
   const end = Date.parse(event.endAt)
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) throw incomplete()
-  if (event.isAllDay && (!civilRoundTrips(event.startAt) || !civilRoundTrips(event.endAt))) {
-    throw new ProviderUncertain({ message: "Google returned invalid all-day dates." })
-  }
   if (!event.isAllDay) {
     const zone = event.timeZone
     try Effect.try({ try: () => new Intl.DateTimeFormat("en-US", { timeZone: zone }).format(), catch: () => new ProviderUncertain({ message: "Google returned an event without its timezone." }) })
