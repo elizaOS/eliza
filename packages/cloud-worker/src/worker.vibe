@@ -1,6 +1,8 @@
 // spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"
+import { accessCookie, readCookie } from "./identity-store.vibe"
+import { inferenceCredential } from "./http/request-auth.vibe"
 import { workerFetch, type WorkerLifetime } from "./worker-platform.ts"
-import { relayFromTable, serveFromTable, sweepTable, workerManagedGoogle, workerReady, type ProfileBindings } from "./worker/canonical.vibe"
+import { relayFromTable, serveFromTable, sweepTable, workerManagedGoogle, workerReady, warmEntry, type ProfileBindings } from "./worker/canonical.vibe"
 import { graceGoogleRoute, ownsWorkerOnly, workerOnlyRequest, type DeploymentExtension, type LegacyBindings, type WorkerPorts } from "./worker/legacy.vibe"
 import { answerOf, opensRelay } from "./worker/routes.vibe"
 
@@ -19,23 +21,58 @@ export function graceCloudWorker<E extends CloudBindings>(extension?: Deployment
   return workerWithRoutes("Grace", extension, providerFetch)
 }
 
+const accountEntry = new Set(["/api/v1/user", "/api/v1/billing/limits", "/api/auth/device/ack"])
+
+async function prepareAcknowledged(env: CloudBindings, request: Request) {
+  const body: unknown = await request.json()
+  if (typeof body !== "object" || body === null || !("secret" in body) || typeof body.secret !== "string") return
+  const credential = inferenceCredential(`Bearer ${body.secret}`)
+  if (credential !== undefined) await warmEntry(env, credential)
+}
+
+async function prepareBrowser(env: CloudBindings, request: Request, response: Response) {
+  const cookie = readCookie(request, accessCookie)
+  if (cookie === null) return
+  const credential = inferenceCredential(`Bearer ${cookie}`)
+  if (credential === undefined) return
+  const body: unknown = await response.json()
+  if (typeof body === "object" && body !== null && "account" in body && body.account !== null) await warmEntry(env, credential)
+}
+
+function received(request: Request, env: CloudBindings, path: string, response: Response, execution?: WorkerExecution, acknowledgement?: Request): Response {
+  if (execution === undefined || response.status < 200 || response.status >= 400) return response
+  if (acknowledgement !== undefined) execution.waitUntil(prepareAcknowledged(env, acknowledgement))
+  if (path === "/api/auth/session" && request.method === "GET") execution.waitUntil(prepareBrowser(env, request, response.clone()))
+  if (!path.startsWith("/api/auth/") && !path.startsWith("/api/v1/auth/") && !accountEntry.has(path)) return response
+  const issued = /(?:^|,\s*)__Host-eliza-session=(eliza_session_[A-Za-z0-9_-]{43});/.exec(response.headers.get("set-cookie") ?? "")?.[1]
+  const credential = issued !== undefined ? inferenceCredential(`Bearer ${issued}`) :
+    accountEntry.has(path) ? inferenceCredential(request.headers.get("authorization") ?? undefined) : undefined
+  if (credential !== undefined) execution.waitUntil(warmEntry(env, credential))
+  return response
+}
+
 function workerWithRoutes<E extends CloudBindings>(product: "Cloud" | "Grace", extension: DeploymentExtension<E> | undefined, providerFetch: typeof fetch) {
   const ports: WorkerPorts<E> = { extension, providerFetch }
   return {
     scheduled(event: { readonly scheduledTime: number }, env: E): Promise<void> {
-      return sweepTable(env, event.scheduledTime)
+      return sweepTable(env, event.scheduledTime, product === "Grace")
     },
     async fetch(request: Request, env: E, execution?: WorkerExecution): Promise<Response> {
       const path = new URL(request.url).pathname
       if (opensRelay(request.method, path)) {
-        return relayFromTable(request, env, (work) => execution === undefined ? void work.then(() => undefined, () => undefined) : execution.waitUntil(work))
+        return relayFromTable(request, env, (work) => execution === undefined ? void work.then(() => undefined, () => undefined) : execution.waitUntil(work), product === "Grace")
       }
       const google = product === "Grace" ? graceGoogleRoute(request.method, path) : undefined
       const answer = answerOf(request.method, path, ownsWorkerOnly(path, ports), google !== undefined)
-      if (answer !== "FromWorkerOnly" && answer !== "FromGraceGoogle") return serveFromTable(request, env, providerFetch, execution)
+      if (answer !== "FromWorkerOnly" && answer !== "FromGraceGoogle") {
+        const acknowledgement = product === "Grace" && path === "/api/v1/app-auth/mobile/ack" && request.method === "POST" && execution !== undefined ? request.clone() : undefined
+        const response = await serveFromTable(request, env, providerFetch, execution, product === "Grace")
+        return product === "Grace" ? received(request, env, path, response, execution, acknowledgement) : response
+      }
       const unready = await workerReady(env)
       if (unready !== undefined) return unready
-      return workerOnlyRequest(request, env, ports, google === undefined ? undefined : { access: google, enabled: workerManagedGoogle(env) })
+      const response = await workerOnlyRequest(request, env, ports, google === undefined ? undefined : { access: google, enabled: workerManagedGoogle(env) })
+      return product === "Grace" ? received(request, env, path, response, execution) : response
     }
   }
 }

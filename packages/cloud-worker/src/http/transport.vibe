@@ -7,10 +7,11 @@ import { planRpm } from "../billing/plans.vibe"
 import { readPolicy } from "../billing/policy.vibe"
 import { capabilityOf, corsForOrigin, Deployment, type EnvironmentProfile } from "@elizaos/cloud"
 import { admit, minute } from "../shared/rate-limit.vibe"
+import type { PaidCache } from "../services/paid-call.vibe"
 import { newId } from "../shared/sealing.vibe"
 import { Store } from "../store/connection.vibe"
-import { refusalResponse, refused, Refused } from "./refusal.vibe"
-import { authenticate, type Caller } from "./request-auth.vibe"
+import { AdmissionWarming, refusalResponse, refused, Refused } from "./refusal.vibe"
+import { authenticate, inferenceCredential, type Caller } from "./request-auth.vibe"
 import { defaultMaxBodyBytes, matchRoute, type CloudContext, type Route } from "./routes.vibe"
 
 const requestIdPattern = /^[A-Za-z0-9._:-]{8,128}$/
@@ -54,7 +55,7 @@ effect function admitPlanRate(route: Route, caller: Caller, now: number, billing
   try admit({ subject: caller.organizationId, scope: `plan-${rateClass}`, limit: planRpm(policy.planKey, rateClass), widthMs: minute })
 }
 
-effect function dispatch(routes: ReadonlyArray<Route>, fallback: Route | undefined, requestId: string, now: number, compatibility?: Compatibility): HttpServerResponse.HttpServerResponse!Refused!(HttpServerRequest.HttpServerRequest | CloudContext) {
+effect function dispatch(routes: ReadonlyArray<Route>, fallback: Route | undefined, requestId: string, now: number, compatibility?: Compatibility, paid?: PaidCache): HttpServerResponse.HttpServerResponse!Refused!(HttpServerRequest.HttpServerRequest | CloudContext) {
   const request = try HttpServerRequest.HttpServerRequest
   const deployment = try Deployment
   const url = new URL(request.url, deployment.settings.api)
@@ -62,12 +63,13 @@ effect function dispatch(routes: ReadonlyArray<Route>, fallback: Route | undefin
   const matched = found.kind === "none" && fallback !== undefined && (request.method === "GET" || request.method === "HEAD") ? { kind: "route" as const, route: fallback, params: {} } : found
   if (matched.kind !== "route") throw refused("NotFound")
   const { route, params } = matched
-  if (route.ingressPerMinute !== undefined) try admit({ subject: Option.getOrElse(request.remoteAddress, () => "unknown"), scope: `ingress-${route.path}`, limit: route.ingressPerMinute, widthMs: minute })
+  if (paid === undefined && route.ingressPerMinute !== undefined) try admit({ subject: Option.getOrElse(request.remoteAddress, () => "unknown"), scope: `ingress-${route.path}`, limit: route.ingressPerMinute, widthMs: minute })
   const offered = routeOffered(deployment.settings, route)
   const limit = route.maxBodyBytes ?? defaultMaxBodyBytes
   const declared = Number(request.headers["content-length"] ?? "0")
   if (offered && (!Number.isSafeInteger(declared) || declared > limit)) throw refused("ContentTooLarge")
   const authorization = request.headers.authorization
+  if (paid !== undefined && route.auth === "ServiceAccess" && inferenceCredential(authorization) === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
   const compatibleResponse = effect {
     if (offered && compatibility !== undefined) return try compatibility(route)
   }
@@ -75,21 +77,22 @@ effect function dispatch(routes: ReadonlyArray<Route>, fallback: Route | undefin
     const compatible = try compatibleResponse
     if (compatible !== undefined) return compatible
   }
-  const caller = authenticate(authorization, route.auth) catch effect (failure) => match (failure) {
+  const caller: Caller = paid !== undefined ? { kind: "anonymous" } : (authenticate(authorization, route.auth) catch effect (failure) => match (failure) {
     when Refused: throw failure;
     default: throw refused("ServiceUnavailable", "NoReason", now + lookupRetryMs);
-  }
+  })
   if (!offered) throw refused("CapabilityUnavailable")
-  try admitPlanRate(route, caller, now, deployment.settings.capabilities.includes("billing"))
+  if (paid === undefined) try admitPlanRate(route, caller, now, deployment.settings.capabilities.includes("billing"))
   if (authorization !== undefined) {
     const compatible = try compatibleResponse
     if (compatible !== undefined) return compatible
   }
   const response = provideService(
-    route.handler({ request, params, query: url.searchParams, caller, requestId, now }),
+    route.handler({ request, params, query: url.searchParams, caller, requestId, now, paid }),
     HttpServerRequest.MaxBodySize,
     ByteSize.bytes(limit)
   ) catch effect (failure) => {
+    if (failure instanceof AdmissionWarming) return HttpServerResponse.setHeader(refusalResponse(refused("ServiceUnavailable", "NoReason", failure.retryAt).refusal, now), "x-eliza-admission", "warming")
     if (isRefused(failure)) throw failure
     try annotateLogs(logError("a route failed"), { requestId, path: route.path, failure: failure._tag })
     throw refused("ServiceUnavailable", "NoReason", now + 5000)
@@ -97,7 +100,7 @@ effect function dispatch(routes: ReadonlyArray<Route>, fallback: Route | undefin
   return response
 }
 
-export effect function respond(routes: ReadonlyArray<Route>, fallback?: Route, compatibility?: Compatibility): HttpServerResponse.HttpServerResponse!!(HttpServerRequest.HttpServerRequest | CloudContext) {
+export effect function respond(routes: ReadonlyArray<Route>, fallback?: Route, compatibility?: Compatibility, paid?: PaidCache): HttpServerResponse.HttpServerResponse!!(HttpServerRequest.HttpServerRequest | CloudContext) {
   const request = try HttpServerRequest.HttpServerRequest
   const deployment = try Deployment
   const now = try Clock.currentTimeMillis
@@ -107,7 +110,7 @@ export effect function respond(routes: ReadonlyArray<Route>, fallback?: Route, c
   const response = request.method === "OPTIONS" && request.headers["access-control-request-method"] !== undefined
     ? HttpServerResponse.empty({ status: 204, headers: preflightHeaders(origin, deployment.settings) })
     : HttpServerResponse.setHeaders(
-        dispatch(routes, fallback, requestId, now, compatibility) catch effect (failure) => refusalResponse(failure.refusal, try Clock.currentTimeMillis),
+        dispatch(routes, fallback, requestId, now, compatibility, paid) catch effect (failure) => refusalResponse(failure.refusal, try Clock.currentTimeMillis),
         corsHeaders(origin, deployment.settings)
       )
   return HttpServerResponse.setHeader(response, "x-request-id", requestId)

@@ -1,12 +1,12 @@
 // spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/speech.md, "Story: Speak a reply as audio"; spec/cloud/services/speech.md, "Story: Transcribe a recording"; spec/cloud/services/speech.md, "Each batch request holds once under its organization and its request id, and spends one request of the plan's standard limit"
-import { addFrame, mayEnd, providerRetryMs, replyOf, settlementOf, speechHoldKey, sttCheck, sttCost, sttMeasured, synthesisCourseOf, ttsCheck, ttsHeaders, ttsQuote, type Pick, type ProviderReply, type SpeechProfile, type SpeechSettlement, type TimedStream, type TtsRequest } from "../../gen/cloud__services__speech.effect.vibe"
+import { addFrame, mayEnd, providerRetryMs, replyOf, settlementOf, sttCheck, sttCost, sttMeasured, synthesisCourseOf, ttsCheck, ttsHeaders, ttsQuote, type Pick, type ProviderReply, type SpeechProfile, type SpeechSettlement, type TimedStream, type TtsRequest } from "../../gen/cloud__services__speech.effect.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
-import { signed } from "../http/request-auth.vibe"
+import { paidTicket } from "./paid-call.vibe"
 import { jsonBody, type CloudContext, type Route, type RouteContext } from "../http/routes.vibe"
 import { Deployment, type EnvironmentProfile, IdempotencyKey, SynthesisBody } from "@elizaos/cloud"
 import { synthesize, synthesizeTimed, prepareTranscription, ProviderInvalidResponse, type SpeechFailure, type Synthesis, type TimedFrame, type Transcription } from "../providers/speech.vibe"
 import { requestDigest } from "../shared/dispatch-once.vibe"
-import { keepStanding, markDispatched, reserve, settle, type Settlement } from "../shared/metering.vibe"
+import { type Settlement } from "../shared/metering.vibe"
 import { newId } from "../shared/sealing.vibe"
 
 type SpeechSettings = NonNullable<EnvironmentProfile["speech"]>
@@ -142,21 +142,17 @@ function providerRefusal(failure: SpeechFailure, now: number): Refused {
 }
 
 effect function heldCall<A, R>(context: RouteContext, requestId: string, quote: number, call: A!SpeechFailure!R, measure: (answer: A) => number, repeatable: boolean) {
-  const caller = signed(context.caller)
-  if (caller === undefined) throw refused("AuthenticationRequired")
-  const ticket = try reserve(caller, speechHoldKey(caller.organizationId, requestId), quote)
-  if (ticket.replayed) {
-    if (!repeatable || synthesisCourseOf(true, ticket.hold) !== "SpeakAgain") throw refused("IdempotencyConflict")
+  const ticket = try paidTicket(context, repeatable ? "tts" : "stt", requestId, quote)
+  if (ticket.replay !== undefined) {
+    if (!repeatable || synthesisCourseOf(true, ticket.replay) !== "SpeakAgain") throw refused("IdempotencyConflict")
     const again = call catch effect (failure) => { throw providerRefusal(failure, try Clock.currentTimeMillis) }
     return again
   }
-  try keepStanding(context.request.headers.authorization, caller, "MeteredSpeech", ticket)
-  try markDispatched(ticket.key)
   const answer = call catch effect (failure) => {
-    try settle(ticket.key, meteredOf(settlementOf(true, replyOfFailure(failure), 0)))
+    try ticket.settle(meteredOf(settlementOf(true, replyOfFailure(failure), 0)))
     throw providerRefusal(failure, try Clock.currentTimeMillis)
   }
-  try settle(ticket.key, meteredOf(settlementOf(true, "ProviderAnswered", measure(answer))))
+  try ticket.settle(meteredOf(settlementOf(true, "ProviderAnswered", measure(answer))))
   return answer
 }
 

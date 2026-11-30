@@ -2,8 +2,12 @@
 import { assert, describe, it } from "@effect/vitest"
 import { operate, type OperatorDocument, type OperatorOutcome } from "../../src/operator/admin.vibe"
 import { deploymentLayer, parseProfile } from "@elizaos/cloud"
-import { migrate, storeLayer } from "../../src/store/store.vibe"
-import { cloudWorker, type CloudBindings } from "../../src/worker.vibe"
+import { migrate, Store, storeLayer } from "../../src/store/store.vibe"
+import { cloudWorker, graceCloudWorker, type CloudBindings } from "../../src/worker.vibe"
+import { serveAdmissionCache } from "../support/admission-cache.ts"
+import { llmFake } from "../support/llm-fake.ts"
+import { signedCaller } from "../support/caller.vibe"
+import { addCredits } from "../../src/billing/funds.vibe"
 import { check, fakeServer } from "../support/cloud.vibe"
 import { serveDatabase } from "../support/database.ts"
 import { stripeCatalog } from "../support/fakes.ts"
@@ -36,6 +40,59 @@ effect function receiptOf(outcome: OperatorOutcome) {
 effect function body(response: Response) {
   return { status: response.status, body: try tryPromise(() => response.json() as Promise<unknown>) }
 }
+
+it.live("Use a prepaid completion once during a database outage and settle when the database returns (spec/cloud/shared/metering.md, \"A cached credential can use a prepaid service ticket only before both expire\")", () => scoped(effect {
+  const cache = try acquireRelease(promise(() => serveAdmissionCache()), (it) => promise(() => it.close()))
+  const llm = try sync(() => llmFake())
+  const fakes = try fakeServer()
+  try sync(() => {
+    fakes.mount("/llm/", llm.handler)
+    fakes.mount("/stripe/", stripeCatalog(catalogPrices))
+  })
+  const database = try acquireRelease(promise(() => serveDatabase()), (db) => promise(() => db.close()))
+  const db = storeLayer({ kind: "pg", url: database.url })
+  const caller = try Effect.provide(effect {
+    try migrate({ digest: testDatabaseIdentity, environment: "staging", now: 1 })
+    const store = try Store
+    const signed = try signedCaller({ store }, "edge")
+    try addCredits({ organizationId: signed.organizationId, amount: 1000000, requestKey: "integration-funding" })
+    try store.transaction((tx) => tx.query("INSERT INTO model_prices (model_id,input_per_1k,cached_input_per_1k,output_per_1k,updated_at) VALUES ('test-chat',450,450,3200,1)"))
+    return signed
+  }, db)
+  const profile = try sync(() => workerProfile(fakes.url))
+  const env = { ...secrets, CLOUD_PROFILE: JSON.stringify(profile), CLOUD_ENVIRONMENT: "staging", DATABASE_URL: database.url,
+    CLOUD_IDENTITY_DIGEST: testDatabaseIdentity, PUBLIC_API_ORIGIN: api, WEB_ORIGIN: web, GOOGLE_CLIENT_ID: profile.environments.staging.google.clientId,
+    INFERENCE_CACHE_REST_URL: cache.origin, INFERENCE_CACHE_REST_TOKEN: cache.token, CHAT_MODEL: "test-chat", CHAT_INPUT_MICROS_PER_1K: "450", CHAT_OUTPUT_MICROS_PER_1K: "3200" } satisfies CloudBindings
+  const worker = graceCloudWorker()
+  const key = "00000000-0000-4000-8000-100000000010"
+  const body = JSON.stringify({model:"test-chat",messages:[{role:"user",content:"Hello"}],max_tokens:16})
+  const request = (account = caller.userId) => webRequest(api+"/api/v1/chat/completions",{ method:"POST", headers:{...caller.headers, origin:web, "x-eliza-account-id":account, "content-type":"application/json","idempotency-key":key}, body })
+  const pending: Promise<unknown>[] = []
+  const lifetime = { waitUntil: (work:Promise<unknown>) => { pending.push(work) } }
+  const drain = () => promise(async () => { while (pending.length > 0) await Promise.all(pending.splice(0)) })
+  const cold = try promise(() => worker.fetch(request(), env, lifetime))
+  try promise(() => cold.text())
+  try check(() => assert.deepEqual([cold.status, cold.headers.get("x-eliza-admission"), llm.bodies.length], [503, "warming", 0]))
+  try drain()
+  const unavailable = {...env, DATABASE_URL:"postgres://fixture@127.0.0.1:9/absent"}
+  const crossed = try promise(() => worker.fetch(request("another-user"), unavailable, lifetime))
+  try promise(() => crossed.text())
+  try check(() => assert.deepEqual([crossed.status,llm.bodies.length],[403,0]))
+  const accepted = try promise(() => worker.fetch(request(), unavailable, lifetime))
+  const answer = try promise(() => accepted.text())
+  const repeated = try promise(() => worker.fetch(request(), unavailable, lifetime))
+  try promise(() => repeated.text())
+  try check(() => {
+    assert.equal(accepted.status,200,answer)
+    assert.match(answer,/Héllo/)
+    assert.deepEqual([repeated.status,llm.bodies.length],[409,1])
+  })
+  try drain()
+  try Effect.provide(effect { return try (try Store).transaction((tx) => tx.query("UPDATE cached_service_tickets SET expires_at=0 WHERE organization_id=$1", [caller.organizationId])) }, db)
+  try promise(() => worker.scheduled({ scheduledTime: 60000 },env))
+  const billed = try Effect.provide(effect { return try (try Store).transaction((tx) => tx.query("SELECT charged FROM usage_records WHERE organization_id=$1 AND charged>0", [caller.organizationId])) }, db)
+  try check(() => assert.equal(billed.length,1))
+}), 300000)
 
 describe('Serve the deployment from a Worker (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker")', () => {
   it.live("serves native sign-in, plans and the service document from the applied registration, keeps the Worker-only routes, sends sign-in mail through its mail binding and refuses bindings that disagree or are missing", () => scoped(effect {

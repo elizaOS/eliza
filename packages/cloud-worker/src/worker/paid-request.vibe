@@ -1,0 +1,62 @@
+// spec/cloud/shared/metering.md, "A cached credential can use a prepaid service ticket only before both expire"
+import { FetchHttpClient } from "effect/http"
+import { refused, warming, type AdmissionWarming, type Refused } from "../http/refusal.vibe"
+import { inferenceCredential, type InferenceCredential } from "../http/request-auth.vibe"
+import { type PaidCache, type PaidTicket } from "../services/paid-call.vibe"
+import type { PriceRow } from "../services/models.vibe"
+import { tokenDigest } from "../shared/sealing.vibe"
+import { admissionCache, admissionCommands, type AdmissionCache } from "./redis-admission.vibe"
+import type { CachedService } from "./ticket-accounting.vibe"
+
+export { warming }
+
+export interface CacheBindings {
+  readonly CLOUD_IDENTITY_DIGEST: string
+  readonly INFERENCE_CACHE_REST_URL?: string
+  readonly INFERENCE_CACHE_REST_TOKEN?: string
+  readonly CHAT_MODEL?: string
+  readonly CHAT_INPUT_MICROS_PER_1K?: string
+  readonly CHAT_OUTPUT_MICROS_PER_1K?: string
+}
+
+export function configuredCache(env: CacheBindings): AdmissionCache | undefined {
+  return admissionCache(env.INFERENCE_CACHE_REST_URL, env.INFERENCE_CACHE_REST_TOKEN, env.CLOUD_IDENTITY_DIGEST)
+}
+
+export function pricesOf(env: CacheBindings): PriceRow[] {
+  const input = Number(env.CHAT_INPUT_MICROS_PER_1K)
+  const output = Number(env.CHAT_OUTPUT_MICROS_PER_1K)
+  if (!env.CHAT_MODEL || !Number.isSafeInteger(input) || !Number.isSafeInteger(output) || input <= 0 || output <= 0) return []
+  return [{ modelId: env.CHAT_MODEL, inputPer1K: input, cachedInputPer1K: input, outputPer1K: output }]
+}
+
+export type Warm = (service: CachedService, requested: number, credential: InferenceCredential) => void
+export type Reconcile = (key: string) => void
+
+export function paidCache(request: Request, cache: AdmissionCache, prices: PriceRow[], warm: Warm, reconcile: Reconcile, keepAlive: (work: Promise<unknown>) => void): PaidCache {
+  const auth = request.headers.get("authorization") ?? undefined
+  const credential = inferenceCredential(auth)
+  const source = tokenDigest(request.headers.get("cf-connecting-ip") ?? "absent")
+  const priceVersion = tokenDigest(JSON.stringify(prices))
+  return {
+    prices,
+    claim: effect (service, requestId, quote): PaidTicket!(Refused | AdmissionWarming)!HttpClient.HttpClient => {
+      if (credential === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+      const [verdict, key, refresh] = try admissionCommands.claim(cache, credential.digest, source, service, requestId, quote, priceVersion, service === "chat" ? request.headers.get("x-eliza-account-id") ?? "" : "")
+      const now = try Clock.currentTimeMillis
+      if (verdict === "denied") throw refused("AuthenticationRequired", "CredentialUnknown")
+      if (verdict === "account") throw refused("AccessDenied")
+      if (verdict === "funding") throw refused("InsufficientCredits")
+      if (verdict === "rate") throw refused("RateLimited", "NoReason", (Math.floor(now / 60000) + 1) * 60000)
+      if (verdict === "replayed") throw refused(service === "chat" ? "AlreadyDispatched" : "IdempotencyConflict")
+      if (verdict === "repeat" && key !== undefined) return { key, replay: undefined, settle: () => Effect.void }
+      if (verdict === "warm" || verdict === "refill" || verdict === "warm-prices" || refresh === "refresh") warm(service, quote, credential)
+      if (verdict !== "admitted" || key === undefined) throw warming(now)
+      return { key, replay: undefined, settle: (end) => sync(() => {
+        const receipt = Effect.retry(admissionCommands.finish(cache, key, JSON.stringify(end)), { times: 2 })
+        const written = Effect.provide(Effect.flatMap(receipt, () => sync(() => reconcile(key))), FetchHttpClient.layer)
+        keepAlive(runPromise(written.pipe(Effect.catchCause(() => logWarning("cache receipt could not be written before reconciliation")))))
+      }) }
+    }
+  }
+}

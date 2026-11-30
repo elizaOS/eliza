@@ -13,7 +13,7 @@ interface SignedCaller {
   readonly headers: Readonly<Record<string, string>>
 }
 
-export effect function signedCaller(cloud: TestCloud, name: string) {
+export effect function signedCaller(cloud: Pick<TestCloud, "store">, name: string) {
   const now = try Clock.currentTimeMillis
   const token = `eliza_mobile_${tokenDigest(`caller-${name}`)}`
   const organizationId = `org-${name}`

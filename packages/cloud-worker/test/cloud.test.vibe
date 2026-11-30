@@ -46,6 +46,10 @@ import { sha256Hex } from "../src/shared/sealing.vibe"
 import { secrets } from "./support/profile.ts"
 import { leasedCaller, signedCaller } from "./support/caller.vibe"
 import { callCloud, callDeclaring, openCloud } from "./support/http.ts"
+import { serveAdmissionCache } from "./support/admission-cache.ts"
+import { cachedSpeechRoutes } from "../src/worker/cached-speech.vibe"
+import { type Warm } from "../src/worker/paid-request.vibe"
+import { activateAdmission, warmTickets, reconcileTicket } from "../src/worker/ticket-accounting.vibe"
 import { speechFake, spokenTranscript } from "./support/fake-speech.ts"
 import { holdFirstTtsClose } from "./support/held-provider-close.ts"
 import { oneSecondWav, recordingBytes, recordingForm } from "./support/recording.ts"
@@ -1631,6 +1635,62 @@ effect function closedPhase(cloud: TestCloud, sessionId: string) {
 }
 
 describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
+  it.live('Use prepaid realtime speech with the request database disconnected (spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts")', () => scoped(effect {
+    const gateway = try acquireRelease(tryPromise(() => serveAdmissionCache()), (running) => promise(() => running.close()))
+    const cache = { origin: gateway.origin, token: gateway.token, namespace: "{admission:speech-journey}:" }
+    const speech = try sync(() => speechFake())
+    const cloud = try testCloud({ mount: (fakes) => speech.install(fakes) })
+    const caller = try signedCaller(cloud, "cached-talker")
+    try cloud.inside(activateAdmission(cache))
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2_000_000, requestKey: "cached-speech-funds" }))
+    const background: Promise<unknown>[] = []
+    const warm: Warm = (service, quote, credential) => {
+      background.push(runPromise(cloud.inside(warmTickets(cache, credential, service, quote, []))))
+    }
+    const receipts = try Queue.unbounded<string>()
+    const reconcile = (key: string) => { background.push(runPromise(effect {
+      try cloud.inside(reconcileTicket(cache, key))
+      try Queue.offer(receipts, key)
+    })) }
+    const flush = () => Promise.all(background.splice(0))
+    const route = "/api/v1/voice/speech"
+    const refusedDatabase: Store.Shape = { location: { kind: "connected-pg" },
+      transaction: () => Effect.die("the realtime request entered the database") }
+    const routes = cachedSpeechRoutes(cache, warm, reconcile)
+    const paid = { prices: [], claim: () => Effect.die("realtime speech used batch admission") }
+    const url = try serveOnStore({ ...cloud, store: refusedDatabase }, routes, undefined, paid)
+    const post = (path: string, json: object) => promise(() => callCloud(url, route + path, { method: "POST", json, headers: caller.headers }))
+    const first = try post("/consent", {})
+    try promise(flush)
+    const consent = try post("/consent", {})
+    const nonce = try Schema.decodeUnknownEffect(Schema.Struct({ consentNonce: Schema.String }))(consent.body)
+    const minted = try post("/session", nonce)
+    const lease = try Schema.decodeUnknownEffect(Schema.Struct({ token: Schema.String, sessionId: Schema.String }))(minted.body)
+    const again = try post("/session", nonce)
+    const socket = try acquireRelease(promise(() => openRelay(url, lease.sessionId)), (relay) => sync(() => relay.close()))
+    try sync(() => socket.send({ t: "hello", token: lease.token, errorReasons: true, extend: true }))
+    const opened = try promise(() => socket.until((frame) => frame.kind === "text" && frame.frame.t === "ready"))
+    try sync(() => socket.send(new Uint8Array(3200)))
+    const heard = try promise(() => socket.until((frame) => frame.kind === "text" && (frame.frame.event as { type?: string } | undefined)?.type === "end-of-turn"))
+    try sync(() => socket.send({ t: "prepare", id: "greeting" }))
+    try sync(() => socket.send({ t: "tts", id: "greeting", text: "Welcome back.", flush: true }))
+    try sync(() => socket.send({ t: "finish", id: "greeting" }))
+    const rendered = try promise(() => socket.until((frame) => frame.kind === "text" && frame.frame.t === "complete"))
+    const revoked = try post("/session/" + lease.sessionId + "/revoke", {})
+    const ended = try promise(() => socket.until((frame) => frame.kind === "close"))
+    const settled = [try Queue.take(receipts), try Queue.take(receipts)]
+    try promise(flush)
+    const usage = try sql(cloud, "SELECT used_ms FROM speech_usage_days WHERE user_id=$1", [caller.userId])
+    const charged = try sql(cloud, "SELECT service FROM cached_service_tickets WHERE organization_id=$1 AND reconciled_at IS NOT NULL ORDER BY service", [caller.organizationId])
+    try check(() => assert.deepStrictEqual({
+      warm: [first.status, first.headers["x-eliza-admission"]], admitted: [consent.status, minted.status],
+      retry: again.status, ready: opened.some((frame) => frame.kind === "text" && frame.frame.t === "ready"),
+      heard: heard.some((frame) => frame.kind === "text" && (frame.frame.event as { transcript?: string } | undefined)?.transcript === spokenTranscript),
+      receipts: new Set(settled).size, usage: usage.map((row) => Number(row.used_ms)), services: charged.map((row) => row.service),
+      audio: rendered.some((frame) => frame.kind === "binary"), revoked: revoked.status,
+      closed: ended.some((frame) => frame.kind === "close")
+    }, { warm: [503,"warming"], admitted: [200,200], retry: 403, ready: true, heard: true, receipts: 2, usage: [60000], services: ["stt","tts"], audio: true, revoked: 200, closed: true }))
+  }), 240_000)
   it.effect('A listening socket that closes before connected ends the relay as unavailable (spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => scoped(effect {
     const { speech, cloud } = try relayCloud({ sendSttConnected: false })
     const caller = try signedCaller(cloud, "startup-close")

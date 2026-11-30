@@ -46,7 +46,11 @@ export effect function readPriceRows(tx: Tx): PriceRow[]!StoreFailure {
 }
 
 export effect function chooseFor(tx: Tx, settings: InferenceSettings, id: string, hasImage: boolean): ChosenModel!(Refused | StoreFailure) {
-  const choice = chooseModel(profiledModels(settings), try readPriceRows(tx), id, hasImage)
+  return try choosePriced(settings, try readPriceRows(tx), id, hasImage)
+}
+
+export effect function choosePriced(settings: InferenceSettings, prices: PriceRow[], id: string, hasImage: boolean): ChosenModel!Refused {
+  const choice = chooseModel(profiledModels(settings), prices, id, hasImage)
   if (choice.tag === "Unavailable") throw refused("ModelUnavailable")
   const provider = settings.providers.find((each) => each.id === choice.model.provider)
   if (provider === undefined) throw refused("ModelUnavailable")

@@ -222,7 +222,7 @@ function settleEvent(settlement: Settlement, creditFree: number): Event {
   }
 }
 
-effect function settleIn(tx: Tx, key: string, settlement: Settlement, now: number): Hold!MeteringFailure {
+export effect function settleIn(tx: Tx, key: string, settlement: Settlement, now: number): Hold!MeteringFailure {
   const row = try holdRow(tx, key)
   const before = (try loadRow(tx, holdRows, key)).state
   if (before.phase === "Settled" || before.phase === "Released") return before
@@ -275,7 +275,7 @@ export effect function sweepHolds(): number!!Store {
   const now = try Clock.currentTimeMillis
   let swept = 0
   const stale = store.transaction((tx) => tx.query(
-    "SELECT key, phase FROM holds WHERE (phase = 'reserved' AND created_at <= $1) OR (phase = 'dispatched' AND dispatched_at <= $2) ORDER BY created_at LIMIT $3",
+    "SELECT key, phase FROM holds WHERE ((phase = 'reserved' AND created_at <= $1) OR (phase = 'dispatched' AND dispatched_at <= $2)) AND NOT EXISTS (SELECT 1 FROM cached_service_tickets c WHERE c.hold_key = holds.key AND c.reconciled_at IS NULL) ORDER BY created_at LIMIT $3",
     [now - reservedTimeout, now - dispatchedTimeout, sweepBatch]
   )) catch () => []
   for (const row of stale) {

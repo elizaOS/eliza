@@ -45,6 +45,24 @@ export type Signed = Exclude<Caller, { readonly kind: "anonymous" }>
 const deviceKeyPattern = /^eliza_mobile_[0-9a-f]{64}$/
 const sessionTokenPattern = /^eliza_session_[A-Za-z0-9_-]{43}$/
 
+export type InferenceCredential = { readonly kind: "device" | "session"; readonly digest: string }
+
+export function inferenceCredential(authorization: string | undefined): InferenceCredential | undefined {
+  const token = bearerToken(authorization)
+  if (token === undefined) return undefined
+  if (deviceKeyPattern.test(token)) return { kind: "device", digest: tokenDigest(token) }
+  if (sessionTokenPattern.test(token)) return { kind: "session", digest: tokenDigest(token) }
+  return undefined
+}
+
+export effect function authenticateDigest(credential: InferenceCredential): Signed!(Refused | StoreFailure)!Store {
+  const caller = credential.kind === "device"
+    ? try deviceKeyCaller(credential.digest, "ServiceAccess", false)
+    : try sessionCaller(credential.digest, "ServiceAccess", try Clock.currentTimeMillis)
+  if (caller.kind === "anonymous") throw refused("AuthenticationRequired", "CredentialUnknown")
+  return caller
+}
+
 const deviceKeyPerMinute = 120
 
 export { bearerToken }
@@ -57,8 +75,7 @@ function status(row: Row | undefined): RequestAccountStatus {
   return row?.status === "active" ? "RequestAccountActive" : "RequestAccountInactive"
 }
 
-effect function deviceKeyCaller(token: string, routeClass: RouteClass, countRequest: boolean): Caller!(Refused | StoreFailure)!Store {
-  const digest = tokenDigest(token)
+effect function deviceKeyCaller(digest: string, routeClass: RouteClass, countRequest: boolean): Caller!(Refused | StoreFailure)!Store {
   if (countRequest) try admit({ subject: digest, scope: "device-key", limit: deviceKeyPerMinute, widthMs: minute })
   const store = try Store
   const row = (try store.transaction((tx) => tx.query(
@@ -82,11 +99,11 @@ effect function deviceKeyCaller(token: string, routeClass: RouteClass, countRequ
   }
 }
 
-effect function sessionCaller(token: string, routeClass: RouteClass, now: number): Caller!(Refused | StoreFailure)!Store {
+effect function sessionCaller(digest: string, routeClass: RouteClass, now: number): Caller!(Refused | StoreFailure)!Store {
   const store = try Store
   const row = (try store.transaction((tx) => tx.query(
     "SELECT s.key, s.user_id, s.live, (s.state->>'epoch')::bigint AS epoch, s.access_expires_at, s.refresh_expires_at, s.auth_at, s.step_up_at, s.mfa_at, a.organization_id, a.status, a.sessions_revoked_before FROM sessions s JOIN accounts a ON a.key = s.user_id WHERE s.access_digest = $1",
-    [tokenDigest(token)]
+    [digest]
   )))[0]
   try verdict(admitRequest({
     kind: "RequestSession",
@@ -157,8 +174,8 @@ effect function readCaller(authorization: string | undefined, routeClass: RouteC
   const now = try Clock.currentTimeMillis
   const token = bearerToken(authorization)
   if (token === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
-  if (deviceKeyPattern.test(token)) return try deviceKeyCaller(token, routeClass, countRequest)
-  if (sessionTokenPattern.test(token)) return try sessionCaller(token, routeClass, now)
+  if (deviceKeyPattern.test(token)) return try deviceKeyCaller(tokenDigest(token), routeClass, countRequest)
+  if (sessionTokenPattern.test(token)) return try sessionCaller(tokenDigest(token), routeClass, now)
   if (leaseAccessPattern.test(token)) return try leaseCaller(token, routeClass, countRequest)
   throw refused("AuthenticationRequired", "CredentialUnknown")
 }

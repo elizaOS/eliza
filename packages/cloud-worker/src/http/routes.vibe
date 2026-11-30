@@ -6,6 +6,8 @@ import type { Store } from "../store/connection.vibe"
 import { refused, type Refused } from "./refusal.vibe"
 import type { Caller, RouteAuth } from "./request-auth.vibe"
 
+import type { PaidCache } from "../services/paid-call.vibe"
+
 export type { RouteArea }
 
 export type Method = "GET" | "POST" | "PATCH" | "DELETE"
@@ -16,6 +18,7 @@ export interface RouteContext {
   readonly request: HttpServerRequest.HttpServerRequest
   readonly params: Readonly<Record<string, string>>
   readonly query: URLSearchParams
+  readonly paid?: PaidCache
   readonly caller: Caller
   readonly requestId: string
   readonly now: number

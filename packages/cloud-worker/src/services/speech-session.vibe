@@ -105,7 +105,7 @@ function holdKey(userId: string, sessionId: string, direction: SpeechDirection, 
   return { service: "MeteredSpeech", caller: userId, requestId: sessionId, part: { tag: "SpeechWindow", direction, window } }
 }
 
-function quoteOf(direction: SpeechDirection, rates: Rates): number {
+export function quoteOf(direction: SpeechDirection, rates: Rates): number {
   return direction === "Transcribe"
     ? Math.max(1, Math.ceil(windowLength / 1000) * rates.microsPerSecond)
     : Math.max(1, windowTtsChars * rates.microsPerCharacter)
@@ -115,7 +115,7 @@ function holdOf(holds: WindowHolds, direction: SpeechDirection): string {
   return direction === "Transcribe" ? holds.transcribe : holds.synthesize
 }
 
-function settlementFor(direction: SpeechDirection, dispatched: boolean, usage: WindowUsage, rates: Rates): Settlement {
+export function settlementFor(direction: SpeechDirection, dispatched: boolean, usage: WindowUsage, rates: Rates): Settlement {
   if (!dispatched) return { kind: "release" }
   if (direction === "Transcribe") {
     return usage.sttFinal ? { kind: "known", actual: Math.ceil(usage.pcmBytes * rates.microsPerSecond / pcmBytesPerSecond) } : { kind: "unknown" }
@@ -137,13 +137,13 @@ effect function signer(context: RouteContext): Signed!Refused {
   return caller
 }
 
-effect function speechRates(): Rates!Refused!Deployment {
+export effect function speechRates(): Rates!Refused!Deployment {
   const speech = (try Deployment).settings.speech
   if (speech === undefined) throw refused("CapabilityUnavailable")
   return { microsPerSecond: speech.stt.microsPerSecond, microsPerCharacter: speech.tts.microsPerCharacter }
 }
 
-effect function socketUrl(sessionId: string): string!!Deployment {
+export effect function socketUrl(sessionId: string): string!!Deployment {
   const url = new URL(`${speechPath}/ws`, (try Deployment).settings.api)
   url.protocol = url.protocol === "http:" ? "ws:" : "wss:"
   url.searchParams.set("sessionId", sessionId)
@@ -392,7 +392,7 @@ export const speechReaper: Sweep = { name: "speech reaper", everyMs: reaperEvery
 schema MintRequest { consentNonce: string }
 
 type BootstrapRoute = "speech-consent" | "speech-session"
-type BootstrapPhase = "speech_identity_rate" | "speech_consent_write" | "speech_consent_consume"
+type BootstrapPhase = "speech_identity_rate" | "speech_consent_write" | "speech_consent_consume" | "speech_cache_consent" | "speech_cache_mint"
 interface PhaseSpan { readonly phase: BootstrapPhase; readonly ms: number; readonly outcome: "returned" | "threw" }
 interface Bootstrap { readonly context: RouteContext; readonly route: BootstrapRoute; readonly spans: Array<PhaseSpan> }
 
@@ -422,6 +422,12 @@ effect function timedPhase<A, E, R>(bootstrap: Bootstrap, phase: BootstrapPhase,
 effect function phaseTimings(bootstrap: Bootstrap): Readonly<Record<string, string>>!!Deployment {
   if ((try Deployment).environment !== "staging") return {}
   return { "server-timing": bootstrap.spans.map((span) => `${span.phase};dur=${span.ms}`).join(", ") }
+}
+
+export effect function timedCachedBootstrap<A, E, R>(context: RouteContext, route: BootstrapRoute, work: A!E!R) {
+  const bootstrap: Bootstrap = { context, route, spans: [] }
+  const reply = try timedPhase(bootstrap, route === "speech-consent" ? "speech_cache_consent" : "speech_cache_mint", work)
+  return { reply, headers: try phaseTimings(bootstrap) }
 }
 
 effect function consent(context: RouteContext) {
