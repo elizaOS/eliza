@@ -230,13 +230,16 @@ it.live('With no bridge and no HTTP base a request fails as NoRoute, and an unro
 })
 
 it.live('A page with no bridge reaches a real agent over loopback HTTP and reads its refusal (spec/agent/client/runtimeClient.md, "Story: Understand why the runtime refused"; spec/agent/client/runtimeClient.md, "Story: Call the runtime for my current account")', effect () => {
-  const booted = try startInProcess({ http: true })
-  const port = booted.transport.kind === "http" ? booted.transport.port : 0
-  const observed = try host("loopback client", () => overLoopback(port))
-  try Effect.try(() => assert.deepStrictEqual(observed, {
-    health: { ready: true, runtime: "ok", agentState: "running", epoch: booted.frame.epoch },
-    refused: { status: 401, message: "unauthorized", code: undefined },
+  const epochs = [1, 2]
+  const agents = try Effect.forEach(epochs, (epoch) => startInProcess({ http: true, frame: { epoch } }), { concurrency: "unbounded" })
+  const observed = try Effect.forEach(agents, (booted) => host("loopback client", () => {
+    if (booted.transport.kind !== "http") throw new Error("The agent did not bind a loopback HTTP listener")
+    return overLoopback(booted.transport.port)
   }))
+  try Effect.try(() => assert.deepStrictEqual(observed, epochs.map((epoch) => ({
+    health: { ready: true, runtime: "ok", agentState: "running", epoch },
+    refused: { status: 401, message: "unauthorized", code: undefined },
+  }))))
 }, 180_000)
 
 it.live('A stream waits for the shared startup, is sent once over the bridge, and a refresh or Stop ends its body (spec/agent/client/runtimeClient.md, "A stream is sent at most once and only in its generation"; spec/agent/client/runtimeClient.md, "Story: Understand why the runtime refused")', effect () => {
