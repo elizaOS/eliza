@@ -119,16 +119,15 @@ function validSubmission(operationRef: string): boolean {
   return /^0x[a-fA-F0-9]{64}$/.test(operationRef) || /^[1-9A-HJ-NP-Za-km-z]{63,100}$/.test(operationRef)
 }
 
-function operationOf(rows: JournalRows, accounts: readonly WalletKeyAddress[], authenticates: Keystore["authenticatesOperation"]): HeldOperation[] {
+function operationOf(rows: JournalRows, accounts: readonly WalletKeyAddress[], canReadOperation: Keystore["canReadOperation"]): HeldOperation[] {
   const reservation = Option.getOrUndefined(decodeReservation(rows.reservation))
   const reserved = parseState(reservation === undefined ? rows.reservation : reservation.run)
   const terms = Option.getOrUndefined(Schema.decodeUnknownOption(OperationTerms)(rows.terms))
   if (reserved === undefined || terms === undefined || terms.intentId !== reserved.intent.intentId) return []
   const { account, family, chainId, commitment, intentId } = reserved.intent
-  const owned = reservation === undefined
-    ? accounts.some((held) => held.family === familyNames[family] && held.address === account)
-    : authenticates(reserved.intent, reservation.ownershipSeal)
-  if (!owned) return []
+  if (!canReadOperation(reserved.intent, reservation === undefined
+    ? { kind: "legacy", accountHeld: accounts.some((held) => held.family === familyNames[family] && held.address === account) }
+    : { kind: "sealed", seal: reservation.ownershipSeal })) return []
   const submitted = parseState(rows.submission)
   const sent = submitted !== undefined && submitted.intent.intentId === intentId &&
     submitted.intent.family === family && submitted.intent.chainId === chainId && submitted.intent.account === account &&
@@ -710,7 +709,7 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
     const imported = reach(() => keystore.imported()) catch (): WalletKeyAddress[] => []
     const held = families.map((family): WalletKeyAddress => ({ family: familyNames[family], address: accountOf(state, family) })).concat(imported)
     const rows = try reach(() => listJournal(journal))
-    return rows.flatMap((row) => operationOf(row, held, keystore.authenticatesOperation)).sort((a, b) => b.reservedAt - a.reservedAt)
+    return rows.flatMap((row) => operationOf(row, held, keystore.canReadOperation)).sort((a, b) => b.reservedAt - a.reservedAt)
   }
 
   effect function activity() {

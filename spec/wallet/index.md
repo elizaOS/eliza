@@ -97,7 +97,8 @@ receipt settlement requires the exact original operation on the expected
 chain and canonical finality. The wallet authenticates each new reservation
 for the current agent and owner, including its exact sender, chain and
 commitment. The owner can still read and reconcile that operation if its
-signing key becomes unreadable. On EVM, the receipt block must be canonical
+signing key becomes unreadable. An older reservation is visible only for a
+held account. On EVM, the receipt block must be canonical
 and at or below the chain's finalized block. An EVM broadcast is submitted
 only when the RPC answers with the signed transaction's own hash, written
 as the JSON-RPC schema writes a 32-byte hash: `0x` and 64 lowercase hex
@@ -107,6 +108,27 @@ leaves the operation unresolved under the signed transaction's hash; it is
 never reported failed and never signed or sent again.
 
 ```quint
+type WalletReservationScope = { agentId: str, ownerId: str, account: str, family: WalletFamily, chainId: str, intentId: str, commitment: str }
+type WalletReservationOrigin = LegacyWalletReservation | VerifiedWalletReservation({ scope: WalletReservationScope }) | UnverifiedWalletReservation
+pure def walletReservationScope(agentId: str, ownerId: str, intent: WalletIntent): WalletReservationScope =
+  { agentId: agentId, ownerId: ownerId, account: intent.account, family: intent.family,
+    chainId: intent.chainId, intentId: intent.intentId, commitment: intent.commitment }
+pure def walletReservationReadable(expectedReservation: WalletReservationScope, origin: WalletReservationOrigin, legacyAccountHeld: bool): bool = match origin {
+  | LegacyWalletReservation => legacyAccountHeld
+  | VerifiedWalletReservation(recorded) => expectedReservation == recorded.scope
+  | UnverifiedWalletReservation => false
+}
+pure def lawVerifiedWalletHistoryUsesOnlyItsExactScope(expectedReservation: WalletReservationScope, recordedReservation: WalletReservationScope, legacyAccountHeld: bool): bool =
+  walletReservationReadable(expectedReservation, VerifiedWalletReservation({ scope: recordedReservation }), legacyAccountHeld) == (expectedReservation == recordedReservation)
+pure def lawUnverifiedWalletHistoryCannotUseLegacyFallback(expectedReservation: WalletReservationScope, legacyAccountHeld: bool): bool =
+  not(walletReservationReadable(expectedReservation, UnverifiedWalletReservation, legacyAccountHeld))
+pure def lawLegacyWalletHistoryRequiresAHeldAccount(expectedReservation: WalletReservationScope, legacyAccountHeld: bool): bool =
+  walletReservationReadable(expectedReservation, LegacyWalletReservation, legacyAccountHeld) == legacyAccountHeld
+pure val reservationExample = { agentId: "agent", ownerId: "owner", account: "acct", family: EvmWallet, chainId: "chain", intentId: "op", commitment: "quote" }
+pure val expectedReservationValues = Set(reservationExample)
+pure val recordedReservationValues = Set(reservationExample, { ...reservationExample, agentId: "other" }, { ...reservationExample, ownerId: "other" },
+  { ...reservationExample, account: "other" }, { ...reservationExample, family: SolanaWallet }, { ...reservationExample, chainId: "other" },
+  { ...reservationExample, intentId: "other" }, { ...reservationExample, commitment: "other" })
 pure def canMarkWalletUncertain(s: WalletRun, operationRef: str): bool =
   s.phase == WalletInFlight and s.operationRef == operationRef
 pure def markWalletUncertain(s: WalletRun, operationRef: str): WalletRun = { ...s, phase: WalletUncertain }
