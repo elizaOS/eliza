@@ -336,3 +336,25 @@ pure def lawServingACachedDecisionRequiresABoundedObservation(found: bool, check
   (cacheCourse(found, checkedAt, now) != WaitForRefresh) iff
     (found and checkedAt <= now and now - checkedAt < cacheMaxAgeMs)
 ```
+
+### A read-only deployment returns inference before accounting and revalidates verified accounts after idle time
+
+The Alpha and Grace inference Workers check a credential, its current permissions,
+observed rate counters and known replay state in a single read-only cache request.
+An eligible call dispatches without reserving funds. Concurrent requests can both
+dispatch, and a Worker that terminates before saving the outcome can lose its charge.
+The caller can consume every provider byte while all cache writes and SQL are pending.
+A missing decision asks for a retry while credentials and funding are verified.
+A verified account can return after idle time until its credential, plan or allowance
+expires. A refresh shortens only the observed record to a minute, and a successful
+fenced check replaces it. A cache that cannot accept writes still enforces hard expiry.
+
+```quint
+pure def readOnlyCacheCourse(found: bool, checkedAt: Millis, validUntil: Millis, now: Millis): CacheCourse =
+  if (not(found) or checkedAt > now or now >= validUntil) WaitForRefresh
+  else if (now - checkedAt >= cacheRefreshAgeMs) UseAndRefresh
+  else UseCurrent
+pure def lawReadOnlyDecisionExpiresAtItsVerifiedDeadline(found: bool, checkedAt: Millis, validUntil: Millis, now: Millis): bool =
+  (readOnlyCacheCourse(found, checkedAt, validUntil, now) != WaitForRefresh) iff
+    (found and checkedAt <= now and now < validUntil)
+```

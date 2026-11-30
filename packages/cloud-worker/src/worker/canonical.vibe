@@ -14,7 +14,7 @@ import { ProviderSockets, realtimeOpenBudget } from "../providers/speech.vibe"
 import { guardProviderWebSocket } from "../providers/socket.ts"
 import { type Deployment, capabilityEnabled, deploymentLayer, parseEnvironment, parseProfile, requireSecrets, specProfile, type CloudEnvironment, type CloudProfile } from "@elizaos/cloud"
 import { inferenceAdmissionDraining, inferenceCache, type InferenceCacheBindings, type InferenceCache } from "../services/inference-cache.vibe"
-import { inferenceCredential, readInferenceGrant, loadInferenceGrant, loadInferenceGrantFor, type InferenceDecision } from "../services/inference-admission.vibe"
+import { inferenceCredential, readInferenceGrant, readOnlyInferenceGrant, loadInferenceGrant, loadInferenceGrantFor, type InferenceDecision } from "../services/inference-admission.vibe"
 import type { InferenceRuntime } from "../services/inference-runtime.vibe"
 import { flushSpeechDailyUse, migrateSpeechTickets, refreshSpeechDay } from "../services/speech-session.vibe"
 import { flushInferenceFunding, flushInferenceUsage, primeInferenceReplay, refreshInferenceFunding } from "../services/inference-metering.vibe"
@@ -136,7 +136,7 @@ effect function connected(env: ProfileBindings) {
 
 const caches = new WeakMap<object, InferenceCache>()
 
-function cacheFor(env: ProfileBindings) {
+export function inferenceCacheFor(env: ProfileBindings) {
   const known = caches.get(env)
   if (known !== undefined) return known
   const deployment = JSON.stringify([env.CLOUD_ENVIRONMENT, env.PUBLIC_API_ORIGIN, env.CLOUD_IDENTITY_DIGEST])
@@ -158,7 +158,7 @@ effect function runDatabaseWork<A, E>(env: ProfileBindings, ready: Prepared, wor
   provide platformLayer(env, ready, store) {
     try start(env, ready)
     if (!migratedSpeech.has(env)) {
-      const cache = cacheFor(env)
+      const cache = inferenceCacheFor(env)
       if (cache !== undefined) {
         const draining = try inferenceAdmissionDraining(cache)
         if (!draining) try migrateSpeechTickets(cache)
@@ -169,9 +169,9 @@ effect function runDatabaseWork<A, E>(env: ProfileBindings, ready: Prepared, wor
   }
 }
 
-export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Promise<void>) => void): InferenceRuntime!WorkerUnready {
+export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Promise<void>) => void, afterReply?: Promise<void>): InferenceRuntime!WorkerUnready {
   const ready = try preparedFor(env)
-  const cache = cacheFor(env)
+  const cache = inferenceCacheFor(env)
   if (cache === undefined || !bindingsAgree(env, ready)) throw new WorkerUnready({ problem: "inference cache or deployment bindings unavailable" })
   const run = <A, E>(work: A!E!(Store | Deployment)) => runPromise(scoped(runDatabaseWork(env, ready, work)))
   const refresh = <E>(load: InferenceDecision!E!(Store | Deployment)) => runPromise(timeout(scoped(runDatabaseWork(env, ready, effect {
@@ -180,6 +180,7 @@ export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Pr
     if (try inferenceAdmissionDraining(cache)) throw refused("ServiceUnavailable")
     const organizationId = decision.grant.caller.organizationId
     try primeInferenceReplay(cache, organizationId)
+    if (afterReply !== undefined) return decision
     const leaseId = refreshInferenceFunding(cache, organizationId) catch effect (failure) => {
       try annotateLogs(logWarning("inference funding awaits its ledger"), { organizationId, failure: failure._tag })
       return undefined
@@ -193,6 +194,15 @@ export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Pr
       ...(dayOwner === undefined ? {} : { speechDayOwnerId: dayOwner })
     } } satisfies InferenceDecision
   })), "12 seconds"))
+  if (afterReply !== undefined) {
+    const defer = (start: () => Promise<void>) => keepAlive(afterReply.then(start))
+    return {
+      cache, readOnly: { defer },
+      background: (work) => defer(() => run(work)),
+      admit: (authorization, rate) => readOnlyInferenceGrant({ authorization, cache, rate, now: Date.now(), waitUntil: defer, refresh: () => refresh(loadInferenceGrant(authorization, true)) }),
+      lookup: (credential, forceRefresh, rate) => readOnlyInferenceGrant({ credential, forceRefresh, rate, cache, now: Date.now(), waitUntil: defer, refresh: () => refresh(loadInferenceGrantFor(credential, true)) })
+    }
+  }
   return {
     cache,
     background: (work) => keepAlive(run(work)),
@@ -201,11 +211,11 @@ export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Pr
   }
 }
 
-export function warmCredential(env: ProfileBindings, token: string | undefined, lifetime?: WorkerLifetime) {
+export function warmCredential(env: ProfileBindings, token: string | undefined, lifetime?: WorkerLifetime, readOnly = false) {
   const credential = inferenceCredential(token === undefined ? undefined : "Bearer " + token)
   if (!credential) return
   const keepAlive = keepWorking(lifetime)
-  keepAlive(runPromise(computeRuntime(env, keepAlive)).then((runtime) => runtime.lookup(credential, true)))
+  keepAlive(runPromise(computeRuntime(env, keepAlive, readOnly ? Promise.resolve() : undefined)).then((runtime) => runtime.lookup(credential, true)))
 }
 
 export function keepWorking(lifetime?: WorkerLifetime) {
@@ -222,7 +232,7 @@ function clientAddress(request: HttpServerRequest.HttpServerRequest): Option.Opt
 
 type TableMode = "compute" | "cachedDeployment" | "database" | "methodNotAllowed"
 
-effect function served(source: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: TableMode = "database"): HttpServerResponse.HttpServerResponse!!(HttpServerRequest.HttpServerRequest | Scope.Scope) {
+effect function served(source: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: TableMode = "database", afterReply?: Promise<void>): HttpServerResponse.HttpServerResponse!!(HttpServerRequest.HttpServerRequest | Scope.Scope) {
   if (lifetime !== undefined) {
     const scope = try Scope.Scope
     const completed = try Deferred.make<void>()
@@ -235,7 +245,10 @@ effect function served(source: Request, env: ProfileBindings & LegacyBindings, p
     const request = try HttpServerRequest.HttpServerRequest
     const seen = request.modify({ remoteAddress: clientAddress(request) })
     if (mode === "compute" || mode === "methodNotAllowed") {
-      const runtime = mode === "compute" ? try computeRuntime(env, keepWorking(lifetime)) : undefined
+      const finished = afterReply === undefined ? undefined : Promise.withResolvers<void>()
+      if (finished) try Scope.addFinalizer(try Scope.Scope, sync(finished.resolve))
+      const complete = afterReply && finished ? Promise.all([afterReply, finished.promise]).then(() => {}) : undefined
+      const runtime = mode === "compute" ? try computeRuntime(env, keepWorking(lifetime), complete) : undefined
       provide platformLayer(env, ready, noRequestDatabase) {
         return try provideService(respond(mode === "compute" ? computeRoutes : relayRoutes, { compute: runtime }), HttpServerRequest.HttpServerRequest, seen)
       }
@@ -244,8 +257,8 @@ effect function served(source: Request, env: ProfileBindings & LegacyBindings, p
     provide platformLayer(env, ready, store) {
       try start(env, ready)
       return try Effect.interruptible(provideService(respond(workerRoutes, { fallback: returnPageRoute,
-        rateCache: mode === "cachedDeployment" ? cacheFor(env) : undefined,
-        credentialIssued: mode === "cachedDeployment" ? (token) => warmCredential(env, token, lifetime) : undefined,
+        rateCache: mode === "cachedDeployment" ? inferenceCacheFor(env) : undefined,
+        credentialIssued: mode === "cachedDeployment" ? (token) => warmCredential(env, token, lifetime, afterReply !== undefined) : undefined,
         compatibility: (route) => tryPromise({
         try: () => legacyGmailResponse(source, route.path, env, db, providerFetch),
         catch: () => refused("ServiceUnavailable", "NoReason", now + 5000),
@@ -286,10 +299,10 @@ effect function relayed(request: Request, env: ProfileBindings, answer: Deferred
   }
 }
 
-export async function relayFromTable(request: Request, env: ProfileBindings, keepAlive: (work: Promise<unknown>) => void, cached = false): Promise<Response> {
+export async function relayFromTable(request: Request, env: ProfileBindings, keepAlive: (work: Promise<unknown>) => void, cached = false, afterReply?: Promise<void>): Promise<Response> {
   const answer = await runPromise(Deferred.make<Response>())
   const serving = effect {
-    const runtime = cached ? (computeRuntime(env, keepAlive) catch () => undefined) : undefined
+    const runtime = cached ? (computeRuntime(env, keepAlive, afterReply) catch () => undefined) : undefined
     if (cached && runtime === undefined) { try Deferred.succeed(answer, unreadyAnswer(try Clock.currentTimeMillis)); return }
     try relayed(request, env, answer, runtime)
   }
@@ -321,8 +334,8 @@ export function workerManagedGoogle(env: ProfileBindings): boolean {
   return ready !== undefined && capabilityEnabled(ready.profile.environments[ready.environment], "managedGoogle")
 }
 
-export function serveFromTable(request: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: TableMode = "database"): Promise<Response> {
-  return HttpEffect.toWebHandler(served(request, env, providerFetch, lifetime, mode))(request)
+export function serveFromTable(request: Request, env: ProfileBindings & LegacyBindings, providerFetch: typeof fetch, lifetime?: WorkerLifetime, mode: TableMode = "database", afterReply?: Promise<void>): Promise<Response> {
+  return HttpEffect.toWebHandler(served(request, env, providerFetch, lifetime, mode, afterReply))(request)
 }
 
 export function sweepTable(env: ProfileBindings, scheduledAt: number, cached = false): Promise<void> {
@@ -334,7 +347,7 @@ export function sweepTable(env: ProfileBindings, scheduledAt: number, cached = f
     provide platformLayer(env, ready, store) {
       try start(env, ready)
       if (cached) {
-        const cache = cacheFor(env)
+        const cache = inferenceCacheFor(env)
         if (cache !== undefined) {
           const draining = inferenceAdmissionDraining(cache) catch () => true
           migrateSpeechTickets(cache) catch effect () => { try logWarning("live speech tickets await migration") }

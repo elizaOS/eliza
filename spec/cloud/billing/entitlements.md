@@ -45,6 +45,12 @@ import accounts as Acc from "../identity/accounts"
 import deployment as D from "../deployment"
 type PlanSource = FromSubscription | FromGrant | FromFree
 type PlanEnd = NoPlanEnd | PlanEndsAt({ endsAtMs: Millis })
+pure def inferenceFundingEnd(credentialEnd: Millis, ends: PlanEnd, period: A::Period, now: Millis): Millis = {
+  val term = match ends { | NoPlanEnd => credentialEnd | PlanEndsAt(x) => if (x.endsAtMs > now) x.endsAtMs else now + millisPerMinute }
+  val policyEnd = if (term < credentialEnd) term else credentialEnd
+  val change = if (period.startsAt > now) period.startsAt else period.endsAt
+  if (period.phase == A::PeriodOpen and now < change and change < policyEnd) change else policyEnd
+}
 type HeldGrant = { grant: G::Grant, planKey: PlanKey, sponsoredInference: bool }
 type Policy = { planKey: PlanKey, source: PlanSource, ends: PlanEnd, subscription: Sub::SubscriptionStatus, sponsoredInference: bool }
 pure def subscriptionEnd(s: Sub::Subscription): PlanEnd =

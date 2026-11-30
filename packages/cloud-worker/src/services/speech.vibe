@@ -1,6 +1,6 @@
 // spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/speech.md, "Story: Speak a reply as audio"; spec/cloud/services/speech.md, "Story: Transcribe a recording"; spec/cloud/services/speech.md, "Each batch request holds once under its organization and its request id, and spends one request of the plan's standard limit"
 import { Sink } from "effect"
-import { addFrame, providerRetryMs, replyOf, settlementOf, speechHoldKey, sttCheck, sttCost, sttMeasured, ttsCheck, ttsHeaders, ttsQuote, type Pick, type ProviderReply, type SpeechProfile, type SpeechSettlement, type TimedStream, type TtsRequest } from "../../gen/cloud__services__speech.effect.vibe"
+import { addFrame, providerRetryMs, replyOf, settlementOf, speechHoldKey, sttCheck, sttCost, sttMeasured, ttsCheck, ttsHeaders, ttsQuote, type Pick as SpeechPick, type ProviderReply, type SpeechProfile, type SpeechSettlement, type TimedStream, type TtsRequest } from "../../gen/cloud__services__speech.effect.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
 import { signed } from "../http/request-auth.vibe"
 import { jsonBody, type CloudContext, type Route, type RouteContext } from "../http/routes.vibe"
@@ -40,7 +40,7 @@ function profileOf(settings: SpeechSettings): SpeechProfile {
   }
 }
 
-function pickOf(id: string | undefined): Pick {
+function pickOf(id: string | undefined): SpeechPick {
   return id === undefined ? { tag: "ProfileDefault" } : { tag: "Named", id }
 }
 
@@ -155,7 +155,7 @@ effect function heldTranscription<R>(context: RouteContext, quote: number, call:
   return answer
 }
 
-effect function synthesisRequestId(context: RouteContext, synthesis: Synthesis, timed: boolean): string!Refused {
+effect function synthesisRequestId(context: Pick<RouteContext, "request">, synthesis: Synthesis, timed: boolean): string!Refused {
   const given = context.request.headers["idempotency-key"]
   if (given === undefined) return newId()
   const key = Option.getOrUndefined(decodeKey(given))
@@ -177,7 +177,16 @@ function timedLines(source: Stream.Stream<Uint8Array, SpeechFailure>) {
   })
 }
 
-effect function speak(context: RouteContext): HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!(CloudContext | Scope.Scope) {
+export interface PreparedSynthesis {
+  readonly settings: SpeechSettings
+  readonly synthesis: Synthesis
+  readonly requestId: string
+  readonly quote: number
+  readonly timed: boolean
+  readonly headers: Readonly<Record<string, string>>
+}
+
+export effect function prepareSynthesis(context: Pick<RouteContext, "request">): PreparedSynthesis!Refused!Deployment {
   const settings = try speechSettings()
   const body = try jsonBody(context, SynthesisBody)
   const profile = profileOf(settings)
@@ -202,6 +211,11 @@ effect function speak(context: RouteContext): HttpServerResponse.HttpServerRespo
     ...(served.paceHeader.tag === "PaceHundredths" ? { "x-eliza-tts-speed": String(served.paceHeader.hundredths / 100) } : {}),
     ...(served.timingHeader ? { "x-eliza-tts-timing": "character-v1" } : {})
   }
+  return { settings, synthesis, requestId, quote, timed: served.timingHeader, headers }
+}
+
+effect function speak(context: RouteContext): HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!(CloudContext | Scope.Scope) {
+  const { settings, synthesis, requestId, quote, timed, headers } = context.synthesis ?? (try prepareSynthesis(context))
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired")
   const ticket = try dispatchInference(context, caller, speechHoldKey(caller.organizationId, requestId), quote, "synthesis")
@@ -213,7 +227,6 @@ effect function speak(context: RouteContext): HttpServerResponse.HttpServerRespo
   }
   const abandoned = Effect.ignore(finish({ kind: "unknown" }))
   try Scope.addFinalizer(try Scope.Scope, abandoned)
-  const timed = served.timingHeader
   const open = effect {
     const upstream = try synthesize(settings, synthesis, timed)
     const body = timed ? timedLines(upstream) : Stream.filter(upstream, (bytes) => bytes.byteLength > 0)
