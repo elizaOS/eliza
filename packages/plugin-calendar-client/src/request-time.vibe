@@ -136,6 +136,10 @@ function weekdayDate(text: string, today: LocalDate): LocalDate | undefined {
   return addDaysToLocalDate(today, delta + (spanDays(spanBeforeDay.exec(before)) ?? 0))
 }
 
+const meridiem = String.raw`(a\.?m\.?|p\.?m\.?)`
+const numericDatePattern = /\b(\d{1,2})([/-])(\d{1,2})(?:[/-](\d{2,4}))?\b/g
+const leadingMeridiem = compiled(String.raw`^\s*${meridiem}(?![a-z])`, "i")
+
 export function parseExplicitLocalDate(value: string, timeZone: string, now: Date): LocalDate | undefined {
   const text = normalized(value)
   const today = getZonedDateParts(now, timeZone)
@@ -153,12 +157,13 @@ export function parseExplicitLocalDate(value: string, timeZone: string, now: Dat
     const date = { year, month: month + 1, day: Number(named[2]) }
     return realDay(date.year, date.month, date.day) ? date : undefined
   }
-  const numeric = /\b(\d{1,2})([/-])(\d{1,2})(?:[/-](\d{2,4}))?\b/.exec(text)
-  if (numeric !== null) {
+  const hasDayWord = weekdayNamePattern.test(text) || relativeDayOffset(text) !== undefined
+  for (const numeric of text.matchAll(numericDatePattern)) {
     const raw = numeric[4]
-    const year = raw === undefined ? leadingYear(text.slice(0, numeric.index), today.year) ?? today.year : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
+    const index = numeric.index ?? 0
+    const year = raw === undefined ? leadingYear(text.slice(0, index), today.year) ?? today.year : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
     const date = { year, month: Number(numeric[1]), day: Number(numeric[3]) }
-    const timeRange = raw === undefined && numeric[2] === "-" && weekdayNamePattern.test(text)
+    const timeRange = raw === undefined && numeric[2] === "-" && (hasDayWord || leadingMeridiem.test(text.slice(index + numeric[0].length)))
     if (realDay(date.year, date.month, date.day) && !timeRange) return date
   }
   const weekday = weekdayDate(text, today)
@@ -199,7 +204,6 @@ export function eventDayInWords(text: string, asked: EventDayAsk): EventDay | un
   return { date, followsName, marksTheEvent: cut !== -1 || eventDayMarker.test(about) }
 }
 
-const meridiem = String.raw`(a\.?m\.?|p\.?m\.?)`
 const clockMentionSource = String.raw`\b(\d{1,2})(?::(\d{2}))?\s*${meridiem}(?![a-z])|\b(noon|midnight)\b|\b([01]\d|2[0-3]):([0-5]\d)\b(?!\s*${meridiem})`
 const clockRange = compiled(String.raw`\b(\d{1,2})(?::(\d{2}))?\s*${meridiem}?\s*(?:-|–|—|until|till|through|to)\s*(\d{1,2})(?::(\d{2}))?\s*${meridiem}(?![a-z])`, "i")
 
@@ -219,8 +223,13 @@ export function parseStatedClockTimes(value: string): StatedClockTimes {
   let start: StatedClockTime | undefined
   let end: StatedClockTime | undefined
   if (range !== null) {
-    start = clockOf(range[1], range[2], range[3] ?? range[6])
     end = clockOf(range[4], range[5], range[6])
+    const sameHalf = clockOf(range[1], range[2], range[3] ?? range[6])
+    const oppositeHalf = range[6]?.toLowerCase().startsWith("p") ? "am" : "pm"
+    start = range[3] === undefined && sameHalf !== undefined && end !== undefined
+      && sameHalf.hour * 60 + sameHalf.minute > end.hour * 60 + end.minute
+      ? clockOf(range[1], range[2], oppositeHalf)
+      : sameHalf
     if (start === undefined || end === undefined) return { kind: "several" }
     remainder = `${text.slice(0, range.index)} ${text.slice(range.index + range[0].length)}`
   }

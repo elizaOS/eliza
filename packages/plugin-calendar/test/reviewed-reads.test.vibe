@@ -4,7 +4,7 @@ import type { IAgentRuntime, UUID } from "@elizaos/core"
 import { negotiation, readOperation, validate } from "@elizaos/agent"
 import type { DeviceTurn } from "@elizaos/agent-host"
 import { calendarProposalFamily } from "../src/plugin/device-proposals.vibe"
-import { createNeedsConfirmation, createTimeZone, createYear, createdUtcInstant, displayDay, displayWallTime, buildUtcDateFromLocalParts, namesAZone, requestTimeZone, startOfCivilDay, zoneNamedIn, CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, NamedReadRefused, executeNamedCalendarRead, namedReadWindow, reviewedReadsMachine, type NamedCalendarReadContext, type NamedCalendarReadProvider } from "@elizaos/plugin-calendar-client"
+import { createNeedsConfirmation, createTimeZone, createYear, createdUtcInstant, displayDay, displayWallTime, buildUtcDateFromLocalParts, eventDayInWords, namesAZone, parseExplicitLocalDate, parseStatedClockTimes, requestTimeZone, startOfCivilDay, zoneNamedIn, CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, NamedReadRefused, executeNamedCalendarRead, namedReadWindow, reviewedReadsMachine, type NamedCalendarReadContext, type NamedCalendarReadProvider } from "@elizaos/plugin-calendar-client"
 
 const selected = { kind: "calendar-event", accountId: "device-home", sourceRevision: "a".repeat(64), id: "evt-1", revision: "b".repeat(64) }
 const context: NamedCalendarReadContext = { view: "calendar", owner: "alice", selectedObject: selected }
@@ -310,5 +310,41 @@ it.effect(`A change after a shared read is the edit the model read (spec/calenda
     try after("When is standup?", reply(), byName, onHome), try after("When is standup?", undefined, byName, onHome), try after("Move standup to Friday at 3pm", "not json", byName, onHome),
     try after("Move standup to Friday at 3pm", undefined, unmatched, onHome)], [
     moved("2026-11-27T14:00:00.000Z", "2026-11-27T14:30:00.000Z"), answered, answered, answered, told("No event matched this reviewed lookup. Nothing was changed.", 0),
+  ])
+})
+
+it.effect('Parse cross-meridiem clock ranges and avoid mistaking clock ranges for numeric dates (spec/calendar/readClock.md, "A stated clock time is refused only where the owner\'s words give another")', effect () => {
+  const now = new Date("2026-06-10T12:00:00.000Z")
+  assert.deepStrictEqual([
+    parseExplicitLocalDate("Remind me tomorrow 3-4 pm", "UTC", now),
+    parseExplicitLocalDate("Call Sam 3-4 pm", "UTC", now),
+    parseExplicitLocalDate("Move standup from 3-4 pm on 6/12", "UTC", now),
+    parseExplicitLocalDate("Book lunch today 11-1 pm", "UTC", now),
+    parseExplicitLocalDate("Meet on 12-25", "UTC", now),
+    eventDayInWords("Move standup from 3-4 pm to 5 pm", { moving: true, titles: ["Standup"], query: "standup", zone: "UTC", now }),
+  ], [
+    { year: 2026, month: 6, day: 11 },
+    undefined,
+    { year: 2026, month: 6, day: 12 },
+    { year: 2026, month: 6, day: 10 },
+    { year: 2026, month: 12, day: 25 },
+    undefined,
+  ])
+  assert.deepStrictEqual([
+    parseStatedClockTimes("Lunch 11-1pm"),
+    parseStatedClockTimes("Standup 11:30 to 12:30 pm"),
+    parseStatedClockTimes("Review 11-12pm"),
+    parseStatedClockTimes("Shift 11-1am"),
+    parseStatedClockTimes("Lunch 12-1pm"),
+    parseStatedClockTimes("Call 2-3pm"),
+    parseStatedClockTimes("Shift 11pm-1pm"),
+  ], [
+    { kind: "one", start: { hour: 11, minute: 0 }, end: { hour: 13, minute: 0 } },
+    { kind: "one", start: { hour: 11, minute: 30 }, end: { hour: 12, minute: 30 } },
+    { kind: "one", start: { hour: 11, minute: 0 }, end: { hour: 12, minute: 0 } },
+    { kind: "one", start: { hour: 23, minute: 0 }, end: { hour: 1, minute: 0 } },
+    { kind: "one", start: { hour: 12, minute: 0 }, end: { hour: 13, minute: 0 } },
+    { kind: "one", start: { hour: 14, minute: 0 }, end: { hour: 15, minute: 0 } },
+    { kind: "one", start: { hour: 23, minute: 0 }, end: { hour: 13, minute: 0 } },
   ])
 })
