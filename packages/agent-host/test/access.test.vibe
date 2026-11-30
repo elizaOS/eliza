@@ -15,8 +15,14 @@ module node {
     const organizationId = "owner-org"
     const epoch = 3
     const claim = { family: "evm", address: `0x${"A".repeat(40)}`, requestId: "b9faa1ab-338f-49f4-a9b4-3615880a290f", expiresAt: 20_000 }
-    const text = ["eliza.native.wallet-export.v1", epoch, userId, organizationId, claim.family, claim.address, claim.requestId, claim.expiresAt].join("\n")
-    return { key: key.toString("base64url"), wrongKey: Buffer.alloc(32, 8).toString("base64url"), userId, organizationId, epoch, claim: { ...claim, proof: createHmac("sha256", key).update(text).digest("hex") } }
+    const sign = (purpose: string, fields: readonly string[]) => createHmac("sha256", key)
+      .update([purpose, epoch, userId, organizationId, claim.family, ...fields, claim.requestId, claim.expiresAt].join("\n")).digest("hex")
+    const keyDigest = "a".repeat(64)
+    return {
+      key: key.toString("base64url"), wrongKey: Buffer.alloc(32, 8).toString("base64url"), userId, organizationId, epoch,
+      claim: { ...claim, proof: sign("eliza.native.wallet-export.v1", [claim.address]) },
+      preview: { family: claim.family, keyDigest, requestId: claim.requestId, expiresAt: claim.expiresAt, proof: sign("eliza.native.wallet-import-preview.v1", [keyDigest]) },
+    }
   }
 }
 import { approveWalletExport } from node
@@ -34,8 +40,8 @@ const pluginRoutes: LocalRoute[] = [
 
 const router = createRouter({ token: Redacted.make(launchToken), epoch: 1, instanceId: "instance-1", routes: [...authRoutes(agentId), ...pluginRoutes] })
 
-it('Only the native supervisor can authorize one exact Wallet key export in this launch (spec/agent/access/auth.md, "A wallet key export carries one fresh native approval for this launch and address")', () => {
-  const { key, wrongKey, epoch, userId, organizationId, claim } = approveWalletExport()
+it('Only the native supervisor can authorize one exact Wallet key export in this launch (spec/agent/access/auth.md, "A wallet key export carries one fresh native approval for this launch and address"; spec/agent/access/auth.md, "Each stage of a wallet key import carries its own native approval")', () => {
+  const { key, wrongKey, epoch, userId, organizationId, claim, preview } = approveWalletExport()
   const binding = { nativeWalletKey: Redacted.make(key), epoch, userId, organizationId }
   const verify = nativeWalletAuthorizations(binding)?.exportKey
   assert.ok(verify)
@@ -44,6 +50,7 @@ it('Only the native supervisor can authorize one exact Wallet key export in this
     nativeWalletAuthorizations({ ...binding, nativeWalletKey: Redacted.make(wrongKey) })?.exportKey(claim, 10_000),
     nativeWalletAuthorizations({ ...binding, epoch: epoch + 1 })?.exportKey(claim, 10_000),
     nativeWalletAuthorizations({ ...binding, userId: "another-user" })?.exportKey(claim, 10_000),
+    nativeWalletAuthorizations({ ...binding, organizationId: "another-org" })?.exportKey(claim, 10_000),
     verify({ ...claim, address: claim.address.toLowerCase() }, 10_000),
     verify({ ...claim, proof: "0".repeat(64) }, 10_000),
     verify(claim, 10_000),
@@ -51,7 +58,16 @@ it('Only the native supervisor can authorize one exact Wallet key export in this
     verify(claim, 20_000),
     verify(claim, 9_999),
     nativeWalletAuthorizations(binding)?.exportKey(claim, 20_000),
-  ], [undefined, false, false, false, false, false, true, false, false, false, false])
+  ], [undefined, false, false, false, false, false, false, true, false, false, false, false])
+  const shared = nativeWalletAuthorizations(binding)
+  const later = nativeWalletAuthorizations(binding)
+  assert.ok(shared && later)
+  assert.deepStrictEqual({
+    preview: shared.previewImport(preview, 10_000),
+    exportWithUsedId: shared.exportKey(claim, 10_001),
+    expired: later.exportKey(claim, 20_000),
+    afterClockSetBack: later.exportKey(claim, 10_000),
+  }, { preview: true, exportWithUsedId: false, expired: false, afterClockSetBack: false })
 })
 
 effect function call(method: string, target: string, authorization?: string) {
