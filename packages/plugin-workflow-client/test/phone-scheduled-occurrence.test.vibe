@@ -1,0 +1,26 @@
+// spec/workflow/schedule.md, "A fresh occurrence uses the current reviewed version and exact cron instant"
+import { assert, it } from "@effect/vitest"
+import { parsePhoneScheduledOccurrence } from "../src/contract/phone.vibe"
+
+function occurrenceWith(skippedLocalTime: string) {
+  return {
+    scheduledAt: "2026-03-08T07:00:00.000Z",
+    trigger: { kind: "time", days: [0, 1, 2, 3, 4, 5, 6], localTime: "02:30", timeZone: "America/New_York" },
+    status: "missed",
+    text: "Skipped during spring-forward gap",
+    skippedLocalTime,
+  }
+}
+
+it.effect(`parsePhoneScheduledOccurrence validates calendar day and clock bounds in skippedLocalTime (spec/workflow/schedule.md, "A fresh occurrence uses the current reviewed version and exact cron instant")`, () => effect {
+  for (const invalid of ["2026-02-30T02:30", "2026-02-29T02:30", "2100-02-29T02:30", "2026-04-31T02:30", "2026-03-08T24:00", "2026-03-08T25:00", "2026-03-08T02:60"]) {
+    const parsed = try parsePhoneScheduledOccurrence(occurrenceWith(invalid))
+    assert.strictEqual(parsed?.skippedLocalTime, undefined, `expected undefined skippedLocalTime for ${invalid}`)
+  }
+
+  const leap = try parsePhoneScheduledOccurrence(occurrenceWith("2024-02-29T02:30"))
+  assert.strictEqual(leap?.skippedLocalTime, "2024-02-29T02:30")
+
+  const dstGap = try parsePhoneScheduledOccurrence(occurrenceWith("2026-03-08T02:30"))
+  assert.strictEqual(dstGap?.skippedLocalTime, "2026-03-08T02:30")
+})

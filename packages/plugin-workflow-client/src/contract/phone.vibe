@@ -521,7 +521,10 @@ export effect function parsePhoneScheduledOccurrence(value: unknown): (PhoneSche
   const trigger = try validatePhoneWorkflowTrigger(p.trigger)
   const status = p.status
   if (trigger.kind !== "time" || (status !== "ready" && status !== "missed" && status !== "overlap")) return try fail("Invalid scheduled occurrence")
-  const skipped = typeof p.skippedLocalTime === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(p.skippedLocalTime) ? { skippedLocalTime: p.skippedLocalTime } : {}
+  const skipped = typeof p.skippedLocalTime === "string"
+    && /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(p.skippedLocalTime)
+    && isPhoneWorkflowLocalDay(p.skippedLocalTime.slice(0, 10))
+    ? { skippedLocalTime: p.skippedLocalTime } : {}
   return { scheduledAt: try canonicalUtc(p.scheduledAt), trigger, status, text: try text(p.text, 1000, true), ...skipped }
 }
 
