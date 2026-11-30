@@ -419,11 +419,11 @@ function classifyEventShape(channelType?: string, subtype?: string): SlackConver
   return null
 }
 
-function classifyDirectoryChannel(channel: SlackDirectoryChannel): SlackConversationKind {
+export function classifyDirectoryChannel(channel: SlackDirectoryChannel): SlackConversationKind | null {
   if (channel.is_im) return "direct_message"
   if (channel.is_mpim) return "multi_party_direct_message"
   if (channel.is_group || channel.is_private) return "private_channel"
-  return "public_channel"
+  return channel.is_channel ? "public_channel" : null
 }
 
 async function listDirectoryPages<T>(
@@ -602,7 +602,8 @@ export class SlackAccountPolicyResolver {
     for (const id of dm.groupChannels ?? []) policyConversationIds.add(id)
     for (const channel of channels) {
       if (channel.id && policyConversationIds.has(channel.id)) {
-        conversationKinds.set(channel.id, classifyDirectoryChannel(channel))
+        const kind = classifyDirectoryChannel(channel)
+        if (kind !== null) conversationKinds.set(channel.id, kind)
       }
     }
     return new SlackAccountPolicyResolver({
@@ -774,7 +775,7 @@ export class SlackAccountPolicyResolver {
     const result = await this.client.conversations.info({ channel: event.channelId })
     if (!result.channel) return null
     const kind = classifyDirectoryChannel(result.channel)
-    this.conversationKinds.set(event.channelId, kind)
+    if (kind !== null) this.conversationKinds.set(event.channelId, kind)
     return kind
   }
 

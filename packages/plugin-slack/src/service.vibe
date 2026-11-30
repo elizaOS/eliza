@@ -24,6 +24,7 @@ import {
   slackReplyTarget,
   slackRetries,
   slackSendOutcome,
+  slackWorkspaceMatches,
   stored,
   type SlackAdmission,
   type SlackCallFailure,
@@ -39,8 +40,10 @@ import { decodeSlackText, splitSlackText } from "./formatting.vibe"
 import { normalizeSlackFiles, slackFilesToMedia } from "./inbound-files.vibe"
 import {
   SlackAccountPolicyResolver,
+  classifyDirectoryChannel,
   extractSlackEventWorkspace,
   type SlackConversationKind,
+  type SlackDirectoryChannel,
 } from "./policy.vibe"
 import {
   SLACK_SERVICE_NAME,
@@ -265,7 +268,7 @@ function kindOf(channelType: string | undefined): SlackConversation {
   return "SlackUnknownConversation"
 }
 
-function conversationFromKind(kind: SlackConversationKind | undefined): SlackConversation {
+function conversationFromKind(kind: SlackConversationKind | null | undefined): SlackConversation {
   if (kind === "direct_message") return "SlackDirect"
   if (kind === "app_home") return "SlackHome"
   if (kind === "multi_party_direct_message") return "SlackGroupDirect"
@@ -278,7 +281,7 @@ interface SlackAccountRuntime {
   readonly runtime: IAgentRuntime
   readonly config: SlackConnection
   readonly lookupChannel?: (channelId: string) => Promise<{
-    channel?: { is_im?: boolean; is_mpim?: boolean; is_private?: boolean; is_group?: boolean }
+    channel?: SlackDirectoryChannel
   }>
   readonly writer?: WebClient
   readonly policyResolver?: SlackAccountPolicyResolver
@@ -442,6 +445,28 @@ effect function handleSlackInbound(
   const text = raw.text ?? ""
   const mentionsBot = installation.botUserId !== "" && text.includes(`<@${installation.botUserId}>`)
   const fromBot = raw.bot_id !== undefined
+  const inbound: SlackInbound = {
+    eventAccount: options?.accountId ?? installation.accountId,
+    eventEpoch: options?.epoch ?? installation.epoch,
+    eventTeam: workspace.teamId ?? body.team_id ?? "",
+    eventEnterprise: workspace.enterpriseId ?? body.enterprise_id ?? "",
+    channelId: raw.channel,
+    messageTs: raw.ts,
+    threadTs: raw.thread_ts ?? "",
+    senderId: sender,
+    conversation: "SlackUnknownConversation",
+    eventKind: raw.type === "app_mention" ? "SlackMention" : "SlackMessage",
+    mentionsBot,
+    fromBot,
+  }
+  if (
+    caller !== "SlackSocket" ||
+    !slackWorkspaceMatches(installation, inbound) ||
+    sender === "" ||
+    sender === installation.botUserId ||
+    raw.channel === "" ||
+    raw.ts === ""
+  ) return false
   let conversation: SlackConversation
   let policy: SlackAdmission
 
@@ -511,19 +536,11 @@ effect function handleSlackInbound(
         ? tryPromise(() => ctx.lookupChannel!(raw.channel)) catch () => undefined
         : undefined
     const record = channel?.channel
-    conversation =
-      record === undefined
-        ? lookup
-        : record.is_im
-          ? "SlackDirect"
-          : record.is_mpim
-            ? "SlackGroupDirect"
-            : record.is_private || record.is_group
-              ? "SlackPrivate"
-              : "SlackPublic"
+    conversation = record === undefined ? lookup : conversationFromKind(classifyDirectoryChannel(record))
     const pairing =
       (conversation === "SlackDirect" || conversation === "SlackHome") &&
       ctx.config.dmMode === "SlackDmPairing" &&
+      (!fromBot || ctx.config.allowBots) &&
       !ctx.config.directUsers.has(sender)
         ? tryPromise(() => checkPairingAllowed(ctx.runtime, { channel: "slack", senderId: sender })) catch () => undefined
         : undefined
@@ -548,20 +565,7 @@ effect function handleSlackInbound(
     }
   }
 
-  const event: SlackInbound = {
-    eventAccount: options?.accountId ?? installation.accountId,
-    eventEpoch: options?.epoch ?? installation.epoch,
-    eventTeam: workspace.teamId ?? body.team_id ?? "",
-    eventEnterprise: workspace.enterpriseId ?? body.enterprise_id ?? "",
-    channelId: raw.channel,
-    messageTs: raw.ts,
-    threadTs: raw.thread_ts ?? "",
-    senderId: sender,
-    conversation,
-    eventKind: raw.type === "app_mention" ? "SlackMention" : "SlackMessage",
-    mentionsBot,
-    fromBot,
-  }
+  const event: SlackInbound = { ...inbound, conversation }
   const admit = { type: "claimSlack" as const, inbound: event, policy }
   if (!enabled(try ctx.admission.get(), admit, caller)) return false
   const target = slackReplyTarget(event)

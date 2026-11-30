@@ -32,7 +32,7 @@ pure def alwaysActionNamesUnique(s: Planning): bool = s.registry.every(d => d.na
 
 ### Only a registered action with valid arguments and a permitted role is invoked
 
-A planned call carries the caller's resolved gate role, one of Guest, User, Admin and Owner (`packages/core/src/runtime/action-gate.ts`): the agent's own message resolves to Owner, a sender with no stored role to Guest, and a failed role lookup plans no call. A planned call is validated before anything runs. An unknown action, a caller below the action's role, or arguments that fail the action's parameter schema reject the call with that reason. A rejected call never invokes a handler.
+A planned call carries the caller's resolved gate role, one of Guest, User, Admin and Owner (`packages/core/src/runtime/action-gate.vibe`): the agent's own message resolves to Owner, a sender with no stored role to Guest, and a failed role lookup plans no call. A planned call is validated before anything runs. An unknown action, a caller below the action's role, or arguments that fail the action's parameter schema reject the call with that reason. A rejected call never invokes a handler.
 
 ```quint
 pure val idValues = Set(1, 2, 3)

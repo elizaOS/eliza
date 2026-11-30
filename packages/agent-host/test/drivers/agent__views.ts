@@ -13,6 +13,9 @@ interface Entity {
   readonly next: { id: string };
 }
 
+// spec/agent/views.md, "Preparing again supersedes the client's unclaimed navigation and is refused while one is claimed"
+const busyNavigationWaitMs = 4_000;
+
 const clock: Clock.Clock = {
   currentTimeMillisUnsafe: () => 0,
   currentTimeMillis: Effect.sync(() => 0),
@@ -20,7 +23,7 @@ const clock: Clock.Clock = {
   currentTimeNanos: Effect.sync(() => 0n),
   monotonicTimeNanosUnsafe: () => 0n,
   monotonicTimeNanos: Effect.sync(() => 0n),
-  sleep: (duration) => Duration.toMillis(duration) < 5_000 ? Effect.void : Effect.never,
+  sleep: (duration) => Duration.toMillis(duration) === busyNavigationWaitMs ? Effect.void : Effect.never,
 };
 
 const entities = new Map<string, Entity>();

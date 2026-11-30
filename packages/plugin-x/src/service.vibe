@@ -61,6 +61,7 @@ import {
   X_RECENT_SEARCH_MIN_RESULTS,
   X_USER_TWEETS_MIN_RESULTS,
   failTwitter,
+  isPermanentTwitterRejection,
   maxResultsFor,
   type CreatePostOptions,
   type GetMessagesOptions,
@@ -252,13 +253,7 @@ effect function sendXAccountDm(
     } else {
       const reason = Cause.findErrorOption(outcome.cause)
       const issue = Option.isSome(reason) && reason.value instanceof Cause.UnknownError ? reason.value.cause : undefined
-      const observation =
-        issue instanceof ApiResponseError && issue.code >= 400 && issue.code < 500
-          ? issue.code === 404
-            ? "XDmExplicitPermanentRefusal"
-            : "XDmExplicitTransientRefusal"
-          : "XDmOutcomeUnknown"
-      journal = xObserveDmPart({ tag: observation }, journal)
+      journal = xObserveDmPart({ tag: xDmRefusal(issue) }, journal)
     }
     if (journal.phase !== "XPartAccepted") break
   }
@@ -491,6 +486,11 @@ effect function pollXAccountTimeline(ctx: XAccountRuntime) {
   if (newest?.id && (try Ref.get(ctx.active))) {
     try tryPromise(() => ctx.runtime.setCache(`${ctx.cache}/timeline_cursor`, newest.id))
   }
+}
+
+export function xDmRefusal(issue: unknown): "XDmExplicitPermanentRefusal" | "XDmExplicitTransientRefusal" | "XDmOutcomeUnknown" {
+  if (!(issue instanceof ApiResponseError) || issue.code < 400 || issue.code >= 500) return "XDmOutcomeUnknown"
+  return isPermanentTwitterRejection(issue) ? "XDmExplicitPermanentRefusal" : "XDmExplicitTransientRefusal"
 }
 
 export effect function connectXAccount(runtime: IAgentRuntime, config: XAccount) {

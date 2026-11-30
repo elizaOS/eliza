@@ -1222,7 +1222,12 @@ export effect function githubActionRun(runtime: IAgentRuntime, message: Memory, 
     const first = labels[0]
     if (first === undefined) return failedResult("GitHub returned no expected label receipt.")
     try journal.send({ type: "observeGitHub", proposal, observation: { tag: "GitHubSuccess", providerReceipt: String(first.id) } }, "GitHubAdapter")
-    return { success: true, text: `Updated labels on #${op.issue}.`, data: { labels: labels.map((label) => label.name) } } satisfies ActionResult
+    const applied = labels.map((label) => label.name)
+    const omitted = missingNames(op.labels, applied)
+    if (omitted.length > 0) {
+      return { success: false, text: `GitHub did not apply ${omitted.join(", ")} to #${op.issue}.`, data: { receiptId: first.id, labels: applied, notApplied: { labels: omitted } } } satisfies ActionResult
+    }
+    return { success: true, text: `Updated labels on #${op.issue}.`, data: { labels: applied } } satisfies ActionResult
   }
   const receipt = try Schema.decodeUnknownEffect(MutationReceiptSchema)(observed)
   if (receipt.id <= 0) return failedResult("GitHub did not return a mutation receipt.")
@@ -1230,13 +1235,12 @@ export effect function githubActionRun(runtime: IAgentRuntime, message: Memory, 
   const assigned = receipt.assignees?.map((user) => user.login) ?? []
   const link = receipt.html_url === undefined ? "" : ` ${receipt.html_url}`
   if (op.tag === "AssignIssue") {
-    const missingLogins = githubMissingNames(op.assignees.map((login) => login.toLowerCase()), assigned.map((login) => login.toLowerCase()))
-    const assignees = op.assignees.filter((login) => missingLogins.includes(login.toLowerCase()))
+    const assignees = missingNames(op.assignees, assigned)
     if (assignees.length > 0) {
       return { success: false, text: `GitHub did not assign ${assignees.join(", ")} to #${op.issue}.${link}`, data: { receiptId: receipt.id, notApplied: { assignees } } } satisfies ActionResult
     }
   }
-  const missing = op.tag === "CreateIssue" ? { labels: githubMissingNames(op.labels, receipt.labels?.map((label) => label.name) ?? []), assignees: githubMissingNames(op.assignees, assigned) } : undefined
+  const missing = op.tag === "CreateIssue" ? { labels: missingNames(op.labels, receipt.labels ?? []), assignees: missingNames(op.assignees, assigned) } : undefined
   return { success: true, text: `GitHub confirmed the operation${receipt.number === undefined ? "" : ` for #${receipt.number}`}.${link}`, data: { receiptId: receipt.id, ...(missing === undefined ? {} : { notApplied: missing }) } } satisfies ActionResult
 }
 

@@ -294,7 +294,8 @@ export async function orgJsonAdapterClasspath(main: string, trees?: readonly str
 }
 
 const needsOrgJson = (main: string) =>
-  main.startsWith("ai.eliza.plugins.media.") || main.startsWith("ai.eliza.plugins.actionjournal.") || main.startsWith("ai.eliza.plugins.notifications.") || main === "ai.eliza.plugins.signin.ReadinessJourney" || main === "ai.eliza.plugins.signin.DeviceKeyJourney" || main === "ai.eliza.plugins.browsersurface.SessionRecordJourney" || main === "ai.eliza.systemupdater.JournalReplay" || main === "ai.eliza.files.StorageBrowsingCheck" || main === "ai.eliza.os.agent.inference.InferenceHostReplay" || main === "ai.eliza.plugins.securestore.nativeonly.TaskKeyCustodyReplay";
+  main.startsWith("ai.eliza.plugins.media.") || main.startsWith("ai.eliza.plugins.actionjournal.") || main.startsWith("ai.eliza.plugins.notifications.") || main === "ai.eliza.plugins.signin.ReadinessJourney" || main === "ai.eliza.plugins.signin.DeviceKeyJourney" || main === "ai.eliza.plugins.browsersurface.SessionRecordJourney" || main === "ai.eliza.systemupdater.JournalReplay" || main === "ai.eliza.files.StorageBrowsingCheck" || main === "ai.eliza.os.agent.inference.InferenceHostReplay" || main === "ai.eliza.plugins.securestore.nativeonly.TaskKeyCustodyReplay"
+  || main === "ai.eliza.files.StorageWatchReplay";
 
 export async function compileAdapters(): Promise<{ readonly compiled: readonly string[]; readonly failed: readonly string[] }> {
   const found = sources();
@@ -468,9 +469,8 @@ export async function answerDriverLines<E>(driver: LineDriver<E>, key: string, o
     if (event === undefined) await driver.reset();
     else outcome = await driver.dispatch(key, event);
     const state = await driver.observe(key);
-    const out = output === undefined || event === undefined ? undefined : await output(key);
-    const base = out === undefined ? { state } : { state, out };
-    return withOutcome && event !== undefined ? { outcome, ...base } : base;
+    const out = event === undefined && output !== undefined ? [] : await output?.(key);
+    return withOutcome && event !== undefined ? { outcome, state, out } : { state, out };
   };
   for await (const line of readline.createInterface({ input: process.stdin })) {
     if (line.trim() === "") continue;

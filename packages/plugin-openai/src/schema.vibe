@@ -63,28 +63,59 @@ export function isCerebrasSchemaUnbounded(error: unknown): boolean {
   return error instanceof ElizaError && error.code === CEREBRAS_SCHEMA_UNBOUNDED
 }
 
-export function isWireStrictSchema(schema: unknown): boolean {
+const WIRE_STRICT_LIST_KEYS = ["anyOf", "oneOf", "allOf", "prefixItems"] as const
+const WIRE_STRICT_SINGLE_KEYS = ["additionalProperties", "additionalItems", "contains", "propertyNames", "not", "if", "then", "else"] as const
+const WIRE_STRICT_MAP_KEYS = ["patternProperties", "$defs", "definitions", "dependentSchemas"] as const
+
+function checkWireStrictSchema(schema: unknown, visiting: Set<object>): boolean {
   if (typeof schema !== "object" || schema === null) return false
-  const record = schema as Record<string, unknown>
-  if (record.type === "object" || record.properties !== undefined) {
-    if (record.additionalProperties !== false) return false
-    const props = record.properties
-    if (typeof props === "object" && props !== null) {
-      const required = new Set(
-        Array.isArray(record.required)
-          ? record.required.filter((item): item is string => typeof item === "string")
-          : [],
-      )
-      for (const [key, value] of Object.entries(props)) {
-        if (!required.has(key) || !isWireStrictSchema(value)) return false
+  if (visiting.has(schema)) return false
+  visiting.add(schema)
+  try {
+    const record = schema as Record<string, unknown>
+    if (record.type === "object" || record.properties !== undefined) {
+      if (record.additionalProperties !== false) return false
+      const props = record.properties
+      if (typeof props === "object" && props !== null) {
+        const required = new Set(
+          Array.isArray(record.required)
+            ? record.required.filter((item): item is string => typeof item === "string")
+            : [],
+        )
+        for (const [key, value] of Object.entries(props)) {
+          if (!required.has(key) || !checkWireStrictSchema(value, visiting)) return false
+        }
+      }
+    }
+    if (record.type === "array" && record.items !== undefined && !checkWireStrictSchema(record.items, visiting)) return false
+    for (const key of WIRE_STRICT_LIST_KEYS) {
+      const list = record[key]
+      if (Array.isArray(list)) {
+        for (const sub of list) {
+          if (!checkWireStrictSchema(sub, visiting)) return false
+        }
+      }
+    }
+    for (const key of WIRE_STRICT_SINGLE_KEYS) {
+      const sub = record[key]
+      if (typeof sub === "object" && sub !== null && !checkWireStrictSchema(sub, visiting)) return false
+    }
+    for (const key of WIRE_STRICT_MAP_KEYS) {
+      const map = record[key]
+      if (typeof map === "object" && map !== null) {
+        for (const sub of Object.values(map)) {
+          if (!checkWireStrictSchema(sub, visiting)) return false
+        }
       }
     }
     return true
+  } finally {
+    visiting.delete(schema)
   }
-  if (record.type === "array") {
-    return record.items === undefined || isWireStrictSchema(record.items)
-  }
-  return true
+}
+
+export function isWireStrictSchema(schema: unknown): boolean {
+  return checkWireStrictSchema(schema, new Set<object>())
 }
 
 module node {

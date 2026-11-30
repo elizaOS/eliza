@@ -708,6 +708,59 @@ describe(`Answer one Slack message through its proper installation and thread (s
       yield* session.stop()
     }),
   )
+
+  it.effect(`Admit App Home through DM policy, refuse unknown directory records, and check pairing only for admitted workspace senders (spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity")`, () => effect {
+    const checked: unknown[] = []
+    const lookedUp: string[] = []
+    const handled: Memory[] = []
+    const memories = new Map<UUID, Memory>()
+    const runtime = {
+      agentId: "00000000-0000-4000-8000-000000000001",
+      ensureConnection: async () => undefined,
+      createMemory: async (memory: Memory) => { if (memory.id) memories.set(memory.id, memory) },
+      getMemoryById: async (id: UUID) => memories.get(id) ?? null,
+      messageService: { handleMessage: async (_runtime: IAgentRuntime, memory: Memory) => { handled.push(memory) } },
+      getService: (service: string) => { checked.push(service); return null },
+      reportError: () => undefined,
+    } as unknown as IAgentRuntime
+    const installation = { accountId: "acct-1", teamId: "T1", enterpriseId: "", botUserId: "U0", epoch: 1 }
+    const config = {
+      accountId: installation.accountId,
+      botToken: Redacted.make("xoxb-test"),
+      appToken: Redacted.make("xapp-test"),
+      channels: new Set<string>(),
+      directUsers: new Set<string>(),
+      allowBots: false,
+      dmMode: "SlackDmOpen" as const,
+      groupDms: false,
+      requireMention: true,
+    }
+    const lookupChannel = async (channel: string) => {
+      lookedUp.push(channel)
+      return { channel: channel === "C_PUB" ? { is_channel: true } : {} }
+    }
+    const open = try createSlackRuntimeSession(runtime, config, { lookupChannel })
+    try open.bind(installation)
+    const home = try open.ingest({ type: "message", channel: "D_HOME", ts: "10.001", user: "U1", text: "hello &amp; welcome", channel_type: "app_home" }, { team_id: "T1" })
+    const unknown = try open.ingest({ type: "app_mention", channel: "C_EMPTY", ts: "10.002", user: "U1", text: "<@U0> ping" }, { team_id: "T1" })
+    const publicMention = try open.ingest({ type: "app_mention", channel: "C_PUB", ts: "10.003", user: "U1", text: "<@U0> pub" }, { team_id: "T1" })
+    try open.stop()
+    const closed = try createSlackRuntimeSession(runtime, { ...config, dmMode: "SlackDmDisabled" }, { lookupChannel })
+    try closed.bind(installation)
+    const disabled = try closed.ingest({ type: "message", channel: "C_PUB", ts: "10.004", user: "U1", text: "<@U0> ping", channel_type: "app_home" }, { team_id: "T1" })
+    try closed.stop()
+    const pairing = try createSlackRuntimeSession(runtime, { ...config, dmMode: "SlackDmPairing" }, { lookupChannel })
+    try pairing.bind(installation)
+    const bot = try pairing.ingest({ type: "message", channel: "D_HOME", ts: "10.005", bot_id: "B9", text: "bot dm", channel_type: "app_home" }, { team_id: "T1" })
+    const unknownSender = try pairing.ingest({ type: "message", channel: "D_HOME", ts: "10.006", text: "no sender", channel_type: "app_home" }, { team_id: "T1" })
+    const wrongTeam = try pairing.ingest({ type: "message", channel: "D_HOME", ts: "10.007", user: "U2", text: "wrong workspace", channel_type: "app_home" }, { team_id: "T2" })
+    const human = try pairing.ingest({ type: "message", channel: "D_HOME", ts: "10.008", user: "U2", text: "human home", channel_type: "app_home" }, { team_id: "T1" })
+    try pairing.stop()
+    try Effect.try(() => assert.deepStrictEqual(
+      { outcomes: [home, unknown, publicMention, disabled, bot, unknownSender, wrongTeam, human], handled: handled.map((memory) => memory.content.text), lookedUp, pairingChecks: checked.length },
+      { outcomes: [true, false, true, false, false, false, false, false], handled: ["hello & welcome", "<@U0> pub"], lookedUp: ["C_EMPTY", "C_PUB"], pairingChecks: 1 },
+    ))
+  })
 })
 
 describe(`Know how much of a Slack send reached the provider (spec/slack/index.md, "Story: Know how much of a Slack send reached the provider")`, () => {

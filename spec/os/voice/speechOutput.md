@@ -262,7 +262,7 @@ pure def speechVolume(speech: Speech): Volume = match speech { | Speaking(u) => 
 pure def heldVolume(h: Hold, speech: Speech): Volume = match h { | Holding(x) => x.volume | _ => speechVolume(speech) }
 pure def holdAt(h: Hold, v: Volume): Hold = match h { | Holding(x) => Holding({ volume: v }) | _ => h }
 pure def speechAt(speech: Speech, v: Volume): Speech = match speech { | Speaking(u) => Speaking({ utteranceId: u.utteranceId, written: u.written, volume: v }) | _ => speech }
-pure def withVolume(s: SpeechOutput, v: Volume): SpeechOutput = { ...s, hold: holdAt(s.hold, v), speech: speechAt(s.speech, v) }
+pure def withVolume(v: Volume, s: SpeechOutput): SpeechOutput = { ...s, hold: holdAt(s.hold, v), speech: speechAt(s.speech, v) }
 pure def canFocusChanged(s: SpeechOutput, change: FocusChange): bool = focusHeld(s)
 pure def focusChanged(s: SpeechOutput, change: FocusChange): OutputStep = {
   val stopped = outputIf(not(isSilent(s.speech)), StopPlayback)
@@ -271,8 +271,8 @@ pure def focusChanged(s: SpeechOutput, change: FocusChange): OutputStep = {
   else if (change == FocusLossTransient and s.hold == HoldPaused) { state: s, out: List() }
   else if (change == FocusLossTransient) { state: { ...s, speech: Silent, hold: HoldPaused }, out: stopped.concat(List(PauseListening)) }
   else if (s.hold == HoldPaused) { state: { ...s, hold: Holding({ volume: if (change == FocusLossCanDuck) Ducked else FullVolume }) }, out: List(ResumeListening) }
-  else if (change == FocusLossCanDuck and heldVolume(s.hold, s.speech) == FullVolume) { state: withVolume(s, Ducked), out: List(DuckVolume) }
-  else if (change == FocusGain and heldVolume(s.hold, s.speech) == Ducked) { state: withVolume(s, FullVolume), out: List(RestoreVolume) }
+  else if (change == FocusLossCanDuck and heldVolume(s.hold, s.speech) == FullVolume) { state: withVolume(Ducked, s), out: List(DuckVolume) }
+  else if (change == FocusGain and heldVolume(s.hold, s.speech) == Ducked) { state: withVolume(FullVolume, s), out: List(RestoreVolume) }
   else { state: s, out: List() }
 }
 pure def stepStoppedSpeechDropsItsAudio(before: SpeechOutput, via: str, after: SpeechOutput, out: List[OutputNotice]): bool =

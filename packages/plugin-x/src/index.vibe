@@ -73,6 +73,7 @@ export {
   connectXAccount,
   readXCursorState,
   seedXCursorState,
+  xDmRefusal,
   type XAccount,
   type XAccountStatus,
   type XApiTransport,

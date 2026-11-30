@@ -7,8 +7,8 @@
   "license": "MIT",
   "scripts": {
     "build": "vibelang -p tsconfig.build.json",
-    "test": "vitest run",
-    "typecheck": "vibelang --noEmit -p ."
+    "typecheck": "vibelang --noEmit -p .",
+    "test": "vitest run"
   },
   "dependencies": {
     "@elizaos/core": "workspace:*",
