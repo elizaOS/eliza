@@ -37,7 +37,10 @@ export async function serveDatabase(setup?: DatabaseSetup): Promise<ServedDataba
   return { url: `postgresql://postgres:postgres@${server.getServerConn()}/postgres`, close };
 }
 
-export async function serveInferenceCache(beforeCommand?: (name: string) => void | Promise<void>) {
+export async function serveInferenceCache(
+  beforeCommand?: (name: string) => void | Promise<void>,
+  afterCommand?: (args: ReadonlyArray<string | number>, result: unknown) => void | Promise<void>
+) {
   const directory = await mkdtemp(join(tmpdir(), "inference-cache-"));
   const socket = join(directory, "redis.sock");
   const process = spawn("redis-server", ["--port", "0", "--unixsocket", socket, "--save", "", "--appendonly", "no"], { stdio: ["ignore", "pipe", "inherit"] });
@@ -58,6 +61,7 @@ export async function serveInferenceCache(beforeCommand?: (name: string) => void
       await beforeCommand?.(String(args[0]).toUpperCase());
       const { stdout } = await execute("redis-cli", ["-s", socket, "--json", ...args.map(String)]);
       const result: unknown = JSON.parse(stdout);
+      await afterCommand?.(args, result);
       res.end(JSON.stringify({ result }));
     } catch {
       res.writeHead(502).end();

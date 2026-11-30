@@ -19,16 +19,8 @@ export function cloudWorker<E extends CloudBindings>(extension?: DeploymentExten
   return workerWithRoutes({ mode: "database", graceGoogle: false }, extension, providerFetch)
 }
 
-export function cachedCloudWorker<E extends CloudBindings>(extension?: DeploymentExtension<E>, providerFetch: typeof fetch = workerFetch) {
-  return workerWithRoutes({ mode: "durable", graceGoogle: false }, extension, providerFetch)
-}
-
 export function graceCloudWorker<E extends CloudBindings>(extension?: DeploymentExtension<E>, providerFetch: typeof fetch = workerFetch) {
   return workerWithRoutes({ mode: "database", graceGoogle: true }, extension, providerFetch)
-}
-
-export function cachedGraceCloudWorker<E extends CloudBindings>(extension?: DeploymentExtension<E>, providerFetch: typeof fetch = workerFetch) {
-  return workerWithRoutes({ mode: "durable", graceGoogle: true }, extension, providerFetch)
 }
 
 export function readOnlyCloudWorker<E extends CloudBindings>(extension?: DeploymentExtension<E>, providerFetch: typeof fetch = workerFetch) {
@@ -39,12 +31,10 @@ export function cachedGraceReadOnlyCloudWorker<E extends CloudBindings>(extensio
   return workerWithRoutes({ mode: "readOnly", graceGoogle: true }, extension, providerFetch)
 }
 
-function workerWithRoutes<E extends CloudBindings>({ mode, graceGoogle }: { readonly mode: "database" | "durable" | "readOnly"; readonly graceGoogle: boolean },
+function workerWithRoutes<E extends CloudBindings>({ mode, graceGoogle }: { readonly mode: "database" | "readOnly"; readonly graceGoogle: boolean },
   extension: DeploymentExtension<E> | undefined, providerFetch: typeof fetch) {
-  const cached = mode !== "database"
-  const readOnly = mode === "readOnly"
-  const afterResponse = (answer: (afterReply?: Promise<void>) => Promise<Response>) => {
-    if (!readOnly) return answer()
+  const cached = mode === "readOnly"
+  const afterResponse = (answer: (afterReply: Promise<void>) => Promise<Response>) => {
     const sent = Promise.withResolvers<void>()
     return answer(sent.promise).finally(sent.resolve)
   }
@@ -68,15 +58,15 @@ function workerWithRoutes<E extends CloudBindings>({ mode, graceGoogle }: { read
         }
       }
       const answer = answerOf(request.method, path, ownsWorkerOnly(path, ports), google !== undefined)
-      if (answer !== "FromWorkerOnly" && answer !== "FromGraceGoogle") return serveFromTable(request, env, providerFetch, execution, cached ? "cachedDeployment" : "database", readOnly ? Promise.resolve() : undefined)
+      if (answer !== "FromWorkerOnly" && answer !== "FromGraceGoogle") return serveFromTable(request, env, providerFetch, execution, cached ? "cachedDeployment" : "database", cached ? Promise.resolve() : undefined)
       const unready = await workerReady(env)
       if (unready !== undefined) return unready
       const response = await workerOnlyRequest(request, env, ports, google === undefined ? undefined : { access: google, enabled: workerManagedGoogle(env) })
       if (cached && response.status < 400) {
-        if (path === "/api/auth/device/ack") warmCredential(env, request.headers.get("authorization")?.replace(/^Bearer /, ""), execution, readOnly)
+        if (path === "/api/auth/device/ack") warmCredential(env, request.headers.get("authorization")?.replace(/^Bearer /, ""), execution)
         for (const cookie of response.headers.getSetCookie()) {
           const token = /^__Host-eliza-session=([^;]+)/.exec(cookie)?.[1]
-          if (token) warmCredential(env, token, execution, readOnly)
+          if (token) warmCredential(env, token, execution)
         }
       }
       return response

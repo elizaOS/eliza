@@ -3,7 +3,7 @@ import { Sink } from "effect"
 import { addFrame, providerRetryMs, replyOf, settlementOf, speechHoldKey, sttCheck, sttCost, sttMeasured, ttsCheck, ttsHeaders, ttsQuote, type Pick as SpeechPick, type ProviderReply, type SpeechProfile, type SpeechSettlement, type TimedStream, type TtsRequest } from "../../gen/cloud__services__speech.effect.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
 import { signed } from "../http/request-auth.vibe"
-import { jsonBody, type CloudContext, type Route, type RouteContext } from "../http/routes.vibe"
+import { baseType, jsonBody, type CloudContext, type Route, type RouteContext } from "../http/routes.vibe"
 import { Deployment, type EnvironmentProfile, IdempotencyKey, SynthesisBody } from "@elizaos/cloud"
 import { synthesize, timedFrames, prepareTranscription, ProviderInvalidResponse, type SpeechFailure, type Synthesis, type Transcription } from "../providers/speech.vibe"
 import { requestDigest } from "../shared/dispatch-once.vibe"
@@ -143,11 +143,12 @@ function providerRefusal(failure: SpeechFailure, now: number): Refused {
   }
 }
 
-effect function heldTranscription<R>(context: RouteContext, quote: number, call: Transcription!SpeechFailure!R, measure: (answer: Transcription) => number) {
+effect function heldTranscription<R>(context: RouteContext, quote: number, call: (beforeStart: void!Refused) => Transcription!(SpeechFailure | Refused)!R, measure: (answer: Transcription) => number) {
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired")
   const ticket = try dispatchInference(context, caller, speechHoldKey(caller.organizationId, newId()), quote, "transcription")
-  const answer = call catch effect (failure) => {
+  const answer = call(ticket.beforeProviderStart) catch effect (failure) => {
+    if (failure instanceof Refused) throw failure
     try ticket.finish(meteredOf(settlementOf(true, replyOfFailure(failure), 0)))
     throw providerRefusal(failure, try Clock.currentTimeMillis)
   }
@@ -219,22 +220,32 @@ effect function speak(context: RouteContext): HttpServerResponse.HttpServerRespo
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired")
   const ticket = try dispatchInference(context, caller, speechHoldKey(caller.organizationId, requestId), quote, "synthesis")
-  let settled = false
-  const finish = (outcome: Settlement) => effect {
-    if (settled) return
-    settled = true
+  let phase: "prepared" | "started" | "settled" = "prepared"
+  const finish = (outcome: Settlement) => Effect.uninterruptible(effect {
+    if (phase === "settled") return
+    phase = "settled"
     try ticket.finish(outcome)
+  })
+  const beforeStart = effect {
+    ticket.beforeProviderStart catch effect (failure) => {
+      phase = "settled"
+      throw failure
+    }
+    phase = "started"
   }
-  const abandoned = Effect.ignore(finish({ kind: "unknown" }))
+  const abandoned = Effect.ignore(effect {
+    try finish(phase === "started" ? { kind: "unknown" } : { kind: "known", actual: 0 })
+  })
   try Scope.addFinalizer(try Scope.Scope, abandoned)
   const open = effect {
-    const upstream = try synthesize(settings, synthesis, timed)
+    const upstream = try synthesize(settings, synthesis, timed, beforeStart)
     const body = timed ? timedLines(upstream) : Stream.filter(upstream, (bytes) => bytes.byteLength > 0)
     const [first, rest] = try Stream.peel(body, Sink.head<Uint8Array>())
     if (Option.isNone(first)) throw new ProviderInvalidResponse()
     return Stream.concat(Stream.succeed(first.value), rest)
   }
   const audio = open catch effect (failure) => {
+    if (failure instanceof Refused) throw failure
     try finish(meteredOf(settlementOf(true, replyOfFailure(failure), 0)))
     throw providerRefusal(failure, try Clock.currentTimeMillis)
   }
@@ -244,10 +255,6 @@ effect function speak(context: RouteContext): HttpServerResponse.HttpServerRespo
   return HttpServerResponse.stream(timed ? Stream.catch(delivered, () => Stream.empty) : delivered, {
     status: 200, headers, contentType: timed ? "application/x-ndjson" : synthesis.format === "mp3" ? "audio/mpeg" : "audio/wav"
   })
-}
-
-function baseType(contentType: string): string {
-  return (contentType.split(";")[0] ?? "").trim().toLowerCase()
 }
 
 effect function readUpload(context: RouteContext, profile: SpeechProfile): Upload!Refused {

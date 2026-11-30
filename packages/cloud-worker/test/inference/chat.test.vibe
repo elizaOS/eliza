@@ -8,7 +8,7 @@ import { accountUsable, checkEntitlement, parseEntitlementKeys, parseProfile, sn
 import { operate } from "../../src/operator/admin.vibe"
 import { loadInferenceGrant } from "../../src/services/inference-admission.vibe"
 import { inferenceCache } from "../../src/services/inference-cache.vibe"
-import { cachedDispatch, finishInference, flushInferenceUsage, primeInferenceReplay, refreshInferenceFunding, type CachedInference } from "../../src/services/inference-metering.vibe"
+import { flushInferenceUsage, primeInferenceReplay, readOnlyDispatch, type CachedInference } from "../../src/services/inference-metering.vibe"
 import { markDispatched, reserve, settle, type HoldKey } from "../../src/shared/metering.vibe"
 import { serveInferenceCache } from "../support/database.ts"
 import { setModelPrice } from "../../src/services/models.vibe"
@@ -247,34 +247,28 @@ describe("WP5 Inference: chat completions", () => {
     try cloud.inside(markDispatched(retired.key))
     try cloud.inside(settle(retired.key, { kind: "known", actual: 0 }))
     try cloud.inside(primeInferenceReplay(cache, caller.organizationId))
-    const fundingLeaseId = try cloud.inside(refreshInferenceFunding(cache, caller.organizationId))
-    if (fundingLeaseId === undefined) return try Effect.die("the organization could not prepare its funding")
-    const otherLeaseId = try cloud.inside(refreshInferenceFunding(cache, secondDecision.grant.caller.organizationId))
-    if (otherLeaseId === undefined) return try Effect.die("the second credential could not prepare funding")
     const now = try Clock.currentTimeMillis
-    const access: CachedInference = { grant: { ...decision.grant, fundingLeaseId, checkedAt: now }, cache, background: (work) => { pending.push(work) } }
-    const otherAccess: CachedInference = { ...access, grant: { ...secondDecision.grant, fundingLeaseId: otherLeaseId, checkedAt: now } }
-    const staleAccess = { ...otherAccess, grant: { ...otherAccess.grant, checkedAt: now - 60_000 } }
-    const stale = cachedDispatch(staleAccess, requestKey("one"), quote, now) catch (failure) => failure.refusal.code
-    const expired = cachedDispatch(otherAccess, requestKey("one"), quote, otherAccess.grant.expiresAt) catch (failure) => failure.refusal.reason
-    const legacy = try cachedDispatch(access, requestKey("legacy"), 1, now)
-    const stillCurrent = { ...access, grant: { ...access.grant, checkedAt: now - 59_999 } }
-    const first = try cachedDispatch(stillCurrent, requestKey("one"), quote, now)
-    const duplicate = try cachedDispatch(otherAccess, requestKey("one"), quote, now)
-    const overspend = cachedDispatch(otherAccess, requestKey("two"), quote, now) catch (failure) => failure.refusal.code
-    try finishInference(access, first.key, { kind: "known", actual: charged })
-    const second = try cachedDispatch(otherAccess, requestKey("two"), remaining, now)
-    try finishInference(otherAccess, second.key, { kind: "unknown" })
+    const deferred: Array<() => Promise<void>> = []
+    const access: CachedInference = { grant: { ...decision.grant, checkedAt: now }, cache, background: (work) => { pending.push(work) },
+      readOnly: { defer: (start) => { deferred.push(start) } } }
+    const otherAccess: CachedInference = { ...access, grant: { ...secondDecision.grant, checkedAt: now } }
+    const replaying = (known: CachedInference, replay: string): CachedInference => ({ ...known, readOnly: { ...known.readOnly, replay } })
+    const expired = readOnlyDispatch(otherAccess, requestKey("one"), quote, otherAccess.grant.expiresAt) catch (failure) => failure.refusal.reason
+    const legacy = readOnlyDispatch(replaying(access, "legacy-free"), requestKey("legacy"), 1, now) catch (failure) => failure.refusal.code
+    const first = try readOnlyDispatch(access, requestKey("one"), quote, now)
+    const duplicate = readOnlyDispatch(replaying(otherAccess, "chargeable"), requestKey("one"), quote, now) catch (failure) => failure.refusal.code
+    try first.finish({ kind: "known", actual: charged })
+    const second = try readOnlyDispatch(otherAccess, requestKey("two"), remaining, now)
+    try second.finish({ kind: "unknown" })
     const before = try usageRows(cloud, caller.organizationId)
-    try check(() => assert.deepStrictEqual([otherLeaseId, stale, expired, legacy.replay, first.replay, duplicate.replay, overspend, second.replay, before],
-      [fundingLeaseId, "ServiceUnavailable", "CredentialExpired", "free", "fresh", "chargeable", "InsufficientCredits", "fresh", [["known", 1, 0]]]))
-    for (const delivery of pending.slice(0, 1)) try cloud.inside(delivery)
+    try check(() => assert.deepStrictEqual([expired, legacy, duplicate, before],
+      ["CredentialExpired", "AlreadyDispatched", "AlreadyDispatched", [["known", 1, 0]]]))
+    try promise(() => Promise.all(deferred.splice(0).map((start) => start())))
     try cloud.inside(flushInferenceUsage(cache))
     for (const delivery of pending) try cloud.inside(delivery)
-    const replay = try cachedDispatch(access, requestKey("two"), quote, now)
     const rows = try sql(cloud, "SELECT quote, charged, uncollected, outcome FROM usage_records WHERE organization_id = $1 ORDER BY hold_key", [caller.organizationId])
-    try check(() => assert.deepStrictEqual([replay.replay, rows.map((row) => [Number(row.quote), Number(row.charged), Number(row.uncollected), row.outcome])],
-      ["chargeable", [[1, 0, 0, "known"], [quote, charged, 0, "known"], [remaining, remaining, 0, "unknown"]]]))
+    try check(() => assert.deepStrictEqual(rows.map((row) => [Number(row.quote), Number(row.charged), Number(row.uncollected), row.outcome]),
+      [[1, 0, 0, "known"], [quote, charged, 0, "known"], [remaining, remaining, 0, "unknown"]]))
   }))
 
   it.live("Answer a chat completion once and charge it once, including provider errors, rate limits and cached prompt reads (spec/cloud/services/inference.md, \"Story: Answer a chat completion once and charge it once\"; spec/cloud/services/models.md, \"Each side costs its tokens at its price plus 20 percent, rounded half up to a whole micro-dollar\"; spec/cloud/services/inference.md, \"A dispatched call is charged its reported usage, what it delivered when the caller hung up, and its quote when nothing was reported\"; spec/cloud/services/inference.md, \"A call never dispatched releases its hold, and a provider rejection before any output is charged nothing and answered with a well-formed refusal\"; spec/cloud/services/inference.md, \"A provider's refusal of the request passes on its listed code and parameter and nothing else\"; spec/cloud/services/inference.md, \"A request passes the ingress limit, authentication, the plan limit, the body, the model, the quote and the hold in that order, and the first that fails answers\")", () => scoped(effect {

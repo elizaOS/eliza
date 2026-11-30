@@ -142,11 +142,11 @@ pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance
 
 ### A cached account can dispatch only against funding already held for its organization
 
-On deployments with durable reservations, the database holds allowance and
-credits before the cache admits an account-funded call. Sponsored inference and speech still use dispatch receipts,
-without reserving either source from the account. In a deployment that reserves
-funds, these calls use the same open funding generation as account-funded calls.
-Each organization has one active funding lease shared by all its
+Earlier cache deployments held allowance and credits in a database funding
+lease before admitting an account-funded call. No deployment opens a new
+lease now; the shell only drains the leases that remain, returning their
+unspent funds. Sponsored inference and speech never reserved from the
+account. Each organization had one active funding lease shared by all its
 credentials. The cache allocates the allowance first for eligible calls,
 keeps every live reservation, and deducts settled charges from those same
 funds. A known charge beyond the reservation can use idle credits.
@@ -298,17 +298,15 @@ pure val terminalSequenceValues = Set(0, 1, 2, 4)
 
 ### A call reaches its provider only after its hold is durably marked dispatched
 
-For deployments that reserve funds in the cache, the durable dispatch record
-lives in the shared cache. It includes the request key, owner, quote, observed lane and, for an
-account-funded call, its exact reservation against a database funding lease.
-The ledger worker consumes the original reservation and outcome idempotently.
-It records the exact quote and charges the delegated funds. The provider
-call and response do not wait for the ledger.
+Cache-backed deployments do not mark dispatch before the provider call. They
+record the dispatch receipt in the shared cache once the call finishes. It
+includes the request key, owner, quote, observed lane and outcome. The ledger
+worker consumes it idempotently, records the exact quote and charges the
+account. The provider call and response do not wait for the ledger.
 
 The cache for dispatch receipts must persist writes across process restarts
-and retain keys until the application removes them. Admission refuses a call
-when it cannot durably claim its key. After the ledger commits, the cache
-drops the pending receipt. It keeps a small replay marker for every chat:
+and retain keys until the application removes them. After the ledger
+commits, the cache drops the pending receipt. It keeps a small replay marker for every chat:
 even when the server chooses the request ID it returns that ID in
 `X-Request-Id`, and callers can send it back on a later chat. An explicitly
 keyed synthesis keeps the same marker. Batch transcription and synthesis

@@ -14,10 +14,10 @@ import { ProviderSockets, realtimeOpenBudget } from "../providers/speech.vibe"
 import { guardProviderWebSocket } from "../providers/socket.ts"
 import { type Deployment, capabilityEnabled, deploymentLayer, parseEnvironment, parseProfile, requireSecrets, specProfile, type CloudEnvironment, type CloudProfile } from "@elizaos/cloud"
 import { inferenceAdmissionDraining, inferenceCache, type InferenceCacheBindings, type InferenceCache } from "../services/inference-cache.vibe"
-import { inferenceCredential, readInferenceGrant, readOnlyInferenceGrant, loadInferenceGrant, loadInferenceGrantFor, type InferenceDecision } from "../services/inference-admission.vibe"
+import { inferenceCredential, readOnlyInferenceGrant, loadInferenceGrant, loadInferenceGrantFor, type InferenceDecision } from "../services/inference-admission.vibe"
 import type { InferenceRuntime } from "../services/inference-runtime.vibe"
-import { flushSpeechDailyUse, migrateSpeechTickets, refreshSpeechDay } from "../services/speech-session.vibe"
-import { flushInferenceFunding, flushInferenceUsage, primeInferenceReplay, refreshInferenceFunding } from "../services/inference-metering.vibe"
+import { flushSpeechDailyUse, migrateSpeechTickets } from "../services/speech-session.vibe"
+import { flushInferenceFunding, flushInferenceUsage, primeInferenceReplay } from "../services/inference-metering.vibe"
 import { Store } from "../store/connection.vibe"
 import { observeIdentity } from "../store/identity.vibe"
 import { WorkerRequest, WorkerResponse, type WorkerLifetime } from "../worker-platform.ts"
@@ -67,8 +67,11 @@ effect function closeSocket(socket: { readonly close: (code?: number) => void })
 }
 
 const workerSockets: ProviderSockets.Shape = {
-  open: (url, headers) => Socket.fromWebSocket(acquireRelease(
-    timeoutOrElse(tryPromise({ try: async (signal) => guardProviderWebSocket(await dialSocket(url, headers, signal)), catch: (cause) => socketOpenFailed("Unknown", cause) }), {
+  open: (url, headers, beforeStart) => Socket.fromWebSocket(acquireRelease(
+    timeoutOrElse(effect {
+      try beforeStart
+      return try tryPromise({ try: async (signal) => guardProviderWebSocket(await dialSocket(url, headers, signal)), catch: (cause) => socketOpenFailed("Unknown", cause) })
+    }, {
       duration: realtimeOpenBudget,
       orElse: () => fail(socketOpenFailed("Timeout", "the provider socket did not open in time"))
     }),
@@ -169,7 +172,7 @@ effect function runDatabaseWork<A, E>(env: ProfileBindings, ready: Prepared, wor
   }
 }
 
-export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Promise<void>) => void, afterReply?: Promise<void>): InferenceRuntime!WorkerUnready {
+export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Promise<void>) => void, afterReply: Promise<void>): InferenceRuntime!WorkerUnready {
   const ready = try preparedFor(env)
   const cache = inferenceCacheFor(env)
   if (cache === undefined || !bindingsAgree(env, ready)) throw new WorkerUnready({ problem: "inference cache or deployment bindings unavailable" })
@@ -178,44 +181,23 @@ export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Pr
     const decision = try load
     if (decision.kind === "denied") return decision
     if (try inferenceAdmissionDraining(cache)) throw refused("ServiceUnavailable")
-    const organizationId = decision.grant.caller.organizationId
-    try primeInferenceReplay(cache, organizationId)
-    if (afterReply !== undefined) return decision
-    const leaseId = refreshInferenceFunding(cache, organizationId) catch effect (failure) => {
-      try annotateLogs(logWarning("inference funding awaits its ledger"), { organizationId, failure: failure._tag })
-      return undefined
-    }
-    const dayOwner = refreshSpeechDay(cache, decision.grant.caller.userId, decision.grant.speechUsageDay) catch effect (failure) => {
-      try annotateLogs(logWarning("realtime speech awaits its ledger"), { organizationId, failure: failure._tag })
-      return undefined
-    }
-    return { kind: "allowed", grant: { ...decision.grant,
-      ...(leaseId === undefined ? {} : { fundingLeaseId: leaseId }),
-      ...(dayOwner === undefined ? {} : { speechDayOwnerId: dayOwner })
-    } } satisfies InferenceDecision
+    try primeInferenceReplay(cache, decision.grant.caller.organizationId)
+    return decision
   })), "12 seconds"))
-  if (afterReply !== undefined) {
-    const defer = (start: () => Promise<void>) => keepAlive(afterReply.then(start))
-    return {
-      cache, readOnly: { defer },
-      background: (work) => defer(() => run(work)),
-      admit: (authorization, rate) => readOnlyInferenceGrant({ authorization, cache, rate, now: Date.now(), waitUntil: defer, refresh: () => refresh(loadInferenceGrant(authorization, true)) }),
-      lookup: (credential, forceRefresh, rate, afterWindow = defer) => readOnlyInferenceGrant({ credential, forceRefresh, rate, cache, now: Date.now(), waitUntil: afterWindow, refresh: () => refresh(loadInferenceGrantFor(credential, true)) })
-    }
-  }
+  const defer = (start: () => Promise<void>) => keepAlive(afterReply.then(start))
   return {
-    cache,
-    background: (work) => keepAlive(run(work)),
-    admit: (authorization, rate) => readInferenceGrant({ authorization, cache, rate, now: Date.now(), waitUntil: keepAlive, refresh: () => refresh(loadInferenceGrant(authorization)) }),
-    lookup: (credential, forceRefresh) => readInferenceGrant({ credential, forceRefresh, cache, now: Date.now(), waitUntil: keepAlive, refresh: () => refresh(loadInferenceGrantFor(credential)) })
+    cache, readOnly: { defer },
+    background: (work) => defer(() => run(work)),
+    admit: (authorization, rate) => readOnlyInferenceGrant({ authorization, cache, rate, now: Date.now(), waitUntil: defer, refresh: () => refresh(loadInferenceGrant(authorization)) }),
+    lookup: (credential, forceRefresh, rate, afterWindow = defer) => readOnlyInferenceGrant({ credential, forceRefresh, rate, cache, now: Date.now(), waitUntil: afterWindow, refresh: () => refresh(loadInferenceGrantFor(credential)) })
   }
 }
 
-export function warmCredential(env: ProfileBindings, token: string | undefined, lifetime?: WorkerLifetime, readOnly = false) {
+export function warmCredential(env: ProfileBindings, token: string | undefined, lifetime?: WorkerLifetime) {
   const credential = inferenceCredential(token === undefined ? undefined : "Bearer " + token)
   if (!credential) return
   const keepAlive = keepWorking(lifetime)
-  keepAlive(runPromise(computeRuntime(env, keepAlive, readOnly ? Promise.resolve() : undefined)).then((runtime) => runtime.lookup(credential, true)))
+  keepAlive(runPromise(computeRuntime(env, keepAlive, Promise.resolve())).then((runtime) => runtime.lookup(credential, true)))
 }
 
 export function keepWorking(lifetime?: WorkerLifetime) {
@@ -248,7 +230,8 @@ effect function served(source: Request, env: ProfileBindings & LegacyBindings, p
       const finished = afterReply === undefined ? undefined : Promise.withResolvers<void>()
       if (finished) try Scope.addFinalizer(try Scope.Scope, sync(finished.resolve))
       const completion = afterReply && finished ? try sync(() => ({ afterBody: Promise.all([afterReply, finished.promise]).then(() => {}) })) : undefined
-      const runtime = mode === "compute" ? try computeRuntime(env, keepWorking(lifetime), completion?.afterBody) : undefined
+      const { afterBody } = try sync(() => ({ afterBody: completion?.afterBody ?? Promise.resolve() }))
+      const runtime = mode === "compute" ? try computeRuntime(env, keepWorking(lifetime), afterBody) : undefined
       provide platformLayer(env, ready, noRequestDatabase) {
         return try provideService(respond(mode === "compute" ? computeRoutes : relayRoutes, { compute: runtime }), HttpServerRequest.HttpServerRequest, seen)
       }
@@ -258,7 +241,7 @@ effect function served(source: Request, env: ProfileBindings & LegacyBindings, p
       try start(env, ready)
       return try Effect.interruptible(provideService(respond(workerRoutes, { fallback: returnPageRoute,
         rateCache: mode === "cachedDeployment" ? inferenceCacheFor(env) : undefined,
-        credentialIssued: mode === "cachedDeployment" ? (token) => warmCredential(env, token, lifetime, afterReply !== undefined) : undefined,
+        credentialIssued: mode === "cachedDeployment" ? (token) => warmCredential(env, token, lifetime) : undefined,
         compatibility: (route) => tryPromise({
         try: () => legacyGmailResponse(source, route.path, env, db, providerFetch),
         catch: () => refused("ServiceUnavailable", "NoReason", now + 5000),
@@ -299,7 +282,7 @@ effect function relayed(request: Request, env: ProfileBindings, answer: Deferred
   }
 }
 
-export async function relayFromTable(request: Request, env: ProfileBindings, keepAlive: (work: Promise<unknown>) => void, cached = false, afterReply?: Promise<void>): Promise<Response> {
+export async function relayFromTable(request: Request, env: ProfileBindings, keepAlive: (work: Promise<unknown>) => void, cached: boolean, afterReply: Promise<void>): Promise<Response> {
   const answer = await runPromise(Deferred.make<Response>())
   const serving = effect {
     const runtime = cached ? (computeRuntime(env, keepAlive, afterReply) catch () => undefined) : undefined

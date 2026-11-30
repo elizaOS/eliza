@@ -41,10 +41,9 @@ The deployment checks funding against the quote before contacting a provider.
 Alpha and Grace check the cached funding, limits and replay state in a single
 read. Eligible requests can reach the provider concurrently. Their responses
 finish independently of account validation and usage recording. A standalone
-deployment reserves funds in its ledger. A Worker with durable reservations
-reads the cached grant, reserves the quote against the organization's active
-funding lease and records the [shared dispatch receipt](./shared/metering.md) before making the
-call. Its ledger reconciles actual usage asynchronously. A paid period supplies its remaining
+deployment reserves funds in its ledger. A cache-backed Worker records the
+[shared dispatch receipt](./shared/metering.md) after delivery, and its
+ledger reconciles actual usage asynchronously. A paid period supplies its remaining
 [allowance](./billing/allowance.md) first. Other readable plans use the
 account's [funded credits](./billing/funds.md). An active complimentary
 grant can sponsor inference through the same hold with the deployment as
@@ -77,8 +76,9 @@ The original hold settles once at the billed cost when usable counts were
 reported, including after a stream failure. It settles at the quote when no
 usable report arrived. A caller disconnect releases the provider connection
 and charges the greater of quoted and reported input tokens, plus the
-output tokens estimated from delivered text. Between dispatch and the
-provider's response headers, a disconnect charges only quoted input.
+output tokens estimated from delivered text. Between transport start and the
+provider's response headers, a disconnect charges only quoted input. A
+dispatch with a confirmed unsent request settles at zero.
 
 The [chat completion rules](./services/inference.md) define the framing,
 chunking and charge decisions. The [shared metering rules](./shared/metering.md)
@@ -101,6 +101,7 @@ pure def lawInferenceStreamHangUpChargesDeliveredText(reportedInput: int, delive
 pure def lawInferenceStreamClosesTheOriginalHold(lane: Holds::FundingLane, quote: int, allowanceAvailable: int, creditAvailable: int,
   dispatched: bool, end: Chat::CompletionEnd, quoted: Models::TokenCounts, creditFree: int): bool =
   Chat::lawAMissingReportChargesTheQuote(dispatched, end, quoted)
+  and Chat::lawADispatchThatNeverStartsCostsNothing(quoted)
   and Chat::lawEveryCallClosesItsHoldOnce(lane, quote, allowanceAvailable, creditAvailable, dispatched, end, quoted, creditFree)
 ```
 

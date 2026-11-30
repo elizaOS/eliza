@@ -336,16 +336,14 @@ The Worker (`@elizaos/cloud-worker`) reads its profile from the
 the Worker's other bindings, and its database from Hyperdrive. The bundled
 Worker selects cache-backed inference when either inference cache binding is
 present and requires both valid bindings for those routes. With neither
-binding, it uses database admission. Grace deployments can
-select `cachedGraceCloudWorker` to use the same cache-backed routes with the
-Grace Google mount. `graceCloudWorker` uses database admission. Alpha uses
-`readOnlyCloudWorker` and Grace uses `cachedGraceReadOnlyCloudWorker`
-for provider calls. Both return inference after one read-only cache
-decision and schedule account validation and usage recording separately.
-Concurrent paid requests can spend against the same observation and a
-terminated Worker can lose a receipt. The durable Worker reserves and
-records dispatch before it sends paid work. On the
-cache-backed Workers, chat, model discovery, batch speech, the speech relay
+binding, it uses database admission. `graceCloudWorker` uses database
+admission with the Grace Google mount. Alpha uses `readOnlyCloudWorker` and
+Grace uses `cachedGraceReadOnlyCloudWorker` for provider calls. Both return
+inference after one read-only cache decision and schedule account validation
+and usage recording separately. Concurrent paid requests can spend against
+the same observation and a terminated Worker can lose a receipt; no
+cache-backed Worker reserves or records dispatch before it sends paid work.
+On the cache-backed Workers, chat, model discovery, batch speech, the speech relay
 and Clef use the deployment’s shared Redis-compatible cache.
 The Worker reads a credential decision once and schedules revalidation with
 its own database connection. Identity, price and funding refreshes and usage

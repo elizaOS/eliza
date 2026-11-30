@@ -147,8 +147,8 @@ pure def lawClassesNeverShareALimit(a: RateClass, b: RateClass): bool = planRate
 ### Without complimentary approval, a speech window must fit within the account's remaining 120 minutes for the observed UTC day
 
 All devices of an account share the day beginning at midnight UTC. A
-deployment with durable reservations counts a full window at admission,
-enforcing the daily cap across simultaneous sessions. Alpha and Grace
+standalone deployment counts a full window at admission, enforcing the daily
+cap across simultaneous sessions. Alpha and Grace
 check the recorded day once per window and count usage after the window
 ends. Concurrent windows can see the same remaining minutes. A Worker
 that terminates before recording a window can leave it uncounted.

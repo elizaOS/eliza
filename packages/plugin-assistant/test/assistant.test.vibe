@@ -72,6 +72,10 @@ it.effect(`Refuse a reminder for a day that is not on the calendar, distinguish 
     { kind: "local", date: "2027-13-01", time: "09:00" },
     { kind: "local", date: "2027-00-10", time: "09:00" },
     { kind: "local", date: "0099-12-31", time: "09:00" },
+    { kind: "at", instant: "2030-02-30T10:00:00Z" },
+    { kind: "at", instant: "2030-04-31T10:00:00-05:00" },
+    { kind: "at", instant: "2030-03-01T24:00:01Z" },
+    { kind: "at", instant: "2030-03-01T10:00+01:60" },
   ]
   provide portsLayer(seen) {
     const admitted = try Effect.try(() => impossible.map((due) => validateToolArgs(ownerRemindersAction, { op: "create", plan: { title: "Pay the invoice", due } }).errors))
@@ -82,12 +86,15 @@ it.effect(`Refuse a reminder for a day that is not on the calendar, distinguish 
     }
     seen.answers.push(check({}))
     const past = reminderReply(try createReminder(planned("Pay the invoice", { kind: "day", date: "0999-12-31" })))
+    seen.answers.push(check({}))
+    const pastInstant = reminderReply(try createReminder(planned("Pay the invoice", { kind: "at", instant: "0099-12-31T10:00:00Z" })))
     const kept = rowsOf(seen, reminderKind)
-    try equal({ admitted, keptBefore: kept.length, refused: refused.map((result) => outcomeOf(result)), past: outcomeOf(past).outcome }, {
-      admitted: [[], [], [], [], []],
+    try equal({ admitted, keptBefore: kept.length, refused: refused.map((result) => outcomeOf(result)), past: outcomeOf(past).outcome, pastInstant: outcomeOf(pastInstant).outcome }, {
+      admitted: impossible.map(() => []),
       keptBefore: 0,
       refused: impossible.map(() => ({ success: false, text: "I couldn't read that reminder time. When should I remind you?", outcome: "REMINDER_TIME_INVALID" })),
       past: "REMINDER_TIME_PASSED",
+      pastInstant: "REMINDER_TIME_PASSED",
     })
     seen.answers.push(check({}))
     const leap = reminderReply(try createReminder(planned("Renew the passport", { kind: "local", date: "2028-02-29", time: "09:00" })))
@@ -104,6 +111,8 @@ it.effect(`Refuse a reminder for a day that is not on the calendar, distinguish 
       still: { kind: "once", atIso: "2028-02-29T14:00:00.000Z" },
       kept: 1,
     })
+    const endOfDay = try moveReminder({ target: "that", due: { kind: "at", instant: "2028-02-29T24:00:00.000-05:00" } }, said("m2"))
+    try equal([endOfDay.success, seen.tasks.get(row.taskId)?.trigger], [true, { kind: "once", atIso: "2028-03-01T05:00:00.000Z" }])
   }
 })
 

@@ -5,7 +5,7 @@ import { json, type Route } from "../../src/http/routes.vibe"
 import { listening, respond } from "../../src/http/server.vibe"
 import { deploymentLayer, parseProfile } from "@elizaos/cloud"
 import { chatBody, chatIngressPerMinute, hasImage, quote } from "../../src/services/chat-request.vibe"
-import { countInferenceRate, readInferenceGrant, loadInferenceGrant, type InferenceDecision } from "../../src/services/inference-admission.vibe"
+import { countInferenceRate, readOnlyInferenceGrant, loadInferenceGrant, type InferenceDecision } from "../../src/services/inference-admission.vibe"
 import { inferenceCache } from "../../src/services/inference-cache.vibe"
 import { serveInferenceCache } from "../support/database.ts"
 import { tokenDigest } from "../../src/shared/credential-crypto.vibe"
@@ -71,8 +71,8 @@ describe("WP5 Inference: chat admission", () => {
     const background: Promise<void>[] = []
     const paused = Promise.withResolvers<void>()
     const decide = (now: number, authorization: string | undefined = owner.headers.authorization, after?: Promise<void>, forceRefresh = false) =>
-      promise(() => readInferenceGrant({ cache, authorization, now, forceRefresh, rate: { rateClass: "StandardRequests" },
-        waitUntil: (work) => { background.push(work) },
+      promise(() => readOnlyInferenceGrant({ cache, authorization, now, forceRefresh, rate: { rateClass: "StandardRequests" },
+        waitUntil: (start) => { background.push(start()) },
         refresh: async () => { await after; return runPromise(cloud.inside(loadInferenceGrant(authorization))) },
       }))
     const drain = () => promise(() => Promise.all(background.splice(0)))
@@ -90,15 +90,15 @@ describe("WP5 Inference: chat admission", () => {
     try check(() => assert.strictEqual(shared?.reason, "CloudGateRateLimited"))
     try cloud.store.transaction((tx) => tx.query("UPDATE accounts SET device_epoch = device_epoch + 1 WHERE key = $1", [owner.userId]))
     const during = try decide(started + 1500, owner.headers.authorization, paused.promise)
-    const expired = try decide(started + 60_000)
+    const minuteLater = try decide(started + 60_000)
     paused.resolve()
     try drain()
     const revoked = try decide(started + 1501)
     try promise(() => server.close())
     const unavailable = try decide(started + 1502)
-    try check(() => assert.deepStrictEqual([malformed, cold, afterIssuance, warm, during, expired, revoked, unavailable].map(outcome), [
+    try check(() => assert.deepStrictEqual([malformed, cold, afterIssuance, warm, during, minuteLater, revoked, unavailable].map(outcome), [
       "AuthenticationRequired/CredentialUnknown", "ServiceUnavailable/NoReason", "AuthenticationRequired/CredentialUnknown", owner.userId, owner.userId,
-      "ServiceUnavailable/NoReason", "AuthenticationRequired/CredentialRevoked", "ServiceUnavailable/NoReason",
+      owner.userId, "AuthenticationRequired/CredentialRevoked", "ServiceUnavailable/NoReason",
     ]))
   }), 180_000)
 
@@ -109,6 +109,8 @@ describe("WP5 Inference: chat admission", () => {
     const { call } = try probeServer(cloud, [chatProbe(reached)])
     const send = (body: unknown) => call({ headers: { ...caller.headers, "content-type": "application/json" }, json: body })
     const user = { role: "user", content: "Name this picture in one short title ok." }
+    const strict = (schema: unknown) => send({ model: "test-chat", messages: [user], response_format: { type: "json_schema", json_schema: { name: "title", strict: true, schema } } })
+    const openTitle = { type: "object", properties: { title: { type: "string" } } }
     const answers = {
       unsupportedField: outcome(try send({ model: "test-chat", messages: [user], functions: [] })),
       planningTurn: outcome(try send({
@@ -136,6 +138,13 @@ describe("WP5 Inference: chat admission", () => {
       sourcelessImage: outcome(try send({ model: "test-chat", messages: [{ role: "user", content: [{ type: "image_url", image_url: {} }] }] })),
       openStrictSchema: outcome(try send({ model: "test-chat", messages: [user], response_format: { type: "json_schema", json_schema: { name: "title", strict: true, schema: { type: "object", properties: { title: { type: "string" } } } } } })),
       notJson: outcome(try call({ headers: { ...caller.headers, "content-type": "text/plain" } })),
+      mixedCaseJson: outcome(try call({ headers: { ...caller.headers, "content-type": "Application/JSON; charset=utf-8" }, json: { model: "test-chat", messages: [user] } })),
+      jsonPatch: outcome(try call({ headers: { ...caller.headers, "content-type": "application/json-patch+json" }, json: { model: "test-chat", messages: [user] } })),
+      nullableOpen: outcome(try strict({ type: ["object", "null"] })),
+      oneOfOpen: outcome(try strict({ oneOf: [openTitle] })),
+      allOfOpen: outcome(try strict({ allOf: [{ ...openTitle, required: ["title"] }] })),
+      prefixItemsOpen: outcome(try strict({ type: "array", prefixItems: [openTitle] })),
+      tupleItemsOpen: outcome(try strict({ type: "array", items: [openTitle] })),
       accepted: outcome(try send({
         model: "test-chat",
         messages: [{ role: "user", content: [{ type: "text", text: user.content }, { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } }] }],
@@ -159,11 +168,18 @@ describe("WP5 Inference: chat admission", () => {
       sourcelessImage: "400 invalid_request",
       openStrictSchema: "400 invalid_request",
       notJson: "400 invalid_request",
+      mixedCaseJson: { counts: { inputTokens: 10, cachedTokens: 0, outputTokens: 500 }, outputCap: 4096, capped: false, micros: 1212, image: false },
+      jsonPatch: "400 invalid_request",
+      nullableOpen: "400 invalid_request",
+      oneOfOpen: "400 invalid_request",
+      allOfOpen: "400 invalid_request",
+      prefixItemsOpen: "400 invalid_request",
+      tupleItemsOpen: "400 invalid_request",
       accepted: { counts: { inputTokens: 10, cachedTokens: 0, outputTokens: 64 }, outputCap: 64, capped: true, micros: 166, image: true },
       defaultOutput: { counts: { inputTokens: 10, cachedTokens: 0, outputTokens: 500 }, outputCap: 4096, capped: false, micros: 1212, image: false },
       shortDefaultOutput: { counts: { inputTokens: 10, cachedTokens: 0, outputTokens: 500 }, outputCap: 500, capped: false, micros: 1212, image: false }
     }))
-    try check(() => assert.deepStrictEqual(reached.length, 12))
+    try check(() => assert.deepStrictEqual(reached.length, 19))
   }))
 
   it.live("Limit chat ingress to 600 requests a minute from one address before authentication (spec/cloud/shared/rateLimit.md, \"Story: Refuse excess requests with a usable retry time\")", () => scoped(effect {

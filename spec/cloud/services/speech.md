@@ -252,11 +252,8 @@ pure def lawALongerRecordingNeverCostsLess(profile: SpeechProfile, shorter: Mill
 Batch speech uses the account's applicable standard limit. Direct
 complimentary approval exempts that plan counter. Alpha and Grace observe
 the applicable counters, funding lane and known replay state in one cache
-read. A Worker with durable reservations atomically
-reserves the quote in the organization's funding lease, claims
-the same hold key and stores a pending receipt before calling the speech
-provider. It retains the outcome for background ledger delivery across
-restarts and retries.
+read, call the speech provider, and record the outcome for background
+ledger delivery afterwards.
 
 A transcription's request id is minted per request, so a resent recording
 is a new paid request and an `Idempotency-Key` sent with it is ignored. A
