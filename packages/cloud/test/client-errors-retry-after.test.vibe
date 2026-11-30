@@ -1,0 +1,79 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { readCloudError, type CloudResponse } from "../src/client/errors.vibe"
+
+const NOW = 1_772_323_200_000
+
+function rateLimitedResponse(retryAfter: string | null, body = '{"error":"rate_limited"}'): CloudResponse {
+  return {
+    status: 429,
+    headers: {
+      get(name: string): string | null {
+        return name.toLowerCase() === "retry-after" ? retryAfter : null
+      },
+    },
+    text: () => Promise.resolve(body),
+  }
+}
+
+it.effect("readCloudError rejects overflowing Retry-After delay-seconds instead of producing Infinity or unsafe integers", effect () => {
+  for (const header of ["999999999999999999999999", "9007199254741"]) {
+    const err = try Effect.promise(() => readCloudError(rateLimitedResponse(header), NOW))
+    assert.strictEqual(err.failure.tag, "CloudRateLimited")
+    if (err.failure.tag === "CloudRateLimited") {
+      assert.strictEqual(err.failure.retryAt, 0, `expected 0 retryAt for overflowing Retry-After: ${header}`)
+    }
+  }
+})
+
+it.effect("readCloudError rejects malformed and impossible-date Retry-After headers while preserving valid RFC 9110 values", effect () => {
+  for (const invalid of [
+    "retry 10",
+    "foo 2026",
+    "1.5",
+    "-5",
+    "Wed, 30 Feb 2026 12:00:00 GMT",
+    "Sun, 29 Feb 2026 12:00:00 GMT",
+    "Mon, 29 Feb 2100 12:00:00 GMT",
+    "Thu, 31 Apr 2026 12:00:00 GMT",
+    "Wed, 21 Oct 2026 24:00:00 GMT",
+    "Wed, 21 Oct 2026 12:60:00 GMT",
+    "Wed, 21 Oct 2026 12:00:60 GMT",
+  ]) {
+    const err = try Effect.promise(() => readCloudError(rateLimitedResponse(invalid), NOW))
+    assert.strictEqual(err.failure.tag, "CloudRateLimited")
+    if (err.failure.tag === "CloudRateLimited") {
+      assert.strictEqual(err.failure.retryAt, 0, `expected 0 retryAt for invalid Retry-After: ${invalid}`)
+    }
+  }
+
+  const delayErr = try Effect.promise(() => readCloudError(rateLimitedResponse("120"), NOW))
+  assert.strictEqual(delayErr.failure.tag, "CloudRateLimited")
+  if (delayErr.failure.tag === "CloudRateLimited") {
+    assert.strictEqual(delayErr.failure.retryAt, NOW + 120_000)
+  }
+
+  const imfErr = try Effect.promise(() => readCloudError(rateLimitedResponse("Wed, 21 Oct 2026 07:28:00 GMT"), NOW))
+  assert.strictEqual(imfErr.failure.tag, "CloudRateLimited")
+  if (imfErr.failure.tag === "CloudRateLimited") {
+    assert.strictEqual(imfErr.failure.retryAt, Date.UTC(2026, 9, 21, 7, 28, 0))
+  }
+
+  const leapErr = try Effect.promise(() => readCloudError(rateLimitedResponse("Tue, 29 Feb 2028 00:00:00 GMT"), NOW))
+  assert.strictEqual(leapErr.failure.tag, "CloudRateLimited")
+  if (leapErr.failure.tag === "CloudRateLimited") {
+    assert.strictEqual(leapErr.failure.retryAt, Date.UTC(2028, 1, 29, 0, 0, 0))
+  }
+
+  const rfc850Err = try Effect.promise(() => readCloudError(rateLimitedResponse("Sunday, 06-Nov-94 08:49:37 GMT"), NOW))
+  assert.strictEqual(rfc850Err.failure.tag, "CloudRateLimited")
+  if (rfc850Err.failure.tag === "CloudRateLimited") {
+    assert.strictEqual(rfc850Err.failure.retryAt, Date.UTC(1994, 10, 6, 8, 49, 37))
+  }
+
+  const asctimeErr = try Effect.promise(() => readCloudError(rateLimitedResponse("Sun Nov  6 08:49:37 2026"), NOW))
+  assert.strictEqual(asctimeErr.failure.tag, "CloudRateLimited")
+  if (asctimeErr.failure.tag === "CloudRateLimited") {
+    assert.strictEqual(asctimeErr.failure.retryAt, Date.UTC(2026, 10, 6, 8, 49, 37))
+  }
+})
