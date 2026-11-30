@@ -33,6 +33,7 @@ export interface RelaySession {
   readonly admitWindow: (sessionId: string, window: number) => WindowAdmission!Failure!CloudContext
   readonly dispatchWindow: (sessionId: string, window: number) => void!Failure!CloudContext
   readonly beforeProviderStart: (window: number) => void!Refused
+  readonly providerInputAllowed: () => boolean!!
   readonly settleWindow: (sessionId: string, window: number, usage: WindowUsage) => void!Failure!CloudContext
   readonly retire: (sessionId: string) => void!Failure!CloudContext
   readonly ended: (sessionId: string) => SessionEnd!!CloudContext
@@ -119,6 +120,7 @@ type QueuedDevice = { readonly data: string | Uint8Array; readonly retried: bool
 type WaitingForProviderClose = { readonly kind: "waiting"; readonly from: ProviderConnection }
 type DeviceProgress = { readonly kind: "handled"; readonly opens: boolean } | WaitingForProviderClose
 type DeviceOutage = { readonly kind: "failed"; readonly failure: Failure }
+type DeviceEffect = WaitingForProviderClose | { readonly kind: "credentialRefused" }
 type RelayPayload = { readonly transcript?: string; readonly pcm?: Uint8Array }
 
 type Sent = "sent" | "unwritable" | "gone"
@@ -258,13 +260,14 @@ effect function providerWrite(write: void!SpeechWriteFailure, account?: () => vo
   return true
 }
 
-effect function deviceEffects(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals, before: Relay, after: Relay, frame: DeviceFrame): (WaitingForProviderClose | undefined)!Failure!(Scope.Scope | CloudContext) {
+effect function deviceEffects(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals, before: Relay, after: Relay, frame: DeviceFrame): (DeviceEffect | undefined)!Failure!(Scope.Scope | CloudContext) {
   const window = windowOf(shell, shell.current)
   const tts = shell.tts
   switch (frame.kind) {
     case "audio": {
       if (!acceptsAudio(before) || after.phase !== "RelayLive" || window === undefined) return
       const stt = try sttLink(shell, ports, sessionId, arrivals, window)
+      if (!(try ports.session.providerInputAllowed())) return { kind: "credentialRefused" }
       const accepted = try providerWrite(stt.link.send(frame.pcm), () => {
         window.pcmBytes += frame.pcm.length
         stt.lastAudioWindow = window
@@ -275,6 +278,7 @@ effect function deviceEffects(shell: Shell, ports: RelayPorts, sessionId: string
     case "tts": {
       if (!stageIs(after, frame.id, "UtteranceOpen") || window === undefined) return
       const link = try ttsLink(shell, ports, sessionId, arrivals, window)
+      if (!(try ports.session.providerInputAllowed())) return { kind: "credentialRefused" }
       const accepted = try providerWrite(link.speak(frame.id, frame.text, frame.flush), () => { window.ttsChars += frame.text.length })
       if (!accepted) return { kind: "waiting", from: link }
       shell.spoken.add(frame.id)
@@ -318,6 +322,10 @@ effect function deviceFrame(shell: Shell, ports: RelayPorts, sessionId: string, 
     : false
   const answer = relayStep(before, inputOf(frame, tokenMatches))
   const result = deviceEffects(shell, ports, sessionId, arrivals, before, answer.relay, frame) catch (failure): DeviceOutage => ({ kind: "failed", failure })
+  if (result?.kind === "credentialRefused") {
+    try advance(shell, writer, { tag: "CredentialRefused" })
+    return { kind: "handled", opens: false }
+  }
   if (result?.kind === "waiting") {
     if (!queued.retried) return result
     try annotateLogs(logError("a replacement speech provider link closed before writing"), { sessionId })
