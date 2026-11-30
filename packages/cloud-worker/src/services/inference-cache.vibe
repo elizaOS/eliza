@@ -64,7 +64,7 @@ export function inferenceCache(env: InferenceCacheBindings, deployment: string, 
     async command(args) {
       const response = await workerFetch(endpoint, {
         method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify(args), redirect: "error", signal: cacheDeadline()
+        body: JSON.stringify(args), redirect: "manual", signal: cacheDeadline()
       })
       if (!response.ok) throw new Error("inference cache unavailable")
       const reply: unknown = await response.json()
