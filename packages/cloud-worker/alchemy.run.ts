@@ -1,6 +1,7 @@
 // spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
 import path from "node:path"
 import * as Cloudflare from "@alchemy.run/cloudflare"
+import { parseProfile } from "@elizaos/cloud"
 import * as Alchemy from "alchemy"
 import * as Output from "alchemy/Output"
 import { makeBucketState } from "alchemy/State/BucketState"
@@ -284,10 +285,23 @@ function buildWorkerEnv(
     const releaseSha = process.env.GITHUB_SHA
     if (!releaseSha || !/^[a-f0-9]{40}$/.test(releaseSha)) throw new Error("Managed releases require their immutable Git revision")
     env.ELIZA_CLOUD_RELEASE_SHA = releaseSha
-    for (const name of ["INFERENCE_CACHE_URL", "INFERENCE_CACHE_TOKEN", "CEREBRAS_API_KEY"]) {
+    for (const name of ["INFERENCE_CACHE_URL", "INFERENCE_CACHE_TOKEN"]) {
       const value = process.env[name]?.trim()
       if (!value) throw new Error(`Managed Eliza Cloud requires ${name}`)
       env[name] = Redacted.make(value)
+    }
+    const settings = Effect.runSync(parseProfile(JSON.parse(profile))).environments[resolved.cloudEnvironment]
+    const inherited = new Set(asStringList(JSON.parse(process.env.ELIZA_CLOUD_EXISTING_PROVIDER_BINDINGS || "[]")))
+    const supportedSecrets = new Set(["CEREBRAS_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"])
+    for (const provider of settings.inference?.providers ?? []) {
+      if (provider.kind === "workers-ai") {
+        env[provider.binding] = Cloudflare.Workers.AI()
+      } else {
+        const name = provider.apiKeyEnv
+        const value = supportedSecrets.has(name) ? process.env[name]?.trim() : undefined
+        if (value) env[name] = Redacted.make(value)
+        else if (!inherited.has(name)) throw new Error(`Missing configured provider binding ${name}`)
+      }
     }
     if (!privateBootstrap && process.env.ELIZA_CLOUD_VERIFIED_SPEECH !== "true") throw new Error("Managed releases require the verified external Cartesia binding")
     if (target.kind === "production") {

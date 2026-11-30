@@ -184,6 +184,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           DATABASE_IDENTITY: ${{ vars.ELIZA_CLOUD_V4_DATABASE_IDENTITY }}
+          ELIZA_CLOUD_V4_PROFILE: ${{ vars.ELIZA_CLOUD_V4_PROFILE }}
         run: |
           if [[ "$ELIZA_CLOUD_PRIVATE_BOOTSTRAP" != true ]]; then
             name="eliza-cloud-v4-$CLOUD_ENVIRONMENT-speech-binding"
@@ -230,7 +231,10 @@ jobs:
             if (evidence.worker !== worker || active?.length !== 1 || active[0].percentage !== 100 || evidence.version !== active[0].version_id) throw new Error("Requalify the current v4 Worker speech binding")
             const { resources } = await cf(base + "versions/" + evidence.version)
             if (!resources.bindings.some(b => b.name === "CARTESIA_API_KEY" && b.type === "secret_text")) throw new Error("Missing qualified Cartesia binding")
-            await appendFile(process.env.GITHUB_OUTPUT, "verified=true\n")
+            const providers = JSON.parse(process.env.ELIZA_CLOUD_V4_PROFILE).environments[stage].inference.providers
+            const names = providers.flatMap(p => p.kind === "workers-ai" ? [] : [p.apiKeyEnv])
+            const existing = resources.bindings.filter(b => b.type === "secret_text" && names.includes(b.name)).map(b => b.name)
+            await appendFile(process.env.GITHUB_OUTPUT, "verified=true\nproviders=" + JSON.stringify(existing) + "\n")
           }
           JS
       - name: Build the deployable Worker with its verified environment profile
@@ -257,6 +261,10 @@ jobs:
           INFERENCE_CACHE_URL: ${{ secrets.INFERENCE_CACHE_URL }}
           INFERENCE_CACHE_TOKEN: ${{ secrets.INFERENCE_CACHE_TOKEN }}
           CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ELIZA_CLOUD_EXISTING_PROVIDER_BINDINGS: ${{ steps.speech.outputs.providers || '[]' }}
           ELIZA_CLOUD_VERIFIED_SPEECH: ${{ steps.speech.outputs.verified }}
           ELIZA_CLOUD_HYPERDRIVE_ID: ${{ vars.ELIZA_CLOUD_HYPERDRIVE_ID || '' }}
           ELIZA_CLOUD_HYPERDRIVE_NAME: ${{ vars.ELIZA_CLOUD_HYPERDRIVE_NAME || '' }}
@@ -303,7 +311,15 @@ jobs:
           }
           const names = new Set(uploaded.resources.bindings.filter(b => b.type === "secret_text").map(b => b.name))
           const bootstrap = process.env.ELIZA_CLOUD_PRIVATE_BOOTSTRAP === "true"
-          for (const required of [...(bootstrap ? [] : ["CARTESIA_API_KEY"]), "CEREBRAS_API_KEY", "INFERENCE_CACHE_URL", "INFERENCE_CACHE_TOKEN", "CLOUD_SEALING_KEY", "CLOUD_DIGEST_KEY", "CLOUD_ENTITLEMENT_PRIVATE_KEY"]) {
+          const profile = uploaded.resources.bindings.find(b => b.name === "CLOUD_PROFILE" && b.type === "plain_text")
+          const providers = JSON.parse(profile.text).environments[stage].inference.providers
+          for (const provider of providers) {
+            const native = provider.kind === "workers-ai"
+            if (!uploaded.resources.bindings.some(b => native ? b.name === provider.binding && b.type === "ai" : b.name === provider.apiKeyEnv && b.type === "secret_text")) {
+              throw new Error(`Missing binding for configured provider ${provider.id}`)
+            }
+          }
+          for (const required of [...(bootstrap ? [] : ["CARTESIA_API_KEY"]), "INFERENCE_CACHE_URL", "INFERENCE_CACHE_TOKEN", "CLOUD_SEALING_KEY", "CLOUD_DIGEST_KEY", "CLOUD_ENTITLEMENT_PRIVATE_KEY"]) {
             if (!names.has(required)) throw new Error(`Missing protected binding ${required}`)
           }
           if (bootstrap) {
