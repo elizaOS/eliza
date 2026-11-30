@@ -16,11 +16,11 @@ lemma ScanHit(lookups: seq<FeedLookup>)
 }
 
 lemma LookalikeFold(host: string, references: seq<string>)
-  ensures var r := Std.Collections.Seq.FoldLeft((found: Lookalike, reference: string) => (if (found.NotLookalike? && resemblesSite(host, reference)) then LooksLike(reference) else found), typed1_os__browser__protection(Lookalike.NotLookalike), references); r.LooksLike? ==> r.suggested in references
+  ensures var r := Std.Collections.Seq.FoldLeft((found: Lookalike, reference: string) => (if (found.NotLookalike? && resemblesSite(host, reference)) then LooksLike(reference) else found), typed2_os__browser__protection(Lookalike.NotLookalike), references); r.LooksLike? ==> r.suggested in references
   decreases |references|
 {
   var f := (found: Lookalike, reference: string) => (if (found.NotLookalike? && resemblesSite(host, reference)) then LooksLike(reference) else found);
-  var start := typed1_os__browser__protection(Lookalike.NotLookalike);
+  var start := typed2_os__browser__protection(Lookalike.NotLookalike);
   if |references| == 0 {
     reveal Std.Collections.Seq.FoldLeft();
   } else {
@@ -30,6 +30,59 @@ lemma LookalikeFold(host: string, references: seq<string>)
     LookalikeFold(host, prefix);
     ProofLib.FoldLeftAppend(f, start, prefix, last);
   }
+}
+
+lemma OldestPublicationFold(publications: seq<Publication>)
+  ensures lawOldestPublicationIsAbsentOrAnInputMinimum(publications)
+  decreases |publications|
+{
+  if |publications| == 0 {
+    reveal Std.Collections.Seq.FoldLeft();
+  } else {
+    var prefix := publications[..|publications| - 1];
+    var last := publications[|publications| - 1];
+    assert publications == prefix + [last];
+    OldestPublicationFold(prefix);
+    var start := typed0_os__browser__protection(Publication.UnknownPublication);
+    ProofLib.FoldLeftAppend(earlierPublication, start, prefix, last);
+    var prior := oldestKnownPublication(prefix);
+    var oldest := oldestKnownPublication(publications);
+    assert oldest == earlierPublication(prior, last);
+    if oldest.UnknownPublication? {
+      assert prior.UnknownPublication? && last.UnknownPublication?;
+      forall publication | publication in publications
+        ensures isUnknownPublication(publication)
+      {
+        if publication != last {
+          assert publication in prefix;
+        }
+      }
+    } else {
+      if oldest == prior {
+        assert prior in prefix;
+      }
+      assert oldest in publications;
+      forall publication | publication in publications
+        ensures publicationIsAtLeast(publication, oldest.at)
+      {
+        if publication != last {
+          assert publication in prefix;
+          if prior.UnknownPublication? {
+            assert isUnknownPublication(publication);
+          } else {
+            assert publicationIsAtLeast(publication, prior.at);
+            assert oldest.at <= prior.at;
+          }
+        }
+      }
+    }
+  }
+}
+
+lemma lawOldestPublicationIsAbsentOrAnInputMinimum_ensures(publications: seq<Publication>)
+  ensures (lawOldestPublicationIsAbsentOrAnInputMinimum(publications) == true)
+{
+  OldestPublicationFold(publications);
 }
 
 lemma DedupTwo(v: string)
