@@ -1,0 +1,19 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { isLoopbackHost } from "../src/network/ssrf.vibe"
+
+it.effect("isLoopbackHost recognizes localhost subdomains and non-canonical IPv6 loopback addresses", effect () => {
+  assert.strictEqual(isLoopbackHost("localhost"), true)
+  assert.strictEqual(isLoopbackHost("api.localhost"), true)
+  assert.strictEqual(isLoopbackHost("dev.sub.localhost."), true)
+  assert.strictEqual(isLoopbackHost("0:0:0:0:0:0:0:1"), true)
+  assert.strictEqual(isLoopbackHost("[0::1]"), true)
+  assert.strictEqual(isLoopbackHost("::0:1"), true)
+  assert.strictEqual(isLoopbackHost("0::ffff:127.0.0.1"), true)
+  assert.strictEqual(isLoopbackHost("0::ffff:7f00:1"), true)
+
+  assert.strictEqual(isLoopbackHost("notlocalhost.com"), false)
+  assert.strictEqual(isLoopbackHost("::"), false)
+  assert.strictEqual(isLoopbackHost("2001:4860:4860::8888"), false)
+  assert.strictEqual(isLoopbackHost("93.184.216.34"), false)
+})
