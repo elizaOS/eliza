@@ -126,19 +126,20 @@ pure def stepRevisionsOnlyGrow(before: ReminderAlarm, after: ReminderAlarm): boo
 pure def sometimesStaleTap(s: ReminderAlarm): bool = s.noticeRevision > 0 and reminderTap(s, s.noticeRevision) == NR::TapUnavailable
 ```
 
-### Recovery re-arms scheduled reminders and re-posts unhandled notices once per boot without writing the row
+### Recovery re-arms scheduled reminders and restores posted notices without writing the row
 
 Android drops alarms and notices at a reboot, and the owner can dismiss a
-notice. Recovery never writes the row, so the occurrence, the revision and
-the tap stay the same. It removes the alarm and notice of a reminder being
-deleted, arms a scheduled one again under the same capability check, and
-posts the notice of a posted one again once per boot (the model tracks one
-reminder; on Android, a single store-wide boot marker means a partial sweep
-failure can re-post already-restored notices under the same ID and route on
-the next sweep). The boot marker advances only when posting succeeded, so a
-notice that could not be posted, because notices are refused or the post
-failed, is retried at the next recovery. Each reminder is recovered on its
-own, so one damaged record does not stop the others.
+notice. Recovery leaves the row unchanged, so the occurrence, revision and
+tap route stay the same. It removes the alarm and notice of a reminder being
+deleted and arms a scheduled reminder again under the same capability check.
+
+The model tracks one reminder and marks its boot after a successful repost.
+Android uses one boot marker for the entire store. Recovery tries to record
+the boot after a successful sweep or when it finds no eligible posted
+notice. If a sweep finds an eligible posted notice and records a failure,
+the next sweep retries eligible notices, including notices restored earlier
+in the same boot, with the same IDs and tap routes. Recovery processes each
+record independently, so one damaged record does not stop the others.
 
 ```quint
 pure def reboot(s: ReminderAlarm): ReminderAlarm = { ...s, alarm: NoAlarm, noticeShown: false, boot: s.boot + 1 }
