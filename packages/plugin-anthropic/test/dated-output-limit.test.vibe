@@ -9,31 +9,38 @@ function createEmptyRuntime(): IAgentRuntime {
   } as unknown as IAgentRuntime
 }
 
-describe("getAnthropicModelOutputLimit for dated and prefixed 128k models", () => {
-  it("returns 128_000 for dated snapshots and provider-prefixed 128k Anthropic models", () => {
+describe('Anthropic model output limits (spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget")', () => {
+  it("uses 128_000 for the known direct and compatible provider model IDs", () => {
     for (const model of [
-      "claude-opus-4-6-20260205",
-      "claude-opus-4-7-20260301",
-      "claude-opus-4-8-20260401",
-      "claude-sonnet-4-6-20260217",
-      "claude-sonnet-5-20260501",
-      "claude-opus-5-20260501",
-      "claude-fable-5-20260501",
-      "anthropic/claude-opus-4-6",
-      "anthropic/claude-sonnet-4-6-20260217",
-      "claude-opus-4-6-latest",
+      "claude-opus-4-6",
+      "claude-opus-4-7",
+      "claude-opus-4-8",
+      "claude-sonnet-4-6",
+      "claude-sonnet-5",
+      "claude-opus-5",
+      "claude-fable-5",
+      "anthropic/claude-opus-4.6",
+      "anthropic/claude-opus-4.7",
+      "anthropic/claude-opus-4.8",
+      "anthropic/claude-sonnet-4.6",
+      "anthropic/claude-sonnet-5",
+      "anthropic/claude-opus-5",
+      "anthropic/claude-fable-5",
     ]) {
       assert.strictEqual(getAnthropicModelOutputLimit(model), 128_000, model)
       assert.strictEqual(resolveAnthropicMaxOutputTokens(createEmptyRuntime(), model), 128_000, model)
     }
   })
 
-  it("keeps 32_000 for earlier Opus 4 models and 64_000 for earlier Sonnet/Haiku models", () => {
+  it("keeps the fallback for earlier model IDs and unknown version suffixes", () => {
     for (const model of [
       "claude-opus-4-20250514",
       "claude-opus-4-1-20250805",
       "claude-opus-4-5",
       "claude-opus-4-5-20251101",
+      "claude-opus-4-6-20260205",
+      "claude-opus-4-6-latest",
+      "claude-opus-4-9",
     ]) {
       assert.strictEqual(getAnthropicModelOutputLimit(model), 32_000, model)
     }
@@ -41,6 +48,7 @@ describe("getAnthropicModelOutputLimit for dated and prefixed 128k models", () =
       "claude-sonnet-4-20250514",
       "claude-sonnet-4-5-20250929",
       "claude-haiku-4-5-20251001",
+      "claude-sonnet-4-7",
     ]) {
       assert.strictEqual(getAnthropicModelOutputLimit(model), 64_000, model)
     }

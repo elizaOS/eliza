@@ -363,6 +363,17 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       }
       assert.strictEqual((invalidCotErr as { code?: string })?.code, "ANTHROPIC_COT_BUDGET_INVALID")
       assert.strictEqual(server.requests.length, 6)
+
+      const compatibleModel = "anthropic/claude-opus-4.6"
+      const compatible = makeRuntime(server.baseUrl, { ANTHROPIC_LARGE_MODEL: compatibleModel })
+      assert.strictEqual(await handleTextLarge(compatible, { prompt: "use the proxy budget", maxTokens: 100_000 }), "ok")
+      const wire = server.requests.at(-1)?.json
+      assert.deepStrictEqual([wire?.model, wire?.max_tokens], [compatibleModel, 100_000])
+
+      const overflow = await handleTextLarge(compatible, { prompt: "above the proxy capacity", maxTokens: 128_001 })
+        .then(() => undefined, (error: unknown) => error)
+      assert.strictEqual((overflow as { code?: string })?.code, "ANTHROPIC_OUTPUT_BUDGET_UNSUPPORTED")
+      assert.strictEqual(server.requests.length, 7)
     } finally {
       await server.close()
     }
