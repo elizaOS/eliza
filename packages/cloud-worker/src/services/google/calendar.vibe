@@ -92,7 +92,7 @@ const eventIdPattern = /^[A-Za-z0-9_-]{1,1024}$/
 const isoDateTime = /^(\d{4})-(\d{2})-(\d{2})T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?|24:00:00(?:\.0{1,9})?)(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/
 const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/
 const compactDate = /^(\d{4})(\d{2})(\d{2})$/
-const compactUtcTime = /^(\d{4})(\d{2})(\d{2})T(?:[01]\d|2[0-3])[0-5]\d[0-5]\dZ$/
+const compactUtcTime = /^(\d{4})(\d{2})(\d{2})T(?:(?:[01]\d|2[0-3])[0-5]\d[0-5]\d|235960)Z$/
 
 function validCalendarDay(yearText: string, monthText: string, dayText: string): boolean {
   const yearInGregorianCycle = 2000 + Number(yearText) % 400
