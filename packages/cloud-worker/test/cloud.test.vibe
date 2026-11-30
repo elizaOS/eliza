@@ -278,7 +278,7 @@ describe("WP0 Foundation", () => {
     const refusedWhileDraining = try send(offline, "consent")
     const stopped = try send(offline, "session/" + oldTicket.sessionId + "/revoke")
     try cloud.inside(relay.retire(oldTicket.sessionId))
-    try cloud.inside(relay.settleWindow(oldTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 12, sttFinal: true, ttsFinal: true, dispatched: true }))
+    try cloud.inside(relay.settleWindow(oldTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 12, sttFinal: true, ttsFinal: true, dispatched: true, started: { stt: true, tts: true } }))
     try cloud.inside(migrateSpeechTickets(runtime.cache))
     const closed = try cloud.inside(Effect.flip(cachedRelaySession(runtime).openSocket(oldTicket.sessionId)))
     try check(() => assert.deepStrictEqual([same, other, replay.refusal.code, window.kind, refusedWhileDraining.status, stopped.status, closed.refusal.code],
@@ -1660,7 +1660,8 @@ describe("WP6 Speech batch (spec/cloud/services/speech.md)", () => {
     const heardSameId = try cloud.call("/api/v1/voice/stt", { form: try Effect.try(() => recordingForm({})), headers: chosenId })
     const heardAgainSameId = try cloud.call("/api/v1/voice/stt", { form: try Effect.try(() => recordingForm({})), headers: chosenId })
 
-    const usage = try sql(cloud, "SELECT service, quote, charged, outcome FROM usage_records WHERE organization_id = $1 ORDER BY settled_at, hold_key", [caller.organizationId])
+    const usage = try sql(cloud, "SELECT service, quote, charged, outcome FROM usage_records WHERE organization_id = $1 AND sponsored_cost IS NULL ORDER BY settled_at, hold_key", [caller.organizationId])
+    const repeats = try sql(cloud, "SELECT service, outcome, charged::int AS charged, sponsored_cost::int AS cost FROM usage_records WHERE organization_id = $1 AND sponsored_cost IS NOT NULL", [caller.organizationId])
     try check(() => assert.deepStrictEqual(
       {
         plain: [plain.status, plain.headers["content-type"], plain.headers["x-eliza-tts-provider"], plain.headers["x-eliza-tts-speed"], String(plain.body).length > 0],
@@ -1681,6 +1682,7 @@ describe("WP6 Speech batch (spec/cloud/services/speech.md)", () => {
         incomplete: [incomplete.status, (incomplete.body as { readonly error: string }).error],
         tooLarge: [tooLarge.status, (tooLarge.body as { readonly error: string }).error],
         chosenId: [paidWords.status, paidWords.headers["x-eliza-tts-speed"], otherWordsSameId.status, heardSameId.status, heardAgainSameId.status, speech.synthesized.at(-1)?.body.transcript],
+        repeats,
         usage: usage.map((row) => [row.service, Number(row.quote), Number(row.charged), row.outcome])
       },
       {
@@ -1709,6 +1711,7 @@ describe("WP6 Speech batch (spec/cloud/services/speech.md)", () => {
         incomplete: [400, "invalid_request"],
         tooLarge: [413, "content_too_large"],
         chosenId: [200, undefined, 200, 200, 200, "Free words"],
+        repeats: [{ service: "speech", outcome: "known", charged: 0, cost: 504 }],
         usage: [
           ["speech", 396, 396, "known"],
           ["speech", 216, 216, "known"],
@@ -2536,6 +2539,63 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
         quotes: [32_000, 32_000, 32_000]
       }
     ))
+  }), 60_000)
+
+  it.live('Reject invalid Google tile sessions at zero cost and forward a fresh session exactly (spec/cloud/services/maps.md, "Every tile a process serves shares one provider tile session, started beside the hold and renewed only near its expiry or when it is refused")', () => scoped(effect {
+    const now = Math.floor((try Clock.currentTimeMillis) / 1000)
+    const expires = now + 7200
+    const token = " opaque +/=_tile "
+    const badSessions = [
+      { session: token, expiry: "not-a-number" },
+      { session: token, expiry: String(now - 5) },
+      { session: token, expiry: String(Number.MAX_SAFE_INTEGER) },
+      { session: "   ", expiry: expires },
+    ]
+    let session: { session: string; expiry: number | string; imageFormat?: string } = badSessions[0]
+    let tileHeader: string | undefined = "Image/WebP; charset=binary"
+    let sessions = 0
+    const forwarded: Array<string | null> = []
+    const cloud = try testCloud({ mount: (fakes) => fakes.mount("/maps/", (request) => {
+      if (request.path === "/tile.googleapis.com/v1/createSession") {
+        sessions += 1
+        return { status: 200, body: session }
+      }
+      if (request.path === "/tile.googleapis.com/v1/2dtiles/1/1/0") {
+        const sent = request.query.get("session")
+        forwarded.push(sent)
+        if (sent !== token) return { status: 401 }
+        return {
+          status: 200,
+          ...(tileHeader === undefined ? {} : { headers: { "content-type": tileHeader } }),
+          body: "tile-bytes",
+        }
+      }
+      return undefined
+    }) })
+    const caller = try signedCaller(cloud, "tile-session")
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 100_000, requestKey: "tile-session-funds" }))
+    const tile = (key: string) => cloud.call("/api/v1/maps/tiles/1/1/0", { headers: { ...caller.headers, "idempotency-key": key } })
+    const refusals: Array<readonly [number, unknown]> = []
+    for (const [index, bad] of badSessions.entries()) {
+      session = bad
+      const reply = try tile(`bad-session-${index}`)
+      refusals.push([reply.status, reply.body])
+    }
+    const attemptedBeforeValid = forwarded.length
+    const refusedUsage = try sql(cloud, "SELECT count(*)::int AS settled, sum(u.charged)::int AS charged FROM maps_requests r JOIN usage_records u ON u.hold_key = r.hold_key WHERE r.operation = 'tile' AND r.status = 'refused' AND u.outcome = 'known' AND r.result IS NULL", [])
+
+    session = { session: token, expiry: expires, imageFormat: "JPEG" }
+    const mixedCase = try tile("mixed-case-tile-type")
+    const sessionsAfterFirst = sessions
+    tileHeader = undefined
+    const fallback = try tile("negotiated-tile-type")
+
+    try check(() => {
+      assert.deepStrictEqual(refusals.map(([status, body]) => [status, (body as { readonly error?: string }).error]), badSessions.map(() => [502, "provider_invalid_response"]))
+      assert.deepStrictEqual([attemptedBeforeValid, Number(refusedUsage[0]?.settled), Number(refusedUsage[0]?.charged)], [0, badSessions.length, 0])
+      assert.deepStrictEqual([mixedCase.status, mixedCase.headers["content-type"], mixedCase.headers["cache-control"], mixedCase.body], [200, "image/webp", "no-store", "tile-bytes"])
+      assert.deepStrictEqual([fallback.status, fallback.headers["content-type"], fallback.headers["cache-control"], fallback.body, sessions - sessionsAfterFirst, forwarded], [200, "image/jpeg", "no-store", "tile-bytes", 0, [token, token]])
+    })
   }), 60_000)
 })
 describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story: Connect my Google account with the access I chose\")", () => {

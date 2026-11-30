@@ -5,7 +5,7 @@ import * as X from "../../gen/workflow__execution.effect.vibe"
 import { nativeWindow, providerDigestCursor } from "../../gen/workflow__hostedDigest.effect.vibe"
 import {
   DIGEST_MISSED_TEXT, DIGEST_OVERLAP_TEXT, DIGEST_PAGE_LIMIT, DIGEST_PAUSED_TEXT, DIGEST_SOURCE_UNAVAILABLE_TEXT, HOSTED_TEMPLATE_VERSION,
-  digestCron, digestId, digestKeys, digestOccurrenceMissed, digestPhoneSpec, digestRecord, digestSourceState, digestSourceType, digestText, validateDigestSpec, type DigestRefused,
+  digestCron, digestId, digestKeys, digestOccurrenceMissed, digestPhoneSpec, digestRecord, digestSourceState, digestSourceType, digestText, parseDigestTimestamp, validateDigestSpec, type DigestRefused,
   type DigestSourceRecord, type DigestSpec, type HostedNativeSelection,
 } from "@elizaos/plugin-workflow-client"
 import { phoneWorkflowBytes, validatePhoneWorkflowSpec, workflowSha, workflowUuid } from "@elizaos/plugin-workflow-client"
@@ -74,8 +74,11 @@ function digestSources(service: WorkflowService) {
         return { source: metadata }
       }
       const at = try now
-      const observed = Date.parse(observedAt)
-      const expires = Date.parse(expiresAt)
+      const observed = parseDigestTimestamp(observedAt)
+      const expires = parseDigestTimestamp(expiresAt)
+      if (!Number.isFinite(observed) || !Number.isFinite(expires) || observed > at + 60000 || observed < at - 7 * 86400000 || expires <= at || expires > observed + 7 * 86400000) {
+        throw new WorkflowRefused({ status: 400, message: "Source must have a valid explicit freshness window of at most seven days", ...notSaved })
+      }
       const changed = () => new WorkflowRefused({ status: 409, message: "Selected source permission changed before saving", ...notSaved })
       if (live?.provider === "native") {
         const native = host.nativeDigests
@@ -86,9 +89,6 @@ function digestSources(service: WorkflowService) {
         const google = host.google
         if (google === undefined) throw changed()
         try mapError(assertHostedGoogleSource(google, live), changed)
-      }
-      if (!Number.isFinite(observed) || !Number.isFinite(expires) || observed > at + 60000 || observed < at - 7 * 86400000 || expires <= at || expires > observed + 7 * 86400000) {
-        throw new WorkflowRefused({ status: 400, message: "Source must have a valid explicit freshness window of at most seven days", ...notSaved })
       }
       try db(store.saveSource(owner, source))
       const { text: _text, ...metadata } = source
@@ -187,13 +187,13 @@ export function hostedDigests(service: WorkflowService) {
       if (source.revision !== spec.sourceRevision) throw new WorkflowRefused({ status: 409, message: "Reviewed snapshot revision changed" })
       if (source.live?.provider === "google" && spec.enabled) {
         const google = host.google
-        if (google === undefined || source.revoked || Date.parse(source.expiresAt) <= (try now)) throw new WorkflowRefused({ status: 409, message: "Selected Google source is unavailable" })
+        if (google === undefined || digestSourceState(source, try now) !== "current") throw new WorkflowRefused({ status: 409, message: "Selected Google source is unavailable" })
         try assertHostedGoogleSource(google, source.live)
       }
       if (source.live?.provider === "native" && spec.enabled) {
         const native = host.nativeDigests
-        if (native === undefined || source.revoked || Date.parse(source.expiresAt) <= (try now)) throw new WorkflowRefused({ status: 409, message: "Native source grant expired or revoked" })
-        const grant = try mapError(native.grant(source.live, Date.parse(source.expiresAt)), () => new WorkflowRefused({ status: 409, message: "Native source grant expired or revoked" }))
+        if (native === undefined || digestSourceState(source, try now) !== "current") throw new WorkflowRefused({ status: 409, message: "Native source grant expired or revoked" })
+        const grant = try mapError(native.grant(source.live, parseDigestTimestamp(source.expiresAt)), () => new WorkflowRefused({ status: 409, message: "Native source grant expired or revoked" }))
         if (grant.timeZone !== spec.timeZone) throw new WorkflowRefused({ status: 409, message: "Review a native source grant for this schedule time zone" })
       }
       return { receipt: try digestMutation(mutationId, spec, source, id, expected) }
@@ -311,7 +311,7 @@ export function hostedDigests(service: WorkflowService) {
     }
     const reviewed = try lock(bound)
     if (reviewed.replayed !== undefined) return { execution: service.runView(reviewed.replayed) }
-    const grant = try mapError(native.grant(reviewed.live, Date.parse(reviewed.source.expiresAt)), () => new WorkflowRefused({ status: 409, message: "Review a current native source for this dossier" }))
+    const grant = try mapError(native.grant(reviewed.live, parseDigestTimestamp(reviewed.source.expiresAt)), () => new WorkflowRefused({ status: 409, message: "Review a current native source for this dossier" }))
     const prepared = try lock(effect {
       const current = try bound
       if (current.replayed !== undefined) return { replayed: current.replayed }

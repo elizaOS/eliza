@@ -2,7 +2,7 @@
 import { addFrame, mayEnd, providerRetryMs, replyOf, settlementOf, speechHoldKey, sttCheck, sttCost, sttMeasured, ttsCheck, ttsHeaders, ttsQuote, type Pick, type ProviderReply, type SpeechProfile, type SpeechSettlement, type TimedStream, type TtsRequest } from "../../gen/cloud__services__speech.effect.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
 import { signed } from "../http/request-auth.vibe"
-import { jsonBody, type CloudContext, type Route, type RouteContext } from "../http/routes.vibe"
+import { baseType, jsonBody, type CloudContext, type Route, type RouteContext } from "../http/routes.vibe"
 import { Deployment, type EnvironmentProfile, IdempotencyKey, SynthesisBody } from "@elizaos/cloud"
 import { synthesize, synthesizeTimed, prepareTranscription, ProviderInvalidResponse, type SpeechFailure, type Synthesis, type TimedFrame, type Transcription } from "../providers/speech.vibe"
 import { requestDigest } from "../shared/dispatch-once.vibe"
@@ -142,11 +142,12 @@ function providerRefusal(failure: SpeechFailure, now: number): Refused {
   }
 }
 
-effect function heldCall<A, R>(context: RouteContext, requestId: string, quote: number, call: A!SpeechFailure!R, measure: (answer: A) => number, repeatable: boolean) {
+effect function heldCall<A, R>(context: RouteContext, requestId: string, quote: number, call: (beforeStart: void!Refused) => A!(SpeechFailure | Refused)!R, measure: (answer: A) => number, repeatable: boolean) {
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired")
   const ticket = try dispatchInference(context, caller, speechHoldKey(caller.organizationId, requestId), quote, repeatable ? "synthesis" : "transcription")
-  const answer = call catch effect (failure) => {
+  const answer = call(ticket.beforeProviderStart) catch effect (failure) => {
+    if (failure instanceof Refused) throw failure
     try ticket.finish(meteredOf(settlementOf(true, replyOfFailure(failure), 0)))
     throw providerRefusal(failure, try Clock.currentTimeMillis)
   }
@@ -166,7 +167,7 @@ function audioBytesOf(audioBase64: string): number {
   return audioBase64.length / 4 * 3 - (audioBase64.endsWith("==") ? 2 : audioBase64.endsWith("=") ? 1 : 0)
 }
 
-effect function timedLines<R>(frames: ReadonlyArray<TimedFrame>!SpeechFailure!R): Uint8Array!SpeechFailure!R {
+effect function timedLines<R>(frames: ReadonlyArray<TimedFrame>!(SpeechFailure | Refused)!R): Uint8Array!(SpeechFailure | Refused)!R {
   const read = try frames
   let sent: TimedStream = { frames: 0, audioBytes: 0 }
   const lines: Array<string> = []
@@ -206,15 +207,11 @@ effect function speak(context: RouteContext): HttpServerResponse.HttpServerRespo
     ...(served.timingHeader ? { "x-eliza-tts-timing": "character-v1" } : {})
   }
   if (served.timingHeader) {
-    const timed = try heldCall(context, requestId, quote, timedLines(synthesizeTimed(settings, synthesis)), () => quote, true)
+    const timed = try heldCall(context, requestId, quote, (beforeStart) => timedLines(synthesizeTimed(settings, synthesis, beforeStart)), () => quote, true)
     return HttpServerResponse.uint8Array(timed, { status: 200, contentType: "application/x-ndjson", headers })
   }
-  const audio = try heldCall(context, requestId, quote, synthesize(settings, synthesis), () => quote, true)
+  const audio = try heldCall(context, requestId, quote, (beforeStart) => synthesize(settings, synthesis, beforeStart), () => quote, true)
   return HttpServerResponse.uint8Array(audio.audio, { status: 200, contentType: audio.contentType, headers })
-}
-
-function baseType(contentType: string): string {
-  return (contentType.split(";")[0] ?? "").trim().toLowerCase()
 }
 
 effect function readUpload(context: RouteContext, profile: SpeechProfile): Upload!Refused {

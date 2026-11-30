@@ -375,6 +375,7 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
   const factored = factorResponseSchema({ type: "object", properties: { first: bigBranch, second: bigBranch }, required: ["first", "second"] })
   assert.ok(factored.$defs !== undefined)
 
+  const toolArgs = { n: 5, metadata: null, emptyMeta: null, score: 80, restricted: 25, rating: null, wholeOnly: 3 }
   let call = 0
   const srv = await startOpenAiTestServer((req, res) => {
     call += 1
@@ -396,7 +397,7 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
         message: {
           content: null,
           reasoning: "hidden-cot",
-          tool_calls: [{ id: "tc_1", type: "function", function: { name: "math_factorial", arguments: "{\"n\":5}" } }],
+          tool_calls: [{ id: "tc_1", type: "function", function: { name: "math_factorial", arguments: JSON.stringify(toolArgs) } }],
         },
         finish_reason: "tool_calls",
       }],
@@ -422,18 +423,57 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
     }) as GenerateTextResult
     assert.deepStrictEqual(JSON.parse(unionRes.text), { kind: "ok", n: 7 })
 
+    const metadata: JSONSchema = { type: ["object", "null"], properties: { tag: { type: "string" } }, required: ["tag"], additionalProperties: false }
+    const emptyMeta: JSONSchema = { type: ["object", "null"], additionalProperties: false }
+    const score: JSONSchema = { type: "number", minimum: 0, maximum: 100, description: "Quality score" }
+    const restricted: JSONSchema = { minimum: 0, anyOf: [{ type: "integer", minimum: 20 }, { type: "null" }] }
+    const rating: JSONSchema = { anyOf: [{ type: "integer", enum: [1, 4] }, { type: "null", description: "Unrated" }] }
+    const wholeOnly: JSONSchema = { type: "number", anyOf: [{ type: "integer" }, { type: "null" }] }
+    const nullableScore: JSONSchema = { anyOf: [score, { type: "null" }] }
+    const parameters: JSONSchema = {
+      type: "object",
+      properties: { n: { type: "number" }, metadata, emptyMeta, score: nullableScore, restricted, rating, wholeOnly },
+      required: ["n", "metadata", "emptyMeta", "score", "restricted", "rating", "wholeOnly"],
+      additionalProperties: false,
+    }
     const dottedRes = await handler(rt, {
       messages: [
         { role: "user", content: "fact 5" },
-        { role: "assistant", content: [{ type: "reasoning", text: "prior-cot", providerOptions: { cerebras: { model: "qwen-3.8-27b" } } }, { type: "text", text: "thinking" }] },
+        { role: "assistant", content: [
+          { type: "reasoning", text: "prior-cot", providerOptions: { cerebras: { model: "qwen-3.8-27b" } } },
+          { type: "text", text: "thinking" },
+          { type: "tool-call", toolCallId: "previous-v4", toolName: "math.factorial", input: undefined, args: { n: 3 } },
+          { type: "tool-call", toolCallId: "previous-wire", toolName: "math.factorial", arguments: { n: 4 }, args: { n: 3 } },
+          { type: "tool-call", toolCallId: "previous-v5", toolName: "math.factorial", input: { n: 6 }, arguments: { n: 4 }, args: { n: 3 } },
+        ] },
+        { role: "tool", toolCallId: "previous-v4", content: "6" },
+        { role: "tool", toolCallId: "previous-wire", content: "24" },
+        { role: "tool", toolCallId: "previous-v5", content: "720" },
         { role: "user", content: "go" },
       ],
-      tools: [{ name: "math.factorial", parameters: { type: "object", properties: { n: { type: "number" } }, required: ["n"], additionalProperties: false }, strict: true }],
+      tools: [{ name: "math.factorial", parameters, strict: true }],
     }) as GenerateTextResult
-    assert.deepStrictEqual(dottedRes.toolCalls, [{ id: "tc_1", name: "math.factorial", arguments: { n: 5 } }])
+    assert.deepStrictEqual(dottedRes.toolCalls, [{ id: "tc_1", name: "math.factorial", arguments: toolArgs }])
     assert.ok(Array.isArray(dottedRes.content) && isCerebrasReasoningPart(dottedRes.content[0], "qwen-3.8-27b"))
-    const sentMessages = srv.requests[1]?.json?.messages as Array<{ role: string; reasoning?: string }>
-    assert.strictEqual(sentMessages.find((m) => m.role === "assistant")?.reasoning, "prior-cot")
+    const wire = srv.requests[1]?.json
+    const sentMessages = wire?.messages as Array<{ role: string; reasoning?: string; tool_calls?: unknown }>
+    const assistant = sentMessages.find((m) => m.role === "assistant")
+    assert.strictEqual(assistant?.reasoning, "prior-cot")
+    assert.deepStrictEqual([wire?.tools, assistant?.tool_calls], [
+      [{ type: "function", function: { name: "math_factorial", strict: true, parameters: {
+        ...parameters,
+        properties: {
+          ...parameters.properties,
+          score: { ...score, type: ["number", "null"] },
+          emptyMeta: { type: ["object", "null"], additionalProperties: false, properties: {}, required: [] },
+        },
+      } } }],
+      [
+        { id: "previous-v4", type: "function", function: { name: "math_factorial", arguments: '{"n":3}' } },
+        { id: "previous-wire", type: "function", function: { name: "math_factorial", arguments: '{"n":4}' } },
+        { id: "previous-v5", type: "function", function: { name: "math_factorial", arguments: '{"n":6}' } },
+      ],
+    ])
 
     let stallErr: unknown
     try {
