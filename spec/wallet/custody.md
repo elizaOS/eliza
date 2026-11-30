@@ -18,7 +18,8 @@ Making a wallet draws one EVM key and one Solana key from the system's
 random source and seals both under the launch's storage key before either
 address is shown. A host that gave no storage key holds no wallet. The
 agent, a route caller without the owner's launch, and a second request
-cannot make one. Once made, the original accounts never change.
+cannot make one. A new wallet starts switched on. Once made, the original
+accounts never change.
 
 ```quint
 type Party = Owner | Agent
@@ -94,10 +95,11 @@ pure def nativeExportAllowed(c: Custody, approved: bool, family: str, address: s
 ### An authorized import adds one immutable key for its confirmed address
 
 An import names the exact private key and an address the owner confirmed
-in a native flow. The trusted wallet host must authorize the attempt. The
-wallet derives the address and stores the key only if it matches. An EVM
-key must be a valid 32-byte scalar. A Solana CLI keypair must have a valid
-seed and the public key it derives. Reimporting the same address keeps its
+in a native flow. The trusted wallet host must authorize the attempt, and
+only a wallet that is held and switched on accepts one. The wallet derives
+the address and stores the key only if it matches. An EVM key must be a
+valid 32-byte scalar. A Solana CLI keypair must have a valid seed and the
+public key it derives. Reimporting the same address keeps its
 existing sealed record. Only a missing address slot may receive a new
 record. An unreadable slot is left alone and does not count as a completed
 import. The original two accounts are never replaced and remain the

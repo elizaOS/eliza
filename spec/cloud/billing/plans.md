@@ -146,8 +146,9 @@ pure def lawClassesNeverShareALimit(a: RateClass, b: RateClass): bool = planRate
 
 ### Without complimentary approval, a speech window must fit within the account's remaining 120 minutes for the observed UTC day
 
-All devices of an account share the day beginning at midnight UTC. A
-deployment with durable reservations counts a full window at admission,
+All devices of an account share the day beginning at midnight UTC. Every
+window must request at least one millisecond. A deployment with durable
+reservations counts a full window at admission,
 enforcing the daily cap across simultaneous sessions. Read-only Workers
 check the recorded day once per window and count usage after the window
 ends. Concurrent windows can see the same remaining minutes. A Worker

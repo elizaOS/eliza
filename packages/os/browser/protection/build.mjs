@@ -90,33 +90,36 @@ export async function buildBrowserProtection(
     !existsSync(join(root, "../../dist/gen/os__browser__protection.js"))
   )
     throw Error("The browser protection model has not been generated");
-  await build({
-    entryPoints: [join(root, "advisory.mjs"), join(root, "warning.mjs")],
+  const browserBundle = {
     ...(useSourceModel ? { conditions: ["eliza-source", "module"] } : {}),
     bundle: true,
     format: "esm",
     platform: "browser",
     charset: "utf8",
+    logLevel: "silent",
+  };
+  await build({
+    ...browserBundle,
+    entryPoints: [join(root, "advisory.mjs"), join(root, "warning.mjs")],
     outdir: output,
     outExtension: { ".js": ".mjs" },
-    logLevel: "silent",
   });
-  const engine = await readFile(join(root, "extension.mjs"), "utf8");
   // Attribution fields stay at build time; a local notice path never ships.
   const runtimeFeeds = feeds.map(({ notice, homepage, ...feed }) => feed);
-  await writeFile(
-    join(output, "background.mjs"),
-    engine +
-      "\nexport const protection = installBrowserProtection({chrome:globalThis.chrome,..." +
-      JSON.stringify({
-        feeds: runtimeFeeds,
-        ...(excluded.length ? { neverBlock: excluded } : {}),
-        refreshAlarm,
-        exceptionAlarm,
-        advisory,
-      }) +
-      "});\n",
-  );
+  const config = JSON.stringify({
+    feeds: runtimeFeeds,
+    ...(excluded.length ? { neverBlock: excluded } : {}),
+    refreshAlarm,
+    exceptionAlarm,
+    advisory,
+  });
+  await build({
+    ...browserBundle,
+    entryPoints: [join(root, "extension.mjs")],
+    external: ["./policy.mjs", "./advisory.mjs"],
+    outfile: join(output, "background.mjs"),
+    footer: { js: `export const protection = installBrowserProtection({chrome:globalThis.chrome,...${config}});` },
+  });
   const manifest = {
     manifest_version: 3,
     name: "Eliza website protection",

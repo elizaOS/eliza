@@ -107,8 +107,9 @@ matches; inference always passes true, D16), else `409 idempotency_conflict`.
 A fresh key is refused `503 service_unavailable` when the plan is unreadable
 or an amount is negative. Otherwise an account-funded request is refused
 `402 insufficient_credits` if its available funds fall below the quote.
-Sponsored inference admits the quote even when both account balances are
-zero. No row is written for a refusal.
+Sponsored inference and speech admit the quote even when both account
+balances are zero. Each sponsored lane reserves only for its own service.
+No row is written for a refusal.
 
 ```quint
 type Admission = AdmitHold | ReplayHold | RefuseHold({ code: RefusalCode })
@@ -167,15 +168,14 @@ recorded for that sequence. A gap, a different generation, or mismatched
 receipt content cannot advance the ledger. The database returns idle
 funds after the cache is fenced, all live reservations have ended, every
 receipt through the final sequence is recorded, and the remaining
-balances agree.
-During drain, it can release a prepared lease that is proven to have
-never activated.
+balances agree. This release requires a fenced lease.
 
 The shell binds receipt identity to the original hold or Maps request.
 SQL locks the organization's lease and changes its receipt cursor, balances
 and any Maps hold in the same transaction. The cache reserves and enqueues
-in one durable write. The model below gives the balance and disposition
-decisions for one organization's lease.
+in one durable write. During drain, the shell also releases a prepared lease
+when it verifies the lease never activated. The model below gives the balance
+and disposition decisions for one organization's activated lease.
 
 ```quint
 type EscrowBucket = { granted: Micros, held: Micros, spent: Micros, returned: Micros }

@@ -198,7 +198,7 @@ quote and logged as an error.
 A geocoding call is billed by the status its reply names; its replies with
 status 200, 400 and 404 are all read. A reply naming a quota, a denial or a
 provider error (`OVER_QUERY_LIMIT`, `OVER_DAILY_LIMIT`, `REQUEST_DENIED`,
-`UNKNOWN_ERROR`) is rejected and not billed, whatever its status. Only `OK`
+`UNKNOWN_ERROR`) is rejected and not billed, even with status 200. Only `OK`
 with status 200 and `ZERO_RESULTS` with status 200 or 404 are billed, and
 `ZERO_RESULTS` answers no places. Any other reply, `INVALID_REQUEST` or an
 `OK` with status 400 or 404 included, and a reply that cannot be read, is

@@ -1,3 +1,28 @@
+lemma lawTheOldestPublicationIsKnownAndNoLaterThanAnyOther_ensures(dates: seq<PublicationDate>)
+  ensures (lawTheOldestPublicationIsKnownAndNoLaterThanAnyOther(dates) == true)
+{
+  if |dates| == 0 {
+    reveal Std.Collections.Seq.FoldLeft();
+  } else {
+    var prefix := dates[..|dates| - 1];
+    var last := dates[|dates| - 1];
+    assert dates == prefix + [last];
+    lawTheOldestPublicationIsKnownAndNoLaterThanAnyOther_ensures(prefix);
+    ProofLib.FoldLeftAppend(earlierPublication, unknownPublication, prefix, last);
+    var prior := oldestKnownPublication(prefix);
+    var oldest := oldestKnownPublication(dates);
+    assert oldest == earlierPublication(prior, last);
+    forall date | date in dates
+      ensures oldest.Undated? ==> date.Undated?
+      ensures oldest.Published? && date.Published? ==> oldest.at <= date.at
+    {
+      if date != last {
+        assert date in prefix;
+      }
+    }
+  }
+}
+
 lemma ScanHit(lookups: seq<FeedLookup>)
   ensures Std.Collections.Seq.FoldLeft(scanLookup, noHitYet, lookups).scanned == |lookups|
   ensures var h := Std.Collections.Seq.FoldLeft(scanLookup, noHitYet, lookups).hit; h >= 0 ==> 0 <= h < |lookups| && lookups[h].ListHit?

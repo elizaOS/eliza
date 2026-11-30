@@ -1,4 +1,5 @@
 import { createProtectionAdvisory } from "./advisory.mjs";
+import { oldestKnownPublication } from "#protection-model";
 import {
   downloadThreatFeed,
   exceptionRule,
@@ -89,11 +90,13 @@ export function installBrowserProtection({
           chrome.runtime.id,
           { warningPage, neverBlock: excluded },
         );
-        const dates = sources.map((source) => source.publishedAt).filter(Number.isFinite);
+        const oldest = oldestKnownPublication(sources.map(({ publishedAt }) =>
+          Number.isSafeInteger(publishedAt) ? { tag: "Published", at: publishedAt } : { tag: "Undated" },
+        ));
         await chrome.storage.local.set({
           protection: {
             updatedAt: Date.now(),
-            publishedAt: dates.length ? Math.min(...dates) : null,
+            publishedAt: oldest.tag === "Published" ? oldest.at : null,
             ruleCount,
             neverBlock: excluded,
             status: "current",

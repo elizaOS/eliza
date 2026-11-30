@@ -458,9 +458,9 @@ Deployments using read-only admission read funding and daily use once,
 then queue the window outcome after delivery under the [read-only admission rule](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time).
 
 The first window ends at the session's deadline. A later window ends one
-window after the moment it is admitted, never past the credential, so a
-renewal asked for before the live window ends never reaches further than one
-window: the device refuses an `extended` end further away than that and its
+window after the moment it is admitted, never past the credential. A renewal
+must extend the live window’s deadline. A renewal asked for before the live
+window ends never reaches further than one window: the device refuses an `extended` end further away than that and its
 clock slack, and ends the session as a protocol error.
 
 Discovered during boundary review: reserving shared hold keys before the

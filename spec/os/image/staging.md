@@ -30,9 +30,11 @@ staging only: never of a boot, a signature or a device qualification.
 ### A descriptor names a valid launcher, at most 32 unique first-boot grants, only reviewed privileged permissions, and distinct companions
 
 The reviewed privileged permissions are `android.permission.READ_PRIVILEGED_PHONE_STATE`
-and `android.permission.INSTALL_SELF_UPDATES`. A descriptor can name these permissions
-only in its privileged list. An absent list is empty and the shell refuses an explicit
-empty list.
+and `android.permission.INSTALL_SELF_UPDATES`. A descriptor's privileged list names
+only these, its first-boot grants name neither, and neither list names a permission
+twice. Companions
+have distinct module and package names, none of them the launcher's, and each pins
+a valid digest. An absent list is empty and the shell refuses an explicit empty list.
 
 ```quint
 import apk.* from "./apk"
