@@ -303,27 +303,41 @@ public enum OnDeviceIntelligence {
     }
 
     private static let statusBarTokens: Set<String> = [
-        "5g", "5guw", "5ge", "4g", "3g", "lte", "wi-fi", "wifi", "sos",
+        "5g", "5guw", "5ge", "5guc", "4g", "3g", "lte", "wi-fi", "wifi", "sos",
         "carrier", "at&t", "att", "verizon", "t-mobile", "sprint", "mint",
-        "visible", "vpn", "am", "pm", "uw", "uc", "hd", "silent"
+        "visible", "vpn", "am", "pm", "uw", "uc", "hd", "silent",
+        "ll", "ill", "ull", "all"
     ]
 
     private static let noisyChromeLines: Set<String> = [
         "back", "done", "cancel", "close", "skip", "next", "edit", "share", "save",
         "saved", "more", "menu", "home", "search", "explore", "profile", "inbox",
-        "notifications", "settings", "dismiss", "ok", "got it", "continue",
-        "open", "open in app", "get the app", "view all", "see all", "show more",
-        "read more", "learn more", "no service", "airplane mode",
+        "notifications", "settings", "dismiss", "ok", "got it", "continue", "finish",
+        "open", "open in app", "get the app", "view all", "see all", "show more", "show less",
+        "read more", "learn more", "no service", "airplane mode", "safari", "messages", "photos",
         "search or type url", "search or enter website name", "aa", "reload",
         "reader available", "private", "tabs", "bookmarks", "hide toolbar",
         "following", "for you", "following for you", "for you following",
-        "live", "friends", "shop", "discover",
+        "live", "friends", "shop", "discover", "personal", "encrypted",
         "add comment", "add a comment", "reply", "post", "repost", "retweet",
         "like", "likes", "comment", "comments", "subscribe", "subscribed",
         "follow", "message", "send", "send message", "imessage", "text message",
         "type a message", "delivered", "read", "today", "yesterday",
         "view all comments", "original sound", "promoted", "ad", "sponsored"
     ]
+
+    public static func looksLikeChromeTitle(_ title: String) -> Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        if isScreenshotChromeLine(trimmed) {
+            return true
+        }
+        let letterCount = trimmed.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
+        if letterCount < 2 {
+            return true
+        }
+        return false
+    }
 
     public static func stripScreenshotChrome(_ text: String) -> String {
         let rawLines = text
@@ -339,30 +353,35 @@ public enum OnDeviceIntelligence {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return true }
 
-        // Drop lines with zero alphanumeric characters (pure glyphs/icons/dividers).
         if trimmed.rangeOfCharacter(from: .alphanumerics) == nil {
             return true
         }
 
-        // Drop single-character stray OCR artifacts (e.g. "x", "<", "i").
-        if trimmed.count == 1 {
+        if trimmed.count <= 2 && !trimmed.contains("$") {
             return true
         }
 
-        // Drop iOS status bar lines (clock, signal, carrier, battery — standalone or merged).
         if isStatusBarLine(trimmed) {
             return true
         }
 
+        // Pure standalone 1-4 digit numbers (battery %, unread counts, tab counts) without currency.
+        let strippedDigits = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "•·|()[]<>‹›←→✕×,.\\/-+ "))
+        if !strippedDigits.isEmpty,
+           strippedDigits.count <= 4,
+           strippedDigits.allSatisfy(\.isNumber),
+           !trimmed.contains("$") {
+            return true
+        }
+
         let normalized = normalizeChromeCandidate(trimmed)
-        if normalized.isEmpty || normalized.count == 1 {
+        if normalized.isEmpty || normalized.count <= 2 {
             return true
         }
         if noisyChromeLines.contains(normalized) {
             return true
         }
 
-        // Handle chrome bars joined with dividers like "Following | For You" or "< Back · Done".
         let dividerParts = trimmed
             .components(separatedBy: CharacterSet(charactersIn: "|•·/"))
             .map { normalizeChromeCandidate($0) }
@@ -375,7 +394,7 @@ public enum OnDeviceIntelligence {
     }
 
     private static func normalizeChromeCandidate(_ line: String) -> String {
-        let chromeEdgeChars = CharacterSet(charactersIn: "<‹«←>›»→✕×✖•·….,!?|/+-—–:;()[]{}")
+        let chromeEdgeChars = CharacterSet(charactersIn: "<‹«←>›»→✕×✖•·….,!?|/+-—–:;()[]{}\\")
             .union(.whitespacesAndNewlines)
         let stripped = line.trimmingCharacters(in: chromeEdgeChars).lowercased()
         return stripped
@@ -385,9 +404,17 @@ public enum OnDeviceIntelligence {
     }
 
     private static func isStatusBarLine(_ line: String) -> Bool {
+        // Dynamic Island / iOS status-bar clock with optional trailing OCR artifact (e.g. "11:21 M", "7:07 A", "4:231", "1:50 \", "3:07 ·").
+        if line.range(
+            of: #"^[•·◀‹<\s]*\d{1,2}:\d{2}\d?(?:\s*(?:[ap]m|[A-Za-z\\/|•·.,!?\-]{1,2}))?$"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil {
+            return true
+        }
+
         let tokens = line
             .components(separatedBy: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "|•·")))
-            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "()[]<>‹›←→✕×,.")) }
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "()[]<>‹›←→✕×,.\\/-")) }
             .filter { !$0.isEmpty }
         guard !tokens.isEmpty else { return true }
 
@@ -401,12 +428,23 @@ public enum OnDeviceIntelligence {
                 matchedStatusToken = true
                 continue
             }
-            if lower.range(of: #"^\d{1,2}:\d{2}(?:[ap]m)?$"#, options: .regularExpression) != nil {
+            // OCR-mangled cellular indicators like "5gč", "5g&", "5g+", "lte+", "4g+"
+            if lower.range(of: #"^(?:5g|4g|3g|lte)[^\s]{0,2}$"#, options: .regularExpression) != nil {
                 matchedStatusToken = true
                 continue
             }
-            if lower.range(of: #"^\d{1,3}%$"#, options: .regularExpression) != nil {
+            if lower.range(of: #"^\d{1,2}:\d{2}\d?(?:[ap]m)?$"#, options: .regularExpression) != nil {
                 matchedStatusToken = true
+                continue
+            }
+            if lower.range(of: #"^\d{1,3}%?$"#, options: .regularExpression) != nil {
+                // Only counts as status bar if paired with another status token (e.g. "5G 58", "LTE 82%"), or ends in %
+                if lower.hasSuffix("%") {
+                    matchedStatusToken = true
+                }
+                continue
+            }
+            if lower.count == 1 && matchedStatusToken {
                 continue
             }
             return false
@@ -535,6 +573,11 @@ public enum OnDeviceIntelligence {
             tags.insert("geo-candidate")
         }
 
+        let preferredTitleLine = lines.first(where: { line in
+            let letters = line.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
+            return letters >= 3
+        }) ?? lines.first
+
         let rawTitle = titleHint?.trimmingCharacters(in: .whitespacesAndNewlines)
         let title: String
         if let rawTitle, !rawTitle.isEmpty {
@@ -543,7 +586,7 @@ public enum OnDeviceIntelligence {
             title = place
         } else if kind == .receipt, let merchant {
             title = amountText.map { "\(merchant) Receipt (\($0))" } ?? "\(merchant) Receipt"
-        } else if let firstLine = lines.first {
+        } else if let firstLine = preferredTitleLine {
             title = String(firstLine.prefix(90))
         } else {
             title = "Captured \(kind.label)"

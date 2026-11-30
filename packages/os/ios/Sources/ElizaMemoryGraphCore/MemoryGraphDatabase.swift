@@ -291,6 +291,99 @@ public actor MemoryGraphDatabase {
         try execute("DELETE FROM scanned_skipped_assets;")
     }
 
+    @discardableResult
+    public func repairChromeTitlesIfNeeded() throws -> Int {
+        let records = try list(sources: [.screenshot, .photo], limit: 2000)
+        var repaired = 0
+        for rec in records {
+            guard !rec.rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  OnDeviceIntelligence.looksLikeChromeTitle(rec.title) else {
+                continue
+            }
+            let reextracted = OnDeviceIntelligence.extractHeuristically(
+                text: rec.rawText,
+                titleHint: nil,
+                urlHint: rec.url,
+                capturedAt: rec.capturedAt
+            )
+            guard reextracted.title != rec.title,
+                  !OnDeviceIntelligence.looksLikeChromeTitle(reextracted.title) else {
+                continue
+            }
+            let updated = MemoryRecord(
+                id: rec.id,
+                source: rec.source,
+                kind: reextracted.kind,
+                title: reextracted.title,
+                summary: reextracted.summary,
+                rawText: rec.rawText,
+                url: rec.url ?? reextracted.url,
+                domain: rec.domain ?? reextracted.url.flatMap { URL(string: $0)?.host },
+                localAssetId: rec.localAssetId,
+                latitude: rec.latitude,
+                longitude: rec.longitude,
+                placeName: rec.placeName ?? reextracted.placeName,
+                merchant: rec.merchant ?? reextracted.merchant,
+                amountText: rec.amountText ?? reextracted.amountText,
+                deadlineAt: rec.deadlineAt ?? reextracted.deadlineAt,
+                tags: reextracted.tags,
+                entities: reextracted.entities,
+                capturedAt: rec.capturedAt,
+                createdAt: rec.createdAt,
+                pinned: rec.pinned
+            )
+            try upsertSilent(updated)
+            repaired += 1
+        }
+        if repaired > 0 {
+            postDidChangeNotification()
+        }
+        return repaired
+    }
+
+    private func upsertSilent(_ record: MemoryRecord) throws {
+        let handle = try ensureOpen()
+        let encoder = JSONEncoder()
+        let tagsJSON = String(data: (try? encoder.encode(record.tags)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
+        let entitiesJSON = String(data: (try? encoder.encode(record.entities)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
+        let sql = """
+        INSERT OR REPLACE INTO memory_records (
+            id, source, kind, title, summary, raw_text, url, domain, local_asset_id,
+            latitude, longitude, place_name, merchant, amount_text, deadline_at,
+            tags_json, entities_json, captured_at, created_at, pinned
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw MemoryGraphDatabaseError.prepareFailed(String(cString: sqlite3_errmsg(handle)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, record.id)
+        bindText(stmt, 2, record.source.rawValue)
+        bindText(stmt, 3, record.kind.rawValue)
+        bindText(stmt, 4, record.title)
+        bindText(stmt, 5, record.summary)
+        bindText(stmt, 6, record.rawText)
+        bindOptionalText(stmt, 7, record.url)
+        bindOptionalText(stmt, 8, record.domain)
+        bindOptionalText(stmt, 9, record.localAssetId)
+        bindOptionalDouble(stmt, 10, record.latitude)
+        bindOptionalDouble(stmt, 11, record.longitude)
+        bindOptionalText(stmt, 12, record.placeName)
+        bindOptionalText(stmt, 13, record.merchant)
+        bindOptionalText(stmt, 14, record.amountText)
+        bindOptionalDouble(stmt, 15, record.deadlineAt?.timeIntervalSince1970)
+        bindText(stmt, 16, tagsJSON)
+        bindText(stmt, 17, entitiesJSON)
+        sqlite3_bind_double(stmt, 18, record.capturedAt.timeIntervalSince1970)
+        sqlite3_bind_double(stmt, 19, record.createdAt.timeIntervalSince1970)
+        sqlite3_bind_int(stmt, 20, record.pinned ? 1 : 0)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw MemoryGraphDatabaseError.stepFailed(String(cString: sqlite3_errmsg(handle)))
+        }
+        try refreshFTS(handle: handle, record: record)
+    }
+
     public func get(id: String) throws -> MemoryRecord? {
         let handle = try ensureOpen()
         var stmt: OpaquePointer?

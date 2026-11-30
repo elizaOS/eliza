@@ -199,4 +199,39 @@ final class PhotoGraphScannerAndCacheTests: XCTestCase {
         AssetImageCache.shared.removeCachedImages(forAssetId: "picked-test-text")
         AssetImageCache.shared.removeCachedImages(forAssetId: "picked-test-visual")
     }
+
+    func testScanAllPlanAndDynamicIslandChromeRepair() async throws {
+        let ids = (1...120).map { "A-\($0)" }
+        let allPlan = ScreenshotScanner.planBatch(
+            libraryAssetIDs: ids,
+            indexedIDs: Set(ids.prefix(20)),
+            skippedIDs: [],
+            batchSize: 0
+        )
+        XCTAssertEqual(allPlan.batchIDs.count, 100)
+        XCTAssertEqual(allPlan.remainingAfterBatch, 0)
+
+        let raw1 = "3:07 ·\n•ll 5Gč 58\nAction Required\nYou have a credit freeze in place."
+        let ext1 = OnDeviceIntelligence.extractHeuristically(text: raw1)
+        XCTAssertEqual(ext1.title, "Action Required")
+
+        let raw2 = "12:09 A\n• Safari\nTransaction Details\nApple Store\n$4,299.47\nPending transaction"
+        let ext2 = OnDeviceIntelligence.extractHeuristically(text: raw2)
+        XCTAssertFalse(OnDeviceIntelligence.looksLikeChromeTitle(ext2.title))
+        XCTAssertFalse(ext2.title.contains("12:09"))
+
+        let db = MemoryGraphDatabase(databaseURL: tempDirectory.appendingPathComponent("repair.sqlite"))
+        try await db.upsert(MemoryRecord(
+            id: "asset:stale-chrome",
+            source: .screenshot,
+            kind: .note,
+            title: "•ll 5Gč 58",
+            summary: "•ll 5Gč 58",
+            rawText: raw1
+        ))
+        let repaired = try await db.repairChromeTitlesIfNeeded()
+        XCTAssertEqual(repaired, 1)
+        let fixed = try await db.get(id: "asset:stale-chrome")
+        XCTAssertEqual(fixed?.title, "Action Required")
+    }
 }

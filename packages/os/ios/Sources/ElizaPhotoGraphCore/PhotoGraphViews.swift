@@ -68,6 +68,7 @@ public final class PhotoGraphViewModel: ObservableObject {
     private let sourceFilter: [MemorySource]?
     private var reloadTask: Task<Void, Never>?
     private var scanTask: Task<Void, Never>?
+    private var didRunTitleRepair = false
 
     public init(sourceFilter: [MemorySource]? = [.screenshot, .photo]) {
         self.sourceFilter = sourceFilter
@@ -82,11 +83,15 @@ public final class PhotoGraphViewModel: ObservableObject {
     }
 
     public func reloadAsync() async {
+        if !didRunTitleRepair {
+            didRunTitleRepair = true
+            _ = try? await MemoryGraphDatabase.shared.repairChromeTitlesIfNeeded()
+        }
         let fetched: [MemoryRecord]
         if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            fetched = (try? await MemoryGraphDatabase.shared.list(sources: sourceFilter, kind: selectedKind, limit: 500)) ?? []
+            fetched = (try? await MemoryGraphDatabase.shared.list(sources: sourceFilter, kind: selectedKind, limit: 1500)) ?? []
         } else {
-            fetched = (try? await MemoryGraphDatabase.shared.search(query: searchText, sources: sourceFilter, kind: selectedKind, limit: 250)) ?? []
+            fetched = (try? await MemoryGraphDatabase.shared.search(query: searchText, sources: sourceFilter, kind: selectedKind, limit: 500)) ?? []
         }
         guard !Task.isCancelled else { return }
         let newStats = (try? await MemoryGraphDatabase.shared.stats()) ?? MemoryGraphStats()
@@ -120,13 +125,16 @@ public final class PhotoGraphViewModel: ObservableObject {
         )
     }
 
-    public func scanRealPhotos(batchSize: Int = 40) {
+    public func scanRealPhotos(batchSize: Int = 0) {
         guard !isScanning else { return }
         let scope = scanScope
         isScanning = true
+        let plannedBatch = batchSize <= 0
+            ? max(1, remainingUnindexed)
+            : min(batchSize, max(1, remainingUnindexed > 0 ? remainingUnindexed : batchSize))
         scanProgress = ScreenshotScanProgress(
             totalInLibrary: totalInLibrary,
-            batchTotal: min(batchSize, max(1, remainingUnindexed > 0 ? remainingUnindexed : batchSize)),
+            batchTotal: plannedBatch,
             scannedInBatch: 0,
             newlyIndexed: 0,
             remainingUnindexed: remainingUnindexed,
@@ -178,52 +186,41 @@ public final class PhotoGraphViewModel: ObservableObject {
             newlyIndexed: 0,
             remainingUnindexed: total,
             isScanning: true,
-            statusText: "Loading \(total) picked photo\(total == 1 ? "" : "s")…"
+            statusText: "Adding \(total) picked photo\(total == 1 ? "" : "s")…"
         )
-        statusBanner = "Loading \(total) picked photo\(total == 1 ? "" : "s")…"
+        statusBanner = "Adding \(total) picked photo\(total == 1 ? "" : "s")…"
 
         scanTask = Task {
-            var inputs: [PickedPhotoInput] = []
-            inputs.reserveCapacity(items.count)
-            for item in items {
-                if Task.isCancelled { break }
-                guard let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty else {
-                    continue
-                }
-                var capturedAt: Date?
-                var lat: Double?
-                var lon: Double?
-                var isScreenshot = false
-                if let localId = item.itemIdentifier, !localId.isEmpty {
-                    let fetch = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil)
-                    if let asset = fetch.firstObject {
-                        capturedAt = asset.creationDate
-                        lat = asset.location?.coordinate.latitude
-                        lon = asset.location?.coordinate.longitude
-                        isScreenshot = asset.mediaSubtypes.contains(.photoScreenshot)
-                    }
-                }
-                inputs.append(PickedPhotoInput(
-                    id: item.itemIdentifier,
-                    imageData: data,
-                    capturedAt: capturedAt,
-                    latitude: lat,
-                    longitude: lon,
-                    isScreenshot: isScreenshot
-                ))
-            }
-
-            if inputs.isEmpty {
-                self.statusBanner = "Could not load the selected photos."
-                self.isScanning = false
-                self.scanTask = nil
-                await self.reloadAsync()
-                return
-            }
-
             do {
-                let result = try await ScreenshotScanner.shared.indexPickedPhotos(
-                    inputs,
+                let result = try await ScreenshotScanner.shared.indexPickedStream(
+                    totalCount: items.count,
+                    nextItem: { index in
+                        let item = items[index]
+                        guard let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty else {
+                            return nil
+                        }
+                        var capturedAt: Date?
+                        var lat: Double?
+                        var lon: Double?
+                        var isScreenshot = false
+                        if let localId = item.itemIdentifier, !localId.isEmpty {
+                            let fetch = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil)
+                            if let asset = fetch.firstObject {
+                                capturedAt = asset.creationDate
+                                lat = asset.location?.coordinate.latitude
+                                lon = asset.location?.coordinate.longitude
+                                isScreenshot = asset.mediaSubtypes.contains(.photoScreenshot)
+                            }
+                        }
+                        return PickedPhotoInput(
+                            id: item.itemIdentifier,
+                            imageData: data,
+                            capturedAt: capturedAt,
+                            latitude: lat,
+                            longitude: lon,
+                            isScreenshot: isScreenshot
+                        )
+                    },
                     onProgress: { progress in
                         Task { @MainActor in
                             self.scanProgress = progress
@@ -401,13 +398,9 @@ public struct PhotoGraphDashboardView: View {
 
     private var primaryScanButtonLabel: String {
         if vm.remainingUnindexed > 0 {
-            let nextCount = min(40, vm.remainingUnindexed)
-            if vm.stats.screenshotCount > 0 {
-                return "Scan Next \(nextCount) (\(vm.remainingUnindexed) left)"
-            }
-            return "Scan \(nextCount) (\(vm.remainingUnindexed) left)"
+            return "Scan All (\(vm.remainingUnindexed) left)"
         }
-        return vm.scanScope == .screenshots ? "Scan Screenshots" : "Scan Library"
+        return vm.scanScope == .screenshots ? "Scan Screenshots" : "Scan All Photos"
     }
 
     public var body: some View {
@@ -493,7 +486,7 @@ public struct PhotoGraphDashboardView: View {
                             .tint(.red)
                         } else {
                             Button {
-                                vm.scanRealPhotos(batchSize: 40)
+                                vm.scanRealPhotos(batchSize: 0)
                             } label: {
                                 Label(primaryScanButtonLabel, systemImage: "photo.stack")
                                     .font(.subheadline.weight(.semibold))
@@ -506,7 +499,7 @@ public struct PhotoGraphDashboardView: View {
 
                             PhotosPicker(
                                 selection: $pickerItems,
-                                maxSelectionCount: 50,
+                                maxSelectionCount: nil,
                                 matching: .images,
                                 photoLibrary: .shared()
                             ) {

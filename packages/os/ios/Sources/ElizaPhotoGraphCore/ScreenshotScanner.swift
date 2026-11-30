@@ -113,6 +113,7 @@ private final class AtomicScanControl: @unchecked Sendable {
     private let lock = NSLock()
     private var scanning = false
     private var cancelRequested = false
+    private var latestProgress: ScreenshotScanProgress?
 
     var isScanning: Bool {
         lock.lock()
@@ -126,12 +127,25 @@ private final class AtomicScanControl: @unchecked Sendable {
         return cancelRequested
     }
 
+    var currentProgress: ScreenshotScanProgress? {
+        lock.lock()
+        defer { lock.unlock() }
+        return latestProgress
+    }
+
+    func setProgress(_ progress: ScreenshotScanProgress) {
+        lock.lock()
+        latestProgress = progress
+        lock.unlock()
+    }
+
     func beginScan() -> Bool {
         lock.lock()
         defer { lock.unlock() }
         if scanning { return false }
         scanning = true
         cancelRequested = false
+        latestProgress = nil
         return true
     }
 
@@ -145,6 +159,7 @@ private final class AtomicScanControl: @unchecked Sendable {
         lock.lock()
         scanning = false
         cancelRequested = false
+        latestProgress = nil
         lock.unlock()
     }
 }
@@ -161,11 +176,15 @@ public actor ScreenshotScanner {
         control.isScanning
     }
 
+    public nonisolated var currentScanProgress: ScreenshotScanProgress? {
+        control.currentProgress
+    }
+
     public nonisolated func cancelScan() {
         control.requestCancel()
     }
 
-    public func authorizationStatus() -> PHAuthorizationStatus {
+    public nonisolated func authorizationStatus() -> PHAuthorizationStatus {
         PHPhotoLibrary.authorizationStatus(for: .readWrite)
     }
 
@@ -192,8 +211,8 @@ public actor ScreenshotScanner {
     ) -> ScreenshotScanBatchPlan {
         let processed = indexedIDs.union(skippedIDs)
         let unindexed = libraryAssetIDs.filter { !processed.contains($0) }
-        let safeBatchSize = max(1, batchSize)
-        let batch = Array(unindexed.prefix(safeBatchSize))
+        let effectiveLimit = batchSize <= 0 ? unindexed.count : batchSize
+        let batch = Array(unindexed.prefix(effectiveLimit))
         let remaining = max(0, unindexed.count - batch.count)
         return ScreenshotScanBatchPlan(
             totalInLibrary: libraryAssetIDs.count,
@@ -203,7 +222,7 @@ public actor ScreenshotScanner {
         )
     }
 
-    public func libraryOverview(
+    public nonisolated func libraryOverview(
         screenshotsOnly: Bool = true,
         database: MemoryGraphDatabase = .shared
     ) async -> ScreenshotLibraryOverview {
@@ -223,20 +242,34 @@ public actor ScreenshotScanner {
             PhotoLibraryChangeRelay.shared.ensureRegistered()
         }
 
-        let fetchResult = fetchLibraryAssets(screenshotsOnly: screenshotsOnly)
-        let processed = indexedIDs.union(skippedIDs)
-        var remaining = 0
-        fetchResult.enumerateObjects { asset, _, _ in
-            if !processed.contains(asset.localIdentifier) {
-                remaining += 1
-            }
+        if control.isScanning, let live = control.currentProgress, live.totalInLibrary > 0 {
+            return ScreenshotLibraryOverview(
+                authorizationStatus: status,
+                totalInLibrary: live.totalInLibrary,
+                indexedCount: indexedIDs.count,
+                skippedCount: skippedIDs.count,
+                remainingUnindexed: live.remainingUnindexed
+            )
         }
+
+        let processed = indexedIDs.union(skippedIDs)
+        let counts: (total: Int, remaining: Int) = await Task.detached(priority: .utility) {
+            let fetchResult = Self.fetchLibraryAssets(screenshotsOnly: screenshotsOnly)
+            var remaining = 0
+            fetchResult.enumerateObjects { asset, _, _ in
+                if !processed.contains(asset.localIdentifier) {
+                    remaining += 1
+                }
+            }
+            return (fetchResult.count, remaining)
+        }.value
+
         return ScreenshotLibraryOverview(
             authorizationStatus: status,
-            totalInLibrary: fetchResult.count,
+            totalInLibrary: counts.total,
             indexedCount: indexedIDs.count,
             skippedCount: skippedIDs.count,
-            remainingUnindexed: remaining
+            remainingUnindexed: counts.remaining
         )
     }
 
@@ -293,23 +326,29 @@ public actor ScreenshotScanner {
             return denied
         }
 
-        let fetchResult = fetchLibraryAssets(screenshotsOnly: screenshotsOnly)
         let existingIDs = try await database.indexedAssetIDs()
         let skippedIDs = try await database.skippedAssetIDs()
         let processedIDs = existingIDs.union(skippedIDs)
         let timedOutSnapshot = sessionTimedOutIDs
 
-        var unindexedAssets: [PHAsset] = []
-        var retryableTimedOutAssets: [PHAsset] = []
-        fetchResult.enumerateObjects { asset, _, _ in
-            let id = asset.localIdentifier
-            if processedIDs.contains(id) { return }
-            if timedOutSnapshot.contains(id) {
-                retryableTimedOutAssets.append(asset)
-            } else {
-                unindexedAssets.append(asset)
+        let enumerated = await Task.detached(priority: .utility) { () -> (total: Int, fresh: [PHAsset], timedOut: [PHAsset]) in
+            let fetchResult = Self.fetchLibraryAssets(screenshotsOnly: screenshotsOnly)
+            var fresh: [PHAsset] = []
+            var timedOut: [PHAsset] = []
+            fetchResult.enumerateObjects { asset, _, _ in
+                let id = asset.localIdentifier
+                if processedIDs.contains(id) { return }
+                if timedOutSnapshot.contains(id) {
+                    timedOut.append(asset)
+                } else {
+                    fresh.append(asset)
+                }
             }
-        }
+            return (fetchResult.count, fresh, timedOut)
+        }.value
+
+        var unindexedAssets = enumerated.fresh
+        let retryableTimedOutAssets = enumerated.timedOut
         let didPromoteTimedOut = unindexedAssets.isEmpty && !retryableTimedOutAssets.isEmpty
         if didPromoteTimedOut {
             sessionTimedOutIDs.removeAll()
@@ -318,10 +357,11 @@ public actor ScreenshotScanner {
 
         let nounSingular = screenshotsOnly ? "screenshot" : "photo"
         let nounPlural = screenshotsOnly ? "screenshots" : "photos"
-        let totalInLibrary = fetchResult.count
+        let totalInLibrary = enumerated.total
         let totalUnindexedBeforeBatch = unindexedAssets.count + (didPromoteTimedOut ? 0 : retryableTimedOutAssets.count)
-        let safeBatchSize = max(1, batchSize)
-        let batchAssets = Array(unindexedAssets.prefix(safeBatchSize))
+        let batchAssets: [PHAsset] = batchSize <= 0
+            ? unindexedAssets
+            : Array(unindexedAssets.prefix(batchSize))
         let batchTotal = batchAssets.count
 
         if batchTotal == 0 {
@@ -355,7 +395,7 @@ public actor ScreenshotScanner {
             return done
         }
 
-        onProgress?(ScreenshotScanProgress(
+        let startProgress = ScreenshotScanProgress(
             totalInLibrary: totalInLibrary,
             batchTotal: batchTotal,
             scannedInBatch: 0,
@@ -364,7 +404,9 @@ public actor ScreenshotScanner {
             remainingUnindexed: totalUnindexedBeforeBatch,
             isScanning: true,
             statusText: "Scanning \(batchTotal) of \(totalUnindexedBeforeBatch) remaining \(nounPlural)…"
-        ))
+        )
+        control.setProgress(startProgress)
+        onProgress?(startProgress)
 
         var scannedInBatch = 0
         var newlyIndexed = 0
@@ -394,7 +436,7 @@ public actor ScreenshotScanner {
                 scannedInBatch += 1
                 skippedInBatch += 1
                 let remaining = max(0, totalUnindexedBeforeBatch - scannedInBatch)
-                onProgress?(ScreenshotScanProgress(
+                let step = ScreenshotScanProgress(
                     totalInLibrary: totalInLibrary,
                     batchTotal: batchTotal,
                     scannedInBatch: scannedInBatch,
@@ -403,7 +445,9 @@ public actor ScreenshotScanner {
                     remainingUnindexed: remaining,
                     isScanning: true,
                     statusText: "Scanned \(scannedInBatch)/\(batchTotal) · \(newlyIndexed) indexed (\(remaining) left)"
-                ))
+                )
+                control.setProgress(step)
+                onProgress?(step)
                 continue
             }
 
@@ -420,7 +464,7 @@ public actor ScreenshotScanner {
                 scannedInBatch += 1
                 skippedInBatch += 1
                 let remaining = max(0, totalUnindexedBeforeBatch - scannedInBatch)
-                onProgress?(ScreenshotScanProgress(
+                let step = ScreenshotScanProgress(
                     totalInLibrary: totalInLibrary,
                     batchTotal: batchTotal,
                     scannedInBatch: scannedInBatch,
@@ -429,7 +473,9 @@ public actor ScreenshotScanner {
                     remainingUnindexed: remaining,
                     isScanning: true,
                     statusText: "Scanned \(scannedInBatch)/\(batchTotal) · \(newlyIndexed) indexed (\(remaining) left)"
-                ))
+                )
+                control.setProgress(step)
+                onProgress?(step)
                 continue
             }
 
@@ -464,7 +510,9 @@ public actor ScreenshotScanner {
                 capturedAt: capturedAt
             )
 
-            AssetImageCache.shared.cacheThumbnail(from: cgImage, forAssetId: asset.localIdentifier)
+            autoreleasepool {
+                AssetImageCache.shared.cacheThumbnail(from: cgImage, forAssetId: asset.localIdentifier)
+            }
             try await database.upsert(record)
             newlyIndexed += 1
             scannedInBatch += 1
@@ -476,7 +524,7 @@ public actor ScreenshotScanner {
             onRecordIndexed?(record)
 
             let remaining = max(0, totalUnindexedBeforeBatch - scannedInBatch)
-            onProgress?(ScreenshotScanProgress(
+            let step = ScreenshotScanProgress(
                 totalInLibrary: totalInLibrary,
                 batchTotal: batchTotal,
                 scannedInBatch: scannedInBatch,
@@ -485,7 +533,9 @@ public actor ScreenshotScanner {
                 remainingUnindexed: remaining,
                 isScanning: true,
                 statusText: "Indexed \(newlyIndexed) · \(scannedInBatch)/\(batchTotal) scanned (\(remaining) left)"
-            ))
+            )
+            control.setProgress(step)
+            onProgress?(step)
 
             await Task.yield()
         }
@@ -539,7 +589,23 @@ public actor ScreenshotScanner {
         onProgress: (@Sendable (ScreenshotScanProgress) -> Void)? = nil,
         onRecordIndexed: (@Sendable (MemoryRecord) -> Void)? = nil
     ) async throws -> ScreenshotScanProgress {
-        guard !items.isEmpty else {
+        try await indexPickedStream(
+            totalCount: items.count,
+            database: database,
+            nextItem: { index in items[index] },
+            onProgress: onProgress,
+            onRecordIndexed: onRecordIndexed
+        )
+    }
+
+    public func indexPickedStream(
+        totalCount: Int,
+        database: MemoryGraphDatabase = .shared,
+        nextItem: @Sendable (Int) async -> PickedPhotoInput?,
+        onProgress: (@Sendable (ScreenshotScanProgress) -> Void)? = nil,
+        onRecordIndexed: (@Sendable (MemoryRecord) -> Void)? = nil
+    ) async throws -> ScreenshotScanProgress {
+        guard totalCount > 0 else {
             return ScreenshotScanProgress(
                 totalInLibrary: 0,
                 batchTotal: 0,
@@ -553,20 +619,20 @@ public actor ScreenshotScanner {
         }
         guard control.beginScan() else {
             return ScreenshotScanProgress(
-                totalInLibrary: items.count,
-                batchTotal: items.count,
+                totalInLibrary: totalCount,
+                batchTotal: totalCount,
                 scannedInBatch: 0,
                 newlyIndexed: 0,
                 skippedInBatch: 0,
-                remainingUnindexed: items.count,
+                remainingUnindexed: totalCount,
                 isScanning: true,
                 statusText: "A photo import or scan is already running."
             )
         }
         defer { control.endScan() }
 
-        let total = items.count
-        onProgress?(ScreenshotScanProgress(
+        let total = totalCount
+        let initial = ScreenshotScanProgress(
             totalInLibrary: total,
             batchTotal: total,
             scannedInBatch: 0,
@@ -574,8 +640,10 @@ public actor ScreenshotScanner {
             skippedInBatch: 0,
             remainingUnindexed: total,
             isScanning: true,
-            statusText: "Indexing \(total) picked photo\(total == 1 ? "" : "s")…"
-        ))
+            statusText: "Adding \(total) picked photo\(total == 1 ? "" : "s")…"
+        )
+        control.setProgress(initial)
+        onProgress?(initial)
 
         var scannedInBatch = 0
         var newlyIndexed = 0
@@ -587,17 +655,21 @@ public actor ScreenshotScanner {
         dateFormatter.dateStyle = .medium
         dateFormatter.timeStyle = .none
 
-        for item in items {
+        for idx in 0..<total {
             if control.isCancelled || Task.isCancelled {
                 wasCancelled = true
                 break
             }
 
-            guard let cgImage = AssetImageCache.downsampleCGImage(from: item.imageData, maxDimension: 1400) else {
+            guard let item = await nextItem(idx) else {
+                if control.isCancelled || Task.isCancelled {
+                    wasCancelled = true
+                    break
+                }
                 scannedInBatch += 1
                 skippedInBatch += 1
                 let remaining = max(0, total - scannedInBatch)
-                onProgress?(ScreenshotScanProgress(
+                let step = ScreenshotScanProgress(
                     totalInLibrary: total,
                     batchTotal: total,
                     scannedInBatch: scannedInBatch,
@@ -606,27 +678,57 @@ public actor ScreenshotScanner {
                     remainingUnindexed: remaining,
                     isScanning: true,
                     statusText: "Processed \(scannedInBatch)/\(total) picked photos…"
-                ))
+                )
+                control.setProgress(step)
+                onProgress?(step)
                 continue
             }
 
-            let resolvedAssetId: String
-            if let provided = item.id?.trimmingCharacters(in: .whitespacesAndNewlines), !provided.isEmpty {
-                resolvedAssetId = provided
-            } else {
-                let digest = SHA256.hash(data: item.imageData)
-                let shortHash = digest.prefix(12).map { String(format: "%02x", $0) }.joined()
-                resolvedAssetId = "picked:\(shortHash)"
+            if control.isCancelled || Task.isCancelled {
+                wasCancelled = true
+                break
             }
 
-            AssetImageCache.shared.storeJPEGData(item.imageData, forAssetId: resolvedAssetId)
+            let prepared: (cgImage: CGImage, assetId: String, capturedAt: Date, lat: Double?, lon: Double?)? = autoreleasepool {
+                guard let cgImage = AssetImageCache.downsampleCGImage(from: item.imageData, maxDimension: 1400) else {
+                    return nil
+                }
+                let resolvedAssetId: String
+                if let provided = item.id?.trimmingCharacters(in: .whitespacesAndNewlines), !provided.isEmpty {
+                    resolvedAssetId = provided
+                } else {
+                    let digest = SHA256.hash(data: item.imageData)
+                    let shortHash = digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+                    resolvedAssetId = "picked:\(shortHash)"
+                }
+                AssetImageCache.shared.storeJPEGData(item.imageData, forAssetId: resolvedAssetId)
+                let exif = Self.extractEXIFMetadata(from: item.imageData)
+                let capturedAt = item.capturedAt ?? exif.capturedAt ?? Date()
+                let latitude = item.latitude ?? exif.latitude
+                let longitude = item.longitude ?? exif.longitude
+                return (cgImage, resolvedAssetId, capturedAt, latitude, longitude)
+            }
 
-            let exif = Self.extractEXIFMetadata(from: item.imageData)
-            let capturedAt = item.capturedAt ?? exif.capturedAt ?? Date()
-            let latitude = item.latitude ?? exif.latitude
-            let longitude = item.longitude ?? exif.longitude
+            guard let prepared else {
+                scannedInBatch += 1
+                skippedInBatch += 1
+                let remaining = max(0, total - scannedInBatch)
+                let step = ScreenshotScanProgress(
+                    totalInLibrary: total,
+                    batchTotal: total,
+                    scannedInBatch: scannedInBatch,
+                    newlyIndexed: newlyIndexed,
+                    skippedInBatch: skippedInBatch,
+                    remainingUnindexed: remaining,
+                    isScanning: true,
+                    statusText: "Processed \(scannedInBatch)/\(total) picked photos…"
+                )
+                control.setProgress(step)
+                onProgress?(step)
+                continue
+            }
 
-            let ocrText = await recognizeText(in: cgImage)
+            let ocrText = await recognizeText(in: prepared.cgImage)
             if control.isCancelled || Task.isCancelled {
                 wasCancelled = true
                 break
@@ -641,11 +743,11 @@ public actor ScreenshotScanner {
                     text: ocrText,
                     titleHint: nil,
                     urlHint: nil,
-                    capturedAt: capturedAt
+                    capturedAt: prepared.capturedAt
                 )
                 let domain = extracted.url.flatMap { URL(string: $0)?.host }
                 record = MemoryRecord(
-                    id: "asset:\(resolvedAssetId)",
+                    id: "asset:\(prepared.assetId)",
                     source: item.isScreenshot ? .screenshot : .photo,
                     kind: extracted.kind,
                     title: extracted.title,
@@ -653,22 +755,22 @@ public actor ScreenshotScanner {
                     rawText: ocrText,
                     url: extracted.url,
                     domain: domain,
-                    localAssetId: resolvedAssetId,
-                    latitude: latitude,
-                    longitude: longitude,
+                    localAssetId: prepared.assetId,
+                    latitude: prepared.lat,
+                    longitude: prepared.lon,
                     placeName: extracted.placeName,
                     merchant: extracted.merchant,
                     amountText: extracted.amountText,
                     deadlineAt: extracted.deadlineAt,
                     tags: extracted.tags,
                     entities: extracted.entities,
-                    capturedAt: capturedAt
+                    capturedAt: prepared.capturedAt
                 )
             } else {
-                let formattedDate = dateFormatter.string(from: capturedAt)
-                let hasGeo = latitude != nil && longitude != nil
+                let formattedDate = dateFormatter.string(from: prepared.capturedAt)
+                let hasGeo = prepared.lat != nil && prepared.lon != nil
                 record = MemoryRecord(
-                    id: "asset:\(resolvedAssetId)",
+                    id: "asset:\(prepared.assetId)",
                     source: item.isScreenshot ? .screenshot : .photo,
                     kind: hasGeo ? .place : .note,
                     title: item.isScreenshot ? "Screenshot · \(formattedDate)" : "Photo · \(formattedDate)",
@@ -676,10 +778,10 @@ public actor ScreenshotScanner {
                         ? "Saved photo with location · Tap to view full image"
                         : "Saved from Photos · Tap to view full image",
                     rawText: ocrText.trimmingCharacters(in: .whitespacesAndNewlines),
-                    localAssetId: resolvedAssetId,
-                    latitude: latitude,
-                    longitude: longitude,
-                    capturedAt: capturedAt
+                    localAssetId: prepared.assetId,
+                    latitude: prepared.lat,
+                    longitude: prepared.lon,
+                    capturedAt: prepared.capturedAt
                 )
             }
 
@@ -694,7 +796,7 @@ public actor ScreenshotScanner {
             onRecordIndexed?(record)
 
             let remaining = max(0, total - scannedInBatch)
-            onProgress?(ScreenshotScanProgress(
+            let step = ScreenshotScanProgress(
                 totalInLibrary: total,
                 batchTotal: total,
                 scannedInBatch: scannedInBatch,
@@ -703,7 +805,9 @@ public actor ScreenshotScanner {
                 remainingUnindexed: remaining,
                 isScanning: true,
                 statusText: "Added \(newlyIndexed) of \(total) picked photo\(total == 1 ? "" : "s")…"
-            ))
+            )
+            control.setProgress(step)
+            onProgress?(step)
 
             await Task.yield()
         }
@@ -769,7 +873,7 @@ public actor ScreenshotScanner {
         return (capturedAt, lat, lon)
     }
 
-    private func fetchLibraryAssets(screenshotsOnly: Bool) -> PHFetchResult<PHAsset> {
+    private static func fetchLibraryAssets(screenshotsOnly: Bool) -> PHFetchResult<PHAsset> {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         if screenshotsOnly {
