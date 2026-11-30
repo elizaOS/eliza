@@ -18,10 +18,10 @@ export function wireName(name: string): string {
   return name.replace(/(?<=[a-z0-9])(?=[A-Z])/g, "_").toLowerCase()
 }
 
-export error AdmissionWarming { retryAt: number }
+export error AdmissionWarming { observedAt: number }
 
 export function warming(now: number) {
-  return new AdmissionWarming({ retryAt: now + 1000 })
+  return new AdmissionWarming({ observedAt: now })
 }
 
 export function refused(code: RefusalCode, reason: RefusalReason = "NoReason", retryAt = 0): Refused {

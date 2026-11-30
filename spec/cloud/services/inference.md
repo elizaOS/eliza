@@ -30,8 +30,9 @@ a receipt, and charges the account at most once.
 
 ### A request passes the ingress limit, authentication, the plan limit, the body, the model, the quote and the hold in that order, and the first that fails answers
 
-The Grace Worker observes its cached credential and prepaid quote ceiling in
-one read-only operation. Revalidation, rate increments and settlement run
+The Grace Worker observes its cached credential, available funding and prepaid
+quote ceiling in one read-only operation. A covered request may dispatch while
+its ticket pool refills. Revalidation, rate increments and settlement run
 outside the provider response. The shared metering rule caps the charge at the
 quote and absorbs duplicates or unconfirmed usage.
 
