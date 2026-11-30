@@ -525,7 +525,7 @@ effect function cacheCommand(cache: InferenceCache, args: ReadonlyArray<string |
   return try tryPromise({ try: () => cache.command(args), catch: () => refused("ServiceUnavailable") })
 }
 
-export effect function refreshSpeechDay(cache: InferenceCache, userId: string, day: number) {
+export effect function refreshSpeechDay(cache: InferenceCache, userId: string, day: number): (string | undefined)!{ readonly _tag: string }!Store {
   const now = try Clock.currentTimeMillis
   if (utcDayStart(now) !== day) return undefined
   const owner = try claimSpeechDay({ id: newId(), userId, day, cacheScope: cache.prefix })
