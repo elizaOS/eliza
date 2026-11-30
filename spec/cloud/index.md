@@ -38,20 +38,22 @@ and `services/models` specify it (`packages/cloud-worker/src/services/chat.vibe`
 ### A request needs an active account and sufficient funding for its quote
 
 The deployment checks funding against the quote before contacting a provider.
-A standalone deployment reserves the funds in its ledger. A cache-backed
-deployment reads account standing and its funding lane from the cached grant.
-It reserves the quote against the organization's active funding lease and
-records the [shared dispatch receipt](./shared/metering.md) before making the
+Alpha and Grace check the cached funding, limits and replay state in a single
+read. Eligible requests can reach the provider concurrently. Their responses
+finish independently of account validation and usage recording. A standalone
+deployment reserves funds in its ledger. A Worker with durable reservations
+reads the cached grant, reserves the quote against the organization's active
+funding lease and records the [shared dispatch receipt](./shared/metering.md) before making the
 call. Its ledger reconciles actual usage asynchronously. A paid period supplies its remaining
 [allowance](./billing/allowance.md) first. Other readable plans use the
 account's [funded credits](./billing/funds.md). An active complimentary
 grant can sponsor inference through the same hold with the deployment as
 the payer. An `Idempotency-Key` UUID
 or the request ID identifies the chat within its organization. A repeated key
-returns `409 already_dispatched` without sending or charging another call. The chat
+returns `409 already_dispatched` once admission can see its replay record. The chat
 request is bounded to 256 KiB and a listed model and prompt are priced before
-the hold is reserved. Model prices and reported token counts follow the
-[model catalog](./services/models.md).
+dispatch. The hold model below describes reservation-backed admission. Model
+prices and reported token counts follow the [model catalog](./services/models.md).
 
 ```quint
 pure def mayDispatchFundedRequest(authenticated: bool, freshHold: bool, dispatchCommitted: bool): bool =
@@ -314,8 +316,9 @@ pure def canOpenCloudSpeech(credentialMatches: bool, windowOpen: bool, alreadyOp
 
 ### A speech window bounds the audio and text sent to providers
 
-The service reserves funds at the deployment's reviewed provider rate before
-admitting the window. A window allows at most sixty seconds of 16 kHz mono
+A window checks both directional quotes at the reviewed provider rates.
+Reservation-backed deployments hold the funds at admission. Alpha and Grace
+check observed funding at admission and record usage after the window ends. A window allows at most sixty seconds of 16 kHz mono
 PCM16, 4,096 text characters and eight MiB of generated audio. The relay
 records the PCM and text attempted with the providers. The metering owner
 settles a confirmed outcome as measured and an uncertain one at its quote.
@@ -336,8 +339,8 @@ pure def cloudSpeechUsageFits(pcmBytes: int, textCharacters: int, outputBytes: i
 The service parses the upload and prepares the provider's multipart body
 before entering the funded-call path. A preparation failure returns a typed
 unavailable answer without reserving funding or contacting a provider. A
-prepared call still needs the current authenticated account, a fresh hold
-and a committed dispatch. The [provider deadline](./services/speech.md#story-transcribe-a-recording)
+prepared call still needs an eligible account. Reservation-backed admission
+also requires a fresh hold and a committed dispatch. The [provider deadline](./services/speech.md#story-transcribe-a-recording)
 starts when the service runs the prepared provider request.
 
 Discovered during boundary review: building the multipart body after marking

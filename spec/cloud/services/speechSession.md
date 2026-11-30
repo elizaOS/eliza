@@ -205,12 +205,14 @@ admitted after the hello; its
 refusal ends the session before audio. Later windows renew 10 s or less
 before the deadline, only for a hello with `extend` and at most 10 in all;
 a renewed window ends one window after it is renewed, never past the
-credential; the relay then sends `extended`. Each admission counts a full
-window against the day and reserves both full-window quotes even when its
-credential ends the window early. A refused renewal keeps the session to
+credential; the relay then sends `extended`. Each admission counts a full window against the day and checks both
+full-window quotes even when its credential ends the window early. Alpha and
+Grace read day usage, funding and socket status together, then record the
+window after it ends. A deployment with durable reservations holds both quotes at admission. A refused renewal keeps the session to
 its old deadline.
 
-The database gives one durable cache ownership of the user and UTC day.
+On deployments with durable reservations, the database gives one cache
+ownership of the user and UTC day.
 The cache starts with the usage already recorded there. While the cache
 owns that day, database admission refuses new windows for the same user,
 including requests from another organization. The cache admits the

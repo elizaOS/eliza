@@ -1,8 +1,10 @@
 # Metering
 
-Every paid call (chat inference, batch and realtime speech, maps) runs over
-one hold: the cloud reserves the funding before the call, marks it dispatched before
-the provider is called, and settles it once. Sponsored inference and speech
+For reservation-backed chat, batch and realtime speech, and Maps, the cloud
+reserves funding and marks a hold dispatched before calling the provider.
+It settles that hold once. Alpha and Grace use [read-only admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time)
+for chat and speech. Their calls can share a funding observation and finish
+before the Worker records an outcome. Sponsored inference and speech
 record the provider's cost against the deployment. This spec owns the `Hold` machine
 and the one lost-reply and replay policy; the services keep only validation,
 quote, actual cost and admission order. `billing/funds` and `billing/allowance`
@@ -138,8 +140,8 @@ pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance
 
 ### A cached account can dispatch only against funding already held for its organization
 
-The database holds allowance and credits before the cache admits an
-account-funded call. Sponsored inference and speech still use dispatch receipts,
+On deployments with durable reservations, the database holds allowance and
+credits before the cache admits an account-funded call. Sponsored inference and speech still use dispatch receipts,
 without reserving either source from the account. In a deployment that reserves
 funds, these calls use the same open funding generation as account-funded calls.
 Each organization has one active funding lease shared by all its
@@ -294,8 +296,8 @@ pure val terminalSequenceValues = Set(0, 1, 2, 4)
 
 ### A call reaches its provider only after its hold is durably marked dispatched
 
-For a cache-backed deployment the durable dispatch record lives in the shared
-cache. It includes the request key, owner, quote, observed lane and, for an
+For deployments that reserve funds in the cache, the durable dispatch record
+lives in the shared cache. It includes the request key, owner, quote, observed lane and, for an
 account-funded call, its exact reservation against a database funding lease.
 The ledger worker consumes the original reservation and outcome idempotently.
 It records the exact quote and charges the delegated funds. The provider

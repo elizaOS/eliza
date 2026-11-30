@@ -12,18 +12,23 @@ and the Quint models `ChatSdkStreamSettlement` and `sse_segmentation`.
 The shell runs the deployment's `inference` capability gate
 ([the deployment](../deployment.md)), `admitCompletion`, `dispatchVerdict`,
 `M::markDispatched`, the provider and one `closeHold`, each stage's store
-work in its own transaction on standalone deployments. A cache-backed
-deployment reads the caller, funding lane and catalog from its cached grant.
+work in its own transaction on standalone deployments. A Worker that reserves
+funds in the cache reads the caller, funding lane and catalog from its cached grant.
 It atomically claims the organization's request ID, reserves any account
 funding in the active lease, and records a pending usage receipt before it
 sends the provider request. Completing
 the call stores its terminal outcome there. Background delivery settles the
 ledger once and removes the pending receipt after the transaction commits.
 A pending dispatch with no final outcome takes the usual dispatched timeout
-and the quote. The hold's caller is the organization. The
+and the quote. Alpha and Grace use [read-only admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time).
+One lookup supplies the funding, limits, prices and known replay state. The
+Worker sends an eligible call directly to the provider and returns its reply
+while usage recording and account refresh are deferred. The hold's caller is
+the organization. The
 shell supplies the validated `Idempotency-Key` UUID, or the server request
-ID when absent, as the model's `requestId`. A repeated key returns
-`409 already_dispatched` before another provider call can start. Wire shapes
+ID when absent, as the model's `requestId`. A known replay returns
+`409 already_dispatched`. With read-only admission, overlapping calls can
+reach the provider before either outcome is recorded. Wire shapes
 are the Effect Schemas of `src/services/chat-request.schema.ts`. Every
 answer is `Cache-Control: no-store`.
 
@@ -229,9 +234,9 @@ pure def lawAnAdmittedCallIsHeldAtItsQuote(ingress: R::Window, auth: RA::Admissi
 ### A connected call dispatches under the standing and lane observed for this request
 
 A cache-backed request uses the credential standing and funding lane observed
-at its single grant lookup. Provider dispatch requires the earlier of the
-credential and the [observation deadline](../identity/requestAuth.md) to be
-in the future. Later lookups use refreshed standing and funding as soon as
+at its single grant lookup. The [credential and funding deadlines](../identity/requestAuth.md)
+bound that decision. A Worker that reserves funds in the cache also checks
+the age of its authoritative observation. Later lookups use refreshed standing and funding as soon as
 the background check publishes them. A standalone request reads its credential and lane again just
 before dispatch. A caller who has gone gets no answer (the log records 499), a lost
 credential answers what `requestAuth` answers now, a changed lane answers
