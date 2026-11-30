@@ -402,25 +402,40 @@ pure def sometimesEndedAtTheOldDeadlineAfterARefusal(s: Session): bool = isRetir
 
 ### Each window settles each direction once, an earlier window while the next one serves and the live one while retiring, and a session closes only with every receipt
 
-Each hold is settled by metering: never dispatched, `M::release` (0);
-transcription dispatched without a graceful drain, `M::settleUnknown` (the
-quote); otherwise `M::settleKnown` with PCM bytes / 32000 seconds or the
-TTS `CharCount` submitted. Recording a receipt here follows that settle in
-the same transaction.
+A direction whose hold was never marked dispatched releases it. A direction
+marked dispatched that the live relay confirms never started settles at
+known zero. When the provider was attempted, a final outcome settles the
+measured PCM bytes / 32000 seconds or TTS `CharCount` submitted. An attempt
+with no final outcome settles its quote. A crash sweeper with an unresolved
+dispatch marker and no live observation also settles the quote. The session
+records a direction's receipt after metering settles the hold.
 
 A window that a renewal replaced settles while the session is active, once
-its own end passes and the next window serves: its audio and text are final
-then, so it is charged as measured, and a renewal needs credit for the live
-window and the next one, not for every window so far. The live window
-settles only while retiring, and it alone carries the quote for a
-transcription that did not drain.
+its own end passes and the next window serves. Its audio and text are final
+then, so attempted directions settle as measured. A renewal needs credit for
+the live window and the next one, not for every window so far. The live
+window settles only while retiring and can still have an unknown provider
+outcome.
 
 ```quint
-type Settlement = ReleaseHold | ChargeQuote | ChargeMeasured
-pure def settlementOf(direction: SpeechDirection, dispatched: bool, drained: bool): Settlement =
-  if (not(dispatched)) ReleaseHold else if (direction == Transcribe and not(drained)) ChargeQuote else ChargeMeasured
-pure def endedWindowSettlement(dispatched: bool): Settlement = if (dispatched) ChargeMeasured else ReleaseHold
-pure def lawAnEndedWindowIsNeverChargedItsQuote(dispatched: bool): bool = endedWindowSettlement(dispatched) != ChargeQuote
+type ProviderUse = NotDispatched | ConfirmedUnsent | ProviderAttempted({ finalOutcome: bool })
+type Settlement = ReleaseHold | ChargeZero | ChargeQuote | ChargeMeasured
+pure def providerUseOf(dispatched: bool, started: bool, finalOutcome: bool): ProviderUse =
+  if (not(dispatched)) NotDispatched
+  else if (not(started)) ConfirmedUnsent
+  else ProviderAttempted({ finalOutcome: finalOutcome })
+pure def settlementOf(provider: ProviderUse): Settlement =
+  match provider {
+    | NotDispatched => ReleaseHold
+    | ConfirmedUnsent => ChargeZero
+    | ProviderAttempted(result) => if (result.finalOutcome) ChargeMeasured else ChargeQuote
+  }
+pure def lawAnEndedWindowIsNeverChargedItsQuote(dispatched: bool, started: bool): bool =
+  settlementOf(providerUseOf(dispatched, started, true)) != ChargeQuote
+pure def lawAConfirmedUnsentDirectionSettlesZero(finalOutcome: bool): bool =
+  settlementOf(providerUseOf(true, false, finalOutcome)) == ChargeZero
+pure def lawAnUnconfirmedProviderAttemptSettlesItsQuote(finalOutcome: bool): bool =
+  not(finalOutcome) implies settlementOf(providerUseOf(true, true, finalOutcome)) == ChargeQuote
 pure def settledIn(s: Session, direction: SpeechDirection): Set[int] = if (direction == Transcribe) s.sttSettled else s.ttsSettled
 pure def canRecordReceipt(s: Session, window: int, direction: SpeechDirection): bool =
   (isRetiring(s.phase) or (s.phase == Active and window < s.windows))
