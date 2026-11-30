@@ -231,7 +231,8 @@ export effect function saveScopedEdit(rows: readonly CalendarRow[], selected: Re
     : { ...pruned, id: row.id, seriesId: newSeriesId, occurrenceBegin: tailBegin, repeat: "none", revision: mint() }
   const next = [...remaining, { ...tail, excluded }, ...(keptOverride === undefined ? [] : [keptOverride])]
   const target = keptOverride === undefined ? occurrenceId(newSeriesId, tailBegin) : row.id
-  if (!seriesOccursAt(tail, tailBegin) || (keptOverride === undefined && findRow(next, target) === undefined)) {
+  const duration = tailEnd - tailBegin
+  if (!Number.isFinite(duration) || duration <= 0 || (keptOverride === undefined && findRow(next, target) === undefined)) {
     throw new InvalidSeriesTime({ zone: zoneOf(tail), wall: tailBegin })
   }
   return { rows: next, selected: target }

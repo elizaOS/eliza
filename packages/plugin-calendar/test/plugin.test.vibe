@@ -587,10 +587,10 @@ it.effect(`Change my calendar only as I asked and know it happened, from the own
     recurrence: { rule: "weekdays" }, idempotencyKey: "weekday-create",
   } })
   const weekdayWindow = new Map([["timeMin", "2030-03-08T16:00:00.000Z"], ["timeMax", "2030-03-10T00:00:00.000Z"]])
-  const weekdaysInRange = effect () => {
-    const response = try call("GET", "/api/lifeops/calendar/feed", { query: weekdayWindow })
+  const weekdaysInRange = effect (query = weekdayWindow, title = "Weekday sync") => {
+    const response = try call("GET", "/api/lifeops/calendar/feed", { query })
     const events = at(response.body, "events")
-    return Array.isArray(events) ? events.filter((event) => at(event, "title") === "Weekday sync") : []
+    return Array.isArray(events) ? events.filter((event) => at(event, "title") === title) : []
   }
   const reviewed = try weekdaysInRange()
   const occurrence = new Map([["eventId", String(at(reviewed[0], "id"))]])
@@ -609,6 +609,25 @@ it.effect(`Change my calendar only as I asked and know it happened, from the own
   const readBack = try weekdaysInRange()
   assert.deepStrictEqual([friday.status, readBack.map((event) => [at(event, "startAt"), at(event, "endAt")])],
     [200, [["2030-03-08T18:00:00.000Z", "2030-03-08T18:30:00.000Z"]]])
+
+  const overrideWindow = new Map([["timeMin", "2030-03-15T16:00:00.000Z"], ["timeMax", "2030-03-19T00:00:00.000Z"]])
+  const [nextFriday] = try weekdaysInRange(overrideWindow)
+  const overrideId = String(at(nextFriday, "id"))
+  const exception = new Map([["eventId", overrideId]])
+  const stored = try call("PATCH", path, { parameters: exception, body: {
+    recurrenceScope: "instance", expectedProviderVersion: String(at(nextFriday, "metadata", "etag")),
+    startAt: "2030-03-16T18:00:00Z", endAt: "2030-03-16T18:30:00Z", idempotencyKey: "weekday-once-saturday",
+  } })
+  assert.deepStrictEqual([stored.status, at(stored.body, "event", "id"), at(stored.body, "event", "startAt")],
+    [200, overrideId, "2030-03-16T18:00:00.000Z"])
+  const renamed = try call("PATCH", path, { parameters: exception, body: {
+    recurrenceScope: "this_and_following", expectedProviderVersion: String(at(stored.body, "event", "metadata", "etag")),
+    title: "Weekday sync revised", idempotencyKey: "weekday-rename-following",
+  } })
+  const afterOverride = try weekdaysInRange(overrideWindow, "Weekday sync revised")
+  assert.deepStrictEqual([renamed.status, at(renamed.body, "event", "id"),
+    afterOverride.map((event) => [at(event, "startAt"), at(event, "endAt")])],
+    [200, overrideId, [["2030-03-16T18:00:00.000Z", "2030-03-16T18:30:00.000Z"], ["2030-03-18T18:00:00.000Z", "2030-03-18T18:30:00.000Z"]]])
 })
 
 it.effect(`Create a repeating event through the reviewed create (spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it"; spec/calendar/actions.md, "A write goes to the active account's writable calendar, at once only for the resident calendar"; spec/calendar/seriesScope.md, "A chat change to a repeating event asks which occurrences unless the request says"; spec/calendar/actions.md, "A change finds its one event from a year back to five years ahead, and never calls an unread calendar empty"; spec/calendar/actions.md, "A resident delete runs at once only for the one event the owner named, and otherwise asks in chat")`, effect () => {

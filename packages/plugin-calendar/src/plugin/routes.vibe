@@ -1,5 +1,5 @@
-// spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it"; spec/calendar/actions.md, "Only an invitee answers an invitation, and an invitee's delete is a decline"; spec/calendar/actions.md, "Attendees hear of a change only when the owner asked and the calendar can tell them"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"; spec/calendar/actions.md, "Declining an invitation never deletes the event"
-import { cancellationRoute, clientNoticeRefused } from "../../gen/calendar__actions.effect.vibe"
+// spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it"; spec/calendar/actions.md, "Only an invitee answers an invitation, and an invitee's delete is a decline"; spec/calendar/actions.md, "Attendees hear of a change only when the owner asked and the calendar can tell them"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"; spec/calendar/actions.md, "Declining an invitation never deletes the event"; spec/calendar/actions.md, "A change that moves only the start keeps the event's length"
+import { cancellationRoute, changedEndMs, clientNoticeRefused } from "../../gen/calendar__actions.effect.vibe"
 import { type CalendarEvent, FieldsRecord, RecurrenceRecord, WriteScopeRecord } from "@elizaos/plugin-calendar-client"
 import { fieldsSpanValid } from "../mutations/provider-port.vibe"
 import { eventVersion } from "./providers.vibe"
@@ -172,9 +172,14 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
         const found = await changeTarget(calendar, input, request.calendarId, request.expectedProviderVersion, request.notifyAttendees === true)
         if (!("event" in found)) return found
         const event = found.event
+        const previousStart = Date.parse(event.startAt)
+        const previousEnd = Date.parse(event.endAt)
+        const start = request.startAt === undefined ? previousStart : Date.parse(request.startAt)
+        const end = changedEndMs(previousStart, previousEnd, request.startAt !== undefined, start,
+          request.endAt !== undefined, request.endAt === undefined ? previousEnd : Date.parse(request.endAt))
         const fields = decodeFields({
           title: request.title ?? event.title, description: request.notes ?? event.description, location: request.location ?? event.location,
-          startAt: canonical(request.startAt ?? event.startAt), endAt: canonical(request.endAt ?? event.endAt),
+          startAt: new Date(start).toJSON(), endAt: new Date(end).toJSON(),
           isAllDay: request.isAllDay ?? event.isAllDay, timeZone: request.timeZone ?? event.timezone ?? hostZone(),
           ...(request.attendees === undefined ? {} : { attendees: request.attendees }),
         })
