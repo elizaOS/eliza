@@ -140,8 +140,9 @@ pure def lawClassesNeverShareALimit(a: RateClass, b: RateClass): bool = planRate
 
 ## Story: Share realtime speech fairly
 
-> As the operator, I want each account to have a fixed amount of realtime
-> speech each day, so that a live session cannot run without end.
+> As the operator, I want ordinary accounts to share a daily speech limit
+> across their devices and every live session to have a deadline, so that
+> each account gets the access I approved and each speech window is counted.
 
 ### An account without complimentary approval may use at most 120 minutes of realtime speech per UTC day
 

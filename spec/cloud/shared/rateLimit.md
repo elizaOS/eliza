@@ -18,11 +18,6 @@ never both take the last place.
 
 ### A limit is a positive count of requests in a positive window, named by the spec that applies it
 
-Personal complimentary compute omits the subscription request ceiling for the
-verified recipient’s inference and speech. The ordinary ceiling applies to other
-services. Address, credential and provider safety limits still apply.
-
-
 ```quint
 import types.* from "./types"
 type RateLimit = { name: str, limit: int, windowMs: Millis }

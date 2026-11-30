@@ -163,13 +163,15 @@ pure def lawALapsedSubscriptionKeepsItsPlanButSpendsOnlyCredits(subscription: Su
 
 ### A personal complimentary compute grant funds only its verified owner’s inference and speech
 
-An operator may grant lifetime compute at zero account cost to one active verified
-account, including by an email assignment claimed on verified sign-in. Its ordinary
-plan, Maps funding, subscription and allowance stay independent. Revocation ends
-the grant and erasure removes the assignment. The caller’s billing view shows
-lifetime complimentary compute even when its ordinary plan is free. The
-account's approval governs the organization and speech-day exceptions in
-`billing/plans`; the funding lane records who paid for each dispatched call.
+An operator may grant lifetime compute at zero account cost to one active
+account with a verified email address. The account claims a pending email
+assignment at the first eligible authenticated billing or compute lookup
+after the recipient verifies the address. Its ordinary plan, Maps funding, subscription and allowance stay
+independent. Revocation ends the grant and erasure removes the assignment.
+The caller’s billing view shows lifetime complimentary compute even when its
+ordinary plan is free. The account's approval governs the organization and
+speech-day exceptions in `billing/plans`. The funding lane records who paid
+for each dispatched call.
 
 ```quint
 pure def accountServiceLane(p: Policy, service: MeteredService, complimentary: bool): M::FundingLane =
