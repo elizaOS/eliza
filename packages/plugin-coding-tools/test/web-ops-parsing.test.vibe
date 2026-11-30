@@ -7,14 +7,14 @@ const stubRuntime = {} as IAgentRuntime
 const stubMessage = {} as Memory
 const stubState = {} as State
 
-it.effect("htmlToReadableText strips HTML comments and ignores script/comment titles", effect () => {
+it.effect('htmlToReadableText strips HTML comments and ignores script/comment titles (spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks")', effect () => {
   const withScriptTitle = "<script>const tpl = '<title>Fake Script Title</title>';</script><head><title>Real Page</title></head><body><p>Body text</p></body>"
   const withCommentGt = "<!-- <title>Commented Title</title> if a > b --><head><title>Live Title</title></head><body><p>Visible content</p></body>"
   assert.strictEqual(htmlToReadableText(withScriptTitle), "Real Page\n\nBody text")
   assert.strictEqual(htmlToReadableText(withCommentGt), "Live Title\n\nVisible content")
 })
 
-it.effect("WEB_FETCH rejects empty dot segments in JSON extract paths while keeping index-only roots", effect () => {
+it.effect('WEB_FETCH rejects empty dot segments in JSON extract paths while keeping indexed properties (spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks")', effect () => {
   const action = createWebFetchAction(async (url) => ({
     ok: true,
     status: 200,

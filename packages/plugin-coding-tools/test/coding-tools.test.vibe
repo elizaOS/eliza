@@ -616,6 +616,10 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         { path: "/raw/style", html: "<style title=reader's>body{color:red}</style><p>Styled content</p>", text: "Styled content" },
         { path: "/raw/comment", html: "<script><!--><script>const edition = 3;</script><p>After comment</p>", text: "After comment" },
         { path: "/raw/quoted", html: '<script data-expr="a > b">const edition = 4;</script><p>Quoted comparison intact</p>', text: "Quoted comparison intact" },
+        { path: "/raw/commented-script", html: "<!-- <script> --> <head><title>Real page</title></head><p>Visible body</p>", text: "Real page\n\nVisible body" },
+        { path: "/raw/attribute-comment", html: '<p title="1 > 0; <!-- markers">A marker is just text.</p><p>More reading.</p>', text: "A marker is just text.\n\nMore reading." },
+        { path: "/raw/rcdata", html: "<head><title>Report <!-- example</title></head><textarea>Literal <script> and <!-- example</textarea>", text: "Report <!-- example\n\nLiteral <script> and <!-- example" },
+        { path: "/raw/comment-end", html: "<!-- spare > text --!><p>Kept paragraph</p>", text: "Kept paragraph" },
       ]
       const mockFetchAction = createWebFetchAction(async (url) => {
         if (url.includes("json")) {
@@ -624,7 +628,7 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
             status: 200,
             url,
             contentType: "application/json",
-            text: JSON.stringify({ market: { btc: { usd: 95000 } } }),
+            text: url.endsWith("/array-json") ? '[{"id":7}]' : JSON.stringify({ market: { btc: { usd: 95000 } } }),
           }
         }
         return {
@@ -643,6 +647,9 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         url: "https://api.example.com/json",
         extract: "market.btc.usd",
       }))
+      const rootArray = (extract: string) => tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, { url: "https://api.example.com/array-json", extract }))
+      const arrayItem = try rootArray("[0].id")
+      const emptySegment = try rootArray("[0]..id")
       const htmlRead = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
         url: "https://docs.example.com/guide",
       }))
@@ -827,6 +834,7 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.equal(blockedQuerySecret.success, false)
         assert.equal(jsonExtract.success, true)
         assert.equal(jsonExtract.text, "95000")
+        assert.deepStrictEqual([arrayItem.success, arrayItem.text, emptySegment.success], [true, "7", false])
         assert.equal(htmlRead.success, true)
         assert.match(htmlRead.text ?? "", /Doc & Guide/)
         assert.equal((htmlRead.text ?? "").includes("evil()"), false)

@@ -57,7 +57,7 @@ function normalizeWhitespace(text: string): string {
 }
 
 export function htmlToReadableText(html: string): string {
-  const cleaned = stripHtmlRawTextElements(html).replace(/<!--(?:>|->|[\s\S]*?(?:-->|$))/g, " ")
+  const cleaned = stripHtmlRawTextElements(html, { readableText: true })
   const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(cleaned)
   const withoutNoise = cleaned
     .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, " ")
