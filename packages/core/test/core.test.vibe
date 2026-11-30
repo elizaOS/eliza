@@ -2599,6 +2599,29 @@ it.live("Remember segmented messages, embeddings, facts and privacy (spec/core/s
     stored: try host(() => runtime.getMemoryById(messageId)),
   }
 
+  // spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions"
+  const sharedText = "Synthetic shared message"
+  const sharedReads: string[] = []
+  for (const restricted of [false, true]) {
+    const sharedId = stringToUuid(`j05-shared-message-${restricted}`)
+    const mode = restricted ? "redacted" : "full"
+    try host(() => runtime.createMessageMemory({
+      id: sharedId,
+      agentId,
+      entityId: other,
+      roomId,
+      content: { text: sharedText },
+      metadata: {
+        type: "message",
+        scope: "room",
+        share: { grants: [{ entityId: reader, mode: "full" }, { entityId: reader, mode }] },
+      },
+    }))
+    const read = try page(sharedId, 0)
+    sharedReads.push(read.status === "inline" ? read.text : read.status)
+  }
+  try Effect.try(() => assert.deepStrictEqual(sharedReads, [sharedText, "forbidden"]))
+
   // spec/core/storage.md, "Every page read checks current authorization and expected revision"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
   const replacement = "second revision 漢字\n".repeat(9_000)
   const before = try page(messageId, 0)
