@@ -93,7 +93,7 @@ effect function erasePersonalData(tx: Tx, userId: string, organizationId: string
   const row = (try tx.query("SELECT email, phone FROM accounts WHERE key = $1 AND organization_id = $2 AND status = 'deleting' FOR UPDATE", [userId, organizationId]))[0]
   if (row === undefined || (try googleTargetOf(tx, organizationId, userId)) !== undefined)
     throw new RowCorrupt({ table, key: userId, cause: "erasure needs the fenced account and completed Google custody" })
-  try eraseSponsoredRecipient(tx, toText(row.email), now)
+  try eraseSponsoredRecipient(tx, toText(row.email), now, userId)
   const destinations = [toText(row?.email), toText(row?.phone)].filter((each): each is string => each !== undefined)
   const digests: string[] = []
   for (const destination of destinations) digests.push(try keyedDigest(destination))

@@ -1,6 +1,8 @@
 // spec/cloud/services/inference.md, "Story: Answer a chat completion once and charge it once"; spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"
 import { assert, describe, it } from "@effect/vitest"
+import { utcDayStart, realtimeSpeechPerDay } from "../../gen/cloud__billing__plans.effect.vibe"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
+import { openGrantMonths } from "../../src/billing/allowance.vibe"
 import { addCredits } from "../../src/billing/funds.vibe"
 import { checkEntitlement, parseEntitlementKeys, parseProfile, snapshotFromResponse } from "@elizaos/cloud"
 import { operate } from "../../src/operator/admin.vibe"
@@ -10,13 +12,15 @@ import { cachedDispatch, finishInference, flushInferenceUsage, primeInferenceRep
 import { markDispatched, reserve, settle, type HoldKey } from "../../src/shared/metering.vibe"
 import { serveInferenceCache } from "../support/database.ts"
 import { setModelPrice } from "../../src/services/models.vibe"
-import { Store, storeLayer } from "../../src/store/store.vibe"
+import { migrate, Store, storeLayer } from "../../src/store/store.vibe"
 import { issueSession } from "../../src/identity/sessions.vibe"
 import { check, sql, testCloud, type TestCloud } from "../support/cloud.vibe"
+import { recordingForm } from "../support/recording.ts"
+import { speechFake } from "../support/fake-speech.ts"
 import { signedIn } from "../support/identity-fixture.ts"
 import { llmFake, replyText, upstreamModel, wholeAnswer, type LlmFake } from "../support/llm-fake.ts"
 import { signedCaller } from "../support/caller.vibe"
-import { testProfile } from "../support/profile.ts"
+import { testDatabaseIdentity, testProfile } from "../support/profile.ts"
 
 const prompt = "Please say hello to me now, thank you ok"
 const request = { model: "test-chat", messages: [{ role: "user", content: prompt }], max_tokens: 16 }
@@ -101,6 +105,123 @@ effect function hangUpAfterFirstBytes(url: string, key: string) {
 }
 
 describe("WP5 Inference: chat completions", () => {
+  it.live('Keep a personal grant through an upgrade without changing ordinary Pro or its allowance (spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech")', () => scoped(effect {
+    const cloud = try testCloud()
+    const owner = try signedIn(cloud, "upgrade@example.test")
+    const now = try Clock.currentTimeMillis
+    try cloud.store.transaction(effect (tx) => {
+      try tx.query("ALTER TABLE grants DROP CONSTRAINT grants_personal_compute_stored_separately")
+      for (const [id, user] of [["personal", owner.user.id], ["ordinary", null]] as const) {
+        try tx.query("INSERT INTO grants (id, organization_id, family, plan_key, effective_from, effective_until, created_at, complimentary_compute_user) VALUES ($1,$2,$1,'pro_monthly',$3,NULL,$3,$4)", [id, owner.organizationId, now, user])
+        try openGrantMonths(tx, owner.organizationId, { id, planKey: "ProMonthly", effectiveFrom: now, effectiveUntil: null }, now)
+      }
+      try tx.query("DELETE FROM schema_migrations WHERE name IN ('0132_personal_compute_grants.sql', '0133_complimentary_offer_provenance.sql')")
+      try tx.query("ALTER TABLE complimentary_compute_assignments DROP COLUMN claimed_grant_id")
+      try tx.query("DROP TABLE personal_compute_grants")
+      try tx.query("ALTER TABLE metering_speech_day_receipts DROP COLUMN complimentary")
+      try tx.query("ALTER TABLE complimentary_compute_assignments DROP COLUMN revoked_at, DROP COLUMN revoke_reason")
+    })
+    const deployment = { digest: testDatabaseIdentity, environment: "staging", now } as const
+    const first = try cloud.inside(migrate(deployment))
+    const second = try cloud.inside(migrate(deployment))
+    try check(() => assert.deepStrictEqual([first.applied, second.applied], [
+      ["0132_personal_compute_grants.sql", "0133_complimentary_offer_provenance.sql"], []
+    ]))
+    const limits = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers: { authorization: "Bearer " + owner.accessToken } })).body)
+    const periods = try sql(cloud, "SELECT split_part(key,'/',2) AS grant, status, count(*)::int AS n FROM allowance_periods WHERE organization_id=$1 GROUP BY 1,2 ORDER BY 1,2", [owner.organizationId])
+    try check(() => assert.deepStrictEqual([limits.grant?.id, limits.plan.key, limits.complimentaryCompute, periods],
+      ["ordinary", "pro_monthly", { priceMicros: 0, effectiveUntil: null }, [{ grant: "ordinary", status: "open", n: 3 }, { grant: "personal", status: "closed", n: 3 }]]))
+  }), 120_000)
+
+  it.live('Assign complimentary compute before verified sign-in and retain zero-price chat and speech beyond the daily allowance (spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/operator.md, "A complimentary offer can revoke only the grant it issued")', () => scoped(effect {
+    const { cloud, chat } = try chatCloud()
+    const speech = try sync(() => speechFake())
+    try sync(() => speech.install(cloud.fakes))
+    const email = "compute-owner@example.test"
+    const offer = ["grants", "complimentary-compute", "--email", email]
+    const pending = try Effect.all([cloud.inside(operate(offer)), cloud.inside(operate(offer))], { concurrency: 2 })
+    const other = try signedIn(cloud, "unrelated@example.test")
+    const otherHeaders = { authorization: "Bearer " + other.accessToken }
+    const otherLimits = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers: otherHeaders })).body)
+    const otherGrant = try cloud.inside(operate(["grants", "complimentary-compute", "--user", other.user.id]))
+    const otherOffer = try cloud.inside(operate(["grants", "complimentary-compute", "--email", "unrelated@example.test"]))
+    const retirement = try cloud.inside(operate(["grants", "complimentary-compute", "--email", "unrelated@example.test", "--revoke", "--reason", "retire the offer"]))
+    const unchanged = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers: otherHeaders })).body)
+    const retiredEmail = "retired-offer@example.test"
+    try cloud.inside(operate(["grants", "complimentary-compute", "--email", retiredEmail]))
+    try cloud.inside(operate(["grants", "complimentary-compute", "--email", retiredEmail, "--revoke", "--reason", "owner canceled before signup"]))
+    const retired = try signedIn(cloud, retiredEmail)
+    const retiredLimits = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers: { authorization: "Bearer " + retired.accessToken } })).body)
+    const owner = try signedIn(cloud, email)
+    const headers = { authorization: "Bearer " + owner.accessToken }
+    const limits = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers })).body)
+    const [issued, repeated] = try Effect.all([
+      cloud.inside(operate(["grants", "complimentary-compute", "--user", owner.user.id])),
+      cloud.inside(operate(offer))
+    ], { concurrency: 2 })
+    const invalid = try Effect.all([
+      cloud.inside(Effect.flip(operate([...offer, "--user", owner.user.id]))),
+      cloud.inside(Effect.flip(operate([...offer, "--reason", "missing revocation switch"]))),
+      cloud.inside(Effect.flip(operate([...offer, "--revoke"])))
+    ])
+    try cloud.inside(operate(["prices", "set", "--model", request.model, "--input-per-1k", "1000", "--output-per-1k", "1000"]))
+    const completion = try chat(request, {}, owner.accessToken)
+    const audio = try cloud.call("/api/v1/voice/tts", { headers, json: { text: "Hello" } })
+    const form = try Effect.try(() => recordingForm({}))
+    const heard = try cloud.call("/api/v1/voice/stt", { headers, form })
+    const now = try Clock.currentTimeMillis
+    try sql(cloud, "INSERT INTO speech_usage_days (user_id,usage_day,used_ms,updated_at) VALUES ($1,$2,$3,$4)", [owner.user.id, utcDayStart(now), realtimeSpeechPerDay, now])
+    const consent = try cloud.call("/api/v1/voice/speech/consent", { headers, json: {} })
+    const nonce = try Schema.decodeUnknownEffect(Schema.Struct({ consentNonce: Schema.String }))(consent.body)
+    const session = try cloud.call("/api/v1/voice/speech/session", { headers, json: nonce })
+    try settledCount(cloud, owner.organizationId, 3)
+    const usage = try sql(cloud, "SELECT service,charged,from_allowance,from_credits,sponsored_cost FROM usage_records WHERE organization_id=$1 ORDER BY service", [owner.organizationId])
+    const grantId = issued.kind === "done" ? issued.lines[0] ?? "" : ""
+    const [claim] = try sql(cloud, "SELECT granted_at FROM personal_compute_grants WHERE id=$1", [grantId])
+    const grantedAt = Number(claim?.granted_at)
+    try check(() => assert.ok(Number.isSafeInteger(grantedAt) && grantedAt > 0))
+    const retirementAt = grantedAt + 1
+    const liveClock = try Clock.Clock
+    let sampled = grantedAt - 1
+    const retirementClock = { ...liveClock, currentTimeMillis: Effect.sync(() => {
+      const observed = sampled
+      sampled = retirementAt
+      return observed
+    }) }
+    const retireOffer = cloud.inside(operate(["grants", "complimentary-compute", "--email", email, "--revoke", "--reason", "finish verified account journey"]))
+    const revoked = try provideService(retireOffer, Clock.Clock, retirementClock)
+    const [retiredGrant] = try sql(cloud, "SELECT revoked_at FROM personal_compute_grants WHERE id=$1", [grantId])
+    const noOffer = try cloud.inside(operate(["grants", "complimentary-compute", "--email", email, "--revoke", "--reason", "repeat retirement"]))
+    const noGrant = try cloud.inside(operate(["grants", "revoke", "--grant-id", grantId, "--reason", "repeat grant retirement"]))
+    const ended = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers })).body)
+    const directGrantId = otherGrant.kind === "done" ? otherGrant.lines[0] ?? "" : ""
+    try sql(cloud, "INSERT INTO grants (id,organization_id,family,plan_key,effective_from,effective_until,created_at) VALUES ($1,$2,'existing','pro_monthly',$3,NULL,$3)", [directGrantId, retired.organizationId, now])
+    const directRevocation = ["grants", "revoke", "--grant-id", directGrantId, "--reason", "finish direct grant journey"]
+    const directRevoked = try cloud.inside(operate(directRevocation))
+    const directAgain = try cloud.inside(operate(directRevocation))
+    const independent = try sql(cloud, "SELECT revoked FROM grants WHERE id=$1 AND organization_id=$2", [directGrantId, retired.organizationId])
+    try check(() => {
+      assert.deepStrictEqual(pending, Array(2).fill({ kind: "done", lines: ["assignment pending verified sign-in"] }))
+      assert.deepStrictEqual(invalid.map((error) => error._tag), Array(3).fill("OperatorUsageInvalid"))
+      assert.deepStrictEqual([otherLimits.complimentaryCompute, retiredLimits.complimentaryCompute, limits.grant, limits.allowance, limits.sponsoredInference], [undefined, undefined, null, null, true])
+      assert.deepStrictEqual(limits.complimentaryCompute, { priceMicros: 0, effectiveUntil: null })
+      assert.deepStrictEqual([limits.plan, limits.subscription, issued, repeated], [{ key: "free", source: "free", effectiveUntil: null }, null,
+        { kind: "done", lines: [grantId] }, issued])
+      assert.deepStrictEqual([completion.status, audio.status, heard.status, session.status], [200, 200, 200, 200])
+      assert.deepStrictEqual(usage.map((r) => [r.service, Number(r.charged), Number(r.from_allowance), Number(r.from_credits), Number(r.sponsored_cost) > 0]),
+        [["inference",0,0,0,true],["speech",0,0,0,true],["speech",0,0,0,true]])
+      assert.deepStrictEqual([otherGrant.kind, otherOffer, retirement, unchanged.complimentaryCompute],
+        ["done", otherGrant, { kind: "done", lines: ["assignment revoked"] }, limits.complimentaryCompute])
+      assert.deepStrictEqual([revoked, Number(retiredGrant?.revoked_at), noOffer, noGrant, ended.complimentaryCompute], [
+        { kind: "done", lines: ["assignment revoked"] }, retirementAt, { kind: "done", lines: ["no active assignment"] },
+        { kind: "done", lines: ["0 grants revoked"] }, undefined
+      ])
+      assert.deepStrictEqual([directRevoked, directAgain, independent], [
+        { kind: "done", lines: ["1 grants revoked"] }, { kind: "done", lines: ["0 grants revoked"] }, [{ revoked: false }]
+      ])
+    })
+  }), 120_000)
+
   it.live('Deliver cached calls while the ledger is paused and reconcile their outcomes once (spec/cloud/shared/metering.md, "Story: Settle every call once")', () => scoped(effect {
     const cloud = try testCloud()
     const caller = try signedCaller(cloud, "concurrent-cache")

@@ -211,6 +211,11 @@ pure def resume(d: Deletion, attemptBudget: int): Deletion =
 
 ### The account's data is erased once, last, and the erased deletion never changes again
 
+Erasure removes the personal compute entitlement and every claimed or pending
+complimentary compute assignment for the verified account, including its retained
+recipient digest. Provider usage and previous ordinary billing keep their audit history.
+
+
 Erasure needs a settled billing result. The same check
 applies to a retained deletion that had already advanced under an earlier
 version. Unresolved billing keeps its recorded phase and receipts.
