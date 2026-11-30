@@ -6,6 +6,7 @@ import {
   redactBasicEmails,
 } from "../src/security/basic-email.vibe"
 import { detectPii } from "../src/security/pii-detectors.vibe"
+import { SecretSwapSession } from "../src/security/secret-swap.vibe"
 
 it.effect("basicEmailValid rejects leading, trailing, and consecutive dots or malformed domain labels", effect () => {
   assert.strictEqual(basicEmailValid("alice@example.com"), true)
@@ -22,7 +23,7 @@ it.effect("basicEmailValid rejects leading, trailing, and consecutive dots or ma
   assert.strictEqual(basicEmailValid("alice..bob@example.com"), false)
 })
 
-it.effect("findBasicEmailSpans and detectPii trim leading dot/slash punctuation and ignore malformed domains", effect () => {
+it.effect("Email detection preserves mailbox characters and surrounding prose", effect () => {
   const urlText = "Visit https://alice@example.com/profile for details"
   assert.deepEqual(
     findBasicEmailSpans(urlText).map((s) => s.value),
@@ -32,6 +33,21 @@ it.effect("findBasicEmailSpans and detectPii trim leading dot/slash punctuation 
     redactBasicEmails(urlText),
     "Visit https://[EMAIL]/profile for details",
   )
+
+  const mailbox = "/billing//west@example.test"
+  const message = `Please email ${mailbox}.`
+  const session = new SecretSwapSession()
+  const swapped = try Effect.try(() => session.substituteText(message))
+  const restored = try Effect.try(() => session.restoreText(swapped))
+  assert.deepStrictEqual({
+    email: detectPii(message).filter((m) => m.kind === "email").map((m) => m.value),
+    substituted: swapped.replace(/__ELIZA_CONTACT_[0-9a-f]+_\d+__/g, "[reference]"),
+    restored,
+  }, {
+    email: [mailbox],
+    substituted: "Please email [reference].",
+    restored: message,
+  })
 
   const ellipsisText = "Reach out...alice@example.com or ignore foo@bar..baz and bar@.example.com"
   assert.deepEqual(
