@@ -1659,7 +1659,8 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     try cloud.inside(activateAdmission(cache))
     try grantComplimentaryCompute(cloud, caller)
     const now = try Clock.currentTimeMillis
-    try sql(cloud, "INSERT INTO speech_usage_days (user_id,usage_day,used_ms,updated_at) VALUES ($1,$2,$3,$4)", [caller.userId,utcDayStart(now),realtimeSpeechPerDay,now])
+    const today = try Effect.try(() => utcDayStart(now))
+    try sql(cloud, "INSERT INTO speech_usage_days (user_id,usage_day,used_ms,updated_at) VALUES ($1,$2,$3,$4)", [caller.userId,today,realtimeSpeechPerDay,now])
     const background: Promise<unknown>[] = []
     const warm: Warm = (service, quote, credential) => {
       background.push(runPromise(cloud.inside(warmTickets(cache, credential, service, quote, []))))
