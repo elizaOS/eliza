@@ -112,7 +112,7 @@ pure def admission(h: Hold, sameRequest: bool, lane: FundingLane, quote: Micros,
 pure val initial: Hold = { phase: Unfunded, key: { service: MeteredInference, caller: "", requestId: "", part: WholeRequest }, quote: 0, reserved: 0, fromAllowance: 0, fromCredits: 0, charged: 0, uncollected: 0, basis: NotCharged, since: 0, sponsored: false }
 pure def holdKeyOf(h: Hold): HoldKey = { service: h.key.service, caller: h.key.caller, requestId: h.key.requestId, part: h.key.part }
 pure def canReserve(h: Hold, key: HoldKey, quote: Micros, lane: FundingLane, allowanceAvailable: Micros, creditAvailable: Micros, now: Millis): bool =
-  h.phase == Unfunded and now >= 0 and (lane != SponsoredInference or key.service == MeteredInference) and fundable(lane, quote, allowanceAvailable, creditAvailable)
+  h.phase == Unfunded and now >= 0 and (lane != SponsoredInference or key.service != MeteredMaps) and fundable(lane, quote, allowanceAvailable, creditAvailable)
 pure def reserve(h: Hold, key: HoldKey, quote: Micros, lane: FundingLane, allowanceAvailable: Micros, creditAvailable: Micros, now: Millis): Hold = {
   val reserved = holdAmount(lane, quote, allowanceAvailable, creditAvailable)
   val parts = splitHold(lane, reserved, allowanceAvailable)
@@ -128,14 +128,14 @@ pure def stepTermsFixedOnceReserved(before: Hold, after: Hold): bool =
 
 ```quint
 pure def alwaysHoldSplitsExactly(h: Hold): bool =
-  h.phase != Unfunded implies (h.quote >= 0 and h.reserved >= h.quote and h.fromAllowance >= 0 and h.fromCredits >= 0 and h.fromAllowance + h.fromCredits == (if (h.sponsored) 0 else h.reserved) and h.since >= 0 and (h.sponsored implies h.key.service == MeteredInference))
+  h.phase != Unfunded implies (h.quote >= 0 and h.reserved >= h.quote and h.fromAllowance >= 0 and h.fromCredits >= 0 and h.fromAllowance + h.fromCredits == (if (h.sponsored) 0 else h.reserved) and h.since >= 0 and (h.sponsored implies h.key.service != MeteredMaps))
 pure def sometimesAllowanceAndCreditsShareAHold(h: Hold): bool = h.fromAllowance > 0 and h.fromCredits > 0
 ```
 
 ### A cached account can dispatch only against funding already held for its organization
 
 The database holds allowance and credits before the cache admits an
-account-funded call. Sponsored inference still uses a dispatch receipt,
+account-funded call. Sponsored inference and personal complimentary speech still use a dispatch receipt,
 without reserving either source from the account.
 Each organization has one active funding lease shared by all its
 credentials. The cache allocates the allowance first for eligible calls,
@@ -179,8 +179,7 @@ pure def validFundingEscrow(escrow: FundingEscrow): bool =
   validEscrowBucket(escrow.allowance) and validEscrowBucket(escrow.credit)
 pure def escrowOffers(escrow: FundingEscrow, lane: FundingLane, quote: Micros, now: Millis): bool =
   escrow.phase == OpenEscrow and now < escrow.expiresAt and validFundingEscrow(escrow) and
-    (lane == AllowanceThenCredits or lane == CreditsOnly) and
-    fundable(lane, quote, escrowRemaining(escrow.allowance), escrowRemaining(escrow.credit))
+    lane != Refused and fundable(lane, quote, escrowRemaining(escrow.allowance), escrowRemaining(escrow.credit))
 pure def escrowReserve(escrow: FundingEscrow, lane: FundingLane, quote: Micros): FundingEscrow = {
   val a = escrowRemaining(escrow.allowance)
   val c = escrowRemaining(escrow.credit)

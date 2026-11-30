@@ -1,5 +1,6 @@
 // spec/cloud/services/speechRelay.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/plans.md, "Story: Share realtime speech fairly"; spec/cloud/index.md, "Story: Use a cloud speech session"; spec/cloud/index.md, "Consent and an allowance are required before speech is sent"
 import { apply, canClose, canSettleWindow, consentLifetime, decodeState, firstSessionDeadline, initial, nextWindowDeadline, Rejected, retryWindowAdmitted, windowLength, windowTtsChars, windowRequestAdmitted, type Event, type Session, type NotAState } from "../../gen/cloud__services__speechRelay.effect.vibe"
+import { hasComplimentaryCompute } from "../billing/policy.vibe"
 import { realtimeSpeechAdmits, realtimeSpeechPerDay, realtimeSpeechResetsAt, utcDayStart } from "../../gen/cloud__billing__plans.effect.vibe"
 import { relayChannels, relaySampleRate } from "../../gen/cloud__services__speechRelay.effect.vibe"
 import type { HoldKey, SpeechDirection } from "../../gen/cloud__shared__types.ts"
@@ -246,7 +247,7 @@ export effect function admitWindow(id: string, window: number): WindowAdmission!
     const expiresAt = nextWindowDeadline(current.state, window, now)
     if (!windowRequestAdmitted(current.state, window, expiresAt, now)) throw refused("SessionClosed")
     const used = try lockLegacySpeechDay(tx, { userId: current.userId, day, now })
-    const allowanceAvailable = realtimeSpeechAdmits(used, windowLength)
+    const allowanceAvailable = realtimeSpeechAdmits(used, windowLength) || (try hasComplimentaryCompute(tx, current.userId, current.organizationId))
     if (!allowanceAvailable) return { kind: "short", shortfall: "AllowanceShort" } satisfies WindowAdmission
     const holds = try reserveWindow(tx, { organizationId: current.organizationId, userId: current.userId }, id, window, rates, now)
     if (!holds.funded) throw refused("ServiceUnavailable", "NoReason", now + 5000)
@@ -455,7 +456,7 @@ if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 'consent' end
 local daily = redis.call('HMGET', KEYS[3], 'id', 'state', 'used', 'dayEndsAt')
 if daily[1] ~= ARGV[6] or daily[2] ~= 'open' or tonumber(daily[4]) <= tonumber(ARGV[9]) then return 'usage-unavailable' end
 local used = tonumber(daily[3])
-if used + tonumber(ARGV[7]) > tonumber(ARGV[8]) then return 'allowance' end
+if ARGV[10] ~= "personal" and used + tonumber(ARGV[7]) > tonumber(ARGV[8]) then return 'allowance' end
 redis.call('HSET', KEYS[2], 'ticket', ARGV[2], 'owner', ARGV[3], 'status', 'minted', 'expires', ARGV[4])
 redis.call('PEXPIREAT', KEYS[2], ARGV[5])
 redis.call('SET', KEYS[1], 'spent:' .. ARGV[1], 'KEEPTTL')
@@ -530,7 +531,7 @@ const closingSpeechDays = (cache: InferenceCache) => cache.prefix + 'speech:day:
 const decodeDailyUse = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({
   id: Schema.NonEmptyString, userId: Schema.NonEmptyString, day: Schema.Int, activationNonce: Schema.NonEmptyString,
   sequence: Schema.Int.check(Schema.isGreaterThan(0)), sessionId: Schema.NonEmptyString, window: Schema.Int.check(Schema.isGreaterThan(0)),
-  admittedAt: Schema.Int
+  admittedAt: Schema.Int, complimentary: Schema.optionalKey(Schema.Boolean)
 })))
 const decodeFrozenDay = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString, Schema.Int, Schema.NonEmptyString, Schema.Int, Schema.Int]))
 const consentOwner = (caller: Signed, credential: Credential) => JSON.stringify([caller.userId, caller.organizationId, credential.kind, credential.ref])
@@ -628,7 +629,7 @@ effect function cachedMint(context: RouteContext, access: CachedInference, calle
   const ticket: SpeechTicket = { userId: caller.userId, organizationId: caller.organizationId, credential: { kind: digest.kind, digest: digest.digest },
     tokenDigest: tokenDigest(token), expiresAt, mintedAt: now, credentialExpiresAt: credential.expiresAt }
   const result = try cacheCommand(access.cache, ["EVAL", mintTicket, 4, consentKey(access.cache, nonce), socketKey(access.cache, id), dayKey(access.cache, caller.userId, now), inferenceDrainKey(access.cache),
-    consentOwner(caller, credential), JSON.stringify(ticket), caller.userId, expiresAt, expiresAt + consentLifetime, dayOwner, windowLength, realtimeSpeechPerDay, now])
+    consentOwner(caller, credential), JSON.stringify(ticket), caller.userId, expiresAt, expiresAt + consentLifetime, dayOwner, windowLength, realtimeSpeechPerDay, now, access.grant.complimentaryCompute ? "personal" : "metered"])
   if (result === "consent") throw refused("SpeechConsentRequired")
   if (result === "allowance") throw refused("AllowanceExhausted", "NoReason", realtimeSpeechResetsAt(now))
   if (result !== "minted") throw refused("ServiceUnavailable", "NoReason", now + 1000)
@@ -779,7 +780,7 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       const funding = try reserveCachedSpeechWindow(access, {
         socket: socketKey(cache, id), daily: { key: usageKey, pending: pendingDailyUse(cache), due: dueDailyUse(cache) },
         terms: { number: window, now, expiresAt, retainUntil: expiresAt + consentLifetime, day, dayOwnerId,
-          duration: windowLength, limit: realtimeSpeechPerDay },
+          duration: windowLength, ...(access.grant.complimentaryCompute ? {} : { limit: realtimeSpeechPerDay }) },
         transcribe: { key: holdKey(opened.organizationId, id, "Transcribe", window), quote: quoteOf("Transcribe", rates) },
         synthesize: { key: holdKey(opened.organizationId, id, "Synthesize", window), quote: quoteOf("Synthesize", rates) }
       })
@@ -877,7 +878,7 @@ effect function mint(context: RouteContext) {
       [now, consentNonce, caller.userId, credential.kind, credential.ref]
     )
     if (consumed.length !== 1) throw refused("SpeechConsentRequired")
-    if (!realtimeSpeechAdmits(try usedToday(tx, caller.userId, utcDayStart(now), false), windowLength)) {
+    if (!realtimeSpeechAdmits(try usedToday(tx, caller.userId, utcDayStart(now), false), windowLength) && !(try hasComplimentaryCompute(tx, caller.userId, caller.organizationId))) {
       throw refused("AllowanceExhausted", "NoReason", realtimeSpeechResetsAt(now))
     }
     const expiresAt = firstSessionDeadline(now, credential.expiresAt)

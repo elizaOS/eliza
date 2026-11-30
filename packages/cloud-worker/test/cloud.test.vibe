@@ -3827,6 +3827,7 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const assignedAddress = "user-leaving@gmail.com"
     const assignment = ["grants", "assign", "--email", assignedAddress, "--family", "erase-leaving-assignment"]
     const scheduled = try printed(operator(cloud, assignment))
+    try printed(operator(cloud, ["grants", "complimentary-compute", "--email", assignedAddress]))
     try openAccount(cloud, owner)
     const subscribed = try Effect.try(() => providers.subscribe(catalogPrices[0].priceId))
     const replacement = try Effect.try(() => providers.subscribe(catalogPrices[0].priceId))
@@ -3857,6 +3858,9 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const before = try entitlement()
     const unconfirmed = try printed(operator(cloud, remove))
     try sql(cloud, "UPDATE accounts SET email = $2 WHERE key = $1", [owner.userId, assignedAddress])
+    try sql(cloud, "INSERT INTO cloud_sign_in_identities (account_id,provider,provider_subject) VALUES ($1,'email',$2) ON CONFLICT (account_id,provider) DO UPDATE SET provider_subject=EXCLUDED.provider_subject", [owner.userId, assignedAddress])
+    try printed(operator(cloud, ["grants", "complimentary-compute", "--email", assignedAddress]))
+    const assigned = try sql(cloud, "SELECT 1 FROM personal_compute_grants WHERE user_id=$1 AND revoked_at IS NULL", [owner.userId])
     const requested = try printed(operator(cloud, [...remove, "--confirmed-with-owner"]))
     const fenced = try entitlement()
     const status = effect () => (try sql(cloud, "SELECT status, email, phone, name, device_epoch::int FROM accounts WHERE key = $1", [owner.userId]))[0]
@@ -3895,6 +3899,8 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const afterGoogle = try phase()
     const erasing = try sweep()
     const idle = try sweep()
+    const forgotten = try sql(cloud, "SELECT 1 FROM personal_compute_grants WHERE user_id=$1 UNION ALL SELECT 1 FROM complimentary_compute_assignments WHERE claimed_user=$1", [owner.userId])
+    try check(() => assert.deepStrictEqual([assigned.length, forgotten.length], [1,0]))
     const again = try printed(operator(cloud, [...remove, "--confirmed-with-owner"]))
     const erased = try status()
     const scrubbedAssignment = (try sql(cloud, "SELECT disabled, recipient_digest FROM grant_codes WHERE family = 'erase-leaving-assignment'", []))[0]

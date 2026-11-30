@@ -43,21 +43,27 @@ local function allocate(pool, leaseId, receipts)
   if lease[1] ~= leaseId or lease[2] ~= 'open' or tonumber(lease[3]) <= receipts[1].at then return 'funding-unavailable' end
   local allowance, credit = tonumber(lease[4]), tonumber(lease[5])
   if not validAmount(allowance) or not validAmount(credit) then return 'funding-unavailable' end
+  local active = 0
   for _,receipt in ipairs(receipts) do
     local quote = tonumber(receipt.quote)
     if not validAmount(quote) then return 'funding-unavailable' end
-    local availableAllowance = receipt.lane == 'AllowanceThenCredits' and allowance or 0
-    local offer = math.min(maxAmount, availableAllowance + credit)
-    if offer < quote then return 'funding-short' end
-    local held = math.min(receipt.target, offer)
-    local fromAllowance = math.min(held, availableAllowance)
-    local fromCredit = held - fromAllowance
-    receipt.reservation = {leaseId=leaseId, fromAllowance=money(fromAllowance), fromCredits=money(fromCredit)}
-    allowance = allowance - fromAllowance
-    credit = credit - fromCredit
+    if receipt.lane ~= 'SponsoredInference' then
+      local availableAllowance = receipt.lane == 'AllowanceThenCredits' and allowance or 0
+      local offer = math.min(maxAmount, availableAllowance + credit)
+      if offer < quote then return 'funding-short' end
+      local held = math.min(receipt.target, offer)
+      local fromAllowance = math.min(held, availableAllowance)
+      local fromCredit = held - fromAllowance
+      receipt.reservation = {leaseId=leaseId, fromAllowance=money(fromAllowance), fromCredits=money(fromCredit)}
+      allowance = allowance - fromAllowance
+      credit = credit - fromCredit
+      active = active + 1
+    end
   end
-  redis.call('HSET', pool, 'allowance', money(allowance), 'credit', money(credit))
-  redis.call('HINCRBY', pool, 'active', #receipts)
+  if active > 0 then
+    redis.call('HSET', pool, 'allowance', money(allowance), 'credit', money(credit))
+    redis.call('HINCRBY', pool, 'active', active)
+  end
   return 'fresh'
 end
 local function save(key, receipt, state)
@@ -72,14 +78,8 @@ if redis.call('EXISTS', KEYS[4]) == 1 then return 'funding-unavailable' end
 local state = redis.call('HGET', KEYS[1], 'state')
 if state then return state end
 local receipt = cjson.decode(ARGV[1])
-if not validAmount(tonumber(receipt.quote)) then return 'funding-unavailable' end
-if receipt.lane == 'SponsoredInference' then
-  local lease = redis.call('HMGET', KEYS[3], 'id', 'state', 'expires')
-  if lease[1] ~= ARGV[4] or lease[2] ~= 'open' or tonumber(lease[3]) <= receipt.at then return 'funding-unavailable' end
-else
-  local result = allocate(KEYS[3], ARGV[4], {receipt})
-  if result ~= 'fresh' then return result end
-end
+local result = allocate(KEYS[3], ARGV[4], {receipt})
+if result ~= 'fresh' then return result end
 receipt.dispatchedAt = receipt.at
 save(KEYS[1], receipt, 'dispatched')
 redis.call('ZADD', KEYS[2], ARGV[2], ARGV[3])
@@ -96,7 +96,7 @@ if daily[1] ~= window.dayOwnerId or daily[2] ~= 'open' or tonumber(daily[5]) <= 
 local used = tonumber(daily[3])
 if not used or used < 0 then return 'daily-unavailable' end
 local total = used + window.duration
-if total > window.limit then return 'allowance-short' end
+if window.limit and total > window.limit then return 'allowance-short' end
 local receipts = {cjson.decode(ARGV[2]), cjson.decode(ARGV[3])}
 local result = allocate(KEYS[6], ARGV[4], receipts)
 if result ~= 'fresh' then return result end
@@ -108,7 +108,7 @@ redis.call('HSET', KEYS[2], 'used', total)
 redis.call('HSET', KEYS[1], 'expires', window.expiresAt, 'window', window.number)
 redis.call('PEXPIREAT', KEYS[1], window.retainUntil)
 redis.call('HSET', KEYS[3], ARGV[6], cjson.encode({id=daily[1], userId=receipts[1].owner.userId, day=window.day,
-  activationNonce=daily[4], sequence=sequence, sessionId=receipts[1].key.requestId, window=window.number, admittedAt=window.now}))
+  activationNonce=daily[4], sequence=sequence, sessionId=receipts[1].key.requestId, window=window.number, admittedAt=window.now, complimentary=receipts[1].lane == 'SponsoredInference'}))
 redis.call('ZADD', KEYS[4], window.now, ARGV[6])
 return 'fresh'`
 
@@ -516,7 +516,7 @@ interface SpeechWindowFunding {
   readonly daily: { readonly key: string; readonly pending: string; readonly due: string }
   readonly terms: {
     readonly number: number; readonly now: number; readonly expiresAt: number; readonly retainUntil: number
-    readonly day: number; readonly dayOwnerId: string; readonly duration: number; readonly limit: number
+    readonly day: number; readonly dayOwnerId: string; readonly duration: number; readonly limit?: number
   }
   readonly transcribe: { readonly key: HoldKey; readonly quote: number }
   readonly synthesize: { readonly key: HoldKey; readonly quote: number }
