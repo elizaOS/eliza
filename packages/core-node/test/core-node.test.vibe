@@ -276,6 +276,16 @@ it.live('Media fetch, SSRF guard, loopback trust, request token and MCP config e
   }, Effect.promise(() => closeLoopback(site.server)))
 })
 
+it.live('Reject blocked environment declarations for a stdio MCP server (spec/core/security.md, "A spawned process never inherits a blocked environment key")', () => effect {
+  const server = { type: "stdio", command: "node", args: ["server.js"] }
+  const allowed = try Effect.promise(() => validateMcpServerConfig({ ...server, env: { LANG: "C", APP_PROFILE: "review-fixture" } }))
+  assert.isNull(allowed)
+  for (const name of ["Env", "PERL5DB", "DYLD_FALLBACK_LIBRARY_PATH", "Git_Config", "SSH_ASKPASS", "Requests_Ca_Bundle", "HTTPS_PROXY"]) {
+    const problem = try Effect.promise(() => validateMcpServerConfig({ ...server, env: { [name]: "review-fixture" } }))
+    assert.isNotNull(problem, name)
+  }
+})
+
 it.live('HookService and first-party catalog registry run on Node (spec/core/plugins.md, "Story: Load and roll back a plugin"; spec/core/catalog.md, "Story: Discover and register first-party capabilities")', () => effect {
   provide NodeServices.layer {
     const dir = makeTempDir("core-node-hooks-")
