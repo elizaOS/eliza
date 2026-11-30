@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect"
 import { afterAll as vitestAfterAll, beforeAll as vitestBeforeAll, expect } from "vitest"
 import { hashAssetDirectory, resolveStage, verifyDeploymentEndpoints } from "vibestack/alchemy"
 import { addCredits } from "../dist/src/billing/funds.js"
+import { inferenceCredential } from "../dist/src/http/request-auth.js"
 import { signInWithProof } from "../dist/src/identity-store.js"
 import { storeLayer } from "../dist/src/store/store.js"
 import { cachedCloudWorker } from "../dist/src/worker.js"
@@ -86,8 +87,11 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
   expect(warming.status).toBe(503)
   await warming.text()
   await Promise.all(delayed)
+  const credential = inferenceCredential(headers.authorization)
+  if (credential?.kind !== "session") throw new Error("Expected the warmed session credential")
+  const grantPattern = `*:grants:*:credential:session:${credential.digest}`
   async function observeNextCutoff(sessionId: string): Promise<Cutoff> {
-    const keys = await redis("KEYS", "*:grants:*:credential:session:*")
+    const keys = await redis("KEYS", grantPattern)
     if (!Array.isArray(keys) || keys.length !== 1 || typeof keys[0] !== "string") throw new Error("Expected one warmed session grant")
     const key = keys[0]
     const raw = await redis("GET", key)
