@@ -62,9 +62,8 @@ const EXTERNAL_SOURCE_LABELS: Record<ExternalContentSource, string> = {
   unknown: "External",
 }
 
-const FULLWIDTH_ASCII_OFFSET = 0xfee0
-const INVISIBLE_CODE_POINTS = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g
 const INVISIBLE_CHAR = /[\u200B-\u200D\u2060\uFEFF\u00AD]/
+const INVISIBLE_CODE_POINTS = new RegExp(INVISIBLE_CHAR.source, "g")
 
 const CONFUSABLE_TO_LATIN: Record<string, string> = {
   А: "A",
@@ -135,43 +134,43 @@ const CONFUSABLE_PATTERN = new RegExp(
   "g",
 )
 
-function foldSingleMarkerChar(char: string): string {
-  if (char === "\uFF1C") return "<"
-  if (char === "\uFF1E") return ">"
-  if (char === "\uFF3F") return "_"
-  const code = char.charCodeAt(0)
-  if ((code >= 0xff21 && code <= 0xff3a) || (code >= 0xff41 && code <= 0xff5a)) {
-    return String.fromCharCode(code - FULLWIDTH_ASCII_OFFSET)
-  }
-  return Object.hasOwn(CONFUSABLE_TO_LATIN, char) ? CONFUSABLE_TO_LATIN[char] : char
+function foldMarkerChar(char: string): string {
+  return INVISIBLE_CHAR.test(char)
+    ? ""
+    : char.normalize("NFKC").replace(CONFUSABLE_PATTERN, (c) => CONFUSABLE_TO_LATIN[c] ?? c)
 }
 
-function foldMarkerTextWithIndices(input: string): { folded: string; indices: number[] } {
+function foldMarkerText(input: string): { folded: string; starts: number[]; ends: number[] } {
   let folded = ""
-  const indices: number[] = []
-  for (let i = 0; i < input.length; i += 1) {
-    const char = input[i]
-    if (INVISIBLE_CHAR.test(char)) continue
-    folded += foldSingleMarkerChar(char)
-    indices.push(i)
+  const starts: number[] = []
+  const ends: number[] = []
+  let at = 0
+  for (const char of input) {
+    const piece = foldMarkerChar(char)
+    folded += piece
+    for (let k = 0; k < piece.length; k += 1) {
+      starts.push(at)
+      ends.push(at + char.length)
+    }
+    at += char.length
   }
-  return { folded, indices }
+  return { folded, starts, ends }
 }
 
 const MARKER_REPLACEMENTS: readonly { regex: RegExp; value: string }[] = [
   {
-    regex: /<<<EXTERNAL_UNTRUSTED_CONTENT>>>/gi,
+    regex: /<<<\s*EXTERNAL[\s_-]+UNTRUSTED[\s_-]+CONTENT\s*>>>/gi,
     value: "[[MARKER_SANITIZED]]",
   },
   {
-    regex: /<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>/gi,
+    regex: /<<<\s*END[\s_-]+EXTERNAL[\s_-]+UNTRUSTED[\s_-]+CONTENT\s*>>>/gi,
     value: "[[END_MARKER_SANITIZED]]",
   },
 ]
 
 function replaceMarkers(content: string): string {
-  const { folded, indices } = foldMarkerTextWithIndices(content)
-  if (!/external_untrusted_content/i.test(folded)) {
+  const { folded, starts, ends } = foldMarkerText(content)
+  if (!/external[\s_-]+untrusted[\s_-]+content/i.test(folded)) {
     return content
   }
   const replacements: Array<{ start: number; end: number; value: string }> = []
@@ -180,8 +179,8 @@ function replaceMarkers(content: string): string {
     let match = pattern.regex.exec(folded)
     while (match !== null) {
       replacements.push({
-        start: indices[match.index],
-        end: indices[match.index + match[0].length - 1] + 1,
+        start: starts[match.index],
+        end: ends[match.index + match[0].length - 1],
         value: pattern.value,
       })
       match = pattern.regex.exec(folded)
