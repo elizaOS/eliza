@@ -26,7 +26,7 @@ const makeRequest = (id: string, expiresAt: string): NewApproval => ({
   expiresAt,
 })
 
-it.effect("approvalQueue.request rejects impossible calendar dates, out-of-range clock bounds, and loose non-ISO expiresAt values", effect () => {
+it.effect('Reject an impossible approval expiry before it enters the queue (spec/agent/approvals.md, "Story: Resolve what I reviewed, only on the screen")', effect () => {
   const queue = approvalQueue(memoryHost())
   for (const [index, bad] of [
     "2026-02-30T10:00:00Z",
@@ -34,25 +34,32 @@ it.effect("approvalQueue.request rejects impossible calendar dates, out-of-range
     "2100-02-29T10:00:00Z",
     "2026-04-31T10:00:00Z",
     "2026-13-01T10:00:00Z",
-    "2026-03-01T24:00:00Z",
+    "2026-03-01T24:00:01Z",
+    "2026-03-01T24:00:00.0001Z",
     "2026-03-01T10:60:00Z",
     "2026-03-01T10:00:60Z",
     "2026-03-01T10:00:00+25:00",
     "2026-03-01T10:00:00+01:60",
-    "foo 2026",
-    "retry 10",
-    "2026-03-01",
+    "2026-02-30Z",
+    "not a timestamp",
   ].entries()) {
     const exit = try Effect.exit(queue.request(makeRequest(`bad-${index}`, bad)))
     assert.strictEqual(exit._tag, "Failure", `expected RequestRefused for invalid expiresAt: ${bad}`)
   }
 })
 
-it.effect("approvalQueue.request accepts valid ISO-8601 expiresAt timestamps including leap days and UTC offsets", effect () => {
+it.effect('Keep valid approval deadlines in UTC (spec/agent/approvals.md, "A passed expiry changes no phase and no revision until a decision meets it")', effect () => {
   const queue = approvalQueue(memoryHost())
   const utc = try queue.request(makeRequest("ok-utc", "2028-02-29T23:59:59.500Z"))
   assert.strictEqual(utc.expiresAt, "2028-02-29T23:59:59.500Z")
 
   const offset = try queue.request(makeRequest("ok-offset", "2026-06-15T14:30:00+02:00"))
   assert.strictEqual(offset.expiresAt, "2026-06-15T12:30:00.000Z")
+
+  const endOfDay = try queue.request(makeRequest("ok-midnight", "2028-02-29t24:00:00.000000z"))
+  const compact = try queue.request(makeRequest("ok-compact", "2026-06-15T14:30+0200"))
+  const dateOnly = try queue.request(makeRequest("ok-day", "2026-06-15"))
+  const legacy = try queue.request(makeRequest("ok-gmt", "Mon, 15 Jun 2026 12:30:00 GMT"))
+  assert.deepStrictEqual([endOfDay.expiresAt, compact.expiresAt, dateOnly.expiresAt, legacy.expiresAt],
+    ["2028-03-01T00:00:00.000Z", "2026-06-15T12:30:00.000Z", "2026-06-15T00:00:00.000Z", "2026-06-15T12:30:00.000Z"])
 })

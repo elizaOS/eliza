@@ -6,7 +6,7 @@ import {
   calendarApprovalExecutorServiceType, OwnerApprovalsService, ownerApprovalsServiceType,
   type ApprovalRecord, type CalendarApprovalExecutor, type LedgerOutcome, type NewApproval,
 } from "../src/approvals/queue.vibe"
-import { ask, host, startInProcess, type InProcess } from "./support/kernel.vibe"
+import { ask, host, scratch, startInProcess, type InProcess } from "./support/kernel.vibe"
 
 const executed: string[] = []
 
@@ -74,13 +74,23 @@ const resolve = (agent: InProcess, id: string, decision: "approve" | "reject", r
   ask(agent, { method: "POST", path: `/api/approvals/${id}/resolve`, body: { decision, revision } })
 const rowsOf = (body: unknown): WireApproval[] => (body as { approvals: WireApproval[] }).approvals
 const rowOf = (body: unknown, id: string): WireApproval | undefined => rowsOf(body).find((row) => row.id === id)
+const decodeStoredQueue = Schema.decodeUnknownEffect(Schema.Struct({ queue: Schema.Unknown, details: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) }))
+
+effect function keepOldExpiry(agent: InProcess, id: string, expiresAt: string) {
+  const runtime = agent.agent.runtime
+  const { queue, details } = try decodeStoredQueue(try host("read the saved approvals", () => runtime.getCache("owner-approvals")))
+  const written = try host("keep the historical expiry", () => runtime.setCache("owner-approvals", {
+    queue, details: details.map((row) => row.id === id ? { ...row, expiresAt } : row),
+  }))
+  assert.isTrue(written)
+}
 
 it.effect('An enqueued request is listed and resolved once with its listed revision (spec/agent/approvals.md, "The list shows at most 500 requests of the asked phase, newest first, and changes nothing"; spec/agent/approvals.md, "Every decision changes the revision, so one review decides at most once"; spec/agent/approvals.md, "Declining never runs the change, and approving never declines")', effect () => {
   executed.length = 0
   const agent = try startInProcess(withExecutor)
   const service = try queue(agent)
   try host("executor start", () => agent.agent.runtime.getServiceLoadPromise(calendarApprovalExecutorServiceType))
-  try enqueue(service, [calendarRequest("lunch", later), calendarRequest("dentist", later)])
+  try enqueue(service, [calendarRequest("lunch", "2098-12-31T24:00Z"), calendarRequest("dentist", later)])
 
   const pending = try list(agent)
   const refused = try Effect.forEach(["?state=open", "?limit=0", "?limit=1.5", "?limit=-3"], (query) => list(agent, query))
@@ -88,6 +98,7 @@ it.effect('An enqueued request is listed and resolved once with its listed revis
   try Effect.try(() => {
     assert.strictEqual(pending.status, 200)
     assert.deepStrictEqual(rowsOf(pending.body).map(({ id, state }) => [id, state]), [["dentist", "pending"], ["lunch", "pending"]])
+    assert.strictEqual(rowOf(pending.body, "lunch")?.expiresAt, later)
     assert.match(String((pending.body as { ownerEntityId?: unknown }).ownerEntityId), /^[0-9a-f-]{36}$/)
     assert.deepStrictEqual(Object.keys(rowsOf(pending.body)[0] ?? {}).sort(),
       ["action", "createdAt", "expiresAt", "id", "payload", "reason", "revision", "state", "subjectUserId", "updatedAt"])
@@ -115,9 +126,16 @@ it.effect('An enqueued request is listed and resolved once with its listed revis
 
 it.effect('An expired request is stale and then listed as expired; another kind is not found (spec/agent/approvals.md, "A decision applies only to an open calendar request whose revision is the one reviewed"; spec/agent/approvals.md, "A passed expiry changes no phase and no revision until a decision meets it")', effect () => {
   executed.length = 0
-  const agent = try startInProcess(withExecutor)
-  const service = try queue(agent)
+  const state = try scratch("approval-deadline")
+  const persisted = { ...withExecutor, state, launch: { ...withExecutor.launch, persistMemory: true } }
+  const first = try startInProcess(persisted)
+  const service = try queue(first)
   try enqueue(service, [calendarRequest("lapsed", past), calendarRequest("message", later, "send_message")])
+  const historicalExpiry = "2000-01-01T00:00+0000"
+  try keepOldExpiry(first, "lapsed", historicalExpiry)
+  const reviewed = rowOf((try list(first)).body, "lapsed")
+  try host("stop the original approval host", () => first.agent.stop())
+  const agent = try startInProcess(persisted)
 
   const pending = try list(agent)
   const lapsed = rowOf(pending.body, "lapsed")
@@ -127,11 +145,15 @@ it.effect('An expired request is stale and then listed as expired; another kind 
   const unknown = try resolve(agent, "nowhere", "reject", "[]")
   try Effect.try(() => {
     assert.strictEqual(lapsed?.state, "pending")
+    assert.deepStrictEqual([lapsed?.expiresAt, lapsed?.revision], [historicalExpiry, reviewed?.revision])
     assert.strictEqual(stale.status, 409)
     assert.deepStrictEqual(rowsOf(expired.body).map(({ id, state }) => [id, state]), [["lapsed", "expired"]])
     assert.deepStrictEqual([other.status, unknown.status], [404, 404])
     assert.deepStrictEqual(executed, [])
   })
+  try keepOldExpiry(agent, "lapsed", "2026-02-30T00:00Z")
+  const unreadable = try list(agent, "?state=all")
+  assert.strictEqual(unreadable.status, 500)
 }, 120_000)
 
 it.effect('Approving without the calendar executor answers 503 and changes nothing; declining still works (spec/agent/approvals.md, "Without the calendar executor an approval changes nothing"; spec/agent/approvals.md, "Declining never runs the change, and approving never declines")', effect () => {

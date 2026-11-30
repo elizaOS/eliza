@@ -107,7 +107,7 @@ module edge {
     return JSON.stringify([row.id, row.subjectUserId, row.state, row.action, row.payload, row.reason, row.expiresAt, row.updatedAt])
   }
 
-  const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/
+  const ISO_DATE_PREFIX = /^\s*([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?!\d)/
 
   /** @throws {never} */
   export function instant(ms: number): string | undefined {
@@ -116,20 +116,15 @@ module edge {
   }
 
   /** @throws {never} */
-  export function parseIsoInstant(raw: string): string | undefined {
-    const m = ISO_INSTANT.exec(raw)
-    if (m === null) return undefined
-    const year = Number(m[1]), month = Number(m[2]), day = Number(m[3])
-    const hour = Number(m[4]), minute = Number(m[5]), second = Number(m[6])
-    if (month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) return undefined
-    const zone = m[7]
-    if (zone !== "Z") {
-      const offH = Number(zone.slice(1, 3)), offM = Number(zone.slice(4, 6))
-      if (offH > 23 || offM > 59) return undefined
+  export function parseApprovalExpiry(raw: string): string | undefined {
+    const written = ISO_DATE_PREFIX.exec(raw)
+    if (written !== null) {
+      const year = 2000 + Number(written[1]) % 400
+      const month = Number(written[2]) - 1
+      const day = Number(written[3])
+      const checked = new Date(Date.UTC(year, month, day))
+      if (checked.getUTCMonth() !== month || checked.getUTCDate() !== day) return undefined
     }
-    const probeYear = 2000 + (year % 400)
-    const probe = new Date(Date.UTC(probeYear, month - 1, day))
-    if (probe.getUTCFullYear() !== probeYear || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return undefined
     return instant(Date.parse(raw))
   }
 
@@ -142,7 +137,7 @@ module edge {
     }
   }
 }
-import { instant, parseIsoInstant, plainJson, revisionOf } from edge
+import { instant, parseApprovalExpiry, plainJson, revisionOf } from edge
 
 const cacheKey = "owner-approvals"
 const declined = { text: "Calendar change declined. Nothing was changed." }
@@ -183,7 +178,9 @@ effect function read(host: ApprovalsHost): Stored!ApprovalsUnavailable {
   const raw = try foreign("read the approval queue", () => host.getCache<unknown>(cacheKey))
   if (raw === undefined) return { queue: initial, details: new Map() }
   const kept = decodeKept(raw)
-  if (Option.isNone(kept)) throw new ApprovalsUnavailable({ reason: "the stored approval queue is malformed" })
+  if (Option.isNone(kept) || kept.value.details.some((row) => parseApprovalExpiry(row.expiresAt) === undefined)) {
+    throw new ApprovalsUnavailable({ reason: "the stored approval queue is malformed" })
+  }
   const queue = decodeState(kept.value.queue) catch effect (cause) => { throw new ApprovalsUnavailable({ reason: "the stored approval queue breaks its rules", cause }) }
   const details = new Map(kept.value.details.map((row) => [row.id, row] as const))
   const matched = details.size === kept.value.details.length && details.size === queue.newestFirst.length && queue.newestFirst.every((id) => details.has(id))
@@ -249,7 +246,7 @@ export function approvalQueue(host: ApprovalsHost): ApprovalQueue {
 
   effect function request(row: NewApproval): ApprovalRecord!(ApprovalsUnavailable | RequestRefused) {
     const parsed = decodeNewApproval(plainJson(row))
-    const expiresAt = Option.isSome(parsed) ? parseIsoInstant(parsed.value.expiresAt) : undefined
+    const expiresAt = Option.isSome(parsed) ? parseApprovalExpiry(parsed.value.expiresAt) : undefined
     if (Option.isNone(parsed) || expiresAt === undefined) throw new RequestRefused({ id: row.id, reason: "invalid" })
     const at = try stamp(try host.now)
     const details: Details = { ...parsed.value, expiresAt, createdAt: at, updatedAt: at }
