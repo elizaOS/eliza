@@ -5,6 +5,10 @@ import { json, type Route } from "../../src/http/routes.vibe"
 import { listening, respond } from "../../src/http/server.vibe"
 import { deploymentLayer, parseProfile } from "@elizaos/cloud"
 import { chatBody, chatIngressPerMinute, hasImage, quote } from "../../src/services/chat-request.vibe"
+import { countInferenceRate, readInferenceGrant, loadInferenceGrant, type InferenceDecision } from "../../src/services/inference-admission.vibe"
+import { inferenceCache } from "../../src/services/inference-cache.vibe"
+import { serveInferenceCache } from "../support/database.ts"
+import { tokenDigest } from "../../src/shared/credential-crypto.vibe"
 import { Store } from "../../src/store/store.vibe"
 import { signedCaller } from "../support/caller.vibe"
 import { manualClock } from "../support/clock.ts"
@@ -58,6 +62,46 @@ const closedSchema = {
 }
 
 describe("WP5 Inference: chat admission", () => {
+  it.live('Serve a cached credential during revalidation and refuse it once revoked (spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request")', () => scoped(effect {
+    const cloud = try testCloud()
+    const owner = try signedCaller(cloud, "cached-owner")
+    const server = try acquireRelease(promise(() => serveInferenceCache()), (held) => promise(() => held.close()))
+    const cache = try Effect.fromNullishOr(inferenceCache({ INFERENCE_CACHE_URL: server.url, INFERENCE_CACHE_TOKEN: server.token }, "staging", "cached-admission"))
+    const started = try Clock.currentTimeMillis
+    const background: Promise<void>[] = []
+    const paused = Promise.withResolvers<void>()
+    const decide = (now: number, authorization: string | undefined = owner.headers.authorization, after?: Promise<void>, forceRefresh = false) =>
+      promise(() => readInferenceGrant({ cache, authorization, now, forceRefresh, rate: { rateClass: "StandardRequests" },
+        waitUntil: (work) => { background.push(work) },
+        refresh: async () => { await after; return runPromise(cloud.inside(loadInferenceGrant(authorization))) },
+      }))
+    const drain = () => promise(() => Promise.all(background.splice(0)))
+    const outcome = (decision: InferenceDecision) => decision.kind === "allowed" ? decision.grant.caller.userId : decision.refusal.code + "/" + decision.refusal.reason
+    const changeDigest = (digest: string) => cloud.store.transaction((tx) => tx.query("UPDATE device_grants SET secret_digest = $1 WHERE user_id = $2", [digest, owner.userId]))
+    try changeDigest(tokenDigest("before-issue"))
+    const malformed = try decide(started, "Bearer invalid")
+    const cold = try decide(started)
+    try drain()
+    try changeDigest(tokenDigest(owner.bearer))
+    const afterIssuance = try decide(started, owner.headers.authorization, undefined, true)
+    try drain()
+    const warm = try decide(started)
+    const shared = try promise(() => countInferenceRate(cache, started, { kind: "plan", organizationId: owner.organizationId, rateClass: "StandardRequests", limit: 1 }))
+    try check(() => assert.strictEqual(shared?.reason, "CloudGateRateLimited"))
+    try cloud.store.transaction((tx) => tx.query("UPDATE accounts SET device_epoch = device_epoch + 1 WHERE key = $1", [owner.userId]))
+    const during = try decide(started + 1500, owner.headers.authorization, paused.promise)
+    const expired = try decide(started + 60_000)
+    paused.resolve()
+    try drain()
+    const revoked = try decide(started + 1501)
+    try promise(() => server.close())
+    const unavailable = try decide(started + 1502)
+    try check(() => assert.deepStrictEqual([malformed, cold, afterIssuance, warm, during, expired, revoked, unavailable].map(outcome), [
+      "AuthenticationRequired/CredentialUnknown", "ServiceUnavailable/NoReason", "AuthenticationRequired/CredentialUnknown", owner.userId, owner.userId,
+      "ServiceUnavailable/NoReason", "AuthenticationRequired/CredentialRevoked", "ServiceUnavailable/NoReason",
+    ]))
+  }), 180_000)
+
   it.live("Refuse a chat body the cloud does not accept and quote the one it does, a planning turn included (spec/cloud/index.md, \"Story: Use inference on my subscription or funded pilot account\"; spec/cloud/services/inference.md, \"A request passes the ingress limit, authentication, the plan limit, the body, the model, the quote and the hold in that order, and the first that fails answers\")", () => scoped(effect {
     const cloud = try testCloud()
     const reached: Array<string> = []

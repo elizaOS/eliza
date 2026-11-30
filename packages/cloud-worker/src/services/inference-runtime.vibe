@@ -1,0 +1,11 @@
+// spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
+import type { Store } from "../store/connection.vibe"
+import type { InferenceCredential, InferenceDecision, InferenceRate } from "./inference-admission.vibe"
+import type { InferenceCache } from "./inference-cache.vibe"
+
+export interface InferenceRuntime {
+  readonly cache: InferenceCache
+  background(work: void!{ readonly _tag: string }!Store): void
+  admit(authorization: string | undefined, rate?: InferenceRate): Promise<InferenceDecision>
+  lookup(credential: InferenceCredential, forceRefresh?: boolean): Promise<InferenceDecision>
+}
