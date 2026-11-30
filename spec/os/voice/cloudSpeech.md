@@ -96,7 +96,7 @@ more, and only once: after its connection was dropped
 (reset by the peer, or a pooled connection that ended before its answer,
 OkHttp's "unexpected end of stream"), or after a `503` whose `Retry-After`
 is at most 2 s, once that wait is over, when the wait and one more request
-of 2 s still end before the startup deadline. A `503` without `Retry-After`
+of 2 s still end by the startup deadline. A `503` without `Retry-After`
 or a second refusal ends the request as before. Before a session, the renderer may ask the shell to open its
 connection to the deployment's own origin with `GET /api/health`, which
 carries no key and asks no consent, so that the session request and the
