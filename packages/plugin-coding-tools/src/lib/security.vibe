@@ -371,6 +371,15 @@ const LONG_FLAG_ALIASES: Readonly<Record<string, Readonly<Record<string, string>
   chown: { "--recursive": "R" },
 }
 
+// Full GNU long-option grammar for the aliased commands. An abbreviation is
+// only resolved when it matches exactly one option in the full grammar;
+// ambiguous or unknown abbreviations keep the conservative no-alias behavior.
+const FULL_LONG_OPTIONS: Readonly<Record<string, readonly string[]>> = {
+  rm: ["--force", "--interactive", "--one-file-system", "--no-preserve-root", "--preserve-root", "--recursive", "--dir", "--verbose", "--help", "--version"],
+  chmod: ["--changes", "--silent", "--quiet", "--verbose", "--no-preserve-root", "--preserve-root", "--reference", "--recursive", "--help", "--version"],
+  chown: ["--changes", "--silent", "--quiet", "--verbose", "--dereference", "--no-dereference", "--from", "--no-preserve-root", "--preserve-root", "--reference", "--recursive", "--help", "--version"],
+}
+
 const NESTED_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "fish", "su"])
 
 function longFlagMatches(token: string, flag: string): boolean {
@@ -383,23 +392,37 @@ function longFlagNameMatches(token: string, flag: string): boolean {
 }
 
 function isSplitStringFlag(token: string): boolean {
-  return token === "-S" || /^-[A-Za-z0]*S$/.test(token) || longFlagNameMatches(token, "--split-string")
+  if (token.startsWith("--")) return longFlagNameMatches(token, "--split-string")
+  if (!/^-[A-Za-z0]/.test(token)) return false
+  // GNU env reads the cluster left to right: -u/-C/-a take the rest of the
+  // word as their value, so an S after one of them is data, not the flag.
+  for (const ch of token.slice(1)) {
+    if (ch === "S") return true
+    if (ch === "u" || ch === "C" || ch === "a") return false
+    if (!/[A-Za-z0]/.test(ch)) return false
+  }
+  return false
 }
 
 function envOptionConsumesValue(token: string): boolean {
   if (token.startsWith("--")) {
     if (token.includes("=")) return false
-    return longFlagMatches(token, "--unset") || longFlagMatches(token, "--chdir")
+    return longFlagMatches(token, "--unset") || longFlagMatches(token, "--chdir") || longFlagMatches(token, "--argv0")
   }
   const cluster = token.slice(1)
   if (!/^[A-Za-z0]+$/.test(cluster)) return false
-  const firstValue = cluster.search(/[uC]/)
+  const firstValue = cluster.search(/[uCa]/)
   return firstValue !== -1 && firstValue === cluster.length - 1
 }
 
 function longFlagAlias(head: string, flag: string): string | undefined {
   const table = Object.hasOwn(LONG_FLAG_ALIASES, head) ? LONG_FLAG_ALIASES[head] : undefined
   if (!table) return undefined
+  const full = Object.hasOwn(FULL_LONG_OPTIONS, head) ? FULL_LONG_OPTIONS[head] : undefined
+  if (full) {
+    const fullMatches = full.filter((name) => longFlagMatches(flag, name))
+    if (fullMatches.length !== 1) return undefined
+  }
   const letters = new Set<string>()
   for (const [name, letter] of Object.entries(table)) {
     if (longFlagMatches(flag, name)) letters.add(letter)
@@ -547,12 +570,27 @@ function commandTokenLists(command: string, depth = 0): string[][] {
   const lists: string[][] = []
   for (const segment of splitForbiddenSegments(command)) {
     const raw = tokenizeLoosely(segment)
-    const envIndex = raw.findIndex((t) => commandBaseName(t) === "env")
+    // Only an `env` at the parsed command position is a wrapper; the same
+    // word as an argument (echo env ...) must stay an argument.
+    const pos = commandPositionIndex(raw)
+    const envIndex = commandBaseName(raw[pos] ?? "") === "env" ? pos : -1
     const split = envIndex === -1 ? -1 : envSplitStringIndex(raw, envIndex)
     if (split !== -1) {
       const flag = raw[split] ?? ""
+      const rest = raw.slice(split + 1)
       const eq = flag.indexOf("=")
-      const inline = eq !== -1 ? flag.slice(eq + 1) : raw.slice(split + 1).join(" ")
+      // GNU env appends argv tokens after the split string, so an inline
+      // value (--split-string=rm, -Srm) must keep the trailing tokens.
+      let inline: string
+      if (eq !== -1) {
+        inline = [flag.slice(eq + 1), ...rest].join(" ")
+      } else if (!flag.startsWith("--")) {
+        const sIdx = flag.indexOf("S")
+        const suffix = sIdx === -1 ? "" : flag.slice(sIdx + 1)
+        inline = suffix ? [suffix, ...rest].join(" ") : rest.join(" ")
+      } else {
+        inline = rest.join(" ")
+      }
       lists.push(...commandTokenLists(inline, depth + 1))
       continue
     }
@@ -785,6 +823,27 @@ const WRAPPER_POSITIONALS: Readonly<Record<string, number>> = { timeout: 1 }
 
 function commandBaseName(token: string): string {
   return (token.split("/").pop() ?? "").toLowerCase()
+}
+
+function commandPositionIndex(tokens: readonly string[]): number {
+  let idx = 0
+  for (;;) {
+    while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) idx += 1
+    const wrapper = commandBaseName(tokens[idx] ?? "")
+    const valueFlags = Object.hasOwn(WRAPPER_VALUE_FLAGS, wrapper) ? WRAPPER_VALUE_FLAGS[wrapper] : undefined
+    if (!valueFlags || wrapper === "env") return idx
+    idx += 1
+    while (idx < tokens.length) {
+      const token = tokens[idx]
+      if (token === "--") {
+        idx += 1
+        break
+      }
+      if (!token.startsWith("-") || token === "-") break
+      idx += valueFlags.has(token) ? 2 : 1
+    }
+    idx += WRAPPER_POSITIONALS[wrapper] ?? 0
+  }
 }
 
 function envSplitStringIndex(tokens: readonly string[], envIndex: number): number {

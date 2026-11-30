@@ -880,6 +880,14 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     "env -uXu -S 'rm -rf /'",
     "env -iuLC -S 'rm -rf /'",
     "env -uLC rm -rf /",
+    "env --sp=rm -rf /",
+    "env --split-string=rm -rf /",
+    "env -S'rm -rf /'",
+    "env -iS'rm -rf /'",
+    "env -a foo -S 'rm -rf /'",
+    "env --argv0 foo -S 'rm -rf /'",
+    "sudo env -S 'rm -rf /'",
+    "FOO=1 env -S 'rm -rf /'",
     "env -iu X rm -rf /",
     "env --uns X rm -rf /",
     "env rm -rf / --sp",
@@ -897,7 +905,7 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     "chmod -R 777 /..",
     "dd if=/dev/./zero of=/dev/sda",
   ]
-  const allowedForms = ["ls /", "echo \"rm -rf /\"", "echo \"rm${IFS}-rf${IFS}/\"", "rm -rf ./build", "rm -rf ../build", "rm -rf a/../build", "git status", "grep -r shutdown src", "env echo --sp", "env -iu X echo hi"]
+  const allowedForms = ["ls /", "echo \"rm -rf /\"", "echo \"rm${IFS}-rf${IFS}/\"", "rm -rf ./build", "rm -rf ../build", "rm -rf a/../build", "git status", "grep -r shutdown src", "env echo --sp", "env -iu X echo hi", "echo env -S 'rm -rf /'", "chmod --r 777 /"]
   try check(() => {
     for (const command of forbiddenForms) assert.notEqual(isForbiddenCommand(command), undefined, command)
     for (const command of allowedForms) assert.equal(isForbiddenCommand(command), undefined, command)
