@@ -1,0 +1,101 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { validateMcpServerConfig } from "../src/index.vibe"
+
+it.effect("validateMcpServerConfig rejects clustered short flags and all blocked remote URLs while allowing safe configs (spec/core/privacy.md, \"Story: Publish scrub completion only after durable privacy work\")", effect () => {
+  const pythonClusteredEval = try Effect.promise(() =>
+    validateMcpServerConfig({
+      type: "stdio",
+      command: "python3",
+      args: ["-uc", "import os; print(os.getcwd())"],
+    }),
+  )
+  const pythonClusteredModule = try Effect.promise(() =>
+    validateMcpServerConfig({
+      type: "stdio",
+      command: "python3",
+      args: ["-um", "http.server"],
+    }),
+  )
+  const nodeClusteredEval = try Effect.promise(() =>
+    validateMcpServerConfig({
+      type: "stdio",
+      command: "node",
+      args: ["-ie", "console.log(1)"],
+    }),
+  )
+  const dockerClusteredVolume = try Effect.promise(() =>
+    validateMcpServerConfig({
+      type: "stdio",
+      command: "docker",
+      args: ["run", "-iv", "/:/host", "alpine"],
+    }),
+  )
+  const denoClusteredAllowAll = try Effect.promise(() =>
+    validateMcpServerConfig({
+      type: "stdio",
+      command: "deno",
+      args: ["run", "-qA", "https://93.184.216.34/app.ts"],
+    }),
+  )
+  const denoSecondBlockedUrl = try Effect.promise(() =>
+    validateMcpServerConfig({
+      type: "stdio",
+      command: "deno",
+      args: ["run", "https://93.184.216.34/safe.ts", "http://127.0.0.1:8080/internal"],
+    }),
+  )
+  const denoFlagBlockedUrl = try Effect.promise(() =>
+    validateMcpServerConfig({
+      type: "stdio",
+      command: "deno",
+      args: ["run", "--import-map=http://169.254.169.254/latest/meta-data/", "server.ts"],
+    }),
+  )
+  const safePython = try Effect.promise(() =>
+    validateMcpServerConfig({
+      type: "stdio",
+      command: "python3",
+      args: ["-u", "server.py"],
+    }),
+  )
+  const safeDocker = try Effect.promise(() =>
+    validateMcpServerConfig({
+      type: "stdio",
+      command: "docker",
+      args: ["run", "-it", "--rm", "-evar=value", "alpine"],
+    }),
+  )
+  const safeDeno = try Effect.promise(() =>
+    validateMcpServerConfig({
+      type: "stdio",
+      command: "deno",
+      args: ["run", "-q", "https://93.184.216.34/safe.ts"],
+    }),
+  )
+
+  assert.deepStrictEqual({
+    pythonClusteredEvalBlocked: pythonClusteredEval !== null,
+    pythonClusteredModuleBlocked: pythonClusteredModule !== null,
+    nodeClusteredEvalBlocked: nodeClusteredEval !== null,
+    dockerClusteredVolumeBlocked: dockerClusteredVolume !== null,
+    denoClusteredAllowAllBlocked: denoClusteredAllowAll !== null,
+    denoSecondBlockedUrlBlocked: denoSecondBlockedUrl !== null,
+    denoFlagBlockedUrlBlocked: denoFlagBlockedUrl !== null,
+    safePython,
+    safeDocker,
+    safeDeno,
+  }, {
+    pythonClusteredEvalBlocked: true,
+    pythonClusteredModuleBlocked: true,
+    nodeClusteredEvalBlocked: true,
+    dockerClusteredVolumeBlocked: true,
+    denoClusteredAllowAllBlocked: true,
+    denoSecondBlockedUrlBlocked: true,
+    denoFlagBlockedUrlBlocked: true,
+    safePython: null,
+    safeDocker: null,
+    safeDeno: null,
+  })
+})

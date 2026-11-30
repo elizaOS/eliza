@@ -162,16 +162,18 @@ function hasBlockedFlag(
 ): string | null {
   for (const arg of args) {
     const trimmed = arg.trim()
+    const isShortCluster = /^-[A-Za-z]{2,}$/.test(trimmed)
     for (const flag of blockedFlags) {
       if (trimmed === flag || trimmed.startsWith(`${flag}=`)) {
         return flag
       }
-      if (
-        /^-[A-Za-z]$/.test(flag)
-        && trimmed.startsWith(flag)
-        && trimmed.length > flag.length
-      ) {
-        return flag
+      if (/^-[A-Za-z]$/.test(flag)) {
+        if (
+          (trimmed.startsWith(flag) && trimmed.length > flag.length)
+          || (isShortCluster && trimmed.slice(1).includes(flag[1]))
+        ) {
+          return flag
+        }
       }
     }
   }
@@ -202,15 +204,26 @@ function hasBlockedFlagPrefix(
   return null
 }
 
-function firstRemoteUrlPositionalArg(args: string[]): string | null {
+function remoteUrlArgs(args: string[]): string[] {
+  const urls: string[] = []
   for (const arg of args) {
     const trimmed = arg.trim()
-    if (!trimmed || trimmed === "--" || trimmed.startsWith("-")) continue
+    if (!trimmed || trimmed === "--") continue
+    if (trimmed.startsWith("-")) {
+      const eq = trimmed.indexOf("=")
+      if (eq !== -1) {
+        const flagValue = trimmed.slice(eq + 1).trim()
+        if (/^https?:\/\//i.test(flagValue)) {
+          urls.push(flagValue)
+        }
+      }
+      continue
+    }
     if (/^https?:\/\//i.test(trimmed)) {
-      return trimmed
+      urls.push(trimmed)
     }
   }
-  return null
+  return urls
 }
 
 effect function resolveMcpRemoteUrlRejection(rawUrl: string) {
@@ -321,8 +334,7 @@ effect function validateMcpServerConfig(
         if (blockedDenoFlagPrefix) {
           return `Flag "${blockedDenoFlagPrefix}" is not allowed for deno MCP servers`
         }
-        const remoteUrlArg = firstRemoteUrlPositionalArg(args)
-        if (remoteUrlArg) {
+        for (const remoteUrlArg of remoteUrlArgs(args)) {
           const urlRejection = try resolveMcpRemoteUrlRejection(remoteUrlArg)
           if (urlRejection) return urlRejection
         }
