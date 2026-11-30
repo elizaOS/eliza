@@ -9,6 +9,7 @@ import {
   isModelFundingAuthorityError,
   isProviderContextOverflowFailure,
   modelProviderErrorStatus,
+  readHttpStatus,
 } from "../utils/model-errors.vibe"
 import {
   findNextCloseTag,
@@ -200,6 +201,12 @@ function failureClassOf(error: unknown): FailureClass {
 
   if (isModelCancellationError(error)) return "CallCancelled"
   if (isModelProviderRetryBudgetExhaustedError(unwrapped)) return "RetryBudgetSpent"
+
+  const wrapper = asErrorObject(error)
+  const status = (wrapper && readHttpStatus(wrapper)) ?? modelProviderErrorStatus(unwrapped)
+  if (status !== undefined && Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+    return "UnclassedFailure"
+  }
 
   const localFailure = asErrorObject(unwrapped)
 

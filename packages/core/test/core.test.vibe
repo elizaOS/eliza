@@ -1845,6 +1845,54 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
     gatedWriteStored: true,
     unicodeStored: true,
   }))
+
+  const socketRefusal = try Effect.try(() => providerError("socket"))
+  const refusals = [
+    { status: 400, message: "timeout_seconds must be <= 600", fallback: false },
+    { status: 401, message: "Credential rejected", cause: socketRefusal, fallback: false },
+    { status: 402, message: "The credit check is temporarily unavailable", fallback: false },
+    { status: 403, message: "Rate limit applies to another account", fallback: false },
+    { status: 404, message: "Overloaded model not found", fallback: false },
+    { status: 408, message: "Request timed out", fallback: true },
+    { status: 429, message: "Provider refusal", fallback: true },
+    { status: 504, message: "Provider refusal", fallback: true },
+    { status: 529, message: "Provider refusal", fallback: true },
+  ]
+  const earlierRefusal = Object.assign(new Error("Earlier request was rejected"), { status: 400 })
+  const retryFailure = { errors: [earlierRefusal, socketRefusal], lastError: socketRefusal }
+  const refusalCases = [
+    ...refusals.map(({ status, message, cause, fallback }) => ({
+      label: `HTTP ${status}`,
+      error: Object.assign(new Error(message, { cause }), { status }),
+      fallback,
+    })),
+    { label: "Retry ended with a socket refusal", error: Object.assign(new Error("Retry ended"), retryFailure), fallback: true },
+    { label: "Retry wrapper reports HTTP 401", error: Object.assign(new Error("Credential rejected"), retryFailure, { statusCode: 401 }), fallback: false },
+  ]
+  const refusalPrimary = try Effect.try(() => scriptedModels("http-primary", 10, {
+    [ModelType.TEXT_LARGE]: refusalCases.map(({ error: fail }) => ({ fail })),
+  }))
+  const refusalBackup = try Effect.try(() => scriptedModels("http-backup", 0, {
+    [ModelType.TEXT_LARGE]: refusalCases.map(() => ({ reply: "backup reply" })),
+  }))
+  const refusalRuntime = try kernel({ plugins: [refusalPrimary.plugin, refusalBackup.plugin] })
+  const statusResults: { label: string; primaryRefusal: boolean; backupReply: boolean; backupCalls: number }[] = []
+  for (const { label, error } of refusalCases) {
+    const before = refusalBackup.seen.length
+    const settled = try host(() => outcome(refusalRuntime.useModel(ModelType.TEXT_LARGE, { prompt: label })))
+    statusResults.push({
+      label,
+      primaryRefusal: failure(settled) === error,
+      backupReply: valueOf(settled) === "backup reply",
+      backupCalls: refusalBackup.seen.length - before,
+    })
+  }
+  try Effect.try(() => assert.deepStrictEqual(statusResults, refusalCases.map(({ label, fallback }) => ({
+    label,
+    primaryRefusal: !fallback,
+    backupReply: fallback,
+    backupCalls: Number(fallback),
+  }))))
 }), 60_000)
 
 // spec/core/secretSession.md, "Every new secret has one stable placeholder in its session"
