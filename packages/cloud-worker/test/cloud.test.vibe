@@ -278,7 +278,7 @@ describe("WP0 Foundation", () => {
     const refusedWhileDraining = try send(offline, "consent")
     const stopped = try send(offline, "session/" + oldTicket.sessionId + "/revoke")
     try cloud.inside(relay.retire(oldTicket.sessionId))
-    try cloud.inside(relay.settleWindow(oldTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 12, sttFinal: true, ttsFinal: true, dispatched: true }))
+    try cloud.inside(relay.settleWindow(oldTicket.sessionId, 1, { pcmBytes: 32000, ttsChars: 12, sttFinal: true, ttsFinal: true, dispatched: true, started: { stt: true, tts: true } }))
     try cloud.inside(migrateSpeechTickets(runtime.cache))
     const closed = try cloud.inside(Effect.flip(cachedRelaySession(runtime).openSocket(oldTicket.sessionId)))
     try check(() => assert.deepStrictEqual([same, other, replay.refusal.code, window.kind, refusedWhileDraining.status, stopped.status, closed.refusal.code],

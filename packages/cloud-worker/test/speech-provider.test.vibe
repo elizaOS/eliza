@@ -21,11 +21,11 @@ describe("WP6 Speech provider (spec/cloud/services/speechRelay.md)", () => {
       const synthesis = { text: "Hello there", voiceId: "voice-1", modelId: "model-1", format: "mp3" as const, speed: 1, applyTextNormalization: "auto" as const }
       const audio = Array.from(try Stream.runCollect(try synthesize(settings, synthesis, false)), (chunk) => [...chunk]).flat()
       const timed = Array.from(try Stream.runCollect(timedFrames(try synthesize(settings, { ...synthesis, previousText: "Before" }, true))))
-      const heard = try Effect.flatten(prepareTranscription(settings, { audio: new Uint8Array([1, 2, 3, 4]), mimeType: "audio/wav", languageCode: "en-US" }))
+      const heard = try Effect.flatMap(prepareTranscription(settings, { audio: new Uint8Array([1, 2, 3, 4]), mimeType: "audio/wav", languageCode: "en-US" }), (start) => start(Effect.void))
       try sync(() => fake.script({ kind: "refuse", status: 429, retryAfterSeconds: 3 }, { kind: "refuse", status: 503 }, { kind: "garbled" }))
       const refused = try failureTag(synthesize(settings, synthesis, false))
       const outage = try failureTag(synthesize(settings, synthesis, false))
-      const garbled = try failureTag(Effect.flatten(prepareTranscription(settings, { audio: new Uint8Array([1, 2]), mimeType: "audio/wav" })))
+      const garbled = try failureTag(Effect.flatMap(prepareTranscription(settings, { audio: new Uint8Array([1, 2]), mimeType: "audio/wav" }), (start) => start(Effect.void)))
       const stt = try openStt()
       try stt.send(new Uint8Array(640))
       const edges = Array.from(try Stream.runCollect(Stream.take(stt.edges, 4)))

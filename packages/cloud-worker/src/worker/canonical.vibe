@@ -67,8 +67,11 @@ effect function closeSocket(socket: { readonly close: (code?: number) => void })
 }
 
 const workerSockets: ProviderSockets.Shape = {
-  open: (url, headers) => Socket.fromWebSocket(acquireRelease(
-    timeoutOrElse(tryPromise({ try: async (signal) => guardProviderWebSocket(await dialSocket(url, headers, signal)), catch: (cause) => socketOpenFailed("Unknown", cause) }), {
+  open: (url, headers, beforeStart) => Socket.fromWebSocket(acquireRelease(
+    timeoutOrElse(effect {
+      try beforeStart
+      return try tryPromise({ try: async (signal) => guardProviderWebSocket(await dialSocket(url, headers, signal)), catch: (cause) => socketOpenFailed("Unknown", cause) })
+    }, {
       duration: realtimeOpenBudget,
       orElse: () => fail(socketOpenFailed("Timeout", "the provider socket did not open in time"))
     }),
