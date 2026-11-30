@@ -180,10 +180,12 @@ function omitsConstraints(node: unknown, depth: number): boolean {
   if (!isSchemaNode(node)) return false
   const shape = projectShape(declaredFacets(node), isTypedSchema(node), depth)
   if (shape.anyValue) return Object.keys(node).some((keyword) => keyword !== "description" && keyword !== "title")
+  const properties = isSchemaNode(node.properties) ? node.properties : {}
   return Object.entries(node).some(([keyword, value]) =>
     !WIRE_KEYWORDS.has(keyword) ||
+    (keyword === "required" && Array.isArray(value) && value.some((name) => typeof name !== "string" || !Object.hasOwn(properties, name))) ||
     (keyword === "properties" && isSchemaNode(value) && Object.values(value).some((child) => omitsConstraints(child, depth + 1))) ||
-    (keyword === "items" && omitsConstraints(value, depth + 1)) ||
+    (keyword === "items" && (Array.isArray(value) || omitsConstraints(value, depth + 1))) ||
     (keyword === "additionalProperties" && isSchemaNode(value) && omitsConstraints(value, depth + 1)))
 }
 

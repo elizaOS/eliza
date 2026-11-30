@@ -1,0 +1,81 @@
+// spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
+import { assert, it } from "@effect/vitest"
+import { mcpToolParameters } from "../src/index.vibe"
+
+it("retains omitted required keys not declared in properties in the parameter description", () => {
+  const inputSchema = {
+    type: "object",
+    properties: {
+      payload: {
+        type: "object",
+        description: "Open event payload",
+        required: ["eventId"],
+        additionalProperties: true,
+      },
+      partial: {
+        type: "object",
+        properties: { name: { type: "string" } },
+        required: ["name", "tenantId"],
+      },
+      complete: {
+        type: "object",
+        description: "Fully declared",
+        properties: { id: { type: "string" } },
+        required: ["id"],
+        additionalProperties: false,
+      },
+    },
+    required: ["payload"],
+  }
+  const params = mcpToolParameters(inputSchema)
+  const payload = params.find((p) => p.name === "payload")
+  const partial = params.find((p) => p.name === "partial")
+  const complete = params.find((p) => p.name === "complete")
+
+  assert.isDefined(payload)
+  assert.isDefined(partial)
+  assert.isDefined(complete)
+  assert.deepStrictEqual(payload.schema.required, [])
+  assert.include(payload.description, "Open event payload JSON schema:")
+  assert.include(payload.description, '"required":["eventId"]')
+
+  assert.deepStrictEqual(partial.schema.required, ["name"])
+  assert.include(partial.description, "JSON schema:")
+  assert.include(partial.description, '"tenantId"')
+
+  assert.strictEqual(complete.description, "Fully declared")
+})
+
+it("retains draft-07 tuple items arrays in the parameter description when projected to anyValue", () => {
+  const inputSchema = {
+    type: "object",
+    properties: {
+      point: {
+        type: "array",
+        description: "Longitude and latitude pair",
+        items: [{ type: "number" }, { type: "number" }],
+      },
+      nested: {
+        type: "object",
+        properties: {
+          pair: {
+            type: "array",
+            items: [{ type: "string" }, { type: "integer" }],
+          },
+        },
+        required: ["pair"],
+      },
+    },
+    required: ["point"],
+  }
+  const params = mcpToolParameters(inputSchema)
+  const point = params.find((p) => p.name === "point")
+  const nested = params.find((p) => p.name === "nested")
+
+  assert.isDefined(point)
+  assert.isDefined(nested)
+  assert.include(point.description, "Longitude and latitude pair JSON schema:")
+  assert.include(point.description, '"items":[{"type":"number"},{"type":"number"}]')
+  assert.include(nested.description, "JSON schema:")
+  assert.include(nested.description, '"items":[{"type":"string"},{"type":"integer"}]')
+})
