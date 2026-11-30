@@ -23,7 +23,14 @@ const Text = (limit: number) => Schema.String.check(Schema.makeFilter((value: st
 }))
 const Between = (minimum: number, maximum: number) => Schema.Finite.check(Schema.isBetween({ minimum, maximum }))
 const Meters = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
-const Instant = Text(40).check(Schema.makeFilter((value: string) => Number.isFinite(Date.parse(value)), { arbitraryConstraint: { patterns: [isoInstant] } }))
+const isoInstantPattern = /^(\d{4}-\d{2}-\d{2})[Tt](?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?|24:00(?::00(?:\.0+)?)?)(?:[Zz]|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/
+function validIsoInstant(value: string): boolean {
+  const day = isoInstantPattern.exec(value)?.[1]
+  if (day === undefined || !Number.isFinite(Date.parse(value))) return false
+  const parsedDay = Date.parse(`${day}T00:00:00.000Z`)
+  return Number.isFinite(parsedDay) && new Date(parsedDay).toISOString().slice(0, 10) === day
+}
+const Instant = Text(40).check(Schema.makeFilter(validIsoInstant, { arbitraryConstraint: { patterns: [isoInstant] } }))
 
 export const travelModes = ["drive", "walk", "bicycle", "transit"] as const
 export const TravelMode = Schema.Literals(travelModes)

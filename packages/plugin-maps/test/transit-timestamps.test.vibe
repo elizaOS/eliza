@@ -1,0 +1,39 @@
+// spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
+import { assert, it } from "@effect/vitest"
+import { transitDetails } from "@elizaos/plugin-maps-client"
+
+const baseRide = {
+  line: "N Judah",
+  vehicle: "tram",
+  departureStop: "Embarcadero",
+  arrivalStop: "Civic Center",
+}
+
+it.effect('Maps transit timestamps reject impossible calendar days, non-ISO text, and out-of-range clocks while keeping valid offsets, leap days, and 24:00 end-of-day (spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself")', effect () => {
+  for (const invalid of [
+    "2026-02-30T10:00:00Z",
+    "2026-02-29T10:00:00Z",
+    "2026-04-31T10:00:00+02:00",
+    "2026-03-01T24:00:01Z",
+    "2026-03-01T25:00:00Z",
+    "2026-03-01T10:00:00+24:00",
+    "March 2026",
+    "2026",
+  ]) {
+    const dep = try Effect.exit(transitDetails({ ...baseRide, departureTime: invalid }))
+    const arr = try Effect.exit(transitDetails({ ...baseRide, arrivalTime: invalid }))
+    assert.strictEqual(dep._tag, "Failure", `departureTime=${invalid}`)
+    assert.strictEqual(arr._tag, "Failure", `arrivalTime=${invalid}`)
+  }
+
+  for (const valid of [
+    "2024-02-29T09:30:00Z",
+    "2026-03-01T10:00+02:00",
+    "2026-03-01T24:00:00Z",
+    "2026-03-01T08:15:30.123456789Z",
+  ]) {
+    const ride = try transitDetails({ ...baseRide, departureTime: valid, arrivalTime: valid })
+    assert.strictEqual(ride.departureTime, valid)
+    assert.strictEqual(ride.arrivalTime, valid)
+  }
+})
