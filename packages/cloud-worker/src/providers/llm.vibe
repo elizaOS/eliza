@@ -21,7 +21,7 @@ export interface LlmAnswer {
   readonly usage?: unknown
 }
 
-export const maxReplyBytes = 16 * 1024 * 1024
+const maxReplyBytes = 16 * 1024 * 1024
 const refusalBytes = 64 * 1024
 const FaultFields = Schema.Struct({ code: Schema.optionalKey(Schema.Unknown), param: Schema.optionalKey(Schema.Unknown) })
 const readNestedFault = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ error: FaultFields })))
