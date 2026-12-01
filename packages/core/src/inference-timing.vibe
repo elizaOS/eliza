@@ -816,8 +816,6 @@ export function emitInferenceTiming(
   try {
     const summary = timer.close()
     inferenceTimingRegistry.record(summary)
-    // The summary is a diagnostic: it follows the shared debug log level instead of
-    // a dedicated flag, so operators turn it on with LOG_LEVEL=debug once for all.
     if (RUNTIME_DEBUG_LOG_ENABLED) {
       logger.debug(
         { inferenceTiming: summary },
