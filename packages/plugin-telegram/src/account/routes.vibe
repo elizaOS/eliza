@@ -5,6 +5,7 @@ import type { ProposalRefused, TelegramAgent } from "./agent.vibe"
 import type { SignInStep, TelegramAccount, TelegramAccountRefused } from "./service.vibe"
 
 const strict = { onExcessProperty: "error" } as const
+const any = { kind: "any" } as const
 const Chat = PeerKeyWire
 const Positive = Schema.Int.check(Schema.isGreaterThan(0))
 const Text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096))
@@ -81,6 +82,7 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
     { method: "POST", path: `${telegramAccountRoot}/sign-out`, maxBodyBytes: 64, handler: () => answer(account.signOut()) },
     {
       method: "GET", path: `${telegramAccountRoot}/chats`,
+      query: [{ key: "filter", accepts: any }, { key: "folder", accepts: any }, { key: "query", accepts: any }, { key: "cursor", accepts: any }, { key: "limit", accepts: any }],
       handler: (input) => answer(effect {
         const filterText = queryText(input, "filter")
         const filter = filterText === "" ? "all" : (Schema.decodeUnknownEffect(FilterWire)(filterText) catch effect () => { throw invalid("filter") })
@@ -92,10 +94,12 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
     },
     {
       method: "GET", path: `${telegramAccountRoot}/history`,
+      query: [{ key: "chat", accepts: any }, { key: "cursor", accepts: any }, { key: "limit", accepts: any }],
       handler: (input) => answer(effect { return try account.history(try chatQuery(input, "chat", true), queryText(input, "cursor").slice(0, 256), try limitQuery(input)) }),
     },
     {
       method: "GET", path: `${telegramAccountRoot}/search`,
+      query: [{ key: "query", accepts: any }, { key: "chat", accepts: any }, { key: "cursor", accepts: any }, { key: "limit", accepts: any }],
       handler: (input) => answer(effect {
         const text = queryText(input, "query").slice(0, 256)
         if (text === "") throw invalid("search")
@@ -146,6 +150,7 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
     },
     {
       method: "GET", path: `${telegramAccountRoot}/resolve`,
+      query: [{ key: "name", accepts: any }],
       handler: (input) => answer(effect {
         const name = queryText(input, "name").slice(0, 64)
         if (name === "") throw invalid("resolve")

@@ -1,0 +1,81 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/agent/access/routes.md, "Story: Admit only the routes a product lists"
+import { assert, it } from "@effect/vitest"
+import { admitRoute } from "@elizaos/agent-host"
+import { telegramAccountClient } from "@elizaos/plugin-telegram-client"
+import { telegramAccountRoutes } from "../src/account/routes.vibe"
+import type { TelegramAgent } from "../src/account/agent.vibe"
+import type { TelegramAccount } from "../src/account/service.vibe"
+
+it.effect("Telegram GET routes admit query parameters through agent route gate and preserve spaces in client query encoding (spec/telegram/chats.md, \"Story: Browse and search my Telegram chats\"; spec/agent/access/routes.md, \"Story: Admit only the routes a product lists\")", () => effect {
+  const seen: {
+    chats?: { readonly filter: string; readonly folderId: number; readonly query: string; readonly cursor: string; readonly limit: number }
+    history?: { readonly chat: string; readonly cursor: string; readonly limit: number }
+    search?: { readonly text: string; readonly chat: string; readonly cursor: string; readonly limit: number }
+    resolve?: string
+  } = {}
+  const account = {
+    chats: (input: { readonly filter: string; readonly folderId: number; readonly query: string; readonly cursor: string; readonly limit: number }) => effect {
+      seen.chats = input
+      return { chats: [], folders: [], cursor: "", found: 0, unread: 0, mentions: 0, now: 0 }
+    },
+    history: (chat: string, cursor: string, limit: number) => effect {
+      seen.history = { chat, cursor, limit }
+      return { messages: [], cursor: "", unread: 0, readUpTo: 0 }
+    },
+    search: (text: string, chat: string, cursor: string, limit: number) => effect {
+      seen.search = { text, chat, cursor, limit }
+      return { messages: [], chats: [], cursor: "" }
+    },
+    resolve: (name: string) => effect {
+      seen.resolve = name
+      return { chat: "user:42", person: { id: 42, firstName: "Alice", username: name } }
+    },
+  } as unknown as TelegramAccount
+  const agent = {} as unknown as TelegramAgent
+  const routes = telegramAccountRoutes(account, agent)
+  const routeDefs = routes.map((route) => ({
+    method: route.method,
+    path: route.path,
+    ...(route.query === undefined ? {} : { query: route.query }),
+    ...(route.maxBodyBytes === undefined ? {} : { maxBodyBytes: route.maxBodyBytes }),
+  }))
+  const client = telegramAccountClient({
+    request: (method, target, body) => Effect.promise(async () => {
+      const admitted = admitRoute(routeDefs, { method, target, body: undefined, streamed: false })
+      if (admitted.tag !== "Admitted") return { status: 404, body: { error: { code: "NOT_FOUND", message: "not_found" } } }
+      const [path, search = ""] = target.split("?")
+      const route = routes.find((r) => r.method === method && r.path === path)
+      if (route === undefined) return { status: 404, body: { error: { code: "NOT_FOUND", message: "not_found" } } }
+      const query = new Map(new URLSearchParams(search.replaceAll("+", "%2B")))
+      const reply = await route.handler({ parameters: new Map(), query, headers: new Map(), body, signal: new AbortController().signal })
+      return "status" in reply && "body" in reply ? { status: reply.status, body: reply.body } : { status: 500, body: {} }
+    }),
+  })
+
+  const chatsResult = client.chats({ filter: "folder", folderId: 3, query: "alice smith", cursor: "c1", limit: 15 }) catch (err) => err._tag
+  const historyResult = client.history("user:42", "h1", 20) catch (err) => err._tag
+  const searchResult = client.search("hello world", "user:42", "s1", 10) catch (err) => err._tag
+  const resolveResult = client.resolve("alice_dev") catch (err) => err._tag
+
+  assert.deepStrictEqual(
+    {
+      chatsOk: typeof chatsResult !== "string",
+      historyOk: typeof historyResult !== "string",
+      searchOk: typeof searchResult !== "string",
+      resolveOk: typeof resolveResult !== "string",
+      seen,
+    },
+    {
+      chatsOk: true,
+      historyOk: true,
+      searchOk: true,
+      resolveOk: true,
+      seen: {
+        chats: { filter: "folder", folderId: 3, query: "alice smith", cursor: "c1", limit: 15 },
+        history: { chat: "user:42", cursor: "h1", limit: 20 },
+        search: { text: "hello world", chat: "user:42", cursor: "s1", limit: 10 },
+        resolve: "alice_dev",
+      },
+    },
+  )
+})
