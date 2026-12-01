@@ -20,8 +20,8 @@ module node {
   }
 
   import { createHash, randomUUID } from "node:crypto"
-  import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
-  import { join } from "node:path"
+  import { mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises"
+  import { basename, join } from "node:path"
 
   /** @throws {never} */
   export function savesFileOf(root: string, ownerEntityId: string): string {
@@ -41,9 +41,21 @@ module node {
   /** @throws {Error} */
   export async function replaceSavesFile(root: string, file: string, contents: string): Promise<void> {
     await mkdir(root, { recursive: true, mode: 0o700 })
+    const left = `${basename(file)}.`
+    for (const entry of await readdir(root)) {
+      if (entry.startsWith(left) && entry.endsWith(".part")) await rm(join(root, entry), { force: true })
+    }
     const staged = `${file}.${randomUUID()}.part`
-    await writeFile(staged, contents, { mode: 0o600, flag: "wx" })
-    await rename(staged, file)
+    try {
+      const handle = await open(staged, "wx", 0o600)
+      try {
+        await handle.writeFile(contents, "utf8")
+        await handle.sync()
+      } finally { await handle.close() }
+      await rename(staged, file)
+    } finally { await rm(staged, { force: true }) }
+    const directory = await open(root, "r")
+    try { await directory.sync() } finally { await directory.close() }
   }
 }
 import { isoTime, mutationId, readSavesFile, replaceSavesFile, savesFileOf, sha256 } from node
