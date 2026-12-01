@@ -258,9 +258,14 @@ the journal's bound is not attempted and waits for review. A recovery settles
 only when that reset call returns with the engine idle while the source build
 runs. An idle engine or a new boot alone is not proof: the engine can read
 idle before it has moved the active slot back. A recovery intent seen again
-on the source build, in any boot, calls the reset again. A withdrawn
-candidate found on the source build after a restart is recovered the same
-way.
+on the source build, in any boot, calls the reset again. A withdrawal
+recorded by this updater is recovered the same way if the source build
+is running after a restart.
+
+An upgrade keeps an exact withdrawal already recorded by the previous
+updater. That legacy hold requires a fresh recovery decision in the original
+boot. If the source is running in a later boot, the legacy hold waits for
+review with an unknown outcome.
 
 Finishing a superseded build requires the normal idle conditions,
 `UPDATED_NEED_REBOOT` and an exact newer offer that still matches the

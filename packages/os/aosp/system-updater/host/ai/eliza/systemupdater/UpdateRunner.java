@@ -85,8 +85,9 @@ final class UpdateRunner {
         serial.execute(() -> {
             try {
                 File directory = context.getFilesDir().getCanonicalFile();
-                UpdateJournal current = new JournalStore(directory).read();
                 OwnerResolution.Device device = resolutionDevice();
+                OwnerResolutionStore owner = new OwnerResolutionStore(directory);
+                UpdateJournal current = owner.readJournal(new JournalStore(directory), () -> device);
                 requireAppliedCandidate(current, device);
                 OwnerResolution.Offer replacement = OwnerResolution.Offer.NONE;
                 if (action == OwnerResolution.Action.FINISH_SUPERSEDED) {
@@ -103,7 +104,7 @@ final class UpdateRunner {
                     if (stream == null) throw new IOException("The selected document is unavailable");
                     stream.write(challenge.bytes());
                 }
-                new OwnerResolutionStore(directory).write(new OwnerResolutionStore.Pending(challenge, new byte[0],
+                owner.write(new OwnerResolutionStore.Pending(challenge, new byte[0],
                         SystemClock.elapsedRealtime() + 1000L * OwnerResolution.VALID_SECONDS));
                 status(context, "Owner request saved");
             } catch (IOException | RuntimeException failure) {
@@ -118,10 +119,10 @@ final class UpdateRunner {
             try {
                 File directory = context.getFilesDir().getCanonicalFile();
                 JournalStore store = new JournalStore(directory);
-                UpdateJournal current = store.read();
-                OwnerResolution.Device device = resolutionDevice();
-                requireAppliedCandidate(current, device);
                 OwnerResolutionStore owner = new OwnerResolutionStore(directory);
+                OwnerResolution.Device device = resolutionDevice();
+                UpdateJournal current = owner.readJournal(store, () -> device);
+                requireAppliedCandidate(current, device);
                 OwnerResolutionStore.Pending pending = owner.read();
                 if (!usable(pending, current, device)) throw new IOException("The owner request is not current");
                 byte[] signature;
@@ -232,7 +233,8 @@ final class UpdateRunner {
                 finish(run, "System updates are not configured"); return;
             }
             if (!userReady()) { finish(run, "Waiting for the phone's owner to unlock it"); return; }
-            UpdateJournal current = store.read();
+            OwnerResolutionStore owner = new OwnerResolutionStore(directory);
+            UpdateJournal current = owner.readJournal(store, this::resolutionDevice);
             UpdateJournal observed = current.reconcile(android.os.Build.FINGERPRINT, boot());
             if (observed != current) { store.write(current, observed); current = observed; }
             if (current.phase == UpdateJournal.Phase.RECOVERY_INTENT) {
@@ -253,7 +255,6 @@ final class UpdateRunner {
             }
             UpdateCache.reclaim(directory, current);
             UpdateChannel channel = channel();
-            OwnerResolutionStore owner = new OwnerResolutionStore(directory);
             UpdateChannel.Candidate candidate;
             try {
                 candidate = channel.discover();

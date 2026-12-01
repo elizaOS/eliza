@@ -85,9 +85,12 @@ final class OwnerResolution {
     }
 
     boolean matches(UpdateJournal journal, Device observed) {
-        return device.equals(observed) && journal.phase == UpdateJournal.Phase.REBOOT_READY && device.installed().equals(journal.sourceBuild)
-                && device.boot().equals(journal.intentBoot) && target.equals(journal.targetBuild)
-                && digest.equals(journal.packageSha256) && timestamp == journal.targetTimestamp;
+        return device.equals(observed) && device.boot().equals(journal.intentBoot) && matchesCandidate(journal);
+    }
+
+    boolean matchesCandidate(UpdateJournal journal) {
+        return journal.phase == UpdateJournal.Phase.REBOOT_READY && device.installed().equals(journal.sourceBuild)
+                && target.equals(journal.targetBuild) && digest.equals(journal.packageSha256) && timestamp == journal.targetTimestamp;
     }
 
     boolean signedBy(PublicKey key, byte[] signature) throws GeneralSecurityException {

@@ -168,6 +168,12 @@ public final class UpdateJournal {
                 intentBoot, targetTimestamp, retained, withdrawn);
     }
 
+    UpdateJournal retainLegacyWithdrawal(String installed, String boot) {
+        UpdateJournal held = ownerWithdrawal(intentBoot);
+        return sourceBuild.equals(installed) && !intentBoot.equals(boot)
+                ? held.move(Phase.UNKNOWN) : held.reconcile(installed, boot);
+    }
+
     /** Reading a status after process death is never permission to repeat applyPayload. */
     public UpdateJournal reconcile(String installed, String boot) {
         if (phase == Phase.IDLE) return this;

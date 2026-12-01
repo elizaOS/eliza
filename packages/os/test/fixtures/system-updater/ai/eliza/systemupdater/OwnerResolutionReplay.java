@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 package ai.eliza.systemupdater;
 
+import java.io.DataOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -66,7 +68,8 @@ public final class OwnerResolutionReplay {
         require(!recovery.signedBy(key, signature), "finish signature authorized recovery");
         signer.initSign((PrivateKey) custody.getKey("fixture", password));
         signer.update(recovery.bytes());
-        require(recovery.signedBy(key, signer.sign()), "owner recovery refused");
+        byte[] recoverySignature = signer.sign();
+        require(recovery.signedBy(key, recoverySignature), "owner recovery refused");
 
         String boot = request.device.boot(), installed = request.device.installed();
         require(pending.rebootIntent(true, true).reconcile(installed, boot).phase == UpdateJournal.Phase.REBOOT_READY,
@@ -91,14 +94,12 @@ public final class OwnerResolutionReplay {
                 request.digest, boot, request.timestamp, crowded, true)), "an unrecordable recovery was admitted");
 
         Path data = Files.createDirectories(Path.of(args[0]));
+        legacyOwnerDecisions(data, pending, request, signature, recovery, recoverySignature);
         Path interrupted = Files.createDirectories(data.resolve("interrupted"));
         Files.writeString(interrupted.resolve("journal.json.new"), "{\"schema\":4,\"phase\":\"DOWNLOADING\"");
         require(new JournalStore(interrupted.toFile()).read().phase == UpdateJournal.Phase.IDLE,
                 "an uncommitted first write wedged the journal");
-        Files.writeString(data.resolve("journal.json"), new JSONObject().put("schema", 3).put("phase", intent.phase.name())
-                .put("source", intent.sourceBuild).put("target", intent.targetBuild).put("sha256", intent.packageSha256)
-                .put("boot", intent.intentBoot).put("targetTimestamp", intent.targetTimestamp)
-                .put("recovered", new JSONArray()).toString());
+        writeSchemaThree(data, intent);
         JournalStore store = new JournalStore(data.toFile());
         store.write(intent, retained);
         String source = request.device.installed();
@@ -124,6 +125,79 @@ public final class OwnerResolutionReplay {
                 "different authorized update did not clear the retained baseline");
         Files.writeString(Path.of(args[2]), new JSONObject().put("verified", true)
                 .put("recovered", retained.phase.name()).put("newer", advanced.phase.name()).toString());
+    }
+
+    private static void legacyOwnerDecisions(Path data, UpdateJournal ready, OwnerResolution finish, byte[] finishSignature,
+            OwnerResolution recovery, byte[] recoverySignature) throws Exception {
+        OwnerResolution.Device device = recovery.device;
+        Path signed = Files.createDirectory(data.resolve("legacy-signed-withdrawal"));
+        writeSchemaThree(signed, ready);
+        writeLegacyDecision(signed, recovery, recoverySignature, 1, true);
+        JournalStore signedJournal = new JournalStore(signed.toFile());
+        UpdateJournal held = new OwnerResolutionStore(signed.toFile()).readJournal(signedJournal, () -> device);
+        require(held.withdrawn && held.phase == UpdateJournal.Phase.REBOOT_READY && signedJournal.read().withdrawn,
+                "an old accepted withdrawal was not durably held");
+        refused(() -> held.rebootIntent(true, true), "an old accepted withdrawal admitted restart");
+
+        Path unsigned = Files.createDirectory(data.resolve("legacy-reexported-withdrawal"));
+        writeSchemaThree(unsigned, ready);
+        writeLegacyDecision(unsigned, recovery, new byte[0], 1, true);
+        JournalStore unsignedJournal = new JournalStore(unsigned.toFile());
+        var unsignedOwner = new OwnerResolutionStore(unsigned.toFile());
+        UpdateJournal exported = unsignedOwner.readJournal(unsignedJournal, () -> device);
+        require(exported.withdrawn && unsignedOwner.read() == null, "re-export discarded or reopened the old withdrawal");
+        OwnerResolution.Device later = new OwnerResolution.Device(device.product(), device.device(), device.id(),
+                "boot-24", device.installed());
+        UpdateJournal review = new OwnerResolutionStore(unsigned.toFile()).readJournal(unsignedJournal, () -> later);
+        require(review.withdrawn && review.phase == UpdateJournal.Phase.UNKNOWN && unsignedJournal.read().phase == review.phase,
+                "a legacy hold authorized an unconfirmed reset after a later boot");
+
+        Path finishOnly = Files.createDirectory(data.resolve("legacy-finish"));
+        writeSchemaThree(finishOnly, ready);
+        writeLegacyDecision(finishOnly, finish, finishSignature, Long.MAX_VALUE, false);
+        var finishOwner = new OwnerResolutionStore(finishOnly.toFile());
+        require(!finishOwner.readJournal(new JournalStore(finishOnly.toFile()), () -> device).withdrawn,
+                "an old finish approved a withdrawal");
+        var pendingFinish = finishOwner.read();
+        require(pendingFinish != null && pendingFinish.approved() && pendingFinish.challenge().matches(ready, device)
+                && Arrays.equals(pendingFinish.signature(), finishSignature), "an existing approved finish was lost");
+        finishOwner.write(null);
+        require(new OwnerResolutionStore(finishOnly.toFile()).read() == null, "a consumed legacy finish was replayed");
+
+        Path unrelated = Files.createDirectory(data.resolve("legacy-withdrawal-for-another-package"));
+        writeSchemaThree(unrelated, new UpdateJournal(ready.phase, ready.sourceBuild, ready.targetBuild,
+                "a".repeat(64), ready.intentBoot, ready.targetTimestamp));
+        writeLegacyDecision(unrelated, recovery, recoverySignature, 1, true);
+        require(!new OwnerResolutionStore(unrelated.toFile()).readJournal(new JournalStore(unrelated.toFile()), () -> device).withdrawn,
+                "a legacy withdrawal crossed its package identity");
+
+        Path bad = Files.createDirectory(data.resolve("unreadable-legacy-decision"));
+        writeSchemaThree(bad, ready);
+        Files.write(bad.resolve("owner-resolution.v1"), new byte[]{0, 0});
+        try {
+            new OwnerResolutionStore(bad.toFile()).readJournal(new JournalStore(bad.toFile()), () -> device);
+            throw new AssertionError("an unreadable old decision cleared restart admission");
+        } catch (IOException refused) { }
+    }
+
+    private static void writeSchemaThree(Path directory, UpdateJournal journal) throws IOException {
+        Files.writeString(directory.resolve("journal.json"), new JSONObject().put("schema", 3).put("phase", journal.phase.name())
+                .put("source", journal.sourceBuild).put("target", journal.targetBuild).put("sha256", journal.packageSha256)
+                .put("boot", journal.intentBoot).put("targetTimestamp", journal.targetTimestamp)
+                .put("recovered", new JSONArray()).toString());
+    }
+
+    private static void writeLegacyDecision(Path directory, OwnerResolution challenge, byte[] signature, long elapsed, boolean withdrawn)
+            throws IOException {
+        try (var output = new DataOutputStream(Files.newOutputStream(directory.resolve("owner-resolution.v1")))) {
+            byte[] bytes = challenge.bytes();
+            output.writeInt(bytes.length);
+            output.write(bytes);
+            output.writeInt(signature.length);
+            output.write(signature);
+            output.writeLong(elapsed);
+            output.writeBoolean(withdrawn);
+        }
     }
 
     private static void refused(Runnable step, String message) {

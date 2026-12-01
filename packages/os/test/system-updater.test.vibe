@@ -42,6 +42,7 @@ module node {
     "aosp/system-updater/src/ai/eliza/systemupdater/JournalStore.java",
     "aosp/system-updater/src/ai/eliza/systemupdater/UpdateJournal.java",
     "aosp/system-updater/src/ai/eliza/systemupdater/OwnerResolution.java",
+    "aosp/system-updater/host/ai/eliza/systemupdater/OwnerResolutionStore.java",
     "aosp/system-updater/src/ai/eliza/systemupdater/UpdateCache.java",
     "aosp/system-updater/src/ai/eliza/systemupdater/UpdateChannel.java",
     "test/fixtures/system-updater/ai/eliza/systemupdater/DownloadReplay.java",
