@@ -197,7 +197,7 @@ return 1`
 
 async function observedQuota(runtime: InferenceRuntime, defer: NonNullable<InferenceRuntime["readOnly"]>["defer"], decision: Extract<ObservedInferenceDecision, {kind: "allowed"}>): Promise<Scope> {
   const { grant, clef } = decision
-  const denied = cachedGrantRefusal(grant, Date.now(), true)
+  const denied = cachedGrantRefusal(grant, Date.now())
   if (denied !== undefined) throw denied
   if (!clef) throw new Error("Clef quota unavailable")
   const daily = decisionDailyLimit(grant.clefFunding)
@@ -264,7 +264,7 @@ async function answerDecision(request: Request, env: ClefEnv, account: string, q
     const input: Parameters<typeof binding.run>[1] = { model, ...question(decoded.value) }
     const answer = await Effect.runPromise(Effect.timeout(Effect.tryPromise({
       try: () => {
-        const denied = grant === undefined ? undefined : cachedGrantRefusal(grant, Date.now(), observed !== undefined)
+        const denied = grant === undefined ? undefined : cachedGrantRefusal(grant, Date.now())
         if (denied) return Promise.reject(denied)
         const permit = grant && observed?.capacity?.take(grant, { provider: "cloudflare", operation: "clef" }, Date.now(), observed.defer)
         return permit instanceof Refused ? Promise.reject(permit) : binding.run(modelId, input)

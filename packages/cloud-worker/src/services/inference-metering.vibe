@@ -533,7 +533,7 @@ type CachedDispatch =
 effect function prepareReceipt(grant: ObservedInferenceGrant, key: HoldKey, quote: number, now: number, {
   retain, readOnly = false, repeated = false,
 }: { readonly retain: boolean; readonly readOnly?: boolean; readonly repeated?: boolean }) {
-  const denied = cachedGrantRefusal(grant, now, readOnly)
+  const denied = cachedGrantRefusal(grant, now)
   if (denied !== undefined) throw denied
   if (!Number.isSafeInteger(quote) || quote < 0) throw refused("ServiceUnavailable")
   const target = readOnly ? undefined : try Effect.try({ try: () => reservedFor(quote), catch: () => refused("ServiceUnavailable") })
@@ -668,8 +668,8 @@ interface Dispatch {
 export effect function readOnlyDispatch(access: CachedInference, key: HoldKey, quote: number, now: number, retain = true): Dispatch!Refused {
   const { cache, grant, readOnly } = access
   if (!readOnly || key.service === "MeteredMaps") throw refused("ServiceUnavailable")
-  if (now >= (grant.caller.kind === "deviceKey" ? grant.caller.expiresAt : grant.caller.accessExpiresAt)) throw refused("AuthenticationRequired", "CredentialExpired")
-  if (now >= grant.expiresAt) throw refused("ServiceUnavailable", "NoReason", now + 1000)
+  const denied = cachedGrantRefusal(grant, now)
+  if (denied !== undefined) throw denied
   const replay = readOnly.replay
   const repeated = replay !== undefined
   if (repeated) {
@@ -700,7 +700,7 @@ export effect function readOnlyDispatch(access: CachedInference, key: HoldKey, q
     })
   }
   return { key: receipt.key, finish, beforeProviderStart: effect {
-    const denied = cachedGrantRefusal(grant, try Clock.currentTimeMillis, true)
+    const denied = cachedGrantRefusal(grant, try Clock.currentTimeMillis)
     if (denied === undefined) return
     try finish({ kind: "known", actual: 0 })
     throw denied

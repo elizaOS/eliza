@@ -432,6 +432,7 @@ module cachedJourney {
         }, { timeout: 45_000, interval: 1_000 })
 
         const runtime = await Effect.runPromise(computeRuntime(env, keepWorking(lifetime), Promise.resolve()))
+        assert.equal(runtime.readOnly?.capacity, undefined)
         const credential = inferenceCredential(bearer.authorization)
         assert.ok(credential)
         const decision = await runtime.lookup(credential)
@@ -441,12 +442,35 @@ module cachedJourney {
         const upload = new Request(api, { method: "POST", body: recordingForm({}) })
         const bytes = new Uint8Array(await upload.arrayBuffer())
         await drain()
-        for (const deadline of ["credential", "funding"]) {
-          const expiresAt = Date.now() + 2_000
+        const requestStarted = Date.now()
+        const requestClock = vi.spyOn(Date, "now").mockReturnValue(requestStarted)
+        const previousCalls = calls()
+        let publishedDuringRead = false
+        beforeCommand = async (name) => {
+          if (name !== "EVAL_RO" || publishedDuringRead) return
+          publishedDuringRead = true
+          const checkedAt = requestStarted + 1
+          requestClock.mockReturnValue(checkedAt)
+          await runtime.cache.command(["SET", grantKey, JSON.stringify({ digest: credential.digest, checkedAt, decision }), "PX", 60_000])
+        }
+        try {
+          const response = await call("chat/completions", json(prompt))
+          await response.text()
+          assert.deepEqual([publishedDuringRead, response.status, calls() - previousCalls], [true, 503, 0])
+        } finally {
+          beforeCommand = undefined
+          requestClock.mockRestore()
+          await drain()
+        }
+        // spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/identity/requestAuth.md, "A read-only deployment returns inference before accounting and revalidates verified accounts after idle time"
+        for (const deadline of ["credential", "funding", "observation"]) {
+          const observedNow = Date.now()
+          const expiresAt = observedNow + 2_000
+          const checkedAt = deadline === "observation" ? expiresAt - 60_000 : observedNow
           const caller = deadline === "credential" ? { ...grant.caller, accessExpiresAt: expiresAt } : grant.caller
-          const expires = { ...decision, grant: { ...grant, caller, expiresAt } }
-          await runtime.cache.command(["SET", grantKey, JSON.stringify({ digest: credential.digest, checkedAt: Date.now(), decision: expires }), "PX", 60_000])
-          await withBlockedWrites(1, 0, async () => {
+          const expires = { ...decision, grant: { ...grant, caller, expiresAt: deadline === "observation" ? grant.expiresAt : expiresAt } }
+          await runtime.cache.command(["SET", grantKey, JSON.stringify({ digest: credential.digest, checkedAt, decision: expires }), "PX", 60_000])
+          await withBlockedWrites(deadline === "observation" ? 2 : 1, 0, async () => {
             const reading = Promise.withResolvers<void>()
             const release = Promise.withResolvers<void>()
             const body = new ReadableStream<Uint8Array>({ async pull(control) {
@@ -456,17 +480,51 @@ module cachedJourney {
               control.close()
             } }, { highWaterMark: 0 })
             const init = { method: "POST", headers: { ...bearer, "content-type": upload.headers.get("content-type") ?? "" }, body, duplex: "half" }
-            const response = call("voice/stt", init)
+            const clock = vi.spyOn(Date, "now").mockReturnValue(expiresAt - 1)
             try {
+              const response = call("voice/stt", init)
               assert.equal(await Promise.race([reading.promise.then(() => true), response.then(() => false)]), true)
-              await Effect.runPromise(Effect.sleep(Math.max(0, expiresAt - Date.now() + 1)))
+              clock.mockReturnValue(expiresAt)
+              release.resolve()
+              const refused = await response
+              assert.equal(refused.status, deadline === "credential" ? 401 : 503)
+              assert.match(await refused.text(), deadline === "credential" ? /credential_expired/ : /service_unavailable/)
+              if (deadline === "observation") {
+                const stale = await grace.fetch(new Request(api + "/api/v1/chat/completions", json(prompt)), offline, lifetime)
+                assert.equal(stale.status, 503)
+                assert.ok(stale.headers.get("retry-after"))
+                await stale.text()
+              }
             } finally {
               release.resolve()
+              clock.mockRestore()
             }
-            const refused = await response
-            assert.equal(refused.status, deadline === "credential" ? 401 : 503)
-            assert.match(await refused.text(), deadline === "credential" ? /credential_expired/ : /service_unavailable/)
           })
+        }
+        await runtime.lookup(credential, true)
+        await drain()
+        const liveTicket = await mintSpeechTicket(bearer.authorization)
+        const liveSocket = await openSpeechRelay(liveTicket.sessionId)
+        const liveSince = Date.now() - 1_000
+        await runtime.cache.command(["SET", grantKey, JSON.stringify({ digest: credential.digest, checkedAt: liveSince, decision }), "PX", 60_000])
+        const liveClock = vi.spyOn(Date, "now")
+        try {
+          liveSocket.send({ t: "hello", token: liveTicket.token, errorReasons: true })
+          const opened = await liveSocket.until((frame) => frame.kind === "text" && frame.frame.t === "ready")
+          const connected = Schema.is(Schema.Struct({ kind: Schema.Literal("text"),
+            frame: Schema.Struct({ t: Schema.Literal("stt"), event: Schema.Struct({ type: Schema.Literal("connected") }) }) }))
+          if (!opened.some(connected)) await liveSocket.until(connected)
+          liveClock.mockReturnValue(liveSince + 60_000)
+          liveSocket.send(new Uint8Array(3_200))
+          const ended = await liveSocket.until((frame) => frame.kind === "close")
+          assert.deepEqual(ended, [
+            { kind: "text", frame: { t: "error", code: "unauthorized" } },
+            { kind: "close", code: 4401 }
+          ])
+        } finally {
+          liveClock.mockRestore()
+          liveSocket.close()
+          await drain()
         }
         const unfunded = await Effect.runPromise(signInWithProof(database.db, {
           provider: "email", subject: "unfunded@example.test", email: "unfunded@example.test"
