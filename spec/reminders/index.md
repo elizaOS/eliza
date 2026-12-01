@@ -33,7 +33,7 @@ pure def lawReminderImportStaysWithOwner(row: ReminderDelivery, ownerId: str, ex
   mayImportReminder(row, ownerId, existingIds) implies row.ownerId == ownerId
 ```
 
-### A pending reminder escalates when its escalation deadline has arrived
+### A pending or snoozed reminder escalates when its escalation deadline has arrived
 
 The scheduler supplies an observed clock value and drives delivery. A dismiss action closes escalation. Snoozing changes the deadline explicitly on the stored reminder.
 

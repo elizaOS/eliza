@@ -290,7 +290,7 @@ describe("WP0 Foundation: metering and funds", () => {
     }
   }))
 
-  it.live('Keep one shared daily speech allowance while hosted windows replay and SQL takes ownership back (spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded")', () => scoped(effect {
+  it.live('Keep one shared daily speech allowance while hosted windows replay and SQL takes ownership back (spec/cloud/services/speechSession.md, "A window is admitted only when its daily speech policy permits it and both its holds are funded")', () => scoped(effect {
     const cloud = try testCloud()
     const now = try Clock.currentTimeMillis
     const day = utcDayStart(now)

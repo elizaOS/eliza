@@ -24,7 +24,8 @@ actual usage. With any owner ceiling a call reserves its estimated prompt
 tokens plus the output it is allowed to request. The smallest remaining
 owner allowance determines that output request. When no output fits,
 the budget refuses the call. Reaching a run ceiling exhausts the budget.
-Reaching the step ceiling leaves room for subsequent steps. Halting a
+Reaching the step ceiling leaves room for subsequent steps. A call exceeding
+any remaining ceiling exhausts the budget without admitting the call. Halting a
 budget is permanent.
 
 ```quint

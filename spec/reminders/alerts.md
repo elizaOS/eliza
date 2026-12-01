@@ -91,7 +91,7 @@ pure def schedule(s: Alerts, id: int, dueAt: int, revision: int, now: int): Aler
   { state: { ...s, entries: updated, bannerId: nextBanner }, out: clearOut.append(Arm({ id: id, at: dueAt })) }
 ```
 
-### Cancelling removes a scheduled or ringing alert and clears the banner if it was showing
+### Cancelling removes any tracked alert without a sync in flight and clears the banner if it was showing
 
 ```quint
 pure def canCancelAlert(s: Alerts, id: int): bool =
@@ -273,7 +273,7 @@ pure def alwaysBannerIsRinging(s: Alerts): bool =
   s.bannerId != 0 implies (hasEntry(s.entries, s.bannerId) and entryOf(s.entries, s.bannerId).phase == Ringing)
 ```
 
-### Banner actions always clear the banner for that alert and bump its revision, and reopening re-arms waiting alerts with no attempt left sent
+### Banner actions always clear the banner for that alert and advance the next attempt id, and reopening re-arms waiting alerts with no attempt left sent
 
 ```quint
 pure def stepBannerActionClearsBanner(before: Alerts, via: str, after: Alerts, out: List[AlertEffect]): bool =

@@ -68,7 +68,7 @@ pure val allowanceAvailableValues = Set(0, 2, 5)
 pure val creditAvailableValues = Set(0, 1, 3, 6)
 ```
 
-### The allowance pays first, credits pay the rest, and neither part exceeds what it offers
+### Account-funded holds spend allowance first and credits for the rest within each offer, and sponsored holds charge neither
 
 `CreditsOnly` never touches the allowance. Account-funded settlement charges
 the allowance part first as well (`allowanceCharge`), and only credits pay
@@ -355,7 +355,7 @@ pure def mayCallProvider(h: Hold): bool = h.phase == Dispatched
 pure def sometimesDispatched(h: Hold): bool = h.phase == Dispatched
 ```
 
-### A known outcome charges the actual cost, beyond the hold only from free credits, and leaves the rest uncollected
+### A known outcome charges the actual cost, with account-funded overage capped at free credits and any remainder uncollected
 
 `creditFree` is the credit balance not held by any hold at settlement. A
 dispatched call is never released: a refusal or terminal error after dispatch

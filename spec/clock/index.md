@@ -162,7 +162,7 @@ pure def alwaysMutedOnlyWhenRinging(s: ClockView): bool =
   s.muted implies hasAlert(s.ringingAlarm, s.ringingTimer)
 ```
 
-### Every tab, sheet, ringing priority, and muted state is reachable
+### World tab, alarm-edit sheet, ringing priority, and muted state are reachable
 
 ```quint
 pure def sometimesWorldTab(s: ClockView): bool = s.tab == World

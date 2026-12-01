@@ -206,7 +206,7 @@ pure val otherValues = Set(1, 2)
 pure val pcmBytesValues = Set(0, 1920000, 1920032)
 ```
 
-### A window is admitted only when the day has room for it and both its holds are funded
+### A window is admitted only when its daily speech policy permits it and both its holds are funded
 
 The applicable daily allowance is checked first. An ordinary day with no
 room is `allowance_exhausted`. An unfunded hold is `insufficient_credits`.

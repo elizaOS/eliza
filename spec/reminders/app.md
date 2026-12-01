@@ -735,7 +735,7 @@ pure val fair_writeAnswered = "weak"
 pure val fair_expireUndo = "weak"
 ```
 
-### Key workflows are reachable: overdue flagged reminders, recurring completion, undone delete, list deletion with reassign and cascade, sync failure and agent updates
+### Key workflows are reachable: overdue flagged reminders, recurring completion, undone delete, list deletion while items exist, sync failure and agent updates
 
 ```quint
 pure def sometimesOverdueAndFlagged(s: Reminders): bool =
