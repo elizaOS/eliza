@@ -42,7 +42,7 @@ export interface FakeSlack {
   limitNext(method: string): void;
   failNext(method: string, errors: readonly string[]): void;
   expireGrantsIn(seconds: number | undefined): void;
-  holdNextReplyOf(method: string): { readonly started: Promise<void>; finish(): void };
+  holdNextReplyOf(method: string, channel?: string): { readonly started: Promise<void>; finish(): void };
   revoked(token: string): boolean;
   expireAccess(): void;
   revokeAll(): void;
@@ -101,7 +101,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
   const grants = new Map<string, Grant>();
   const codes = new Map<string, { challenge: string; redirectUri: string }>();
   const revoked = new Set<string>();
-  const heldReplies = new Map<string, { readonly started: () => void; readonly finished: Promise<void> }>();
+  const heldReplies = new Map<string, { readonly channel?: string; readonly started: () => void; readonly finished: Promise<void> }>();
   const expired = new Set<string>();
   const mailbox: { channel: string; ts: string; user: string; text: string; thread_ts?: string }[] = [];
   const lose = new Set<string>();
@@ -121,9 +121,9 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     grants.set(grant.refresh, grant);
     return grant;
   };
-  const waitForReply = async (method: string) => {
+  const waitForReply = async (method: string, channel?: string) => {
     const held = heldReplies.get(method);
-    if (held === undefined) return;
+    if (held === undefined || (held.channel !== undefined && held.channel !== channel)) return;
     heldReplies.delete(method);
     held.started();
     await held.finished;
@@ -172,6 +172,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
       const grant = grants.get(bearer);
       if (url.pathname === "/api/slack/events/read") {
         if (mailboxRefusing || grant === undefined || revoked.has(bearer)) return reply(response, { ok: false, error: "invalid_auth" }, 401);
+        await waitForReply(method);
         const events = mailbox.splice(0, 5).map((event) => ({ event }));
         return reply(response, { cursor: minted + events.length, events });
       }
@@ -201,6 +202,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
           const oldest = fields.oldest ?? "0";
           const top = channel.messages.filter((message) => (message.thread_ts === undefined || message.thread_ts === message.ts) && compare(message.ts, oldest) > 0).sort((a, b) => compare(b.ts, a.ts));
           const size = Number(fields.limit ?? "100");
+          await waitForReply(method, fields.channel);
           return answer({ messages: top.slice(0, size), has_more: top.length > size });
         }
         case "conversations.replies": {
@@ -274,10 +276,10 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     limitNext: (method) => { limit.add(method); },
     failNext: (method, errors) => { failing.set(method, [...errors]); },
     expireGrantsIn: (seconds) => { grantSeconds = seconds; },
-    holdNextReplyOf: (method) => {
+    holdNextReplyOf: (method, channel) => {
       const started = Promise.withResolvers<void>();
       const finished = Promise.withResolvers<void>();
-      heldReplies.set(method, { started: started.resolve, finished: finished.promise });
+      heldReplies.set(method, { ...(channel === undefined ? {} : { channel }), started: started.resolve, finished: finished.promise });
       return { started: started.promise, finish: () => finished.resolve() };
     },
     revoked: (token) => revoked.has(token),

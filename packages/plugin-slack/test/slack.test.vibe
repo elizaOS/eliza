@@ -1,5 +1,6 @@
 // spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"; spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Story: See what is unread and what needs me in each workspace"; spec/slack/activity.md, "Story: Be told when someone needs me on Slack"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"
 import { assert, describe, it } from "@effect/vitest"
+import { vi } from "vitest"
 import { webApi } from "@slack/bolt"
 import { ChannelType, type Content, type IAgentRuntime, type Memory, type TargetInfo, type UUID } from "@elizaos/core"
 import { FetchHttpClient } from "effect/http"
@@ -251,6 +252,38 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       await run(agent.markRead("T1", "CGENERAL", "1700000200.000000"))
       const afterPartialMark = await run(agent.conversations("T1", "unread", ""))
       assert.deepEqual(afterPartialMark.conversations.map((c) => [c.id, c.title, c.unread, c.mentions]), [["DBOB", "Bob Stone", 2, 2], ["CGENERAL", "general", 1, 1]])
+      const mailbox = slack.holdNextReplyOf("slack/events/read")
+      const count = slack.holdNextReplyOf("conversations.history", "CGENERAL")
+      try {
+        await mailbox.started
+        vi.useFakeTimers({ toFake: ["Date"] })
+        vi.setSystemTime(Date.now() + 301_000)
+        const olderList = run(agent.conversations("T1", "all", ""))
+        assert.equal(await Promise.race([count.started.then(() => true), olderList.then(() => false)]), true)
+        const marked = "1700000300.000000"
+        await run(agent.markRead("T1", "CGENERAL", marked))
+        const whenMarked = await run(agent.info("T1", "CGENERAL"))
+        vi.useRealTimers()
+
+        const arrival = slack.post("UOWNER", "CGENERAL", "Owner note while counting")
+        mailbox.finish()
+        await vi.waitFor(async () => {
+          assert.ok((await run(agent.activity(0))).events.some((event) => event.kind === "message" && event.ts === arrival))
+        })
+        await run(agent.markRead("T1", "CGENERAL", arrival))
+        const whenDirty = await run(agent.info("T1", "CGENERAL"))
+        count.finish()
+        const afterOlderList = (await olderList).conversations.find((conversation) => conversation.id === "CGENERAL")
+        assert.deepEqual(
+          [whenMarked.counted, whenDirty.counted, afterOlderList?.lastRead, afterOlderList?.latestTs, afterOlderList?.unread],
+          [false, false, arrival, arrival, 0],
+        )
+      } finally {
+        vi.useRealTimers()
+        mailbox.finish()
+        count.finish()
+      }
+
       await run(agent.markRead("T1", "CGENERAL", "1700000300.000000"))
       const afterFullMark = await run(agent.conversations("T1", "unread", ""))
       assert.deepEqual(afterFullMark.conversations.map((c) => [c.id, c.title, c.unread, c.mentions]), [["DBOB", "Bob Stone", 2, 2]])
