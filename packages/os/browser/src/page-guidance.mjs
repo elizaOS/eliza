@@ -151,16 +151,45 @@ export function pageGuidance(request, hostOptions = undefined) {
   };
   const path = target?.isConnected ? chain(target) : null;
   if (!path) return fail("missing-target");
+  const styleOf = (node) =>
+    (node?.ownerDocument?.defaultView ?? window).getComputedStyle(node);
+  const contentBoxOf = (node) => {
+    if (node === node.ownerDocument.scrollingElement) {
+      return new DOMRect(
+        0,
+        0,
+        node.ownerDocument.defaultView.innerWidth,
+        node.ownerDocument.defaultView.innerHeight,
+      );
+    }
+    const rect = node.getBoundingClientRect();
+    if (
+      rect.width === 0 &&
+      rect.height === 0 &&
+      node.shadowRoot &&
+      styleOf(node).display === "contents"
+    ) {
+      let left = Number.POSITIVE_INFINITY;
+      let top = Number.POSITIVE_INFINITY;
+      let right = Number.NEGATIVE_INFINITY;
+      let bottom = Number.NEGATIVE_INFINITY;
+      for (const child of node.shadowRoot.children) {
+        if (child.localName === "style" || child.localName === "script")
+          continue;
+        const box = child.getBoundingClientRect();
+        if (box.width <= 0 || box.height <= 0) continue;
+        left = Math.min(left, box.left);
+        top = Math.min(top, box.top);
+        right = Math.max(right, box.right);
+        bottom = Math.max(bottom, box.bottom);
+      }
+      if (right > left && bottom > top)
+        return new DOMRect(left, top, right - left, bottom - top);
+    }
+    return rect;
+  };
   const locate = (node, frames) => {
-    const local =
-      node === node.ownerDocument.scrollingElement
-        ? new DOMRect(
-            0,
-            0,
-            node.ownerDocument.defaultView.innerWidth,
-            node.ownerDocument.defaultView.innerHeight,
-          )
-        : node.getBoundingClientRect();
+    const local = contentBoxOf(node);
     let { x, y, width, height } = local;
     let inside = true;
     for (const element of frames) {
@@ -171,21 +200,23 @@ export function pageGuidance(request, hostOptions = undefined) {
         x + width <= view.innerWidth &&
         y + height <= view.innerHeight;
       const box = element.getBoundingClientRect();
-      const style = getComputedStyle(element);
-      const scale =
+      const style = styleOf(element);
+      const scaleX =
         element.offsetWidth > 0 ? box.width / element.offsetWidth : 1;
+      const scaleY =
+        element.offsetHeight > 0 ? box.height / element.offsetHeight : scaleX;
       x =
         box.x +
         (element.clientLeft + Number.parseFloat(style.paddingLeft || "0")) *
-          scale +
-        x * scale;
+          scaleX +
+        x * scaleX;
       y =
         box.y +
         (element.clientTop + Number.parseFloat(style.paddingTop || "0")) *
-          scale +
-        y * scale;
-      width *= scale;
-      height *= scale;
+          scaleY +
+        y * scaleY;
+      width *= scaleX;
+      height *= scaleY;
     }
     return { rect: new DOMRect(x, y, width, height), inside };
   };
@@ -236,7 +267,7 @@ export function pageGuidance(request, hostOptions = undefined) {
   const placement =
     placed.width <= 0 ||
     placed.height <= 0 ||
-    getComputedStyle(target).visibility !== "visible"
+    styleOf(target).visibility !== "visible"
       ? "hidden"
       : insideFrames() &&
           placed.left >= (view0?.offsetLeft ?? 0) &&
@@ -249,7 +280,14 @@ export function pageGuidance(request, hostOptions = undefined) {
         : request.action || dismissed
           ? "off-screen"
           : "scrolled";
-  if (placement === "scrolled")
+  if (placement === "scrolled") {
+    for (let index = path.frames.length - 1; index >= 0; index--) {
+      path.frames[index].scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+        behavior: "instant",
+      });
+    }
     target.scrollIntoView({
       block: "center",
       inline: "nearest",
@@ -257,6 +295,7 @@ export function pageGuidance(request, hostOptions = undefined) {
       // snapshot must not race a smooth scroll after guidance is cleared.
       behavior: "instant",
     });
+  }
   // The page shares document.fonts. Each document gets an unguessable family
   // added from bytes (no network or page CSP); any other face that claims it
   // makes the overlay use the generic system font for the rest of the document.
@@ -580,7 +619,12 @@ export function pageGuidance(request, hostOptions = undefined) {
     root.addEventListener("change", invalidate, true);
   }
   const viewport = window.visualViewport;
+  const frameViews = path.frames
+    .map((frameEl) => frameEl.contentDocument?.defaultView)
+    .filter((frameView) => frameView && frameView !== window);
   window.addEventListener("scroll", moving, true);
+  for (const frameView of frameViews)
+    frameView.addEventListener("scroll", moving, true);
   window.addEventListener("resize", moving);
   viewport?.addEventListener("resize", moving);
   viewport?.addEventListener("scroll", moving);
@@ -644,6 +688,8 @@ export function pageGuidance(request, hostOptions = undefined) {
       observer.disconnect();
       visibility.disconnect();
       window.removeEventListener("scroll", moving, true);
+      for (const frameView of frameViews)
+        frameView.removeEventListener("scroll", moving, true);
       window.removeEventListener("resize", moving);
       viewport?.removeEventListener("resize", moving);
       viewport?.removeEventListener("scroll", moving);
@@ -758,7 +804,7 @@ export function pageGuidance(request, hostOptions = undefined) {
       stable = 0;
       hide();
     } else stable++;
-    const css = getComputedStyle(target);
+    const css = styleOf(target);
     if (
       stable >= 2 &&
       rect.width > 0 &&
@@ -935,27 +981,65 @@ export function walkthroughGuidanceHud(request, hostOptions = undefined) {
   const monitor = globalThis.__elizaBrowserObservationV1;
   const snapshot = globalThis.__elizaBrowserControlV1;
 
+  const sameOriginDoc = (frameEl) => {
+    try {
+      const child = frameEl.contentDocument;
+      return child && child.defaultView?.origin === location.origin
+        ? child
+        : null;
+    } catch {
+      return null;
+    }
+  };
+  const isOwnedHost = (el) =>
+    hudHosts.has(el) || Boolean(monitor?.ownedHosts?.has?.(el));
+  const styleOf = (node) =>
+    (node?.ownerDocument?.defaultView ?? window).getComputedStyle(node);
+
   const querySelectorDeep = (root, selector) => {
     if (!root || typeof selector !== "string" || !selector.trim()) return null;
+    const trimmed = selector.trim();
+    if (trimmed.includes(" >>> ")) {
+      const steps = trimmed
+        .split(" >>> ")
+        .map((step) => step.trim())
+        .filter(Boolean);
+      if (steps.length === 0) return null;
+      let scope = root;
+      for (let index = 0; index < steps.length; index++) {
+        let hit = null;
+        try {
+          hit = scope.querySelector?.(steps[index]) ?? null;
+        } catch {
+          return null;
+        }
+        if (!hit || isOwnedHost(hit)) return null;
+        if (index === steps.length - 1) return hit;
+        const next = hit.shadowRoot ?? sameOriginDoc(hit);
+        if (!next) return null;
+        scope = next;
+      }
+      return null;
+    }
     try {
-      const direct = root.querySelector?.(selector);
-      if (direct) return direct;
+      const direct = root.querySelector?.(trimmed);
+      if (direct && !isOwnedHost(direct)) return direct;
     } catch {
       return null;
     }
     const elements = root.querySelectorAll ? [...root.querySelectorAll("*")] : [];
     for (const el of elements) {
+      if (isOwnedHost(el)) continue;
       if (el.shadowRoot) {
-        const hit = querySelectorDeep(el.shadowRoot, selector);
+        const hit = querySelectorDeep(el.shadowRoot, trimmed);
         if (hit) return hit;
       }
       if (el.localName === "iframe" || el.localName === "frame") {
-        try {
-          if (el.contentDocument && el.contentWindow?.origin === location.origin) {
-            const hit = querySelectorDeep(el.contentDocument, selector);
-            if (hit) return hit;
-          }
-        } catch {}
+        const childDoc = sameOriginDoc(el);
+        if (childDoc) {
+          const hit = querySelectorDeep(childDoc, trimmed);
+          if (hit) return hit;
+        }
       }
     }
     return null;
@@ -995,26 +1079,56 @@ export function walkthroughGuidanceHud(request, hostOptions = undefined) {
     return { frames, anchor };
   };
 
+  const contentBoxOf = (node) => {
+    const rect = node.getBoundingClientRect();
+    if (
+      rect.width === 0 &&
+      rect.height === 0 &&
+      node.shadowRoot &&
+      styleOf(node).display === "contents"
+    ) {
+      let left = Number.POSITIVE_INFINITY;
+      let top = Number.POSITIVE_INFINITY;
+      let right = Number.NEGATIVE_INFINITY;
+      let bottom = Number.NEGATIVE_INFINITY;
+      for (const child of node.shadowRoot.children) {
+        if (child.localName === "style" || child.localName === "script")
+          continue;
+        const box = child.getBoundingClientRect();
+        if (box.width <= 0 || box.height <= 0) continue;
+        left = Math.min(left, box.left);
+        top = Math.min(top, box.top);
+        right = Math.max(right, box.right);
+        bottom = Math.max(bottom, box.bottom);
+      }
+      if (right > left && bottom > top)
+        return new DOMRect(left, top, right - left, bottom - top);
+    }
+    return rect;
+  };
+
   const locateInViewport = (node, frames) => {
-    const local = node.getBoundingClientRect();
+    const local = contentBoxOf(node);
     let { x, y, width, height } = local;
     for (const frameEl of frames) {
       const box = frameEl.getBoundingClientRect();
-      const style = getComputedStyle(frameEl);
-      const scale =
+      const style = styleOf(frameEl);
+      const scaleX =
         frameEl.offsetWidth > 0 ? box.width / frameEl.offsetWidth : 1;
+      const scaleY =
+        frameEl.offsetHeight > 0 ? box.height / frameEl.offsetHeight : scaleX;
       x =
         box.x +
         (frameEl.clientLeft + Number.parseFloat(style.paddingLeft || "0")) *
-          scale +
-        x * scale;
+          scaleX +
+        x * scaleX;
       y =
         box.y +
         (frameEl.clientTop + Number.parseFloat(style.paddingTop || "0")) *
-          scale +
-        y * scale;
-      width *= scale;
-      height *= scale;
+          scaleY +
+        y * scaleY;
+      width *= scaleX;
+      height *= scaleY;
     }
     return {
       left: x,
@@ -1041,6 +1155,13 @@ export function walkthroughGuidanceHud(request, hostOptions = undefined) {
         rect.right > innerWidth - 12)
     ) {
       try {
+        for (let index = path.frames.length - 1; index >= 0; index--) {
+          path.frames[index].scrollIntoView({
+            block: "nearest",
+            inline: "nearest",
+            behavior: "instant",
+          });
+        }
         target.scrollIntoView({
           block: "center",
           inline: "nearest",
