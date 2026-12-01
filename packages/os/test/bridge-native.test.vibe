@@ -55,7 +55,7 @@ it.effect('A new-mail count counts the notices still unread, a notice the shade 
   try Effect.try(() => assert.strictEqual(answer, "MailCountTest checks: 6"))
 }, 180_000)
 
-it.effect('Show the agent\'s messaging notices once, open their own views and withdraw them when read (spec/os/android/notificationProjection.md, "Story: Show the agent\'s notices once"; spec/os/android/notificationProjection.md, "A notice the agent marks read or removes leaves the shade"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it")', () => effect {
+it.effect(`Show the agent's messaging notices once, open their own views and withdraw them when read (spec/os/android/notificationProjection.md, "Story: Show the agent's notices once"; spec/os/android/notificationProjection.md, "A notice the agent marks read or removes leaves the shade"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it")`, () => effect {
   const answer = try tryPromise(() => hostChecks("AgentNoticeProjectionTest"))
   try Effect.try(() => assert.strictEqual(answer, "AgentNoticeProjectionTest checks: 26"))
 }, 180_000)
