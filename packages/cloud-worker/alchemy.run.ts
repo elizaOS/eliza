@@ -2,6 +2,7 @@
 import path from "node:path"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import { parseProfile } from "@elizaos/cloud"
+import { missingPublicSupplierLimits } from "./dist/src/services/public-inference-capacity.js"
 import * as Alchemy from "alchemy"
 import * as Output from "alchemy/Output"
 import { makeBucketState } from "alchemy/State/BucketState"
@@ -282,7 +283,6 @@ function buildWorkerEnv(
   if (profile) env.CLOUD_PROFILE = profile
   if (managed) {
     const publicLimits = process.env.PUBLIC_INFERENCE_EXPOSURE_LIMITS?.trim()
-    if (!privateBootstrap && !publicLimits) throw new Error("Set PUBLIC_INFERENCE_EXPOSURE_LIMITS for this protected Eliza Cloud environment")
     if (publicLimits) env.PUBLIC_INFERENCE_EXPOSURE_LIMITS = publicLimits
     if (!profile) throw new Error("Managed releases require the reviewed Eliza Cloud profile")
     const releaseSha = process.env.GITHUB_SHA
@@ -294,6 +294,10 @@ function buildWorkerEnv(
       env[name] = Redacted.make(value)
     }
     const settings = Effect.runSync(parseProfile(JSON.parse(profile))).environments[resolved.cloudEnvironment]
+    if (!privateBootstrap) {
+      const missing = missingPublicSupplierLimits(publicLimits, settings)
+      if (missing.length) throw new Error("Qualify PUBLIC_INFERENCE_EXPOSURE_LIMITS for " + missing.join(", "))
+    }
     const inherited = new Set(asStringList(JSON.parse(process.env.ELIZA_CLOUD_EXISTING_PROVIDER_BINDINGS || "[]")))
     const supportedSecrets = new Set(["CEREBRAS_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"])
     for (const provider of settings.inference?.providers ?? []) {

@@ -1,4 +1,6 @@
 // spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"
+import type { EnvironmentProfile } from "@elizaos/cloud"
+import { audioTypes } from "../../gen/cloud__services__speech.effect.vibe"
 import { providerCapacityRemaining } from "../../gen/cloud__shared__metering.effect.vibe"
 import { planRpm } from "../billing/plans.vibe"
 import { deviceKeyPerMinute } from "../http/request-auth.vibe"
@@ -91,6 +93,44 @@ export effect function sweepPublicInferenceCapacity(env: object, now: number) {
   })
 }
 
+function permittedChatRoute(limits: typeof limitsSchema.Type | undefined, baseUrl: string, operation: PublicInferenceOperation): ReturnType<PublicInferenceCapacity["chatRoute"]> {
+  if (baseUrl === "https://api.openai.com/v1") return { service_tier: "default" }
+  if (baseUrl !== "https://openrouter.ai/api/v1") return {}
+  const tariffs = limits?.reportedTokenPrices?.[operation.provider]?.[operation.operation]
+  const priced = tariffs?.router
+  if (!tariffs || !priced || priced.maximumPromptPer1K > tariffs.inputPer1K || priced.maximumCompletionPer1K > tariffs.outputPer1K) return refused("ServiceUnavailable")
+  return { provider: { only: [priced.endpoint], allow_fallbacks: false, require_parameters: true,
+    max_price: { prompt: priced.maximumPromptPer1K / 1000, completion: priced.maximumCompletionPer1K / 1000, request: 0, image: 0 } } }
+}
+
+export function missingPublicSupplierLimits(encoded: string | undefined, settings: EnvironmentProfile): readonly string[] {
+  const config = Option.getOrUndefined(readLimits(encoded))
+  if (!config) return ["valid public exposure limits"]
+  const operations: PublicInferenceOperation[] = []
+  const unroutable: string[] = []
+  if (settings.inference) {
+    for (const model of settings.inference.models) {
+      const operation = { provider: model.provider, operation: "chat/" + model.upstreamModel }
+      const provider = settings.inference.providers.find((p) => p.id === model.provider)
+      if (provider && provider.kind !== "workers-ai" && "_tag" in permittedChatRoute(config, provider.baseUrl.replace(/\/+$/, ""), operation)) unroutable.push(model.provider + "/" + operation.operation + " price ceiling")
+      operations.push(operation)
+    }
+  }
+  if (settings.speech) {
+    for (const model of settings.speech.tts.modelIds) for (const voice of settings.speech.tts.voiceIds) {
+      operations.push({ provider: "cartesia", operation: "synthesis/" + model + "/" + voice })
+    }
+    for (const mime of [...audioTypes, "pcm"]) operations.push({ provider: "cartesia", operation: "transcription/" + mime })
+    operations.push({ provider: "cartesia", operation: "realtime-window" })
+  }
+  operations.push({ provider: "cloudflare", operation: "clef" })
+  return unroutable.concat(operations.filter((op) => {
+    const maximum = config.maximumPerCallMicros[op.provider]?.[op.operation]
+    const provider = config.providers[op.provider]
+    return !maximum || !provider || maximum > Math.min(provider, config.globalMicros, config.accountMicros)
+  }).map((op) => op.provider + "/" + op.operation))
+}
+
 type ScopeConfig = { readonly PUBLIC_INFERENCE_EXPOSURE_LIMITS?: string }
 const stages = new Map<string, Map<string, LocalPermits>>()
 const parsedLimits = new WeakMap<object, typeof limitsSchema.Type | undefined>()
@@ -126,15 +166,7 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
   const namespace = deployment + "/" + (env.PUBLIC_INFERENCE_EXPOSURE_LIMITS ?? "")
   const slots = stages.get(namespace) ?? new Map<string, LocalPermits>()
   stages.set(namespace, slots)
-  return { chatRoute(baseUrl, operation) {
-    if (baseUrl === "https://api.openai.com/v1") return { service_tier: "default" }
-    if (baseUrl !== "https://openrouter.ai/api/v1") return {}
-    const tariffs = limits?.reportedTokenPrices?.[operation.provider]?.[operation.operation]
-    const priced = tariffs?.router
-    if (!tariffs || !priced || priced.maximumPromptPer1K > tariffs.inputPer1K || priced.maximumCompletionPer1K > tariffs.outputPer1K) return refused("ServiceUnavailable")
-    return { provider: { only: [priced.endpoint], allow_fallbacks: false, require_parameters: true,
-      max_price: { prompt: priced.maximumPromptPer1K / 1000, completion: priced.maximumCompletionPer1K / 1000, request: 0, image: 0 } } }
-  }, take(grant, operation, now, defer) {
+  return { chatRoute: (baseUrl, operation) => permittedChatRoute(limits, baseUrl, operation), take(grant, operation, now, defer) {
     const daily = (Math.floor(now / day) + 1) * day
     const until = Math.min(cachedGrantExpiry(grant), grant.checkedAt + minute, daily)
     const retry = () => refused("ServiceUnavailable", "NoReason", now + 1000)
