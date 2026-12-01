@@ -2,3 +2,4 @@
 export * from "./server.vibe"
 export * from "./worker.vibe"
 export * from "./store/store.vibe"
+export { missingPublicSupplierLimits } from "./services/public-inference-capacity.vibe"
