@@ -117,9 +117,76 @@ function wavDurationMs(bytes: Uint8Array): number | undefined {
   return undefined
 }
 
+let oggChecksums: Uint32Array | undefined
+
+function verifiedOggPage(bytes: Uint8Array, start: number, end: number): boolean {
+  oggChecksums ??= Uint32Array.from({ length: 256 }, (_, value) => {
+    let bits = value << 24
+    for (let i = 0; i < 8; i++) bits = (bits << 1) ^ (bits < 0 ? 0x04c11db7 : 0)
+    return bits >>> 0
+  })
+  let checksum = 0
+  for (let i = start; i < end; i++) {
+    const byte = i >= start + 22 && i < start + 26 ? 0 : bytes[i]
+    checksum = (checksum << 8) ^ oggChecksums[(checksum >>> 24) ^ byte]
+  }
+  return (checksum >>> 0) === readUint32(bytes, start + 22)
+}
+
+function opusMaximumSeconds(bytes: Uint8Array): number | undefined {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let offset = 0
+  let serial = 0
+  let sequence = 0
+  let packets = 0
+  let continued = false
+  let granule = 0n
+  let channels = 0
+  while (offset + 27 <= bytes.length) {
+    if (ascii(bytes, offset, 4) !== "OggS" || bytes[offset + 4] !== 0) return undefined
+    const flags = bytes[offset + 5]
+    const first = sequence === 0
+    const segments = bytes[offset + 26]
+    let body = offset + 27 + segments
+    if (body > bytes.length || !segments || flags > 7 || Boolean(flags & 2) !== first || Boolean(flags & 1) !== continued) return undefined
+    if (first) serial = readUint32(bytes, offset + 14)
+    if (readUint32(bytes, offset + 14) !== serial || readUint32(bytes, offset + 18) !== sequence) return undefined
+    sequence++
+    const previousPackets = packets
+    for (let i = 0; i < segments; i++) {
+      const size = bytes[offset + 27 + i]
+      if (body + size > bytes.length) return undefined
+      if (!continued && packets === 0) {
+        if (!first || segments !== 1 || size !== 19 || ascii(bytes, body, 8) !== "OpusHead" || bytes[body + 8] !== 1 || bytes[body + 18] !== 0) return undefined
+        channels = bytes[body + 9]
+        if (channels !== 1 && channels !== 2) return undefined
+      } else if (!continued && packets === 1 && (size < 8 || ascii(bytes, body, 8) !== "OpusTags")) return undefined
+      continued = size === 255
+      if (!continued) packets++
+      body += size
+    }
+    if (!verifiedOggPage(bytes, offset, body)) return undefined
+    const timestamp = view.getBigInt64(offset + 6, true)
+    const maximumSamples = Math.max(0, packets - 2) * 5760
+    if (timestamp === -1n) {
+      if (packets !== previousPackets) return undefined
+    } else {
+      if (timestamp < granule || Number(timestamp) > maximumSamples) return undefined
+      granule = timestamp
+    }
+    offset = body
+    if (flags & 4) return offset === bytes.length && !continued && packets > 2 && timestamp >= 0n ? Math.ceil(maximumSamples / 48000) * channels : undefined
+  }
+  return undefined
+}
+
 function transcriptionOperation(upload: Upload): PublicInferenceOperation {
   const fallback = { provider: "cartesia", operation: "transcription/" + upload.mimeType }
   const bytes = upload.audio
+  if (upload.mimeType === "audio/ogg") {
+    const maximumAudioSeconds = opusMaximumSeconds(bytes)
+    return maximumAudioSeconds === undefined ? fallback : { provider: "cartesia", operation: "transcription/opus", maximumAudioSeconds }
+  }
   if ((upload.mimeType !== "audio/wav" && upload.mimeType !== "audio/x-wav") || bytes.length <= 44 ||
     !isWav(bytes) || readUint32(bytes, 4) !== bytes.length - 8 || ascii(bytes, 12, 4) !== "fmt " ||
     readUint32(bytes, 16) !== 16 || bytes[20] !== 1 || bytes[21] !== 0 || ascii(bytes, 36, 4) !== "data") return fallback
@@ -131,7 +198,7 @@ function transcriptionOperation(upload: Upload): PublicInferenceOperation {
   if ((channels !== 1 && channels !== 2) || sampleRate < 8000 || sampleRate > 192000 || ![8, 16, 24, 32].includes(bits) ||
     bytes[32] + bytes[33] * 256 !== align || readUint32(bytes, 28) !== sampleRate * align ||
     readUint32(bytes, 40) !== size || size % align !== 0) return fallback
-  return { provider: "cartesia", operation: "transcription/pcm", pcmSeconds: Math.ceil(size / align / sampleRate) }
+  return { provider: "cartesia", operation: "transcription/pcm", maximumAudioSeconds: Math.ceil(size / align / sampleRate) * channels }
 }
 
 function uploadDurationMs(audio: Uint8Array, mimeType: string): number | undefined {
