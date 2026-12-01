@@ -8,6 +8,7 @@ export type { AddressFacts, DefaultProtocol, WebAddress, WebScheme } from "../..
 const UNREADABLE = /(?=\p{ASCII})\p{Cc}|\\/u;
 const WHITESPACE = /\s/;
 const SEARCH_OPERATOR = /^(?:site|define|filetype|before|after):(?!\/\/)\S/i;
+const NUMERIC = /^\d+(?:[.:]\d+)?$/;
 const HOST_PORT = /^[^\s/:]+:\d+(?:[/?#]|$)/;
 const BRACKETED_HOST = /^\[[0-9a-fA-F.%]*:[0-9a-fA-F:.%]*\](?::\d+)?(?:[/?#]|$)/;
 const SCHEME = /^[a-z][a-z\d+.-]*:(?:\S|$)/i;
@@ -35,6 +36,7 @@ export function addressFacts(input: string, fallback: DefaultProtocol): AddressF
     blank: text === "",
     hasControl: UNREADABLE.test(text),
     searchOperator: SEARCH_OPERATOR.test(text),
+    numeric: NUMERIC.test(text),
     hasAt: text.includes("@"),
     hostPort,
     schemeShaped,
