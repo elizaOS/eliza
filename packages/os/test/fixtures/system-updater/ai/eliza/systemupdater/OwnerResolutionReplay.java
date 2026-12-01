@@ -31,6 +31,8 @@ public final class OwnerResolutionReplay {
         require(!request.matches(pending, another), "other device admitted");
         require(!request.matches(pending.reconcile(request.device.installed(), "boot-24"), request.device),
                 "old boot admitted");
+        require(!request.matches(new UpdateJournal(pending.phase, pending.sourceBuild, pending.targetBuild,
+                pending.packageSha256, "boot-24", pending.targetTimestamp), request.device), "other applied boot admitted");
         UpdateJournal wrong = new UpdateJournal(pending.phase, pending.sourceBuild, pending.targetBuild,
                 "a".repeat(64), pending.intentBoot, pending.targetTimestamp);
         require(!request.matches(wrong, request.device), "other payload admitted");

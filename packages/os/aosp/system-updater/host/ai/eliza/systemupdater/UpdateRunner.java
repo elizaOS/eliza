@@ -321,8 +321,7 @@ final class UpdateRunner {
             try { currentOffer = channel.discover(); }
             catch (IOException unavailable) { heldOfferUnavailable(run, unavailable); return true; }
             if (offered == null || !same(offered, currentOffer) || !command.replacement.equals(ownerOffer(currentOffer))) {
-                finish(run, "The replacement offer changed; export a new owner request");
-                return true;
+                return false;
             }
         }
         if (EngineInstaller.observeStatus() != UpdateEngine.UpdateStatusConstants.UPDATED_NEED_REBOOT) {
