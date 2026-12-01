@@ -1,61 +1,65 @@
-import { z } from "zod";
-import { parseThinkingBudgetFromCharacterSettings } from "../providers/anthropic-thinking";
-import { getCloudAwareEnv } from "../runtime/cloud-bindings";
-import { cerebrasTokenTariff } from "./ai-pricing/providers/bitrouter";
-import { PLATFORM_MARKUP_MULTIPLIER } from "../pricing";
-import {
-  prepareInferenceExposure,
-  takeInferenceExposure,
-  type InferenceExposureDemand,
-  type ProviderExposure,
-} from "./inference-exposure";
-import { consumeIsolateRateWindow } from "../middleware/rate-limit";
-import { canonicalizeCerebrasModelId, resolvePooledDirectProviderForModel } from "../providers/language-model";
-import { getTeamPoolRegistry, type SelectedPooledCredential } from "./team-credential-pool";
-import { getCachedInferenceAffiliateAttribution } from "./inference-affiliate-cache";
-import {
-  isAffiliateBillingAttribution,
-  type AffiliateBillingAttribution,
-} from "./affiliate-billing-attribution";
-import { getAffiliatePayoutSourceId } from "./ai-billing";
 import { createHash, randomUUID } from "node:crypto";
 import { decodeJwt } from "jose";
+import { z } from "zod";
 import { ApiError } from "../api/cloud-worker-errors";
 import { getErrorStatusCode } from "../api/errors";
 import {
-  inferenceStoreClient as redis,
   inferenceStorePrefix as prefix,
+  inferenceStoreClient as redis,
 } from "../cache/readonly-inference-store";
-import { afterInferenceBody, inferenceBodyOpen } from "../utils/settle-off-response-path";
+import { consumeIsolateRateWindow } from "../middleware/rate-limit";
+import { PLATFORM_MARKUP_MULTIPLIER } from "../pricing";
+import { parseThinkingBudgetFromCharacterSettings } from "../providers/anthropic-thinking";
+import {
+  canonicalizeCerebrasModelId,
+  resolvePooledDirectProviderForModel,
+} from "../providers/language-model";
+import { getCloudAwareEnv } from "../runtime/cloud-bindings";
 import { logger } from "../utils/logger";
+import { afterInferenceBody, inferenceBodyOpen } from "../utils/settle-off-response-path";
+import {
+  type AffiliateBillingAttribution,
+  isAffiliateBillingAttribution,
+} from "./affiliate-billing-attribution";
+import { getAffiliatePayoutSourceId } from "./ai-billing";
+import { cerebrasTokenTariff } from "./ai-pricing/providers/bitrouter";
 import type { PreparedPricingEntry } from "./ai-pricing/types";
 import type { AppCreditReservationAccountingApp } from "./app-credits";
 import { appCreditsService, totalInferenceChargeForApp } from "./app-credits";
 import {
-  readMonetizedInferenceApp,
   assertInferenceAppAffiliateSupported,
+  readMonetizedInferenceApp,
 } from "./app-inference-admission";
+import type { AppInferenceFundingActor } from "./app-inference-funding";
 import { settleReadOnlyApplicationInference } from "./app-subscription-inference-admission";
 import {
-  AllowanceExhaustedError,
-  admitOrganizationInference,
-  type OrganizationInferenceAdmission,
-  type OrganizationInferenceAdmissionParams,
-} from "./organization-inference-admission";
-import {
   BillingHoldActiveError,
-  InsufficientCreditsError,
   COST_BUFFER,
+  InsufficientCreditsError,
   MIN_RESERVATION,
 } from "./credits";
-import type { AppInferenceFundingActor } from "./app-inference-funding";
+import { getCachedInferenceAffiliateAttribution } from "./inference-affiliate-cache";
 import {
   isInferenceAuthContext,
   isInferenceSessionAuthContext,
   type ResolvedInferenceAuthContext,
 } from "./inference-auth-cache";
 import { extractApiKeyCredential, resolveInferenceAuthContext } from "./inference-auth-context";
+import {
+  type InferenceExposureDemand,
+  type ProviderExposure,
+  prepareInferenceExposure,
+  takeInferenceExposure,
+} from "./inference-exposure";
 import { extractInferenceSessionCredential } from "./inference-session-auth-context";
+import {
+  AllowanceExhaustedError,
+  admitOrganizationInference,
+  type OrganizationInferenceAdmission,
+  type OrganizationInferenceAdmissionParams,
+} from "./organization-inference-admission";
+import { subscriptionFundingService } from "./subscription-funding";
+import { getTeamPoolRegistry, type SelectedPooledCredential } from "./team-credential-pool";
 import type { SpeechFirstLine, SpeechFirstLineAudio } from "./tts-first-line-cache";
 import { hashCloudCacheKey } from "./tts-first-line-cache";
 
@@ -830,13 +834,16 @@ function languageExposure(
 ): ProviderExposure {
   const provider = d.billingSource === "bitrouter" ? "openrouter" : (d.billingSource ?? "gateway");
   const model = d.requestedModel ?? d.priceModel;
-  const maximumUsd = provider === "cerebras" && model && d.input !== "search"
-    ? cerebrasTokenTariff(canonicalizeCerebrasModelId(model))?.maximumRequestUsd
-    : undefined;
+  const maximumUsd =
+    provider === "cerebras" && model && d.input !== "search"
+      ? cerebrasTokenTariff(canonicalizeCerebrasModelId(model))?.maximumRequestUsd
+      : undefined;
   return {
     provider,
     rateClass: d.agent ? "standard" : "completions",
-    ...(maximumUsd ? { maximumUsd } : { operation: JSON.stringify(["chat", model, d.input ?? "media"]) }),
+    ...(maximumUsd
+      ? { maximumUsd }
+      : { operation: JSON.stringify(["chat", model, d.input ?? "media"]) }),
     uniqueSettlement: true,
   };
 }
@@ -873,9 +880,10 @@ function exposureDemand(
         ? 1_000_000_000_000
         : Math.min(1_000_000_000_000, Math.floor(availableUsd * 1e6)),
     rateClass,
-    accountRpm: rateClass === "standard"
-      ? snapshot.rateLimits.standardRpm
-      : snapshot.rateLimits.completionsRpm,
+    accountRpm:
+      rateClass === "standard"
+        ? snapshot.rateLimits.standardRpm
+        : snapshot.rateLimits.completionsRpm,
     credential: access.ctx.apiKeyId ?? access.credentialDigest,
     credentialRpm:
       access.ctx.apiKeyId && "apiKeyRateLimit" in access.ctx
@@ -1000,30 +1008,47 @@ export function admitReadonlyInference(
     return prepared.settle(actual);
   };
   const account = async (actual: number) => {
-    const receipt = await capture(actual);
-    const collected =
-      funding?.uniqueSettlement &&
-      (!params.logicalOperationId || params.logicalOperationId === params.context.requestId) &&
-      access.payer.kind === "organization" &&
-      !access.app &&
-      !access.affiliate &&
-      !snapshot.subscriptionFunded &&
-      receipt &&
-      "collectedAmount" in receipt &&
-      typeof receipt.collectedAmount === "number"
-        ? receipt.collectedAmount
-        : undefined;
-    const providerUsd = funding?.actualProviderUsd?.() ?? measuredSupplierUsd;
-    await exposure?.close(
-      collected === undefined || providerUsd === undefined
-        ? { kind: "unknown" }
-        : {
-            kind: "confirmed",
-            providerUsd,
-            collectedUsd: collected,
-          },
-    );
-    return receipt;
+    let collectedUsd = 0;
+    let settlementId: string | undefined;
+    try {
+      const receipt = await capture(actual);
+      if (
+        funding?.uniqueSettlement &&
+        (!params.logicalOperationId || params.logicalOperationId === params.context.requestId) &&
+        access.payer.kind === "organization" &&
+        !access.app &&
+        !access.affiliate &&
+        receipt &&
+        "collectedAmount" in receipt
+      ) {
+        const ids = receipt.settlementTransactionIds;
+        if (ids?.length && ids.every((id) => z.uuid().safeParse(id).success)) {
+          settlementId = receipt.reservationTransactionId ?? ids[0];
+          const mode = receipt.terminalReceipt?.mode;
+          if (mode === "durable_object_debit") {
+            collectedUsd = receipt.collectedAmount ?? 0;
+          } else {
+            const paid = await subscriptionFundingService.paidInferenceSettlement(
+              access.ctx.orgId,
+              ids,
+            );
+            collectedUsd =
+              paid ??
+              (mode === "synchronous_reservation" && !snapshot.subscriptionFunded
+                ? (receipt.collectedAmount ?? 0)
+                : 0);
+          }
+        }
+      }
+      return receipt;
+    } finally {
+      const providerUsd = funding?.actualProviderUsd?.() ?? measuredSupplierUsd;
+      await exposure?.close(
+        providerUsd === undefined
+          ? { kind: "unknown" }
+          : { kind: "confirmed", providerUsd, collectedUsd, settlementId },
+      );
+    }
   };
   let terminal: ReturnType<typeof capture> | undefined;
   const settle = (actual: number) => {

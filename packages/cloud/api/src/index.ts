@@ -59,6 +59,7 @@ export { AuthenticationState } from "./authentication-state";
 export { isThinCliSessionPath } from "./cli-session-paths";
 export { DoorDashCheckoutGate } from "./doordash-checkout-gate";
 export { HfEgressState } from "./hf-egress-state";
+export { HostedVoiceConnection } from "./hosted-voice-connection";
 export { InferenceAdmissionGate } from "./inference-admission-gate";
 export { InferenceRateLimitV2RollbackFloor } from "./inference-rate-limit-v2-rollback-floor";
 export { InferenceRecoveryService } from "./inference-recovery-service";
@@ -67,7 +68,6 @@ export { PersonalDeliveryProjection } from "./personal-delivery-projection";
 export { PersonalTelegramDelivery } from "./personal-telegram-delivery";
 export { RateLimitState } from "./rate-limit-state";
 export { SharedRuntimeConversation } from "./shared-runtime-conversation";
-export { HostedVoiceConnection } from "./hosted-voice-connection";
 export { SpeechRelayCoordinator } from "./speech-relay-coordinator";
 export {
   isThinStewardEmailAuthPath,

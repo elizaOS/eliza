@@ -17,8 +17,8 @@ import {
 } from "@elizaos/cloud-shared/lib/voice-session/config";
 import { consumeConsentNonce } from "@elizaos/cloud-shared/lib/voice-session/consent-nonce";
 import {
-  isVoiceSessionJwtConfigured,
   claimVoiceSessionToken,
+  isVoiceSessionJwtConfigured,
   mintVoiceSessionToken,
   recordVoiceSessionJti,
   VoiceSessionTokenError,
@@ -235,9 +235,12 @@ app.post("/", async (c) => {
         }),
       });
     if (!assigned.ok) {
-      if (assigned.status === 402) return c.json({ error: "insufficient voice funding" }, 402);
-      if (assigned.status === 403) return c.json({ error: "voice access denied" }, 403);
-      if (assigned.status === 429) return c.json({ error: "voice quota exhausted" }, 429);
+      if (assigned.status === 402)
+        return c.json({ error: "insufficient voice funding" }, 402);
+      if (assigned.status === 403)
+        return c.json({ error: "voice access denied" }, 403);
+      if (assigned.status === 429)
+        return c.json({ error: "voice quota exhausted" }, 429);
       return c.json({ error: "voice session control unavailable" }, 503);
     }
     // Persist sessionId->jti so a revoke landing on ANY worker can durably

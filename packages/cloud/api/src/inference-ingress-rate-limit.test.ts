@@ -1,11 +1,11 @@
 /** Exercises the inference shell's native-first, bounded-fallback ingress guard. */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { withInferenceBody } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 import type {
   AppEnv,
   RuntimeRateLimitBinding,
 } from "@elizaos/cloud-shared/types/cloud-worker-env";
-import { withInferenceBody } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 import { Hono } from "hono";
 import {
   _resetInferenceIngressRateLimit,

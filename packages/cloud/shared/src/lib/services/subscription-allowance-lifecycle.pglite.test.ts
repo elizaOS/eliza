@@ -850,6 +850,28 @@ describe("subscription allowance lifecycle", () => {
       expect.objectContaining({ source: "purchased_credit", reserved_amount: "1.500000" }),
     ]);
     expect(state.balance).toBe("3.500000");
+    const operationId = "inference-gate:promo-confirmed-001";
+    await funding.subscriptionFundingService.reserve({
+      organizationId: org,
+      logicalOperationId: operationId,
+      operation: "ai_inference",
+      amount: "25.000000",
+      description: "inference covered by promotional allowance and purchased credit",
+      reservationTtlMs: 60_000,
+    });
+    const settlement = await funding.subscriptionFundingService.settle({
+      organizationId: org,
+      logicalOperationId: operationId,
+      operation: "ai_inference",
+      actualAmount: "25.000000",
+      occurredAt: now,
+    });
+    expect(Number(settlement.collectedAmount)).toBe(25);
+    expect(
+      await funding.subscriptionFundingService.paidInferenceSettlement(org, [
+        settlement.reservation.id,
+      ]),
+    ).toBe(0.5);
   }, 60_000);
 
   test("the expire job retires ended periods once and later settlements forfeit their remainder", async () => {

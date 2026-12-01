@@ -1,7 +1,7 @@
 import {
-  readOnlyInference,
   admitReadonlyInference,
   type ReadonlyInferenceScope,
+  readOnlyInference,
 } from "@elizaos/cloud-shared/lib/services/readonly-inference";
 import {
   afterInferenceBody,
@@ -64,8 +64,8 @@ import {
 } from "@elizaos/cloud-shared/lib/providers/anthropic-web-search";
 import {
   canonicalizeCerebrasModelId,
-  getAiProviderConfigurationError,
   fundedProviderRouting,
+  getAiProviderConfigurationError,
   getLanguageModel,
   hasLanguageModelProviderConfigured,
   isProviderConfigurationError,
@@ -93,7 +93,7 @@ import type {
   CreditReconciliationResult,
   CreditReservation,
 } from "@elizaos/cloud-shared/lib/services/credits";
-import { type InferenceAuthTelemetry } from "@elizaos/cloud-shared/lib/services/inference-auth-context";
+import type { InferenceAuthTelemetry } from "@elizaos/cloud-shared/lib/services/inference-auth-context";
 import { InferenceBillingUnavailableError } from "@elizaos/cloud-shared/lib/services/inference-billing-fast-path";
 import {
   InferenceCredentialRevokedError,

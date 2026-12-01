@@ -6,12 +6,6 @@
  * anonymous counter mirrors run under `waitUntil`.
  */
 
-import {
-  readOnlyInference,
-  hasInferenceCredential,
-  admitReadonlyInference,
-  type ReadonlyInferenceAccess,
-} from "@elizaos/cloud-shared/lib/services/readonly-inference";
 import type { AnonymousSession } from "@elizaos/cloud-shared/db/repositories/anonymous-sessions";
 import { failureResponse } from "@elizaos/cloud-shared/lib/api/cloud-worker-errors";
 import { resolveModel } from "@elizaos/cloud-shared/lib/models";
@@ -21,8 +15,8 @@ import {
   resolveAnthropicThinkingBudgetTokens,
 } from "@elizaos/cloud-shared/lib/providers/anthropic-thinking";
 import {
-  getAiProviderConfigurationError,
   fundedProviderRouting,
+  getAiProviderConfigurationError,
   getLanguageModel,
   hasLanguageModelProviderConfigured,
   isProviderConfigurationError,
@@ -50,6 +44,12 @@ import { generationsService } from "@elizaos/cloud-shared/lib/services/generatio
 import { InferenceBillingUnavailableError } from "@elizaos/cloud-shared/lib/services/inference-billing-fast-path";
 import { isKnownUnacceptedProviderError } from "@elizaos/cloud-shared/lib/services/inference-provider-outcome";
 import { InferenceAdmissionUnavailableError } from "@elizaos/cloud-shared/lib/services/organization-inference-admission";
+import {
+  admitReadonlyInference,
+  hasInferenceCredential,
+  type ReadonlyInferenceAccess,
+  readOnlyInference,
+} from "@elizaos/cloud-shared/lib/services/readonly-inference";
 import { usageService } from "@elizaos/cloud-shared/lib/services/usage";
 import { createCreditReservationSettler } from "@elizaos/cloud-shared/lib/utils/credit-reservation";
 import { decodeRequestJson } from "@elizaos/cloud-shared/lib/utils/json-parsing";

@@ -4,12 +4,12 @@
  * bounded per-isolate fallback so a platform stall cannot delay inference.
  */
 
+import { getRequestIp } from "@elizaos/cloud-shared/lib/middleware/rate-limit-hono-cloudflare";
+import { logger } from "@elizaos/cloud-shared/lib/utils/logger";
 import {
   afterInferenceBody,
   inferenceBodyOpen,
 } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
-import { getRequestIp } from "@elizaos/cloud-shared/lib/middleware/rate-limit-hono-cloudflare";
-import { logger } from "@elizaos/cloud-shared/lib/utils/logger";
 import type {
   AppEnv,
   RuntimeRateLimitBinding,

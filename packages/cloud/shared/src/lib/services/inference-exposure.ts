@@ -1,10 +1,11 @@
-import { inferenceStorePrefix } from "../cache/readonly-inference-store";
-import { ApiError } from "../api/cloud-worker-errors";
-import { getCloudBinding } from "../runtime/cloud-bindings";
 import type { RuntimeDurableObjectNamespace } from "../../types/cloud-worker-env";
+import { ApiError } from "../api/cloud-worker-errors";
+import { inferenceStorePrefix } from "../cache/readonly-inference-store";
+import { getCloudBinding } from "../runtime/cloud-bindings";
 import { afterInferenceBody } from "../utils/settle-off-response-path";
 
-import { exposureOwnerPrefix, exposureRoute, exposureDayMs } from "./inference-policy-contract";
+import { exposureDayMs, exposureOwnerPrefix, exposureRoute } from "./inference-policy-contract";
+
 type Lifetime = { waitUntil(work: Promise<unknown>): void };
 export type ProviderExposure = {
   provider: string;
@@ -48,7 +49,7 @@ async function send(day: number, body: object) {
 }
 type FinalCost =
   | { kind: "unknown" }
-  | { kind: "confirmed"; providerUsd: number; collectedUsd: number };
+  | { kind: "confirmed"; providerUsd: number; collectedUsd: number; settlementId?: string };
 async function closeAssigned(assigned: Assigned, outcome: FinalCost | { kind: "unused" }) {
   const reply = await send(assigned.day, {
     action: "close",
@@ -59,6 +60,7 @@ async function closeAssigned(assigned: Assigned, outcome: FinalCost | { kind: "u
             kind: outcome.kind,
             providerMicros: Math.ceil(outcome.providerUsd * 1e6),
             collectedMicros: Math.floor(outcome.collectedUsd * 1e6),
+            settlementId: outcome.settlementId,
           }
         : outcome,
   });

@@ -4,22 +4,14 @@
  */
 
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { fileURLToPath } from "node:url";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   runWithCloudBindings,
   runWithCloudBindingsAsync,
 } from "@elizaos/cloud-shared/lib/runtime/cloud-bindings";
-import {
-  prepareInferenceExposure,
-  takeInferenceExposure,
-} from "@elizaos/cloud-shared/lib/services/inference-exposure";
-import {
-  afterInferenceBody,
-  withInferenceBody,
-} from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 import {
   type InferenceAdmissionLease,
   type InferenceAdmissionZeroReleaseReceipt,
@@ -29,6 +21,14 @@ import {
   wakeInferenceAdmissionGate,
 } from "@elizaos/cloud-shared/lib/services/inference-admission-gate";
 import { revokeInferenceApiKey } from "@elizaos/cloud-shared/lib/services/inference-credential-revocation";
+import {
+  prepareInferenceExposure,
+  takeInferenceExposure,
+} from "@elizaos/cloud-shared/lib/services/inference-exposure";
+import {
+  afterInferenceBody,
+  withInferenceBody,
+} from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 import { Miniflare } from "miniflare";
 
 const ADMISSION_RUNTIME_BOUNDARY_FILTERS = {
@@ -522,6 +522,7 @@ describe("Miniflare Durable Object integration", () => {
     expect((await submit(make("other-organization", "two", 500))).status).toBe(
       429,
     );
+    const receiptId = crypto.randomUUID();
     const finish = (uncoveredMicros: number) =>
       submit({
         action: "close",
@@ -530,6 +531,7 @@ describe("Miniflare Durable Object integration", () => {
           kind: "confirmed",
           providerMicros: 400,
           collectedMicros: 400 - uncoveredMicros,
+          settlementId: receiptId,
         },
       });
     expect((await finish(200)).status).toBe(204);
@@ -569,7 +571,12 @@ describe("Miniflare Durable Object integration", () => {
       submit({
         action: "close",
         permit: selected.permit,
-        outcome: { kind: "confirmed", providerMicros, collectedMicros },
+        outcome: {
+          kind: "confirmed",
+          providerMicros,
+          collectedMicros,
+          settlementId: selected.permit,
+        },
       });
     expect((await report(81, 81)).status).toBe(409);
     expect((await report(8, 8)).status).toBe(204);
@@ -632,6 +639,7 @@ describe("Miniflare Durable Object integration", () => {
                 kind: "confirmed",
                 providerUsd: 0.000002,
                 collectedUsd: 0.000002,
+                settlementId: crypto.randomUUID(),
               }),
             );
             return new Response("delivered");
@@ -660,6 +668,26 @@ describe("Miniflare Durable Object integration", () => {
           owner: "second-owner",
         })
       ).status,
+    ).toBe(429);
+    const replay = make("independent-receipt-owner", "two", 40);
+    expect((await submit(replay)).status).toBe(201);
+    const repeatedReceipt = {
+      kind: "confirmed",
+      providerMicros: 40,
+      collectedMicros: 40,
+      settlementId: receiptId,
+    };
+    expect(
+      (
+        await submit({
+          action: "close",
+          permit: replay.permit,
+          outcome: repeatedReceipt,
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (await submit(make("bounded-after-replay", "two", 300))).status,
     ).toBe(429);
   });
 

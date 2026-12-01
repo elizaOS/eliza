@@ -5,7 +5,7 @@
  */
 import { ElizaError } from "@elizaos/core";
 import Decimal from "decimal.js";
-import { and, asc, eq, isNull, like, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, like, notInArray, or, sql } from "drizzle-orm";
 import type { DbTransaction } from "../../db/client";
 import { dbWrite, writeTransaction } from "../../db/helpers";
 import { readPostLockDatabaseNow } from "../../db/repositories/primary-database-clock";
@@ -28,6 +28,7 @@ import {
 } from "../../db/schemas/billing-funding-reservations";
 import { generations } from "../../db/schemas/generations";
 import { organizations } from "../../db/schemas/organizations";
+import { subscriptionAllowancePeriods } from "../../db/schemas/subscription-allowance-periods";
 import { logger } from "../utils/logger";
 import { enqueueCollectedAffiliatePayout } from "./affiliate-payout-outbox";
 import { creditsService, RESERVATION_SWEEP_GRACE_MS } from "./credits";
@@ -351,6 +352,49 @@ async function findReservation(
 }
 
 export class SubscriptionFundingService {
+  async paidInferenceSettlement(
+    organizationId: string,
+    reservationIds: string[],
+  ): Promise<number | null> {
+    if (!reservationIds.length) return null;
+    const [receipt] = await dbWrite
+      .select({
+        reservations: sql<number>`count(distinct ${billingFundingReservations.id})::int`,
+        paid: sql<string>`coalesce(sum(${billingFundingAllocations.finalized_amount}) filter (
+          where (${billingFundingAllocations.source} = 'purchased_credit' and
+            ${billingFundingAllocations.purchased_credit_settlement_transaction_id} is not null)
+          or (${billingFundingAllocations.source} = 'allowance' and
+            ${subscriptionAllowancePeriods.grant_source} = 'paid_invoice')), 0)::text`,
+      })
+      .from(billingFundingReservations)
+      .leftJoin(
+        billingFundingAllocations,
+        and(
+          eq(billingFundingAllocations.organization_id, billingFundingReservations.organization_id),
+          eq(billingFundingAllocations.reservation_id, billingFundingReservations.id),
+        ),
+      )
+      .leftJoin(
+        subscriptionAllowancePeriods,
+        and(
+          eq(
+            subscriptionAllowancePeriods.organization_id,
+            billingFundingAllocations.organization_id,
+          ),
+          eq(subscriptionAllowancePeriods.id, billingFundingAllocations.allowance_period_id),
+        ),
+      )
+      .where(
+        and(
+          eq(billingFundingReservations.organization_id, organizationId),
+          eq(billingFundingReservations.status, "finalized"),
+          inArray(billingFundingReservations.id, reservationIds),
+        ),
+      );
+    if (!receipt?.reservations) return null;
+    return receipt.reservations === reservationIds.length ? Number(receipt.paid) : 0;
+  }
+
   /** Records a completed inference that collected no funds, so recovery cannot debit it later. */
   async recordUnfundedInferenceInTransaction(
     tx: DbTransaction,

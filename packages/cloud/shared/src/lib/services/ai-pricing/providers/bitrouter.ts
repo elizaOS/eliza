@@ -204,7 +204,9 @@ const cerebrasTariffs = new Map(
   FORCED_BITROUTER_PRICING.filter((row) => row.provider === "cerebras").map((row) => {
     const model = row.model.slice("cerebras:".length);
     const supported = model === "qwen-3.8-27b" || model === "gpt-oss-120b";
-    const context = supported ? STATIC_TEXT_CATALOG_MODELS.find((item) => item.id === model)?.context_window : undefined;
+    const context = supported
+      ? STATIC_TEXT_CATALOG_MODELS.find((item) => item.id === model)?.context_window
+      : undefined;
     const maximumRequestUsd = context && context * (row.inputUnitPrice + row.outputUnitPrice);
     return [model, { ...row, maximumRequestUsd }] as const;
   }),

@@ -1,24 +1,22 @@
-import { reserveControlExposure } from "@elizaos/cloud-shared/lib/services/inference-exposure";
-import {
-  isFishRealtimeTtsEnabled,
-  isFishAudioDataGovernanceApproved,
-} from "@elizaos/cloud-shared/lib/voice-session/config";
-import { getVoiceSessionRegistry } from "@elizaos/cloud-shared/lib/voice-session/session-registry";
-import { hostedVoiceLimits } from "./public-inference-exposure";
-import type { ProviderSocketBudget } from "../v1/voice/session/lib/provider-socket-factory";
 import { createHash } from "node:crypto";
 import { runWithCloudBindingsAsync } from "@elizaos/cloud-shared/lib/runtime/cloud-bindings";
+import { reserveControlExposure } from "@elizaos/cloud-shared/lib/services/inference-exposure";
 import {
   createDurableVoiceUsageStore,
   type VoiceUsageStore,
 } from "@elizaos/cloud-shared/lib/services/voice-usage-meter";
-import { resolveVoiceUsageLimits } from "@elizaos/cloud-shared/lib/voice-session/config";
+import {
+  isFishAudioDataGovernanceApproved,
+  isFishRealtimeTtsEnabled,
+  resolveVoiceUsageLimits,
+} from "@elizaos/cloud-shared/lib/voice-session/config";
 import type { VoiceSessionTokenClaims } from "@elizaos/cloud-shared/lib/voice-session/jwt";
-
+import { getVoiceSessionRegistry } from "@elizaos/cloud-shared/lib/voice-session/session-registry";
 import type { Bindings } from "@elizaos/cloud-shared/types/cloud-worker-env";
 import type { InternalElizaConversationFetch } from "../v1/voice/session/lib/internal-eliza-conversation-fetch";
-
+import type { ProviderSocketBudget } from "../v1/voice/session/lib/provider-socket-factory";
 import type { GenerativeRouteCaller } from "./lib/generative-route-auth";
+import { hostedVoiceLimits } from "./public-inference-exposure";
 import { observedSpeechWindows } from "./speech-relay-observed";
 
 interface Issue {

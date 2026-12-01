@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { getCloudAwareEnv } from "../runtime/cloud-bindings";
 import { buildRedisClient, isCloudflareWorkerRuntime } from "./redis-factory";
+
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 export function inferenceStorePrefix(): string {
   return "inference:readonly:v1:" + hash(getCloudAwareEnv().ENVIRONMENT ?? "local") + ":";

@@ -1,10 +1,10 @@
 import {
   admitReadonlyInference,
-  takeReadonlyExposure,
-  readOnlyInference,
   type ReadonlyInferenceAccess,
-  type SpeechInferenceDimensions,
   type ReadonlyInferenceDimensions,
+  readOnlyInference,
+  type SpeechInferenceDimensions,
+  takeReadonlyExposure,
 } from "@elizaos/cloud-shared/lib/services/readonly-inference";
 /**
  * Resolves generative-route callers through the combined inference identity
@@ -34,8 +34,8 @@ import {
 } from "@elizaos/cloud-shared/lib/services/inference-credential-revocation";
 import type { EndpointType } from "@elizaos/cloud-shared/lib/services/org-rate-limits";
 import type { OrganizationInferenceAdmission } from "@elizaos/cloud-shared/lib/services/organization-inference-admission";
-import { withInferenceBody } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 import { logger } from "@elizaos/cloud-shared/lib/utils/logger";
+import { withInferenceBody } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 import type { AppContext } from "@elizaos/cloud-shared/types/cloud-worker-env";
 import { isInferenceTraceId } from "@elizaos/core/protocol";
 

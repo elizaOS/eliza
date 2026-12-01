@@ -1,6 +1,6 @@
 import {
-  exposureOwnerPrefix as exposurePrefix,
   exposureDayMs as dayMs,
+  exposureOwnerPrefix as exposurePrefix,
 } from "@elizaos/cloud-shared/lib/services/inference-policy-contract";
 import { z } from "zod";
 
@@ -54,6 +54,7 @@ const close = z.object({
       kind: z.literal("confirmed"),
       providerMicros: z.number().int().nonnegative(),
       collectedMicros: z.number().int().nonnegative(),
+      settlementId: z.uuid().optional(),
     }),
   ]),
 });
@@ -92,16 +93,30 @@ export async function handlePublicInferenceExposure(
         outcome.providerMicros > permit.maximum
       )
         return new Response(null, { status: 409 });
+      const receiptKey =
+        outcome.kind === "confirmed" &&
+        outcome.collectedMicros > 0 &&
+        outcome.settlementId
+          ? "collection:" + outcome.settlementId
+          : undefined;
+      const priorOwner = receiptKey && (await tx.get<string>(receiptKey));
+      const covered =
+        receiptKey &&
+        (!priorOwner || priorOwner === input.permit) &&
+        outcome.kind === "confirmed"
+          ? outcome.collectedMicros
+          : 0;
       const uncovered =
         outcome.kind === "unknown"
           ? permit.maximum
           : outcome.kind === "unused"
             ? 0
-            : Math.max(0, outcome.providerMicros - outcome.collectedMicros);
+            : Math.max(0, outcome.providerMicros - covered);
       if (permit.uncovered !== undefined)
         return new Response(null, {
           status: permit.uncovered === uncovered ? 204 : 409,
         });
+      if (receiptKey && !priorOwner) await tx.put(receiptKey, input.permit);
       const amounts = await tx.get<number>(permit.dimensions);
       const release = permit.maximum - uncovered;
       for (const key of permit.dimensions) {
@@ -124,9 +139,12 @@ export async function handlePublicInferenceExposure(
     return new Response(null, { status: 503 });
   }
   const providerCaps = configured.providers;
-  const cap = providerCaps === undefined
-    ? configured.globalMicros
-    : Object.hasOwn(providerCaps, input.provider) ? providerCaps[input.provider] : undefined;
+  const cap =
+    providerCaps === undefined
+      ? configured.globalMicros
+      : Object.hasOwn(providerCaps, input.provider)
+        ? providerCaps[input.provider]
+        : undefined;
   const accountCap = configured.accountMicros ?? configured.globalMicros;
   if (!cap) return new Response(null, { status: 503 });
   if (Boolean(input.maximumMicros) === Boolean(input.operation))
@@ -145,7 +163,7 @@ export async function handlePublicInferenceExposure(
       : undefined);
   if (!maximum) return new Response(null, { status: 503 });
   const minute = Math.floor(now / 60_000);
-  const endsAt = Math.min(input.validUntil, (minute + 1) * 60_000);
+  const endsAt = Math.min(input.validUntil, (day + 1) * dayMs);
   if (
     Math.floor(now / dayMs) !== day ||
     endsAt <= now ||
@@ -163,17 +181,22 @@ export async function handlePublicInferenceExposure(
       Math.min(accountCap, input.payerAvailableMicros),
     ],
   ] as const;
-  const rate: Array<readonly [string, number]> = [
-    [
-      JSON.stringify(["rpm", minute, input.owner, input.rateClass]),
-      input.accountRpm,
-    ],
-  ];
-  if (input.credentialRpm)
+  const rate: Array<readonly [string, number]> = [];
+  for (
+    let window = minute;
+    window <= Math.floor((endsAt - 1) / 60_000);
+    window++
+  ) {
     rate.push([
-      JSON.stringify(["key-rpm", minute, input.credential]),
-      input.credentialRpm,
+      JSON.stringify(["rpm", window, input.owner, input.rateClass]),
+      input.accountRpm,
     ]);
+    if (input.credentialRpm)
+      rate.push([
+        JSON.stringify(["key-rpm", window, input.credential]),
+        input.credentialRpm,
+      ]);
+  }
   return state.storage.transaction(async (tx) => {
     if (await tx.get(rowKey)) return new Response(null, { status: 409 });
     const dimensions = exposure.map(([key]) => key);

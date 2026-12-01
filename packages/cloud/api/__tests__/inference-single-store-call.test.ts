@@ -9,12 +9,12 @@ import {
   spyOn,
   test,
 } from "bun:test";
-import { Hono } from "hono";
 import { createHash } from "node:crypto";
-import { startInferenceRedis } from "./helpers/inference-redis";
-import { withInferenceBody } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 import { readFile } from "node:fs/promises";
+import { withInferenceBody } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
+import { Hono } from "hono";
 import { Miniflare } from "miniflare";
+import { startInferenceRedis } from "./helpers/inference-redis";
 
 process.env.DATABASE_URL = "pglite://memory";
 process.env.NODE_ENV = "test";
@@ -187,7 +187,9 @@ const bindings = {
           if (path === "/public-inference-exposure") {
             const namespace =
               await speechStorage.getDurableObjectNamespace("EXPOSURE");
-            const holder = namespace.get(namespace.idFromName(exposureFixture + "/" + name));
+            const holder = namespace.get(
+              namespace.idFromName(exposureFixture + "/" + name),
+            );
             const payload = await request.text();
             const command = JSON.parse(payload);
             if (

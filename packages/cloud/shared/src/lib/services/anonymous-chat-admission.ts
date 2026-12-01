@@ -20,8 +20,8 @@ import type {
 } from "../../types/cloud-worker-env";
 import { getCookieValueFromHeader } from "../http/cookie-header";
 import { getCloudAwareEnv, getCloudBinding } from "../runtime/cloud-bindings";
-import { afterInferenceBody } from "../utils/settle-off-response-path";
 import { logger } from "../utils/logger";
+import { afterInferenceBody } from "../utils/settle-off-response-path";
 import { adminService } from "./admin";
 
 const ANONYMOUS_SESSION_COOKIE = "eliza-anon-session";

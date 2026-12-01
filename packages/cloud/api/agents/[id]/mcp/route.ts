@@ -1,8 +1,8 @@
 import {
   admitReadonlyInference,
-  readonlyTokenCost,
-  type ReadonlyInferenceAccess,
   type PublicInferenceAgent,
+  type ReadonlyInferenceAccess,
+  readonlyTokenCost,
 } from "@elizaos/cloud-shared/lib/services/readonly-inference";
 import { settleOffResponsePath } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 /**
@@ -31,8 +31,8 @@ import {
   rateLimit,
 } from "@elizaos/cloud-shared/lib/middleware/rate-limit-hono-cloudflare";
 import {
-  estimateTokens,
   bufferedRequestEstimate,
+  estimateTokens,
   getProviderFromModel,
 } from "@elizaos/cloud-shared/lib/pricing";
 import {
@@ -61,9 +61,9 @@ import { Hono } from "hono";
 import { z } from "zod";
 import {
   asGenerativeCacheApiError,
-  serveGenerativeInference,
   requireGenerativeRouteCaller,
   resolveInferenceCredentialAdmissionDenial,
+  serveGenerativeInference,
 } from "../../../src/lib/generative-route-auth";
 
 const DEFAULT_BILLING_OUTPUT_ESTIMATE_TOKENS = 4096;
@@ -585,7 +585,12 @@ export async function handleToolCall(
       const result = await streamText({
         maxOutputTokens: estimatedOutputTokens,
         maxRetries: 0,
-        model: getLanguageModel(model, access.pooledCredential, undefined, fundedProviderRouting),
+        model: getLanguageModel(
+          model,
+          access.pooledCredential,
+          undefined,
+          fundedProviderRouting,
+        ),
         onError: ({ error }) => {
           streamError = error;
         },

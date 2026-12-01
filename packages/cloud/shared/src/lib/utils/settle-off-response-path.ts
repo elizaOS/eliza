@@ -1,4 +1,5 @@
 import { bindCloudBindings } from "../runtime/cloud-bindings";
+
 type WorkerLifetime = { waitUntil(task: Promise<unknown>): void };
 
 const inferenceBodies = new WeakMap<WorkerLifetime, { done: Promise<void>; pending: boolean }>();
