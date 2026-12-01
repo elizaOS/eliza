@@ -226,6 +226,7 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
       const verifier = try Effect.try({ try: () => randomText(48), catch: () => signInFailed("SLACK_SIGN_IN_FAILED", "A sign-in could not be started.") })
       const challenge = try Effect.try({ try: () => challengeOf(verifier), catch: () => signInFailed("SLACK_SIGN_IN_FAILED", "A sign-in could not be started.") })
       const expiresAt = at + 600_000
+      for (const [kept, asked] of pending) if (asked.expiresAt <= at) pending.delete(kept)
       pending.set(state, { nonce, verifier, clientId, redirectUri, expiresAt })
       const query = new URLSearchParams({ client_id: clientId, user_scope: slackUserScopes, redirect_uri: redirectUri, state, code_challenge: challenge, code_challenge_method: "S256" })
       return { authorizeUrl: `${ports.web.authorize}?${query.toString()}`, state, expiresAt }

@@ -137,7 +137,7 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
     stop: effect (accountId) => {
       const loop = loops.get(accountId)
       loops.delete(accountId)
-      if (loop !== undefined) try Fiber.interrupt(loop)
+      if (loop !== undefined) fork.detached Fiber.interrupt(loop)
       try ports.workspaces.forget(accountId)
     },
     tick,

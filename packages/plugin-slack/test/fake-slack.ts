@@ -41,6 +41,8 @@ export interface FakeSlack {
   loseNextAnswerOf(method: string): void;
   limitNext(method: string): void;
   revoked(token: string): boolean;
+  expireAccess(): void;
+  revokeAll(): void;
   close(): void;
 }
 
@@ -95,6 +97,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
   const grants = new Map<string, Grant>();
   const codes = new Map<string, { challenge: string; redirectUri: string }>();
   const revoked = new Set<string>();
+  const expired = new Set<string>();
   const mailbox: { channel: string; ts: string; user: string; text: string; thread_ts?: string }[] = [];
   const lose = new Set<string>();
   const limit = new Set<string>();
@@ -151,6 +154,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
       const bearer = (request.headers.authorization ?? "").replace(/^Bearer /, "");
       const grant = grants.get(bearer);
       if (grant === undefined || revoked.has(bearer)) return reply(response, { ok: false, error: revoked.has(bearer) ? "token_revoked" : "invalid_auth" });
+      if (expired.has(bearer)) return reply(response, { ok: false, error: "token_expired" });
       const user = grant.user;
       if (url.pathname === "/api/slack/events/read") {
         const events = mailbox.splice(0, 5).map((event) => ({ event }));
@@ -245,6 +249,8 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     loseNextAnswerOf: (method) => { lose.add(method); },
     limitNext: (method) => { limit.add(method); },
     revoked: (token) => revoked.has(token),
+    expireAccess: () => { for (const [token, grant] of grants) if (token === grant.access) expired.add(token); },
+    revokeAll: () => { for (const token of grants.keys()) revoked.add(token); },
     close: () => { server.close(); },
   };
 }

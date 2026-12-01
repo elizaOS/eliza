@@ -104,20 +104,30 @@ function settle<A>(work: A!(SlackAsked | SlackFailure | SlackNoAccount), shown: 
 const connected = (accounts: SlackUserAccounts) => async () => (await runPromise(accounts.list())).length > 0
 const owned = { roleGate: { minRole: "OWNER" as const }, disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE }
 
+const workspaceParameter = { name: "workspace", required: false, schema: { type: "string" as const }, description: "Workspace name when several are connected." }
+const channelParameter = { name: "channel", required: false, schema: { type: "string" as const }, description: "Channel name or id." }
+const personParameter = { name: "person", required: false, schema: { type: "string" as const }, description: "Person's name, for a direct message." }
+const limitParameter = (what: string) => ({ name: "limit", required: true, schema: { type: "number" as const }, description: `Max ${what} (1-50).` })
+
+type Work<A> = (parameters: Given) => A!(SlackAsked | SlackFailure | SlackNoAccount)
+
+function slackAction<A>(shape: Pick<Action, "name" | "description" | "similes" | "parameters">, validate: NonNullable<Action["validate"]>, work: Work<A>, shown: (value: A) => ActionResult): Action {
+  return { ...shape, ...owned, validate, handler: (_runtime: IAgentRuntime, _message: Memory, _state: unknown, options: unknown) => settle(work(given(options)), shown) }
+}
+
 export function slackActions(ports: SlackAgentPorts): Action[] {
   const { accounts, workspaces, drafts } = ports
   const validate = connected(accounts)
-  const list: Action = {
-    name: slackListActionName, ...owned, validate,
+  const list = slackAction({
+    name: slackListActionName,
     description: "List the owner's Slack conversations in a connected workspace, newest activity first, with unread and mention counts. Read-only.",
     similes: ["SLACK_UNREAD", "CHECK_SLACK", "LIST_SLACK_CHANNELS"],
     parameters: [
-      { name: "limit", required: true, schema: { type: "number" }, description: "Max conversations (1-50)." },
+      limitParameter("conversations"),
       { name: "section", required: false, schema: { type: "string", enum: ["all", "unread", "mentions", "channels", "direct"] }, description: "Which conversations; default unread." },
-      { name: "workspace", required: false, schema: { type: "string" }, description: "Workspace name when several are connected." },
+      workspaceParameter,
     ],
-    handler: (_runtime: IAgentRuntime, _message: Memory, _state: unknown, options: unknown) => settle(effect {
-      const parameters = given(options)
+  }, validate, effect (parameters) => {
       const limit = try boundedLimit(parameters)
       const account = try workspaceOf(accounts, parameters)
       const section = Schema.decodeUnknownOption(SlackSectionName)(textOf(parameters.section) || "unread")
@@ -130,21 +140,19 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
       text: conversations.length === 0 ? `Nothing in ${account.teamName} for that.` : [`${account.teamName}:`, ...conversations.map((conversation) =>
         `${conversation.kind === "channel" || conversation.kind === "private" ? "#" : ""}${conversation.title}${conversation.counted ? ` — ${conversation.unread}${conversation.unreadAtLeast ? "+" : ""} unread, ${conversation.mentions} mentions` : " — not counted yet"} [${conversation.id}]`)].join("\n"),
       data: { workspace: account.teamName, conversations: conversations.map((conversation) => ({ ...conversation })) },
-    })),
-  }
-  const read: Action = {
-    name: slackReadActionName, ...owned, validate,
+    }))
+  const read = slackAction({
+    name: slackReadActionName,
     description: `Read the newest messages of a Slack channel, a direct message with a person, or a thread, as the owner. Read-only. ${untrusted}`,
     similes: ["READ_SLACK", "SLACK_HISTORY", "READ_SLACK_THREAD"],
     parameters: [
-      { name: "limit", required: true, schema: { type: "number" }, description: "Max messages (1-50)." },
-      { name: "channel", required: false, schema: { type: "string" }, description: "Channel name or id." },
-      { name: "person", required: false, schema: { type: "string" }, description: "Person's name, for a direct message." },
+      limitParameter("messages"),
+      channelParameter,
+      personParameter,
       { name: "thread", required: false, schema: { type: "string" }, description: "Thread's parent ts, with channel or person." },
-      { name: "workspace", required: false, schema: { type: "string" }, description: "Workspace name when several are connected." },
+      workspaceParameter,
     ],
-    handler: (_runtime: IAgentRuntime, _message: Memory, _state: unknown, options: unknown) => settle(effect {
-      const parameters = given(options)
+  }, validate, effect (parameters) => {
       const limit = try boundedLimit(parameters)
       const account = try workspaceOf(accounts, parameters)
       const destination = try destinationOf(workspaces, account, parameters, false)
@@ -156,19 +164,17 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
       success: true,
       text: messages.length === 0 ? "No messages there." : [`${untrusted}`, `${account.teamName} ${destination.label}${destination.threadTs === undefined ? "" : " thread"}:`, ...[...messages].reverse().map(line)].join("\n"),
       data: { workspace: account.teamName, channel: destination.channel, messages: messages.map((message) => ({ ts: message.ts, user: message.userName, text: redactSensitiveLogText(message.text), replies: message.replyCount })) },
-    })),
-  }
-  const search: Action = {
-    name: slackSearchActionName, ...owned, validate,
+    }))
+  const search = slackAction({
+    name: slackSearchActionName,
     description: `Search the owner's Slack messages in a connected workspace with Slack's search syntax. Read-only. ${untrusted}`,
     similes: ["FIND_IN_SLACK", "SLACK_FIND"],
     parameters: [
       { name: "query", required: true, schema: { type: "string" }, description: "Slack search, e.g. 'budget in:#finance from:@ana'." },
-      { name: "limit", required: true, schema: { type: "number" }, description: "Max matches (1-50)." },
-      { name: "workspace", required: false, schema: { type: "string" }, description: "Workspace name when several are connected." },
+      limitParameter("matches"),
+      workspaceParameter,
     ],
-    handler: (_runtime: IAgentRuntime, _message: Memory, _state: unknown, options: unknown) => settle(effect {
-      const parameters = given(options)
+  }, validate, effect (parameters) => {
       const limit = try boundedLimit(parameters)
       const query = textOf(parameters.query)
       if (query === "") throw new SlackAsked({ text: "Say what to search for.", reason: "no-query" })
@@ -179,21 +185,19 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
       success: true,
       text: matches.length === 0 ? "No Slack messages match." : [untrusted, `${total} matches in ${account.teamName}:`, ...matches.map((match) => `#${match.channelName} ${match.userName}: ${redactSensitiveLogText(match.text)} (ts ${match.ts})`)].join("\n"),
       data: { workspace: account.teamName, matches: matches.map((match) => ({ ...match, text: redactSensitiveLogText(match.text) })) },
-    })),
-  }
-  const send: Action = {
-    name: slackSendActionName, ...owned, validate,
+    }))
+  const send = slackAction({
+    name: slackSendActionName,
     description: "Write a Slack message as the owner to a channel, a person or a thread. It is never posted until the owner approves the exact text in the review card.",
     similes: ["MESSAGE_ON_SLACK", "SLACK_REPLY", "SLACK_DM"],
     parameters: [
       { name: "text", required: true, schema: { type: "string" }, description: "The message, written as the owner." },
-      { name: "channel", required: false, schema: { type: "string" }, description: "Channel name or id." },
-      { name: "person", required: false, schema: { type: "string" }, description: "Person's name, for a direct message." },
+      channelParameter,
+      personParameter,
       { name: "thread", required: false, schema: { type: "string" }, description: "Thread's parent ts, to reply in it." },
-      { name: "workspace", required: false, schema: { type: "string" }, description: "Workspace name when several are connected." },
+      workspaceParameter,
     ],
-    handler: (_runtime: IAgentRuntime, _message: Memory, _state: unknown, options: unknown) => settle(effect {
-      const parameters = given(options)
+  }, validate, effect (parameters) => {
       const text = textOf(parameters.text)
       if (text === "") throw new SlackAsked({ text: "Say what the Slack message should say.", reason: "no-text" })
       const account = try workspaceOf(accounts, parameters)
@@ -205,8 +209,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
       text: `Ready for your review, not sent: ${draft.teamName} ${draft.destination}${draft.threadTs === undefined ? "" : " (thread)"}: "${draft.text}". It is posted only when you approve it.`,
       values: { mode: "slack-review", slackDraft: { ...draft } },
       data: { actionName: slackSendActionName, draftId: draft.id, revision: draft.revision },
-    })),
-  }
+    }))
   return [list, read, search, send]
 }
 
