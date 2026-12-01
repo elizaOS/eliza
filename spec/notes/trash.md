@@ -232,9 +232,11 @@ a host that registered after the Notes service started still counts. With
 neither, no cleanup is acknowledged. Only an answer that is exactly `true`
 proves the erase: any other value, or a failure, proves nothing and the
 cleanup stays pending. The acknowledgement is an owner route, and it
-retires only the exact pending receipt. The hosted Notes module's own
-verifier is the proof a device or browser request below gives, unless its
-host passes another.
+retires only the exact pending receipt. The hosted Notes module uses an
+explicitly configured verifier when the host supplies one. Its default
+verifier uses the exact proof bound to the current device or browser
+request when one is present. For a separate acknowledgement it looks up
+the registered host verifier at that time.
 
 ```quint
 type CleanupVerifier = OwnVerifier | HostVerifier | NoVerifier

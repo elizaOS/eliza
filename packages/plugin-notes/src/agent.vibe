@@ -716,16 +716,16 @@ export function notesModuleWith(options: NotesModuleOptions = {}): ModuleFactory
     const { transcription, ...notesOptions } = options
     const publishEvent = context.publishEvent
     const account = context.launch.account
-    const proof = recordingProof(account === undefined ? undefined
-      : { userId: account.userId, organizationId: account.organizationId, agentId: String(context.runtime.agentId), epoch: context.epoch })
-    const notes = notesCollection(runtimeNotesHost(context.runtime, {
+    const host = runtimeNotesHost(context.runtime, {
       ...notesOptions,
-      verifyRecordingCleanup: notesOptions.verifyRecordingCleanup ?? proof.verify,
       stateDirectory: notesOptions.stateDirectory ?? context.stateDirectory,
       ...(notesOptions.publish !== undefined || publishEvent === undefined ? {} : {
         publish: (snapshot: NotesSnapshot, mutation: string) => publishEvent(notesStateUpdatedEvent, { revision: snapshot.revision, mutation }),
       }),
-    }))
+    })
+    const proof = recordingProof(account === undefined ? undefined
+      : { userId: account.userId, organizationId: account.organizationId, agentId: String(context.runtime.agentId), epoch: context.epoch }, host.registeredVerifier)
+    const notes = notesCollection({ ...host, verifyRecordingCleanup: host.verifyRecordingCleanup ?? proof.verify })
     const plugin = notesPlugin(notes)
     const routes = [...notesRoutes(notes), ...proof.routes(notes), ...(transcription === undefined ? [] : transcriptionRoutes(context.runtime, transcription))]
     return { name: notesModuleName, plugin: { ...plugin, routes } } satisfies AgentModule

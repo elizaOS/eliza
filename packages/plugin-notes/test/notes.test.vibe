@@ -4,7 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { negotiation, validate, type DeviceOperation, type LocalRoute } from "@elizaos/agent"
 import type { DeviceTurn, EarlierRequest } from "@elizaos/agent-host"
 import { satisfiesContextGate, stringToUuid, validateToolArgs, type Content, type IAgentRuntime, type Memory } from "@elizaos/core"
-import { noteChangeResult, notesInteract, notesPlugin, notesRefusalResult, notesRoutes } from "../src/agent.vibe"
+import { noteChangeResult, notesInteract, notesModuleWith, notesPlugin, notesRecordingCleanupHost, notesRefusalResult, notesRoutes } from "../src/agent.vibe"
 import { notesDeviceFamily } from "../src/device-proposals.vibe"
 import {
   createNotesClient, noteScheduleText, recordNoteOriginFor, authoredNoteText, noteShareText, parseNoteFormat, decodeNotesOrganizeOperation, findNoteFolder, isNotesOrganizeType, notesOrganizeContextAllowed, notesOrganizeOffered, notesOrganizeRunsDirectly, readNoteFolders, noteLimits, type NotesOrganizeType, NotesReadRefused, selectedNotes, StoredDocument, type NotesAuthority, type NotesClaim, type NotesOwner, type NotesReadOperation, type NotesReadPorts, type NotesTarget, type StickyNote,
@@ -553,6 +553,54 @@ function answered(answer: Awaited<ReturnType<LocalRoute["handler"]>>): [number, 
   const { status, body } = answer as { readonly status: number; readonly body: object }
   return [status, body]
 }
+
+
+it.effect(`Honor a verifier registered after Notes starts and keep request-bound cleanup proof (spec/notes/trash.md, "The proof of erase comes from the service's own verifier, else the host's verifier found when the cleanup is acknowledged, and only a literal true is proof"; spec/notes/trash.md, "A device proves an erase only inside its own request for that exact receipt, and a browser only for a recording it kept")`, effect () => {
+  const services = new Map<string, unknown>()
+  const serving = { userId: "user-1", organizationId: "org-1", agentId: owner.agentId, epoch: 3 }
+  const runtime = {
+    ...roomCache(),
+    agentId: serving.agentId,
+    getSetting: (key: string) => key === "ELIZA_NOTES_TRASH_RETENTION_DAYS" ? "3" : undefined,
+    getService: (name: string) => services.get(name),
+  } as unknown as IAgentRuntime
+  const module = try notesModuleWith()({ runtime, launch: { account: serving }, epoch: serving.epoch } as never)
+  const notesClass = module.plugin.services![0]!
+  const service = try promise(() => notesClass.start(runtime))
+  services.set("notes", service)
+  const cleanup = notesRecordingCleanupHost(runtime)!
+  const { notes } = service as typeof service & { readonly notes: ReturnType<typeof notesCollection> }
+
+  const pending = effect (audioId: string) => {
+    const saved = try notes.create({ content: audioId, format: { kind: "voice", data: { audioId, durationMs: 1000 } } })
+    const id = saved.value.note.id
+    const trashed = try notes.delete({ id })
+    const row = trashed.snapshot.trash!.find((item) => item.note.id === id)!
+    const erased = try notes.eraseTrash({ scope: "entry", expectedRevision: trashed.snapshot.revision, id, deletedAt: row.deletedAt })
+    return erased.value.recordingCleanup[0]!
+  }
+  const post = (path: string, body: unknown) => promise(async () => {
+    const route = module.plugin.routes!.find((candidate) => candidate.path === path)!
+    return answered(await route.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body, signal: new AbortController().signal }))[0]
+  })
+  const completePath = "/api/notes/trash/recordings/complete"
+  const publicReceipt = try pending("audio-legacy-public")
+  const routeReceipt = try pending("audio-legacy-route")
+  const deviceReceipt = try pending("audio-device-proof")
+  const unavailable = try post(completePath, routeReceipt)
+  const verified: string[] = []
+  services.set("notes-recording-cleanup-verifier", {
+    async verifyRecordingCleanup(receipt: { readonly audioId: string }) {
+      verified.push(receipt.audioId)
+      return receipt.audioId.startsWith("audio-legacy-")
+    },
+  })
+  const publicComplete = tryPromise(() => cleanup.acknowledgeTrashRecordingCleanup(publicReceipt)) catch () => false
+  const routeComplete = try post(completePath, routeReceipt)
+  const deviceComplete = try post(deviceErasedPath, { phase: "confirm", receipt: deviceReceipt, scope: serving })
+  assert.deepEqual([unavailable, publicComplete, routeComplete, deviceComplete, verified, try notes.readTrashRecordingCleanup()],
+    [409, true, 200, 200, ["audio-legacy-public", "audio-legacy-route"], []])
+})
 
 it.effect(`Prove a recording's erase only from the device's own request or the browser that kept it, and transcribe a kept window only on a local model (spec/notes/trash.md, "A device proves an erase only inside its own request for that exact receipt, and a browser only for a recording it kept"; spec/notes/audioCustody.md, "A window a browser kept is transcribed only by a local model, one at a time, and answers only its text")`, effect () => {
   const f = fixture()

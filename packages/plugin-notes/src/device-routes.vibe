@@ -45,12 +45,13 @@ function sameScope(serving: ServingScope, scope: ProofScope): boolean {
   return serving.userId === scope.userId && serving.organizationId === scope.organizationId && serving.agentId === scope.agentId && serving.epoch === scope.epoch
 }
 
-export function recordingProof(serving: ServingScope | undefined) {
+export function recordingProof(serving: ServingScope | undefined, registeredVerifier?: () => VerifyRecordingCleanup | undefined) {
   const proving = new WeakMap<AbortSignal, NotesTrashRecordingCleanup>()
 
   const verify: VerifyRecordingCleanup = (receipt, signal) => {
     const proof = signal === undefined ? undefined : proving.get(signal)
-    return Promise.resolve(proof !== undefined && sameCleanup(proof, receipt))
+    if (proof !== undefined) return Promise.resolve(sameCleanup(proof, receipt))
+    return registeredVerifier?.()?.(receipt, signal) ?? Promise.resolve(false)
   }
 
   effect function prove(notes: NotesCollection, request: { channel: ProofChannel; scopeCurrent: boolean; browserAudio: boolean; confirming: boolean }, receipt: NotesTrashRecordingCleanup, signal: AbortSignal): Answer!! {
