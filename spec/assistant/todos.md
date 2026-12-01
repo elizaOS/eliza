@@ -63,19 +63,26 @@ pure def alwaysNextIdIsPositive(s: Todos): bool = s.nextId > 0
 
 ### A change by text applies only when exactly one item matches
 
-The owner's words may name an item by its text apart from case,
-punctuation and spacing, so "complete buy milk" names
-"Buy milk."; the change then carries that item's exact text, and words
-that match several different texts change nothing and ask which one was
-meant. An item matches only when its text is the text of the change, so a
-change never lands on a near miss: "Read the new" never names "Read the
-news", and "Pay water bill" never names "Pay electricity bill". When no
-item or several items match, nothing changes and the result names the
-miss, with the candidates when there are several. If the one
-matching item already has the requested status, or a rename already has
-the new text, the request is recorded and the item stays as it was. A
-rename gives the one matching item its new, nonblank text and keeps its
-status.
+The agent first looks for the text exactly as requested. If there is no
+exact match, it compares text without case, punctuation or spacing
+differences. For example, "complete buy milk" can name an item called "Buy milk."
+When the comparison finds several different item texts, the agent asks
+which one the owner meant. When it finds one text, the change uses that
+exact text. The model applies a text change only if one item has that
+text. No match or multiple matching items leave the list unchanged.
+The response names the miss or lists the matching items. "Read the new"
+never changes "Read the news", and "Pay water bill" never changes
+"Pay electricity bill". If the matching item already has the requested
+status or new text, the request is recorded and the item is unchanged.
+A rename gives the matching item its new, nonblank text and keeps its status.
+
+```quint
+pure def namesTodo(todo: Todo, content: str, todoId: int): bool = if (todoId == 0) todo.content == content else todo.todoId == todoId
+pure def matching(s: Todos, content: str, todoId: int): List[Todo] = s.todos.select(t => namesTodo(t, content, todoId))
+pure def stepNoChangeKeepsItems(before: Todos, after: Todos): bool =
+  ((after.lastOutcome == Missed or after.lastOutcome == AlreadySet) and after.mutations.length() > before.mutations.length()) implies after.todos == before.todos
+pure def sometimesStatusAlreadySet(s: Todos): bool = s.lastOutcome == AlreadySet
+```
 
 ### A displayed t-N reference changes only that item, even when text is shared
 
@@ -89,8 +96,6 @@ item was renamed or deleted.
 
 ```quint
 pure val todoIdValues = Set(0, 1, 2)
-pure def namesTodo(todo: Todo, content: str, todoId: int): bool = if (todoId == 0) todo.content == content else todo.todoId == todoId
-pure def matching(s: Todos, content: str, todoId: int): List[Todo] = s.todos.select(t => namesTodo(t, content, todoId))
 pure def statusRequest(content: str, todoId: int, status: TodoStatus): TodoRequest = { op: if (todoId == 0) StatusOp else StatusReferenceOp, requestContent: content, requestStatus: status, affirmed: false, requestRenamed: "" }
 pure def canSetTodoStatus(s: Todos, key: str, content: str, todoId: int, status: TodoStatus, at: int): bool = keyAdmits(s, key, statusRequest(content, todoId, status)) and at > 0
 pure def setTodoStatus(s: Todos, key: str, content: str, todoId: int, status: TodoStatus, at: int): Todos =
@@ -113,9 +118,6 @@ pure def deleteTodo(s: Todos, key: str, content: str, todoId: int): Todos =
   if (replayed(s, key)) s
   else if (matching(s, content, todoId).length() != 1) recordMutation(key, deleteRequest(content, todoId), s, Missed)
   else recordMutation(key, deleteRequest(content, todoId), { ...s, todos: s.todos.select(t => not(namesTodo(t, content, todoId))) }, Applied)
-pure def stepNoChangeKeepsItems(before: Todos, after: Todos): bool =
-  ((after.lastOutcome == Missed or after.lastOutcome == AlreadySet) and after.mutations.length() > before.mutations.length()) implies after.todos == before.todos
-pure def sometimesStatusAlreadySet(s: Todos): bool = s.lastOutcome == AlreadySet
 ```
 
 ### A miss offers the items that share most of its words, and changes nothing
