@@ -234,4 +234,91 @@ final class PhotoGraphScannerAndCacheTests: XCTestCase {
         let fixed = try await db.get(id: "asset:stale-chrome")
         XCTAssertEqual(fixed?.title, "Action Required")
     }
+
+    func testTurboBatchUpsertInsightsSpendingAndStreamingAssistant() async throws {
+        let db = MemoryGraphDatabase(databaseURL: tempDirectory.appendingPathComponent("turbo_ai.sqlite"))
+        let r1 = MemoryRecord(
+            id: "asset:receipt-1",
+            source: .screenshot,
+            kind: .receipt,
+            title: "Zara Receipt ($189.00)",
+            summary: "Wool coat order #ZR-1 · 14 day return window",
+            rawText: "ZARA Order #ZR-1 Total: $189.00 Return within 14 days",
+            merchant: "Zara",
+            amountText: "$189.00",
+            deadlineAt: Calendar.current.date(byAdding: .day, value: 5, to: Date()),
+            tags: ["receipt", "return-window"]
+        )
+        let r2 = MemoryRecord(
+            id: "asset:receipt-2",
+            source: .photo,
+            kind: .receipt,
+            title: "Blue Bottle Coffee ($11.50)",
+            summary: "Latte & pastry in San Francisco",
+            rawText: "Blue Bottle Coffee Mint Plaza $11.50",
+            placeName: "San Francisco, CA",
+            merchant: "Blue Bottle",
+            amountText: "$11.50",
+            tags: ["receipt", "coffee"]
+        )
+        let r3 = MemoryRecord(
+            id: "asset:spot-1",
+            source: .photo,
+            kind: .place,
+            title: "Ramen Nagi Palo Alto",
+            summary: "Tonkotsu black king ramen on Bryant St",
+            rawText: "Ramen Nagi 541 Bryant St Palo Alto Tonkotsu",
+            latitude: 37.4455,
+            longitude: -122.1609,
+            placeName: "Palo Alto, CA",
+            tags: ["ramen", "noodles", "food"]
+        )
+
+        try await db.upsertBatch([
+            (r1, nil),
+            (r2, nil),
+            (r3, nil)
+        ])
+        try await db.markAssetsSkippedBatch([("blank-1", "no_text"), ("blank-2", "no_text")])
+
+        let skipped = try await db.skippedAssetIDs()
+        XCTAssertEqual(skipped.count, 2)
+
+        let spend = try await db.spendingSummary()
+        XCTAssertEqual(spend.receiptCount, 2)
+        XCTAssertEqual(spend.totalAmount, 200.50, accuracy: 0.01)
+
+        let insights = try await db.computeInsights()
+        XCTAssertEqual(insights.totalCount, 3)
+        XCTAssertEqual(insights.receiptCount, 2)
+        XCTAssertEqual(insights.geoPlacesCount, 1)
+        XCTAssertEqual(insights.upcomingDeadlinesCount, 1)
+        XCTAssertEqual(SemanticVectorEngine.parseDollarAmount(from: "$1,299.50"), 1299.50)
+
+        let spendAnswer = await OnDeviceIntelligence.askMemory(
+            question: "How much did I spend on receipts?",
+            records: [],
+            database: db
+        )
+        XCTAssertFalse(spendAnswer.answer.isEmpty)
+
+        final class DeltaBox: @unchecked Sendable {
+            let lock = NSLock()
+            var chunks: [String] = []
+            func append(_ s: String) {
+                lock.lock()
+                chunks.append(s)
+                lock.unlock()
+            }
+        }
+        let box = DeltaBox()
+        let streamReply = await OnDeviceIntelligence.streamAssistantReply(
+            userMessage: "Where is Ramen Nagi?",
+            history: [ChatHistoryTurn(role: "user", text: "Hi Alpha")],
+            database: db,
+            onDelta: { delta, _ in box.append(delta) }
+        )
+        XCTAssertFalse(streamReply.fullText.isEmpty)
+        XCTAssertFalse(box.chunks.isEmpty)
+    }
 }

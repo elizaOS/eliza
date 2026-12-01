@@ -471,6 +471,99 @@ public final class AssetImageCache: @unchecked Sendable {
 
     private static let sharedCIContext = CIContext(options: nil)
 
+    public static func loadFastScanCGImage(
+        for asset: PHAsset,
+        maxDimension: CGFloat = 1024,
+        allowNetwork: Bool = false,
+        timeoutSeconds: TimeInterval = 2.0,
+        imageManager: PHImageManager = .default()
+    ) async -> CGImage? {
+        let state = LockedCGImageRequestState()
+        let pixelTarget = max(64, maxDimension)
+        let targetSize = CGSize(width: pixelTarget, height: pixelTarget)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<CGImage?, Never>) in
+                guard state.setContinuation(continuation) else {
+                    return
+                }
+
+                let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+                timer.schedule(deadline: .now() + max(0.35, timeoutSeconds))
+                timer.setEventHandler {
+                    let id = state.cancelAndFinish()
+                    if id != PHInvalidImageRequestID {
+                        imageManager.cancelImageRequest(id)
+                    }
+                }
+                state.setTimer(timer)
+                timer.resume()
+
+                let options = PHImageRequestOptions()
+                options.version = .current
+                options.deliveryMode = allowNetwork ? .highQualityFormat : .fastFormat
+                options.resizeMode = .fast
+                options.isNetworkAccessAllowed = allowNetwork
+                options.isSynchronous = false
+
+                let reqID = imageManager.requestImage(
+                    for: asset,
+                    targetSize: targetSize,
+                    contentMode: .aspectFit,
+                    options: options
+                ) { image, info in
+                    if allowNetwork {
+                        let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                        if isDegraded { return }
+                    }
+                    let cancelled = (info?[PHImageCancelledKey] as? Bool) ?? false
+                    let hasError = info?[PHImageErrorKey] != nil
+                    if cancelled || hasError {
+                        state.finish(with: nil)
+                        return
+                    }
+                    let cg: CGImage? = autoreleasepool {
+                        guard let image else { return nil }
+                        if image.imageOrientation == .up {
+                            if let existingCG = image.cgImage {
+                                return existingCG
+                            }
+                            if let ci = image.ciImage {
+                                return sharedCIContext.createCGImage(ci, from: ci.extent)
+                            }
+                            return nil
+                        }
+                        let rawSize = image.size
+                        guard rawSize.width > 0, rawSize.height > 0 else { return image.cgImage }
+                        let longest = max(rawSize.width, rawSize.height)
+                        let scale = min(1.0, pixelTarget / longest)
+                        let drawSize = CGSize(
+                            width: max(1, (rawSize.width * scale).rounded()),
+                            height: max(1, (rawSize.height * scale).rounded())
+                        )
+                        let format = UIGraphicsImageRendererFormat()
+                        format.scale = 1.0
+                        format.opaque = true
+                        let renderer = UIGraphicsImageRenderer(size: drawSize, format: format)
+                        let normalized = renderer.image { _ in
+                            image.draw(in: CGRect(origin: .zero, size: drawSize))
+                        }
+                        return normalized.cgImage
+                    }
+                    state.finish(with: cg)
+                }
+
+                if state.setRequestID(reqID), reqID != PHInvalidImageRequestID {
+                    imageManager.cancelImageRequest(reqID)
+                }
+            }
+        } onCancel: {
+            let id = state.cancelAndFinish()
+            if id != PHInvalidImageRequestID {
+                imageManager.cancelImageRequest(id)
+            }
+        }
+    }
+
     public static func loadDownsampledCGImage(
         for asset: PHAsset,
         maxDimension: CGFloat = 1400,

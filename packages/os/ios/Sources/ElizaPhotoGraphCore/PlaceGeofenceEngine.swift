@@ -18,6 +18,70 @@ public final class PlaceGeofenceEngine: NSObject, CLLocationManagerDelegate, @un
     private let locationManager = CLLocationManager()
     private let maxMonitoredRegions = 18
 
+    public var lastKnownCoordinate: (latitude: Double, longitude: Double)? {
+        guard let coord = locationManager.location?.coordinate,
+              coord.latitude.isFinite, coord.longitude.isFinite else {
+            return nil
+        }
+        return (coord.latitude, coord.longitude)
+    }
+
+    public static func distanceMeters(
+        from a: (latitude: Double, longitude: Double),
+        to b: (latitude: Double, longitude: Double)
+    ) -> Double {
+        let locA = CLLocation(latitude: a.latitude, longitude: a.longitude)
+        let locB = CLLocation(latitude: b.latitude, longitude: b.longitude)
+        return locA.distance(from: locB)
+    }
+
+    public func reverseGeocodeEXIFClusters(
+        database: MemoryGraphDatabase = .shared,
+        maxClusters: Int = 18
+    ) async {
+        let geoRecords = (try? await database.geoTaggedRecords()) ?? []
+        let needsPlace = geoRecords.filter {
+            ($0.placeName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                && $0.latitude != nil && $0.longitude != nil
+        }
+        guard !needsPlace.isEmpty else { return }
+
+        struct GridKey: Hashable {
+            let latBucket: Int
+            let lonBucket: Int
+        }
+        var buckets: [GridKey: [MemoryRecord]] = [:]
+        for rec in needsPlace {
+            guard let lat = rec.latitude, let lon = rec.longitude else { continue }
+            let key = GridKey(latBucket: Int((lat * 100).rounded()), lonBucket: Int((lon * 100).rounded()))
+            buckets[key, default: []].append(rec)
+        }
+
+        let sortedBuckets = buckets.values.sorted { $0.count > $1.count }.prefix(maxClusters)
+        let geocoder = CLGeocoder()
+        for group in sortedBuckets {
+            if Task.isCancelled { break }
+            guard let sample = group.first, let lat = sample.latitude, let lon = sample.longitude else { continue }
+            let location = CLLocation(latitude: lat, longitude: lon)
+            if let placemark = try? await geocoder.reverseGeocodeLocation(location).first {
+                let parts = [placemark.subLocality, placemark.locality, placemark.administrativeArea]
+                    .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                var deduped: [String] = []
+                for p in parts where !deduped.contains(p) {
+                    deduped.append(p)
+                }
+                let display = deduped.prefix(2).joined(separator: ", ")
+                if !display.isEmpty {
+                    for rec in group {
+                        try? await database.updatePlaceName(id: rec.id, placeName: display)
+                    }
+                }
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+    }
+
     private override init() {
         super.init()
         locationManager.delegate = self

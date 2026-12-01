@@ -48,6 +48,8 @@ public enum PhotoScanScope: String, CaseIterable, Identifiable, Sendable {
 public final class PhotoGraphViewModel: ObservableObject {
     @Published public var records: [MemoryRecord] = []
     @Published public var stats = MemoryGraphStats()
+    @Published public var insights = MemoryGraphInsights()
+    @Published public var isEnrichingAI = false
     @Published public var searchText = ""
     @Published public var selectedKind: MemoryKind?
     @Published public var scanScope: PhotoScanScope = PhotoScanScope.loadSaved() {
@@ -86,7 +88,11 @@ public final class PhotoGraphViewModel: ObservableObject {
     public func reloadAsync() async {
         if !didRunTitleRepair {
             didRunTitleRepair = true
-            _ = try? await MemoryGraphDatabase.shared.repairChromeTitlesIfNeeded()
+            Task.detached(priority: .utility) {
+                _ = try? await MemoryGraphDatabase.shared.repairChromeTitlesIfNeeded()
+                _ = try? await MemoryGraphDatabase.shared.backfillMissingEmbeddings(limit: 800)
+                await PlaceGeofenceEngine.shared.reverseGeocodeEXIFClusters(database: .shared, maxClusters: 12)
+            }
         }
         let fetched: [MemoryRecord]
         if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -96,10 +102,12 @@ public final class PhotoGraphViewModel: ObservableObject {
         }
         guard !Task.isCancelled else { return }
         let newStats = (try? await MemoryGraphDatabase.shared.stats()) ?? MemoryGraphStats()
+        let newInsights = (try? await MemoryGraphDatabase.shared.computeInsights()) ?? MemoryGraphInsights()
         let overview = await ScreenshotScanner.shared.libraryOverview(screenshotsOnly: scanScope.screenshotsOnly)
         guard !Task.isCancelled else { return }
         self.records = fetched
         self.stats = newStats
+        self.insights = newInsights
         self.authorizationStatus = overview.authorizationStatus
         self.skippedCount = overview.skippedCount
         if !isScanning {
@@ -272,6 +280,20 @@ public final class PhotoGraphViewModel: ObservableObject {
         }
     }
 
+    public func enrichWithAppleIntelligence() {
+        guard !isEnrichingAI else { return }
+        isEnrichingAI = true
+        statusBanner = "Upgrading memory cards with Apple Intelligence…"
+        Task {
+            let count = await OnDeviceIntelligence.enrichPendingRecords(database: .shared, limit: 15)
+            self.isEnrichingAI = false
+            self.statusBanner = count > 0
+                ? "Enriched \(count) memory cards with Apple Intelligence."
+                : "Recent memory cards are already enriched."
+            await self.reloadAsync()
+        }
+    }
+
     public func stopScan() {
         ScreenshotScanner.shared.cancelScan()
         scanTask?.cancel()
@@ -435,6 +457,12 @@ public struct PhotoGraphDashboardView: View {
                         tint: .orange
                     )
                 }
+
+                MemoryInsightsStripView(
+                    insights: vm.insights,
+                    isEnriching: vm.isEnrichingAI,
+                    onEnrich: { vm.enrichWithAppleIntelligence() }
+                )
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
@@ -790,7 +818,18 @@ public struct PlacesAndDeadlinesView: View {
     }
 
     private func reload() async {
-        let loadedGeo = (try? await MemoryGraphDatabase.shared.geoTaggedRecords(sources: sources)) ?? []
+        var loadedGeo = (try? await MemoryGraphDatabase.shared.geoTaggedRecords(sources: sources)) ?? []
+        if let userCoord = PlaceGeofenceEngine.shared.lastKnownCoordinate {
+            loadedGeo.sort { a, b in
+                guard let aLat = a.latitude, let aLon = a.longitude,
+                      let bLat = b.latitude, let bLon = b.longitude else {
+                    return a.capturedAt > b.capturedAt
+                }
+                let distA = PlaceGeofenceEngine.distanceMeters(from: userCoord, to: (aLat, aLon))
+                let distB = PlaceGeofenceEngine.distanceMeters(from: userCoord, to: (bLat, bLon))
+                return distA < distB
+            }
+        }
         let loadedDeadlines = (try? await MemoryGraphDatabase.shared.upcomingDeadlines(withinDays: 45)) ?? []
         geoRecords = loadedGeo
         deadlines = loadedDeadlines

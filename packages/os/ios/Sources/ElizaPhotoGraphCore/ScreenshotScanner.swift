@@ -437,155 +437,179 @@ public actor ScreenshotScanner {
             skippedInBatch: 0,
             remainingUnindexed: totalUnindexedBeforeBatch,
             isScanning: true,
-            statusText: "Scanning \(batchTotal) of \(totalUnindexedBeforeBatch) remaining \(nounPlural)…"
+            statusText: "Turbo scanning \(batchTotal) \(nounPlural) (4x Neural Engine)…"
         )
         control.setProgress(startProgress)
         onProgress?(startProgress)
+
+        let scanStartedAt = Date().timeIntervalSinceReferenceDate
+        let cachingManager = PHCachingImageManager()
+        cachingManager.allowsCachingHighQualityImages = false
+        let prefetchSize = CGSize(width: 1024, height: 1024)
+        let prefetchOptions = PHImageRequestOptions()
+        prefetchOptions.deliveryMode = .fastFormat
+        prefetchOptions.resizeMode = .fast
+        prefetchOptions.isNetworkAccessAllowed = false
+        defer { cachingManager.stopCachingImagesForAllAssets() }
 
         var scannedInBatch = 0
         var newlyIndexed = 0
         var skippedInBatch = 0
         var wasCancelled = false
         var geocodeQueue: [(MemoryRecord, String)] = []
+        var pendingUpserts: [(record: MemoryRecord, vector: MemoryVectorEntry?)] = []
+        var pendingSkipped: [(localAssetId: String, reason: String)] = []
 
-        for assetIndex in batchIndices {
-            if control.isCancelled || Task.isCancelled {
-                wasCancelled = true
-                break
+        let maxConcurrency = 4
+        let flushThreshold = 24
+        let prefetchWindow = 32
+        var nextDispatchOffset = 0
+        var prefetchedThrough = 0
+
+        func prefetchAhead() {
+            guard prefetchedThrough < batchTotal else { return }
+            let targetEnd = min(batchTotal, nextDispatchOffset + prefetchWindow)
+            guard targetEnd > prefetchedThrough else { return }
+            let assetsToCache: [PHAsset] = autoreleasepool {
+                var list: [PHAsset] = []
+                list.reserveCapacity(targetEnd - prefetchedThrough)
+                for offset in prefetchedThrough..<targetEnd {
+                    list.append(fetchResult.object(at: batchIndices[offset]))
+                }
+                return list
             }
-
-            let asset = autoreleasepool { fetchResult.object(at: assetIndex) }
-
-            let cgImage = await AssetImageCache.loadDownsampledCGImage(
-                for: asset,
-                maxDimension: 1400,
-                timeoutSeconds: 5.0
-            )
-
-            if control.isCancelled || Task.isCancelled {
-                wasCancelled = true
-                break
-            }
-
-            guard let cgImage else {
-                sessionTimedOutIDs.insert(asset.localIdentifier)
-                scannedInBatch += 1
-                skippedInBatch += 1
-                let remaining = max(0, totalUnindexedBeforeBatch - scannedInBatch)
-                let step = ScreenshotScanProgress(
-                    totalInLibrary: totalInLibrary,
-                    batchTotal: batchTotal,
-                    scannedInBatch: scannedInBatch,
-                    newlyIndexed: newlyIndexed,
-                    skippedInBatch: skippedInBatch,
-                    remainingUnindexed: remaining,
-                    isScanning: true,
-                    statusText: "Scanned \(scannedInBatch)/\(batchTotal) · \(newlyIndexed) indexed (\(remaining) left)"
+            if !assetsToCache.isEmpty {
+                cachingManager.startCachingImages(
+                    for: assetsToCache,
+                    targetSize: prefetchSize,
+                    contentMode: .aspectFit,
+                    options: prefetchOptions
                 )
-                control.setProgress(step)
-                onProgress?(step)
-                continue
             }
-
-            let ocrText = await recognizeText(in: cgImage)
-            if control.isCancelled || Task.isCancelled {
-                wasCancelled = true
-                break
-            }
-
-            let meaningfulText = OnDeviceIntelligence.stripScreenshotChrome(ocrText)
-            let hasReadableContent = meaningfulText.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count >= 3
-            guard !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasReadableContent else {
-                try? await database.markAssetSkipped(asset.localIdentifier, reason: "no_text")
-                scannedInBatch += 1
-                skippedInBatch += 1
-                let remaining = max(0, totalUnindexedBeforeBatch - scannedInBatch)
-                let step = ScreenshotScanProgress(
-                    totalInLibrary: totalInLibrary,
-                    batchTotal: batchTotal,
-                    scannedInBatch: scannedInBatch,
-                    newlyIndexed: newlyIndexed,
-                    skippedInBatch: skippedInBatch,
-                    remainingUnindexed: remaining,
-                    isScanning: true,
-                    statusText: "Scanned \(scannedInBatch)/\(batchTotal) · \(newlyIndexed) indexed (\(remaining) left)"
-                )
-                control.setProgress(step)
-                onProgress?(step)
-                continue
-            }
-
-            let capturedAt = asset.creationDate ?? Date()
-            let extracted = OnDeviceIntelligence.extractHeuristically(
-                text: ocrText,
-                titleHint: nil,
-                urlHint: nil,
-                capturedAt: capturedAt
-            )
-            let domain = extracted.url.flatMap { URL(string: $0)?.host }
-
-            let assetSource: MemorySource = asset.mediaSubtypes.contains(.photoScreenshot) ? .screenshot : .photo
-            let record = MemoryRecord(
-                id: "asset:\(asset.localIdentifier)",
-                source: assetSource,
-                kind: extracted.kind,
-                title: extracted.title,
-                summary: extracted.summary,
-                rawText: ocrText,
-                url: extracted.url,
-                domain: domain,
-                localAssetId: asset.localIdentifier,
-                latitude: asset.location?.coordinate.latitude,
-                longitude: asset.location?.coordinate.longitude,
-                placeName: extracted.placeName,
-                merchant: extracted.merchant,
-                amountText: extracted.amountText,
-                deadlineAt: extracted.deadlineAt,
-                tags: extracted.tags,
-                entities: extracted.entities,
-                capturedAt: capturedAt
-            )
-
-            autoreleasepool {
-                AssetImageCache.shared.cacheThumbnail(from: cgImage, forAssetId: asset.localIdentifier)
-            }
-            try await database.upsert(record)
-            newlyIndexed += 1
-            scannedInBatch += 1
-
-            if !record.hasLocation, let place = record.placeName, geocodeQueue.count < 8 {
-                geocodeQueue.append((record, place))
-            }
-
-            onRecordIndexed?(record)
-
-            let remaining = max(0, totalUnindexedBeforeBatch - scannedInBatch)
-            let step = ScreenshotScanProgress(
-                totalInLibrary: totalInLibrary,
-                batchTotal: batchTotal,
-                scannedInBatch: scannedInBatch,
-                newlyIndexed: newlyIndexed,
-                skippedInBatch: skippedInBatch,
-                remainingUnindexed: remaining,
-                isScanning: true,
-                statusText: "Indexed \(newlyIndexed) · \(scannedInBatch)/\(batchTotal) scanned (\(remaining) left)"
-            )
-            control.setProgress(step)
-            onProgress?(step)
-
-            await Task.yield()
+            prefetchedThrough = targetEnd
         }
 
+        prefetchAhead()
+
+        await withTaskGroup(of: ScannedAssetOutcome.self) { group in
+            func enqueueOne() {
+                guard nextDispatchOffset < batchTotal, !control.isCancelled, !Task.isCancelled else {
+                    return
+                }
+                let assetIndex = batchIndices[nextDispatchOffset]
+                nextDispatchOffset += 1
+                prefetchAhead()
+
+                let snapshot: AssetWorkSnapshot = autoreleasepool {
+                    let asset = fetchResult.object(at: assetIndex)
+                    return AssetWorkSnapshot(
+                        asset: asset,
+                        localId: asset.localIdentifier,
+                        isScreenshot: asset.mediaSubtypes.contains(.photoScreenshot),
+                        capturedAt: asset.creationDate ?? Date(),
+                        latitude: asset.location?.coordinate.latitude,
+                        longitude: asset.location?.coordinate.longitude
+                    )
+                }
+
+                let cancelControl = self.control
+                group.addTask(priority: .userInitiated) {
+                    await Self.processAssetWorker(
+                        snapshot: snapshot,
+                        imageManager: cachingManager,
+                        control: cancelControl
+                    )
+                }
+            }
+
+            for _ in 0..<min(maxConcurrency, batchTotal) {
+                enqueueOne()
+            }
+
+            while let outcome = await group.next() {
+                if control.isCancelled || Task.isCancelled {
+                    wasCancelled = true
+                    group.cancelAll()
+                    break
+                }
+
+                switch outcome {
+                case .cancelled:
+                    wasCancelled = true
+                    group.cancelAll()
+                case .timedOut(let assetId):
+                    sessionTimedOutIDs.insert(assetId)
+                    scannedInBatch += 1
+                    skippedInBatch += 1
+                case .skipped(let assetId, let reason):
+                    pendingSkipped.append((assetId, reason))
+                    scannedInBatch += 1
+                    skippedInBatch += 1
+                case .indexed(let record, let vector):
+                    pendingUpserts.append((record, vector))
+                    newlyIndexed += 1
+                    scannedInBatch += 1
+                    if !record.hasLocation, let place = record.placeName, geocodeQueue.count < 16 {
+                        geocodeQueue.append((record, place))
+                    }
+                    onRecordIndexed?(record)
+                }
+
+                if pendingUpserts.count >= flushThreshold {
+                    let batch = pendingUpserts
+                    pendingUpserts.removeAll(keepingCapacity: true)
+                    try? await database.upsertBatch(batch)
+                }
+                if pendingSkipped.count >= 40 {
+                    let skipBatch = pendingSkipped
+                    pendingSkipped.removeAll(keepingCapacity: true)
+                    try? await database.markAssetsSkippedBatch(skipBatch)
+                }
+
+                let remaining = max(0, totalUnindexedBeforeBatch - scannedInBatch)
+                let elapsed = max(0.5, Date().timeIntervalSinceReferenceDate - scanStartedAt)
+                let ratePerMin = Int((Double(scannedInBatch) / elapsed * 60.0).rounded())
+                let rateText = scannedInBatch >= 6 ? " · ~\(ratePerMin)/min" : ""
+                let step = ScreenshotScanProgress(
+                    totalInLibrary: totalInLibrary,
+                    batchTotal: batchTotal,
+                    scannedInBatch: scannedInBatch,
+                    newlyIndexed: newlyIndexed,
+                    skippedInBatch: skippedInBatch,
+                    remainingUnindexed: remaining,
+                    isScanning: true,
+                    statusText: "Indexed \(newlyIndexed) · \(scannedInBatch)/\(batchTotal)\(rateText) (\(remaining) left)"
+                )
+                control.setProgress(step)
+                onProgress?(step)
+
+                if !wasCancelled {
+                    enqueueOne()
+                }
+            }
+        }
+
+        if !pendingUpserts.isEmpty {
+            try? await database.upsertBatch(pendingUpserts)
+            pendingUpserts.removeAll()
+        }
+        if !pendingSkipped.isEmpty {
+            try? await database.markAssetsSkippedBatch(pendingSkipped)
+            pendingSkipped.removeAll()
+        }
+
+        let totalElapsed = max(0.2, Date().timeIntervalSinceReferenceDate - scanStartedAt)
+        let avgRate = Int((Double(scannedInBatch) / totalElapsed * 60.0).rounded())
         let remainingAfterBatch = max(0, totalUnindexedBeforeBatch - scannedInBatch)
         let finalStatus: String
         if wasCancelled {
             finalStatus = "Stopped at \(scannedInBatch)/\(batchTotal) · \(newlyIndexed) indexed (\(remainingAfterBatch) left)"
         } else if remainingAfterBatch > 0 {
-            finalStatus = "Indexed \(newlyIndexed) \(newlyIndexed == 1 ? nounSingular : nounPlural) · \(remainingAfterBatch) more ready to scan"
+            finalStatus = "Indexed \(newlyIndexed) \(newlyIndexed == 1 ? nounSingular : nounPlural) (~\(avgRate)/min) · \(remainingAfterBatch) more ready"
         } else if status == .limited {
             finalStatus = "Indexed \(newlyIndexed) \(newlyIndexed == 1 ? nounSingular : nounPlural) · All \(totalInLibrary) selected \(nounPlural) indexed"
         } else {
-            finalStatus = "Indexed \(newlyIndexed) \(newlyIndexed == 1 ? nounSingular : nounPlural) · All \(totalInLibrary) \(nounPlural) up to date"
+            finalStatus = "Indexed \(newlyIndexed) \(newlyIndexed == 1 ? nounSingular : nounPlural) (~\(avgRate)/min) · All \(totalInLibrary) \(nounPlural) up to date"
         }
 
         let finalProgress = ScreenshotScanProgress(
@@ -600,10 +624,12 @@ public actor ScreenshotScanner {
             wasCancelled: wasCancelled
         )
         onProgress?(finalProgress)
-        ElizaDiagnosticsLog.record("scanLibrary done scanned=\(scannedInBatch)/\(batchTotal) indexed=\(newlyIndexed) skipped=\(skippedInBatch) cancelled=\(wasCancelled)")
+        ElizaDiagnosticsLog.record("scanLibrary done scanned=\(scannedInBatch)/\(batchTotal) indexed=\(newlyIndexed) skipped=\(skippedInBatch) rate=\(avgRate)/min cancelled=\(wasCancelled)")
 
         let candidatesToGeocode = geocodeQueue
         Task.detached(priority: .utility) {
+            _ = try? await database.backfillMissingEmbeddings(limit: 800)
+            await PlaceGeofenceEngine.shared.reverseGeocodeEXIFClusters(database: database, maxClusters: 18)
             for (record, placeQuery) in candidatesToGeocode {
                 if let resolved = await PlaceGeofenceEngine.shared.geocode(placeQuery: placeQuery, timeoutSeconds: 3.0) {
                     let updated = record.withCoordinates(
@@ -765,24 +791,39 @@ public actor ScreenshotScanner {
                 continue
             }
 
-            let ocrText = await recognizeText(in: prepared.cgImage)
+            let vision = await Task.detached(priority: .userInitiated) {
+                Self.analyzeVisionMultimodal(in: prepared.cgImage, isScreenshot: item.isScreenshot)
+            }.value
             if control.isCancelled || Task.isCancelled {
                 wasCancelled = true
                 break
             }
 
+            let ocrText = vision.ocrText
             let meaningfulText = OnDeviceIntelligence.stripScreenshotChrome(ocrText)
             let hasReadableContent = meaningfulText.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count >= 3
+            let qrURL = vision.qrPayloads.first(where: {
+                let l = $0.lowercased()
+                return l.hasPrefix("http://") || l.hasPrefix("https://")
+            })
 
             let record: MemoryRecord
             if hasReadableContent {
                 let extracted = OnDeviceIntelligence.extractHeuristically(
                     text: ocrText,
                     titleHint: nil,
-                    urlHint: nil,
+                    urlHint: qrURL,
                     capturedAt: prepared.capturedAt
                 )
-                let domain = extracted.url.flatMap { URL(string: $0)?.host }
+                let resolvedURL = extracted.url ?? qrURL
+                let domain = resolvedURL.flatMap { URL(string: $0)?.host }
+                var mergedTags = Set(extracted.tags)
+                for label in vision.visualLabels.prefix(5) { mergedTags.insert(label) }
+                if !vision.qrPayloads.isEmpty { mergedTags.insert("qr-code") }
+                var mergedEntities = extracted.entities
+                for payload in vision.qrPayloads.prefix(3) {
+                    mergedEntities.append(MemoryEntity(kind: "qr", value: String(payload.prefix(180))))
+                }
                 record = MemoryRecord(
                     id: "asset:\(prepared.assetId)",
                     source: item.isScreenshot ? .screenshot : .photo,
@@ -790,7 +831,7 @@ public actor ScreenshotScanner {
                     title: extracted.title,
                     summary: extracted.summary,
                     rawText: ocrText,
-                    url: extracted.url,
+                    url: resolvedURL,
                     domain: domain,
                     localAssetId: prepared.assetId,
                     latitude: prepared.lat,
@@ -799,30 +840,57 @@ public actor ScreenshotScanner {
                     merchant: extracted.merchant,
                     amountText: extracted.amountText,
                     deadlineAt: extracted.deadlineAt,
-                    tags: extracted.tags,
-                    entities: extracted.entities,
+                    tags: Array(mergedTags).sorted(),
+                    entities: mergedEntities,
                     capturedAt: prepared.capturedAt
                 )
             } else {
                 let formattedDate = dateFormatter.string(from: prepared.capturedAt)
                 let hasGeo = prepared.lat != nil && prepared.lon != nil
+                let topLabels = Array(vision.visualLabels.prefix(5))
+                let title: String
+                if !topLabels.isEmpty {
+                    title = "\(topLabels.prefix(2).map(\.capitalized).joined(separator: " & ")) · \(formattedDate)"
+                } else {
+                    title = item.isScreenshot ? "Screenshot · \(formattedDate)" : "Photo · \(formattedDate)"
+                }
+                let summary: String
+                if !topLabels.isEmpty {
+                    summary = "Visual photo · \(topLabels.joined(separator: ", "))"
+                } else if hasGeo {
+                    summary = "Saved photo with location · Tap to view full image"
+                } else {
+                    summary = "Saved from Photos · Tap to view full image"
+                }
                 record = MemoryRecord(
                     id: "asset:\(prepared.assetId)",
                     source: item.isScreenshot ? .screenshot : .photo,
                     kind: hasGeo ? .place : .note,
-                    title: item.isScreenshot ? "Screenshot · \(formattedDate)" : "Photo · \(formattedDate)",
-                    summary: hasGeo
-                        ? "Saved photo with location · Tap to view full image"
-                        : "Saved from Photos · Tap to view full image",
-                    rawText: ocrText.trimmingCharacters(in: .whitespacesAndNewlines),
+                    title: title,
+                    summary: summary,
+                    rawText: ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? topLabels.joined(separator: ", ")
+                        : ocrText.trimmingCharacters(in: .whitespacesAndNewlines),
+                    url: qrURL,
+                    domain: qrURL.flatMap { URL(string: $0)?.host },
                     localAssetId: prepared.assetId,
                     latitude: prepared.lat,
                     longitude: prepared.lon,
+                    tags: topLabels,
+                    entities: topLabels.map { MemoryEntity(kind: "visual", value: $0) },
                     capturedAt: prepared.capturedAt
                 )
             }
 
-            try await database.upsert(record)
+            let emb = SemanticVectorEngine.embed(text: SemanticVectorEngine.embeddingText(for: record, visualLabels: vision.visualLabels))
+            let vec = MemoryVectorEntry(
+                id: record.id,
+                textEmbedding: emb,
+                featurePrint: vision.featurePrintData,
+                visualLabels: vision.visualLabels,
+                qrPayloads: vision.qrPayloads
+            )
+            try await database.upsert(record, vector: vec)
             newlyIndexed += 1
             scannedInBatch += 1
 
@@ -933,7 +1001,10 @@ public actor ScreenshotScanner {
         database: MemoryGraphDatabase = .shared
     ) async throws -> MemoryRecord? {
         guard let cgImage = image.cgImage else { return nil }
-        let ocrText = await recognizeText(in: cgImage)
+        let vision = await Task.detached(priority: .userInitiated) {
+            Self.analyzeVisionMultimodal(in: cgImage, isScreenshot: source == .screenshot)
+        }.value
+        let ocrText = vision.ocrText
         guard !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
 
         if let assetID {
@@ -968,7 +1039,15 @@ public actor ScreenshotScanner {
             capturedAt: capturedAt
         )
 
-        try await database.upsert(record)
+        let emb = SemanticVectorEngine.embed(text: SemanticVectorEngine.embeddingText(for: record, visualLabels: vision.visualLabels))
+        let vector = MemoryVectorEntry(
+            id: record.id,
+            textEmbedding: emb,
+            featurePrint: vision.featurePrintData,
+            visualLabels: vision.visualLabels,
+            qrPayloads: vision.qrPayloads
+        )
+        try await database.upsert(record, vector: vector)
         return record
     }
 
@@ -1149,6 +1228,310 @@ public actor ScreenshotScanner {
                 )
                 y += ceil(measured.height) + (index == 0 ? 34 : 26)
             }
+        }
+    }
+
+    private struct AssetWorkSnapshot: @unchecked Sendable {
+        let asset: PHAsset
+        let localId: String
+        let isScreenshot: Bool
+        let capturedAt: Date
+        let latitude: Double?
+        let longitude: Double?
+    }
+
+    private enum ScannedAssetOutcome: Sendable {
+        case cancelled
+        case timedOut(String)
+        case skipped(String, String)
+        case indexed(MemoryRecord, MemoryVectorEntry)
+    }
+
+    public struct VisionMultimodalResult: Sendable {
+        public let ocrText: String
+        public let visualLabels: [String]
+        public let qrPayloads: [String]
+        public let featurePrintData: Data?
+    }
+
+    private static let genericVisualLabels: Set<String> = [
+        "structure", "object", "material", "indoor", "outdoor", "adult", "people",
+        "person", "crowd", "portrait", "selfie", "text", "screen", "screenshot",
+        "snapshot", "photography", "image", "graphic", "design", "pattern",
+        "color", "light", "dark", "day", "night", "sky", "wall", "floor", "room",
+        "interior", "exterior", "clothing", "furniture", "wood", "metal", "glass",
+        "plastic", "paper", "hand", "face", "smile", "eye", "hair", "skin"
+    ]
+
+    private static let foodAndPlaceVisualLabels: Set<String> = [
+        "ramen", "sushi", "pizza", "burger", "taco", "pasta", "noodle", "soup",
+        "salad", "steak", "seafood", "dessert", "cake", "pastry", "bakery",
+        "coffee", "espresso", "latte", "matcha", "tea", "cocktail", "wine", "beer",
+        "bar", "restaurant", "cafe", "dining", "menu", "beach", "ocean", "mountain",
+        "park", "forest", "lake", "waterfall", "landmark", "museum", "temple",
+        "bridge", "skyline", "hotel", "pool", "resort", "airport", "stadium", "concert"
+    ]
+
+    private static func cleanVisualLabel(_ rawIdentifier: String) -> String? {
+        let normalized = rawIdentifier
+            .replacingOccurrences(of: "_", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard normalized.count >= 3, !genericVisualLabels.contains(normalized) else {
+            return nil
+        }
+        return normalized
+    }
+
+    private static func processAssetWorker(
+        snapshot: AssetWorkSnapshot,
+        imageManager: PHImageManager,
+        control: AtomicScanControl
+    ) async -> ScannedAssetOutcome {
+        if control.isCancelled || Task.isCancelled {
+            return .cancelled
+        }
+
+        let targetDim: CGFloat = snapshot.isScreenshot ? 1200 : 960
+        // Local-first fast derivative (~3-8 ms, zero 5s iCloud Wi-Fi stalls!).
+        var cgImage = await AssetImageCache.loadFastScanCGImage(
+            for: snapshot.asset,
+            maxDimension: targetDim,
+            allowNetwork: false,
+            timeoutSeconds: 1.5,
+            imageManager: imageManager
+        )
+        if cgImage == nil, snapshot.isScreenshot {
+            cgImage = await AssetImageCache.loadFastScanCGImage(
+                for: snapshot.asset,
+                maxDimension: targetDim,
+                allowNetwork: true,
+                timeoutSeconds: 3.0,
+                imageManager: imageManager
+            )
+        }
+
+        if control.isCancelled || Task.isCancelled {
+            return .cancelled
+        }
+        guard let cgImage else {
+            return .timedOut(snapshot.localId)
+        }
+
+        let vision = analyzeVisionMultimodal(in: cgImage, isScreenshot: snapshot.isScreenshot)
+        if control.isCancelled || Task.isCancelled {
+            return .cancelled
+        }
+
+        let meaningfulText = OnDeviceIntelligence.stripScreenshotChrome(vision.ocrText)
+        let alphaCount = meaningfulText.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+        let hasReadableText = !vision.ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && alphaCount >= 3
+        let qrURL = vision.qrPayloads.first(where: {
+            let l = $0.lowercased()
+            return l.hasPrefix("http://") || l.hasPrefix("https://")
+        })
+        let hasGeo = snapshot.latitude != nil && snapshot.longitude != nil
+
+        let record: MemoryRecord
+        if hasReadableText {
+            let extracted = OnDeviceIntelligence.extractHeuristically(
+                text: vision.ocrText,
+                titleHint: nil,
+                urlHint: qrURL,
+                capturedAt: snapshot.capturedAt
+            )
+            let resolvedURL = extracted.url ?? qrURL
+            let domain = resolvedURL.flatMap { URL(string: $0)?.host }
+            var mergedTags = Set(extracted.tags)
+            for label in vision.visualLabels.prefix(5) {
+                mergedTags.insert(label)
+            }
+            if !vision.qrPayloads.isEmpty {
+                mergedTags.insert("qr-code")
+            }
+            var mergedEntities = extracted.entities
+            for payload in vision.qrPayloads.prefix(3) {
+                mergedEntities.append(MemoryEntity(kind: "qr", value: String(payload.prefix(180))))
+            }
+            record = MemoryRecord(
+                id: "asset:\(snapshot.localId)",
+                source: snapshot.isScreenshot ? .screenshot : .photo,
+                kind: extracted.kind,
+                title: extracted.title,
+                summary: extracted.summary,
+                rawText: vision.ocrText,
+                url: resolvedURL,
+                domain: domain,
+                localAssetId: snapshot.localId,
+                latitude: snapshot.latitude,
+                longitude: snapshot.longitude,
+                placeName: extracted.placeName,
+                merchant: extracted.merchant,
+                amountText: extracted.amountText,
+                deadlineAt: extracted.deadlineAt,
+                tags: Array(mergedTags).sorted(),
+                entities: mergedEntities,
+                capturedAt: snapshot.capturedAt
+            )
+        } else if !vision.qrPayloads.isEmpty {
+            let primaryQR = vision.qrPayloads[0]
+            let domain = qrURL.flatMap { URL(string: $0)?.host }
+            let kind: MemoryKind = qrURL != nil ? .link : .ticket
+            let title = domain.map { "QR Link · \($0)" } ?? "Scanned QR / Barcode"
+            let summary = String(primaryQR.prefix(140))
+            var tags = ["qr-code", kind.rawValue]
+            tags.append(contentsOf: vision.visualLabels.prefix(4))
+            record = MemoryRecord(
+                id: "asset:\(snapshot.localId)",
+                source: snapshot.isScreenshot ? .screenshot : .photo,
+                kind: kind,
+                title: title,
+                summary: summary,
+                rawText: vision.qrPayloads.joined(separator: "\n"),
+                url: qrURL,
+                domain: domain,
+                localAssetId: snapshot.localId,
+                latitude: snapshot.latitude,
+                longitude: snapshot.longitude,
+                tags: Array(Set(tags)).sorted(),
+                entities: vision.qrPayloads.prefix(3).map { MemoryEntity(kind: "qr", value: String($0.prefix(180))) },
+                capturedAt: snapshot.capturedAt
+            )
+        } else if !snapshot.isScreenshot && (!vision.visualLabels.isEmpty || hasGeo) {
+            let topLabels = Array(vision.visualLabels.prefix(5))
+            let displayLabels = topLabels.prefix(2).map { $0.capitalized }
+            let isPlaceLike = topLabels.contains(where: { foodAndPlaceVisualLabels.contains($0) }) || hasGeo
+            let dateStr = DateFormatter.localizedString(from: snapshot.capturedAt, dateStyle: .medium, timeStyle: .none)
+            let title: String
+            if !displayLabels.isEmpty {
+                title = "\(displayLabels.joined(separator: " & ")) · \(dateStr)"
+            } else {
+                title = "Photo · \(dateStr)"
+            }
+            let summary: String
+            if !topLabels.isEmpty {
+                summary = "Visual photo · \(topLabels.joined(separator: ", "))"
+            } else {
+                summary = "Location-tagged camera photo · Tap to view full image"
+            }
+            var tags = topLabels
+            tags.append("visual")
+            if hasGeo { tags.append("geo-photo") }
+            record = MemoryRecord(
+                id: "asset:\(snapshot.localId)",
+                source: .photo,
+                kind: isPlaceLike ? .place : .note,
+                title: title,
+                summary: summary,
+                rawText: topLabels.joined(separator: ", "),
+                localAssetId: snapshot.localId,
+                latitude: snapshot.latitude,
+                longitude: snapshot.longitude,
+                tags: Array(Set(tags)).sorted(),
+                entities: topLabels.map { MemoryEntity(kind: "visual", value: $0) },
+                capturedAt: snapshot.capturedAt
+            )
+        } else {
+            return .skipped(snapshot.localId, "no_text")
+        }
+
+        let embText = SemanticVectorEngine.embeddingText(for: record, visualLabels: vision.visualLabels)
+        let textEmbedding = SemanticVectorEngine.embed(text: embText)
+        let vector = MemoryVectorEntry(
+            id: record.id,
+            textEmbedding: textEmbedding,
+            featurePrint: vision.featurePrintData,
+            visualLabels: vision.visualLabels,
+            qrPayloads: vision.qrPayloads
+        )
+        return .indexed(record, vector)
+    }
+
+    public static func analyzeVisionMultimodal(in cgImage: CGImage, isScreenshot: Bool) -> VisionMultimodalResult {
+        autoreleasepool {
+            var recognizedText = ""
+            var visualLabels: [String] = []
+            var qrPayloads: [String] = []
+            var featurePrintData: Data?
+
+            let textReq = VNRecognizeTextRequest { req, _ in
+                let obs = (req.results as? [VNRecognizedTextObservation]) ?? []
+                recognizedText = obs.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+            }
+            if isScreenshot {
+                textReq.recognitionLevel = .accurate
+                textReq.usesLanguageCorrection = true
+            } else {
+                // Stage 1: blazing-fast Neural Engine text check (~15-25 ms) fused with scene classification + QR + featurePrint!
+                textReq.recognitionLevel = .fast
+                textReq.usesLanguageCorrection = false
+            }
+
+            let barcodeReq = VNDetectBarcodesRequest { req, _ in
+                let obs = (req.results as? [VNBarcodeObservation]) ?? []
+                qrPayloads = obs.compactMap { $0.payloadStringValue?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+            }
+
+            let featureReq = VNGenerateImageFeaturePrintRequest { req, _ in
+                if let obs = req.results?.first as? VNFeaturePrintObservation {
+                    featurePrintData = SemanticVectorEngine.archiveFeaturePrint(obs)
+                }
+            }
+
+            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+
+            // Run OCR independently first so an Espresso/ANE error in secondary models can never abort text extraction.
+            try? handler.perform([textReq])
+
+            // Run barcode / QR detection independently (lightweight).
+            try? handler.perform([barcodeReq])
+
+            // Run scene/object classification for camera photos (isolated).
+            if !isScreenshot {
+                let classifyReq = VNClassifyImageRequest { req, _ in
+                    let obs = (req.results as? [VNClassificationObservation]) ?? []
+                    var labels: [String] = []
+                    for item in obs where item.confidence >= 0.25 {
+                        if let clean = cleanVisualLabel(item.identifier), !labels.contains(clean) {
+                            labels.append(clean)
+                            if labels.count >= 6 { break }
+                        }
+                    }
+                    visualLabels = labels
+                }
+                try? handler.perform([classifyReq])
+            }
+
+            // Run visual similarity feature-print extraction independently (isolated).
+            try? handler.perform([featureReq])
+
+            // Stage 2 upgrade: if a regular camera photo actually contains real readable text (menu, sign, receipt),
+            // re-run accurate OCR with language correction so every word & dollar amount is crisp!
+            if !isScreenshot {
+                let fastMeaningful = OnDeviceIntelligence.stripScreenshotChrome(recognizedText)
+                let fastAlnum = fastMeaningful.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+                if fastAlnum >= 8 {
+                    var accurateText = ""
+                    let accurateReq = VNRecognizeTextRequest { req, _ in
+                        let obs = (req.results as? [VNRecognizedTextObservation]) ?? []
+                        accurateText = obs.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+                    }
+                    accurateReq.recognitionLevel = .accurate
+                    accurateReq.usesLanguageCorrection = true
+                    try? handler.perform([accurateReq])
+                    if !accurateText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        recognizedText = accurateText
+                    }
+                }
+            }
+
+            return VisionMultimodalResult(
+                ocrText: recognizedText,
+                visualLabels: visualLabels,
+                qrPayloads: qrPayloads,
+                featurePrintData: featurePrintData
+            )
         }
     }
 

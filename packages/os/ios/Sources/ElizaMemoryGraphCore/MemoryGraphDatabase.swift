@@ -108,6 +108,17 @@ public actor MemoryGraphDatabase {
             scanned_at REAL NOT NULL
         );
         """)
+        try execute("""
+        CREATE TABLE IF NOT EXISTS memory_vectors (
+            id TEXT PRIMARY KEY NOT NULL,
+            text_embedding BLOB,
+            feature_print BLOB,
+            visual_labels TEXT NOT NULL DEFAULT '',
+            qr_payloads TEXT NOT NULL DEFAULT '',
+            ai_enriched INTEGER NOT NULL DEFAULT 0,
+            updated_at REAL NOT NULL
+        );
+        """)
     }
 
     private func execute(_ sql: String) throws {
@@ -121,8 +132,84 @@ public actor MemoryGraphDatabase {
         }
     }
 
-    public func upsert(_ record: MemoryRecord) throws {
+    public func upsert(_ record: MemoryRecord, vector: MemoryVectorEntry? = nil, aiEnriched: Bool = false) throws {
         let handle = try ensureOpen()
+        try upsertRecordRow(handle: handle, record: record)
+        try refreshFTS(handle: handle, record: record)
+        let resolvedVector = vector ?? MemoryVectorEntry(
+            id: record.id,
+            textEmbedding: SemanticVectorEngine.embed(text: SemanticVectorEngine.embeddingText(for: record))
+        )
+        try upsertVectorRow(handle: handle, vector: resolvedVector, aiEnriched: aiEnriched)
+        SpotlightMemoryIndexer.indexBatch([record])
+        postDidChangeNotification()
+    }
+
+    public func upsertBatch(
+        _ items: [(record: MemoryRecord, vector: MemoryVectorEntry?)],
+        aiEnriched: Bool = false
+    ) throws {
+        guard !items.isEmpty else { return }
+        let handle = try ensureOpen()
+        try execute("BEGIN IMMEDIATE;")
+        do {
+            for item in items {
+                try upsertRecordRow(handle: handle, record: item.record)
+                try refreshFTS(handle: handle, record: item.record)
+                if let vec = item.vector {
+                    try upsertVectorRow(handle: handle, vector: vec, aiEnriched: aiEnriched)
+                } else if let emb = SemanticVectorEngine.embed(text: SemanticVectorEngine.embeddingText(for: item.record)) {
+                    try upsertVectorRow(
+                        handle: handle,
+                        vector: MemoryVectorEntry(id: item.record.id, textEmbedding: emb),
+                        aiEnriched: aiEnriched
+                    )
+                }
+            }
+            try execute("COMMIT;")
+        } catch {
+            _ = try? execute("ROLLBACK;")
+            throw error
+        }
+        SpotlightMemoryIndexer.indexBatch(items.map(\.record))
+        postDidChangeNotification()
+    }
+
+    public func markAssetsSkippedBatch(_ items: [(localAssetId: String, reason: String)]) throws {
+        guard !items.isEmpty else { return }
+        let handle = try ensureOpen()
+        let now = Date().timeIntervalSince1970
+        let sql = """
+        INSERT OR REPLACE INTO scanned_skipped_assets (local_asset_id, reason, scanned_at)
+        VALUES (?, ?, ?);
+        """
+        try execute("BEGIN IMMEDIATE;")
+        do {
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+                throw MemoryGraphDatabaseError.prepareFailed(String(cString: sqlite3_errmsg(handle)))
+            }
+            defer { sqlite3_finalize(stmt) }
+            for item in items {
+                let trimmed = item.localAssetId.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
+                bindText(stmt, 1, trimmed)
+                bindText(stmt, 2, item.reason)
+                sqlite3_bind_double(stmt, 3, now)
+                guard sqlite3_step(stmt) == SQLITE_DONE else {
+                    throw MemoryGraphDatabaseError.stepFailed(String(cString: sqlite3_errmsg(handle)))
+                }
+            }
+            try execute("COMMIT;")
+        } catch {
+            _ = try? execute("ROLLBACK;")
+            throw error
+        }
+    }
+
+    private func upsertRecordRow(handle: OpaquePointer, record: MemoryRecord) throws {
         let encoder = JSONEncoder()
         let tagsJSON = String(data: (try? encoder.encode(record.tags)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
         let entitiesJSON = String(data: (try? encoder.encode(record.entities)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
@@ -164,9 +251,35 @@ public actor MemoryGraphDatabase {
         guard sqlite3_step(stmt) == SQLITE_DONE else {
             throw MemoryGraphDatabaseError.stepFailed(String(cString: sqlite3_errmsg(handle)))
         }
+    }
 
-        try refreshFTS(handle: handle, record: record)
-        postDidChangeNotification()
+    private func upsertVectorRow(handle: OpaquePointer, vector: MemoryVectorEntry, aiEnriched: Bool) throws {
+        let sql = """
+        INSERT INTO memory_vectors (id, text_embedding, feature_print, visual_labels, qr_payloads, ai_enriched, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            text_embedding = COALESCE(excluded.text_embedding, memory_vectors.text_embedding),
+            feature_print = COALESCE(excluded.feature_print, memory_vectors.feature_print),
+            visual_labels = CASE WHEN excluded.visual_labels != '' THEN excluded.visual_labels ELSE memory_vectors.visual_labels END,
+            qr_payloads = CASE WHEN excluded.qr_payloads != '' THEN excluded.qr_payloads ELSE memory_vectors.qr_payloads END,
+            ai_enriched = CASE WHEN excluded.ai_enriched != 0 THEN 1 ELSE memory_vectors.ai_enriched END,
+            updated_at = excluded.updated_at;
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw MemoryGraphDatabaseError.prepareFailed(String(cString: sqlite3_errmsg(handle)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, vector.id)
+        bindOptionalBlob(stmt, 2, vector.textEmbedding)
+        bindOptionalBlob(stmt, 3, vector.featurePrint)
+        bindText(stmt, 4, vector.visualLabels.joined(separator: ","))
+        bindText(stmt, 5, vector.qrPayloads.joined(separator: "\n"))
+        sqlite3_bind_int(stmt, 6, aiEnriched ? 1 : 0)
+        sqlite3_bind_double(stmt, 7, Date().timeIntervalSince1970)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw MemoryGraphDatabaseError.stepFailed(String(cString: sqlite3_errmsg(handle)))
+        }
     }
 
     private func refreshFTS(handle: OpaquePointer, record: MemoryRecord) throws {
@@ -216,7 +329,14 @@ public actor MemoryGraphDatabase {
             bindText(ftsStmt, 1, id)
             sqlite3_step(ftsStmt)
         }
+        var vecStmt: OpaquePointer?
+        if sqlite3_prepare_v2(handle, "DELETE FROM memory_vectors WHERE id = ?;", -1, &vecStmt, nil) == SQLITE_OK, let vecStmt {
+            defer { sqlite3_finalize(vecStmt) }
+            bindText(vecStmt, 1, id)
+            sqlite3_step(vecStmt)
+        }
         if deletedRows > 0 {
+            SpotlightMemoryIndexer.remove(id: id)
             postDidChangeNotification()
         }
     }
@@ -506,23 +626,371 @@ public actor MemoryGraphDatabase {
         """
 
         var stmt: OpaquePointer?
+        var ftsResults: [MemoryRecord] = []
+        if sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt {
+            defer { sqlite3_finalize(stmt) }
+            for (idx, value) in bindings.enumerated() {
+                bindText(stmt, Int32(idx + 1), value)
+            }
+            sqlite3_bind_int(stmt, Int32(bindings.count + 1), Int32(max(limit, 40)))
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let record = decodeRow(stmt) {
+                    ftsResults.append(record)
+                }
+            }
+        } else {
+            ftsResults = try fallbackLikeSearch(query: trimmed, sources: sources, kind: kind, limit: limit)
+        }
+
+        // Hybrid semantic retrieval: blend FTS5 keyword BM25 with on-device NLEmbedding cosine similarity (RRF).
+        guard let queryVec = SemanticVectorEngine.embed(text: trimmed) else {
+            return Array(ftsResults.prefix(limit))
+        }
+
+        let semanticHits = try semanticSearchIDs(
+            handle: handle,
+            queryEmbedding: queryVec,
+            sources: sources,
+            kind: kind,
+            limit: max(limit, 30)
+        )
+        guard !semanticHits.isEmpty else {
+            return Array(ftsResults.prefix(limit))
+        }
+
+        var rrfScores: [String: Float] = [:]
+        var recordById: [String: MemoryRecord] = [:]
+        for (rank, rec) in ftsResults.enumerated() {
+            recordById[rec.id] = rec
+            // Give exact keyword/FTS5 matches strong base weight + reciprocal rank.
+            rrfScores[rec.id, default: 0] += 1.5 / Float(rank + 10)
+        }
+        for (rank, hit) in semanticHits.enumerated() {
+            let weight: Float = hit.score >= 0.65 ? 1.35 : 0.95
+            rrfScores[hit.id, default: 0] += weight / Float(rank + 12)
+        }
+
+        let missingIDs = semanticHits.map(\.id).filter { recordById[$0] == nil }
+        for id in missingIDs {
+            if let rec = try get(id: id) {
+                recordById[id] = rec
+            }
+        }
+
+        let ranked = rrfScores
+            .sorted { lhs, rhs in
+                if lhs.value != rhs.value { return lhs.value > rhs.value }
+                let lDate = recordById[lhs.key]?.capturedAt ?? .distantPast
+                let rDate = recordById[rhs.key]?.capturedAt ?? .distantPast
+                return lDate > rDate
+            }
+            .prefix(limit)
+            .compactMap { recordById[$0.key] }
+
+        return Array(ranked)
+    }
+
+    private func semanticSearchIDs(
+        handle: OpaquePointer,
+        queryEmbedding: Data,
+        sources: [MemorySource]?,
+        kind: MemoryKind?,
+        limit: Int
+    ) throws -> [(id: String, score: Float)] {
+        var clauses = ["v.text_embedding IS NOT NULL"]
+        var bindings: [String] = []
+        if let sources, !sources.isEmpty {
+            let placeholders = Array(repeating: "?", count: sources.count).joined(separator: ", ")
+            clauses.append("m.source IN (\(placeholders))")
+            bindings.append(contentsOf: sources.map(\.rawValue))
+        }
+        if let kind {
+            clauses.append("m.kind = ?")
+            bindings.append(kind.rawValue)
+        }
+        let sql = """
+        SELECT v.id, v.text_embedding
+        FROM memory_vectors v
+        JOIN memory_records m ON m.id = v.id
+        WHERE \(clauses.joined(separator: " AND "));
+        """
+        var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            return try fallbackLikeSearch(query: trimmed, sources: sources, kind: kind, limit: limit)
+            return []
         }
         defer { sqlite3_finalize(stmt) }
-
-        for (idx, value) in bindings.enumerated() {
-            bindText(stmt, Int32(idx + 1), value)
+        for (idx, val) in bindings.enumerated() {
+            bindText(stmt, Int32(idx + 1), val)
         }
-        sqlite3_bind_int(stmt, Int32(bindings.count + 1), Int32(limit))
 
-        var results: [MemoryRecord] = []
+        let threshold: Float = 0.44
+        var scored: [(id: String, score: Float)] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
-            if let record = decodeRow(stmt) {
-                results.append(record)
+            guard let id = columnText(stmt, 0),
+                  let blob = columnBlob(stmt, 1) else {
+                continue
+            }
+            let sim = SemanticVectorEngine.cosineSimilarity(queryEmbedding, blob)
+            if sim >= threshold {
+                scored.append((id, sim))
+            }
+        }
+        scored.sort { $0.score > $1.score }
+        return Array(scored.prefix(limit))
+    }
+
+    public func findSimilar(toRecordId recordId: String, limit: Int = 8) throws -> [SimilarMemoryMatch] {
+        let handle = try ensureOpen()
+        guard let targetRecord = try get(id: recordId) else { return [] }
+
+        var targetFPData: Data?
+        var targetVecData: Data?
+        var targetStmt: OpaquePointer?
+        if sqlite3_prepare_v2(handle, "SELECT text_embedding, feature_print FROM memory_vectors WHERE id = ? LIMIT 1;", -1, &targetStmt, nil) == SQLITE_OK,
+           let targetStmt {
+            defer { sqlite3_finalize(targetStmt) }
+            bindText(targetStmt, 1, recordId)
+            if sqlite3_step(targetStmt) == SQLITE_ROW {
+                targetVecData = columnBlob(targetStmt, 0)
+                targetFPData = columnBlob(targetStmt, 1)
+            }
+        }
+        if targetVecData == nil {
+            targetVecData = SemanticVectorEngine.embed(text: SemanticVectorEngine.embeddingText(for: targetRecord))
+        }
+        let targetFP = targetFPData.flatMap { SemanticVectorEngine.unarchiveFeaturePrint($0) }
+
+        var candidates: [(id: String, score: Float, kind: String)] = []
+        var stmt: OpaquePointer?
+        let sql = "SELECT id, text_embedding, feature_print FROM memory_vectors WHERE id != ?;"
+        if sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt {
+            defer { sqlite3_finalize(stmt) }
+            bindText(stmt, 1, recordId)
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                guard let id = columnText(stmt, 0) else { continue }
+                var bestScore: Float = 0
+                var matchKind = "semantic"
+                if let targetFP,
+                   let fpData = columnBlob(stmt, 2),
+                   let candFP = SemanticVectorEngine.unarchiveFeaturePrint(fpData),
+                   let visScore = SemanticVectorEngine.visualSimilarityScore(from: targetFP, to: candFP),
+                   visScore >= 0.42 {
+                    bestScore = visScore
+                    matchKind = "visual"
+                }
+                if let targetVecData,
+                   let vecData = columnBlob(stmt, 1) {
+                    let semScore = SemanticVectorEngine.cosineSimilarity(targetVecData, vecData)
+                    if matchKind == "visual" {
+                        bestScore = max(bestScore, (bestScore * 0.65) + (max(0, semScore) * 0.35))
+                    } else if semScore >= 0.50 {
+                        bestScore = semScore
+                        matchKind = "semantic"
+                    }
+                }
+                if bestScore >= 0.42 {
+                    candidates.append((id, bestScore, matchKind))
+                }
+            }
+        }
+
+        candidates.sort { $0.score > $1.score }
+        var results: [SimilarMemoryMatch] = []
+        for cand in candidates.prefix(limit) {
+            if let rec = try get(id: cand.id) {
+                results.append(SimilarMemoryMatch(record: rec, score: cand.score, matchKind: cand.kind))
             }
         }
         return results
+    }
+
+    @discardableResult
+    public func backfillMissingEmbeddings(limit: Int = 600) throws -> Int {
+        guard SemanticVectorEngine.isAvailable else { return 0 }
+        let handle = try ensureOpen()
+        let sql = """
+        SELECT m.*
+        FROM memory_records m
+        LEFT JOIN memory_vectors v ON v.id = m.id
+        WHERE v.id IS NULL OR v.text_embedding IS NULL
+        ORDER BY m.captured_at DESC
+        LIMIT ?;
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            return 0
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int(stmt, 1, Int32(limit))
+        var pending: [MemoryRecord] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let rec = decodeRow(stmt) {
+                pending.append(rec)
+            }
+        }
+        guard !pending.isEmpty else { return 0 }
+
+        var count = 0
+        try execute("BEGIN IMMEDIATE;")
+        do {
+            for rec in pending {
+                if let emb = SemanticVectorEngine.embed(text: SemanticVectorEngine.embeddingText(for: rec)) {
+                    try upsertVectorRow(
+                        handle: handle,
+                        vector: MemoryVectorEntry(id: rec.id, textEmbedding: emb),
+                        aiEnriched: false
+                    )
+                    count += 1
+                }
+            }
+            try execute("COMMIT;")
+        } catch {
+            _ = try? execute("ROLLBACK;")
+            throw error
+        }
+        return count
+    }
+
+    public func recordsNeedingAIEnrichment(limit: Int = 25) throws -> [MemoryRecord] {
+        let handle = try ensureOpen()
+        let sql = """
+        SELECT m.*
+        FROM memory_records m
+        LEFT JOIN memory_vectors v ON v.id = m.id
+        WHERE (v.ai_enriched IS NULL OR v.ai_enriched = 0)
+          AND length(trim(m.raw_text)) >= 20
+        ORDER BY
+          CASE WHEN m.kind IN ('receipt', 'place', 'ticket', 'recipe', 'product') THEN 0 ELSE 1 END,
+          m.captured_at DESC
+        LIMIT ?;
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            return []
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int(stmt, 1, Int32(limit))
+        var rows: [MemoryRecord] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let rec = decodeRow(stmt) { rows.append(rec) }
+        }
+        return rows
+    }
+
+    public func vectorMetadata(forId id: String) throws -> (visualLabels: [String], qrPayloads: [String]) {
+        let handle = try ensureOpen()
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "SELECT visual_labels, qr_payloads FROM memory_vectors WHERE id = ? LIMIT 1;", -1, &stmt, nil) == SQLITE_OK,
+              let stmt else {
+            return ([], [])
+        }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, id)
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return ([], []) }
+        let labelsRaw = columnText(stmt, 0) ?? ""
+        let qrRaw = columnText(stmt, 1) ?? ""
+        let labels = labelsRaw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let qrs = qrRaw.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return (labels, qrs)
+    }
+
+    public func spendingSummary(merchantFilter: String? = nil) throws -> SpendingSummaryReport {
+        let receipts = try list(kind: .receipt, limit: 1500)
+        let needle = merchantFilter?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        var total: Double = 0
+        var matched: [(title: String, merchant: String?, amountText: String?, amountValue: Double, date: Date)] = []
+        for rec in receipts {
+            if !needle.isEmpty {
+                let hay = "\(rec.title) \(rec.merchant ?? "") \(rec.summary) \(rec.rawText)".lowercased()
+                if !hay.contains(needle) { continue }
+            }
+            let val = SemanticVectorEngine.parseDollarAmount(from: rec.amountText) ?? 0
+            total += val
+            matched.append((rec.title, rec.merchant, rec.amountText, val, rec.capturedAt))
+        }
+        matched.sort { $0.date > $1.date }
+        return SpendingSummaryReport(
+            receiptCount: matched.count,
+            totalAmount: total,
+            formattedTotal: SemanticVectorEngine.formatCurrency(total),
+            topReceipts: Array(matched.prefix(12))
+        )
+    }
+
+    public func computeInsights() throws -> MemoryGraphInsights {
+        let handle = try ensureOpen()
+        let baseStats = try stats()
+        let spending = try spendingSummary()
+        let deadlines = try upcomingDeadlines(withinDays: 30)
+
+        var geoCount = 0
+        var geoStmt: OpaquePointer?
+        if sqlite3_prepare_v2(handle, "SELECT COUNT(*) FROM memory_records WHERE latitude IS NOT NULL AND longitude IS NOT NULL;", -1, &geoStmt, nil) == SQLITE_OK,
+           let geoStmt {
+            defer { sqlite3_finalize(geoStmt) }
+            if sqlite3_step(geoStmt) == SQLITE_ROW {
+                geoCount = Int(sqlite3_column_int64(geoStmt, 0))
+            }
+        }
+
+        var visualCount = 0
+        var vectorCount = 0
+        var vecStmt: OpaquePointer?
+        if sqlite3_prepare_v2(handle, """
+            SELECT
+                COALESCE(SUM(CASE WHEN feature_print IS NOT NULL OR visual_labels != '' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN text_embedding IS NOT NULL THEN 1 ELSE 0 END), 0)
+            FROM memory_vectors;
+            """, -1, &vecStmt, nil) == SQLITE_OK,
+           let vecStmt {
+            defer { sqlite3_finalize(vecStmt) }
+            if sqlite3_step(vecStmt) == SQLITE_ROW {
+                visualCount = Int(sqlite3_column_int64(vecStmt, 0))
+                vectorCount = Int(sqlite3_column_int64(vecStmt, 1))
+            }
+        }
+
+        let fmAvailable = OnDeviceIntelligence.appleIntelligenceAvailable
+        var activeModels: [String] = []
+        if fmAvailable {
+            activeModels.append("Apple Intelligence")
+        }
+        activeModels.append("Vision Neural Engine")
+        if SemanticVectorEngine.isAvailable {
+            activeModels.append("Semantic Vectors")
+        }
+        activeModels.append("Visual Similarity")
+
+        return MemoryGraphInsights(
+            totalCount: baseStats.totalCount,
+            receiptCount: spending.receiptCount,
+            totalSpendAmount: spending.totalAmount,
+            totalSpendFormatted: spending.formattedTotal,
+            placesCount: baseStats.placesCount,
+            geoPlacesCount: geoCount,
+            upcomingDeadlinesCount: deadlines.count,
+            visualIndexedCount: visualCount,
+            vectorIndexedCount: vectorCount,
+            appleIntelligenceAvailable: fmAvailable,
+            activeModels: activeModels
+        )
+    }
+
+    public func updatePlaceName(id: String, placeName: String) throws {
+        let handle = try ensureOpen()
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "UPDATE memory_records SET place_name = ? WHERE id = ? AND (place_name IS NULL OR place_name = '');", -1, &stmt, nil) == SQLITE_OK,
+              let stmt else {
+            return
+        }
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, 1, placeName)
+        bindText(stmt, 2, id)
+        if sqlite3_step(stmt) == SQLITE_DONE, sqlite3_changes(handle) > 0 {
+            if let updated = try get(id: id) {
+                try refreshFTS(handle: handle, record: updated)
+            }
+        }
     }
 
     private func fallbackLikeSearch(
@@ -627,6 +1095,26 @@ public actor MemoryGraphDatabase {
         } else {
             sqlite3_bind_null(stmt, idx)
         }
+    }
+
+    private func bindOptionalBlob(_ stmt: OpaquePointer, _ idx: Int32, _ value: Data?) {
+        if let value, !value.isEmpty {
+            _ = value.withUnsafeBytes { rawBuf in
+                sqlite3_bind_blob(stmt, idx, rawBuf.baseAddress, Int32(value.count), sqliteTransient)
+            }
+        } else {
+            sqlite3_bind_null(stmt, idx)
+        }
+    }
+
+    private func columnBlob(_ stmt: OpaquePointer, _ idx: Int32) -> Data? {
+        guard sqlite3_column_type(stmt, idx) != SQLITE_NULL,
+              let bytes = sqlite3_column_blob(stmt, idx) else {
+            return nil
+        }
+        let count = Int(sqlite3_column_bytes(stmt, idx))
+        guard count > 0 else { return nil }
+        return Data(bytes: bytes, count: count)
     }
 
     private func decodeRow(_ stmt: OpaquePointer) -> MemoryRecord? {

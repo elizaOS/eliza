@@ -18,6 +18,174 @@ public struct ExtractedMemorySignal: Sendable {
     public let entities: [MemoryEntity]
 }
 
+public struct ChatHistoryTurn: Sendable {
+    public let role: String
+    public let text: String
+
+    public init(role: String, text: String) {
+        self.role = role
+        self.text = text
+    }
+}
+
+private final class LockedRecordCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ordered: [MemoryRecord] = []
+    private var seen = Set<String>()
+
+    init(initial: [MemoryRecord] = []) {
+        add(initial)
+    }
+
+    func add(_ records: [MemoryRecord]) {
+        lock.lock()
+        for rec in records {
+            if seen.insert(rec.id).inserted {
+                ordered.append(rec)
+            }
+        }
+        lock.unlock()
+    }
+
+    func snapshot(limit: Int = 10) -> [MemoryRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        return Array(ordered.prefix(limit))
+    }
+}
+
+#if canImport(FoundationModels)
+@available(iOS 26.0, *)
+@Generable
+private struct EnrichedMemoryCard {
+    @Guide(description: "Crisp human-friendly title under 64 characters, never status-bar chrome or timestamps")
+    var title: String
+    @Guide(description: "One crisp factual sentence under 140 characters summarizing the key detail, venue, price, or action")
+    var summary: String
+    @Guide(description: "One of: place, receipt, recipe, product, article, ticket, link, note")
+    var kind: String
+    @Guide(description: "Venue, restaurant, or city/neighborhood name if present, otherwise empty string")
+    var placeName: String
+    @Guide(description: "Store, brand, or merchant name if present, otherwise empty string")
+    var merchant: String
+}
+
+@available(iOS 26.0, *)
+private struct SearchMemoryGraphTool: Tool {
+    let name = "search_memory_graph"
+    let description = "Search the user's private on-device iPhone screenshots, photos, visual tags, and Safari pages using hybrid keyword + semantic search."
+    let database: MemoryGraphDatabase
+    let collector: LockedRecordCollector
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Natural-language search query or topic (e.g. 'ramen palo alto', 'zara return', 'flight ticket', 'beach dog')")
+        var query: String
+        @Guide(description: "Optional kind filter: all, place, receipt, recipe, product, article, ticket, note")
+        var kind: String
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        let parsedKind = MemoryKind(rawValue: arguments.kind.lowercased().trimmingCharacters(in: .whitespacesAndNewlines))
+        let hits = (try? await database.search(query: arguments.query, kind: parsedKind, limit: 8)) ?? []
+        collector.add(hits)
+        if hits.isEmpty {
+            return "No matching records found for '\(arguments.query)'."
+        }
+        return OnDeviceIntelligence.formatRecordsForPrompt(hits)
+    }
+}
+
+@available(iOS 26.0, *)
+private struct ReceiptSpendingTool: Tool {
+    let name = "get_receipt_spending"
+    let description = "Calculate total spending and list saved receipts from screenshots and photos, optionally filtered by merchant or brand."
+    let database: MemoryGraphDatabase
+    let collector: LockedRecordCollector
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Optional merchant/store filter (e.g. 'Zara', 'Uber', 'Amazon'), or empty string for all receipts")
+        var merchant: String
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        let filter = arguments.merchant.trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = (try? await database.spendingSummary(merchantFilter: filter.isEmpty ? nil : filter))
+            ?? SpendingSummaryReport(receiptCount: 0, totalAmount: 0, formattedTotal: "$0", topReceipts: [])
+        if let rawReceipts = try? await database.list(kind: .receipt, limit: 8) {
+            let filtered = filter.isEmpty ? rawReceipts : rawReceipts.filter {
+                "\($0.title) \($0.merchant ?? "") \($0.summary)".localizedCaseInsensitiveContains(filter)
+            }
+            collector.add(filtered)
+        }
+        if summary.receiptCount == 0 {
+            return filter.isEmpty ? "No receipts indexed yet." : "No receipts found matching '\(filter)'."
+        }
+        let lines = summary.topReceipts.prefix(8).map { item in
+            let dateStr = DateFormatter.localizedString(from: item.date, dateStyle: .medium, timeStyle: .none)
+            let amt = item.amountText ?? (item.amountValue > 0 ? SemanticVectorEngine.formatCurrency(item.amountValue) : "amount unlisted")
+            return "- \(item.title) | \(amt) | \(dateStr)"
+        }.joined(separator: "\n")
+        return "Matched \(summary.receiptCount) receipt(s), total tracked spend: \(summary.formattedTotal)\n\(lines)"
+    }
+}
+
+@available(iOS 26.0, *)
+private struct UpcomingDeadlinesTool: Tool {
+    let name = "get_upcoming_deadlines"
+    let description = "List upcoming return windows, flights, boarding passes, reservations, and expiring deadlines."
+    let database: MemoryGraphDatabase
+    let collector: LockedRecordCollector
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Number of days ahead to check, e.g. 30 or 60")
+        var withinDays: Int
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        let days = max(1, min(arguments.withinDays, 180))
+        let rows = (try? await database.upcomingDeadlines(withinDays: days)) ?? []
+        collector.add(rows)
+        if rows.isEmpty {
+            return "No upcoming deadlines or return windows in the next \(days) days."
+        }
+        return OnDeviceIntelligence.formatRecordsForPrompt(Array(rows.prefix(8)))
+    }
+}
+
+@available(iOS 26.0, *)
+private struct SavedPlacesTool: Tool {
+    let name = "get_saved_places"
+    let description = "List saved restaurants, cafes, hotels, travel spots, and geo-tagged locations from the user's screenshots and photos."
+    let database: MemoryGraphDatabase
+    let collector: LockedRecordCollector
+
+    @Generable
+    struct Arguments {
+        @Guide(description: "Optional city, cuisine, or spot keyword filter, or empty string for recent saved spots")
+        var query: String
+    }
+
+    func call(arguments: Arguments) async throws -> String {
+        let q = arguments.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rows: [MemoryRecord]
+        if q.isEmpty {
+            rows = (try? await database.list(kind: .place, limit: 10)) ?? []
+        } else {
+            let searched = (try? await database.search(query: q, kind: .place, limit: 10)) ?? []
+            rows = searched.isEmpty ? ((try? await database.search(query: q, limit: 8)) ?? []) : searched
+        }
+        collector.add(rows)
+        if rows.isEmpty {
+            return q.isEmpty ? "No saved places indexed yet." : "No saved places found matching '\(q)'."
+        }
+        return OnDeviceIntelligence.formatRecordsForPrompt(rows)
+    }
+}
+#endif
+
 public enum OnDeviceIntelligence {
     public static var appleIntelligenceAvailable: Bool {
         #if canImport(FoundationModels)
@@ -155,8 +323,8 @@ public enum OnDeviceIntelligence {
         )
     }
 
-    public static func askMemory(question: String, records: [MemoryRecord]) async -> MemoryAnswer {
-        let context = records.prefix(8).map { rec in
+    internal static func formatRecordsForPrompt(_ records: [MemoryRecord]) -> String {
+        records.prefix(8).map { rec in
             var parts = ["[\(rec.source.label) • \(rec.kind.label)] \(rec.title)"]
             if let place = rec.placeName { parts.append("Place: \(place)") }
             if let merchant = rec.merchant { parts.append("Merchant: \(merchant)") }
@@ -168,32 +336,107 @@ public enum OnDeviceIntelligence {
             parts.append("Detail: \(rec.summary)")
             return parts.joined(separator: " | ")
         }.joined(separator: "\n")
+    }
 
+    public static func askMemory(
+        question: String,
+        records: [MemoryRecord],
+        database: MemoryGraphDatabase = .shared
+    ) async -> MemoryAnswer {
+        let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        let collector = LockedRecordCollector(initial: records)
+
+        var workingRecords = records
+        if workingRecords.isEmpty, !trimmed.isEmpty {
+            if let expanded = try? await database.search(query: trimmed, limit: 8), !expanded.isEmpty {
+                workingRecords = expanded
+                collector.add(expanded)
+            }
+        }
+
+        let asksSpending = lower.contains("spend") || lower.contains("spent") || lower.contains("receipt") || lower.contains("total") || lower.contains("cost") || lower.contains("order")
+        let asksDeadlines = lower.contains("return") || lower.contains("deadline") || lower.contains("expir") || lower.contains("flight") || lower.contains("due") || lower.contains("ticket")
+        let asksPlaces = lower.contains("spot") || lower.contains("place") || lower.contains("restaurant") || lower.contains("ramen") || lower.contains("food") || lower.contains("coffee") || lower.contains("cafe") || lower.contains("dinner") || lower.contains("bar")
+
+        var extraContextLines: [String] = []
+        if asksSpending, let spend = try? await database.spendingSummary() {
+            extraContextLines.append("Receipt spending overview: \(spend.receiptCount) receipts totaling \(spend.formattedTotal).")
+            if workingRecords.isEmpty, let receipts = try? await database.list(kind: .receipt, limit: 6) {
+                workingRecords = receipts
+                collector.add(receipts)
+            }
+        }
+        if asksDeadlines, let deadlines = try? await database.upcomingDeadlines(withinDays: 45), !deadlines.isEmpty {
+            extraContextLines.append("Upcoming deadlines (\(deadlines.count)):\n\(formatRecordsForPrompt(Array(deadlines.prefix(5))))")
+            collector.add(Array(deadlines.prefix(5)))
+            if workingRecords.isEmpty { workingRecords = Array(deadlines.prefix(6)) }
+        }
+        if asksPlaces && workingRecords.isEmpty, let spots = try? await database.list(kind: .place, limit: 6), !spots.isEmpty {
+            workingRecords = spots
+            collector.add(spots)
+        }
+
+        let context = formatRecordsForPrompt(workingRecords)
+        let extraBlock = extraContextLines.isEmpty ? "" : "\n\nAdditional Graph Facts:\n\(extraContextLines.joined(separator: "\n"))"
         let prompt = """
-        Question: \(question)
+        Question: \(trimmed)
 
-        Matching items from the user's private iPhone Memory Graph (Safari + Screenshots):
-        \(context.isEmpty ? "No matching records." : context)
+        Initial matching items from the user's private iPhone Memory Graph (Photos, Screenshots, Safari):
+        \(context.isEmpty ? "No direct initial matches — use your tools to search the Memory Graph." : context)\(extraBlock)
         """
 
         let instructions = """
-        Answer the user's question directly using only their private Memory Graph records above.
-        Cite exact titles, prices, places, and deadlines. Be concise and practical.
+        You are the user's private on-device iPhone Photo & Memory Graph assistant.
+        Use your Memory Graph tools whenever helpful to check receipts/spending, deadlines, saved places, or search by meaning.
+        Cite exact titles, prices, places, and dates from tool results or context. Never invent facts not in the user's data. Be crisp and helpful.
         """
 
-        if !records.isEmpty, let response = await generateWithConfiguredEngine(instructions: instructions, prompt: prompt) {
-            return MemoryAnswer(answer: response.text, engineUsed: response.engine, citedRecords: records)
+        let settings = AppGroupContainer.loadAISettings()
+        if settings.mode == .onDevice {
+            #if canImport(FoundationModels)
+            if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
+                let tools: [any Tool] = [
+                    SearchMemoryGraphTool(database: database, collector: collector),
+                    ReceiptSpendingTool(database: database, collector: collector),
+                    UpcomingDeadlinesTool(database: database, collector: collector),
+                    SavedPlacesTool(database: database, collector: collector),
+                ]
+                let session = LanguageModelSession(tools: tools, instructions: instructions)
+                if let response = try? await session.respond(to: Prompt(prompt)) {
+                    let answerText = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !answerText.isEmpty {
+                        return MemoryAnswer(
+                            answer: answerText,
+                            engineUsed: "Apple Intelligence · Graph Tools",
+                            citedRecords: collector.snapshot(limit: 8)
+                        )
+                    }
+                }
+            }
+            #endif
+        } else if !workingRecords.isEmpty,
+                  let response = await generateWithConfiguredEngine(instructions: instructions, prompt: prompt) {
+            return MemoryAnswer(answer: response.text, engineUsed: response.engine, citedRecords: collector.snapshot(limit: 8))
         }
 
-        if records.isEmpty {
+        let finalCited = collector.snapshot(limit: 8)
+        if finalCited.isEmpty {
+            if asksSpending, let spend = try? await database.spendingSummary(), spend.receiptCount > 0 {
+                return MemoryAnswer(
+                    answer: "Tracked \(spend.receiptCount) receipts totaling \(spend.formattedTotal) across your library.",
+                    engineUsed: "On-Device Hybrid Graph ($0)",
+                    citedRecords: []
+                )
+            }
             return MemoryAnswer(
-                answer: "I didn't find any saved Safari pages or screenshots matching \"\(question)\" yet. Try scanning screenshots or capturing a page in Safari first.",
+                answer: "No saved photos, screenshots, or Safari pages matched \"\(trimmed)\" yet. Try scanning more photos or asking about your receipts, spots, or deadlines.",
                 engineUsed: activeEngineLabel,
                 citedRecords: []
             )
         }
 
-        let bullets = records.prefix(5).map { rec in
+        let bullets = finalCited.prefix(5).map { rec in
             var meta: [String] = [rec.source.label]
             if let amount = rec.amountText { meta.append(amount) }
             if let place = rec.placeName { meta.append(place) }
@@ -203,11 +446,152 @@ public enum OnDeviceIntelligence {
             return "• \(rec.title) (\(meta.joined(separator: " · "))): \(rec.summary)"
         }.joined(separator: "\n")
 
+        let header = asksSpending && !extraContextLines.isEmpty
+            ? "\(extraContextLines[0])\n\(bullets)"
+            : "Found \(finalCited.count) match\(finalCited.count == 1 ? "" : "es") on-device:\n\(bullets)"
+
         return MemoryAnswer(
-            answer: "Found \(records.count) match\(records.count == 1 ? "" : "es") on-device:\n\(bullets)",
-            engineUsed: "On-Device FTS5 Retrieval ($0)",
-            citedRecords: records
+            answer: header,
+            engineUsed: "On-Device Hybrid Semantic + FTS5 ($0)",
+            citedRecords: finalCited
         )
+    }
+
+    public static func streamAssistantReply(
+        userMessage: String,
+        history: [ChatHistoryTurn] = [],
+        activeTabSummary: String? = nil,
+        database: MemoryGraphDatabase = .shared,
+        onDelta: @escaping @Sendable (_ delta: String, _ fullText: String) async -> Void
+    ) async -> (fullText: String, engineUsed: String, citedRecords: [MemoryRecord]) {
+        let trimmed = userMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        let collector = LockedRecordCollector()
+
+        let historyBlock = history.suffix(6).map { turn in
+            let speaker = turn.role == "user" ? "User" : "Alpha"
+            return "\(speaker): \(String(turn.text.prefix(400)))"
+        }.joined(separator: "\n")
+
+        let tabBlock = activeTabSummary.map { "\nCurrent Safari tab context:\n\($0)\n" } ?? ""
+        let instructions = """
+        You are Alpha, the user's sharp, private on-device iPhone AI assistant running locally on Apple Silicon.
+        Be natural, concise, and genuinely helpful — whether the user is chatting normally, asking for writing/advice/ideas, or asking about their saved screenshots, photos, receipts, places, deadlines, or Safari tabs.
+        You have tools to query the user's private on-device Memory Graph (screenshots, photos, receipts, places, deadlines). Call a tool whenever the user asks about something they saved, bought, visited, screenshotted, or browsed. Do NOT mention tools unless you actually found data.
+        Keep voice-friendly clarity: short paragraphs, direct answers, no filler.
+        """
+        let prompt = """
+        \(historyBlock.isEmpty ? "" : "Recent conversation:\n\(historyBlock)\n\n")\(tabBlock)User: \(trimmed)
+        """
+
+        let settings = AppGroupContainer.loadAISettings()
+        if settings.mode == .onDevice {
+            #if canImport(FoundationModels)
+            if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
+                let tools: [any Tool] = [
+                    SearchMemoryGraphTool(database: database, collector: collector),
+                    ReceiptSpendingTool(database: database, collector: collector),
+                    UpcomingDeadlinesTool(database: database, collector: collector),
+                    SavedPlacesTool(database: database, collector: collector),
+                ]
+                let session = LanguageModelSession(tools: tools, instructions: instructions)
+                do {
+                    var emitted = ""
+                    let stream = session.streamResponse(to: Prompt(prompt))
+                    for try await snapshot in stream {
+                        let cumulative = snapshot.content
+                        if cumulative.count > emitted.count, cumulative.hasPrefix(emitted) {
+                            let delta = String(cumulative.dropFirst(emitted.count))
+                            emitted = cumulative
+                            if !delta.isEmpty {
+                                await onDelta(delta, emitted)
+                            }
+                        } else if cumulative != emitted && !cumulative.isEmpty {
+                            emitted = cumulative
+                            await onDelta(cumulative, emitted)
+                        }
+                    }
+                    let finalClean = emitted.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !finalClean.isEmpty {
+                        return (finalClean, "Apple Intelligence (On-Device)", collector.snapshot(limit: 6))
+                    }
+                } catch {
+                    ElizaDiagnosticsLog.record("FoundationModels stream error: \(error.localizedDescription)")
+                }
+            }
+            #endif
+        } else if let cloudReply = await generateWithConfiguredEngine(instructions: instructions, prompt: prompt) {
+            await onDelta(cloudReply.text, cloudReply.text)
+            return (cloudReply.text, cloudReply.engine, collector.snapshot(limit: 6))
+        }
+
+        // Clean fallback when Apple Intelligence is unavailable (e.g. Simulator or disabled in Settings)
+        let matches = (try? await database.search(query: trimmed, limit: 6)) ?? []
+        let ans = await askMemory(question: trimmed, records: matches, database: database)
+        await onDelta(ans.answer, ans.answer)
+        return (ans.answer, ans.engineUsed, ans.citedRecords)
+    }
+
+    @discardableResult
+    public static func enrichPendingRecords(
+        database: MemoryGraphDatabase = .shared,
+        limit: Int = 15
+    ) async -> Int {
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
+            let candidates = (try? await database.recordsNeedingAIEnrichment(limit: limit)) ?? []
+            guard !candidates.isEmpty else { return 0 }
+            var enrichedCount = 0
+            let instructions = """
+            Clean up raw iPhone OCR text into a crisp personal memory card.
+            Remove iOS status bars, UI chrome, and noise. Preserve real restaurant/place names, store names, prices, and return dates.
+            """
+            for rec in candidates {
+                if Task.isCancelled { break }
+                let session = LanguageModelSession(instructions: instructions)
+                let prompt = """
+                Current title: \(rec.title)
+                Current kind: \(rec.kind.rawValue)
+                OCR text:
+                \(String(rec.rawText.prefix(1500)))
+                """
+                guard let result = try? await session.respond(to: Prompt(prompt), generating: EnrichedMemoryCard.self) else {
+                    continue
+                }
+                let card = result.content
+                let cleanTitle = card.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanSummary = card.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+                let nextKind = MemoryKind(rawValue: card.kind.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)) ?? rec.kind
+                let nextPlace = card.placeName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let nextMerchant = card.merchant.trimmingCharacters(in: .whitespacesAndNewlines)
+                let updated = MemoryRecord(
+                    id: rec.id,
+                    source: rec.source,
+                    kind: nextKind,
+                    title: (!cleanTitle.isEmpty && !looksLikeChromeTitle(cleanTitle)) ? String(cleanTitle.prefix(80)) : rec.title,
+                    summary: !cleanSummary.isEmpty ? String(cleanSummary.prefix(180)) : rec.summary,
+                    rawText: rec.rawText,
+                    url: rec.url,
+                    domain: rec.domain,
+                    localAssetId: rec.localAssetId,
+                    latitude: rec.latitude,
+                    longitude: rec.longitude,
+                    placeName: !nextPlace.isEmpty ? nextPlace : rec.placeName,
+                    merchant: !nextMerchant.isEmpty ? nextMerchant : rec.merchant,
+                    amountText: rec.amountText,
+                    deadlineAt: rec.deadlineAt,
+                    tags: rec.tags,
+                    entities: rec.entities,
+                    capturedAt: rec.capturedAt,
+                    createdAt: rec.createdAt,
+                    pinned: rec.pinned
+                )
+                try? await database.upsert(updated, aiEnriched: true)
+                enrichedCount += 1
+            }
+            return enrichedCount
+        }
+        #endif
+        return 0
     }
 
     private static func generateWithConfiguredEngine(

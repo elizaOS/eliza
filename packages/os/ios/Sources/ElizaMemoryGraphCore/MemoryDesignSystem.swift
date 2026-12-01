@@ -358,6 +358,10 @@ public struct MemoryDetailSheet: View {
     @State private var showingLightbox = false
     @State private var isPinned: Bool
     @State private var copiedFeedback = false
+    @State private var similarMatches: [SimilarMemoryMatch] = []
+    @State private var activeSimilarRecord: MemoryRecord?
+    @State private var visualLabels: [String] = []
+    @State private var qrPayloads: [String] = []
 
     public init(
         record: MemoryRecord,
@@ -436,6 +440,84 @@ public struct MemoryDetailSheet: View {
                         .foregroundStyle(.secondary)
 
                     quickActionsRow
+
+                    if !visualLabels.isEmpty || !qrPayloads.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(qrPayloads, id: \.self) { payload in
+                                    Button {
+                                        if let url = URL(string: payload), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) {
+                                            openURL(url)
+                                        } else {
+                                            UIPasteboard.general.string = payload
+                                            copiedFeedback = true
+                                        }
+                                    } label: {
+                                        Label(String(payload.prefix(28)), systemImage: "qrcode")
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 5)
+                                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                            .foregroundStyle(Color.accentColor)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                ForEach(visualLabels, id: \.self) { tag in
+                                    Label(tag.capitalized, systemImage: "eye")
+                                        .font(.caption2.weight(.medium))
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .background(ElizaTheme.surface, in: Capsule())
+                                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+
+                    if !similarMatches.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Visually & Semantically Similar")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .textCase(.uppercase)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 10) {
+                                    ForEach(similarMatches) { match in
+                                        Button {
+                                            activeSimilarRecord = match.record
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 5) {
+                                                if let simAssetId = match.record.localAssetId, !simAssetId.isEmpty {
+                                                    AssetThumbnailView(assetId: simAssetId, maxDimension: 220, contentMode: .fill)
+                                                        .frame(width: 96, height: 112)
+                                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                                } else {
+                                                    ZStack {
+                                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                            .fill(ElizaTheme.surface)
+                                                            .frame(width: 96, height: 112)
+                                                        Image(systemName: match.record.kind.systemImage)
+                                                            .font(.title3)
+                                                            .foregroundStyle(ElizaTheme.color(for: match.record.kind))
+                                                    }
+                                                }
+                                                Text(match.record.title)
+                                                    .font(.caption2.weight(.semibold))
+                                                    .foregroundStyle(.primary)
+                                                    .lineLimit(1)
+                                                    .frame(width: 96, alignment: .leading)
+                                                Text(match.matchKind == "visual" ? "Visual match" : "Related")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     if record.placeName != nil || record.amountText != nil || record.deadlineAt != nil || record.url != nil || record.merchant != nil {
                         VStack(alignment: .leading, spacing: 10) {
@@ -535,6 +617,22 @@ public struct MemoryDetailSheet: View {
             .fullScreenCover(isPresented: $showingLightbox) {
                 if let fullImage {
                     FullScreenScreenshotLightbox(image: fullImage, title: record.title)
+                }
+            }
+            .sheet(item: $activeSimilarRecord) { nextRec in
+                MemoryDetailSheet(record: nextRec, onDelete: nil, onTogglePin: onTogglePin)
+            }
+            .task(id: record.id) {
+                if let meta = try? await MemoryGraphDatabase.shared.vectorMetadata(forId: record.id) {
+                    if !Task.isCancelled {
+                        visualLabels = meta.visualLabels
+                        qrPayloads = meta.qrPayloads
+                    }
+                }
+                if let found = try? await MemoryGraphDatabase.shared.findSimilar(toRecordId: record.id, limit: 6) {
+                    if !Task.isCancelled {
+                        similarMatches = found
+                    }
                 }
             }
             .task(id: record.localAssetId) {
@@ -693,13 +791,14 @@ public struct AskMemorySheet: View {
     @State private var question = ""
     @State private var answer: MemoryAnswer?
     @State private var isThinking = false
+    @State private var selectedSource: MemoryRecord?
     @Environment(\.dismiss) private var dismiss
 
     private let suggestions = [
-        "What ramen or dinner spots did I save?",
-        "Any return windows closing soon?",
-        "Summarize what I browsed today",
-        "Show me receipts or flights I saved"
+        "How much have I spent across saved receipts?",
+        "What food or coffee spots did I save?",
+        "Any return windows or flights coming up?",
+        "Summarize my recent screenshots & Safari tabs"
     ]
 
     public init(sources: [MemorySource]? = nil) {
@@ -760,7 +859,7 @@ public struct AskMemorySheet: View {
                         if isThinking {
                             HStack(spacing: 10) {
                                 ProgressView()
-                                Text("Searching local FTS5 graph & reasoning…")
+                                Text("Searching hybrid semantic graph & reasoning…")
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }
@@ -791,8 +890,13 @@ public struct AskMemorySheet: View {
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.secondary)
                                     .textCase(.uppercase)
-                                ForEach(answer.citedRecords.prefix(5)) { rec in
-                                    MemoryRecordCard(record: rec)
+                                ForEach(answer.citedRecords.prefix(6)) { rec in
+                                    Button {
+                                        selectedSource = rec
+                                    } label: {
+                                        MemoryRecordCard(record: rec)
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
@@ -808,6 +912,9 @@ public struct AskMemorySheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                 }
+            }
+            .sheet(item: $selectedSource) { rec in
+                MemoryDetailSheet(record: rec)
             }
         }
     }
@@ -828,6 +935,76 @@ public struct AskMemorySheet: View {
             await MainActor.run {
                 self.answer = result
                 self.isThinking = false
+            }
+        }
+    }
+}
+
+public struct MemoryInsightsStripView: View {
+    public let insights: MemoryGraphInsights
+    public let isEnriching: Bool
+    public let onEnrich: (() -> Void)?
+
+    public init(
+        insights: MemoryGraphInsights,
+        isEnriching: Bool = false,
+        onEnrich: (() -> Void)? = nil
+    ) {
+        self.insights = insights
+        self.isEnriching = isEnriching
+        self.onEnrich = onEnrich
+    }
+
+    public var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Label(
+                    insights.appleIntelligenceAvailable ? "Apple Intelligence" : "Vision + Semantic AI",
+                    systemImage: "cpu.fill"
+                )
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                .foregroundStyle(Color.accentColor)
+
+                if insights.receiptCount > 0 {
+                    Label(
+                        "\(insights.receiptCount) receipts · \(insights.totalSpendFormatted)",
+                        systemImage: "receipt"
+                    )
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(ElizaTheme.surface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                    .foregroundStyle(.primary)
+                }
+
+                if insights.vectorIndexedCount > 0 {
+                    Label("\(insights.vectorIndexedCount) semantic", systemImage: "sparkles")
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(ElizaTheme.surface, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                        .foregroundStyle(.secondary)
+                }
+
+                if insights.appleIntelligenceAvailable, let onEnrich, insights.totalCount > 0 {
+                    Button {
+                        onEnrich()
+                    } label: {
+                        Label(isEnriching ? "Enriching…" : "AI Clean Cards", systemImage: "wand.and.stars")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(ElizaTheme.secondaryAccent.opacity(0.16), in: Capsule())
+                            .foregroundStyle(ElizaTheme.secondaryAccent)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isEnriching)
+                }
             }
         }
     }
