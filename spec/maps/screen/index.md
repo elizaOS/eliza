@@ -879,8 +879,9 @@ From my location, the route is asked when the fix arrives; from coordinates
 or another place, from the coordinates the screen keeps for it. No control
 of Maps prompts the owner for coordinates: a starting point is the phone, a
 saved place or a place found by its name, and only coordinates typed into
-Search drop a pin. Coordinates come only with the agent's proposal, and
-never on Google's map.
+Search drop a pin. In the UI, coordinates come only with the agent's proposal; the machine
+refuses direct `planFrom` coordinates on Google's map while allowing
+`proposeRoute` with coordinates.
 
 ```quint
 pure def canPlanFrom(m: Maps, origin: N::Origin, lat: int, lng: int): bool =
@@ -1207,7 +1208,7 @@ pure def alwaysFindingWaitsForGuidance(m: Maps): bool =
 
 ### Only the owner, the road or Android ends guidance; a reconnect never does
 
-End, Back, Stop on the notification, the service lost while away,
+End, Back, Stop on the notification, the agent stopping guidance, the service lost while away,
 leaving without it, the location lost or refused, or another account.
 Raising or lowering the assistant over Maps is none of these: the shell owns
 it, and Maps keeps guiding beneath it.
@@ -1269,8 +1270,8 @@ pure val eval_witness_sometimesRerouting = (
 
 Maps is left when another view is shown, when the page is hidden, and when
 the phone locks over it: what the agent may read follows the same. Leaving
-withdraws the search, details, starting places and route still on their
-way and keeps what had arrived; the typing pause ends, the location
+withdraws the search, starting places and route still on their way while
+keeping what had arrived, and clears place details; the typing pause ends, the location
 disclosure closes unread, and the map's surface is released. Coming back asks again for the search leaving
 withdrew, and for a locate Android allowed while Maps was away.
 
