@@ -770,22 +770,37 @@ effect function sentOnScreen(event: Ev): boolean!!(Screen.Machine) {
   return try ((try Screen.Machine).send(event) |> Effect.as(%, true) |> Effect.orElseSucceed(%, () => false))
 }
 
+effect function mapsVisible(host: MapsScreenHost.Shape): boolean!! {
+  return (try host.mapsShown()) && (try host.pageShown())
+}
+
+function mapsDismissed(host: MapsScreenHost.Shape) {
+  return Stream.runHead(Stream.filter(Stream.merge(host.mapsShownChanges, host.pageVisible), (shown) => !shown))
+}
+
+function waitForCoverage(changes: Stream.Stream<State>, left: ReturnType<typeof mapsDismissed>) {
+  const ready = Stream.runHead(Stream.filter(changes, ({ trip, link }) => !trip.away && link.known &&
+    (link.account === 0 || link.provider !== 0 || link.coverage.status === "Loaded" || link.coverage.status === "Failed")))
+  return Effect.raceFirst(ready, Effect.as(left, Option.none()))
+}
+
+function whileCovered({ link: { account, provider, coverage } }: State) {
+  return ({ trip, link }: State) => !trip.away && link.account === account && link.provider === provider
+    && link.coverage.ticket === coverage.ticket
+}
+
 // spec/maps/screen/index.md, "An event's place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event"
 export effect function enteredFromEvent(meeting: number, address: string): boolean!!(MapsScreenHost | Screen.Machine | Atlas) {
   const screen = try Screen.Machine
   const store = try Atlas
   const host = try MapsScreenHost
   try host.showMaps()
-  const shown = effect { return (try host.mapsShown()) && (try host.pageShown()) }
+  const shown = mapsVisible(host)
   if (!(try shown)) return false
-  const left = Stream.runHead(Stream.filter(Stream.merge(host.mapsShownChanges, host.pageVisible), (shown) => !shown))
-  const wait = Stream.runHead(Stream.filter(screen.changes, ({ trip, link }) => !trip.away && link.known &&
-    (link.account === 0 || link.provider !== 0 || link.coverage.status === "Loaded" || link.coverage.status === "Failed")))
-  const ready = try Effect.raceFirst(wait, Effect.as(left, Option.none()))
+  const left = mapsDismissed(host)
+  const ready = try waitForCoverage(screen.changes, left)
   if (Option.isNone(ready) || ready.value.link.provider === 0) return false
-  const { account, provider, coverage } = ready.value.link
-  const owns = ({ trip, link }: State) => !trip.away && link.account === account && link.provider === provider
-    && link.coverage.ticket === coverage.ticket
+  const owns = whileCovered(ready.value)
   const retired = Stream.runHead(Stream.filter(screen.changes, (state) => !owns(state)))
   const stopped = Effect.raceFirst(Effect.as(left, Option.none()), Effect.as(retired, Option.none()))
   const lookedUp = effect {
@@ -808,9 +823,21 @@ export effect function handedOver(query: string, meeting: number): boolean!!(Map
 
 // spec/maps/screen/index.md, "A map card in the conversation opens its place on the phone's map once Maps is on screen, never over navigation"
 export effect function openedFromChat(card: PlaceRef): boolean!!(MapsScreenHost | Screen.Machine | Atlas) {
+  const screen = try Screen.Machine
   const store = try Atlas
-  try (try MapsScreenHost).showMaps()
-  try untilOnScreen()
+  const host = try MapsScreenHost
+  try host.showMaps()
+  const needsCoverage = card.provider !== "coordinates"
+  const opening = effect {
+    try untilOnScreen()
+    if (!needsCoverage) return Option.some(try screen.get())
+    return try waitForCoverage(screen.changes, mapsDismissed(host))
+  }
+  const ready = try Effect.timeoutOrElse(opening, { duration: "15 seconds", orElse: () => Effect.succeed(Option.none()) })
+  if (Option.isNone(ready) || (needsCoverage && ready.value.link.provider === 0) || !(try mapsVisible(host))) return false
   const spot = spotOfRef(card) catch () => undefined
-  return spot === undefined ? false : try sentOnScreen({ type: "openFromChat", place: store.numberOf(spot) })
+  if (spot === undefined) return false
+  const belongs = needsCoverage ? whileCovered(ready.value) : undefined
+  const event = { type: "openFromChat", place: store.numberOf(spot) } satisfies Ev
+  return try (screen.send(event, belongs) |> Effect.as(%, true) |> Effect.orElseSucceed(%, () => false))
 }
