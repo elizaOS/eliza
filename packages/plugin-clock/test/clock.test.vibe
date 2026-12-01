@@ -241,6 +241,8 @@ journey(`Pin cities to World Clock by asking the agent and from the device, reor
 })
 
 journey(`Keep the alarms, timers and cities an earlier store held, once, and keep what changes after (${stories.manage}; ${stories.timers}; ${stories.world})`, async (dir) => {
+  const unreadable = keep(dir, "earlier-clock.json", "{")
+  assert.isTrue(await startAgent(dir, unreadable).then(() => false, () => true))
   const earlier = keep(dir, "earlier-clock.json", JSON.stringify({
     version: 7, updatedAtMs: morning,
     alarms: [
@@ -262,6 +264,7 @@ journey(`Keep the alarms, timers and cities an earlier store held, once, and kee
   assert.deepStrictEqual(first.alarms.items.map((alarm) => [alarm.id, alarm.label, alarm.sound, alarm.daysMask, alarm.enabled, alarm.snoozeMinutes]), [[1, "Gym", "Chime", 62, true, 9], [2, "", "Radar", 0, false, 10]])
   assert.deepStrictEqual(first.timers.items.map((timer) => [timer.label, timer.status, timer.remainingMs]), [["Bread", "Paused", 12 * minute]])
   assert.deepStrictEqual(first.world.cities.map((id) => cityById(id)?.city), ["Tokyo"])
+  keep(dir, "earlier-clock.json", "{")
   const second = await adopted()
   assert.deepStrictEqual(second.alarms.items, first.alarms.items)
   assert.deepStrictEqual(second.world.cities, first.world.cities)

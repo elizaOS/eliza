@@ -6,9 +6,12 @@ The owner's Clock: [Alarms](./alarms.md), [Timers](./timers.md),
 
 The agent keeps the alarms, timers and world cities, one copy of each, under
 its state directory, and the owner changes them from the device's Clock
-screen or by asking the agent. Each is written whole or not at all; one the
-agent cannot read is set aside beside it, and Clock starts without it rather
-than keeping the agent from starting. The agent's Clock actions are
+screen or by asking the agent. Each is written whole or not at all; one of
+these kept files the agent cannot read is set aside beside it, and Clock
+starts without it rather than keeping the agent from starting. When a host
+supplies an earlier snapshot, the agent saves only the parts it does not yet
+keep. An unreadable snapshot stops adoption. Once all three parts are saved,
+the agent opens its saved state without the earlier file. The agent's Clock actions are
 `CLOCK_ALARM`, `CLOCK_TIMER` and `CLOCK_WORLD`, and its `CLOCK_CONTEXT`
 provider tells the model the device's local time, what is ringing, the
 alarms, the running timers and the pinned cities; only the owner reaches
