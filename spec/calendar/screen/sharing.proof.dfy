@@ -1,4 +1,4 @@
-// spec/app/calendar/sharing.md, "The sheet offers the phone's calendars with none ticked, reads only the ticked ones, and shares only a free or busy answer it showed"
+// spec/calendar/screen/sharing.md, "The sheet offers the phone's calendars with none ticked, reads only the ticked ones, and shares only a free or busy answer it showed"
 
 lemma TickedAfter(s: Availability, calendar: string)
   ensures tick(s, calendar).ticked == (if (calendar in s.ticked) then ProofLib.Filter((set_x: string) => !((set_x in [calendar])), s.ticked) else (s.ticked + ProofLib.Filter((set_x: string) => !((set_x in s.ticked)), [calendar])))
