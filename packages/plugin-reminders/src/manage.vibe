@@ -1,6 +1,7 @@
-// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A smart view holds the open reminders it names, and Completed holds only the completed ones"; spec/reminders/lists.md, "A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A smart view holds the open reminders it names, and Completed holds only the completed ones"; spec/reminders/lists.md, "A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"; spec/reminders/recurrence.md, "A civil date is a Gregorian year, month and day, and a reminder repeats daily, on weekdays, weekly, monthly, yearly or not at all"
 import type { ActionResult, EffectReceipt } from "@elizaos/core"
 import { carriesReceipt, defaultListId, inView, isOverdue, type ManageOp, type SmartView } from "../gen/reminders__lists.effect.vibe"
+import { daysInMonth } from "../gen/reminders__recurrence.effect.vibe"
 import { ReminderItem as ReminderItemSchema, type ReminderItem, type ReminderList, type ReminderSubtask, type RemindersSnapshot } from "@elizaos/plugin-reminders-client"
 import {
   addCivilDays, civilDateIn, civilDayNumber, civilToEpochMs, completeItem, createItem, createList, deleteItem, deleteList, isoOf, listColorOf, listIconOf,
@@ -49,10 +50,15 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
   const named = own(relative, raw.toLowerCase())
   if (named !== undefined) return named
   if (parseCivilDate(raw) !== undefined) return raw
-  const head = /^\d{4}-\d{2}-\d{2}/.exec(raw)?.[0]
-  if (head !== undefined && parseCivilDate(head) === undefined) return "invalid"
+  const yearFirst = /^([+-]\d{6}|\d{4})[-./](\d{1,2})[-./](\d{1,2})(?!\d)/.exec(raw)
+  const monthFirst = yearFirst === null ? /^(\d{1,2})[-./](\d{1,2})[-./](\d{4})(?!\d)/.exec(raw) : null
+  const written = yearFirst !== null ? { year: Number(yearFirst[1]), month: Number(yearFirst[2]), day: Number(yearFirst[3]) }
+    : monthFirst !== null ? { year: Number(monthFirst[3]), month: Number(monthFirst[1]), day: Number(monthFirst[2]) } : undefined
+  if (written !== undefined && (written.month < 1 || written.month > 12 || written.day < 1 || written.day > daysInMonth(written.year, written.month))) return "invalid"
   const instant = Date.parse(raw)
-  return Number.isFinite(instant) ? civilDateIn(instant, timeZone) : undefined
+  if (!Number.isFinite(instant)) return undefined
+  const dueDate = civilDateIn(instant, timeZone)
+  return written !== undefined && (new Date(instant).getUTCFullYear() < 1 || parseCivilDate(dueDate) === undefined) ? "invalid" : dueDate
 }
 
 export function dueMinuteOf(params: Params): number | null | undefined | "invalid" {
