@@ -13,24 +13,18 @@ function stripReasoningPreamble(candidate: string): string {
   return close ? candidate.slice(close.end).trim() : candidate
 }
 
-function stripModelWrappers(raw: string): string {
-  let candidate = stripReasoningPreamble(raw.trim())
-  candidate = (
-    unwrapWholeCodeFence(candidate, ["json", "json5"]) ?? candidate
-  ).trim()
-  return candidate
-}
-
 export function parseJsonModelOutput(raw: string): unknown | null {
-  const candidate = stripModelWrappers(raw)
-  if (candidate.length === 0) {
-    return null
+  const text = stripReasoningPreamble(raw.trim())
+  const { formalBody, compactBody, attachedLabelPayload } = unwrapWholeCodeFence(text, ["json", "json5"])
+  for (const candidate of [formalBody, compactBody?.body, attachedLabelPayload, text]) {
+    if (!candidate) continue
+    try {
+      return JSON.parse(candidate) as unknown
+    } catch {
+      continue
+    }
   }
-  try {
-    return JSON.parse(candidate) as unknown
-  } catch {
-    return null
-  }
+  return null
 }
 
 export function parseJsonModelRecord<
