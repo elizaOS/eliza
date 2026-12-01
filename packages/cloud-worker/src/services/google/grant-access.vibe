@@ -74,6 +74,7 @@ const scopeNames: Readonly<Record<GoogleScope, string>> = {
   ScopeUserinfoProfile: `${auth}userinfo.profile`,
   ScopeCalendarReadonly: `${auth}calendar.readonly`,
   ScopeCalendarEvents: `${auth}calendar.events`,
+  ScopeCalendarListReadonly: `${auth}calendar.calendarlist.readonly`,
   ScopeCalendar: `${auth}calendar`,
   ScopeGmailMetadata: `${auth}gmail.metadata`,
   ScopeGmailReadonly: `${auth}gmail.readonly`,

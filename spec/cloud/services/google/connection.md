@@ -21,33 +21,35 @@ connection per (organization, Google subject).
 ### Each capability asks for its scopes from one table, and a grant's capabilities come from its granted scopes alone
 
 `google.basic_identity` is always asked for. Calendar read and write ask for
-`calendar.events` and `calendar.readonly`, triage `gmail.readonly`, drafts `gmail.compose`, mailbox
-and manage `gmail.modify`, send `gmail.send` (a granted `gmail.compose`
+`calendar.events` and `calendar.calendarlist.readonly`. Triage asks for
+`gmail.readonly`, drafts for `gmail.compose`, mailbox and manage for
+`gmail.modify`, and send for `gmail.send` (a granted `gmail.compose`
 scope also reports `google.gmail.triage` in `capabilitiesOf`, while triage
 reads themselves check `mailRead`'s surface scopes). A granted scope outside this
 list is kept as text in `grantedScopes` and grants nothing. Older stored grants
 keep their recorded scopes and encrypted credential. The service uses an old
 active grant only after the credential opens and matches the stored expiry.
 A refreshable grant must contain a refresh token. A grant whose credential
-cannot be verified requires reconnection. The `calendar.readonly` scope is
-asked for because the calendar routes list calendars through
-`/users/me/calendarList`, which Google authorizes only for `calendar.readonly`,
-`calendar`, or a `calendar.calendarlist` scope, never for `calendar.events`
-alone; a grant holding only `calendar.events` can reach no calendar but the
-primary one.
+cannot be verified requires reconnection. `calendar.calendarlist.readonly`
+lets the cloud list a user's calendars and look up their access roles.
+Calendar list access alone grants no event read or write capability. Older
+`calendar.readonly` and `calendar` grants still supply list access. A grant
+holding only `calendar.events` keeps its primary-calendar access.
 
 ```quint
 import types.* from "../../shared/types"
 import oauth as O from "../../../core/oauth"
 import registry as N from "../../nativeClients/registry"
 type GoogleCapability = BasicIdentity | GmailTriage | GmailSend | GmailManage | GmailDrafts | GmailMailbox | CalendarRead | CalendarWrite
-type GoogleScope = ScopeOpenId | ScopeUserinfoEmail | ScopeUserinfoProfile | ScopeCalendarReadonly | ScopeCalendarEvents | ScopeCalendar | ScopeGmailMetadata | ScopeGmailReadonly | ScopeGmailCompose | ScopeGmailModify | ScopeGmailSend
+type GoogleScope = ScopeOpenId | ScopeUserinfoEmail | ScopeUserinfoProfile | ScopeCalendarReadonly | ScopeCalendarEvents | ScopeCalendarListReadonly | ScopeCalendar | ScopeGmailMetadata | ScopeGmailReadonly | ScopeGmailCompose | ScopeGmailModify | ScopeGmailSend
 pure val allCapabilities: List[GoogleCapability] = List(BasicIdentity, GmailTriage, GmailSend, GmailManage, GmailDrafts, GmailMailbox, CalendarRead, CalendarWrite)
-pure val allScopes: List[GoogleScope] = List(ScopeOpenId, ScopeUserinfoEmail, ScopeUserinfoProfile, ScopeCalendarReadonly, ScopeCalendarEvents, ScopeCalendar, ScopeGmailMetadata, ScopeGmailReadonly, ScopeGmailCompose, ScopeGmailModify, ScopeGmailSend)
+pure val allScopes: List[GoogleScope] = List(ScopeOpenId, ScopeUserinfoEmail, ScopeUserinfoProfile, ScopeCalendarReadonly, ScopeCalendarEvents, ScopeCalendarListReadonly, ScopeCalendar, ScopeGmailMetadata, ScopeGmailReadonly, ScopeGmailCompose, ScopeGmailModify, ScopeGmailSend)
 pure def scopesFor(k: GoogleCapability): List[GoogleScope] =
   if (k == BasicIdentity) List(ScopeUserinfoEmail, ScopeUserinfoProfile) else if (k == GmailTriage) List(ScopeGmailReadonly) else if (k == GmailSend) List(ScopeGmailSend)
-  else if (k == GmailDrafts) List(ScopeGmailCompose) else if (k == GmailManage or k == GmailMailbox) List(ScopeGmailModify) else List(ScopeCalendarEvents, ScopeCalendarReadonly)
+  else if (k == GmailDrafts) List(ScopeGmailCompose) else if (k == GmailManage or k == GmailMailbox) List(ScopeGmailModify) else List(ScopeCalendarEvents, ScopeCalendarListReadonly)
 pure def requestedScopes(asked: List[GoogleCapability]): List[GoogleScope] = allScopes.select(s => asked.append(BasicIdentity).some(k => scopesFor(k).includes(s)))
+pure def calendarListGranted(scopes: List[GoogleScope]): bool =
+  scopes.includes(ScopeCalendarListReadonly) or scopes.includes(ScopeCalendarReadonly) or scopes.includes(ScopeCalendar)
 pure def grantsCapability(scopes: List[GoogleScope], k: GoogleCapability): bool = {
   val enough = if (k == BasicIdentity) List(ScopeOpenId, ScopeUserinfoEmail, ScopeUserinfoProfile) else if (k == CalendarRead) List(ScopeCalendarReadonly, ScopeCalendarEvents, ScopeCalendar)
     else if (k == CalendarWrite) List(ScopeCalendarEvents, ScopeCalendar) else if (k == GmailTriage) List(ScopeGmailMetadata, ScopeGmailReadonly, ScopeGmailModify, ScopeGmailCompose)
@@ -57,7 +59,10 @@ pure def grantsCapability(scopes: List[GoogleScope], k: GoogleCapability): bool 
 pure def capabilitiesOf(scopes: List[GoogleScope]): List[GoogleCapability] = allCapabilities.select(k => grantsCapability(scopes, k))
 pure def scopesOf(granted: List[GoogleScope]): List[GoogleScope] = allScopes.select(s => granted.includes(s))
 pure val askedValues = Set(List(), List(GmailTriage), List(GmailSend, CalendarWrite), List(GmailManage, GmailDrafts), List(GmailMailbox, CalendarRead))
-pure val scopesValues = Set(List(), List(ScopeGmailModify), List(ScopeCalendarReadonly, ScopeGmailCompose), List(ScopeCalendar, ScopeGmailMetadata, ScopeGmailSend), List(ScopeOpenId))
+pure val scopesValues = Set(List(), List(ScopeCalendarListReadonly), List(ScopeGmailModify), List(ScopeCalendarReadonly, ScopeGmailCompose), List(ScopeCalendar, ScopeGmailMetadata, ScopeGmailSend), List(ScopeOpenId))
+pure def lawCalendarListScopeGrantsOnlyCalendarList(scopes: List[GoogleScope]): bool =
+  (scopes == List(ScopeCalendarListReadonly)) implies
+    (calendarListGranted(scopes) and not(grantsCapability(scopes, CalendarRead)) and not(grantsCapability(scopes, CalendarWrite)))
 pure def lawEveryAskedCapabilityIsGrantedByItsScopes(asked: List[GoogleCapability]): bool = asked.every(k => capabilitiesOf(requestedScopes(asked)).includes(k))
 pure def lawStrongerAccessImpliesWeaker(scopes: List[GoogleScope]): bool = {
   val held = capabilitiesOf(scopes)
