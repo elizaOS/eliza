@@ -5,7 +5,7 @@ package ai.eliza.systemupdater;
 public final class UpdateJournal {
     public enum Phase {
         IDLE, DOWNLOADING, VERIFIED, APPLY_INTENT, APPLYING,
-        REBOOT_READY, REBOOT_INTENT, COMPLETE, SOURCE_RETAINED, FAILED, UNKNOWN
+        REBOOT_READY, REBOOT_INTENT, RECOVERY_INTENT, COMPLETE, SOURCE_RETAINED, FAILED, UNKNOWN
     }
 
     public final Phase phase;
@@ -13,11 +13,17 @@ public final class UpdateJournal {
     public final String targetBuild;
     public final String packageSha256;
     public final String intentBoot;
+    public final long targetTimestamp;
 
     public UpdateJournal(Phase phase, String sourceBuild, String targetBuild,
             String packageSha256, String intentBoot) {
+        this(phase, sourceBuild, targetBuild, packageSha256, intentBoot, 0);
+    }
+
+    UpdateJournal(Phase phase, String sourceBuild, String targetBuild,
+            String packageSha256, String intentBoot, long targetTimestamp) {
         if (phase == null || sourceBuild == null || targetBuild == null
-                || packageSha256 == null || intentBoot == null) {
+                || packageSha256 == null || intentBoot == null || targetTimestamp < 0) {
             throw new IllegalArgumentException("Incomplete update journal");
         }
         if (phase != Phase.IDLE && (sourceBuild.isEmpty() || targetBuild.isEmpty()
@@ -25,7 +31,8 @@ public final class UpdateJournal {
             throw new IllegalArgumentException("Unbound update journal");
         }
         if ((phase == Phase.APPLY_INTENT || phase == Phase.APPLYING
-                || phase == Phase.REBOOT_READY || phase == Phase.REBOOT_INTENT)
+                || phase == Phase.REBOOT_READY || phase == Phase.REBOOT_INTENT
+                || phase == Phase.RECOVERY_INTENT)
                 && intentBoot.isEmpty()) {
             throw new IllegalArgumentException("Update intent has no boot identity");
         }
@@ -34,6 +41,7 @@ public final class UpdateJournal {
         this.targetBuild = targetBuild;
         this.packageSha256 = packageSha256;
         this.intentBoot = intentBoot;
+        this.targetTimestamp = targetTimestamp;
     }
 
     public static UpdateJournal idle() {
@@ -41,7 +49,7 @@ public final class UpdateJournal {
     }
 
     private UpdateJournal move(Phase next) {
-        return new UpdateJournal(next, sourceBuild, targetBuild, packageSha256, intentBoot);
+        return new UpdateJournal(next, sourceBuild, targetBuild, packageSha256, intentBoot, targetTimestamp);
     }
 
     /** The downloader only accepts a new candidate when no prior update is unsettled. */
@@ -57,12 +65,16 @@ public final class UpdateJournal {
 
     /** Called only after full package hash, platform signature and signed metadata validation. */
     public UpdateJournal verified(String installed, String candidate, String digest) {
+        return verified(installed, candidate, digest, 0);
+    }
+
+    UpdateJournal verified(String installed, String candidate, String digest, long timestamp) {
         require(Phase.DOWNLOADING);
         if (!sourceBuild.equals(installed) || !targetBuild.equals(candidate)
                 || !packageSha256.equals(digest)) {
             throw new IllegalStateException("Verified package differs from discovery");
         }
-        return move(Phase.VERIFIED);
+        return new UpdateJournal(Phase.VERIFIED, sourceBuild, targetBuild, packageSha256, intentBoot, timestamp);
     }
 
     /** Persist this state and fsync it before the one applyPayload call. */
@@ -71,7 +83,7 @@ public final class UpdateJournal {
         if (!engineIdle || boot == null || boot.isEmpty()) {
             throw new IllegalStateException("Update engine or boot identity unavailable");
         }
-        return new UpdateJournal(Phase.APPLY_INTENT, sourceBuild, targetBuild, packageSha256, boot);
+        return new UpdateJournal(Phase.APPLY_INTENT, sourceBuild, targetBuild, packageSha256, boot, targetTimestamp);
     }
 
     /** The in-process caller records acceptance; this is not a completed installation. */
@@ -100,13 +112,27 @@ public final class UpdateJournal {
         return move(Phase.REBOOT_INTENT);
     }
 
+    UpdateJournal recoveryIntent(String boot) {
+        require(Phase.REBOOT_READY);
+        requireBoot(boot);
+        return move(Phase.RECOVERY_INTENT);
+    }
+
+    UpdateJournal sourceRetained(String installed, String boot) {
+        require(Phase.RECOVERY_INTENT);
+        requireBoot(boot);
+        if (!sourceBuild.equals(installed)) throw new IllegalStateException("Different source build");
+        return move(Phase.SOURCE_RETAINED);
+    }
+
     /** Reading a status after process death is never permission to repeat applyPayload. */
     public UpdateJournal reconcile(String installed, String boot) {
         if (phase == Phase.IDLE) return this;
         if (installed == null || boot == null || boot.isEmpty()) return move(Phase.UNKNOWN);
         if (targetBuild.equals(installed)) return move(Phase.COMPLETE);
         if (!sourceBuild.equals(installed) || phase == Phase.COMPLETE) return move(Phase.UNKNOWN);
-        if (phase == Phase.APPLY_INTENT || phase == Phase.APPLYING) return move(Phase.UNKNOWN);
+        if (phase == Phase.APPLY_INTENT || phase == Phase.APPLYING || phase == Phase.RECOVERY_INTENT
+                || (phase == Phase.REBOOT_READY && !intentBoot.equals(boot))) return move(Phase.UNKNOWN);
         if (phase == Phase.REBOOT_INTENT && !intentBoot.equals(boot)) return move(Phase.SOURCE_RETAINED);
         return this;
     }

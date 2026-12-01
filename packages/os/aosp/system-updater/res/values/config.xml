@@ -8,4 +8,5 @@
     <string name="os_update_product" translatable="false"></string>
     <string name="os_update_device" translatable="false"></string>
     <string name="os_update_ota_certificate" translatable="false"></string>
+    <string name="os_update_owner_certificate" translatable="false"></string>
 </resources>

@@ -23,6 +23,8 @@ public final class JournalReplay {
     private UpdateJournal verifiedBeforeIntent;
     private UpdateJournal readyBeforeRestart;
     private int engineCalls;
+    private String restartHold = "NotHeld";
+    private boolean withdrawn;
 
     public static void main(String[] args) throws Exception {
         JournalReplay replay = new JournalReplay();
@@ -41,11 +43,15 @@ public final class JournalReplay {
             verifiedBeforeIntent = null;
             readyBeforeRestart = null;
             engineCalls = 0;
+            restartHold = "NotHeld";
+            withdrawn = false;
             return new JSONObject().put("state", state());
         }
         boolean accepted;
-        try { accepted = step(request.getJSONObject("event")); }
+        JSONObject event = request.getJSONObject("event");
+        try { accepted = step(event); }
         catch (IllegalStateException | IllegalArgumentException refused) { accepted = false; }
+        if (accepted && !("holdRestart".equals(event.getString("type")) || "ownerWithdrawal".equals(event.getString("type")))) restartHold = "NotHeld";
         return new JSONObject().put("outcome", accepted ? "accepted" : "refused").put("state", state());
     }
 
@@ -59,6 +65,7 @@ public final class JournalReplay {
                 journal = journal.download(installed.getString("fingerprint"), candidate.getString("fingerprint"),
                         sha256(event.getString("digest")));
                 engineCalls = 0;
+                withdrawn = false;
                 return true;
             }
             case "verify": {
@@ -98,11 +105,20 @@ public final class JournalReplay {
                 catch (IllegalStateException anotherBoot) { journal = journal.reconcile(journal.sourceBuild, boot); }
                 return true;
             }
-            case "holdRestart":
-                return journal.phase == UpdateJournal.Phase.REBOOT_READY && !(installAllowed(event.getJSONObject("conditions"))
-                        && offerMatches(event.getJSONObject("offer")) && "EngineNeedsReboot".equals(event.getString("engine")));
+            case "holdRestart": {
+                JSONObject offer = event.getJSONObject("offer");
+                String blocker = withdrawn ? "HeldOwnerWithdrawal"
+                        : !installAllowed(event.getJSONObject("conditions")) ? "HeldForConditions"
+                        : "OfferUnavailable".equals(offer.getString("tag")) ? "HeldOfferUnavailable"
+                        : "NoOffer".equals(offer.getString("tag")) ? "HeldNoOffer"
+                        : !offerMatches(offer) ? "HeldOfferChanged"
+                        : !"EngineNeedsReboot".equals(event.getString("engine")) ? "HeldForEngine" : "NotHeld";
+                if (journal.phase != UpdateJournal.Phase.REBOOT_READY || "NotHeld".equals(blocker)) return false;
+                restartHold = blocker;
+                return true;
+            }
             case "rebootIntent": {
-                if (!offerMatches(event.getJSONObject("offer"))) return false;
+                if (withdrawn || !offerMatches(event.getJSONObject("offer"))) return false;
                 UpdateJournal ready = journal;
                 journal = journal.rebootIntent(installAllowed(event.getJSONObject("conditions")),
                         "EngineNeedsReboot".equals(event.getString("engine")));
@@ -113,6 +129,29 @@ public final class JournalReplay {
                 if (journal.phase != UpdateJournal.Phase.REBOOT_INTENT || installAllowed(event.getJSONObject("conditions"))) return false;
                 journal = readyBeforeRestart;
                 return true;
+            case "ownerWithdrawal":
+                if (journal.phase != UpdateJournal.Phase.REBOOT_READY || !downloadAllowed(event.getJSONObject("conditions"))
+                        || !ownerMatches(event, "RecoverWithdrawn")) return false;
+                withdrawn = true;
+                restartHold = "HeldOwnerWithdrawal";
+                return true;
+            case "ownerRebootIntent": {
+                JSONObject offer = event.getJSONObject("offer");
+                if (withdrawn || !installAllowed(event.getJSONObject("conditions")) || !ownerMatches(event, "FinishSuperseded") || !event.getBoolean("successorMatches")
+                        || !"Offered".equals(offer.getString("tag")) || offer.getString("fingerprint").equals(journal.targetBuild)
+                        || sha256(offer.getString("digest")).equals(journal.packageSha256)) return false;
+                readyBeforeRestart = journal;
+                journal = journal.rebootIntent(true, true);
+                return true;
+            }
+            case "ownerRecoveryIntent":
+                if (!withdrawn || !installAllowed(event.getJSONObject("conditions")) || !ownerMatches(event, "RecoverWithdrawn")) return false;
+                journal = journal.recoveryIntent(event.getString("boot"));
+                return true;
+            case "confirmOwnerRecovery":
+                if (!event.getBoolean("resetReturned") || !"EngineIdle".equals(event.getString("engine"))) return false;
+                journal = journal.sourceRetained(event.getString("booted"), event.getString("boot"));
+                return true;
             case "reconcile":
                 if (journal.phase == UpdateJournal.Phase.IDLE) return false;
                 journal = journal.reconcile(event.getString("booted"), event.getString("boot"));
@@ -120,10 +159,22 @@ public final class JournalReplay {
             case "withdraw":
                 journal = journal.cancelUnapplied();
                 engineCalls = 0;
+                withdrawn = false;
                 return true;
             default:
                 throw new UnsupportedOperationException("not an updater event: " + type);
         }
+    }
+
+    private boolean ownerMatches(JSONObject event, String action) {
+        JSONObject proof = event.getJSONObject("proof");
+        String boot = event.getString("boot");
+        return action.equals(proof.getString("action"))
+                && "EngineNeedsReboot".equals(event.getString("engine")) && proof.getBoolean("signature")
+                && proof.getBoolean("currentDevice") && proof.getBoolean("fresh") && proof.getBoolean("unused")
+                && proof.getString("source").equals(journal.sourceBuild) && proof.getString("target").equals(journal.targetBuild)
+                && sha256(proof.getString("digest")).equals(journal.packageSha256)
+                && proof.getString("boot").equals(boot) && journal.intentBoot.equals(boot);
     }
 
     private static boolean downloadAllowed(JSONObject conditions) {
@@ -178,6 +229,6 @@ public final class JournalReplay {
         for (String word : journal.phase.name().split("_")) phase.append(word.charAt(0)).append(word.substring(1).toLowerCase(Locale.ROOT));
         return new JSONObject().put("phase", phase.toString()).put("source", journal.sourceBuild).put("target", journal.targetBuild)
                 .put("digest", digests.getOrDefault(journal.packageSha256, journal.packageSha256))
-                .put("intentBoot", journal.intentBoot).put("applyCalls", engineCalls);
+                .put("intentBoot", journal.intentBoot).put("applyCalls", engineCalls).put("restartHold", restartHold).put("withdrawn", withdrawn);
     }
 }

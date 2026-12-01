@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT
+package ai.eliza.systemupdater;
+
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.Signature;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HexFormat;
+import org.json.JSONObject;
+
+public final class OwnerResolutionReplay {
+    public static void main(String[] args) throws Exception {
+        byte[] bytes = Files.readAllBytes(Path.of(args[3]));
+        OwnerResolution request = OwnerResolution.parse(bytes);
+        require(Arrays.equals(request.bytes(), bytes), "native transcript differs");
+        UpdateJournal pending = UpdateJournal.idle().download(request.device.installed(), request.target, request.digest)
+                .verified(request.device.installed(), request.target, request.digest, request.timestamp)
+                .applyIntent(request.device.boot(), true).applying(request.device.boot())
+                .completedApply(request.device.boot(), true, 0);
+        require(request.isCurrent(pending, request.device, request.timestamp), "request is not current");
+        require(!request.isCurrent(pending, request.device, request.expires + 1), "expired request admitted");
+        OwnerResolution.Device another = new OwnerResolution.Device(request.device.product(), request.device.device(),
+                "1000000000000000", request.device.boot(), request.device.installed());
+        require(!request.matches(pending, another), "other device admitted");
+        require(!request.matches(pending.reconcile(request.device.installed(), "boot-24"), request.device),
+                "old boot admitted");
+        UpdateJournal wrong = new UpdateJournal(pending.phase, pending.sourceBuild, pending.targetBuild,
+                "a".repeat(64), pending.intentBoot, pending.targetTimestamp);
+        require(!request.matches(wrong, request.device), "other payload admitted");
+
+        KeyStore custody = KeyStore.getInstance("PKCS12");
+        char[] password = "fixture-pass".toCharArray();
+        try (InputStream stream = Files.newInputStream(Path.of(args[1]))) { custody.load(stream, password); }
+        byte[] certificate = custody.getCertificate("fixture").getEncoded();
+        String pin = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(certificate));
+        String enrolledCertificate = Base64.getEncoder().encodeToString(certificate);
+        Signature signer = Signature.getInstance("SHA256withRSA");
+        signer.initSign((PrivateKey) custody.getKey("fixture", password));
+        signer.update(bytes);
+        byte[] signature = signer.sign();
+        var key = OwnerResolution.enrolledKey(enrolledCertificate, pin);
+        require(request.signedBy(key, signature), "enrolled signature refused");
+        try {
+            OwnerResolution.enrolledKey(enrolledCertificate, "0".repeat(64));
+            throw new AssertionError("unreviewed key admitted");
+        } catch (GeneralSecurityException refused) { }
+        OwnerResolution recovery = new OwnerResolution(OwnerResolution.Action.RECOVER_WITHDRAWN,
+                request.device, request.target, request.digest, request.timestamp, OwnerResolution.Offer.NONE,
+                request.nonce, request.expires);
+        require(!recovery.signedBy(key, signature), "finish signature authorized recovery");
+        signer.initSign((PrivateKey) custody.getKey("fixture", password));
+        signer.update(recovery.bytes());
+        require(recovery.signedBy(key, signer.sign()), "owner recovery refused");
+
+        UpdateJournal intent = pending.recoveryIntent(request.device.boot());
+        require(!recovery.matches(intent, request.device), "recovery replay admitted");
+        require(intent.reconcile(request.device.installed(), request.device.boot()).phase == UpdateJournal.Phase.UNKNOWN,
+                "interrupted reset was assumed to succeed");
+        UpdateJournal retained = intent.sourceRetained(request.device.installed(), request.device.boot());
+        require(retained.phase == UpdateJournal.Phase.SOURCE_RETAINED && retained.targetBuild.equals(request.target)
+                && retained.packageSha256.equals(request.digest), "recovery discarded the applied identity");
+        require(!request.matches(pending.rebootIntent(true, true), request.device), "restart replay admitted");
+        Files.writeString(Path.of(args[2]), new JSONObject().put("verified", true).put("recovered", retained.phase.name()).toString());
+    }
+
+    private static void require(boolean passed, String message) {
+        if (!passed) throw new AssertionError(message);
+    }
+}

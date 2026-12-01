@@ -22,12 +22,14 @@ final class JournalStore {
             byte[] data = input.readNBytes(16385);
             if (data.length > 16384) throw new IOException("Update journal exceeds bound");
             JSONObject value = new JSONObject(new String(data, StandardCharsets.UTF_8));
-            if (value.length() != 6 || value.getInt("schema") != 1) {
+            int schema = value.getInt("schema");
+            if (!((schema == 1 && value.length() == 6) || (schema == 2 && value.length() == 7))) {
                 throw new IOException("Unknown update journal format");
             }
             return new UpdateJournal(UpdateJournal.Phase.valueOf(value.getString("phase")),
                     value.getString("source"), value.getString("target"),
-                    value.getString("sha256"), value.getString("boot"));
+                    value.getString("sha256"), value.getString("boot"),
+                    schema == 2 ? value.getLong("targetTimestamp") : 0);
         } catch (FileNotFoundException absent) {
             File directory = file.getBaseFile().getParentFile();
             String[] entries = directory.list();
@@ -48,9 +50,10 @@ final class JournalStore {
         final byte[] bytes;
         try {
             JSONObject value = new JSONObject();
-            value.put("schema", 1); value.put("phase", next.phase.name());
+            value.put("schema", 2); value.put("phase", next.phase.name());
             value.put("source", next.sourceBuild); value.put("target", next.targetBuild);
             value.put("sha256", next.packageSha256); value.put("boot", next.intentBoot);
+            value.put("targetTimestamp", next.targetTimestamp);
             bytes = value.toString().getBytes(StandardCharsets.UTF_8);
         } catch (JSONException invalid) { throw new IOException("Cannot encode update journal", invalid); }
         FileOutputStream output = null;
@@ -64,6 +67,6 @@ final class JournalStore {
     private static boolean same(UpdateJournal a, UpdateJournal b) {
         return a.phase == b.phase && a.sourceBuild.equals(b.sourceBuild)
                 && a.targetBuild.equals(b.targetBuild) && a.packageSha256.equals(b.packageSha256)
-                && a.intentBoot.equals(b.intentBoot);
+                && a.intentBoot.equals(b.intentBoot) && a.targetTimestamp == b.targetTimestamp;
     }
 }

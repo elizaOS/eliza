@@ -10,16 +10,22 @@ import android.net.NetworkCapabilities;
 import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.os.PowerManager;
 import android.os.UpdateEngine;
 import android.os.UserManager;
 import android.provider.Settings;
 import android.telecom.TelecomManager;
 import android.util.Log;
+import android.net.Uri;
 import java.io.File;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.HexFormat;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -39,6 +45,7 @@ final class UpdateRunner {
         Future<?> task;
         EngineInstaller installer;
         volatile boolean applying;
+        volatile boolean resetting;
         boolean verifying;
         Run(int job, Runnable finished) { this.job = job; this.finished = finished; }
     }
@@ -64,7 +71,7 @@ final class UpdateRunner {
         if (run == null || run.job != job) return false;
         run.stopped = true;
         // The update engine owns an accepted apply. Do not cancel or repeat it here.
-        if (!run.applying) { run.task.cancel(true); active = null; return true; }
+        if (!run.applying && !run.resetting) { run.task.cancel(true); active = null; return true; }
         return false;
     }
 
@@ -72,6 +79,108 @@ final class UpdateRunner {
         context.getSharedPreferences("update-status", Context.MODE_PRIVATE).edit()
                 .putString("message", message).apply();
         Log.i("ElizaSystemUpdater", message);
+    }
+
+    void exportResolution(OwnerResolution.Action action, Uri destination) {
+        serial.execute(() -> {
+            try {
+                File directory = context.getFilesDir().getCanonicalFile();
+                UpdateJournal current = new JournalStore(directory).read();
+                OwnerResolution.Device device = resolutionDevice();
+                requireAppliedCandidate(current, device);
+                OwnerResolutionStore owner = new OwnerResolutionStore(directory);
+                OwnerResolutionStore.Pending pending = owner.read();
+                boolean withdrawn = pending != null && pending.withdrawn() && pending.challenge().matches(current, device);
+                OwnerResolution.Offer replacement = OwnerResolution.Offer.NONE;
+                if (action == OwnerResolution.Action.FINISH_SUPERSEDED) {
+                    if (withdrawn) throw new IOException("The release owner has withdrawn this update");
+                    UpdateChannel.Candidate offered = channel().discover();
+                    if (offered == null || offered.timestamp <= current.targetTimestamp) throw new IOException("No newer replacement offer");
+                    replacement = ownerOffer(offered);
+                }
+                byte[] nonce = new byte[32];
+                new SecureRandom().nextBytes(nonce);
+                OwnerResolution challenge = new OwnerResolution(action, device, current.targetBuild, current.packageSha256,
+                        current.targetTimestamp, replacement, HexFormat.of().formatHex(nonce), now() + OwnerResolution.VALID_SECONDS);
+                try (OutputStream stream = context.getContentResolver().openOutputStream(destination, "wt")) {
+                    if (stream == null) throw new IOException("The selected document is unavailable");
+                    stream.write(challenge.bytes());
+                }
+                owner.write(new OwnerResolutionStore.Pending(challenge, new byte[0],
+                        SystemClock.elapsedRealtime() + 1000L * OwnerResolution.VALID_SECONDS, withdrawn));
+                status(context, "Owner request saved");
+            } catch (IOException | RuntimeException failure) {
+                status(context, "No eligible applied update request could be saved");
+            }
+        });
+    }
+
+    void importResolution(Uri source) {
+        serial.execute(() -> {
+            try {
+                File directory = context.getFilesDir().getCanonicalFile();
+                UpdateJournal current = new JournalStore(directory).read();
+                OwnerResolution.Device device = resolutionDevice();
+                requireAppliedCandidate(current, device);
+                OwnerResolutionStore owner = new OwnerResolutionStore(directory);
+                OwnerResolutionStore.Pending pending = owner.read();
+                if (!usable(pending, current, device)) throw new IOException("The owner request is not current");
+                byte[] signature;
+                try (InputStream input = context.getContentResolver().openInputStream(source)) {
+                    if (input == null) throw new IOException("The selected decision is unavailable");
+                    signature = input.readNBytes(OwnerResolution.MAX_SIGNATURE_BYTES + 1);
+                }
+                if (!signed(pending.challenge(), signature)) throw new GeneralSecurityException("Owner signature refused");
+                owner.write(new OwnerResolutionStore.Pending(pending.challenge(), signature, pending.expiresElapsed(),
+                        pending.withdrawn() || pending.challenge().action == OwnerResolution.Action.RECOVER_WITHDRAWN));
+                status(context, "Owner decision verified; waiting for idle conditions");
+                SystemUpdateJob.schedule(context, true, false);
+            } catch (IOException | GeneralSecurityException | RuntimeException failure) {
+                status(context, "Owner decision could not be verified");
+            }
+        });
+    }
+
+    private OwnerResolution.Device resolutionDevice() throws IOException {
+        String id = Settings.Secure.getString(context.getContentResolver(), Settings.Secure.ANDROID_ID);
+        String boot = boot();
+        String product = context.getString(R.string.os_update_product);
+        String device = context.getString(R.string.os_update_device);
+        if (id == null || !product.equals(android.os.Build.PRODUCT) || !device.equals(android.os.Build.DEVICE)) {
+            throw new IOException("Enrolled device identity is unavailable");
+        }
+        return new OwnerResolution.Device(product, device, id, boot, android.os.Build.FINGERPRINT);
+    }
+
+    private void requireAppliedCandidate(UpdateJournal current, OwnerResolution.Device device) throws IOException {
+        if (!context.getResources().getBoolean(R.bool.os_update_enabled) || !downloadAllowed()
+                || current.phase != UpdateJournal.Phase.REBOOT_READY || current.targetTimestamp <= 0
+                || !device.installed().equals(current.sourceBuild) || !device.boot().equals(current.intentBoot)
+                || EngineInstaller.observeStatus() != UpdateEngine.UpdateStatusConstants.UPDATED_NEED_REBOOT) {
+            throw new IOException("No current applied candidate");
+        }
+    }
+
+    private static boolean usable(OwnerResolutionStore.Pending pending, UpdateJournal current, OwnerResolution.Device device) {
+        return pending != null && SystemClock.elapsedRealtime() <= pending.expiresElapsed()
+                && pending.challenge().isCurrent(current, device, now());
+    }
+
+    private boolean signed(OwnerResolution challenge, byte[] signature) throws GeneralSecurityException {
+        return challenge.signedBy(OwnerResolution.enrolledKey(context.getString(R.string.os_update_owner_certificate),
+                context.getString(R.string.os_update_ota_certificate)), signature);
+    }
+
+    private static long now() { return System.currentTimeMillis() / 1000; }
+
+    private static OwnerResolution.Offer ownerOffer(UpdateChannel.Candidate candidate) {
+        return new OwnerResolution.Offer(candidate.fingerprint, candidate.sha256, candidate.timestamp);
+    }
+
+    private UpdateChannel channel() throws IOException {
+        return new UpdateChannel(context.getString(R.string.os_update_manifest),
+                context.getResources().getStringArray(R.array.os_update_hosts),
+                context.getString(R.string.os_update_product), context.getString(R.string.os_update_device));
     }
 
     private void execute(Run run) {
@@ -93,17 +202,19 @@ final class UpdateRunner {
                 finish(run, "An earlier system update needs review"); return;
             }
             UpdateCache.reclaim(directory, current);
-            UpdateChannel channel = new UpdateChannel(context.getString(R.string.os_update_manifest),
-                    context.getResources().getStringArray(R.array.os_update_hosts),
-                    context.getString(R.string.os_update_product), context.getString(R.string.os_update_device));
+            UpdateChannel channel = channel();
+            OwnerResolutionStore owner = new OwnerResolutionStore(directory);
             UpdateChannel.Candidate candidate;
             try {
                 candidate = channel.discover();
             } catch (IOException unavailable) {
                 if (current.phase != UpdateJournal.Phase.REBOOT_READY) throw unavailable;
+                if (resolveApplied(run, store, owner, current, channel, null)) return;
                 heldOfferUnavailable(run, unavailable);
                 return;
             }
+            if (current.phase == UpdateJournal.Phase.REBOOT_READY
+                    && resolveApplied(run, store, owner, current, channel, candidate)) return;
             if ((current.isUnapplied()
                     || (current.phase == UpdateJournal.Phase.FAILED && current.intentBoot.isEmpty()))
                     && (candidate == null || !current.targetBuild.equals(candidate.fingerprint)
@@ -150,7 +261,7 @@ final class UpdateRunner {
             run.verifying = false;
             if (current.phase == UpdateJournal.Phase.DOWNLOADING) {
                 UpdateJournal next = current.verified(android.os.Build.FINGERPRINT,
-                        payload.targetBuild, payload.otaSha256);
+                        payload.targetBuild, payload.otaSha256, payload.targetTimestamp);
                 store.write(current, next); current = next;
             }
             if (run.stopped) { finish(run, "System update check paused"); return; }
@@ -181,6 +292,66 @@ final class UpdateRunner {
         } catch (Exception error) { failure(run, error); }
     }
 
+    private boolean resolveApplied(Run run, JournalStore store, OwnerResolutionStore owner, UpdateJournal current,
+                                   UpdateChannel channel, UpdateChannel.Candidate offered) throws IOException, GeneralSecurityException {
+        OwnerResolutionStore.Pending saved = owner.read();
+        if (saved == null) return false;
+        OwnerResolution.Device device = resolutionDevice();
+        OwnerResolution command = saved.challenge();
+        if (!command.matches(current, device)) return false;
+        if (!saved.approved() || !usable(saved, current, device)) {
+            if (!saved.withdrawn()) return false;
+            finish(run, "Withdrawn update held; a current signed recovery decision is needed");
+            return true;
+        }
+        if (!signed(command, saved.signature())) throw new GeneralSecurityException("Owner signature refused");
+        if (run.stopped || !installAllowed()) {
+            SystemUpdateJob.schedule(context, true, false);
+            finish(run, "Owner decision verified; waiting for idle conditions");
+            return true;
+        }
+        if (command.action == OwnerResolution.Action.FINISH_SUPERSEDED) {
+            UpdateChannel.Candidate currentOffer;
+            try { currentOffer = channel.discover(); }
+            catch (IOException unavailable) { heldOfferUnavailable(run, unavailable); return true; }
+            if (offered == null || !same(offered, currentOffer) || !command.replacement.equals(ownerOffer(currentOffer))) {
+                finish(run, "The replacement offer changed; export a new owner request");
+                return true;
+            }
+        }
+        if (EngineInstaller.observeStatus() != UpdateEngine.UpdateStatusConstants.UPDATED_NEED_REBOOT) {
+            finish(run, "System update engine state needs review"); return true;
+        }
+        if (!usable(saved, current, resolutionDevice()) || run.stopped || !installAllowed()) {
+            finish(run, "Owner decision held; check the device again"); return true;
+        }
+        if (command.action == OwnerResolution.Action.RECOVER_WITHDRAWN) {
+            UpdateJournal intent = current.recoveryIntent(device.boot());
+            run.resetting = true;
+            try {
+                if (run.stopped) {
+                    finish(run, "Recovery waits for an active update check");
+                    return true;
+                }
+                store.write(current, intent);
+                if (run.stopped || !installAllowed() || !device.boot().equals(boot())) {
+                    store.write(intent, current);
+                    finish(run, "Recovery waits for idle conditions in the same boot");
+                    return true;
+                }
+                owner.write(null);
+                EngineInstaller.keepSourceSlot();
+                store.write(intent, intent.sourceRetained(android.os.Build.FINGERPRINT, boot()));
+                finish(run, "Recovery kept this build active; automatic restart was not requested");
+            } finally {
+                run.resetting = false;
+            }
+        } else {
+            requestRestart(run, store, owner);
+        }
+        return true;
+    }
+
     private void rebootIfAllowed(Run run, JournalStore store, UpdateChannel channel,
             UpdateChannel.Candidate candidate) throws IOException {
         if (run.stopped || !installAllowed()) {
@@ -205,6 +376,10 @@ final class UpdateRunner {
             SystemUpdateJob.schedule(context, true, false);
             finish(run, "Waiting for idle restart conditions"); return;
         }
+        requestRestart(run, store, null);
+    }
+
+    private void requestRestart(Run run, JournalStore store, OwnerResolutionStore owner) throws IOException {
         UpdateJournal current = store.read();
         UpdateJournal intent = current.rebootIntent(true, true);
         store.write(current, intent);
@@ -213,6 +388,14 @@ final class UpdateRunner {
             store.write(intent, current);
             SystemUpdateJob.schedule(context, true, false);
             finish(run, "Restart conditions changed"); return;
+        }
+        if (owner != null) {
+            owner.write(null);
+            if (run.stopped || !installAllowed()) {
+                store.write(intent, current);
+                finish(run, "Restart conditions changed; export a new owner request");
+                return;
+            }
         }
         status(context, "Restarting to finish the system update");
         PowerManager power = context.getSystemService(PowerManager.class);
