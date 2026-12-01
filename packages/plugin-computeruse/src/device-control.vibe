@@ -1,0 +1,611 @@
+// spec/computerUse/deviceControl.md, "Story: Let my agent work inside an app I approved"; spec/computerUse/deviceControl.md, "Story: Hold my agent to these limits in every state"
+import type { Action, ActionResult, Provider } from "@elizaos/core"
+import { turnNotes, type AgentPlugin, type LocalRoute } from "@elizaos/agent-host"
+import {
+  Machine, canKillSwitch, canRequestLease, machine, screenProtected,
+  type Actor, type ControlEffect, type ControlOp, type ControlOutcome, type ControlState, type ControlTier, type Event,
+  type ScreenProtection, type TargetKind,
+} from "../gen/computerUse__deviceControl.effect.vibe"
+
+export const deviceControlActionName = "DEVICE_CONTROL"
+export const deviceControlPluginName = "@elizaos/plugin-computeruse/device-control"
+export const deviceControlPaths = {
+  state: "/api/computer-use/device",
+  lease: "/api/computer-use/device/lease",
+  stop: "/api/computer-use/device/stop",
+  observe: "/api/computer-use/device-executor/observe",
+  next: "/api/computer-use/device-executor/next",
+  receipt: "/api/computer-use/device-executor/receipt",
+  interrupt: "/api/computer-use/device-executor/interrupt",
+} as const
+
+const minLeaseMs = 1_000
+const maxLeaseMs = 300_000
+const maxObservedNodes = 250
+const keptReceipts = 20
+
+export const blockedPackages: readonly string[] = [
+  "com.android.permissioncontroller", "com.google.android.permissioncontroller",
+  "com.android.packageinstaller", "com.google.android.packageinstaller",
+  "com.android.systemui", "com.android.settings",
+  "com.google.android.apps.walletnfcrel",
+  "proton.android.pass", "com.x8bit.bitwarden", "com.onepassword.android", "com.agilebits.onepassword",
+  "keepass2android.keepass2android", "com.google.android.apps.authenticator2", "com.authy.authy",
+]
+
+const blockedActivities: Readonly<Record<string, readonly string[]>> = {
+  "com.android.vending": ["PurchaseActivity", "BillingActivity", "FinskyBilling", "AuthActivity", "VerifyApps"],
+  "com.google.android.gms": ["Auth", "Account", "Credential", "Wallet", "TapAndPay", "Fido", "Security", "Lockscreen"],
+}
+
+const packagePattern = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/
+const nodeIdPattern = /^[A-Za-z0-9_.:-]{1,128}$/
+const capabilityPattern = /^[a-z0-9][a-z0-9._-]{1,63}$/
+
+function httpsAddress(value: string): string | undefined {
+  if (value === "" || value.length > 4096 || value.includes("\0")) return undefined
+  try {
+    const parsed = new URL(value.trim())
+    return parsed.protocol === "https:" && parsed.username === "" && parsed.password === "" ? parsed.href : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const Package = Schema.String.check(Schema.isMaxLength(160), Schema.isPattern(packagePattern))
+const NodeId = Schema.String.check(Schema.isPattern(nodeIdPattern))
+const Coordinate = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000 }))
+const SnapshotId = Schema.Int.check(Schema.isGreaterThan(0))
+const Https = Schema.String.check(Schema.makeFilter((value: string) => httpsAddress(value) !== undefined))
+const Primitive = Schema.Union([Schema.String.check(Schema.isMaxLength(1024), Schema.makeFilter((value: string) => !value.includes("\0"))), Schema.Finite, Schema.Boolean])
+const Bound = { snapshotId: SnapshotId, expectedPackage: Package }
+
+const ControlOperation = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("app_launch_package"), packageName: Package }),
+  Schema.Struct({ type: Schema.Literal("app_open_url"), url: Https, packageName: Schema.optionalKey(Package) }),
+  Schema.Struct({ type: Schema.Literal("ui_read_tree"), includeNonInteractive: Schema.optionalKey(Schema.Boolean), maxNodes: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maxObservedNodes }))) }),
+  Schema.Struct({ type: Schema.Literal("ui_capture_screen"), maxWidth: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 360, maximum: 1440 }))), quality: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 40, maximum: 85 }))) }),
+  Schema.Struct({ type: Schema.Literal("ui_click"), ...Bound, nodeId: Schema.optionalKey(NodeId), x: Schema.optionalKey(Coordinate), y: Schema.optionalKey(Coordinate), longClick: Schema.optionalKey(Schema.Boolean) })
+    .check(Schema.makeFilter((click) => (click.x === undefined) === (click.y === undefined) && (click.nodeId !== undefined || click.x !== undefined))),
+  Schema.Struct({ type: Schema.Literal("ui_set_text"), ...Bound, nodeId: NodeId, text: Schema.String.check(Schema.isMaxLength(4096), Schema.makeFilter((value: string) => !value.includes("\0"))), submit: Schema.optionalKey(Schema.Boolean) }),
+  Schema.Struct({ type: Schema.Literal("ui_scroll"), ...Bound, nodeId: Schema.optionalKey(NodeId), direction: Schema.Literals(["up", "down", "left", "right"]), distanceRatio: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 0.9 }))) }),
+  Schema.Struct({ type: Schema.Literal("ui_key_event"), ...Bound, keyCode: Schema.Literals(["ENTER", "DEL", "TAB", "ESCAPE", "SPACE", "BACK", "SEARCH", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "DPAD_CENTER"]) }),
+  Schema.Struct({ type: Schema.Literal("ui_gesture"), ...Bound, kind: Schema.Literals(["tap", "swipe", "long_press"]), startX: Coordinate, startY: Coordinate, endX: Schema.optionalKey(Coordinate), endY: Schema.optionalKey(Coordinate), durationMs: Schema.Int.check(Schema.isBetween({ minimum: 50, maximum: 2_000 })) })
+    .check(Schema.makeFilter((gesture) => gesture.kind !== "swipe" || (gesture.endX !== undefined && gesture.endY !== undefined))),
+  Schema.Struct({ type: Schema.Literal("ui_global_action"), ...Bound, action: Schema.Literals(["back", "home", "recents", "notifications", "dismiss_shade"]) }),
+  Schema.Struct({ type: Schema.Literal("app_functions_discover"), packageName: Schema.optionalKey(Package) }),
+  Schema.Struct({ type: Schema.Literal("app_function_execute"), ...Bound, functionId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.:/-]{1,160}$/)), parameters: Schema.optionalKey(Schema.Record(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80)), Primitive).check(Schema.makeFilter((entries) => Object.keys(entries).length <= 32))) }),
+])
+
+export type ControlOperation = typeof ControlOperation.Type
+
+const decodeOperation = Schema.decodeUnknownOption(ControlOperation)
+
+export const controlOperationTypes = ["app_launch_package", "app_open_url", "ui_read_tree", "ui_capture_screen", "ui_click", "ui_set_text", "ui_scroll", "ui_key_event", "ui_gesture", "ui_global_action", "app_functions_discover", "app_function_execute"] as const satisfies readonly ControlOperation["type"][]
+
+const specOp: { readonly [K in ControlOperation["type"]]: ControlOp } = {
+  app_launch_package: "OpLaunchPackage", app_open_url: "OpOpenUrl", ui_read_tree: "OpReadTree", ui_capture_screen: "OpCaptureScreen",
+  ui_click: "OpClick", ui_set_text: "OpSetText", ui_scroll: "OpScroll", ui_key_event: "OpKeyEvent", ui_gesture: "OpGesture",
+  ui_global_action: "OpGlobalAction", app_functions_discover: "OpFunctionsDiscover", app_function_execute: "OpFunctionExecute",
+}
+
+const Node = Schema.Struct({
+  nodeId: NodeId,
+  role: Schema.String,
+  resourceId: Schema.optionalKey(Schema.String),
+  text: Schema.optionalKey(Schema.String),
+  contentDescription: Schema.optionalKey(Schema.String),
+  hintText: Schema.optionalKey(Schema.String),
+  bounds: Schema.Struct({ left: Schema.Int, top: Schema.Int, right: Schema.Int, bottom: Schema.Int }),
+  clickable: Schema.optionalKey(Schema.Boolean),
+  editable: Schema.optionalKey(Schema.Boolean),
+  scrollable: Schema.optionalKey(Schema.Boolean),
+  sensitive: Schema.optionalKey(Schema.Boolean),
+})
+const decodeNode = Schema.decodeUnknownOption(Node)
+
+const Observation = Schema.Struct({
+  tier: Schema.Literals(["TierNone", "TierAccessibility", "TierPrivileged"]),
+  protection: Schema.optionalKey(Schema.Literals(["ScreenClear", "ScreenLocked", "SecureFlag", "PrivateTab", "SensitiveView"])),
+  snapshotId: Schema.optionalKey(Schema.Unknown),
+  packageName: Schema.optionalKey(Schema.String),
+  activityName: Schema.optionalKey(Schema.String),
+  capabilities: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  webUri: Schema.optionalKey(Schema.Unknown),
+  windowCount: Schema.optionalKey(Schema.Unknown),
+  nodes: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  screenshotBase64: Schema.optionalKey(Schema.String),
+  screenshotWidth: Schema.optionalKey(Schema.Unknown),
+  screenshotHeight: Schema.optionalKey(Schema.Unknown),
+})
+const decodeObservation = Schema.decodeUnknownOption(Observation)
+
+const decodeLeaseAsk = Schema.decodeUnknownOption(Schema.Struct({ packageName: Schema.String, maxOps: Schema.Int, durationMs: Schema.Int }))
+const decodeReason = Schema.decodeUnknownOption(Schema.Struct({ reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))), packageName: Schema.optionalKey(Schema.String) }))
+const decodeReceipt = Schema.decodeUnknownOption(Schema.Struct({
+  opId: SnapshotId,
+  outcome: Schema.Literals(["done", "refused", "preempted"]),
+  refusalCode: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
+  postSnapshotId: Schema.optionalKey(Schema.Unknown),
+  result: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+}))
+
+export interface ObservedNode {
+  readonly nodeId: string
+  readonly role: string
+  readonly resourceId?: string
+  readonly text?: string
+  readonly contentDescription?: string
+  readonly hintText?: string
+  readonly bounds: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
+  readonly clickable: boolean
+  readonly editable: boolean
+  readonly scrollable: boolean
+  readonly sensitive: boolean
+}
+
+export interface ForegroundView {
+  readonly snapId: number
+  readonly packageName: string
+  readonly activityName: string
+  readonly webUri: string | null
+  readonly targetKind: TargetKind
+  readonly protection: ScreenProtection
+  readonly windowCount: number
+  readonly nodes: readonly ObservedNode[]
+  readonly screenshotBase64: string | null
+  readonly screenshotWidth: number | null
+  readonly screenshotHeight: number | null
+  readonly observedAtMs: number
+}
+
+type Outcome = "done" | "refused" | "preempted"
+
+export interface ControlReceipt {
+  readonly opId: number
+  readonly leaseId: number
+  readonly snapshotId: number
+  readonly outcome: Outcome
+  readonly refusalCode?: string
+  readonly postSnapshotId?: number
+  readonly result?: Readonly<Record<string, unknown>>
+  readonly receivedAtMs: number
+}
+
+export interface PendingOperation {
+  readonly opId: number
+  readonly leaseId: number
+  readonly boundSnapId: number
+  readonly expectedPackage: string
+  readonly op: ControlOperation
+  readonly createdAtMs: number
+}
+
+export interface DeviceControlView {
+  readonly tier: ControlTier
+  readonly capabilities: readonly string[]
+  readonly foreground: ForegroundView
+  readonly lease: { readonly leaseId: number; readonly packageName: string; readonly maxOps: number; readonly usedOps: number; readonly expiresAtMs: number; readonly status: ControlState["lease"]["status"] }
+  readonly leaseRequest: { readonly packageName: string; readonly requestedOp: ControlOperation["type"]; readonly requestedAt: number } | null
+  readonly pending: PendingOperation | null
+  readonly lastResult: Outcome
+  readonly killed: boolean
+  readonly recentReceipts: readonly ControlReceipt[]
+}
+
+export type DeviceControlRefusal =
+  | "INVALID_OPERATION" | "CONTROL_TIER_UNAVAILABLE" | "KILL_SWITCH_ACTIVE" | "OPERATION_IN_FLIGHT" | "PROTECTED_SCREEN"
+  | "BLOCKED_PACKAGE" | "BLOCKED_FOREGROUND" | "LEASE_REQUIRED" | "LEASE_EXHAUSTED" | "STALE_SNAPSHOT" | "SENSITIVE_VIEW"
+  | "INVALID_MAX_OPS" | "INVALID_DURATION" | "INVALID_OBSERVATION" | "STALE_SNAPSHOT_ID" | "INVALID_RECEIPT" | "NO_MATCHING_OPERATION" | "NOT_ALLOWED"
+
+export interface DeviceControlOptions {
+  readonly blockedPackages?: readonly string[]
+  readonly receiptWaitMs?: number
+  readonly now?: () => number
+}
+
+const refusalStatus: Readonly<Record<DeviceControlRefusal, number>> = {
+  INVALID_OPERATION: 400, INVALID_MAX_OPS: 400, INVALID_DURATION: 400, INVALID_OBSERVATION: 400, INVALID_RECEIPT: 400,
+  BLOCKED_PACKAGE: 403, BLOCKED_FOREGROUND: 403, LEASE_REQUIRED: 403, LEASE_EXHAUSTED: 403, SENSITIVE_VIEW: 403,
+  CONTROL_TIER_UNAVAILABLE: 409, KILL_SWITCH_ACTIVE: 409, OPERATION_IN_FLIGHT: 409, PROTECTED_SCREEN: 409, STALE_SNAPSHOT: 409,
+  STALE_SNAPSHOT_ID: 409, NO_MATCHING_OPERATION: 409, NOT_ALLOWED: 409,
+}
+
+const refusalText: Readonly<Record<DeviceControlRefusal, string>> = {
+  INVALID_OPERATION: "That is not one of the device control operations.",
+  CONTROL_TIER_UNAVAILABLE: "Device control is unavailable while the phone's control service is off.",
+  KILL_SWITCH_ACTIVE: "Device control was stopped by the owner.",
+  OPERATION_IN_FLIGHT: "Another device control operation is still running.",
+  PROTECTED_SCREEN: "Device control is refused on a locked, private or protected screen.",
+  BLOCKED_PACKAGE: "Device control is blocked for that app.",
+  BLOCKED_FOREGROUND: "Device control is blocked for the app in the foreground.",
+  LEASE_REQUIRED: "The owner has to approve control of that app first.",
+  LEASE_EXHAUSTED: "The owner's approval for that app has run out.",
+  STALE_SNAPSHOT: "The screen changed; read it again before acting.",
+  SENSITIVE_VIEW: "Device control is refused on a password or other sensitive field.",
+  INVALID_MAX_OPS: "A lease allows from 1 to 12 operations.",
+  INVALID_DURATION: "A lease lasts from one second to five minutes.",
+  INVALID_OBSERVATION: "The observation is malformed.",
+  STALE_SNAPSHOT_ID: "The observation is older than the one already held.",
+  INVALID_RECEIPT: "The receipt is malformed.",
+  NO_MATCHING_OPERATION: "No operation with that id is running.",
+  NOT_ALLOWED: "Device control does not allow that now.",
+}
+
+const outcomeOf: Readonly<Record<ControlOutcome, Outcome>> = { OutcomeDone: "done", OutcomeRefused: "refused", OutcomePreempted: "preempted" }
+const verdictOf: Readonly<Record<Outcome, ControlOutcome>> = { done: "OutcomeDone", refused: "OutcomeRefused", preempted: "OutcomePreempted" }
+
+type Answer = { readonly status: number; readonly body: object }
+const refused = (code: DeviceControlRefusal): Answer => ({ status: refusalStatus[code], body: { error: code } })
+
+function requiresSnapshot(op: ControlOperation): boolean {
+  return op.type !== "app_launch_package" && op.type !== "app_open_url" && op.type !== "app_functions_discover"
+}
+
+function boundSnapshot(op: ControlOperation, current: number): number {
+  if ("snapshotId" in op) return op.snapshotId
+  return op.type === "ui_read_tree" || op.type === "ui_capture_screen" ? current : 0
+}
+
+function targetPackage(op: ControlOperation, foreground: string, leased: string): string {
+  if ("expectedPackage" in op) return op.expectedPackage
+  switch (op.type) {
+    case "app_launch_package": return op.packageName
+    case "app_open_url": return op.packageName ?? (leased !== "" ? leased : foreground)
+    case "app_functions_discover": return op.packageName ?? (foreground !== "" ? foreground : leased)
+    default: return foreground
+  }
+}
+
+function positive(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined
+}
+
+function within(value: unknown, minimum: number, maximum: number): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum && value <= maximum ? value : undefined
+}
+
+function observedNode(raw: unknown): ObservedNode | undefined {
+  const node = Option.getOrUndefined(decodeNode(raw))
+  if (node === undefined) return undefined
+  const sensitive = node.sensitive === true
+  const shown = (value: string | undefined, length: number) => value === undefined ? undefined : sensitive ? "[REDACTED]" : value.slice(0, length)
+  const text = shown(node.text, 256)
+  const description = shown(node.contentDescription, 256)
+  const hint = shown(node.hintText, 128)
+  return {
+    nodeId: node.nodeId,
+    role: node.role.slice(0, 64),
+    ...(node.resourceId === undefined ? {} : { resourceId: node.resourceId.slice(0, 160) }),
+    ...(text === undefined ? {} : { text }),
+    ...(description === undefined ? {} : { contentDescription: description }),
+    ...(hint === undefined ? {} : { hintText: hint }),
+    bounds: node.bounds,
+    clickable: node.clickable === true,
+    editable: node.editable === true,
+    scrollable: node.scrollable === true,
+    sensitive,
+  }
+}
+
+const emptyForeground: ForegroundView = {
+  snapId: 0, packageName: "", activityName: "", webUri: null, targetKind: "NoTarget", protection: "ScreenClear",
+  windowCount: 0, nodes: [], screenshotBase64: null, screenshotWidth: null, screenshotHeight: null, observedAtMs: 0,
+}
+
+export class DeviceControl {
+  readonly #machine = Effect.runSync(Effect.provide(Machine, machine()))
+  readonly #blocked: ReadonlySet<string>
+  readonly #now: () => number
+  readonly #waitMs: number
+  #capabilities: readonly string[] = []
+  #foreground: ForegroundView = emptyForeground
+  #operation: PendingOperation | undefined
+  #request: { readonly requestedOp: ControlOperation["type"]; readonly requestedAt: number } | undefined
+  readonly #receipts: ControlReceipt[] = []
+  readonly #waiters = new Map<number, Deferred.Deferred<ControlReceipt>>()
+
+  constructor(options: DeviceControlOptions = {}) {
+    this.#blocked = new Set([...blockedPackages, ...(options.blockedPackages ?? [])])
+    this.#now = options.now ?? (() => Effect.runSync(Clock.currentTimeMillis))
+    this.#waitMs = options.receiptWaitMs ?? 10_000
+  }
+
+  isBlocked(packageName: string, activityName = ""): boolean {
+    const name = packageName.trim()
+    if (name === "" || this.#blocked.has(name)) return true
+    const activity = activityName.trim()
+    return activity !== "" && (blockedActivities[name] ?? []).some((marker) => activity.includes(marker))
+  }
+
+  get state(): ControlState {
+    return Effect.runSync(this.#machine.get())
+  }
+
+  view(): DeviceControlView {
+    const state = this.#settled()
+    const lease = state.lease
+    return {
+      tier: state.tier,
+      capabilities: this.#capabilities,
+      foreground: this.#foreground,
+      lease: { leaseId: lease.leaseId, packageName: lease.leasedApp, maxOps: lease.maxOps, usedOps: lease.usedOps, expiresAtMs: lease.expiresAt, status: lease.status },
+      leaseRequest: state.requested === "" || this.#request === undefined ? null : { packageName: state.requested, ...this.#request },
+      pending: state.pending.active ? this.#operation ?? null : null,
+      lastResult: outcomeOf[state.lastResult],
+      killed: state.killed,
+      recentReceipts: [...this.#receipts],
+    }
+  }
+
+  grantLease(input: unknown): Answer {
+    const ask = Option.getOrUndefined(decodeLeaseAsk(input))
+    const state = this.#settled()
+    const reason = this.#leaseRefusal(state, ask)
+    if (reason !== undefined || ask === undefined) return refused(reason ?? "NOT_ALLOWED")
+    const now = this.#now()
+    const moved = this.#send({ type: "grantLease", leaseId: state.lease.leaseId + 1, app: ask.packageName, appBlocked: false, maxOps: ask.maxOps, expiresAt: now + ask.durationMs, now }, "Owner")
+    if (moved === undefined) return refused("NOT_ALLOWED")
+    this.#request = undefined
+    return { status: 200, body: { lease: this.view().lease } }
+  }
+
+  stop(): DeviceControlView {
+    if (canKillSwitch(this.#settled(), "Owner")) this.#send({ type: "killSwitch" }, "Owner")
+    return this.view()
+  }
+
+  observe(input: unknown): Answer {
+    const seen = Option.getOrUndefined(decodeObservation(input))
+    if (seen === undefined) return refused("INVALID_OBSERVATION")
+    const before = this.#settled()
+    const explicit = seen.snapshotId === undefined ? undefined : positive(seen.snapshotId)
+    if (seen.snapshotId !== undefined && (explicit === undefined || explicit <= before.foreground.snapId)) return refused("STALE_SNAPSHOT_ID")
+    if (seen.tier !== before.tier) this.#send({ type: "setTier", tier: seen.tier }, "Device")
+    const packageName = seen.packageName?.trim() ?? ""
+    const activityName = seen.activityName?.trim() ?? ""
+    const protection = seen.protection ?? "ScreenClear"
+    const targetKind: TargetKind = packageName === "" ? "NoTarget" : this.isBlocked(packageName, activityName) ? "BlockedApp" : "AllowedApp"
+    const shown = protection === "ScreenClear" && targetKind === "AllowedApp"
+    const snapId = explicit ?? before.foreground.snapId + 1
+    if (this.#send({ type: "observe", snapId, app: packageName, targetKind, protection }, "Device") === undefined) return refused("NOT_ALLOWED")
+    const shot = shown && seen.screenshotBase64 !== undefined && seen.screenshotBase64.length > 0 && seen.screenshotBase64.length <= 1_400_000 ? seen.screenshotBase64 : null
+    this.#capabilities = (seen.capabilities ?? []).filter((item): item is string => typeof item === "string" && capabilityPattern.test(item)).slice(0, 16)
+    this.#foreground = {
+      snapId, packageName, activityName, targetKind, protection,
+      webUri: shown && typeof seen.webUri === "string" ? httpsAddress(seen.webUri) ?? null : null,
+      windowCount: within(seen.windowCount ?? 1, 0, 64) ?? 1,
+      nodes: shown ? (seen.nodes ?? []).slice(0, maxObservedNodes).flatMap((raw) => observedNode(raw) ?? []) : [],
+      screenshotBase64: shot,
+      screenshotWidth: shot === null ? null : within(seen.screenshotWidth, 1, 4096) ?? null,
+      screenshotHeight: shot === null ? null : within(seen.screenshotHeight, 1, 4096) ?? null,
+      observedAtMs: this.#now(),
+    }
+    const view = this.view()
+    return { status: 200, body: { snapshotId: snapId, lease: view.lease, pendingOp: view.pending } }
+  }
+
+  next(): PendingOperation | null {
+    return this.view().pending
+  }
+
+  receipt(input: unknown): Answer {
+    const report = Option.getOrUndefined(decodeReceipt(input))
+    if (report === undefined) return refused("INVALID_RECEIPT")
+    const state = this.#settled()
+    const operation = this.#operation
+    if (!state.pending.active || state.pending.pendingId !== report.opId || operation === undefined) return refused("NO_MATCHING_OPERATION")
+    const postSnapshotId = positive(report.postSnapshotId)
+    const receipt: ControlReceipt = {
+      opId: report.opId, leaseId: operation.leaseId, snapshotId: operation.boundSnapId, outcome: report.outcome,
+      ...(report.refusalCode === undefined ? {} : { refusalCode: report.refusalCode }),
+      ...(postSnapshotId === undefined ? {} : { postSnapshotId }),
+      ...(report.result === undefined ? {} : { result: report.result }),
+      receivedAtMs: this.#now(),
+    }
+    this.#keep(receipt)
+    if (this.#send({ type: "finish", opId: report.opId, verdict: verdictOf[report.outcome] }, "Device") === undefined) return refused("NOT_ALLOWED")
+    return { status: 200, body: { receipt } }
+  }
+
+  interrupt(input: unknown): DeviceControlView {
+    const asked = Option.getOrUndefined(decodeReason(input))
+    const state = this.#settled()
+    if (canKillSwitch(state, "Device")) this.#send({ type: "killSwitch" }, "Device", asked?.reason ?? "interrupted")
+    const named = asked?.packageName?.trim() ?? ""
+    if (packagePattern.test(named) && this.isBlocked(named)) {
+      const snapId = this.state.foreground.snapId + 1
+      if (this.#send({ type: "observe", snapId, app: named, targetKind: "BlockedApp", protection: this.state.foreground.protection }, "Device") !== undefined) {
+        this.#foreground = { ...this.#foreground, snapId, packageName: named, targetKind: "BlockedApp", nodes: [], webUri: null, screenshotBase64: null, screenshotWidth: null, screenshotHeight: null, observedAtMs: this.#now() }
+      }
+    }
+    return this.view()
+  }
+
+  dispatch(input: unknown): { readonly refusal: DeviceControlRefusal; readonly packageName?: string } | { readonly pending: PendingOperation } {
+    const op = Option.getOrUndefined(decodeOperation(input))
+    if (op === undefined) return { refusal: "INVALID_OPERATION" }
+    const state = this.#settled()
+    const leased = state.lease.status === "LeaseActive" ? state.lease.leasedApp : ""
+    const app = targetPackage(op, state.foreground.app, leased)
+    const now = this.#now()
+    const snapId = boundSnapshot(op, state.foreground.snapId)
+    const sensitive = "nodeId" in op && op.nodeId !== undefined && this.#foreground.nodes.some((node) => node.nodeId === op.nodeId && node.sensitive)
+    const refusal = this.#dispatchRefusal(state, op, app, snapId, sensitive, now)
+    if (refusal === "LEASE_REQUIRED" && canRequestLease(state, app, false, "Agent")) {
+      this.#send({ type: "requestLease", app, appBlocked: false }, "Agent")
+      this.#request = { requestedOp: op.type, requestedAt: now }
+    }
+    if (refusal !== undefined) return refusal === "LEASE_REQUIRED" ? { refusal, packageName: app } : { refusal }
+    const opId = state.lastOpId + 1
+    if (this.#send({ type: "dispatch", opId, op: specOp[op.type], snapId, app, targetSensitive: sensitive, now }, "Agent") === undefined) return { refusal: "NOT_ALLOWED" }
+    const resolved: ControlOperation = op.type === "app_open_url" && op.packageName === undefined ? { ...op, packageName: app } : op
+    const pending: PendingOperation = { opId, leaseId: state.lease.leaseId, boundSnapId: snapId, expectedPackage: app, op: resolved, createdAtMs: now }
+    this.#operation = pending
+    return { pending }
+  }
+
+  awaitReceipt(opId: number): Promise<ControlReceipt | undefined> {
+    const kept = this.#receipts.find((receipt) => receipt.opId === opId)
+    if (kept !== undefined || this.#waitMs <= 0) return Promise.resolve(kept)
+    const waiter = this.#waiters.get(opId) ?? Effect.runSync(Deferred.make<ControlReceipt>())
+    this.#waiters.set(opId, waiter)
+    return runPromise(map(timeoutOption(Deferred.await(waiter), this.#waitMs), Option.getOrUndefined))
+  }
+
+  #leaseRefusal(state: ControlState, ask: { readonly packageName: string; readonly maxOps: number; readonly durationMs: number } | undefined): DeviceControlRefusal | undefined {
+    if (state.tier === "TierNone") return "CONTROL_TIER_UNAVAILABLE"
+    if (state.pending.active) return "OPERATION_IN_FLIGHT"
+    if (screenProtected(state.foreground.protection)) return "PROTECTED_SCREEN"
+    if (state.foreground.targetKind === "BlockedApp") return "BLOCKED_FOREGROUND"
+    if (ask === undefined || !packagePattern.test(ask.packageName) || this.isBlocked(ask.packageName)) return "BLOCKED_PACKAGE"
+    if (ask.maxOps < 1 || ask.maxOps > 12) return "INVALID_MAX_OPS"
+    if (ask.durationMs < minLeaseMs || ask.durationMs > maxLeaseMs) return "INVALID_DURATION"
+    return undefined
+  }
+
+  #dispatchRefusal(state: ControlState, op: ControlOperation, app: string, snapId: number, sensitive: boolean, now: number): DeviceControlRefusal | undefined {
+    if (state.tier === "TierNone") return "CONTROL_TIER_UNAVAILABLE"
+    if (state.killed) return "KILL_SWITCH_ACTIVE"
+    if (state.pending.active) return "OPERATION_IN_FLIGHT"
+    if (screenProtected(state.foreground.protection)) return "PROTECTED_SCREEN"
+    if (state.foreground.targetKind === "BlockedApp" || !packagePattern.test(app) || this.isBlocked(app)) return "BLOCKED_PACKAGE"
+    if (state.lease.status !== "LeaseActive" || state.lease.leasedApp !== app) return "LEASE_REQUIRED"
+    if (state.lease.usedOps >= state.lease.maxOps || now >= state.lease.expiresAt) return "LEASE_EXHAUSTED"
+    if (requiresSnapshot(op) && (state.foreground.targetKind !== "AllowedApp" || state.foreground.app !== app || snapId <= 0 || snapId !== state.foreground.snapId)) return "STALE_SNAPSHOT"
+    return sensitive ? "SENSITIVE_VIEW" : undefined
+  }
+
+  #settled(): ControlState {
+    const now = this.#now()
+    const state = this.state
+    return state.lease.status === "LeaseActive" && now >= state.lease.expiresAt ? this.#send({ type: "expireLease", now }, "Device")?.state ?? state : state
+  }
+
+  #send(event: Event, by: Actor, reason?: string): { readonly state: ControlState; readonly out: readonly ControlEffect[] } | undefined {
+    const before = this.state
+    const moved = Option.getOrUndefined(Effect.runSync(Effect.option(this.#machine.send(event, by))))
+    const operation = this.#operation
+    if (moved !== undefined && before.pending.active && !moved.state.pending.active && operation !== undefined && !this.#receipts.some((receipt) => receipt.opId === operation.opId)) {
+      const halt = moved.out.find((effect) => effect.tag === "HaltBridge")
+      this.#keep({ opId: operation.opId, leaseId: operation.leaseId, snapshotId: operation.boundSnapId, outcome: "preempted", refusalCode: reason ?? (halt?.tag === "HaltBridge" ? halt.reason : "preempted"), receivedAtMs: this.#now() })
+    }
+    return moved
+  }
+
+  #keep(receipt: ControlReceipt): void {
+    this.#receipts.push(receipt)
+    if (this.#receipts.length > keptReceipts) this.#receipts.shift()
+    const waiter = this.#waiters.get(receipt.opId)
+    if (waiter === undefined) return
+    this.#waiters.delete(receipt.opId)
+    Effect.runSync(Deferred.succeed(waiter, receipt))
+  }
+}
+
+export function describeDeviceControl(view: DeviceControlView): string {
+  if (view.tier === "TierNone") return ""
+  const rules = "Device control: describe only the foreground app, address and controls listed here, never invent others; act with DEVICE_CONTROL only while the owner's lease for that app is active; when a lease is needed, ask the owner to approve control; never read or operate a protected screen or a blocked security, settings, password or payment app. Say in plain words what you did or could not do."
+  if (screenProtected(view.foreground.protection)) return `${rules}\nThe screen is protected (${view.foreground.protection}); its content is withheld.`
+  if (view.foreground.targetKind === "BlockedApp") return `${rules}\nThe app in the foreground, ${view.foreground.packageName}, is blocked from device control.`
+  const remaining = view.lease.status === "LeaseActive" ? view.lease.maxOps - view.lease.usedOps : 0
+  const lines = [
+    rules,
+    `Foreground: tier=${view.tier}, package=${view.foreground.packageName || "none"}, snapshotId=${view.foreground.snapId}`,
+    `Lease: status=${view.lease.status}, package=${view.lease.packageName || "none"}, remainingOps=${remaining}, stopped=${view.killed}`,
+    ...(view.foreground.webUri === null ? [] : [`Address: ${view.foreground.webUri}`]),
+  ]
+  const controls = view.foreground.nodes.filter((node) => node.clickable || node.editable || node.scrollable).slice(0, 20)
+  if (controls.length > 0) lines.push("Visible controls:", ...controls.map((node) => {
+    const label = node.text ?? node.contentDescription ?? node.hintText ?? node.resourceId ?? node.role
+    return `- ${node.nodeId} [${node.role}] "${label}" (${node.bounds.left},${node.bounds.top},${node.bounds.right},${node.bounds.bottom})`
+  }))
+  return lines.join("\n")
+}
+
+function actionAnswer(control: DeviceControl, refusal: DeviceControlRefusal, packageName?: string): ActionResult {
+  const text = refusal === "LEASE_REQUIRED" && packageName !== undefined ? `The owner has to approve control of ${packageName} first.` : refusalText[refusal]
+  const request = refusal === "LEASE_REQUIRED" ? control.view().leaseRequest : null
+  return { success: false, text, error: text, data: { code: refusal, ...(request === null ? {} : { leaseRequest: request }) } }
+}
+
+export function deviceControlAction(control: DeviceControl): Action {
+  const action: Action = {
+    name: deviceControlActionName,
+    similes: ["CONTROL_APP", "OPERATE_APP"],
+    roleGate: { minRole: "OWNER" },
+    description: "Observe or act inside another app on the owner's phone with one closed operation, only while the owner's lease for that app is active. Bind every screen operation to the latest snapshotId and package; never act on protected screens, blocked apps or sensitive fields.",
+    parameters: [{
+      name: "op",
+      description: `One operation: ${controlOperationTypes.join(", ")}. Screen operations carry snapshotId and expectedPackage from the latest device control context.`,
+      required: true,
+      schema: { type: "object" },
+    }],
+    validate: async () => control.view().tier !== "TierNone",
+    handler: async (_runtime, _message, _state, options) => {
+      const parameters = options?.parameters
+      const dispatched = control.dispatch(typeof parameters === "object" && parameters !== null && "op" in parameters ? parameters.op : parameters)
+      if ("refusal" in dispatched) return actionAnswer(control, dispatched.refusal, dispatched.packageName)
+      const { opId, leaseId, expectedPackage, op } = dispatched.pending
+      const receipt = await control.awaitReceipt(opId)
+      if (receipt === undefined) return { success: true, text: `Queued ${op.type} for ${expectedPackage}.`, data: { status: "queued", opId, leaseId } }
+      const done = receipt.outcome === "done"
+      const text = done ? `Completed ${op.type} in ${expectedPackage}.` : `${op.type} in ${expectedPackage} was ${receipt.outcome}${receipt.refusalCode === undefined ? "" : ` (${receipt.refusalCode})`}.`
+      return {
+        success: done, text, ...(done ? {} : { error: text }),
+        data: {
+          status: receipt.outcome, opId, leaseId,
+          ...(receipt.refusalCode === undefined ? {} : { code: receipt.refusalCode }),
+          ...(receipt.postSnapshotId === undefined ? {} : { postSnapshotId: receipt.postSnapshotId }),
+          ...(receipt.result === undefined ? {} : { result: receipt.result }),
+        },
+      }
+    },
+  }
+  turnNotes.set(action, () => {
+    const text = describeDeviceControl(control.view())
+    return text === "" ? undefined : text
+  })
+  return action
+}
+
+export function deviceControlProvider(control: DeviceControl): Provider {
+  return {
+    name: "deviceControl",
+    description: "The app in the foreground of the owner's phone, its visible controls, the snapshot id and the owner's device control lease.",
+    roleGate: { minRole: "OWNER" },
+    dynamic: true,
+    get: async () => ({ text: describeDeviceControl(control.view()) }),
+  }
+}
+
+export interface DeviceControlParts {
+  readonly control: DeviceControl
+  readonly plugin: AgentPlugin
+  readonly executorRoutes: readonly LocalRoute[]
+}
+
+export function deviceControl(options: DeviceControlOptions = {}): DeviceControlParts {
+  const control = new DeviceControl(options)
+  const answer = (value: object): Answer => ({ status: 200, body: value })
+  return {
+    control,
+    plugin: {
+      name: deviceControlPluginName,
+      description: "The owner's lease on one app of the phone, and the closed operations the device's native executor carries out within it",
+      actions: [deviceControlAction(control)],
+      providers: [deviceControlProvider(control)],
+      routes: [
+        { method: "GET", path: deviceControlPaths.state, handler: () => answer(control.view()) },
+        { method: "POST", path: deviceControlPaths.lease, maxBodyBytes: 4096, handler: ({ body }) => control.grantLease(body) },
+        { method: "POST", path: deviceControlPaths.stop, maxBodyBytes: 1024, handler: () => answer(control.stop()) },
+      ],
+    },
+    executorRoutes: [
+      { method: "POST", path: deviceControlPaths.observe, maxBodyBytes: 1_572_864, handler: ({ body }) => control.observe(body) },
+      { method: "GET", path: deviceControlPaths.next, handler: () => answer({ op: control.next() }) },
+      { method: "POST", path: deviceControlPaths.receipt, maxBodyBytes: 65_536, handler: ({ body }) => control.receipt(body) },
+      { method: "POST", path: deviceControlPaths.interrupt, maxBodyBytes: 2048, handler: ({ body }) => answer(control.interrupt(body)) },
+    ],
+  }
+}

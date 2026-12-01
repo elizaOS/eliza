@@ -1,4 +1,4 @@
-// spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"; spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"; spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn"
+// spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"; spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"; spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn"; spec/computerUse/deviceControl.md, "Story: Let my agent work inside an app I approved"
 import type { AgentPlugin } from "@elizaos/agent-host"
 import {
   acceptsComputerObservation,
@@ -97,6 +97,7 @@ export default computerUsePlugin
 export * from "./actions.vibe"
 export * from "./actor.vibe"
 export * from "./app-control.vibe"
+export * from "./device-control.vibe"
 export * from "./approvals.vibe"
 export * from "./mcp.vibe"
 export * from "./mobile.vibe"

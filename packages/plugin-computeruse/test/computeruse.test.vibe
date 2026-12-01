@@ -1,6 +1,6 @@
-// spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"; spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"; spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn"
+// spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"; spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"; spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn"; spec/computerUse/deviceControl.md, "Story: Let my agent work inside an app I approved"; spec/computerUse/deviceControl.md, "Story: Hold my agent to these limits in every state"
 import { assert, describe, it } from "@effect/vitest"
-import { validateToolArgs, type IAgentRuntime, type Memory, type State } from "@elizaos/core"
+import { validateToolArgs, type ActionParameters, type IAgentRuntime, type Memory, type State } from "@elizaos/core"
 import { admitRoute } from "@elizaos/agent-host"
 import { base64ToBytes, makeTempFilePath, makeTestPngBase64 } from "./support/png.ts"
 import {
@@ -27,6 +27,10 @@ import {
   computerUseAgentAction,
   computerUsePlugin,
   computerUseRoutes,
+  deviceControl,
+  deviceControlPaths,
+  type DeviceControlView,
+  type PendingOperation,
   createComputerUseDirectRoutingRule,
   createComputerUseMcpServer,
   createIosVisionOcrProvider,
@@ -836,6 +840,85 @@ describe("plugin-computeruse journeys", () => {
         assert.ok(parseSwayTree(JSON.stringify({ name: "root", type: "root", rect: { x: 0, y: 0, width: 100, height: 100 }, nodes: [] })).length === 1)
         assert.strictEqual(computerUseAgentAction.name, "COMPUTER_USE_AGENT")
         assert.strictEqual(new ComputerOperationRefused({ operationId: "x" })._tag, "ComputerOperationRefused")
+      })
+    },
+  )
+})
+
+describe("Device control journeys", () => {
+  it.effect('Let my agent work inside an app I approved (spec/computerUse/deviceControl.md, "Story: Let my agent work inside an app I approved")', () =>
+    effect {
+      let clock = 1_000
+      const { plugin, executorRoutes } = deviceControl({ now: () => clock, receiptWaitMs: 5_000, blockedPackages: ["org.example.owners.own.app"] })
+      const routes = [...(plugin.routes ?? []), ...executorRoutes]
+      const call = (method: "GET" | "POST", path: string, body?: unknown) => promise(async () => {
+        const route = routes.find((candidate) => candidate.method === method && candidate.path === path)
+        const reply = await route?.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body, signal: new AbortController().signal })
+        return reply as { readonly status: number; readonly body: Partial<DeviceControlView> & { readonly error?: string; readonly snapshotId?: number; readonly op?: PendingOperation | null } }
+      })
+      const action = (plugin.actions ?? [])[0]
+      const act = (op: ActionParameters) => promise(() => action.handler({} as IAgentRuntime, makeMessage("use the browser"), {} as State, { parameters: { op } }))
+      const browser = "org.mozilla.firefox"
+      const screen = (extra: Record<string, unknown> = {}) => ({
+        tier: "TierAccessibility", packageName: browser, activityName: "BrowserActivity", protection: "ScreenClear", webUri: "https://example.org/",
+        nodes: [
+          { nodeId: "search", role: "button", text: "Search", bounds: { left: 0, top: 0, right: 100, bottom: 40 }, clickable: true },
+          { nodeId: "password", role: "edit", text: "hunter2", bounds: { left: 0, top: 50, right: 100, bottom: 90 }, editable: true, sensitive: true },
+        ],
+        ...extra,
+      })
+
+      const offeredBeforeTier = try promise(() => action.validate({} as IAgentRuntime, makeMessage("")))
+      const firstSight = try call("POST", deviceControlPaths.observe, screen())
+      const unleased = try act({ type: "ui_click", snapshotId: 1, expectedPackage: browser, nodeId: "search" })
+      const asked = try call("GET", deviceControlPaths.state)
+      const blockedLease = try call("POST", deviceControlPaths.lease, { packageName: "com.android.settings", maxOps: 2, durationMs: 60_000 })
+      const ownBlocked = try call("POST", deviceControlPaths.lease, { packageName: "org.example.owners.own.app", maxOps: 2, durationMs: 60_000 })
+      const granted = try call("POST", deviceControlPaths.lease, { packageName: browser, maxOps: 3, durationMs: 60_000 })
+      const onPassword = try act({ type: "ui_set_text", snapshotId: 1, expectedPackage: browser, nodeId: "password", text: "x" })
+      const clicked = try fork act({ type: "ui_click", snapshotId: 1, expectedPackage: browser, nodeId: "search" })
+      try yieldNow
+      const queued = try call("GET", deviceControlPaths.next)
+      const receipt = try call("POST", deviceControlPaths.receipt, { opId: 1, outcome: "done", postSnapshotId: 2 })
+      const clickResult = try join clicked
+      const nothingQueued = try call("GET", deviceControlPaths.next)
+      const secondSight = try call("POST", deviceControlPaths.observe, screen())
+      const stale = try act({ type: "ui_click", snapshotId: 1, expectedPackage: browser, nodeId: "search" })
+      const scrolling = try fork act({ type: "ui_scroll", snapshotId: 2, expectedPackage: browser, direction: "down" })
+      try yieldNow
+      const scrollQueued = try call("GET", deviceControlPaths.next)
+      const locked = try call("POST", deviceControlPaths.observe, screen({ protection: "ScreenLocked", nodes: [] }))
+      const scrollResult = try join scrolling
+      const afterLock = try call("GET", deviceControlPaths.state)
+      const regranted = try call("POST", deviceControlPaths.observe, screen())
+      const renewed = try call("POST", deviceControlPaths.lease, { packageName: browser, maxOps: 1, durationMs: 1_000 })
+      clock += 2_000
+      const expired = try call("GET", deviceControlPaths.state)
+      const stopped = try call("POST", deviceControlPaths.stop, {})
+      const afterStop = try act({ type: "app_launch_package", packageName: browser })
+      const interrupted = try call("POST", deviceControlPaths.interrupt, { reason: "owner_touch", packageName: "com.android.settings" })
+      const pageAdmits = (target: string) => admitRoute((plugin.routes ?? []).map(({ handler: _, ...route }) => route), { method: "POST", target, body: undefined, streamed: false }).tag
+
+      try Effect.try(() => {
+        assert.strictEqual(offeredBeforeTier, false)
+        assert.deepStrictEqual([firstSight.status, firstSight.body.snapshotId], [200, 1])
+        assert.deepStrictEqual([unleased.success, unleased.data?.code], [false, "LEASE_REQUIRED"])
+        assert.deepStrictEqual(asked.body.leaseRequest, { packageName: browser, requestedOp: "ui_click", requestedAt: 1_000 })
+        assert.deepStrictEqual(asked.body.foreground?.nodes[1]?.text, "[REDACTED]")
+        assert.deepStrictEqual([blockedLease.status, blockedLease.body.error, ownBlocked.body.error], [403, "BLOCKED_PACKAGE", "BLOCKED_PACKAGE"])
+        assert.deepStrictEqual([granted.status, granted.body.lease?.status, granted.body.lease?.maxOps], [200, "LeaseActive", 3])
+        assert.deepStrictEqual(onPassword.data?.code, "SENSITIVE_VIEW")
+        assert.deepStrictEqual([queued.body.op?.opId, queued.body.op?.expectedPackage, queued.body.op?.boundSnapId, queued.body.op?.op.type], [1, browser, 1, "ui_click"])
+        assert.deepStrictEqual([receipt.status, clickResult.success, clickResult.data?.status, clickResult.data?.postSnapshotId], [200, true, "done", 2])
+        assert.strictEqual(nothingQueued.body.op, null)
+        assert.deepStrictEqual([secondSight.body.snapshotId, stale.data?.code], [2, "STALE_SNAPSHOT"])
+        assert.strictEqual(scrollQueued.body.op?.op.type, "ui_scroll")
+        assert.deepStrictEqual([locked.status, scrollResult.success, scrollResult.data?.status, scrollResult.data?.code], [200, false, "preempted", "screen_changed"])
+        assert.deepStrictEqual([afterLock.body.lease?.status, afterLock.body.foreground?.nodes, afterLock.body.foreground?.webUri], ["LeaseRevoked", [], null])
+        assert.deepStrictEqual([regranted.status, renewed.status, expired.body.lease?.status], [200, 200, "LeaseRevoked"])
+        assert.deepStrictEqual([stopped.body.killed, afterStop.data?.code], [true, "KILL_SWITCH_ACTIVE"])
+        assert.deepStrictEqual([interrupted.body.foreground?.targetKind, interrupted.body.foreground?.packageName], ["BlockedApp", "com.android.settings"])
+        assert.deepStrictEqual([pageAdmits(deviceControlPaths.lease), pageAdmits(deviceControlPaths.observe), pageAdmits(deviceControlPaths.receipt)], ["Admitted", "RouteRefused", "RouteRefused"])
       })
     },
   )
