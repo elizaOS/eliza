@@ -531,6 +531,123 @@ public enum OnDeviceIntelligence {
         return (ans.answer, ans.engineUsed, ans.citedRecords)
     }
 
+    /// Pure model-provider result returned to `@elizaos/core` (`TEXT_SMALL` / `TEXT_LARGE` handlers).
+    /// Contains zero agent/persona logic — strictly on-device LLM inference.
+    public struct ModelProviderResult: Sendable {
+        public let text: String
+        public let engine: String
+        public let available: Bool
+        public let finishReason: String
+
+        public init(text: String, engine: String, available: Bool, finishReason: String) {
+            self.text = text
+            self.engine = engine
+            self.available = available
+            self.finishReason = finishReason
+        }
+    }
+
+    /// Reports whether Apple FoundationModels on-device inference is currently available on this hardware.
+    public static func modelAvailability() -> (available: Bool, engine: String, modelId: String) {
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
+            return (true, "Apple FoundationModels (On-Device)", "apple-foundation-models")
+        }
+        #endif
+        return (false, "On-Device Deterministic Fallback", "apple-foundation-unavailable")
+    }
+
+    /// Pure stateless/streaming inference entry point for `@elizaos/core` model registration.
+    /// Does NOT attach custom Swift personas, tools, or fake conversation state.
+    public static func streamModelCompletion(
+        systemPrompt: String,
+        prompt: String,
+        maxTokens: Int? = nil,
+        temperature: Double? = nil,
+        onDelta: @escaping @Sendable (String, String) async -> Void
+    ) async -> ModelProviderResult {
+        let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPrompt.isEmpty else {
+            return ModelProviderResult(text: "", engine: activeEngineLabel, available: false, finishReason: "empty")
+        }
+
+        let trimmedSystem = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, *), SystemLanguageModel.default.isAvailable {
+            let session: LanguageModelSession = trimmedSystem.isEmpty
+                ? LanguageModelSession()
+                : LanguageModelSession(instructions: trimmedSystem)
+            var options = GenerationOptions()
+            if let temperature {
+                options.temperature = max(0.0, min(2.0, temperature))
+            }
+            if let maxTokens, maxTokens > 0 {
+                options.maximumResponseTokens = maxTokens
+            }
+            do {
+                var emitted = ""
+                let stream = session.streamResponse(to: Prompt(trimmedPrompt), options: options)
+                for try await snapshot in stream {
+                    if Task.isCancelled {
+                        return ModelProviderResult(
+                            text: emitted,
+                            engine: "Apple FoundationModels (On-Device)",
+                            available: true,
+                            finishReason: "aborted"
+                        )
+                    }
+                    let cumulative = snapshot.content
+                    if cumulative.count > emitted.count, cumulative.hasPrefix(emitted) {
+                        let delta = String(cumulative.dropFirst(emitted.count))
+                        emitted = cumulative
+                        if !delta.isEmpty {
+                            await onDelta(delta, emitted)
+                        }
+                    } else if cumulative != emitted && !cumulative.isEmpty {
+                        emitted = cumulative
+                        await onDelta(cumulative, emitted)
+                    }
+                }
+                let finalClean = emitted.trimmingCharacters(in: .whitespacesAndNewlines)
+                return ModelProviderResult(
+                    text: finalClean,
+                    engine: "Apple FoundationModels (On-Device)",
+                    available: true,
+                    finishReason: "stop"
+                )
+            } catch {
+                ElizaDiagnosticsLog.record("FoundationModels pure completion error: \(error.localizedDescription)")
+                return ModelProviderResult(
+                    text: "",
+                    engine: "Apple FoundationModels (On-Device)",
+                    available: false,
+                    finishReason: "error"
+                )
+            }
+        }
+        #endif
+
+        return ModelProviderResult(
+            text: "",
+            engine: "Apple FoundationModels (Unavailable)",
+            available: false,
+            finishReason: "unavailable"
+        )
+    }
+
+    /// Generates an on-device semantic embedding vector via Apple `NaturalLanguage` (`NLEmbedding`).
+    public static func embedText(_ text: String) -> [Double] {
+        guard let packed = SemanticVectorEngine.embed(text: text),
+              packed.count >= MemoryLayout<Float>.size else {
+            return []
+        }
+        let count = packed.count / MemoryLayout<Float>.size
+        return packed.withUnsafeBytes { raw in
+            let floats = raw.bindMemory(to: Float.self)
+            return (0..<count).map { Double(floats[$0]) }
+        }
+    }
+
     @discardableResult
     public static func enrichPendingRecords(
         database: MemoryGraphDatabase = .shared,
