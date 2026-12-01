@@ -1052,6 +1052,7 @@ module cachedJourney {
       requirePublicInferenceCapacity(publicOffline)
       const publicKey = "00000000-0000-4000-8000-000000000198"
       const expiredPublicKey = "00000000-0000-4000-8000-000000000199"
+      const lostPublicKey = "00000000-0000-4000-8000-000000000197"
       const publicRequest = (key: string) => ({ ...json(prompt), headers: { ...bearer, "content-type": "application/json", "idempotency-key": key } })
       const publicInit = publicRequest(publicKey)
       const beforePublic = llm.bodies.length
@@ -1065,15 +1066,20 @@ module cachedJourney {
       const dispatchShape = Schema.Tuple([Schema.Literal("dispatched"), Schema.fromJsonString(publicDispatch)])
       const permits = new Map<string, typeof publicDispatch.Type>()
       const supplierClock = vi.spyOn(Date, "now")
+      let lostReceiptKey: string | undefined
       afterReceipt = async (args, result) => {
         const key = args[3]
         if (args[0] !== "EVAL" || result !== "fresh" || typeof key !== "string") return
-        const id = [publicKey, expiredPublicKey].find((requestId) => key.includes(requestId))
+        const id = [publicKey, expiredPublicKey, lostPublicKey].find((requestId) => key.includes(requestId))
         if (id === undefined) return
         const stored = await grantRuntime.cache.command(["HMGET", key, "state", "receipt"])
         const [, receipt] = Schema.decodeUnknownSync(dispatchShape)(stored)
         permits.set(id, receipt)
         if (id === expiredPublicKey) supplierClock.mockReturnValue(receipt.publicPermitStartsBefore)
+        if (id === lostPublicKey) {
+          lostReceiptKey = key
+          throw new Error("fixture dropped the public batch admission acknowledgement")
+        }
       }
       try {
         nextProviderReply = (reply) => {
@@ -1084,6 +1090,14 @@ module cachedJourney {
         assert.equal(publicAnswer.status, 200, await publicAnswer.text())
         const duplicate = await call("chat/completions", publicInit, publicOffline)
         assert.equal(duplicate.status, 409, await duplicate.text())
+        const lost = await call("chat/completions", publicRequest(lostPublicKey), publicOffline)
+        assert.equal(lost.status, 503, await lost.text())
+        assert.ok(lostReceiptKey)
+        assert.deepEqual(await grantRuntime.cache.command(["HMGET", lostReceiptKey, "state", "settlement"]),
+          ["free", JSON.stringify({ kind: "known", actual: 0 })])
+        const retried = await call("chat/completions", publicRequest(lostPublicKey), publicOffline)
+        assert.equal(retried.status, 409, await retried.text())
+        assert.equal(llm.bodies.length, beforePublic + 1)
         const expired = await call("chat/completions", publicRequest(expiredPublicKey), publicOffline)
         assert.equal(expired.status, 503, await expired.text())
         assert.ok(permits.has(expiredPublicKey))
@@ -1101,11 +1115,13 @@ module cachedJourney {
         ["%" + publicKey + "%", permits.get(publicKey)?.publicPermitId]
       )
       assert.deepEqual(captured.rows.map((row) => [row.captured === row.charged, Number(row.captured) > 0]), [[true, true]])
-      const unsent = await database.db.query(
-        "SELECT p.cost_upper::integer, p.captured::integer, u.charged::integer FROM public_inference_permits p JOIN usage_records u ON u.hold_key LIKE $1 WHERE p.id = $2",
-        ["%" + expiredPublicKey + "%", expiredPermit.publicPermitId]
-      )
-      assert.deepEqual(unsent.rows, [{ cost_upper: 0, captured: 0, charged: 0 }])
+      for (const requestId of [expiredPublicKey, lostPublicKey]) {
+        const unsent = await database.db.query(
+          "SELECT p.cost_upper::integer, p.captured::integer, u.charged::integer FROM public_inference_permits p JOIN usage_records u ON u.hold_key LIKE $1 WHERE p.id = $2",
+          ["%" + requestId + "%", permits.get(requestId)?.publicPermitId]
+        )
+        assert.deepEqual(unsent.rows, [{ cost_upper: 0, captured: 0, charged: 0 }])
+      }
 
       const priorClefCalls = clefModels.length
       const warmingClef = await decide(publicOnline)
