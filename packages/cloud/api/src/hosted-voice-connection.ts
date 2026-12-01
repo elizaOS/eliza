@@ -5,10 +5,6 @@ import {
 } from "@elizaos/cloud-shared/lib/voice-session/config";
 import { getVoiceSessionRegistry } from "@elizaos/cloud-shared/lib/voice-session/session-registry";
 import { hostedVoiceLimits } from "./public-inference-exposure";
-import {
-  CARTESIA_PUBLISHED_USD_PER_CREDIT,
-  parseCartesiaUsdPerCredit,
-} from "../v1/voice/stt/cartesia-pricing";
 import type { ProviderSocketBudget } from "../v1/voice/session/lib/provider-socket-factory";
 import { createHash } from "node:crypto";
 import { runWithCloudBindingsAsync } from "@elizaos/cloud-shared/lib/runtime/cloud-bindings";
@@ -153,26 +149,11 @@ export class HostedVoiceConnection {
       : funding.balance.balanceUsd;
     if (remaining === undefined || remaining <= 0)
       return new Response(null, { status: 402 });
-    const cartesiaPrice = Math.max(
-      CARTESIA_PUBLISHED_USD_PER_CREDIT,
-      parseCartesiaUsdPerCredit(this.env.CARTESIA_STT_USD_PER_CREDIT),
-    );
-    const cartesiaSeconds =
-      Math.ceil(budget.pcmBytes / 32_000) + budget.providerOpens;
     const suppliers: Array<{
       provider: string;
       cost: { maximumMicros: number } | { operation: string };
     }> = [
-      {
-        provider: "cartesia",
-        cost: {
-          maximumMicros: Math.ceil(
-            (3 * cartesiaSeconds + budget.synthesisWireBytes) *
-              cartesiaPrice *
-              1e6,
-          ),
-        },
-      },
+      { provider: "cartesia", cost: { operation: "hosted-voice-session" } },
       {
         provider: "agent-runtime",
         cost: { operation: "hosted-voice-session" },

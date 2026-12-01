@@ -190,6 +190,7 @@ test("a signed hosted voice owner delivers PCM with one standing read, including
               accountMicros: 5_000_000,
               providers: { cartesia: 5_000_000, "agent-runtime": 1000 },
               maximumPerCallMicros: {
+                cartesia: { "hosted-voice-session": 500_000 },
                 "agent-runtime": { "hosted-voice-session": 100 },
               },
               hostedVoice: {

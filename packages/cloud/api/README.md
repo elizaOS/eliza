@@ -56,24 +56,38 @@ Direct Cerebras Qwen and GPT OSS reserve both sides of the published context
 window at their respective input and output token rates. This covers all
 output permitted by the window.
 
-Cartesia Sonic reserves the input character count at the deployment's Cartesia
-credit price. Other public speech dispatches require
-`maximumPerCallMicros[provider][operation]`, using `speech-to-text` or
-`text-to-speech`. Set that amount from an enforced supplier limit or a
-verified worst-case cost for every format, voice, model and option reachable
-in that deployment. ElevenLabs shared voices can carry custom rate
-multipliers. Compressed audio duration estimates only size customer billing.
+Cartesia Ink batch transcription can reserve from the frames in a validated
+PCM recording or the packet and timestamp bounds in a checksummed, single-stream
+mono/stereo Ogg Opus recording. The Worker sends PCM with canonical WAV headers
+and preserves the original Opus packets.
+It reserves a whole credit for every started two seconds per channel at the
+greater of the configured credit price and the highest published paid self-serve
+rate. Other encodings require an enforced ceiling for the physical provider.
+
+For ElevenLabs Multilingual v2, configure
+`unitPricesMicros.elevenlabs.eleven_multilingual_v2` with a verified maximum
+price per input character for the deployment account, including legacy overage.
+The minimum accepted setting is 100 millionths of a dollar. The post-response
+checker fetches authenticated voice metadata. Premade, generated, instant
+cloned and account-owned private professional voices with base rates can use
+this ceiling. Shared professional voices can carry a voice-specific multiplier.
+[ElevenLabs custom voice rates](https://elevenlabs.io/docs/help-center/product/voices/voice-library/what-are-custom-rates-and-credit-multipliers)
+and [ElevenLabs usage billing](https://elevenlabs.io/docs/help-center/account/general/what-is-the-price-for-usage-based-billing).
+
+Other public speech dispatches require `maximumPerCallMicros[provider][operation]`
+for `speech-to-text` or `text-to-speech`. Set an amount that covers all reachable
+voices, formats, models and options under an enforceable supplier ceiling.
+Cartesia describes Sonic character metering as approximate because preprocessing
+can change credit usage. Sonic requires a certified operation ceiling.
+[Cartesia credit metering](https://docs.cartesia.ai/pricing).
 
 Conversational voice mints each signed session into its stage's
 `HOSTED_VOICE_CONNECTIONS` namespace. Configure `hostedVoice.providerOpens`,
-`pcmBytes`, `synthesisWireBytes`, and `conversationRequests` on that same
-exposure policy. The hold covers up to three Cartesia credits per second of
-16 kHz mono PCM, rounded up per connection, and one credit per input
-character bounded by the transmitted synthesis bytes. It uses the greater of
-the account override and the highest published self-serve Cartesia rate.
-Supported Fish models are bounded at $15 per million synthesis bytes,
-including fallback and retries. [Cartesia pricing](https://www.cartesia.ai/pricing)
-and [Fish API rates](https://fish.audio/app/developers/).
+`pcmBytes`, `synthesisWireBytes`, and `conversationRequests` on the same
+exposure policy. Cartesia requires a certified `hosted-voice-session` ceiling
+covering the permitted realtime recognition and synthesis. Supported Fish models
+reserve up to $15 per million synthesis bytes, including fallback and retries.
+[Fish API rates](https://fish.audio/app/developers/).
 
 Set `maximumPerCallMicros["agent-runtime"]["hosted-voice-session"]` for a
 certified conversation backend. The backend ceiling must cover every model,

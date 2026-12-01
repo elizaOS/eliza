@@ -1,4 +1,3 @@
-import { parseCartesiaUsdPerCredit } from "../stt/cartesia-pricing";
 import {
   CLOUDFLARE_TTS_MAX_CHARACTERS,
   CloudflareSpeechError,
@@ -361,6 +360,17 @@ async function __hono_POST(c: AppContext) {
       service: "tts" as const,
       priceModel: synthesis?.priceModel,
       firstLine: synthesis?.firstLine,
+      ...(synthesis &&
+      body &&
+      !hasTtsSynthesisOptions(body) &&
+      providerSelection?.provider === "elevenlabs"
+        ? {
+            elevenVoice: {
+              id: synthesis.resolvedVoiceId,
+              characters: body.text.length,
+            },
+          }
+        : {}),
     };
     const {
       user,
@@ -678,12 +688,8 @@ async function __hono_POST(c: AppContext) {
       affiliateCode: request.headers.get("X-Affiliate-Code"),
       description: `TTS generation: ${text.length} chars${isCustomVoice ? " (custom voice)" : ""}`,
     };
-    const cartesiaMaximum =
-      providerSelection.provider === "cartesia"
-        ? text.length *
-          parseCartesiaUsdPerCredit(c.env.CARTESIA_STT_USD_PER_CREDIT)
-        : undefined;
-    let actualProviderUsd: number | undefined;
+    const elevenRateMicros = speech?.standardElevenRateMicros;
+    let observedSupplierUsd: number | undefined;
     try {
       const admission = await admitFlatGenerativeOperation({
         c,
@@ -692,10 +698,10 @@ async function __hono_POST(c: AppContext) {
         cost: billingCost,
         providerExposure: {
           provider: providerSelection.provider,
-          ...(cartesiaMaximum === undefined
+          ...(elevenRateMicros === undefined
             ? { operation: "text-to-speech" }
-            : { maximumUsd: cartesiaMaximum }),
-          actualProviderUsd: () => actualProviderUsd,
+            : { maximumUsd: (elevenRateMicros * text.length) / 1e6 }),
+          actualProviderUsd: () => observedSupplierUsd,
           uniqueSettlement: ttsIdempotencyKey === null,
         },
         admissionSnapshot,
@@ -798,6 +804,13 @@ async function __hono_POST(c: AppContext) {
         await markPaidTtsProviderDispatch();
         const synthesis = {
           ...TtsSynthesisOptions.parse(body),
+          ...(elevenRateMicros === undefined
+            ? {}
+            : {
+                onBilledCharacters: (n: number) => {
+                  observedSupplierUsd = (n * elevenRateMicros) / 1e6;
+                },
+              }),
           text,
           voiceId: resolvedVoiceId,
           modelId,
@@ -838,7 +851,6 @@ async function __hono_POST(c: AppContext) {
           await settleUnknown?.();
           return;
         }
-        if (wav !== undefined || delivered) actualProviderUsd = cartesiaMaximum;
         const billing = await billFlatUsage(
           {
             ...billingContext,

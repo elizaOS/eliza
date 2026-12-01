@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { parseThinkingBudgetFromCharacterSettings } from "../providers/anthropic-thinking";
+import { getCloudAwareEnv } from "../runtime/cloud-bindings";
 import { cerebrasTokenTariff } from "./ai-pricing/providers/bitrouter";
 import { PLATFORM_MARKUP_MULTIPLIER } from "../pricing";
 import {
@@ -101,6 +102,8 @@ export type SpeechInferenceDimensions = {
   service: "tts" | "stt";
   priceModel?: string;
   firstLine?: SpeechFirstLine;
+  elevenVoice?: { id: string; characters: number };
+  prepareTranscriptionExposure?: () => Promise<ProviderExposure | undefined>;
 };
 export type ReadonlyInferenceDimensions =
   | SpeechInferenceDimensions
@@ -115,7 +118,11 @@ export type ReadonlyInferenceDimensions =
       appId?: string | null;
       affiliateCode?: string | null;
     };
-type SpeechData = { price?: PreparedPricingEntry; firstLine?: SpeechFirstLineAudio | null };
+type SpeechData = {
+  price?: PreparedPricingEntry;
+  firstLine?: SpeechFirstLineAudio | null;
+  standardElevenRateMicros?: number;
+};
 export interface ReadonlyInferenceAccess extends ReadonlyInferenceAuthority {
   kind: "authorized";
   expiresAt: number;
@@ -160,7 +167,12 @@ if ARGV[2]~='' then
   end
   audio=redis.call('GET',KEYS[3]..owner..':'..ARGV[3])
 end
-return {value,price,audio}
+local voice=false
+if ARGV[5]=="1" then
+  local observed=redis.call("GET",KEYS[4])
+  if observed then voice={observed,redis.call("PTTL",KEYS[4])} end
+end
+return {value,price,audio,voice}
 `;
 const lock = `
 if not redis.call('SET',KEYS[2],ARGV[1],'NX','EX',30) then return 0 end
@@ -278,6 +290,54 @@ function poolFor(d: ReadonlyInferenceDimensions) {
   return d.service === "chat" && d.requestedModel
     ? resolvePooledDirectProviderForModel(d.requestedModel)
     : null;
+}
+
+let priorVoicePolicy: { raw?: string; rate?: number } | undefined;
+function elevenVoiceTerms(d: ReadonlyInferenceDimensions) {
+  if (
+    d.service !== "tts" ||
+    d.priceModel !== "elevenlabs/eleven_multilingual_v2" ||
+    !d.elevenVoice ||
+    !/^[a-zA-Z0-9]{1,64}$/.test(d.elevenVoice.id)
+  )
+    return;
+  const env = getCloudAwareEnv();
+  const apiKey = env.ELEVENLABS_API_KEY;
+  if (!apiKey) return;
+  const policy = env.PUBLIC_INFERENCE_EXPOSURE_LIMITS;
+  if (!priorVoicePolicy || priorVoicePolicy.raw !== policy) {
+    priorVoicePolicy = { raw: policy };
+    try {
+      const configured: unknown = JSON.parse(policy ?? "");
+      if (
+        obj(configured) &&
+        obj(configured.unitPricesMicros) &&
+        obj(configured.unitPricesMicros.elevenlabs)
+      ) {
+        const amount = configured.unitPricesMicros.elevenlabs.eleven_multilingual_v2;
+        if (
+          typeof amount === "number" &&
+          Number.isSafeInteger(amount) &&
+          amount >= 100 &&
+          amount <= 1_000_000
+        )
+          priorVoicePolicy.rate = amount;
+      }
+    } catch {
+      return;
+    }
+  }
+  if (!priorVoicePolicy.rate) return;
+  const id = d.elevenVoice.id;
+  const key =
+    prefix() + "eleven-voice:" + hash(JSON.stringify([apiKey, id, priorVoicePolicy.rate]));
+  return {
+    id,
+    apiKey,
+    key,
+    rateMicros: priorVoicePolicy.rate,
+    maximumUsd: (priorVoicePolicy.rate * d.elevenVoice.characters) / 1e6,
+  };
 }
 
 function priceKey(d: ReadonlyInferenceDimensions, pooled = false): string {
@@ -457,7 +517,38 @@ async function refresh(
         await publishSpeechFirstLine(d.firstLine, ctx.orgId, first);
       }
     };
-    const assets = Promise.allSettled([hydratePrice(), hydrateAudio()]);
+    const terms = elevenVoiceTerms(d);
+    const hydrateVoice = async () => {
+      if (!terms) return;
+      const known = await store.get(terms.key);
+      if (known === "standard" || known === "unverified") return known;
+      const keys = [terms.key, terms.key + ":refresh"];
+      if (!(await store.eval(lock, keys, [id]))) return;
+      const started = Date.now();
+      const { getElevenLabsService } = await import("./elevenlabs");
+      const voice = await getElevenLabsService({ ELEVENLABS_API_KEY: terms.apiKey }).getVoiceById(
+        terms.id,
+        { maxRetries: 0, timeoutInSeconds: 5 },
+      );
+      const category = voice.category;
+      const standard =
+        voice.voiceId === terms.id &&
+        !voice.sharing?.rate &&
+        !voice.sharing?.fiatRate &&
+        !voice.sharing?.financialRewardsEnabled &&
+        (category === "premade" ||
+          category === "generated" ||
+          category === "cloned" ||
+          (category === "professional" &&
+            voice.isOwner === true &&
+            (!voice.sharing || voice.sharing.status === "disabled")));
+      const result = standard ? "standard" : "unverified";
+      const seconds = Math.floor((started + standingLifetimeMs - Date.now()) / 1000);
+      if (seconds < 1 || !(await store.eval(publish, keys, [id, result, seconds]))) return;
+      return result;
+    };
+    const voice = hydrateVoice();
+    const assets = Promise.allSettled([hydratePrice(), hydrateAudio(), voice]);
     if (!acquired) {
       await assets;
       return;
@@ -490,6 +581,29 @@ async function refresh(
           },
           d,
         );
+      }
+      if (published && d.service !== "chat" && ctx.admission && !ctx.admission.billingHold) {
+        const available = availableFunding({ ctx, payer });
+        if (available && available > 0) {
+          const cost =
+            terms && (await voice.catch(() => undefined)) === "standard"
+              ? { provider: "elevenlabs", maximumUsd: terms.maximumUsd, uniqueSettlement: false }
+              : await d.prepareTranscriptionExposure?.();
+          if (cost)
+            await prepareInferenceExposure(
+              exposureDemand(
+                {
+                  ctx,
+                  payer,
+                  speech: {},
+                  standingUntil: Math.min(expiresAt, checkedAt + standingLifetimeMs),
+                  credentialDigest: key.slice(key.lastIndexOf(":") + 1),
+                },
+                cost,
+                available,
+              ),
+            );
+        }
       }
       await assets;
       return;
@@ -539,6 +653,7 @@ export async function readOnlyInference(
       ]),
     );
   const first = d.service === "chat" ? undefined : d.firstLine;
+  const voiceTerms = elevenVoiceTerms(d);
   const request = new Request(req.url, { headers: req.headers });
   afterInferenceBody(lifetime, async () => {
     try {
@@ -550,14 +665,16 @@ export async function readOnlyInference(
     }
   });
   try {
+    const readAt = Date.now();
     const result = await redis().evalRo(
       read,
-      [key, prefix() + "price:", prefix() + "audio:"],
+      [key, prefix() + "price:", prefix() + "audio:", voiceTerms?.key ?? key],
       [
         priceKey(d),
         first?.scope ?? "",
         first ? hashCloudCacheKey(first.key) : "",
         priceKey(d, true),
+        voiceTerms ? "1" : "",
       ],
     );
     if (!Array.isArray(result) || !result[0]) return warming();
@@ -604,7 +721,7 @@ export async function readOnlyInference(
         const now = Date.now();
         if (now >= expiresAt)
           throw new ApiError(401, "authentication_required", "Inference credential expired.");
-        if (now < checkedAt || now - checkedAt >= standingLifetimeMs)
+        if (now < checkedAt || now >= access.standingUntil)
           throw new ApiError(
             503,
             "service_unavailable",
@@ -648,6 +765,18 @@ export async function readOnlyInference(
       if (!access.pooledCredential) access.languageRoute = languageExposure(d);
     } else {
       const speech: SpeechData = {};
+      const observed = result[3];
+      if (
+        voiceTerms &&
+        Array.isArray(observed) &&
+        (observed[0] === "standard" || observed[0] === '"standard"') &&
+        typeof observed[1] === "number" &&
+        observed[1] > 0 &&
+        observed[1] <= standingLifetimeMs
+      ) {
+        speech.standardElevenRateMicros = voiceTerms.rateMicros;
+        access.standingUntil = Math.min(access.standingUntil, readAt + observed[1]);
+      }
       if (obj(price) && price.lookupModel === d.priceModel)
         speech.price = speechPrice(price.entry, d.service);
       const firstRead = unpack(result[2]);

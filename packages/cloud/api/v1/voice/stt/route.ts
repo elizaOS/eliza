@@ -79,6 +79,8 @@ import {
   timeSpeechPhase,
 } from "../../../src/lib/generative-route-auth";
 import {
+  boundedCartesiaRecording,
+  CARTESIA_PUBLISHED_USD_PER_CREDIT,
   calculateCartesiaSttCost,
   parseCartesiaUsdPerCredit,
 } from "./cartesia-pricing";
@@ -535,6 +537,47 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
       return sizeCheckedRequest;
     }
     request = sizeCheckedRequest;
+    let parsed: Promise<FormData> | undefined;
+    let bytes: Promise<Buffer<ArrayBuffer>> | undefined;
+    let bounded: ReturnType<typeof boundedCartesiaRecording> | null = null;
+    const readForm = () => (parsed ??= request.formData());
+    const readBytes = (file: File) =>
+      (bytes ??= file.arrayBuffer().then((data) => Buffer.from(data)));
+    const readBound = (buffer: Buffer<ArrayBuffer>) => {
+      if (bounded === null) bounded = boundedCartesiaRecording(buffer);
+      return bounded;
+    };
+    const maximumCost = (seconds: number, rate: number) =>
+      Math.ceil(seconds / 2) *
+      Math.max(CARTESIA_PUBLISHED_USD_PER_CREDIT, rate);
+    const prepareTranscriptionExposure = async () => {
+      if (
+        !env.CARTESIA_API_KEY ||
+        !request.headers.get("content-type")?.includes("multipart/form-data")
+      )
+        return;
+      const form = await readForm();
+      const selected = form.getAll("provider");
+      if (
+        selected.length > 1 ||
+        (selected[0] ?? parseBatchSttProvider(env.VOICE_BATCH_STT_PROVIDER)) !==
+          "cartesia"
+      )
+        return;
+      const file = form.get("audio");
+      if (!(file instanceof File) || !file.size || file.size > MAX_FILE_SIZE)
+        return;
+      const recording = readBound(await readBytes(file));
+      if (!recording) return;
+      return {
+        provider: "cartesia",
+        maximumUsd: maximumCost(
+          recording.maximumSeconds,
+          parseCartesiaUsdPerCredit(env.CARTESIA_STT_USD_PER_CREDIT),
+        ),
+        uniqueSettlement: true,
+      };
+    };
 
     const authStartedAt = performance.now();
     const {
@@ -549,7 +592,11 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
       compatibility: "raw",
       rateLimitEndpoint: "strict",
       deferStrongCredentialCheck: true,
-      speech: { service: "stt", priceModel: STT_PRICING_PROXY_MODEL },
+      speech: {
+        service: "stt",
+        priceModel: STT_PRICING_PROXY_MODEL,
+        prepareTranscriptionExposure,
+      },
     }).finally(() => {
       timings.push({
         name: "auth",
@@ -581,9 +628,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
 
     let formData: FormData;
     try {
-      formData = await timeSpeechPhase(c, "multipart_decode", () =>
-        request.formData(),
-      );
+      formData = await timeSpeechPhase(c, "multipart_decode", readForm);
     } catch (error) {
       // error-policy:J3 malformed multipart bytes are explicit invalid input.
       logger.warn("[Voice STT API] Invalid multipart form data", {
@@ -637,8 +682,8 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
       );
     }
 
-    const buffer = Buffer.from(
-      await timeSpeechPhase(c, "audio_buffer", () => audioFile.arrayBuffer()),
+    const buffer = await timeSpeechPhase(c, "audio_buffer", () =>
+      readBytes(audioFile),
     );
     const fileTypeResult = await timeSpeechPhase(c, "audio_sniff", () =>
       fileTypeFromBuffer(buffer),
@@ -712,6 +757,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
     const reserveOr402 = async (
       billingContext: BillingContext,
       sttCost: Awaited<ReturnType<typeof calculateSTTCostFromCatalog>>,
+      maximumUsd?: number,
     ): Promise<
       Response | Awaited<ReturnType<typeof admitFlatGenerativeOperation>>
     > => {
@@ -726,7 +772,9 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
           cost: sttCost,
           providerExposure: {
             provider: billingContext.provider,
-            operation: "speech-to-text",
+            ...(maximumUsd === undefined
+              ? { operation: "speech-to-text" }
+              : { maximumUsd }),
             uniqueSettlement: true,
             actualProviderUsd: () => actualProviderUsd,
           },
@@ -1074,9 +1122,13 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
         description: `STT transcription: ${estimate.estimatedDurationMinutes.toFixed(2)} min`,
         metadata: { pricingSource: "cartesia_account_credit_rate" },
       };
+      const recording = readBound(buffer);
       const cartesiaAdmission = await reserveOr402(
         cartesiaBillingContext,
         estimatedSttCost,
+        recording
+          ? maximumCost(recording.maximumSeconds, cartesiaUsdPerCredit)
+          : undefined,
       );
       if (cartesiaAdmission instanceof Response) return cartesiaAdmission;
       reservation = cartesiaAdmission.reservation;
@@ -1086,7 +1138,8 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
       const cartesiaForm = new FormData();
       cartesiaForm.append(
         "file",
-        new File([buffer], audioFile.name, { type: finalMimeType }),
+        recording?.file ??
+          new File([buffer], audioFile.name, { type: finalMimeType }),
       );
       cartesiaForm.append("model", CARTESIA_BATCH_STT_MODEL);
       // Cartesia batch STT accepts ISO-639-1 languages; callers may send

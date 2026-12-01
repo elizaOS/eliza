@@ -297,14 +297,26 @@ test.each([
       "audio",
       new File([oneSecondWav()], "note.wav", { type: "audio/wav" }),
     );
+    const background: Promise<unknown>[] = [];
     const response = await sttApp.request(
       "http://cloud.test/",
       { method: "POST", body: form },
       { VOICE_BATCH_STT_PROVIDER: "elevenlabs", ELEVENLABS_API_KEY: "el-test" },
+      {
+        waitUntil(task: Promise<unknown>) {
+          background.push(task);
+        },
+        passThroughOnException() {},
+        props: {},
+      },
     );
 
     expect(response.status).toBe(expected);
     expect(dispatched).toBe(1);
+    expect(reconciled).toEqual([]);
+    expect(settledUnknown).toBe(0);
+    await response.arrayBuffer();
+    await Promise.all(background);
     expect(reconciled).toEqual([...released]);
     expect(settledUnknown).toBe(unknown);
   },

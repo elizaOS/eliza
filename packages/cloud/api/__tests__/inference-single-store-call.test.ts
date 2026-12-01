@@ -118,6 +118,7 @@ const PROVIDER_HOSTS = new Set([
   "api.cerebras.ai",
   "api.openai.com",
   "api.cartesia.ai",
+  "api.elevenlabs.io",
   "api.deepgram.com",
 ]);
 const AUTH_ENTRY_KEY_PREFIX = CacheKeys.inference
@@ -135,6 +136,12 @@ let strictBodyOpen = false;
 const outstandingCalls = new Set<Call>();
 let releaseOutstandingStore = () => {};
 const gatePaths: string[] = [];
+const confirmedSupplierCosts: number[] = [];
+const issuedSpeechPermits: Array<{
+  provider: string;
+  maximumMicros: number;
+  endsAt: number;
+}> = [];
 let atProvider: typeof counts | undefined;
 let providerCalls = 0;
 let providerAuthorization: string | null = null;
@@ -142,6 +149,11 @@ let providerDestination: string | undefined;
 let providerModel: string | undefined;
 let providerOutputLimit: number | undefined;
 let exposureFixture = 0;
+const elevenFixtureKey = "eleven-key-for-single-store-call-test";
+const ownVoice = "OwnedVoice01abcDEFGHI";
+const libraryVoice = "LibraryVoice02abcDEFG";
+const voiceMetadataLookups: { id: string; bodyOpen: boolean }[] = [];
+let cartesiaRecording: File | undefined;
 let firstLineLookups = 0;
 let firstLineLookupsAtProvider = 0;
 let cartesiaAudio: (() => ReadableStream<Uint8Array>) | undefined;
@@ -158,6 +170,10 @@ const realFetch = globalThis.fetch;
 
 const bindings = {
   ENVIRONMENT: "single-store-fixture",
+  ELEVENLABS_API_KEY: elevenFixtureKey,
+  PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify({
+    unitPricesMicros: { elevenlabs: { eleven_multilingual_v2: 300 } },
+  }),
   INFERENCE_ADMISSION_GATES: {
     getByName(name: string) {
       return {
@@ -172,15 +188,28 @@ const bindings = {
             const namespace =
               await speechStorage.getDurableObjectNamespace("EXPOSURE");
             const holder = namespace.get(namespace.idFromName(exposureFixture + "/" + name));
+            const payload = await request.text();
+            const command = JSON.parse(payload);
+            if (
+              command.action === "close" &&
+              command.outcome?.kind === "confirmed"
+            )
+              confirmedSupplierCosts.push(command.outcome.providerMicros);
             const response = await holder.fetch(request.url, {
               method: request.method,
               headers: { "content-type": "application/json" },
-              body: await request.text(),
+              body: payload,
             });
-            return new Response(
-              response.status === 204 ? null : await response.text(),
-              { status: response.status },
-            );
+            const body = response.status === 204 ? null : await response.text();
+            if (response.status === 201 && command.action === "issue" && body) {
+              const issued = JSON.parse(body);
+              issuedSpeechPermits.push({
+                provider: command.provider,
+                maximumMicros: issued.maximumMicros,
+                endsAt: issued.endsAt,
+              });
+            }
+            return new Response(body, { status: response.status });
           }
           const reply = gateReply?.(path);
           if (reply) return reply;
@@ -465,9 +494,11 @@ function chat(
 }
 
 const ROUTE_ENV = {
+  ELEVENLABS_API_KEY: elevenFixtureKey,
   CARTESIA_API_KEY: "cartesia-key-for-single-store-call-test",
   DEEPGRAM_API_KEY: "deepgram-key-for-single-store-call-test",
   VOICE_BATCH_STT_PROVIDER: "deepgram",
+  CARTESIA_STT_USD_PER_CREDIT: "0.00033",
 };
 
 function route(name: keyof typeof routes, init: RequestInit): Promise<Call> {
@@ -727,8 +758,8 @@ beforeAll(async () => {
             [JSON.stringify(["chat", "openai/gpt-5-mini", "text"])]: 10000,
           },
           deepgram: { "speech-to-text": 10000 },
-          cartesia: { "speech-to-text": 10000 },
-          elevenlabs: { "speech-to-text": 10000, "text-to-speech": 10000 },
+          cartesia: { "text-to-speech": 10000 },
+          elevenlabs: { "speech-to-text": 10000 },
         },
       }),
     },
@@ -772,6 +803,7 @@ beforeAll(async () => {
   );
   await exec(`INSERT INTO ai_pricing_entries(billing_source,provider,model,product_family,charge_type,unit,unit_price,source_kind,source_url)
     VALUES ('elevenlabs','elevenlabs','elevenlabs/eleven_flash_v2_5','tts','generation','character',0.0001,'fixture','fixture'),
+           ('elevenlabs','elevenlabs','elevenlabs/eleven_multilingual_v2','tts','generation','character',0.0001,'fixture','fixture'),
            ('elevenlabs','elevenlabs','elevenlabs/scribe_v2','stt','generation','minute',0.03,'fixture','fixture')`);
   await exec(`INSERT INTO ai_pricing_entries(billing_source,provider,model,product_family,charge_type,unit,unit_price,source_kind,source_url)
       SELECT source, provider, model, 'language', charge, 'token', price, 'fixture','fixture'
@@ -825,6 +857,22 @@ beforeAll(async () => {
           : input.url;
     const host = new URL(url).hostname;
     if (!PROVIDER_HOSTS.has(host)) return realFetch(input, init);
+    const pathname = new URL(url).pathname;
+    if (host === "api.elevenlabs.io" && pathname.startsWith("/v1/voices/")) {
+      const id = pathname.split("/").at(-1)!;
+      const headers = new Headers(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined),
+      );
+      if (headers.get("xi-api-key") !== elevenFixtureKey)
+        return new Response(null, { status: 401 });
+      voiceMetadataLookups.push({ id, bodyOpen: strictBodyOpen });
+      return Response.json({
+        voice_id: id,
+        category: "professional",
+        is_owner: id === ownVoice,
+        sharing: id === ownVoice ? null : { status: "enabled", rate: 12 },
+      });
+    }
     providerCalls += 1;
     providerDestination = host;
     atProvider = { ...counts };
@@ -842,11 +890,28 @@ beforeAll(async () => {
         model: "text-embedding-3-small",
         usage: { prompt_tokens: 3, total_tokens: 3 },
       });
-    if (host === "api.cartesia.ai")
+    if (host === "api.cartesia.ai" && pathname === "/stt") {
+      const form =
+        init?.body instanceof FormData
+          ? init.body
+          : await new Request(input, init).formData();
+      const recording = form.get("file");
+      if (recording instanceof File) cartesiaRecording = recording;
+      return Response.json({
+        text: "hello",
+        duration: 1,
+        language: "en",
+        words: [],
+      });
+    }
+    if (host === "api.cartesia.ai" || host === "api.elevenlabs.io")
       return new Response(
         cartesiaAudio?.() ?? new Uint8Array([0xff, 0xfb, 0x90, 0x00]),
         {
-          headers: { "Content-Type": "audio/mpeg" },
+          headers: {
+            "Content-Type": "audio/mpeg",
+            ...(host === "api.elevenlabs.io" ? { "character-cost": "52" } : {}),
+          },
         },
       );
     if (host === "api.deepgram.com")
@@ -1299,6 +1364,7 @@ const speak = (
   text = speechParagraph,
   name: "tts" | "legacyTts" = "tts",
   idempotencyKey?: string,
+  synthesis?: { voiceId: string; modelId: string },
 ) =>
   route(name, {
     method: "POST",
@@ -1307,7 +1373,7 @@ const speak = (
       "Content-Type": "application/json",
       ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
     },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, ...synthesis }),
   });
 
 async function fundedSpeechKey() {
@@ -1328,6 +1394,21 @@ async function fundedSpeechKey() {
 }
 
 const speechRead = { cacheReads: 1, gateCalls: 0, primary: 0 };
+
+/** A real permit expires at the UTC minute boundary even between two fixture HTTP calls. */
+async function usePreparedSpeech(
+  provider: string,
+  invoke: () => Promise<Call>,
+) {
+  const ready = issuedSpeechPermits.findLast((p) => p.provider === provider);
+  const call = await invoke();
+  if (call.response.status !== 503 || !ready || ready.endsAt > Date.now())
+    return call;
+  expect(call.beforeProvider).toBeUndefined();
+  expect(call.beforeResponse).toEqual(speechRead);
+  await finish(call);
+  return invoke();
+}
 
 test("canonical and legacy text-to-speech deliver first and final audio while accounting is held", async () => {
   const key = await fundedSpeechKey();
@@ -1367,6 +1448,67 @@ test("canonical and legacy text-to-speech deliver first and final audio while ac
       await finish(call);
     }
   }
+});
+
+test("custom ElevenLabs speech uses authenticated private voice terms and refuses an unbounded library multiplier", async () => {
+  const key = await fundedSpeechKey();
+  const callVoice = (voiceId: string) =>
+    speak(key.rawKey, undefined, "tts", undefined, {
+      voiceId,
+      modelId: "eleven_multilingual_v2",
+    });
+  const start = voiceMetadataLookups.length;
+  const settled = confirmedSupplierCosts.length;
+  await warmReadonlyInference(() => callVoice(ownVoice));
+  expect(voiceMetadataLookups.slice(start)).toEqual([
+    { id: ownVoice, bodyOpen: false },
+  ]);
+  const tail = Promise.withResolvers<void>();
+  cartesiaAudio = () =>
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(Uint8Array.of(0xff, 0xfb));
+      },
+      async pull(controller) {
+        await tail.promise;
+        controller.enqueue(Uint8Array.of(0x90, 0x00));
+        controller.close();
+      },
+    });
+  gateHeld = true;
+  const owned = await usePreparedSpeech("elevenlabs", () =>
+    callVoice(ownVoice),
+  );
+  expect(
+    owned.response.status,
+    owned.response.ok ? undefined : await owned.response.clone().text(),
+  ).toBe(200);
+  expect(providerDestination).toBe("api.elevenlabs.io");
+  expect(owned.beforeProvider).toEqual(speechRead);
+  const reader = owned.response.body!.getReader();
+  try {
+    expect((await reader.read()).value).toEqual(Uint8Array.of(0xff, 0xfb));
+    expect(counts).toEqual(speechRead);
+    tail.resolve();
+    expect((await reader.read()).value).toEqual(Uint8Array.of(0x90, 0x00));
+    expect(counts).toEqual(speechRead);
+    expect((await reader.read()).done).toBe(true);
+  } finally {
+    tail.resolve();
+    await finish(owned);
+  }
+  expect(confirmedSupplierCosts.slice(settled)).toEqual([52 * 300]);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const shared = await callVoice(libraryVoice);
+    expect(shared.response.status).toBe(503);
+    expect(shared.beforeProvider).toBeUndefined();
+    expect(shared.beforeResponse).toEqual(speechRead);
+    await finish(shared);
+  }
+  expect(voiceMetadataLookups.slice(start)).toEqual([
+    { id: ownVoice, bodyOpen: false },
+    { id: libraryVoice, bodyOpen: false },
+  ]);
 });
 
 test("a warm short utterance shares the auth read and preserves free first-line replay", async () => {
@@ -1530,9 +1672,15 @@ test("text-to-speech refuses an exhausted allowance in the shape clients parse",
   await finish(call);
 });
 
-const transcribe = (rawKey: string, name: "stt" | "legacyStt" = "stt") => {
+const transcribe = (
+  rawKey: string,
+  name: "stt" | "legacyStt" = "stt",
+  recording = wavFile(),
+  provider?: "cartesia",
+) => {
   const form = new FormData();
-  form.set("audio", wavFile());
+  form.set("audio", recording);
+  if (provider) form.set("provider", provider);
   return route(name, {
     method: "POST",
     headers: { Authorization: `Bearer ${rawKey}` },
@@ -1555,6 +1703,66 @@ test("canonical and legacy speech-to-text deliver the complete transcript while 
     expect(await call.response.json()).toMatchObject({ transcript: "hello" });
     await finish(call);
   }
+});
+
+test("Cartesia batch transcription reserves for delivered PCM and refuses inconsistent recording headers", async () => {
+  const key = await fundedSpeechKey();
+  const recording = wavFile();
+  const callRecording = (file: File) =>
+    transcribe(key.rawKey, "legacyStt", file, "cartesia");
+  const before = issuedSpeechPermits.length;
+  await warmReadonlyInference(() => callRecording(recording));
+  expect(issuedSpeechPermits.slice(before)).toEqual([
+    { provider: "cartesia", maximumMicros: 330, endsAt: expect.any(Number) },
+  ]);
+  const call = await usePreparedSpeech("cartesia", () =>
+    callRecording(recording),
+  );
+  expect(call.response.status).toBe(200);
+  expect(call.beforeProvider).toEqual(speechRead);
+  expect(await call.response.json()).toMatchObject({ transcript: "hello" });
+  expect(await cartesiaRecording?.arrayBuffer()).toEqual(
+    await recording.arrayBuffer(),
+  );
+  await finish(call);
+  const opus = new File(
+    [
+      Buffer.from(
+        "T2dnUwACAAAAAAAAAAB9/1QyAAAAADDJH1MBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAH3/VDIBAAAAan2CxAE8T3B1c1RhZ3MMAAAATGF2ZjYzLjEuMTAxAQAAABwAAABlbmNvZGVyPUxhdmM2My4xLjEwMSBsaWJvcHVzT2dnUwAEuBcAAAAAAAB9/1QyAgAAAOPa5XQHAwMDAwMDA/j//vj//vj//vj//vj//vj//vj//g==",
+        "base64",
+      ),
+    ],
+    "voice.ogg",
+    { type: "audio/ogg" },
+  );
+  const compressed = await usePreparedSpeech("cartesia", () =>
+    callRecording(opus),
+  );
+  expect(compressed.response.status).toBe(200);
+  expect(compressed.beforeProvider).toEqual(speechRead);
+  expect(await compressed.response.json()).toMatchObject({
+    transcript: "hello",
+  });
+  expect(await cartesiaRecording?.arrayBuffer()).toEqual(
+    await opus.arrayBuffer(),
+  );
+  await finish(compressed);
+  const incomplete = await opus.arrayBuffer();
+  const truncated = await callRecording(
+    new File([incomplete.slice(0, -1)], "voice.ogg", { type: "audio/ogg" }),
+  );
+  expect(truncated.response.status).toBe(503);
+  expect(truncated.beforeProvider).toBeUndefined();
+  await finish(truncated);
+  const forged = await recording.arrayBuffer();
+  new DataView(forged).setUint32(28, 1, true);
+  const invalid = await callRecording(
+    new File([forged], "speech.wav", { type: "audio/wav" }),
+  );
+  expect(invalid.response.status).toBe(503);
+  expect(invalid.beforeProvider).toBeUndefined();
+  expect(invalid.beforeResponse).toEqual(speechRead);
+  await finish(invalid);
 });
 
 test("speech-to-text refuses a billing hold in the shape clients parse", async () => {
