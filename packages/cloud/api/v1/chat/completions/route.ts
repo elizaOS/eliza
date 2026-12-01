@@ -2905,7 +2905,7 @@ async function handleStreamingRequest(
     model,
     pooledCredential ?? undefined,
     undefined,
-    fundedProviderRouting,
+    fundedProviderRouting(billingReservation?.routerTerms),
   );
   await markProviderDispatched?.();
   const sdkTiming = provider.startsWith("cerebras")
@@ -3523,7 +3523,7 @@ async function handleNonStreamingRequest(
       model,
       pooledCredential ?? undefined,
       undefined,
-      fundedProviderRouting,
+      fundedProviderRouting(billingReservation?.routerTerms),
     );
     const invokeGenerateText = bindGatewayHandoffTelemetry(
       gatewayHandoffTelemetry,

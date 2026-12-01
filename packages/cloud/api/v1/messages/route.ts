@@ -930,7 +930,7 @@ async function handleNonStream(
       model,
       pooledCredential,
       undefined,
-      fundedProviderRouting,
+      fundedProviderRouting(billingReservation?.routerTerms),
     );
     const invokeGenerateText = bindGatewayHandoffTelemetry(
       gatewayHandoffTelemetry,
@@ -1330,7 +1330,7 @@ async function handleStream(
     model,
     pooledCredential,
     undefined,
-    fundedProviderRouting,
+    fundedProviderRouting(billingReservation?.routerTerms),
   );
   const invokeStreamText = bindGatewayHandoffTelemetry(
     gatewayHandoffTelemetry,

@@ -436,7 +436,7 @@ async function dashboardChat(
       selectedModel,
       access?.pooledCredential,
       undefined,
-      fundedProviderRouting,
+      fundedProviderRouting(billingReservation?.routerTerms),
     );
     const modelMessages = await convertToModelMessages(messages);
     if (

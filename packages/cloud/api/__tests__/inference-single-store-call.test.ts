@@ -120,6 +120,7 @@ const PROVIDER_HOSTS = new Set([
   "api.cartesia.ai",
   "api.elevenlabs.io",
   "api.deepgram.com",
+  "openrouter.ai",
 ]);
 const AUTH_ENTRY_KEY_PREFIX = CacheKeys.inference
   .authContext("\u0000")
@@ -148,6 +149,9 @@ let providerAuthorization: string | null = null;
 let providerDestination: string | undefined;
 let providerModel: string | undefined;
 let providerOutputLimit: number | undefined;
+let routedPreference: unknown;
+let directServiceTier: unknown;
+const pricingWhileServing: boolean[] = [];
 let exposureFixture = 0;
 const elevenFixtureKey = "eleven-key-for-single-store-call-test";
 const ownVoice = "OwnedVoice01abcDEFGHI";
@@ -809,7 +813,7 @@ beforeAll(async () => {
            ('elevenlabs','elevenlabs','elevenlabs/scribe_v2','stt','generation','minute',0.03,'fixture','fixture')`);
   await exec(`INSERT INTO ai_pricing_entries(billing_source,provider,model,product_family,charge_type,unit,unit_price,source_kind,source_url)
       SELECT source, provider, model, 'language', charge, 'token', price, 'fixture','fixture'
-      FROM (VALUES ('cerebras','cerebras','cerebras/qwen-3.8-27b'),('gateway','cerebras','cerebras/qwen-3.8-27b'),('openai','openai','openai/gpt-5-mini'),('openai','openai','openai/gpt-4o'),('gateway','openai','openai/gpt-5-mini'),('anthropic','anthropic','anthropic/claude-sonnet-4-6')) models(source,provider,model)
+      FROM (VALUES ('cerebras','cerebras','cerebras/qwen-3.8-27b'),('gateway','cerebras','cerebras/qwen-3.8-27b'),('bitrouter','qwen','qwen/qwen3.5-27b'),('openai','openai','openai/gpt-5-mini'),('openai','openai','openai/gpt-4o'),('gateway','openai','openai/gpt-5-mini'),('anthropic','anthropic','anthropic/claude-sonnet-4-6')) models(source,provider,model)
       CROSS JOIN (VALUES ('input',0.00002),('output',0.00002)) rates(charge,price)`);
   await exec(
     `INSERT INTO ai_pricing_entries(billing_source,provider,model,product_family,charge_type,unit,unit_price,source_kind,source_url) VALUES('openai','openai','openai/text-embedding-3-small','embedding','input','token',0.00002,'fixture','fixture')`,
@@ -860,6 +864,32 @@ beforeAll(async () => {
     const host = new URL(url).hostname;
     if (!PROVIDER_HOSTS.has(host)) return realFetch(input, init);
     const pathname = new URL(url).pathname;
+    if (
+      host === "openrouter.ai" &&
+      pathname === "/api/v1/models/qwen/qwen3.5-27b/endpoints"
+    ) {
+      pricingWhileServing.push(strictBodyOpen);
+      return Response.json({
+        data: {
+          id: "qwen/qwen3.5-27b",
+          architecture: { output_modalities: ["text"] },
+          endpoints: [
+            {
+              tag: "qualified-supplier/standard",
+              service_tier: null,
+              status: 0,
+              context_length: 32_768,
+              max_completion_tokens: 4096,
+              pricing: {
+                prompt: "0.000001",
+                completion: "0.000005",
+                input_cache_write: "0.000002",
+              },
+            },
+          ],
+        },
+      });
+    }
     if (host === "api.elevenlabs.io" && pathname.startsWith("/v1/voices/")) {
       const id = pathname.split("/").at(-1)!;
       const headers = new Headers(
@@ -934,6 +964,10 @@ beforeAll(async () => {
       max_tokens?: number;
       max_completion_tokens?: number;
     };
+    if (host === "openrouter.ai")
+      routedPreference = Reflect.get(body, "provider");
+    if (host === "api.openai.com")
+      directServiceTier = Reflect.get(body, "service_tier");
     providerModel = body.model;
     providerOutputLimit = body.max_completion_tokens ?? body.max_tokens;
     const chunk = {
@@ -1095,6 +1129,7 @@ test("prompt suggestions deliver the OpenAI text from a single read before billi
       "gpt-4o",
       1,
     ]);
+    expect(directServiceTier).toBe("default");
     expect(atProvider).toEqual({ cacheReads: 1, gateCalls: 0, primary: 0 });
     expect(call.beforeResponse).toEqual({
       cacheReads: 1,
@@ -1394,6 +1429,37 @@ async function fundedSpeechKey() {
   await seedPrimaryKey(key, org, user);
   return key;
 }
+
+test("funded OpenRouter text pins the priced upstream while its receipt settles after delivery", async () => {
+  const previous = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "openrouter-key-for-single-store-call-test";
+  try {
+    const key = await fundedSpeechKey();
+    const invoke = () =>
+      chat(key.rawKey, false, "qwen/qwen3.5-27b", { max_tokens: 64 });
+    await warmReadonlyInference(invoke);
+    const call = await invoke();
+    expect(call.response.status).toBe(200);
+    expect(await call.response.json()).toMatchObject({
+      choices: [{ message: { content: "hi" } }],
+    });
+    expect([call.beforeProvider, call.beforeResponse]).toEqual([
+      speechRead,
+      speechRead,
+    ]);
+    expect(routedPreference).toMatchObject({
+      only: ["qualified-supplier/standard"],
+      allow_fallbacks: false,
+      require_parameters: true,
+      max_price: { prompt: 1, completion: 5, request: 0, image: 0, audio: 0 },
+    });
+    await finish(call);
+    expect(pricingWhileServing).toEqual([false]);
+  } finally {
+    if (previous === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = previous;
+  }
+});
 
 test("a dedicated hosted inference cache leaves the ordinary account cache isolated", async () => {
   const { inferenceStoreClient } = await import(

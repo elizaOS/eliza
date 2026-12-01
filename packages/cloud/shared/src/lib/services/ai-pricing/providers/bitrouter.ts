@@ -212,6 +212,20 @@ const cerebrasTariffs = new Map(
   }),
 );
 
+const standardOpenAIText = new Map([
+  [
+    "gpt-5.4-mini",
+    { context: 400_000, maxOutput: 128_000, input: 0.75, cached: 0.075, output: 4.5 },
+  ],
+  ["gpt-5-mini", { context: 400_000, maxOutput: 128_000, input: 0.25, cached: 0.025, output: 2 }],
+  ["gpt-4o", { context: 128_000, maxOutput: 16_384, input: 2.5, cached: 1.25, output: 10 }],
+]);
+export function standardOpenAITextTariff(model: string) {
+  const base = getProviderKey("OPENAI_BASE_URL")?.replace(/\/+$/, "");
+  if (base && base !== "https://api.openai.com/v1") return;
+  return standardOpenAIText.get(model.replace(/^openai[/:]/, ""));
+}
+
 export function cerebrasTokenTariff(model: string) {
   return cerebrasTariffs.get(model);
 }

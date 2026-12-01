@@ -54,6 +54,16 @@ They bound outstanding and uncovered costs per UTC day across all isolates and
 API keys. A lost isolate or settlement leaves its permit counted at full cost.
 A matched supplier cost and confirmed collection on a server-unique operation
 release the unused and covered parts of the reservation.
+The receipt uses finalized purchased credits and paid-invoice allowance. Each
+settlement can offset one permit. Promotional allowances leave the measured
+supplier cost in the daily total. If billing fails after output, a measured
+supplier charge still counts against the daily limit.
+
+For ordinary text or client function tools, the background refresh reads the
+OpenRouter model's physical endpoint tariffs, including cache and long-context
+rates. The provider call carries the selected endpoint and its price limits.
+A model with a customer-supplied key continues to use that key. Models with
+unpriced inputs require separate supplier terms before a managed call can run.
 Customer-free providers consume the stage's capacity for that organization.
 Direct Cerebras Qwen and GPT OSS reserve both sides of the published context
 window at their respective input and output token rates. This covers all

@@ -589,7 +589,7 @@ export async function handleToolCall(
           model,
           access.pooledCredential,
           undefined,
-          fundedProviderRouting,
+          fundedProviderRouting(admission.reservation?.routerTerms),
         ),
         onError: ({ error }) => {
           streamError = error;

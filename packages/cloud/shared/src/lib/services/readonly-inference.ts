@@ -22,7 +22,13 @@ import {
   isAffiliateBillingAttribution,
 } from "./affiliate-billing-attribution";
 import { getAffiliatePayoutSourceId } from "./ai-billing";
-import { cerebrasTokenTariff } from "./ai-pricing/providers/bitrouter";
+import { cerebrasTokenTariff, standardOpenAITextTariff } from "./ai-pricing/providers/bitrouter";
+import {
+  loadRouterTextTerms,
+  openRouterWireModel,
+  type RouterTextTerms,
+  routerTextTerms,
+} from "./ai-pricing/providers/openrouter";
 import type { PreparedPricingEntry } from "./ai-pricing/types";
 import type { AppCreditReservationAccountingApp } from "./app-credits";
 import { appCreditsService, totalInferenceChargeForApp } from "./app-credits";
@@ -493,6 +499,14 @@ async function refresh(
       }
     }
     const pooled = Boolean(authority.poolCredentialId);
+    const routerTerms =
+      !pooled &&
+      d.service === "chat" &&
+      d.billingSource === "bitrouter" &&
+      (d.input === "text" || d.input === "tools") &&
+      d.requestedModel
+        ? loadRouterTextTerms(d.requestedModel)
+        : undefined;
     const hydratePrice = async () => {
       const price = priceKey(d, pooled);
       if (!price) return;
@@ -503,7 +517,11 @@ async function refresh(
         const source = pooled ? "gateway" : (d.billingSource ?? "gateway");
         const unit = 1_000_000;
         const priced = await calculateCost(...args, unit, unit, source);
-        observed = { input: priced.inputCost / unit, output: priced.outputCost / unit };
+        observed = {
+          input: priced.inputCost / unit,
+          output: priced.outputCost / unit,
+          router: await routerTerms,
+        };
       } else if (d.service !== "chat" && d.priceModel) {
         const { loadSpeechInferencePrice } = await import("./ai-pricing/lookup");
         observed = {
@@ -584,6 +602,7 @@ async function refresh(
             credentialDigest: key.slice(key.lastIndexOf(":") + 1),
           },
           d,
+          await routerTerms,
         );
       }
       if (published && d.service !== "chat" && ctx.admission && !ctx.admission.billingHold) {
@@ -766,7 +785,10 @@ export async function readOnlyInference(
       )
         return warming();
       access.tokenRates = { input: price.input, output: price.output };
-      if (!access.pooledCredential) access.languageRoute = languageExposure(d);
+      if (!access.pooledCredential) {
+        const terms = price.router ? routerTextTerms.safeParse(price.router) : undefined;
+        access.languageRoute = languageExposure(d, terms?.success ? terms.data : undefined);
+      }
     } else {
       const speech: SpeechData = {};
       const observed = result[3];
@@ -831,15 +853,32 @@ export function readonlyTokenCost(
 
 function languageExposure(
   d: Extract<ReadonlyInferenceDimensions, { service: "chat" }>,
+  terms?: RouterTextTerms,
 ): ProviderExposure {
   const provider = d.billingSource === "bitrouter" ? "openrouter" : (d.billingSource ?? "gateway");
   const model = d.requestedModel ?? d.priceModel;
+  const router =
+    provider === "openrouter" &&
+    model &&
+    (d.input === "text" || d.input === "tools") &&
+    terms &&
+    terms.validUntil > Date.now() &&
+    terms.model === openRouterWireModel(model)
+      ? terms
+      : undefined;
+  const direct =
+    provider === "openai" && model && (d.input === "text" || d.input === "tools")
+      ? standardOpenAITextTariff(model)
+      : undefined;
   const maximumUsd =
     provider === "cerebras" && model && d.input !== "search"
       ? cerebrasTokenTariff(canonicalizeCerebrasModelId(model))?.maximumRequestUsd
-      : undefined;
+      : direct
+        ? (direct.context * direct.input + direct.maxOutput * direct.output) / 1_000_000
+        : router?.maximumUsd;
   return {
     provider,
+    router,
     rateClass: d.agent ? "standard" : "completions",
     ...(maximumUsd
       ? { maximumUsd }
@@ -914,11 +953,14 @@ function availableFunding({ ctx, payer }: Pick<ReadonlyInferenceAuthority, "ctx"
 export async function prepareReadonlyLanguageCapacity(
   standing: FundingStanding,
   route: Extract<ReadonlyInferenceDimensions, { service: "chat" }>,
+  terms?: RouterTextTerms,
 ) {
   const available = availableFunding(standing);
   if (!standing.ctx.admission || standing.ctx.admission.billingHold || !available || available <= 0)
     return;
-  await prepareInferenceExposure(exposureDemand(standing, languageExposure(route), available));
+  await prepareInferenceExposure(
+    exposureDemand(standing, languageExposure(route, terms), available),
+  );
 }
 
 export function admitReadonlyInference(
@@ -1071,6 +1113,7 @@ export function admitReadonlyInference(
     settle,
     settleUnknown: () => settle(access.app ? quoted : marked),
     reservation: {
+      routerTerms: funding?.router,
       recordSupplierUsage(raw) {
         if (!access.languageRoute || !obj(raw)) return;
         if (
@@ -1080,6 +1123,25 @@ export function admitReadonlyInference(
           raw.cost >= 0
         ) {
           measuredSupplierUsd = raw.cost;
+        } else if (funding?.provider === "openai") {
+          const tariff = standardOpenAITextTariff(params.context.model);
+          const input = raw.input_tokens ?? raw.prompt_tokens,
+            output = raw.output_tokens ?? raw.completion_tokens;
+          const details = raw.input_tokens_details ?? raw.prompt_tokens_details;
+          const cached = obj(details) ? (details.cached_tokens ?? 0) : 0;
+          if (
+            tariff &&
+            typeof input === "number" &&
+            typeof output === "number" &&
+            typeof cached === "number" &&
+            [input, output, cached].every((value) => Number.isSafeInteger(value) && value >= 0) &&
+            cached <= input &&
+            raw.total_tokens === input + output
+          ) {
+            measuredSupplierUsd =
+              ((input - cached) * tariff.input + cached * tariff.cached + output * tariff.output) /
+              1e6;
+          }
         } else if (funding?.provider === "cerebras") {
           const tariff = cerebrasTokenTariff(canonicalizeCerebrasModelId(params.context.model));
           const input = raw.prompt_tokens,

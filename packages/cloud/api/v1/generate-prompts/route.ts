@@ -129,7 +129,7 @@ Random seed: ${promptSeed}`;
         model,
         access.pooledCredential,
         undefined,
-        fundedProviderRouting,
+        fundedProviderRouting(admission.reservation?.routerTerms),
       );
       await admission.markProviderDispatched?.();
       let providerError: unknown;

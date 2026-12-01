@@ -9,6 +9,7 @@ import { exposureDayMs, exposureOwnerPrefix, exposureRoute } from "./inference-p
 type Lifetime = { waitUntil(work: Promise<unknown>): void };
 export type ProviderExposure = {
   provider: string;
+  router?: import("./ai-pricing/providers/openrouter").RouterTextTerms;
   uniqueSettlement: boolean;
   rateClass?: "standard" | "completions";
   actualProviderUsd?: () => number | undefined;

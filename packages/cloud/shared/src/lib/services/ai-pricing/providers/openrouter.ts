@@ -1,4 +1,6 @@
 // Coordinates cloud service openrouter behavior behind route handlers.
+import { z } from "zod";
+import { toBitRouterModelId } from "../../../providers/model-id-translation";
 import { logger } from "../../../utils/logger";
 import { inferProviderFromCanonicalModel, parseNumericPrice } from "../dimensions";
 import {
@@ -16,6 +18,135 @@ import {
 // (priority 0) always wins over these, so this never overrides a configured
 // price — it only fills gaps. Same source the gpt-oss-120b forced row cites.
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
+
+const tokenRate = z
+  .string()
+  .regex(/^\d+(?:\.\d+)?$/)
+  .transform(Number)
+  .pipe(z.number().finite().nonnegative());
+const priceFields = {
+  prompt: tokenRate.optional(),
+  completion: tokenRate.optional(),
+  input_cache_read: tokenRate.optional(),
+  input_cache_write: tokenRate.optional(),
+  input_cache_write_1h: tokenRate.optional(),
+  internal_reasoning: tokenRate.optional(),
+  image: tokenRate.optional(),
+  audio: tokenRate.optional(),
+  input_audio_cache: tokenRate.optional(),
+  web_search: tokenRate.optional(),
+  request: tokenRate.optional(),
+};
+const endpointPrice = z
+  .object({
+    ...priceFields,
+    prompt: tokenRate,
+    completion: tokenRate,
+    overrides: z
+      .array(z.strictObject({ ...priceFields, min_prompt_tokens: z.number().int().nonnegative() }))
+      .optional(),
+  })
+  .strict();
+const endpoint = z.object({
+  tag: z.string().regex(/^[a-z0-9-]+(?:\/[a-z0-9.-]+)*$/),
+  service_tier: z.null(),
+  status: z.literal(0),
+  context_length: z.number().int().positive(),
+  max_completion_tokens: z.number().int().positive().nullable(),
+  pricing: endpointPrice,
+});
+const qualifiedModel = z.object({
+  data: z.object({
+    id: z.string(),
+    architecture: z.object({ output_modalities: z.array(z.string()) }),
+    endpoints: z.array(z.unknown()),
+  }),
+});
+export const routerTextTerms = z.object({
+  model: z.string(),
+  tag: z.string(),
+  promptPerMillion: z.number().finite().nonnegative(),
+  completionPerMillion: z.number().finite().nonnegative(),
+  maximumUsd: z.number().finite().positive(),
+  validUntil: z.number().int().positive(),
+});
+export type RouterTextTerms = z.infer<typeof routerTextTerms>;
+export function openRouterWireModel(model: string): string {
+  return toBitRouterModelId(model.replace(/^openrouter:/, ""));
+}
+const latestTextTerms = new Map<
+  string,
+  { until: number; result: Promise<RouterTextTerms | undefined> }
+>();
+export async function loadRouterTextTerms(requested: string): Promise<RouterTextTerms | undefined> {
+  const model = openRouterWireModel(requested);
+  if (!/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(model)) return;
+  const now = Date.now();
+  const current = latestTextTerms.get(model);
+  if (current && current.until > now) return current.result;
+  if (latestTextTerms.size >= 1024)
+    for (const [key, entry] of latestTextTerms) if (entry.until <= now) latestTextTerms.delete(key);
+  if (!current && latestTextTerms.size >= 1024) return;
+  const until = now + 60_000;
+  const result = (async () => {
+    const response = await fetch(OPENROUTER_MODELS_URL + "/" + model + "/endpoints", {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(5000),
+      redirect: "error",
+    });
+    if (!response.ok) return;
+    const parsed = qualifiedModel.safeParse(await response.json());
+    if (!parsed.success) return;
+    const data = parsed.data.data;
+    if (data.id !== model || data.architecture.output_modalities.join() !== "text") return;
+    const routingTags = data.endpoints.flatMap((row) => {
+      const parsed = z.object({ tag: z.string() }).safeParse(row);
+      return parsed.success ? [parsed.data.tag] : [];
+    });
+    let selected: RouterTextTerms | undefined;
+    for (const raw of data.endpoints) {
+      const candidate = endpoint.safeParse(raw);
+      if (!candidate.success) continue;
+      const { pricing, context_length, max_completion_tokens, tag } = candidate.data;
+      if (routingTags.some((other) => other.startsWith(tag + "/"))) continue;
+      const tiers = [pricing, ...(pricing.overrides ?? [])];
+      if (tiers.some((tier) => (tier.request ?? 0) > 0)) continue;
+      const prompt = Math.max(...tiers.map((tier) => tier.prompt ?? 0));
+      const input =
+        prompt +
+        Math.max(
+          0,
+          ...tiers.flatMap((tier) => [
+            tier.input_cache_read ?? 0,
+            tier.input_cache_write ?? 0,
+            tier.input_cache_write_1h ?? 0,
+          ]),
+        );
+      const completion = Math.max(...tiers.map((tier) => tier.completion ?? 0));
+      const output = completion + Math.max(0, ...tiers.map((tier) => tier.internal_reasoning ?? 0));
+      const maximumUsd =
+        input * context_length +
+        output * Math.min(max_completion_tokens ?? context_length, context_length);
+      if (
+        maximumUsd <= 0 ||
+        !Number.isFinite(maximumUsd) ||
+        (selected && selected.maximumUsd <= maximumUsd)
+      )
+        continue;
+      selected = {
+        model,
+        tag,
+        promptPerMillion: prompt * 1e6,
+        completionPerMillion: completion * 1e6,
+        maximumUsd,
+        validUntil: until,
+      };
+    }
+    return selected;
+  })().catch(() => undefined);
+  latestTextTerms.set(model, { until, result });
+  return result;
+}
 
 // Non-language families have dedicated pricing paths (image/video/tts/stt/
 // embedding charge by image/second/character, not per token). Only language
