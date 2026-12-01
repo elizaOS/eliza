@@ -40,7 +40,7 @@ function own<T>(table: Readonly<Record<string, T>>, key: string): T | undefined 
   return Object.hasOwn(table, key) ? table[key] : undefined
 }
 
-export function dueDateOf(params: Params, now: number, timeZone: string): string | null | undefined {
+export function dueDateOf(params: Params, now: number, timeZone: string): string | null | undefined | "invalid" {
   if (params.dueDate === null) return null
   const raw = text(params, "dueDate") ?? text(params, "due")
   if (raw === undefined) return undefined
@@ -49,6 +49,9 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
   const named = own(relative, raw.toLowerCase())
   if (named !== undefined) return named
   if (parseCivilDate(raw) !== undefined) return raw
+  // A civil-shaped head that is not a real day (2026-02-30) must not reach Date.parse: V8 overflows it into March instead of failing.
+  const head = /^\d{4}-\d{2}-\d{2}/.exec(raw)?.[0]
+  if (head !== undefined && parseCivilDate(head) === undefined) return "invalid"
   const instant = Date.parse(raw)
   return Number.isFinite(instant) ? civilDateIn(instant, timeZone) : undefined
 }
@@ -162,6 +165,7 @@ function receipted(result: ActionResult, op: string, now: number): ActionResult 
 
 const refused = (message: string, data?: ActionResult["data"]): ActionResult => ({ success: false, text: message, ...(data === undefined ? {} : { data }) })
 const invalidDueTime = "Please give a valid reminder time, such as 9 AM or 21:00."
+const invalidDueDate = "Please give a valid reminder date, such as 2026-12-04."
 
 export effect function deleteListFollowing(book: Book, listId: string, removal: "reassign" | "cascade"): { readonly removed: ReminderList | undefined; readonly followed: boolean }!RemindersUnavailable {
   if (removal === "cascade" && listId !== defaultListId) {
@@ -259,8 +263,10 @@ effect function itemOp(book: Book, op: string, params: Params, target: ReminderI
       if (named && list === undefined) return refused("Reminder list not found.")
       const dueMinute = dueMinuteOf(params)
       if (dueMinute === "invalid") return refused(invalidDueTime)
+      const dueDate = dueDateOf(params, now, zone)
+      if (dueDate === "invalid") return refused(invalidDueDate)
       const updated = try patchItem(book, target.id, {
-        title: text(params, "newTitle"), notes: rawText(params, "notes"), dueDate: dueDateOf(params, now, zone), dueMinute,
+        title: text(params, "newTitle"), notes: rawText(params, "notes"), dueDate, dueMinute,
         alertMinutes: params.alertMinutes === null ? null : count(params, "alertMinutes"), recurrence: recurrenceOf(params.recurrence),
         priority: priorityOf(params.priority), flagged: flag(params, "flagged"), listId: list?.id, subtasks: subtasksOf(params.subtasks),
       })
@@ -288,9 +294,11 @@ effect function manage(book: Book, params: Params): ActionResult!RemindersUnavai
     if (title === undefined) return refused("A reminder needs a title: pass it as title.")
     const dueMinute = dueMinuteOf(params)
     if (dueMinute === "invalid") return refused(invalidDueTime)
+    const dueDate = dueDateOf(params, now, book.timeZone)
+    if (dueDate === "invalid") return refused(invalidDueDate)
     const list = listNamed(try book.store.read(), params)
     const created = try book.store.change((document, at) => createItem(document, at, {
-      id: newId("rem"), listId: list?.id, title, notes: rawText(params, "notes") ?? "", dueDate: dueDateOf(params, now, book.timeZone) ?? null,
+      id: newId("rem"), listId: list?.id, title, notes: rawText(params, "notes") ?? "", dueDate: dueDate ?? null,
       dueMinute: dueMinute ?? null, alertMinutes: count(params, "alertMinutes") ?? 0, recurrence: recurrenceOf(params.recurrence),
       priority: priorityOf(params.priority), flagged: flag(params, "flagged"), subtasks: subtasksOf(params.subtasks) ?? [],
     }))
