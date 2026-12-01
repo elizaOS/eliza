@@ -7,6 +7,7 @@ import { mtcuteTelegram, telegramAccountModuleWith, telegramListChatsActionName,
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 
 module host {
+  import { createHash } from "node:crypto"
   import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, existsSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
@@ -16,6 +17,11 @@ module host {
   export function cleanupFile(dir: string): string { return `${sessionFile(dir)}.cleanup` }
   /** @throws {never} */
   export function hasCleanup(dir: string): boolean { return existsSync(cleanupFile(dir)) }
+  export function interruptedInstall(dir: string, prior: string | undefined, visible: string): void {
+    const priorId = prior === undefined ? "missing" : createHash("sha256").update(prior).digest("hex")
+    writeFileSync(cleanupFile(dir), `telegram-session-install-v1:${priorId}`, { mode: 0o600 })
+    writeFileSync(sessionFile(dir), visible, { mode: 0o600 })
+  }
   /** @throws {never} */
   export function sessionMode(dir: string): number | undefined {
     const file = sessionFile(dir)
@@ -48,7 +54,7 @@ module host {
   /** @throws {never} */
   export function forget(dir: string): void { rmSync(dir, { recursive: true, force: true }) }
 }
-import { abandonSessionDrafts, cleanupFile, forget, hasCleanup, holdFile, keptFile, scratch, sessionFile, sessionMode, sessionText } from host
+import { abandonSessionDrafts, cleanupFile, forget, hasCleanup, holdFile, interruptedInstall, keptFile, scratch, sessionFile, sessionMode, sessionText } from host
 
 const stories = {
   signIn: 'spec/telegram/account.md, "Story: Sign in to my Telegram user account"',
@@ -334,9 +340,30 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
       unblock()
     }
 
+    const storageFailure = await startAgent(dir, fake)
+    try {
+      await run(storageFailure.phone.sendPhone("+99966100001"))
+      await run(storageFailure.phone.verifyCode("11111"))
+      const unblockWrite = holdFile(sessionFile(dir))
+      try {
+        const result = await runPromise(Effect.match(storageFailure.phone.checkPassword("cloud-pass"), {
+          onFailure: (failure) => failure._tag === "TelegramAccountRefused" ? failure.code : failure._tag,
+          onSuccess: (status) => status.auth.stage,
+        }))
+        assert.strictEqual(result, "TELEGRAM_SESSION_NOT_STORED")
+        assert.deepStrictEqual([(await run(storageFailure.phone.status())).auth.stage, [...storageFailure.connectors.keys()]], ["SignedOut", []])
+        assert.deepStrictEqual(await storageFailure.offered(), [false, false, false, false])
+        assert.strictEqual(await refusal(storageFailure.phone.chats({})), 409)
+        assert.isFalse(storageFailure.events.some((event) => event.kind === "status" && event.status.auth.stage === "Authenticated"))
+      } finally { unblockWrite() }
+    } finally { await storageFailure.stop() }
+
+    interruptedInstall(dir, undefined, sessionBeforeCleanup)
+    const beforeFailedRestore = [...fake.asked]
     const recovered = await startAgent(dir, fake)
     try {
       assert.deepStrictEqual([(await run(recovered.phone.status())).auth.stage, sessionMode(dir), hasCleanup(dir), drafts()], ["SignedOut", undefined, false, [false, false, true]])
+      assert.deepStrictEqual([...fake.asked], beforeFailedRestore)
       assert.strictEqual((await run(recovered.phone.sendPhone("+99966100001"))).auth.stage, "CodePending")
       await run(recovered.phone.verifyCode("11111"))
       assert.strictEqual((await run(recovered.phone.checkPassword("cloud-pass"))).auth.stage, "Authenticated")
@@ -381,6 +408,8 @@ it.live(`A restart restores only a stored user session, catches up on what arriv
 
     await first.stop()
 
+    const previousSession = sessionText(dir)
+    interruptedInstall(dir, previousSession, previousSession)
     fake.deliver("user:2001", "Missed you")
     const second = await startAgent(dir, fake)
     const restored = await second.settled()

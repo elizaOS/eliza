@@ -8,18 +8,17 @@ The owner's own Telegram user account, held by the agent over MTProto. The owner
 
 ### Sign-in holds the stage, the in-flight request's ticket, the account, the credential revision, the flood-wait and resend deadlines, the QR expiry, the clock and the trouble
 
-Account 0 is none and credential revision 0 has never signed in. Verification codes, two-factor passwords and sessions are secrets, carried only by what the agent sends outside.
+Account 0 is none and credential revision 0 has never signed in. Verification codes and two-factor passwords are secrets, carried only by what the agent sends to Telegram. Session bytes travel between Telegram and local storage outside the sign-in state and its results.
 
 ```quint
 type SecretCode = str
 type SecretPassword = str
-type SecretSession = str
 
 type Step = SignedOut | PhoneEntry | CodePending | QrPending | TwoFactorRequired | Authenticated | SessionExpired
 type Work = Idle | Restoring | SendingCode | VerifyingCode | CheckingPassword | PollingQr | LoggingOut
 type Trouble = Fine | InvalidPhone | WrongCode | ExpiredCode | WrongPassword | FloodWait | Unreachable | BotRefused | SessionRevoked
 type SendOutcome = CodeDelivered({ resendAfter: int }) | SendFailed({ trouble: Trouble, wait: int })
-type AuthOutcome = AuthUser({ account: int }) | AuthNeeds2fa | AuthBot | AuthFailed({ trouble: Trouble, wait: int })
+type AuthOutcome = AuthStoredUser({ account: int }) | AuthStoreFailed | AuthNeeds2fa | AuthBot | AuthFailed({ trouble: Trouble, wait: int })
 type Auth = {
   stage: Step, work: Work, ticket: int, account: int, credentialRev: int,
   floodUntil: int, resendAt: int, qrExpiresAt: int, clock: int, trouble: Trouble,
@@ -32,7 +31,6 @@ type Effect =
   | CheckCloudPassword({ ticket: int, password: SecretPassword })
   | StartQrLogin({ ticket: int, resume: bool })
   | StopLogin
-  | StoreSession({ credentialRev: int, session: SecretSession })
   | CheckStoredSession({ ticket: int })
   | LogOutRemote({ ticket: int, account: int })
   | WipeLocal({ credentialRev: int })
@@ -48,7 +46,6 @@ pure val initial: Auth = {
 pure val phoneValues = Set("", "+15550100")
 pure val codeValues = Set("12345")
 pure val passwordValues = Set("cloud-pass")
-pure val sessionValues = Set("session-1")
 pure val ticketValues = 0.to(20)
 pure val expiresAtValues = Set(0, 30000, 60000)
 pure val nowValues = Set(0, 30000, 60000)
@@ -60,7 +57,8 @@ pure val sendOutcomeValues = Set(
   SendFailed({ trouble: Unreachable, wait: 0 }),
 )
 pure val authOutcomeValues = Set(
-  AuthUser({ account: 1 }),
+  AuthStoredUser({ account: 1 }),
+  AuthStoreFailed,
   AuthNeeds2fa,
   AuthBot,
   AuthFailed({ trouble: WrongCode, wait: 0 }),
@@ -125,6 +123,8 @@ pure def codeSent(s: Auth, ticket: int, sendOutcome: SendOutcome, now: int): Aut
 
 ### A code is checked as a secret and may sign in a user account, ask for the two-factor password, expire or meet a flood wait; a bot account is refused
 
+The same verification ticket stays busy while a new user session is written. A phone, password or QR result signs in and starts updates only after the session is durable. A failed write retires the unstored connection and returns to signed out. An interrupted write can restore a previous session only if the stored bytes still match that previous session. A changed session under an unfinished installation is quarantined for cleanup before a fresh attempt.
+
 ```quint
 pure def canVerifyCode(s: Auth, now: int): bool =
   s.stage == CodePending and s.work == Idle and now >= s.clock and now >= s.floodUntil
@@ -135,20 +135,28 @@ pure def verifyCode(s: Auth, code: SecretCode, now: int): Moved =
 
 pure def canCodeVerified(s: Auth, ticket: int): bool = s.work == VerifyingCode and ticket == s.ticket
 
-pure def signedIn(account: int, s: Auth, session: SecretSession, t: int): Moved =
+pure def signedIn(account: int, s: Auth, t: int): Moved =
   val rev = s.credentialRev + 1
   {
     state: { ...s, stage: Authenticated, work: Idle, account: account, credentialRev: rev, qrExpiresAt: 0, clock: t, trouble: Fine },
-    out: List(StoreSession({ credentialRev: rev, session: session }), StartSync({ credentialRev: rev })),
+    out: List(StartSync({ credentialRev: rev })),
   }
 
-pure def codeVerified(s: Auth, ticket: int, authOutcome: AuthOutcome, session: SecretSession, now: int): Moved =
+pure def storeFailed(now: int, s: Auth): Moved =
+  { state: { ...s, stage: SignedOut, work: Idle, account: 0, qrExpiresAt: 0, clock: now, trouble: Unreachable }, out: List(StopLogin) }
+
+pure def lawAnUnstoredUserDoesNotSignIn(s: Auth, now: int): bool =
+  val failed = storeFailed(now, s)
+  failed.state.stage == SignedOut and failed.state.credentialRev == s.credentialRev and failed.out == List(StopLogin)
+
+pure def codeVerified(s: Auth, ticket: int, authOutcome: AuthOutcome, now: int): Moved =
   val t = later(s, now)
   match authOutcome {
     | AuthNeeds2fa => { state: { ...s, stage: TwoFactorRequired, work: Idle, clock: t, trouble: Fine }, out: List() }
     | AuthBot => { state: { ...s, stage: PhoneEntry, work: Idle, clock: t, trouble: BotRefused }, out: List(StopLogin) }
-    | AuthUser(u) =>
-      if (u.account > 0) signedIn(u.account, s, session, t)
+    | AuthStoreFailed => storeFailed(t, s)
+    | AuthStoredUser(u) =>
+      if (u.account > 0) signedIn(u.account, s, t)
       else { state: { ...s, work: Idle, clock: t, trouble: WrongCode }, out: List() }
     | AuthFailed(f) =>
       if (f.trouble == ExpiredCode) { state: { ...s, stage: PhoneEntry, work: Idle, clock: t, trouble: ExpiredCode }, out: List() }
@@ -168,12 +176,13 @@ pure def checkPassword(s: Auth, password: SecretPassword, now: int): Moved =
 
 pure def canPasswordChecked(s: Auth, ticket: int): bool = s.work == CheckingPassword and ticket == s.ticket
 
-pure def passwordChecked(s: Auth, ticket: int, authOutcome: AuthOutcome, session: SecretSession, now: int): Moved =
+pure def passwordChecked(s: Auth, ticket: int, authOutcome: AuthOutcome, now: int): Moved =
   val t = later(s, now)
   match authOutcome {
     | AuthBot => { state: { ...s, stage: PhoneEntry, work: Idle, clock: t, trouble: BotRefused }, out: List(StopLogin) }
-    | AuthUser(u) =>
-      if (u.account > 0) signedIn(u.account, s, session, t)
+    | AuthStoreFailed => storeFailed(t, s)
+    | AuthStoredUser(u) =>
+      if (u.account > 0) signedIn(u.account, s, t)
       else { state: { ...s, work: Idle, clock: t, trouble: WrongPassword }, out: List() }
     | AuthNeeds2fa => { state: { ...s, work: Idle, clock: t, trouble: WrongPassword }, out: List() }
     | AuthFailed(f) =>
@@ -214,13 +223,14 @@ pure def checkQr(s: Auth, now: int): Moved =
 
 pure def canQrAnswered(s: Auth, ticket: int): bool = s.work == PollingQr and ticket == s.ticket
 
-pure def qrAnswered(s: Auth, ticket: int, authOutcome: AuthOutcome, session: SecretSession, now: int): Moved =
+pure def qrAnswered(s: Auth, ticket: int, authOutcome: AuthOutcome, now: int): Moved =
   val t = later(s, now)
   match authOutcome {
     | AuthNeeds2fa => { state: { ...s, stage: TwoFactorRequired, work: Idle, qrExpiresAt: 0, clock: t, trouble: Fine }, out: List() }
     | AuthBot => { state: { ...s, stage: PhoneEntry, work: Idle, qrExpiresAt: 0, clock: t, trouble: BotRefused }, out: List(StopLogin) }
-    | AuthUser(u) =>
-      if (u.account > 0) signedIn(u.account, s, session, t)
+    | AuthStoreFailed => storeFailed(t, s)
+    | AuthStoredUser(u) =>
+      if (u.account > 0) signedIn(u.account, s, t)
       else { state: { ...s, work: Idle, qrExpiresAt: 0, clock: t, trouble: Unreachable }, out: List() }
     | AuthFailed(f) =>
       { state: { ...s, work: Idle, qrExpiresAt: 0, clock: t, floodUntil: waited(s, f.trouble, f.wait, t), trouble: if (f.trouble == Fine) Unreachable else f.trouble }, out: List() }
@@ -280,12 +290,13 @@ pure def canRestored(s: Auth, ticket: int): bool = s.work == Restoring and ticke
 pure def restored(s: Auth, ticket: int, authOutcome: AuthOutcome): Moved =
   val rev = s.credentialRev + 1
   match authOutcome {
-    | AuthUser(u) =>
+    | AuthStoredUser(u) =>
       if (u.account > 0)
         { state: { ...s, stage: Authenticated, work: Idle, account: u.account, credentialRev: rev, trouble: Fine }, out: List(StartSync({ credentialRev: rev })) }
       else { state: { ...s, work: Idle, trouble: Unreachable }, out: List() }
     | AuthBot => { state: { ...s, work: LoggingOut, credentialRev: rev, trouble: BotRefused }, out: List(WipeLocal({ credentialRev: rev })) }
     | AuthNeeds2fa => { state: { ...s, work: LoggingOut, credentialRev: rev, trouble: SessionRevoked }, out: List(WipeLocal({ credentialRev: rev })) }
+    | AuthStoreFailed => storeFailed(s.clock, s)
     | AuthFailed(f) =>
       if (f.trouble == SessionRevoked) { state: { ...s, stage: SessionExpired, work: LoggingOut, credentialRev: rev, trouble: SessionRevoked }, out: List(WipeLocal({ credentialRev: rev })) }
       else { state: { ...s, work: Idle, trouble: Unreachable }, out: List() }
