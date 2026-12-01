@@ -15,18 +15,17 @@ replay journal.
 
 ### Every model call is admitted only within remaining run and step ceilings
 
-A run starts with default ceilings of 100,000 tokens, 16,000 tokens per step,
-32 model calls and 5,000,000 micro-units of cost, and may be configured before
-any model call runs. Each admitted model call accounts for its tokens, increments
-the call count by one and records its cost. A call's tokens are its estimated
-prompt tokens plus the output bound it is sent with as its maximum: the smaller
-of 4,096 tokens and what remains under the step and run token ceilings, so the
-ceilings bound everything a run can spend; a call with no output room left is
-not admitted. Reaching any run ceiling (total run tokens, model calls, or
-cost) exhausts the budget so no further model call is admitted (a step
-reaching only its per-step token ceiling leaves room for later steps). A call exceeding any remaining
-ceiling exhausts the budget without admitting the call. Halting a budget is
-permanent.
+A run starts with a 32-model-call ceiling. The owner can also give it
+run-token, step-token and estimated cost ceilings before its first model
+call. Zero represents an absent ceiling in the run state. Without such
+a ceiling a draft reaches the provider with its full completion capacity.
+It records its estimated prompt tokens, while the provider accounts for
+actual usage. With any owner ceiling a call reserves its estimated prompt
+tokens plus the output it is allowed to request. The smallest remaining
+owner allowance determines that output request. When no output fits,
+the budget refuses the call. Reaching a run ceiling exhausts the budget.
+Reaching the step ceiling leaves room for subsequent steps. Halting a
+budget is permanent.
 
 ```quint
 type BudgetPhase = BudgetOpen | BudgetExhausted | BudgetHalted
@@ -40,19 +39,42 @@ type RunBudget = {
   modelCallsUsed: int,
   costMicrosUsed: int
 }
-pure val defaultMaxRunTokens: int = 100000
-pure val defaultMaxStepTokens: int = 16000
+pure val defaultMaxRunTokens: int = 0
+pure val defaultMaxStepTokens: int = 0
 pure val defaultMaxModelCalls: int = 32
-pure val defaultMaxCostMicros: int = 5000000
-pure val draftOutputTokens: int = 4096
-pure def draftOutputBound(b: RunBudget, promptTokens: int): int =
-  val stepRoom = b.maxStepTokens - promptTokens
-  val runRoom = b.maxRunTokens - b.tokensUsed - promptTokens
-  val room = if (stepRoom < runRoom) stepRoom else runRoom
-  if (draftOutputTokens < room) draftOutputTokens else room
-pure def lawDraftOutputBoundFitsCeilings(b: RunBudget, promptTokens: int): bool =
-  (promptTokens >= 0 and draftOutputBound(b, promptTokens) >= 1) implies
-    (promptTokens + draftOutputBound(b, promptTokens) <= b.maxStepTokens and b.tokensUsed + promptTokens + draftOutputBound(b, promptTokens) <= b.maxRunTokens)
+pure val defaultMaxCostMicros: int = 0
+type DraftOutput = FullCompletion | LimitedCompletion({ tokens: int }) | NoOutputRoom
+pure def costPerTokenFifths(tier: ModelTier): int = if (tier == FastEvalTier) 3 else 15
+pure def estimatedWorkflowCost(tokens: int, tier: ModelTier): int =
+  if (tokens <= 0) 0 else (tokens * costPerTokenFifths(tier) + 4) / 5
+pure def withinCeiling(used: int, ceiling: int): bool = ceiling == 0 or used <= ceiling
+pure def reachesCeiling(used: int, ceiling: int): bool = ceiling != 0 and used == ceiling
+pure def withDraftCeiling(bound: DraftOutput, ceiling: int, used: int): DraftOutput =
+  if (ceiling == 0) bound
+  else if (used >= ceiling) NoOutputRoom
+  else match bound {
+    | NoOutputRoom => NoOutputRoom
+    | FullCompletion => LimitedCompletion({ tokens: ceiling - used })
+    | LimitedCompletion(prior) => if (prior.tokens <= ceiling - used) bound else LimitedCompletion({ tokens: ceiling - used })
+  }
+pure def draftOutputBound(b: RunBudget, promptTokens: int, tier: ModelTier): DraftOutput = {
+  val stepRoom = withDraftCeiling(FullCompletion, b.maxStepTokens, promptTokens)
+  val runRoom = withDraftCeiling(stepRoom, b.maxRunTokens, b.tokensUsed + promptTokens)
+  val budgetedTokens = (b.maxCostMicros - b.costMicrosUsed) * 5 / costPerTokenFifths(tier)
+  if (b.maxCostMicros == 0) runRoom
+  else if (budgetedTokens <= promptTokens) NoOutputRoom
+  else withDraftCeiling(runRoom, budgetedTokens, promptTokens)
+}
+pure def lawDraftOutputBoundFitsCeilings(b: RunBudget, promptTokens: int, tier: ModelTier): bool = {
+  val output = draftOutputBound(b, promptTokens, tier)
+  promptTokens >= 0 implies (match output {
+    | FullCompletion => b.maxRunTokens == 0 and b.maxStepTokens == 0 and b.maxCostMicros == 0
+    | LimitedCompletion(bound) => withinCeiling(promptTokens + bound.tokens, b.maxStepTokens)
+      and withinCeiling(b.tokensUsed + promptTokens + bound.tokens, b.maxRunTokens)
+      and withinCeiling(b.costMicrosUsed + estimatedWorkflowCost(promptTokens + bound.tokens, tier), b.maxCostMicros)
+    | NoOutputRoom => true
+  })
+}
 pure val promptTokensValues = Set(0, 10, 4000, 16000, 20000)
 pure val initial: RunBudget = {
   phase: BudgetOpen,
@@ -66,22 +88,22 @@ pure val initial: RunBudget = {
 }
 pure def canConfigureBudget(b: RunBudget, maxRunTokens: int, maxStepTokens: int, maxModelCalls: int, maxCostMicros: int): bool =
   b.phase == BudgetOpen and b.tokensUsed == 0 and b.modelCallsUsed == 0 and b.costMicrosUsed == 0 and
-    maxRunTokens >= 1 and maxStepTokens >= 1 and maxStepTokens <= maxRunTokens and maxModelCalls >= 1 and maxCostMicros >= 1
+    maxRunTokens >= 0 and maxStepTokens >= 0 and maxModelCalls >= 1 and maxCostMicros >= 0
 pure def configureBudget(b: RunBudget, maxRunTokens: int, maxStepTokens: int, maxModelCalls: int, maxCostMicros: int): RunBudget = {
   ...b, maxRunTokens: maxRunTokens, maxStepTokens: maxStepTokens, maxModelCalls: maxModelCalls, maxCostMicros: maxCostMicros
 }
 pure def withinBudget(b: RunBudget, tokens: int, costMicros: int): bool =
-  tokens >= 0 and costMicros >= 0 and tokens <= b.maxStepTokens and
-    b.tokensUsed + tokens <= b.maxRunTokens and
+  tokens >= 0 and costMicros >= 0 and withinCeiling(tokens, b.maxStepTokens) and
+    withinCeiling(b.tokensUsed + tokens, b.maxRunTokens) and
     b.modelCallsUsed + 1 <= b.maxModelCalls and
-    b.costMicrosUsed + costMicros <= b.maxCostMicros
+    withinCeiling(b.costMicrosUsed + costMicros, b.maxCostMicros)
 pure def canAdmitModelCall(b: RunBudget, tokens: int, costMicros: int): bool =
   b.phase == BudgetOpen and withinBudget(b, tokens, costMicros)
 pure def admitModelCall(b: RunBudget, tokens: int, costMicros: int): RunBudget = {
   val nextTokens = b.tokensUsed + tokens
   val nextCalls = b.modelCallsUsed + 1
   val nextCost = b.costMicrosUsed + costMicros
-  val exhausted = nextTokens == b.maxRunTokens or nextCalls == b.maxModelCalls or nextCost == b.maxCostMicros
+  val exhausted = reachesCeiling(nextTokens, b.maxRunTokens) or nextCalls == b.maxModelCalls or reachesCeiling(nextCost, b.maxCostMicros)
   { ...b, phase: if (exhausted) BudgetExhausted else BudgetOpen, tokensUsed: nextTokens, modelCallsUsed: nextCalls, costMicrosUsed: nextCost }
 }
 pure def canRefuseOverBudget(b: RunBudget, tokens: int, costMicros: int): bool =
@@ -96,13 +118,13 @@ pure val maxCostMicrosValues = Set(0, 10, 100)
 pure val tokensValues = Set(0, 5, 10, 20000)
 pure val costMicrosValues = Set(0, 5, 10, 6000000)
 pure def alwaysBudgetBounds(b: RunBudget): bool =
-  b.maxRunTokens >= 1 and b.maxStepTokens >= 1 and b.maxStepTokens <= b.maxRunTokens and
-    b.maxModelCalls >= 1 and b.maxCostMicros >= 1 and
-    b.tokensUsed >= 0 and b.tokensUsed <= b.maxRunTokens and
+  b.maxRunTokens >= 0 and b.maxStepTokens >= 0 and
+    b.maxModelCalls >= 1 and b.maxCostMicros >= 0 and
+    b.tokensUsed >= 0 and withinCeiling(b.tokensUsed, b.maxRunTokens) and
     b.modelCallsUsed >= 0 and b.modelCallsUsed <= b.maxModelCalls and
-    b.costMicrosUsed >= 0 and b.costMicrosUsed <= b.maxCostMicros
+    b.costMicrosUsed >= 0 and withinCeiling(b.costMicrosUsed, b.maxCostMicros)
 pure def alwaysOpenHasRemainingCapacity(b: RunBudget): bool =
-  b.phase == BudgetOpen implies (b.tokensUsed < b.maxRunTokens and b.modelCallsUsed < b.maxModelCalls and b.costMicrosUsed < b.maxCostMicros)
+  b.phase == BudgetOpen implies (withinCeiling(b.tokensUsed + 1, b.maxRunTokens) and b.modelCallsUsed < b.maxModelCalls and withinCeiling(b.costMicrosUsed + 1, b.maxCostMicros))
 pure def stepBudgetMonotonic(before: RunBudget, after: RunBudget): bool =
   after.tokensUsed >= before.tokensUsed and after.modelCallsUsed >= before.modelCallsUsed and after.costMicrosUsed >= before.costMicrosUsed
 pure def stepHaltedStaysHalted(before: RunBudget, after: RunBudget): bool =

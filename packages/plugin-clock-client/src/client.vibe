@@ -1,0 +1,47 @@
+// spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
+import { decodeSnapshot, type AlarmIntent, type ClockSnapshot, type TimerIntent, type WorldIntent } from "./wire.vibe"
+
+export const clockRoot = "/api/clock"
+
+export interface ClockReply {
+  readonly status: number
+  readonly body: unknown
+}
+
+export interface ClockTransport {
+  request(method: "GET" | "POST", path: string, body?: unknown): ClockReply!ClockUnreachable
+}
+
+export error ClockUnreachable { reason: string }
+export error ClockRefused { status: number; code: string; message: string }
+export error ClockInvalid { path: string }
+
+export type ClockFailure = ClockUnreachable | ClockRefused | ClockInvalid
+
+schema RefusalReason { readonly code: string; readonly message: string }
+schema Refusal { readonly error: RefusalReason }
+const decodeRefusal = Schema.decodeUnknownOption(Refusal)
+
+export interface ClockClient {
+  snapshot(): ClockSnapshot!ClockFailure
+  alarm(intent: AlarmIntent): ClockSnapshot!ClockFailure
+  timer(intent: TimerIntent): ClockSnapshot!ClockFailure
+  world(intent: WorldIntent): ClockSnapshot!ClockFailure
+}
+
+export function clockClient(transport: ClockTransport): ClockClient {
+  effect function call(method: "GET" | "POST", path: string, body?: unknown) {
+    const reply = try transport.request(method, path, body)
+    if (reply.status !== 200) {
+      const refusal = Option.getOrUndefined(decodeRefusal(reply.body))
+      throw new ClockRefused({ status: reply.status, code: refusal?.error.code ?? "CLOCK_UNAVAILABLE", message: refusal?.error.message ?? "Clock did not answer." })
+    }
+    return decodeSnapshot(reply.body) catch effect () => { throw new ClockInvalid({ path }) }
+  }
+  return {
+    snapshot: () => call("GET", clockRoot),
+    alarm: (intent) => call("POST", `${clockRoot}/alarms`, intent),
+    timer: (intent) => call("POST", `${clockRoot}/timers`, intent),
+    world: (intent) => call("POST", `${clockRoot}/world`, intent),
+  }
+}

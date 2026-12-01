@@ -203,8 +203,9 @@ capabilities route stays open and answers `{available: false}` with maps off
 (`services/maps`). Managed Google gates the Google routes and their callback.
 Text inference needs no capability but inference. An inference model’s optional
 `defaultMaxTokens` is its provider’s verified maximum generation length for
-that exact upstream model, between 1 and 2,000,000. Profiles that omit it
-continue to serve requests with an explicit output limit. Sign-in, native client,
+that exact upstream model, between 1 and 2,000,000. HTTPS models can serve
+uncapped requests with or without that value. Workers AI models use it when
+the caller leaves the output limit unset. Sign-in, native client,
 public service and return page routes need none.
 
 ```quint

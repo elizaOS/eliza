@@ -1,5 +1,4 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"
-import type { TelegramUserApi } from "./api.vibe"
 
 module mtproto {
   import { createCipheriv, createDecipheriv, createHash, createHmac, pbkdf2Sync, randomFillSync } from "node:crypto"
@@ -711,4 +710,3 @@ module mtproto {
 }
 
 export { mtcuteTelegram, type TelegramApp } from mtproto
-export type { TelegramUserApi }

@@ -55,6 +55,7 @@ export {
 } from "./provisioning.vibe"
 export { listenerPermissions, prepareListenerSystemui, prepareListenerSystemuiSet, stageListener, verifyListenerQualification, verifyListenerSystemui } from "./listener.vibe"
 export { composeProduct, enrollUpdater } from "./compose-product.vibe"
+export { archiveEntries as releaseArchiveEntries } from "./signing-archive.vibe"
 export {
   channelDistributionProblems,
   compatibilityRecord,

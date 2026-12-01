@@ -1,0 +1,63 @@
+// spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/alarms.md, "Dismissing disables a one-off alarm and advances a repeating alarm to its next occurrence"
+
+module zones {
+  const dayMs = 86_400_000
+
+  function civilParts(instant: number, timeZone: string): { year: number; month: number; day: number; hour: number; minute: number; second: number } {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+    }).formatToParts(new Date(instant))
+    const read = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? 0)
+    return { year: read("year"), month: read("month"), day: read("day"), hour: read("hour"), minute: read("minute"), second: read("second") }
+  }
+
+  function offsetAt(instant: number, timeZone: string): number {
+    const local = civilParts(instant, timeZone)
+    return Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute, local.second) - instant
+  }
+
+  function wallInstant(year: number, month: number, day: number, hour: number, minute: number, timeZone: string): number {
+    const wall = Date.UTC(year, month - 1, day, hour, minute)
+    const first = wall - offsetAt(wall, timeZone)
+    const secondOffset = offsetAt(first, timeZone)
+    const second = wall - secondOffset
+    return second === first || offsetAt(second, timeZone) !== secondOffset ? first : second
+  }
+
+  /** @throws {never} */
+  export function isTimeZone(zone: string): boolean {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: zone })
+      return zone.trim() !== ""
+    } catch {
+      return false
+    }
+  }
+
+  /** @throws {never} */
+  export function deviceZone(): string {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+    } catch {
+      return "UTC"
+    }
+  }
+
+  /** @throws {never} */
+  export function nextAlarmAt(hour: number, minute: number, daysMask: number, now: number, timeZone: string): number {
+    try {
+      const today = civilParts(now, timeZone)
+      for (let offset = 0; offset <= 8; offset += 1) {
+        const date = new Date(Date.UTC(today.year, today.month - 1, today.day + offset))
+        if (daysMask !== 0 && (daysMask & (1 << date.getUTCDay())) === 0) continue
+        const at = wallInstant(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), hour, minute, timeZone)
+        if (at > now) return at
+      }
+    } catch {
+      return now + dayMs
+    }
+    return now + dayMs
+  }
+}
+import { deviceZone, isTimeZone, nextAlarmAt } from zones
+export { deviceZone, isTimeZone, nextAlarmAt }

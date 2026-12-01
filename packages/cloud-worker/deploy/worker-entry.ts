@@ -1,5 +1,5 @@
 // spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
-import { readOnlyCloudWorker, type CloudBindings, type WorkerExecution } from "../src/worker.vibe"
+import { readOnlyCloudWorker, requirePublicInferenceCapacity, type CloudBindings, type WorkerExecution } from "../src/worker.vibe"
 
 declare const __BUNDLED_CLOUD_PROFILE__: string | undefined
 
@@ -12,11 +12,13 @@ const cachedBindings = new WeakMap<object, CloudBindings>()
 
 function withBundledProfile(env: CloudBindings): CloudBindings {
   if (bundledProfile === undefined) {
+    requirePublicInferenceCapacity(env)
     return env
   }
   const existing = cachedBindings.get(env)
   if (existing !== undefined) return existing
   const merged: CloudBindings = { ...env, CLOUD_PROFILE: bundledProfile }
+  requirePublicInferenceCapacity(merged)
   cachedBindings.set(env, merged)
   return merged
 }

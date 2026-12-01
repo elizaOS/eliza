@@ -519,13 +519,18 @@ function workflowRows(
     let budget = B.initial
     if (typeof rawBudget === "object" && rawBudget !== null && !Array.isArray(rawBudget)) {
       const b = rawBudget as Bag
-      const maxRunTokens = typeof b.maxRunTokens === "number" && Number.isSafeInteger(b.maxRunTokens) ? b.maxRunTokens : budget.maxRunTokens
-      const maxStepTokens = typeof b.maxStepTokens === "number" && Number.isSafeInteger(b.maxStepTokens) ? b.maxStepTokens : Math.min(budget.maxStepTokens, maxRunTokens)
-      const maxModelCalls = typeof b.maxModelCalls === "number" && Number.isSafeInteger(b.maxModelCalls) ? b.maxModelCalls : budget.maxModelCalls
-      const maxCostMicros = typeof b.maxCostMicros === "number" && Number.isSafeInteger(b.maxCostMicros) ? b.maxCostMicros : budget.maxCostMicros
-      if (B.canConfigureBudget(budget, maxRunTokens, maxStepTokens, maxModelCalls, maxCostMicros)) {
-        budget = B.configureBudget(budget, maxRunTokens, maxStepTokens, maxModelCalls, maxCostMicros)
+      const maxRunTokens = b.maxRunTokens ?? budget.maxRunTokens
+      const maxStepTokens = b.maxStepTokens ?? budget.maxStepTokens
+      const maxModelCalls = b.maxModelCalls ?? budget.maxModelCalls
+      const maxCostMicros = b.maxCostMicros ?? budget.maxCostMicros
+      if (typeof maxRunTokens !== "number" || !Number.isSafeInteger(maxRunTokens) ||
+          typeof maxStepTokens !== "number" || !Number.isSafeInteger(maxStepTokens) ||
+          typeof maxModelCalls !== "number" || !Number.isSafeInteger(maxModelCalls) ||
+          typeof maxCostMicros !== "number" || !Number.isSafeInteger(maxCostMicros) ||
+          !B.canConfigureBudget(budget, maxRunTokens, maxStepTokens, maxModelCalls, maxCostMicros)) {
+        throw new WorkflowRefused({ status: 400, message: "Workflow budget limits must be nonnegative integers and the model call limit must be positive" })
       }
+      budget = B.configureBudget(budget, maxRunTokens, maxStepTokens, maxModelCalls, maxCostMicros)
     }
     return {
       id: `${definition.id}-r${serial}`, workflowId: definition.id, owner, version: definition.admission.version, serial, input: fields.input, spec: definition.spec,
@@ -830,15 +835,16 @@ function workflowWorker(
       const admitBudget = (runId_: string, requests: readonly { readonly prompt: string; readonly tier: B.ModelTier }[]) => lock(effect {
         const current = try runOf(runId_)
         let nextBudget = current.budget ?? B.initial
-        const maxTokens: number[] = []
+        const maxTokens: (number | undefined)[] = []
         for (const item of requests) {
           const inputTokens = estimateWorkflowTokens(item.prompt.length)
-          const outputBound = B.draftOutputBound(nextBudget, inputTokens)
-          const tokens = inputTokens + Math.max(1, outputBound)
+          const output = B.draftOutputBound(nextBudget, inputTokens, item.tier)
+          const limit = output.tag === "LimitedCompletion" ? output.tokens : undefined
+          const tokens = inputTokens + (limit ?? (output.tag === "NoOutputRoom" ? 1 : 0))
           const costMicros = estimateWorkflowCostMicros(tokens, item.tier)
-          if (outputBound >= 1 && B.canAdmitModelCall(nextBudget, tokens, costMicros)) {
+          if (output.tag !== "NoOutputRoom" && B.canAdmitModelCall(nextBudget, tokens, costMicros)) {
             nextBudget = B.admitModelCall(nextBudget, tokens, costMicros)
-            maxTokens.push(outputBound)
+            maxTokens.push(limit)
           } else {
             if (B.canRefuseOverBudget(nextBudget, tokens, costMicros)) nextBudget = B.refuseOverBudget(nextBudget, tokens, costMicros)
             try persist({ ...current, budget: nextBudget })
