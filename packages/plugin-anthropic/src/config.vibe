@@ -317,7 +317,9 @@ const modelsWith128kOutput = new Set([
 ])
 
 export function getAnthropicModelOutputLimit(modelName: string): number | undefined {
-  return modelsWith128kOutput.has(modelName) ? 128_000 : undefined
+  const name = modelName.trim().toLowerCase()
+  const publishedId = name.startsWith("anthropic/") ? name.slice("anthropic/".length).replaceAll(".", "-") : name
+  return modelsWith128kOutput.has(publishedId) ? 128_000 : undefined
 }
 
 export function getAuthMode(runtime: IAgentRuntime): AnthropicAuthMode {

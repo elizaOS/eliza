@@ -773,9 +773,14 @@ function unavailableCapacity(modelName: string, reason: string, cause?: unknown)
 
 const modelCapacitySchema = Schema.Struct({ max_tokens: Schema.Int.check(Schema.isGreaterThan(0)) })
 
+const readCapacities = new Map<string, number>()
+
 effect function readModelCapacity(options: ModelAccess): number!(AnthropicFailed | ElizaError) {
   const { auth, apiKey, baseUrl, modelName, signal } = options
   if (auth === "AnthropicCli") throw unavailableCapacity(modelName, "the CLI model has no verified capacity")
+  const capacityKey = JSON.stringify([baseUrl, auth, modelName])
+  const known = readCapacities.get(capacityKey)
+  if (known !== undefined) return known
 
   const modelSegment = try Effect.try({
     try: () => encodeURIComponent(modelName),
@@ -805,6 +810,7 @@ effect function readModelCapacity(options: ModelAccess): number!(AnthropicFailed
   const metadata = Schema.decodeUnknownEffect(modelCapacitySchema)(raw) catch effect (cause) => {
     throw unavailableCapacity(modelName, "the model metadata omitted a positive max_tokens", cause)
   }
+  readCapacities.set(capacityKey, metadata.max_tokens)
   return metadata.max_tokens
 }
 
@@ -1317,7 +1323,6 @@ export class AnthropicVisionProvider {
   readonly #apiKey: string
   readonly #model: string
   readonly #baseUrl: string
-  #modelMaxOutputTokens?: number
 
   constructor(config: AnthropicVisionConfig) {
     this.#apiKey = config.apiKey.trim()
@@ -1326,16 +1331,13 @@ export class AnthropicVisionProvider {
   }
 
   async #resolveModelMaxOutputTokens(signal?: AbortSignal): Promise<number> {
-    if (this.#modelMaxOutputTokens !== undefined) return this.#modelMaxOutputTokens
-    const capacity = await runDetached(readModelCapacity({
+    return runDetached(readModelCapacity({
       auth: "AnthropicApi",
       baseUrl: this.#baseUrl,
       modelName: this.#model,
       apiKey: this.#apiKey,
       signal,
     }), signal)
-    this.#modelMaxOutputTokens = capacity
-    return capacity
   }
 
   async analyze(options: VisionAnalysisOptions): Promise<MediaProviderResult<VisionAnalysisResult>> {
