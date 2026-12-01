@@ -967,7 +967,9 @@ module cachedJourney {
       requirePublicInferenceCapacity(publicOnline)
       requirePublicInferenceCapacity(publicOffline)
       const publicKey = "00000000-0000-4000-8000-000000000198"
-      const publicInit = { ...json(prompt), headers: { ...bearer, "content-type": "application/json", "idempotency-key": publicKey } }
+      const expiredPublicKey = "00000000-0000-4000-8000-000000000199"
+      const publicRequest = (key: string) => ({ ...json(prompt), headers: { ...bearer, "content-type": "application/json", "idempotency-key": key } })
+      const publicInit = publicRequest(publicKey)
       const beforePublic = llm.bodies.length
       const warming = await call("chat/completions", publicInit, publicOnline)
       assert.equal(warming.status, 503, await warming.text())
@@ -975,35 +977,51 @@ module cachedJourney {
       const grantRuntime = await Effect.runPromise(computeRuntime(publicOnline, keepWorking(lifetime)))
       const publicReceipts = await grantRuntime.cache.command(["KEYS", grantRuntime.cache.prefix + "usage:call:*" + publicKey + "*"])
       assert.deepEqual([publicReceipts, llm.bodies.length], [[], beforePublic])
-      const dispatchShape = Schema.Tuple([Schema.Literal("dispatched"), Schema.fromJsonString(Schema.Struct({ publicPermitId: Schema.NonEmptyString }))])
-      let permitId: string | undefined
+      const publicDispatch = Schema.Struct({ publicPermitId: Schema.NonEmptyString, publicPermitStartsBefore: Schema.Number })
+      const dispatchShape = Schema.Tuple([Schema.Literal("dispatched"), Schema.fromJsonString(publicDispatch)])
+      const permits = new Map<string, typeof publicDispatch.Type>()
+      const supplierClock = vi.spyOn(Date, "now")
       afterReceipt = async (args, result) => {
         const key = args[3]
-        if (args[0] !== "EVAL" || result !== "fresh" || typeof key !== "string" || !key.includes(publicKey)) return
+        if (args[0] !== "EVAL" || result !== "fresh" || typeof key !== "string") return
+        const id = [publicKey, expiredPublicKey].find((requestId) => key.includes(requestId))
+        if (id === undefined) return
         const stored = await grantRuntime.cache.command(["HMGET", key, "state", "receipt"])
         const [, receipt] = Schema.decodeUnknownSync(dispatchShape)(stored)
-        permitId = receipt.publicPermitId
+        permits.set(id, receipt)
+        if (id === expiredPublicKey) supplierClock.mockReturnValue(receipt.publicPermitStartsBefore)
       }
       try {
         nextProviderReply = (reply) => {
-          assert.ok(permitId)
+          assert.ok(permits.has(publicKey))
           return reply
         }
         const publicAnswer = await call("chat/completions", publicInit, publicOffline)
         assert.equal(publicAnswer.status, 200, await publicAnswer.text())
         const duplicate = await call("chat/completions", publicInit, publicOffline)
         assert.equal(duplicate.status, 409, await duplicate.text())
+        const expired = await call("chat/completions", publicRequest(expiredPublicKey), publicOffline)
+        assert.equal(expired.status, 503, await expired.text())
+        assert.ok(permits.has(expiredPublicKey))
         assert.equal(llm.bodies.length, beforePublic + 1)
       } finally {
+        supplierClock.mockRestore()
         afterReceipt = undefined
         nextProviderReply = undefined
       }
-      await worker.scheduled({ scheduledTime: Date.now() }, publicOnline)
+      const expiredPermit = permits.get(expiredPublicKey)
+      assert.ok(expiredPermit)
+      await sweepAt(expiredPermit.publicPermitStartsBefore)
       const captured = await database.db.query(
         "SELECT p.captured::integer, u.charged::integer FROM public_inference_permits p JOIN usage_records u ON u.hold_key LIKE $1 WHERE p.id = $2",
-        ["%" + publicKey + "%", permitId]
+        ["%" + publicKey + "%", permits.get(publicKey)?.publicPermitId]
       )
       assert.deepEqual(captured.rows.map((row) => [row.captured === row.charged, Number(row.captured) > 0]), [[true, true]])
+      const unsent = await database.db.query(
+        "SELECT p.cost_upper::integer, p.captured::integer, u.charged::integer FROM public_inference_permits p JOIN usage_records u ON u.hold_key LIKE $1 WHERE p.id = $2",
+        ["%" + expiredPublicKey + "%", expiredPermit.publicPermitId]
+      )
+      assert.deepEqual(unsent.rows, [{ cost_upper: 0, captured: 0, charged: 0 }])
     } finally {
       await drain()
       await resources.disposeAsync()

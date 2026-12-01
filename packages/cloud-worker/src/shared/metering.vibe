@@ -313,7 +313,8 @@ export effect function settle(key: string, settlement: Settlement): Hold!Meterin
   return try store.transaction((tx) => settleIn(tx, key, settlement, now))
 }
 
-export effect function recordDeliveredUsage(owner: HoldOwner, requested: HoldKey, quote: number, lane: FundingLane, at: number, settlement: Settlement, now: number, publicPermitId?: string) {
+export effect function recordDeliveredUsage(owner: HoldOwner, requested: HoldKey, quote: number, lane: FundingLane, at: number, settlement: Settlement, now: number,
+  publicPermitId?: string, publicUnsent?: true) {
   const store = try Store
   try store.transaction(effect (tx: Tx) => {
     const ticket = try reserveWithFunding(tx, owner, requested, quote, at, undefined, { kind: "projected", lane })
@@ -321,7 +322,7 @@ export effect function recordDeliveredUsage(owner: HoldOwner, requested: HoldKey
     if (settlement.kind !== "release" && ticket.hold.phase === "Reserved") try markDispatchedIn(tx, ticket.key, at)
     const outcome = settlement.kind === "unknown" && ticket.hold.quote < quote ? { kind: "known" as const, actual: quote } : settlement
     const settled = try settleIn(tx, ticket.key, outcome, now)
-    if (!ticket.replayed && publicPermitId !== undefined) try reconcilePublicPermit(tx, publicPermitId, allowanceCharge(settled) + creditCharge(settled))
+    if (!ticket.replayed && publicPermitId !== undefined) try reconcilePublicPermit(tx, publicPermitId, allowanceCharge(settled) + creditCharge(settled), publicUnsent ? 0 : undefined)
     if (ticket.hold.quote !== quote) {
       try tx.query("UPDATE usage_records SET quote = $2, outcome = $3 WHERE hold_key = $1", [ticket.key, quote, settlement.kind === "release" ? "released" : settlement.kind])
     }
@@ -350,6 +351,7 @@ export interface FundingReceipt {
   readonly hold: Hold
   readonly settlement: Settlement
   readonly publicPermitId?: string
+  readonly publicUnsent?: true
 }
 
 interface LeaseOwner {
@@ -517,7 +519,7 @@ effect function terminalOf({ hold, admittedAt, settlement }: FundingReceipt, ext
 }
 
 export effect function applyFundingReceipt(receipt: FundingReceipt) {
-  const { owner, leaseId, sequence, admittedAt, hold, settlement, publicPermitId } = receipt
+  const { owner, leaseId, sequence, admittedAt, hold, settlement, publicPermitId, publicUnsent } = receipt
   const store = try Store
   const now = try Clock.currentTimeMillis
   return try store.transaction(effect (tx: Tx) => {
@@ -550,7 +552,7 @@ export effect function applyFundingReceipt(receipt: FundingReceipt) {
     if (row.period !== undefined && fromAllowance > 0) try stepPeriod(tx, row.period, { type: "settleHold", held: fromAllowance, used: fromAllowance, now }, now)
     if (fromCredits + extraCredits > 0) try stepFunds(tx, owner.organizationId, { type: "settleCredits", fromCredits, charged: creditCharge(settled) }, now, key)
     try writeUsage(tx, key, row, settled, settlement, now)
-    if (publicPermitId !== undefined) try reconcilePublicPermit(tx, publicPermitId, allowanceCharge(settled) + creditCharge(settled))
+    if (publicPermitId !== undefined) try reconcilePublicPermit(tx, publicPermitId, allowanceCharge(settled) + creditCharge(settled), publicUnsent ? 0 : undefined)
     try tx.query("INSERT INTO metering_lease_receipts (lease_id, sequence, hold_key, digest) VALUES ($1, $2, $3, $4)", [leaseId, sequence, key, digest])
     try advanceFundingLease(tx, leaseId, sequence, fromAllowance, fromCredits)
     return settled

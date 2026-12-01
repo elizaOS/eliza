@@ -168,12 +168,15 @@ end
 return 1`
 
 const settleReceipt = wireMoney + `
-local function recordSettlement(key, pool, encodedOutcome)
+local function recordSettlement(key, pool, encodedOutcome, unsent)
   local encoded = redis.call('HGET', key, 'receipt')
   if not encoded then return false end
   local receipt = cjson.decode(encoded)
   local settlement = cjson.decode(encodedOutcome)
   local reservation = receipt.reservation
+  local supplierUnsent = unsent and receipt.publicPermitId and receipt.key.part.tag == 'WholeRequest'
+    and settlement.kind == 'known' and settlement.actual == 0
+  if supplierUnsent then receipt.publicUnsent = true end
   if reservation then
     if redis.call('HGET', pool, 'id') ~= reservation.leaseId then return false end
     local freeCredit = tonumber(redis.call('HGET', pool, 'credit'))
@@ -190,8 +193,8 @@ local function recordSettlement(key, pool, encodedOutcome)
     redis.call('HINCRBY', pool, 'credit', money(heldCredit - credit))
     redis.call('HINCRBY', pool, 'active', -1)
     receipt.projected = { sequence=redis.call('HINCRBY', pool, 'sequence', 1), charged=money(allowance+credit), uncollected=money(actual-allowance-credit) }
-    redis.call('HSET', key, 'receipt', cjson.encode(receipt))
   end
+  if reservation or supplierUnsent then redis.call('HSET', key, 'receipt', cjson.encode(receipt)) end
   return true
 end
 `
@@ -201,7 +204,7 @@ if not state then return 0 end
 if state ~= 'dispatched' and state ~= 'reserved' then return 1 end
 local outcome = cjson.decode(ARGV[2])
 if (state == 'reserved') ~= (outcome.kind == 'release') then return 0 end
-if not recordSettlement(KEYS[1], KEYS[3], ARGV[2]) then return 0 end
+if not recordSettlement(KEYS[1], KEYS[3], ARGV[2], ARGV[5] == 'unsent') then return 0 end
 redis.call('HSET', KEYS[1], 'state', ARGV[1], 'settlement', ARGV[2])
 redis.call('ZADD', KEYS[2], ARGV[3], ARGV[4])
 return 1`
@@ -313,6 +316,8 @@ const Outcome = Schema.Union([
 ])
 const Receipt = Schema.Struct({
   publicPermitId: Schema.optionalKey(Schema.String),
+  publicPermitStartsBefore: Schema.optionalKey(Amount),
+  publicUnsent: Schema.optionalKey(Schema.Literal(true)),
   owner: Schema.Struct({ organizationId: Schema.String, userId: Schema.String }),
   key: Schema.Struct({
     service: Schema.Literals(["MeteredInference", "MeteredSpeech"]), caller: Schema.String, requestId: Schema.String,
@@ -534,8 +539,8 @@ type CachedDispatch =
   | { readonly key: string; readonly replay: "chargeable"; readonly locator: ReplayLocator }
 
 effect function prepareReceipt(grant: ObservedInferenceGrant, key: HoldKey, quote: number, now: number, {
-  retain, readOnly = false, repeated = false, publicPermitId,
-}: { readonly retain: boolean; readonly readOnly?: boolean; readonly repeated?: boolean; readonly publicPermitId?: string }) {
+  retain, readOnly = false, repeated = false, supplier,
+}: { readonly retain: boolean; readonly readOnly?: boolean; readonly repeated?: boolean; readonly supplier?: PublicInferencePermit }) {
   const denied = cachedGrantRefusal(grant, now)
   if (denied !== undefined) throw denied
   if (!Number.isSafeInteger(quote) || quote < 0) throw refused("ServiceUnavailable")
@@ -545,7 +550,8 @@ effect function prepareReceipt(grant: ObservedInferenceGrant, key: HoldKey, quot
   const grantLane = key.service === "MeteredInference" ? grant.inference : grant.speech
   const lane = repeated ? synthesisReplayLane : grantLane
   const replayUntil = key.part.tag === "SpeechWindow" ? grant.expiresAt : retain ? null : 0
-  return { key: renderHoldKey(owner, canonical), encoded: JSON.stringify({ owner, key: canonical, lane, quote, target, at: now, replayUntil, publicPermitId }) }
+  return { key: renderHoldKey(owner, canonical), encoded: JSON.stringify({ owner, key: canonical, lane, quote, target, at: now, replayUntil,
+    publicPermitId: supplier?.id, publicPermitStartsBefore: supplier?.startsBefore }) }
 }
 
 export effect function cachedDispatch(access: CachedInference, key: HoldKey, quote: number, now: number, {
@@ -553,7 +559,7 @@ export effect function cachedDispatch(access: CachedInference, key: HoldKey, quo
 }: { readonly retain?: boolean; readonly parent?: ReplayLocator; readonly supplier?: PublicInferencePermit | Refused } = {}): CachedDispatch!Refused {
   const { cache, grant } = access
   const permit = supplier instanceof Refused ? undefined : supplier
-  const receipt = prepareReceipt(grant, key, quote, now, { retain, repeated: parent !== undefined, publicPermitId: permit?.id }) catch effect (failure) => {
+  const receipt = prepareReceipt(grant, key, quote, now, { retain, repeated: parent !== undefined, supplier: permit }) catch effect (failure) => {
     permit?.returnUnused()
     throw failure
   }
@@ -627,7 +633,7 @@ effect function flushOne(cache: InferenceCache, key: string, now: number) {
     throw refused("ServiceUnavailable", "NoReason", now + 1000)
   }
   if (receipt.reservation === undefined) {
-    try recordDeliveredUsage(receipt.owner, receipt.key, receipt.quote, receipt.lane, receipt.at, settlement, now, receipt.publicPermitId)
+    try recordDeliveredUsage(receipt.owner, receipt.key, receipt.quote, receipt.lane, receipt.at, settlement, now, receipt.publicPermitId, receipt.publicUnsent)
   } else {
     const reservation = receipt.reservation
     const projected = receipt.projected
@@ -644,7 +650,7 @@ effect function flushOne(cache: InferenceCache, key: string, now: number) {
     if (held.fromAllowance !== reservation.fromAllowance || held.fromCredits !== reservation.fromCredits ||
         hold.charged !== projected.charged || hold.uncollected !== projected.uncollected) throw refused("ServiceUnavailable")
     try applyFundingReceipt({ leaseId: reservation.leaseId, sequence: projected.sequence, owner: receipt.owner, admittedAt: receipt.at, hold, settlement,
-      ...(receipt.publicPermitId === undefined ? {} : { publicPermitId: receipt.publicPermitId }) })
+      ...(receipt.publicPermitId === undefined ? {} : { publicPermitId: receipt.publicPermitId, publicUnsent: receipt.publicUnsent }) })
   }
   try command(cache, ["EVAL", acknowledgeReceipt, 2, ...keys, key, receipt.replayUntil ?? "keep"])
 }
@@ -661,11 +667,12 @@ export effect function flushInferenceUsage(cache: InferenceCache) {
   }
 }
 
-export effect function finishInference(access: CachedInference, key: string, settlement: Settlement): void!Refused {
+export effect function finishInference(access: CachedInference, key: string, settlement: Settlement, unusedSupplier = false): void!Refused {
   const now = try Clock.currentTimeMillis
   const { cache } = access
   const replay = settlement.kind === "release" || (settlement.kind === "known" && settlement.actual === 0) ? "free" : "chargeable"
-  const closed = try command(cache, ["EVAL", closeReceipt, 3, receiptKey(cache, key), queueKey(cache), fundingKeyFromReceipt(cache, key), replay, JSON.stringify(settlement), now, key])
+  const closed = try command(cache, ["EVAL", closeReceipt, 3, receiptKey(cache, key), queueKey(cache), fundingKeyFromReceipt(cache, key), replay, JSON.stringify(settlement), now, key,
+    unusedSupplier ? "unsent" : "observed"])
   if (closed !== 1) throw refused("ServiceUnavailable", "NoReason", now + 1000)
   access.background(flushOne(cache, key, now))
 }
@@ -720,15 +727,20 @@ export effect function readOnlyDispatch(access: CachedInference, key: HoldKey, q
 }
 
 function cachedTicket(access: CachedInference, key: string, supplier?: PublicInferencePermit): Dispatch {
-  const finish = (outcome: Settlement) => finishInference(access, key, outcome)
+  let started = false
+  const finish = (outcome: Settlement) => finishInference(access, key, outcome, supplier !== undefined && !started)
   return {
     key, supplier,
     finish,
     beforeProviderStart: effect {
-      const denied = cachedGrantRefusal(access.grant, try Clock.currentTimeMillis)
-      if (denied === undefined) return
+      const now = try Clock.currentTimeMillis
+      const denied = cachedGrantRefusal(access.grant, now)
+      if (denied === undefined && (supplier === undefined || now < supplier.startsBefore)) {
+        started = true
+        return
+      }
       try Effect.uninterruptible(finish({ kind: "known", actual: 0 }))
-      throw denied
+      throw denied ?? refused("ServiceUnavailable", "NoReason", now + 1000)
     }
   }
 }
