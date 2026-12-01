@@ -710,8 +710,9 @@ function commandArgvLists(raw: readonly string[], dialect: ShellDialect, depth: 
   }
   if (head === "eval" && args.length > 0) lists.push(...commandTokenLists(args.join(" "), dialect, depth + 1))
   if (head === "find") {
-    const execTokens = findExecCommand(args)
-    if (execTokens && execTokens.length > 0) lists.push(...commandArgvLists(execTokens, dialect, depth + 1))
+    for (const execTokens of findExecCommands(args)) {
+      lists.push(...commandArgvLists(execTokens, dialect, depth + 1))
+    }
   }
   return lists
 }
@@ -948,6 +949,25 @@ type UnwrappedCommand =
   | { readonly kind: "argv"; readonly tokens: readonly string[] }
   | { readonly kind: "env-split"; readonly operand: string | undefined; readonly trailing: readonly string[] }
 
+function commandIsLookupOnly(tokens: readonly string[], start: number): boolean {
+  for (let i = start; i < tokens.length; i += 1) {
+    const token = tokens[i]
+    if (token === "--" || !token.startsWith("-") || token === "-") return false
+    if (/^-[pvV]+$/.test(token) && (token.includes("v") || token.includes("V"))) return true
+  }
+  return false
+}
+
+function wrapperOptionConsumesValue(token: string, valueFlags: ReadonlySet<string>): boolean {
+  if (valueFlags.has(token)) return true
+  if (token.startsWith("--") || !token.startsWith("-") || token.length <= 2) return false
+  const flags = token.slice(1)
+  for (let i = 0; i < flags.length; i += 1) {
+    if (valueFlags.has(`-${flags[i]}`)) return i === flags.length - 1
+  }
+  return false
+}
+
 function unwrapCommand(tokens: readonly string[]): UnwrappedCommand {
   let idx = 0
   for (;;) {
@@ -962,7 +982,7 @@ function unwrapCommand(tokens: readonly string[]): UnwrappedCommand {
       const inline = flag.startsWith("--") ? (equal === -1 ? undefined : flag.slice(equal + 1)) : flag.slice(flag.indexOf("S") + 1) || undefined
       return { kind: "env-split", operand: inline ?? tokens[split + 1], trailing: tokens.slice(split + (inline === undefined ? 2 : 1)) }
     }
-    if (wrapper === "command" && tokens.slice(idx + 1).some((t) => t === "-v" || t === "-V")) return { kind: "argv", tokens: [] }
+    if (wrapper === "command" && commandIsLookupOnly(tokens, idx + 1)) return { kind: "argv", tokens: [] }
     idx += 1
     while (idx < tokens.length) {
       const token = tokens[idx]
@@ -975,7 +995,7 @@ function unwrapCommand(tokens: readonly string[]): UnwrappedCommand {
         continue
       }
       if (!token.startsWith("-") || token === "-") break
-      idx += (wrapper === "env" ? envOptionConsumesValue(token) : valueFlags.has(token)) ? 2 : 1
+      idx += (wrapper === "env" ? envOptionConsumesValue(token) : wrapperOptionConsumesValue(token, valueFlags)) ? 2 : 1
     }
     idx += WRAPPER_POSITIONALS[wrapper] ?? 0
   }
@@ -1021,12 +1041,22 @@ function classifyGit(args: readonly string[]): string | undefined {
   return undefined
 }
 
-function findExecCommand(args: readonly string[]): readonly string[] | undefined {
-  const start = args.findIndex((a) => a === "-exec" || a === "-execdir" || a === "-ok" || a === "-okdir")
-  if (start === -1) return undefined
-  const rest = args.slice(start + 1)
-  const end = rest.findIndex((a) => a === ";" || a === "+")
-  return end === -1 ? rest : rest.slice(0, end)
+function findExecCommands(args: readonly string[]): readonly (readonly string[])[] {
+  const commands: Array<readonly string[]> = []
+  let idx = 0
+  while (idx < args.length) {
+    const flag = args[idx]
+    if (flag !== "-exec" && flag !== "-execdir" && flag !== "-ok" && flag !== "-okdir") {
+      idx += 1
+      continue
+    }
+    const start = idx + 1
+    let end = start
+    while (end < args.length && args[end] !== ";" && args[end] !== "+") end += 1
+    if (end > start) commands.push(args.slice(start, end))
+    idx = end + 1
+  }
+  return commands
 }
 
 function classifyTokens(raw: readonly string[], segment: string, dialect: ShellDialect): DestructiveVerdict {
@@ -1057,8 +1087,7 @@ function classifyTokens(raw: readonly string[], segment: string, dialect: ShellD
   if (head === "truncate") return { destructive: true, reason: "truncate discards file contents", targets: args.filter((a) => !a.startsWith("-")) }
   if (head === "find") {
     if (args.includes("-delete")) return { destructive: true, reason: "find -delete removes files", targets: args.filter((a) => !a.startsWith("-")) }
-    const execTokens = findExecCommand(args)
-    if (execTokens) {
+    for (const execTokens of findExecCommands(args)) {
       const inner = classifyTokens(execTokens, segment, dialect)
       if (inner.destructive) return inner
     }

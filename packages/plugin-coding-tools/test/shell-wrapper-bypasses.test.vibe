@@ -1,0 +1,34 @@
+// spec/codingTools/shellSession.md, "Destructive commands require a bound, unexpired, single-use confirmation challenge"
+import { assert, it } from "@effect/vitest"
+import { classifyDestructiveCommand, isForbiddenCommand } from "../src/lib/security.vibe"
+
+it("Shell wrappers and chained find -exec clauses cannot bypass forbidden or destructive checks (spec/codingTools/shellSession.md, \"Destructive commands require a bound, unexpired, single-use confirmation challenge\")", () => {
+  assert.deepStrictEqual(
+    {
+      commandLookupSafe: isForbiddenCommand("command -v rm"),
+      commandClusterLookupSafe: isForbiddenCommand("command -pv rm"),
+      commandVerboseArgForbidden: isForbiddenCommand("command rm -rf / -v"),
+      commandVerboseArgDestructive: classifyDestructiveCommand("command rm -rf / -v").destructive,
+      sudoClusterForbidden: isForbiddenCommand("sudo -iu root rm -rf /"),
+      sudoClusterDestructive: classifyDestructiveCommand("sudo -iu root rm -rf /").destructive,
+      doasClusterForbidden: isForbiddenCommand("doas -nu root rm -rf /"),
+      timeoutClusterForbidden: isForbiddenCommand("timeout -vk 5 10 rm -rf /"),
+      xargsClusterForbidden: isForbiddenCommand("xargs -0n 1 rm -rf /"),
+      secondFindExecForbidden: isForbiddenCommand("find / -exec echo ok \\; -exec rm -rf / \\;"),
+      secondFindExecDestructive: classifyDestructiveCommand("find / -exec echo ok \\; -exec rm -rf / \\;").destructive,
+    },
+    {
+      commandLookupSafe: undefined,
+      commandClusterLookupSafe: undefined,
+      commandVerboseArgForbidden: "rm -rf /",
+      commandVerboseArgDestructive: true,
+      sudoClusterForbidden: "rm -rf /",
+      sudoClusterDestructive: true,
+      doasClusterForbidden: "rm -rf /",
+      timeoutClusterForbidden: "rm -rf /",
+      xargsClusterForbidden: "rm -rf /",
+      secondFindExecForbidden: "rm -rf /",
+      secondFindExecDestructive: true,
+    },
+  )
+})
