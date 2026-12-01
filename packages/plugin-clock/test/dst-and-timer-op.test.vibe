@@ -1,0 +1,71 @@
+// spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { ActionResult, IAgentRuntime, Memory } from "@elizaos/core"
+import type { ModuleContext } from "@elizaos/agent-host"
+import { nextAlarmAt } from "@elizaos/plugin-clock-client"
+import { clockModuleWith, clockTimerActionName } from "../src/index.vibe"
+
+module host {
+  import { mkdtempSync, rmSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  /** @throws {never} */
+  export function scratch(): string { return mkdtempSync(join(tmpdir(), "clock-dst-")) }
+  /** @throws {never} */
+  export function forget(dir: string): void { rmSync(dir, { recursive: true, force: true }) }
+}
+import { forget, scratch } from host
+
+it.effect("Spring-forward DST gap shifts alarm forward instead of backward (spec/clock/alarms.md, \"Story: Manage my alarms\")", () => effect {
+  const berlinAtMidnight = nextAlarmAt(2, 30, 0, Date.UTC(2026, 2, 29, 0, 0), "Europe/Berlin")
+  const berlinBeforeGap = nextAlarmAt(2, 30, 0, Date.UTC(2026, 2, 29, 0, 45), "Europe/Berlin")
+  const sydneyBeforeGap = nextAlarmAt(2, 30, 0, Date.UTC(2026, 9, 3, 15, 45), "Australia/Sydney")
+  const newYorkBeforeGap = nextAlarmAt(2, 30, 0, Date.UTC(2026, 2, 8, 6, 45), "America/New_York")
+
+  assert.deepStrictEqual(
+    {
+      berlinAtMidnight: new Date(berlinAtMidnight).toISOString(),
+      berlinBeforeGap: new Date(berlinBeforeGap).toISOString(),
+      sydneyBeforeGap: new Date(sydneyBeforeGap).toISOString(),
+      newYorkBeforeGap: new Date(newYorkBeforeGap).toISOString(),
+    },
+    {
+      berlinAtMidnight: "2026-03-29T01:30:00.000Z",
+      berlinBeforeGap: "2026-03-29T01:30:00.000Z",
+      sydneyBeforeGap: "2026-10-03T16:30:00.000Z",
+      newYorkBeforeGap: "2026-03-08T07:30:00.000Z",
+    },
+  )
+})
+
+it.effect("CLOCK_TIMER refuses Object.prototype property names instead of crashing (spec/clock/timers.md, \"Story: Run multiple countdown timers\")", () => effect {
+  const dir = scratch()
+  const now = Date.UTC(2026, 11, 1, 6, 0)
+  const runtime = {
+    agentId: "00000000-0000-4000-8000-000000000001",
+    getSetting: () => undefined,
+    getService: () => null,
+    contexts: { tryRegister: () => undefined },
+  } as unknown as IAgentRuntime
+  const context = { runtime, stateDirectory: dir, timeZone: "UTC", publishEvent: () => undefined } as unknown as ModuleContext
+  const factory = clockModuleWith({ now: Effect.sync(() => now) })
+  const plugin = (try tryPromise(() => runPromise(Effect.provide(factory(context), NodeServices.layer)))).plugin
+  try tryPromise(async () => { await plugin.init?.({}, runtime) })
+  const timerAction = (plugin.actions ?? []).find((action) => action.name === clockTimerActionName)
+  assert.isDefined(timerAction)
+  const turn = { content: { text: "" } } as Memory
+  try tryPromise(async () => {
+    await timerAction!.handler(runtime, turn, undefined, { parameters: { action: "start", durationSeconds: 120, label: "Tea" } } as never)
+  })
+  const result = try tryPromise(async () => {
+    try {
+      return (await timerAction!.handler(runtime, turn, undefined, { parameters: { action: "constructor" } } as never)) as ActionResult
+    } finally {
+      for (const kind of plugin.services ?? []) await (await kind.start(runtime)).stop()
+      forget(dir)
+    }
+  })
+  assert.strictEqual(result.success, false)
+  assert.include(result.text ?? "", 'Unknown timer action "constructor"')
+})

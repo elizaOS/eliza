@@ -214,7 +214,7 @@ effect function timerAction(keeper: ClockKeeper, params: Params) {
     return said(`Started a ${duration(durationMs)} timer${label ? ` for ${label}` : ""}.`, { op: "start", timer: after.timers.items.at(-1) })
   }
   const kinds = { pause: "pause", resume: "resume", reset: "reset", dismiss: "dismiss", cancel: "remove", delete: "remove", add_time: "addTime" } as const
-  const kind = op in kinds ? kinds[op as keyof typeof kinds] : undefined
+  const kind = Object.hasOwn(kinds, op) ? kinds[op as keyof typeof kinds] : undefined
   if (kind === undefined) return refused(`Unknown timer action "${op}".`)
   const timer = timerTarget(items, params, op)
   if (timer === undefined) return refused("No single timer matches: name it by its id from the Clock context.")
