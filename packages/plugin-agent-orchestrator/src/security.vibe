@@ -310,7 +310,7 @@ function classifyIpv4Octets(a: number, b: number, c: number, _d: number): "loopb
 function parseIpv4Quad(raw: string): readonly [number, number, number, number] | undefined {
   const parts = raw.split(".")
   if (parts.length !== 4) return undefined
-  const nums = parts.map((part) => (/^\d{1,3}$/u.test(part) ? Number(part) : -1))
+  const nums = parts.map((part) => (/^(?:0|[1-9]\d{0,2})$/u.test(part) ? Number(part) : -1))
   if (nums.some((n) => n < 0 || n > 255)) return undefined
   return [nums[0]!, nums[1]!, nums[2]!, nums[3]!]
 }
@@ -355,15 +355,25 @@ export function classifyIpLiteral(ip: string): "loopback" | "private" | "link-lo
   const hextets = expandIpv6Hextets(trimmed)
   if (!hextets) return "invalid"
   const [h0, h1, h2, h3, h4, h5, h6, h7] = hextets
-  const isAllZeroPrefix = h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0
-  if (isAllZeroPrefix && h5 === 0 && h6 === 0 && (h7 === 0 || h7 === 1)) return "loopback"
-  if (isAllZeroPrefix && h5 === 0xffff) {
+  const isZeroTop4 = h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0
+  if (isZeroTop4 && h4 === 0 && h5 === 0 && h6 === 0 && (h7 === 0 || h7 === 1)) return "loopback"
+  if (isZeroTop4 && ((h4 === 0 && (h5 === 0 || h5 === 0xffff)) || (h4 === 0xffff && h5 === 0))) {
     return classifyIpv4Octets(h6! >> 8, h6! & 0xff, h7! >> 8, h7! & 0xff)
   }
   if (h0 === 0x0064 && h1 === 0xff9b && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) {
     return classifyIpv4Octets(h6! >> 8, h6! & 0xff, h7! >> 8, h7! & 0xff)
   }
+  if (h0 === 0x0064 && h1 === 0xff9b && h2 === 0x0001) return "private"
+  if (h0 === 0x2002) {
+    return classifyIpv4Octets(h1! >> 8, h1! & 0xff, h2! >> 8, h2! & 0xff)
+  }
+  if (h0 === 0x2001 && h1 === 0x0000) {
+    const c0 = h6! ^ 0xffff
+    const c1 = h7! ^ 0xffff
+    return classifyIpv4Octets(c0 >> 8, c0 & 0xff, c1 >> 8, c1 & 0xff)
+  }
   if ((h0! & 0xffc0) === 0xfe80) return "link-local"
+  if ((h0! & 0xffc0) === 0xfec0) return "private"
   if ((h0! & 0xfe00) === 0xfc00) return "private"
   if ((h0! & 0xff00) === 0xff00) return "private"
   return "public"
@@ -377,8 +387,14 @@ export effect function assertUrlAllowed(rawUrl: string): URL!SsrfBlockedError {
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new SsrfBlockedError({ url: rawUrl, reason: "disallowed_protocol" })
   }
-  const host = parsed.hostname.toLowerCase()
-  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".internal") || host === "metadata.google.internal") {
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/u, "")
+  if (
+    host === "localhost"
+    || host.endsWith(".localhost")
+    || host.endsWith(".local")
+    || host.endsWith(".internal")
+    || host === "metadata.google.internal"
+  ) {
     throw new SsrfBlockedError({ url: rawUrl, reason: "blocked_hostname" })
   }
   const literalKind = classifyIpLiteral(host)
