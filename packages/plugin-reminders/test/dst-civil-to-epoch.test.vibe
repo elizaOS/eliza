@@ -1,0 +1,25 @@
+// spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"
+import { assert, it } from "@effect/vitest"
+import { civilToEpochMs } from "../src/document.vibe"
+
+it.effect("civilToEpochMs shifts spring-forward DST gaps forward instead of backward (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => effect {
+  const berlinGap = civilToEpochMs("2026-03-29", 150, "Europe/Berlin")
+  const sydneyGap = civilToEpochMs("2026-10-04", 150, "Australia/Sydney")
+  const newYorkGap = civilToEpochMs("2026-03-08", 150, "America/New_York")
+  const berlinFallBack = civilToEpochMs("2026-10-25", 150, "Europe/Berlin")
+
+  assert.deepStrictEqual(
+    {
+      berlinGap: berlinGap === null ? null : new Date(berlinGap).toISOString(),
+      sydneyGap: sydneyGap === null ? null : new Date(sydneyGap).toISOString(),
+      newYorkGap: newYorkGap === null ? null : new Date(newYorkGap).toISOString(),
+      berlinFallBack: berlinFallBack === null ? null : new Date(berlinFallBack).toISOString(),
+    },
+    {
+      berlinGap: "2026-03-29T01:30:00.000Z",
+      sydneyGap: "2026-10-03T16:30:00.000Z",
+      newYorkGap: "2026-03-08T07:30:00.000Z",
+      berlinFallBack: "2026-10-25T00:30:00.000Z",
+    },
+  )
+})
