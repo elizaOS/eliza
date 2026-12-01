@@ -7,11 +7,26 @@ let elizaLlamaXCFrameworkPath = packageDirectory
     .appendingPathComponent("Artifacts/ElizaLlama.xcframework")
     .path
 let hasElizaLlamaBinary = FileManager.default.fileExists(atPath: elizaLlamaXCFrameworkPath)
+let elizaVoiceXCFrameworkPath = packageDirectory
+    .appendingPathComponent("Artifacts/ElizaVoice.xcframework")
+    .path
+let hasElizaVoiceBinary = FileManager.default.fileExists(atPath: elizaVoiceXCFrameworkPath)
+let canLinkElizaVoice = hasElizaVoiceBinary && hasElizaLlamaBinary
 
 var localInferenceDependencies: [Target.Dependency] = []
 var localInferenceSwiftSettings: [SwiftSetting] = []
 var localInferenceLinkerSettings: [LinkerSetting] = []
+var localVoiceDependencies: [Target.Dependency] = ["CElizaVoice", "ElizaOSBridges"]
+var localVoiceSwiftSettings: [SwiftSetting] = []
+var localVoiceLinkerSettings: [LinkerSetting] = []
 var packageTargets: [Target] = [
+    .target(
+        name: "CElizaVoice",
+        dependencies: [],
+        path: "Sources/CElizaVoice",
+        exclude: ["shim"],
+        publicHeadersPath: "include"
+    ),
     .target(
         name: "ElizaMemoryGraphCore",
         dependencies: [],
@@ -59,6 +74,24 @@ if hasElizaLlamaBinary {
     ])
 }
 
+if canLinkElizaVoice {
+    packageTargets.append(
+        .binaryTarget(
+            name: "ElizaVoice",
+            path: "Artifacts/ElizaVoice.xcframework"
+        )
+    )
+    localVoiceDependencies.append(contentsOf: ["ElizaVoice", "ElizaLlama"])
+    localVoiceSwiftSettings.append(.define("ELIZA_VOICE_LINKED"))
+    localVoiceLinkerSettings.append(contentsOf: [
+        .linkedLibrary("c++"),
+        .linkedFramework("Accelerate"),
+        .linkedFramework("Foundation"),
+        .linkedFramework("Metal"),
+        .linkedFramework("MetalKit"),
+    ])
+}
+
 packageTargets.append(contentsOf: [
     .target(
         name: "ElizaLocalInference",
@@ -66,6 +99,13 @@ packageTargets.append(contentsOf: [
         path: "Sources/ElizaLocalInference",
         swiftSettings: localInferenceSwiftSettings,
         linkerSettings: localInferenceLinkerSettings
+    ),
+    .target(
+        name: "ElizaLocalVoice",
+        dependencies: localVoiceDependencies,
+        path: "Sources/ElizaLocalVoice",
+        swiftSettings: localVoiceSwiftSettings,
+        linkerSettings: localVoiceLinkerSettings
     ),
     .testTarget(
         name: "ElizaOSiOSKitTests",
@@ -84,6 +124,16 @@ packageTargets.append(contentsOf: [
         ],
         path: "Tests/ElizaLocalInferenceTests",
         swiftSettings: localInferenceSwiftSettings
+    ),
+    .testTarget(
+        name: "ElizaLocalVoiceTests",
+        dependencies: [
+            "ElizaLocalVoice",
+            "ElizaLocalInference",
+            "ElizaOSBridges"
+        ],
+        path: "Tests/ElizaLocalVoiceTests",
+        swiftSettings: localVoiceSwiftSettings
     )
 ])
 
@@ -98,7 +148,8 @@ let package = Package(
         .library(name: "ElizaPhotoGraphCore", targets: ["ElizaPhotoGraphCore"]),
         .library(name: "ElizaSafariExtensionCore", targets: ["ElizaSafariExtensionCore"]),
         .library(name: "ElizaOSBridges", targets: ["ElizaOSBridges"]),
-        .library(name: "ElizaLocalInference", targets: ["ElizaLocalInference"])
+        .library(name: "ElizaLocalInference", targets: ["ElizaLocalInference"]),
+        .library(name: "ElizaLocalVoice", targets: ["ElizaLocalVoice"])
     ],
     targets: packageTargets
 )

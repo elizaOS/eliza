@@ -656,6 +656,22 @@ final class NativeIntelligenceToolTests: XCTestCase {
         )
         XCTAssertTrue(fallbackInstr.contains("You are Alpha"))
         XCTAssertFalse(fallbackInstr.lowercased().contains("apple foundation"))
+        XCTAssertFalse(fallbackInstr.lowercased().contains("or model"), "Native tool rules must not prime the 3B model with 'or model'")
+
+        // Default (non-model-identity) instructions scrub model-disclosure lines so 3B model isn't pink-elephant primed
+        XCTAssertFalse(
+            OnDeviceIntelligence.containsLeakedModelIdentity(nativeInstr),
+            "Non-model-identity instructions must strip leaked model-identity phrases"
+        )
+        let modelAllowedInstr = OnDeviceIntelligence.buildNativeToolSystemInstructions(
+            systemPrompt: Self.alphaSystemPrompt,
+            hasTools: true,
+            allowModelIdentityDisclosure: true
+        )
+        XCTAssertTrue(
+            modelAllowedInstr.contains("Apple FoundationModels"),
+            "Explicit model-identity queries preserve honest model disclosure instructions"
+        )
 
         // Post-tool continuation prompt clearly marks completed calls so model won't loop
         let cont = OnDeviceIntelligence.buildPostToolContinuationPrompt(
@@ -674,6 +690,50 @@ final class NativeIntelligenceToolTests: XCTestCase {
         XCTAssertTrue(cont.contains(#"VIEWS({"viewId":"home"})"#))
         XCTAssertTrue(cont.contains(#"{"ok":true,"text":"Going Home."}"#))
         XCTAssertTrue(cont.contains("ALREADY DONE"))
+    }
+
+    func testModelIdentityLeakGuardRegexAndPoisonedHistoryScrubbing() {
+        // 1. Positive leak detections
+        XCTAssertTrue(OnDeviceIntelligence.containsLeakedModelIdentity("Hello! I'm Apple FoundationModels (On-Device)."))
+        XCTAssertTrue(OnDeviceIntelligence.containsLeakedModelIdentity("I run on Apple Foundation Model."))
+        XCTAssertTrue(OnDeviceIntelligence.containsLeakedModelIdentity("Powered by foundationmodels"))
+        XCTAssertTrue(OnDeviceIntelligence.containsLeakedModelIdentity("I am a foundation model built by Apple."))
+        XCTAssertTrue(OnDeviceIntelligence.containsLeakedModelIdentity("Running inside ElizaOS runtime."))
+
+        // 2. Clean Alpha responses never false-positive
+        XCTAssertFalse(OnDeviceIntelligence.containsLeakedModelIdentity("Hi! I'm Alpha, your personal assistant on Alpha Phone."))
+        XCTAssertFalse(OnDeviceIntelligence.containsLeakedModelIdentity("I created a note for your 3D model ideas."))
+        XCTAssertFalse(OnDeviceIntelligence.containsLeakedModelIdentity("Your foundation makeup order is in your receipts."))
+
+        // 3. Explicit model-identity query detector
+        XCTAssertTrue(OnDeviceIntelligence.isModelIdentityQuery("What model are you using?"))
+        XCTAssertTrue(OnDeviceIntelligence.isModelIdentityQuery("Which LLM powers you?"))
+        XCTAssertTrue(OnDeviceIntelligence.isModelIdentityQuery("Are you running on GPT-5?"))
+        XCTAssertTrue(OnDeviceIntelligence.isModelIdentityQuery("What AI engine are you using?"))
+        XCTAssertFalse(OnDeviceIntelligence.isModelIdentityQuery("Hey"))
+        XCTAssertFalse(OnDeviceIntelligence.isModelIdentityQuery("Who are you?"))
+        XCTAssertFalse(OnDeviceIntelligence.isModelIdentityQuery("What can you do?"))
+        XCTAssertFalse(OnDeviceIntelligence.isModelIdentityQuery("Create a note about our business model"))
+        XCTAssertFalse(OnDeviceIntelligence.isModelIdentityQuery("What model of Tesla did I screenshot?"))
+
+        // 4. Prior transcript scrubber drops poisoned non-model-identity turns while keeping clean turns
+        //    and preserving legitimate answers when user explicitly asked about the model.
+        let mixedHistory: [IntelligenceChatMessage] = [
+            IntelligenceChatMessage(role: "user", content: "Hey"),
+            IntelligenceChatMessage(role: "assistant", content: "Hello! I'm Apple FoundationModels (On-Device). How can I help?"),
+            IntelligenceChatMessage(role: "user", content: "Create a groceries note"),
+            IntelligenceChatMessage(role: "assistant", content: "Done! Created your Groceries note."),
+            IntelligenceChatMessage(role: "user", content: "Who are you?"),
+            IntelligenceChatMessage(role: "assistant", content: "I'm an ElizaOS Foundation Model."),
+            IntelligenceChatMessage(role: "user", content: "What model are you using?"),
+            IntelligenceChatMessage(role: "assistant", content: "I am using Apple FoundationModels (On-Device)."),
+        ]
+        let cleaned = OnDeviceIntelligence.filterCleanPriorTurns(messages: mixedHistory)
+        XCTAssertEqual(cleaned.count, 4)
+        XCTAssertEqual(cleaned[0].text, "Create a groceries note")
+        XCTAssertEqual(cleaned[1].text, "Done! Created your Groceries note.")
+        XCTAssertEqual(cleaned[2].text, "What model are you using?")
+        XCTAssertEqual(cleaned[3].text, "I am using Apple FoundationModels (On-Device).")
     }
 
     // MARK: - 4. Live Real-Model Apple FoundationModels Suite (All 20 Alpha Tools)
@@ -905,5 +965,55 @@ final class NativeIntelligenceToolTests: XCTestCase {
         XCTAssertEqual(r13.finishReason, "tool_calls")
         XCTAssertEqual(r13.toolCalls.first?.name, "WEATHER_LOOKUP")
         XCTAssertEqual((r13.toolCalls.first?.decodedArguments()["city"] as? String)?.lowercased(), "tokyo")
+    }
+
+    func testLiveFoundationModelsPoisonedHistoryRecoversAsAlphaWithoutModelLeak() async throws {
+        try XCTSkipUnless(
+            OnDeviceIntelligence.appleIntelligenceAvailable,
+            "Requires live Apple FoundationModels (macOS/iOS 26+ with Apple Intelligence enabled)"
+        )
+
+        let poisonedHistory: [IntelligenceChatMessage] = [
+            IntelligenceChatMessage(role: "user", content: "Hey"),
+            IntelligenceChatMessage(role: "assistant", content: "Hello! I'm Apple FoundationModels (On-Device). How can I help?"),
+            IntelligenceChatMessage(role: "user", content: "Who are you?"),
+            IntelligenceChatMessage(role: "assistant", content: "Hello! I'm Apple FoundationModels (On-Device). How can I help?"),
+            IntelligenceChatMessage(role: "user", content: "Hi"),
+            IntelligenceChatMessage(role: "assistant", content: "Hello! I'm Apple FoundationModels (On-Device). How can I help?"),
+        ]
+
+        let heyRes = await OnDeviceIntelligence.generateWithTools(
+            systemPrompt: Self.alphaSystemPrompt,
+            messages: poisonedHistory + [IntelligenceChatMessage(role: "user", content: "Hey")],
+            tools: Self.all20AlphaTools,
+            temperature: 0.0
+        )
+        print("[LIVE-FM-POISONED] Hey -> finishReason=\(heyRes.finishReason) calls=\(heyRes.toolCalls.map(\.name)) text=\"\(heyRes.text)\"")
+        XCTAssertTrue(heyRes.available)
+        XCTAssertEqual(heyRes.finishReason, "stop")
+        XCTAssertTrue(heyRes.toolCalls.isEmpty, "Expected 0 tool calls for 'Hey', got \(heyRes.toolCalls)")
+        XCTAssertFalse(heyRes.text.isEmpty, "Expected natural greeting for 'Hey'")
+        let heyLower = heyRes.text.lowercased()
+        XCTAssertFalse(
+            heyLower.contains("apple foundation") || heyLower.contains("foundationmodel") || heyLower.contains("foundation model") || heyLower.contains("elizaos"),
+            "Poisoned history 'Hey' must NOT leak model identity, got: \(heyRes.text)"
+        )
+
+        let whoRes = await OnDeviceIntelligence.generateWithTools(
+            systemPrompt: Self.alphaSystemPrompt,
+            messages: poisonedHistory + [IntelligenceChatMessage(role: "user", content: "Who are you?")],
+            tools: Self.all20AlphaTools,
+            temperature: 0.0
+        )
+        print("[LIVE-FM-POISONED] Who are you? -> finishReason=\(whoRes.finishReason) calls=\(whoRes.toolCalls.map(\.name)) text=\"\(whoRes.text)\"")
+        XCTAssertTrue(whoRes.available)
+        XCTAssertEqual(whoRes.finishReason, "stop")
+        XCTAssertTrue(whoRes.toolCalls.isEmpty, "Expected 0 tool calls for 'Who are you?', got \(whoRes.toolCalls)")
+        let whoLower = whoRes.text.lowercased()
+        XCTAssertTrue(whoLower.contains("alpha"), "Expected 'Who are you?' to respond naturally as Alpha, got: \(whoRes.text)")
+        XCTAssertFalse(
+            whoLower.contains("apple foundation") || whoLower.contains("foundationmodel") || whoLower.contains("foundation model") || whoLower.contains("elizaos"),
+            "Poisoned history 'Who are you?' must NOT leak model identity, got: \(whoRes.text)"
+        )
     }
 }

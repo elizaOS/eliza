@@ -1268,18 +1268,28 @@ public enum OnDeviceIntelligence {
         }
 
         let trimmedSystem = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isModelQuery = isModelIdentityQuery(trimmedPrompt)
+        let effectiveSystem = isModelQuery
+            ? trimmedSystem
+            : scrubLeakedModelIdentityFromSystemPrompt(trimmedSystem)
         #if canImport(FoundationModels)
         if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable {
-            let session: LanguageModelSession = trimmedSystem.isEmpty
+            let session: LanguageModelSession = effectiveSystem.isEmpty
                 ? LanguageModelSession()
-                : LanguageModelSession(instructions: trimmedSystem)
+                : LanguageModelSession(instructions: effectiveSystem)
             var options = GenerationOptions()
             if let temperature {
                 if temperature.isFinite && temperature <= 0.01 {
-                    options.samplingMode = .greedy
+                    if isModelQuery {
+                        options.samplingMode = .greedy
+                    } else {
+                        options.temperature = 0.25
+                    }
                 } else if temperature.isFinite {
                     options.temperature = max(0.0, min(2.0, temperature))
                 }
+            } else if !isModelQuery {
+                options.temperature = 0.25
             }
             if let maxTokens, maxTokens > 0 {
                 options.maximumResponseTokens = maxTokens
@@ -1368,6 +1378,12 @@ public enum OnDeviceIntelligence {
         }
 
         let mergedSystem = mergeSystemPrompt(systemPrompt: systemPrompt, messages: messages)
+        let latestUserMessage = nonSystem.last(where: {
+            $0.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "user"
+        })?.content ?? nonSystem.last?.content ?? ""
+        let isModelQuery = isModelIdentityQuery(latestUserMessage)
+        let lastNonSystemRole = nonSystem.last?.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let isToolPlanningStep = !tools.isEmpty && lastNonSystemRole != "tool"
 
         #if canImport(FoundationModels)
         if #available(iOS 26.0, macOS 26.0, *), appleIntelligenceAvailable {
@@ -1380,15 +1396,27 @@ public enum OnDeviceIntelligence {
             }
 
             var options = GenerationOptions()
-            if let temperature {
+            if isToolPlanningStep {
+                // Keep deterministic greedy sampling on Step 1 when tools are active for crisp tool-calling accuracy.
+                if let temperature, temperature.isFinite && temperature > 0.01 {
+                    options.temperature = max(0.0, min(2.0, temperature))
+                } else {
+                    options.samplingMode = .greedy
+                }
+            } else if !isModelQuery {
+                // Natural conversational replies use slightly non-greedy sampling (0.25) so the 3B model
+                // doesn't collapse into repetitive greedy boilerplate.
+                if let temperature, temperature.isFinite && temperature > 0.01 {
+                    options.temperature = max(0.0, min(2.0, temperature))
+                } else {
+                    options.temperature = 0.25
+                }
+            } else if let temperature {
                 if temperature.isFinite && temperature <= 0.01 {
                     options.samplingMode = .greedy
                 } else if temperature.isFinite {
                     options.temperature = max(0.0, min(2.0, temperature))
                 }
-            } else if !tools.isEmpty {
-                // Default to deterministic greedy sampling during tool planning.
-                options.samplingMode = .greedy
             }
             if let maxTokens, maxTokens > 0 {
                 options.maximumResponseTokens = maxTokens
@@ -1411,7 +1439,8 @@ public enum OnDeviceIntelligence {
                 let instructions = buildNativeToolSystemInstructions(
                     systemPrompt: mergedSystem,
                     hasTools: !nativeTools.isEmpty,
-                    compact: compactRetry
+                    compact: compactRetry,
+                    allowModelIdentityDisclosure: isModelQuery
                 )
                 let prepared = buildNativeTranscriptAndPrompt(
                     instructions: instructions,
@@ -1466,9 +1495,15 @@ public enum OnDeviceIntelligence {
                             )
                         }
                         if !parsed.needsRetry {
+                            let safeText = await enforceAlphaIdentityIfLeaked(
+                                candidateText: parsed.text,
+                                latestPrompt: prepared.prompt,
+                                isModelIdentityQuery: isModelQuery,
+                                maxTokens: maxTokens
+                            )
                             return finish(
                                 IntelligenceToolResponse(
-                                    text: parsed.text,
+                                    text: safeText,
                                     toolCalls: [],
                                     engine: engineName,
                                     available: true,
@@ -1490,9 +1525,15 @@ public enum OnDeviceIntelligence {
                         )
                     }
 
+                    let safeText = await enforceAlphaIdentityIfLeaked(
+                        candidateText: rawText,
+                        latestPrompt: prepared.prompt,
+                        isModelIdentityQuery: isModelQuery,
+                        maxTokens: maxTokens
+                    )
                     return finish(
                         IntelligenceToolResponse(
-                            text: rawText,
+                            text: safeText,
                             toolCalls: [],
                             engine: engineName,
                             available: true,
@@ -1742,17 +1783,9 @@ public enum OnDeviceIntelligence {
         remainingBudget: Int
     ) -> (entries: [Transcript.Entry], chars: Int) {
         guard remainingBudget > 80 else { return ([], 0) }
-        // Keep up to the 6 most recent clean user/assistant turns, trimming oldest first to stay strictly under budget.
-        var cleanTurns: [(isUser: Bool, text: String)] = []
-        for msg in messages {
-            let role = msg.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let text = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
-            if role == "user" && !text.isEmpty {
-                cleanTurns.append((true, truncatePreservingMeaning(text, maxChars: 260)))
-            } else if (role == "assistant" || role == "model") && !text.isEmpty && !looksLikeRawJSONOrToolEnvelope(text) {
-                cleanTurns.append((false, truncatePreservingMeaning(text, maxChars: 260)))
-            }
-        }
+        // Keep up to the 6 most recent clean user/assistant turns (with leaked model-identity
+        // assistant replies scrubbed), trimming oldest first to stay strictly under budget.
+        var cleanTurns = filterCleanPriorTurns(messages: messages)
         if cleanTurns.count > 6 {
             cleanTurns = Array(cleanTurns.suffix(6))
         }
@@ -1775,25 +1808,133 @@ public enum OnDeviceIntelligence {
         }
         return (entries, total)
     }
+
+    @available(iOS 26.0, macOS 26.0, *)
+    private static func enforceAlphaIdentityIfLeaked(
+        candidateText: String,
+        latestPrompt: String,
+        isModelIdentityQuery: Bool,
+        maxTokens: Int?
+    ) async -> String {
+        guard !isModelIdentityQuery,
+              !candidateText.isEmpty,
+              containsLeakedModelIdentity(candidateText) else {
+            return candidateText
+        }
+
+        ElizaDiagnosticsLog.record("FoundationModels output leak guard triggered; retrying once cleanly as Alpha with empty history")
+        let cleanInstructions = """
+        You are Alpha, the personal assistant on Alpha Phone by Alpha Compute.
+        Respond directly, warmly, and concisely as Alpha in plain natural text.
+        Never refer to internal frameworks, backends, or language model names.
+        """
+        let retrySession = LanguageModelSession(
+            model: .default,
+            tools: [],
+            instructions: cleanInstructions
+        )
+        var retryOptions = GenerationOptions()
+        retryOptions.temperature = 0.25
+        if let maxTokens, maxTokens > 0 {
+            retryOptions.maximumResponseTokens = maxTokens
+        }
+        if let retryResponse = try? await retrySession.respond(to: Prompt(latestPrompt), options: retryOptions) {
+            let cleaned = retryResponse.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty && !containsLeakedModelIdentity(cleaned) {
+                return cleaned
+            }
+        }
+        return "Hi! I'm Alpha, your personal assistant on Alpha Phone. How can I help?"
+    }
     #endif
+
+    // MARK: - Model Identity Leak Guard & History Scrubbing
+
+    private static let leakedModelIdentityRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"apple\s+foundation\s*models?|foundationmodels|\bfoundation\s+model\b|\belizaos\b"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let modelIdentityQueryRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?:\b(?:what|which)\s+(?:ai\s+|llm\s+|language\s+|foundation\s+|on[- ]?device\s+|local\s+|underlying\s+)(?:model|llm|engine|backend)\b|\b(?:what|which)\s+(?:model|llm|engine|backend)\s+(?:are\s+you|do\s+you|is\s+(?:this|that|it|running|active|used|loaded)|powers|runs|backs|you\s+(?:use|run))\b|\b(?:what|which)\s+(?:llm|language\s+model|ai\s+model|foundation\s+model)\b|\b(?:are\s+you|you\s+using|running\s+on|powered\s+by|backed\s+by)\s+(?:gpt(?:-\d[\w.-]*)?|openai|claude|anthropic|gemini|llama|qwen|gemma|apple\s+foundation|foundation\s*models?|an?\s+(?:on[- ]?device|local|cloud)\s+(?:model|llm))\b|\b(?:model|llm|engine|backend)\s+(?:are\s+you|do\s+you\s+use|powers\s+you)\b|\byour\s+(?:underlying\s+)?(?:ai\s+|language\s+)?(?:model|llm|engine|backend)\b|\b(?:apple\s+foundation\s*models?|foundationmodels)\b)"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Returns true if `text` leaks internal model/framework identity such as
+    /// `"Apple FoundationModels"`, `"FoundationModels"`, `"foundation model"`, or `"ElizaOS"`.
+    public static func containsLeakedModelIdentity(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let regex = leakedModelIdentityRegex else { return false }
+        let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        return regex.firstMatch(in: trimmed, options: [], range: range) != nil
+    }
+
+    /// Returns true only when the user explicitly asks what AI model, LLM, or backend powers Alpha.
+    public static func isModelIdentityQuery(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let regex = modelIdentityQueryRegex else { return false }
+        let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        return regex.firstMatch(in: trimmed, options: [], range: range) != nil
+    }
+
+    internal static func scrubLeakedModelIdentityFromSystemPrompt(_ systemPrompt: String) -> String {
+        guard !systemPrompt.isEmpty, containsLeakedModelIdentity(systemPrompt) else {
+            return systemPrompt
+        }
+        let filteredLines = systemPrompt
+            .components(separatedBy: .newlines)
+            .filter { !containsLeakedModelIdentity($0) }
+        return filteredLines
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    internal static func filterCleanPriorTurns(
+        messages: [IntelligenceChatMessage]
+    ) -> [(isUser: Bool, text: String)] {
+        var cleanTurns: [(isUser: Bool, text: String)] = []
+        var lastUserWasModelIdentityQuery = false
+        for msg in messages {
+            let role = msg.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let text = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if role == "user" && !text.isEmpty {
+                lastUserWasModelIdentityQuery = isModelIdentityQuery(text)
+                cleanTurns.append((true, truncatePreservingMeaning(text, maxChars: 260)))
+            } else if (role == "assistant" || role == "model") && !text.isEmpty && !looksLikeRawJSONOrToolEnvelope(text) {
+                if containsLeakedModelIdentity(text) && !lastUserWasModelIdentityQuery {
+                    // Scrub poisoned assistant turns from prior history so persisted SQLite chats
+                    // recover immediately without deleting chat history. Drop its unpaired user
+                    // trigger as well so prior leaked turns do not leave dangling prompts.
+                    if let last = cleanTurns.last, last.isUser {
+                        cleanTurns.removeLast()
+                    }
+                    continue
+                }
+                cleanTurns.append((false, truncatePreservingMeaning(text, maxChars: 260)))
+            }
+        }
+        return cleanTurns
+    }
 
     internal static func buildNativeToolSystemInstructions(
         systemPrompt: String,
         hasTools: Bool,
-        compact: Bool = false
+        compact: Bool = false,
+        allowModelIdentityDisclosure: Bool = false
     ) -> String {
         let baseLimit = compact ? 900 : 1_500
-        let trimmed = truncatePreservingMeaning(
-            systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
-            maxChars: baseLimit
-        )
+        let rawTrimmed = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sanitizedSystem = allowModelIdentityDisclosure
+            ? rawTrimmed
+            : scrubLeakedModelIdentityFromSystemPrompt(rawTrimmed)
+        let trimmed = truncatePreservingMeaning(sanitizedSystem, maxChars: baseLimit)
         let defaultIdentity = "You are Alpha, the personal assistant on Alpha Phone by Alpha Compute. Be direct, warm, and concise."
         let effectiveBase = trimmed.isEmpty ? defaultIdentity : trimmed
         guard hasTools else { return effectiveBase }
         let guidance = """
         Native tool rules:
         - Call a tool ONLY when the user asks to open a view or act on/query Notes, Clock, Reminders, Calendar, Photo Memory, or Safari.
-        - Never call any tool for greetings (e.g. "Hey"), small talk, or questions about your identity or model — answer directly as Alpha in concise natural text.
+        - Never call any tool for greetings (e.g. "Hey"), small talk, or questions about your identity — answer directly as Alpha in concise natural text.
         - Focus strictly on the user's latest message; do not re-run actions from earlier turns or repeat a tool that already succeeded.
         """
         return "\(effectiveBase)\n\n\(guidance)"
