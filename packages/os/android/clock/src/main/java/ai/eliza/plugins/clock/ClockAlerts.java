@@ -297,7 +297,16 @@ final class ClockAlerts {
             .setWhen(row.posted).setShowWhen(true).setContentIntent(open)
             .setContentTitle(alert.title.trim().isEmpty() ? ("timer".equals(alert.kind) ? "Timer" : "Alarm") : alert.title)
             .setContentText("timer".equals(alert.kind) ? "Timer finished" : "Alarm ringing");
-        if (alert.kind.equals("alarm")) notice.setTimeoutAfter(Math.max(1, ClockSchedule.MISSED_AFTER_MS - (System.currentTimeMillis() - row.posted)));
+        if (alert.kind.equals("alarm")) {
+            long now = System.currentTimeMillis();
+            if (!ClockSchedule.audible(alert.kind, row.posted, now)) {
+                rows.put(alert.key(), new Entry(alert, row.next, 0, "", false));
+                save(rows);
+                notices.cancel(row.tag(), 1);
+                return;
+            }
+            notice.setTimeoutAfter(ClockSchedule.MISSED_AFTER_MS - (now - row.posted));
+        }
         Notification ringing = notice.build();
         ringing.flags |= Notification.FLAG_INSISTENT;
         notices.notify(row.tag(), 1, ringing);
