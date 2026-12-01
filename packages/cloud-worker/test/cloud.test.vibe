@@ -2805,6 +2805,7 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
       const foreign = try cloud.call(path + selected, { headers: other.headers })
       const acrossSessions = try cloud.call(`${path}${selected}&cursor=${webCursor}`, { headers: otherSession })
       const malformed = try cloud.call(poll + "0", { headers: device.headers })
+      const shortTag = try cloud.call(`${path}?cursor=${withShortenedTag(cursor)}`, { headers: device.headers })
       try check(() => assert.equal(cloud.fakes.seen.length, beforeRefusals))
 
       provider = "hanging"
@@ -2840,7 +2841,7 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
         assert.deepStrictEqual([baseline.status, browserBaseline.status, empty.status, arrived.status, baseline.headers["cache-control"]], [200, 200, 200, 200, "no-store"])
         assert.deepStrictEqual(history.map(({ query }) => [query.get("startHistoryId"), query.get("labelId"), query.get("historyTypes"), query.get("pageToken")]),
           [["1000", "INBOX", "messageAdded", null], ["1000", "INBOX", "messageAdded", null], ["1000", "INBOX", "messageAdded", "more"]])
-        assert.deepStrictEqual([anonymous.status, unspecified.status, foreign.status, acrossSessions.status, malformed.status, expired.status], [401, 400, 404, 409, 409, 409])
+        assert.deepStrictEqual([anonymous.status, unspecified.status, foreign.status, acrossSessions.status, malformed.status, shortTag.status, expired.status], [401, 400, 404, 409, 409, 409, 409])
         assert.deepStrictEqual(cancelled, [true, false])
         assert.deepStrictEqual([disconnected.status, errorOf(lostDuringRead), errorOf(lostBeforeRead)],
           [200, [409, "google_reauth_required"], [409, "google_reauth_required"]])
@@ -5768,8 +5769,13 @@ module node {
     }
   }
 
+  export function withShortenedTag(cursor: string): string {
+    const envelope = Buffer.from(cursor, "hex").toString("utf8").split(".")
+    const shortened = envelope.map((part, index) => index === 3 ? Buffer.from(part, "base64url").subarray(0, 4).toString("base64url") : part)
+    return Buffer.from(shortened.join("."), "utf8").toString("hex")
+  }
 }
-import { decideForSignedInAccount, forwardedHref, nativeGoogleFixture, openGraceGoogleConnector, readMailThroughClient, readSelectedAttachment } from node
+import { decideForSignedInAccount, forwardedHref, nativeGoogleFixture, openGraceGoogleConnector, readMailThroughClient, readSelectedAttachment, withShortenedTag } from node
 
 it.live('A reviewed link decision stays within the current account and candidates (spec/cloud/index.md, "Story: Ask for a bounded decision about a browser page")', () => effect {
   const result = try tryPromise(() => decideForSignedInAccount())
