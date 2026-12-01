@@ -1,5 +1,6 @@
 // spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"; spec/assistant/checkin.md, "A brief is the kind the owner named, else the morning one before five in the evening and the evening one from then"; spec/assistant/checkin.md, "Story: Check in on me at the times I chose"
-import type { Action, ActionResult } from "@elizaos/core"
+// spec/assistant/ownerBrief.md, "Story: See a private brief assembled from my connected data"; spec/calendar/actions.md, "The calendar reaches the agent only in a turn whose audience is the owner alone"
+import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult } from "@elizaos/core"
 import { briefKind, briefPeriod, recapsTheDay, type BriefAsked, type BriefKind, type BriefPeriod } from "../gen/assistant__checkin.effect.vibe"
 import { setCheckinTimes } from "./checkin.vibe"
 import { goalStanding, listGoals } from "./goals.vibe"
@@ -146,6 +147,7 @@ export const briefAction: Action = {
   ],
   tags: ["domain:briefing", "capability:read", "capability:compose"],
   roleGate: { minRole: "OWNER" },
+  disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
   validate: async () => true,
   handler: async (runtime, message, _state, options) => {
     const given = parametersOf(options)
