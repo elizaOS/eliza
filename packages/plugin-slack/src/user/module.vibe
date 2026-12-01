@@ -7,7 +7,7 @@ import { slackConversationShade, slackDraftShade } from "../../gen/slack__activi
 import { slackUserAccounts, type SlackAccount, type SlackAccountChange } from "./accounts.vibe"
 import { slackActivity, slackNoticeBody } from "./activity.vibe"
 import { slackAccessProvider, slackActions, slackContext } from "./agent.vibe"
-import { slackDrafts } from "./drafts.vibe"
+import { slackDrafts, slackMessageTooLong } from "./drafts.vibe"
 import { slackUserRoutes } from "./routes.vibe"
 import { slackTsMicros } from "./web.vibe"
 import { slackWorkspaces } from "./workspace.vibe"
@@ -102,6 +102,7 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
       sendHandler: (_runtime, target, content): Promise<SendHandlerOutcome> => runPromise(effect {
         const text = content.text?.trim() ?? ""
         if (target.channelId === undefined || text === "") return { kind: "not_delivered", code: "SLACK_INVALID_CONTENT", message: "Slack needs a conversation and text." }
+    if (slackMessageTooLong(text)) return { kind: "not_delivered", code: "SLACK_MESSAGE_TOO_LONG", message: "Slack messages over 40,000 characters cannot be posted." }
         const shown = workspaces.info(account.accountId, target.channelId) catch () => undefined
         const destination = shown === undefined ? target.channelId : shown.kind === "channel" || shown.kind === "private" ? `#${shown.title}` : shown.title
         const draft = try drafts.create({ accountId: account.accountId, teamName: account.teamName, channel: target.channelId, destination, text, ...(target.threadId === undefined ? {} : { threadTs: target.threadId }) })
