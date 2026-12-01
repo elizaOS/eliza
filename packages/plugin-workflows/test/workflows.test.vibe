@@ -1331,3 +1331,28 @@ export default async function (ctx: WorkflowContext) {
     providerOpt: [false, true, true],
   }))
 })
+
+it.live('Refuse restoring a revision of a removed generated workflow (spec/workflow/lifecycle.md, "Story: Remove a workflow only when its runs are settled and restore it safely")', effect () => {
+  const rig = try harness()
+  const created = try rig.request("/api/workflow/workflows", {
+    name: "Generated note", description: "v1", source: generatedSource, mutationId: "12121212-1212-4121-8121-121212121212",
+  })
+  const first = (created as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
+  const editedSource = generatedSource.replace("() => 2", "() => 3")
+  const edited = try rig.request(`/api/workflow/workflows/${first.workflowId}`, {
+    name: "Generated note", description: "v2", source: editedSource, mutationId: "23232323-2323-4232-8232-232323232323", expectedVersionId: first.versionId,
+  })
+  const second = (edited as { readonly receipt: { readonly versionId: string; readonly sourceDigest: string } }).receipt
+  const removed = try rig.client.lifecycle(first.workflowId, second.versionId, "remove", () => succeed(undefined))
+  const restored = try Effect.flip(rig.request(`/api/workflow/workflows/${first.workflowId}/revisions/${first.versionId}/restore`, {}))
+  const after = try rig.client.detail(first.workflowId)
+  try check(() => assert.deepStrictEqual([
+    restored._tag === "WorkflowHttpError" ? [restored.status, restored.code] : [0, ""],
+    after.removed,
+    after.versionId,
+  ], [
+    [409, "WORKFLOW_GENERATED_NOT_APPLIED"],
+    true,
+    removed.versionId,
+  ]))
+})

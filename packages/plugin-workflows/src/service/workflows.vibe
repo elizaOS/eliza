@@ -1412,6 +1412,9 @@ function workflowDefinitions(
     if (current.row.origin === "generated" && code !== undefined) {
       try lock(effect {
         const fresh = try definitionOf(id)
+        if (fresh.row.origin !== "generated" || fresh.row.lifecycleState.removed) {
+          return try refuse(409, "Workflow changed before this edit was saved", { code: "WORKFLOW_GENERATED_NOT_APPLIED", workflowId: id })
+        }
         const edited = try admitted(fresh.row, { type: "editWorkflow" })
         const changed: DefinitionRow = { ...fresh.row, admission: edited, spec: { ...revision.spec, name: fresh.row.name }, specDigest: revision.specDigest, generated: code, updatedAt: iso(try now) }
         const settled = edited.active ? try admitted(changed, { type: "changeActivation", form: "ExactRequest", expected: edited.version, enable: false }) : edited
