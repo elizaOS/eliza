@@ -60,6 +60,7 @@ interface NotesRecordingCleanupVerifier {
 }
 
 export type VerifyRecordingCleanup = (receipt: NotesTrashRecordingCleanup, signal?: AbortSignal) => Promise<unknown>
+export type VerifyRequestRecordingCleanup = (receipt: NotesTrashRecordingCleanup, signal?: AbortSignal) => Promise<boolean | undefined>
 
 export interface NotesRecordingCleanupHost {
   canVerifyRecordingCleanup(receipt: NotesTrashRecordingCleanup, signal?: AbortSignal): Promise<boolean>
@@ -283,11 +284,11 @@ export interface NotesOptions {
   readonly publish?: (snapshot: NotesSnapshot, mutation: string) => void
 }
 
-function provedElse(proof: VerifyRecordingCleanup, otherwise: () => VerifyRecordingCleanup | undefined): VerifyRecordingCleanup {
-  return async (receipt, signal) => await proof(receipt, signal) || await (otherwise()?.(receipt, signal) ?? false)
+function provedElse(proof: VerifyRequestRecordingCleanup, otherwise: () => VerifyRecordingCleanup | undefined): VerifyRecordingCleanup {
+  return async (receipt, signal) => (await proof(receipt, signal)) ?? (await (otherwise()?.(receipt, signal) ?? false))
 }
 
-export function runtimeNotesHost(runtime: IAgentRuntime, options: NotesOptions = {}, proof?: VerifyRecordingCleanup): NotesHost {
+export function runtimeNotesHost(runtime: IAgentRuntime, options: NotesOptions = {}, proof?: VerifyRequestRecordingCleanup): NotesHost {
   const retention = runtime.getSetting(notesTrashRetentionSetting)
   const agentId = String(runtime.agentId)
   const registered = (): VerifyRecordingCleanup | undefined => {

@@ -5,7 +5,7 @@ import { CleanupReceipt, NotesDeviceErase, notesBrowserErasedPath, notesDeviceEr
 import { localTranscription, windowMaxSamples } from "../gen/notes__audioCustody.effect.vibe"
 import { requestProvesErase, type ProofChannel } from "../gen/notes__trash.effect.vibe"
 import { sameCleanup } from "./collection.vibe"
-import type { NotesCollection, VerifyRecordingCleanup } from "./service.vibe"
+import type { NotesCollection, VerifyRequestRecordingCleanup } from "./service.vibe"
 
 interface ServingScope {
   readonly userId: string
@@ -41,9 +41,9 @@ function sameScope(serving: ServingScope, scope: NotesProofScope): boolean {
 export function recordingProof(serving: ServingScope | undefined, signedIn: boolean) {
   const proving = new WeakMap<AbortSignal, NotesTrashRecordingCleanup>()
 
-  const verify: VerifyRecordingCleanup = (receipt, signal) => {
+  const verify: VerifyRequestRecordingCleanup = (receipt, signal) => {
     const proof = signal === undefined ? undefined : proving.get(signal)
-    return Promise.resolve(proof !== undefined && sameCleanup(proof, receipt))
+    return Promise.resolve(proof === undefined ? undefined : sameCleanup(proof, receipt))
   }
 
   effect function prove(notes: NotesCollection, request: { channel: ProofChannel; served: boolean; scopeCurrent: boolean; browserAudio: boolean; confirming: boolean }, receipt: NotesTrashRecordingCleanup, signal: AbortSignal): Answer!! {

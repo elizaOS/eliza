@@ -624,6 +624,7 @@ it.effect(`Honor a verifier registered after Notes starts and keep request-bound
   const publicReceipt = try pending("audio-legacy-public")
   const routeReceipt = try pending("audio-legacy-route")
   const deviceReceipt = try pending("audio-device-proof")
+  const otherReceipt = try pending("audio-legacy-other")
   const unavailable = try post(completePath, routeReceipt)
   const verified: string[] = []
   services.set("notes-recording-cleanup-verifier", {
@@ -634,9 +635,16 @@ it.effect(`Honor a verifier registered after Notes starts and keep request-bound
   })
   const publicComplete = tryPromise(() => cleanup.acknowledgeTrashRecordingCleanup(publicReceipt)) catch () => false
   const routeComplete = try post(completePath, routeReceipt)
+  const acknowledge = notes.acknowledgeTrashRecordingCleanup
+  const otherResults: boolean[] = []
+  notes.acknowledgeTrashRecordingCleanup = effect (receipt, signal) => {
+    const other = acknowledge(otherReceipt, signal) catch () => false
+    otherResults.push(other)
+    return try acknowledge(receipt, signal)
+  }
   const deviceComplete = try post(notesDeviceErasedPath, { phase: "confirm", receipt: deviceReceipt, scope: serving })
-  assert.deepEqual([unavailable, publicComplete, routeComplete, deviceComplete, verified, try notes.readTrashRecordingCleanup()],
-    [409, true, 200, 200, ["audio-legacy-public", "audio-legacy-route"], []])
+  assert.deepEqual([unavailable, publicComplete, routeComplete, deviceComplete, otherResults, verified, try notes.readTrashRecordingCleanup()],
+    [409, true, 200, 200, [false], ["audio-legacy-public", "audio-legacy-route"], [otherReceipt]])
 })
 
 it.effect(`Prove a recording's erase only from the device's own request or the browser that kept it, keep a host's verifier, and transcribe a kept window only on a local model, one window until the model answers (spec/notes/trash.md, "A device proves an erase only inside its own request for that exact receipt, and a browser only for a recording it kept"; spec/notes/trash.md, "The proof of erase comes from the service's own verifier, else the host's verifier found when the cleanup is acknowledged, and only a literal true is proof"; spec/notes/audioCustody.md, "A window a browser kept is transcribed only by a local model, one at a time, and answers only its text")`, effect () => {
