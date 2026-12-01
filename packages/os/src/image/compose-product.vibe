@@ -74,9 +74,10 @@ module node {
   }
 
   /** @throws {never} */
-  export function certificateSha256(pem: Uint8Array): string | undefined {
+  export function enrolledCertificate(pem: Uint8Array): { readonly sha256: string; readonly der: string } | undefined {
     try {
-      return new X509Certificate(pem).fingerprint256.replaceAll(":", "").toLowerCase()
+      const certificate = new X509Certificate(pem)
+      return { sha256: certificate.fingerprint256.replaceAll(":", "").toLowerCase(), der: certificate.raw.toString("base64") }
     } catch {
       return undefined
     }
@@ -185,7 +186,7 @@ module node {
     return { storedOnly, descAtRoot: desc !== undefined, framesInEveryPart, parts }
   }
 }
-import { animationParts, certificateSha256, inspectBootArchive, parseJson, sha256Hex, storedZip, textOf, urlParts, utf8, type ArchiveFile } from node
+import { animationParts, enrolledCertificate, inspectBootArchive, parseJson, sha256Hex, storedZip, textOf, urlParts, utf8, type ArchiveFile } from node
 
 type RawRecord = Readonly<Record<string, unknown>>
 
@@ -741,8 +742,8 @@ function enrollmentMakefile(relative: string): string {
   return `PRODUCT_PACKAGE_OVERLAYS += ${relative}/overlay\nPRODUCT_ENFORCE_RRO_EXCLUDED_OVERLAYS += ${relative}/overlay\nPRODUCT_OTA_PUBLIC_KEYS += ${relative}/releasekey.x509.pem\nPRODUCT_EXTRA_OTA_KEYS += ${relative}/releasekey\nPRODUCT_EXTRA_RECOVERY_KEYS += ${relative}/releasekey\n`
 }
 
-function updaterOverlay(channel: UpdateChannel, certificate: string): string {
-  return `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <bool name="os_update_enabled">true</bool>\n    <string name="os_update_manifest" translatable="false">${escapeXml(channel.manifestUrl)}</string>\n    <string-array name="os_update_hosts" translatable="false">\n${channel.hosts.map((host) => `        <item>${escapeXml(host)}</item>\n`).join("")}    </string-array>\n    <string name="os_update_product" translatable="false">${escapeXml(channel.product)}</string>\n    <string name="os_update_device" translatable="false">${escapeXml(channel.device)}</string>\n    <string name="os_update_ota_certificate" translatable="false">${certificate}</string>\n</resources>\n`
+function updaterOverlay(channel: UpdateChannel, certificate: { readonly sha256: string; readonly der: string }): string {
+  return `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <bool name="os_update_enabled">true</bool>\n    <string name="os_update_manifest" translatable="false">${escapeXml(channel.manifestUrl)}</string>\n    <string-array name="os_update_hosts" translatable="false">\n${channel.hosts.map((host) => `        <item>${escapeXml(host)}</item>\n`).join("")}    </string-array>\n    <string name="os_update_product" translatable="false">${escapeXml(channel.product)}</string>\n    <string name="os_update_device" translatable="false">${escapeXml(channel.device)}</string>\n    <string name="os_update_ota_certificate" translatable="false">${certificate.sha256}</string>\n    <string name="os_update_owner_certificate" translatable="false">${certificate.der}</string>\n</resources>\n`
 }
 
 export effect function enrollUpdater(request: EnrollmentRequest) {
@@ -757,7 +758,8 @@ export effect function enrollUpdater(request: EnrollmentRequest) {
   const destination = path.join(checkout, relative)
   const before = try readBytes(makefilePlace)
   const certificateBytes = try readBytes(request.certificate)
-  const certificate = certificateSha256(certificateBytes) ?? ""
+  const publicCertificate = enrolledCertificate(certificateBytes)
+  const certificate = publicCertificate?.sha256 ?? ""
   const enrollment: Enrollment = {
     manifestUrl: urlParts(request.channel.manifestUrl),
     hosts: [...request.channel.hosts],
@@ -774,7 +776,7 @@ export effect function enrollUpdater(request: EnrollmentRequest) {
   const channelCertificate = parseDigest(request.channel.otaCertificateSha256)
   const certificateRead = parseDigest(certificate)
   const outcome = enrollmentOutcome(request.execute ? "Execute" : "PlanOnly", enrollment, d, channelCertificate, certificateRead, state)
-  if (outcome === "EnrollmentRefused") {
+  if (outcome === "EnrollmentRefused" || publicCertificate === undefined) {
     const problems = enrollmentProblems(enrollment, d, channelCertificate, certificateRead)
     const reasons = [...problems, ...Object.entries(state).filter(([key, value]) => (key === "updater" ? value !== "ReviewedDisabledUpdater" : key === "enrollmentExists" ? value === true : value === false)).map(([key, value]) => `${key}=${String(value)}`)]
     throw new EnrollmentRefused({ product: d.productName, problems, checkout: state, message: `The update channel cannot be enrolled into ${checkout}: ${reasons.join(", ")}` })
@@ -782,7 +784,7 @@ export effect function enrollUpdater(request: EnrollmentRequest) {
   const outputs = new Map<string, Uint8Array>([
     ["releasekey.x509.pem", certificateBytes],
     ["enrollment.mk", utf8(enrollmentMakefile(relative))],
-    [`overlay/${vendor}/system-updater/res/values/config.xml`, utf8(updaterOverlay(request.channel, certificate))],
+    [`overlay/${vendor}/system-updater/res/values/config.xml`, utf8(updaterOverlay(request.channel, publicCertificate))],
   ])
   const after = utf8(`${textOf(before)}\n$(call inherit-product, ${relative}/enrollment.mk)\n`)
   const record: EnrollmentRecord = {
