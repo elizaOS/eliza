@@ -1,7 +1,7 @@
-// spec/slack/activity.md, "A new message raises a notice for a direct message, a mention or a reply in the owner's thread"; spec/slack/activity.md, "A message is unread when it is newer than the owner's last read, and not the owner's own"
+// spec/slack/activity.md, "A new message raises a notice for a direct message, a mention or a reply in the owner's thread"; spec/slack/activity.md, "A message is unread when it is newer than the owner's last read, and not the owner's own"; spec/slack/activity.md, "A conversation keeps one notice, which its next notice replaces and reading or opening it withdraws"
 import type { NotificationInput } from "@elizaos/core"
-import type { SlackActivityPage, SlackActivityView } from "@elizaos/plugin-slack-client"
-import { slackNoticeOf, type SlackNoticeKind } from "../../gen/slack__activity.effect.vibe"
+import { slackConversationDeepLink, type SlackActivityPage, type SlackActivityView } from "@elizaos/plugin-slack-client"
+import { slackConversationShade, slackNoticeOf, type SlackConversationEvent, type SlackNoticeKind } from "../../gen/slack__activity.effect.vibe"
 import { decodeSlackText } from "../text.vibe"
 import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts.vibe"
 import { slackJson, slackTsMicros, slackTsOf, type SlackFailure, type SlackWeb } from "./web.vibe"
@@ -23,7 +23,12 @@ export interface SlackActivityPorts {
   readonly workspaces: SlackWorkspaces
   readonly every: Duration.Input
   notify(input: NotificationInput): void!!
+  withdraw(groupKey: string): void!!
   publish(event: SlackActivityView): void!!
+}
+
+function slackConversationNotices(accountId: string, channel: string): string {
+  return `slack:${accountId}:${channel}`
 }
 
 export interface SlackActivity {
@@ -31,6 +36,7 @@ export interface SlackActivity {
   stop(accountId: string): void!!
   tick(accountId: string): void!(SlackFailure | SlackNoAccount)
   front(accountId: string | undefined, channel: string | undefined): void!!
+  read(accountId: string, channel: string): void!!
   record(event: Omit<SlackActivityView, "sequence">): void!!
   page(after: number): SlackActivityPage!!
 }
@@ -61,6 +67,10 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
     try ports.publish(numbered)
   }
 
+  effect function withdrawn(accountId: string, channel: string, event: SlackConversationEvent) {
+    if (slackConversationShade(event) === "SlackShadeWithdraws") try ports.withdraw(slackConversationNotices(accountId, channel))
+  }
+
   effect function arrived(accountId: string, owner: string, message: SlackMessageRecord & { readonly channel: string }) {
     const conversation = ports.workspaces.conversation(accountId, message.channel) catch () => undefined
     if (conversation === undefined) return
@@ -80,13 +90,13 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
     })
     seen.set(key, Math.max(seenThrough, at))
     try ports.workspaces.noteActivity(accountId, message.channel, message.ts, ownerInThread)
-    if (notice !== "SlackNoNotice") {
+    if (slackConversationShade({ tag: "SlackMessageArrived", notice }) === "SlackShadeShows") {
       const sender = try ports.workspaces.userName(accountId, message.user ?? "")
       const where = conversation.kind === "direct" ? "" : ` in ${conversation.kind === "group" ? conversation.name : `#${conversation.name}`}`
-      const title = notice === "SlackThreadNotice" ? `${sender} replied in a thread${where}` : `${sender}${where}`
       try ports.notify({
-        title, body: decodeSlackText(message.text ?? ""), category: "message", priority: notice === "SlackDirectNotice" ? "high" : "normal", source: "slack",
-        groupKey: `slack:${accountId}:${message.channel}`, deepLink: `/slack/${accountId}/${message.channel}${threadReply ? `/${message.thread_ts}` : ""}`,
+        title: notice === "SlackThreadNotice" ? `${sender} replied in a thread${where}` : `${sender}${where}`,
+        body: decodeSlackText(message.text ?? ""), category: "message", priority: notice === "SlackDirectNotice" ? "high" : "normal", source: "slack",
+        groupKey: slackConversationNotices(accountId, message.channel), deepLink: slackConversationDeepLink(accountId, message.channel, threadReply ? message.thread_ts : undefined),
         data: { accountId, channel: message.channel, ts: message.ts, ...(message.thread_ts === undefined ? {} : { threadTs: message.thread_ts }) },
       })
     }
@@ -158,8 +168,16 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
     },
     tick,
     front: effect (accountId, channel) => {
-      shown = accountId === undefined || channel === undefined ? undefined : { accountId, channel, until: (try Clock.currentTimeMillis) + frontLease }
+      if (accountId === undefined || channel === undefined) {
+        shown = undefined
+        return
+      }
+      const now = try Clock.currentTimeMillis
+      const alreadyShown = shown !== undefined && shown.until > now && shown.accountId === accountId && shown.channel === channel
+      shown = { accountId, channel, until: now + frontLease }
+      if (!alreadyShown) try withdrawn(accountId, channel, { tag: "SlackConversationOpened" })
     },
+    read: (accountId, channel) => withdrawn(accountId, channel, { tag: "SlackConversationRead" }),
     record,
     page: effect (after) => {
       const from = after > sequence ? 0 : after

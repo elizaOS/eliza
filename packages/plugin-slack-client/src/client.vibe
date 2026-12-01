@@ -100,3 +100,11 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
     activity: (after, shown) => call("GET", `/api/slack/activity${query({ after: String(after), account: shown?.accountId, channel: shown?.channel })}`, SlackActivityPageWire),
   }
 }
+
+export function slackConversationDeepLink(accountId: string, channel: string, threadTs?: string): string {
+  return `/slack/conversations/${accountId}/${channel}${threadTs === undefined ? "" : `/${threadTs}`}`
+}
+
+export function slackDraftDeepLink(draftId: string): string {
+  return `/slack/drafts/${draftId}`
+}

@@ -1,4 +1,4 @@
-// spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"; spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Story: See what is unread and what needs me in each workspace"; spec/slack/activity.md, "Story: Be told when someone needs me on Slack"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"
+// spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"; spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Story: See what is unread and what needs me in each workspace"; spec/slack/activity.md, "Story: Be told when someone needs me on Slack"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/activity.md, "A conversation keeps one notice, which its next notice replaces and reading or opening it withdraws"; spec/slack/activity.md, "A draft's notice stays up while one of its workspace's drafts waits for the owner's review"; spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it"
 import { assert, describe, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { webApi } from "@slack/bolt"
@@ -191,7 +191,7 @@ async function refused(work: unknown!SlackAgentFailed): Promise<string> {
 describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connect my Slack account in each of my workspaces\")", () => {
   it.live("signs in, counts unread, reads a thread, sends only what was approved, notices activity, and signs out", () => scoped(effect {
     const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
-    const host = try Effect.try(() => hostFor(slack))
+    const host = try promise(() => hostFor(slack))
     const defaultRedirect = "app.example://slack/oauth/callback"
     const compactRedirect = "app.example://slack/oauth/compact"
     const signInRedirects = new Map([["compact", compactRedirect]])
@@ -339,6 +339,33 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       const activity = await run(agent.activity(0))
       assert.ok(activity.events.some((event) => event.kind === "message" && event.notice === "direct"))
       assert.ok((await run(agent.activity(999_999_999_999_999))).events.some((event) => event.kind === "message" && event.notice === "direct"))
+
+      const shown = async () => (await host.inbox.listNativePage()).notifications.filter((notice) => notice.readAt === null).map((notice) => [notice.title, notice.deepLink])
+      assert.deepEqual(await shown(), [
+        ["Bob Stone", "/slack/conversations/T1/DBOB"],
+        ["Cat Reyes replied in a thread in #general", "/slack/conversations/T1/CGENERAL/1700000200.000000"],
+      ])
+      await run(agent.markRead("T1", "DBOB", (await run(agent.info("T1", "DBOB"))).latestTs))
+      assert.deepEqual([host.withdrawn.at(-1), await shown()], ["slack:T1:DBOB", [["Cat Reyes replied in a thread in #general", "/slack/conversations/T1/CGENERAL/1700000200.000000"]]])
+      await run(agent.history("T1", "CGENERAL"))
+      assert.deepEqual([host.withdrawn.at(-1), await shown()], ["slack:T1:CGENERAL", []])
+      const arrived = (ts: string) => vi.waitFor(async () => {
+        assert.ok((await run(agent.activity(0))).events.some((event) => event.kind === "message" && event.ts === ts))
+      })
+      await run(agent.front("T1", "DBOB"))
+      await arrived(slack.post("UBOB", "DBOB", "are you there?"))
+      await run(agent.front())
+      await run(agent.mute("T1", "CDESIGN", true))
+      await arrived(slack.post("UBOB", "CDESIGN", "<@UOWNER> while muted"))
+      await run(agent.mute("T1", "CDESIGN", false))
+      assert.deepEqual([host.notices.length, await shown()], [3, []])
+
+      const handed = await host.connectors.get("T1")?.sendHandler?.(host.runtime, { source: "slack", accountId: "T1", channelId: "CGENERAL" } as TargetInfo, { text: "Standup moved to 10" } as Content)
+      const waitingDraft = (await host.inbox.listNativePage()).notifications.find((notice) => notice.groupKey === "slack:T1:drafts")
+      assert.deepEqual([handed !== undefined && "kind" in handed ? handed.kind : undefined, waitingDraft?.title, waitingDraft?.readAt], ["not_delivered", "Slack message to #general waits for your review", null])
+      assert.match(waitingDraft?.deepLink ?? "", /^\/slack\/drafts\/slack-draft-[0-9a-f-]{36}$/)
+      await run(agent.decline((waitingDraft?.deepLink ?? "").split("/").at(-1) ?? ""))
+      assert.deepEqual([host.withdrawn.at(-1), await shown()], ["slack:T1:drafts", []])
 
       const beforeRotation = refreshes()
       slack.expireAccess()

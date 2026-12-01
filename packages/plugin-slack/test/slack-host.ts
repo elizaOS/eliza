@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Redacted, Schema } from "effect";
-import { ContextRegistry, type Action, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core";
+import { ContextRegistry, NotificationService, type Action, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core";
 import type { LocalRoute, ModuleContext } from "@elizaos/agent-host";
 import type { FakeSlack } from "./fake-slack.ts";
 
@@ -14,13 +14,21 @@ export interface Host {
   readonly context: ModuleContext;
   readonly connectors: Map<string, MessageConnectorRegistration>;
   readonly notices: NotificationInput[];
+  readonly withdrawn: string[];
+  readonly inbox: NotificationService;
   readonly published: unknown[];
 }
 
-export function hostFor(slack: FakeSlack): Host {
+export async function hostFor(slack: FakeSlack): Promise<Host> {
   const connectors = new Map<string, MessageConnectorRegistration>();
   const notices: NotificationInput[] = [];
+  const withdrawn: string[] = [];
   const published: unknown[] = [];
+  const cache = new Map<string, unknown>();
+  const recorded = {
+    notify: (input: NotificationInput) => { notices.push(input); return inbox.notify(input); },
+    markReadByGroupKey: (groupKey: string) => { withdrawn.push(groupKey); return inbox.markReadByGroupKey(groupKey); },
+  };
   const settings: Record<string, string> = {
     SLACK_CLIENT_ID: "1111.2222", SLACK_REDIRECT_URI: "app.example://slack/oauth/callback", SLACK_EVENTS_URL: `${slack.origin}/api/slack/events/read`,
   };
@@ -30,13 +38,17 @@ export function hostFor(slack: FakeSlack): Host {
     getSetting: (key: string) => settings[key],
     registerMessageConnector: (registration: MessageConnectorRegistration) => { connectors.set(registration.accountId ?? "", registration); },
     unregisterMessageConnector: (_source: string, accountId?: string) => connectors.delete(accountId ?? ""),
-    getService: (type: string) => type === "notification" ? { notify: (input: NotificationInput) => { notices.push(input); return Promise.resolve(input); } } : null,
+    getService: (type: string) => type === "notification" ? recorded : null,
+    getCache: (key: string) => Promise.resolve(cache.get(key)),
+    setCache: (key: string, value: unknown) => { cache.set(key, value); return Promise.resolve(true); },
+    reportError: () => undefined,
   } as unknown as IAgentRuntime;
+  const inbox = await NotificationService.start(runtime) as NotificationService;
   const context = {
     runtime, stateDirectory: mkdtempSync(join(tmpdir(), "slack-user-")), storageKey: Redacted.make(randomBytes(32).toString("base64")),
     publishEvent: (stream: string, payload: unknown) => { published.push({ stream, payload }); },
   } as unknown as ModuleContext;
-  return { runtime, context, connectors, notices, published };
+  return { runtime, context, connectors, notices, withdrawn, inbox, published };
 }
 
 export function keptAccounts(host: Host): string {

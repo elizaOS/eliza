@@ -86,6 +86,7 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
     { method: "POST", path: `${conversation}/mark`, maxBodyBytes: 1024, handler: (input) => answered(effect {
       const given = try bodyOf(input, SlackMarkWire)
       try workspaces.markRead(parameter(input, "accountId"), parameter(input, "channel"), given.ts)
+      try activity.read(parameter(input, "accountId"), parameter(input, "channel"))
       try activity.record({ kind: "counts", accountId: parameter(input, "accountId"), channel: parameter(input, "channel") })
       return done
     }) },
