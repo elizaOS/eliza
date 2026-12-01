@@ -499,4 +499,50 @@ it.live(`Open the device's links and other apps' searches in a normal tab, and h
     try eventually(() => navigated(device).includes("https://example.org/"))
     try checked([(try Reviewing).get(), device.lowered], [undefined, ["assistant lowered"]])
   }
+
+  const duringRestore = deviceOf()
+  const restoring = try Deferred.make<void>()
+  duringRestore.beforeRead = () => runPromise(Deferred.await(restoring))
+  const asked = "https://policy.example.invalid/"
+  const duringRead = effect {
+    provide Layer.provide(running(duringRestore), KeyValueStore.layerMemory) {
+      const busy = try until((s) => s.restore.status === "Loading")
+      const observed = try Deferred.make<void>()
+      const current = effect { try Deferred.succeed(observed, undefined); return true }
+      const opening = try forkChild(openAgentPage({ operation: { type: "browser_navigate", url: asked } as never, atOnce: true, current }))
+      try Deferred.await(observed)
+      duringRestore.asksFirst = true
+      try Deferred.succeed(restoring, undefined)
+      try join opening
+      const card = (try Reviewing).get()?.operation.url
+      const tabs = try BrowserTabs.Machine
+      const after = try tabs.get()
+      const pageUnchanged = after.selected === busy.selected && after.open.length === busy.open.length
+      if (!pageUnchanged) try eventually(() => navigated(duringRestore).includes(asked))
+      const beforeApproval = [...navigated(duringRestore)]
+      const approved = try approve
+      if (approved) try eventually(() => navigated(duringRestore).includes(asked))
+      return [pageUnchanged, card, beforeApproval, approved, navigated(duringRestore)] as const
+    }
+  }
+
+  const duringCreate = deviceOf()
+  const creating = try Deferred.make<void>()
+  duringCreate.beforeCreate = () => runPromise(Deferred.await(creating))
+  const replacement = "https://review-later.example.invalid/"
+  const duringOpen = effect {
+    provide Layer.provide(running(duringCreate), KeyValueStore.layerMemory) {
+      try until((s) => s.hydrated)
+      const opening = try forkChild(openAgentPage({ operation: { type: "browser_navigate", url: asked } as never, atOnce: true, current: succeed(true) }))
+      try eventually(() => calls(duringCreate, "create").length > 0)
+      duringCreate.asksFirst = true
+      try openAgentPage({ operation: { type: "browser_navigate", url: replacement } as never, atOnce: false, current: succeed(true) })
+      try Deferred.succeed(creating, undefined)
+      try join opening
+      const tab = (try (try BrowserTabs.Machine).get()).selected
+      const ended = try reached((try (try BrowserPages).of(tab)).changes, (page) => page.phase === "Failed" || page.phase === "Shown")
+      return [ended.phase, navigated(duringCreate), (try Reviewing).get()?.operation.url] as const
+    }
+  }
+  try checked([try duringRead, try duringOpen], [[true, asked, [], true, [asked]], ["Failed", [], replacement]])
 }, 30_000)
