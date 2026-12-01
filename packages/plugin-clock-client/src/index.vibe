@@ -2,7 +2,7 @@
 export { AlarmIntent, ClockLabel, ClockSnapshotUnreadable, ClockSound, TimerIntent, WorldIntent, decodeSnapshot, type ClockSnapshot } from "./wire.vibe"
 export { ClockInvalid, ClockRefused, ClockUnreachable, clockClient, clockRoot, type ClockClient, type ClockFailure, type ClockReply, type ClockTransport } from "./client.vibe"
 export { alarmEvent, timerEvent, worldEvent, type Moment } from "./events.vibe"
-export { deviceAlerts, ringingAlarm, ringingTimer, type DeviceAlert } from "./alerts.vibe"
+export { deviceAlerts, ringingAlarm, ringingTimer, type DeviceAlert, type DeviceAlerts } from "./alerts.vibe"
 export { cities, cityById, cityForZone, findCity, searchCities, type City } from "./cities.vibe"
 export { deviceZone, isTimeZone, nextAlarmAt } from "./time.vibe"
 export * as AlarmsMachine from "../gen/clock__alarms.effect.vibe"

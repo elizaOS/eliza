@@ -7,6 +7,7 @@ import { clockRoutes } from "./routes.vibe"
 
 export const clockModuleName = "@elizaos/plugin-clock"
 export const clockServiceType = "clock"
+export const clockStateUpdatedEvent = "clock:state-updated"
 
 export interface ClockModuleOptions {
   readonly stateDirectory?: string
@@ -21,7 +22,10 @@ function noticesOf(runtime: IAgentRuntime): ClockNotices {
     return found instanceof NotificationService ? found : undefined
   }
   return {
-    post: (key, title, body) => ignore(tryPromise(async () => service()?.notify({ title, body, category: "reminder", priority: "urgent", source: "clock", groupKey: key }))),
+    post: (key, notice) => ignore(tryPromise(async () => service()?.notify({
+      title: notice.title, body: notice.body, category: "reminder", priority: "urgent", source: "clock", groupKey: key,
+      deepLink: "/clock", data: { ownerType: "clock", kind: notice.kind, id: notice.id },
+    }))),
     withdraw: (key) => ignore(tryPromise(async () => service()?.markReadByGroupKey(key))),
   }
 }
@@ -42,12 +46,14 @@ function keeperServiceClass(keeper: ClockKeeper): ServiceClass {
 export function clockModuleWith(options: ClockModuleOptions = {}): ModuleFactory<FileSystem.FileSystem | Path.Path> {
   return effect (context) => {
     const runtime = context.runtime
+    const publishEvent = context.publishEvent
     const keeper = openClockKeeper({
       directory: `${options.stateDirectory ?? context.stateDirectory}/clock`,
       earlierSnapshot: options.earlierSnapshot,
       now: options.now,
-      zone: options.zone,
+      zone: options.zone ?? (() => context.timeZone),
       notices: noticesOf(runtime),
+      changed: publishEvent === undefined ? undefined : () => ignore(Effect.try(() => publishEvent(clockStateUpdatedEvent, {}))),
     }) catch effect (failure) => { throw new ModuleRefused({ module: clockModuleName, reason: `Clock could not open its kept state: ${failure._tag}` }) }
     const actions = clockActions(keeper)
     for (const action of actions) showsApp(action, clockContext.id)

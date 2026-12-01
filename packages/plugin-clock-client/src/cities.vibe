@@ -158,8 +158,13 @@ export function cityForZone(timeZone: string, city = ""): City | undefined {
 export function findCity(query: string): City | undefined {
   const needle = query.trim().toLowerCase()
   if (needle === "") return undefined
-  return cities.find((entry) => entry.city.toLowerCase() === needle || entry.timeZone.toLowerCase() === needle || entry.aliases.includes(needle))
-    ?? cities.find((entry) => entry.city.toLowerCase().includes(needle) || needle.includes(entry.city.toLowerCase()) || entry.region.toLowerCase() === needle)
+  const exact = cities.find((entry) => entry.city.toLowerCase() === needle || entry.timeZone.toLowerCase() === needle || entry.aliases.includes(needle))
+  if (exact !== undefined) return exact
+  const named = cities.filter((entry) => {
+    const name = entry.city.toLowerCase()
+    return name.startsWith(needle) || needle.startsWith(`${name},`) || needle.startsWith(`${name} `)
+  })
+  return named.length === 1 ? named[0] : undefined
 }
 
 export function searchCities(query: string): readonly City[] {

@@ -10,9 +10,11 @@ export const clockTimerActionName = "CLOCK_TIMER"
 export const clockWorldActionName = "CLOCK_WORLD"
 export const clockContextProviderName = "CLOCK_CONTEXT"
 
+const ownerOnly = { minRole: "OWNER" } as const
+
 export const clockContext: ContextDefinition = {
   id: "clock", label: "Clock", description: "The owner's alarms, timers and world clock, kept by the agent.",
-  descriptionCompressed: "Alarms, timers, world clock.", sensitivity: "personal", cacheScope: "agent",
+  descriptionCompressed: "Alarms, timers, world clock.", sensitivity: "personal", cacheScope: "agent", roleGate: ownerOnly,
 }
 
 module wall {
@@ -255,6 +257,7 @@ const labelParameter = { name: "label", description: "Name if the owner gave one
 export function clockActions(keeper: ClockKeeper): Action[] {
   const action = (name: string, similes: string[], description: string, parameters: NonNullable<Action["parameters"]>, run: (keeper: ClockKeeper, params: Params) => ActionResult!!): Action => ({
     name, similes, description, parameters,
+    roleGate: ownerOnly,
     validate: async () => true,
     handler: async (_runtime, _message, _state, options) => runPromise(run(keeper, paramsOf(options))),
   })
@@ -290,6 +293,7 @@ export function clockProvider(keeper: ClockKeeper): Provider {
     name: clockContextProviderName,
     description: "The device's local time, ringing or upcoming alarms, running timers, and pinned world clock cities.",
     dynamic: true,
+    roleGate: ownerOnly,
     get: async (): Promise<ProviderResult> => runPromise(effect {
       const snapshot = try keeper.snapshot()
       const { now, zone } = snapshot

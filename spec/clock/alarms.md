@@ -171,12 +171,17 @@ pure def stepUndoRestoresDeleted(before: Alarms, via: str, after: Alarms): bool 
 
 ### An enabled alarm rings only once its scheduled or snoozed time has come
 
+It rings within the ten minutes after that time. Where the agent could not
+ring it then, because its host was asleep or suspended, it is missed instead
+of ringing late.
+
 ```quint
 pure val weight_trigger = 4
 
 pure def canTrigger(s: Alarms, id: int, now: int): bool =
   hasAlarm(s.items, id) and alarmOf(s.items, id).enabled and alarmOf(s.items, id).phase != Ringing
     and dueAtOf(alarmOf(s.items, id)) > 0 and now >= dueAtOf(alarmOf(s.items, id))
+    and now < dueAtOf(alarmOf(s.items, id)) + ringTimeout
 
 pure def trigger(s: Alarms, id: int, now: int): Alarms =
   { ...s, items: s.items.listMap(a =>
@@ -226,12 +231,18 @@ pure def stepDismissOneOffDisables(before: Alarms, via: str, after: Alarms): boo
 
 ### A ringing alarm that goes unanswered for ten minutes auto-silences and is marked missed
 
+So does an enabled alarm ten minutes past its scheduled or snoozed time that
+never rang, which settles the same way.
+
 ```quint
 pure val weight_autoSilence = 3
 
+pure def timedOutAt(a: Alarm, now: int): bool =
+  (a.phase == Ringing and now >= a.fireAt + ringTimeout)
+    or (a.enabled and a.phase != Ringing and dueAtOf(a) > 0 and now >= dueAtOf(a) + ringTimeout)
+
 pure def canAutoSilence(s: Alarms, id: int, nextFireAt: int, now: int): bool =
-  hasAlarm(s.items, id) and alarmOf(s.items, id).phase == Ringing
-    and now >= alarmOf(s.items, id).fireAt + ringTimeout
+  hasAlarm(s.items, id) and timedOutAt(alarmOf(s.items, id), now)
     and (alarmOf(s.items, id).daysMask > 0 implies nextFireAt > now)
 
 pure def autoSilence(s: Alarms, id: int, nextFireAt: int, now: int): Alarms =
@@ -254,10 +265,6 @@ pure def ackMissed(s: Alarms, id: int): Alarms =
 Timed-out repeating alarms settle to `Idle` with `fireAt: 0` so they never double-fire on restart; `reschedule` arms their next future fire time while preserving `missed`.
 
 ```quint
-pure def timedOutAt(a: Alarm, now: int): bool =
-  (a.phase == Ringing and now >= a.fireAt + ringTimeout)
-    or (a.enabled and a.phase != Ringing and dueAtOf(a) > 0 and now >= dueAtOf(a) + ringTimeout)
-
 pure def reopen(s: Alarms, now: int): Alarms =
   { ...s, hidden: noAlarm, hasHidden: false, undo: U::free,
     items: s.items.listMap(a =>
