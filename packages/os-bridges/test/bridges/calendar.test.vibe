@@ -318,29 +318,58 @@ it.live("A truncated calendar refresh that omits the reviewed event keeps WriteU
   phone.granted = true
   const base = androidCalendar(phone)
   let truncated = false
+  let omitted = false
   const calendar = calendarClient({
     plugin: {
       ...base,
-      list: (asked) => truncated
-        ? Promise.resolve({ status: "ready" as const, calendars: [], events: [], truncated: true })
-        : base.list(asked),
+      list: async (asked) => {
+        const listed = await base.list(asked)
+        return listed.status === "ready" ? { ...listed, truncated, events: omitted ? [] : listed.events } : listed
+      },
     },
   })
   const review = try Effect.try(() => calendar.review(pick(phone, "1")))
   const fields = { title: "Planning", body: "Room 4", begin: T0, end: T0 + 3600000 }
-  const beforeLoss = try promise(() => review.inspectUpdate())
-  const ticket = beforeLoss.kind === "ready" ? beforeLoss.ticket : try die(new Error("No ticket"))
-  phone.loseNextSave = true
-  const lost = try promise(() => review.save(ticket, { ...fields, title: "Lost answer" }))
+  effect function loseSave(title: string) {
+    const beforeLoss = try promise(() => review.inspectUpdate())
+    const ticket = beforeLoss.kind === "ready" ? beforeLoss.ticket : try die(new Error("No ticket"))
+    phone.loseNextSave = true
+    return try promise(() => review.save(ticket, { ...fields, title }))
+  }
+  const lost = try loseSave("Lost answer")
   truncated = true
+  omitted = true
   const gateAfterTruncated = try promise(() => review.refresh())
   const rowAfterTruncated = (try promise(() => review.state())).row.tag
   truncated = false
+  omitted = false
   const gateAfterComplete = try promise(() => review.refresh())
   const retried = try promise(() => review.inspectUpdate())
+
+  const lostBeforePresent = try loseSave("Renamed during refresh")
+  truncated = true
+  const gateAfterPresent = try promise(() => review.refresh())
+  const rowAfterPresent = (try promise(() => review.state())).row.tag
+
+  const lostBeforeRemoval = try loseSave("Removed before refresh")
+  phone.rows = phone.rows.filter((row) => row.event.id !== "1")
+  truncated = false
+  const gateAfterRemoval = try promise(() => review.refresh())
+  const rowAfterRemoval = (try promise(() => review.state())).row.tag
+
   try Effect.try(() => assert.deepStrictEqual(
-    { lost, gateAfterTruncated, rowAfterTruncated, gateAfterComplete, retried: retried.kind },
-    { lost: "Uncertain", gateAfterTruncated: "WriteUnsettled", rowAfterTruncated: "RowLive", gateAfterComplete: "WriteIdle", retried: "ready" },
+    {
+      partialMissing: { lost, gate: gateAfterTruncated, row: rowAfterTruncated },
+      completePresent: { gate: gateAfterComplete, inspection: retried.kind },
+      partialPresent: { lost: lostBeforePresent, gate: gateAfterPresent, row: rowAfterPresent },
+      completeMissing: { lost: lostBeforeRemoval, gate: gateAfterRemoval, row: rowAfterRemoval },
+    },
+    {
+      partialMissing: { lost: "Uncertain", gate: "WriteUnsettled", row: "RowLive" },
+      completePresent: { gate: "WriteIdle", inspection: "ready" },
+      partialPresent: { lost: "Uncertain", gate: "WriteIdle", row: "RowLive" },
+      completeMissing: { lost: "Uncertain", gate: "WriteIdle", row: "RowGone" },
+    },
   ))
 })
 
