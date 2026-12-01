@@ -30,10 +30,8 @@ pure def undo(u: Undo): Undo = { ...u, holding: Undone }
 ### A held change takes effect only once its time has come
 
 The time a change waits for is the one its holder passes in with each
-event, which never goes back across a restart or a clock set back. A time
-kept more than a year and a day ahead of a clock that reads 2026 or later
-came from a clock once set far ahead; it is let go, and the clock is taken
-as it reads.
+event. A holder that needs that time to survive a restart or a clock set
+back says so in its own rule.
 
 ```quint
 pure def canRelease(u: Undo, now: int): bool = u.holding == Held and now >= u.until

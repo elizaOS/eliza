@@ -66,6 +66,7 @@ const kinds: Readonly<Record<string, Change>> = { schedule_event: "Create", modi
 const answers: Readonly<Record<string, Reply>> = { accepted: "Going", tentative: "Maybe", declined: "NotGoing" }
 const fieldKeys = new Set(["title", "description", "location", "startAt", "endAt", "isAllDay", "timeZone", "attendees"])
 const changeKeys = new Set(["action", "account", "source", "target", "scope", "fields", "recurrence", "response", "notifyAttendees"])
+const fielded = new Set<Change>(["Create", "Update"])
 
 const lookup = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined)
 
@@ -180,6 +181,9 @@ export function createChangeRequestsStore(): ChangeRequestsStore {
       const target = asRecord(change.target)
       const source = asRecord(target?.source ?? change.source)
       const { fields, known } = fieldsOf(change.fields)
+      const targetStartAt = text(payload?.targetStartAt)
+      const shownWhole = known && Object.keys(change).every((key) => changeKeys.has(key)) && (change.recurrence === undefined || change.recurrence === null)
+        && fielded.has(kind) === (fields !== undefined) && (kind === "Create" || targetStartAt !== "")
       const scope = text(change.scope)
       const expiresAt = text(wire.expiresAt)
       const expiredAt = now !== undefined && Date.parse(expiresAt) <= now
@@ -187,9 +191,9 @@ export function createChangeRequestsStore(): ChangeRequestsStore {
         filing: counted.filing, id, revision, changes: counted.changes, change: kind,
         reply: kind === "Respond" ? (lookup(answers, text(change.response)) ?? "NoReply") : "NoReply",
         fields, occurrences: scope === "instance" || scope === "this_and_following" || scope === "series" ? scope : "",
-        eventId: text(target?.eventId), calendarId: text(source?.calendarId), targetStartAt: text(target?.startAt),
+        eventId: text(target?.eventId), calendarId: text(source?.calendarId), targetStartAt,
         expectedVersion: text(target?.expectedVersion),
-        notify: change.notifyAttendees === true, known: known && Object.keys(change).every((key) => changeKeys.has(key)),
+        notify: change.notifyAttendees === true, known: shownWhole,
         expiresAt,
         state: expiredAt ? "RequestExpired" : (lookup(states, text(wire.state)) ?? "RequestFailed"),
       }

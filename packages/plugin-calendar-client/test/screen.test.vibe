@@ -1,4 +1,4 @@
-// spec/calendar/screen/index.md, "Story: See my days"; spec/calendar/screen/sharing.md, "Story: Offer the agent only the Calendar actions this phone runs"; spec/calendar/screen/editor.md, "Story: Keep my draft through a restart"; spec/calendar/screen/writing.md, "Story: Set an event's time with controls that never produce an impossible range"; spec/calendar/screen/agent.md, "Story: Approve what the agent changes"
+// spec/calendar/screen/index.md, "Story: See my days"; spec/calendar/screen/sharing.md, "Story: Offer the agent only the Calendar actions this phone runs"; spec/calendar/screen/writing.md, "Story: Set an event's time with controls that never produce an impossible range"; spec/calendar/screen/agent.md, "Story: Approve what the agent changes"
 import { afterEach, describe, expect, it } from "@effect/vitest"
 import { vi } from "vitest"
 import {
@@ -21,7 +21,7 @@ const event = (day: number, key: string, title: string, hour: number, overrides:
 })
 
 describe("The phone's days and the numbers its events keep", () => {
-  it(`See my days, and keep each event's number across a restart (spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read"; spec/calendar/screen/deletions.md, "A restart pauses a deletion still in its window; the owner sends it or keeps the event")`, () => {
+  it(`See my days, and keep each event's number across a restart (spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read"; spec/calendar/screen/index.md, "Story: See my days")`, () => {
     inZone("Europe/Berlin")
     const now = Date.UTC(2026, 10, 24, 8)
     const day = civilDay(now)
@@ -84,7 +84,7 @@ describe("The agent's change cards", () => {
     const requests = createChangeRequestsStore()
     const wire = (id: string, startAt: number, revision = "r1") => ({
       id, revision, state: "pending", expiresAt: new Date(begin).toISOString(),
-      payload: { change: { action: "respond_invitation", account: "owner", scope: "instance", response: "accepted", target: { source: { calendarId: "primary" }, eventId: "lunch", startAt: new Date(startAt).toISOString(), expectedVersion: "v1" } } },
+      payload: { change: { action: "respond_invitation", account: "owner", scope: "instance", response: "accepted", target: { source: { calendarId: "primary" }, eventId: "lunch", expectedVersion: "v1" } }, targetStartAt: new Date(startAt).toISOString() },
     })
     const matching = requests.fromWire(wire("req-1", begin), 0, begin - 60_000)
     const moved = requests.fromWire(wire("req-2", begin + 3_600_000), 0, begin - 60_000)
@@ -93,6 +93,19 @@ describe("The agent's change cards", () => {
     expect([matching?.filing, matching?.reply, revised?.filing, revised?.changes, late?.state]).toEqual([1, "Going", 1, 1, "RequestExpired"])
     expect([matching && changeRequestComplete(matching, lunch), moved && changeRequestComplete(moved, lunch), late && changeRequestComplete(late, lunch)]).toEqual([true, false, false])
     expect(requests.fromWire({ ...wire("req-3", begin), state: "approved" }, 0)).toBeUndefined()
+    const fields = { title: "Gym", description: "", location: "", startAt: new Date(begin).toISOString(), endAt: new Date(begin + 3_600_000).toISOString(), isAllDay: false, timeZone: "UTC", attendees: [] }
+    const filed = (id: string, change: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+      requests.fromWire({ id, revision: "r1", state: "pending", expiresAt: new Date(begin).toISOString(), payload: { change, ...extra } }, 0, begin - 60_000)
+    const create = { action: "schedule_event", account: "owner", source: { calendarId: "primary" }, fields, recurrence: null }
+    const target = { source: { calendarId: "primary" }, eventId: "lunch", expectedVersion: "v1" }
+    const cards = [
+      filed("create", create),
+      filed("repeating", { ...create, recurrence: { frequency: "daily", interval: 1 } }),
+      filed("no-fields", { action: "schedule_event", account: "owner", source: { calendarId: "primary" }, recurrence: null }),
+      filed("update-unplaced", { action: "modify_event", account: "owner", target, scope: "instance", fields }),
+      filed("update", { action: "modify_event", account: "owner", target, scope: "instance", fields }, { targetStartAt: new Date(begin).toISOString() }),
+    ]
+    expect(cards.map((card) => [card?.known, card !== undefined && changeRequestComplete(card, lunch)])).toEqual([[true, true], [false, false], [false, false], [false, false], [true, true]])
     expect(decodeChangeRequest(JSON.stringify(matching))).toEqual(matching)
     expect([decodeChangeRequest("not-json"), decodeChangeRequest(JSON.stringify({ filing: "bad" }))]).toEqual([undefined, undefined])
   })
@@ -101,7 +114,7 @@ describe("The agent's change cards", () => {
 describe("The Calendar actions the phone offers the agent", () => {
   it(`Offer the agent only the Calendar actions this phone runs (spec/calendar/screen/sharing.md, "A local event is always offered; the agenda read only in a browser; every other action only when the agent offers it")`, () => {
     expect(calendarCapabilities([])).toEqual(["calendar.local-event.v1"])
-    expect(calendarCapabilities(["calendar.next-read.v1", "calendar.availability-read.v1", "device.named-target.v1", "calendar.agenda.v1"]))
+    expect(calendarCapabilities(["calendar.next-read.v1", "calendar.availability-read.v1", "device.named-target.v1", "calendar.agenda-read.v1"]))
       .toEqual(["calendar.local-event.v1", "calendar.next-read.v1", "calendar.availability-read.v1", "device.named-target.v1"])
   })
 })

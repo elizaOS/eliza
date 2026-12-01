@@ -249,7 +249,7 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
   }
 
   function revised(source: Source, row: ShownRead): number {
-    if (row.changedAt !== undefined && Number.isFinite(row.changedAt)) return Math.floor(row.changedAt / 1000)
+    if (row.changedAt !== undefined && Number.isFinite(row.changedAt)) return Math.trunc(row.changedAt)
     const name = `${source}:${row.key}`
     const series = source === "Phone" && row.recurring
     const content = JSON.stringify(series ? [row.title, row.place, row.notes, row.allDay] : [row.title, row.place, row.notes, row.begin, row.end, row.allDay])
