@@ -9,22 +9,22 @@ replay journal.
 
 ## Story: Bound workflow tokens, model calls and cost across multi-step runs
 
-> As the owner, I want every workflow run to stay within explicit token,
-> model-call and cost ceilings so a multi-step or looped workflow never runs
-> away with my budget.
+> As the owner, I want ceilings for model calls, estimated prompt tokens
+> and estimated prompt cost so a multi-step workflow controls the work it
+> can reserve before making each call.
 
 ### Every model call is admitted only within remaining run and step ceilings
 
-A run starts with a 32-model-call ceiling. The owner can also give it
-run-token, step-token and estimated cost ceilings before its first model
-call. Zero represents an absent ceiling in the run state. Without such
-a ceiling a draft reaches the provider with its full completion capacity.
-It records its estimated prompt tokens, while the provider accounts for
-actual usage. With any owner ceiling a call reserves its estimated prompt
-tokens plus the output it is allowed to request. The smallest remaining
-owner allowance determines that output request. When no output fits,
-the budget refuses the call. Reaching a run ceiling exhausts the budget.
-Reaching the step ceiling leaves room for subsequent steps. Halting a
+A run starts with a 32-model-call ceiling. Before its first call the owner
+can set ceilings for estimated prompt tokens per run and per step and
+estimated prompt cost per run. Zero represents an absent ceiling in
+the run state. Drafts use the model's full completion capacity even when
+the workflow cannot reserve completion usage in advance. The provider
+meters the actual completion. The workflow records the prompt estimate
+and model-call count before it dispatches. A reservation that exceeds a
+ceiling refuses the call and exhausts the run. A successful reservation
+that reaches a run ceiling exhausts the budget for subsequent calls.
+Reaching a step ceiling still leaves room for other steps. Halting a
 budget is permanent.
 
 ```quint
@@ -43,39 +43,11 @@ pure val defaultMaxRunTokens: int = 0
 pure val defaultMaxStepTokens: int = 0
 pure val defaultMaxModelCalls: int = 32
 pure val defaultMaxCostMicros: int = 0
-type DraftOutput = FullCompletion | LimitedCompletion({ tokens: int }) | NoOutputRoom
 pure def costPerTokenFifths(tier: ModelTier): int = if (tier == FastEvalTier) 3 else 15
 pure def estimatedWorkflowCost(tokens: int, tier: ModelTier): int =
   if (tokens <= 0) 0 else (tokens * costPerTokenFifths(tier) + 4) / 5
 pure def withinCeiling(used: int, ceiling: int): bool = ceiling == 0 or used <= ceiling
 pure def reachesCeiling(used: int, ceiling: int): bool = ceiling != 0 and used == ceiling
-pure def withDraftCeiling(bound: DraftOutput, ceiling: int, used: int): DraftOutput =
-  if (ceiling == 0) bound
-  else if (used >= ceiling) NoOutputRoom
-  else match bound {
-    | NoOutputRoom => NoOutputRoom
-    | FullCompletion => LimitedCompletion({ tokens: ceiling - used })
-    | LimitedCompletion(prior) => if (prior.tokens <= ceiling - used) bound else LimitedCompletion({ tokens: ceiling - used })
-  }
-pure def draftOutputBound(b: RunBudget, promptTokens: int, tier: ModelTier): DraftOutput = {
-  val stepRoom = withDraftCeiling(FullCompletion, b.maxStepTokens, promptTokens)
-  val runRoom = withDraftCeiling(stepRoom, b.maxRunTokens, b.tokensUsed + promptTokens)
-  val budgetedTokens = (b.maxCostMicros - b.costMicrosUsed) * 5 / costPerTokenFifths(tier)
-  if (b.maxCostMicros == 0) runRoom
-  else if (budgetedTokens <= promptTokens) NoOutputRoom
-  else withDraftCeiling(runRoom, budgetedTokens, promptTokens)
-}
-pure def lawDraftOutputBoundFitsCeilings(b: RunBudget, promptTokens: int, tier: ModelTier): bool = {
-  val output = draftOutputBound(b, promptTokens, tier)
-  promptTokens >= 0 implies (match output {
-    | FullCompletion => b.maxRunTokens == 0 and b.maxStepTokens == 0 and b.maxCostMicros == 0
-    | LimitedCompletion(bound) => withinCeiling(promptTokens + bound.tokens, b.maxStepTokens)
-      and withinCeiling(b.tokensUsed + promptTokens + bound.tokens, b.maxRunTokens)
-      and withinCeiling(b.costMicrosUsed + estimatedWorkflowCost(promptTokens + bound.tokens, tier), b.maxCostMicros)
-    | NoOutputRoom => true
-  })
-}
-pure val promptTokensValues = Set(0, 10, 4000, 16000, 20000)
 pure val initial: RunBudget = {
   phase: BudgetOpen,
   maxRunTokens: defaultMaxRunTokens,

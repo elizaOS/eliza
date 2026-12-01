@@ -835,24 +835,19 @@ function workflowWorker(
       const admitBudget = (runId_: string, requests: readonly { readonly prompt: string; readonly tier: B.ModelTier }[]) => lock(effect {
         const current = try runOf(runId_)
         let nextBudget = current.budget ?? B.initial
-        const maxTokens: (number | undefined)[] = []
         for (const item of requests) {
           const inputTokens = estimateWorkflowTokens(item.prompt.length)
-          const output = B.draftOutputBound(nextBudget, inputTokens, item.tier)
-          const limit = output.tag === "LimitedCompletion" ? output.tokens : undefined
-          const tokens = inputTokens + (limit ?? (output.tag === "NoOutputRoom" ? 1 : 0))
-          const costMicros = estimateWorkflowCostMicros(tokens, item.tier)
-          if (output.tag !== "NoOutputRoom" && B.canAdmitModelCall(nextBudget, tokens, costMicros)) {
-            nextBudget = B.admitModelCall(nextBudget, tokens, costMicros)
-            maxTokens.push(limit)
+          const costMicros = estimateWorkflowCostMicros(inputTokens, item.tier)
+          if (B.canAdmitModelCall(nextBudget, inputTokens, costMicros)) {
+            nextBudget = B.admitModelCall(nextBudget, inputTokens, costMicros)
           } else {
-            if (B.canRefuseOverBudget(nextBudget, tokens, costMicros)) nextBudget = B.refuseOverBudget(nextBudget, tokens, costMicros)
+            if (B.canRefuseOverBudget(nextBudget, inputTokens, costMicros)) nextBudget = B.refuseOverBudget(nextBudget, inputTokens, costMicros)
             try persist({ ...current, budget: nextBudget })
-            return { failure: "Workflow run exceeded its token, cost, or model-call budget", maxTokens }
+            return "Workflow run exceeded its token, cost, or model-call budget"
           }
         }
         try persist({ ...current, budget: nextBudget })
-        return { failure: undefined, maxTokens }
+        return undefined
       })
 
       for (;;) {
@@ -870,18 +865,16 @@ function workflowWorker(
 
         if (!generated && message?.type === "needsDraft") {
           const tier = message.modelTier ?? selectWorkflowModelTier("ModelDraftStep", message.prompt.length)
-          const admitted = try admitBudget(runId, [{ prompt: message.prompt, tier }])
-          budgetFailure = admitted.failure
+          budgetFailure = try admitBudget(runId, [{ prompt: message.prompt, tier }])
           if (budgetFailure === undefined && draft !== undefined) {
-            const opts: WorkflowDraftOptions = { modelClass: tier === "FastEvalTier" ? "TEXT_SMALL" : "TEXT_LARGE", maxTokens: admitted.maxTokens[0], purpose: "step_draft" }
+            const opts: WorkflowDraftOptions = { modelClass: tier === "FastEvalTier" ? "TEXT_SMALL" : "TEXT_LARGE", purpose: "step_draft" }
             drafted = Option.getOrUndefined(try beforeDeadline(orElseSucceed(draft(message.prompt, opts), () => undefined), deadline))
           }
         } else if (!generated && message?.type === "needsDraftBatch") {
-          const admitted = try admitBudget(runId, message.drafts.map((item) => ({ prompt: item.prompt, tier: item.modelTier })))
-          budgetFailure = admitted.failure
+          budgetFailure = try admitBudget(runId, message.drafts.map((item) => ({ prompt: item.prompt, tier: item.modelTier })))
           if (budgetFailure === undefined && draft !== undefined) {
-            const settled = try forEach(message.drafts, effect (item, index) => {
-              const opts: WorkflowDraftOptions = { modelClass: item.modelTier === "FastEvalTier" ? "TEXT_SMALL" : "TEXT_LARGE", maxTokens: admitted.maxTokens[index], purpose: "step_draft" }
+            const settled = try forEach(message.drafts, effect (item) => {
+              const opts: WorkflowDraftOptions = { modelClass: item.modelTier === "FastEvalTier" ? "TEXT_SMALL" : "TEXT_LARGE", purpose: "step_draft" }
               const answer = Option.getOrUndefined(try beforeDeadline(orElseSucceed(draft(item.prompt, opts), () => undefined), deadline))
               return answer === undefined
                 ? { stepId: item.stepId, ok: false, message: "The text model could not draft this step" } satisfies WorkerDraftBatchAnswer
@@ -891,10 +884,9 @@ function workflowWorker(
           }
         } else if (effectCall !== undefined) {
           const tier: B.ModelTier = effectCall.request.fast === true ? "FastEvalTier" : selectWorkflowModelTier("ModelDraftStep", effectCall.request.prompt.length)
-          const admitted = try admitBudget(runId, [{ prompt: effectCall.request.prompt, tier }])
-          budgetFailure = admitted.failure
+          budgetFailure = try admitBudget(runId, [{ prompt: effectCall.request.prompt, tier }])
           if (budgetFailure === undefined && draft !== undefined) {
-            const opts: WorkflowDraftOptions = { modelClass: tier === "FastEvalTier" ? "TEXT_SMALL" : "TEXT_LARGE", maxTokens: admitted.maxTokens[0], purpose: "step_draft" }
+            const opts: WorkflowDraftOptions = { modelClass: tier === "FastEvalTier" ? "TEXT_SMALL" : "TEXT_LARGE", purpose: "step_draft" }
             drafted = Option.getOrUndefined(try beforeDeadline(orElseSucceed(draft(effectCall.request.prompt, opts), () => undefined), deadline))
           }
         } else if (effectBatchCall !== undefined) {
@@ -902,11 +894,10 @@ function workflowWorker(
             prompt: req.prompt,
             tier: (req.fast === true ? "FastEvalTier" : selectWorkflowModelTier("ModelDraftStep", req.prompt.length)) as B.ModelTier,
           }))
-          const admitted = try admitBudget(runId, items)
-          budgetFailure = admitted.failure
+          budgetFailure = try admitBudget(runId, items)
           if (budgetFailure === undefined && draft !== undefined) {
-            const answers = try forEach(items, (item, index) => {
-              const opts: WorkflowDraftOptions = { modelClass: item.tier === "FastEvalTier" ? "TEXT_SMALL" : "TEXT_LARGE", maxTokens: admitted.maxTokens[index], purpose: "step_draft" }
+            const answers = try forEach(items, (item) => {
+              const opts: WorkflowDraftOptions = { modelClass: item.tier === "FastEvalTier" ? "TEXT_SMALL" : "TEXT_LARGE", purpose: "step_draft" }
               return map(beforeDeadline(orElseSucceed(draft(item.prompt, opts), () => undefined), deadline), (opt) => Option.getOrUndefined(opt))
             }, { concurrency: "unbounded" })
             if (answers.every((text): text is string => text !== undefined)) batchTexts = answers
