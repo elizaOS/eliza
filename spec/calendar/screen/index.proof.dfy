@@ -1,6 +1,6 @@
 lemma InspectPreserves(mid: Calendar, target: int, res: Viewed)
   requires target == shownInspection(mid) && res == inspectFor(target, mid)
-  ensures alwaysOnlyRowsShownAreLimited(mid) ==> alwaysOnlyRowsShownAreLimited(res.state)
+  ensures alwaysLimitedReadsAreForTheAnchoredDay(mid) ==> alwaysLimitedReadsAreForTheAnchoredDay(res.state)
   ensures alwaysRowsAreForTheAnchoredDay(mid) ==> alwaysRowsAreForTheAnchoredDay(res.state)
   ensures alwaysAReadableSourceWasAskedForTheAnchoredDay(mid) ==> alwaysAReadableSourceWasAskedForTheAnchoredDay(res.state)
   ensures alwaysCountsAreNotNegative(mid) ==> alwaysCountsAreNotNegative(res.state)
@@ -30,8 +30,40 @@ lemma InspectPreserves(mid: Calendar, target: int, res: Viewed)
   }
 }
 
+lemma openEvent_ensures(s: Calendar, id: int, place: bool, video: bool, local: bool, web: bool)
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysLimitedReadsAreForTheAnchoredDay(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysRowsAreForTheAnchoredDay(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysAReadableSourceWasAskedForTheAnchoredDay(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysCountsAreNotNegative(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysTheAgendaStartsToday(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysColumnsOnlyOnAWideScreen(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysNoOverlayOverAnOpenEvent(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysNoOverlayUnderAFormOrAReview(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysRemindersAreForTheAnchoredDay(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysAnOpenReminderShowsAlone(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysAnInspectionAwaitedIsForWhatShows(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysBackClosesWhatIsOnTop(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysAnOpenEventHasOneSource(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysAnEventAwayIsOpen(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysGoogleIsTheOwners(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysAnOverlayIsInFront(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysAWaitingReadWaitsOnAWrite(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> alwaysTheSelectionIsWhatShows(openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> stepReadsOnlyWhatItMay(s, openEvent(s, id, place, video, local, web).state, openEvent(s, id, place, video, local, web).out))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> stepTodayNeverGoesBack(s, openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> stepAColumnPickKeepsTheSelectedDay(s, "openEvent", openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> stepAnEventComesBackOnlyWhenFound(s, "openEvent", openEvent(s, id, place, video, local, web).state))
+  ensures (inv(s) ==> canOpenEvent(s, id, local, web) ==> stepARereadWaitsForTheWrite(s, "openEvent", openEvent(s, id, place, video, local, web).state, openEvent(s, id, place, video, local, web).out))
+{
+  if inv(s) && canOpenEvent(s, id, local, web) {
+    var mid := s.(open := id, place := place, video := video, local := local, web := web, detail := Detail.Showing);
+    var res := openEvent(s, id, place, video, local, web);
+    InspectPreserves(mid, shownInspection(mid), res);
+  }
+}
+
 lemma formChanged_ensures(s: Calendar, form: FormShown)
-  ensures (inv(s) ==> canFormChanged(s, form) ==> alwaysOnlyRowsShownAreLimited(formChanged(s, form).state))
+  ensures (inv(s) ==> canFormChanged(s, form) ==> alwaysLimitedReadsAreForTheAnchoredDay(formChanged(s, form).state))
   ensures (inv(s) ==> canFormChanged(s, form) ==> alwaysRowsAreForTheAnchoredDay(formChanged(s, form).state))
   ensures (inv(s) ==> canFormChanged(s, form) ==> alwaysAReadableSourceWasAskedForTheAnchoredDay(formChanged(s, form).state))
   ensures (inv(s) ==> canFormChanged(s, form) ==> alwaysCountsAreNotNegative(formChanged(s, form).state))
@@ -63,7 +95,7 @@ lemma formChanged_ensures(s: Calendar, form: FormShown)
 }
 
 lemma eventFound_ensures(s: Calendar, ticket: int, exact: bool)
-  ensures (inv(s) ==> canEventFound(s, ticket, exact) ==> alwaysOnlyRowsShownAreLimited(eventFound(s, ticket, exact).state))
+  ensures (inv(s) ==> canEventFound(s, ticket, exact) ==> alwaysLimitedReadsAreForTheAnchoredDay(eventFound(s, ticket, exact).state))
   ensures (inv(s) ==> canEventFound(s, ticket, exact) ==> alwaysRowsAreForTheAnchoredDay(eventFound(s, ticket, exact).state))
   ensures (inv(s) ==> canEventFound(s, ticket, exact) ==> alwaysAReadableSourceWasAskedForTheAnchoredDay(eventFound(s, ticket, exact).state))
   ensures (inv(s) ==> canEventFound(s, ticket, exact) ==> alwaysCountsAreNotNegative(eventFound(s, ticket, exact).state))
