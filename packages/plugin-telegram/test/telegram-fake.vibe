@@ -1,0 +1,502 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"
+module fake {
+  import { createHash, pbkdf2Sync, randomBytes } from "node:crypto"
+  import { IntermediatePacketCodec, Long, type tl, type RpcCallMiddleware, type TelegramTransport } from "@mtcute/core"
+  import type { ChatKind } from "@elizaos/plugin-telegram-client"
+
+  interface Chat {
+    readonly key: string
+    readonly title: string
+    readonly kind: ChatKind
+    readonly username?: string
+    archived: boolean
+    pinned: boolean
+    muteUntil?: number
+    readInboxMaxId: number
+  }
+
+  interface Stored {
+    readonly id: number
+    readonly chat: string
+    readonly from?: string
+    readonly date: number
+    text: string
+    readonly out: boolean
+    readonly mentioned: boolean
+    readonly replyTo?: number
+    editDate?: number
+    reaction?: string
+  }
+
+  interface Person {
+    readonly id: number
+    readonly firstName: string
+    readonly lastName?: string
+    readonly username?: string
+    readonly phone?: string
+    readonly bot?: boolean
+  }
+
+  interface Session { revoked: boolean }
+
+  type NetworkManager = Parameters<RpcCallMiddleware>[0]["manager"]
+
+  export interface FakeTelegram {
+    readonly transport: TelegramTransport
+    readonly rpc: RpcCallMiddleware
+    readonly sent: { readonly chat: string; readonly text: string }[]
+    readonly loggedOut: number
+    readonly asked: Map<string, number>
+    deliver(chat: string, text: string, options?: { readonly mentioned?: boolean; readonly from?: string }): void
+    holdNextChatList(): { readonly started: Promise<void>; finish(): void }
+    revokeSessions(): void
+    scanQr(): void
+    floodNextSend(seconds: number): void
+    loseNextSendAnswer(): void
+    setOffline(offline: boolean): void
+  }
+
+  const ownerId = 1001
+  const ownerPhone = "99966100001"
+  const passwordText = "cloud-pass"
+  const hint = "the usual"
+  const prime = 2n ** 127n - 1n
+  const generator = 3n
+
+  function fromBytes(bytes: Uint8Array): bigint {
+    return bytes.reduce((n, byte) => (n << 8n) + BigInt(byte), 0n)
+  }
+
+  function toBytes(n: bigint, length: number): Uint8Array {
+    const out = new Uint8Array(length)
+    for (let at = length - 1, rest = n; at >= 0; at -= 1, rest >>= 8n) out[at] = Number(rest & 255n)
+    return out
+  }
+
+  function modPow(base: bigint, exponent: bigint, modulus: bigint): bigint {
+    let result = 1n
+    for (let b = base % modulus, e = exponent; e > 0n; e >>= 1n, b = b * b % modulus) if (e & 1n) result = result * b % modulus
+    return result
+  }
+
+  const sha = (...parts: Uint8Array[]) => new Uint8Array(createHash("sha256").update(Buffer.concat(parts)).digest())
+  const salted = (data: Uint8Array, salt: Uint8Array) => sha(salt, data, salt)
+
+  function passwordHash(salt1: Uint8Array, salt2: Uint8Array): Uint8Array {
+    const first = salted(salted(new TextEncoder().encode(passwordText), salt1), salt2)
+    return salted(new Uint8Array(pbkdf2Sync(first, salt1, 100000, 64, "sha512")), salt2)
+  }
+
+  const rpcError = (code: number, message: string) => ({ _: "mt_rpc_error" as const, errorCode: code, errorMessage: message })
+
+  const peerOfKey = (key: string): tl.TypePeer => {
+    const [kind, id] = key.split(":")
+    return kind === "user" ? { _: "peerUser", userId: Number(id) } : kind === "chat" ? { _: "peerChat", chatId: Number(id) } : { _: "peerChannel", channelId: Number(id) }
+  }
+
+  function keyOfInput(peer: tl.TypeInputPeer | tl.TypeInputChannel | tl.TypeInputUser): string {
+    switch (peer._) {
+      case "inputPeerUser": case "inputUser": return `user:${peer.userId}`
+      case "inputPeerSelf": case "inputUserSelf": return `user:${ownerId}`
+      case "inputPeerChat": return `chat:${peer.chatId}`
+      case "inputPeerChannel": case "inputChannel": return `channel:${peer.channelId}`
+      default: return ""
+    }
+  }
+
+  const accessHash = (id: number) => Long.fromNumber(id * 7 + 1)
+
+  export function fakeTelegram(): FakeTelegram {
+    const people: Person[] = [
+      { id: ownerId, firstName: "Ana", lastName: "Silva", username: "anasilva", phone: ownerPhone },
+      { id: 2001, firstName: "Bo", lastName: "Chen", username: "bochen", phone: "15550002001" },
+      { id: 2002, firstName: "Cy", username: "cyp" },
+      { id: 777000, firstName: "Telegram" },
+      { id: 2999, firstName: "Mom", username: "mom" },
+    ]
+    const chats: Chat[] = [
+      { key: "user:2001", title: "Bo Chen", kind: "DirectMessage", username: "bochen", archived: false, pinned: true, readInboxMaxId: 101 },
+      { key: "chat:3001", title: "Family", kind: "GroupChat", archived: false, pinned: false, readInboxMaxId: 103 },
+      { key: "channel:4001", title: "Builders", kind: "Supergroup", username: "builders", archived: false, pinned: false, readInboxMaxId: 106 },
+      { key: "channel:4002", title: "Release Notes", kind: "BroadcastChannel", username: "releases", archived: false, pinned: false, readInboxMaxId: 107 },
+      { key: "user:2002", title: "Cy", kind: "DirectMessage", username: "cyp", archived: true, pinned: false, readInboxMaxId: 108 },
+      { key: "user:777000", title: "Telegram", kind: "DirectMessage", archived: false, pinned: false, readInboxMaxId: 0 },
+    ]
+    const folders: tl.TypeDialogFilter[] = [
+      { _: "dialogFilter", id: 2, title: { _: "textWithEntities", text: "Work", entities: [] }, pinnedPeers: [], includePeers: [{ _: "inputPeerChat", chatId: 3001 }, { _: "inputPeerChannel", channelId: 4001, accessHash: accessHash(4001) }], excludePeers: [] },
+      { _: "dialogFilter", id: 3, title: { _: "textWithEntities", text: "Friends", entities: [] }, pinnedPeers: [], includePeers: [{ _: "inputPeerUser", userId: 2001, accessHash: accessHash(2001) }], excludePeers: [] },
+    ]
+    const base = 1730000000
+    let nextId = 110
+    const messages: Stored[] = [
+      { id: 101, chat: "user:2001", date: base + 1000, text: "Are we still on for lunch?", out: true, mentioned: false },
+      { id: 102, chat: "user:2001", date: base + 1060, text: "Yes, see you at noon!", out: false, mentioned: false, replyTo: 101 },
+      { id: 109, chat: "user:2001", date: base + 1100, text: "Bring the map", out: false, mentioned: false },
+      { id: 103, chat: "chat:3001", from: `user:${ownerId}`, date: base + 2000, text: "Dinner on Sunday?", out: true, mentioned: false },
+      { id: 104, chat: "chat:3001", from: "user:2002", date: base + 2050, text: "@anasilva can you bring dessert?", out: false, mentioned: true },
+      { id: 105, chat: "chat:3001", from: "user:2001", date: base + 2090, text: "Count me in.", out: false, mentioned: false },
+      { id: 106, chat: "channel:4001", from: "user:2002", date: base + 3000, text: "Welcome, builders.", out: false, mentioned: false },
+      { id: 107, chat: "channel:4002", date: base + 4000, text: "Version 2 is out.", out: false, mentioned: false },
+      { id: 108, chat: "user:2002", date: base + 5000, text: "Catching up next month!", out: false, mentioned: false },
+      { id: 100, chat: "user:777000", date: base, text: "Login code: 54321. Do not give this code to anyone.", out: false, mentioned: false },
+    ]
+    const sessions = new Map<string, Session>()
+    const live = new Set<NetworkManager>()
+    const log: { readonly pts: number; readonly update: tl.TypeUpdate }[] = []
+    const channelPts = new Map<number, number>()
+    const sent: { chat: string; text: string }[] = []
+    const asked = new Map<string, number>()
+    let pts = 10
+    let loggedOut = 0
+    let floodSeconds = 0
+    let loseAnswer = false
+    let offline = false
+    let pending: { phone: string; hash: string; qr?: NetworkManager; scanned: boolean } | undefined
+    let srp: { b: bigint; B: bigint; v: bigint; salt1: Uint8Array; salt2: Uint8Array; id: Long } | undefined
+    let heldList: { readonly started: () => void; readonly finished: Promise<void> } | undefined
+
+    const now = () => Math.floor(Date.now() / 1000)
+    const chatOf = (key: string) => chats.find((chat) => chat.key === key)
+    const history = (key: string) => messages.filter((m) => m.chat === key).sort((a, b) => b.id - a.id)
+    const top = (chat: Chat) => history(chat.key)[0]
+    const unread = (chat: Chat) => history(chat.key).filter((m) => !m.out && m.id > chat.readInboxMaxId)
+
+    function userOf(person: Person): tl.RawUser {
+      return {
+        _: "user", id: person.id, accessHash: accessHash(person.id), firstName: person.firstName, ...(person.id === ownerId ? { self: true } : { contact: person.id !== 777000 }),
+        ...(person.lastName === undefined ? {} : { lastName: person.lastName }), ...(person.username === undefined ? {} : { username: person.username }),
+        ...(person.phone === undefined ? {} : { phone: person.phone }), ...(person.bot === true ? { bot: true, botInfoVersion: 1 } : {}),
+      }
+    }
+
+    function chatObject(chat: Chat): tl.TypeChat {
+      const id = Number(chat.key.split(":")[1])
+      const photo = { _: "chatPhotoEmpty" as const }
+      if (chat.kind === "GroupChat") return { _: "chat", id, title: chat.title, photo, participantsCount: 3, date: base, version: 1 }
+      return {
+        _: "channel", id, accessHash: accessHash(id), title: chat.title, photo, date: base, ...(chat.username === undefined ? {} : { username: chat.username }),
+        ...(chat.kind === "BroadcastChannel" ? { broadcast: true } : { megagroup: true }),
+      }
+    }
+
+    function raw(m: Stored): tl.RawMessage {
+      const chat = chatOf(m.chat)
+      return {
+        _: "message", id: m.id, peerId: peerOfKey(m.chat), date: m.date, message: m.text,
+        ...(m.out ? { out: true } : {}), ...(m.mentioned ? { mentioned: true } : {}),
+        ...(m.from === undefined ? {} : { fromId: peerOfKey(m.from) }), ...(chat?.kind === "BroadcastChannel" ? { post: true } : {}),
+        ...(m.replyTo === undefined ? {} : { replyTo: { _: "messageReplyHeader", replyToMsgId: m.replyTo } }),
+        ...(m.editDate === undefined ? {} : { editDate: m.editDate }),
+        ...(m.reaction === undefined ? {} : { reactions: { _: "messageReactions", results: [{ _: "reactionCount", reaction: { _: "reactionEmoji", emoticon: m.reaction }, count: 1, chosenOrder: 1 }] } }),
+      }
+    }
+
+    const everyone = () => ({ users: people.map(userOf), chats: chats.filter((chat) => !chat.key.startsWith("user:")).map(chatObject) })
+
+    function dialogOf(chat: Chat): tl.RawDialog {
+      const waiting = unread(chat)
+      return {
+        _: "dialog", peer: peerOfKey(chat.key), topMessage: top(chat)?.id ?? 0, readInboxMaxId: chat.readInboxMaxId, readOutboxMaxId: 0,
+        unreadCount: waiting.length, unreadMentionsCount: waiting.filter((m) => m.mentioned).length, unreadReactionsCount: 0, unreadPollVotesCount: 0,
+        notifySettings: { _: "peerNotifySettings", ...(chat.muteUntil === undefined ? {} : { muteUntil: chat.muteUntil }) },
+        ...(chat.pinned ? { pinned: true } : {}), ...(chat.archived ? { folderId: 1 } : {}),
+      }
+    }
+
+    function dialogs(list: readonly Chat[]) {
+      return { dialogs: list.map(dialogOf), messages: list.flatMap((chat) => { const m = top(chat); return m === undefined ? [] : [raw(m)] }), ...everyone() }
+    }
+
+    const ordered = () => [...chats].sort((a, b) => (top(b)?.date ?? 0) - (top(a)?.date ?? 0) || (top(b)?.id ?? 0) - (top(a)?.id ?? 0))
+    const state = (): tl.updates.RawState => ({ _: "updates.state", pts, qts: 0, date: now(), seq: 0, unreadCount: 0 })
+
+    function updateOf(m: Stored, edit = false): tl.TypeUpdate {
+      if (m.chat.startsWith("channel:")) {
+        const channel = Number(m.chat.split(":")[1])
+        const next = (channelPts.get(channel) ?? 1) + 1
+        channelPts.set(channel, next)
+        return edit ? { _: "updateEditChannelMessage", message: raw(m), pts: next, ptsCount: 1 } : { _: "updateNewChannelMessage", message: raw(m), pts: next, ptsCount: 1 }
+      }
+      pts += 1
+      const update: tl.TypeUpdate = edit ? { _: "updateEditMessage", message: raw(m), pts, ptsCount: 1 } : { _: "updateNewMessage", message: raw(m), pts, ptsCount: 1 }
+      log.push({ pts, update })
+      return update
+    }
+
+    const wrap = (updates: tl.TypeUpdate[]): tl.RawUpdates => ({ _: "updates", updates, ...everyone(), date: now(), seq: 0 })
+
+    function push(updates: tl.TypeUpdates, except?: NetworkManager) {
+      for (const manager of live) if (manager !== except) manager.params.onUpdate(updates, false)
+    }
+
+    async function sessionOf(manager: NetworkManager): Promise<Session | undefined> {
+      const key = await manager._storage.provider.authKeys.get(manager.getPrimaryDcId())
+      return key === null ? undefined : sessions.get(Buffer.from(key).toString("hex"))
+    }
+
+    async function issue(manager: NetworkManager): Promise<tl.auth.RawAuthorization> {
+      const key = randomBytes(256)
+      await manager._storage.provider.authKeys.set(manager.getPrimaryDcId(), key)
+      sessions.set(key.toString("hex"), { revoked: false })
+      pending = undefined
+      srp = undefined
+      return { _: "auth.authorization", user: userOf(people[0]) }
+    }
+
+    const fromSelf = (key: string) => key === `user:${ownerId}`
+    const named = (chat: Chat, q: string) => chat.title.toLowerCase().includes(q.toLowerCase()) || (chat.username ?? "").includes(q.replace(/^@/, "").toLowerCase())
+
+    async function answer(request: tl.RpcMethod, manager: NetworkManager): Promise<unknown> {
+      asked.set(request._, (asked.get(request._) ?? 0) + 1)
+      switch (request._) {
+        case "auth.sendCode": {
+          if (floodSeconds > 0) {
+            const seconds = floodSeconds
+            floodSeconds = 0
+            return rpcError(420, `FLOOD_WAIT_${seconds}`)
+          }
+          if (!/^\+?[1-9]\d{6,14}$/.test(request.phoneNumber)) return rpcError(400, "PHONE_NUMBER_INVALID")
+          pending = { phone: request.phoneNumber, hash: randomBytes(8).toString("hex"), scanned: false }
+          return { _: "auth.sentCode", type: { _: "auth.sentCodeTypeApp", length: 5 }, phoneCodeHash: pending.hash, timeout: 60 }
+        }
+        case "auth.resendCode":
+          if (pending === undefined || request.phoneCodeHash !== pending.hash) return rpcError(400, "PHONE_CODE_EXPIRED")
+          return { _: "auth.sentCode", type: { _: "auth.sentCodeTypeSms", length: 5 }, phoneCodeHash: pending.hash, timeout: 120 }
+        case "auth.signIn":
+          if (pending === undefined || request.phoneCodeHash !== pending.hash) return rpcError(400, "PHONE_CODE_EXPIRED")
+          if (request.phoneCode !== "11111") return rpcError(400, "PHONE_CODE_INVALID")
+          return rpcError(401, "SESSION_PASSWORD_NEEDED")
+        case "account.getPassword": {
+          const salt1 = randomBytes(16)
+          const salt2 = randomBytes(16)
+          const v = modPow(generator, fromBytes(passwordHash(salt1, salt2)), prime)
+          const k = fromBytes(sha(toBytes(prime, 16), toBytes(generator, 256)))
+          const b = fromBytes(randomBytes(32))
+          const B = (k * v + modPow(generator, b, prime)) % prime
+          srp = { b, B, v, salt1, salt2, id: Long.fromNumber(7) }
+          return {
+            _: "account.password", hasPassword: true, hint, srpB: toBytes(B, 256), srpId: srp.id,
+            currentAlgo: { _: "passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow", salt1, salt2, g: Number(generator), p: toBytes(prime, 16) },
+            newAlgo: { _: "passwordKdfAlgoUnknown" }, newSecureAlgo: { _: "securePasswordKdfAlgoUnknown" }, secureRandom: randomBytes(32),
+          }
+        }
+        case "auth.checkPassword": {
+          if (srp === undefined || request.password._ !== "inputCheckPasswordSRP") return rpcError(400, "SRP_ID_INVALID")
+          const A = request.password.A
+          const B = toBytes(srp.B, 256)
+          const u = fromBytes(sha(A, B))
+          const shared = modPow(fromBytes(A) * modPow(srp.v, u, prime) % prime, srp.b, prime)
+          const hp = sha(toBytes(prime, 16))
+          const hg = sha(toBytes(generator, 256))
+          const expected = sha(hp.map((byte, at) => byte ^ hg[at]), sha(srp.salt1), sha(srp.salt2), A, B, sha(toBytes(shared, 256)))
+          if (Buffer.compare(Buffer.from(expected), Buffer.from(request.password.M1)) !== 0) return rpcError(400, "PASSWORD_HASH_INVALID")
+          return issue(manager)
+        }
+        case "auth.exportLoginToken": {
+          const login = pending?.qr === manager ? pending : { phone: "", hash: "", qr: manager, scanned: false }
+          pending = login
+          if (login.scanned) return { _: "auth.loginTokenSuccess", authorization: await issue(manager) }
+          return { _: "auth.loginToken", expires: now() + 30, token: new TextEncoder().encode("fake-qr") }
+        }
+        case "auth.logOut": {
+          const session = await sessionOf(manager)
+          if (session !== undefined) session.revoked = true
+          loggedOut += 1
+          return { _: "auth.loggedOut" }
+        }
+        default:
+          break
+      }
+      const session = await sessionOf(manager)
+      if (session === undefined || session.revoked) return rpcError(401, "AUTH_KEY_UNREGISTERED")
+      if (offline) return rpcError(400, "TIMEOUT")
+      live.add(manager)
+      switch (request._) {
+        case "users.getUsers":
+          return request.id.flatMap((input) => { const key = keyOfInput(input); const person = people.find((p) => `user:${p.id}` === key); return person === undefined ? [] : [userOf(person)] })
+        case "updates.getState":
+          return state()
+        case "updates.getDifference": {
+          const missed = log.filter((entry) => entry.pts > request.pts)
+          if (missed.length === 0) return { _: "updates.differenceEmpty", date: now(), seq: 0 }
+          return {
+            _: "updates.difference", newEncryptedMessages: [], state: state(), ...everyone(),
+            newMessages: missed.flatMap(({ update }) => update._ === "updateNewMessage" ? [update.message] : []),
+            otherUpdates: missed.flatMap(({ update }) => update._ === "updateNewMessage" ? [] : [update]),
+          }
+        }
+        case "messages.getDialogFilters":
+          return { _: "messages.dialogFilters", filters: folders }
+        case "account.getNotifySettings": {
+          const key = request.peer._ === "inputNotifyPeer" ? keyOfInput(request.peer.peer) : ""
+          const muteUntil = chatOf(key)?.muteUntil
+          return { _: "peerNotifySettings", ...(request.peer._ === "inputNotifyChats" ? { muteUntil: 0 } : muteUntil === undefined ? {} : { muteUntil }) }
+        }
+        case "account.updateNotifySettings": {
+          const chat = request.peer._ === "inputNotifyPeer" ? chatOf(keyOfInput(request.peer.peer)) : undefined
+          if (chat === undefined) return rpcError(400, "PEER_ID_INVALID")
+          chat.muteUntil = request.settings.muteUntil
+          push({ _: "updateShort", update: { _: "updateNotifySettings", peer: { _: "notifyPeer", peer: peerOfKey(chat.key) }, notifySettings: { _: "peerNotifySettings", muteUntil: chat.muteUntil } }, date: now() })
+          return true
+        }
+        case "messages.getPinnedDialogs":
+          return { _: "messages.peerDialogs", ...dialogs(ordered().filter((chat) => chat.pinned && chat.archived === (request.folderId === 1))), state: state() }
+        case "messages.getDialogs": {
+          if (heldList !== undefined) {
+            const held = heldList
+            heldList = undefined
+            held.started()
+            await held.finished
+            return rpcError(401, "AUTH_KEY_UNREGISTERED")
+          }
+          const offsetKey = keyOfInput(request.offsetPeer)
+          const offset = chatOf(offsetKey)
+          const after = (chat: Chat) => offset === undefined || ((top(chat)?.date ?? 0) < request.offsetDate || ((top(chat)?.date ?? 0) === request.offsetDate && (top(chat)?.id ?? 0) < request.offsetId))
+          const list = ordered().filter((chat) => (request.folderId === undefined || chat.archived === (request.folderId === 1)) && !(request.excludePinned === true && chat.pinned) && after(chat)).slice(0, request.limit)
+          return { _: "messages.dialogsSlice", count: chats.length, ...dialogs(list) }
+        }
+        case "messages.getPeerDialogs": {
+          const found = request.peers.flatMap((peer) => { const chat = peer._ === "inputDialogPeer" ? chatOf(keyOfInput(peer.peer)) : undefined; return chat === undefined ? [] : [chat] })
+          return { _: "messages.peerDialogs", ...dialogs(found), state: state() }
+        }
+        case "contacts.search": {
+          const mine = chats.filter((chat) => named(chat, request.q))
+          return { _: "contacts.found", myResults: mine.map((chat) => peerOfKey(chat.key)), results: [], ...everyone() }
+        }
+        case "contacts.resolveUsername": {
+          const person = people.find((p) => p.username === request.username.toLowerCase() && !fromSelf(`user:${p.id}`))
+          if (person === undefined) return rpcError(400, "USERNAME_NOT_OCCUPIED")
+          return { _: "contacts.resolvedPeer", peer: peerOfKey(`user:${person.id}`), ...everyone() }
+        }
+        case "contacts.resolvePhone": {
+          const person = people.find((p) => p.phone === request.phone)
+          if (person === undefined) return rpcError(400, "PHONE_NOT_OCCUPIED")
+          return { _: "contacts.resolvedPeer", peer: peerOfKey(`user:${person.id}`), ...everyone() }
+        }
+        case "contacts.getContacts": {
+          const contacts = people.filter((p) => p.id !== ownerId && p.id !== 777000)
+          return { _: "contacts.contacts", contacts: contacts.map((p) => ({ _: "contact", userId: p.id, mutual: true })), savedCount: 0, users: contacts.map(userOf) }
+        }
+        case "messages.getHistory": {
+          const key = keyOfInput(request.peer)
+          if (chatOf(key) === undefined) return rpcError(400, "PEER_ID_INVALID")
+          const page = history(key).filter((m) => request.offsetId === 0 || m.id < request.offsetId).slice(0, request.limit)
+          return { _: "messages.messages", messages: page.map(raw), topics: [], ...everyone() }
+        }
+        case "messages.search": {
+          const key = keyOfInput(request.peer)
+          const page = history(key).filter((m) => m.text.toLowerCase().includes(request.q.toLowerCase())).slice(0, request.limit)
+          return { _: "messages.messages", messages: page.map(raw), topics: [], ...everyone() }
+        }
+        case "messages.searchGlobal": {
+          const page = [...messages].sort((a, b) => b.id - a.id).filter((m) => m.text.toLowerCase().includes(request.q.toLowerCase())).slice(0, request.limit)
+          return { _: "messages.messages", messages: page.map(raw), topics: [], ...everyone() }
+        }
+        case "messages.sendMessage": {
+          const key = keyOfInput(request.peer)
+          const chat = chatOf(key)
+          if (chat === undefined && !people.some((p) => `user:${p.id}` === key)) return rpcError(400, "PEER_ID_INVALID")
+          if (chat?.kind === "BroadcastChannel") return rpcError(403, "CHAT_WRITE_FORBIDDEN")
+          const reply = request.replyTo?._ === "inputReplyToMessage" ? request.replyTo.replyToMsgId : undefined
+          const created: Stored = { id: nextId++, chat: key, ...(key.startsWith("user:") ? {} : { from: `user:${ownerId}` }), date: now(), text: request.message, out: true, mentioned: false, ...(reply === undefined ? {} : { replyTo: reply }) }
+          messages.push(created)
+          sent.push({ chat: key, text: request.message })
+          const updates = wrap([{ _: "updateMessageID", id: created.id, randomId: request.randomId }, updateOf(created)])
+          push(updates, manager)
+          if (loseAnswer) {
+            loseAnswer = false
+            return rpcError(400, "TIMEOUT")
+          }
+          return updates
+        }
+        case "messages.editMessage": {
+          const found = messages.find((m) => m.chat === keyOfInput(request.peer) && m.id === request.id && m.out)
+          if (found === undefined) return rpcError(400, "MESSAGE_AUTHOR_REQUIRED")
+          found.text = request.message ?? found.text
+          found.editDate = now()
+          const updates = wrap([updateOf(found, true)])
+          push(updates, manager)
+          return updates
+        }
+        case "messages.sendReaction": {
+          const found = messages.find((m) => m.chat === keyOfInput(request.peer) && m.id === request.msgId)
+          if (found === undefined) return rpcError(400, "MESSAGE_ID_INVALID")
+          const reaction = request.reaction?.[0]
+          found.reaction = reaction?._ === "reactionEmoji" ? reaction.emoticon : undefined
+          const updates = wrap([updateOf(found, true)])
+          push(updates, manager)
+          return updates
+        }
+        case "messages.deleteMessages": {
+          for (const id of request.id) {
+            const at = messages.findIndex((m) => m.id === id && !m.chat.startsWith("channel:"))
+            if (at >= 0) messages.splice(at, 1)
+          }
+          pts += 1
+          const update: tl.TypeUpdate = { _: "updateDeleteMessages", messages: request.id, pts, ptsCount: 1 }
+          log.push({ pts, update })
+          push(wrap([update]), manager)
+          return { _: "messages.affectedMessages", pts, ptsCount: 1 }
+        }
+        case "messages.readHistory": {
+          const chat = chatOf(keyOfInput(request.peer))
+          if (chat === undefined) return rpcError(400, "PEER_ID_INVALID")
+          chat.readInboxMaxId = Math.max(chat.readInboxMaxId, request.maxId)
+          pts += 1
+          const update: tl.TypeUpdate = { _: "updateReadHistoryInbox", peer: peerOfKey(chat.key), maxId: chat.readInboxMaxId, stillUnreadCount: unread(chat).length, pts, ptsCount: 1 }
+          log.push({ pts, update })
+          push(wrap([update]), manager)
+          return { _: "messages.affectedMessages", pts, ptsCount: 1 }
+        }
+        case "channels.readHistory": {
+          const chat = chatOf(keyOfInput(request.channel))
+          if (chat === undefined) return rpcError(400, "CHANNEL_INVALID")
+          chat.readInboxMaxId = Math.max(chat.readInboxMaxId, request.maxId)
+          return true
+        }
+        default:
+          throw new Error(`The fake Telegram does not answer ${request._}`)
+      }
+    }
+
+    return {
+      transport: {
+        connect: (_dc, signal) => new Promise((_resolve, reject) => { signal.addEventListener("abort", () => reject(signal.reason), { once: true }) }),
+        packetCodec: () => new IntermediatePacketCodec(),
+      },
+      rpc: (ctx) => answer(ctx.request, ctx.manager),
+      sent, asked,
+      get loggedOut() { return loggedOut },
+      deliver(key, text, options = {}) {
+        const chat = chatOf(key)
+        if (chat === undefined) throw new Error(`No fake chat ${key}`)
+        const created: Stored = {
+          id: nextId++, chat: key, ...(chat.kind === "DirectMessage" || chat.kind === "BroadcastChannel" ? {} : { from: options.from ?? "user:2001" }),
+          date: now(), text, out: false, mentioned: options.mentioned === true,
+        }
+        messages.push(created)
+        push(wrap([updateOf(created)]))
+      },
+      holdNextChatList() {
+        const started = Promise.withResolvers<void>()
+        const finished = Promise.withResolvers<void>()
+        heldList = { started: started.resolve, finished: finished.promise }
+        return { started: started.promise, finish: () => finished.resolve() }
+      },
+      revokeSessions() {
+        for (const session of sessions.values()) session.revoked = true
+        live.clear()
+      },
+      scanQr() {
+        if (pending?.qr === undefined) return
+        pending.scanned = true
+        pending.qr.params.onUpdate({ _: "updateShort", update: { _: "updateLoginToken" }, date: now() }, false)
+      },
+      floodNextSend(seconds) { floodSeconds = seconds },
+      loseNextSendAnswer() { loseAnswer = true },
+      setOffline(on) { offline = on },
+    }
+  }
+}
+
+export { fakeTelegram, type FakeTelegram } from fake
