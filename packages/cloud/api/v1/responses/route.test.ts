@@ -42,12 +42,9 @@ mock.module(
 mock.module(
   "@elizaos/cloud-shared/lib/services/native-application-inference",
   () => ({
-    prepareNativeApplicationInference: async (
-      _context: unknown,
-      request: Request,
-    ) => {
+    nativeApplicationInferenceScope: () => {
       nativeRequests++;
-      return { request, actor: undefined };
+      return undefined;
     },
     nativeApplicationInferenceErrorResponse: () => undefined,
   }),
@@ -592,6 +589,16 @@ for (const status of [401, 403, 429, 503])
   });
 
 for (const [shape, payload, code] of [
+  [
+    "cached authorization",
+    {
+      error: {
+        code: "service_unavailable",
+        message: "Inference authorization is warming. Retry shortly.",
+      },
+    },
+    "service_unavailable",
+  ],
   [
     "admission",
     {

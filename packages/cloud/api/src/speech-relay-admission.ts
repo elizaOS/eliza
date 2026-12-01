@@ -23,6 +23,24 @@ import type { SettlementProgress } from "./speech-retirement-state";
 const round = (value: number) =>
   Math.round((value + Number.EPSILON) * 1e6) / 1e6;
 
+function speechRelayPrices(usdPerCredit: number) {
+  if (!Number.isFinite(usdPerCredit) || usdPerCredit <= 0)
+    throw Error("Cartesia account pricing is unavailable");
+  const rates = { stt: usdPerCredit * 3, tts: usdPerCredit };
+  const maxima = {
+    stt: SPEECH_RELAY_BUDGET.durationMs / 1000,
+    tts: SPEECH_RELAY_BUDGET.ttsCharacters,
+  };
+  const quote = (kind: "stt" | "tts") =>
+    round(rates[kind] * maxima[kind] * PLATFORM_MARKUP_MULTIPLIER);
+  return { rates, maxima, quote };
+}
+
+export function speechRelayWindowQuote(usdPerCredit: number) {
+  const { quote } = speechRelayPrices(usdPerCredit);
+  return round(quote("stt") + quote("tts"));
+}
+
 /** Ink-2 uses 3 credits/audio second; Sonic uses 1 credit/character.
  * The account's USD/credit is deployment-owned, just as on batch Cartesia STT.
  * https://www.cartesia.ai/pricing
@@ -32,6 +50,7 @@ export async function reserveSpeechRelayAdmission(input: {
   sessionId: string;
   /** Zero-based budget window; each window is a separate admission. */
   window?: number;
+  preallocate?: true;
   usdPerCredit: number;
   executionCtx: { waitUntil(task: Promise<unknown>): void };
   onProgress?: (
@@ -43,11 +62,7 @@ export async function reserveSpeechRelayAdmission(input: {
   const budgetWindow = input.window ?? 0;
   if (!Number.isSafeInteger(budgetWindow) || budgetWindow < 0)
     throw Error("Invalid speech budget window");
-  if (!Number.isFinite(usdPerCredit) || usdPerCredit <= 0)
-    throw Error("Cartesia account pricing is unavailable");
-  const seconds = SPEECH_RELAY_BUDGET.durationMs / 1000;
-  const rates = { stt: usdPerCredit * 3, tts: usdPerCredit };
-  const maxima = { stt: seconds, tts: SPEECH_RELAY_BUDGET.ttsCharacters };
+  const { rates, maxima, quote } = speechRelayPrices(usdPerCredit);
   const admissions = new Map<
     "stt" | "tts",
     Awaited<ReturnType<typeof admitOrganizationInference>>
@@ -79,7 +94,7 @@ export async function reserveSpeechRelayAdmission(input: {
       const requestId = `speech:${sessionId}:${kind}${budgetWindow ? `:${budgetWindow}` : ""}`;
       await input.onProgress?.(kind, { state: "reserving", requestId });
       const base = rates[kind] * maxima[kind],
-        total = round(base * PLATFORM_MARKUP_MULTIPLIER);
+        total = quote(kind);
       let admission: OrganizationInferenceAdmission;
       try {
         admission = await admitOrganizationInference({
@@ -104,8 +119,8 @@ export async function reserveSpeechRelayAdmission(input: {
           admissionSnapshot: caller.admissionSnapshot,
           credential: caller.credential,
           executionCtx,
-          atomicProviderBoundary: true,
-          commitLeaseAtDispatch: true,
+          atomicProviderBoundary: !input.preallocate,
+          commitLeaseAtDispatch: !input.preallocate,
           requireTerminalSettlementReceipt: input.onProgress !== undefined,
         });
       } catch (error) {
@@ -133,16 +148,15 @@ export async function reserveSpeechRelayAdmission(input: {
       for (const result of results)
         if (result.status === "rejected") throw result.reason;
     }
-    // Arm both bounded leases once, before opening any provider. In the event
-    // of a crash the existing admission alarm retains the full uncertain cost.
-    // A live session can reconcile unused TTS to zero on confirmed cleanup.
-    const armed = await Promise.allSettled(
-      [...admissions.values()].map((admission) =>
-        admission.markProviderDispatched?.(),
-      ),
-    );
-    for (const result of armed)
-      if (result.status === "rejected") throw result.reason;
+    if (!input.preallocate) {
+      const armed = await Promise.allSettled(
+        [...admissions.values()].map((admission) =>
+          admission.markProviderDispatched?.(),
+        ),
+      );
+      for (const result of armed)
+        if (result.status === "rejected") throw result.reason;
+    }
   } catch (error) {
     // Only a typed authoritative refusal proves this reservation never existed.
     // Generic transport/ack failures remain reserving and therefore unconfirmed.

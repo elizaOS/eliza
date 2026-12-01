@@ -365,6 +365,7 @@ export async function readOrganizationQuotaPolicyInTransaction(
       >`CASE WHEN ${organizationSubscriptionAuthorities.state} = 'none' THEN EXISTS (
         SELECT 1 FROM ${billingSubscriptions}
         WHERE ${billingSubscriptions.organization_id} = ${organizations.id}
+          AND ${billingSubscriptions.billing_scope_id} IS NULL
       ) END`,
       legacyCreditTotal: sql<
         string | null

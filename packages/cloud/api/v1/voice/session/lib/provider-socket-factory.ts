@@ -26,6 +26,10 @@ import type {
   CartesiaInkWebSocketFactory,
 } from "../../stt/providers/cartesia-ink";
 
+export type ProviderSocketBudget = () => (
+  data: string | ArrayBuffer | ArrayBufferView,
+) => void;
+
 interface WorkerUpgradeSocket {
   accept?(): void;
   retirementState?():
@@ -51,31 +55,40 @@ export function isWorkerOutboundWsAvailable(): boolean {
 /**
  * Cartesia Ink factory using the Workers header-preserving outbound upgrade.
  */
-export function createWorkerCartesiaInkFactory(): CartesiaInkWebSocketFactory {
+export function createWorkerCartesiaInkFactory(
+  budget?: ProviderSocketBudget,
+): CartesiaInkWebSocketFactory {
   return (request) => {
     return openWorkerSocket(
       request.url,
       request.headers,
+      budget,
     ) as unknown as CartesiaInkWebSocket;
   };
 }
 
 /** Cartesia factory using the Workers header-preserving outbound upgrade. */
-export function createWorkerCartesiaFactory(): CartesiaWebSocketFactory {
+export function createWorkerCartesiaFactory(
+  budget?: ProviderSocketBudget,
+): CartesiaWebSocketFactory {
   return (url, options) => {
     return openWorkerSocket(
       url,
       options.headers,
+      budget,
     ) as unknown as CartesiaWebSocketLike;
   };
 }
 
 /** Fish Audio factory using the Workers header-preserving outbound upgrade. */
-export function createWorkerFishAudioFactory(): FishAudioWebSocketFactory {
+export function createWorkerFishAudioFactory(
+  budget?: ProviderSocketBudget,
+): FishAudioWebSocketFactory {
   return (url, options) => {
     return openWorkerSocket(
       url,
       options.headers,
+      budget,
     ) as unknown as FishAudioWebSocketLike;
   };
 }
@@ -83,11 +96,12 @@ export function createWorkerFishAudioFactory(): FishAudioWebSocketFactory {
 function openWorkerSocket(
   url: string,
   headers: Record<string, string>,
+  budget?: ProviderSocketBudget,
 ): WorkerUpgradeSocket {
   // Deferred socket: the adapters attach listeners synchronously and expect a
   // socket object immediately, so we return a proxy that buffers until the
   // outbound upgrade resolves.
-  const proxy = new DeferredWorkerSocket();
+  const proxy = new DeferredWorkerSocket(budget?.());
   void (async () => {
     try {
       // The Workers outbound WS upgrade goes through `fetch()` with an
@@ -127,6 +141,7 @@ function openWorkerSocket(
  * async Workers upgrade.
  */
 class DeferredWorkerSocket implements WorkerUpgradeSocket {
+  constructor(private beforeSend?: ReturnType<ProviderSocketBudget>) {}
   private readonly upgradeAbort = new AbortController();
   readonly signal = this.upgradeAbort.signal;
   // Report OPEN immediately. The adapters gate `send` on `readyState === 1`,
@@ -170,6 +185,7 @@ class DeferredWorkerSocket implements WorkerUpgradeSocket {
     if (this.closedEarly || this.observedRealClose) return;
     if (this.real) {
       this.dispatchAttempted = true;
+      this.beforeSend?.(data);
       this.real.send(data);
       return;
     }
@@ -241,6 +257,7 @@ class DeferredWorkerSocket implements WorkerUpgradeSocket {
     this.readyState = 1;
     for (const data of this.pendingSends) {
       this.dispatchAttempted = true;
+      this.beforeSend?.(data);
       real.send(data);
     }
     this.pendingSends.length = 0;

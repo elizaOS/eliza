@@ -71,13 +71,23 @@ beforeAll(async () => {
   `);
   // Hydration uses the real ORM projections; add their non-billing columns to this isolated authority fixture.
   const tables = await import("../../db/schemas");
-  for (const table of [tables.users, tables.organizations, tables.apiKeys] as PgTable[]) {
+  for (const table of [
+    tables.users,
+    tables.organizations,
+    tables.apiKeys,
+    tables.userModerationStatus,
+    tables.orgRateLimitOverrides,
+    tables.organizationConfig,
+    tables.orgStorageQuota,
+    tables.organizationPaymentReversalHolds,
+  ] as PgTable[]) {
     const config = getTableConfig(table);
     await client.exec(`CREATE TABLE IF NOT EXISTS "${config.name}" (id uuid PRIMARY KEY)`);
-    for (const column of config.columns)
-      await client.exec(
-        `ALTER TABLE "${config.name}" ADD COLUMN IF NOT EXISTS "${column.name}" ${column.getSQLType()}`,
-      );
+    const columns = config.columns.map((column) => {
+      const type = "enumValues" in column && column.enumValues ? "text" : column.getSQLType();
+      return `ADD COLUMN IF NOT EXISTS "${column.name}" ${type}`;
+    });
+    await client.exec(`ALTER TABLE "${config.name}" ${columns.join(", ")}`);
   }
   await client.exec(`ALTER TABLE apps ADD COLUMN api_key_id uuid;
     ALTER TABLE users ALTER COLUMN account_lifecycle_state SET DEFAULT 'active';
@@ -134,6 +144,9 @@ beforeAll(async () => {
     for (const statement of migration.split("--> statement-breakpoint"))
       if (statement.trim()) await client.exec(statement.replaceAll('"public".', ""));
   }
+  await client.exec(
+    "ALTER TABLE organization_subscription_authorities ADD COLUMN IF NOT EXISTS policy_generation bigint NOT NULL DEFAULT 0",
+  );
   await installBillingCommandEvidenceTestColumns((statement) => client.exec(statement));
   await installSubscriptionGrantTestSchema((statement) => client.exec(statement));
   await client.query(
@@ -513,6 +526,67 @@ describe("native application product funding HTTP authority", () => {
     expect((await send(app, f)).status).toBe(403);
     expect(providerCalls).toBe(1);
     expect(await balances(f.developer, f.scopeId)).toEqual(settled);
+  });
+
+  test("a native session projects its purchaser allowance and charges the developer once after delivery", async () => {
+    const f = await nativeFixture();
+    const { nativeApplicationInferenceScope } = await import("./native-application-inference");
+    const { settleReadOnlyApplicationInference } = await import(
+      "./app-subscription-inference-admission"
+    );
+    const { withInferenceBody, afterInferenceBody } = await import(
+      "../utils/settle-off-response-path"
+    );
+    const { settlementDigest } = await import("./settlement-digest");
+    const { ApiError } = await import("../api/cloud-worker-errors");
+    const app = new Hono<AppEnv>();
+    app.onError((e, c) =>
+      e instanceof ApiError ? e.getResponse() : c.json({ error: e.name }, 500),
+    );
+    app.post("/api/v1/responses", async (c) => {
+      const scope = nativeApplicationInferenceScope(c);
+      if (!scope) throw new Error("Missing native authority");
+      const authority = await scope.authorize();
+      if (authority.payer.kind !== "application") throw new Error("Missing developer funding");
+      const { actor, availableUsd, expiresAt } = authority.payer;
+      expect(availableUsd).toBe(5);
+      expect(expiresAt).toBeGreaterThan(Date.now());
+      expect(JSON.stringify(authority)).not.toContain(f.developerKey.secret);
+      expect(JSON.stringify(authority)).not.toContain(f.purchaserKey.secret);
+      const logicalOperationId = c.req.header("Idempotency-Key");
+      if (!logicalOperationId) throw new Error("Missing operation identity");
+      const requestDigest = settlementDigest(await c.req.json());
+      return withInferenceBody(c.executionCtx, c.req.raw.signal, async () => {
+        afterInferenceBody(c.executionCtx, () =>
+          settleReadOnlyApplicationInference({
+            actor,
+            logicalOperationId,
+            requestDigest,
+            actualCost: 0.75,
+          }),
+        );
+        return c.json({ appId: actor.appId, buyer: actor.actorUserId });
+      });
+    });
+    const invoke = () => send(app, f, operation, "test", "/api/v1/responses");
+    const operation = `native:${randomUUID()}`;
+    const replies = await Promise.all([invoke(), invoke()]);
+    expect(await balances(f.developer, f.scopeId)).toMatchObject({
+      cash: "42.000000",
+      available: "5.000000",
+    });
+    for (const reply of replies) {
+      expect(reply.status).toBe(200);
+      expect(await reply.json()).toEqual({ appId: f.app, buyer: f.principal });
+    }
+    await Promise.all(background);
+    expect(await balances(f.developer, f.scopeId)).toMatchObject({
+      cash: "41.250000",
+      available: "4.250000",
+      settled: "0.750000",
+    });
+    await client.query("UPDATE apps SET is_active=false WHERE id=$1", [f.app]);
+    expect((await invoke()).status).toBe(403);
   });
 
   test("a free wallet buyer pays from app allowance and server-owned developer funding, with exact replay denial", async () => {

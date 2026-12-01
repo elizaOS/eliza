@@ -32,6 +32,7 @@ export interface Bindings {
   /** Renewable 60 s speech windows per session for extending clients, 1..120; default 10. */
   VOICE_SPEECH_RELAY_MAX_WINDOWS?: string;
   SPEECH_RELAY_SESSIONS?: RuntimeDurableObjectNamespace;
+  HOSTED_VOICE_CONNECTIONS?: RuntimeDurableObjectNamespace;
   CLOUD_HF_EGRESS_BACKEND?: string;
   HF_EGRESS_STATE?: RuntimeDurableObjectNamespace;
   CLOUD_VOICE_USAGE_BACKEND?: string;
@@ -166,6 +167,7 @@ export interface Bindings {
    * One strongly ordered admission coordinator per organization. It serializes
    * cached balance leases and endpoint rate limits without querying Postgres.
    */
+  PUBLIC_INFERENCE_EXPOSURES?: RuntimeDurableObjectNamespace;
   INFERENCE_ADMISSION_GATES?: RuntimeDurableObjectNamespace;
 
   /** Atomic per-user ledger preventing duplicate confirmed DoorDash checkout submissions. */
@@ -666,6 +668,7 @@ export interface Bindings {
   INFERENCE_FUNDED_BUDGET_ADMISSION?: string;
   /** Fenced rate-only admission; separate from funded escrow and default off. */
   INFERENCE_RATE_POLICY_ADMISSION?: string;
+  PUBLIC_INFERENCE_EXPOSURE_LIMITS?: string;
   INFERENCE_FUNDING_BUDGET_SEAL_SECRET?: string;
   // Pass-through streaming fast path (#15428): "true" pipes qualifying
   // streamed chat completions (OpenAI-compatible direct upstream, no

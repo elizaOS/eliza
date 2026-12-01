@@ -17,6 +17,7 @@
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
+  ADMISSION_GATE_CLASS,
   type Deployment,
   type DeploymentComponentName,
   type DeploymentEnvironment,
@@ -473,6 +474,10 @@ export function renderWranglerConfig(options: RenderOptions): RenderedConfig {
     }
   }
 
+  const profile =
+    deployment.id === ELIZA_DEPLOYMENT_ID
+      ? table(table(upstream.env, "env")[environment], environment)
+      : template;
   const transfers = env.durableObjectTransfers ?? {};
   // A speech host takes new sessions without a transfer: the API keeps its
   // own export so sessions it already holds can retire there.
@@ -486,7 +491,7 @@ export function renderWranglerConfig(options: RenderOptions): RenderedConfig {
   }
   let speechBound = false;
   const objectBindings = tables(
-    table(template.durable_objects, "durable_objects").bindings,
+    table(profile.durable_objects, "durable_objects").bindings,
     "durable_objects.bindings",
   ).map((binding) => {
     const { script_name: _upstreamOwner, ...rest } = binding;
@@ -495,7 +500,10 @@ export function renderWranglerConfig(options: RenderOptions): RenderedConfig {
       speechBound = true;
       return { ...rest, script_name: speechHost };
     }
-    const owner = transfers[className];
+    const owner =
+      className === ADMISSION_GATE_CLASS
+        ? (env.components?.admission?.workerName ?? transfers[className])
+        : transfers[className];
     return owner ? { ...rest, script_name: owner } : rest;
   });
   if (speechHost && !speechBound) {
@@ -505,9 +513,18 @@ export function renderWranglerConfig(options: RenderOptions): RenderedConfig {
   }
 
   const exportsOut: Table = {};
-  const upstreamExports = table(inherited("exports") ?? {}, "exports");
+  const upstreamExports = table(
+    profile.exports ?? inherited("exports") ?? {},
+    "exports",
+  );
   for (const [className, declaration] of Object.entries(upstreamExports)) {
     const owner = transfers[className];
+    if (
+      className === ADMISSION_GATE_CLASS &&
+      env.components?.admission &&
+      !owner
+    )
+      continue;
     exportsOut[className] = owner
       ? {
           type: table(declaration, className).type,
@@ -553,7 +570,10 @@ export function renderWranglerConfig(options: RenderOptions): RenderedConfig {
     compatibility_date: inherited("compatibility_date"),
     compatibility_flags: inherited("compatibility_flags"),
     account_id: env.accountId,
-    workers_dev: inherited("workers_dev"),
+    workers_dev: profile.workers_dev ?? inherited("workers_dev"),
+    ...(profile.preview_urls === undefined
+      ? {}
+      : { preview_urls: profile.preview_urls }),
     minify: inherited("minify"),
     keep_vars: inherited("keep_vars"),
     ...(env.placement ? { placement: env.placement } : {}),
@@ -564,7 +584,7 @@ export function renderWranglerConfig(options: RenderOptions): RenderedConfig {
     define: template.define,
     alias,
     observability: inherited("observability"),
-    triggers: inherited("triggers"),
+    triggers: profile.triggers ?? inherited("triggers"),
     limits: inherited("limits"),
     ai: template.ai,
     browser: template.browser,

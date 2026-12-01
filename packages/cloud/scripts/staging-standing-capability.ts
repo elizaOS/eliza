@@ -10,7 +10,7 @@ import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-const ORIGIN = "https://api-staging.eliza.app";
+const ORIGIN = "https://api-v3-staging.eliza.app";
 const SHA = /^[a-f0-9]{40}$/;
 const ROLES = new Set(["super_admin", "moderator", "viewer"]);
 const FAILURE_CODES = new Set([

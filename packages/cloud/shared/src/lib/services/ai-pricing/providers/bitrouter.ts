@@ -1,4 +1,5 @@
 // Coordinates cloud service bitrouter behavior behind route handlers.
+import { STATIC_TEXT_CATALOG_MODELS } from "../../../models/catalog";
 import { getProviderKey } from "../../../providers/provider-env";
 import { logger } from "../../../utils/logger";
 import { type PricingChargeUnit, type PricingProductFamily } from "../../ai-pricing-definitions";
@@ -198,6 +199,36 @@ const FORCED_BITROUTER_PRICING: ReadonlyArray<{
     },
   },
 ];
+
+const cerebrasTariffs = new Map(
+  FORCED_BITROUTER_PRICING.filter((row) => row.provider === "cerebras").map((row) => {
+    const model = row.model.slice("cerebras:".length);
+    const supported = model === "qwen-3.8-27b" || model === "gpt-oss-120b";
+    const context = supported
+      ? STATIC_TEXT_CATALOG_MODELS.find((item) => item.id === model)?.context_window
+      : undefined;
+    const maximumRequestUsd = context && context * (row.inputUnitPrice + row.outputUnitPrice);
+    return [model, { ...row, maximumRequestUsd }] as const;
+  }),
+);
+
+const standardOpenAIText = new Map([
+  [
+    "gpt-5.4-mini",
+    { context: 400_000, maxOutput: 128_000, input: 0.75, cached: 0.075, output: 4.5 },
+  ],
+  ["gpt-5-mini", { context: 400_000, maxOutput: 128_000, input: 0.25, cached: 0.025, output: 2 }],
+  ["gpt-4o", { context: 128_000, maxOutput: 16_384, input: 2.5, cached: 1.25, output: 10 }],
+]);
+export function standardOpenAITextTariff(model: string) {
+  const base = getProviderKey("OPENAI_BASE_URL")?.replace(/\/+$/, "");
+  if (base && base !== "https://api.openai.com/v1") return;
+  return standardOpenAIText.get(model.replace(/^openai[/:]/, ""));
+}
+
+export function cerebrasTokenTariff(model: string) {
+  return cerebrasTariffs.get(model);
+}
 
 function bitRouterModelsUrl(): string {
   // The model + pricing catalog comes from OpenRouter (same catalog BitRouter

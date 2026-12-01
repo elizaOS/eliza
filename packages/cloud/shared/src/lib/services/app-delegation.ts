@@ -265,7 +265,7 @@ export class AppDelegationService {
         "APP_PRINCIPAL_CHANGED",
         "Account membership or app consent changed; authorize again",
       );
-    return { registration, user: principal.user, scopes: grant.scopes };
+    return { registration, user: principal.user, scopes: grant.scopes, expiresAt: grant.expiresAt };
   }
 
   async revoke(clientId: string, secret: string, token: string): Promise<void> {

@@ -1,3 +1,11 @@
+import {
+  admitReadonlyInference,
+  type ReadonlyInferenceAccess,
+  type ReadonlyInferenceDimensions,
+  readOnlyInference,
+  type SpeechInferenceDimensions,
+  takeReadonlyExposure,
+} from "@elizaos/cloud-shared/lib/services/readonly-inference";
 /**
  * Resolves generative-route callers through the combined inference identity
  * decision so warm API-key and Steward-session requests perform one remote
@@ -27,6 +35,7 @@ import {
 import type { EndpointType } from "@elizaos/cloud-shared/lib/services/org-rate-limits";
 import type { OrganizationInferenceAdmission } from "@elizaos/cloud-shared/lib/services/organization-inference-admission";
 import { logger } from "@elizaos/cloud-shared/lib/utils/logger";
+import { withInferenceBody } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 import type { AppContext } from "@elizaos/cloud-shared/types/cloud-worker-env";
 import { isInferenceTraceId } from "@elizaos/core/protocol";
 
@@ -37,6 +46,9 @@ export interface GenerativeRouteCaller {
   };
   apiKeyId: string | null;
   authSource: "combined_cache" | "compatibility";
+  speech?: ReadonlyInferenceAccess["speech"];
+  access?: ReadonlyInferenceAccess;
+  ensureInferenceCurrent?: () => void;
   admissionSnapshot?: InferenceAdmissionSnapshot;
   /** Verified identity metadata; deferred callers must consume it at the paid admission boundary. */
   credential?: InferenceCredentialCheck;
@@ -200,9 +212,34 @@ export function resolveInferenceCredentialAdmissionDenial(
   );
 }
 
+type InferenceLifetime = { waitUntil(promise: Promise<unknown>): void };
+const localLifetimes = new WeakMap<AppContext, InferenceLifetime>();
+export function serveGenerativeInference(
+  c: AppContext,
+  handler: (c: AppContext, lifetime: InferenceLifetime) => Promise<Response>,
+): Promise<Response> {
+  const lifetime = getGenerativeExecutionContext(c) ?? {
+    waitUntil(task: Promise<unknown>) {
+      void task.catch((error) =>
+        logger.warn("[Inference] Deferred task failed", {
+          errorType: error instanceof Error ? error.name : "unknown",
+        }),
+      );
+    },
+  };
+  localLifetimes.set(c, lifetime);
+  return withInferenceBody(lifetime, c.req.raw.signal, () =>
+    handler(c, lifetime),
+  );
+}
+
 export function getGenerativeExecutionContext(
   c: AppContext,
 ): { waitUntil(promise: Promise<unknown>): void } | undefined {
+  return localLifetimes.get(c) ?? nativeWorkerLifetime(c);
+}
+
+function nativeWorkerLifetime(c: AppContext): InferenceLifetime | undefined {
   try {
     const candidate = c.executionCtx;
     return typeof candidate?.waitUntil === "function" ? candidate : undefined;
@@ -337,11 +374,30 @@ export function asGenerativeCacheApiError(
   return null;
 }
 
+const speechAdmissions = new WeakMap<AppContext, ReadonlyInferenceAccess>();
+
+/** A customer-free provider operation uses the platform's bounded capacity for this account. */
+export function startSponsoredSpeech(
+  c: AppContext,
+  provider: string,
+  operation: "speech-to-text" | "text-to-speech",
+) {
+  const access = speechAdmissions.get(c);
+  if (!access) return;
+  const permit = takeReadonlyExposure(access, {
+    provider,
+    operation,
+    uniqueSettlement: false,
+  });
+  permit.beforeStart();
+}
+
 export async function admitFlatGenerativeOperation(params: {
   c: AppContext;
   context: BillingContext;
   apiKeyId: string | null;
   cost: FlatBillingCost;
+  providerExposure?: import("@elizaos/cloud-shared/lib/services/inference-exposure").ProviderExposure;
   idempotencyKey?: string;
   admissionSnapshot?: InferenceAdmissionSnapshot;
   credential?: InferenceCredentialCheck;
@@ -351,7 +407,7 @@ export async function admitFlatGenerativeOperation(params: {
   /** Use only when the caller must invoke the returned dispatch marker. */
   atomicProviderBoundary?: boolean;
 }): Promise<OrganizationInferenceAdmission> {
-  const executionCtx = getGenerativeExecutionContext(params.c);
+  const executionCtx = nativeWorkerLifetime(params.c);
   const { provider, billingSource, requestId } = params.context;
   if (!provider || !billingSource || !requestId) {
     throw new Error(
@@ -364,6 +420,16 @@ export async function admitFlatGenerativeOperation(params: {
     billingSource,
     requestId,
   };
+  const cached = speechAdmissions.get(params.c);
+  if (cached)
+    return admitReadonlyInference(cached, {
+      ...params,
+      context,
+      estimatedInputTokens: 0,
+      estimatedOutputTokens: 0,
+      flatCost: params.cost,
+      executionCtx,
+    });
   if (!executionCtx) {
     const { reserveFlatUsageCredits } = await import(
       "@elizaos/cloud-shared/lib/services/ai-billing"
@@ -508,6 +574,8 @@ export async function requireGenerativeRouteCaller(
   options: {
     /** Effective request after any route-local credential rewrite. */
     request?: Request;
+    speech?: SpeechInferenceDimensions;
+    agentChat?: Extract<ReadonlyInferenceDimensions, { service: "chat" }>;
     compatibility?: "hono" | "raw";
     rateLimitEndpoint?: EndpointType;
     /**
@@ -523,6 +591,33 @@ export async function requireGenerativeRouteCaller(
 ): Promise<GenerativeRouteCaller> {
   const request = options.request ?? c.req.raw;
   const executionCtx = getGenerativeExecutionContext(c);
+  const inference = options.speech ?? options.agentChat;
+  if (executionCtx && inference) {
+    const decision = await readOnlyInference(request, inference, executionCtx);
+    if (decision.kind === "denied")
+      throw new ApiError(
+        decision.status,
+        decision.status === 401
+          ? "authentication_required"
+          : decision.status === 403
+            ? "access_denied"
+            : decision.status === 402
+              ? "insufficient_credits"
+              : "service_unavailable",
+        decision.message,
+      );
+    speechAdmissions.set(c, decision);
+    return {
+      user: { id: decision.ctx.userId, organization_id: decision.ctx.orgId },
+      apiKeyId: decision.ctx.apiKeyId,
+      authSource: "combined_cache",
+      admissionSnapshot: decision.ctx.admission,
+      appScopeId: "appScopeId" in decision.ctx ? decision.ctx.appScopeId : null,
+      speech: decision.speech,
+      access: decision,
+      ensureInferenceCurrent: decision.ensureInferenceCurrent,
+    };
+  }
   if (!executionCtx && options.includeVerifiedCredential !== true) {
     if (options.compatibility === "raw") {
       const { user, apiKey } = await requireAuthOrApiKeyWithOrg(request);

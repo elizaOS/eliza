@@ -1,4 +1,12 @@
-import { deferredCredentialAdmissionGuard } from "@elizaos/cloud-shared/lib/services/deferred-credential-admission-guard";
+import {
+  admitReadonlyInference,
+  type ReadonlyInferenceScope,
+  readOnlyInference,
+} from "@elizaos/cloud-shared/lib/services/readonly-inference";
+import {
+  afterInferenceBody,
+  withInferenceBody,
+} from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 /** Implements the OpenAI-compatible chat-completions boundary and its streaming accounting. */
 
 import { failureResponse } from "@elizaos/cloud-shared/lib/api/cloud-worker-errors";
@@ -21,12 +29,7 @@ import { type ChatCompletionTool, convertTools } from "./tools";
  */
 
 import { getErrorStatusCode } from "@elizaos/cloud-shared/lib/api/errors";
-import { requireAuthOrApiKeyWithOrg } from "@elizaos/cloud-shared/lib/auth";
 import { createPreflightResponse } from "@elizaos/cloud-shared/lib/middleware/cors-apps";
-import {
-  enforceOrgRateLimit,
-  OrgRateLimitCacheNotReadyError,
-} from "@elizaos/cloud-shared/lib/middleware/rate-limit";
 import {
   beginSdkStreamTiming,
   bindSdkStreamTiming,
@@ -43,7 +46,6 @@ import {
   withInferenceAuthTelemetry,
 } from "@elizaos/cloud-shared/lib/observability/http-telemetry";
 import {
-  calculateCost,
   estimateTokens,
   getProviderFromModel,
   getSafeModelParams,
@@ -62,6 +64,7 @@ import {
 } from "@elizaos/cloud-shared/lib/providers/anthropic-web-search";
 import {
   canonicalizeCerebrasModelId,
+  fundedProviderRouting,
   getAiProviderConfigurationError,
   getLanguageModel,
   hasLanguageModelProviderConfigured,
@@ -69,47 +72,30 @@ import {
   type PooledLanguageModelCredential,
   resolveAiProviderSource,
   resolvePassthroughUpstreamForModel,
-  resolvePooledDirectProviderForModel,
 } from "@elizaos/cloud-shared/lib/providers/language-model";
 import {
   type BillingContext,
   type BillingResult,
   billUsage,
-  estimateInputTokens,
   InsufficientCreditsError,
   type recordUsageAnalytics,
 } from "@elizaos/cloud-shared/lib/services/ai-billing";
 import { recordSettledInferenceBilling } from "@elizaos/cloud-shared/lib/services/ai-billing-settled";
 import { AiPricingCacheUnavailableError } from "@elizaos/cloud-shared/lib/services/ai-pricing/cache";
 import type { PricingBillingSource } from "@elizaos/cloud-shared/lib/services/ai-pricing-definitions";
-import { appCreditsService } from "@elizaos/cloud-shared/lib/services/app-credits";
-import {
-  admitAppInferenceCacheOnly,
-  assertInferenceAppAffiliateSupported,
-  InferenceAppAffiliateUnsupportedError,
-} from "@elizaos/cloud-shared/lib/services/app-inference-admission";
+import { InferenceAppAffiliateUnsupportedError } from "@elizaos/cloud-shared/lib/services/app-inference-admission";
 import {
   type AppInferenceDelegatedActor,
-  admitAppSubscriptionInference,
-  appInferenceDeveloperScope,
   appInferenceErrorResponse,
 } from "@elizaos/cloud-shared/lib/services/app-subscription-inference-admission";
-import { appsService } from "@elizaos/cloud-shared/lib/services/apps";
 import { BillingHoldActiveError } from "@elizaos/cloud-shared/lib/services/billing-hold";
 import type {
   CreditReconciliationResult,
   CreditReservation,
 } from "@elizaos/cloud-shared/lib/services/credits";
-import { inferenceRateLimitConfig } from "@elizaos/cloud-shared/lib/services/inference-admission-snapshot";
-import type { InferenceAdmissionSnapshot } from "@elizaos/cloud-shared/lib/services/inference-auth-cache";
-import {
-  type InferenceAuthTelemetry,
-  resolveInferenceAuthContext,
-} from "@elizaos/cloud-shared/lib/services/inference-auth-context";
+import type { InferenceAuthTelemetry } from "@elizaos/cloud-shared/lib/services/inference-auth-context";
 import { InferenceBillingUnavailableError } from "@elizaos/cloud-shared/lib/services/inference-billing-fast-path";
 import {
-  assertInferenceCredentialActive,
-  type InferenceCredentialCheck,
   InferenceCredentialRevokedError,
   inferenceCredentialRevocationReason,
 } from "@elizaos/cloud-shared/lib/services/inference-credential-revocation";
@@ -125,20 +111,15 @@ import {
 } from "@elizaos/cloud-shared/lib/services/inference-provider-outcome";
 import {
   nativeApplicationInferenceErrorResponse,
-  prepareNativeApplicationInference,
+  nativeApplicationInferenceScope,
 } from "@elizaos/cloud-shared/lib/services/native-application-inference";
 import {
-  admitOrganizationInference,
   InferenceAdmissionUnavailableError,
   InferenceAffiliateCacheUnavailableError,
   InferencePricingCacheUnavailableError,
 } from "@elizaos/cloud-shared/lib/services/organization-inference-admission";
 import { settlementDigest } from "@elizaos/cloud-shared/lib/services/settlement-digest";
-import {
-  getTeamPoolRegistry,
-  type SelectedPooledCredential,
-} from "@elizaos/cloud-shared/lib/services/team-credential-pool";
-import { createCreditReservationSettler } from "@elizaos/cloud-shared/lib/utils/credit-reservation";
+import { getTeamPoolRegistry } from "@elizaos/cloud-shared/lib/services/team-credential-pool";
 import { logger } from "@elizaos/cloud-shared/lib/utils/logger";
 import { getRouteTimeoutMs } from "@elizaos/cloud-shared/lib/utils/request-timeout";
 import { settleOffResponsePath } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
@@ -427,6 +408,7 @@ interface ChatRequest {
   messages: ChatMessage[];
   temperature?: number;
   max_tokens?: number;
+  max_completion_tokens?: number;
   /** Cerebras prompt-cache routing hint (camelCase accepted for compatibility). */
   prompt_cache_key?: unknown;
   promptCacheKey?: unknown;
@@ -1165,62 +1147,6 @@ function getRecoverableProviderErrorStatus(error: unknown): number | null {
   return null;
 }
 
-function toPooledInferenceCredential(
-  organizationId: string,
-  selected: SelectedPooledCredential,
-): PooledInferenceCredential {
-  return {
-    organizationId,
-    credentialId: selected.credentialId,
-    providerId: selected.providerId,
-    apiKey: selected.apiKey,
-    label: selected.label,
-  };
-}
-
-async function selectPooledInferenceCredential(params: {
-  model: string;
-  organizationId: string;
-  sessionKey: string;
-  requirePooledCredential: boolean;
-  executionCtx?: { waitUntil(promise: Promise<unknown>): void };
-}): Promise<PooledInferenceCredential | null> {
-  const providerId = resolvePooledDirectProviderForModel(params.model);
-  if (!providerId) return null;
-  const selectionParams = {
-    organizationId: params.organizationId,
-    providerId,
-    sessionKey: params.sessionKey,
-    ...(params.executionCtx
-      ? {
-          defer: (task: Promise<void>) => params.executionCtx?.waitUntil(task),
-        }
-      : {}),
-  };
-  if (params.executionCtx) {
-    // Pooled credentials are additive. A cold optional pool hydrates under
-    // waitUntil while this request uses the configured platform credential;
-    // only deployments with no platform fallback wait for the pool inline.
-    const resolution = await getTeamPoolRegistry().selectCredentialCacheOnly(
-      selectionParams,
-      {
-        executionCtx: params.executionCtx,
-        awaitCold: params.requirePooledCredential,
-      },
-    );
-    if (resolution.kind !== "ready" || !resolution.credential) return null;
-    return toPooledInferenceCredential(
-      params.organizationId,
-      resolution.credential,
-    );
-  }
-  const selected =
-    await getTeamPoolRegistry().selectCredential(selectionParams);
-  return selected
-    ? toPooledInferenceCredential(params.organizationId, selected)
-    : null;
-}
-
 async function recordPooledInferenceSuccess(
   pooledCredential: PooledInferenceCredential | null,
   userId: string,
@@ -1278,6 +1204,7 @@ function shouldUsePooledNoopReservation(params: {
 // ============================================================================
 
 interface ChatCompletionsHandlerOptions {
+  readOnlyScope?: ReadonlyInferenceScope;
   /** Registered delegated app customer; this path uses paired funding and no legacy app-credit markup. */
   appFundingActor?: AppInferenceDelegatedActor;
   skipOrgRateLimit?: boolean;
@@ -1299,8 +1226,28 @@ interface ChatCompletionsHandlerOptions {
 export async function handleChatCompletionsPOST(
   req: Request,
   options: ChatCompletionsHandlerOptions = {},
-) {
-  if (req.headers.has("X-Eliza-Application-Slot"))
+): Promise<Response> {
+  const lifetime = options.executionCtx ?? {
+    waitUntil(work: Promise<unknown>) {
+      void work.catch((error) =>
+        logger.warn("[Inference] Detached task failed", {
+          errorType: error instanceof Error ? error.name : "unknown",
+        }),
+      );
+    },
+  };
+  return withInferenceBody(lifetime, req.signal, () =>
+    serveChatCompletion(req, { ...options, executionCtx: lifetime }),
+  );
+}
+
+async function serveChatCompletion(
+  req: Request,
+  options: ChatCompletionsHandlerOptions & {
+    executionCtx: NonNullable<ChatCompletionsHandlerOptions["executionCtx"]>;
+  },
+): Promise<Response> {
+  if (req.headers.has("X-Eliza-Application-Slot") && !options.readOnlyScope)
     return Response.json(
       {
         error: {
@@ -1353,150 +1300,134 @@ export async function handleChatCompletionsPOST(
   let promptCacheKeyForRedaction: string | undefined;
 
   try {
-    const request = (await req.json().catch(() => null)) as ChatRequest | null;
-    const requestIsValid = Boolean(
-      request?.model &&
-        Array.isArray(request.messages) &&
-        request.messages.length,
-    );
-    const invalidRequestResponse = !requestIsValid
-      ? attachPreforwardTelemetry(
-          addCorsHeaders(
-            Response.json(
-              {
-                error: {
-                  message: "Missing required fields: model and messages",
-                  type: "invalid_request_error",
-                  code: "missing_required_parameter",
-                },
+    const parsed = await req
+      .text()
+      .then((text) => ({
+        request: JSON.parse(text) as ChatRequest | null,
+        estimatedTokens: estimateTokens(text),
+      }))
+      .catch(() => null);
+    const request = parsed?.request;
+    if (
+      !parsed ||
+      !request?.model ||
+      !Array.isArray(request.messages) ||
+      !request.messages.length
+    ) {
+      return attachPreforwardTelemetry(
+        addCorsHeaders(
+          Response.json(
+            {
+              error: {
+                message: "Missing required fields: model and messages",
+                type: "invalid_request_error",
+                code: "missing_required_parameter",
               },
-              { status: 400 },
-            ),
+            },
+            { status: 400 },
           ),
+        ),
+      );
+    }
+    const requestedAppId = options.readOnlyScope
+      ? null
+      : (options.requiredAppId ?? req.headers.get("X-App-Id"));
+    const affiliateCode = options.readOnlyScope
+      ? null
+      : req.headers.get("X-Affiliate-Code");
+    const requestedMaxTokens =
+      request.max_completion_tokens ?? request.max_tokens;
+    if (
+      (request.max_completion_tokens != null &&
+        request.max_tokens != null &&
+        request.max_completion_tokens !== request.max_tokens) ||
+      (requestedMaxTokens != null &&
+        (!Number.isSafeInteger(requestedMaxTokens) || requestedMaxTokens <= 0))
+    ) {
+      return addCorsHeaders(
+        Response.json(
+          {
+            error: {
+              message:
+                "Output token limits must agree and be positive safe integers.",
+              type: "invalid_request_error",
+              code: "invalid_max_tokens",
+            },
+          },
+          { status: 400 },
+        ),
+      );
+    }
+    model =
+      typeof request?.model === "string"
+        ? canonicalizeCerebrasModelId(request.model)
+        : "";
+    const provider = getProviderFromModel(model);
+    const normalizedModel = normalizeModelName(model);
+    const platformBillingSource = resolveAiProviderSource(model) ?? "gateway";
+    const access = await readOnlyInference(
+      req,
+      {
+        service: "chat",
+        input: isAnthropicWebSearchEnabled(
+          provider,
+          model,
+          request.webSearchEnabled === true,
         )
-      : undefined;
-
-    // 1. Authenticate. API-key and Steward-session requests resolve auth, org
-    // and account standing from a combined cache decision. A true cold miss is
-    // decided by the primary once; its cache projection remains off-path.
-    let user: { id: string; organization_id: string };
-    let apiKey: { id: string } | null;
-    let admissionSnapshot: InferenceAdmissionSnapshot | undefined;
-    let cachedApiKeyRateLimit: number | undefined;
-    let admissionCredential: InferenceCredentialCheck | undefined;
-    let refreshAuthEntry: (() => void) | undefined;
-    let appScopeId: string | null = null;
-    await using credentialGuard = deferredCredentialAdmissionGuard({
-      organizationId: () => user?.organization_id,
-      credential: () => admissionCredential,
-    });
-    // Cached identity avoids primary reads; durable fences and funding
-    // admission still decide before the provider can run.
-    const resolution = await resolveInferenceAuthContext(req, {
-      traceId,
-      executionCtx: options.executionCtx,
-      deferStrongCredentialCheck: Boolean(options.executionCtx),
-      onTelemetry: (telemetry) => {
-        authTelemetry = telemetry;
+          ? "search"
+          : request.messages.some(
+                (message) =>
+                  Array.isArray(message.content) &&
+                  message.content.some((part) => part.type !== "text"),
+              )
+            ? "media"
+            : request.tools?.length ||
+                request.response_format?.type === "json_schema"
+              ? "tools"
+              : "text",
+        appId: requestedAppId,
+        affiliateCode,
+        requestedModel: model,
+        priceModel: normalizedModel,
+        provider,
+        billingSource: platformBillingSource,
       },
-    });
-    if (resolution.kind === "suspended") {
-      const denial = resolveInferenceAuthStandingDenial(resolution, {
-        route: "chat_completions",
-        traceId,
-      });
-      return attachPreforwardTelemetry(
-        addCorsHeaders(
-          Response.json(
-            {
-              error: {
-                message: denial.message,
-                type: denial.type,
-                code: denial.code,
-                details: { reason: denial.reason },
-              },
+      options.executionCtx,
+      options.readOnlyScope,
+    );
+    if (access.kind === "denied")
+      return addCorsHeaders(
+        Response.json(
+          {
+            error: {
+              message: access.message,
+              type:
+                access.status === 401
+                  ? "authentication_error"
+                  : access.status === 402
+                    ? "insufficient_quota"
+                    : access.status === 403
+                      ? "permission_error"
+                      : "service_unavailable",
+              code: access.code,
             },
-            { status: denial.status },
-          ),
+          },
+          {
+            status: access.status,
+            ...(access.status === 503
+              ? { headers: { "Retry-After": "1" } }
+              : {}),
+          },
         ),
       );
-    }
-    if (resolution.kind === "rejected") {
-      const denial = resolveInferenceAuthStandingDenial(resolution, {
-        route: "chat_completions",
-        traceId,
-      });
-      return attachPreforwardTelemetry(
-        addCorsHeaders(
-          Response.json(
-            {
-              error: {
-                message: denial.message,
-                type: denial.type,
-                code: denial.code,
-                details: { reason: denial.reason },
-              },
-            },
-            {
-              status: denial.status,
-              headers: denial.retryAfterSeconds
-                ? { "Retry-After": String(denial.retryAfterSeconds) }
-                : undefined,
-            },
-          ),
-        ),
-      );
-    }
-    if (resolution.kind === "authorized") {
-      user = {
-        id: resolution.ctx.userId,
-        organization_id: resolution.ctx.orgId,
-      };
-      apiKey = resolution.ctx.apiKeyId ? { id: resolution.ctx.apiKeyId } : null;
-      admissionSnapshot = resolution.ctx.admission;
-      refreshAuthEntry = resolution.refreshEntry;
-      cachedApiKeyRateLimit =
-        "apiKeyRateLimit" in resolution.ctx
-          ? resolution.ctx.apiKeyRateLimit
-          : undefined;
-      const resolvedCredential = resolution.credential;
-      admissionCredential =
-        resolvedCredential?.kind === "api_key"
-          ? {
-              ...resolvedCredential,
-              rateLimit:
-                "apiKeyRateLimit" in resolution.ctx
-                  ? resolution.ctx.apiKeyRateLimit
-                  : undefined,
-              expiresAt:
-                "apiKeyExpiresAt" in resolution.ctx
-                  ? resolution.ctx.apiKeyExpiresAt
-                  : undefined,
-            }
-          : resolvedCredential;
-      appScopeId =
-        "appScopeId" in resolution.ctx ? resolution.ctx.appScopeId : null;
-    } else {
-      if (options.executionCtx) {
-        return attachPreforwardTelemetry(
-          addCorsHeaders(
-            Response.json(
-              {
-                error: {
-                  message: "Authentication required.",
-                  type: "authentication_error",
-                  code: "authentication_required",
-                },
-              },
-              { status: 401 },
-            ),
-          ),
-        );
-      }
-      const authed = await requireAuthOrApiKeyWithOrg(req);
-      user = authed.user;
-      apiKey = authed.apiKey ? { id: authed.apiKey.id } : null;
-    }
+    const user = { id: access.ctx.userId, organization_id: access.ctx.orgId };
+    const apiKey = access.ctx.apiKeyId ? { id: access.ctx.apiKeyId } : null;
+    const appId =
+      access.payer.kind === "application"
+        ? access.payer.actor.appId
+        : (access.app?.id ?? null);
+    const pooledCredential = access.pooledCredential ?? null;
+    const useMonetizedAppBilling = Boolean(access.app);
     // Pre-forward latency instrumentation (#9899): measured TTFT through this
     // route is ~6.5s while cerebras-direct is ~0.24s — 100% of the overhead is
     // pre-forward work, not the model. These marks split it (auth vs the
@@ -1515,83 +1446,6 @@ export async function handleChatCompletionsPOST(
       });
     };
 
-    // 1b. Per-org tier rate limit. The cached policy avoids primary reads;
-    // the shared Durable Object enforces the tier RPM and per-key cap.
-    let orgRateLimited: Response | null = null;
-    if (user.organization_id && !options.skipOrgRateLimit) {
-      try {
-        orgRateLimited = await enforceOrgRateLimit(
-          user.organization_id,
-          "completions",
-          {
-            cacheOnly: Boolean(options.executionCtx),
-            executionCtx: options.executionCtx,
-            config: inferenceRateLimitConfig(admissionSnapshot, "completions"),
-            admissionSnapshot,
-            apiKeyId: apiKey?.id,
-            apiKeyRateLimit: cachedApiKeyRateLimit,
-            userId: user.id,
-          },
-        );
-      } catch (error) {
-        if (!(error instanceof OrgRateLimitCacheNotReadyError)) throw error;
-        orgRateLimited = Response.json(
-          {
-            error: {
-              message: "Rate limiter is unavailable. Retry shortly.",
-              type: "service_unavailable",
-              code: "rate_limit_unavailable",
-            },
-          },
-          { status: 503, headers: { "Retry-After": "1" } },
-        );
-      }
-    }
-    if (orgRateLimited) {
-      captureEarlyPreforwardTiming();
-      return attachPreforwardTelemetry(addCorsHeaders(orgRateLimited));
-    }
-    if (
-      !request?.model ||
-      !Array.isArray(request.messages) ||
-      !request.messages.length
-    ) {
-      captureEarlyPreforwardTiming();
-      return attachPreforwardTelemetry(invalidRequestResponse!);
-    }
-
-    // 2. Prepare app monetization lookup
-    const requestedAppId = options.appFundingActor
-      ? null
-      : (options.requiredAppId ?? req.headers.get("X-App-Id"));
-    if (requestedAppId && appScopeId && appScopeId !== requestedAppId) {
-      return addCorsHeaders(
-        Response.json(
-          {
-            error: {
-              message: "Access denied to this app",
-              type: "invalid_request_error",
-              code: "access_denied",
-            },
-          },
-          { status: 403 },
-        ),
-      );
-    }
-    let appId: string | null = null;
-    let useAppCredits = false;
-    let monetizedApp: Awaited<ReturnType<typeof appsService.getById>> | null =
-      null;
-
-    // 3. Parse request — guard a malformed/empty body to a 400 instead of a 500.
-    // An unguarded parse throws a SyntaxError that the outer catch maps to 500
-    // (and echoes the raw parse text); the sibling agents routes already guard
-    // this. Also require `messages` to be an ARRAY so a non-array value can't
-    // slip past the length check and TypeError later in `messages.filter(...)`.
-    // Collapse decorated Cerebras ids (e.g. "openai/gpt-oss-120b:nitro" emitted
-    // by dedicated agents) to the bare Cerebras id so pricing, routing, and
-    // billing all agree and route to cerebras-direct instead of OpenRouter.
-    model = canonicalizeCerebrasModelId(request.model);
     const reasoningEffortValidation = validateCerebrasReasoningEffort(
       model,
       request.reasoning_effort,
@@ -1614,7 +1468,6 @@ export async function handleChatCompletionsPOST(
     // Normalize nullable omission once so every downstream path (passthrough,
     // SDK streaming, and SDK generation) observes the same validated value.
     request.reasoning_effort = reasoningEffort;
-    const provider = getProviderFromModel(model);
     const promptCacheKeyResult = resolvePromptCacheKey(request);
     if ("error" in promptCacheKeyResult) {
       return addCorsHeaders(
@@ -1631,62 +1484,31 @@ export async function handleChatCompletionsPOST(
       );
     }
     promptCacheKeyForRedaction = promptCacheKeyResult.key;
-    const normalizedModel = normalizeModelName(model);
     const cotBudget = resolveAnthropicThinkingBudgetTokens(model, process.env);
     const cotOptions =
       cotBudget != null
         ? mergeAnthropicCotProviderOptions(model, process.env, cotBudget)
         : {};
-    const monetizedAppPromise = requestedAppId
-      ? (options.requiredAppId
-          ? appsService.getById(requestedAppId, {
-              executionCtx: options.executionCtx,
-            })
-          : appsService.getAuthorizedMonetizedAppForUser(requestedAppId, user, {
-              executionCtx: options.executionCtx,
-            })
-        ).then((app) => app ?? null)
-      : Promise.resolve(null);
-    const platformCredentialConfigured =
-      hasLanguageModelProviderConfigured(model);
-    const pooledCredentialPromise = selectPooledInferenceCredential({
-      model,
-      organizationId: user.organization_id,
-      sessionKey: apiKey?.id ?? user.id,
-      requirePooledCredential: !platformCredentialConfigured,
-      executionCtx: options.executionCtx,
-    });
-    const dependencyResolutionsPromise = Promise.all([
-      monetizedAppPromise,
-      pooledCredentialPromise,
-    ]);
-
-    const [resolvedApp, pooledCredential] = await dependencyResolutionsPromise;
-    monetizedApp = resolvedApp;
     if (
       options.requiredAppId &&
-      (!monetizedApp ||
-        (!monetizedApp.monetization_enabled &&
-          monetizedApp.organization_id !== user.organization_id))
+      (!access.app ||
+        access.app.id !== options.requiredAppId ||
+        access.app.monetization_enabled !== true)
     ) {
       return addCorsHeaders(
         Response.json(
           {
             error: {
-              message: monetizedApp
-                ? "Access denied to this app"
-                : "App not found",
+              message: "App not found",
               type: "invalid_request_error",
-              code: monetizedApp ? "access_denied" : "app_not_found",
+              code: "app_not_found",
             },
           },
-          { status: monetizedApp ? 403 : 404 },
+          { status: 404 },
         ),
       );
     }
-    appId = monetizedApp?.id ?? null;
-    useAppCredits = Boolean(monetizedApp);
-    if (!pooledCredential && !platformCredentialConfigured) {
+    if (!pooledCredential && !hasLanguageModelProviderConfigured(model)) {
       return addCorsHeaders(
         Response.json(
           {
@@ -1700,11 +1522,8 @@ export async function handleChatCompletionsPOST(
         ),
       );
     }
-
-    const billingSource = pooledCredential
-      ? "gateway"
-      : (resolveAiProviderSource(model) ?? "gateway");
-    const effectiveMaxTokens = request.max_tokens;
+    const billingSource = pooledCredential ? "gateway" : platformBillingSource;
+    const effectiveMaxTokens = requestedMaxTokens ?? 500 + (cotBudget ?? 0);
     const webSearchEnabled = request.webSearchEnabled === true;
     const webSearchActive = isAnthropicWebSearchEnabled(
       provider,
@@ -1723,190 +1542,42 @@ export async function handleChatCompletionsPOST(
 
     // 6. Estimate tokens and reserve credits
     const estimatedInputTokens =
-      estimateInputTokens(
-        request.messages.map((m) => ({ content: getMessageContent(m) })),
-      ) + (webSearchActive ? ANTHROPIC_WEB_SEARCH_INPUT_TOKEN_BUFFER : 0);
-    const estimatedOutputTokens =
-      effectiveMaxTokens ?? request.max_tokens ?? 500;
-    const affiliateCode = options.appFundingActor
-      ? null
-      : req.headers.get("X-Affiliate-Code");
-
+      parsed.estimatedTokens +
+      (webSearchActive ? ANTHROPIC_WEB_SEARCH_INPUT_TOKEN_BUFFER : 0);
     const tBeforeReserve = performance.now();
-    const useMonetizedAppBilling = Boolean(
-      useAppCredits && appId && monetizedApp,
-    );
     try {
-      // Provider-run web searches are billed per use on top of tokens. Hold the
-      // worst case (maxUses searches); settlement charges the reported count.
-      const webSearchHoldCost = webSearchActive
-        ? calculateAnthropicWebSearchMaxCost(request.webSearchMaxUses)
-        : 0;
-      if (options.appFundingActor) {
-        const { totalCost } = await calculateCost(
-          normalizedModel,
+      const admission = admitReadonlyInference(access, {
+        context: {
+          organizationId: user.organization_id,
+          userId: user.id,
+          model: normalizedModel,
           provider,
-          estimatedInputTokens,
-          estimatedOutputTokens,
           billingSource,
-        );
-        const admission = await admitAppSubscriptionInference({
-          actor: options.appFundingActor,
-          developerOrganizationId: user.organization_id,
-          developerAppScopeId: await appInferenceDeveloperScope(
-            apiKey?.id ?? null,
-          ),
-          logicalOperationId: req.headers.get("idempotency-key") ?? "",
-          requestDigest: settlementDigest({
+          requestId,
+          description: `Chat completion: ${model}`,
+        },
+        apiKeyId: apiKey?.id,
+        affiliateCode,
+        estimatedInputTokens,
+        estimatedOutputTokens: effectiveMaxTokens,
+        executionCtx: options.executionCtx,
+        additionalQuoteUsd: webSearchActive
+          ? calculateAnthropicWebSearchMaxCost(request.webSearchMaxUses)
+          : 0,
+        logicalOperationId: idempotencyKey,
+        requestDigest: () =>
+          settlementDigest({
             request,
             model: normalizedModel,
             provider,
             billingSource,
-            estimatedOutputTokens,
+            estimatedOutputTokens: effectiveMaxTokens,
           }),
-          estimatedCostUsd: totalCost + webSearchHoldCost,
-          revalidateDeveloperCredential: async () => {
-            if (!apiKey)
-              throw new Error("App infrastructure credential is unavailable");
-            await assertInferenceCredentialActive(
-              user.organization_id,
-              admissionCredential ?? {
-                kind: "api_key",
-                credentialId: apiKey.id,
-                userId: user.id,
-              },
-            );
-          },
-        });
-        appId = options.appFundingActor.appId;
-        settleReservation = admission.settle;
-        settleUnknown = admission.settleUnknown;
-        markProviderDispatched = admission.markProviderDispatched;
-      } else if (
-        shouldUsePooledNoopReservation({
-          pooledCredential,
-          useMonetizedAppBilling,
-        })
-      ) {
-        // This lane uses the team's provider credential and creates no
-        // organization charge, but still rechecks durable caller standing.
-        const pooledCredentialProof = credentialGuard.credentialForAdmission();
-        if (pooledCredentialProof) {
-          await assertInferenceCredentialActive(
-            user.organization_id,
-            pooledCredentialProof,
-          );
-        }
-        settleReservation = async () => null;
-        settleUnknown = async () => null;
-      } else if (useAppCredits && appId && monetizedApp) {
-        assertInferenceAppAffiliateSupported(appId, affiliateCode);
-        const { totalCost: tokenCost } = await calculateCost(
-          normalizedModel,
-          provider,
-          estimatedInputTokens,
-          estimatedOutputTokens,
-          billingSource,
-          options.executionCtx
-            ? { cacheOnly: true, executionCtx: options.executionCtx }
-            : undefined,
-        );
-        const totalCost = tokenCost + webSearchHoldCost;
-        const metadata = {
-          model,
-          provider,
-          billingSource,
-          requestId,
-          route: "chat_completions",
-          streaming: request.stream === true,
-          estimatedInputTokens,
-          estimatedOutputTokens,
-        };
-        if (options.executionCtx) {
-          const admission = await admitAppInferenceCacheOnly({
-            appId,
-            app: monetizedApp,
-            userId: user.id,
-            organizationId: user.organization_id,
-            estimatedBaseCostUsd: totalCost,
-            description: `Chat completion: ${model}`,
-            idempotencyKey,
-            metadata,
-            requestId,
-            model,
-            provider,
-            billingSource,
-            affiliateCode,
-            executionCtx: options.executionCtx,
-            admissionSnapshot,
-            credential: credentialGuard.credentialForAdmission(),
-            atomicProviderBoundary: true,
-          });
-          settleReservation = admission.settle;
-          settleUnknown = admission.settleUnknown;
-          markProviderDispatched = admission.markProviderDispatched;
-        } else {
-          const reservation = await appCreditsService.reserveInferenceCredits({
-            appId,
-            userId: user.id,
-            estimatedBaseCost: totalCost,
-            description: `Chat completion: ${model}`,
-            idempotencyKey,
-            metadata,
-            app: monetizedApp,
-          });
-          settleReservation = createCreditReservationSettler(reservation);
-          settleUnknown = () =>
-            settleReservation?.(totalCost) ?? Promise.resolve(null);
-        }
-      } else {
-        // Organization admission prices a token-metered hold only from token
-        // counts (flatCost would drop the token buffer and change the admission
-        // path). Add the input tokens whose price covers the search hold.
-        let admissionInputTokens = estimatedInputTokens;
-        if (webSearchHoldCost > 0) {
-          const { inputCost } = await calculateCost(
-            normalizedModel,
-            provider,
-            estimatedInputTokens,
-            0,
-            billingSource,
-            options.executionCtx
-              ? { cacheOnly: true, executionCtx: options.executionCtx }
-              : undefined,
-          );
-          if (inputCost > 0) {
-            admissionInputTokens += Math.ceil(
-              (webSearchHoldCost * estimatedInputTokens) / inputCost,
-            );
-          }
-        }
-        const admission = await admitOrganizationInference({
-          context: {
-            organizationId: user.organization_id,
-            userId: user.id,
-            apiKeyId: apiKey?.id ?? null,
-            model,
-            provider,
-            billingSource,
-            affiliateCode,
-            requestId,
-          },
-          estimatedInputTokens: admissionInputTokens,
-          estimatedOutputTokens,
-          apiKeyId: apiKey?.id ?? null,
-          affiliateCode,
-          executionCtx: options.executionCtx,
-          admissionSnapshot,
-          credential: credentialGuard.credentialForAdmission(),
-          atomicProviderBoundary: true,
-          refreshAuthEntry,
-        });
-        settleReservation = admission.settle;
-        settleUnknown = admission.settleUnknown;
-        markProviderDispatched = admission.markProviderDispatched;
-        billingReservation = admission.reservation;
-      }
+      });
+      settleReservation = admission.settle;
+      settleUnknown = admission.settleUnknown;
+      markProviderDispatched = admission.markProviderDispatched;
+      billingReservation = admission.reservation;
     } catch (error) {
       // error-policy:J1 Typed app funding failures stay explicit at the inference HTTP boundary.
       const appFundingFailure = appInferenceErrorResponse(error);
@@ -2669,7 +2340,7 @@ async function tryPassthroughStreamingRequest(params: {
   settleUnknown: () => Promise<CreditReconciliationResult | null>;
   markProviderDispatched?: () => Promise<void>;
   billingReservation?: CreditReservation;
-  effectiveMaxTokens: number | undefined;
+  effectiveMaxTokens: number;
   billingSource: PricingBillingSource;
   executionCtx?: { waitUntil(promise: Promise<unknown>): void };
   gatewayHandoffTelemetry?: GatewayHandoffTelemetry;
@@ -2721,9 +2392,7 @@ async function tryPassthroughStreamingRequest(params: {
   if (request.reasoning_effort !== undefined) {
     upstreamBody.reasoning_effort = request.reasoning_effort;
   }
-  if (params.effectiveMaxTokens != null) {
-    upstreamBody.max_tokens = params.effectiveMaxTokens;
-  }
+  upstreamBody.max_tokens = params.effectiveMaxTokens;
   const promptCacheKey = resolvePromptCacheKey(request);
   if (!("error" in promptCacheKey) && promptCacheKey.key) {
     upstreamBody.prompt_cache_key = promptCacheKey.key;
@@ -2861,7 +2530,6 @@ async function tryPassthroughStreamingRequest(params: {
     // #16079: milestones measured from the provider fetch dispatch.
     startedAt: upstreamFetchStartedAt,
   });
-  const billingPrompt = buildChatPromptForBilling(request);
   // Settlement is triggered by the stream's terminal event (EOF, read error,
   // or client cancel) — first terminal wins; the meter's own terminal guard
   // makes the tail snapshot stable across a cancel racing an EOF.
@@ -2906,7 +2574,14 @@ async function tryPassthroughStreamingRequest(params: {
         });
         const billing = await billUsage(
           billingContext,
-          tail.usage,
+          {
+            ...tail.usage,
+            raw: {
+              prompt_tokens: tail.usage.inputTokens,
+              completion_tokens: tail.usage.outputTokens,
+              total_tokens: tail.usage.totalTokens,
+            },
+          },
           params.billingReservation,
         );
         const reconciliation = await settleReservation(billing.totalCost);
@@ -2919,7 +2594,7 @@ async function tryPassthroughStreamingRequest(params: {
             type: "chat",
             content: tail.deliveredText,
             systemPrompt: params.systemPrompt,
-            prompt: billingPrompt,
+            prompt: buildChatPromptForBilling(request),
             latencyMs: Date.now() - params.startTime,
           },
         });
@@ -2967,7 +2642,7 @@ async function tryPassthroughStreamingRequest(params: {
       requestId: params.requestId,
       idempotencyKey: params.idempotencyKey,
       systemPrompt: params.systemPrompt,
-      prompt: billingPrompt,
+      prompt: buildChatPromptForBilling(request),
       startTime: params.startTime,
       billingSource: params.billingSource,
       estimatedInputTokens: params.estimatedInputTokens,
@@ -3086,7 +2761,7 @@ async function handleStreamingRequest(
   settleUnknown: () => Promise<CreditReconciliationResult | null>,
   billingReservation: CreditReservation | undefined,
   cotOptions: ReturnType<typeof mergeAnthropicCotProviderOptions>,
-  effectiveMaxTokens: number | undefined,
+  effectiveMaxTokens: number,
   webSearchOptions: ReturnType<typeof buildProviderNativeWebSearchTools>,
   billingSource: PricingBillingSource,
   pooledCredential: PooledInferenceCredential | null,
@@ -3151,7 +2826,6 @@ async function handleStreamingRequest(
   const tools = convertTools(request.tools);
   const toolChoice = mapToolChoice(request.tool_choice);
   const experimentalOutput = mapResponseFormat(request.response_format);
-  const billingPrompt = buildChatPromptForBilling(request);
   const billingAffiliateCode =
     pooledCredential && !useMonetizedAppBilling ? null : affiliateCode;
   let deliveredText = "";
@@ -3169,7 +2843,12 @@ async function handleStreamingRequest(
     factory: () => Promise<CreditReconciliationResult | null>,
   ): Promise<CreditReconciliationResult | null> => {
     if (!streamingSettlementPromise) {
-      streamingSettlementPromise = factory();
+      if (executionCtx) {
+        afterInferenceBody(executionCtx, factory);
+        streamingSettlementPromise = Promise.resolve(null);
+      } else {
+        streamingSettlementPromise = factory();
+      }
     }
     return streamingSettlementPromise;
   };
@@ -3194,7 +2873,7 @@ async function handleStreamingRequest(
           requestId,
           idempotencyKey,
           systemPrompt,
-          prompt: billingPrompt,
+          prompt: buildChatPromptForBilling(request),
           startTime,
           billingSource,
           estimatedInputTokens,
@@ -3222,7 +2901,12 @@ async function handleStreamingRequest(
     request.reasoning_effort ?? undefined,
   );
 
-  const languageModel = getLanguageModel(model, pooledCredential ?? undefined);
+  const languageModel = getLanguageModel(
+    model,
+    pooledCredential ?? undefined,
+    undefined,
+    fundedProviderRouting(billingReservation?.routerTerms),
+  );
   await markProviderDispatched?.();
   const sdkTiming = provider.startsWith("cerebras")
     ? beginSdkStreamTiming(traceId ?? requestId, model)
@@ -3254,7 +2938,8 @@ async function handleStreamingRequest(
     ...(tools ? { tools } : {}),
     ...(toolChoice ? { toolChoice } : {}),
     ...(experimentalOutput ? { output: experimentalOutput } : {}),
-    ...(effectiveMaxTokens != null && { maxOutputTokens: effectiveMaxTokens }),
+    maxOutputTokens: effectiveMaxTokens,
+    maxRetries: 0,
     ...combineProviderOptions(modelProviderOptions, reasoningProviderOptions),
     // Parity with the non-streaming path (#8759): the settlement chain below
     // (billUsage → settleReservation → analytics → audit) is 5+ serial DB
@@ -3325,7 +3010,7 @@ async function handleStreamingRequest(
               type: "chat",
               content: text,
               systemPrompt,
-              prompt: billingPrompt,
+              prompt: buildChatPromptForBilling(request),
               latencyMs: Date.now() - startTime,
             },
           });
@@ -3791,7 +3476,7 @@ async function handleNonStreamingRequest(
   settleUnknown: () => Promise<CreditReconciliationResult | null>,
   billingReservation: CreditReservation | undefined,
   cotOptions: ReturnType<typeof mergeAnthropicCotProviderOptions>,
-  effectiveMaxTokens: number | undefined,
+  effectiveMaxTokens: number,
   webSearchOptions: ReturnType<typeof buildProviderNativeWebSearchTools>,
   billingSource: PricingBillingSource,
   pooledCredential: PooledInferenceCredential | null,
@@ -3837,6 +3522,8 @@ async function handleNonStreamingRequest(
     const languageModel = getLanguageModel(
       model,
       pooledCredential ?? undefined,
+      undefined,
+      fundedProviderRouting(billingReservation?.routerTerms),
     );
     const invokeGenerateText = bindGatewayHandoffTelemetry(
       gatewayHandoffTelemetry,
@@ -3856,9 +3543,8 @@ async function handleNonStreamingRequest(
       ...(tools ? { tools } : {}),
       ...(toolChoice ? { toolChoice } : {}),
       ...(experimentalOutput ? { output: experimentalOutput } : {}),
-      ...(effectiveMaxTokens != null && {
-        maxOutputTokens: effectiveMaxTokens,
-      }),
+      maxOutputTokens: effectiveMaxTokens,
+      maxRetries: 0,
       ...combineProviderOptions(modelProviderOptions, reasoningProviderOptions),
     } as Parameters<typeof generateText>[0]);
     const refusal = readProviderRefusal(result.response.body);
@@ -3872,7 +3558,6 @@ async function handleNonStreamingRequest(
     // Bill using actual usage from SDK response. Deferred via waitUntil so the
     // ~0.7-1.1s of reconciliation/audit DB writes never block the response.
     // Same code, same amounts, same reservation — only the timing moves.
-    const billingPrompt = buildChatPromptForBilling(request);
     await settleOffResponsePath(executionCtx, async () => {
       try {
         const billingContext = buildChatBillingContext({
@@ -3912,7 +3597,7 @@ async function handleNonStreamingRequest(
                     .filter((part) => part.length > 0)
                     .join("\n"),
             systemPrompt,
-            prompt: billingPrompt,
+            prompt: buildChatPromptForBilling(request),
             latencyMs: responseLatencyMs,
           },
         });
@@ -4049,9 +3734,8 @@ honoRouter.options("/", async (c) => {
 });
 honoRouter.post("/", async (c) => {
   try {
-    const native = await prepareNativeApplicationInference(c);
-    return await handleChatCompletionsPOST(native.request, {
-      appFundingActor: native.actor,
+    return await handleChatCompletionsPOST(c.req.raw, {
+      readOnlyScope: nativeApplicationInferenceScope(c),
       executionCtx: c.executionCtx,
       traceId: c.get("traceId"),
     });

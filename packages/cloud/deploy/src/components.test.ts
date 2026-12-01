@@ -428,12 +428,17 @@ describe("components in the deployment file", () => {
     ).toContain("is also a Worker of staging");
   });
 
-  test("an admission Worker requires the API to hand it the gate", () => {
+  test("an API can bind an existing admission Worker without declaring a transfer", () => {
     const expected =
       "components.admission.workerName: durableObjectTransfers.InferenceAdmissionGate must name this Worker";
-    expect(
-      problemsOf(productWith((_c, env) => delete env.durableObjectTransfers)),
-    ).toContain(expected);
+    const fresh = productWith((_c, env) => delete env.durableObjectTransfers);
+    expect(problemsOf(fresh)).toBe("");
+    const api = render(fresh, "api").config;
+    expect(scriptNames(api).InferenceAdmissionGate).toBe(
+      validateDeployment(fresh).environments.production?.components?.admission
+        ?.workerName,
+    );
+    expect(api.exports).not.toHaveProperty("InferenceAdmissionGate");
     expect(
       problemsOf(
         productWith((_c, env) =>

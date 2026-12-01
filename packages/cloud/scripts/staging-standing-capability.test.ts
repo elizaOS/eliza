@@ -28,7 +28,7 @@ function boundary({
     requests,
     fetchImpl: async (url, init) => {
       requests.push({ url, init });
-      assert.equal(new URL(url).origin, "https://api-staging.eliza.app");
+      assert.equal(new URL(url).origin, "https://api-v3-staging.eliza.app");
       assert.equal(init.redirect, "error");
       assert.ok(init.signal instanceof AbortSignal);
       if (new URL(url).pathname === "/api/health") {

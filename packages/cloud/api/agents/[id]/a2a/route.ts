@@ -1,3 +1,10 @@
+import {
+  admitReadonlyInference,
+  type PublicInferenceAgent,
+  type ReadonlyInferenceAccess,
+  readonlyTokenCost,
+} from "@elizaos/cloud-shared/lib/services/readonly-inference";
+import { settleOffResponsePath } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 /**
  * /api/agents/:id/a2a — Per-agent A2A endpoint.
  *
@@ -30,8 +37,8 @@ import {
   rateLimit,
 } from "@elizaos/cloud-shared/lib/middleware/rate-limit-hono-cloudflare";
 import {
-  calculateCost,
-  estimateRequestCost,
+  bufferedRequestEstimate,
+  estimateTokens,
   getProviderFromModel,
 } from "@elizaos/cloud-shared/lib/pricing";
 import {
@@ -41,6 +48,7 @@ import {
   resolveAnthropicThinkingBudgetTokens,
 } from "@elizaos/cloud-shared/lib/providers/anthropic-thinking";
 import {
+  fundedProviderRouting,
   getLanguageModel,
   resolveAiProviderSource,
 } from "@elizaos/cloud-shared/lib/providers/language-model";
@@ -50,10 +58,7 @@ import {
 } from "@elizaos/cloud-shared/lib/services/characters";
 import { InsufficientCreditsError } from "@elizaos/cloud-shared/lib/services/credits";
 import { deferredCredentialAdmissionGuard } from "@elizaos/cloud-shared/lib/services/deferred-credential-admission-guard";
-import type { InferenceAdmissionSnapshot } from "@elizaos/cloud-shared/lib/services/inference-auth-cache";
-import type { InferenceCredentialCheck } from "@elizaos/cloud-shared/lib/services/inference-credential-revocation";
 import { isKnownUnacceptedProviderError } from "@elizaos/cloud-shared/lib/services/inference-provider-outcome";
-import { admitOrganizationInference } from "@elizaos/cloud-shared/lib/services/organization-inference-admission";
 import { logger } from "@elizaos/cloud-shared/lib/utils/logger";
 import type {
   AppContext,
@@ -65,9 +70,9 @@ import { Hono } from "hono";
 import { z } from "zod";
 import {
   asGenerativeCacheApiError,
-  getGenerativeExecutionContext,
   requireGenerativeRouteCaller,
   resolveInferenceCredentialAdmissionDenial,
+  serveGenerativeInference,
 } from "../../../src/lib/generative-route-auth";
 
 const A2A_BILLING_OUTPUT_ESTIMATE_TOKENS = 500;
@@ -76,6 +81,7 @@ const ProviderUsageSchema = z.object({
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
   totalTokens: z.number().int().nonnegative(),
+  raw: z.unknown().optional(),
 });
 
 const A2AChatParamsSchema = z.object({
@@ -220,134 +226,155 @@ app.get("/", rateLimit(RateLimitPresets.STANDARD), async (c) => {
   });
 });
 
-app.post("/", async (c) => {
-  const id = c.req.param("id");
-  const executionCtx = getGenerativeExecutionContext(c);
-  try {
-    const caller = await requireGenerativeRouteCaller(c, {
-      compatibility: "hono",
-      rateLimitEndpoint: "standard",
-      deferStrongCredentialCheck: true,
-    });
-    await using credentialGuard = deferredCredentialAdmissionGuard({
-      organizationId: () => caller.user.organization_id,
-      credential: () => caller.credential,
-    });
-    if (!id) return c.json({ error: "Missing id" }, 400);
-
-    const character = (await charactersService.getById(id)) ?? null;
-    if (!character) {
-      return c.json(
-        {
-          jsonrpc: "2.0",
-          error: { code: -32001, message: "Agent not found" },
-          id: null,
-        },
-        404,
-      );
-    }
-    if (!character.is_public || !character.a2a_enabled) {
-      return c.json(
-        {
-          jsonrpc: "2.0",
-          error: { code: -32001, message: "Agent not accessible" },
-          id: null,
-        },
-        403,
-      );
-    }
-
-    let body: unknown;
+app.post("/", (c) =>
+  serveGenerativeInference(c, async (c, executionCtx) => {
+    const id = c.req.param("id");
     try {
-      body = await c.req.json();
-    } catch {
-      // error-policy:J1 the JSON-RPC transport boundary distinguishes invalid
-      // JSON syntax from a syntactically valid but malformed request envelope.
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        // error-policy:J1 the JSON-RPC transport boundary distinguishes invalid
+        // JSON syntax from a syntactically valid but malformed request envelope.
+        return c.json(
+          {
+            jsonrpc: "2.0",
+            error: { code: -32700, message: "Parse error" },
+            id: null,
+          },
+          400,
+        );
+      }
+      const validation = A2AJsonRpcRequestSchema.safeParse(body);
+      if (!validation.success) {
+        return c.json(
+          {
+            jsonrpc: "2.0",
+            error: { code: -32600, message: "Invalid Request" },
+            id: jsonRpcIdFromUnknown(body),
+          },
+          400,
+        );
+      }
+
+      const { method, params, id: rpcId } = validation.data;
+      const isChat = method === "chat";
+      const chatArgs = isChat
+        ? A2AChatParamsSchema.safeParse(params)
+        : undefined;
+      const requestedModel = chatArgs?.success
+        ? chatArgs.data.model
+        : "gpt-5-mini";
+      const caller = await requireGenerativeRouteCaller(c, {
+        compatibility: "hono",
+        agentChat:
+          isChat && id
+            ? {
+                service: "chat",
+                input: "text",
+                agent: { id, protocol: "a2a" },
+                requestedModel,
+                priceModel: requestedModel,
+                provider: getProviderFromModel(requestedModel),
+                billingSource:
+                  resolveAiProviderSource(requestedModel) ?? "gateway",
+              }
+            : undefined,
+        rateLimitEndpoint: "standard",
+        deferStrongCredentialCheck: true,
+      });
+      await using credentialGuard = deferredCredentialAdmissionGuard({
+        organizationId: () => caller.user.organization_id,
+        credential: () => caller.credential,
+      });
+      if (!id) return c.json({ error: "Missing id" }, 400);
+
+      const projected = caller.access?.agent;
+      const character = projected
+        ? projected.kind === "public"
+          ? projected
+          : null
+        : await charactersService.getById(id);
+      if (!character && projected?.kind !== "private") {
+        return c.json(
+          {
+            jsonrpc: "2.0",
+            error: { code: -32001, message: "Agent not found" },
+            id: null,
+          },
+          404,
+        );
+      }
+      if (
+        !character ||
+        ("is_public" in character &&
+          (!character.is_public || !character.a2a_enabled))
+      ) {
+        return c.json(
+          {
+            jsonrpc: "2.0",
+            error: { code: -32001, message: "Agent not accessible" },
+            id: null,
+          },
+          403,
+        );
+      }
+
+      if (method === "chat") {
+        // Keep the handler inside the using scope so admission consumes the
+        // deferred proof before its terminal-path disposal check can run.
+        return await handleChat(c, character, params ?? {}, rpcId, {
+          id: caller.user.id,
+          organization_id: caller.user.organization_id,
+          apiKeyId: caller.apiKeyId,
+          access: caller.access,
+          executionCtx,
+        });
+      }
+
+      if (method === "getAgentInfo") {
+        return c.json({
+          jsonrpc: "2.0",
+          result: {
+            name: character.name,
+            bio: character.bio,
+            category: "category" in character ? character.category : undefined,
+            tags: "tags" in character ? character.tags : undefined,
+            // Creator markup is retired (#22961); report what chat bills.
+            monetizationEnabled: false,
+            markupPercentage: "0",
+          },
+          id: rpcId,
+        });
+      }
+
       return c.json(
         {
           jsonrpc: "2.0",
-          error: { code: -32700, message: "Parse error" },
-          id: null,
+          error: { code: -32601, message: "Method not found" },
+          id: rpcId,
         },
         400,
       );
+    } catch (error) {
+      return a2aAuthError(c, error, null);
     }
-    const validation = A2AJsonRpcRequestSchema.safeParse(body);
-    if (!validation.success) {
-      return c.json(
-        {
-          jsonrpc: "2.0",
-          error: { code: -32600, message: "Invalid Request" },
-          id: jsonRpcIdFromUnknown(body),
-        },
-        400,
-      );
-    }
-
-    const { method, params, id: rpcId } = validation.data;
-    if (method === "chat") {
-      // Keep the handler inside the using scope so admission consumes the
-      // deferred proof before its terminal-path disposal check can run.
-      return await handleChat(c, character, params ?? {}, rpcId, {
-        id: caller.user.id,
-        organization_id: caller.user.organization_id,
-        apiKeyId: caller.apiKeyId,
-        admissionSnapshot: caller.admissionSnapshot,
-        credentialForAdmission: () => credentialGuard.credentialForAdmission(),
-        executionCtx,
-      });
-    }
-
-    if (method === "getAgentInfo") {
-      return c.json({
-        jsonrpc: "2.0",
-        result: {
-          name: character.name,
-          bio: character.bio,
-          category: character.category,
-          tags: character.tags,
-          // Creator markup is retired (#22961); report what chat bills.
-          monetizationEnabled: false,
-          markupPercentage: "0",
-        },
-        id: rpcId,
-      });
-    }
-
-    return c.json(
-      {
-        jsonrpc: "2.0",
-        error: { code: -32601, message: "Method not found" },
-        id: rpcId,
-      },
-      400,
-    );
-  } catch (error) {
-    return a2aAuthError(c, error, null);
-  }
-});
+  }),
+);
 
 async function handleChat(
   c: AppContext,
-  character: {
-    id: string;
-    name: string;
-    user_id: string;
-    organization_id: string;
-    monetization_enabled: boolean;
-    inference_markup_percentage: string | null;
-    system: string | null;
-    bio: string | string[];
-    settings: Record<string, unknown>;
-  },
+  character: Pick<
+    PublicInferenceAgent,
+    "id" | "name" | "user_id" | "bio" | "system"
+  > & { settings: Record<string, unknown> },
   params: Record<string, unknown>,
   rpcId: JsonRpcId,
   authUser: {
     id: string;
     organization_id: string;
     apiKeyId: string | null;
-    admissionSnapshot?: InferenceAdmissionSnapshot;
-    credentialForAdmission?: () => InferenceCredentialCheck | undefined;
+    access?: ReadonlyInferenceAccess;
     executionCtx?: { waitUntil(promise: Promise<unknown>): void };
   },
 ): Promise<Response> {
@@ -387,16 +414,25 @@ async function handleChat(
   );
   const estimatedOutputTokens =
     A2A_BILLING_OUTPUT_ESTIMATE_TOKENS + (effectiveThinkingBudget ?? 0);
-  const baseCost = await estimateRequestCost(
-    model,
-    fullMessages,
-    estimatedOutputTokens,
+  const access = authUser.access;
+  if (!access)
+    throw new ApiError(
+      503,
+      "service_unavailable",
+      "Agent inference is warming.",
+    );
+  const baseCost = bufferedRequestEstimate(
+    readonlyTokenCost(
+      access,
+      estimateTokens(fullMessages.map((message) => message.content).join(" ")),
+      estimatedOutputTokens,
+    ),
   );
 
   const requestId = `agent-a2a:${character.id}:${crypto.randomUUID()}`;
-  let admission: Awaited<ReturnType<typeof admitOrganizationInference>>;
+  let admission: ReturnType<typeof admitReadonlyInference>;
   try {
-    admission = await admitOrganizationInference({
+    admission = admitReadonlyInference(access, {
       context: {
         organizationId: authUser.organization_id,
         userId: authUser.id,
@@ -416,8 +452,6 @@ async function handleChat(
         totalCost: baseCost,
       },
       executionCtx: authUser.executionCtx,
-      admissionSnapshot: authUser.admissionSnapshot,
-      credential: authUser.credentialForAdmission?.(),
       atomicProviderBoundary: Boolean(authUser.executionCtx),
     });
   } catch (error) {
@@ -462,7 +496,14 @@ async function handleChat(
     await admission.markProviderDispatched?.();
     providerDispatchStarted = true;
     const result = await streamText({
-      model: getLanguageModel(model),
+      maxOutputTokens: estimatedOutputTokens,
+      maxRetries: 0,
+      model: getLanguageModel(
+        model,
+        access.pooledCredential,
+        undefined,
+        fundedProviderRouting(admission.reservation?.routerTerms),
+      ),
       onError: ({ error }) => {
         streamError = error;
       },
@@ -485,36 +526,37 @@ async function handleChat(
     });
 
     const usage = ProviderUsageSchema.parse(await result.usage);
-    const { totalCost: actualBaseCost } = await calculateCost(
-      model,
-      provider,
+    const actualBaseCost = readonlyTokenCost(
+      access,
       usage.inputTokens,
       usage.outputTokens,
     );
-    const settlementTask = (async () => {
-      const reconciliation = await admission.settle(actualBaseCost);
-      if (reconciliation?.adjustmentType === "uncollected_overage") {
-        logger.error("[Agent A2A] Final usage overage was not collected", {
+    const settlementTask = async () => {
+      try {
+        admission.reservation?.recordSupplierUsage?.(usage.raw);
+        const reconciliation = await admission.settle(actualBaseCost);
+        if (reconciliation?.adjustmentType === "uncollected_overage") {
+          logger.error("[Agent A2A] Final usage overage was not collected", {
+            agentId: character.id,
+            ownerId: character.user_id,
+            consumerOrgId: authUser.organization_id,
+            reserved: reconciliation.reservedAmount,
+            actual: reconciliation.actualCost,
+          });
+        }
+      } catch (settlementError) {
+        // error-policy:J7 the response is already complete; durable admission
+        // recovery retains the lease while operators receive the accounting error.
+        logger.error("[Agent A2A] Deferred settlement failed", {
           agentId: character.id,
-          ownerId: character.user_id,
-          consumerOrgId: authUser.organization_id,
-          reserved: reconciliation.reservedAmount,
-          actual: reconciliation.actualCost,
+          error:
+            settlementError instanceof Error
+              ? settlementError.message
+              : String(settlementError),
         });
       }
-    })().catch((settlementError) => {
-      // error-policy:J7 the response is already complete; durable admission
-      // recovery retains the lease while operators receive the accounting error.
-      logger.error("[Agent A2A] Deferred settlement failed", {
-        agentId: character.id,
-        error:
-          settlementError instanceof Error
-            ? settlementError.message
-            : String(settlementError),
-      });
-    });
-    if (authUser.executionCtx) authUser.executionCtx.waitUntil(settlementTask);
-    else await settlementTask;
+    };
+    await settleOffResponsePath(authUser.executionCtx, settlementTask);
 
     return c.json({
       jsonrpc: "2.0",

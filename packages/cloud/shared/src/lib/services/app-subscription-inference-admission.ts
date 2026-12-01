@@ -2,12 +2,17 @@
 import { ElizaError } from "@elizaos/core";
 import Decimal from "decimal.js";
 import { appsRepository } from "../../db/repositories/apps";
+import { ApiError } from "../api/cloud-worker-errors";
+import { AppDelegationError } from "./app-delegation";
 import {
   type AppInferenceFundingActor,
   type AppInferenceFundingRequest,
   appInferenceFundingService,
 } from "./app-inference-funding";
 import type { CreditReconciliationResult } from "./credits";
+import { loadInferenceAdmissionSnapshot } from "./inference-admission-snapshot";
+import { resolveInferenceAuthContext } from "./inference-auth-context";
+import type { ReadonlyInferenceScope } from "./readonly-inference";
 
 /** Verified delegated customer identity; developer authority is resolved separately by inference authentication. */
 export interface AppInferenceDelegatedActor
@@ -121,6 +126,105 @@ export async function admitAppSubscriptionInference(input: {
       await appInferenceFundingService.assertDispatchCurrent(request);
       dispatched = true;
     },
+  };
+}
+
+export function applicationInferenceScope({
+  id,
+  authorize,
+}: ReadonlyInferenceScope): ReadonlyInferenceScope {
+  return {
+    id,
+    async authorize() {
+      try {
+        return await authorize();
+      } catch (error) {
+        const status =
+          error instanceof AppDelegationError
+            ? error.status
+            : error instanceof ElizaError && error.code.startsWith("APP_BILLING_")
+              ? 403
+              : appInferenceErrorResponse(error)?.status;
+        if (status === 401 || status === 402 || status === 403)
+          throw new ApiError(
+            status,
+            undefined,
+            "Application inference is unavailable for this account.",
+          );
+        throw error;
+      }
+    },
+  };
+}
+
+export async function readOnlyApplicationAuthority(
+  developerRequest: Request,
+  selection: Omit<AppInferenceFundingActor, "developerOrganizationId">,
+  credentialExpiresAt: number,
+) {
+  const result = await resolveInferenceAuthContext(developerRequest, { forceAuthoritative: true });
+  const ctx = result.kind === "authorized" ? result.ctx : undefined;
+  if (
+    !ctx ||
+    ctx.apiKeyId === null ||
+    (await appInferenceDeveloperScope(ctx.apiKeyId)) !== selection.appId
+  )
+    throw new ElizaError("The developer credential does not authorize this application", {
+      code: "APP_INFERENCE_DEVELOPER_SCOPE",
+    });
+  const admission = ctx.admission ?? (await loadInferenceAdmissionSnapshot(ctx.orgId));
+  if (admission.billingHold !== false)
+    throw new ElizaError("The developer funding projection is unavailable", {
+      code: "APP_INFERENCE_PROJECTION_UNAVAILABLE",
+    });
+  const { appId, billingAccountId, productFamilyKey, environment, actorUserId } = selection;
+  const actor = {
+    appId,
+    billingAccountId,
+    productFamilyKey,
+    environment,
+    actorUserId,
+    developerOrganizationId: ctx.orgId,
+  };
+  const budget = await appInferenceFundingService.available(actor);
+  const availableUsd = Math.min(admission.balance.balanceUsd, budget.availableUsd);
+  const expiresAt = Math.min(
+    credentialExpiresAt,
+    budget.expiresAt,
+    ctx.apiKeyExpiresAt ?? Infinity,
+  );
+  return {
+    ctx: { ...ctx, admission },
+    payer: { kind: "application" as const, actor, availableUsd, expiresAt },
+  };
+}
+
+export async function settleReadOnlyApplicationInference(input: {
+  actor: AppInferenceFundingActor;
+  logicalOperationId: string;
+  requestDigest: string;
+  actualCost: number;
+}): Promise<CreditReconciliationResult | null> {
+  const actual = money(input.actualCost);
+  if (actual === "0.000000") return null;
+  const request: AppInferenceFundingRequest = {
+    actor: input.actor,
+    logicalOperationId: input.logicalOperationId,
+    requestDigest: input.requestDigest,
+    estimatedAmountUsd: actual,
+  };
+  await appInferenceFundingService.reserve(request);
+  const collected = await appInferenceFundingService.settle({
+    ...request,
+    actualAmountUsd: actual,
+  });
+  return {
+    reservedAmount: Number(actual),
+    actualCost: Number(actual),
+    collectedAmount: Number(collected.collectedAmountUsd),
+    reservationTransactionId: collected.infrastructureDebitTransactionId,
+    settlementTransactionIds: [collected.infrastructureDebitTransactionId],
+    adjustmentType: "none",
   };
 }
 

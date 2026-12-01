@@ -74,3 +74,13 @@ export function getProviderKeys(envName: string): string[] {
 
   return keys;
 }
+
+export const OPENROUTER_API_BASE_URL = "https://openrouter.ai/api/v1";
+
+export function getOpenRouterBaseURL(): string {
+  const baseUrl = (getProviderKey("OPENROUTER_BASE_URL") ?? OPENROUTER_API_BASE_URL).replace(
+    /\/+$/,
+    "",
+  );
+  return baseUrl.endsWith("/v1") ? baseUrl : `${baseUrl}/v1`;
+}

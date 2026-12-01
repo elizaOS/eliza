@@ -72,24 +72,32 @@ app.post("/", async (c) => {
     );
   }
 
-  // Durable revocation by jti — blocks reconnect and, for a live socket on
-  // another worker, is what its revocation poll observes to self-sever.
-  try {
-    await revokeVoiceSessionToken(jti, undefined);
-  } catch (error) {
-    logger.error("[voice-session] revoke store write failed", {
-      sessionId,
-      error: error instanceof Error ? error.message : String(error),
+  let severed = registry.severBySessionId(sessionId, "revoked");
+  const owner = c.env.HOSTED_VOICE_CONNECTIONS;
+  const local = owner
+    ?.getByName(sessionId)
+    .fetch("https://voice.internal/revoke", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        organizationId: auth.organization_id,
+        userId: auth.id,
+        jti,
+      }),
     });
-    // Fail loud: never report a clean revoke if the durable write failed.
+  const [revoked, closed] = await Promise.allSettled([
+    revokeVoiceSessionToken(jti, undefined),
+    local,
+  ]);
+  if (
+    revoked.status === "rejected" ||
+    closed.status === "rejected" ||
+    (closed.value && !closed.value.ok && closed.value.status !== 404)
+  ) {
+    logger.error("[voice-session] revoke failed", { sessionId });
     return c.json({ error: "revoke failed" }, 503);
   }
-
-  // Sever the live socket on this worker synchronously (<500ms). If the socket
-  // lives on a different worker, `severed` is false and the durable jti
-  // revocation above bounds it to that worker's next poll.
-  const severed = registry.severBySessionId(sessionId, "revoked");
-
+  severed ||= closed.value?.status === 200;
   return c.json({ revoked: true, severed });
 });
 

@@ -24,7 +24,7 @@ Worker and accounting hosts. Enroll an organization through the internal
 `withInferencePolicyMutation({organizationIds, enable: true}, ...)` transaction.
 All policy writers must use the managed mutation service; the database rejects
 an unfenced change for an enrolled organization.
-Inference may reuse cached identity and funding snapshots, but every consumed
+Under delegated durable admission, inference may reuse cached identity and funding snapshots. Every consumed
 API-key decision checks the durable credential fence. Worker request limits use
 the shared organization Durable Object, and paid provider work requires an
 acknowledged durable lease/dispatch receipt before invocation. Post-response
@@ -33,6 +33,86 @@ are rechecked against the published projection and primary before returning a
 funding refusal; settlement also repairs the request's cached funding standing.
 The fixed-price speech relay may use the delegated session lane. Hosts without a
 Worker lifetime reserve synchronously against the primary.
+
+The hosted read-only batch speech routes check standing in Redis once. A valid
+observation lasts at most 60 seconds and ends earlier at credential or funding
+expiry. A deployment with a distinct inference cache binds its stage's
+`ELIZA_V3_INFERENCE_REDIS_URL` and `ELIZA_V3_INFERENCE_REDIS_TOKEN`.
+Background account refresh continues to use the account service's own stores.
+Before a paid vendor request, the Worker consumes a single-use permit
+already held in that isolate. A cold isolate returns a retryable 503. It asks
+the stage's Durable Object for more capacity after the response ends. Speech
+served from the first-line audio cache needs no provider permit.
+
+Configure `PUBLIC_INFERENCE_EXPOSURE_LIMITS` as a JSON object containing
+`globalMicros`. Optional `accountMicros` and `providers` restrict an account
+or a named physical supplier further. Each inherits the global amount when its
+setting is absent. An explicit provider map admits only the names it contains.
+Each live stage gives this API $5 of the $10 total daily unpaid-cost budget.
+The separate v4 deployment holds the other $5. Amounts are positive integer millionths of a US dollar.
+They bound outstanding and uncovered costs per UTC day across all isolates and
+API keys. A lost isolate or settlement leaves its permit counted at full cost.
+A matched supplier cost and confirmed collection on a server-unique operation
+release the unused and covered parts of the reservation.
+The receipt uses finalized purchased credits and paid-invoice allowance. Each
+settlement can offset one permit. Promotional allowances leave the measured
+supplier cost in the daily total. If billing fails after output, a measured
+supplier charge still counts against the daily limit.
+
+For ordinary text or client function tools, the background refresh reads the
+OpenRouter model's physical endpoint tariffs, including cache and long-context
+rates. The provider call carries the selected endpoint and its price limits.
+A model with a customer-supplied key continues to use that key. Models with
+unpriced inputs require separate supplier terms before a managed call can run.
+Customer-free providers consume the stage's capacity for that organization.
+Direct Cerebras Qwen and GPT OSS reserve both sides of the published context
+window at their respective input and output token rates. This covers all
+output permitted by the window.
+
+Cartesia Ink batch transcription can reserve from the frames in a validated
+PCM recording or the packet and timestamp bounds in a checksummed, single-stream
+mono/stereo Ogg Opus recording. The Worker sends PCM with canonical WAV headers
+and preserves the original Opus packets.
+It reserves a whole credit for every started two seconds per channel at the
+greater of the configured credit price and the highest published paid self-serve
+rate. Other encodings require an enforced ceiling for the physical provider.
+
+For ElevenLabs Multilingual v2, configure
+`unitPricesMicros.elevenlabs.eleven_multilingual_v2` with a verified maximum
+price per input character for the deployment account, including legacy overage.
+The minimum accepted setting is 100 millionths of a dollar. The post-response
+checker fetches authenticated voice metadata. Premade, generated, instant
+cloned and account-owned private professional voices with base rates can use
+this ceiling. Shared professional voices can carry a voice-specific multiplier.
+[ElevenLabs custom voice rates](https://elevenlabs.io/docs/help-center/product/voices/voice-library/what-are-custom-rates-and-credit-multipliers)
+and [ElevenLabs usage billing](https://elevenlabs.io/docs/help-center/account/general/what-is-the-price-for-usage-based-billing).
+
+Other public speech dispatches require `maximumPerCallMicros[provider][operation]`
+for `speech-to-text` or `text-to-speech`. Set an amount that covers all reachable
+voices, formats, models and options under an enforceable supplier ceiling.
+Cartesia describes Sonic character metering as approximate because preprocessing
+can change credit usage. Sonic requires a certified operation ceiling.
+[Cartesia credit metering](https://docs.cartesia.ai/pricing).
+
+Conversational voice mints each signed session into its stage's
+`HOSTED_VOICE_CONNECTIONS` namespace. Configure `hostedVoice.providerOpens`,
+`pcmBytes`, `synthesisWireBytes`, and `conversationRequests` on the same
+exposure policy. Cartesia requires a certified `hosted-voice-session` ceiling
+covering the permitted realtime recognition and synthesis. Supported Fish models
+reserve up to $15 per million synthesis bytes, including fallback and retries.
+[Fish API rates](https://fish.audio/app/developers/).
+
+Set `maximumPerCallMicros["agent-runtime"]["hosted-voice-session"]` for a
+certified conversation backend. The backend ceiling must cover every model,
+tool and retry it can invoke during the reserved conversation requests.
+The control request reserves the supplier exposures and daily voice minutes.
+The socket checks standing at each audio window and checks its remaining
+supplier budget locally before each connection, frame or turn. A restarted
+owner requires a fresh mint. Completed turns can refresh standing for the next
+window after reply delivery. A continuous turn stops at the previous
+observation's hard deadline.
+An unconfigured bound declines dispatch. Configured bounds and spend limits
+are stage-specific and must be verified before routing public traffic.
 
 Migration 0553 also rejects an unfenced policy write in a repeatable-read or
 serializable transaction with SQLSTATE `40001`. Restart that whole transaction
@@ -104,6 +184,23 @@ voice and download quotas retain refunds and limits. A2A retains complete tasks
 and index scores. Its update callbacks must be pure because version conflicts
 retry them. Missing selected bindings fail closed. Other Redis domains remain
 separate migration work.
+
+## Public v3 staging API
+
+The protected `staging-v3` release serves `api-v3-staging.eliza.app` from
+`eliza-cloud-v3-api-staging`. A new Worker starts without routes, preview
+URLs or schedules. The job verifies the existing zone, API route owners,
+stage storage and admission bindings before attaching its single route.
+General admission keeps its existing external Worker. The staging API owns
+the UTC-day public capacity pool through `PUBLIC_INFERENCE_EXPOSURES`.
+It then checks the exact deployed revision and the protected stage account.
+The API-only result qualifies this API. The separate production release
+still requires its existing staging API and Pages certification.
+
+The protected staging environment supplies `ELIZA_V3_INFERENCE_REDIS_URL`
+and `ELIZA_V3_INFERENCE_REDIS_TOKEN` for the dedicated read-only inference
+projection and its background updates. General cache and account facilities
+use their existing bindings.
 
 ## Development
 

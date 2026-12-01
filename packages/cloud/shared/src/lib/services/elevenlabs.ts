@@ -55,10 +55,24 @@ function envValue(env: ElevenLabsEnv | undefined, key: keyof ElevenLabsEnv): str
  */
 export interface TTSOptions extends TtsSynthesisOptions {
   text: string;
+  onBilledCharacters?: (characters: number) => void;
   voiceId?: string;
   modelId?: string;
   /** Per-request codec override; falls back to the configured service default. */
   outputFormat?: ElevenLabs.TextToSpeechStreamRequestOutputFormat;
+}
+
+async function synthesisWithReceipt<T>(
+  response: Promise<T> & {
+    withRawResponse(): Promise<{ data: T; rawResponse: { headers: Headers } }>;
+  },
+  observe: TTSOptions["onBilledCharacters"],
+): Promise<T> {
+  if (!observe) return response;
+  const { data, rawResponse } = await response.withRawResponse();
+  const characters = rawResponse.headers.get("character-cost");
+  if (characters !== null && /^\d{1,12}$/.test(characters)) observe(Number(characters));
+  return data;
 }
 
 const TTS_OUTPUT_FORMATS: ReadonlySet<string> = new Set([
@@ -194,7 +208,10 @@ export class ElevenLabsService {
 
   async textToSpeech(options: TTSOptions): Promise<ReadableStream<Uint8Array>> {
     const voiceId = options.voiceId || this.config.voiceId || DEFAULT_ELEVENLABS_VOICE_ID;
-    return this.client.textToSpeech.stream(voiceId, this.speechRequest(options));
+    return synthesisWithReceipt(
+      this.client.textToSpeech.stream(voiceId, this.speechRequest(options), { maxRetries: 0 }),
+      options.onBilledCharacters,
+    );
   }
 
   /** Streaming audio with provider character timing; no implicit synthesis retry. */
@@ -204,7 +221,7 @@ export class ElevenLabsService {
   ): Promise<ReadableStream<Uint8Array>> {
     const voiceId = options.voiceId || this.config.voiceId || DEFAULT_ELEVENLABS_VOICE_ID;
     const controller = new AbortController();
-    const source = await this.client.textToSpeech.streamWithTimestamps(
+    const generation = this.client.textToSpeech.streamWithTimestamps(
       voiceId,
       {
         ...this.speechRequest(options),
@@ -215,7 +232,10 @@ export class ElevenLabsService {
         abortSignal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
       },
     );
-    return createTimedSpeechStream(source, () => controller.abort());
+    return createTimedSpeechStream(
+      await synthesisWithReceipt(generation, options.onBilledCharacters),
+      () => controller.abort(),
+    );
   }
 
   /**
@@ -236,11 +256,14 @@ export class ElevenLabsService {
 
     logger.info(`[ElevenLabs STT] Transcribing audio: model=${modelId}`);
 
-    const result = await this.client.speechToText.convert({
-      file: audioFile,
-      modelId,
-      languageCode: options.languageCode,
-    });
+    const result = await this.client.speechToText.convert(
+      {
+        file: audioFile,
+        modelId,
+        languageCode: options.languageCode,
+      },
+      { maxRetries: 0 },
+    );
 
     // Without `useMultiChannel` or `webhook` the SDK returns one chunk.
     const transcript = result.text || "";
@@ -335,8 +358,8 @@ export class ElevenLabsService {
   /**
    * Get voice details from ElevenLabs
    */
-  async getVoiceById(voiceId: string) {
-    return await this.client.voices.get(voiceId);
+  async getVoiceById(voiceId: string, options?: Parameters<ElevenLabsClient["voices"]["get"]>[2]) {
+    return await this.client.voices.get(voiceId, undefined, options);
   }
 
   /**

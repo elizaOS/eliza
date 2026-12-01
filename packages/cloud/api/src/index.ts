@@ -10,6 +10,7 @@
  *   bun run dev       # wrangler dev
  *   bun run deploy    # wrangler deploy
  */
+import { withInferenceBody } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 import "./worker-polyfills";
 import {
   isPlaywrightTestAuthEnabled,
@@ -58,12 +59,14 @@ export { AuthenticationState } from "./authentication-state";
 export { isThinCliSessionPath } from "./cli-session-paths";
 export { DoorDashCheckoutGate } from "./doordash-checkout-gate";
 export { HfEgressState } from "./hf-egress-state";
+export { HostedVoiceConnection } from "./hosted-voice-connection";
 export { InferenceAdmissionGate } from "./inference-admission-gate";
 export { InferenceRateLimitV2RollbackFloor } from "./inference-rate-limit-v2-rollback-floor";
 export { InferenceRecoveryService } from "./inference-recovery-service";
 export { OnboardingSessionCoordinator } from "./onboarding-session-coordinator";
 export { PersonalDeliveryProjection } from "./personal-delivery-projection";
 export { PersonalTelegramDelivery } from "./personal-telegram-delivery";
+export { PublicInferenceExposure } from "./public-inference-exposure";
 export { RateLimitState } from "./rate-limit-state";
 export { SharedRuntimeConversation } from "./shared-runtime-conversation";
 export { SpeechRelayCoordinator } from "./speech-relay-coordinator";
@@ -186,6 +189,22 @@ function exactInferenceRoute(
     load,
   };
 }
+const observedAccountRoutes = new Set([
+  "/api/v1/chat",
+  "/api/v1/chat/completions",
+  "/api/v1/messages",
+  "/api/v1/responses",
+  "/api/v1/voice/tts",
+  "/api/v1/voice/stt",
+  "/api/elevenlabs/tts",
+  "/api/elevenlabs/stt",
+  "/api/v1/generate-prompts",
+  "agent-a2a",
+  "agent-mcp",
+  "app-chat",
+  "app-inference-chat",
+]);
+
 const INFERENCE_ROUTES: readonly InferenceRouteSpec[] = [
   exactInferenceRoute(
     "/api/v1/inference/warm",
@@ -215,6 +234,14 @@ const INFERENCE_ROUTES: readonly InferenceRouteSpec[] = [
   ),
   exactInferenceRoute("/api/v1/chat", () => import("../v1/chat/route")),
   exactInferenceRoute(
+    "/api/elevenlabs/tts",
+    () => import("../v1/voice/tts/route"),
+  ),
+  exactInferenceRoute(
+    "/api/elevenlabs/stt",
+    () => import("../v1/voice/stt/route"),
+  ),
+  exactInferenceRoute(
     "/api/v1/voice/stt",
     () => import("../v1/voice/stt/route"),
   ),
@@ -242,6 +269,13 @@ const INFERENCE_ROUTES: readonly InferenceRouteSpec[] = [
     "/api/v1/generate-prompts",
     () => import("../v1/generate-prompts/route"),
   ),
+  {
+    key: "app-inference-chat",
+    mountPath: "/api/v1/apps/:id/inference/chat/completions",
+    matches: (pathname) =>
+      /^\/api\/v1\/apps\/[^/]+\/inference\/chat\/completions$/.test(pathname),
+    load: () => import("../v1/apps/[id]/inference/chat/completions/route"),
+  },
   {
     key: "app-chat",
     mountPath: "/api/v1/apps/:id/chat",
@@ -697,7 +731,11 @@ async function dispatchInference(
       durationMs: moduleInitMs,
       outcome: "returned",
     });
-  const response = await app.fetch(tracedRequest, env, ctx);
+  const fetchRoute = () => Promise.resolve(app.fetch(tracedRequest, env, ctx));
+  const response =
+    request.method === "POST" && observedAccountRoutes.has(route.key)
+      ? await withInferenceBody(ctx, request.signal, fetchRoute)
+      : await fetchRoute();
   const dispatchMs = performance.now() - dispatchStartedAt;
   response.headers.set("X-Eliza-Inference-Path", "thin");
   response.headers.append(

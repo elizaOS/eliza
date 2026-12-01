@@ -225,7 +225,100 @@ function assertPair(
     );
 }
 
+async function currentAllowance(
+  tx: DbTransaction,
+  scope: ScopedBillingContext,
+  actor: AppInferenceFundingActor,
+  now: Date,
+) {
+  const pilot = await readAppPilotAccess(tx, scope);
+  let sourcePredicate: SQL;
+  let effectiveUntil: Date;
+  if (pilot) {
+    if (!pilot.plan.entitlements.features.includes("inference"))
+      fail("ENTITLEMENT", "This pilot plan does not grant inference access");
+    sourcePredicate = eq(subscriptionAllowancePeriods.pilot_redemption_id, pilot.redemptionId);
+    effectiveUntil = pilot.endsAt;
+  } else {
+    const [entitlement] = await tx
+      .select()
+      .from(organizationEntitlements)
+      .where(
+        and(
+          eq(organizationEntitlements.organization_id, scope.organizationId),
+          eq(organizationEntitlements.billing_scope_id, scope.scopeId),
+        ),
+      )
+      .for("update");
+    if (
+      !entitlement ||
+      !entitlement.entitlement_effective ||
+      entitlement.access !== "granted" ||
+      entitlement.effective_from > now ||
+      entitlement.effective_until === null ||
+      entitlement.effective_until <= now ||
+      !entitlement.features.includes("inference") ||
+      !entitlement.source_subscription_id
+    )
+      fail("ENTITLEMENT", "This app subscription does not currently grant inference access");
+    const [subscription] = await tx
+      .select()
+      .from(billingSubscriptions)
+      .where(
+        and(
+          eq(billingSubscriptions.id, entitlement.source_subscription_id),
+          eq(billingSubscriptions.organization_id, scope.organizationId),
+          fundingScopePredicate(billingSubscriptions, scopeBinding(scope)),
+        ),
+      )
+      .for("update");
+    if (
+      !subscription ||
+      subscription.provider_environment !== actor.environment ||
+      subscription.lifecycle_revision !== entitlement.source_subscription_revision ||
+      !["active", "trialing"].includes(subscription.status)
+    )
+      fail("PROJECTION_UNAVAILABLE", "App subscription projection is stale or unavailable");
+    sourcePredicate = eq(subscriptionAllowancePeriods.subscription_id, subscription.id);
+    effectiveUntil = entitlement.effective_until;
+  }
+  const allowanceNow = await readPostLockDatabaseNow(tx);
+  const periods = await tx
+    .select()
+    .from(subscriptionAllowancePeriods)
+    .where(
+      and(
+        eq(subscriptionAllowancePeriods.organization_id, scope.organizationId),
+        fundingScopePredicate(subscriptionAllowancePeriods, scopeBinding(scope)),
+        sourcePredicate,
+        eq(subscriptionAllowancePeriods.provider_environment, actor.environment),
+        eq(subscriptionAllowancePeriods.state, "open"),
+        lte(subscriptionAllowancePeriods.period_start, allowanceNow),
+        gt(subscriptionAllowancePeriods.expires_at, allowanceNow),
+      ),
+    )
+    .for("update");
+  const period = periods[0];
+  if (periods.length !== 1 || !period)
+    fail("ALLOWANCE_INSUFFICIENT", "This app account has no sufficient current usage allowance");
+  const validUntil = new Date(Math.min(effectiveUntil.getTime(), period.expires_at.getTime()));
+  return { period, validUntil };
+}
+
 export class AppInferenceFundingService {
+  async available(actor: AppInferenceFundingActor) {
+    return writeTransaction(async (tx) => {
+      const scope = await scopeForActor(tx, actor);
+      await requireMember(tx, actor);
+      const now = await readPostLockDatabaseNow(tx);
+      const { period, validUntil } = await currentAllowance(tx, scope, actor, now);
+      const availableUsd = Number(
+        microsToMoney(moneyToMicros(period.available_amount, "availableAmount")),
+      );
+      return { availableUsd, expiresAt: validUntil.getTime() };
+    });
+  }
+
   async reserve(input: AppInferenceFundingRequest): Promise<AppInferenceFundingReservation> {
     const amount = validateRequest(input);
     const result = await writeTransaction(async (tx) => {
@@ -252,84 +345,14 @@ export class AppInferenceFundingService {
           dispatchGranted: false,
         };
       }
-      const pilot = await readAppPilotAccess(tx, scope);
-      let sourcePredicate: SQL;
-      let effectiveUntil: Date;
-      if (pilot) {
-        if (!pilot.plan.entitlements.features.includes("inference"))
-          fail("ENTITLEMENT", "This pilot plan does not grant inference access");
-        sourcePredicate = eq(subscriptionAllowancePeriods.pilot_redemption_id, pilot.redemptionId);
-        effectiveUntil = pilot.endsAt;
-      } else {
-        const [entitlement] = await tx
-          .select()
-          .from(organizationEntitlements)
-          .where(
-            and(
-              eq(organizationEntitlements.organization_id, scope.organizationId),
-              eq(organizationEntitlements.billing_scope_id, scope.scopeId),
-            ),
-          )
-          .for("update");
-        if (
-          !entitlement ||
-          !entitlement.entitlement_effective ||
-          entitlement.access !== "granted" ||
-          entitlement.effective_from > now ||
-          entitlement.effective_until === null ||
-          entitlement.effective_until <= now ||
-          !entitlement.features.includes("inference") ||
-          !entitlement.source_subscription_id
-        )
-          fail("ENTITLEMENT", "This app subscription does not currently grant inference access");
-        const [subscription] = await tx
-          .select()
-          .from(billingSubscriptions)
-          .where(
-            and(
-              eq(billingSubscriptions.id, entitlement.source_subscription_id),
-              eq(billingSubscriptions.organization_id, scope.organizationId),
-              fundingScopePredicate(billingSubscriptions, scopeBinding(scope)),
-            ),
-          )
-          .for("update");
-        if (
-          !subscription ||
-          subscription.provider_environment !== input.actor.environment ||
-          subscription.lifecycle_revision !== entitlement.source_subscription_revision ||
-          !["active", "trialing"].includes(subscription.status)
-        )
-          fail("PROJECTION_UNAVAILABLE", "App subscription projection is stale or unavailable");
-        sourcePredicate = eq(subscriptionAllowancePeriods.subscription_id, subscription.id);
-        effectiveUntil = entitlement.effective_until;
-      }
-      const allowanceNow = await readPostLockDatabaseNow(tx);
-      const periods = await tx
-        .select()
-        .from(subscriptionAllowancePeriods)
-        .where(
-          and(
-            eq(subscriptionAllowancePeriods.organization_id, scope.organizationId),
-            fundingScopePredicate(subscriptionAllowancePeriods, scopeBinding(scope)),
-            sourcePredicate,
-            eq(subscriptionAllowancePeriods.provider_environment, input.actor.environment),
-            eq(subscriptionAllowancePeriods.state, "open"),
-            lte(subscriptionAllowancePeriods.period_start, allowanceNow),
-            gt(subscriptionAllowancePeriods.expires_at, allowanceNow),
-          ),
-        )
-        .for("update");
-      const period = periods[0];
+      const { period, validUntil } = await currentAllowance(tx, scope, input.actor, now);
       if (
-        periods.length !== 1 ||
-        !period ||
         moneyToMicros(period.available_amount, "availableAmount") < moneyToMicros(amount, "amount")
       )
         fail(
           "ALLOWANCE_INSUFFICIENT",
           "This app account has no sufficient current usage allowance",
         );
-      const validUntil = new Date(Math.min(effectiveUntil.getTime(), period.expires_at.getTime()));
       const keys = identity(input);
       const metadata = {
         type: "app_subscription_infrastructure",

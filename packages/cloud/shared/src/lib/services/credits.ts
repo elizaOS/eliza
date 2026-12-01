@@ -223,6 +223,8 @@ export class BillingHoldActiveError extends InsufficientCreditsError {
 }
 
 export interface CreditReservation {
+  routerTerms?: import("./ai-pricing/providers/openrouter").RouterTextTerms;
+  recordSupplierUsage?: (raw: unknown) => void;
   reservedAmount: number;
   reservationTransactionId?: string | null;
   /** Immutable affiliate policy pinned before provider dispatch. */

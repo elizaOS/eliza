@@ -47,6 +47,8 @@ interface ReadyLedger {
   revision: number;
   blocked: boolean;
   lastMessageAtMs: number;
+  policyObservedAt?: number;
+  retryAfterFailureUntil?: number;
   activeLeases: Record<string, ActiveLease>;
   terminalLeases: TerminalLease[];
   pendingSnapshot: PendingSnapshot | null;
@@ -59,6 +61,7 @@ interface InvalidLedger {
 type GateLedger = ReadyLedger | InvalidLedger;
 
 interface HydrateRequest {
+  observedAt?: number;
   sessionId: string;
   userId: string;
   messageCount: number;
@@ -186,6 +189,39 @@ function refreshPendingSnapshot(ledger: ReadyLedger): void {
   };
 }
 
+function quotaRefusal(ledger: ReadyLedger, now: number): Response | undefined {
+  if (ledger.messageCount >= ledger.messagesLimit) {
+    return Response.json(
+      {
+        admitted: false,
+        reason: "message_limit",
+        remaining: 0,
+        limit: ledger.messagesLimit,
+      },
+      { status: 429 },
+    );
+  }
+  if (ledger.hourlyMessageCount >= ledger.hourlyLimit) {
+    if (ledger.hourlyResetAtMs === null) {
+      return jsonError("Anonymous chat hourly window is unavailable", 503);
+    }
+    const retryAfter = hourlyRetryAfterSeconds(ledger.hourlyResetAtMs, now);
+    return Response.json(
+      {
+        admitted: false,
+        reason: "hourly_limit",
+        remaining: 0,
+        limit: ledger.hourlyLimit,
+        retryAfter,
+      },
+      {
+        status: 429,
+        headers: { "Retry-After": String(retryAfter) },
+      },
+    );
+  }
+}
+
 function contextResponse(ledger: ReadyLedger): Response {
   return Response.json({
     context: {
@@ -193,6 +229,10 @@ function contextResponse(ledger: ReadyLedger): Response {
       userId: ledger.userId,
       messageCount: ledger.messageCount,
       messagesLimit: ledger.messagesLimit,
+      expiresAtMs: Math.min(
+        ledger.expiresAtMs,
+        ledger.retryAfterFailureUntil ?? Infinity,
+      ),
     },
     blocked: ledger.blocked,
   });
@@ -255,9 +295,9 @@ export class AnonymousChatGate {
     }
   }
 
-  private async requireReady(): Promise<
-    { ledger: ReadyLedger } | { response: Response }
-  > {
+  private async requireReady(
+    persistExpiry = true,
+  ): Promise<{ ledger: ReadyLedger } | { response: Response }> {
     const ledger = await this.load();
     if (!ledger) {
       return {
@@ -277,7 +317,7 @@ export class AnonymousChatGate {
       };
     }
     if (ledger.expiresAtMs <= Date.now()) {
-      await this.save({ status: "invalid" });
+      if (persistExpiry) await this.save({ status: "invalid" });
       return {
         response: jsonError("Anonymous chat session has expired", 410),
       };
@@ -303,6 +343,24 @@ export class AnonymousChatGate {
 
     const existing = await this.load();
     if (existing) {
+      if (
+        existing.status === "ready" &&
+        request.observedAt !== undefined &&
+        finiteTimestamp(request.observedAt) &&
+        request.observedAt >= (existing.policyObservedAt ?? 0) &&
+        existing.userId === request.userId &&
+        existing.sessionId === request.sessionId
+      ) {
+        await this.save({
+          ...existing,
+          policyObservedAt: request.observedAt,
+          retryAfterFailureUntil: undefined,
+          blocked: request.blocked,
+          expiresAtMs: request.expiresAtMs,
+          messagesLimit: request.messagesLimit,
+          hourlyLimit: request.hourlyLimit,
+        });
+      }
       return Response.json({ hydrated: true, initialized: false });
     }
     await this.save({
@@ -317,6 +375,7 @@ export class AnonymousChatGate {
       expiresAtMs: request.expiresAtMs,
       revision: request.revision,
       blocked: request.blocked,
+      policyObservedAt: request.observedAt,
       lastMessageAtMs: Date.now(),
       activeLeases: {},
       terminalLeases: [],
@@ -325,9 +384,22 @@ export class AnonymousChatGate {
     return Response.json({ hydrated: true, initialized: true });
   }
 
-  private async context(): Promise<Response> {
-    const ready = await this.requireReady();
+  private async context(eligibility: boolean): Promise<Response> {
+    const ready = await this.requireReady(!eligibility);
     if ("response" in ready) return ready.response;
+    if (
+      eligibility &&
+      (ready.ledger.retryAfterFailureUntil ?? Infinity) <= Date.now()
+    ) {
+      return jsonError("Anonymous chat gate is warming", 503);
+    }
+    if (eligibility && !ready.ledger.blocked) {
+      const ledger = cloneLedger(ready.ledger);
+      const now = Date.now();
+      rotateHourlyWindow(ledger, now);
+      const refusal = quotaRefusal(ledger, now);
+      if (refusal) return refusal;
+    }
     return contextResponse(ready.ledger);
   }
 
@@ -364,37 +436,8 @@ export class AnonymousChatGate {
     }
 
     rotateHourlyWindow(ledger, now);
-    if (ledger.messageCount >= ledger.messagesLimit) {
-      return Response.json(
-        {
-          admitted: false,
-          reason: "message_limit",
-          remaining: 0,
-          limit: ledger.messagesLimit,
-        },
-        { status: 429 },
-      );
-    }
-    if (ledger.hourlyMessageCount >= ledger.hourlyLimit) {
-      if (ledger.hourlyResetAtMs === null) {
-        return jsonError("Anonymous chat hourly window is unavailable", 503);
-      }
-      const retryAfter = hourlyRetryAfterSeconds(ledger.hourlyResetAtMs, now);
-      return Response.json(
-        {
-          admitted: false,
-          reason: "hourly_limit",
-          remaining: 0,
-          limit: ledger.hourlyLimit,
-          retryAfter,
-        },
-        {
-          status: 429,
-          headers: { "Retry-After": String(retryAfter) },
-        },
-      );
-    }
-
+    const refusal = quotaRefusal(ledger, now);
+    if (refusal) return refusal;
     ledger.messageCount += 1;
     ledger.hourlyMessageCount += 1;
     ledger.revision += 1;
@@ -523,6 +566,7 @@ export class AnonymousChatGate {
     if ("response" in ready) return ready.response;
     const ledger = cloneLedger(ready.ledger);
     ledger.blocked = request.blocked;
+    ledger.policyObservedAt = Date.now();
     await this.save(ledger);
     return Response.json({ updated: true });
   }
@@ -636,8 +680,28 @@ export class AnonymousChatGate {
       return jsonError("Invalid JSON body", 400);
     }
     const path = new URL(request.url).pathname;
-    if (path === "/context") {
-      return await this.serialize(() => this.context());
+    if (path === "/context" || path === "/eligibility") {
+      return await this.serialize(() => this.context(path === "/eligibility"));
+    }
+    if (path === "/refresh-failed") {
+      return this.serialize(async () => {
+        const ledger = await this.load();
+        const at = body.observedAt;
+        if (typeof at !== "number" || !finiteTimestamp(at))
+          return jsonError("Invalid observation", 400);
+        if (
+          ledger?.status === "ready" &&
+          at >= (ledger.policyObservedAt ?? 0) &&
+          !ledger.retryAfterFailureUntil
+        ) {
+          await this.save({
+            ...ledger,
+            policyObservedAt: at,
+            retryAfterFailureUntil: at + 60_000,
+          });
+        }
+        return Response.json({ recorded: true });
+      });
     }
     if (path === "/hydrate") {
       return await this.serialize(() =>

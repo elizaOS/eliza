@@ -1,6 +1,7 @@
 /** Exercises the inference shell's native-first, bounded-fallback ingress guard. */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { withInferenceBody } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 import type {
   AppEnv,
   RuntimeRateLimitBinding,
@@ -62,6 +63,43 @@ describe("inference ingress rate limit", () => {
     expect(response.status).toBe(200);
     expect(keys).toEqual(["inference:203.0.113.8"]);
     expect(routeCalls()).toBe(1);
+  });
+
+  test("a paid provider response delivers before native ingress accounting, and the next request honors its refusal", async () => {
+    let count = 0;
+    const env = envWith({
+      async limit() {
+        count++;
+        return { success: false };
+      },
+    });
+    const { app, routeCalls } = createApp();
+    const invoke = async () => {
+      const tasks: Promise<unknown>[] = [];
+      const ctx = {
+        waitUntil(task: Promise<unknown>) {
+          tasks.push(task);
+        },
+        passThroughOnException() {},
+        props: {},
+      };
+      const req = request();
+      const response = await withInferenceBody(ctx, req.signal, async () =>
+        app.fetch(req, env, ctx as unknown as ExecutionContext),
+      );
+      return { tasks, response };
+    };
+    const first = await invoke();
+    expect(first.response.status).toBe(200);
+    expect(count).toBe(0);
+    await first.response.text();
+    await Promise.all(first.tasks);
+    expect(count).toBe(1);
+    const second = await invoke();
+    expect(second.response.status).toBe(429);
+    expect(routeCalls()).toBe(1);
+    await second.response.text();
+    await Promise.all(second.tasks);
   });
 
   test("enforces a native denial before route authentication", async () => {

@@ -1,3 +1,10 @@
+import {
+  admitReadonlyInference,
+  type PublicInferenceAgent,
+  type ReadonlyInferenceAccess,
+  readonlyTokenCost,
+} from "@elizaos/cloud-shared/lib/services/readonly-inference";
+import { settleOffResponsePath } from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 /**
  * /api/agents/:id/mcp — Per-agent MCP (Model Context Protocol) endpoint.
  *
@@ -24,8 +31,8 @@ import {
   rateLimit,
 } from "@elizaos/cloud-shared/lib/middleware/rate-limit-hono-cloudflare";
 import {
-  calculateCost,
-  estimateRequestCost,
+  bufferedRequestEstimate,
+  estimateTokens,
   getProviderFromModel,
 } from "@elizaos/cloud-shared/lib/pricing";
 import {
@@ -35,16 +42,14 @@ import {
   resolveAnthropicThinkingBudgetTokens,
 } from "@elizaos/cloud-shared/lib/providers/anthropic-thinking";
 import {
+  fundedProviderRouting,
   getLanguageModel,
   resolveAiProviderSource,
 } from "@elizaos/cloud-shared/lib/providers/language-model";
 import { charactersService } from "@elizaos/cloud-shared/lib/services/characters";
 import { InsufficientCreditsError } from "@elizaos/cloud-shared/lib/services/credits";
 import { deferredCredentialAdmissionGuard } from "@elizaos/cloud-shared/lib/services/deferred-credential-admission-guard";
-import type { InferenceAdmissionSnapshot } from "@elizaos/cloud-shared/lib/services/inference-auth-cache";
-import type { InferenceCredentialCheck } from "@elizaos/cloud-shared/lib/services/inference-credential-revocation";
 import { isKnownUnacceptedProviderError } from "@elizaos/cloud-shared/lib/services/inference-provider-outcome";
-import { admitOrganizationInference } from "@elizaos/cloud-shared/lib/services/organization-inference-admission";
 import { logger } from "@elizaos/cloud-shared/lib/utils/logger";
 import type {
   AppContext,
@@ -56,9 +61,9 @@ import { Hono } from "hono";
 import { z } from "zod";
 import {
   asGenerativeCacheApiError,
-  getGenerativeExecutionContext,
   requireGenerativeRouteCaller,
   resolveInferenceCredentialAdmissionDenial,
+  serveGenerativeInference,
 } from "../../../src/lib/generative-route-auth";
 
 const DEFAULT_BILLING_OUTPUT_ESTIMATE_TOKENS = 4096;
@@ -74,6 +79,7 @@ const ProviderUsageSchema = z.object({
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
   totalTokens: z.number().int().nonnegative(),
+  raw: z.unknown().optional(),
 });
 
 const ToolCallParamsSchema = z.object({
@@ -220,173 +226,198 @@ app.get("/", rateLimit(RateLimitPresets.STANDARD), async (c) => {
   });
 });
 
-app.post("/", async (c) => {
-  const id = c.req.param("id");
-  const executionCtx = getGenerativeExecutionContext(c);
-  let isNotification = false;
-  try {
-    const caller = await requireGenerativeRouteCaller(c, {
-      compatibility: "hono",
-      rateLimitEndpoint: "standard",
-      deferStrongCredentialCheck: true,
-    });
-    await using credentialGuard = deferredCredentialAdmissionGuard({
-      organizationId: () => caller.user.organization_id,
-      credential: () => caller.credential,
-    });
-    if (!id) return c.json({ error: "Missing id" }, 400);
-
-    const character = (await charactersService.getById(id)) ?? null;
-    if (!character) {
-      return c.json(
-        {
-          jsonrpc: "2.0",
-          error: { code: -32001, message: "Agent not found" },
-          id: null,
-        },
-        404,
-      );
-    }
-    if (!character.is_public || !character.mcp_enabled) {
-      return c.json(
-        {
-          jsonrpc: "2.0",
-          error: { code: -32001, message: "MCP not accessible" },
-          id: null,
-        },
-        403,
-      );
-    }
-
-    let body: unknown;
+app.post("/", (c) =>
+  serveGenerativeInference(c, async (c, executionCtx) => {
+    const id = c.req.param("id");
+    let isNotification = false;
     try {
-      body = await c.req.json();
-    } catch {
-      // error-policy:J1 the JSON-RPC boundary translates malformed JSON.
-      return c.json(
-        {
-          jsonrpc: "2.0",
-          error: { code: -32700, message: "Parse error" },
-          id: null,
-        },
-        400,
-      );
-    }
-    const validation = MCPRequestSchema.safeParse(body);
-    if (!validation.success) {
-      return c.json(
-        {
-          jsonrpc: "2.0",
-          error: { code: -32700, message: "Parse error" },
-          id: null,
-        },
-        400,
-      );
-    }
-
-    const { method, params, id: rpcId } = validation.data;
-    isNotification = rpcId === undefined;
-    const respond = (response: Response) =>
-      respondMcpResponse(response, isNotification);
-    switch (method) {
-      case "initialize":
-        return respond(
-          c.json({
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        // error-policy:J1 the JSON-RPC boundary translates malformed JSON.
+        return c.json(
+          {
             jsonrpc: "2.0",
-            result: {
-              protocolVersion: "2024-11-05",
-              serverInfo: { name: character.name, version: "1.0.0" },
-              capabilities: { tools: {} },
-            },
-            id: rpcId,
-          }),
+            error: { code: -32700, message: "Parse error" },
+            id: null,
+          },
+          400,
         );
-
-      case "tools/list":
-        return respond(
-          c.json({
+      }
+      const validation = MCPRequestSchema.safeParse(body);
+      if (!validation.success) {
+        return c.json(
+          {
             jsonrpc: "2.0",
-            result: {
-              tools: [
-                {
-                  name: "chat",
-                  description: `Send a message to ${character.name}`,
-                  inputSchema: {
-                    type: "object",
-                    properties: {
-                      message: { type: "string" },
-                      model: { type: "string" },
-                    },
-                    required: ["message"],
-                  },
-                },
-                {
-                  name: "get_info",
-                  description: `Get information about ${character.name}`,
-                  inputSchema: { type: "object", properties: {} },
-                },
-              ],
-            },
-            id: rpcId,
-          }),
+            error: { code: -32700, message: "Parse error" },
+            id: null,
+          },
+          400,
         );
+      }
 
-      case "tools/call":
-        // The handler must settle its admission handoff before the using scope
-        // checks a terminal exit, so this intentionally awaits before return.
-        return respond(
-          await handleToolCall(c, character, params ?? {}, rpcId ?? null, {
-            id: caller.user.id,
-            organization_id: caller.user.organization_id,
-            apiKeyId: caller.apiKeyId,
-            admissionSnapshot: caller.admissionSnapshot,
-            credentialForAdmission: () =>
-              credentialGuard.credentialForAdmission(),
-            executionCtx,
-          }),
+      const { method, params, id: rpcId } = validation.data;
+      const parsedChat =
+        method === "tools/call"
+          ? ToolCallParamsSchema.safeParse(params)
+          : undefined;
+      const chatArgs =
+        parsedChat?.success && parsedChat.data.name === "chat"
+          ? ChatArgumentsSchema.safeParse(parsedChat.data.arguments)
+          : undefined;
+      const isChat = parsedChat?.success && parsedChat.data.name === "chat";
+      const requestedModel = chatArgs?.success
+        ? chatArgs.data.model
+        : "gpt-5-mini";
+      const caller = await requireGenerativeRouteCaller(c, {
+        compatibility: "hono",
+        agentChat:
+          isChat && id
+            ? {
+                service: "chat",
+                input: "text",
+                agent: { id, protocol: "mcp" },
+                requestedModel,
+                priceModel: requestedModel,
+                provider: getProviderFromModel(requestedModel),
+                billingSource:
+                  resolveAiProviderSource(requestedModel) ?? "gateway",
+              }
+            : undefined,
+        rateLimitEndpoint: "standard",
+        deferStrongCredentialCheck: true,
+      });
+      await using credentialGuard = deferredCredentialAdmissionGuard({
+        organizationId: () => caller.user.organization_id,
+        credential: () => caller.credential,
+      });
+      if (!id) return c.json({ error: "Missing id" }, 400);
+
+      const projected = caller.access?.agent;
+      const character = projected
+        ? projected.kind === "public"
+          ? projected
+          : null
+        : await charactersService.getById(id);
+      if (!character && projected?.kind !== "private") {
+        return c.json(
+          {
+            jsonrpc: "2.0",
+            error: { code: -32001, message: "Agent not found" },
+            id: null,
+          },
+          404,
         );
+      }
+      if (
+        !character ||
+        ("is_public" in character &&
+          (!character.is_public || !character.mcp_enabled))
+      ) {
+        return c.json(
+          {
+            jsonrpc: "2.0",
+            error: { code: -32001, message: "MCP not accessible" },
+            id: null,
+          },
+          403,
+        );
+      }
 
-      case "ping":
-        return respond(c.json({ jsonrpc: "2.0", result: {}, id: rpcId }));
-
-      default:
-        return respond(
-          c.json(
-            {
+      isNotification = rpcId === undefined;
+      const respond = (response: Response) =>
+        respondMcpResponse(response, isNotification);
+      switch (method) {
+        case "initialize":
+          return respond(
+            c.json({
               jsonrpc: "2.0",
-              error: { code: -32601, message: "Method not found" },
+              result: {
+                protocolVersion: "2024-11-05",
+                serverInfo: { name: character.name, version: "1.0.0" },
+                capabilities: { tools: {} },
+              },
               id: rpcId,
-            },
-            400,
-          ),
-        );
+            }),
+          );
+
+        case "tools/list":
+          return respond(
+            c.json({
+              jsonrpc: "2.0",
+              result: {
+                tools: [
+                  {
+                    name: "chat",
+                    description: `Send a message to ${character.name}`,
+                    inputSchema: {
+                      type: "object",
+                      properties: {
+                        message: { type: "string" },
+                        model: { type: "string" },
+                      },
+                      required: ["message"],
+                    },
+                  },
+                  {
+                    name: "get_info",
+                    description: `Get information about ${character.name}`,
+                    inputSchema: { type: "object", properties: {} },
+                  },
+                ],
+              },
+              id: rpcId,
+            }),
+          );
+
+        case "tools/call":
+          // The handler must settle its admission handoff before the using scope
+          // checks a terminal exit, so this intentionally awaits before return.
+          return respond(
+            await handleToolCall(c, character, params ?? {}, rpcId ?? null, {
+              id: caller.user.id,
+              organization_id: caller.user.organization_id,
+              apiKeyId: caller.apiKeyId,
+              access: caller.access,
+              executionCtx,
+            }),
+          );
+
+        case "ping":
+          return respond(c.json({ jsonrpc: "2.0", result: {}, id: rpcId }));
+
+        default:
+          return respond(
+            c.json(
+              {
+                jsonrpc: "2.0",
+                error: { code: -32601, message: "Method not found" },
+                id: rpcId,
+              },
+              400,
+            ),
+          );
+      }
+    } catch (error) {
+      return respondMcpResponse(mcpAuthError(c, error, null), isNotification);
     }
-  } catch (error) {
-    return respondMcpResponse(mcpAuthError(c, error, null), isNotification);
-  }
-});
+  }),
+);
 
 export async function handleToolCall(
   c: AppContext,
-  character: {
-    id: string;
-    name: string;
-    user_id: string;
-    organization_id: string;
-    monetization_enabled: boolean;
-    inference_markup_percentage: string | null;
-    system: string | null;
-    bio: string | string[];
-    settings: Record<string, unknown>;
-  },
+  character: Pick<
+    PublicInferenceAgent,
+    "id" | "name" | "user_id" | "bio" | "system"
+  > & { settings: Record<string, unknown> },
   params: Record<string, unknown>,
   rpcId: string | number | null | undefined,
   authUser: {
     id: string;
     organization_id: string;
     apiKeyId?: string | null;
-    admissionSnapshot?: InferenceAdmissionSnapshot;
-    credentialForAdmission?: () => InferenceCredentialCheck | undefined;
+    access?: ReadonlyInferenceAccess;
     executionCtx?: { waitUntil(promise: Promise<unknown>): void };
   },
 ): Promise<Response> {
@@ -466,15 +497,24 @@ export async function handleToolCall(
       effectiveThinkingBudget != null
         ? baseOutputTokens + effectiveThinkingBudget
         : baseOutputTokens;
-    const estimatedBaseCost = await estimateRequestCost(
-      model,
-      messages,
-      estimatedOutputTokens,
+    const access = authUser.access;
+    if (!access)
+      throw new ApiError(
+        503,
+        "service_unavailable",
+        "Agent inference is warming.",
+      );
+    const estimatedBaseCost = bufferedRequestEstimate(
+      readonlyTokenCost(
+        access,
+        estimateTokens(messages.map((message) => message.content).join(" ")),
+        estimatedOutputTokens,
+      ),
     );
     const requestId = `agent-mcp:${character.id}:${crypto.randomUUID()}`;
-    let admission: Awaited<ReturnType<typeof admitOrganizationInference>>;
+    let admission: ReturnType<typeof admitReadonlyInference>;
     try {
-      admission = await admitOrganizationInference({
+      admission = admitReadonlyInference(access, {
         context: {
           organizationId: authUser.organization_id,
           userId: authUser.id,
@@ -494,8 +534,6 @@ export async function handleToolCall(
           totalCost: estimatedBaseCost,
         },
         executionCtx: authUser.executionCtx,
-        admissionSnapshot: authUser.admissionSnapshot,
-        credential: authUser.credentialForAdmission?.(),
         atomicProviderBoundary: Boolean(authUser.executionCtx),
       });
     } catch (error) {
@@ -545,7 +583,14 @@ export async function handleToolCall(
         thinkingBudgetTokens: effectiveThinkingBudget,
       });
       const result = await streamText({
-        model: getLanguageModel(model),
+        maxOutputTokens: estimatedOutputTokens,
+        maxRetries: 0,
+        model: getLanguageModel(
+          model,
+          access.pooledCredential,
+          undefined,
+          fundedProviderRouting(admission.reservation?.routerTerms),
+        ),
         onError: ({ error }) => {
           streamError = error;
         },
@@ -573,37 +618,37 @@ export async function handleToolCall(
 
       const usage = ProviderUsageSchema.parse(await result.usage);
 
-      const { totalCost: actualBaseCost } = await calculateCost(
-        model,
-        provider,
+      const actualBaseCost = readonlyTokenCost(
+        access,
         usage.inputTokens,
         usage.outputTokens,
       );
-      const settlementTask = (async () => {
-        const reconciliation = await admission.settle(actualBaseCost);
-        if (reconciliation?.adjustmentType === "uncollected_overage") {
-          logger.error("[Agent MCP] Final usage overage was not collected", {
+      const settlementTask = async () => {
+        try {
+          admission.reservation?.recordSupplierUsage?.(usage.raw);
+          const reconciliation = await admission.settle(actualBaseCost);
+          if (reconciliation?.adjustmentType === "uncollected_overage") {
+            logger.error("[Agent MCP] Final usage overage was not collected", {
+              agentId: character.id,
+              ownerId: character.user_id,
+              consumerOrgId: authUser.organization_id,
+              reserved: reconciliation.reservedAmount,
+              actual: reconciliation.actualCost,
+            });
+          }
+        } catch (settlementError) {
+          // error-policy:J7 the response is already complete; durable admission
+          // recovery retains the lease while operators receive the accounting error.
+          logger.error("[Agent MCP] Deferred settlement failed", {
             agentId: character.id,
-            ownerId: character.user_id,
-            consumerOrgId: authUser.organization_id,
-            reserved: reconciliation.reservedAmount,
-            actual: reconciliation.actualCost,
+            error:
+              settlementError instanceof Error
+                ? settlementError.message
+                : String(settlementError),
           });
         }
-      })().catch((settlementError) => {
-        // error-policy:J7 the response is already complete; durable admission
-        // recovery retains the lease while operators receive the accounting error.
-        logger.error("[Agent MCP] Deferred settlement failed", {
-          agentId: character.id,
-          error:
-            settlementError instanceof Error
-              ? settlementError.message
-              : String(settlementError),
-        });
-      });
-      if (authUser.executionCtx)
-        authUser.executionCtx.waitUntil(settlementTask);
-      else await settlementTask;
+      };
+      await settleOffResponsePath(authUser.executionCtx, settlementTask);
 
       return c.json({
         jsonrpc: "2.0",

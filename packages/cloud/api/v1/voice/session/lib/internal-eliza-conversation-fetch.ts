@@ -56,6 +56,7 @@ export type InternalElizaConversationFetchFactory = (
 ) => InternalElizaConversationFetch;
 
 interface InternalVoiceSharedRuntime {
+  beforeDispatch?: () => void;
   dedicatedFetch?: typeof fetch;
   executionCtx?: BridgeExecutionContext;
   namespace?: RuntimeDurableObjectNamespace;
@@ -103,6 +104,8 @@ function unavailableResponse(
 export function createInternalElizaConversationFetchFactory(
   env: Bindings,
   executionCtx?: BridgeExecutionContext,
+  pinUntilSessionEnds = false,
+  beforeDispatch?: () => void,
 ): InternalElizaConversationFetchFactory {
   logger.info("[voice-sse-context] route construction", {
     cloudBindingsContext: hasCloudBindingsContext(),
@@ -128,14 +131,23 @@ export function createInternalElizaConversationFetchFactory(
           organizationId: claims.organizationId,
         })
       : null;
+    let pinnedAgent: SharedRuntimeAgent | null = null;
     const readCachedAgent = async (): Promise<SharedRuntimeAgent | null> => {
+      if (
+        pinnedAgent ||
+        (pinUntilSessionEnds && dedicatedResolution?.kind === "dedicated")
+      )
+        return pinnedAgent;
       if (personalAgent?.id === claims.agentId) {
         dedicatedResolution ??= { kind: "not_dedicated" };
         return personalAgent;
       }
       const cached = await cache.get<SharedRuntimeAgent>(cacheKey);
       const agent = isCachedVoiceAgent(cached, claims) ? cached : null;
-      if (agent) dedicatedResolution ??= { kind: "not_dedicated" };
+      if (agent) {
+        dedicatedResolution ??= { kind: "not_dedicated" };
+        if (pinUntilSessionEnds) pinnedAgent = agent;
+      }
       return agent;
     };
 
@@ -240,7 +252,9 @@ export function createInternalElizaConversationFetchFactory(
           // a fresh request-local DB context while the caller is beginning to
           // speak, then retain only its scoped transport closure for this
           // short-lived voice session.
-          await resolveDedicatedConversation();
+          const target = await resolveDedicatedConversation();
+          if (pinUntilSessionEnds && target.kind !== "dedicated")
+            throw Error("Hosted voice agent scope is unavailable");
         },
       );
     };
@@ -255,6 +269,7 @@ export function createInternalElizaConversationFetchFactory(
         async () => {
           try {
             const runtime: InternalVoiceSharedRuntime = {
+              beforeDispatch,
               executionCtx,
               namespace: env.SHARED_RUNTIME_CONVERSATIONS,
               readCachedAgent,
@@ -379,6 +394,7 @@ async function dispatchInternalElizaConversationFetch(
   init?: RequestInit,
   runtime?: InternalVoiceSharedRuntime,
 ): Promise<Response> {
+  runtime?.beforeDispatch?.();
   const request = new Request(input, init);
   const url = new URL(request.url);
   const pathValidation = validateCanonicalVoiceStreamPath(url, claims);

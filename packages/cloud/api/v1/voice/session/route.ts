@@ -1,3 +1,5 @@
+import { getPresentedMobileApiKeySecret } from "@elizaos/cloud-shared/lib/auth/mobile-api-key";
+import { inferenceSessionExpiresAt } from "@elizaos/cloud-shared/lib/services/readonly-inference";
 /** Handles flag-gated v1 Cloud realtime voice-session mint traffic. */
 
 import { agentSandboxesRepository } from "@elizaos/cloud-shared/db/repositories/agent-sandboxes";
@@ -15,6 +17,7 @@ import {
 } from "@elizaos/cloud-shared/lib/voice-session/config";
 import { consumeConsentNonce } from "@elizaos/cloud-shared/lib/voice-session/consent-nonce";
 import {
+  claimVoiceSessionToken,
   isVoiceSessionJwtConfigured,
   mintVoiceSessionToken,
   recordVoiceSessionJti,
@@ -86,6 +89,7 @@ app.post("/", async (c) => {
   // start never joins a stale token to a second auth/cache read.
   const caller = await requireGenerativeRouteCaller(c, {
     rateLimitEndpoint: "standard",
+    includeVerifiedCredential: true,
   });
   const auth = caller.user;
 
@@ -204,6 +208,41 @@ app.post("/", async (c) => {
       conversationId: body.conversationId,
     });
 
+    const owner = c.env.HOSTED_VOICE_CONNECTIONS;
+    if (!owner || !caller.credential)
+      return c.json({ error: "voice session control unavailable" }, 503);
+    const credentialEnd =
+      caller.credential.kind === "api_key"
+        ? (caller.credential.expiresAt ?? Number.MAX_SAFE_INTEGER)
+        : inferenceSessionExpiresAt(c.req.raw);
+    if (!credentialEnd || credentialEnd <= Date.now())
+      return c.json({ error: "credential expired" }, 401);
+    if (!(await claimVoiceSessionToken(minted.jti, minted.expSeconds)))
+      return c.json({ error: "voice session was already claimed" }, 409);
+    const assigned = await owner
+      .getByName(sessionId)
+      .fetch("https://voice.internal/issue", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          sessionId,
+          jti: minted.jti,
+          expiresAt: Math.min(credentialEnd, minted.expSeconds * 1000),
+          caller,
+          mobileCredential: !!getPresentedMobileApiKeySecret(c.req.raw),
+          agentId: sandboxAgent.id,
+          conversationId: body.conversationId,
+        }),
+      });
+    if (!assigned.ok) {
+      if (assigned.status === 402)
+        return c.json({ error: "insufficient voice funding" }, 402);
+      if (assigned.status === 403)
+        return c.json({ error: "voice access denied" }, 403);
+      if (assigned.status === 429)
+        return c.json({ error: "voice quota exhausted" }, 429);
+      return c.json({ error: "voice session control unavailable" }, 503);
+    }
     // Persist sessionId->jti so a revoke landing on ANY worker can durably
     // revoke by jti even if the live socket lives on a different isolate (SEC-6
     // cross-worker). Best-effort: revoke also severs same-worker directly.

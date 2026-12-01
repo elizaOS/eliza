@@ -1,19 +1,22 @@
 /** Real Responses+chat routes and OpenAI SDK; authority/billing are controlled ports. */
-import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
-import { createOpenAI } from "@ai-sdk/openai";
+import {
+  afterAll,
+  beforeAll,
+  expect,
+  setDefaultTimeout,
+  spyOn,
+  test,
+} from "bun:test";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  INFERENCE_AUTH_CONTEXT_VERSION,
+  type InferenceAuthContext,
+} from "@elizaos/cloud-shared/lib/services/inference-auth-cache";
+import { startInferenceRedis } from "../../__tests__/helpers/inference-redis";
 
+setDefaultTimeout(120_000);
 process.env.DATABASE_URL = "pglite://memory";
 process.env.NODE_ENV = "test";
-const auth = await import(
-  "@elizaos/cloud-shared/lib/services/inference-auth-context"
-);
-const providers = await import(
-  "@elizaos/cloud-shared/lib/providers/language-model"
-);
-const catalogue = await import(
-  "@elizaos/cloud-shared/lib/services/model-catalog"
-);
-const limits = await import("@elizaos/cloud-shared/lib/middleware/rate-limit");
 const admission = await import(
   "@elizaos/cloud-shared/lib/services/organization-inference-admission"
 );
@@ -35,82 +38,129 @@ let authCalls = 0;
 let admissions = 0;
 let normalSettlements = 0;
 let unknownSettlements = 0;
-let lastSettledCost: number | undefined;
+const actualCost = 0.000031;
+const credential = `eliza_responses_provider_${randomUUID()}`;
+let redis: Awaited<ReturnType<typeof startInferenceRedis>>;
+const realFetch = globalThis.fetch;
+const originalEnvironment = new Map<string, string | undefined>();
+function bindEnvironment(values: Record<string, string>) {
+  for (const [key, value] of Object.entries(values)) {
+    originalEnvironment.set(key, process.env[key]);
+    process.env[key] = value;
+  }
+}
 let holdDispatch: (() => Promise<void>) | undefined;
 let holdProvider: ((signal: AbortSignal) => Promise<Response>) | undefined;
 const spies: Array<{ mockRestore(): void }> = [];
-const model = createOpenAI({
-  apiKey: "local-test-key",
-  baseURL: "https://provider.invalid/v1",
-  fetch: (async (input, init) => {
-    expect(String(input)).toBe("https://provider.invalid/v1/chat/completions");
-    const body = JSON.parse(String(init?.body));
-    wireRequests.push(body);
-    if (holdProvider) {
-      const signal = init?.signal;
-      if (!signal) throw new Error("SDK fetch omitted the request signal");
-      return holdProvider(signal);
-    }
-    if (body.stream) {
-      const chunk = {
-        id: "provider-original",
-        object: "chat.completion.chunk",
-        created: 123,
-        model: "test",
-      };
-      return new Response(
-        [
-          `data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: { content: "stream output" }, finish_reason: null }] })}\n\n`,
-          `data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: providerFinishReason }], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } })}\n\n`,
-          "data: [DONE]\n\n",
-        ].join(""),
-        { headers: { "Content-Type": "text/event-stream" } },
-      );
-    }
-    return Response.json({
+async function providerFetch(input: RequestInfo | URL, init?: RequestInit) {
+  if (String(input) !== "https://provider.invalid/v1/chat/completions")
+    return realFetch(input, init);
+  const body = JSON.parse(String(init?.body));
+  wireRequests.push(body);
+  if (holdProvider) {
+    const signal = init?.signal;
+    if (!signal) throw new Error("SDK fetch omitted the request signal");
+    return holdProvider(signal);
+  }
+  if (body.stream) {
+    const chunk = {
       id: "provider-original",
-      object: "chat.completion",
+      object: "chat.completion.chunk",
       created: 123,
       model: "test",
-      choices: [
-        {
-          index: 0,
-          message: providerMessage,
-          finish_reason: providerFinishReason,
-        },
-      ],
-      usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
-    });
-  }) as typeof fetch,
-}).chat("test");
-beforeAll(() => {
-  spies.push(
-    spyOn(auth, "resolveInferenceAuthContext").mockImplementation(async () => {
+    };
+    return new Response(
+      [
+        `data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: { content: "stream output" }, finish_reason: null }] })}\n\n`,
+        `data: ${JSON.stringify({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: providerFinishReason }], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } })}\n\n`,
+        "data: [DONE]\n\n",
+      ].join(""),
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+  }
+  return Response.json({
+    id: "provider-original",
+    object: "chat.completion",
+    created: 123,
+    model: "test",
+    choices: [
+      {
+        index: 0,
+        message: providerMessage,
+        finish_reason: providerFinishReason,
+      },
+    ],
+    usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+  });
+}
+beforeAll(async () => {
+  redis = await startInferenceRedis(async (name) => {
+    if (name === "EVAL_RO") {
       authCalls++;
-      return {
-        kind: "authorized",
-        source: "cache",
-        ctx: { userId: "test-user", orgId: "test-org", apiKeyId: null },
-      } as Awaited<ReturnType<typeof auth.resolveInferenceAuthContext>>;
+      await holdDispatch?.();
+    }
+  });
+  const stage = "responses-provider-contract";
+  bindEnvironment({
+    ...redis.bindings,
+    ENVIRONMENT: stage,
+    OPENAI_API_KEY: "controlled-openai-key",
+    OPENAI_BASE_URL: "https://provider.invalid/v1",
+  });
+  globalThis.fetch = providerFetch as typeof fetch;
+  const hash = (input: string) =>
+    createHash("sha256").update(input).digest("hex");
+  const prefix = `inference:readonly:v1:${hash(stage)}:`;
+  const key =
+    prefix +
+    "credential:" +
+    hash(JSON.stringify(["", credential, "", "", "openai-api"]));
+  const now = Date.now();
+  const ctx: InferenceAuthContext = {
+    v: INFERENCE_AUTH_CONTEXT_VERSION,
+    cachedAt: now,
+    userId: randomUUID(),
+    orgId: randomUUID(),
+    apiKeyId: randomUUID(),
+    keyHash: hash(credential),
+    appScopeId: null,
+    admission: {
+      authority: {
+        generation: "1",
+        source: "legacy",
+        sourceSubscriptionId: null,
+        sourceRevision: null,
+        projectionRevision: null,
+        catalogVersion: null,
+        effectiveFrom: "2020-01-01T00:00:00.000Z",
+        effectiveUntil: null,
+      },
+      subscriptionFunded: false,
+      balance: { balanceUsd: 10, balanceAt: now, balanceRevision: "1" },
+      rateLimits: {
+        completionsRpm: 1000,
+        embeddingsRpm: 60,
+        standardRpm: 60,
+        strictRpm: 15,
+      },
+      billingHold: false,
+    },
+  };
+  await redis.client.set(
+    key,
+    JSON.stringify({
+      kind: "authorized",
+      ctx,
+      payer: { kind: "organization" },
+      expiresAt: now + 3600000,
     }),
   );
-  spies.push(spyOn(limits, "enforceOrgRateLimit").mockResolvedValue(null));
-  spies.push(
-    spyOn(providers, "hasLanguageModelProviderConfigured").mockReturnValue(
-      true,
-    ),
-  );
-  spies.push(
-    spyOn(providers, "resolvePooledDirectProviderForModel").mockReturnValue(
-      null,
-    ),
-  );
-  spies.push(
-    spyOn(providers, "resolveAiProviderSource").mockReturnValue("openai"),
-  );
-  spies.push(spyOn(providers, "getLanguageModel").mockReturnValue(model));
-  spies.push(
-    spyOn(catalogue, "getCachedGatewayModelById").mockResolvedValue(null),
+  await redis.client.set(`${key}:refresh`, "another-refresh-in-progress");
+  await redis.client.set(
+    prefix +
+      "price:" +
+      hash(JSON.stringify(["chat", "test", "openai", "openai"])),
+    JSON.stringify({ input: 0.00001, output: 0.00002 }),
   );
   spies.push(
     spyOn(admission, "admitOrganizationInference").mockImplementation(
@@ -120,12 +170,12 @@ beforeAll(() => {
         let settled = false;
         return {
           mode: "durable_object_debit",
-          ...(holdDispatch && { markProviderDispatched: holdDispatch }),
+
           settle: async (cost: number) => {
             if (settled) return null;
             settled = true;
-            normalSettlements++;
-            lastSettledCost = cost;
+            if (cost === actualCost) normalSettlements++;
+            else if (cost > 0) unknownSettlements++;
             return null;
           },
           settleUnknown: async () => {
@@ -143,7 +193,7 @@ beforeAll(() => {
       inputTokens: 3,
       outputTokens: 2,
       totalTokens: 5,
-      totalCost: 0,
+      totalCost: actualCost,
     } as Awaited<ReturnType<typeof billing.billUsage>>),
   );
   spies.push(
@@ -160,7 +210,13 @@ beforeAll(() => {
     ),
   );
 });
-afterAll(() => {
+afterAll(async () => {
+  globalThis.fetch = realFetch;
+  await redis?.close();
+  for (const [key, value] of originalEnvironment) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   for (const spy of spies) spy.mockRestore();
 });
 
@@ -182,7 +238,10 @@ test("all system messages and media reach the actual SDK wire in order", async (
   const response = await app.fetch(
     new Request("https://cloud.test/", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${credential}`,
+      },
       body: JSON.stringify({
         model: "openai/test",
         instructions: " first instruction \n",
@@ -227,14 +286,18 @@ test("distinct requests keep distinct response identities within one clock tick"
   const { handleChatCompletionsPOST } = await import(
     "../chat/completions/route"
   );
-  const frozenClock = spyOn(Date, "now").mockReturnValue(123000);
+  const instant = Date.now();
+  const frozenClock = spyOn(Date, "now").mockReturnValue(instant);
   try {
     const ids: string[] = [];
     for (let i = 0; i < 2; i++) {
       const response = await handleChatCompletionsPOST(
         new Request("https://cloud.test/api/v1/chat/completions", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${credential}`,
+          },
           body: JSON.stringify({
             model: "openai/test",
             messages: [{ role: "user", content: "hello" }],
@@ -254,7 +317,8 @@ test("streaming retains instructions and a stable unique identity per request", 
   const { handleChatCompletionsPOST } = await import(
     "../chat/completions/route"
   );
-  const frozenClock = spyOn(Date, "now").mockReturnValue(123000);
+  const instant = Date.now();
+  const frozenClock = spyOn(Date, "now").mockReturnValue(instant);
   const requestIds: string[] = [];
   const messages = [
     { role: "system", content: "first" },
@@ -266,7 +330,10 @@ test("streaming retains instructions and a stable unique identity per request", 
       const response = await handleChatCompletionsPOST(
         new Request("https://cloud.test/api/v1/chat/completions", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${credential}`,
+          },
           body: JSON.stringify({
             model: "openai/test",
             stream: true,
@@ -302,7 +369,10 @@ test("a real SDK refusal keeps its text, status and recorded content", async () 
     const response = await app.fetch(
       new Request("https://cloud.test/", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${credential}`,
+        },
         body: JSON.stringify({ model: "openai/test", input: "hello" }),
       }),
       {},
@@ -346,7 +416,10 @@ test("unknown provider finish reason fails without a fabricated completion", asy
     const response = await app.fetch(
       new Request("https://cloud.test/", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${credential}`,
+        },
         body: JSON.stringify({ model: "openai/test", input: "hello" }),
       }),
       {},
@@ -358,8 +431,8 @@ test("unknown provider finish reason fails without a fabricated completion", asy
         passThroughOnException() {},
       },
     );
-    await Promise.all(tasks);
     const body = (await response.json()) as { status?: string };
+    await Promise.all(tasks);
     expect(response.status).toBe(503);
     expect(body.status).toBeUndefined();
     expect(normalSettlements).toBe(normalBefore);
@@ -373,6 +446,7 @@ test("unknown streaming finish reason emits failure instead of a successful stop
   const { handleChatCompletionsPOST } = await import(
     "../chat/completions/route"
   );
+  const background: Promise<unknown>[] = [];
   providerFinishReason = "provider_error";
   const normalBefore = normalSettlements;
   const unknownBefore = unknownSettlements;
@@ -380,13 +454,23 @@ test("unknown streaming finish reason emits failure instead of a successful stop
     const response = await handleChatCompletionsPOST(
       new Request("https://cloud.test/", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${credential}`,
+        },
         body: JSON.stringify({
           model: "openai/test",
           stream: true,
           messages: [{ role: "user", content: "hello" }],
         }),
       }),
+      {
+        executionCtx: {
+          waitUntil(task) {
+            background.push(task);
+          },
+        },
+      },
     );
     const frames = (await response.text())
       .split("\n")
@@ -404,6 +488,7 @@ test("unknown streaming finish reason emits failure instead of a successful stop
         .flatMap((frame) => frame.choices ?? [])
         .some((choice) => choice.finish_reason === "stop"),
     ).toBe(false);
+    await Promise.all(background);
     expect(normalSettlements).toBe(normalBefore);
     expect(unknownSettlements).toBe(unknownBefore + 1);
   } finally {
@@ -424,7 +509,10 @@ test("malformed provider refusal fails without coercing or discarding it", async
     const response = await handleChatCompletionsPOST(
       new Request("https://cloud.test/", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${credential}`,
+        },
         body: JSON.stringify({
           model: "openai/test",
           messages: [{ role: "user", content: "hello" }],
@@ -445,7 +533,10 @@ test("an empty provider refusal cannot turn billed empty output into success", a
     const response = await app.fetch(
       new Request("https://cloud.test/", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${credential}`,
+        },
         body: JSON.stringify({ model: "openai/test", input: "hello" }),
       }),
       {},
@@ -478,7 +569,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-for (const phase of ["dispatch commit", "provider fetch"] as const) {
+for (const phase of ["account lookup", "provider fetch"] as const) {
   test(`Responses forwards cancellation during ${phase}`, async () => {
     const { default: app } = await import("./route");
     const abort = new AbortController();
@@ -489,7 +580,7 @@ for (const phase of ["dispatch commit", "provider fetch"] as const) {
     const normalBefore = normalSettlements;
     const unknownBefore = unknownSettlements;
     let providerSignal: AbortSignal | undefined;
-    if (phase === "dispatch commit") {
+    if (phase === "account lookup") {
       holdDispatch = async () => {
         entered.resolve();
         await release.promise;
@@ -513,7 +604,10 @@ for (const phase of ["dispatch commit", "provider fetch"] as const) {
       app.fetch(
         new Request("https://cloud.test/", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${credential}`,
+          },
           body: JSON.stringify({ model: "openai/test", input: "hello" }),
           signal: abort.signal,
         }),
@@ -539,14 +633,13 @@ for (const phase of ["dispatch commit", "provider fetch"] as const) {
       const response = await pending;
       const body = await response.json();
       await Promise.all(tasks);
-      if (phase === "dispatch commit") {
+      if (phase === "account lookup") {
         expect(response.status).toBe(499);
         expect(body).toMatchObject({
           error: { code: "client_closed_request" },
         });
         expect(wireRequests).toHaveLength(wireBefore);
-        expect(normalSettlements).toBe(normalBefore + 1);
-        expect(lastSettledCost).toBe(0);
+        expect(normalSettlements).toBe(normalBefore);
         expect(unknownSettlements).toBe(unknownBefore);
       } else {
         expect(response.status).toBe(503);

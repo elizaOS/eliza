@@ -37,7 +37,7 @@ export class SpeechRevocationRegistry {
       !["api_key", "steward_session"].includes(identity.credential.kind) ||
       !Number.isSafeInteger(identity.expiresAt) ||
       identity.expiresAt <= Date.now() ||
-      identity.expiresAt > Date.now() + 65000 ||
+      identity.expiresAt > Date.now() + 120 * 60000 + 5000 ||
       (identity.credential.kind === "api_key" &&
         identity.credential.expiresAt != null &&
         identity.credential.expiresAt <= Date.now())

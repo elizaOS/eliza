@@ -1,6 +1,7 @@
 /** Routes cloud model requests to their configured provider and exposes matching availability contracts. */
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { ElizaError } from "@elizaos/core";
 import { APICallError, type LanguageModelMiddleware, RetryError, wrapLanguageModel } from "ai";
 import {
@@ -13,6 +14,7 @@ import {
 } from "../models";
 import { observeCerebrasFetch } from "../observability/cloud-backend-observability";
 import { getCloudBinding } from "../runtime/cloud-bindings";
+import type { RouterTextTerms } from "../services/ai-pricing/providers/openrouter";
 import type { SharedModelCallSelection } from "../services/shared-runtime/shared-runtime-timing";
 import type { PooledDirectProvider } from "../services/team-credential-pool/provider-map";
 import { logger } from "../utils/logger";
@@ -23,7 +25,7 @@ import {
 } from "./cloudflare-embeddings";
 import { RETRYABLE_UPSTREAM_STATUSES } from "./failover";
 import { toBitRouterModelId } from "./model-id-translation";
-import { getProviderKey } from "./provider-env";
+import { getOpenRouterBaseURL, getProviderKey, OPENROUTER_API_BASE_URL } from "./provider-env";
 import { createTeiEmbeddingModel } from "./tei-embeddings";
 import { hasAnyVastProviderConfigured, resolveVastEndpointConfig } from "./vast-endpoints";
 
@@ -173,14 +175,6 @@ function getOpenRouterApiKey(): string | null {
   return getProviderKey("OPENROUTER_API_KEY");
 }
 
-function getOpenRouterBaseURL(): string {
-  const baseUrl = (getProviderKey("OPENROUTER_BASE_URL") ?? "https://openrouter.ai/api/v1").replace(
-    /\/+$/,
-    "",
-  );
-  return baseUrl.endsWith("/v1") ? baseUrl : `${baseUrl}/v1`;
-}
-
 function getOpenRouterClient() {
   if (!openRouterClient) {
     const apiKey = getOpenRouterApiKey();
@@ -207,13 +201,49 @@ function getOpenRouterClient() {
  * applies. Used both as the BYOK fallback behind BitRouter and as the catch-all
  * router when BitRouter is not configured.
  */
-function getOpenRouterLanguageModel(model: string) {
+function getOpenRouterLanguageModel(
+  model: string,
+  terms?: RouterTextTerms,
+): WrappableLanguageModel {
   // `openrouter:<id>` forces OpenRouter (see pricing.ts); the prefix is ours,
   // not part of the OpenRouter model id.
   const openRouterModel = model.startsWith("openrouter:")
     ? model.slice("openrouter:".length)
     : model;
-  return getOpenRouterClient().chat(toBitRouterModelId(openRouterModel));
+  const wireModel = toBitRouterModelId(openRouterModel);
+  if (!terms) return getOpenRouterClient().chat(wireModel);
+  const baseURL = getOpenRouterBaseURL();
+  if (
+    terms.model !== wireModel ||
+    Date.now() >= terms.validUntil ||
+    baseURL !== OPENROUTER_API_BASE_URL
+  )
+    throw new ProviderConfigurationError("OpenRouter funding terms do not cover this request.");
+  const client = createOpenAICompatible({
+    name: "openrouter",
+    apiKey: getOpenRouterApiKey() ?? undefined,
+    baseURL,
+    headers: { "HTTP-Referer": "https://eliza.cloud", "X-Title": "Eliza Cloud" },
+    includeUsage: true,
+    supportsStructuredOutputs: true,
+    transformRequestBody: (body) => ({
+      ...body,
+      provider: {
+        only: [terms.tag],
+        allow_fallbacks: false,
+        require_parameters: true,
+        max_price: {
+          prompt: terms.promptPerMillion,
+          completion: terms.completionPerMillion,
+          request: 0,
+          image: 0,
+          audio: 0,
+        },
+      },
+      usage: { include: true },
+    }),
+  });
+  return client.chatModel(wireModel);
 }
 
 const CEREBRAS_OPENROUTER_FALLBACK_MODELS: Readonly<Record<string, string>> = {
@@ -511,6 +541,17 @@ export type ProviderFallbackPolicy = (context: ProviderFallbackContext) => Provi
 /** Current behavior: every retryable failure may fall back. */
 export const allowAllProviderFallback: ProviderFallbackPolicy = () => ({ allow: true });
 
+export function fundedProviderRouting(terms?: RouterTextTerms): LanguageModelRoutingOptions {
+  return {
+    router: terms,
+    standardTier: true,
+    fallbackPolicy: () => ({
+      allow: false,
+      reason: "Only the admitted inference supplier is funded",
+    }),
+  };
+}
+
 /** A fallback the installed {@link ProviderFallbackPolicy} refused. `cause` is the primary error. */
 export class ProviderFallbackRefusedError extends ElizaError {
   constructor(context: ProviderFallbackContext, reason: string, cause: unknown) {
@@ -532,6 +573,8 @@ export class ProviderFallbackRefusedError extends ElizaError {
 
 /** Optional per-call routing controls for {@link getLanguageModel}. */
 export interface LanguageModelRoutingOptions {
+  standardTier?: true;
+  router?: RouterTextTerms;
   /** Consulted before any cross-provider fallback. Defaults to allow-all. */
   fallbackPolicy?: ProviderFallbackPolicy;
 }
@@ -976,7 +1019,7 @@ export function getLanguageModel(
   if (requiresGatewayRouting(model)) {
     if (getOpenRouterApiKey()) {
       return withSuccessfulProviderSelection(
-        getOpenRouterLanguageModel(model),
+        getOpenRouterLanguageModel(model, routing.router),
         { provider: "openrouter", fallback: false },
         onProviderSelected,
       );
@@ -991,7 +1034,22 @@ export function getLanguageModel(
     const primary = getProviderKey("OPENAI_BASE_URL")
       ? getOpenAIClient().chat(modelId)
       : getOpenAIClient().languageModel(modelId);
-    return withRetryableFallback(primary, {
+    const charged = routing.standardTier
+      ? wrapLanguageModel({
+          model: primary,
+          middleware: {
+            specificationVersion: "v3",
+            transformParams: async ({ params }) => ({
+              ...params,
+              providerOptions: {
+                ...params.providerOptions,
+                openai: { ...params.providerOptions?.openai, serviceTier: "default" },
+              },
+            }),
+          },
+        })
+      : primary;
+    return withRetryableFallback(charged, {
       model,
       primaryProvider: "openai",
       alternateModel: model,
@@ -1018,7 +1076,7 @@ export function getLanguageModel(
   // Backup: OpenRouter (BYOK) serves any model we have no native key for.
   if (getOpenRouterApiKey()) {
     return withSuccessfulProviderSelection(
-      getOpenRouterLanguageModel(model),
+      getOpenRouterLanguageModel(model, routing.router),
       { provider: "openrouter", fallback: false },
       onProviderSelected,
     );

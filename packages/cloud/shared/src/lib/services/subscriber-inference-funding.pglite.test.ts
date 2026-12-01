@@ -511,6 +511,13 @@ describe("deferred subscriber inference funding", () => {
       adjustmentType: "overage",
     });
     expect(result.settlementTransactionIds).toHaveLength(2);
+    const { subscriptionFundingService } = await import("./subscription-funding");
+    expect(
+      await subscriptionFundingService.paidInferenceSettlement(
+        funded.org,
+        result.settlementTransactionIds,
+      ),
+    ).toBe(0.8);
     expect(await covered.reconcile(0.8)).toEqual(result);
     const afterCovered = await readState(funded.org);
     expect(afterCovered.balance).toBe("0.500000");

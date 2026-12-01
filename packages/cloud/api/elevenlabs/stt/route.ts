@@ -1,13 +1,6 @@
-/**
- * /api/elevenlabs/stt — alias for POST /api/v1/voice/stt.
- */
-
-import { forwardSameOriginRequest } from "@elizaos/cloud-shared/lib/http/same-origin-forward";
 import type { AppEnv } from "@elizaos/cloud-shared/types/cloud-worker-env";
 import { Hono } from "hono";
+import speech from "../../v1/voice/stt/route";
 
-const app = new Hono<AppEnv>();
-
-app.post("/", (c) => forwardSameOriginRequest(c, "/api/v1/voice/stt"));
-
-export default app;
+/** Mount the canonical speech handler in this Worker request. */
+export default new Hono<AppEnv>().route("/", speech);

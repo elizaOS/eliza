@@ -6,6 +6,10 @@
 
 import { getRequestIp } from "@elizaos/cloud-shared/lib/middleware/rate-limit-hono-cloudflare";
 import { logger } from "@elizaos/cloud-shared/lib/utils/logger";
+import {
+  afterInferenceBody,
+  inferenceBodyOpen,
+} from "@elizaos/cloud-shared/lib/utils/settle-off-response-path";
 import type {
   AppEnv,
   RuntimeRateLimitBinding,
@@ -21,6 +25,7 @@ const NATIVE_DEADLINE_MS = 20;
 interface InferenceIngressBucket {
   count: number;
   resetAt: number;
+  deniedByNative?: boolean;
 }
 
 type NativeOutcome =
@@ -101,7 +106,23 @@ export function inferenceIngressRateLimit(): MiddlewareHandler<AppEnv> {
     let allowed: boolean;
     let retryAfter = Math.ceil(WINDOW_MS / 1_000);
 
-    if (binding) {
+    let lifetime: { waitUntil(task: Promise<unknown>): void } | undefined;
+    try {
+      lifetime = c.executionCtx;
+    } catch {
+      lifetime = undefined;
+    }
+    if (binding && lifetime && inferenceBodyOpen(lifetime)) {
+      const bucket = consumeFallback(key, Date.now());
+      allowed = bucket.count <= MAX_REQUESTS && !bucket.deniedByNative;
+      policy = "worker-isolate-observed";
+      retryAfter = Math.max(1, Math.ceil((bucket.resetAt - Date.now()) / 1000));
+      afterInferenceBody(lifetime, async () => {
+        const outcome = await nativeDecision(binding, key);
+        if (outcome.kind === "decision" && !outcome.success)
+          bucket.deniedByNative = true;
+      });
+    } else if (binding) {
       const outcome = await nativeDecision(binding, key);
       ingress = outcome.kind;
       if (outcome.kind === "decision") {

@@ -178,7 +178,7 @@ export function resolveDay(now: number): { dayNumber: number; day: string } {
   };
 }
 
-function quotaDenial(
+export function quotaDenial(
   orgUsed: number,
   userUsed: number,
   requestedMinutes: number,

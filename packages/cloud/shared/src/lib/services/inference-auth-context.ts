@@ -696,6 +696,7 @@ export async function resolveInferenceAuthContext(
     if (!credential) {
       const session = await resolveInferenceSessionAuthContext(req, {
         useAuthCache: authCacheEnabled,
+        forceAuthoritative: options.forceAuthoritative,
         executionCtx: options.executionCtx,
         deferStrongCredentialCheck,
         includeVerifiedCredential: options.includeVerifiedCredential === true,

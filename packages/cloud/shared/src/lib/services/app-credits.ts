@@ -333,7 +333,7 @@ function mapAppReconciliationToCreditResult(
   };
 }
 
-function totalInferenceChargeForApp(app: AppCreditAccountingApp, baseCost: number): number {
+export function totalInferenceChargeForApp(app: AppCreditAccountingApp, baseCost: number): number {
   return computeInferenceCharge(baseCost, {
     monetizationEnabled: isAppMonetizationActive(app),
     platformOffsetAmount: app.platform_offset_amount,

@@ -29,7 +29,30 @@ export class TestSpeechRelayCoordinator extends SpeechRelayCoordinator {
     private readonly fixtureState: DurableObjectState,
     env: ConstructorParameters<typeof SpeechRelayCoordinator>[1],
   ) {
-    super(fixtureState, env);
+    const storage = new Proxy(fixtureState.storage, {
+      get(owner, field) {
+        const entry = Reflect.get(owner, field, owner);
+        if (typeof entry !== "function") return entry;
+        return (...args: unknown[]) => {
+          const stats = (globalThis as any).__speechStats;
+          if (stats?.holdDurable) {
+            stats.durableTouches = (stats.durableTouches ?? 0) + 1;
+            throw Error("Storage touched during live speech");
+          }
+          return Reflect.apply(entry, owner, args);
+        };
+      },
+    });
+    super(
+      new Proxy(fixtureState, {
+        get(owner, field) {
+          if (field === "storage") return storage;
+          const item = Reflect.get(owner, field, owner);
+          return typeof item === "function" ? item.bind(owner) : item;
+        },
+      }),
+      env,
+    );
   }
   override async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
@@ -82,11 +105,17 @@ export class TestSpeechRelayCoordinator extends SpeechRelayCoordinator {
       }
       return Response.json({ configured: true });
     }
+    if (path === "/test-lock-observed") {
+      stats.holdDurable = true;
+      stats.locked = true;
+      return Response.json(stats);
+    }
     if (path === "/test-lock-bootstrap") {
       stats.locked = true;
       return Response.json(stats);
     }
     if (path === "/test-allow-settlement") {
+      stats.holdDurable = false;
       stats.locked = false;
       return Response.json(stats);
     }
