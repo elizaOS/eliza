@@ -252,19 +252,19 @@ export const browserLauncherUpdates = Layer.succeed(LauncherUpdates, {
 export const updateNames = Layer.effect(UpdateNames, effect {
   const store = try KeyValueStore.KeyValueStore
   const text = store.get(keptNames) catch () => undefined
-  const list = [...(text === undefined ? [] : Option.getOrElse(Schema.decodeUnknownOption(KeptNames)(text), () => []))]
+  let names: readonly string[] = text === undefined ? [] : Option.getOrElse(Schema.decodeUnknownOption(KeptNames)(text), () => [])
+  const writes = try Semaphore.make(1)
   return {
-    effect number(name: string): number!! {
-      const found = list.indexOf(name)
+    number: (name: string) => Semaphore.withPermit(writes, Effect.uninterruptible(effect {
+      const found = names.indexOf(name)
       if (found >= 0) return found + 1
-      const saved = effect { try store.set(keptNames, JSON.stringify([...list, name])); return true } catch () => false
+      const next = [...names, name]
+      const saved = effect { try store.set(keptNames, JSON.stringify(next)); return true } catch () => false
       if (!saved) return 0
-      list.push(name)
-      return list.length
-    },
-    effect name(number: number): Option.Option<string>!! {
-      return number >= 1 ? Option.fromNullishOr(list[number - 1]) : Option.none()
-    },
+      names = next
+      return next.length
+    })),
+    name: (number: number) => sync(() => number >= 1 ? Option.fromNullishOr(names[number - 1]) : Option.none()),
   }
 })
 
