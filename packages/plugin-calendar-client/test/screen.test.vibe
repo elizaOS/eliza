@@ -1,9 +1,10 @@
-// spec/calendar/screen/index.md, "Story: See my days"; spec/calendar/screen/sharing.md, "Story: Offer the agent only the Calendar actions this phone runs"; spec/calendar/screen/writing.md, "Story: Set an event's time with controls that never produce an impossible range"; spec/calendar/screen/agent.md, "Story: Approve what the agent changes"
+// spec/calendar/screen/index.md, "Story: See my days"; spec/calendar/screen/actions.md, "Story: Let the agent change my phone's calendar only through my reviews"; spec/calendar/screen/editor.md, "Story: Write an event"; spec/calendar/screen/sharing.md, "Story: Offer the agent only the Calendar actions this phone runs"; spec/calendar/screen/writing.md, "Story: Set an event's time with controls that never produce an impossible range"; spec/calendar/screen/agent.md, "Story: Approve what the agent changes"
 import { afterEach, describe, expect, it } from "@effect/vitest"
 import { vi } from "vitest"
 import {
-  type KeptNumbers, type ShownRead, calendarCapabilities, changeRequestComplete, civilDay, createChangeRequestsStore, createShownStore, decodeChangeRequest, feedParams,
-  localWallTime, numbersStartAt, numbersUnreadAt, readHolds, repeatText, shiftDays, wallDateTime,
+  type CalendarPhonePort, type FeedEvent, type KeptNumbers, type ShownRead, CalendarPhoneActions, agentEventFields, boundIn, calendarCapabilities, changeRequestAsAsked, changeRequestComplete,
+  changeRequestRevision, civilDay, createChangeRequestsStore, createInspections, createShownStore, decodeChangeRequest, executeCalendarOnPhone, feedParams, feedRow, feedRows, filedBy,
+  filedRequests, localWallTime, numbersStartAt, numbersUnreadAt, readHolds, repeatText, reviewedReadsMachine, shiftDays, wallDateTime, writeSeen,
 } from "../src/index.vibe"
 
 afterEach(() => {
@@ -116,5 +117,127 @@ describe("The Calendar actions the phone offers the agent", () => {
     expect(calendarCapabilities([])).toEqual(["calendar.local-event.v1"])
     expect(calendarCapabilities(["calendar.next-read.v1", "calendar.availability-read.v1", "device.named-target.v1", "calendar.agenda-read.v1"]))
       .toEqual(["calendar.local-event.v1", "calendar.next-read.v1", "calendar.availability-read.v1", "device.named-target.v1"])
+  })
+})
+
+const feedEvent = (overrides: Partial<FeedEvent> = {}): FeedEvent => ({
+  id: "lunch", externalId: "g-lunch", agentId: "agent", provider: "google", side: "owner", calendarId: "primary", title: "Lunch", description: "", location: "",
+  status: "confirmed", startAt: "2026-11-24T12:00:00.000Z", endAt: "2026-11-24T13:00:00.000Z", isAllDay: false, timezone: "UTC", htmlLink: null, conferenceLink: null,
+  organizer: null, attendees: [], metadata: { etag: "\"e1\"" }, syncedAt: "2026-11-24T08:00:00.000Z", updatedAt: "2026-11-24T08:00:00.123Z", ...overrides,
+} as FeedEvent)
+
+const person = (email: string, self: boolean, organizer: boolean, responseStatus: string, displayName: string | null = null) => ({ email, displayName, responseStatus, self, organizer, optional: false })
+
+describe("The agent's calendar as the phone shows it", () => {
+  it(`Each event of the agent's feed is shown as the owner may act on it (spec/calendar/screen/writing.md, "An invitee answers Going or Maybe from the invitation; Decline stays the deletion's decline"; spec/calendar/screen/presentation.md, "An event's page is offered only for a Google event at a plain HTTPS address without credentials"; spec/calendar/screen/presentation.md, "A day is free only when the read covering it was complete")`, () => {
+    inZone("UTC")
+    const invited = feedRow(feedEvent({ attendees: [person("owner@example.com", true, false, "needsAction"), person("host@example.com", false, true, "accepted", "Host")], htmlLink: "https://calendar.google.com/event?eid=1" }))
+    const managed = feedRow(feedEvent({ metadata: { managed: true, etag: "\"e2\"" }, attendees: [person("owner@example.com", true, false, "needsAction")], htmlLink: "https://user:pw@calendar.google.com/x" }))
+    const unversioned = feedRow(feedEvent({ provider: "microsoft", metadata: {}, updatedAt: "" }))
+    expect([invited.answer, invited.answerable, invited.cancel, invited.link !== "", invited.version, invited.people.map((one) => one.name), invited.changedAt])
+      .toEqual(["AnswerAwaited", true, "DeclineInvitation", true, "\"e1\"", ["Host"], Date.parse("2026-11-24T08:00:00.123Z")])
+    expect([managed.answerable, managed.managed, managed.link, unversioned.editable]).toEqual([false, true, "", false])
+    const asked = feedParams(civilDay(Date.UTC(2026, 10, 24)))
+    const whole = feedRows({ state: "partial", timeMin: asked.timeMin, timeMax: asked.timeMax, events: [feedEvent(), feedEvent({ id: "broken", startAt: "never" })] }, asked)
+    expect([whole?.rows.map((row) => row.key), whole?.partial, whole?.exact, feedRows({ state: "unavailable", timeMin: "", timeMax: "", events: [] }, asked)])
+      .toEqual([["lunch"], true, true, undefined])
+  })
+
+  it(`An agent write is read back, and an all-day event goes as whole UTC dates (spec/calendar/screen/writing.md, "An applied create, change or answer is read back; only a read back that finds it as asked says saved"; spec/calendar/screen/writing.md, "An applied deletion is never reported as an event Calendar could not look up"; spec/calendar/screen/editor.md, "An event ends after it starts")`, () => {
+    inZone("America/New_York")
+    const day = civilDay(new Date(2026, 10, 24, 12).getTime())
+    const allDay = { title: " Offsite ", place: "HQ", notes: "Bring laptops", begin: wallDateTime(day, 0, 0), end: wallDateTime(day + 1, 0, 0), allDay: true }
+    expect(agentEventFields(allDay)).toEqual({ title: "Offsite", description: "Bring laptops", location: "HQ", startAt: "2026-11-24T00:00:00.000Z", endAt: "2026-11-25T00:00:00.000Z", isAllDay: true, timeZone: "UTC" })
+    expect(agentEventFields({ ...allDay, end: allDay.begin }).endAt).toBe("2026-11-25T00:00:00.000Z")
+    const timed = { ...allDay, allDay: false, begin: wallDateTime(day, 9, 0), end: wallDateTime(day, 10, 0) }
+    expect(agentEventFields(timed).timeZone).toBe("America/New_York")
+    const row = { ...createShownStore().keep("Google", day, [{ ...feedRow(feedEvent({ id: "offsite" })), begin: timed.begin, end: timed.end, cancel: "DeclineInvitation" }])[0]!, cancel: "DeclineInvitation" as const }
+    const fields = agentEventFields(timed)
+    const readBack = (overrides: object = {}) => [{ id: "offsite", title: fields.title, description: fields.description, location: fields.location, startAt: fields.startAt, endAt: fields.endAt, isAllDay: false, attendees: [], ...overrides }]
+    expect([
+      writeSeen(readBack(), row, "ChangeKind", "", timed), writeSeen(readBack({ description: "" }), row, "ChangeKind", "", timed), writeSeen(undefined, row, "ChangeKind", "", timed),
+      writeSeen([], row, "DeleteKind", ""), writeSeen(readBack({ attendees: [{ self: true, responseStatus: "declined" }] }), row, "DeleteKind", ""), writeSeen(undefined, row, "DeleteKind", ""),
+      writeSeen(readBack({ attendees: [{ self: true, responseStatus: "tentative" }] }), row, "AnswerKind", "tentative"), writeSeen([], row, "AnswerKind", "declined"),
+    ]).toEqual(["Saved", "SentUnverified", "SentUnverified", "Deleted", "Deleted", "DeletedByReceipt", "Saved", "Saved"])
+  })
+})
+
+describe("What the agent's change cards say after the owner decides", () => {
+  it(`Approve what the agent changes, and see it under the reply that filed it (spec/calendar/screen/agent.md, "The read back says whether the change is there as approved, and the agent is told"; spec/calendar/screen/agent.md, "The card shows in the conversation too, under the reply that filed its request, typed or spoken")`, () => {
+    inZone("UTC")
+    const day = civilDay(Date.UTC(2026, 10, 24))
+    const rows = createShownStore().keep("Google", day, [feedRow(feedEvent())])
+    const requests = createChangeRequestsStore()
+    const fields = { title: "Lunch moved", description: "", location: "", startAt: "2026-11-24T13:00:00.000Z", endAt: "2026-11-24T14:00:00.000Z", isAllDay: false, timeZone: "UTC", attendees: [] }
+    const filed = (id: string, change: Record<string, unknown>, revision = "r1") => requests.fromWire({ id, revision, state: "pending", expiresAt: "2026-11-24T12:00:00.000Z", payload: { change, targetStartAt: "2026-11-24T12:00:00.000Z" } }, 0)
+    const target = { source: { calendarId: "primary" }, eventId: "lunch", expectedVersion: "\"e1\"" }
+    const update = filed("move", { action: "modify_event", account: "owner", target, scope: "instance", fields })
+    const cancel = filed("drop", { action: "cancel_event", account: "owner", target, scope: "instance" })
+    const stale = filed("drop", { action: "cancel_event", account: "owner", target: { ...target, expectedVersion: "\"e0\"" }, scope: "instance" }, "r2")
+    const moved = [feedEvent({ title: "Lunch moved", startAt: fields.startAt, endAt: fields.endAt })]
+    expect([update && changeRequestAsAsked(update, moved), update && changeRequestAsAsked(update, [feedEvent()]), cancel && changeRequestAsAsked(cancel, []), cancel && changeRequestAsAsked(cancel, [feedEvent()])]).toEqual([true, false, false, true])
+    expect([update && changeRequestRevision(update, rows), stale && changeRequestRevision(stale, rows)]).toEqual([0, 3])
+    const ran = [{ action: "REPLY" }, { action: "CALENDAR", data: { approvalRequestId: "move" } }, { action: "CALENDAR", data: { approvalRequestId: "" } }]
+    const now = { filed: filedRequests(ran).map((request) => ({ conversation: 7, message: "m-1", request })), shown: "ChangeUnderWay" as const, holds: "move" }
+    expect([filedRequests(ran), boundIn(now, 7), filedBy(now, 7), boundIn(now, 8), boundIn({ ...now, holds: "drop" }, 7)]).toEqual([["move"], "move", "m-1", undefined, undefined])
+    const inspections = createInspections()
+    inspections.keep(2, { kind: "calendar-source", id: "1", revision: "a", accountId: "1", sourceRevision: "a" })
+    inspections.keep(3, { kind: "calendar-source", id: "1", revision: "b", accountId: "1", sourceRevision: "b" })
+    expect([inspections.of(2), inspections.of(3)?.revision]).toEqual([undefined, "b"])
+  })
+})
+
+describe("The agent's Calendar actions on the phone", () => {
+  const open = { kind: "calendar-event", id: "41", revision: "r7", accountId: "3", sourceRevision: "s9" } as const
+  const target = { sourceId: "3", sourceRevision: "s9", eventId: "41", revision: "r7" }
+  const call = { proposalId: "p-1", operationId: "op-1", attemptId: 1 }
+
+  const phone = effect (overrides: Partial<CalendarPhonePort> = {}) => {
+    inZone("UTC")
+    const kept = try Ref.make(CalendarPhoneActions.initial)
+    const reviewed = try Ref.make<ReadonlyArray<unknown>>([])
+    const windowOver = try Deferred.make<void>()
+    const day = civilDay(Date.UTC(2026, 10, 24))
+    const [row] = createShownStore().keep("Phone", day, [{ key: "41", calendarId: "3", title: "Dentist", place: "", notes: "", begin: Date.UTC(2026, 10, 24, 9), end: Date.UTC(2026, 10, 24, 10), allDay: false, recurring: false, repeat: "", link: "", video: "", people: [], answer: "NotInvited", answerable: false, managed: false, series: "", editable: true, cancel: "OrganizerCancel", version: "" }])
+    const port: CalendarPhonePort = {
+      now: () => Effect.succeed({ screen: "OnCalendar", hidden: false, open: row?.id ?? 0, row, subject: open }),
+      owner: () => Effect.succeed("owner-1"),
+      requestAccess: () => Effect.succeed(true),
+      readAccess: () => Effect.succeed(true),
+      review: (run) => Effect.as(Ref.update(reviewed, (all) => [...all, run.operation]), { status: "queued" }),
+      cancelReview: () => Effect.void,
+      readRange: () => Effect.succeed({ status: "ready", events: [] }),
+      stillThere: () => Effect.succeed(false),
+      undoWindow: () => Deferred.await(windowOver),
+      ...overrides,
+    }
+    const machine = try CalendarPhoneActions.machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
+    const run = (op: Parameters<typeof executeCalendarOnPhone>[1]) => Effect.provide(Effect.provideService(executeCalendarOnPhone(port, op, call), CalendarPhoneActions.Machine, machine), reviewedReadsMachine())
+    return { kept, reviewed, windowOver, run }
+  }
+
+  it.effect(`A deletion the owner approved is only held, and the agent is told nothing until its window ends (spec/calendar/screen/actions.md, "A deletion is only held, and what the agent is told is unknown while Undo can still win"; spec/calendar/screen/actions.md, "The phone reads the open event again; a changed one is refused there, and a cancelled review changes nothing")`, effect () => {
+    const { kept, reviewed, windowOver, run } = try phone()
+    const held = try run({ type: "calendar_delete", target })
+    expect([held, (try Ref.get(kept)).holding, (try Ref.get(reviewed)).length]).toEqual([undefined, true, 1])
+    try Deferred.succeed(windowOver, undefined)
+    const ended = try Effect.repeat(Ref.get(kept), { until: (state) => !state.holding })
+    expect([ended.holding, ended.sent, ended.undone]).toEqual([false, 1, 0])
+    const moved = try run({ type: "calendar_delete", target: { ...target, revision: "r8" } })
+    expect([moved, (try Ref.get(reviewed)).length]).toEqual([{ kind: "refused", code: "DEVICE_NOT_DISPATCHED" }, 1])
+  })
+
+  it.effect(`A named change goes only to the open event of that name, and a range only while the phone is seen (spec/calendar/screen/sharing.md, "A change or deletion of an event the owner named is asked only for the open event, and only when its title is that name"; spec/calendar/screen/sharing.md, "A range is read only while Calendar can be seen and Android lets it read the calendar"; spec/calendar/screen/actions.md, "Creating on the phone and reading next ask Android for access first; a refusal fails before the phone's review")`, effect () => {
+    const { run } = try phone({ review: () => Effect.succeed({ status: "applied", result: { version: 1 } }) })
+    const fields = { title: "Dentist", description: "", location: "", start: "2026-11-24T09:00:00.000Z", end: "2026-11-24T11:00:00.000Z", timeZone: "UTC" }
+    expect(try run({ type: "calendar_named", action: "update", name: "Gym", fields })).toEqual({ kind: "refused", code: "name_differs" })
+    expect(try run({ type: "calendar_named", action: "update", name: " dentist ", fields }))
+      .toEqual({ kind: "applied", result: { version: 1, kind: "calendar_named", action: "update", name: " dentist ", basis: "owner-chosen", operation: { type: "calendar_update", target, fields }, record: { version: 1 } } })
+    const range = { type: "read_calendar_range", calendarIds: ["3"], start: "2026-11-24T00:00:00.000Z", end: "2026-11-25T00:00:00.000Z", timeZone: "UTC", maximumEvents: 5 } as const
+    const hidden = try phone({ now: () => Effect.succeed({ screen: "OnCalendar", hidden: true, open: 0, row: undefined, subject: undefined }) })
+    const refusedAccess = try phone({ requestAccess: () => Effect.succeed(false) })
+    const local = { type: "calendar_create_local", fields } as const
+    expect([try run(range), try hidden.run(range), try refusedAccess.run(local), (try Ref.get(refusedAccess.reviewed)).length])
+      .toEqual([{ kind: "applied", result: { kind: "calendar", events: [] } }, { kind: "refused", code: "DEVICE_NOT_DISPATCHED" }, { kind: "refused", code: "DEVICE_NOT_DISPATCHED" }, 0])
   })
 })

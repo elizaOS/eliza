@@ -1,0 +1,193 @@
+// spec/calendar/screen/actions.md, "Story: Let the agent change my phone's calendar only through my reviews"; spec/calendar/screen/sharing.md, "Story: Be told plainly what the agent was shown of an event I named"; spec/calendar/screen/sharing.md, "Story: Let a reviewed step read my phone's calendars for the range I approved"
+import { NOT_DISPATCHED, readResult } from "@elizaos/agent"
+import type { ExecutorCall } from "@elizaos/agent"
+import type { AndroidCalendarRangeRead, AndroidCalendarRangeReply } from "@elizaos/os-bridges"
+import * as Actions from "../../gen/calendar__screen__actions.effect.vibe"
+import type { Action, Screen } from "../../gen/calendar__screen__actions.ts"
+import type { Named } from "../../gen/calendar__screen__sharing.ts"
+import { namedChangeAllowed, rangeAdmitted, rangeOutcome, said, shareOffered } from "../../gen/calendar__screen__sharing.effect.vibe"
+import { CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, executeNamedCalendarRead, type NamedCalendarReadContext, type NamedReadUnavailable } from "../client/named-read.vibe"
+import type { CalendarOperation } from "./operations.vibe"
+import type { ShownRow } from "./rows.vibe"
+import type { CalendarObject } from "./subject.vibe"
+
+export interface CalendarPhoneNow {
+  readonly screen: Screen
+  readonly hidden: boolean
+  readonly open: number
+  readonly row: ShownRow | undefined
+  readonly subject: CalendarObject | undefined
+}
+
+export interface CalendarPhoneReview {
+  readonly status: string
+  readonly result?: unknown
+  readonly feedComplete?: boolean
+}
+
+export interface CalendarPhonePort {
+  readonly now: () => CalendarPhoneNow!!
+  readonly owner: () => string!!
+  readonly requestAccess: () => boolean!!
+  readonly readAccess: () => boolean!!
+  readonly review: (run: { readonly operation: unknown; readonly operationId: string }) => CalendarPhoneReview!NamedReadUnavailable
+  readonly cancelReview: (operationId: string) => void!!
+  readonly readRange: (asked: AndroidCalendarRangeRead) => (AndroidCalendarRangeReply | undefined)!!
+  readonly stillThere: (row: ShownRow) => boolean!!
+  readonly undoWindow: () => void!!
+}
+
+type Target = { readonly sourceId: string; readonly sourceRevision: string; readonly eventId: string; readonly revision: string }
+
+const refused = { kind: "refused", code: NOT_DISPATCHED } as const
+
+export function sameTarget(open: CalendarObject | undefined, target: Target): boolean {
+  return open?.kind === "calendar-event" && open.accountId === target.sourceId && open.sourceRevision === target.sourceRevision
+    && open.id === target.eventId && open.revision === target.revision
+}
+
+export function targetOf(open: CalendarObject | undefined): Target | undefined {
+  return open?.kind === "calendar-event" ? { sourceId: open.accountId, sourceRevision: open.sourceRevision, eventId: open.id, revision: open.revision } : undefined
+}
+
+export function foldedIncludes(title: string, name: string): boolean {
+  const fold = (text: string) => text.normalize("NFKC").toLowerCase().trim()
+  return fold(title).includes(fold(name))
+}
+
+export function sameTitle(title: string, name: string): boolean {
+  const fold = (text: string) => text.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase()
+  return fold(title) !== "" && fold(title) === fold(name)
+}
+
+export function actOf(op: CalendarOperation): Action | undefined {
+  switch (op.type) {
+    case "calendar_create_local": return "CreateOnPhone"
+    case "calendar_read_next": return "ReadNext"
+    case "calendar_read_selected": return "ReadOpen"
+    case "calendar_update": return "ChangeOpen"
+    case "calendar_delete": return "DeleteOpen"
+    default: return undefined
+  }
+}
+
+function answered(ending: Actions.Actions, reply: CalendarPhoneReview, record: (result: unknown) => unknown) {
+  if (ending.ending === "Done") return { kind: "applied", result: record(reply.result) }
+  if (ending.ending === "Unknown") return undefined
+  if (ending.review === "Cancelled") return { kind: "refused", code: "cancelled" }
+  if (ending.review === "Refused") return { kind: "refused", code: "target_changed" }
+  return refused
+}
+
+function reviewEvent(status: string): Actions.Event {
+  return status === "cancelled" ? { type: "reviewCancelled" }
+    : status === "conflict" || status === "changed" ? { type: "reviewRefused" }
+    : status === "queued" ? { type: "reviewHeld" }
+    : status === "applied" || status === "saved" || status === "shared" ? { type: "reviewApplied" }
+    : { type: "unanswered" }
+}
+
+// spec/calendar/screen/actions.md, "There is no direct path: the only way in is the owner's card on the bound screen"; spec/calendar/screen/actions.md, "Creating on the phone and reading next ask Android for access first; a refusal fails before the phone's review"; spec/calendar/screen/actions.md, "The phone reads the open event again; a changed one is refused there, and a cancelled review changes nothing"; spec/calendar/screen/actions.md, "A deletion is only held, and what the agent is told is unknown while Undo can still win"
+effect function onPhone(port: CalendarPhonePort, exact: CalendarOperation, act: Action, call: ExecutorCall, record: (result: unknown) => unknown) {
+  const machine = try Actions.Machine
+  const unbound = act === "CreateOnPhone" || act === "ReadNext"
+  const before = try port.now()
+  const target = "target" in exact ? exact.target : undefined
+  const bound = unbound || (target !== undefined && sameTarget(before.subject, target))
+  const access = unbound ? (act === "CreateOnPhone" ? try port.requestAccess() : try port.readAccess()) : true
+  effect function send(event: Actions.Event): (Actions.Actions | undefined)!! {
+    return machine.send(event) catch () => undefined
+  }
+  if ((try send({ type: "scene", screen: before.screen, sensitive: false, open: bound && !unbound ? before.open : 0, access })) === undefined) return refused
+  if (before.hidden) try send({ type: "goAway" })
+  if ((try send({ type: "propose", act })) === undefined) return refused
+  if ((try send({ type: "approve" })) === undefined) return refused
+  if ((try send({ type: "accessRefused" })) !== undefined) {
+    try send({ type: "finish" })
+    return refused
+  }
+  if ((try send({ type: "askReview" })) === undefined) {
+    try send({ type: "finish" })
+    return refused
+  }
+  const row = bound && !unbound ? (try port.now()).row : undefined
+  const reply = port.review({ operation: exact, operationId: call.operationId }) catch () => ({ status: "unknown" })
+  const ending = (try send(reviewEvent(reply.status))) ?? (try send({ type: "unanswered" })) ?? (try machine.get())
+  if (ending.holding) fork.detached (effect {
+    try port.undoWindow()
+    const still = row === undefined ? false : try port.stillThere(row)
+    try send(still ? { type: "undo" } : { type: "windowEnds" })
+  })
+  try send({ type: "finish" })
+  return answered(ending, reply, record)
+}
+
+const sentences: Readonly<Record<string, string>> = {
+  SaysShared: "Shared the event you chose.",
+  SaysOpenIt: "Open the event in Calendar first. Nothing was shared.",
+  SaysItChanged: "The event changed before it could be shared. Nothing was shared.",
+  SaysTheNameDiffers: "The open event has a different name. Nothing was shared.",
+  SaysNotShared: "The event wasn’t shared.",
+}
+
+function contextOf(now: CalendarPhoneNow, owner: string): NamedCalendarReadContext {
+  return {
+    view: now.hidden ? "hidden" : now.screen === "OnCalendar" ? "calendar" : now.screen === "OnHome" ? "home" : "other", sensitive: false, owner,
+    ...(now.subject?.kind === "calendar-event" ? { selectedObject: now.subject } : {}),
+  }
+}
+
+// spec/calendar/screen/sharing.md, "What Calendar tells the agent says shared exactly when the event was shared, and otherwise why not"; spec/calendar/screen/sharing.md, "The phone's Share review is offered only for the event open on a Calendar screen that is not sensitive"
+effect function namedRead(port: CalendarPhonePort, op: CalendarOperation, call: ExecutorCall) {
+  const owner = try port.owner()
+  const before = try port.now()
+  const context = contextOf(before, owner)
+  const offered = shareOffered(context.view === "calendar", false, context.selectedObject !== undefined)
+  const provider = { executeAgent: port.review, cancelAgent: (input: { readonly operationId: string }) => port.cancelReview(input.operationId) }
+  const current = () => contextOf(Effect.runSync(port.now()), owner)
+  const outcome = offered ? (executeNamedCalendarRead(provider, op, call.operationId, context, [CALENDAR_NAMED_READ_CAPABILITY, CALENDAR_CAPABILITY], current) catch () => undefined) : undefined
+  if (outcome?.status === "succeeded") return { kind: "applied", result: outcome.foregroundResult }
+  const after = try port.now()
+  const named: Named = !offered ? "NotOpen"
+    : JSON.stringify(contextOf(after, owner).selectedObject) !== JSON.stringify(context.selectedObject) ? "Changed"
+    : after.row !== undefined && op.type === "calendar_named" && !foldedIncludes(after.row.title, op.name) ? "NameDiffers"
+    : "NamedUnavailable"
+  return { kind: "refused", code: "not_shared", result: { summary: sentences[said(named)] } }
+}
+
+// spec/calendar/screen/sharing.md, "A range is read only while Calendar can be seen and Android lets it read the calendar"; spec/calendar/screen/sharing.md, "Only a whole read within the step's limit is shared, with titles and times alone"
+effect function rangeRead(port: CalendarPhonePort, op: Extract<CalendarOperation, { type: "read_calendar_range" }>) {
+  const seen = !(try port.now()).hidden
+  const access = seen ? try port.readAccess() : false
+  if (!rangeAdmitted(seen, access)) return refused
+  const read = try port.readRange({ calendarIds: op.calendarIds, start: op.start, end: op.end, timeZone: op.timeZone, maximumEvents: op.maximumEvents })
+  const events = read?.status === "ready" && Array.isArray(read.events) ? read.events : undefined
+  const result = { kind: "calendar", events: events ?? [] }
+  const outcome = rangeOutcome(read?.status === "ready", events !== undefined, events?.length ?? 0, op.maximumEvents, events !== undefined && readResult(op, result) !== undefined)
+  if ((try port.now()).hidden) return refused
+  switch (outcome) {
+    case "Shared": return { kind: "applied", result }
+    case "TooMany": return { kind: "refused", code: "calendar_overflow", result: { maximumEvents: op.maximumEvents } }
+    case "Incomplete": return { kind: "refused", code: "calendar_incomplete" }
+    case "Unverified": return { kind: "refused", code: "calendar_unverified" }
+    default: return { kind: "refused", code: read?.status === "permission-required" ? "calendar_permission" : "calendar_unavailable" }
+  }
+}
+
+// spec/calendar/screen/sharing.md, "A change or deletion of an event the owner named is asked only for the open event, and only when its title is that name"
+export effect function executeCalendarOnPhone(port: CalendarPhonePort, op: CalendarOperation, call: ExecutorCall) {
+  if (op.type === "read_calendar_range") return try rangeRead(port, op)
+  if (op.type === "calendar_named" && op.action === "read") return try namedRead(port, op, call)
+  if (op.type !== "calendar_named") {
+    const act = actOf(op)
+    return act === undefined ? refused : try onPhone(port, op, act, call, (result) => result)
+  }
+  const now = try port.now()
+  const target = targetOf(now.subject)
+  if (target === undefined || !namedChangeAllowed(true, now.row !== undefined && sameTitle(now.row.title, op.name))) {
+    return { kind: "refused", code: target === undefined ? NOT_DISPATCHED : "name_differs" }
+  }
+  const exact = (op.action === "update" ? { type: "calendar_update", target, fields: op.fields } : { type: "calendar_delete", target }) as CalendarOperation
+  return try onPhone(port, exact, op.action === "update" ? "ChangeOpen" : "DeleteOpen", call,
+    (record) => ({ version: 1, kind: "calendar_named", action: op.action, name: op.name, basis: "owner-chosen", operation: exact, record }))
+}
