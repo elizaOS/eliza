@@ -437,9 +437,20 @@ jobs:
             if (!result.ok || typeof (await result.json()).email !== "boolean") throw new Error(`v4 sign-in unavailable on ${origin}`)
           }
           if (!staging) {
-            for (const origin of ["https://api.eliza.app", "https://api.elizacloud.ai"]) {
-              const legacy = await fetch(origin + "/api/health", { redirect: "error", signal: AbortSignal.timeout(15000) })
-              if (!legacy.ok || !/^[a-f0-9]{40}$/.test((await legacy.json()).commit ?? "")) throw new Error(`Legacy API unavailable on ${origin}`)
+            const legacyHealth = "https://api.eliza.app/api/health"
+            const legacyAliasHealth = "https://api.elizacloud.ai/api/health"
+            async function verifyLegacyHealth(result, url) {
+              if (!result.ok) throw new Error(`Legacy API health returned ${result.status} at ${url}`)
+              const health = await result.json()
+              if (health?.status !== "ok" || typeof health.commit !== "string" || !/^[a-f0-9]{40}$/.test(health.commit)) {
+                throw new Error(`Invalid legacy API health at ${url}`)
+              }
+            }
+            await verifyLegacyHealth(await fetch(legacyHealth, { redirect: "error", signal: AbortSignal.timeout(15000) }), legacyHealth)
+            const alias = await fetch(legacyAliasHealth, { redirect: "manual", signal: AbortSignal.timeout(15000) })
+            // The canonical response above also proves this established alias target.
+            if (alias.status !== 308 || alias.headers.get("location") !== legacyHealth) {
+              await verifyLegacyHealth(alias, legacyAliasHealth)
             }
           }
           if (!bootstrap) {
