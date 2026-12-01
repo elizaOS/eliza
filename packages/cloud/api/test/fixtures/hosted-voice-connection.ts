@@ -2,7 +2,7 @@ import { runWithCloudBindingsAsync } from "@elizaos/cloud-shared/lib/runtime/clo
 import { personalSharedAgentId } from "@elizaos/cloud-shared/lib/services/shared-runtime/personal-shared-agent";
 import { mintVoiceSessionToken } from "@elizaos/cloud-shared/lib/voice-session/jwt";
 import type { Bindings } from "@elizaos/cloud-shared/types/cloud-worker-env";
-import { handlePublicInferenceExposure } from "../../src/public-inference-exposure";
+export { PublicInferenceExposure } from "../../src/public-inference-exposure";
 import socket from "../../v1/voice/session/ws/route";
 
 export { HostedVoiceConnection } from "../../src/hosted-voice-connection";
@@ -11,22 +11,6 @@ export class AgentBoundary {
   fetch() {
     throw Error("Unexpected local conversation store access");
   }
-}
-
-export class Exposure {
-  constructor(
-    private state: DurableObjectState,
-    private env: Bindings,
-  ) {}
-  fetch(request: Request) {
-    return handlePublicInferenceExposure(
-      this.state,
-      this.state.id.name!,
-      request,
-      this.env.PUBLIC_INFERENCE_EXPOSURE_LIMITS,
-    );
-  }
-  async alarm() {}
 }
 
 export default {

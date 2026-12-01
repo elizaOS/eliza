@@ -162,8 +162,8 @@ test("a signed hosted voice owner delivers PCM with one standing read, including
               className: "HostedVoiceConnection",
               useSQLite: true,
             },
-            INFERENCE_ADMISSION_GATES: {
-              className: "Exposure",
+            PUBLIC_INFERENCE_EXPOSURES: {
+              className: "PublicInferenceExposure",
               useSQLite: true,
             },
             SHARED_RUNTIME_CONVERSATIONS: {

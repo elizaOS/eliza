@@ -167,6 +167,10 @@ name = "SHARED_RUNTIME_CONVERSATIONS"
 class_name = "SharedRuntimeConversation"
 
 [[durable_objects.bindings]]
+name = "PUBLIC_INFERENCE_EXPOSURES"
+class_name = "InferenceAdmissionGate"
+
+[[durable_objects.bindings]]
 name = "INFERENCE_ADMISSION_GATES"
 class_name = "InferenceAdmissionGate"
 
@@ -633,6 +637,10 @@ storage = "sqlite"
 type = "durable-object"
 storage = "sqlite"
 
+[env.staging.exports.PublicInferenceExposure]
+type = "durable-object"
+storage = "sqlite"
+
 [env.staging.exports.InferenceAdmissionGate]
 type = "durable-object"
 state = "transferred"
@@ -913,6 +921,10 @@ class_name = "HostedVoiceConnection"
 [[env.staging.durable_objects.bindings]]
 name = "SHARED_RUNTIME_CONVERSATIONS"
 class_name = "SharedRuntimeConversation"
+
+[[env.staging.durable_objects.bindings]]
+name = "PUBLIC_INFERENCE_EXPOSURES"
+class_name = "PublicInferenceExposure"
 
 [[env.staging.durable_objects.bindings]]
 name = "INFERENCE_ADMISSION_GATES"
@@ -1203,6 +1215,10 @@ class_name = "HostedVoiceConnection"
 [[env.production.durable_objects.bindings]]
 name = "SHARED_RUNTIME_CONVERSATIONS"
 class_name = "SharedRuntimeConversation"
+
+[[env.production.durable_objects.bindings]]
+name = "PUBLIC_INFERENCE_EXPOSURES"
+class_name = "InferenceAdmissionGate"
 
 [[env.production.durable_objects.bindings]]
 name = "INFERENCE_ADMISSION_GATES"

@@ -1,7 +1,9 @@
 import {
+  exposureRoute,
   exposureDayMs as dayMs,
   exposureOwnerPrefix as exposurePrefix,
 } from "@elizaos/cloud-shared/lib/services/inference-policy-contract";
+import type { Bindings } from "@elizaos/cloud-shared/types/cloud-worker-env";
 import { z } from "zod";
 
 const usdMicros = z.number().int().min(1).max(1_000_000_000_000);
@@ -220,4 +222,36 @@ export async function handlePublicInferenceExposure(
       { status: 201 },
     );
   });
+}
+
+/** The isolated staging API owns one UTC-day pool independently of its external admission Worker. */
+export class PublicInferenceExposure {
+  constructor(
+    private readonly state: DurableObjectState,
+    private readonly env: Pick<Bindings, "PUBLIC_INFERENCE_EXPOSURE_LIMITS">,
+  ) {}
+
+  fetch(request: Request): Promise<Response> | Response {
+    const name = this.state.id.name;
+    if (!name || new URL(request.url).pathname !== exposureRoute)
+      return new Response(null, { status: 404 });
+    return handlePublicInferenceExposure(
+      this.state,
+      name,
+      request,
+      this.env.PUBLIC_INFERENCE_EXPOSURE_LIMITS,
+    );
+  }
+
+  async alarm(): Promise<void> {
+    const name = this.state.id.name;
+    const day = Number(name?.slice(exposurePrefix.length));
+    if (
+      name === exposurePrefix + day &&
+      Number.isSafeInteger(day) &&
+      day >= 0 &&
+      Date.now() >= (day + 2) * dayMs
+    )
+      await this.state.storage.deleteAll();
+  }
 }

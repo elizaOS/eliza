@@ -167,6 +167,7 @@ export interface Bindings {
    * One strongly ordered admission coordinator per organization. It serializes
    * cached balance leases and endpoint rate limits without querying Postgres.
    */
+  PUBLIC_INFERENCE_EXPOSURES?: RuntimeDurableObjectNamespace;
   INFERENCE_ADMISSION_GATES?: RuntimeDurableObjectNamespace;
 
   /** Atomic per-user ledger preventing duplicate confirmed DoorDash checkout submissions. */

@@ -172,13 +172,8 @@ let debitedBalanceUsd = 9.99;
 const spies: Array<{ mockRestore(): void }> = [];
 const realFetch = globalThis.fetch;
 
-const bindings = {
-  ENVIRONMENT: "single-store-fixture",
-  ELEVENLABS_API_KEY: elevenFixtureKey,
-  PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify({
-    unitPricesMicros: { elevenlabs: { eleven_multilingual_v2: 300 } },
-  }),
-  INFERENCE_ADMISSION_GATES: {
+function gateNamespace(exposure: boolean) {
+  return {
     getByName(name: string) {
       return {
         async fetch(request: Request) {
@@ -187,6 +182,8 @@ const bindings = {
           if (gateHeld) await primaryHold;
           if (!strict) counts.gateCalls += 1;
           const path = new URL(request.url).pathname;
+          if (exposure !== (path === "/public-inference-exposure"))
+            throw Error("wrong budget namespace");
           gatePaths.push(path);
           if (path === "/public-inference-exposure") {
             const namespace =
@@ -246,7 +243,17 @@ const bindings = {
         },
       };
     },
-  },
+  };
+}
+
+const bindings = {
+  ENVIRONMENT: "single-store-fixture",
+  ELEVENLABS_API_KEY: elevenFixtureKey,
+  PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify({
+    unitPricesMicros: { elevenlabs: { eleven_multilingual_v2: 300 } },
+  }),
+  INFERENCE_ADMISSION_GATES: gateNamespace(false),
+  PUBLIC_INFERENCE_EXPOSURES: gateNamespace(true),
 };
 
 function snapshot(overrides: Partial<Snapshot> = {}): Snapshot {
@@ -726,12 +733,7 @@ beforeAll(async () => {
         type: "ESModule",
         path: "worker.js",
         contents: `
-        import { handlePublicInferenceExposure } from "./owner.js";
-        export class Exposure {
-          constructor(state, env) { this.state = state; this.env = env; }
-          fetch(request) { return handlePublicInferenceExposure(this.state, this.state.id.name.split("/")[1], request, this.env.LIMITS); }
-          alarm() {}
-        }
+        export { PublicInferenceExposure } from "./owner.js";
         export default {fetch() {return new Response();}};`,
       },
       {
@@ -740,9 +742,11 @@ beforeAll(async () => {
         contents: await owner.outputs[0].text(),
       },
     ],
-    durableObjects: { EXPOSURE: { className: "Exposure", useSQLite: true } },
+    durableObjects: {
+      EXPOSURE: { className: "PublicInferenceExposure", useSQLite: true },
+    },
     bindings: {
-      LIMITS: JSON.stringify({
+      PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify({
         globalMicros: 10000000,
         accountMicros: 5000000,
         providers: {
@@ -773,6 +777,15 @@ beforeAll(async () => {
     compatibilityFlags: ["nodejs_compat"],
     r2Buckets: ["BLOB"],
   });
+  const exposureNamespace =
+    await speechStorage.getDurableObjectNamespace("EXPOSURE");
+  const exposure = exposureNamespace.get(
+    exposureNamespace.idFromName("fixture-startup"),
+  );
+  expect(
+    (await exposure.fetch("https://inference-admission.internal/bootstrap"))
+      .status,
+  ).toBe(404);
   const bucket = await speechStorage.getR2Bucket("BLOB");
   setRuntimeR2Bucket({
     async get(key) {

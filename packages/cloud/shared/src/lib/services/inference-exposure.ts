@@ -38,7 +38,7 @@ const permits = new Map<string, Assigned>();
 const allocating = new Set<string>();
 const maxLocalPermits = 512;
 async function send(day: number, body: object) {
-  const namespace = getCloudBinding<RuntimeDurableObjectNamespace>("INFERENCE_ADMISSION_GATES");
+  const namespace = getCloudBinding<RuntimeDurableObjectNamespace>("PUBLIC_INFERENCE_EXPOSURES");
   if (!namespace) throw Error("Public inference capacity owner is unavailable");
   return namespace.getByName(exposureOwnerPrefix + day).fetch(
     new Request("https://inference-admission.internal" + exposureRoute, {
