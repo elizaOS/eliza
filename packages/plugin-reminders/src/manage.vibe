@@ -61,9 +61,11 @@ export function dueMinuteOf(params: Params): number | null | undefined {
   const match = written === undefined ? null : /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(written)
   if (match === null) return undefined
   const meridiem = match[3]?.toLowerCase()
-  const hour = Number(match[1]) % (meridiem === undefined ? 24 : 12) + (meridiem === "pm" ? 12 : 0)
+  const rawHour = Number(match[1])
   const minutes = match[2] === undefined ? 0 : Number(match[2])
-  return Number(match[1]) > 23 || minutes > 59 ? undefined : hour * 60 + minutes
+  if (minutes > 59 || (meridiem === undefined ? rawHour > 23 : rawHour < 1 || rawHour > 12)) return undefined
+  const hour = rawHour % (meridiem === undefined ? 24 : 12) + (meridiem === "pm" ? 12 : 0)
+  return hour * 60 + minutes
 }
 
 export function subtasksOf(value: unknown): ReminderSubtask[] | undefined {

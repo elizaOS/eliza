@@ -436,3 +436,20 @@ it.effect("Ask in chat and keep it in the app: chat reminders join the list, a r
     backfilled: { rent: { kind: "once", atIso: "2026-12-05T14:00:00.000Z" }, flights: { kind: "once", atIso: "2026-12-04T15:00:00.000Z" } },
   }))
 })
+
+it.effect("Reject out-of-range 12-hour meridiem times instead of wrapping them into another hour (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  const scheduled = scheduler()
+  const phone = phoneOver(scratch(), scheduled.port)
+  const run = (parameters: Record<string, string>) => remindersAction(phone.book).handler(runtime, message(), undefined, { parameters })
+  const results = try tryPromise(async () => {
+    const validAm = await run({ op: "create", title: "Midnight check", dueDate: "2026-12-04", dueTime: "12:30am" })
+    const validPm = await run({ op: "create", title: "Noon check", dueDate: "2026-12-04", dueTime: "12:15pm" })
+    const valid24 = await run({ op: "create", title: "Evening check", dueDate: "2026-12-04", dueTime: "23:45" })
+    const zeroAm = await run({ op: "create", title: "Zero am", dueDate: "2026-12-04", dueTime: "0am" })
+    const thirteenAm = await run({ op: "create", title: "Thirteen am", dueDate: "2026-12-04", dueTime: "13am" })
+    const thirteenPm = await run({ op: "create", title: "Thirteen pm", dueDate: "2026-12-04", dueTime: "13pm" })
+    const due = (result: Awaited<ReturnType<typeof run>>) => (result?.data as { readonly item?: ReminderItem } | undefined)?.item?.dueMinute
+    return [due(validAm), due(validPm), due(valid24), due(zeroAm), due(thirteenAm), due(thirteenPm)]
+  })
+  try Effect.try(() => assert.deepStrictEqual(results, [30, 12 * 60 + 15, 23 * 60 + 45, null, null, null]))
+})
