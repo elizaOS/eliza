@@ -1,6 +1,6 @@
-// spec/agent/host/process.md, "Status says running only when health says ready, and the agent can respond only with a text backend and an unblocked account"; spec/agent/models/binding.md, "Each refusal is one account state, and the last failure records its kind and time without text"; spec/agent/access/auth.md, "A Root-only route admits only a caller holding the launch token"
+// spec/agent/host/process.md, "Status says running only when health says ready, and the agent can respond only with a text backend and an unblocked account"; spec/agent/host/process.md, "The scope route names whom this launch serves: its account, else the device itself when no backend answers"; spec/agent/models/binding.md, "Each refusal is one account state, and the last failure records its kind and time without text"; spec/agent/access/auth.md, "A Root-only route admits only a caller holding the launch token"
 import type { Backend } from "../../gen/agent__host__launch.ts"
-import { agentStateOf, mayRespond, type AgentProcess } from "../../gen/agent__host__process.ts"
+import { agentStateOf, mayRespond, servedScope, type AgentProcess } from "../../gen/agent__host__process.ts"
 import { blocked, failureName, type AccountState, type LastCloudFailure } from "../../gen/agent__models__binding.ts"
 import { messageBodyLimitBytes } from "../../gen/agent__access__transport.ts"
 import type { LocalRoute } from "@elizaos/agent"
@@ -18,6 +18,8 @@ export interface StatusView {
   readonly name: string
   readonly serverInstanceId: string
   readonly backend: Backend
+  readonly epoch: number
+  readonly account: LaunchDocument["account"]
   readonly embeddings: LaunchDocument["embeddings"]
   readonly state: () => AgentState
   readonly binding: () => BindingState
@@ -49,6 +51,15 @@ export function statusRoutes(view: StatusView): LocalRoute[] {
           ...lastFailure(lastCloudFailure), serverInstanceId: view.serverInstanceId, backend: backendName[view.backend.tag],
           embeddings: view.embeddings, requestBodyLimit: messageBodyLimitBytes,
         } }
+      },
+    },
+    {
+      method: "GET", path: "/api/scope",
+      handler: () => {
+        const served = servedScope(view.account !== undefined, view.backend)
+        const scope = view.account ?? (served === "DeviceScope" ? { userId: "local", organizationId: "device" } : undefined)
+        return scope === undefined ? { status: 503, body: { error: "RESIDENT_ACCOUNT_UNAVAILABLE" } }
+          : { status: 200, body: { epoch: view.epoch, agentId: view.agentId, userId: scope.userId, organizationId: scope.organizationId } }
       },
     },
     {

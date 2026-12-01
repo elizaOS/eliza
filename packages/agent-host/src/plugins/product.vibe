@@ -2,7 +2,7 @@
 import type { AgentPlugin } from "../host/module.vibe"
 
 export const reservedHostPrefixes: readonly string[] = [
-  "/api/status", "/api/health", "/api/auth", "/api/agents", "/api/host",
+  "/api/status", "/api/scope", "/api/health", "/api/auth", "/api/agents", "/api/host",
   "/api/cloud", "/api/events", "/api/conversations", "/api/turns", "/api/client-devices",
 ]
 

@@ -197,6 +197,25 @@ pure def lawBlockedAccountNeverResponds(running: bool, backend: L::Backend, st: 
   B::blocked(st, t) implies not(mayRespond(running, backend, st, t))
 ```
 
+### The scope route names whom this launch serves: its account, else the device itself when no backend answers
+
+`GET /api/scope` (Root) answers `{epoch, agentId, userId,
+organizationId}` for the launch serving now, so a device channel can bind
+what it sends to this launch alone: the launch's signed-in account, or,
+with no account and no text backend, the device's own scope (`local`,
+`device`). A launch with a backend and no account serves no one and answers
+503 `RESIDENT_ACCOUNT_UNAVAILABLE`.
+
+```quint
+type ServedScope = AccountScope | DeviceScope | NoScope
+pure def servedScope(signedIn: bool, backend: L::Backend): ServedScope =
+  if (signedIn) AccountScope else if (backend == L::NoBackend) DeviceScope else NoScope
+pure val signedInValues = Set(true, false)
+pure def lawASignedInLaunchServesItsAccount(backend: L::Backend): bool = servedScope(true, backend) == AccountScope
+pure def lawABackendWithoutAnAccountServesNoOne(backend: L::Backend): bool =
+  backend != L::NoBackend implies servedScope(false, backend) == NoScope
+```
+
 ## Story: Stop on a signal and exit with an honest code
 
 > As the host that supervises my agent, I want a signal to stop it at once
