@@ -122,6 +122,7 @@ const openSpeechWindow = reserveReceipts + `
 if KEYS[10] and redis.call('EXISTS', KEYS[10]) == 1 then return 'supplier-bound' end
 if redis.call('EXISTS', KEYS[9]) == 1 then return 'funding-unavailable' end
 local window = cjson.decode(ARGV[1])
+if redis.call('HEXISTS', KEYS[1], 'aborted-window:' .. window.attemptId) == 1 then return 'session-closed' end
 local socket = redis.call('HMGET', KEYS[1], 'status', 'expires', 'window')
 if socket[1] ~= 'claimed' or tonumber(socket[2]) <= window.now or tonumber(socket[3] or '0') + 1 ~= window.number then return 'session-closed' end
 if redis.call('EXISTS', KEYS[7], KEYS[8]) ~= 0 then return 'session-closed' end
@@ -165,6 +166,7 @@ for i=3,4 do
   local stored = redis.call('HMGET', KEYS[i], 'state', 'receipt')
   if stored[1] ~= 'reserved' or not stored[2] then return 0 end
   receipts[i] = cjson.decode(stored[2])
+  if receipts[i].speechAttemptId ~= ARGV[5] then return 0 end
 end
 for i=3,4 do
   receipts[i].dispatchedAt = tonumber(ARGV[1])
@@ -181,8 +183,10 @@ local function recordSettlement(key, pool, encodedOutcome, unsent, expectedSuppl
   if expectedSupplier and expectedSupplier ~= '' and receipt.publicPermitId ~= expectedSupplier then return false end
   local settlement = cjson.decode(encodedOutcome)
   local reservation = receipt.reservation
-  local supplierUnsent = unsent and receipt.publicPermitId and receipt.key.part.tag == 'WholeRequest'
-    and settlement.kind == 'known' and settlement.actual == 0
+  local knownZero = settlement.kind == 'known' and settlement.actual == 0
+  local supplierUnsent = receipt.publicPermitId and (
+    (unsent == true and receipt.key.part.tag == 'WholeRequest' and knownZero) or
+    (unsent == 'paired-speech' and receipt.key.part.tag == 'SpeechWindow' and (knownZero or settlement.kind == 'release')))
   if supplierUnsent then receipt.publicUnsent = true end
   if reservation then
     if redis.call('HGET', pool, 'id') ~= reservation.leaseId then return false end
@@ -216,6 +220,40 @@ if (state == 'reserved') ~= (outcome.kind == 'release') then return 0 end
 if not recordSettlement(KEYS[1], KEYS[3], ARGV[2], ARGV[5] == 'unsent', expectedSupplier) then return 0 end
 redis.call('HSET', KEYS[1], 'state', ARGV[1], 'settlement', ARGV[2])
 redis.call('ZADD', KEYS[2], ARGV[3], ARGV[4])
+return 1`
+
+const closeUnsentSpeechWindow = settleReceipt + `
+local first = redis.call('HMGET', KEYS[4], 'state', 'receipt')
+local second = redis.call('HMGET', KEYS[5], 'state', 'receipt')
+if not first[1] and not second[1] then
+  if redis.call('HGET', KEYS[1], 'status') == 'claimed' then
+    redis.call('HSET', KEYS[1], 'aborted-window:' .. ARGV[1], '1')
+  end
+  return 0
+end
+local state = first[1]
+if state ~= second[1] or (state ~= 'reserved' and state ~= 'dispatched') or not first[2] or not second[2] then return 0 end
+local a, b = cjson.decode(first[2]), cjson.decode(second[2])
+if a.speechAttemptId ~= ARGV[1] or b.speechAttemptId ~= ARGV[1] or a.publicPermitId ~= b.publicPermitId then return 0 end
+local funding = redis.call('HMGET', KEYS[3], 'id', 'credit', 'active', 'allowance', 'sequence')
+local reserved = 0
+for _,receipt in ipairs({a, b}) do
+  if receipt.reservation then
+    if receipt.reservation.leaseId ~= funding[1] then return 0 end
+    reserved = reserved + 1
+  end
+end
+if reserved > 0 then
+  local credit, active, allowance, sequence = tonumber(funding[2]), tonumber(funding[3]), tonumber(funding[4]), tonumber(funding[5])
+  if not validAmount(credit) or not validAmount(active) or active < reserved or not validAmount(allowance)
+    or not validAmount(sequence) or sequence + reserved > maxAmount then return 0 end
+end
+local outcome = state == 'reserved' and '{"kind":"release"}' or '{"kind":"known","actual":0}'
+recordSettlement(KEYS[4], KEYS[3], outcome, 'paired-speech')
+recordSettlement(KEYS[5], KEYS[3], outcome)
+redis.call('HSET', KEYS[4], 'state', 'free', 'settlement', outcome)
+redis.call('HSET', KEYS[5], 'state', 'free', 'settlement', outcome)
+redis.call('ZADD', KEYS[2], ARGV[2], ARGV[3], ARGV[2], ARGV[4])
 return 1`
 
 const dueReceipt = settleReceipt + `
@@ -326,6 +364,7 @@ const Outcome = Schema.Union([
 const Receipt = Schema.Struct({
   publicPermitId: Schema.optionalKey(Schema.String),
   publicPermitStartsBefore: Schema.optionalKey(Amount),
+  speechAttemptId: Schema.optionalKey(Schema.String),
   publicUnsent: Schema.optionalKey(Schema.Literal(true)),
   owner: Schema.Struct({ organizationId: Schema.String, userId: Schema.String }),
   key: Schema.Struct({
@@ -548,8 +587,8 @@ type CachedDispatch =
   | { readonly key: string; readonly replay: "chargeable"; readonly locator: ReplayLocator }
 
 effect function prepareReceipt(grant: ObservedInferenceGrant, key: HoldKey, quote: number, now: number, {
-  retain, readOnly = false, repeated = false, supplier,
-}: { readonly retain: boolean; readonly readOnly?: boolean; readonly repeated?: boolean; readonly supplier?: PublicInferencePermit }) {
+  retain, readOnly = false, repeated = false, supplier, speechAttemptId,
+}: { readonly retain: boolean; readonly readOnly?: boolean; readonly repeated?: boolean; readonly supplier?: PublicInferencePermit; readonly speechAttemptId?: string }) {
   const denied = cachedGrantRefusal(grant, now)
   if (denied !== undefined) throw denied
   if (!Number.isSafeInteger(quote) || quote < 0) throw refused("ServiceUnavailable")
@@ -560,7 +599,7 @@ effect function prepareReceipt(grant: ObservedInferenceGrant, key: HoldKey, quot
   const lane = repeated ? synthesisReplayLane : grantLane
   const replayUntil = key.part.tag === "SpeechWindow" ? grant.expiresAt : retain ? null : 0
   return { key: renderHoldKey(owner, canonical), encoded: JSON.stringify({ owner, key: canonical, lane, quote, target, at: now, replayUntil,
-    publicPermitId: supplier?.id, publicPermitStartsBefore: supplier?.startsBefore }) }
+    publicPermitId: supplier?.id, publicPermitStartsBefore: supplier?.startsBefore, speechAttemptId }) }
 }
 
 export effect function cachedDispatch(access: CachedInference, key: HoldKey, quote: number, now: number, {
@@ -615,14 +654,29 @@ interface SpeechWindowFunding {
   readonly synthesize: { readonly key: HoldKey; readonly quote: number }
 }
 
-type SpeechHolds = { readonly transcribe: string; readonly synthesize: string }
-type SpeechFunding = { readonly kind: "funded"; readonly holds: SpeechHolds; readonly supplierStartsBefore?: number }
+export type CachedSpeechHolds = { readonly attemptId: string; readonly transcribe: string; readonly synthesize: string }
+type SpeechFunding = { readonly kind: "funded"; readonly holds: CachedSpeechHolds; readonly supplierStartsBefore?: number }
   | { readonly kind: "short"; readonly shortfall: "AllowanceShort" | "CreditsShort" }
 
-export effect function fundCachedSpeechWindow({ cache, grant }: CachedInference, { socket, daily, terms, transcribe, synthesize }: SpeechWindowFunding, supplier?: PublicInferencePermit): SpeechFunding!Refused {
+effect function settleUnsentSpeechWindow(access: CachedInference, socket: string, holds: CachedSpeechHolds) {
+  const { cache, grant } = access
+  const now = try Clock.currentTimeMillis
+  const closed = try command(cache, ["EVAL", closeUnsentSpeechWindow, 5, socket, queueKey(cache), fundingKey(cache, grant.caller.organizationId),
+    receiptKey(cache, holds.transcribe), receiptKey(cache, holds.synthesize), holds.attemptId, now, holds.transcribe, holds.synthesize])
+  if (closed === 1) {
+    access.background(effect {
+      try flushOne(cache, holds.transcribe, now)
+      try flushOne(cache, holds.synthesize, now)
+    })
+  }
+}
+
+export effect function fundCachedSpeechWindow(access: CachedInference, { socket, daily, terms, transcribe, synthesize }: SpeechWindowFunding, supplier?: PublicInferencePermit): SpeechFunding!Refused {
+  const { cache, grant } = access
+  const attemptId = newId()
   const { stt, tts } = (effect {
-    const stt = try prepareReceipt(grant, transcribe.key, transcribe.quote, terms.now, { retain: true, supplier })
-    const tts = try prepareReceipt(grant, synthesize.key, synthesize.quote, terms.now, { retain: true, supplier })
+    const stt = try prepareReceipt(grant, transcribe.key, transcribe.quote, terms.now, { retain: true, supplier, speechAttemptId: attemptId })
+    const tts = try prepareReceipt(grant, synthesize.key, synthesize.quote, terms.now, { retain: true, supplier, speechAttemptId: attemptId })
     return { stt, tts }
   }) catch effect (failure) => {
     supplier?.returnUnused()
@@ -632,9 +686,13 @@ export effect function fundCachedSpeechWindow({ cache, grant }: CachedInference,
   const keys = [socket, daily.key, daily.pending, daily.due, queueKey(cache), fundingKey(cache, grant.caller.organizationId),
     receiptKey(cache, stt.key), receiptKey(cache, tts.key), inferenceDrainKey(cache)]
   if (supplier !== undefined) keys.push(cache.prefix + "usage:permit:" + supplier.id)
-  const result = try command(cache, ["EVAL", openSpeechWindow, keys.length, ...keys, JSON.stringify({ ...terms, complimentaryCompute: grant.complimentaryCompute }),
-    stt.encoded, tts.encoded, grant.fundingLeaseId ?? "", due, stt.key, tts.key])
-  if (result === "fresh") return { kind: "funded", holds: { transcribe: stt.key, synthesize: tts.key }, supplierStartsBefore: supplier?.startsBefore }
+  const holds = { attemptId, transcribe: stt.key, synthesize: tts.key }
+  const result = command(cache, ["EVAL", openSpeechWindow, keys.length, ...keys, JSON.stringify({ ...terms, attemptId, complimentaryCompute: grant.complimentaryCompute }),
+    stt.encoded, tts.encoded, grant.fundingLeaseId ?? "", due, stt.key, tts.key]) catch effect (failure) => {
+    try Effect.uninterruptible(Effect.ignore(settleUnsentSpeechWindow(access, socket, holds)))
+    throw failure
+  }
+  if (result === "fresh") return { kind: "funded", holds, supplierStartsBefore: supplier?.startsBefore }
   if (result === "funding-unavailable" || result === "daily-unavailable" || result === "supplier-expired" || result === "allowance-short" ||
       result === "funding-short" || result === "session-closed") supplier?.returnUnused()
   if (result === "allowance-short") return { kind: "short", shortfall: "AllowanceShort" }
@@ -643,9 +701,14 @@ export effect function fundCachedSpeechWindow({ cache, grant }: CachedInference,
   throw refused("ServiceUnavailable", "NoReason", terms.now + 1000)
 }
 
-export effect function dispatchCachedSpeechWindow(cache: InferenceCache, socket: string, { transcribe, synthesize }: SpeechHolds, now: number): void!Refused {
-  const result = try command(cache, ["EVAL", markSpeechWindow, 4, socket, queueKey(cache), receiptKey(cache, transcribe),
-    receiptKey(cache, synthesize), now, now + dispatchedTimeout, transcribe, synthesize])
+export effect function dispatchCachedSpeechWindow(access: CachedInference, socket: string, holds: CachedSpeechHolds, now: number): void!Refused {
+  const { cache } = access
+  const { attemptId, transcribe, synthesize } = holds
+  const result = command(cache, ["EVAL", markSpeechWindow, 4, socket, queueKey(cache), receiptKey(cache, transcribe), receiptKey(cache, synthesize),
+    now, now + dispatchedTimeout, transcribe, synthesize, attemptId]) catch effect (failure) => {
+    try Effect.uninterruptible(Effect.ignore(settleUnsentSpeechWindow(access, socket, holds)))
+    throw failure
+  }
   if (result !== 1) throw refused("AlreadyDispatched")
 }
 

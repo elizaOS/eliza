@@ -20,7 +20,7 @@ import { cachedProviderInputAllowed, observeProviderCredential, type ProviderObs
 import { cachedGrantExpiry, cachedGrantRefusal, inferenceCredential } from "./inference-admission.vibe"
 import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainKey, type InferenceCache } from "./inference-cache.vibe"
 import { admission, initial as emptyHold } from "../../gen/cloud__shared__metering.effect.vibe"
-import { readOnlyDispatch, takeProviderCapacity, dispatchCachedSpeechWindow, finishInference, fundCachedSpeechWindow, type SpeechWindowOpening, type CachedInference } from "./inference-metering.vibe"
+import { readOnlyDispatch, takeProviderCapacity, dispatchCachedSpeechWindow, finishInference, fundCachedSpeechWindow, type CachedSpeechHolds, type SpeechWindowOpening, type CachedInference } from "./inference-metering.vibe"
 import type { DeferInference, InferenceRuntime } from "./inference-runtime.vibe"
 
 export type { Session, SessionEnd, WindowAdmission, WindowUsage }
@@ -797,7 +797,7 @@ interface AdmittedSpeechWindow {
   readonly expiresAt: number
   readonly supplierStartsBefore?: number
   dispatched: boolean
-  readonly receipt: { readonly kind: "reserved"; readonly holds: WindowHolds } | { readonly kind: "observed"; readonly finishes: Map<SpeechDirection, (outcome: Settlement) => void!{ readonly _tag: string }> }
+  readonly receipt: { readonly kind: "reserved"; readonly holds: CachedSpeechHolds } | { readonly kind: "observed"; readonly finishes: Map<SpeechDirection, (outcome: Settlement) => void!{ readonly _tag: string }> }
 }
 
 export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
@@ -941,7 +941,7 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       if (!known) throw refused("SessionClosed")
       const now = try Clock.currentTimeMillis
       try checkWindow(known, now)
-      if (known.receipt.kind === "reserved") try dispatchCachedSpeechWindow(cache, socketKey(cache, id), known.receipt.holds, now)
+      if (known.receipt.kind === "reserved") try dispatchCachedSpeechWindow(known.access, socketKey(cache, id), known.receipt.holds, now)
       known.dispatched = true
       try beforeProviderStart(window)
     },
