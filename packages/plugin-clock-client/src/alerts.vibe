@@ -19,7 +19,7 @@ export function deviceAlerts(snapshot: ClockSnapshot): ClockAlertsProjection {
     const ringing = alarm.phase === "Ringing"
     const at = ringing ? alarm.fireAt : dueAtOf(alarm)
     return alarm.enabled && at > 0
-      ? [{ kind: "alarm", id: alarm.id, remoteId: remoteIdOf("alarm", alarm.id), at, ringing, snoozed: alarm.phase === "Snoozed", title: alarm.label || "Alarm", vibrate: alarm.vibrate, hour: alarm.hour, minute: alarm.minute, daysMask: alarm.daysMask }]
+      ? [{ kind: "alarm", id: alarm.id, remoteId: remoteIdOf("alarm", alarm.id), at, ringing, snoozed: alarm.phase === "Snoozed", title: alarm.label || "Alarm", vibrate: alarm.vibrate, hour: alarm.hour, minute: alarm.minute, daysMask: alarm.daysMask, zone: snapshot.zone }]
       : []
   })
   const timers = snapshot.timers.items.flatMap((timer): ClockAlert[] => {

@@ -14,7 +14,7 @@ interface ClockAlertFields {
 
 export type ClockAlert = ClockAlertFields & (
   | { readonly kind: "timer" }
-  | { readonly kind: "alarm"; readonly snoozed: boolean; readonly hour: number; readonly minute: number; readonly daysMask: number }
+  | { readonly kind: "alarm"; readonly snoozed: boolean; readonly hour: number; readonly minute: number; readonly daysMask: number; readonly zone: string }
 );
 
 export interface ClockAlertRecord {

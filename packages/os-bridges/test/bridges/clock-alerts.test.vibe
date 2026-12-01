@@ -50,7 +50,7 @@ import { androidClock, device } from android
 
 const wake: ClockAlertsProjection = {
   alerts: [
-    { kind: "alarm", id: 1, remoteId: "alarm-1", at: Date.UTC(2026, 11, 1, 7, 30), ringing: false, snoozed: false, title: "Wake", vibrate: true, hour: 7, minute: 30, daysMask: 0 },
+    { kind: "alarm", id: 1, remoteId: "alarm-1", at: Date.UTC(2026, 11, 1, 7, 30), ringing: false, snoozed: false, title: "Wake", vibrate: true, hour: 7, minute: 30, daysMask: 0, zone: "America/New_York" },
     { kind: "timer", id: 2, remoteId: "timer-2", at: Date.UTC(2026, 11, 1, 6, 5), ringing: false, title: "Tea", vibrate: true },
   ],
   known: [{ kind: "alarm", remoteId: "alarm-1" }, { kind: "timer", remoteId: "timer-2" }],

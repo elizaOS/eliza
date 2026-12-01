@@ -12,16 +12,17 @@ import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
+import android.util.Log;
 import ai.eliza.plugins.securestore.nativeonly.KeystoreTextFrame;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.time.LocalDate;
+import java.time.DateTimeException;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import javax.crypto.AEADBadTagException;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -52,7 +53,7 @@ final class ClockAlerts {
     }
 
     private record Alert(String kind, String remoteId, long id, long at, boolean ringing, String title, boolean vibrate,
-                         int hour, int minute, int daysMask, boolean snoozed) {
+                         int hour, int minute, int daysMask, boolean snoozed, String zone) {
         String key() { return kind + "/" + id; }
         String identity() { return ClockOwnership.identity(kind, remoteId); }
 
@@ -69,7 +70,13 @@ final class ClockAlerts {
                 alarm ? (int) integer(value, "hour", 0, 23) : 0,
                 alarm ? (int) integer(value, "minute", 0, 59) : 0,
                 alarm ? (int) integer(value, "daysMask", 0, 127) : 0,
-                alarm && value.optBoolean("snoozed", false));
+                alarm && value.optBoolean("snoozed", false),
+                alarm ? zone(value.getString("zone")) : "");
+        }
+
+        static String zone(String name) throws JSONException {
+            try { return ZoneId.of(name).getId(); }
+            catch (DateTimeException invalid) { throw new JSONException("Invalid Clock zone"); }
         }
 
         static long integer(JSONObject value, String key, long min, long max) throws JSONException {
@@ -81,27 +88,11 @@ final class ClockAlerts {
         JSONObject json() throws JSONException {
             return new JSONObject().put("kind", kind).put("remoteId", remoteId).put("id", id).put("at", at).put("ringing", ringing)
                 .put("title", title).put("vibrate", vibrate).put("hour", hour).put("minute", minute)
-                .put("daysMask", daysMask).put("snoozed", snoozed);
+                .put("daysMask", daysMask).put("snoozed", snoozed).put("zone", zone);
         }
 
         long nextWallTime(long after) {
-            ZoneId zone = ZoneId.systemDefault();
-            LocalDate today = Instant.ofEpochMilli(after).atZone(zone).toLocalDate();
-            for (int offset = 0; offset <= 7; offset++) {
-                LocalDate day = today.plusDays(offset);
-                int weekday = day.getDayOfWeek().getValue() % 7;
-                if (daysMask != 0 && (daysMask & (1 << weekday)) == 0) continue;
-                var wall = day.atTime(hour, minute);
-                var offsets = zone.getRules().getValidOffsets(wall);
-                long first = offsets.isEmpty() ? wall.atZone(zone).toInstant().toEpochMilli()
-                    : wall.toInstant(offsets.get(0)).toEpochMilli();
-                if (first > after) return first;
-                if (offsets.size() == 2 && offsets.get(1).equals(zone.getRules().getOffset(Instant.ofEpochMilli(after)))) {
-                    long second = wall.toInstant(offsets.get(1)).toEpochMilli();
-                    if (second > after) return second;
-                }
-            }
-            throw new IllegalStateException("No matching Clock weekday");
+            return ClockSchedule.nextWallTime(hour, minute, daysMask, ZoneId.of(zone), after);
         }
     }
 
@@ -116,18 +107,31 @@ final class ClockAlerts {
         }
 
         String tag() { return TAG + alert.key() + "/" + posted; }
+
+        static Entry arrived(Alert alert, long now) {
+            if (!alert.ringing) return new Entry(alert, alert.at, 0, "", false);
+            long next = alert.daysMask == 0 ? 0 : alert.nextWallTime(now);
+            boolean audible = ClockSchedule.audible(alert.kind, alert.at, now);
+            return new Entry(alert, next, audible ? alert.at : 0, audible ? UUID.randomUUID().toString() : "", audible);
+        }
     }
 
     private Map<String, Entry> read() throws Exception {
         var rows = new HashMap<String, Entry>();
         String packed = preferences.getString("rows", null);
         if (packed == null) return rows;
-        var values = new JSONArray(FRAME.open(packed, aad));
-        for (int i = 0; i < values.length(); i++) {
-            Entry row = Entry.parse(values.getJSONObject(i));
-            rows.put(row.alert.key(), row);
+        try {
+            var values = new JSONArray(FRAME.open(packed, aad));
+            for (int i = 0; i < values.length(); i++) {
+                Entry row = Entry.parse(values.getJSONObject(i));
+                rows.put(row.alert.key(), row);
+            }
+            return rows;
+        } catch (AEADBadTagException | IllegalArgumentException | JSONException unreadable) {
+            Log.w(LOG, "Kept Clock alerts could not be read and were dropped", unreadable);
+            if (!preferences.edit().remove("rows").commit()) throw new IOException("Could not drop unreadable Clock alerts");
+            return new HashMap<>();
         }
-        return rows;
     }
 
     private void save(Map<String, Entry> rows) throws Exception {
@@ -196,21 +200,21 @@ final class ClockAlerts {
     void reconcile(JSONArray alerts, JSONArray known) throws Exception {
         Map<String, Entry> previous = read();
         var rows = new HashMap<String, Entry>();
+        long now = System.currentTimeMillis();
         for (int i = 0; i < alerts.length(); i++) {
             Alert alert = Alert.parse(alerts.getJSONObject(i));
             Entry old = previous.get(alert.key());
             boolean same = old != null && old.alert.remoteId.equals(alert.remoteId) && (old.alert.at == alert.at || alert.ringing)
-                && old.alert.hour == alert.hour && old.alert.minute == alert.minute && old.alert.daysMask == alert.daysMask;
-            long next = !alert.ringing ? alert.at : alert.daysMask == 0 ? 0 : alert.nextWallTime(System.currentTimeMillis());
-            Entry row = same ? new Entry(alert, old.next, old.posted, old.token, old.delivering)
-                : new Entry(alert, next, 0, "", false);
+                && old.alert.hour == alert.hour && old.alert.minute == alert.minute && old.alert.daysMask == alert.daysMask
+                && old.alert.zone.equals(alert.zone);
+            Entry row = same ? new Entry(alert, old.next, old.posted, old.token, old.delivering) : Entry.arrived(alert, now);
             if (rows.put(alert.key(), row) != null) throw new JSONException("Duplicate Clock alert");
         }
         removeAdopted(rows);
         if (!rows.equals(previous)) save(rows);
         ownership.claim(context, known, identities(rows));
         for (String key : previous.keySet()) if (!rows.containsKey(key)) cancelAlarm(key);
-        restore(rows, false);
+        restore(rows);
     }
 
     private ArrayList<String> identities(Map<String, Entry> rows) {
@@ -230,22 +234,17 @@ final class ClockAlerts {
         });
     }
 
-    void restore(String action) throws Exception {
+    void restore() throws Exception {
         var rows = read();
         if (removeAdopted(rows)) save(rows);
-        restore(rows, Intent.ACTION_TIMEZONE_CHANGED.equals(action));
+        restore(rows);
     }
 
-    private void restore(Map<String, Entry> rows, boolean timezoneChanged) throws Exception {
+    private void restore(Map<String, Entry> rows) throws Exception {
         channels();
         long now = System.currentTimeMillis();
         for (String key : rows.keySet()) {
             Entry row = rows.get(key);
-            if (timezoneChanged && row.next > now && row.alert.kind.equals("alarm") && !row.alert.snoozed) {
-                row = new Entry(row.alert, row.alert.nextWallTime(now), row.posted, row.token, row.delivering);
-                rows.put(key, row);
-                save(rows);
-            }
             if (row.next > 0 && row.next <= now) fire(rows, row, now);
             else {
                 if (row.delivering) publish(rows, row);
@@ -260,7 +259,7 @@ final class ClockAlerts {
     }
 
     void receive(Intent intent) throws Exception {
-        if (!FIRE.equals(intent.getAction())) { restore(intent.getAction()); return; }
+        if (!FIRE.equals(intent.getAction())) { restore(); return; }
         Uri data = intent.getData();
         if (data == null || !FIRE_SCHEME.equals(data.getScheme())) return;
         Map<String, Entry> rows = read();
@@ -276,7 +275,7 @@ final class ClockAlerts {
     private void fire(Map<String, Entry> rows, Entry row, long now) throws Exception {
         Alert alert = row.alert;
         long next = alert.daysMask == 0 ? 0 : alert.nextWallTime(now);
-        boolean audible = !alert.kind.equals("alarm") || now - row.next < 600_000;
+        boolean audible = ClockSchedule.audible(alert.kind, row.next, now);
         Entry fired = new Entry(alert, next, audible ? row.next : 0, audible ? UUID.randomUUID().toString() : "", audible);
         rows.put(alert.key(), fired);
         save(rows);
@@ -298,8 +297,10 @@ final class ClockAlerts {
             .setWhen(row.posted).setShowWhen(true).setContentIntent(open)
             .setContentTitle(alert.title.trim().isEmpty() ? ("timer".equals(alert.kind) ? "Timer" : "Alarm") : alert.title)
             .setContentText("timer".equals(alert.kind) ? "Timer finished" : "Alarm ringing");
-        if (alert.kind.equals("alarm")) notice.setTimeoutAfter(Math.max(1, 600_000 - (System.currentTimeMillis() - row.posted)));
-        notices.notify(row.tag(), 1, notice.build());
+        if (alert.kind.equals("alarm")) notice.setTimeoutAfter(Math.max(1, ClockSchedule.MISSED_AFTER_MS - (System.currentTimeMillis() - row.posted)));
+        Notification ringing = notice.build();
+        ringing.flags |= Notification.FLAG_INSISTENT;
+        notices.notify(row.tag(), 1, ringing);
         rows.put(alert.key(), new Entry(alert, row.next, row.posted, row.token, false));
         save(rows);
     }
