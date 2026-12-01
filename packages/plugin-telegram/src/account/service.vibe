@@ -37,7 +37,7 @@ module files {
 }
 import { freshRun, keepSession, readSession, wipeSession } from files
 
-export error TelegramCallFailed { code: string; seconds: number }
+error TelegramCallFailed { code: string; seconds: number }
 export error TelegramAccountRefused { status: number; code: string; message: string }
 
 interface Failed { readonly failed: TelegramCallFailed }
