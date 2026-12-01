@@ -103,14 +103,26 @@ pure def lawCredentialsAreNeverSearched(facts: A::AddressFacts): bool =
   (facts.hasAt implies verdict(facts) != Search) and (facts.userInfo implies verdict(facts) != Open)
 ```
 
-### A search operator is still a query
+### Text that is too long to be an address is refused, never searched nor opened
 
-"site:example.com cats" and "define:x" are searched, never refused as an
-unknown kind of address.
+Over 8,192 units, a paste such as a document or a log is refused, so it
+never reaches the search provider.
 
 ```quint
-pure def lawASearchOperatorIsSearched(facts: A::AddressFacts): bool =
-  (facts.searchOperator and not(facts.blank or facts.hasControl or facts.hasAt)) implies verdict(facts) == Search
+pure def lawTooLongTextIsRefused(facts: A::AddressFacts): bool = facts.tooLong implies verdict(facts) == Refuse
+```
+
+### A query with a colon in it is still a query
+
+"define:x", "site:example.com cats", "Re:hello" and "Re: hello" are
+searched, never refused as an unknown kind of address. A word before the
+colon that names a scheme the device knows, such as `javascript:` or
+`file:`, is not a query.
+
+```quint
+pure def lawAColonQueryIsSearched(facts: A::AddressFacts): bool =
+  ((facts.searchOperator or facts.colonQuery) and not(facts.blank or facts.hasControl or facts.hasAt or facts.tooLong)) implies
+    verdict(facts) == Search
 ```
 
 ### Words that are not shaped like an address, numbers and times are searched, never opened
@@ -120,7 +132,8 @@ scheme, dotted domain or port and is searched, and so are "3.14" and "10:30".
 
 ```quint
 pure def lawPlainTextIsSearched(facts: A::AddressFacts): bool =
-  ((not(A::addressShaped(facts)) or facts.numeric) and not(facts.blank or facts.hasControl or facts.hasAt)) implies verdict(facts) == Search
+  ((not(A::addressShaped(facts)) or facts.numeric) and not(facts.blank or facts.hasControl or facts.hasAt or facts.tooLong)) implies
+    verdict(facts) == Search
 ```
 
 ### An address typed with http or https is opened or refused, never searched
@@ -129,7 +142,8 @@ Such an address is never a bare number or a time of day.
 
 ```quint
 pure def lawAWebAddressIsNeverSearched(facts: A::AddressFacts): bool =
-  (A::explicitScheme(facts) and facts.typedScheme != A::OtherScheme and not(facts.searchOperator) and not(facts.numeric)) implies verdict(facts) != Search
+  (A::explicitScheme(facts) and facts.typedScheme != A::OtherScheme and not(facts.searchOperator or facts.colonQuery or facts.numeric)) implies
+    verdict(facts) != Search
 ```
 
 ### A typed address can be refused, and a search can be under way

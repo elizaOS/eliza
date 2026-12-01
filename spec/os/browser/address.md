@@ -12,8 +12,15 @@ The shell reads the facts below from the trimmed text with the patterns of
 `packages/os-bridges/src/browser/address.ts` and the platform URL parser, in this order;
 the spec decides what the facts mean. "Address-shaped" text names a
 scheme, a dotted domain, a host with a numeric port or a bracketed IPv6
-literal, or starts with `//`. A number or a time of day is digits, then at
-most one dot or colon and more digits. No top-level-domain list is consulted.
+literal, starts with `//`, or is `localhost`, alone or before a path. A
+number or a time of day is digits, then at most one dot or colon and more
+digits. A colon query is a word and a colon before more text, which is not
+a host with a port, where the word is no scheme the platform knows: the
+known schemes are `about`, `blob`, `chrome`, `content`, `data`, `file`,
+`filesystem`, `ftp`, `http`, `https`, `intent`, `javascript`, `mailto`,
+`market`, `sms`, `tel`, `vbscript`, `view-source`, `ws` and `wss`. Text is
+too long past 8,192 units, the same bound as a web address. No
+top-level-domain list is consulted.
 
 ## Story: Classify what I typed
 
@@ -24,9 +31,10 @@ most one dot or colon and more digits. No top-level-domain list is consulted.
 ### Typed text is an address to open, words to search for, or a refusal with its reason
 
 Blank text is refused, then text holding a control character or a
-backslash, before URL normalization can hide it. A search operator such as
-`site:`, a number or a time of day, or text that is not address-shaped, is a
-search. A host with a
+backslash, before URL normalization can hide it, then text that is too
+long. A search operator such as `site:`, a colon query such as `Re:hello`,
+a number or a time of day, or text that is not address-shaped, is a search.
+A host with a
 numeric port is an address, never a scheme. Address-shaped text the parser
 refuses is refused, except a bracketed literal that only looked like IPv6,
 which is a search. A parsed address opens only with HTTP or HTTPS and
@@ -37,13 +45,13 @@ caller's default protocol.
 type WebScheme = HttpScheme | HttpsScheme | OtherScheme
 type DefaultProtocol = DefaultHttp | DefaultHttps
 type AddressRefusal = EmptyAddress | InvalidAddressInput | InvalidAddressUrl | AddressCredentials | UnsupportedProtocol
-type AddressFacts = { text: str, blank: bool, hasControl: bool, searchOperator: bool, numeric: bool, hasAt: bool, hostPort: bool,
-  schemeShaped: bool, typedScheme: WebScheme, dottedDomain: bool, protocolRelative: bool, bracketed: bool,
-  parses: bool, userInfo: bool, href: str }
+type AddressFacts = { text: str, blank: bool, hasControl: bool, tooLong: bool, searchOperator: bool, colonQuery: bool, numeric: bool,
+  hasAt: bool, hostPort: bool, schemeShaped: bool, typedScheme: WebScheme, dottedDomain: bool, localHost: bool, protocolRelative: bool,
+  bracketed: bool, parses: bool, userInfo: bool, href: str }
 type AddressInput = AddressUrl({ href: str, scheme: WebScheme }) | AddressSearch({ query: str }) | AddressRejected({ reason: AddressRefusal })
 pure def explicitScheme(facts: AddressFacts): bool = not(facts.hostPort) and facts.schemeShaped
 pure def addressShaped(facts: AddressFacts): bool =
-  explicitScheme(facts) or facts.dottedDomain or facts.hostPort or facts.protocolRelative
+  explicitScheme(facts) or facts.dottedDomain or facts.localHost or facts.hostPort or facts.protocolRelative
 pure def defaultScheme(fallback: DefaultProtocol): WebScheme = if (fallback == DefaultHttp) HttpScheme else HttpsScheme
 pure def schemeFor(facts: AddressFacts, fallback: DefaultProtocol): WebScheme =
   if (explicitScheme(facts)) facts.typedScheme else defaultScheme(fallback)
@@ -51,8 +59,8 @@ pure def searchFor(facts: AddressFacts): AddressInput =
   if (facts.hasAt) AddressRejected({ reason: AddressCredentials }) else AddressSearch({ query: facts.text })
 pure def classifyAddress(facts: AddressFacts, fallback: DefaultProtocol): AddressInput =
   if (facts.blank) AddressRejected({ reason: EmptyAddress })
-  else if (facts.hasControl) AddressRejected({ reason: InvalidAddressInput })
-  else if (facts.searchOperator or facts.numeric or not(addressShaped(facts))) searchFor(facts)
+  else if (facts.hasControl or facts.tooLong) AddressRejected({ reason: InvalidAddressInput })
+  else if (facts.searchOperator or facts.colonQuery or facts.numeric or not(addressShaped(facts))) searchFor(facts)
   else if (not(facts.parses))
     (if (facts.bracketed and not(explicitScheme(facts)) and not(facts.dottedDomain)) searchFor(facts)
      else AddressRejected({ reason: InvalidAddressUrl }))
@@ -63,9 +71,9 @@ pure def opensWith(result: AddressInput, scheme: WebScheme): bool = match result
 pure def opensAddress(result: AddressInput): bool = opensWith(result, HttpScheme) or opensWith(result, HttpsScheme) or opensWith(result, OtherScheme)
 pure def isSearch(result: AddressInput): bool = match result { | AddressSearch(q) => true | _ => false }
 pure def refusedFor(result: AddressInput, reason: AddressRefusal): bool = match result { | AddressRejected(r) => r.reason == reason | _ => false }
-pure val plainWords: AddressFacts = { text: "dinner at eight", blank: false, hasControl: false, searchOperator: false, numeric: false, hasAt: false,
-  hostPort: false, schemeShaped: false, typedScheme: OtherScheme, dottedDomain: false, protocolRelative: false, bracketed: false,
-  parses: false, userInfo: false, href: "" }
+pure val plainWords: AddressFacts = { text: "dinner at eight", blank: false, hasControl: false, tooLong: false, searchOperator: false,
+  colonQuery: false, numeric: false, hasAt: false, hostPort: false, schemeShaped: false, typedScheme: OtherScheme, dottedDomain: false,
+  localHost: false, protocolRelative: false, bracketed: false, parses: false, userInfo: false, href: "" }
 pure val webDomain: AddressFacts = { ...plainWords, text: "example.test", dottedDomain: true, parses: true, href: "https://example.test/" }
 pure val factsValues: Set[AddressFacts] = List(
   plainWords,
@@ -77,6 +85,10 @@ pure val factsValues: Set[AddressFacts] = List(
   { ...webDomain, hasAt: true, userInfo: true },
   { ...webDomain, schemeShaped: true, typedScheme: HttpScheme },
   { ...plainWords, schemeShaped: true, typedScheme: OtherScheme, parses: true },
+  { ...plainWords, text: "Re:hello", colonQuery: true, schemeShaped: true, typedScheme: OtherScheme, parses: true, href: "re:hello" },
+  { ...plainWords, text: "localhost", localHost: true, parses: true, href: "https://localhost/" },
+  { ...webDomain, tooLong: true },
+  { ...plainWords, tooLong: true },
   { ...plainWords, hostPort: true, schemeShaped: true, parses: true, href: "http://localhost:3000/" },
   { ...plainWords, text: "10:30", numeric: true, hostPort: true, parses: true, href: "https://10:30/" },
   { ...webDomain, text: "3.14", numeric: true, href: "https://3.0.0.14/" },
@@ -88,22 +100,26 @@ pure val factsValues: Set[AddressFacts] = List(
 ).foldl(Set(), (acc, f) => acc.union(Set(f)))
 ```
 
-### Blank text and text with a control character or backslash are refused before anything else
+### Blank text, text with a control character or backslash, and text that is too long are refused before anything else
+
+So a long paste, such as a document or a log, is never sent to the search
+provider, and is never opened.
 
 ```quint
 pure def lawUnreadableTextIsRefusedFirst(facts: AddressFacts, fallback: DefaultProtocol): bool = {
   val result = classifyAddress(facts, fallback)
   (facts.blank implies refusedFor(result, EmptyAddress)) and
-    ((facts.hasControl and not(facts.blank)) implies refusedFor(result, InvalidAddressInput))
+    (((facts.hasControl or facts.tooLong) and not(facts.blank)) implies refusedFor(result, InvalidAddressInput))
 }
 ```
 
 ### Only an HTTP or HTTPS address that parsed without credentials is ever opened
 
 `javascript:`, `file:` and every other non-web typed scheme is never opened
-(explicit typed schemes are refused, while scheme-shaped search operators
-such as `site:` fall back to search), whatever protocol the host assumes,
-and so is an address with a user name or password.
+(a scheme the platform knows is refused, while search operators such as
+`site:` and colon queries such as `Re:hello` fall back to search), whatever
+protocol the host assumes, and so is an address with a user name or
+password.
 
 ```quint
 pure def lawOnlyWebAddressesOpen(facts: AddressFacts, fallback: DefaultProtocol): bool = {
@@ -118,7 +134,8 @@ pure def lawTypedOtherSchemeNeverOpens(facts: AddressFacts, fallback: DefaultPro
 ### An address typed without a scheme opens with the caller's default protocol
 
 `localhost:3000`, `nas:8080` and `[::1]:8080` are hosts with a port, so
-the text before the colon is never read as a scheme.
+the text before the colon is never read as a scheme, and `localhost` alone
+opens as a host.
 
 ```quint
 pure def lawImplicitAddressUsesDefaultProtocol(facts: AddressFacts, fallback: DefaultProtocol): bool = {
@@ -126,7 +143,12 @@ pure def lawImplicitAddressUsesDefaultProtocol(facts: AddressFacts, fallback: De
   (opensAddress(result) and not(explicitScheme(facts))) implies opensWith(result, defaultScheme(fallback))
 }
 pure def lawHostWithPortOpens(facts: AddressFacts, fallback: DefaultProtocol): bool =
-  (facts.hostPort and facts.parses and not(facts.userInfo) and not(facts.blank) and not(facts.hasControl) and not(facts.searchOperator) and not(facts.numeric))
+  (facts.hostPort and facts.parses and not(facts.userInfo) and not(facts.blank) and not(facts.hasControl) and not(facts.tooLong) and
+    not(facts.searchOperator) and not(facts.colonQuery) and not(facts.numeric))
+    implies opensWith(classifyAddress(facts, fallback), defaultScheme(fallback))
+pure def lawLocalhostOpens(facts: AddressFacts, fallback: DefaultProtocol): bool =
+  (facts.localHost and facts.parses and not(facts.userInfo) and not(facts.blank) and not(facts.hasControl) and not(facts.tooLong) and
+    not(facts.searchOperator) and not(facts.colonQuery) and not(facts.numeric) and not(explicitScheme(facts)))
     implies opensWith(classifyAddress(facts, fallback), defaultScheme(fallback))
 ```
 
@@ -137,7 +159,20 @@ them as an address; "192.168.1.1" and "127.0.0.1:8080" are addresses.
 
 ```quint
 pure def lawANumberOrATimeIsSearched(facts: AddressFacts, fallback: DefaultProtocol): bool =
-  (facts.numeric and not(facts.blank) and not(facts.hasControl) and not(facts.hasAt)) implies isSearch(classifyAddress(facts, fallback))
+  (facts.numeric and not(facts.blank) and not(facts.hasControl) and not(facts.tooLong) and not(facts.hasAt)) implies
+    isSearch(classifyAddress(facts, fallback))
+```
+
+### A word before a colon that names no known scheme is searched, never refused
+
+"Re:hello", "weather:paris" and "isbn:978-0-306" are words to search for;
+"javascript:alert(1)" and "file:///etc/hosts" name schemes the platform
+knows and are refused.
+
+```quint
+pure def lawAColonQueryIsSearched(facts: AddressFacts, fallback: DefaultProtocol): bool =
+  (facts.colonQuery and not(facts.blank) and not(facts.hasControl) and not(facts.tooLong) and not(facts.hasAt)) implies
+    isSearch(classifyAddress(facts, fallback))
 ```
 
 ### A search never carries an at sign to the search provider
