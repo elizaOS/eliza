@@ -1,12 +1,4 @@
 // spec/core/guardedStream.md, "Story: Retain incomplete sensitive text across stream chunks"; spec/core/guardedStream.md, "Appending and releasing conserve every source character"
-/**
- * Exhaustive chunk-boundary coverage for the guarded stream scanner. Every
- * detector family is streamed through a real SecretSwapSession and
- * PseudonymSession at every two-chunk split position, at token boundaries and
- * character by character; no fragment of a detected value may reach the safe
- * output and a personal detail must round-trip through the visible output.
- * Deterministic: no model, clock or network.
- */
 import { assert, it } from "@effect/vitest"
 import { GuardedStreamScanner, PII_DETECTORS, PseudonymSession, SecretSwapSession, detectPii } from "../src/index.vibe"
 
@@ -14,14 +6,11 @@ interface Sample {
   readonly label: string
   readonly kind: string
   readonly text: string
-  /** The bytes that must never reach the safe output; defaults to the whole detected value. */
   readonly core?: string
 }
 
 const rsaBody = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7wJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJwJ"
 
-// Composed at runtime: these fixtures are synthetic, but GitHub push protection
-// rejects a literal `ghp_` token or `xoxb-` numeric Slack token in a pushed commit.
 const githubToken = ["ghp", "_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"].join("")
 const slackToken = [
   "xoxb",
@@ -99,7 +88,7 @@ const CHAR_BY_CHAR_LIMIT = 120
 const framed = (sample: Sample) => `Here it is:\n${sample.text}\nthanks`
 
 const scan = (chunks: string[]) => effect {
-  const scanner = new GuardedStreamScanner({ secretSession: new SecretSwapSession(), piiSession: new PseudonymSession() })
+  const scanner = new GuardedStreamScanner({ secretSession: new SecretSwapSession({ stableKey: "guarded-stream-chunk-splits" }), piiSession: new PseudonymSession() })
   let safe = ""
   let visible = ""
   for (const chunk of chunks) {
@@ -147,7 +136,7 @@ const chunkings = (text: string) => {
 it.effect("GuardedStreamScanner releases no fragment of a detected value at any chunk boundary (spec/core/guardedStream.md, \"Story: Retain incomplete sensitive text across stream chunks\")", effect () => {
   const exercised = new Set(samples.map((sample) => sample.kind))
   for (const detector of PII_DETECTORS) {
-    assert.strictEqual(exercised.has(detector.kind), true, `no sample streams the \"${detector.kind}\" detector`)
+    assert.strictEqual(exercised.has(detector.kind), true, `no sample streams the "${detector.kind}" detector`)
   }
 
   let plansChecked = 0
