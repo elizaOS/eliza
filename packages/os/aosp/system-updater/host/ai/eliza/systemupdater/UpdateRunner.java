@@ -339,11 +339,6 @@ final class UpdateRunner {
                     return true;
                 }
                 store.write(current, intent);
-                if (run.stopped || !installAllowed() || !device.boot().equals(boot())) {
-                    store.write(intent, current);
-                    finish(run, "Recovery waits for idle conditions in the same boot");
-                    return true;
-                }
                 owner.write(null);
                 EngineInstaller.keepSourceSlot();
                 store.write(intent, intent.sourceRetained(android.os.Build.FINGERPRINT, boot()));
