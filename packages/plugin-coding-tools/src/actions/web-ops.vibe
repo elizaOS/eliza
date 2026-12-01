@@ -99,17 +99,18 @@ function resolveJsonPath(root: unknown, expr: string): unknown {
   return current
 }
 
+// Each public web capability has exactly one kill switch, defaulting to enabled; see spec/codingTools/webGuard.md.
+function webKillSwitchTriggered(name: string): boolean {
+  const raw = (envVar(name) ?? "").trim().toLowerCase()
+  return raw === "0" || raw === "false" || raw === "off"
+}
+
 export function isCodingWebFetchEnabled(): boolean {
-  const raw = (envVar("ELIZA_WEB_FETCH") ?? "").trim().toLowerCase()
-  return !(raw === "0" || raw === "false" || raw === "off")
+  return !webKillSwitchTriggered("ELIZA_WEB_FETCH")
 }
 
 export function isCodingWebSearchEnabled(): boolean {
-  const master = (envVar("ELIZA_WEB_SEARCH") ?? "").trim().toLowerCase()
-  if (master === "0" || master === "false" || master === "off") return false
-  const inline = (envVar("ELIZA_INLINE_WEB_SEARCH") ?? "").trim().toLowerCase()
-  if (inline === "0" || inline === "false" || inline === "off") return false
-  return true
+  return !webKillSwitchTriggered("ELIZA_WEB_SEARCH")
 }
 
 function validatePublicUrl(rawUrl: string, killSwitchOff: boolean, isRedirectDowngrade = false): { readonly ok: true; readonly url: URL } | { readonly ok: false; readonly message: string } {
