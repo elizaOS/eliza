@@ -3,7 +3,7 @@
   "version": "4.0.0-alpha.0",
   "private": true,
   "type": "module",
-  "description": "Browser-safe mailbox listing, grants, drafts, background notices and managed Gmail client.",
+  "description": "Browser-safe mailbox listing, grants, drafts, background notices, the managed Gmail client and the Inbox screen's machines.",
   "license": "MIT",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
@@ -33,15 +33,26 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@elizaos/cloud": "workspace:*",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13"
   },
   "devDependencies": {
     "@effect/vitest": "4.1.1",
     "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "react": "catalog:",
     "typescript": "catalog:",
     "vibelang": "0.0.13",
     "vibestack": "workspace:*",
     "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "react": "^19"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   }
 }

@@ -1,0 +1,91 @@
+// spec/inbox/screen/index.md, "Story: See my mail"; spec/inbox/screen/index.md, "Story: See my last list when offline"; spec/inbox/screen/index.md, "A read that fails offline or for another reason keeps what was on screen and the count, and says why"; spec/inbox/screen/message.md, "A message that could not be reached, or that changed in Gmail, offers Retry; a conversation that changed is reopened at its newest message"
+import { CloudError, type MailCard } from "@elizaos/cloud"
+import type { Failure, Folder, Selection } from "../../gen/inbox__screen.ts"
+import type { Fault } from "../../gen/inbox__screen__message.ts"
+import { type MailFailure, protocolFailure } from "../mailbox/failures.vibe"
+
+export interface Letter {
+  readonly message: number
+  readonly card: MailCard
+  readonly draftId?: string
+}
+
+export interface Kept {
+  readonly selection: Selection
+  readonly letters: ReadonlyArray<Letter>
+  readonly credential?: number
+}
+
+export interface Ledger {
+  readonly accounts: Record<string, number>
+  readonly credentials: Record<string, number>
+  readonly labels?: Record<string, string>
+  readonly messages: Record<string, number>
+  readonly cards: Record<string, MailCard>
+  readonly next: number
+  readonly kept: Kept | undefined
+  readonly incomingKept?: Kept | undefined
+}
+
+export const blankLedger = (): Ledger => ({ accounts: {}, credentials: {}, labels: {}, messages: {}, cards: {}, next: 1, kept: undefined, incomingKept: undefined })
+
+const decodeObject = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function isKept(value: unknown): boolean {
+  return value === undefined || (isRecord(value) && isRecord(value.selection) && Array.isArray(value.letters))
+}
+
+export function readLedger(text: string | undefined): Ledger | undefined {
+  const found = text === undefined ? undefined : Option.getOrUndefined(decodeObject(text))
+  if (found === undefined) return undefined
+  const next = found.next
+  if (typeof next !== "number" || !Number.isSafeInteger(next) || next < 1) return undefined
+  if (![found.accounts, found.credentials, found.messages, found.cards].every(isRecord)) return undefined
+  if (found.labels !== undefined && !isRecord(found.labels)) return undefined
+  if (!isKept(found.kept) || !isKept(found.incomingKept)) return undefined
+  return found as unknown as Ledger
+}
+
+const folderSearches: Readonly<Record<Folder, string>> = {
+  Incoming: "in:inbox", Starred: "is:starred", Sent: "in:sent", DraftsFolder: "in:drafts", AllMail: "in:all",
+  Archived: "in:all -in:inbox -in:spam -in:trash -in:sent -in:drafts", Spam: "in:spam", Trashed: "in:trash",
+}
+
+export function searchOf(folder: Folder, query: string): string {
+  return query.trim() === "" ? folderSearches[folder] : `${folderSearches[folder]} ${query.trim()}`
+}
+
+export function revisionOf(card: MailCard | undefined): number {
+  const history = Number(card?.metadata.historyId ?? "0")
+  return Number.isSafeInteger(history) ? history : 0
+}
+
+export function listFailureOf(cause: unknown): Failure {
+  if (!(cause instanceof CloudError)) return "Unreachable"
+  const failure = cause.failure
+  if (failure.tag === "CloudNetwork") return "Offline"
+  if (failure.tag === "CloudCredentialInvalid") return "Revoked"
+  if (failure.tag === "CloudRefused" && failure.reason === "DeviceKeyNotAllowed") return "LeaseNeeded"
+  if (failure.tag === "CloudRefused" && (failure.code === "GoogleReauthRequired" || failure.reason === "CredentialRevoked" || failure.reason === "GrantRequired" || failure.reason === "CapabilityMissing")) return "Revoked"
+  return "Unreachable"
+}
+
+export function messageFaultOf(cause: unknown): Fault {
+  const failure = listFailureOf(cause)
+  if (failure === "Revoked" || failure === "LeaseNeeded") return "Revoked"
+  if (!(cause instanceof CloudError) || cause.failure.tag !== "CloudRefused") return "Unreachable"
+  const code = cause.failure.code
+  return code === "NotFound" ? "Gone" : code === "StaleRevision" ? "Stale" : code === "ContentTooLarge" ? "TooLarge" : code === "PreconditionFailed" ? "Moved" : "Unreachable"
+}
+
+export function threadFaultOf(cause: MailFailure): Fault {
+  const status = protocolFailure(cause)?.status
+  if (status === 401 || status === 403) return "Revoked"
+  if (status === 404) return "Gone"
+  if (status === 409 || status === 412) return "Moved"
+  return status === 413 ? "TooLarge" : "Unreachable"
+}

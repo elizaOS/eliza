@@ -1,0 +1,72 @@
+// spec/inbox/screen/drafts.md, "Story: Write a message"; spec/inbox/screen/drafts.md, "Story: Keep my draft on the phone"; spec/inbox/screen/letter.md, "Attachments stay within what the From account accepts: so many files, and so much in all"; spec/inbox/screen/suggestion.md, "Only the owner puts it in, once, as it was last shown, into the draft as it still is, adding or replacing as the owner chooses; text that does not fit is refused whole and the offer stays"; spec/inbox/handoff.md, "An inserted reply lands whole in the reviewed draft or is blocked"
+import type { Policy } from "../../gen/inbox__screen__letter.ts"
+import { emailTargetTakes } from "../mailbox/mail-context.vibe"
+
+export type Attached = {
+  readonly name: string
+  readonly mimeType: string
+  readonly size: number
+} & (
+  | { readonly data: string; readonly original?: undefined }
+  | { readonly data?: undefined; readonly original: { readonly messageId: string; readonly historyId: string; readonly partId: string } }
+)
+
+export interface Words {
+  readonly to: ReadonlyArray<string>
+  readonly cc: ReadonlyArray<string>
+  readonly bcc: ReadonlyArray<string>
+  readonly pending?: Readonly<Record<"to" | "cc" | "bcc", string>>
+  readonly subject: string
+  readonly text: string
+  readonly files: ReadonlyArray<Attached>
+  readonly answers: string | undefined
+  readonly mode: "compose" | "reply" | "reply-all" | "forward"
+  readonly earlier?: string
+}
+
+export const nothing: Words = { to: [], cc: [], bcc: [], subject: "", text: "", files: [], answers: undefined, mode: "compose" }
+
+export const attachmentPolicy: Policy = { files: 10, mib: 5 }
+
+export const draftTextLimit = 100_000
+
+const decodeObject = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
+const decodeIds = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)))
+
+function objectIn(text: string | undefined): Readonly<Record<string, unknown>> | undefined {
+  return text === undefined ? undefined : Option.getOrUndefined(decodeObject(text))
+}
+
+export function readWords(text: string | undefined): Record<string, Words> | undefined {
+  return objectIn(text) as Record<string, Words> | undefined
+}
+
+export function readOneWords(text: string | undefined): Words | undefined {
+  return objectIn(text) as Words | undefined
+}
+
+export function readDraftIds(text: string | undefined): string[] | undefined {
+  return text === undefined ? undefined : Option.getOrUndefined(Option.map(decodeIds(text), (ids) => [...ids]))
+}
+
+export function acceptable(address: string): boolean {
+  return /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/u.test(address)
+}
+
+export function mibOf(bytes: number): number {
+  return Math.max(1, Math.ceil(bytes / 1_048_576))
+}
+
+export function isQuotaError(cause: unknown): boolean {
+  if (typeof cause !== "object" || cause === null) return false
+  const name = "name" in cause ? cause.name : undefined
+  const message = "message" in cause ? cause.message : undefined
+  const inner = "cause" in cause ? cause.cause : undefined
+  if (name === "QuotaExceededError" || name === "NS_ERROR_DOM_QUOTA_REACHED") return true
+  if (typeof message === "string" && /quota/iu.test(message)) return true
+  return inner !== undefined && inner !== cause && isQuotaError(inner)
+}
+
+export function fitsDraft(before: string, text: string, appends: boolean): boolean {
+  return emailTargetTakes({ ready: true, room: draftTextLimit - (appends ? before.length + 2 : 0) }, text)
+}
