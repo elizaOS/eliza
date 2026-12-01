@@ -89,7 +89,8 @@ const span = String.raw`(\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|ni
 const spanAhead = new RegExp(String.raw`\bin ${span}\b(?: from (tomorrow|yesterday)\b)?`)
 const spanFromToday = new RegExp(String.raw`\b${span} from (?:now|today)\b`)
 const offsetSpan = String.raw`(?<!\b(?:for|every|each|over|during|next|past) (?:(?:about|around|roughly|approximately) )?)\b${span}`
-const spanBeforeDay = new RegExp(String.raw`${offsetSpan} from\s*$`)
+const spanBeforeAfterWeekday = new RegExp(String.raw`${offsetSpan} (from|after|before)\s*$`)
+const spanBeforeAfterDay = new RegExp(String.raw`${offsetSpan} (before|after) (tomorrow|yesterday)\b`)
 const spanFromNextDay = new RegExp(String.raw`${offsetSpan} from (tomorrow|yesterday)\b`)
 
 function spanDays(match: RegExpExecArray | null): number | undefined {
@@ -107,6 +108,16 @@ function relativeDayOffset(text: string): number | undefined {
 function dayOffsetIn(text: string): number | undefined {
   if (/\bday after tomorrow\b/.test(text)) return 2
   if (/\bday before yesterday\b/.test(text)) return -2
+  const beforeAfter = spanBeforeAfterDay.exec(text)
+  if (beforeAfter !== null) {
+    const beforeAfterDays = spanDays(beforeAfter)
+    const base = beforeAfter[4] === "tomorrow" ? 1 : -1
+    if (beforeAfterDays !== undefined) {
+      const leadingDay = /\b(tomorrow|yesterday)\b/.exec(text)
+      if (leadingDay !== null && leadingDay.index < beforeAfter.index) return leadingDay[1] === "tomorrow" ? 1 : -1
+      return base + (beforeAfter[3] === "after" ? beforeAfterDays : -beforeAfterDays)
+    }
+  }
   const statedSpan = spanAhead.exec(text) ?? spanFromToday.exec(text) ?? spanFromNextDay.exec(text)
   const namedDay = /\b(tomorrow|yesterday)\b/.exec(text)
   if (statedSpan?.[3] !== undefined && namedDay !== null && namedDay.index < statedSpan.index) return namedDay[1] === "tomorrow" ? 1 : -1
@@ -146,7 +157,9 @@ function weekdayDate(text: string, today: LocalDate): LocalDate | undefined {
   const ahead = (target - current + 7) % 7
   const delta = weeksAhead > 0 ? 7 * weeksAhead - monday(current) + monday(target)
     : lookupKey(match[1] ?? "") === "next" ? (ahead === 0 ? 7 : ahead + 7) : ahead
-  return addDaysToLocalDate(today, delta + (spanDays(spanBeforeDay.exec(before)) ?? 0))
+  const beforeAfterWeekday = spanBeforeAfterWeekday.exec(before)
+  const signed = beforeAfterWeekday === null ? 0 : (spanDays(beforeAfterWeekday) ?? 0) * (beforeAfterWeekday[3] === "before" ? -1 : 1)
+  return addDaysToLocalDate(today, delta + signed)
 }
 
 const meridiem = String.raw`(a\.?m\.?|p\.?m\.?)`
