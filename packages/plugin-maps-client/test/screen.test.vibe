@@ -48,6 +48,7 @@ interface Reply {
   readonly body: unknown
   readonly headers?: Readonly<Record<string, string>>
   readonly hangs?: boolean
+  readonly wait?: Promise<void>
 }
 
 const ok = (body: unknown): Reply => ({ status: 200, body })
@@ -72,7 +73,7 @@ module network {
   import { createCloudClient } from "@elizaos/cloud"
 
   /** @throws {never} */
-  export function cloudOver(asked: { readonly path: string; readonly body: unknown }[], replyOf: (path: string, body: unknown) => { readonly status: number; readonly body: unknown; readonly headers?: Readonly<Record<string, string>>; readonly hangs?: boolean } | undefined) {
+  export function cloudOver(asked: { readonly path: string; readonly body: unknown }[], replyOf: (path: string, body: unknown) => { readonly status: number; readonly body: unknown; readonly headers?: Readonly<Record<string, string>>; readonly hangs?: boolean; readonly wait?: Promise<void> } | undefined) {
     return createCloudClient({
       baseUrl: "https://cloud.example.com",
       credential: () => "eliza_mobile_owner",
@@ -89,6 +90,7 @@ module network {
             reject(request.signal.reason)
           }))
         }
+        if (reply.wait !== undefined) await reply.wait
         return Response.json(reply.body, { status: reply.status, ...(reply.headers === undefined ? {} : { headers: reply.headers }) })
       },
     })
@@ -573,5 +575,55 @@ it.live('Plans an immediate phone fix exactly once in the agent-selected mode (s
       return typeof body === "object" && body !== null && "mode" in body ? body.mode : undefined
     })
     try checked([receipt._tag, modes], ["Success", ["walk"]])
+  }
+})
+
+it.live('Opens the Calendar destination after a cold Maps account connects (spec/maps/screen/index.md, "An event\'s place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event")', effect () => {
+  const phone = try phoneOf()
+  const { promise, resolve } = Promise.withResolvers<void>()
+  const user = "/api/v1/user"
+  const coverage = "/api/v1/maps/capabilities"
+  const geocoding = "/api/v1/maps/geocode"
+  provide running(phone, (path) => path === user ? { ...ok({ success: true, data: owner }), wait: promise } : undefined) {
+    const entering = fork enteredFromEvent(17, "Ferry Building")
+    try eventually(() => asks(phone, user) === 1)
+    try Effect.sleep("100 millis")
+    const beforeAccount = asks(phone, geocoding)
+    try sync(() => resolve())
+    const opened = try Fiber.join(entering)
+    const state = try until((s) => s.link.provider !== 0)
+    const reads = phone.asked.filter((call) => [user, coverage, geocoding].includes(call.path)).map((call) => call.path)
+    try checked([beforeAccount, opened, state.fromEvent, (try Atlas).spot(state.place)?.name, reads],
+      [0, true, 17, "Ferry Building", [user, coverage, geocoding]])
+  }
+})
+
+it.live('Skips or retires a Calendar lookup when Maps cannot use its account (spec/maps/screen/connection.md, "Signing in, out or to another account retires the provider and reads the new account\'s coverage"; spec/maps/screen/index.md, "An event\'s place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event")', effect () => {
+  const user = "/api/v1/user"
+  const coverage = "/api/v1/maps/capabilities"
+  const geocoding = "/api/v1/maps/geocode"
+  const unavailable = try phoneOf()
+  provide running(unavailable, (path) => path === coverage ? { status: 503, body: { error: "unavailable" } } : undefined) {
+    try checked([try enteredFromEvent(17, "Ferry Building"), asks(unavailable, geocoding)], [false, 0])
+  }
+  const closed = try phoneOf()
+  provide running(closed, (path) => path === user ? { status: 503, body: { error: "unavailable" } } : undefined) {
+    const entering = fork enteredFromEvent(17, "Ferry Building")
+    try eventually(() => asks(closed, user) > 0)
+    try SubscriptionRef.set(closed.shown, false)
+    try checked([try Effect.orDie(Effect.timeout(Fiber.join(entering), "3 seconds")), asks(closed, geocoding)], [false, 0])
+  }
+  for (const reason of ["account", "screen"]) {
+    const phone = try phoneOf()
+    provide running(phone, (path) => path === geocoding ? { status: 200, body: {}, hangs: true } : undefined) {
+      const entering = fork enteredFromEvent(17, "Ferry Building")
+      try eventually(() => asks(phone, geocoding) === 1)
+      if (reason === "account") try sent({ type: "changeAccount", account: 2 })
+      else try SubscriptionRef.set(phone.shown, false)
+      const result = try Effect.orDie(Effect.timeout(Fiber.join(entering), "3 seconds"))
+      try eventually(() => asks(phone, `aborted ${geocoding}`) === 1)
+      const state = try (try MapsScreen.Machine).get()
+      try checked([result, asks(phone, geocoding), state.fromEvent, state.place], [false, 1, 0, 0])
+    }
   }
 })
