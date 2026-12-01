@@ -1,0 +1,176 @@
+// spec/clock/world.md, "Story: Track times around the world"
+
+export interface City {
+  readonly id: number
+  readonly city: string
+  readonly region: string
+  readonly timeZone: string
+  readonly aliases: readonly string[]
+}
+
+type Row = readonly [city: string, region: string, timeZone: string, aliases?: readonly string[]]
+
+const rows: readonly Row[] = [
+  ["New York", "United States", "America/New_York", ["nyc", "manhattan", "est", "edt"]],
+  ["Los Angeles", "United States", "America/Los_Angeles", ["la"]],
+  ["Chicago", "United States", "America/Chicago", ["cst", "cdt"]],
+  ["Denver", "United States", "America/Denver", ["mst", "mdt"]],
+  ["Phoenix", "United States", "America/Phoenix"],
+  ["San Francisco", "United States", "America/Los_Angeles", ["sf", "bay area", "pst", "pdt"]],
+  ["Seattle", "United States", "America/Los_Angeles"],
+  ["Miami", "United States", "America/New_York"],
+  ["Boston", "United States", "America/New_York"],
+  ["Atlanta", "United States", "America/New_York"],
+  ["Dallas", "United States", "America/Chicago"],
+  ["Houston", "United States", "America/Chicago"],
+  ["Anchorage", "United States", "America/Anchorage", ["alaska"]],
+  ["Honolulu", "United States", "Pacific/Honolulu", ["hawaii"]],
+  ["Toronto", "Canada", "America/Toronto"],
+  ["Vancouver", "Canada", "America/Vancouver"],
+  ["Montreal", "Canada", "America/Toronto"],
+  ["Calgary", "Canada", "America/Edmonton"],
+  ["Halifax", "Canada", "America/Halifax"],
+  ["St. John's", "Canada", "America/St_Johns"],
+  ["Mexico City", "Mexico", "America/Mexico_City"],
+  ["Monterrey", "Mexico", "America/Monterrey"],
+  ["Tijuana", "Mexico", "America/Tijuana"],
+  ["Guatemala City", "Guatemala", "America/Guatemala"],
+  ["San Jose", "Costa Rica", "America/Costa_Rica"],
+  ["Panama City", "Panama", "America/Panama"],
+  ["Havana", "Cuba", "America/Havana"],
+  ["Kingston", "Jamaica", "America/Jamaica"],
+  ["San Juan", "Puerto Rico", "America/Puerto_Rico"],
+  ["Bogota", "Colombia", "America/Bogota"],
+  ["Lima", "Peru", "America/Lima"],
+  ["Quito", "Ecuador", "America/Guayaquil"],
+  ["Caracas", "Venezuela", "America/Caracas"],
+  ["Santiago", "Chile", "America/Santiago"],
+  ["Buenos Aires", "Argentina", "America/Argentina/Buenos_Aires"],
+  ["Montevideo", "Uruguay", "America/Montevideo"],
+  ["Sao Paulo", "Brazil", "America/Sao_Paulo", ["sao paulo", "brazil"]],
+  ["Rio de Janeiro", "Brazil", "America/Sao_Paulo"],
+  ["Reykjavik", "Iceland", "Atlantic/Reykjavik"],
+  ["London", "United Kingdom", "Europe/London", ["uk", "gmt", "bst"]],
+  ["Dublin", "Ireland", "Europe/Dublin"],
+  ["Lisbon", "Portugal", "Europe/Lisbon"],
+  ["Madrid", "Spain", "Europe/Madrid"],
+  ["Barcelona", "Spain", "Europe/Madrid"],
+  ["Paris", "France", "Europe/Paris", ["cet", "cest"]],
+  ["Brussels", "Belgium", "Europe/Brussels"],
+  ["Amsterdam", "Netherlands", "Europe/Amsterdam"],
+  ["Berlin", "Germany", "Europe/Berlin"],
+  ["Munich", "Germany", "Europe/Berlin"],
+  ["Frankfurt", "Germany", "Europe/Berlin"],
+  ["Zurich", "Switzerland", "Europe/Zurich"],
+  ["Geneva", "Switzerland", "Europe/Zurich"],
+  ["Vienna", "Austria", "Europe/Vienna"],
+  ["Rome", "Italy", "Europe/Rome"],
+  ["Milan", "Italy", "Europe/Rome"],
+  ["Prague", "Czechia", "Europe/Prague"],
+  ["Warsaw", "Poland", "Europe/Warsaw"],
+  ["Budapest", "Hungary", "Europe/Budapest"],
+  ["Copenhagen", "Denmark", "Europe/Copenhagen"],
+  ["Oslo", "Norway", "Europe/Oslo"],
+  ["Stockholm", "Sweden", "Europe/Stockholm"],
+  ["Helsinki", "Finland", "Europe/Helsinki"],
+  ["Tallinn", "Estonia", "Europe/Tallinn"],
+  ["Riga", "Latvia", "Europe/Riga"],
+  ["Vilnius", "Lithuania", "Europe/Vilnius"],
+  ["Athens", "Greece", "Europe/Athens"],
+  ["Bucharest", "Romania", "Europe/Bucharest"],
+  ["Sofia", "Bulgaria", "Europe/Sofia"],
+  ["Kyiv", "Ukraine", "Europe/Kyiv"],
+  ["Istanbul", "Turkey", "Europe/Istanbul"],
+  ["Moscow", "Russia", "Europe/Moscow"],
+  ["Casablanca", "Morocco", "Africa/Casablanca"],
+  ["Algiers", "Algeria", "Africa/Algiers"],
+  ["Tunis", "Tunisia", "Africa/Tunis"],
+  ["Cairo", "Egypt", "Africa/Cairo"],
+  ["Lagos", "Nigeria", "Africa/Lagos"],
+  ["Accra", "Ghana", "Africa/Accra"],
+  ["Nairobi", "Kenya", "Africa/Nairobi"],
+  ["Addis Ababa", "Ethiopia", "Africa/Addis_Ababa"],
+  ["Johannesburg", "South Africa", "Africa/Johannesburg"],
+  ["Cape Town", "South Africa", "Africa/Johannesburg"],
+  ["Jerusalem", "Israel", "Asia/Jerusalem"],
+  ["Tel Aviv", "Israel", "Asia/Jerusalem"],
+  ["Beirut", "Lebanon", "Asia/Beirut"],
+  ["Amman", "Jordan", "Asia/Amman"],
+  ["Riyadh", "Saudi Arabia", "Asia/Riyadh"],
+  ["Doha", "Qatar", "Asia/Qatar"],
+  ["Kuwait City", "Kuwait", "Asia/Kuwait"],
+  ["Dubai", "United Arab Emirates", "Asia/Dubai", ["uae"]],
+  ["Muscat", "Oman", "Asia/Muscat"],
+  ["Tehran", "Iran", "Asia/Tehran"],
+  ["Tbilisi", "Georgia", "Asia/Tbilisi"],
+  ["Baku", "Azerbaijan", "Asia/Baku"],
+  ["Karachi", "Pakistan", "Asia/Karachi"],
+  ["Lahore", "Pakistan", "Asia/Karachi"],
+  ["Tashkent", "Uzbekistan", "Asia/Tashkent"],
+  ["Almaty", "Kazakhstan", "Asia/Almaty"],
+  ["Mumbai", "India", "Asia/Kolkata", ["india", "ist"]],
+  ["New Delhi", "India", "Asia/Kolkata", ["delhi"]],
+  ["Bengaluru", "India", "Asia/Kolkata", ["bangalore"]],
+  ["Colombo", "Sri Lanka", "Asia/Colombo"],
+  ["Kathmandu", "Nepal", "Asia/Kathmandu"],
+  ["Dhaka", "Bangladesh", "Asia/Dhaka"],
+  ["Yangon", "Myanmar", "Asia/Yangon"],
+  ["Bangkok", "Thailand", "Asia/Bangkok"],
+  ["Ho Chi Minh City", "Vietnam", "Asia/Ho_Chi_Minh"],
+  ["Hanoi", "Vietnam", "Asia/Ho_Chi_Minh"],
+  ["Jakarta", "Indonesia", "Asia/Jakarta"],
+  ["Singapore", "Singapore", "Asia/Singapore", ["sg"]],
+  ["Kuala Lumpur", "Malaysia", "Asia/Kuala_Lumpur"],
+  ["Manila", "Philippines", "Asia/Manila"],
+  ["Hong Kong", "China", "Asia/Hong_Kong", ["hk"]],
+  ["Taipei", "Taiwan", "Asia/Taipei"],
+  ["Shanghai", "China", "Asia/Shanghai", ["china"]],
+  ["Beijing", "China", "Asia/Shanghai"],
+  ["Shenzhen", "China", "Asia/Shanghai"],
+  ["Seoul", "South Korea", "Asia/Seoul", ["korea", "kst"]],
+  ["Tokyo", "Japan", "Asia/Tokyo", ["japan", "jst"]],
+  ["Osaka", "Japan", "Asia/Tokyo"],
+  ["Perth", "Australia", "Australia/Perth"],
+  ["Adelaide", "Australia", "Australia/Adelaide"],
+  ["Brisbane", "Australia", "Australia/Brisbane"],
+  ["Sydney", "Australia", "Australia/Sydney"],
+  ["Melbourne", "Australia", "Australia/Melbourne"],
+  ["Auckland", "New Zealand", "Pacific/Auckland"],
+  ["Wellington", "New Zealand", "Pacific/Auckland"],
+  ["Suva", "Fiji", "Pacific/Fiji"],
+  ["UTC", "Coordinated Universal Time", "UTC", ["gmt", "universal"]],]
+
+export const cities: readonly City[] = rows.map(([city, region, timeZone, aliases = []], index) => ({ id: index + 1, city, region, timeZone, aliases }))
+
+const byId = new Map(cities.map((entry) => [entry.id, entry]))
+
+export function cityById(id: number): City | undefined {
+  return byId.get(id)
+}
+
+export function cityForZone(timeZone: string, city = ""): City | undefined {
+  const name = city.trim().toLowerCase()
+  return cities.find((entry) => entry.timeZone === timeZone && entry.city.toLowerCase() === name)
+    ?? cities.find((entry) => entry.timeZone === timeZone)
+    ?? (name === "" ? undefined : cities.find((entry) => entry.city.toLowerCase() === name))
+}
+
+export function findCity(query: string): City | undefined {
+  const needle = query.trim().toLowerCase()
+  if (needle === "") return undefined
+  const exact = cities.find((entry) => entry.city.toLowerCase() === needle || entry.timeZone.toLowerCase() === needle || entry.aliases.includes(needle))
+  if (exact !== undefined) return exact
+  const named = cities.filter((entry) => {
+    const name = entry.city.toLowerCase()
+    return name.startsWith(needle) || needle.startsWith(`${name},`) || needle.startsWith(`${name} `)
+  })
+  return named.length === 1 ? named[0] : undefined
+}
+
+export function searchCities(query: string): readonly City[] {
+  const needle = query.trim().toLowerCase()
+  if (needle === "") return cities
+  return cities.filter((entry) =>
+    entry.city.toLowerCase().includes(needle) || entry.region.toLowerCase().includes(needle)
+    || entry.timeZone.toLowerCase().includes(needle) || entry.aliases.includes(needle))
+}

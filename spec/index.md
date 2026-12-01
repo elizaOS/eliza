@@ -30,6 +30,7 @@ where ownership stays acyclic. Base packages never import plugins.
 | `@elizaos/plugin-calendar` | [Calendar](./calendar/) |
 | `@elizaos/plugin-inbox` | [Inbox](./inbox/) |
 | `@elizaos/plugin-notes` | [Notes](./notes/) |
+| `@elizaos/plugin-clock` | [Clock: alarms, timers, stopwatch and world clock](./clock/) |
 | `@elizaos/plugin-maps` | [Maps](./maps/) |
 | `@elizaos/plugin-files` | [Files](./files/) |
 | `@elizaos/plugin-personal-assistant` | [Personal assistance](./assistant/) |

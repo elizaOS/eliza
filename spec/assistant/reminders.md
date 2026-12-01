@@ -400,6 +400,20 @@ pure def lawTheAssistantsRemindersStayHere(assistantKeepsReminders: bool): bool 
   assistantKeepsReminders implies not(phoneReminderProposed(assistantKeepsReminders, false))
 ```
 
+### A Clock handoff is proposed only when the agent keeps no Clock of its own
+
+Where the agent keeps the owner's alarms itself (`CLOCK_ALARM`), an alarm is
+set, read, snoozed and dismissed there, and the phone's Clock handoff is not
+offered, so the owner has one Clock and the alarms the agent lists are all
+of them. Otherwise the handoff is refused before anything is offered,
+naming `CLOCK_ALARM`.
+
+```quint
+pure def clockHandoffProposed(agentKeepsClock: bool): bool = not(agentKeepsClock)
+pure def lawTheAgentsClockStaysHere(agentKeepsClock: bool): bool =
+  agentKeepsClock implies not(clockHandoffProposed(agentKeepsClock))
+```
+
 ### A selected or named phone reminder is the one the owner gave, and a change to it is only proposed for the owner's review
 
 A read, edit, completion, snooze or cancel of a selected reminder names
