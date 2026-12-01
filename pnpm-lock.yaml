@@ -1111,6 +1111,9 @@ importers:
 
   packages/plugin-clock-client:
     dependencies:
+      '@elizaos/os-bridges':
+        specifier: workspace:*
+        version: link:../os-bridges
       effect:
         specifier: 4.1.1
         version: 4.1.1

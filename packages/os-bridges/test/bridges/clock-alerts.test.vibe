@@ -1,0 +1,88 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"
+import { assert, it } from "@effect/vitest"
+import { clockAlertsClient, type ClockAlertsProjection } from "../../src/bridges/clock-alerts.vibe"
+
+module android {
+  import { CapacitorException } from "@capacitor/core"
+  import type { ClockAlertsPlugin, ClockAlertsProjection } from "../../src/bridges/clock-alerts.vibe"
+
+  export interface Device {
+    registered: boolean
+    grant: string
+    notificationsOn: boolean
+    exact: boolean
+    armed: ClockAlertsProjection["alerts"]
+    tapped: Readonly<Record<string, unknown>>
+    opened: string[]
+    reconcileReply?: unknown
+  }
+
+  /** @throws {never} */
+  export function device(changes: Partial<Device> = {}): Device {
+    return { registered: true, grant: "prompt", notificationsOn: true, exact: true, armed: [], tapped: {}, opened: [], ...changes }
+  }
+
+  /** @throws {never} */
+  export function androidClock(phone: Device): ClockAlertsPlugin {
+    const admitted = async () => {
+      if (!phone.registered) throw Object.assign(new CapacitorException("ElizaClockAlerts is not implemented on this host"), { code: "UNIMPLEMENTED" })
+    }
+    return {
+      async reconcile(input) {
+        await admitted()
+        phone.armed = input.alerts
+        return phone.reconcileReply ?? { notificationsEnabled: phone.notificationsOn, exact: phone.exact }
+      },
+      async pendingTap() { await admitted(); return phone.tapped },
+      async consumeTap({ token }) {
+        await admitted()
+        if (phone.tapped.token === token) phone.tapped = {}
+      },
+      async checkPermissions() { await admitted(); return { notifications: phone.grant } },
+      async requestPermissions() { await admitted(); phone.opened.push("permission prompt") },
+      async openNotificationSettings() { await admitted(); phone.opened.push("notification settings") },
+      async openExactAlarmSettings() { await admitted(); phone.opened.push("exact alarm settings") },
+      async addListener() { await admitted(); return { remove: async () => undefined } },
+    }
+  }
+}
+import { androidClock, device } from android
+
+const wake: ClockAlertsProjection = {
+  alerts: [
+    { kind: "alarm", id: 1, remoteId: "alarm-1", at: Date.UTC(2026, 11, 1, 7, 30), ringing: false, snoozed: false, title: "Wake", vibrate: true, hour: 7, minute: 30, daysMask: 0, zone: "America/New_York" },
+    { kind: "timer", id: 2, remoteId: "timer-2", at: Date.UTC(2026, 11, 1, 6, 5), ringing: false, title: "Tea", vibrate: true },
+  ],
+  known: [{ kind: "alarm", remoteId: "alarm-1" }, { kind: "timer", remoteId: "timer-2" }],
+  ready: true,
+}
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live('The device keeps each alarm and timer deadline the agent gives it, says what limits delivery, and hands a tapped notice over once and only as a Clock record (spec/clock/index.md, "Story: Hear and prioritize ringing alerts")', () => effect {
+  const phone = device({ exact: false, tapped: { token: "t-1", kind: "alarm", remoteId: "alarm-1" } })
+  const clock = clockAlertsClient(androidClock(phone))
+  const delivery = try promise(() => clock.reconcile(wake))
+  const tap = try promise(() => clock.pendingTap())
+  try promise(() => clock.consumeTap("t-1"))
+  const afterTap = try promise(() => clock.pendingTap())
+  phone.tapped = { token: "t-2", kind: "stopwatch", remoteId: "" }
+  const strangeTap = try promise(() => failureOf(clock.pendingTap()))
+  try promise(() => clock.openAccess("notifications"))
+  phone.grant = "denied"
+  try promise(() => clock.openAccess("notifications"))
+  try promise(() => clock.openAccess("exact"))
+  phone.reconcileReply = { notificationsEnabled: "yes" }
+  const malformed = try promise(() => failureOf(clock.reconcile(wake)))
+  const absent = try promise(() => failureOf(clockAlertsClient(androidClock(device({ registered: false }))).reconcile(wake)))
+  try Effect.try(() => assert.deepStrictEqual({ delivery, armed: phone.armed, tap, afterTap, strangeTap, opened: phone.opened, malformed, absent }, {
+    delivery: { notificationsEnabled: true, exact: false },
+    armed: wake.alerts,
+    tap: { token: "t-1", kind: "alarm", remoteId: "alarm-1" },
+    afterTap: null,
+    strangeTap: "MalformedReply",
+    opened: ["permission prompt", "notification settings", "exact alarm settings"],
+    malformed: "MalformedReply",
+    absent: "BridgeUnavailable",
+  }))
+})

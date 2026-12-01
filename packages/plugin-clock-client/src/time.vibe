@@ -18,10 +18,22 @@ module zones {
 
   function wallInstant(year: number, month: number, day: number, hour: number, minute: number, timeZone: string): number {
     const wall = Date.UTC(year, month - 1, day, hour, minute)
-    const first = wall - offsetAt(wall, timeZone)
-    const secondOffset = offsetAt(first, timeZone)
-    const second = wall - secondOffset
-    return second === first || offsetAt(second, timeZone) !== secondOffset ? first : second
+    const wallOffset = offsetAt(wall, timeZone)
+    const first = wall - wallOffset
+    const firstOffset = offsetAt(first, timeZone)
+    if (firstOffset === wallOffset) return first
+    const second = wall - firstOffset
+    if (offsetAt(second, timeZone) === firstOffset) return second
+
+    const offsets = [offsetAt(wall - dayMs, timeZone), wallOffset, offsetAt(wall + dayMs, timeZone)]
+    const candidates = [...new Set(offsets.map((offset) => wall - offset))].sort((left, right) => left - right)
+    let forward: { readonly instant: number; readonly shift: number } | undefined
+    for (const candidate of candidates) {
+      const shift = candidate + offsetAt(candidate, timeZone) - wall
+      if (shift === 0) return candidate
+      if (shift > 0 && (forward === undefined || shift < forward.shift)) forward = { instant: candidate, shift }
+    }
+    return forward?.instant ?? first
   }
 
   /** @throws {never} */

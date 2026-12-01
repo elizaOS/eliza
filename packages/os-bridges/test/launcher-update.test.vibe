@@ -436,8 +436,12 @@ it.effect("A phone still starting is read again once its first 30 seconds have p
     try settle()
     // spec/os/launcherUpdate/index.md, "Android's install permission is unsupported, required, starting or supported"
     const starting = (try updates()).permission
+    try later(15_000)
+    try Queue.offer(returns, undefined)
+    try settle()
+    const foreground = (try updates()).permission
     device.permission = "supported"
-    try later(30_000)
+    try later(15_000)
     const within = (try updates()).permission
     try later(1_000)
     const woken = (try updates()).permission
@@ -446,8 +450,8 @@ it.effect("A phone still starting is read again once its first 30 seconds have p
     const unasked = (try updates()).permission
     try Queue.offer(returns, undefined)
     try settle()
-    assert.deepStrictEqual({ starting, within, woken, unasked, returned: (try updates()).permission }, {
-      starting: "Starting", within: "Starting", woken: "Supported", unasked: "Supported", returned: "Required",
+    assert.deepStrictEqual({ starting, foreground, within, woken, unasked, returned: (try updates()).permission }, {
+      starting: "Starting", foreground: "Starting", within: "Starting", woken: "Supported", unasked: "Supported", returned: "Required",
     })
   } |> Effect.scoped(%) |> Effect.provide(%, launcher(device) |> Layer.provideMerge(%, KeyValueStore.layerMemory))
 })

@@ -391,17 +391,22 @@ export effect function followLauncher(returned: Stream.Stream<unknown>): void!!(
   const returns = try Queue.sliding<void>(1)
   try fork(Stream.runForEach(returned, () => Queue.offer(returns, undefined)))
   const shown = Queue.take(returns)
-  let wokeStarting = false
+  let startCheckAt: number | "done" | undefined
   let misses = 0
   for (;;) {
     const taken = try observeLauncher()
     misses = taken ? 0 : Math.min(misses + 1, LauncherUpdate.maxDeferrals)
     const now: number = try clock.now()
     const { permission } = try updates.get()
-    const starting: boolean = permission === "Starting" && !wokeStarting
-    const wakes = [...(starting ? [now + startingWake] : []), ...(taken ? [] : [now + LauncherUpdate.backoff(misses)])]
-    if (wakes.length === 0) try shown
-    else if (try race(Effect.as(shown, false), Effect.as(clock.until(Math.min(...wakes)), true))) wokeStarting = wokeStarting || starting
+    if (permission === "Starting") startCheckAt ??= now + startingWake
+    const startup = permission === "Starting" && typeof startCheckAt === "number" ? startCheckAt : undefined
+    const wakes = [...(startup === undefined ? [] : [startup]), ...(taken ? [] : [now + LauncherUpdate.backoff(misses)])]
+    if (wakes.length === 0) {
+      try shown
+    } else {
+      const wakeAt = Math.min(...wakes)
+      if ((try race(Effect.as(shown, false), Effect.as(clock.until(wakeAt), true))) && wakeAt === startup) startCheckAt = "done"
+    }
   }
 }
 
