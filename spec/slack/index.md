@@ -2,6 +2,13 @@
 
 Slack accepts events for an authenticated installation and routes messages to the same workspace, account, channel and thread. This specification follows `plugins/plugin-slack/src/{policy,service,inbound-files}.ts` on `develop` at `51aad7ee8a82e1b8e6fa1908ed76d0c344c75d55`.
 
+Beside the bot installation, the owner can connect their own Slack account in each of their workspaces, and the agent then reads and writes as the owner:
+
+- [Accounts](./accounts.md): sign-in with OAuth and PKCE for user scopes only, one account per workspace, token rotation, sign-out and revocation, and the agent's Slack actions offered only while an account is connected
+- [Activity](./activity.md): which messages count as unread and as mentions, the sections a conversation is listed in, and which new messages raise a notice
+- [Reviewed sends](./reviewedSend.md): a message the agent writes is posted only after the owner approves that exact text, once, with an honest outcome
+- [Screen](./screen.md): the owner's Slack screen on the device, whose reads answer only for the newest request
+
 ## Story: Answer one Slack message through its proper installation and thread
 
 > As a Slack member, I want a message or mention to reach the agent once under the workspace's rules.
