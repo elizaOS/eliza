@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { activityLabel, type CloudLinkService } from "@elizaos/agent-host"
 import { ContextRegistry, type IAgentRuntime, type Memory } from "@elizaos/core"
 import {
-  managedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, checkOutgoingAttachments, classifyGmailFailure, createMailBackground, disconnectGmailAccount, encodeInboxUnsaved, gmailActionGrant, gmailConsentCapabilities, gmailGrantChange, gmailReadCacheKey, gmailReadable, inboxOperation, inboxOperationKey, mailCaches, mailReadKey, mailReadStateGuard, mailboxFeed, openNoticeTap, openProviderDraft, readInboxUnsaved, readSavedMailbox, reviewOpaqueAttachment, saveMailbox, clearMailbox, sha256Hex, type GmailAccount, type InboxOperationStore, type MailBackgroundNative, type MailNoticeTap, type NoticeTapPorts, type ProviderDraftPorts, type SavedLocalDraft, type SavedMailboxStore,
+  InboxDrafts, InboxScreen, emailDraftAvailability, emailDraftIn, inboxComposeActionName, managedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, checkOutgoingAttachments, classifyGmailFailure, createMailBackground, disconnectGmailAccount, encodeInboxUnsaved, gmailActionGrant, gmailConsentCapabilities, gmailGrantChange, gmailReadCacheKey, gmailReadable, inboxOperation, inboxOperationKey, mailCaches, mailReadKey, mailReadStateGuard, mailboxFeed, openNoticeTap, openProviderDraft, readInboxUnsaved, readSavedMailbox, reviewOpaqueAttachment, saveMailbox, clearMailbox, sha256Hex, type GmailAccount, type InboxOperationStore, type MailBackgroundNative, type MailNoticeTap, type NoticeTapPorts, type ProviderDraftPorts, type SavedLocalDraft, type SavedMailboxStore,
 } from "@elizaos/plugin-inbox-client"
 import { brokerTransport, emailDraftAnswer, gmailTransportOf, inboxPlugin, managedInboxRead } from "../src/index.vibe"
 
@@ -38,6 +38,7 @@ const story = {
   broker: `spec/inbox/managedRead.md, "The agent reads managed mail through the device's broker when the host names one, and otherwise through its cloud link"`,
   brokerRefusals: 'spec/inbox/managedRead.md, "The agent tells a broker refusal as the cloud refusal of the same cause"',
   handoff: `spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"`,
+  screenDraft: `spec/inbox/screen/drafts.md, "Text the owner reviewed goes into the draft it was shown against, as that draft still is, open or set aside; text for a new message or reply starts one with it; a file handed over with no draft open starts a new message with it"`,
   failures: 'spec/inbox/failures.md, "Story: Know what happened when Gmail fails"',
   progress: `spec/agent/conversation/planning.md, "A tool's progress names its app only when one labelled app applies, and never its arguments or results"`,
 }
@@ -457,7 +458,7 @@ it.effect(`Open the Inbox from an ordinary tap and ask only about the exact mess
   assert.deepEqual(try openNoticeTap(ports), { phase: "ClosedAsk", failure: "NoAskFailure" })
 })
 
-it.effect(`Read the managed inbox fresh for the current account, and hand a new email to the phone's composer, showing Inbox while it works (${story.managed}; ${story.handoff}; ${story.progress})`, effect () => {
+it.effect(`Read the managed inbox fresh for the current account, and hand a new email to the phone's composer, showing Inbox while it works (${story.managed}; ${story.handoff}; ${story.screenDraft}; ${story.progress})`, effect () => {
   const cloud = fakeCloud()
   assert.deepEqual(try managedInboxRead(cloud.client, { query: "in:inbox" }), { kind: "refused", reason: "missing-limit" })
   assert.deepEqual(try managedInboxRead(cloud.client, { limit: 5, account: "grant-b" }), { kind: "refused", reason: "account-override" })
@@ -508,6 +509,35 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   assert.equal(emailDraftAnswer(request, { parameters: { to: ["bo@example.com"], body: "Noon?", cc: ["cy@example.com"] } })?.data?.handoff, "inbox")
   assert.isUndefined(emailDraftAnswer({ ...request, content: { text: "Email Bo", source: "discord" } }, { parameters: { to: ["bo@example.com"], body: "Noon?" } }))
   assert.equal(cloud.state.dispatches, 0)
+
+  const offered = [{ action: inboxComposeActionName, data: handed }]
+  assert.deepEqual(emailDraftIn(offered, request.id), { version: 1, requestMessageId: request.id ?? "", to: ["bo@example.com"], subject: "Lunch", body: "Noon?" })
+  assert.isUndefined(emailDraftIn(offered, "another-turn"))
+  assert.isUndefined(emailDraftIn([...offered, ...offered], request.id))
+  const direct = (emailDraft: Readonly<Record<string, unknown>>) => [{ action: inboxComposeActionName, data: { mode: "local-compose", targetId: "inbox", emailDraft: { version: 1, requestMessageId: "M2U", body: "Ping", ...emailDraft } } }]
+  assert.deepEqual(emailDraftIn(direct({ to: ["carol@example.com", "Carol@Example.com", "dan@example.com"] }), "m2u"),
+    { version: 1, requestMessageId: "m2u", to: ["carol@example.com", "dan@example.com"], subject: "", body: "Ping" })
+  assert.deepEqual([{ to: ["a@b.co"], subject: "Bad\r\nBcc: x@y.co" }, { to: ["a@b.co\n"] }, { to: [] }, { to: ["a@b.co"], body: " " }].map((draft) => emailDraftIn(direct(draft), "m2u")),
+    [undefined, undefined, undefined, undefined])
+  const availability: string[] = []
+  provide Layer.merge(InboxScreen.machine(), InboxDrafts.machine()) {
+    const list = try InboxScreen.Machine
+    const composer = try InboxDrafts.Machine
+    const seen = (effect () => { availability.push(emailDraftAvailability(try list.get(), try composer.get(), true)) })
+    try seen()
+    try list.send({ type: "sessionChanged", signedIn: true })
+    try composer.send({ type: "sessionChanged" }, "World")
+    try composer.send({ type: "restart" }, "World")
+    try seen()
+    const grant = { read: true, send: true, modify: true }
+    try list.send({ type: "accountsAnswered", ticket: (try list.get()).accounts.ticket, ok: true, connected: [{ account: 1, credential: 1, grant }] })
+    try seen()
+    try composer.send({ type: "loaded", ticket: (try composer.get()).load.ticket, ok: true }, "World")
+    try seen()
+    try composer.send({ type: "startedWith", kind: "Fresh", account: 1, replyTo: false, addressable: true, policy: { files: 10, mib: 5 } }, "Owner")
+    try seen()
+  }
+  assert.deepEqual(availability, ["signed-out", "checking", "draft-open", "ready", "draft-open"])
   const runtime = { contexts: try Effect.try(() => new ContextRegistry()) } as unknown as IAgentRuntime
   try promise(() => Promise.resolve(inboxPlugin.init?.({}, runtime)))
   assert.deepEqual(inboxPlugin.actions?.map((action) => activityLabel(runtime, action)), ["Using Inbox", "Using Inbox"])
