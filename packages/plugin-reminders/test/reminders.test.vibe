@@ -519,6 +519,8 @@ it.effect("An impossible civil due date is refused instead of rolling into the n
     const february29Name = await run({ op: "create", title: "Not a leap year, named", dueDate: "Feb 29, 2026", dueTime })
     const april31Name = await run({ op: "create", title: "Thirty-one, named", dueDate: "April 31, 2026", dueTime })
     const dayFirstName = await run({ op: "create", title: "Thirty, day first", dueDate: "30 Feb 2026", dueTime })
+    const overNamed = await run({ op: "create", title: "Above month", dueDate: "Feb 32, 2026", dueTime })
+    const zeroNamed = await run({ op: "create", title: "Zero day", dueDate: "May 0, 2026", dueTime })
     const routeCreateName = await phone.call("POST", items, { title: "Invalid calendar, named", dueDate: "Feb 30, 2026", time: dueTime, alertMinutes: 0 })
     const routeEditName = await phone.call("PATCH", `${items}/${leap.id}`, { title: "Changed from the phone", dueDate: "February 31, 2026", dueTime, expectedRevision: leap.revision })
     const invalidKept = beforeInvalid === JSON.stringify([savedDocument(dir), [...scheduled.tasks.values()]])
@@ -536,7 +538,7 @@ it.effect("An impossible civil due date is refused instead of rolling into the n
     const legacy = await phone.call("POST", items, { title: "Legacy day", dueDate: "12/04/2026 12:30 GMT", dueTime, alertMinutes: 0 })
     const due = (reply: Awaited<ReturnType<typeof phone.call>>) => Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)(reply.body.item))?.dueDate
     return {
-      chat: [february30?.success, february29?.success, april31?.success, chatEdit?.success, loose?.success, expanded?.success, february30Name?.success, february29Name?.success, april31Name?.success, dayFirstName?.success],
+      chat: [february30?.success, february29?.success, april31?.success, chatEdit?.success, loose?.success, expanded?.success, february30Name?.success, february29Name?.success, april31Name?.success, dayFirstName?.success, overNamed?.success, zeroNamed?.success],
       api: [[routeCreate.status, routeCreate.body.error], [routeEdit.status, routeEdit.body.error], [routeReopen.status, routeReopen.body.error], [numericRoute.status, numericRoute.body.error], [routeCreateName.status, routeCreateName.body.error], [routeEditName.status, routeEditName.body.error]],
       kept: [invalidKept, JSON.stringify(after) === JSON.stringify(before)],
       valid: [rolled?.success, february28Name?.success, leapName?.success, reopened.status, reopenedItem?.dueDate ?? null, reopenedItem?.dueMinute ?? null],
@@ -544,7 +546,7 @@ it.effect("An impossible civil due date is refused instead of rolling into the n
     }
   })
   try Effect.try(() => assert.deepStrictEqual(results, {
-    chat: [false, false, false, false, false, false, false, false, false, false],
+    chat: [false, false, false, false, false, false, false, false, false, false, false, false],
     api: [[400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"]],
     kept: [true, true],
     valid: [true, true, true, 200, "2028-02-29", 9 * 60],
