@@ -226,8 +226,11 @@ const closeUnsentSpeechWindow = settleReceipt + `
 local first = redis.call('HMGET', KEYS[4], 'state', 'receipt')
 local second = redis.call('HMGET', KEYS[5], 'state', 'receipt')
 if not first[1] and not second[1] then
-  if redis.call('HGET', KEYS[1], 'status') == 'claimed' then
+  local permitUnbound = not KEYS[6] or redis.call('EXISTS', KEYS[6]) == 0
+  if permitUnbound and redis.call('EXISTS', KEYS[4], KEYS[5]) == 0
+    and redis.call('HGET', KEYS[1], 'status') == 'claimed' then
     redis.call('HSET', KEYS[1], 'aborted-window:' .. ARGV[1], '1')
+    return 'fenced'
   end
   return 0
 end
@@ -658,11 +661,19 @@ export type CachedSpeechHolds = { readonly attemptId: string; readonly transcrib
 type SpeechFunding = { readonly kind: "funded"; readonly holds: CachedSpeechHolds; readonly supplierStartsBefore?: number }
   | { readonly kind: "short"; readonly shortfall: "AllowanceShort" | "CreditsShort" }
 
-effect function settleUnsentSpeechWindow(access: CachedInference, socket: string, holds: CachedSpeechHolds) {
+function speechPermitKey(cache: InferenceCache, supplier: PublicInferencePermit): string {
+  return cache.prefix + "usage:permit:" + supplier.id
+}
+
+effect function settleUnsentSpeechWindow(access: CachedInference, socket: string, holds: CachedSpeechHolds, supplier?: PublicInferencePermit) {
   const { cache, grant } = access
   const now = try Clock.currentTimeMillis
-  const closed = try command(cache, ["EVAL", closeUnsentSpeechWindow, 5, socket, queueKey(cache), fundingKey(cache, grant.caller.organizationId),
-    receiptKey(cache, holds.transcribe), receiptKey(cache, holds.synthesize), holds.attemptId, now, holds.transcribe, holds.synthesize])
+  const keys = [socket, queueKey(cache), fundingKey(cache, grant.caller.organizationId),
+    receiptKey(cache, holds.transcribe), receiptKey(cache, holds.synthesize)]
+  if (supplier !== undefined) keys.push(speechPermitKey(cache, supplier))
+  const closed = try command(cache, ["EVAL", closeUnsentSpeechWindow, keys.length, ...keys,
+    holds.attemptId, now, holds.transcribe, holds.synthesize])
+  if (closed === "fenced") supplier?.returnUnused()
   if (closed === 1) {
     access.background(effect {
       try flushOne(cache, holds.transcribe, now)
@@ -685,11 +696,11 @@ export effect function fundCachedSpeechWindow(access: CachedInference, { socket,
   const due = terms.now + (terms.opening === "first" ? dispatchedTimeout : reservedTimeout)
   const keys = [socket, daily.key, daily.pending, daily.due, queueKey(cache), fundingKey(cache, grant.caller.organizationId),
     receiptKey(cache, stt.key), receiptKey(cache, tts.key), inferenceDrainKey(cache)]
-  if (supplier !== undefined) keys.push(cache.prefix + "usage:permit:" + supplier.id)
+  if (supplier !== undefined) keys.push(speechPermitKey(cache, supplier))
   const holds = { attemptId, transcribe: stt.key, synthesize: tts.key }
   const result = command(cache, ["EVAL", openSpeechWindow, keys.length, ...keys, JSON.stringify({ ...terms, attemptId, complimentaryCompute: grant.complimentaryCompute }),
     stt.encoded, tts.encoded, grant.fundingLeaseId ?? "", due, stt.key, tts.key]) catch effect (failure) => {
-    try Effect.uninterruptible(Effect.ignore(settleUnsentSpeechWindow(access, socket, holds)))
+    try Effect.uninterruptible(Effect.ignore(settleUnsentSpeechWindow(access, socket, holds, supplier)))
     throw failure
   }
   if (result === "fresh") return { kind: "funded", holds, supplierStartsBefore: supplier?.startsBefore }

@@ -169,9 +169,9 @@ module cachedJourney {
       }
     }
     try {
-      let beforeCommand: ((name: string) => void | Promise<void>) | undefined
+      let beforeCommand: ((name: string, args: ReadonlyArray<string | number>) => void | Promise<void>) | undefined
       let afterReceipt: ((args: ReadonlyArray<string | number>, result: unknown) => void | Promise<void>) | undefined
-      const cache = await serveInferenceCache((name) => beforeCommand?.(name), (args, result) => afterReceipt?.(args, result))
+      const cache = await serveInferenceCache((name, args) => beforeCommand?.(name, args), (args, result) => afterReceipt?.(args, result))
       resources.defer(() => cache.close())
       let nextProviderReply: ((reply: FakeAnswer) => FakeAnswer) | undefined
       const network = await startFakeServer((reply) => nextProviderReply?.(reply) ?? reply)
@@ -342,9 +342,33 @@ module cachedJourney {
           assert.equal(speech.connections.length, 0)
         } finally { cold.relay.close() }
         await drain()
+        const supplier = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ publicPermitId: Schema.NonEmptyString })))
         const live = Schema.decodeUnknownSync(Schema.Tuple([Schema.Literal("dispatched"), Schema.fromJsonString(Schema.Struct({
           publicPermitId: Schema.NonEmptyString,
         }))]))
+        const uncommitted = await open()
+        const uncommittedSocket = cache.prefix + "speech:socket:" + uncommitted.sessionId
+        let unusedPermit: string | undefined
+        let fence: string | undefined
+        beforeCommand = (name, args) => {
+          const keyCount = args[2]
+          if (name !== "EVAL" || args[3] !== uncommittedSocket || keyCount !== 10) return
+          const terms = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ attemptId: Schema.NonEmptyString })))(args[keyCount + 3])
+          unusedPermit = supplier(args[keyCount + 4]).publicPermitId
+          fence = "aborted-window:" + terms.attemptId
+          throw new Error("fixture refused the open before Redis accepted it")
+        }
+        try {
+          uncommitted.relay.send({ t: "hello", token: uncommitted.token, errorReasons: true })
+          await uncommitted.relay.until((frame) => frame.kind === "close")
+          assert.ok(unusedPermit && fence)
+          assert.equal(await cache.command(["HGET", uncommittedSocket, fence]), "1")
+          assert.deepEqual(await cache.command(["KEYS", cache.prefix + "usage:call:*" + uncommitted.sessionId + "*"]), [])
+          assert.equal(speech.connections.length, 0)
+        } finally {
+          beforeCommand = undefined
+          uncommitted.relay.close()
+        }
         for (const window of [1, 2]) {
           const { sessionId, token, relay } = await open(window === 2)
           const socket = cache.prefix + "speech:socket:" + sessionId
@@ -367,6 +391,7 @@ module cachedJourney {
             const sent = [speech.sttPcmBytes, speech.ttsMessages.length]
             const frames = await relay.until((frame) => frame.kind === "close")
             assert.ok(committed, JSON.stringify(frames))
+            if (window === 1) assert.equal(committed.permit, unusedPermit, "The next attempt reuses the unused permit")
             assert.deepEqual([speech.connections.length, speech.sttPcmBytes, speech.ttsMessages.length], [expectedConnections, ...sent])
           } finally {
             afterReceipt = undefined
