@@ -296,6 +296,33 @@ export effect function releaseArtifact(file: string) {
   return { file: path.basename(file), sizeBytes: observed.size, sha256: observed.sha256 }
 }
 
+effect function buildFingerprint(file: string, entries: ReadonlySet<string>, system: Readonly<Record<string, string>>, channel: ReleaseChannel) {
+  const global = system["ro.build.fingerprint"]
+  if (global !== undefined) return global
+  const fallback = system["ro.system.build.fingerprint"] ?? ""
+  const firstSource = system["ro.product.property_source_order"]?.split(",")[0] || "product"
+  const entry = ["PRODUCT/etc/build.prop", "PRODUCT/build.prop"].find((name) => entries.has(name))
+  if (entry === undefined || firstSource !== "product") return fallback
+  const product = try properties(file, entry)
+  const declared = product["ro.product.build.fingerprint"]
+  if (declared === undefined) return fallback
+  const brand = system["ro.product.brand"] || product["ro.product.product.brand"]
+  const name = system["ro.product.name"] || product["ro.product.product.name"]
+  const device = system["ro.product.device"] || product["ro.product.product.device"]
+  const release = system["ro.build.version.release_or_codename"] || system["ro.build.version.release"]
+  const id = system["ro.build.id"]
+  const incremental = system["ro.build.version.incremental"]
+  const type = system["ro.build.type"]
+  const tags = system["ro.build.tags"]
+  if (![brand, name, device, release, id, incremental, type, tags].every((part) => part !== undefined && /^[A-Za-z0-9_.,-]+$/.test(part)) ||
+      name !== channel.product || device !== channel.device) {
+    throw new SigningRefused({ reason: "Product build properties do not identify the enrolled release" })
+  }
+  const fingerprint = `${brand}/${name}/${device}:${release}/${id}/${incremental}:${type}/${tags}`
+  if (fingerprint !== declared) throw new SigningRefused({ reason: "Product fingerprint disagrees with the signed build properties" })
+  return fingerprint
+}
+
 export effect function compatibilityRecord(options: CompatibilityOptions) {
   const path = try Path.Path
   const input = try releaseArtifact(options.unsignedTargetFiles)
@@ -313,7 +340,7 @@ export effect function compatibilityRecord(options: CompatibilityOptions) {
   const payload = try archiveDigest(options.ota, "payload.bin")
   const payloadProperties = try properties(options.ota, "payload_properties.txt")
   const metadata = try properties(options.ota, "META-INF/com/android/metadata")
-  const fingerprint = system["ro.build.fingerprint"] ?? system["ro.system.build.fingerprint"] ?? ""
+  const fingerprint = try buildFingerprint(options.signedTargetFiles, target, system, options.channel)
   const date = system["ro.build.date.utc"] ?? system["ro.system.build.date.utc"] ?? ""
   const patch = system["ro.build.version.security_patch"] ?? ""
   if (payload.sizeBytes === 0 || payloadProperties.FILE_HASH !== payload.base64 || payloadProperties.FILE_SIZE !== String(payload.sizeBytes) ||
@@ -330,7 +357,8 @@ export effect function compatibilityRecord(options: CompatibilityOptions) {
     const previous = try releaseArtifact(incremental.file)
     if (previous.sha256 !== incremental.sha256) throw new SigningRefused({ reason: "Previous signed target files no longer match their pin" })
     const installed = try properties(incremental.file, "SYSTEM/build.prop")
-    const preBuild = installed["ro.build.fingerprint"] ?? installed["ro.system.build.fingerprint"] ?? ""
+    const previousEntries = new Set(try archiveEntries(incremental.file))
+    const preBuild = try buildFingerprint(incremental.file, previousEntries, installed, options.channel)
     if (preBuild === "" || metadata["pre-build"] !== preBuild) throw new SigningRefused({ reason: "OTA starts from a different installed build" })
   } else if (metadata["pre-build"] !== undefined) throw new SigningRefused({ reason: "A full OTA unexpectedly names an installed build" })
   const checked = try decodeRecord({
