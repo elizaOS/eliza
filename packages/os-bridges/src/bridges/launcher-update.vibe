@@ -18,6 +18,8 @@ module capacitor {
 }
 import { launcherUpdatePlugin } from capacitor
 export { launcherUpdatePlugin, LauncherUpdate, LauncherUpdatePage }
+export { useMachine as useLauncherUpdate } from "../../gen/os__launcherUpdate.react.ts"
+export { useMachine as useLauncherUpdatePage } from "../../gen/os__launcherUpdate__page.react.ts"
 
 module pure {
   /** @throws {never} */
