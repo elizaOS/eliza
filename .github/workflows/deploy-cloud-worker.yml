@@ -43,7 +43,7 @@ env:
 
 jobs:
   deploy:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: eliza-cloud-v4-${{ github.event_name == 'workflow_dispatch' && inputs.stage || (github.ref_name == 'staging' && 'staging' || 'production') }}
     env:
@@ -212,30 +212,12 @@ jobs:
           DATABASE_IDENTITY: ${{ vars.ELIZA_CLOUD_V4_DATABASE_IDENTITY }}
           ELIZA_CLOUD_V4_PROFILE: ${{ vars.ELIZA_CLOUD_V4_PROFILE }}
         run: |
-          if [[ "$ELIZA_CLOUD_PRIVATE_BOOTSTRAP" != true ]]; then
-            name="eliza-cloud-v4-$CLOUD_ENVIRONMENT-speech-binding"
-            source_branch=staging-v3
-            if [[ "$CLOUD_ENVIRONMENT" == production ]]; then source_branch=main-v3; fi
-            gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f name="$name" -F per_page=100 |
-              jq -r --arg release "$GITHUB_REF_NAME" --arg source "$source_branch" '.artifacts[] | select(.expired == false and (.workflow_run.head_branch == $release or .workflow_run.head_branch == $source)) | .workflow_run.id' > "$RUNNER_TEMP/speech-candidate-runs"
-            qualified_run=
-            while read -r run; do
-              sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -r --arg release "$GITHUB_REF_NAME" --arg source "$source_branch" --arg repo "$GITHUB_REPOSITORY" '
-                select(.conclusion == "success" and .head_repository.full_name == $repo) |
-                select((.head_branch == $release and .path == ".github/workflows/provision-eliza-v4-cartesia.yml" and .event == "workflow_dispatch") or
-                  (.head_branch == $release and .path == ".github/workflows/deploy-cloud-worker.yml" and (.event == "push" or .event == "workflow_dispatch")) or
-                  (.head_branch == $source and .path == ".github/workflows/cloud-cf-deploy.yml" and .event == "workflow_dispatch")) | .head_sha')
-              if [[ -n "$sha" ]]; then qualified_run=$run; break; fi
-            done < "$RUNNER_TEMP/speech-candidate-runs"
-            [[ $qualified_run =~ ^[0-9]+$ ]]
-            gh run download "$qualified_run" -n "$name" -D "$RUNNER_TEMP/v4-speech-binding"
-            jq -e --arg run "$qualified_run" --arg sha "$sha" --arg stage "$CLOUD_ENVIRONMENT" --arg digest "$DATABASE_IDENTITY" '
-              .run == $run and .sha == $sha and .stage == $stage and .digest == $digest and .audioBytes > 44
-            ' "$RUNNER_TEMP/v4-speech-binding/speech-binding.json" >/dev/null
-          fi
           node --input-type=module <<'JS'
-          import { appendFile, readFile } from "node:fs/promises"
-          const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token, CLOUD_ENVIRONMENT: stage, ELIZA_CLOUD_PRIVATE_BOOTSTRAP: bootstrap } = process.env
+          import { execFileSync, spawnSync } from "node:child_process"
+          import { appendFile, copyFile, mkdir, mkdtemp, readFile } from "node:fs/promises"
+          import { join } from "node:path"
+          const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token, CLOUD_ENVIRONMENT: stage,
+            ELIZA_CLOUD_PRIVATE_BOOTSTRAP: bootstrap, DATABASE_IDENTITY: digest, GITHUB_REPOSITORY: repo, RUNNER_TEMP: temp } = process.env
           const staging = stage === "staging"
           const worker = staging ? "eliza-cloud-api-staging" : "eliza-cloud-v4-api-prod"
           async function cf(path, allowMissing = false) {
@@ -265,15 +247,45 @@ jobs:
               if (routes.some(route => route.script === worker)) throw new Error("Private bootstrap cannot have any existing route")
             }
           } else {
-            const evidence = JSON.parse(await readFile(process.env.RUNNER_TEMP + "/v4-speech-binding/speech-binding.json", "utf8"))
             const deployments = (await cf(base + "deployments")).deployments.sort((a,b) => b.created_on.localeCompare(a.created_on))
             const active = deployments[0]?.versions
-            if (evidence.worker !== worker || active?.length !== 1 || active[0].percentage !== 100 || evidence.version !== active[0].version_id) throw new Error("Requalify the current v4 Worker speech binding")
-            const { resources } = await cf(base + "versions/" + evidence.version)
+            if (active?.length !== 1 || active[0].percentage !== 100) throw new Error("Requalify the current v4 Worker speech binding")
+            const version = active[0].version_id
+            const { resources } = await cf(base + "versions/" + version)
             if (!resources.bindings.some(b => b.name === "CARTESIA_API_KEY" && b.type === "secret_text")) throw new Error("Missing qualified Cartesia binding")
+            const hyperdrive = resources.bindings.find(binding => binding.name === "HYPERDRIVE" && binding.type === "hyperdrive")?.id
             const profile = JSON.parse(process.env.ELIZA_CLOUD_V4_PROFILE).environments[stage]
             const requiredFormats = profile.speech?.operations?.transcription ?? (profile.speech ? ["pcm", "opus"] : [])
-            if (!requiredFormats.every(format => evidence.verifiedTranscription?.includes(format))) throw new Error("Requalify each advertised transcription format on the current v4 binding")
+            const branch = staging ? "staging" : "main"
+            const name = `eliza-cloud-v4-${stage}-speech-binding`
+            const gh = (...args) => execFileSync("gh", args, { encoding: "utf8" })
+            const runs = gh("api", "--paginate", "--method", "GET", `repos/${repo}/actions/artifacts`, "-f", `name=${name}`, "-F", "per_page=100",
+              "--jq", `.artifacts[] | select(.expired == false and .workflow_run.head_branch == "${branch}") | .workflow_run.id`).trim().split(/\s+/)
+            const receiptName = "speech-binding.json"
+            let receiptFile
+            for (const run of new Set(runs)) {
+              if (!/^\d+$/.test(run)) continue
+              const info = JSON.parse(gh("api", `repos/${repo}/actions/runs/${run}`))
+              if (info.conclusion !== "success" || info.head_repository?.full_name !== repo || info.head_branch !== branch) continue
+              const provision = info.path === ".github/workflows/provision-eliza-v4-cartesia.yml" && info.event === "workflow_dispatch"
+              const release = info.path === ".github/workflows/deploy-cloud-worker.yml" && (info.event === "push" || info.event === "workflow_dispatch")
+              if ((!provision && !release) || !/^[a-f0-9]{40}$/.test(info.head_sha)) continue
+              const candidate = await mkdtemp(join(temp, "v4-speech-receipt-"))
+              if (spawnSync("gh", ["run", "download", run, "--repo", repo, "-n", name, "-D", candidate], { stdio: "ignore" }).status !== 0) continue
+              const file = join(candidate, receiptName)
+              const evidence = await readFile(file, "utf8").then(JSON.parse).catch(() => undefined)
+              if (evidence?.run !== run || evidence.sha !== info.head_sha || evidence.stage !== stage || evidence.worker !== worker ||
+                  evidence.digest !== digest || evidence.version !== version || !hyperdrive || evidence.hyperdrive !== hyperdrive ||
+                  !Number.isSafeInteger(evidence.audioBytes) || evidence.audioBytes <= 44) continue
+              if (requiredFormats.length && (!Array.isArray(evidence.verifiedTranscription) ||
+                  !requiredFormats.every(format => evidence.verifiedTranscription.includes(format)))) continue
+              receiptFile = file
+              break
+            }
+            if (!receiptFile) throw new Error("Qualify the advertised speech formats on the current v4 Worker from the protected " + branch + " branch")
+            const output = join(temp, "v4-speech-binding")
+            await mkdir(output, { recursive: true })
+            await copyFile(receiptFile, join(output, receiptName))
             const providers = profile.inference.providers
             const names = providers.flatMap(p => p.kind === "workers-ai" ? [] : [p.apiKeyEnv])
             const existing = resources.bindings.filter(b => b.type === "secret_text" && names.includes(b.name)).map(b => b.name)

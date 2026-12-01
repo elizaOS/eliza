@@ -303,6 +303,8 @@ it.effect.skipIf(skipped !== null)(`Enroll a composed Pixel product's update cha
     assert.include(overlay, "<item>updates.acme.test</item>")
     assert.include(overlay, `<string name="os_update_device" translatable="false">stallion</string>`)
     assert.include(overlay, `<string name="os_update_ota_certificate" translatable="false">${otaCertificateSha256}</string>`)
+    const der = (try files.readFileString(certificate)).replace(/-----BEGIN CERTIFICATE-----|-----END CERTIFICATE-----|\s/g, "")
+    assert.include(overlay, `<string name="os_update_owner_certificate" translatable="false">${der}</string>`)
     assert.include(tree["enrollment.mk"] ?? "", "PRODUCT_OTA_PUBLIC_KEYS += vendor/acme/system-update-enrollment/releasekey.x509.pem\n")
     const after = try files.readFileString(makefile)
     assert.isTrue(after.endsWith("\n$(call inherit-product, vendor/acme/system-update-enrollment/enrollment.mk)\n"))

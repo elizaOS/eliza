@@ -126,6 +126,16 @@ final class EngineInstaller {
         }
     }
 
+    static void keepSourceSlot() throws IOException {
+        if (observeStatus() != UpdateEngine.UpdateStatusConstants.UPDATED_NEED_REBOOT) {
+            throw new IOException("No applied update could be recovered");
+        }
+        new UpdateEngine().resetStatus();
+        if (observeStatus() != UpdateEngine.UpdateStatusConstants.IDLE) {
+            throw new IOException("Recovery outcome needs review");
+        }
+    }
+
     /** Process-local detach never resubmits an uncertain request. */
     void detach() {
         boolean uncertain = ownsAttempt;
