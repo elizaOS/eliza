@@ -5140,7 +5140,7 @@ module node {
       }
       const partialScopes = scopes.filter((scope) => scope === "openid" || scope === "email" || scope.endsWith("/gmail.readonly") || scope.endsWith("/calendar.events.owned"))
       tokenScopes = partialScopes
-      const partial = await completeBrowserRetry({ code: "partial-code" })
+      const partialConsent = await completeBrowserRetry({ code: "partial-code" })
       const partialLink = await status()
       const cancelled = await completeBrowserRetry({ error: "access_denied" })
       tokenScopes = ["openid", "email"]
@@ -5231,7 +5231,7 @@ module node {
         calls: calls.filter((line) => line.endsWith("/messages/send")).length,
         trash: [trash.status, undo.status, folder, version],
         consentAgain: {
-          partial, replaced: partialLink.connectionId !== linked.connectionId, scopes: partialLink.grantedScopes,
+          partial: partialConsent, replaced: partialLink.connectionId !== linked.connectionId, scopes: partialLink.grantedScopes,
           cancelled, refused: [noAccess, noRefresh, wrongMailbox],
           retained: afterRefusals.connectionId === partialLink.connectionId && afterRefusals.grantedScopes.join(" ") === partialLink.grantedScopes.join(" "),
         },
