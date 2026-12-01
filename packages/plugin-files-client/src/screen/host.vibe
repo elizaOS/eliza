@@ -1,0 +1,18 @@
+// spec/files/screen/index.md, "Story: Browse my storage"; spec/files/screen/index.md, "An approved request runs only in Files on screen, in the folder the owner approved, on a screen that is not protected, and on the item as it was shown; otherwise the agent is told it did not run"
+import type { ElizaFilesPlugin } from "@elizaos/os-bridges"
+
+export error FilesUnreachable { method: string; cause: unknown }
+
+export service FilesScreenHost {
+  readonly plugin: Option.Option<ElizaFilesPlugin>
+  pageShown(): boolean!!
+  filesShown(): boolean!!
+  showFiles(): boolean!!
+  copyText(text: string): boolean!!
+}
+
+export effect function storageCall<A>(method: string, call: (plugin: ElizaFilesPlugin) => Promise<A>): A!FilesUnreachable!FilesScreenHost {
+  const { plugin } = try FilesScreenHost
+  if (Option.isNone(plugin)) throw new FilesUnreachable({ method, cause: "no device storage" })
+  return try tryPromise({ try: () => call(plugin.value), catch: (cause) => new FilesUnreachable({ method, cause }) })
+}

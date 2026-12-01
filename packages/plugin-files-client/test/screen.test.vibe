@@ -1,0 +1,365 @@
+// spec/files/screen/index.md, "Story: Browse my storage"; spec/files/screen/index.md, "Story: Let the agent read my files"; spec/files/screen/trash.md, "Story: Delete into the Trash"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { filesClient, type ElizaFilesPlugin, type FileOutcomeRow } from "@elizaos/os-bridges"
+import { decodeFilesOperation, type FilesAgentOperation } from "../src/contract.vibe"
+import {
+  type FilesAnswers, type FilesCategoryGroups, type FilesItems, type FilesTrashing,
+  FileHandles, FilesBrowsing, FilesPreview, FilesScreenHost, FilesSearch, FilesTrash, FilesTrashFacts,
+  agentFilterFiles, agentOpenFile, agentReadFiles, approvedFileAction, fileAction, fileHandles, filesAccessReported, filesAnswers,
+  filesCategoryGroups, filesJob, filesOffer, filesShownAt, filesTrashing, reviewFileAction, storageCall, trashJob,
+} from "../src/screen/index.vibe"
+
+module node {
+  import { createHash } from "node:crypto"
+
+  /** @throws {never} */
+  export function identity(path: string, modified: number, size: number): string {
+    return createHash("sha256").update(`${path}:${modified}:${size}`).digest("base64url")
+  }
+}
+import { identity } from node
+
+interface Stored {
+  readonly directory: boolean
+  readonly mimeType: string
+  size: number
+  modified: number
+}
+
+interface Storage {
+  readonly files: Map<string, Stored>
+  readonly trash: { readonly id: string; readonly path: string; readonly was: Stored }[]
+  readonly shared: string[][]
+  readonly calls: string[]
+}
+
+const day = Date.parse("2026-03-04T12:00:00")
+const parent = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "")
+const base = (path: string) => path.slice(path.lastIndexOf("/") + 1)
+const join = (folder: string, name: string) => (folder === "" ? name : `${folder}/${name}`)
+const folder = (): Stored => ({ directory: true, mimeType: "", size: 0, modified: day })
+const file = (mimeType: string, size = 10, modified = day): Stored => ({ directory: false, mimeType, size, modified })
+
+function androidFiles(storage: Storage): ElizaFilesPlugin {
+  const entry = (path: string, stored: Stored) => ({
+    path, name: base(path), directory: stored.directory, mimeType: stored.mimeType, size: stored.size, modified: stored.modified,
+    ...(stored.directory ? { children: [...storage.files.keys()].filter((one) => parent(one) === path).length } : {}),
+  })
+  const current = (path: string, reviewed: readonly string[] | undefined, at: number): FileOutcomeRow | Stored => {
+    const found = storage.files.get(path)
+    if (found === undefined) return { path, status: "missing" }
+    return reviewed !== undefined && reviewed[at] !== identity(path, found.modified, found.size) ? { path, status: "changed" } : found
+  }
+  const under = (folderPath: string | undefined) => [...storage.files].filter(([path]) => folderPath === undefined || path.startsWith(`${folderPath}/`))
+  return {
+    storageState: async () => ({ status: "ready", access: "granted", volumes: [{ id: "primary", name: "Internal storage", primary: true, free: 50, total: 100 }] }),
+    storageRequestAccess: async () => ({ status: "ready", access: "granted" }),
+    storageList: async ({ path }) => path !== "" && storage.files.get(path)?.directory !== true ? { status: "missing" }
+      : { status: "ready", truncated: false, entries: [...storage.files].filter(([at]) => parent(at) === path).map(([at, stored]) => entry(at, stored)) },
+    storageCategory: async () => ({ status: "ready", count: 0, bytes: 0, entries: [], truncated: false, folders: [] }),
+    storageQuery: async ({ text, mimePrefix, folders, folder: inside, from, to }) => ({
+      status: "ready", truncated: false,
+      entries: under(inside).filter(([path, stored]) => (text === undefined || base(path).toLowerCase().includes(text.toLowerCase()))
+        && (mimePrefix === undefined || stored.mimeType.startsWith(mimePrefix)) && (folders !== true || stored.directory)
+        && (from === undefined || stored.modified >= from) && (to === undefined || stored.modified <= to)).map(([path, stored]) => entry(path, stored)),
+    }),
+    storageReviewedIdentities: async ({ paths }) => {
+      const tokens = paths.flatMap((path) => { const found = storage.files.get(path); return found === undefined ? [] : [identity(path, found.modified, found.size)] })
+      return tokens.length === paths.length ? { status: "ready", reviewed: tokens } : { status: "changed" }
+    },
+    storageTransfer: async ({ paths, dest, copy, reviewed }) => {
+      storage.calls.push(copy ? "copy" : "move")
+      return {
+        status: "ready",
+        outcomes: paths.map((path, at): FileOutcomeRow => {
+          const found = current(path, reviewed, at)
+          if ("status" in found) return found
+          const into = join(dest, base(path))
+          storage.files.set(into, found)
+          if (!copy) storage.files.delete(path)
+          return { path, status: copy ? "copied" : "moved", to: into }
+        }),
+      }
+    },
+    storageRename: async ({ path, name }) => {
+      const found = storage.files.get(path)
+      if (found === undefined) return { status: "missing" }
+      const into = join(parent(path), name)
+      storage.files.delete(path)
+      storage.files.set(into, found)
+      return { status: "ready", path: into }
+    },
+    storageCreateFolder: async ({ parent: within, name }) => {
+      const into = join(within, name)
+      if (storage.files.has(into)) return { status: "exists" }
+      storage.files.set(into, folder())
+      return { status: "ready", path: into }
+    },
+    storageTrash: async ({ paths, reviewed }) => ({
+      status: "ready",
+      outcomes: paths.map((path, at): FileOutcomeRow => {
+        const found = current(path, reviewed, at)
+        if ("status" in found) return found
+        const id = `trashed-${storage.trash.length + 1}`
+        storage.trash.push({ id, path, was: found })
+        storage.files.delete(path)
+        return { path, status: "trashed", to: id }
+      }),
+    }),
+    storageTrashList: async () => ({
+      status: "ready",
+      items: storage.trash.map(({ id, path, was }) => ({ id, name: base(path), origin: parent(path), directory: was.directory, mimeType: was.mimeType, size: was.size, deletedAt: day })),
+    }),
+    storageRestore: async () => ({ status: "unsupported" }),
+    storageEmptyTrash: async () => ({ status: "unsupported" }),
+    storageShare: async ({ paths }) => {
+      storage.shared.push([...paths])
+      return { status: "opened", count: paths.length }
+    },
+    storageOpen: async () => ({ status: "unsupported" }),
+    storageSelect: async ({ path }) => {
+      const found = storage.files.get(path)
+      return found === undefined || found.directory ? { status: "missing" }
+        : { status: "selected", action: "files", selectionId: path, name: base(path), mimeType: found.mimeType, canRename: true }
+    },
+    storageWatch: async () => ({ status: "ready" }),
+    storageUnwatch: async () => ({ status: "ready" }),
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+}
+
+type Device = FilesBrowsing.Machine | FilesTrash.Machine | FilesPreview.Machine | FilesScreenHost | FileHandles | FilesAnswers | FilesCategoryGroups | FilesTrashing | FilesTrashFacts
+
+const previewKinds: Readonly<Record<FilesItems.Kind, FilesPreview.Kind>> = {
+  Folder: "Text", Image: "Photo", Video: "Media", Audio: "Media", Document: "Text", Pdf: "Pdf", Download: "Text", Other: "Text",
+}
+
+function onDevice(storage: Storage, screen: { page: boolean; files: boolean }) {
+  const shared = Layer.mergeAll(Layer.provide(fileHandles("files/handles"), KeyValueStore.layerMemory), filesAnswers, filesCategoryGroups, filesTrashing)
+  return Layer.provideMerge(Layer.effectContext(effect {
+    const services = try Effect.context<FileHandles | FilesAnswers | FilesCategoryGroups | FilesTrashing>()
+    const browsingKept = try Ref.make(FilesBrowsing.initial)
+    const binKept = try Ref.make(FilesTrash.initial)
+    const viewerKept = try Ref.make(FilesPreview.initial)
+    const browsingOver = try FilesBrowsing.machineOver(() => Ref.get(browsingKept), (next) => Ref.set(browsingKept, next))
+    const binOver = try FilesTrash.machineOver(() => Ref.get(binKept), (next) => Ref.set(binKept, next))
+    const viewerOver = try FilesPreview.machineOver(() => Ref.get(viewerKept), (next) => Ref.set(viewerKept, next))
+    let device = services as Context.Context<Device>
+    const within = (work: void!!Device) => Effect.provideContext(work, device)
+
+    effect function carryViewer(out: ReadonlyArray<FilesPreview.Effect>): void!!Device {
+      for (const fx of out) {
+        if (fx.tag === "Read") {
+          const spot = try (try FileHandles).spot(fx.item)
+          const selected = Option.isSome(spot) ? (storageCall("storageSelect", (plugin) => plugin.storageSelect(spot.value)) catch () => undefined) : undefined
+          try ignore(viewer.send({ type: "contentRead", ticket: fx.ticket, ok: selected?.status === "selected", pages: 1, why: "Fine", secret: false }, "Phone"))
+        }
+        if (fx.tag === "Draw") try ignore(viewer.send({ type: "drawn", ticket: fx.ticket, ok: true, isolated: true, readOnly: true }, "Phone"))
+      }
+    }
+
+    effect function taken(items: ReadonlyArray<number>): void!!Device {
+      for (const item of items) try ignore(viewer.send({ type: "gone", file: item }, "Phone"))
+    }
+
+    effect function carryBrowsing(out: ReadonlyArray<FilesBrowsing.Effect>): void!!Device {
+      for (const fx of out) {
+        const job = filesJob(fx)
+        if (job?.kind === "answer") try ignore(browsing.send(try job.answered, "Phone"))
+        else if (job?.kind === "run") try job.work
+        else if (fx.tag === "Show") try ignore(viewer.send({ type: "show", file: fx.item.id, kind: previewKinds[fx.item.kind], revision: fx.item.revision, siblings: fx.siblings }, "Phone"))
+        else if (fx.tag === "Taken") try taken(fx.items)
+      }
+    }
+
+    effect function carryBin(out: ReadonlyArray<FilesTrash.Effect>): void!!Device {
+      for (const fx of out) {
+        const job = trashJob(fx)
+        if (job?.kind === "answer") {
+          const answered = try job.answered
+          try ignore(bin.send("now" in answered ? { ...answered, now: day } : answered, "Phone"))
+        } else if (job?.kind === "run") try job.work
+        else if (fx.tag === "Binned") {
+          try taken(fx.items)
+          try ignore(browsing.send({ type: "refresh" }, "Phone"))
+        }
+      }
+    }
+
+    const browsing: FilesBrowsing.Machine.Shape = { ...browsingOver, send: (event, by, isCurrent) => Effect.tap(browsingOver.send(event, by, isCurrent), (moved) => within(carryBrowsing(moved.out))) }
+    const bin: FilesTrash.Machine.Shape = { ...binOver, send: (event, by, isCurrent) => Effect.tap(binOver.send(event, by, isCurrent), (moved) => within(carryBin(moved.out))) }
+    const viewer: FilesPreview.Machine.Shape = { ...viewerOver, send: (event, by, isCurrent) => Effect.tap(viewerOver.send(event, by, isCurrent), (moved) => within(carryViewer(moved.out))) }
+    const host: FilesScreenHost.Shape = {
+      plugin: Option.some(filesClient(androidFiles(storage))),
+      pageShown: () => sync(() => screen.page),
+      filesShown: () => sync(() => screen.files),
+      showFiles: () => effect {
+        screen.files = true
+        try ignore(browsing.send({ type: "enter" }, "Phone"))
+        return true
+      },
+      copyText: () => sync(() => false),
+    }
+    device = services.pipe(
+      Context.add(FilesBrowsing.Machine, browsing), Context.add(FilesTrash.Machine, bin), Context.add(FilesPreview.Machine, viewer),
+      Context.add(FilesScreenHost, host), Context.add(FilesTrashFacts, { hold: () => Effect.void }),
+    )
+    return device
+  }), shared)
+}
+
+error Missing { what: string }
+
+it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let the agent read my files")', effect () => {
+  const storage: Storage = {
+    files: new Map([
+      ["Download", folder()], ["Download/beach.jpg", file("image/jpeg", 2048)], ["Download/lease.pdf", file("application/pdf", 10, day - 3 * 86_400_000)],
+      ["Documents", folder()], ["Documents/notes.txt", file("text/plain", 5)], ["Documents/Old", folder()],
+    ]),
+    trash: [], shared: [], calls: [],
+  }
+  const screen = { page: true, files: true }
+  const paths = () => [...storage.files.keys()].sort()
+  provide onDevice(storage, screen) {
+    const files = try FilesBrowsing.Machine
+    const viewer = try FilesPreview.Machine
+    const now = () => files.get()
+    const numbered = try FileHandles
+    try files.send({ type: "enter" }, "Phone")
+    try files.send(try filesAccessReported(false), "Phone")
+    try files.send({ type: "openVolume", target: try numbered.of({ volume: "primary", path: "" }) }, "Owner")
+    try files.send({ type: "openFolder", target: try numbered.of({ volume: "primary", path: "Download" }) }, "Owner")
+    const downloads = (try now()).trail.at(-1) ?? 0
+    assert.deepEqual((try now()).items.map((item) => item.name), ["beach.jpg", "lease.pdf"])
+
+    // spec/files/screen/index.md, "The phone offers Files to an agent that takes Files' operations, and naming files by their place among the results shown only beside them; a request the phone cannot take is never shown for approval"
+    assert.deepEqual(try filesOffer, { operations: true, positions: true })
+
+    // spec/files/screen/index.md, "The agent reads a folder for itself, and only its newest reading is told to it; it is told it failed without access or on a protected screen"; spec/files/screen/index.md, "The agent's reading and opening change nothing the owner is working on"
+    const read = try agentReadFiles(1, { volume: "primary", path: "Documents" }, { ...FilesSearch.everything, text: "NOTES" }, false)
+    assert.deepEqual([read.ok, read.items.map((item) => item.name), (try now()).trail.length, (try now()).items.length], [true, ["notes.txt"], 2, 2])
+    assert.isFalse((try agentReadFiles(2, { volume: "primary", path: "Documents" }, FilesSearch.everything, true)).ok)
+
+    // spec/files/screen/index.md, "An approved filter for a named folder goes to that folder before it searches"
+    const call = (operationId: string) => ({ attemptId: 1, operationId })
+    const targeted = try fileAction(try decodeFilesOperation({ type: "files_filter", folder: "Documents", text: "notes" }), call("targeted-filter"))
+    assert.deepEqual([targeted, (try now()).search.hits.map((item) => item.name), (try now()).trail.at(-1)], [{ kind: "applied" }, ["notes.txt"], try numbered.of({ volume: "primary", path: "Documents" })])
+
+    storage.files.set("Download/during.pdf", file("application/pdf"))
+    storage.files.set("Download/earlier.pdf", file("application/pdf", 10, day - 86_400_000))
+    storage.files.set("Download/plain.pdf", file("text/plain"))
+    const reports: unknown[] = []
+    const dated = try fileAction(try decodeFilesOperation({ type: "files_filter", folder: "Download", kind: "pdf", from: "2026-03-04", to: "2026-03-04" }), call("dated-pdfs"), undefined, () => Promise.resolve(true), (report) => reports.push(report))
+    assert.deepEqual([dated, (try now()).search.hits.map((item) => item.name), reports], [{ kind: "applied" }, ["during.pdf"], [{ kind: "Filter", count: 1, complete: true }]])
+    const reversed: FilesAgentOperation = { type: "files_filter", from: "2026-03-05", to: "2026-03-04" }
+    assert.deepEqual(try fileAction(reversed, call("reversed")), { kind: "refused", code: "FILES_UNSUPPORTED" })
+
+    // spec/files/screen/index.md, "The agent sets the owner's filter on Files on screen, and is told how many it found; otherwise it is told it failed"
+    const images = try agentFilterFiles(3, { ...FilesSearch.everything, kind: "Image", anyKind: false }, false)
+    assert.deepEqual([images.ok, images.items.map((item) => item.name), (try now()).search.filter.kind], [true, ["beach.jpg"], "Image"])
+    // spec/files/screen/index.md, "A position names a result on screen, counting from one; a request naming a position that is not shown names nothing and leaves no card, and a card keeps the files it showed"
+    const [first] = try filesShownAt([1])
+    assert.deepEqual([first?.name, (try filesShownAt([2])).length], ["beach.jpg", 0])
+
+    // spec/files/screen/index.md, "The agent opens a file the owner is shown, as listed or found now, when no file is open over Files; otherwise it is told it failed"
+    const beach = (try now()).items.find((item) => item.name === "beach.jpg")
+    if (beach === undefined) throw new Missing({ what: "beach.jpg is not listed" })
+    assert.isTrue((try agentOpenFile(4, beach, false)).ok)
+    assert.equal((try viewer.get()).item, beach.id)
+    assert.isFalse((try agentOpenFile(5, beach, false)).ok)
+    try viewer.send({ type: "close" }, "Owner")
+    const path = "Download/beach.jpg"
+    const contents = storage.files.get(path)
+    if (contents === undefined) throw new Missing({ what: "beach.jpg is not stored" })
+    storage.files.delete(path)
+    const missing = try agentOpenFile(6, beach, false)
+    storage.files.set(path, contents)
+    assert.deepEqual([missing, (try viewer.get()).content.status], [{ ok: false, items: [], complete: false }, "Failed"])
+    try viewer.send({ type: "close" }, "Owner")
+    try files.send({ type: "clearFilter" }, "Owner")
+
+    // spec/files/screen/index.md, "An approved request runs only in Files on screen, in the folder the owner approved, on a screen that is not protected, and on the item as it was shown; otherwise the agent is told it did not run"; spec/files/screen/index.md, "An approved request acts on its own item alone, in the folder showing, and never while Files is away"
+    const lease = (try now()).items.find((item) => item.name === "lease.pdf")
+    if (lease === undefined) throw new Missing({ what: "lease.pdf is not listed" })
+    const nowhere = { folder: 0, path: [], names: [] }
+    assert.deepEqual(try approvedFileAction({ ticket: 7, act: "Naming", file: lease, folder: downloads, name: "lease 2026.pdf", dest: nowhere }, true), { ran: false, outcome: "Refused" })
+    assert.deepEqual(try approvedFileAction({ ticket: 8, act: "Naming", file: lease, folder: downloads, name: "lease 2026.pdf", dest: nowhere }, false), { ran: true, outcome: "Confirmed" })
+    assert.isTrue((try now()).items.some((item) => item.name === "lease 2026.pdf"))
+    const renamed = "Download/lease 2026.pdf"
+    const reviewed = () => storageCall("storageReviewedIdentities", (plugin) => plugin.storageReviewedIdentities({ volume: "primary", paths: [renamed] }))
+    const before = (try reviewed()).reviewed ?? []
+    const changed = storage.files.get(renamed)
+    if (changed === undefined) throw new Missing({ what: "the renamed lease is not on the device" })
+    changed.modified = 77
+    try files.send({ type: "refresh" }, "Phone")
+    assert.isTrue((try now()).items.some((item) => item.name === "lease 2026.pdf" && item.revision === 77))
+    assert.deepEqual(try fileAction(try decodeFilesOperation({ type: "files_trash", paths: [renamed], reviewed: before }), call("delete-lease")), { kind: "refused", code: "FILES_UNCHANGED" })
+    assert.isTrue(storage.files.has(renamed))
+    const after = (try reviewed()).reviewed ?? []
+    assert.deepEqual(try fileAction(try decodeFilesOperation({ type: "files_trash", paths: [renamed], reviewed: after }), call("delete-reviewed-lease")), { kind: "applied" })
+    assert.deepEqual(storage.trash.map((one) => one.path), [renamed])
+
+    effect function ask(input: unknown) {
+      const operation = try decodeFilesOperation(input)
+      const review = try reviewFileAction(operation)
+      if (review === undefined) throw new Missing({ what: `Files could not review ${operation.type}` })
+      return { operation, review }
+    }
+
+    // spec/files/screen/index.md, "A reviewed exact path opens its file or folder; a shown position is bound to the same path at review"
+    const elsewhere = try ask({ type: "files_open", path: "Documents/notes.txt" })
+    assert.deepEqual(try fileAction(elsewhere.operation, call("open-notes"), elsewhere.review), { kind: "applied" })
+    const opened = try viewer.get()
+    assert.deepEqual([FilesPreview.loaded(opened), opened.kind, (try now()).trail.at(-1)], [true, "Text", downloads])
+    try viewer.send({ type: "close" }, "Owner")
+
+    const documents = try ask({ type: "files_open", path: "Documents" })
+    assert.deepEqual(try fileAction(documents.operation, call("open-documents"), documents.review), { kind: "applied" })
+    assert.isTrue((try now()).items.some((item) => item.name === "notes.txt"))
+    assert.deepEqual((try agentFilterFiles(12, { ...FilesSearch.everything, kind: "Folder", anyKind: false }, false)).items.map((row) => row.name), ["Old"])
+    const position = try ask({ type: "files_open", shown: 1 })
+    assert.deepEqual(try fileAction(position.operation, call("open-shown"), position.review), { kind: "applied" })
+    assert.equal((try now()).trail.length, 3)
+    try files.send({ type: "clearFilter" }, "Owner")
+    try files.send({ type: "openCrumb", depth: 1 }, "Owner")
+    try files.send({ type: "openFolder", target: downloads }, "Owner")
+    assert.equal((try now()).trail.at(-1), downloads)
+
+    // spec/files/screen/index.md, "A reviewed batch runs once for the paths shown in the review, as one move, Trash job or Android share"
+    const pdfs = { ...FilesSearch.everything, kind: "Pdf", anyKind: false } as const
+    try agentFilterFiles(15, pdfs, false)
+    const sharing = try ask({ type: "files_share", shown: [1, 2] })
+    try agentFilterFiles(16, { ...pdfs, text: "earlier" }, false)
+    assert.deepEqual(try fileAction(sharing.operation, call("share-two"), sharing.review), { kind: "applied" })
+    assert.deepEqual(storage.shared, [["Download/during.pdf", "Download/earlier.pdf"]])
+
+    const moving = try ask({ type: "files_move", paths: ["Download/during.pdf", "Documents/notes.txt"], dest: "Documents/Old" })
+    const during = storage.files.get("Download/during.pdf")
+    if (during === undefined) throw new Missing({ what: "the reviewed file is not on the device" })
+    during.modified += 1
+    assert.deepEqual(try fileAction(moving.operation, call("move-two"), moving.review), { kind: "applied" })
+    assert.deepEqual([storage.files.has("Download/during.pdf"), storage.files.has("Documents/Old/notes.txt"), storage.calls], [true, true, ["move"]])
+
+    // spec/files/screen/index.md, "An approved new folder is created once in the exact parent shown on the approval"
+    const creating = { type: "files_folder_create", parent: "Documents/Old", name: "Reviewed folder" }
+    const stale = try ask(creating)
+    const old = storage.files.get("Documents/Old")
+    if (old === undefined) throw new Missing({ what: "the named parent is not on the device" })
+    old.modified += 1
+    assert.deepEqual(try fileAction(stale.operation, call("new-folder-stale"), stale.review), { kind: "refused", code: "FILES_UNCHANGED" })
+    const fresh = try ask(creating)
+    assert.deepEqual(try fileAction(fresh.operation, call("new-folder"), fresh.review), { kind: "applied" })
+    assert.deepEqual([storage.files.has("Documents/Old/Reviewed folder"), (try now()).trail.at(-1)], [true, downloads])
+
+    const deleting = try ask({ type: "files_trash", paths: ["Download/during.pdf", "Download/earlier.pdf"] })
+    const trashed: unknown[] = []
+    assert.deepEqual(try fileAction(deleting.operation, call("trash-two"), deleting.review, () => Promise.resolve(true), (report) => trashed.push(report)), { kind: "applied" })
+    assert.deepEqual([storage.trash.map((one) => one.path).sort(), trashed], [[renamed, "Download/during.pdf", "Download/earlier.pdf"].sort(), [{ kind: "Trash", done: 2, requested: 2 }]])
+
+    screen.files = false
+    try files.send({ type: "leave" }, "Phone")
+    assert.deepEqual(try approvedFileAction({ ticket: 10, act: "Deleting", file: beach, folder: downloads, name: "", dest: nowhere }, false), { ran: false, outcome: "Refused" })
+    assert.deepEqual(paths().filter((path) => path.startsWith("Download/")), ["Download/beach.jpg", "Download/plain.pdf"])
+  }
+})

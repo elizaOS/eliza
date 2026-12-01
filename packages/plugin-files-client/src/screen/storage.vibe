@@ -1,0 +1,713 @@
+// spec/files/screen/index.md, "Story: Browse my storage"; spec/files/screen/trash.md, "Story: Delete into the Trash"; spec/files/screen/change.md, "Story: Change my files"
+import type { CategoryFolder, ElizaFilesPlugin, FileOutcomeRow, FilesCategory, StorageEntry, TrashEntry } from "@elizaos/os-bridges"
+import * as Browser from "../../gen/files__screen.effect.vibe"
+import type { Count, Event, Tally, Volume } from "../../gen/files__screen.effect.vibe"
+import { type Filter, type Where, everything, inDates, ofKind } from "../../gen/files__screen__search.effect.vibe"
+import { type Item, type Kind, fitsKind } from "../../gen/files__screen__shared.effect.vibe"
+import * as Bin from "../../gen/files__screen__trash.effect.vibe"
+import { groupByFolder, joinPath, parentOf, validPath } from "../storage/model.vibe"
+import { FilesAnswers, type FilesReceipt, type ReviewedBatch } from "./answers.vibe"
+import { FileHandles, type FileSpot } from "./handles.vibe"
+import { FilesScreenHost, FilesUnreachable, storageCall } from "./host.vibe"
+import { itemChildrenOf, itemKindOf, nameContains } from "./items.vibe"
+
+export type ScreenJob<Ev, R> =
+  | { readonly kind: "answer"; readonly key: string; readonly answered: Ev!!R; readonly lost: Ev }
+  | { readonly kind: "run"; readonly key: string; readonly work: void!!R }
+
+function answer<Ev, R>(key: string, answered: Ev!!R, lost: Ev): ScreenJob<Ev, R> {
+  return { kind: "answer", key, answered, lost }
+}
+
+function run<Ev, R>(key: string, work: void!!R): ScreenJob<Ev, R> {
+  return { kind: "run", key, work }
+}
+
+export interface CategoryGroup {
+  readonly folder: string
+  readonly name: string
+  readonly count: number
+  readonly trail: ReadonlyArray<number>
+}
+
+export service FilesCategoryGroups {
+  read(ticket: number): ReadonlyArray<CategoryGroup>!!
+  hold(ticket: number, groups: ReadonlyArray<CategoryGroup>): void!!
+}
+
+export const filesCategoryGroups = Layer.sync(FilesCategoryGroups, () => {
+  let seen = 0
+  let rows: ReadonlyArray<CategoryGroup> = []
+  return {
+    read: (ticket: number) => sync(() => ticket === seen ? rows : []),
+    hold: (ticket: number, groups: ReadonlyArray<CategoryGroup>) => sync(() => {
+      if (ticket >= seen) { seen = ticket; rows = groups }
+    }),
+  }
+})
+
+export interface TrashItemFacts {
+  readonly location: string
+  readonly directory: boolean
+  readonly mimeType: string
+  readonly bytes: number
+}
+
+export service FilesTrashFacts {
+  hold(items: ReadonlyMap<number, TrashItemFacts>): void!!
+}
+
+export service FilesTrashing {
+  hand(items: ReadonlyArray<Item>): void!!
+  take(ids: ReadonlyArray<number>): ReadonlyArray<Item>!!
+}
+
+export const filesTrashing = Layer.sync(FilesTrashing, () => {
+  const handed = new Map<number, Item>()
+  return {
+    hand: (items) => sync(() => { for (const item of items) handed.set(item.id, item) }),
+    take: (ids) => sync(() => ids.flatMap((id) => {
+      const item = handed.get(id)
+      handed.delete(id)
+      return item === undefined ? [] : [item]
+    })),
+  }
+})
+
+const categories: Partial<Record<Kind, FilesCategory>> = { Download: "downloads", Image: "images", Video: "videos", Audio: "audio", Document: "documents" }
+
+const primary = "primary"
+
+effect function itemsOf(volume: string, entries: ReadonlyArray<StorageEntry>, kind?: Kind): Item[]!!FileHandles {
+  if (entries.length === 0) return []
+  const [root, ...items] = try (try FileHandles).many([{ volume, path: "" }, ...entries.map((entry) => ({ volume, path: entry.path }))])
+  const rows: Item[] = []
+  for (const [index, entry] of entries.entries()) {
+    const id = items[index]
+    if (id === undefined || root === undefined) continue
+    rows.push({
+      id, name: entry.name, revision: Math.max(0, Math.trunc(entry.modified)),
+      kind: entry.directory ? "Folder" : (kind ?? itemKindOf(entry)), volume: root,
+      bytes: entry.directory ? 0 : Math.max(0, Math.trunc(entry.size)), children: itemChildrenOf(entry),
+    })
+  }
+  return rows
+}
+
+effect function spotOf(handle: number): Option.Option<FileSpot>!!FileHandles {
+  return try (try FileHandles).spot(handle)
+}
+
+effect function folderOf(trail: ReadonlyArray<number>): Option.Option<FileSpot>!!FileHandles {
+  return trail.length === 0 ? Option.none() : try spotOf(trail[trail.length - 1] ?? 0)
+}
+
+export effect function trailOf(path: string): ReadonlyArray<number>!!FileHandles {
+  const segments = path === "" ? [] : path.split("/")
+  return try (try FileHandles).many(Array.from({ length: segments.length + 1 }, (_, depth) => ({
+    volume: primary, path: segments.slice(0, depth).join("/"),
+  })))
+}
+
+// spec/files/screen/index.md, "Images and Videos show the phone's folder groups with their counts and open the folder chosen"
+effect function groupsFor(ticket: number, entries: ReadonlyArray<StorageEntry>, folders: ReadonlyArray<CategoryFolder> | undefined): void!!(FilesCategoryGroups | FileHandles) {
+  const groups = groupByFolder([...entries], folders === undefined ? undefined : [...folders])
+    .filter((group) => validPath(group.folder, true) === group.folder && Number.isSafeInteger(group.count) && group.count > 0)
+  const rows = groups.map((group) => {
+    const segments = group.folder === "" ? [] : group.folder.split("/")
+    return { group, paths: Array.from({ length: segments.length + 1 }, (_, depth) => segments.slice(0, depth).join("/")) }
+  })
+  const paths = [...new Set(rows.flatMap((row) => row.paths))]
+  const numbers = try (try FileHandles).many(paths.map((path) => ({ volume: primary, path })))
+  const ids = new Map(paths.map((path, at) => [path, numbers[at] ?? 0]))
+  try (try FilesCategoryGroups).hold(ticket, rows.map(({ group, paths }) => ({
+    folder: group.folder, name: group.name, count: group.count, trail: paths.map((path) => ids.get(path) ?? 0),
+  })))
+}
+
+// spec/files/screen/index.md, "The top shows each volume with a storage bar that is never fuller than the volume, or says the storage is unavailable"
+effect function measured(ticket: number): Event!!(FilesScreenHost | FileHandles) {
+  return effect {
+    const state = try storageCall("storageState", (plugin) => plugin.storageState())
+    if (state.status !== "ready") return { type: "storageRead", ticket, ok: false, volumes: [], tally: Browser.untallied }
+    const numbered = try FileHandles
+    const volumes: Volume[] = []
+    for (const volume of [...(state.volumes ?? [])].sort((a, b) => Number(b.primary) - Number(a.primary))) {
+      const id = try numbered.of({ volume: volume.id, path: "" })
+      try numbered.name(id, volume.name)
+      volumes.push({ id, used: Math.max(0, Math.trunc(volume.total - volume.free)), total: Math.max(0, Math.trunc(volume.total)) })
+    }
+    return { type: "storageRead", ticket, ok: true, volumes, tally: try tallied((state.volumes ?? []).map((volume) => volume.id)) }
+  } catch () => ({ type: "storageRead", ticket, ok: false, volumes: [], tally: Browser.untallied })
+}
+
+// spec/files/screen/index.md, "The top shows how many files each category holds and the room they take, and how many items the Trash holds, as the storage was last read"
+effect function tallied(volumes: ReadonlyArray<string>): Tally!!FilesScreenHost {
+  const categoryEntries = Object.entries(categories) as [Kind, FilesCategory][]
+  const [countsRaw, trashCounts] = try.all [
+    Effect.forEach(categoryEntries, effect ([kind, category]) => {
+      const reply = storageCall("storageCategory", (plugin) => plugin.storageCategory({ category, countOnly: true })) catch () => undefined
+      return reply?.status === "ready"
+        ? { kind, items: Math.max(0, Math.trunc(reply.count ?? reply.entries?.length ?? 0)), bytes: Math.max(0, Math.trunc(reply.bytes ?? 0)) }
+        : undefined
+    }, { concurrency: 5 }),
+    Effect.forEach(volumes.length === 0 ? [primary] : volumes, effect (volume) => {
+      const reply = storageCall("storageTrashList", (plugin) => plugin.storageTrashList({ volume })) catch () => undefined
+      return reply?.status === "ready" ? (reply.items ?? []).length : 0
+    }, { concurrency: 4 }),
+  ]
+  const counts = countsRaw.filter((one): one is Count => one !== undefined)
+  return { counts, trashed: trashCounts.reduce((sum, count) => sum + count, 0) }
+}
+
+// spec/files/screen/index.md, "The place showing is read again when asked, and only its newest answer is taken; a folder that no longer exists brings the owner back to the top and says so, never that the storage is unavailable"
+effect function looked(ticket: number, trail: ReadonlyArray<number>, category: Kind, inCategory: boolean): Event!!(FilesScreenHost | FileHandles | FilesCategoryGroups) {
+  const failed: Event = { type: "listed", ticket, ok: false, gone: false, complete: false, entries: [] }
+  return effect {
+    if (inCategory) {
+      const wanted = categories[category]
+      if (wanted === undefined) return failed
+      const reply = try storageCall("storageCategory", (plugin) => plugin.storageCategory({ category: wanted }))
+      if (reply.status !== "ready") return failed
+      const entries = reply.entries ?? []
+      if (category === "Image" || category === "Video") try groupsFor(ticket, entries, reply.folders)
+      return { type: "listed", ticket, ok: true, gone: false, complete: reply.truncated !== true, entries: try itemsOf(primary, entries, category === "Download" ? "Download" : undefined) }
+    }
+    const found = try folderOf(trail)
+    if (Option.isNone(found)) return { type: "listed", ticket, ok: false, gone: true, complete: false, entries: [] }
+    const { volume, path } = found.value
+    const reply = try storageCall("storageList", (plugin) => plugin.storageList({ volume, path }))
+    if (reply.status === "missing") return { type: "listed", ticket, ok: false, gone: true, complete: false, entries: [] }
+    if (reply.status !== "ready") return failed
+    return { type: "listed", ticket, ok: true, gone: false, complete: reply.truncated !== true, entries: try itemsOf(volume, reply.entries ?? []) }
+  } catch () => failed
+}
+
+const queryMost = 500
+
+function whole(reply: { readonly entries?: ReadonlyArray<unknown> }): boolean {
+  return "truncated" in reply ? reply.truncated === false : (reply.entries ?? []).length < queryMost
+}
+
+type NativeQuery = Parameters<ElizaFilesPlugin["storageQuery"]>[0]
+
+effect function query(where: Where, wanted: Filter): (NativeQuery & { volume: string })!!FileHandles {
+  const found = where.inCategory ? Option.none<FileSpot>() : try folderOf(where.trail)
+  const kind = wanted.anyKind ? where.inCategory ? where.category : undefined : wanted.kind
+  const prefix = kind === "Image" ? "image/" : kind === "Video" ? "video/" : kind === "Audio" ? "audio/" : kind === "Pdf" ? "application/pdf" : undefined
+  return {
+    volume: Option.isSome(found) ? found.value.volume : primary,
+    ...(wanted.text === "" ? {} : { text: wanted.text }),
+    ...(wanted.from === everything.from ? {} : { from: wanted.from }),
+    ...(wanted.to === everything.to ? {} : { to: wanted.to }),
+    ...(prefix === undefined ? {} : { mimePrefix: prefix }),
+    ...(kind === "Document" ? { documents: true } : {}),
+    ...(kind === "Folder" ? { folders: true } : {}),
+    ...(where.inCategory && where.category === "Download" ? { folder: "Download" } : Option.isSome(found) && found.value.path !== "" ? { folder: found.value.path } : {}),
+  }
+}
+
+function matches(wanted: Filter, item: Item): boolean {
+  return nameContains(item.name, wanted.text) && ofKind(wanted, item) && inDates(wanted, item.revision)
+}
+
+// spec/files/screen/index.md, "The owner sets a filter of a kind and a text for the place showing, as a chip the owner sees and clears; only what matches both is shown"
+effect function searched(ticket: number, where: Where, wanted: Filter): Event!!(FilesScreenHost | FileHandles) {
+  const failed: Event = { type: "searched", ticket, ok: false, complete: false, entries: [] }
+  return effect {
+    const { volume, ...asked } = try query(where, wanted)
+    if (volume !== primary) {
+      const reply = try storageCall("storageList", (plugin) => plugin.storageList({ volume, path: asked.folder ?? "" }))
+      if (reply.status !== "ready") return failed
+      const entries = (try itemsOf(volume, reply.entries ?? [])).filter((item) => matches(wanted, item))
+      return { type: "searched", ticket, ok: true, complete: reply.truncated !== true && !(reply.entries ?? []).some((entry) => entry.directory), entries }
+    }
+    const reply = try storageCall("storageQuery", (plugin) => plugin.storageQuery(asked))
+    if (reply.status !== "ready") return failed
+    const items = try itemsOf(volume, reply.entries ?? [])
+    const entries = where.inCategory && where.category !== "Download" ? items.filter((item) => fitsKind(where.category, item.kind)) : items
+    return { type: "searched", ticket, ok: true, complete: whole(reply), entries }
+  } catch () => failed
+}
+
+// spec/files/screen/index.md, "The owner opens the Move to sheet for the selection, at the folder showing, and goes through the volumes and folders in it"
+effect function lookedInto(ticket: number, trail: ReadonlyArray<number>): Event!!(FilesScreenHost | FileHandles) {
+  return effect {
+    const found = try folderOf(trail)
+    if (Option.isNone(found)) return { type: "destRead", ticket, ok: false, entries: [] }
+    const { volume, path } = found.value
+    const reply = try storageCall("storageList", (plugin) => plugin.storageList({ volume, path }))
+    if (reply.status !== "ready") return { type: "destRead", ticket, ok: false, entries: [] }
+    return { type: "destRead", ticket, ok: true, entries: try itemsOf(volume, reply.entries ?? []) }
+  } catch () => ({ type: "destRead", ticket, ok: false, entries: [] })
+}
+
+// spec/files/screen/index.md, "The agent reads a folder for itself, and only its newest reading is told to it; it is told it failed without access or on a protected screen"
+effect function peeked(ticket: number, folder: number, wanted: Filter): Event!!(FilesScreenHost | FileHandles) {
+  return effect {
+    const found = try spotOf(folder)
+    if (Option.isNone(found)) return { type: "agentLooked", ticket, ok: false, entries: [] }
+    const { volume, path } = found.value
+    const reply = try storageCall("storageList", (plugin) => plugin.storageList({ volume, path }))
+    if (reply.status !== "ready") return { type: "agentLooked", ticket, ok: false, entries: [] }
+    const entries = (try itemsOf(volume, reply.entries ?? [])).filter((item) => matches(wanted, item))
+    return { type: "agentLooked", ticket, ok: true, entries }
+  } catch () => ({ type: "agentLooked", ticket, ok: false, entries: [] })
+}
+
+effect function pathsOf(items: ReadonlyArray<Item>): Map<string, Map<string, number>>!!FileHandles {
+  const byVolume = new Map<string, Map<string, number>>()
+  for (const item of items) {
+    const found = try spotOf(item.id)
+    if (Option.isNone(found)) continue
+    const paths = byVolume.get(found.value.volume) ?? new Map<string, number>()
+    paths.set(found.value.path, item.id)
+    byVolume.set(found.value.volume, paths)
+  }
+  return byVolume
+}
+
+const chunk = 50
+
+interface Batch {
+  readonly rows: FileOutcomeRow[]
+  readonly unsent: string[]
+  readonly lost: string[]
+}
+
+effect function batched(method: string, paths: ReadonlyArray<string>, call: (plugin: ElizaFilesPlugin, part: string[]) => Promise<{ readonly status: string; readonly outcomes?: readonly FileOutcomeRow[] }>): Batch!!FilesScreenHost {
+  const rows: FileOutcomeRow[] = []
+  for (let from = 0; from < paths.length; from += chunk) {
+    const part = paths.slice(from, from + chunk)
+    const reply = storageCall(method, (plugin) => call(plugin, part)) catch () => undefined
+    if (reply === undefined) return { rows, unsent: paths.slice(from + chunk), lost: part }
+    if (reply.status !== "ready") return { rows, unsent: paths.slice(from), lost: [] }
+    rows.push(...(reply.outcomes ?? []))
+  }
+  return { rows, unsent: [], lost: [] }
+}
+
+function sorted(rows: ReadonlyArray<FileOutcomeRow>, paths: Map<string, number>, done: number[], failed: number[], result: "moved" | "copied") {
+  for (const [path, id] of paths) {
+    const replies = rows.filter((row) => row.path === path)
+    const [row] = replies
+    if (replies.length !== 1 || row === undefined) continue
+    if (row.status === result && row.to !== undefined) done.push(id)
+    else if (row.status !== result) failed.push(id)
+  }
+}
+
+export effect function reviewCurrent(binding: ReviewedBatch): boolean!!(Browser.Machine | FilesScreenHost) {
+  const host = try FilesScreenHost
+  if (!(try promise(binding.current)) || !(try host.pageShown()) || !(try host.filesShown())) return false
+  const state = try (try Browser.Machine).get()
+  const there = Browser.where(state)
+  return state.open && Browser.allowed(state) && !state.trash && there.inCategory === binding.where.inCategory
+    && there.category === binding.where.category && there.trail.length === binding.where.trail.length
+    && there.trail.every((id, at) => binding.where.trail[at] === id)
+}
+
+// spec/files/screen/index.md, "An approved request runs only in Files on screen, in the folder the owner approved, on a screen that is not protected, and on the item as it was shown; otherwise the agent is told it did not run"
+effect function asShown(volume: string, paths: ReadonlyMap<string, number>, items: ReadonlyArray<Item>, binding?: ReviewedBatch): { kept: string[]; reviewed: string[]; changed: number[] }!!FilesScreenHost {
+  if (binding !== undefined) {
+    const identities = new Map(binding.targets.map((entry) => [entry.path, entry]))
+    const kept: string[] = []
+    const reviewed: string[] = []
+    const changed: number[] = []
+    for (const [path, id] of paths) {
+      const bound = identities.get(path)
+      if (volume === primary && bound !== undefined && bound.item.id === id) {
+        kept.push(path)
+        reviewed.push(bound.token)
+      } else changed.push(id)
+    }
+    return { kept, reviewed, changed }
+  }
+  const parents = [...new Set([...paths.keys()].map(parentOf))]
+  const listings = try Effect.forEach(parents, effect (folder) => {
+    const there = storageCall("storageList", (plugin) => plugin.storageList({ volume, path: folder })) catch () => undefined
+    return there?.status === "ready" ? (there.entries ?? []) : []
+  }, { concurrency: 4 })
+  const now = new Map(listings.flat().map((entry) => [entry.path, entry]))
+  const kept: string[] = []
+  const changed: number[] = []
+  for (const [path, id] of paths) {
+    const item = items.find((one) => one.id === id)
+    const entry = now.get(path)
+    const same = item !== undefined && entry !== undefined && Math.trunc(entry.modified) === item.revision && (entry.directory || Math.trunc(entry.size) === item.bytes)
+    if (same) kept.push(path)
+    else changed.push(id)
+  }
+  if (kept.length === 0) return { kept, reviewed: [], changed }
+  const reply = storageCall("storageReviewedIdentities", (plugin) => plugin.storageReviewedIdentities({ volume, paths: kept })) catch () => undefined
+  if (reply?.status !== "ready" || reply.reviewed?.length !== kept.length) return { kept: [], reviewed: [], changed: [...changed, ...kept.map((path) => paths.get(path) ?? 0)] }
+  return { kept, reviewed: [...reply.reviewed], changed }
+}
+
+// spec/files/screen/change.md, "A file of the same name is replaced only when the owner chose to replace it, never for the agent"
+effect function cleared(volume: string, folder: string, paths: ReadonlyMap<string, number>): string[]!!FilesScreenHost {
+  const wanted = new Map([...paths.keys()].map((path) => [path.slice(path.lastIndexOf("/") + 1), path]))
+  const there = storageCall("storageList", (plugin) => plugin.storageList({ volume, path: folder })) catch () => undefined
+  if (there?.status !== "ready") return [...paths.keys()]
+  const clashing = (there.entries ?? []).filter((entry) => wanted.has(entry.name) && wanted.get(entry.name) !== entry.path)
+  if (clashing.length === 0) return []
+  const reviewed = storageCall("storageReviewedIdentities", (plugin) => plugin.storageReviewedIdentities({ volume, paths: clashing.map((entry) => entry.path) })) catch () => undefined
+  if (reviewed?.status !== "ready" || reviewed.reviewed?.length !== clashing.length) return clashing.map((entry) => wanted.get(entry.name) ?? "")
+  const identity = new Map(clashing.map((entry, at) => [entry.path, reviewed.reviewed?.[at] ?? ""]))
+  const batch = try batched("storageTrash", clashing.map((entry) => entry.path), (plugin, part) => plugin.storageTrash({ volume, paths: part, reviewed: part.map((path) => identity.get(path) ?? "") }))
+  const freed = new Set(batch.rows.filter((row) => row.status === "trashed").map((row) => row.path))
+  return clashing.filter((entry) => !freed.has(entry.path)).map((entry) => wanted.get(entry.name) ?? "")
+}
+
+type Needs = FilesScreenHost | FileHandles | FilesAnswers | Browser.Machine
+
+// spec/files/screen/index.md, "A change ends as its answer says, what a move took away is told, and the place is read again"; spec/files/screen/index.md, "An approved new folder is created once in the exact parent shown on the approval"
+effect function performed(ticket: number, work: string, items: ReadonlyArray<Item>, name: string, folder: number, dest: number, replace: boolean, downloads: boolean): Event!!Needs {
+  const unknown: Event = { type: "finished", ticket, done: [], failed: [] }
+  return effect {
+    const host = try FilesScreenHost
+    const done: number[] = []
+    const failed: number[] = []
+    if (work === "NewFolder") {
+      const at = try spotOf(folder)
+      if (Option.isNone(at)) return { type: "finished", ticket, done, failed: [folder] }
+      const change = (try (try Browser.Machine).get()).change
+      if (change.attempt.id !== ticket) return unknown
+      const refused: Event = { type: "finished", ticket, done, failed: [folder] }
+      if (change.approval > 0) {
+        const approved = try (try FilesAnswers).reviewed(change.approval)
+        const parent = approved?.parent
+        if (approved === undefined || parent === undefined || at.value.volume !== primary || at.value.path !== parent.path || folder !== parent.place.folder) return refused
+        if (parent.token !== undefined) {
+          const read = try storageCall("storageReviewedIdentities", (plugin) => plugin.storageReviewedIdentities({ volume: primary, paths: [parent.path] }))
+          if (read.status !== "ready" || read.reviewed?.length !== 1 || read.reviewed[0] !== parent.token) return refused
+        }
+        if (!(try reviewCurrent(approved))) return refused
+      }
+      let target = at.value.path
+      if (downloads) {
+        if (at.value.volume !== primary || target !== "" || change.approval !== 0) return refused
+        target = "Download"
+        const ready = try storageCall("storageList", (plugin) => plugin.storageList({ volume: primary, path: target }))
+        if (ready.status === "missing") {
+          const created = try storageCall("storageCreateFolder", (plugin) => plugin.storageCreateFolder({ volume: primary, parent: "", name: target }))
+          if (created.status !== "ready" && created.status !== "exists") return refused
+        } else if (ready.status !== "ready") return refused
+      }
+      const reply = try storageCall("storageCreateFolder", (plugin) => plugin.storageCreateFolder({ volume: at.value.volume, parent: target, name }))
+      if (reply.status === "ready") {
+        if (reply.path === undefined || reply.path === "" || parentOf(reply.path) !== target) return unknown
+        done.push(try (try FileHandles).of({ volume: at.value.volume, path: reply.path }))
+      } else failed.push(folder)
+      return { type: "finished", ticket, done, failed }
+    }
+    if (work === "Rename") {
+      const item = items[0]
+      const at = item === undefined ? Option.none<FileSpot>() : try spotOf(item.id)
+      if (item === undefined || Option.isNone(at)) return { type: "finished", ticket, done, failed: items.map((one) => one.id) }
+      if (folder === 0) {
+        const { volume, path } = at.value
+        const read = try storageCall("storageList", (plugin) => plugin.storageList({ volume, path: parentOf(path) }))
+        const entry = read.status === "ready" ? read.entries?.find((one) => one.path === path) : undefined
+        const active = try (try Browser.Machine).get()
+        if (entry === undefined || entry.directory || entry.name !== item.name || Math.trunc(entry.modified) !== item.revision
+          || Math.trunc(entry.size) !== item.bytes || !active.open || !Browser.allowed(active) || active.change.attempt.id !== ticket
+          || !(try host.filesShown()) || !(try host.pageShown()))
+          return { type: "finished", ticket, done, failed: [item.id] }
+      }
+      const reply = try storageCall("storageRename", (plugin) => plugin.storageRename({ volume: at.value.volume, path: at.value.path, name }))
+      return { type: "finished", ticket, done: reply.status === "ready" ? [item.id] : [], failed: reply.status === "ready" ? [] : [item.id] }
+    }
+    const into = try spotOf(dest)
+    if (Option.isNone(into)) return { type: "finished", ticket, done, failed: items.map((one) => one.id) }
+    const copy = work === "CopyTo"
+    const change = (try (try Browser.Machine).get()).change
+    if (change.attempt.id !== ticket) return unknown
+    const binding = try (try FilesAnswers).reviewed(change.approval)
+    if (change.approval !== 0 && (binding === undefined || !(try reviewCurrent(binding)))) return { type: "finished", ticket, done, failed: items.map((item) => item.id) }
+    for (const [volume, paths] of try pathsOf(items)) {
+      const shown = try asShown(volume, paths, items, binding)
+      failed.push(...shown.changed)
+      const identity = new Map(shown.kept.map((path, at) => [path, shown.reviewed[at] ?? ""]))
+      for (const path of [...paths.keys()]) if (!identity.has(path)) paths.delete(path)
+      if (replace) {
+        const kept = try cleared(volume, into.value.path, paths)
+        for (const path of kept) failed.push(paths.get(path) ?? 0)
+        for (const path of kept) paths.delete(path)
+      }
+      const batch = try batched("storageTransfer", [...paths.keys()], (plugin, part) => plugin.storageTransfer({ volume, paths: part, dest: into.value.path, copy, reviewed: part.map((path) => identity.get(path) ?? "") }))
+      sorted(batch.rows, paths, done, failed, copy ? "copied" : "moved")
+      for (const path of batch.unsent) failed.push(paths.get(path) ?? 0)
+    }
+    return { type: "finished", ticket, done, failed }
+  } catch () => unknown
+}
+
+// spec/files/screen/index.md, "The owner opens the share sheet for a selection of one to a hundred files and no folder while none is open, shares from it, and Android says whether it could open it"; spec/files/screen/index.md, "A reviewed batch runs once for the paths shown in the review, as one move, Trash job or Android share"
+effect function shared(ticket: number, channel: string, items: ReadonlyArray<Item>, approval: number): Event!!Needs {
+  return effect {
+    if (approval > 0) {
+      const bound = try (try FilesAnswers).reviewed(approval)
+      const refused: Event = { type: "shareEnded", ticket, opened: false, known: true }
+      if (channel !== "Chooser" || bound === undefined || bound.targets.length !== items.length || !bound.targets.every((entry, at) => entry.item.id === items[at]?.id)) return refused
+      const paths = bound.targets.map((item) => item.path)
+      const answer = try storageCall("storageReviewedIdentities", (plugin) => plugin.storageReviewedIdentities({ volume: primary, paths }))
+      if (answer.status !== "ready" || answer.reviewed?.length !== paths.length || !answer.reviewed.every((token, at) => token === bound.targets[at]?.token) || !(try reviewCurrent(bound))) return refused
+      const reply = try storageCall("storageShare", (plugin) => plugin.storageShare({ volume: primary, paths }))
+      const whole = "count" in reply && reply.count === paths.length
+      return { type: "shareEnded", ticket, opened: reply.status === "opened" && whole, known: reply.status !== "opened" || whole }
+    }
+    if (channel === "Copy") {
+      const numbered = try FileHandles
+      const lines: string[] = []
+      for (const item of items) {
+        const spot = try numbered.spot(item.id)
+        const volume = Option.isSome(spot) ? try numbered.label(try numbered.of({ volume: spot.value.volume, path: "" })) : Option.none<string>()
+        lines.push(Option.isSome(spot) ? `${Option.getOrElse(volume, () => spot.value.volume)}/${spot.value.path}` : item.name)
+      }
+      return { type: "shareEnded", ticket, opened: try (try FilesScreenHost).copyText(lines.join("\n")), known: true }
+    }
+    if (channel !== "Chooser") return { type: "shareEnded", ticket, opened: false, known: true }
+    for (const [volume, paths] of try pathsOf(items)) {
+      const reply = try storageCall("storageShare", (plugin) => plugin.storageShare({ volume, paths: [...paths.keys()] }))
+      return { type: "shareEnded", ticket, opened: reply.status === "opened", known: true }
+    }
+    return { type: "shareEnded", ticket, opened: false, known: true }
+  } catch () => ({ type: "shareEnded", ticket, opened: false, known: false })
+}
+
+export effect function filesAccessReported(asked: boolean): Event!!(FilesScreenHost | Browser.Machine) {
+  const now = try (try Browser.Machine).get()
+  const device = Option.isSome((try FilesScreenHost).plugin)
+  return effect {
+    const state = try storageCall("storageState", (plugin) => plugin.storageState())
+    if (state.access === "unsupported" || state.status === "unavailable") return { type: "accessReported", grant: now.access, supported: false }
+    if (state.status === "ready" && state.access === "granted") return { type: "accessReported", grant: "Granted", supported: true }
+    return { type: "accessReported", grant: asked || now.access === "Denied" ? "Denied" : "Unasked", supported: true }
+  } catch () => ({ type: "accessReported", grant: now.access, supported: device })
+}
+
+// spec/files/screen/index.md, "Allow goes to the permission flow while Android was never asked, and to Android's Settings after"
+effect function allowed(settings: boolean): Event!!(FilesScreenHost | Browser.Machine) {
+  try ignore(storageCall("storageRequestAccess", (plugin) => plugin.storageRequestAccess(settings ? { settings } : undefined)))
+  return try filesAccessReported(true)
+}
+
+effect function reportReceipt(fx: { readonly ticket: number; readonly ran: boolean; readonly outcome: FilesReceipt["outcome"]; readonly done: number }): void!!FilesAnswers {
+  const answers = try FilesAnswers
+  const bound = try answers.reviewed(fx.ticket)
+  try answers.receipt(fx.ticket, { ran: fx.ran, outcome: fx.outcome, ...(bound === undefined ? {} : { done: fx.done }) })
+}
+
+effect function handedToTrash(items: ReadonlyArray<number>, approval: number): void!!(Needs | FilesTrashing | Bin.Machine) {
+  if (approval === 0 || (try (try FilesAnswers).reviewed(approval)) === undefined) {
+    const shown = (try (try Browser.Machine).get()).items
+    try (try FilesTrashing).hand(shown.filter((item) => items.includes(item.id)))
+  }
+  const sent = try exit((try Bin.Machine).send({ type: "moveToTrash", items: [...items], approval }, "Phone"))
+  if (Exit.isFailure(sent) && approval > 0) try (try FilesAnswers).receipt(approval, { ran: false, outcome: "Refused" })
+}
+
+export type FilesScreenNeeds = Needs | FilesCategoryGroups | FilesTrashing | Bin.Machine
+
+export function filesJob(fx: Browser.Effect): ScreenJob<Event, FilesScreenNeeds> | undefined {
+  switch (fx.tag) {
+    case "AskAccess": return answer("access", allowed(false), { type: "accessReported", grant: "Denied", supported: true })
+    case "OpenSettings": return answer("access", allowed(true), { type: "accessReported", grant: "Denied", supported: true })
+    case "Measure": return answer("measure", measured(fx.ticket), { type: "storageRead", ticket: fx.ticket, ok: false, volumes: [], tally: Browser.untallied })
+    case "Look": return answer("look", looked(fx.ticket, fx.trail, fx.category, fx.inCategory), { type: "listed", ticket: fx.ticket, ok: false, gone: false, complete: false, entries: [] })
+    case "Search": return answer("search", searched(fx.ticket, fx.where, fx.filter), { type: "searched", ticket: fx.ticket, ok: false, complete: false, entries: [] })
+    case "LookInto": return answer("sheet", lookedInto(fx.ticket, fx.trail), { type: "destRead", ticket: fx.ticket, ok: false, entries: [] })
+    case "AgentLook": return answer("peek", peeked(fx.ticket, fx.folder, fx.filter), { type: "agentLooked", ticket: fx.ticket, ok: false, entries: [] })
+    case "Tell": return run(`tell ${fx.request}`, effect { try (try FilesAnswers).tell(fx.request, { ok: fx.ok, items: fx.items, complete: fx.complete }) })
+    case "Perform": return answer(`perform ${fx.ticket}`, performed(fx.ticket, fx.work, fx.items, fx.name, fx.folder, fx.dest, fx.replace, fx.downloads), { type: "finished", ticket: fx.ticket, done: [], failed: [] })
+    case "ToTrash": return run("trash", handedToTrash(fx.items, fx.approval))
+    case "Share": return answer(`share ${fx.ticket}`, shared(fx.ticket, fx.channel, fx.items, fx.approval), { type: "shareEnded", ticket: fx.ticket, opened: false, known: false })
+    case "Receipt": return run(`receipt ${fx.ticket}`, reportReceipt(fx))
+    case "Show":
+    case "Taken": return undefined
+  }
+}
+
+const trashPath = (id: string) => `\u0000trash/${id}`
+
+effect function volumesOf(): string[]!!FilesScreenHost {
+  const state = storageCall("storageState", (plugin) => plugin.storageState()) catch () => undefined
+  const named = (state?.volumes ?? []).map((volume) => volume.id)
+  return named.length === 0 ? [primary] : named
+}
+
+effect function trashed(): Bin.Entry[]!FilesUnreachable!(FilesScreenHost | FileHandles | FilesTrashFacts) {
+  const numbered = try FileHandles
+  const read: { volume: string; item: TrashEntry }[] = []
+  for (const volume of try volumesOf()) {
+    const reply = try storageCall("storageTrashList", (plugin) => plugin.storageTrashList({ volume }))
+    if (reply.status !== "ready") throw new FilesUnreachable({ method: "storageTrashList", cause: reply.status })
+    for (const item of reply.items ?? []) read.push({ volume, item })
+  }
+  read.sort((a, b) => b.item.deletedAt - a.item.deletedAt)
+  const handles = try numbered.many(read.flatMap(({ volume, item }) => [
+    { volume, path: trashPath(item.id) }, { volume, path: joinPath(item.origin, item.name) }, { volume, path: "" },
+  ]))
+  const entries: Bin.Entry[] = []
+  const facts = new Map<number, TrashItemFacts>()
+  for (const [at, { volume, item }] of read.entries()) {
+    const mark = handles[at * 3]
+    const id = handles[at * 3 + 1]
+    const root = handles[at * 3 + 2]
+    if (mark === undefined || id === undefined || root === undefined) continue
+    const label = Option.getOrElse(try numbered.label(root), () => volume === primary ? "Internal storage" : "Storage")
+    const location = [label, ...item.origin.split("/").filter((one) => one !== "")].join(" › ")
+    entries.push({ mark, item: id, name: item.name, volume: root, until: Bin.keptUntil(Math.max(0, Math.trunc(item.deletedAt))) })
+    facts.set(mark, { location, directory: item.directory, mimeType: item.mimeType, bytes: Math.max(0, Math.trunc(item.size)) })
+  }
+  try (try FilesTrashFacts).hold(facts)
+  return entries
+}
+
+// spec/files/screen/trash.md, "The list is read again when asked while the Trash is seen and free, and only its newest answer is taken"
+effect function binLooked(ticket: number): Bin.Event!!(FilesScreenHost | FileHandles | FilesTrashFacts) {
+  return effect {
+    const listed: Bin.Event = { type: "listed", ticket, ok: true, rows: try trashed(), now: 0 }
+    return listed
+  } catch () => ({ type: "listed", ticket, ok: false, rows: [], now: 0 })
+}
+
+const undoWindow = 5_000
+
+function jobDone(number: number, results: ReadonlyArray<Bin.Entry>, known: boolean): Bin.Event {
+  return { type: "finished", number, results: [...results], known, now: 0, window: undoWindow }
+}
+
+type TrashNeeds = Needs | FilesTrashFacts | FilesTrashing | Bin.Machine
+
+// spec/files/screen/trash.md, "A job ends as its answer says for each item: only what the phone confirmed is done, and the rest was refused or is unknown"
+effect function binned(number: number, items: ReadonlyArray<number>): Bin.Event!!TrashNeeds {
+  return effect {
+    const ids = new Set<string>()
+    let answered = 0
+    const state = try (try Bin.Machine).get()
+    if (state.attempt.id !== number) return jobDone(number, [], false)
+    const binding = try (try FilesAnswers).reviewed(state.job.approval)
+    if (state.job.approval !== 0 && (binding === undefined || !(try reviewCurrent(binding)))) return jobDone(number, [], true)
+    const shown = binding !== undefined
+      ? binding.targets.filter((one) => items.includes(one.item.id)).map((one) => one.item)
+      : try (try FilesTrashing).take(items)
+    answered += items.length - shown.length
+    for (const [volume, paths] of try pathsOf(shown)) {
+      const asked = try asShown(volume, paths, shown, binding)
+      answered += asked.changed.length
+      const identity = new Map(asked.kept.map((path, at) => [path, asked.reviewed[at] ?? ""]))
+      const batch = try batched("storageTrash", asked.kept, (plugin, part) => plugin.storageTrash({ volume, paths: part, reviewed: part.map((path) => identity.get(path) ?? "") }))
+      answered += batch.unsent.length
+      for (const path of asked.kept) {
+        const replies = batch.rows.filter((row) => row.path === path)
+        const [row] = replies
+        if (replies.length !== 1 || row === undefined) continue
+        if (row.status === "trashed") {
+          if (row.to === undefined) continue
+          ids.add(`${volume}\u0000${row.to}`)
+        }
+        answered += 1
+      }
+    }
+    const results: Bin.Entry[] = []
+    for (const entry of try trashed()) {
+      const at = try spotOf(entry.mark)
+      if (Option.isSome(at) && ids.has(`${at.value.volume}\u0000${at.value.path.slice(trashPath("").length)}`)) results.push(entry)
+    }
+    return jobDone(number, results, answered === items.length && results.length === ids.size)
+  } catch () => jobDone(number, [], false)
+}
+
+effect function idsOf(entries: ReadonlyArray<Bin.Entry>): Map<string, Bin.Entry[]>!!FileHandles {
+  const byVolume = new Map<string, Bin.Entry[]>()
+  for (const entry of entries) {
+    const at = try spotOf(entry.mark)
+    if (Option.isNone(at)) continue
+    byVolume.set(at.value.volume, [...(byVolume.get(at.value.volume) ?? []), entry])
+  }
+  return byVolume
+}
+
+effect function idOf(entry: Bin.Entry): string!!FileHandles {
+  const at = try spotOf(entry.mark)
+  return Option.isSome(at) ? at.value.path.slice(trashPath("").length) : ""
+}
+
+// spec/files/screen/trash.md, "The owner restores a listed item before its time, from a list read since the last job"
+effect function restored(number: number, entries: ReadonlyArray<Bin.Entry>): Bin.Event!!(FilesScreenHost | FileHandles) {
+  const results: Bin.Entry[] = []
+  let answered = 0
+  for (const [volume, mine] of try idsOf(entries)) {
+    const byId = new Map<string, Bin.Entry>()
+    for (const entry of mine) byId.set(try idOf(entry), entry)
+    const batch = try batched("storageRestore", [...byId.keys()], (plugin, ids) => plugin.storageRestore({ volume, ids }))
+    const unsent = new Set(batch.unsent)
+    const outcomes = new Map<string, FileOutcomeRow | null>()
+    for (const row of batch.rows) outcomes.set(row.path, outcomes.has(row.path) ? null : row)
+    for (const [id, entry] of byId) {
+      const row = outcomes.get(id)
+      if (unsent.has(id)) answered += 1
+      else if (row) {
+        if (row.status !== "restored") answered += 1
+        else if (row.to !== undefined) { results.push(entry); answered += 1 }
+      }
+    }
+  }
+  return jobDone(number, results, answered === entries.length)
+}
+
+// spec/files/screen/trash.md, "Confirming erases exactly the entries shown"
+effect function erased(number: number, entries: ReadonlyArray<Bin.Entry>): Bin.Event!!(FilesScreenHost | FileHandles) {
+  const results: Bin.Entry[] = []
+  let known = true
+  for (const [volume, mine] of try idsOf(entries)) {
+    const ids: string[] = []
+    for (const entry of mine) ids.push(try idOf(entry))
+    const reply = storageCall("storageEmptyTrash", (plugin) => plugin.storageEmptyTrash({ volume, ids, confirmed: true })) catch () => undefined
+    if (reply === undefined) { known = false; continue }
+    if (reply.status === "ready" && reply.count === ids.length) results.push(...mine)
+    else if (reply.status === "ready") known = false
+  }
+  return jobDone(number, results, known)
+}
+
+export function trashJob(fx: Bin.Effect): ScreenJob<Bin.Event, TrashNeeds> | undefined {
+  switch (fx.tag) {
+    case "Look": return answer("look", binLooked(fx.ticket), { type: "listed", ticket: fx.ticket, ok: false, rows: [], now: 0 })
+    case "Bin": return answer(`job ${fx.ticket}`, binned(fx.ticket, fx.items), jobDone(fx.ticket, [], false))
+    case "Restore": return answer(`job ${fx.ticket}`, restored(fx.ticket, fx.entries), jobDone(fx.ticket, [], false))
+    case "Erase": return answer(`job ${fx.ticket}`, erased(fx.ticket, fx.entries), jobDone(fx.ticket, [], false))
+    case "Receipt": return run(`receipt ${fx.ticket}`, reportReceipt(fx))
+    case "Binned": return undefined
+  }
+}
+
+export function watchedPlace(s: Browser.Files): { readonly trail: ReadonlyArray<number>; readonly category?: Kind } | undefined {
+  if (!s.open || !Browser.allowed(s) || Browser.atTop(s)) return undefined
+  return s.inCategory ? { trail: [], category: s.category } : { trail: s.trail }
+}
+
+// spec/files/screen/index.md, "The place showing is read again when asked, and only its newest answer is taken; a folder that no longer exists brings the owner back to the top and says so, never that the storage is unavailable"
+export effect function watchPlace(place: { readonly trail: ReadonlyArray<number>; readonly category?: Kind } | undefined): void!!(FilesScreenHost | FileHandles) {
+  try ignore(effect {
+    if (place === undefined) return try storageCall("storageUnwatch", (plugin) => plugin.storageUnwatch())
+    const category = place.category === undefined ? undefined : categories[place.category]
+    if (category !== undefined) return try storageCall("storageWatch", (plugin) => plugin.storageWatch({ category }))
+    const found = try folderOf(place.trail)
+    if (Option.isNone(found)) return try storageCall("storageUnwatch", (plugin) => plugin.storageUnwatch())
+    return try storageCall("storageWatch", (plugin) => plugin.storageWatch({ volume: found.value.volume, path: found.value.path }))
+  })
+}
+
+// spec/files/screen/index.md, "Another area opens Files at Downloads: the Download folder of the main volume where the phone has one, else the Downloads category; the owner's own move to the top, a volume or a category ends that walk"
+export effect function downloadsTrail(): ReadonlyArray<number>!!(FilesScreenHost | FileHandles) {
+  const state = storageCall("storageState", (plugin) => plugin.storageState()) catch () => undefined
+  const main = (state?.volumes ?? []).find((volume) => volume.primary)?.id ?? primary
+  const root = storageCall("storageList", (plugin) => plugin.storageList({ volume: main, path: "" })) catch () => undefined
+  const folder = root?.status === "ready" ? (root.entries ?? []).find((entry) => entry.directory && entry.path === "Download") : undefined
+  if (folder === undefined) return []
+  const numbered = try FileHandles
+  return [try numbered.of({ volume: main, path: "" }), try numbered.of({ volume: main, path: folder.path })]
+}
