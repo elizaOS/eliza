@@ -271,7 +271,10 @@ jobs:
             if (evidence.worker !== worker || active?.length !== 1 || active[0].percentage !== 100 || evidence.version !== active[0].version_id) throw new Error("Requalify the current v4 Worker speech binding")
             const { resources } = await cf(base + "versions/" + evidence.version)
             if (!resources.bindings.some(b => b.name === "CARTESIA_API_KEY" && b.type === "secret_text")) throw new Error("Missing qualified Cartesia binding")
-            const providers = JSON.parse(process.env.ELIZA_CLOUD_V4_PROFILE).environments[stage].inference.providers
+            const profile = JSON.parse(process.env.ELIZA_CLOUD_V4_PROFILE).environments[stage]
+            const requiredFormats = profile.speech?.operations?.transcription ?? (profile.speech ? ["pcm", "opus"] : [])
+            if (!requiredFormats.every(format => evidence.verifiedTranscription?.includes(format))) throw new Error("Requalify each advertised transcription format on the current v4 binding")
+            const providers = profile.inference.providers
             const names = providers.flatMap(p => p.kind === "workers-ai" ? [] : [p.apiKeyEnv])
             const existing = resources.bindings.filter(b => b.type === "secret_text" && names.includes(b.name)).map(b => b.name)
             await appendFile(process.env.GITHUB_OUTPUT, "verified=true\nproviders=" + JSON.stringify(existing) + "\n")
