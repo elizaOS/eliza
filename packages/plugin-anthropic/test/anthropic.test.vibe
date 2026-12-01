@@ -56,6 +56,12 @@ const run = async () => {
     await delta("x".repeat(1_048_576))
     return
   }
+  if (prompt === "oversized terminal") {
+    await delta("visible reply")
+    await event({ type: "message_stop" })
+    await write({ type: "result", subtype: "success", result: "x".repeat(8 * 1024 * 1024), stop_reason: "end_turn", modelUsage: { "claude-sonnet-5-5": { inputTokens: 12, outputTokens: 5 } } })
+    return
+  }
   const part = ("X" + " ".repeat(128) + "\n").repeat(256)
   for (let index = 0; index < 96; index += 1) await delta(part)
   const text = part.repeat(96)
@@ -352,6 +358,9 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
         .then((reply) => (reply as TextStreamResult).text)
       const refusal = await oversized.then(() => undefined, (error: unknown) => error)
       assert.instanceOf(refusal, Error)
+      const terminal = await handleTextSmall(runtime, { prompt: "oversized terminal", stream: true, maxTokens: 90_000 }) as TextStreamResult
+      const refused = await Promise.allSettled([terminal.text, terminal.usage, terminal.finishReason])
+      assert.deepEqual(refused.map((part) => part.status), ["rejected", "rejected", "rejected"])
     })
   }, 30_000)
 

@@ -32,7 +32,7 @@ interface ClaudeCliJsonOutput {
 
 module node {
   import { spawn } from "node:child_process"
-  import { createInterface } from "node:readline"
+  import type { Readable } from "node:stream"
   import { ElizaError } from "@elizaos/core"
 
   /** @throws {never} */
@@ -157,6 +157,37 @@ module node {
     })
   }
 
+  async function* stdoutRecords(stdout: Readable, maxBytes: number): AsyncGenerator<string> {
+    let record = Buffer.alloc(0)
+    let seen = 0
+    for await (const chunk of stdout) {
+      if (!Buffer.isBuffer(chunk)) throw new TypeError("Claude CLI stdout must be bytes")
+      for (let start = 0; start < chunk.length;) {
+        const newline = chunk.indexOf(10, start)
+        const end = newline === -1 ? chunk.length : newline
+        const needed = seen + end - start
+        if (needed > maxBytes) {
+          throw new ElizaError("[Anthropic CLI] stdout record exceeded its size limit", {
+            code: "ANTHROPIC_CLI_OUTPUT_LIMIT",
+            context: { label: "stdout", maxBytes, observedBytes: needed },
+          })
+        }
+        if (needed > record.length) {
+          const spare = Buffer.alloc(Math.min(maxBytes, Math.max(needed, record.length * 2)))
+          record.copy(spare, 0, 0, seen)
+          record = spare
+        }
+        chunk.copy(record, seen, start, end)
+        seen = needed
+        if (newline === -1) break
+        yield record.toString("utf8", 0, seen).replace(/\r$/, "")
+        seen = 0
+        start = newline + 1
+      }
+    }
+    if (seen > 0) yield record.toString("utf8", 0, seen).replace(/\r$/, "")
+  }
+
   /** @throws {never} */
   export function spawnClaudeCliSseResponse(options: {
     args: string[]
@@ -182,8 +213,7 @@ module node {
       child.once("error", () => resolve(1))
       child.once("close", (code) => resolve(code ?? 1))
     })
-    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })
-    const output = lines[Symbol.asyncIterator]()
+    const output = stdoutRecords(child.stdout, options.maxBytes)
     const encoder = new TextEncoder()
     const maxEventCharacters = 1_048_576
     let terminal: Uint8Array | undefined
@@ -192,12 +222,12 @@ module node {
     function stop() {
       if (stopped) return
       stopped = true
-      lines.close()
+      child.stdout.destroy()
+      void output.return(undefined).catch(() => undefined)
       if (child.exitCode === null) child.kill()
     }
     const stream = new ReadableStream<Uint8Array>({
       async pull(controller) {
-        lines.resume()
         try {
           for (;;) {
             const next = await output.next()
@@ -238,7 +268,6 @@ module node {
               data = value.event
             }
             controller.enqueue(encoder.encode("data: " + JSON.stringify(data) + "\n\n"))
-            lines.pause()
             return
           }
           const exitCode = await ended
