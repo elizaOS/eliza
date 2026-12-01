@@ -5,9 +5,10 @@ phone's screen, the agent's chat and the owner's other devices read and
 change the same ones. A list has a name, a color and an icon; a reminder has
 a title, notes, an optional due day and minute in the owner's time zone, an
 alert, a repeat ([recurrence](./recurrence.md)), a priority, a flag and
-subtasks. A dated, open reminder fires through the agent's scheduler: the
-reminder is what the owner sees and changes, and its scheduled task is only
-how it comes due.
+subtasks. A due time the owner's clocks skip when they spring forward moves
+forward by the length of the gap. A dated, open reminder fires through the
+agent's scheduler: the reminder is what the owner sees and changes, and its
+scheduled task is only how it comes due.
 
 ## Story: Keep my reminder lists on the agent
 

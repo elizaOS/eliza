@@ -6,13 +6,12 @@ import { goalStanding, listGoals } from "./goals.vibe"
 import { Calendar, Facts, Model, onAgent, readRecord, requestOf, writeRecord } from "./host.vibe"
 import { liveReminders, reminderDueWithin, reminderWhen, remindersDoneSince } from "./reminders.vibe"
 import { listRoutines, routineTimes } from "./routines.vibe"
-import { civilDate, dayStart, localMinutes, longDate, wallText } from "./time.vibe"
+import { civilDate, dayStart, localMinutes, longDate, nextDate, wallText } from "./time.vibe"
 import { forTheOwner } from "./replies.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 import { currentTodos, renderTodos } from "./todos.vibe"
 
 const briefActionName = "BRIEF"
-const dayMs = 86_400_000
 const asks = { compose_morning: "AskedMorning", compose_evening: "AskedEvening", compose_weekly: "AskedWeekly" } as const satisfies Record<string, BriefAsked>
 const periods = { today: "PeriodToday", tomorrow: "PeriodTomorrow", this_week: "PeriodThisWeek" } as const satisfies Record<string, BriefPeriod>
 const kindWords: Readonly<Record<BriefKind, string>> = { MorningBrief: "morning", EveningBrief: "evening", WeeklyBrief: "weekly" }
@@ -27,8 +26,6 @@ const askedIn = (action: unknown): BriefAsked =>
 
 const periodAsked = (period: unknown): BriefPeriod =>
   typeof period === "string" && Object.hasOwn(periods, period) ? periods[period as keyof typeof periods] : "PeriodUnstated"
-
-const nextDate = (date: string, days: number) => civilDate(Date.parse(`${date}T12:00:00Z`) + days * dayMs, "UTC")
 
 error BriefDayHasNoStart { date: string; zone: string }
 
