@@ -4,7 +4,7 @@ import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, type Action, type ActionResult } from 
 import { briefKind, briefPeriod, recapsTheDay, type BriefAsked, type BriefKind, type BriefPeriod } from "../gen/assistant__checkin.effect.vibe"
 import { setCheckinTimes } from "./checkin.vibe"
 import { goalStanding, listGoals } from "./goals.vibe"
-import { Calendar, Facts, Model, onAgent, readRecord, requestOf, writeRecord } from "./host.vibe"
+import { Calendar, Facts, Model, onAgent, readRecord, requestOf, writeRecord, type CalendarEventFacts } from "./host.vibe"
 import { liveReminders, reminderDueWithin, reminderWhen, remindersDoneSince } from "./reminders.vibe"
 import { listRoutines, routineTimes } from "./routines.vibe"
 import { civilDate, dayStart, localMinutes, longDate, nextDate, wallText } from "./time.vibe"
@@ -40,7 +40,7 @@ effect function daysOf(period: BriefPeriod, now: number, zone: string) {
   const today = civilDate(now, zone)
   const from = period === "PeriodTomorrow" ? nextDate(today, 1) : today
   const until = nextDate(from, period === "PeriodThisWeek" ? 7 : 1)
-  return { from, startAt: try startOfDay(from, zone), endAt: try startOfDay(until, zone) } as const
+  return { from, until, startAt: try startOfDay(from, zone), endAt: try startOfDay(until, zone) } as const
 }
 
 const decodeHidden = Schema.decodeUnknownOption(Schema.Struct({ sections: Schema.Array(Schema.Literals(sectionNames)) }))
@@ -53,19 +53,26 @@ effect function hiddenSections() {
 const unchecked = (title: string) => `# ${title}\nThis could not be read; say it was not checked, and tell the rest.`
 const listed = (title: string, empty: string, lines: readonly string[]) => lines.length === 0 ? `# ${title}\n${empty}` : [`# ${title}`, ...lines].join("\n")
 
+function calendarTime(event: CalendarEventFacts, zone: string): string {
+  if (event.allDay === undefined) return `${wallText(event.startAt, zone)}${event.endAt === undefined ? "" : ` to ${wallText(event.endAt, zone)}`}`
+  const { first, until } = event.allDay
+  const last = nextDate(until, -1)
+  return `all day ${longDate(first)}${last === first ? "" : ` through ${longDate(last)}`}`
+}
+
 effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zone: string) {
-  const { startAt, endAt } = try daysOf(covers, now, zone)
+  const { from, until, startAt, endAt } = try daysOf(covers, now, zone)
   const todayStart = (try daysOf("PeriodToday", now, zone)).startAt
   const hidden = try hiddenSections()
-  const events = (try Calendar).events(startAt, endAt) catch () => undefined
+  const events = (try Calendar).events({ startAt, endAt, civilDays: { first: from, until } }) catch () => undefined
   const list = currentTodos() catch () => undefined
   const goals = listGoals() catch () => undefined
   const routines = listRoutines() catch () => undefined
   const reminders = liveReminders() catch () => undefined
   const remindersDone = remindersDoneSince(todayStart) catch () => undefined
   const timeOf = (at: number) => wallText(at, zone)
-  const eventLine = (event: { readonly title: string; readonly startAt: number; readonly endAt?: number; readonly location?: string }) =>
-    `- ${event.title}, ${timeOf(event.startAt)}${event.endAt === undefined ? "" : ` to ${timeOf(event.endAt)}`}${event.location === undefined || event.location.trim() === "" ? "" : `, at ${event.location.trim()}`}`
+  const eventLine = (event: CalendarEventFacts) =>
+    `- ${event.title}, ${calendarTime(event, zone)}${event.location === undefined || event.location.trim() === "" ? "" : `, at ${event.location.trim()}`}`
   const active = goals?.filter(({ goal }) => goal.status === "GoalActive")
   const habits = routines?.filter((routine) => routine.status === "active" && !routine.muted)
   const sections: Readonly<Record<Section, string>> = {

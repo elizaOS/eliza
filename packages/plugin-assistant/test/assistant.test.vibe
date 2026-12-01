@@ -4,7 +4,7 @@ import { negotiatedOwnerTurn, type DeviceTurn, activityLabel } from "@elizaos/ag
 import { readOperation, type CheckedOperation, admitRoute } from "@elizaos/agent"
 import { reminderProposalFamily } from "../src/device-proposals.vibe"
 import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, executePlannedToolCall, readReminderPresentation, resolveActionContexts, validateToolArgs, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
-import { calendarHost, CalendarService, runCalendarAction } from "@elizaos/plugin-calendar"
+import { calendarHost, CalendarService, cloudCalendar, runCalendarAction } from "@elizaos/plugin-calendar"
 import { briefAction, composeBrief, recalibrateBrief } from "../src/brief.vibe"
 import { checkinKind, checkinSchedules, collectFacts, followOwnerClock, reconcileCheckins, runCheckin, checkinReport, setCheckinTimes } from "../src/checkin.vibe"
 import { ownerActivity, setDossier } from "../src/dossier.vibe"
@@ -22,6 +22,7 @@ import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZo
 import { changeTodos, currentTodos } from "../src/todos.vibe"
 import { stateTravel } from "../src/travel.vibe"
 import { personalAssistantPlugin } from "../src/index.vibe"
+import { civilDate, dayStart, longDate, nextDate } from "../src/time.vibe"
 import { ports, portsLayer, rowsOf } from "./support/ports.vibe"
 
 const check = (answer: object) => JSON.stringify({ requested: true, clock: "utc", destination: null, alert: "alert", important: false, ...answer })
@@ -792,6 +793,36 @@ function ownerTurnRuntime(): OwnerTurnRuntime {
   return { runtime, prompts, answers }
 }
 
+function briefManagedCalendar(day: string, ownerZone: string) {
+  const sourceZone = "Pacific/Kiritimati"
+  const tomorrow = nextDate(day, 1)
+  const ownerMidnight = dayStart(day, ownerZone) ?? Number.NaN
+  const events = [
+    { externalId: "workshop", title: "Workshop", startAt: day, endAt: tomorrow, location: "Community Hall", isAllDay: true },
+    { externalId: "work-fair", title: "Work Fair", startAt: tomorrow, endAt: nextDate(tomorrow, 1), location: "Town Square", isAllDay: true },
+    { externalId: "retreat", title: "Retreat", startAt: nextDate(day, -1), endAt: nextDate(tomorrow, 1), location: "", isAllDay: true },
+    { externalId: "handoff", title: "Previous handoff", startAt: new Date(ownerMidnight - 3_600_000).toISOString(), endAt: new Date(ownerMidnight).toISOString(), location: "", isAllDay: false },
+  ].map((event) => ({ ...event, calendarId: "work", description: "", status: "confirmed", timezone: sourceZone,
+    htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: { transparency: "transparent" } }))
+  return cloudCalendar({ request: async ({ path }) => {
+    const requested = new URL(path, "https://calendar.example.invalid")
+    if (requested.pathname.endsWith("/accounts")) return { kind: "answered", status: 200, body: [{
+      provider: "google", side: "owner", connected: true, connectionId: "test-grant", identity: { email: "owner@example.invalid" }, grantedCapabilities: ["google.calendar.read"],
+    }] }
+    if (requested.pathname.endsWith("/calendars")) return { kind: "answered", status: 200, body: [{
+      calendarId: "work", accountId: "test-owner", accountEmail: "owner@example.invalid", label: "Work", accessRole: "owner", read: true, write: false,
+    }] }
+    if (!requested.pathname.endsWith("/feed")) return { kind: "refused", status: 404, body: {} }
+    const from = Date.parse(requested.searchParams.get("timeMin") ?? "")
+    const until = Date.parse(requested.searchParams.get("timeMax") ?? "")
+    const rows = events.filter((event) => {
+      const at = (value: string) => event.isAllDay ? dayStart(value, sourceZone) ?? Number.NaN : Date.parse(value)
+      return at(event.startAt) < until && at(event.endAt) > from
+    })
+    return { kind: "answered", status: 200, body: { calendarId: "work", events: rows, syncedAt: new Date().toISOString() } }
+  } })
+}
+
 const isoDay = (at: number) => new Date(at).toLocaleDateString("en-CA", { timeZone: "America/New_York" })
 
 it.effect('The model reads a trip, a return and the owner\'s own zone from the message, and its fields are validated before anything is kept (spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"; spec/assistant/timezone.md, "Story: Run my day on my own clock"; spec/assistant/timezone.md, "A stated zone replaces the stored zone only when the resolver knows it")', effect () => {
@@ -950,14 +981,16 @@ it.effect(`Brief me on my morning, evening or week: the kind and days are the pl
   const other = "00000000-0000-4000-8000-000000000003" as UUID
   const privateRoom = "00000000-0000-4000-8000-000000000004" as UUID
   const sharedRoom = "00000000-0000-4000-8000-000000000005" as UUID
-  const host = try calendarHost({ cache: runtime, agentId: agent, approvals: () => undefined })
+  const zone = "Pacific/Pago_Pago"
+  const day = nextDate(civilDate(Date.now(), zone), 1)
+  const host = try calendarHost({ cache: runtime, agentId: agent, approvals: () => undefined, managed: briefManagedCalendar(day, zone) })
   const service = new CalendarService(runtime, host)
-  const zone = "America/New_York"
-  const startAt = new Date(Date.now() + 86_400_000).toISOString()
+  const startAt = new Date((dayStart(day, zone) ?? Number.NaN) + 12 * 3_600_000).toISOString()
   const endAt = new Date(Date.parse(startAt) + 3_600_000).toISOString()
   const created = try runCalendarAction(host, { by: owner, conversation: privateRoom, id: "brief-facts", text: "", ownerZone: zone }, {
     subaction: "create_event", title: "Checkup", description: "Appointment instructions", location: "Example Clinic", startAt, endAt, timeZone: zone, reviewBeforeCreate: false, statedClock: "none",
   })
+  assert.strictEqual(created.success, true, created.text)
   try Effect.sync(() => Object.assign(runtime, {
     agentId: agent, actions: [briefAction], getService: (name: string) => name === "calendar" ? service : null,
     getSetting: (key: string) => key === "ELIZA_ADMIN_ENTITY_ID" ? owner : key === "TIMEZONE" ? zone : undefined,
@@ -965,15 +998,20 @@ it.effect(`Brief me on my morning, evening or week: the kind and days are the pl
     getParticipantsForRoom: async (room: UUID) => room === privateRoom ? [agent, owner] : [agent, owner, other],
   }))
   const dispatch = effect (roomId: UUID, id: UUID) => {
-    const message: Memory = { id, entityId: owner, agentId: agent, roomId, content: { text: "Give me my weekly brief." } }
+    const message: Memory = { id, entityId: owner, agentId: agent, roomId, content: { text: "Give me my brief for tomorrow." } }
     try tryPromise(() => attestAuthenticatedApiDeliveryAudience(runtime, message, { kind: "owner_session", principalId: "owner" }))
-    return try tryPromise(() => executePlannedToolCall(runtime, { message, userRoles: ["OWNER"], activeContexts: ["general"] }, { name: "BRIEF", params: { action: "compose_weekly" } }))
+    return try tryPromise(() => executePlannedToolCall(runtime, { message, userRoles: ["OWNER"], activeContexts: ["general"] }, { name: "BRIEF", params: { action: "compose_morning", period: "tomorrow" } }))
   }
   const toldPrivately = try dispatch(privateRoom, "00000000-0000-4000-8000-000000000006" as UUID)
   const toldInSharedRoom = try dispatch(sharedRoom, "00000000-0000-4000-8000-000000000007" as UUID)
   assert.strictEqual(toldPrivately.success, true, toldPrivately.text)
   const expectedEnd = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(endAt))
   try equal([created.success, toldPrivately.success, toldInSharedRoom.success, prompts.length, prompts[0]?.includes(` to ${expectedEnd}, at Example Clinic`), prompts[0]?.includes("Appointment instructions")], [true, true, false, 1, true, false])
+  const lines = prompts[0]?.split("\n") ?? []
+  try equal([
+    lines.find((line) => line.startsWith("- Workshop")), lines.find((line) => line.startsWith("- Retreat")),
+    lines.some((line) => line.startsWith("- Work Fair") || line.startsWith("- Previous handoff")),
+  ], [`- Workshop, all day ${longDate(day)}, at Community Hall`, `- Retreat, all day ${longDate(nextDate(day, -1))} through ${longDate(nextDate(day, 1))}`, false])
 
   const seen = ports()
   seen.answers.push(check({}))

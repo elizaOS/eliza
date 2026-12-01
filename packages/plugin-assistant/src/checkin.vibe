@@ -59,7 +59,7 @@ export effect function collectFacts(at: number, zone: string) {
   const todos = (try currentTodos()).todos
   const goals = try listGoals()
   const reminders = try liveReminders()
-  const events = (try Calendar).events(at - recentWindow, at + 86_400_000) catch () => undefined
+  const events = (try Calendar).events({ startAt: at - recentWindow, endAt: at + 86_400_000 }) catch () => undefined
   const projected = (events ?? []).map((event) => ({ event, change: projectChange(eventClocks(event, at, zone)) }))
   const kept = projected.filter(({ change }) => change.included)
   const partial = events === undefined || projected.some(({ change }) => change.partial)
