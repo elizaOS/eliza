@@ -25,7 +25,7 @@ export function certificationTarget(environment = "staging") {
     return {
       environment,
       sourceRef: "refs/heads/staging-v3",
-      baseUrl: "https://api-staging.eliza.app",
+      baseUrl: "https://api-v3-staging.eliza.app",
     };
   if (environment === "production")
     return {

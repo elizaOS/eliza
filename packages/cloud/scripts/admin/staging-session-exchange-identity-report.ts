@@ -10,7 +10,7 @@ import {
   assertStagingOperatorEnvironment,
 } from "./staging-database-identity-pin";
 
-const STAGING_API = "https://api-staging.eliza.app";
+const STAGING_API = "https://api-v3-staging.eliza.app";
 // The staging Worker deployment supplies this same Steward tenant.
 const STAGING_STEWARD_TENANT = "elizacloud-staging";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

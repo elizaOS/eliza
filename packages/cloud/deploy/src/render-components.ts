@@ -27,6 +27,7 @@ import {
 } from "./render";
 import {
   ADMISSION_GATE_CLASS,
+  ELIZA_DEPLOYMENT_ID,
   DEPLOYMENT_COMPONENTS,
   type DeploymentComponentName,
   type DeploymentEnvironment,
@@ -177,6 +178,17 @@ function upstreamApiWorkerNames(upstreamRoot: string): Set<string> {
     ...Object.values(table(api.env ?? {}, "env")),
   ] as Table[]) {
     if (typeof config.name === "string") names.add(config.name);
+  }
+  const pages = readUpstreamComponentToml(upstreamRoot, "web");
+  for (const scope of [
+    pages,
+    ...Object.values(table(pages.env ?? {}, "env")).map((value) =>
+      table(value, "Pages environment"),
+    ),
+  ]) {
+    const api = single(scope.services, "Pages services");
+    if (api.binding === "API_WORKER" && typeof api.service === "string")
+      names.add(api.service);
   }
   return names;
 }
@@ -329,7 +341,13 @@ function renderLeanWorker(
       }
       return rest;
     }
-    return { ...rest, script_name: classOwner(className, env, upstreamRoot) };
+    return {
+      ...rest,
+      script_name:
+        deployment.id === ELIZA_DEPLOYMENT_ID
+          ? upstreamOwner
+          : classOwner(className, env, upstreamRoot),
+    };
   });
 
   // Every service binding upstream declares reaches the API Worker.
@@ -343,7 +361,13 @@ function renderLeanWorker(
               `upstream ${component} service binding ${String(service.binding)} names a Worker the renderer does not know`,
             );
           }
-          return { ...service, service: env.workerName };
+          return {
+            ...service,
+            service:
+              deployment.id === ELIZA_DEPLOYMENT_ID
+                ? service.service
+                : env.workerName,
+          };
         });
 
   const resources =
@@ -459,6 +483,11 @@ function renderWeb(options: CheckoutRenderOptions): RenderedConfig {
     );
   }
 
+  const firstParty = deployment.id === ELIZA_DEPLOYMENT_ID;
+  const scope =
+    environment === "production"
+      ? table(table(upstream.env, "env").production, "env.production")
+      : upstream;
   const config: Table = {
     name: web.projectName,
     pages_build_output_dir: rebase(
@@ -470,7 +499,9 @@ function renderWeb(options: CheckoutRenderOptions): RenderedConfig {
     compatibility_flags: upstream.compatibility_flags,
     vars: {
       CLOUD_DEPLOYMENT_ID: deployment.id,
-      API_UPSTREAM: env.origins.api,
+      API_UPSTREAM: firstParty
+        ? table(scope.vars, "vars").API_UPSTREAM
+        : env.origins.api,
       VITE_ELIZA_CLOUD_BASE: env.origins.app,
       VITE_STEWARD_TENANT_ID: env.tenantId,
       NEXT_PUBLIC_STEWARD_TENANT_ID: env.tenantId,
@@ -479,7 +510,14 @@ function renderWeb(options: CheckoutRenderOptions): RenderedConfig {
     },
     // Pages reaches the API through this binding only; it is always this
     // deployment's API Worker.
-    services: [{ binding, service: env.workerName }],
+    services: [
+      {
+        binding,
+        service: firstParty
+          ? single(scope.services, "services").service
+          : env.workerName,
+      },
+    ],
   };
   return finishRender({
     component: "web",
