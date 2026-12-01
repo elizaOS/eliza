@@ -28,18 +28,27 @@ module node {
     readonly observations: readonly Observation[]
   }
 
+  export interface CacheRetentionTrace {
+    readonly schema: string
+    readonly passed: readonly string[]
+    readonly failures: readonly string[]
+  }
+
   const SOURCES = [
     "test/fixtures/system-updater/android/os/Build.java",
     "test/fixtures/system-updater/android/os/SystemClock.java",
+    "aosp/system-updater/src/ai/eliza/systemupdater/UpdateJournal.java",
+    "aosp/system-updater/src/ai/eliza/systemupdater/UpdateCache.java",
     "aosp/system-updater/src/ai/eliza/systemupdater/UpdateChannel.java",
     "test/fixtures/system-updater/ai/eliza/systemupdater/DownloadReplay.java",
+    "test/fixtures/system-updater/ai/eliza/systemupdater/CacheRetentionReplay.java",
   ]
   const tool = (name: string) => process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, "bin", name) : name
 
-  export async function replayDownloads(testDirectory: string): Promise<DownloadTrace> {
+  async function runReplay<A>(testDirectory: string, mainClass: string, prefix: string, dataDir: string): Promise<A> {
     const packageDirectory = path.resolve(testDirectory, "..")
     const jar = await jsonJavaArtifact()
-    const work = mkdtempSync(path.join(realpathSync(tmpdir()), "system-update-download-"))
+    const work = mkdtempSync(path.join(realpathSync(tmpdir()), prefix))
     try {
       const classes = path.join(work, "classes")
       execFileSync(tool("javac"), ["--release", "21", "-encoding", "UTF-8", "-nowarn", "-d", classes, "-classpath", jar,
@@ -49,15 +58,23 @@ module node {
         "-storepass", "fixture-pass", "-keypass", "fixture-pass", "-dname", "CN=localhost", "-ext", "SAN=dns:localhost,ip:127.0.0.1",
         "-validity", "2", "-noprompt"], { stdio: ["ignore", "ignore", "pipe"] })
       const trace = path.join(work, "trace.json")
-      execFileSync(tool("java"), ["-cp", [classes, jar].join(path.delimiter), "ai.eliza.systemupdater.DownloadReplay",
-        path.join(work, "downloads"), keyStore, trace], { stdio: ["ignore", "ignore", "pipe"], timeout: 120_000 })
-      return JSON.parse(readFileSync(trace, "utf8")) as DownloadTrace
+      execFileSync(tool("java"), ["-cp", [classes, jar].join(path.delimiter), mainClass,
+        path.join(work, dataDir), keyStore, trace], { stdio: ["ignore", "ignore", "pipe"], timeout: 120_000 })
+      return JSON.parse(readFileSync(trace, "utf8")) as A
     } finally {
       rmSync(work, { recursive: true, force: true })
     }
   }
+
+  export function replayDownloads(testDirectory: string): Promise<DownloadTrace> {
+    return runReplay<DownloadTrace>(testDirectory, "ai.eliza.systemupdater.DownloadReplay", "system-update-download-", "downloads")
+  }
+
+  export function replayCacheRetention(testDirectory: string): Promise<CacheRetentionTrace> {
+    return runReplay<CacheRetentionTrace>(testDirectory, "ai.eliza.systemupdater.CacheRetentionReplay", "system-update-cache-", "cache")
+  }
 }
-import { replayDownloads, type DownloadTrace, type Observation } from node
+import { replayCacheRetention, replayDownloads, type DownloadTrace, type Observation } from node
 
 function partialFile(trace: DownloadTrace, row: Observation): PartialFile {
   if (row.partialBytes === 0) return "NoBytes"
@@ -84,4 +101,19 @@ it.effect('The production downloader resets a wrong or oversized file, resumes a
     { cases: [...new Set(attempts.map(({ attempt }) => attempt.split(" ")[0]))], attempts: attempts.map(({ attempt, observed }) => ({ attempt, ...observed })) },
     { cases: ["corrupt-full", "oversized", "bad-prefix", "valid-prefix", "verified-full"], attempts: attempts.map(({ attempt, spec }) => ({ attempt, ...spec })) },
   ))
+}, 180_000)
+
+it.effect('Owner-scoped cache collection reclaims settled and withdrawn files while preserving applied, uncertain, locked and unknown entries (spec/os/update/updater.md, "Story: Install a verified update once")', effect () => {
+  const trace = try tryPromise(() => replayCacheRetention(import.meta.dirname))
+  try Effect.try(() => assert.deepStrictEqual(trace, {
+    schema: "eliza-system-update-cache-retention/v1",
+    passed: [
+      "settled-post-boot",
+      "protected-states",
+      "pre-apply-states",
+      "adversarial-guards",
+      "offer-churn-download",
+    ],
+    failures: [],
+  }))
 }, 180_000)

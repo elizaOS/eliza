@@ -1,0 +1,169 @@
+// spec/slack/activity.md, "A new message raises a notice for a direct message, a mention or a reply in the owner's thread"; spec/slack/activity.md, "A message is unread when it is newer than the owner's last read, and not the owner's own"
+import type { NotificationInput } from "@elizaos/core"
+import type { SlackActivityPage, SlackActivityView } from "@elizaos/plugin-slack-client"
+import { slackNoticeOf, type SlackNoticeKind } from "../../gen/slack__activity.effect.vibe"
+import { decodeSlackText } from "../text.vibe"
+import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts.vibe"
+import { slackJson, slackTsMicros, slackTsOf, type SlackFailure, type SlackWeb } from "./web.vibe"
+import { slackIsSystem, slackMentions, slackModelKind, type SlackMessageRecord, type SlackWorkspaces } from "./workspace.vibe"
+
+const Mailbox = Schema.Struct({
+  cursor: Schema.Int,
+  events: Schema.Array(Schema.Struct({
+    event: Schema.Struct({
+      channel: Schema.String, ts: Schema.String, user: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String),
+      thread_ts: Schema.optionalKey(Schema.String), subtype: Schema.optionalKey(Schema.String),
+    }),
+  })),
+})
+
+export interface SlackActivityPorts {
+  readonly web: SlackWeb
+  readonly accounts: SlackUserAccounts
+  readonly workspaces: SlackWorkspaces
+  readonly every: Duration.Input
+  notify(input: NotificationInput): void!!
+  publish(event: SlackActivityView): void!!
+}
+
+export interface SlackActivity {
+  start(account: SlackAccount): void!!
+  stop(accountId: string): void!!
+  tick(accountId: string): void!(SlackFailure | SlackNoAccount)
+  front(accountId: string | undefined, channel: string | undefined): void!!
+  record(event: Omit<SlackActivityView, "sequence">): void!!
+  page(after: number): SlackActivityPage!!
+}
+
+const remembered = 200
+const polledRecent = 4
+const polledInTurn = 4
+const frontLease = 120_000
+const countedPerTick = 5
+const drainedPerTick = 20
+const noticeName: Readonly<Record<Exclude<SlackNoticeKind, "SlackNoNotice">, "direct" | "mention" | "thread">> = { SlackDirectNotice: "direct", SlackMentionNotice: "mention", SlackThreadNotice: "thread" }
+
+export function slackActivity(ports: SlackActivityPorts): SlackActivity {
+  const loops = new Map<string, Fiber.Fiber<void, never>>()
+  const seen = new Map<string, number>()
+  const cursors = new Map<string, number>()
+  const since = new Map<string, number>()
+  const turns = new Map<string, number>()
+  const events: SlackActivityView[] = []
+  let sequence = 0
+  let shown: { readonly accountId: string; readonly channel: string; readonly until: number } | undefined
+
+  effect function record(event: Omit<SlackActivityView, "sequence">) {
+    sequence = Math.max(sequence + 1, try Clock.currentTimeMillis)
+    const numbered = { ...event, sequence }
+    events.push(numbered)
+    if (events.length > remembered) events.splice(0, events.length - remembered)
+    try ports.publish(numbered)
+  }
+
+  effect function arrived(accountId: string, owner: string, message: SlackMessageRecord & { readonly channel: string }) {
+    const conversation = ports.workspaces.conversation(accountId, message.channel) catch () => undefined
+    if (conversation === undefined) return
+    const key = `${accountId}:${message.channel}`
+    const at = slackTsMicros(message.ts)
+    const seenThrough = seen.get(key) ?? since.get(accountId) ?? 0
+    const threadReply = message.thread_ts !== undefined && message.thread_ts !== message.ts
+    const fromOwner = message.user === owner
+    const ownerInThread = threadReply && !fromOwner && message.thread_ts !== undefined
+      ? ports.workspaces.ownerInThread(accountId, message.channel, message.thread_ts) catch () => false
+      : false
+    const now = try Clock.currentTimeMillis
+    const notice = slackNoticeOf({
+      kind: slackModelKind(conversation.kind), ts: at, seenThrough, fromOwner, mentionsOwner: slackMentions(message.text ?? "", owner), ownerInThread,
+      system: slackIsSystem(message.subtype), muted: try ports.accounts.muted(accountId, message.channel),
+      onScreen: shown !== undefined && shown.until > now && shown.accountId === accountId && shown.channel === message.channel,
+    })
+    seen.set(key, Math.max(seenThrough, at))
+    try ports.workspaces.noteActivity(accountId, message.channel, message.ts, ownerInThread)
+    if (notice !== "SlackNoNotice") {
+      const sender = try ports.workspaces.userName(accountId, message.user ?? "")
+      const where = conversation.kind === "direct" ? "" : ` in ${conversation.kind === "group" ? conversation.name : `#${conversation.name}`}`
+      const title = notice === "SlackThreadNotice" ? `${sender} replied in a thread${where}` : `${sender}${where}`
+      try ports.notify({
+        title, body: decodeSlackText(message.text ?? ""), category: "message", priority: notice === "SlackDirectNotice" ? "high" : "normal", source: "slack",
+        groupKey: `slack:${accountId}:${message.channel}`, deepLink: `/slack/${accountId}/${message.channel}${threadReply ? `/${message.thread_ts}` : ""}`,
+        data: { accountId, channel: message.channel, ts: message.ts, ...(message.thread_ts === undefined ? {} : { threadTs: message.thread_ts }) },
+      })
+    }
+    try record({ kind: "message", accountId, channel: message.channel, ts: message.ts, ...(notice === "SlackNoNotice" ? {} : { notice: noticeName[notice] }) })
+  }
+
+  effect function drain(accountId: string, url: string) {
+    for (let read = 0; read < drainedPerTick; read++) {
+      const cursor = cursors.get(accountId)
+      const answer = try ports.accounts.withToken(accountId, (account) => Effect.map(slackJson(ports.web, url, cursor === undefined ? {} : { cursor }, account.token), (body) => ({ body, owner: account.userId })))
+      const mailbox = Schema.decodeUnknownOption(Mailbox)(answer.body)
+      if (mailbox._tag === "None") return
+      cursors.set(accountId, mailbox.value.cursor)
+      if (mailbox.value.events.length === 0) return
+      for (const item of mailbox.value.events) try arrived(accountId, answer.owner, item.event)
+    }
+  }
+
+  effect function polled(accountId: string) {
+    const all = try ports.workspaces.recent(accountId, Number.MAX_SAFE_INTEGER)
+    const rest = all.slice(polledRecent)
+    const turn = (turns.get(accountId) ?? 0) % Math.max(rest.length, 1)
+    turns.set(accountId, rest.length === 0 ? 0 : (turn + polledInTurn) % rest.length)
+    return [...all.slice(0, polledRecent), ...[...rest, ...rest].slice(turn, turn + Math.min(polledInTurn, rest.length))]
+  }
+
+  effect function poll(accountId: string) {
+    const owner = (try ports.accounts.get(accountId)).userId
+    for (const conversation of try polled(accountId)) {
+      const key = `${accountId}:${conversation.id}`
+      const from = seen.get(key) ?? since.get(accountId) ?? 0
+      const messages = try ports.workspaces.rawSince(accountId, conversation.id, slackTsOf(from), 20)
+      for (const message of [...messages].reverse()) try arrived(accountId, owner, { ...message, channel: conversation.id })
+    }
+  }
+
+  effect function tick(accountId: string): void!(SlackFailure | SlackNoAccount) {
+    const url = try ports.accounts.eventsUrl()
+    if (url === undefined) try poll(accountId)
+    else drain(accountId, url) catch effect (failure) => {
+      if (failure._tag !== "SlackLost") throw failure
+      try logWarning("Slack events mailbox unavailable, reading Slack instead", failure.stage)
+      try poll(accountId)
+    }
+    if ((try ports.workspaces.countSome(accountId, countedPerTick)) > 0) try record({ kind: "counts", accountId })
+  }
+
+  return {
+    start: effect (account) => {
+      if (loops.has(account.accountId)) return
+      if (!since.has(account.accountId)) since.set(account.accountId, (try Clock.currentTimeMillis) * 1000)
+      const loop = effect {
+        while (true) {
+          tick(account.accountId) catch effect (failure) => { try logWarning("Slack activity read failed", failure._tag, "stage" in failure ? failure.stage : "code" in failure ? failure.code : failure.accountId) }
+          try sleep(ports.every)
+        }
+      }
+      loops.set(account.accountId, fork.detached loop)
+    },
+    stop: effect (accountId) => {
+      const loop = loops.get(accountId)
+      loops.delete(accountId)
+      if (loop !== undefined) fork.detached Fiber.interrupt(loop)
+      since.delete(accountId)
+      cursors.delete(accountId)
+      turns.delete(accountId)
+      for (const key of [...seen.keys()]) if (key.startsWith(`${accountId}:`)) seen.delete(key)
+      try ports.workspaces.forget(accountId)
+    },
+    tick,
+    front: effect (accountId, channel) => {
+      shown = accountId === undefined || channel === undefined ? undefined : { accountId, channel, until: (try Clock.currentTimeMillis) + frontLease }
+    },
+    record,
+    page: effect (after) => {
+      const from = after > sequence ? 0 : after
+      return { events: events.filter((event) => event.sequence > from), sequence }
+    },
+  }
+}

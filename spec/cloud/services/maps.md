@@ -12,6 +12,12 @@ develop `packages/cloud/api/src/lib/{maps-route,maps-request-admission}.ts`,
 and the Quint models `maps_credit_funding`, `MapsPlaceLookup` and
 `MapsTileCache`.
 
+The `google` profile's `baseUrl` is a template with exactly one `{host}`, such
+as `https://{host}.googleapis.com`; for each call the shell puts in its place
+`places`, `maps`, `routes` or `tile`, the Google service that answers it. A
+legacy profile with exactly `https://maps.googleapis.com` is read as the
+public Google template above.
+
 The shell handles a request in this order: `requestAuth`, the deployment's
 capability gate, `entryOf`, the plan's standard request limit (for every
 operation but tiles) with `limitOf` in one store transaction, the body,
@@ -189,10 +195,10 @@ provider_invalid_response`. A refusal decided before dispatch releases the hold.
 observed price above the quote is an adapter fault: it is charged at the
 quote and logged as an error.
 
-A geocoding call is billed by the status its reply names; its replies with
-status 200, 400 and 404 are all read. A reply naming a quota, a denial or a
-provider error (`OVER_QUERY_LIMIT`, `OVER_DAILY_LIMIT`, `REQUEST_DENIED`,
-`UNKNOWN_ERROR`) is rejected and not billed, whatever its status. Only `OK`
+A geocoding call is billed by the status its reply names. The shell reads
+reply bodies for HTTP 200, 400 and 404. In any of those bodies, a quota,
+denial or provider error (`OVER_QUERY_LIMIT`, `OVER_DAILY_LIMIT`,
+`REQUEST_DENIED`, `UNKNOWN_ERROR`) makes the call rejected and unbilled. Only `OK`
 with status 200 and `ZERO_RESULTS` with status 200 or 404 are billed, and
 `ZERO_RESULTS` answers no places. Any other reply, `INVALID_REQUEST` or an
 `OK` with status 400 or 404 included, and a reply that cannot be read, is
@@ -311,8 +317,14 @@ pure def courseOf(replayed: bool, sameRequest: bool, kept: bool): MapsCourse =
 
 ### Every maps refusal is well formed, and only a provider outage is retryable
 
-The refusals of `requestAuth` (`401`), the rate limiter (`429`) and metering
-(`402`, `503`) pass through unchanged.
+Maps' own refusals are the provider's (`422 no_route`, `422 unsupported_mode`,
+`422 unsupported_region`, `502 provider_invalid_response`,
+`503 provider_unavailable`), `404 capability_unavailable`,
+`400 invalid_request`, `409 idempotency_conflict` and
+`409 billing_state_conflict`. Each is well formed, and only
+`503 provider_unavailable` is retryable. The refusals of `requestAuth`
+(`401`), the rate limiter (`429`) and metering (`402`, `503`) pass through
+unchanged.
 
 ```quint
 pure def isMapsRefusal(code: RefusalCode): bool =

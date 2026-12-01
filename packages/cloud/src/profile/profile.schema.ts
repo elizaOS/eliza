@@ -1,5 +1,6 @@
 // spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
 import { Schema, SchemaGetter } from "effect";
+import { audioTypes } from "../../gen/cloud__services__speech.ts";
 import { maxTokensPerSide } from "../../gen/cloud__services__models.ts";
 
 const pattern = (regex: RegExp) => Schema.String.check(Schema.isPattern(regex));
@@ -25,6 +26,8 @@ export const Digest = pattern(/^[0-9a-f]{64}$/);
 export const MailAddress = pattern(/^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/);
 export const Audience = pattern(/^[A-Za-z0-9._-]{1,128}$/);
 export const Identifier = pattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
+const CatalogModel = Schema.String.check(Schema.isMaxLength(128), Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]*(?:\/[A-Za-z0-9][A-Za-z0-9._:-]*)*$/));
+export const UpstreamModel = pattern(/^[A-Za-z0-9@][A-Za-z0-9._:@/-]{0,255}$/);
 export const CountryCallingCode = pattern(/^\+[1-9]\d{0,2}$/);
 
 export const Capability = Schema.Literals(["inference", "speech", "maps", "managedGoogle", "billing"]);
@@ -39,6 +42,7 @@ export type LegalDocument = typeof LegalDocument.Type;
 
 export const MailDelivery = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("https"), url: ProviderUrl, apiKeyEnv: SecretName }),
+  Schema.Struct({ kind: Schema.Literal("binding"), binding: SecretName }),
   Schema.Struct({ kind: Schema.Literal("loopback") }),
 ]);
 
@@ -68,18 +72,28 @@ export const BillingSettings = Schema.Struct({
   secretKeyEnv: SecretName,
   webhookSecretEnv: SecretName,
   publishableKey: pattern(/^pk_(?:live|test)_[A-Za-z0-9]{1,250}$/),
-  plans: Schema.Struct({ plus_monthly: PlanBinding, pro_monthly: PlanBinding }),
+  plans: Schema.Struct({ plus_monthly: PlanBinding, pro_monthly: Schema.optionalKey(PlanBinding) }),
 });
 
 export const InferenceSettings = Schema.Struct({
-  providers: Schema.NonEmptyArray(Schema.Struct({ id: Identifier, baseUrl: ProviderUrl, apiKeyEnv: SecretName })),
+  providers: Schema.NonEmptyArray(Schema.Union([
+    Schema.Struct({ id: Identifier, kind: Schema.optionalKey(Schema.Literal("http")), baseUrl: ProviderUrl, apiKeyEnv: SecretName }),
+    Schema.Struct({ id: Identifier, kind: Schema.Literal("workers-ai"), binding: SecretName }),
+  ])),
   models: Schema.NonEmptyArray(Schema.Struct({
-    id: Identifier, provider: Identifier, upstreamModel: Identifier, vision: Schema.Boolean,
+    id: CatalogModel, provider: Identifier, upstreamModel: UpstreamModel, vision: Schema.Boolean,
     defaultMaxTokens: Schema.optionalKey(bounded(1, maxTokensPerSide)),
   })),
 });
 
+const SpeechOperations = Schema.Struct({
+  synthesis: Schema.Boolean,
+  realtime: Schema.Boolean,
+  transcription: Schema.Array(Schema.Literals(["pcm", "opus", ...audioTypes])).check(Schema.isUnique()),
+}).check(Schema.makeFilter((operations) => operations.synthesis || operations.realtime || operations.transcription.length > 0));
+
 export const SpeechSettings = Schema.Struct({
+  operations: Schema.optionalKey(SpeechOperations),
   provider: Identifier,
   baseUrl: ProviderUrl,
   realtimeUrl: pattern(/^wss?:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/),
@@ -94,8 +108,19 @@ export const SpeechSettings = Schema.Struct({
   stt: Schema.Struct({ languageCodes: Schema.Array(pattern(/^[a-z]{2,3}(?:-[A-Z]{2})?$/)), microsPerSecond: bounded(0, 1_000_000) }),
 });
 
+const legacyGoogleMapsOrigin = "https://maps.googleapis.com";
+const publicGoogleMapsTemplate = "https://{host}.googleapis.com";
+const GoogleMapsTemplate = pattern(/^https?:\/\/(?:[^\s/?#{}]*\{host\}[^\s/?#{}]*(?:\/[^\s?#{}]*)?|[^\s/?#{}]+\/[^\s?#{}]*\{host\}[^\s?#{}]*)$/);
+const GoogleMapsWireUrl = Schema.Union([GoogleMapsTemplate, Schema.Literal(legacyGoogleMapsOrigin)]);
+const GoogleMapsBaseUrl = GoogleMapsWireUrl.pipe(
+  Schema.decodeTo<typeof GoogleMapsTemplate, typeof GoogleMapsWireUrl>(GoogleMapsTemplate, {
+    decode: SchemaGetter.transform((baseUrl) => baseUrl === legacyGoogleMapsOrigin ? publicGoogleMapsTemplate : baseUrl),
+    encode: SchemaGetter.transform((baseUrl) => baseUrl),
+  }),
+);
+
 export const MapsSettings = Schema.Union([
-  Schema.Struct({ provider: Schema.Literal("google"), baseUrl: ProviderUrl, apiKeyEnv: SecretName, coverage: text(64), datasetRevision: text(64) }),
+  Schema.Struct({ provider: Schema.Literal("google"), baseUrl: GoogleMapsBaseUrl, apiKeyEnv: SecretName, coverage: text(64), datasetRevision: text(64) }),
   Schema.Struct({ provider: Schema.Literal("osm"), baseUrl: ProviderUrl, coverage: text(64), datasetRevision: text(64) }),
   Schema.Struct({ provider: Schema.Literal("none") }),
 ]);

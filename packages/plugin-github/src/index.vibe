@@ -18,7 +18,16 @@ const SearchPullRequests = Schema.Struct({ items: Schema.Array(Schema.Struct({ n
 const Notification = Schema.Struct({ id: Schema.String, reason: Schema.String, subject: Schema.Struct({ title: Schema.String, type: Schema.String }), repository: Schema.Struct({ full_name: Schema.String }), updated_at: Schema.String })
 const MutationReceipt = Schema.Struct({ id: Schema.Int, number: Schema.optionalKey(Schema.Int), html_url: Schema.optionalKey(Schema.String), assignees: Schema.optionalKey(Schema.Array(User)), labels: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String }))) })
 
-function readParameters(options: unknown): unknown { return typeof options === "object" && options !== null && "parameters" in options ? options.parameters : options }
+function readParameters(options: unknown): unknown {
+  const raw = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : options
+  if (typeof raw !== "object" || raw === null) return raw
+  const named: Record<string, unknown> = { ...raw }
+  for (const key of ["action", "state", "review_action"]) {
+    const value = named[key]
+    if (typeof value === "string") named[key] = key === "review_action" ? value.trim().toLowerCase().replaceAll("_", "-") : value.trim().toLowerCase()
+  }
+  return named
+}
 
 function repoOf(raw: string | undefined): { owner: string; name: string } | undefined {
   if (raw === undefined || [...raw].some((ch) => ch.charCodeAt(0) <= 0x1f || ch === "\\")) return undefined
@@ -65,6 +74,11 @@ function requestFor(proposal: GitHubRequest): { path: string; method: "POST" | "
 }
 
 const failed = (text: string): ActionResult => ({ success: false, text })
+
+function missingCaseInsensitive(requested: readonly string[], observed: readonly string[]): string[] {
+  const missingLower = new Set(githubMissingNames(requested.map(name => name.toLowerCase()), observed.map(name => name.toLowerCase())))
+  return requested.filter(name => missingLower.has(name.toLowerCase()))
+}
 
 export effect function githubActionRun(runtime: IAgentRuntime, message: Memory, raw: unknown, callback: HandlerCallback | undefined) {
   const options = Schema.decodeUnknownEffect(Parameters)(readParameters(raw)) catch () => undefined
@@ -125,13 +139,30 @@ export effect function githubActionRun(runtime: IAgentRuntime, message: Memory, 
     const first = labels[0]
     if (first === undefined) return failed("GitHub returned no expected label receipt.")
     try journal.send({ type: "observeGitHub", proposal, observation: { tag: "GitHubSuccess", providerReceipt: String(first.id) } }, "GitHubAdapter")
-    return { success: true, text: `Updated labels on #${op.issue}.`, data: { labels: labels.map(label => label.name) } } satisfies ActionResult
+    const appliedLabels = labels.map(label => label.name)
+    const omittedLabels = missingCaseInsensitive(op.labels, appliedLabels)
+    if (omittedLabels.length > 0) return {
+      success: false,
+      text: `GitHub did not apply ${omittedLabels.join(", ")} to #${op.issue}.`,
+      data: { receiptId: first.id, labels: appliedLabels, notApplied: { labels: omittedLabels } },
+    } satisfies ActionResult
+    return { success: true, text: `Updated labels on #${op.issue}.`, data: { labels: appliedLabels } } satisfies ActionResult
   }
   const receipt = try Schema.decodeUnknownEffect(MutationReceipt)(observed)
   if (receipt.id <= 0) return failed("GitHub did not return a mutation receipt.")
   try journal.send({ type: "observeGitHub", proposal, observation: { tag: "GitHubSuccess", providerReceipt: String(receipt.id) } }, "GitHubAdapter")
-  const missing = op.tag === "CreateIssue" ? { labels: githubMissingNames(op.labels, receipt.labels?.map(label => label.name) ?? []), assignees: githubMissingNames(op.assignees, receipt.assignees?.map(user => user.login) ?? []) } : undefined
-  return { success: true, text: `GitHub confirmed the operation${receipt.number === undefined ? "" : ` for #${receipt.number}`}.${receipt.html_url === undefined ? "" : ` ${receipt.html_url}`}`, data: { receiptId: receipt.id, ...(missing === undefined ? {} : { notApplied: missing }) } } satisfies ActionResult
+  const assigned = receipt.assignees?.map(user => user.login) ?? []
+  const link = receipt.html_url === undefined ? "" : ` ${receipt.html_url}`
+  if (op.tag === "AssignIssue") {
+    const assignees = missingCaseInsensitive(op.assignees, assigned)
+    if (assignees.length > 0) return {
+      success: false,
+      text: `GitHub did not assign ${assignees.join(", ")} to #${op.issue}.${link}`,
+      data: { receiptId: receipt.id, notApplied: { assignees } },
+    } satisfies ActionResult
+  }
+  const missing = op.tag === "CreateIssue" ? { labels: missingCaseInsensitive(op.labels, receipt.labels?.map(label => label.name) ?? []), assignees: missingCaseInsensitive(op.assignees, assigned) } : undefined
+  return { success: true, text: `GitHub confirmed the operation${receipt.number === undefined ? "" : ` for #${receipt.number}`}.${link}`, data: { receiptId: receipt.id, ...(missing === undefined ? {} : { notApplied: missing }) } } satisfies ActionResult
 }
 
 export const githubAction: Action = {

@@ -199,7 +199,8 @@ pure def sometimesHungUpMidRequest(s: Transport): bool = s.exchanges.some(e => e
 
 ### A dispatched request settles at the latest at its deadline
 
-A subscription is not a request: it stays open until a hang-up or a stop.
+A subscription is not a request: it has no request deadline and stays open
+until a hang-up, a stop, or event-stream closure ([events](../conversation/events.md)).
 
 ```quint
 pure val fair_expire = "weak"
@@ -249,8 +250,10 @@ pure def sometimesStreaming(s: Transport): bool = s.exchanges.some(e => e.stage 
 
 ### A subscription is confirmed once, carries events in order, and at most two are open
 
-A subscription beyond the second open one is refused as busy. It ends
-only when the peer hangs up or the agent stops; it is never replayed.
+A subscription beyond the second open one is refused as busy. In this
+transport layer it ends when the peer hangs up or the agent stops (event
+overflow or oversize closure is in [events](../conversation/events.md)); it is never
+replayed.
 
 ```quint
 pure def canPublish(s: Transport, conn: int): bool = inStage(s, conn, Feeding)

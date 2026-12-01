@@ -1,0 +1,54 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"
+import { HttpClient, type HttpClientRequest } from "effect/http"
+import { decodeReminderItemAnswer, decodeReminderListAnswer, decodeRemindersRefusal, decodeRemindersSnapshot, readRemindersRequest, reminderWriteRequest, type ReminderWrite } from "./requests.vibe"
+import type { ReminderItem, ReminderList, RemindersSnapshot } from "./wire.schema.vibe"
+
+export error RemindersUnanswered { cause: unknown }
+
+export type ReminderRefusalReason = "stale" | "taskKept" | "taskNotMade" | "exists" | "invalid" | "missing" | "unavailable" | "refused"
+
+const conflicts: Readonly<Record<string, ReminderRefusalReason>> = {
+  scheduled_task_kept: "taskKept", scheduled_task_not_made: "taskNotMade", reminder_id_exists: "exists", reminder_list_id_exists: "exists",
+}
+
+export type ReminderWriteOutcome =
+  | { readonly kind: "item"; readonly item: ReminderItem; readonly nextItem: ReminderItem | null; readonly snapshot: RemindersSnapshot }
+  | { readonly kind: "list"; readonly list: ReminderList; readonly snapshot: RemindersSnapshot }
+  | { readonly kind: "refused"; readonly reason: ReminderRefusalReason; readonly status: number; readonly error: string }
+
+export function refusalReason(status: number, error: string): ReminderRefusalReason {
+  if (status === 409) return conflicts[error] ?? "stale"
+  if (status === 404) return "missing"
+  if (status === 400) return "invalid"
+  return status === 503 ? "unavailable" : "refused"
+}
+
+const unanswered = (cause: unknown) => new RemindersUnanswered({ cause })
+
+effect function sent(request: HttpClientRequest.HttpClientRequest): { readonly status: number; readonly body: unknown }!RemindersUnanswered!HttpClient.HttpClient {
+  const client = try HttpClient.HttpClient
+  const response = try Effect.mapError(client.execute(request), unanswered)
+  const body = response.json catch () => undefined
+  return { status: response.status, body }
+}
+
+export effect function readReminders(): RemindersSnapshot!RemindersUnanswered!HttpClient.HttpClient {
+  const answer = try sent(readRemindersRequest())
+  if (answer.status !== 200) throw unanswered(answer)
+  return try Effect.mapError(decodeRemindersSnapshot(answer.body), unanswered)
+}
+
+export effect function writeReminder(write: ReminderWrite, key: string): ReminderWriteOutcome!RemindersUnanswered!HttpClient.HttpClient {
+  const answer = try sent(reminderWriteRequest(write, key))
+  if (answer.status < 200 || answer.status >= 300) {
+    const refusal = decodeRemindersRefusal(answer.body)
+    const error = Option.isSome(refusal) ? refusal.value.error : "unknown"
+    return { kind: "refused", reason: refusalReason(answer.status, error), status: answer.status, error }
+  }
+  if (write.kind === "createList" || write.kind === "updateList" || write.kind === "deleteList") {
+    const listed = try Effect.mapError(decodeReminderListAnswer(answer.body), unanswered)
+    return { kind: "list", list: listed.list, snapshot: listed.snapshot }
+  }
+  const changed = try Effect.mapError(decodeReminderItemAnswer(answer.body), unanswered)
+  return { kind: "item", item: changed.item, nextItem: changed.nextItem ?? null, snapshot: changed.snapshot }
+}

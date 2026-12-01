@@ -1,8 +1,9 @@
 // spec/network/index.md, "Only the authenticated turn may request a state write or relay"; spec/network/index.md, "A successful Network action requires its own matching receipt"
 import { assert, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid } from "@elizaos/core"
 import { FetchHttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
-import { postNetwork } from "../src/index.vibe"
+import { createNetworkEdgePlugin, postNetwork } from "../src/index.vibe"
 
 module node {
   import { spawn } from "node:child_process"
@@ -49,4 +50,34 @@ it.effect("A valid Network relay receives a receipt and an altered retry is refu
     const retry = try postNetwork(transport, "/internal/relay", payload.messageId, payload)
     try Effect.try(() => assert.deepStrictEqual({ first, changed, retry }, { first: { decision: "pass", senderNotice: "Passed on.", delivered: true, replayed: false }, changed: 401, retry: first }))
   }
+}), 20_000)
+
+it.live(`Set my availability using the dates in my own message (spec/network/index.md, "Story: Set my availability using the dates in my own message"; spec/network/index.md, "Availability uses the member's own evidence and calendar window")`, () => scoped(effect {
+  const fixture = try acquireRelease(tryPromise(signal => startMockoon(import.meta.dirname, signal)), fixture => promise(() => fixture.stop()))
+  const service = { baseUrl: fixture.baseUrl, secret: Redacted.make("network-local-fixture-secret-32-bytes") }
+  const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
+  const entityId = try Effect.try(() => stringToUuid("test-network-member"))
+  const roomId = try Effect.try(() => stringToUuid("test-network-room"))
+  const now = try Clock.currentTimeMillis
+  const year = new Date(now).getUTCFullYear() + 1
+  const apply = (messageId: string, text: string, until: string) => effect {
+    const plugin = createNetworkEdgePlugin({ service, authority: {
+      turn: { memberId: "local-member", app: "NtwrkApp", routeGeneration: 1, messageId, activeItemIds: [], messageUnits: [] },
+      channel: "blooio", text, timeZone: "UTC", singlePlayer: false,
+    } })
+    const action = plugin.actions?.find(({ name }) => name === "SET_STATE")
+    if (action === undefined) return try Effect.die("The Network availability action is missing")
+    return try promise(() => action.handler(runtime, { entityId, roomId, content: { text } }, undefined, { state: "traveling", until }))
+  }
+  const real = `${year}-02-28`
+  const impossible = `${year}-02-30`
+  const written = try apply("state-1", `I'm traveling until ${impossible}`, real)
+  const proposed = try apply("state-2", "I'm traveling for work", `${impossible}T12:00:00Z`)
+  const accepted = try apply("state-3", `I'm traveling until ${real}`, `${year}-03-10`)
+  const shifted = try apply("state-4", "I'm traveling for work", `${real}T23:30:00-03:00`)
+  const shiftedDay = new Date(`${real}T23:30:00-03:00`).toISOString().slice(0, 10)
+  try Effect.try(() => assert.deepStrictEqual([written, proposed, accepted, shifted], [
+    ...Array.from({ length: 2 }, () => ({ success: false, text: "Those dates or that availability do not match the member's request.", continueChain: false })),
+    ...[real, shiftedDay].map((day) => ({ success: true, text: "Your availability is now traveling.", data: { eventId: `state-${day}T00:00:00.000Z`, replayed: false } })),
+  ]))
 }), 20_000)

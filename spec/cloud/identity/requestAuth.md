@@ -7,11 +7,16 @@ the class says what credential it needs:
 |---|---|---|
 | Public | anyone; no credential is read | health, public service document, plans, entitlement keys, sign-in starts, return pages |
 | Signature | anyone; the route verifies the provider's signature | the payment provider's webhook |
-| Key or Session | a live device key or session | inference (with `/models`), speech, maps, Google, billing reads (invoices too), checkout start and confirm, redeem, account read, referrals, self-revoke |
-| Session | a live session | sign-in methods, factors, step-up send, connect |
+| Key or Session | a live device key or session | inference (with `/models`), speech, maps, Google native connect, billing reads (invoices too), checkout start and confirm, redeem, account read, referrals, self-revoke |
+| Mail | a live session or device lease, never a device key | Google status, accounts, Gmail reads, calendar reads |
+| Session | a live session | sign-in methods, factors, step-up send, app-auth connect, Google connect/disconnect, Gmail operations, calendar writes |
 | Fresh | a live session signed in or stepped up within 60 minutes | cancel, undo, upgrade, downgrade, payment continuation, portal |
 | Step-up | a live session with a second factor within 5 minutes | unlink a method, change factors |
 | Session family | an issued token for the same family | sign out here |
+
+The Grace Google mount (`deployment`) answers its own paths before this
+table. There a recorded device key may also connect natively and disconnect
+its own owner's Google connection, and never another account's.
 
 The session-family route checks an issued access or refresh token in its
 header or body through the [session logout rules](./sessions.md). Its
@@ -20,9 +25,10 @@ the other route classes and supplies a caller for their protected work.
 
 These admission classes read their credential from
 `Authorization: Bearer <token>`. The shell sorts the token by its shape: a
-session token (`eliza_session_` + 43 base64url, `identity/sessions`) or a
-device key (`eliza_mobile_` + 64 hex, `nativeClients/deviceKeys`); anything
-else, or no header, presents nothing. It matches the token's digest in the
+session token (`eliza_session_` + 43 base64url, `identity/sessions`), a
+device lease's access token (`eliza_lease_` + 43 base64url, the same
+`identity/sessions`) or a device key (`eliza_mobile_` + 64 hex,
+`nativeClients/deviceKeys`); anything else, or no header, presents nothing. During an authoritative check it matches the token's digest in the
 store and reads the account's status and both revocation epochs in the same
 store operation, and passes them here as the `Standing`. The token itself
 never enters the model. The device half, which decides what a refusal means
@@ -34,7 +40,8 @@ on the device, is os `signIn/credential.md`. The source is develop
 > As an account owner, I want the cloud to serve a request only for a
 > credential of mine that is still live, and a billing or sign-in change
 > only after I recently confirmed it is me, so that a lost device, a stolen
-> token or a closed account stops working at once.
+> token or a closed account stops working. For inference and speech an already
+> checked credential may make calls while the cloud refreshes its cached decision.
 
 ### Public and signed routes authenticate no one, and every other route needs a credential
 
@@ -45,10 +52,11 @@ import accounts as A from "./accounts"
 import sessions as S from "./sessions"
 import deviceKeys as Dk from "../nativeClients/deviceKeys"
 import deployment as D from "../deployment"
-type RouteClass = PublicRoute | SignatureRoute | KeyOrSessionRoute | SessionRoute | FreshRoute | StepUpRoute
+type RouteClass = PublicRoute | SignatureRoute | KeyOrSessionRoute | MailRoute | SessionRoute | FreshRoute | StepUpRoute
 type SessionLookup = NoFamily | FamilyRow({ family: S::Family, generation: int })
 type KeyLookup = NoGrant | GrantRow({ grant: Dk::Grant })
 type Presented = NoCredential | SessionBearer({ familyLookup: SessionLookup }) | KeyBearer({ window: R::Window, grantLookup: KeyLookup })
+  | LeaseBearer({ window: R::Window, familyLookup: SessionLookup, grantLookup: KeyLookup })
 type Standing = { status: A::AccountStatus, personEpoch: int, deviceEpoch: int }
 type Admission = Anonymous | Caller({ kind: CredentialKind, expiresAt: Millis }) | Denied({ refusal: Refusal })
 pure def isProtected(route: RouteClass): bool = route != PublicRoute and route != SignatureRoute
@@ -73,6 +81,7 @@ pure def admit(route: RouteClass, presented: Presented, standing: Standing, now:
     | NoCredential => deniedFor(CredentialUnknown)
     | SessionBearer(x) => sessionAdmission(route, x.familyLookup, standing, now)
     | KeyBearer(y) => keyAdmission(route, y.window, y.grantLookup, standing, now)
+    | LeaseBearer(z) => leaseAdmission(route, z.window, z.familyLookup, z.grantLookup, standing, now)
   }
 pure def lawEveryRefusalIsWellFormed(route: RouteClass, presented: Presented, standing: Standing, now: Millis): bool = {
   val a = admit(route, presented, standing, now)
@@ -82,12 +91,14 @@ pure def lawAMissingOrUnknownCredentialIsUnknown(route: RouteClass, window: R::W
   (isProtected(route) and R::admitsAll(keyIngress(window), now)) implies (
     admit(route, NoCredential, standing, now) == deniedFor(CredentialUnknown)
     and admit(route, SessionBearer({ familyLookup: NoFamily }), standing, now) == deniedFor(CredentialUnknown)
-    and admit(route, KeyBearer({ window: window, grantLookup: NoGrant }), standing, now) == deniedFor(CredentialUnknown))
+    and admit(route, KeyBearer({ window: window, grantLookup: NoGrant }), standing, now) == deniedFor(CredentialUnknown)
+    and admit(route, LeaseBearer({ window: window, familyLookup: NoFamily, grantLookup: NoGrant }), standing, now) == deniedFor(CredentialUnknown))
 ```
 
 ### A device key is limited to 120 requests a minute before it is looked up
 
-The subject is a keyed digest of the presented key, never the key. Over the
+The subject is a keyed digest of the presented key, never the key. A device
+lease's access token is limited the same way, before its family is read. Over the
 limit the answer is `429 rate_limited` with its retry time, and `503` when
 the limiter cannot count; either way the key's row is not read.
 
@@ -126,7 +137,8 @@ pure def grantAdmission(route: RouteClass, grant: Dk::Grant, standing: Standing,
   val reason = Dk::keyRefusal(grant, now, standing.deviceEpoch)
   if (reason != NoReason) deniedFor(reason)
   else if (not(isActiveAccount(standing))) deniedFor(CredentialRevoked)
-  else if (needsSession(route)) Denied({ refusal: refuse(AccessDenied) })
+  else if (needsSession(route)) deniedFor(CredentialUnknown)
+  else if (route == MailRoute) Denied({ refusal: refuseFor(AccessDenied, DeviceKeyNotAllowed) })
   else Caller({ kind: DeviceKeyCredential, expiresAt: Dk::ackAnswer(grant).expiresAt })
 }
 pure def liveFamily(family: S::Family, generation: int, standing: Standing, now: Millis): bool =
@@ -134,13 +146,14 @@ pure def liveFamily(family: S::Family, generation: int, standing: Standing, now:
 pure def liveGrant(grant: Dk::Grant, standing: Standing, now: Millis): bool =
   Dk::isLive({ ...grant, now: now }) and not(Dk::revokedSince(grant, standing.deviceEpoch))
 pure def liveLookup(familyLookup: SessionLookup, standing: Standing, now: Millis): bool =
-  match familyLookup { | FamilyRow(x) => liveFamily(x.family, x.generation, standing, now) | NoFamily => false }
+  match familyLookup { | FamilyRow(x) => not(S::isLease(x.family)) and liveFamily(x.family, x.generation, standing, now) | NoFamily => false }
 pure def liveKeyLookup(lookup: KeyLookup, standing: Standing, now: Millis): bool =
   match lookup { | GrantRow(x) => liveGrant(x.grant, standing, now) | NoGrant => false }
 pure def isLiveCredential(presented: Presented, standing: Standing, now: Millis): bool =
   isActiveAccount(standing) and match presented {
     | SessionBearer(x) => liveLookup(x.familyLookup, standing, now)
     | KeyBearer(y) => R::admitsAll(keyIngress(y.window), now) and liveKeyLookup(y.grantLookup, standing, now)
+    | LeaseBearer(z) => R::admitsAll(keyIngress(z.window), now) and liveLeaseLookup(z.familyLookup, z.grantLookup, standing, now)
     | NoCredential => false
   }
 pure def lawARefusedCredentialNeverYieldsACaller(route: RouteClass, presented: Presented, standing: Standing, now: Millis): bool = {
@@ -152,10 +165,39 @@ pure def lawAnInactiveAccountIsRevoked(route: RouteClass, presented: Presented, 
     implies admit(route, presented, standing, now) == deniedFor(CredentialRevoked)
 ```
 
+### A failed credential or revocation lookup is an outage, never a credential refusal
+
+The store operation that matches the token's digest and reads the account's
+status and revocation epochs can fail. Then nothing is known about the
+credential: the request is refused `503 service_unavailable`, retryable, with
+a retry time five seconds on, and never `401 authentication_required`. A
+device that took the outage for a credential verdict would discard a live
+session or device key and sign the person out while the store is down.
+
+```quint
+type LookupRead = LookupAnswered({ presented: Presented, standing: Standing }) | LookupFailed
+pure val lookupRetryMs: Millis = 5000
+pure def lookupOutage(now: Millis): Admission = Denied({ refusal: refuseUntil(ServiceUnavailable, now + lookupRetryMs) })
+pure def admitLookup(route: RouteClass, read: LookupRead, now: Millis): Admission =
+  if (not(isProtected(route))) Anonymous
+  else match read {
+    | LookupAnswered(x) => admit(route, x.presented, x.standing, now)
+    | LookupFailed => lookupOutage(now)
+  }
+pure def isCredentialRefusal(a: Admission): bool = match a { | Denied(x) => x.refusal.code == AuthenticationRequired | _ => false }
+pure def lawAFailedLookupIsAnOutageNeverACredentialRefusal(route: RouteClass, now: Millis): bool = {
+  val a = admitLookup(route, LookupFailed, now)
+  isProtected(route) implies (a == lookupOutage(now) and not(isCredentialRefusal(a))
+    and match a { | Denied(x) => wellFormed(x.refusal) and retryableOf(x.refusal) | _ => false })
+}
+pure def lawAnAnsweredLookupIsAdmittedAsBefore(route: RouteClass, presented: Presented, standing: Standing, now: Millis): bool =
+  admitLookup(route, LookupAnswered({ presented: presented, standing: standing }), now) == admit(route, presented, standing, now)
+```
+
 ### Session, fresh and step-up routes admit only a session, and only with the assurance they name
 
-A live device key on such a route is refused `403 access_denied`, so a
-device never takes it for a signed-out key. A live session that is not fresh
+A live device key on such a route is refused `401 authentication_required`
+with reason `credential_unknown` (matching `sessions.md`). A live session that is not fresh
 enough is refused `428 fresh_session_required`, which asks for a step-up
 rather than a new sign-in. Freshness and step-up are `S::isFresh` and
 `S::isSteppedUp` at the request's time.
@@ -166,26 +208,28 @@ pure def hasAssurance(route: RouteClass, f: S::Family): bool =
   if (route == FreshRoute) S::isFresh(f) else if (route == StepUpRoute) S::isSteppedUp(f) else true
 pure def familyAdmission(route: RouteClass, family: S::Family, generation: int, standing: Standing, now: Millis): Admission = {
   val f = { ...family, now: now }
-  val reason = S::sessionRefusal(generation, f, standing.personEpoch)
+  val reason = if (S::isLease(f)) CredentialUnknown else S::sessionRefusal(generation, f, standing.personEpoch)
   if (reason != NoReason) deniedFor(reason)
   else if (not(isActiveAccount(standing))) deniedFor(CredentialRevoked)
   else if (not(hasAssurance(route, f))) Denied({ refusal: refuse(FreshSessionRequired) })
-  else Caller({ kind: SessionCredential, expiresAt: f.accessExpiresAt })
+  else Caller({ kind: SessionCredential, expiresAt: S::accessEnd(f, generation) })
 }
 pure def lawSessionRoutesAdmitOnlyAssuredSessions(route: RouteClass, family: S::Family, generation: int, standing: Standing, now: Millis): bool = {
   val a = admit(route, SessionBearer({ familyLookup: FamilyRow({ family: family, generation: generation }) }), standing, now)
   val live = liveFamily(family, generation, standing, now) and isActiveAccount(standing)
   val assured = hasAssurance(route, { ...family, now: now })
-  (needsSession(route) and live) implies (a == (if (assured) Caller({ kind: SessionCredential, expiresAt: family.accessExpiresAt }) else Denied({ refusal: refuse(FreshSessionRequired) })))
+  (needsSession(route) and live and not(S::isLease(family))) implies (a == (if (assured) Caller({ kind: SessionCredential, expiresAt: S::accessEnd({ ...family, now: now }, generation) }) else Denied({ refusal: refuse(FreshSessionRequired) })))
 }
 pure def lawADeviceKeyNeverPassesASessionRoute(route: RouteClass, presented: Presented, standing: Standing, now: Millis): bool = {
   val a = admit(route, presented, standing, now)
   needsSession(route) implies match a { | Caller(x) => x.kind == SessionCredential | _ => true }
 }
-pure val signedIn: S::Family = { phase: S::Live, generation: 1, epoch: 0, seenEpoch: 0, authAt: 0, issuedAt: 0, accessExpiresAt: 900000,
+pure val signedIn: S::Family = { kind: S::BrowserFamily, phase: S::Live, generation: 1, rotation: S::Settled, epoch: 0, seenEpoch: 0, authAt: 0, issuedAt: 0, accessExpiresAt: 900000,
   refreshExpiresAt: 2592000000, stepUpAt: S::Never, mfaAt: S::Never, now: 0 }
+pure val leased: S::Family = { ...signedIn, kind: S::DeviceLease({ grantKey: "g1" }), generation: 2, rotation: S::Offering({ offeredAt: 3600000, answers: 1 }),
+  issuedAt: 0, accessExpiresAt: 900000, refreshExpiresAt: 7779600000 }
 pure val familyValues: Set[S::Family] = Set(signedIn, { ...signedIn, mfaAt: S::At({ ms: 0 }) }, { ...signedIn, phase: S::Revoked },
-  { ...signedIn, generation: 2, issuedAt: 3600000, accessExpiresAt: 4500000 })
+  { ...signedIn, generation: 2, issuedAt: 3600000, accessExpiresAt: 4500000 }, leased, { ...leased, phase: S::Revoked })
 pure val generationValues = Set(1, 2)
 pure val nowValues = Set(1000, 4000000)
 pure val keyed: Dk::Grant = { phase: Dk::Active({ ackedAt: 0, keyExpiresAt: 86400000 }), origin: Dk::Connected,
@@ -202,5 +246,156 @@ pure val presentedValues: Set[Presented] = Set(NoCredential,
   SessionBearer({ familyLookup: FamilyRow({ family: { ...signedIn, mfaAt: S::At({ ms: 0 }) }, generation: 1 }) }),
   SessionBearer({ familyLookup: FamilyRow({ family: { ...signedIn, generation: 2, issuedAt: 3600000, accessExpiresAt: 4500000 }, generation: 2 }) }),
   KeyBearer({ window: R::initial, grantLookup: GrantRow({ grant: keyed }) }), KeyBearer({ window: fullWindow, grantLookup: GrantRow({ grant: keyed }) }),
-  KeyBearer({ window: R::initial, grantLookup: NoGrant }))
+  KeyBearer({ window: R::initial, grantLookup: NoGrant }),
+  LeaseBearer({ window: R::initial, familyLookup: FamilyRow({ family: leased, generation: 2 }), grantLookup: GrantRow({ grant: keyed }) }),
+  LeaseBearer({ window: R::initial, familyLookup: FamilyRow({ family: leased, generation: 3 }), grantLookup: GrantRow({ grant: { ...keyed, phase: Dk::Expired } }) }),
+  LeaseBearer({ window: R::initial, familyLookup: FamilyRow({ family: leased, generation: 3 }), grantLookup: GrantRow({ grant: { ...keyed, epoch: 1 } }) }),
+  LeaseBearer({ window: fullWindow, familyLookup: FamilyRow({ family: leased, generation: 2 }), grantLookup: GrantRow({ grant: keyed }) }),
+  LeaseBearer({ window: R::initial, familyLookup: FamilyRow({ family: signedIn, generation: 1 }), grantLookup: GrantRow({ grant: keyed }) }))
+```
+
+### A mail or calendar route admits a session or a device lease, and never the device key
+
+A live device key on a Mail route is refused `403 access_denied` with reason
+`device_key_not_allowed`: the on-device agent holds the key and reads
+untrusted mail, so it never reaches mail with it. A device lease is accepted
+only when its family is live, the presented generation is the current or the
+offered one and its access token has not expired (`S::sessionRefusal`), the
+family's epoch is the person's session epoch, the account is active, and its
+bound grant is not ended and of the person's current device epoch; the key's
+own expiry does not end the lease. Refusals use the credential reasons of a
+session. A device lease passes no other route: anywhere else it is refused
+`403 access_denied`. The caller's credential ends with the presented access
+token. These are the server table's routes; on the Grace Google mount
+(`deployment`) the recorded device key may also connect natively and
+disconnect only its own owner's connection, never another account's.
+
+```quint
+pure def grantEnded(g: Dk::Grant): bool = Dk::isClosed(g) and g.phase != Dk::Expired
+pure def boundGrantRefusal(grantLookup: KeyLookup, standing: Standing): RefusalReason =
+  match grantLookup {
+    | NoGrant => CredentialRevoked
+    | GrantRow(x) => if (Dk::revokedSince(x.grant, standing.deviceEpoch) or grantEnded(x.grant)) CredentialRevoked else NoReason
+  }
+pure def leaseFamilyAdmission(route: RouteClass, family: S::Family, generation: int, grantLookup: KeyLookup, standing: Standing, now: Millis): Admission = {
+  val f = { ...family, now: now }
+  val reason = if (not(S::isLease(f))) CredentialUnknown else S::sessionRefusal(generation, f, standing.personEpoch)
+  val bound = boundGrantRefusal(grantLookup, standing)
+  if (reason != NoReason) deniedFor(reason)
+  else if (bound != NoReason) deniedFor(bound)
+  else if (not(isActiveAccount(standing))) deniedFor(CredentialRevoked)
+  else if (route != MailRoute) Denied({ refusal: refuse(AccessDenied) })
+  else Caller({ kind: LeaseCredential, expiresAt: S::accessEnd(f, generation) })
+}
+pure def leaseAdmission(route: RouteClass, window: R::Window, familyLookup: SessionLookup, grantLookup: KeyLookup, standing: Standing, now: Millis): Admission =
+  if (not(R::admitsAll(keyIngress(window), now))) Denied({ refusal: R::groupRefusal(keyIngress(window), now) })
+  else match familyLookup {
+    | NoFamily => deniedFor(CredentialUnknown)
+    | FamilyRow(x) => leaseFamilyAdmission(route, x.family, x.generation, grantLookup, standing, now)
+  }
+pure def liveLeaseLookup(familyLookup: SessionLookup, grantLookup: KeyLookup, standing: Standing, now: Millis): bool =
+  match familyLookup {
+    | FamilyRow(x) => S::isLease(x.family) and S::accepts({ ...x.family, now: now }, x.generation, standing.personEpoch) and boundGrantRefusal(grantLookup, standing) == NoReason
+    | NoFamily => false
+  }
+pure def isCallerOfKind(a: Admission, kind: CredentialKind): bool = match a { | Caller(x) => x.kind == kind | _ => false }
+pure def lawADeviceKeyNeverPassesAMailRoute(presented: Presented, standing: Standing, now: Millis): bool =
+  not(isCallerOfKind(admit(MailRoute, presented, standing, now), DeviceKeyCredential))
+pure def lawALeasePassesOnlyAMailRoute(route: RouteClass, presented: Presented, standing: Standing, now: Millis): bool =
+  isCallerOfKind(admit(route, presented, standing, now), LeaseCredential) implies route == MailRoute
+pure def lawALiveKeyOnAMailRouteIsToldItIsNotAllowed(window: R::Window, lookup: KeyLookup, standing: Standing, now: Millis): bool = {
+  val presented = KeyBearer({ window: window, grantLookup: lookup })
+  isLiveCredential(presented, standing, now) implies admit(MailRoute, presented, standing, now) == Denied({ refusal: refuseFor(AccessDenied, DeviceKeyNotAllowed) })
+}
+```
+
+### Inference reads one cached decision and refreshes it outside the request
+
+Chat, models, speech and Clef share the account decision for a credential
+and deployment. One cache operation admits against the applicable ingress,
+credential and organization rates and reads that decision. A cached
+decision carries complimentary approval only for the verified account that
+owns the direct grant. That approval skips the organization plan counter
+on chat and speech routes. The ingress and credential counters still run. An opaque
+credential with no decision yet receives a retry while a background check
+loads its account, funding and prices. In deployments that reserve funds
+before dispatch, authorization expires at the earlier of credential expiry
+and 60 seconds after its authoritative observation. Read-only deployments
+use the verified credential and funding deadlines described below. A revoked credential can remain admissible until that deadline
+if refresh is delayed. Admission and each new speech window check the deadline
+at their current time. The provider boundary checks it again after preparation
+and any required dispatch record. At the deadline no new provider work starts.
+Open speech connections check the latest credential observation before
+sending new audio or text. An older observation cannot replace a newer one,
+and a refusal for the session is final. Control messages may finish or cancel
+earlier work. When the applicable rate checks pass, a decision at least one
+second old schedules a coalesced
+refresh. Issuance can request immediate
+refresh so that a new credential can replace an earlier refusal. Only an
+observation for the exact credential at or before the current time can
+authorize a call.
+The deployment permits up to 32 active refresh leases. Only the refresh
+reads the database, and only its current lease can publish its result.
+
+```quint
+type CacheCourse = UseCurrent | UseAndRefresh | WaitForRefresh
+type ProviderObservation = WaitingProviderObservation | LiveProviderObservation({ checkedAt: Millis, expiresAt: Millis }) | RefusedProviderObservation
+pure val cacheRefreshAgeMs: Millis = 1000
+pure val cacheMaxAgeMs: Millis = 60000
+pure def cachedCredentialLive(expiresAt: Millis, now: Millis): bool = now < expiresAt
+pure def cacheCourse(found: bool, checkedAt: Millis, now: Millis): CacheCourse =
+  if (not(found) or checkedAt > now or now - checkedAt >= cacheMaxAgeMs) WaitForRefresh
+  else if (now - checkedAt >= cacheRefreshAgeMs) UseAndRefresh
+  else UseCurrent
+pure def cachedProviderStartAllowed(checkedAt: Millis, expiresAt: Millis, now: Millis): bool =
+  cachedCredentialLive(expiresAt, now) and cacheCourse(true, checkedAt, now) != WaitForRefresh
+pure def observeProviderCredential(prior: ProviderObservation, checkedAt: Millis, expiresAt: Millis): ProviderObservation = match prior {
+  | WaitingProviderObservation => LiveProviderObservation({ checkedAt: checkedAt, expiresAt: expiresAt })
+  | LiveProviderObservation(old) =>
+    if (checkedAt >= old.checkedAt) LiveProviderObservation({ checkedAt: checkedAt, expiresAt: expiresAt }) else prior
+  | RefusedProviderObservation => prior
+}
+pure def cachedProviderInputAllowed(prior: ProviderObservation, now: Millis): bool = match prior {
+  | LiveProviderObservation(observed) => cachedProviderStartAllowed(observed.checkedAt, observed.expiresAt, now)
+  | _ => false
+}
+pure def lawAnOlderObservationCannotReplaceALaterOne(prior: ProviderObservation, checkedAt: Millis, expiresAt: Millis): bool = match prior {
+  | LiveProviderObservation(old) => (checkedAt < old.checkedAt) implies observeProviderCredential(prior, checkedAt, expiresAt) == prior
+  | _ => true
+}
+pure def lawARefusedSpeechObservationNeverReopens(checkedAt: Millis, expiresAt: Millis, now: Millis): bool =
+  not(cachedProviderInputAllowed(observeProviderCredential(RefusedProviderObservation, checkedAt, expiresAt), now))
+pure val priorValues = Set(WaitingProviderObservation, LiveProviderObservation({ checkedAt: 1000, expiresAt: 90000 }), RefusedProviderObservation)
+pure def lawProviderStartRequiresBothDeadlines(checkedAt: Millis, expiresAt: Millis, now: Millis): bool =
+  cachedProviderStartAllowed(checkedAt, expiresAt, now) iff
+    (checkedAt <= now and now - checkedAt < cacheMaxAgeMs and now < expiresAt)
+pure def lawServingACachedDecisionRequiresABoundedObservation(found: bool, checkedAt: Millis, now: Millis): bool =
+  (cacheCourse(found, checkedAt, now) != WaitForRefresh) iff
+    (found and checkedAt <= now and now - checkedAt < cacheMaxAgeMs)
+```
+
+### A read-only deployment returns inference before accounting and revalidates verified accounts after idle time
+
+The public Eliza, Alpha and Grace inference Workers check a credential, its current permissions,
+observed rate counters and known replay state in a single read-only cache request.
+An eligible call dispatches without reserving funds. Concurrent requests can both
+dispatch, and a Worker that terminates before saving the outcome can lose its charge.
+The caller can consume every provider byte while all cache writes and SQL are pending.
+A missing decision asks for a retry while credentials and funding are verified.
+A verified account can return after idle time until its credential, plan or allowance
+expires. A refresh shortens only the observed record to a minute, and a successful
+fenced check replaces it. A cache that cannot accept writes still enforces hard expiry.
+
+```quint
+pure def readOnlyCacheCourse(found: bool, checkedAt: Millis, validUntil: Millis, now: Millis): CacheCourse =
+  if (not(found) or checkedAt > now or now >= validUntil) WaitForRefresh
+  else if (now - checkedAt >= cacheRefreshAgeMs) UseAndRefresh
+  else UseCurrent
+pure def readOnlyProviderInputAllowed(prior: ProviderObservation, now: Millis): bool = match prior {
+  | LiveProviderObservation(observed) => readOnlyCacheCourse(true, observed.checkedAt, observed.expiresAt, now) != WaitForRefresh
+  | _ => false
+}
+pure def lawReadOnlyDecisionExpiresAtItsVerifiedDeadline(found: bool, checkedAt: Millis, validUntil: Millis, now: Millis): bool =
+  (readOnlyCacheCourse(found, checkedAt, validUntil, now) != WaitForRefresh) iff
+    (found and checkedAt <= now and now < validUntil)
 ```

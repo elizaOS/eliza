@@ -1,0 +1,216 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseJsonModelOutput } from "../src/actions/json-model-output.vibe"
+import { unwrapWholeCodeFence } from "../src/markdown/code.vibe"
+import { parseJsonObject } from "../src/runtime/json-output.vibe"
+import { parseToonKeyValue } from "../src/utils.vibe"
+import {
+  extractAndParseJSONObjectFromTextOrThrow,
+  parseJSONObjectFromText,
+} from "../src/utils/json5-model-output.vibe"
+
+it.effect("parseJSONObjectFromText skips earlier non-JSON fenced blocks to parse a later json/json5 block (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  const response = [
+    "```",
+    "step 1: inspect the image",
+    "```",
+    "```json",
+    '{"title": "Sunset", "description": "Orange sky over water"}',
+    "```",
+  ].join("\n")
+
+  assert.deepStrictEqual(parseJSONObjectFromText(response), {
+    title: "Sunset",
+    description: "Orange sky over water",
+  })
+
+  const array = ["```json", "[]", "```"]
+  const object = ["  ````JSON5", "{ title: 'Garden' }", "  `````"]
+  const unlabeled = ["```", "{ title: 'Beach' }", "```"]
+  const arrayBeforeObject = [...array, ...object].join("\r\n")
+
+  assert.deepStrictEqual({
+    existingChoice: parseJSONObjectFromText([...unlabeled, ...array].join("\n")),
+    genericChoice: extractAndParseJSONObjectFromTextOrThrow(arrayBeforeObject),
+    objectChoice: parseJSONObjectFromText(arrayBeforeObject),
+    unclosed: parseJSONObjectFromText([...array, ...object.slice(0, 2)].join("\n")),
+    bareArray: parseJSONObjectFromText("[]"),
+  }, {
+    existingChoice: { title: "Beach" },
+    genericChoice: [],
+    objectChoice: { title: "Garden" },
+    unclosed: null,
+    bareArray: null,
+  })
+})
+
+it.effect("extractAndParseJSONObjectFromTextOrThrow handles triple backticks embedded inside JSON string values (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  const response = [
+    "Here is the payload:",
+    "```json",
+    '{"title": "Code sample", "description": "Use ```ts\\nconst x = 1\\n``` in tests"}',
+    "```",
+  ].join("\n")
+
+  assert.deepStrictEqual(extractAndParseJSONObjectFromTextOrThrow(response), {
+    title: "Code sample",
+    description: "Use ```ts\nconst x = 1\n``` in tests",
+  })
+
+  assert.deepStrictEqual(
+    parseJSONObjectFromText("Description: ```json /* image */ { title: 'Garden' } ```."),
+    { title: "Garden" },
+  )
+})
+
+it.effect("parseJSONObjectFromText parses tilde-fenced JSON and json info strings with attributes (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  const tildeJson = [
+    "Here is the summary:",
+    "~~~json",
+    '{"title": "Tilde", "description": "Valid CommonMark tilde fence"}',
+    "~~~",
+  ].join("\n")
+  const attrJson = [
+    '```json title="response.json"',
+    '{"title": "Attributed", "description": "Info string with metadata"}',
+    "```",
+  ].join("\n")
+  const nonJsonAttr = [
+    '```ts title="example.ts"',
+    '{"title": "Ignored"}',
+    "```",
+  ].join("\n")
+  const withLiteral = { title: "Code sample", description: "For example: ```json { count: 2 } ```" }
+  const labeledTildeWithLiteral = ["~~~~JSON5 title=example.json", JSON.stringify(withLiteral), "~~~~~"].join("\n")
+  const backtickAfterUnlabeledTilde = ["~~~", '{"title":"Unlabeled"}', "~~~", "````", '{"title":"Garden"}', "````"].join("\n")
+  const legacyAfterTilde = tildeJson + '\nResult: ```json {title: "Garden"} ```'
+
+  assert.deepStrictEqual({
+    tildeJson: parseJSONObjectFromText(tildeJson),
+    attrJson: parseJSONObjectFromText(attrJson),
+    nonJsonAttr: parseJSONObjectFromText(nonJsonAttr),
+    labeledTildeWithLiteral: parseJSONObjectFromText(labeledTildeWithLiteral),
+    backtickAfterUnlabeledTilde: parseJSONObjectFromText(backtickAfterUnlabeledTilde),
+    legacyAfterTilde: parseJSONObjectFromText(legacyAfterTilde),
+  }, {
+    tildeJson: { title: "Tilde", description: "Valid CommonMark tilde fence" },
+    attrJson: { title: "Attributed", description: "Info string with metadata" },
+    nonJsonAttr: null,
+    labeledTildeWithLiteral: withLiteral,
+    backtickAfterUnlabeledTilde: { title: "Garden" },
+    legacyAfterTilde: { title: "Garden" },
+  })
+})
+
+it.effect("Read whole model responses with formal and compact fences (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  const tildeJson = [
+    "~~~json",
+    '{"ok": true}',
+    "~~~",
+  ].join("\n")
+  const attributedJson = [
+    '```json title="response.json"',
+    '{"ok": true}',
+    "```",
+  ].join("\n")
+  const spacedLangJson = [
+    "``` json",
+    '{"ok": true}',
+    "```",
+  ].join("\n")
+  const jsonlBlock = [
+    "```jsonl",
+    '{"ok": true}',
+    "```",
+  ].join("\n")
+  const cppBlock = [
+    "```c++",
+    "int main() { return 0; }",
+    "```",
+  ].join("\n")
+  const twoBlocks = [
+    "```json",
+    '{"a": 1}',
+    "```",
+    "between",
+    "```json",
+    '{"b": 2}',
+    "```",
+  ].join("\n")
+
+  const jsonFenceBody = (value: string) => {
+    const { formalBody, compactBody } = unwrapWholeCodeFence(value, ["json"])
+    return formalBody ?? compactBody?.body ?? null
+  }
+  const compactPayloads = [
+    '```json{"ok":true}```',
+    '```json["sample"]```',
+    '```json-12```',
+    '```jsonfalse```',
+    '```jsontrue\n```',
+    '```JSON-12\n```',
+    '```json42\n```',
+    '```json {\n"ok":true\n}\n```',
+    '```json{\n"ok":true\n}\n```',
+    '```json\n{\n"ok":true\n}```',
+    '```json {"sample":"```"} ```',
+  ]
+  const compactSiblings = '```json {"a":1} ``` ```json {"b":2} ```'
+  const attributedWithObject = [
+    "```json title='{\"meta\":true}'",
+    '{"ok":true}',
+    "```",
+  ].join("\n")
+  const nestedOnOpener = '```json {"nested":\n{"ok":true}}\n```'
+  const toonPayloads = [
+    '```toon title: Sample\ncount: 2\n```',
+    '```toon\ntitle: Sample\ncount: 2```',
+    '```toon caption: "```" ```',
+  ]
+
+  assert.deepStrictEqual({
+    tildeUnwrap: jsonFenceBody(tildeJson),
+    attrUnwrap: jsonFenceBody(attributedJson),
+    spacedUnwrap: jsonFenceBody(spacedLangJson),
+    jsonlUnwrap: jsonFenceBody(jsonlBlock),
+    cppUnwrap: jsonFenceBody(cppBlock),
+    twoBlocksUnwrap: jsonFenceBody(twoBlocks),
+    modelTilde: parseJsonModelOutput(tildeJson),
+    modelAttr: parseJsonModelOutput(attributedJson),
+    runtimeAttr: parseJsonObject(attributedJson),
+    compact: compactPayloads.map(parseJsonModelOutput),
+    compactSiblings: jsonFenceBody(compactSiblings),
+    mixedResponse: parseJsonModelOutput(twoBlocks),
+    refusedFormalLabel: parseJsonModelOutput('```jsonl42\n\n```'),
+    refusedAttachedWithBody: parseJsonModelOutput('```jsontrue\n{"ok":true}\n```'),
+    refusedToonLabel: parseToonKeyValue('```toontrue\n```'),
+    runtimeNested: parseJsonObject(nestedOnOpener),
+    runtimeSalvage: parseJsonObject('```json {"ok":true} and an explanation\n```'),
+    runtimeIgnoresInfoValue: parseJsonObject(attributedWithObject),
+    toon: toonPayloads.map(parseToonKeyValue),
+    inlineJson: jsonFenceBody('```json {"ok": true} ```'),
+    unlabeled: jsonFenceBody('```\n{"ok": true}\n```'),
+  }, {
+    tildeUnwrap: '{"ok": true}',
+    attrUnwrap: '{"ok": true}',
+    spacedUnwrap: '{"ok": true}',
+    jsonlUnwrap: null,
+    cppUnwrap: null,
+    twoBlocksUnwrap: null,
+    modelTilde: { ok: true },
+    modelAttr: { ok: true },
+    runtimeAttr: { ok: true },
+    compact: [{ ok: true }, ["sample"], -12, false, true, -12, 42, { ok: true }, { ok: true }, { ok: true }, { sample: "```" }],
+    compactSiblings: null,
+    mixedResponse: null,
+    refusedFormalLabel: null,
+    refusedAttachedWithBody: null,
+    refusedToonLabel: null,
+    runtimeNested: { nested: { ok: true } },
+    runtimeSalvage: { ok: true },
+    runtimeIgnoresInfoValue: { ok: true },
+    toon: [{ title: "Sample", count: "2" }, { title: "Sample", count: "2" }, { caption: "```" }],
+    inlineJson: '{"ok": true}',
+    unlabeled: '{"ok": true}',
+  })
+})

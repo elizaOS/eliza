@@ -226,7 +226,14 @@ export const formatMessages = (params: {
 
 function parseStructuredResponseFence(text: string): string {
   const trimmed = text.trim()
-  return (unwrapWholeCodeFence(trimmed, ["toon", "text"]) ?? trimmed).trim()
+  const { formalBody, compactBody } = unwrapWholeCodeFence(trimmed, ["toon", "text"])
+  if (compactBody) {
+    const separator = compactBody.openingPayload.indexOf(":")
+    if (formalBody === undefined || (separator > 0 && parseToonKey(compactBody.openingPayload.slice(0, separator)))) {
+      return compactBody.body
+    }
+  }
+  return formalBody ?? trimmed
 }
 
 function parseToonScalar(value: string): unknown {

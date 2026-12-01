@@ -1,0 +1,84 @@
+// spec/agentOrchestrator/sessionAdmission.md, "Disk budget and subscription attendance fail closed"
+module node {
+  import { mkdtempSync, realpathSync, rmSync } from "node:fs"
+  import * as os from "node:os"
+  import * as path from "node:path"
+
+  /** @throws {never} */
+  export function makeTempDir(prefix: string): string {
+    return mkdtempSync(path.join(os.tmpdir(), prefix))
+  }
+
+  /** @throws {never} */
+  export function realPath(target: string): string {
+    return realpathSync(target)
+  }
+
+  /** @throws {never} */
+  export function joinPath(base: string, child: string): string {
+    return path.join(base, child)
+  }
+
+  /** @throws {never} */
+  export function removeTempDir(dir: string): void {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+import { joinPath, makeTempDir, realPath, removeTempDir } from node
+import { assert, it } from "@effect/vitest"
+import { assertSafeGitRef, assertSafeGitRemote, ensureTaskWorkdir } from "../src/security.vibe"
+
+it.effect("ensureTaskWorkdir isolates dot slugs and git remote/ref validators reject traversal, credentials, ports, and malformed refs (spec/agentOrchestrator/sessionAdmission.md, \"Disk budget and subscription attendance fail closed\")", () => effect {
+  const root = makeTempDir("orch-workdir-sec-")
+  const realRoot = realPath(root)
+  const dotDir = try ensureTaskWorkdir(".", root)
+  const parentDir = ensureTaskWorkdir("..", root) catch () => "failed"
+  const normalDir = try ensureTaskWorkdir("task-1", root)
+  const remoteDotSlug = assertSafeGitRemote("owner/..") catch (err) => err._tag
+  const remoteBothDots = assertSafeGitRemote("../..") catch (err) => err._tag
+  const remoteCreds = assertSafeGitRemote("https://user:pass@github.com/org/repo") catch (err) => err._tag
+  const remotePort = assertSafeGitRemote("https://github.com:8443/org/repo") catch (err) => err._tag
+  const remoteValid = try assertSafeGitRemote("elizaOS/eliza")
+  const refLeadingSlash = assertSafeGitRef("/etc/passwd") catch (err) => err._tag
+  const refDoubleSlash = assertSafeGitRef("a//b") catch (err) => err._tag
+  const refDotSegment = assertSafeGitRef("a/.hidden") catch (err) => err._tag
+  const refTrailingDot = assertSafeGitRef("main.") catch (err) => err._tag
+  const refControl = assertSafeGitRef("main\u001f") catch (err) => err._tag
+  const refValid = try assertSafeGitRef("release/v1.2.3")
+  removeTempDir(root)
+
+  assert.deepStrictEqual(
+    {
+      dotIsolated: dotDir !== realRoot && dotDir === joinPath(realRoot, "task"),
+      parentIsolated: parentDir === joinPath(realRoot, "task"),
+      normalIsolated: normalDir === joinPath(realRoot, "task-1"),
+      remoteDotSlug,
+      remoteBothDots,
+      remoteCreds,
+      remotePort,
+      remoteValid,
+      refLeadingSlash,
+      refDoubleSlash,
+      refDotSegment,
+      refTrailingDot,
+      refControl,
+      refValid,
+    },
+    {
+      dotIsolated: true,
+      parentIsolated: true,
+      normalIsolated: true,
+      remoteDotSlug: "UnsafeGitRemoteError",
+      remoteBothDots: "UnsafeGitRemoteError",
+      remoteCreds: "UnsafeGitRemoteError",
+      remotePort: "UnsafeGitRemoteError",
+      remoteValid: "https://github.com/elizaOS/eliza",
+      refLeadingSlash: "UnsafeGitRefError",
+      refDoubleSlash: "UnsafeGitRefError",
+      refDotSegment: "UnsafeGitRefError",
+      refTrailingDot: "UnsafeGitRefError",
+      refControl: "UnsafeGitRefError",
+      refValid: "release/v1.2.3",
+    },
+  )
+})

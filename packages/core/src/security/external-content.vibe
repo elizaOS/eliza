@@ -62,131 +62,8 @@ const EXTERNAL_SOURCE_LABELS: Record<ExternalContentSource, string> = {
   unknown: "External",
 }
 
-const FULLWIDTH_ASCII_OFFSET = 0xfee0
-
-function foldMarkerText(input: string): string {
-  return input.replace(/[\uFF21-\uFF3A\uFF41-\uFF5A\uFF1C\uFF1E]/g, (char) => {
-    if (char === "\uFF1C") return "<"
-    if (char === "\uFF1E") return ">"
-    return String.fromCharCode(char.charCodeAt(0) - FULLWIDTH_ASCII_OFFSET)
-  })
-}
-
-const MARKER_REPLACEMENTS: readonly { regex: RegExp; value: string }[] = [
-  {
-    regex: /<<<EXTERNAL_UNTRUSTED_CONTENT>>>/gi,
-    value: "[[MARKER_SANITIZED]]",
-  },
-  {
-    regex: /<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>/gi,
-    value: "[[END_MARKER_SANITIZED]]",
-  },
-]
-
-function replaceMarkers(content: string): string {
-  const folded = foldMarkerText(content)
-  if (!/external_untrusted_content/i.test(folded)) {
-    return content
-  }
-  const replacements: Array<{ start: number; end: number; value: string }> = []
-  for (const pattern of MARKER_REPLACEMENTS) {
-    pattern.regex.lastIndex = 0
-    let match = pattern.regex.exec(folded)
-    while (match !== null) {
-      replacements.push({
-        start: match.index,
-        end: match.index + match[0].length,
-        value: pattern.value,
-      })
-      match = pattern.regex.exec(folded)
-    }
-  }
-
-  if (replacements.length === 0) {
-    return content
-  }
-  replacements.sort((a, b) => a.start - b.start)
-
-  let cursor = 0
-  let output = ""
-  for (const replacement of replacements) {
-    if (replacement.start < cursor) {
-      continue
-    }
-    output += content.slice(cursor, replacement.start)
-    output += replacement.value
-    cursor = replacement.end
-  }
-  output += content.slice(cursor)
-  return output
-}
-
-export type WrapExternalContentOptions = {
-  source: ExternalContentSource
-
-  sender?: string
-
-  subject?: string
-
-  includeWarning?: boolean
-
-  purpose?: "reference" | "incoming_message"
-}
-
-export function wrapExternalContent(
-  content: string,
-  options: WrapExternalContentOptions,
-): string {
-  const {
-    source,
-    sender,
-    subject,
-    includeWarning = true,
-    purpose = "reference",
-  } = options
-
-  const sanitized = replaceMarkers(content)
-  const sourceLabel = EXTERNAL_SOURCE_LABELS[source]
-  const metadataLines: string[] = [`Source: ${sourceLabel}`]
-
-  if (sender) {
-    metadataLines.push(`From: ${sender}`)
-  }
-  if (subject) {
-    metadataLines.push(`Subject: ${subject}`)
-  }
-
-  const metadata = metadataLines.join("\n")
-  const warning = purpose === "incoming_message"
-    ? INCOMING_MESSAGE_WARNING
-    : EXTERNAL_CONTENT_WARNING
-  const warningBlock = includeWarning ? `${warning}\n\n` : ""
-
-  return [
-    warningBlock,
-    EXTERNAL_CONTENT_START,
-    metadata,
-    "---",
-    sanitized,
-    EXTERNAL_CONTENT_END,
-  ].join("\n")
-}
-
-export function containsExternalEnvelopeMarkers(text: string): boolean {
-  return (
-    text.includes(EXTERNAL_CONTENT_START)
-    || text.includes(EXTERNAL_CONTENT_END)
-    || text.includes("SECURITY NOTICE: The following content is from an EXTERNAL")
-  )
-}
-
-const ENVELOPE_MARKER_NEEDLE = "external_untrusted_content"
-
-const ENVELOPE_WARNING_NEEDLE = "security notice: the following content is from an external, untrusted source"
-
-const MARKER_PROXIMITY_WINDOW = 64
-
-const INVISIBLE_CODE_POINTS = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g
+const INVISIBLE_CHAR = /(?:\u034F|[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF])/u
+const INVISIBLE_CODE_POINTS = new RegExp(INVISIBLE_CHAR.source, "gu")
 
 const CONFUSABLE_TO_LATIN: Record<string, string> = {
   А: "A",
@@ -256,6 +133,153 @@ const CONFUSABLE_PATTERN = new RegExp(
   `[${Object.keys(CONFUSABLE_TO_LATIN).join("")}]`,
   "g",
 )
+
+function foldMarkerChar(char: string): string {
+  return INVISIBLE_CHAR.test(char)
+    ? ""
+    : char.normalize("NFKC").replace(CONFUSABLE_PATTERN, (c) => CONFUSABLE_TO_LATIN[c] ?? c)
+}
+
+function foldMarkerText(input: string): { folded: string; starts: number[]; ends: number[] } {
+  let folded = ""
+  const starts: number[] = []
+  const ends: number[] = []
+  let at = 0
+  for (const char of input) {
+    const piece = foldMarkerChar(char)
+    folded += piece
+    for (let k = 0; k < piece.length; k += 1) {
+      starts.push(at)
+      ends.push(at + char.length)
+    }
+    at += char.length
+  }
+  return { folded, starts, ends }
+}
+
+const MARKER_REPLACEMENTS: readonly { regex: RegExp; value: string }[] = [
+  {
+    regex: /<<<\s*EXTERNAL[\s_-]+UNTRUSTED[\s_-]+CONTENT\s*>>>/gi,
+    value: "[[MARKER_SANITIZED]]",
+  },
+  {
+    regex: /<<<\s*END[\s_-]+EXTERNAL[\s_-]+UNTRUSTED[\s_-]+CONTENT\s*>>>/gi,
+    value: "[[END_MARKER_SANITIZED]]",
+  },
+]
+
+function replaceMarkers(content: string): string {
+  const { folded, starts, ends } = foldMarkerText(content)
+  if (!/external[\s_-]+untrusted[\s_-]+content/i.test(folded)) {
+    return content
+  }
+  const replacements: Array<{ start: number; end: number; value: string }> = []
+  for (const pattern of MARKER_REPLACEMENTS) {
+    pattern.regex.lastIndex = 0
+    let match = pattern.regex.exec(folded)
+    while (match !== null) {
+      replacements.push({
+        start: starts[match.index],
+        end: ends[match.index + match[0].length - 1],
+        value: pattern.value,
+      })
+      match = pattern.regex.exec(folded)
+    }
+  }
+
+  if (replacements.length === 0) {
+    return content
+  }
+  replacements.sort((a, b) => a.start - b.start)
+
+  let cursor = 0
+  let output = ""
+  for (const replacement of replacements) {
+    if (replacement.start < cursor) {
+      continue
+    }
+    output += content.slice(cursor, replacement.start)
+    output += replacement.value
+    cursor = replacement.end
+  }
+  output += content.slice(cursor)
+  return output
+}
+
+export type WrapExternalContentOptions = {
+  source: ExternalContentSource
+
+  sender?: string
+
+  subject?: string
+
+  includeWarning?: boolean
+
+  purpose?: "reference" | "incoming_message"
+}
+
+function sanitizeMetadataField(value: string): string {
+  return replaceMarkers(value.replace(/[\r\n\u2028\u2029]+/g, " ")).trim()
+}
+
+export function wrapExternalContent(
+  content: string,
+  options: WrapExternalContentOptions,
+): string {
+  const {
+    source,
+    sender,
+    subject,
+    includeWarning = true,
+    purpose = "reference",
+  } = options
+
+  const sanitized = replaceMarkers(content)
+  const sourceLabel = EXTERNAL_SOURCE_LABELS[source]
+  const metadataLines: string[] = [`Source: ${sourceLabel}`]
+
+  if (sender) {
+    const safeSender = sanitizeMetadataField(sender)
+    if (safeSender) {
+      metadataLines.push(`From: ${safeSender}`)
+    }
+  }
+  if (subject) {
+    const safeSubject = sanitizeMetadataField(subject)
+    if (safeSubject) {
+      metadataLines.push(`Subject: ${safeSubject}`)
+    }
+  }
+
+  const metadata = metadataLines.join("\n")
+  const warning = purpose === "incoming_message"
+    ? INCOMING_MESSAGE_WARNING
+    : EXTERNAL_CONTENT_WARNING
+  const warningBlock = includeWarning ? `${warning}\n\n` : ""
+
+  return [
+    warningBlock,
+    EXTERNAL_CONTENT_START,
+    metadata,
+    "---",
+    sanitized,
+    EXTERNAL_CONTENT_END,
+  ].join("\n")
+}
+
+export function containsExternalEnvelopeMarkers(text: string): boolean {
+  return (
+    text.includes(EXTERNAL_CONTENT_START)
+    || text.includes(EXTERNAL_CONTENT_END)
+    || text.includes("SECURITY NOTICE: The following content is from an EXTERNAL")
+  )
+}
+
+const ENVELOPE_MARKER_NEEDLE = "external_untrusted_content"
+
+const ENVELOPE_WARNING_NEEDLE = "security notice: the following content is from an external, untrusted source"
+
+const MARKER_PROXIMITY_WINDOW = 64
 
 function buildEnvelopeDetectionSkeleton(text: string): string {
   return text

@@ -1,14 +1,14 @@
 # Native location
 
-The bridge reads an immediate fix or subscribes to updates from the registered Android, iOS or browser provider.
+The bridge reads an immediate fix or subscribes to updates from Android's location provider.
 
 ## Story: Use a fresh device location and stop updates when I close the view
 
-> As the person, I want location fixes to respect the selected accuracy, age and permission, and a removed watch to stop publishing.
+> As the person, I want location fixes to respect permission, valid coordinates, and allowed cache age, and a removed watch to stop publishing.
 
-### A fix is usable only when coordinates, accuracy and age fall within the request
+### A fix is usable only with permission, valid coordinates, and allowed cache age
 
-The adapter parses coordinates to millionths of a degree with nonnegative horizontal accuracy. Optional altitude, speed and heading stay in the provider observation. A current fix allows zero age. A cached fix needs explicit positive age allowance.
+The adapter parses coordinates to millionths of a degree with nonnegative horizontal accuracy; Android precision policy is in [Android system](../os/android/system.md). Optional altitude, speed and heading stay in the provider observation. A current fix allows zero age. A cached fix needs explicit positive age allowance.
 
 ```quint
 type LocationGrant = NoLocation | ApproximateLocation | PreciseLocation

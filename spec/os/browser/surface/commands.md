@@ -27,7 +27,8 @@ everything as it was. A load the app asks for (`navigate`, `reloadSurface`,
 waiting dialog, since a held dialog would block the load. `goBack` and
 `goForward` approve the origin of the entry they move to; `navigate`,
 `reloadSurface` and `stopLoading` end any pending approval, and
-`stopLoading` keeps the dialog. `navigate` loads with GET, puts the page
+`stopLoading` also ends the page's history observation while keeping the
+dialog. `navigate` loads with GET, puts the page
 on the address's origin and ends a security block (`lifecycle.md`).
 
 ```quint
@@ -114,7 +115,7 @@ pure def canDialogClosed(s: SurfaceCommands, id: str): bool = s.controls.some(c 
 pure def dialogClosed(s: SurfaceCommands, id: str): SurfaceCommands = { ...s, controls: s.controls.listMap(c => if (forId(s, id, c)) { ...c, dialogOpen: false } else c) }
 pure def alwaysEachSurfaceHasOneRecord(s: SurfaceCommands): bool =
   L::alwaysIssuedOnce(s.host) and s.controls.every(c => s.host.surfaces.some(x => x.gen == c.gen)) and
-    s.host.surfaces.every(x => s.controls.select(c => c.gen == x.gen).length() == 1)
+    s.host.surfaces.every(x => s.host.surfaces.select(y => y.id == x.id).length() == 1 and s.controls.select(c => c.gen == x.gen).length() == 1)
 pure def refOf(h: HistoryObservation): int = match h { | ObservedAt(o) => o.ref | NotObserved => 0 }
 pure def alwaysObservationsAreOnReadyPages(s: SurfaceCommands): bool =
   s.issued >= 0 and s.controls.every(c => refOf(c.history) <= s.issued and (c.history == NotObserved or s.host.surfaces.some(x => x.gen == c.gen and ready(x))))

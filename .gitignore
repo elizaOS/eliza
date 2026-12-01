@@ -20,12 +20,15 @@ _apalache-out/
 /.t3/skills
 .turbo/
 .cache/
+.alchemy/
+.wrangler/
 generated/
 storybook-static/
 .vibe/
 *.d.vibe.ts
 packages/*/src/**/*.d.ts
 .vibelang-sidecar-*
+.cli-test-*/
 build/
 !spec/**/build/
 !packages/*/src/**/build/

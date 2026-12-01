@@ -112,12 +112,14 @@ pure def lawSameReviewDecidesOnce(phase: Phase, lapsed: bool, decision: Decision
 ### Declining never runs the change, and approving never declines
 
 The reply is `{requestId, decision, kind, text?, failure?}`. A decline
-moves an open request to declined and answers `rejected`. An approval
-approves a pending request, has the ledger run the change, and answers
-its outcome: `succeeded` (done), `invalidated` (expired, always when the
-expiry has passed), `retryable`, or `blocked` when the outcome is
-unconfirmed and needs reconciliation; it never declines the request or
-answers `rejected`.
+moves an open request to declined and answers `rejected`, except that a
+lapsed pending request expires and answers stale. An approval runs on any
+open request (pending, approved, or retryable): a lapsed pending request
+expires and answers stale, a lapsed approved or retryable request expires
+and answers `invalidated`, and an unexpired open request has the ledger run
+the change and answers its outcome: `succeeded` (done), `invalidated`
+(expired), `retryable`, or `blocked` when the outcome is unconfirmed and
+needs reconciliation; it never declines the request or answers `rejected`.
 
 ```quint
 pure def lawDeclineNeverRuns(phase: Phase, lapsed: bool, executorReady: bool, result: LedgerResult): bool = {
@@ -147,7 +149,11 @@ pure def lawMissingExecutorApprovesNothing(phase: Phase, lapsed: bool, result: L
 
 ### A passed expiry changes no phase and no revision until a decision meets it
 
-The queue expires a request lazily, at the next decision on it.
+The queue expires a request lazily when a decision arrives at the current
+revision (and with the executor ready for an approval): a lapsed pending
+request expires on either decision and answers stale, while a lapsed
+approved or retryable request expires as `invalidated` on approval and
+still declines on rejection.
 
 ```quint
 pure def canLapse(s: Queue, id: str): bool = known(s, id) and isOpen(rowAt(s, id).phase) and not(rowAt(s, id).lapsed)

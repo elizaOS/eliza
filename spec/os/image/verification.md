@@ -9,7 +9,7 @@ verified boot. Sources: develop's
 `verify-launcher-image.mjs` and the device halves of
 `aosp-clock-handlers.mjs`, `sense-listener.mjs` (`verifyAospListener`) and
 `secure-camera.mjs` (`verifySecureCameraImage`). The shell is `verifyImage`
-in `src/image/verify-device.vibe`, exported from `@elizaos/os/image`; the
+in `src/image/verify-device.vibe`, exported from `@elizaos/os`; the
 cable update operator ([operator](../update/operator.md)) uses it after an
 update.
 
@@ -71,13 +71,14 @@ pure def lawUnlockedNeverMeetsALockedImage(minimum: BootState): bool = (minimum 
 pure def lawRedNeverMeetsAnyExpectation(minimum: BootState): bool = minimum != Red implies not(verifiedBootNotWeaker(Red, minimum))
 ```
 
-### First-boot grants are exactly the descriptor's defaults, each granted by default and none fixed
+### First-boot grants are the descriptor's defaults or allowlisted compatibility grants, and none fixed
 
 The shell reads the launcher's granted runtime permissions for the user
 with their flags. Each of the descriptor's `defaultPermissions` is granted
-by default; any other grant is one Android makes itself for compatibility,
-carrying that flag; and no grant is fixed (`FIXED`, `SYSTEM_FIXED` or
-`POLICY_FIXED`), so the person can revoke each.
+by default; any other grant must be in `compatibilityGrants`
+(`ACCESS_LOCAL_NETWORK`) and carry Android's compatibility flag; and no
+grant is fixed (`FIXED`, `SYSTEM_FIXED` or `POLICY_FIXED`), so the person
+can revoke each.
 
 ```quint
 type GrantOrigin = GrantedByDefault | CompatibilityGrant | OtherGrant
@@ -253,7 +254,7 @@ pure val stagedImage: ImageExpectation = { fingerprint: "vendor/product:16/BP1A/
   defaultPermissions: List("android.permission.RECORD_AUDIO"), privilegedPermissions: List(), listener: false, boot: BootAtLeast({ minimum: Yellow }) }
 pure val phoneStatePermission = "android.permission.READ_PRIVILEGED_PHONE_STATE"
 pure val stagedListener: ListenerReading = ListenerRead({ privilegedSystemPackage: true, indicatorKept: true, domain: L::listenerSelinuxDomain,
-  granted: L::listenerPrivilegedPermissions.concat(List("android.permission.RECORD_AUDIO")) })
+  granted: L::joinPermissions(L::listenerPrivilegedPermissions, List("android.permission.RECORD_AUDIO")) })
 pure val bootedAsStaged: ImageObservation = { fingerprint: FingerprintRead({ fingerprint: stagedImage.fingerprint }), launcher: SystemApk({ sha256: stagedApk }),
   home: Read({ holds: true }), stockHome: Read({ holds: true }), clock: ClockRead({ clockEnabled: true, handledActions: clockAlarmActions }),
   webView: Read({ holds: true }), grants: GrantsRead({ granted: List(audioGrant) }), sameBoot: Read({ holds: true }), selinux: Enforcing,
@@ -273,6 +274,8 @@ pure val observationValues = Set(bootedAsStaged, { ...bootedAsStaged, selinux: P
   { ...bootedAsStaged, camera: CameraRead({ cameraEnabled: true, systemHandles: secureCaptureActions, launcherHandles: List(),
     gestureEnabled: true, gesturePackage: Pv::secureCameraPackage, gestureNotDisabled: false, cameraHardware: true }) }, { ...bootedAsStaged, privilege: PrivilegeRead({ privilegedApp: false, granted: List() }) },
   { ...bootedAsStaged, home: Unread })
-pure def lawTheStagedImagePasses(expectation: ImageExpectation): bool =
-  (expectation.boot != BootAtLeast({ minimum: Green })) implies imageVerdict(expectation, bootedAsStaged) == Pass
+pure def lawTheStagedImagePasses(withListener: bool, lockedTarget: bool, withPrivileges: bool): bool =
+  imageVerdict({ ...stagedImage, listener: withListener,
+    boot: if (lockedTarget) BootAtLeast({ minimum: Yellow }) else BootUnchecked,
+    privilegedPermissions: if (withPrivileges) List(phoneStatePermission) else List() }, bootedAsStaged) == Pass
 ```

@@ -101,8 +101,13 @@ export function resolveArtifactDisclosure(
 
   if (actor.role === "OWNER" || actor.role === "ADMIN") return "full"
   const grants = record.grants ?? record.share?.grants
-  const grant = grants?.find((g) => g.entityId === ctx.requesterEntityId)
-  if (grant) return grant.mode === "full" ? "full" : "redacted"
+  let hasFullGrant = false
+  for (const grant of grants ?? []) {
+    if (grant.entityId !== ctx.requesterEntityId) continue
+    if (grant.mode !== "full") return "redacted"
+    hasFullGrant = true
+  }
+  if (hasFullGrant) return "full"
 
   if (
     actor.role === "UNRESOLVED"

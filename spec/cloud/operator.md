@@ -2,7 +2,7 @@
 
 The operator runs a deployment through the `elizaos-cloud` command line only;
 there is no HTTP admin route. The commands are `migrate`, `client
-register|update|apply|disable`, `grants mint|disable|revoke`, `prices set|refresh|check`,
+register|update|apply|disable`, `grants mint|assign|complimentary-compute|disable|revoke`, `prices set|check`,
 `credits add --organization <id> --amount <µUSD> --request <id>` and
 `account delete|devices|revoke-devices --user <id>`; `serve` belongs to
 `deployment`. The organization or user named resolves to its one account
@@ -22,7 +22,11 @@ count or by the operator's own identifiers.
 > their account or sign out a lost device from one command line, so that I
 > never need to open a database row, a token or a provider secret to do it.
 
-### Thirteen commands exist, and only credits add and the three account commands name an account
+### The shared admission check requires an existing account for credit, deletion and device commands
+
+The shared check covers `credits add`, `account delete`, `account devices`
+and `account revoke-devices`. [The complimentary grant rule](#a-complimentary-offer-can-revoke-only-the-grant-it-issued)
+checks the recipient separately.
 
 Each command goes through the spec that owns its record. `client register`
 registers a client or replaces its registration
@@ -33,17 +37,15 @@ registers a client or replaces its registration
 reviewed file"). `grants
 revoke --reason <text> (--grant-id <id>… | --code <code>…)` ends each grant
 (`billing/grantCodes` `revokeGrant`), and with `--code` also disables the
-code. `prices refresh` reads the provider's catalogue price of each model the
-profile offers and writes each row through `services/models` `setPrice` under
-`priceRowAccepted`, then reports like `prices check`.
+code.
 
 ```quint
 import types.* from "./shared/types"
 import deployment.* from "./deployment"
 import accounts as A from "./identity/accounts"
 type OperatorCommand =
-  Migrate | RegisterClient | DisableClient | MintGrantCodes | DisableGrantCodes | RevokeGrants
-  | SetPrices | RefreshPrices | CheckPrices | AddCredits | RequestDeletion | ListDevices | RevokeDevices
+  Migrate | RegisterClient | DisableClient | MintGrantCodes | AssignGrant | AssignComplimentaryCompute | DisableGrantCodes | RevokeGrants
+  | SetPrices | CheckPrices | AddCredits | RequestDeletion | ListDevices | RevokeDevices
 pure def namesAnAccount(command: OperatorCommand): bool = Set(AddCredits, RequestDeletion, ListDevices, RevokeDevices).contains(command)
 ```
 
@@ -53,7 +55,10 @@ A command refuses a profile that `deployment` would not start with. Reads
 (`prices check`, `account devices`) are refused on another database too,
 because they read price or personal rows. The shell reads the connected
 database's identity digest; an unreadable one is refused as unavailable,
-another one as a failed precondition. A missing account is `A::Unopened`.
+another one as a failed precondition. `migrate`, like `serve`, reads a
+database that holds no table yet as the profile's own, so it stamps a new
+database; one that holds tables but no identity is unreadable. A missing
+account is `A::Unopened`.
 
 ```quint
 type OperatorVerdict = Proceed | ExistingDeletion | Refused({ refusal: Refusal })
@@ -127,6 +132,60 @@ pure def mintBatchFits(count: int): bool = count >= 1 and count <= maxMintBatch
 pure val countValues = Set(0, 1, maxMintBatch, maxMintBatch + 1)
 pure def lawMintRunsOnlyForABatchThatFits(accepted: bool, identity: StoreIdentity, account: A::AccountStatus, confirmed: bool, count: int): bool =
   runs(decide(accepted, identity, MintGrantCodes, account, confirmed, count)) implies mintBatchFits(count)
+```
+
+### Assignment schedules a sponsored offer even before the intended account exists
+
+`grants assign --email <address> --family <family>` schedules one offer
+identified by the Gmail address and family. An offer waits for verified
+sign-in or activates immediately for an eligible active account. The command
+reports when a paid plan or a prior grant in the family blocks the claim,
+or when the assignment has retired. A repeat uses the same offer. Assignment
+creates no user, session or bearer code. `billing/grantCodes` owns the offer
+terms and redemption.
+
+```quint
+pure def lawAssignmentDoesNotRequireAnExistingAccount(accepted: bool, identity: StoreIdentity, account: A::AccountStatus): bool =
+  runs(decide(accepted, identity, AssignGrant, account, false, 0)) iff (accepted and identity == MatchingDatabase)
+```
+
+### A complimentary offer can revoke only the grant it issued
+
+`grants complimentary-compute --user <account-id>` grants lifetime chat and
+speech to an active verified account. The alternate `--email <recipient>`
+records an offer for that verified address. A verified recipient claims a
+pending offer once. If the account already has a personal grant, the
+operator gets its existing answer. The offer retains the account ID and
+records the grant ID only when the claim created that grant.
+
+`grants revoke --grant-id <id> --reason <reason>` ends the selected grant.
+`grants complimentary-compute --email <recipient> --revoke --reason <reason>`
+retires the offer and ends its recorded grant, when present. The previously
+claimed offers that predate grant provenance can still be retired, and their
+grants can be revoked by exact grant ID. Retirement prevents a pending offer
+from being claimed. An ended grant stays ended.
+
+Before migrating a database with personal compute recorded as ordinary
+grants, stop the previous grant issuer and allowance sweep and let their
+active batches finish. `elizaos-cloud migrate` preserves the personal grant
+IDs and closes their former allowance windows. The ordinary sweep can resume
+after the migration commits.
+
+```quint
+type ComputeOfferClaim = PendingComputeClaim | ExistingComputeClaim({ userId: str }) |
+  IssuedComputeClaim({ userId: str, grantId: str })
+pure def computeOfferClaim(userId: str, grantId: str, created: bool): ComputeOfferClaim =
+  if (created) IssuedComputeClaim({ userId: userId, grantId: grantId }) else ExistingComputeClaim({ userId: userId })
+pure def offerOwnsComputeGrant(claim: ComputeOfferClaim, userId: str, grantId: str): bool = match claim {
+  | PendingComputeClaim => false
+  | ExistingComputeClaim(_) => false
+  | IssuedComputeClaim(issued) => issued.userId == userId and issued.grantId == grantId
+}
+pure def lawAnExistingGrantIsOutsideTheOffer(userId: str, grantId: str, targetUser: str, targetGrant: str): bool =
+  not(offerOwnsComputeGrant(computeOfferClaim(userId, grantId, false), targetUser, targetGrant))
+pure def lawAnIssuedOfferOwnsExactlyItsGrant(userId: str, grantId: str, targetUser: str, targetGrant: str): bool =
+  offerOwnsComputeGrant(computeOfferClaim(userId, grantId, true), targetUser, targetGrant) iff
+    (userId == targetUser and grantId == targetGrant)
 ```
 
 ### The device list shows each key only by its name and dates

@@ -1,6 +1,13 @@
 # Telegram
 
-Telegram supplies bot updates and account-backed message history. The rules follow `plugins/plugin-telegram/{README.md,src/poller-lock.ts,src/dm-policy.ts,src/messageManager.ts,src/sender-auth.ts}` on `develop` at `51aad7ee8a82e1b8e6fa1908ed76d0c344c75d55`.
+Telegram reaches the agent two ways. A bot credential supplies Bot API updates, and the bot rules below follow `plugins/plugin-telegram/{README.md,src/poller-lock.ts,src/dm-policy.ts,src/messageManager.ts,src/sender-auth.ts}` on `develop` at `51aad7ee8a82e1b8e6fa1908ed76d0c344c75d55`. The owner's own user account is held by the agent over MTProto, and is read and written for the owner and, on the owner's approval, by the agent:
+
+- [Outside](./outside.md): a read whose late answers are refused, an attempt sent once with an honest outcome, and a review of what was shown
+- [Account](./account.md): phone code, two-factor password and QR sign-in of a user account, flood waits, revocation, sign-out and the session kept across restarts
+- [Chats](./chats.md): the device's chat list, its filters, folders, search, single-use cursors, mute and counts
+- [Conversation](./conversation.md): one open chat on the device, its pages, visible-only mark read, replies, sends, edits, deletes and reactions
+- [Notices](./notices.md): notices of new messages from the agent's update loop, and their withdrawal
+- [Agent](./agent.md): what the agent may read, and a send it makes only on the owner's approval of the exact text
 
 ## Story: Run one Telegram long-poller for each bot credential
 

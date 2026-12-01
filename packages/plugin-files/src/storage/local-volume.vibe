@@ -1,7 +1,8 @@
-// spec/files/reviewedOperations.md, "The mutation re-reads each selected row and reports each outcome"; spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row"; spec/files/requests.md, "An empty or complete claim needs a full, known listing"; spec/files/requests.md, "Downloads is the Download folder with its folders, and a missing one is empty"; spec/os/android/files/storage.md, "A rename never replaces a different entry and reports the new path only when it happened"
+// spec/files/reviewedOperations.md, "The mutation re-reads each selected row and reports each outcome"; spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row"; spec/files/requests.md, "An empty or complete claim needs a full, known listing"; spec/files/requests.md, "Downloads is the Download folder with its folders, and a missing one is empty"; spec/os/android/files/storage.md, "A rename never replaces a different entry and reports the new path only when it happened"; spec/files/reviewedOperations.md, "A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied"
 module node {
   import { createHash, randomUUID } from "node:crypto"
   import { lstat } from "node:fs/promises"
+  import * as nodePath from "node:path"
 
   export async function identityOf(path: string): Promise<string | undefined> {
     const info = await lstat(path, { bigint: true }).catch(() => undefined)
@@ -13,28 +14,41 @@ module node {
     return (await lstat(path).catch(() => undefined))?.isSymbolicLink() === true
   }
 
+  export async function hasSymlinkSegment(root: string, relativePath: string): Promise<boolean> {
+    let cursor = root
+    for (const part of relativePath.split("/").filter((segment) => segment !== "")) {
+      cursor = nodePath.join(cursor, part)
+      if ((await lstat(cursor).catch(() => undefined))?.isSymbolicLink() === true) return true
+    }
+    return false
+  }
+
   export function trashId(): string {
     return randomUUID()
   }
 }
-import { identityOf, linked, trashId } from node
-import { apply, canPrune, classifyRow, listed, machineOver, initial as fresh, type TrashRow } from "../../gen/files__reviewedOperations.effect.vibe"
-import { renameOutcome, batchMax, type FilesOp, type FilesRowCheck, type FileOutcome } from "../../gen/os__android__files__storage.effect.vibe"
-import { baseName, downloadsListing, filterMatches, freeName, inCategory, joinPath, listing, mimeFromName, parentOf, validName, validPath, within, DOWNLOAD_FOLDER,
-  type StorageEntry, type TrashEntry } from "./model.vibe"
-import { checkSelection, FilesVolume, succeeded, VolumeRefused, type RowOutcome, type RowStatus } from "./volume.vibe"
+import { hasSymlinkSegment, identityOf, linked, trashId } from node
+import { apply, canPrune, classifyRow, emptyErases, machineOver, initial as fresh, type TrashRow } from "../../gen/files__reviewedOperations.effect.vibe"
+import { renameOutcome, type FilesOp, type FilesRowCheck } from "../../gen/os__android__files__storage.effect.vibe"
+import {
+  baseName, downloadsListing, filterMatches, freeName, inCategory, joinPath, listing, mimeFromName, parentOf, validName, validPath, within, DOWNLOAD_FOLDER, type StorageEntry, type TrashEntry, checkSelection, FilesVolume, succeeded, type RowOutcome, type VolumeRefused, ANSWERS, checkErase, decodeRecord, listShown, listUnreadable, newestFirst, recordRead, refused, TRASH, trashEach, unrestorable, type TrashRecord,
+} from "@elizaos/plugin-files-client"
 
-const TRASH = ".Trash-files"
 const WALK_LIMIT = 10_000
-const ANSWERS: Readonly<Record<FileOutcome, RowStatus>> = {
-  Invalid: "invalid", Missing: "missing", Changed: "changed", Unchanged: "unchanged", Admitted: "failed",
-  Copied: "copied", Moved: "moved", Trashed: "trashed", Failed: "failed",
-}
-schema JournalRow { phase: "Visible" | "Journaled" | "InTrash" | "MoveFailed" | "Expiring" | "Gone"; journal: boolean; resident: boolean; deletedAt: number }
-schema TrashRecord { name: string; origin: string; directory: boolean; size: number; mimeType: string; row: JournalRow }
-const decodeRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(TrashRecord))
+const localTrashId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
-const refused = (status: VolumeRefused["status"], message: string) => new VolumeRefused({ status, message })
+function journalIds(files: readonly string[]): string[] {
+  return files.filter((file) => file.endsWith(".json")).map((file) => file.slice(0, -".json".length)).filter((id) => localTrashId.test(id))
+}
+
+function nonTrashPath(raw: string): string | undefined {
+  const path = validPath(raw)
+  return path !== undefined && path.split("/")[0] !== TRASH ? path : undefined
+}
+
+function renameRefused(outcome: ReturnType<typeof renameOutcome>): VolumeRefused {
+  return refused(outcome === "Collision" ? "exists" : outcome === "RenameMissing" ? "missing" : outcome === "RenameInvalid" ? "invalid" : "failed", "The file was not renamed")
+}
 
 export function localVolume(root: string, name = "Internal storage") {
   return Layer.effect(FilesVolume, effect {
@@ -46,6 +60,7 @@ export function localVolume(root: string, name = "Internal storage") {
     const trashInfo = (id: string) => paths.join(root, TRASH, "info", `${id}.json`)
     const exists = (path: string) => Effect.catch(fs.exists(path), () => Effect.succeed(false))
     const identity = (path: string) => promise(() => identityOf(at(path)))
+    const escaped = (path: string) => promise(() => hasSymlinkSegment(root, path))
 
     effect function entry(path: string): (StorageEntry | undefined)!! {
       const info = (fs.stat(at(path)) catch () => undefined)
@@ -63,8 +78,9 @@ export function localVolume(root: string, name = "Internal storage") {
       const entries: StorageEntry[] = []
       let known = true
       for (const child of names) {
-        if (folder === "" && child === TRASH) continue
-        const found = try entry(joinPath(folder, child))
+        const childPath = joinPath(folder, child)
+        if ((folder === "" && child === TRASH) || (try promise(() => linked(at(childPath))))) continue
+        const found = try entry(childPath)
         if (found === undefined) known = false
         else entries.push(found)
       }
@@ -92,7 +108,7 @@ export function localVolume(root: string, name = "Internal storage") {
 
     effect function folderPath(value: string): string!VolumeRefused {
       const folder = validPath(value, true)
-      if (folder === undefined || folder.split("/")[0] === TRASH) throw refused("invalid", "Invalid folder")
+      if (folder === undefined || folder.split("/")[0] === TRASH || (try escaped(folder))) throw refused("invalid", "Invalid folder")
       const found = folder === "" ? undefined : try entry(folder)
       if (folder !== "" && found?.directory !== true) throw refused("missing", "The folder is not there")
       return folder
@@ -101,12 +117,13 @@ export function localVolume(root: string, name = "Internal storage") {
     effect function rowCheck(op: FilesOp, raw: string, token: string | undefined, dest: string): { row: FilesRowCheck; path: string }!! {
       const path = validPath(raw) ?? ""
       const valid = path !== "" && path.split("/")[0] !== TRASH
-      const found = valid ? try entry(path) : undefined
-      const current = valid && !(try promise(() => linked(at(path))))
-      const reviewMatches = token !== undefined && found !== undefined && (try identity(path)) === token
+      const symlinked = valid && (try escaped(path))
+      const found = valid && !symlinked ? try entry(path) : undefined
+      const pathExists = found !== undefined || (symlinked && (try exists(at(path))))
       return { path, row: {
-        validPath: valid, pathExists: found !== undefined, reviewRequired: token !== undefined, reviewMatches, currentOwner: current,
-        sameFolder: op === "Move" && parentOf(path) === dest, descendant: found?.directory === true && within(dest, path),
+        validPath: valid, pathExists, reviewRequired: token !== undefined,
+        reviewMatches: token !== undefined && found !== undefined && (try identity(path)) === token,
+        currentOwner: valid && !symlinked, sameFolder: op === "Move" && parentOf(path) === dest, descendant: found?.directory === true && within(dest, path),
       } }
     }
 
@@ -118,12 +135,15 @@ export function localVolume(root: string, name = "Internal storage") {
     }
 
     effect function record(id: string) {
-      const raw = (fs.readFileString(trashInfo(id)) catch () => undefined)
-      return raw === undefined ? undefined : (decodeRecord(raw) catch () => undefined)
+      if (!localTrashId.test(id)) return { kept: undefined, read: "RecordAbsent" as const }
+      const raw = (fs.readFileString(trashInfo(id)) catch (failure) => failure.reason._tag === "NotFound" ? undefined : null)
+      if (raw === null) return { kept: undefined, read: undefined }
+      const kept = raw === undefined ? undefined : (decodeRecord(raw) catch () => undefined)
+      return { kept, read: recordRead(raw !== undefined, kept) }
     }
 
     effect function journalOf(id: string, base: Omit<typeof TrashRecord.Type, "row">) {
-      return try machineOver(effect () => (try record(id))?.row ?? fresh, (row: TrashRow) => row.phase === "Visible" || row.phase === "Gone"
+      return try machineOver(effect () => (try record(id)).kept?.row ?? fresh, (row: TrashRow) => row.phase === "Visible" || row.phase === "Gone"
         ? Effect.void : orDie(fs.writeFileString(trashInfo(id), JSON.stringify({ ...base, row }))))
     }
 
@@ -160,10 +180,7 @@ export function localVolume(root: string, name = "Internal storage") {
       return written ? { path, status: op === "Copy" ? "copied" : "moved", to: target } : { path, status: "failed" }
     }
 
-    effect function trashIds() {
-      return (fs.readDirectory(paths.join(root, TRASH, "info")) catch (): string[] => [])
-        .filter((file) => file.endsWith(".json")).map((file) => file.slice(0, -".json".length))
-    }
+    effect function trashIds() { return journalIds(fs.readDirectory(paths.join(root, TRASH, "info")) catch (): string[] => []) }
 
     effect function prune(id: string, kept: typeof TrashRecord.Type, now: number) {
       const { row: _row, ...base } = kept
@@ -182,7 +199,7 @@ export function localVolume(root: string, name = "Internal storage") {
       },
       effect category(category) {
         if (category === "downloads") {
-          if (!(try exists(at(DOWNLOAD_FOLDER)))) return { ...downloadsListing("DownloadFolderAbsent", [], { metadataKnown: false, partial: false }), count: 0 }
+          if (!(try exists(at(DOWNLOAD_FOLDER))) || (try escaped(DOWNLOAD_FOLDER))) return { ...downloadsListing("DownloadFolderAbsent", [], { metadataKnown: false, partial: false }), count: 0 }
           const { entries, known } = try children(DOWNLOAD_FOLDER)
           return { ...downloadsListing("DownloadFolderListed", entries, { metadataKnown: known, partial: false }), count: entries.length }
         }
@@ -199,6 +216,7 @@ export function localVolume(root: string, name = "Internal storage") {
         const tokens: string[] = []
         for (const raw of selected) {
           const path = validPath(raw)
+          if (path !== undefined && (try escaped(path))) throw refused("invalid", "A selected file is behind a link")
           const token = path === undefined ? undefined : try identity(path)
           if (token === undefined) throw refused("missing", "A selected file is not there")
           tokens.push(token)
@@ -212,19 +230,15 @@ export function localVolume(root: string, name = "Internal storage") {
         for (const [index, path] of selected.entries()) outcomes.push(try transferRow(copy ? "Copy" : "Move", path, reviewed?.[index], folder))
         return outcomes
       },
-      trash: ({ paths: selected, reviewed }) => namespace(effect {
-        try checkSelection(selected, reviewed)
-        const outcomes: RowOutcome[] = []
-        for (const [index, path] of selected.entries()) outcomes.push(try trashRow(path, reviewed?.[index]))
-        return outcomes
-      }),
+      trash: ({ paths: selected, reviewed }) => namespace(trashEach(selected, reviewed, trashRow)),
       trashList: () => namespace(effect {
         const now = try Clock.currentTimeMillis
         const items: TrashEntry[] = []
         for (const id of try trashIds()) {
-          const kept = try record(id)
-          if (kept === undefined) continue
-          const resident = try exists(trashFile(id))
+          const { kept, read } = try record(id)
+          const resident = read === undefined ? undefined : (fs.exists(trashFile(id)) catch () => undefined)
+          if (read === undefined || resident === undefined) throw refused("unavailable", "The Trash item could not be read")
+          if (listUnreadable(items, id, read, resident) || kept === undefined) continue
           if (!resident) {
             fs.remove(trashInfo(id)) catch () => undefined
             continue
@@ -233,20 +247,21 @@ export function localVolume(root: string, name = "Internal storage") {
             try prune(id, kept, now)
             continue
           }
-          if (listed(kept.row, now)) items.push({ id, name: kept.name, origin: kept.origin, directory: kept.directory, mimeType: kept.mimeType, size: kept.size, deletedAt: kept.row.deletedAt })
+          listShown(items, id, kept, now)
         }
-        return items.sort((a, b) => b.deletedAt - a.deletedAt)
+        return newestFirst(items)
       }),
       restore: (ids) => namespace(effect {
         const outcomes: RowOutcome[] = []
         for (const id of ids) {
-          const kept = try record(id)
-          if (kept === undefined || !(try exists(trashFile(id)))) {
-            outcomes.push({ path: id, status: "missing" })
+          const { kept, read } = try record(id)
+          const resident = kept === undefined ? false : (fs.exists(trashFile(id)) catch () => undefined)
+          if (kept === undefined || !resident) {
+            outcomes.push(read === undefined || resident === undefined ? { path: id, status: "failed" } : unrestorable(id, read, resident) ?? { path: id, status: "missing" })
             continue
           }
           const origin = parentOf(kept.origin)
-          const folder = validPath(origin, true) !== undefined && origin.split("/")[0] !== TRASH ? origin : ""
+          const folder = validPath(origin, true) !== undefined && origin.split("/")[0] !== TRASH && !(try escaped(origin)) ? origin : ""
           fs.makeDirectory(at(folder), { recursive: true }) catch () => undefined
           const target = (placed(folder, kept.name, kept.directory) catch () => undefined)
           const moved = target !== undefined && (try succeeded(fs.rename(trashFile(id), at(target))))
@@ -256,13 +271,15 @@ export function localVolume(root: string, name = "Internal storage") {
         return outcomes
       }),
       emptyTrash: (ids, confirmed) => namespace(effect {
-        if (!confirmed) throw refused("confirmation-required", "Confirm before deleting permanently.")
-        if (ids.length < 1 || ids.length > batchMax || new Set(ids).size !== ids.length) throw refused("invalid", "Select the Trash items to erase")
+        try checkErase(ids, confirmed, "Select the Trash items to erase")
         const known = new Set(try trashIds())
         let count = 0
         for (const id of ids) {
           if (!known.has(id)) continue
-          const data = try succeeded(fs.remove(trashFile(id), { recursive: true }))
+          const { read } = try record(id)
+          const resident = (fs.exists(trashFile(id)) catch () => undefined)
+          if (read === undefined || resident === undefined || !emptyErases(read, resident)) continue
+          const data = !resident || (try succeeded(fs.remove(trashFile(id), { recursive: true })))
           if (data && (try succeeded(fs.remove(trashInfo(id))))) count++
         }
         return count
@@ -278,18 +295,17 @@ export function localVolume(root: string, name = "Internal storage") {
         return target
       },
       effect rename(path, newName) {
-        const source = validPath(path)
+        const source = nonTrashPath(path)
         const valid = validName(newName)
         const target = source === undefined || valid === undefined ? undefined : joinPath(parentOf(source), valid)
-        const sourceFound = source !== undefined && (try entry(source)) !== undefined
+        const sourceLinked = source !== undefined && (try escaped(source))
+        const sourceFound = source !== undefined && !sourceLinked && (try entry(source)) !== undefined
         const targetIsLink = target !== undefined && (try promise(() => linked(at(target))))
         const targetExists = target !== undefined && (try exists(at(target)))
-        const targetSameFile = targetExists && source !== undefined && target !== undefined && (try identity(source)) === (try identity(target))
-        const facts = { nameValid: valid !== undefined && !valid.startsWith("."), sourceFound, targetIsLink, targetExists, targetSameFile, renamed: false }
-        if (renameOutcome({ ...facts, renamed: true }) !== "Renamed" || source === undefined || target === undefined) {
-          const outcome = renameOutcome(facts)
-          throw refused(outcome === "Collision" ? "exists" : outcome === "RenameMissing" ? "missing" : outcome === "RenameInvalid" ? "invalid" : "failed", "The file was not renamed")
-        }
+        const sourceIdentity = sourceFound ? try identity(source) : undefined
+        const targetSameFile = targetExists && sourceIdentity !== undefined && target !== undefined && sourceIdentity === (try identity(target))
+        const facts = { nameValid: source !== undefined && !sourceLinked && valid !== undefined && !valid.startsWith("."), sourceFound, targetIsLink, targetExists, targetSameFile, renamed: false }
+        if (renameOutcome({ ...facts, renamed: true }) !== "Renamed" || source === undefined || target === undefined) throw renameRefused(renameOutcome(facts))
         const renamed = try succeeded(fs.rename(at(source), at(target)))
         if (renameOutcome({ ...facts, renamed }) !== "Renamed") throw refused("failed", "The file was not renamed")
         return target

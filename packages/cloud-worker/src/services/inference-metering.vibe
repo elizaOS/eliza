@@ -1,0 +1,754 @@
+// spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"
+import { admission, apply, deploymentFunded, dispatchedTimeout, initial, reservedFor, reservedTimeout, sponsorshipFits } from "../../gen/cloud__shared__metering.effect.vibe"
+import { synthesisReplayLane } from "../../gen/cloud__services__speech.effect.vibe"
+import { refused, Refused } from "../http/refusal.vibe"
+import type { Signed } from "../http/request-auth.vibe"
+import type { RouteContext } from "../http/routes.vibe"
+import { activateFundingLease, applyFundingReceipt, applyMapsFundingReturn, dispatchSynthesisRepeat, dispatchWhileStanding, fenceFundingLease, fundingLeaseLifetime, fundingLeaseRenewalLead, issueFundingLease, recordDeliveredUsage, releaseFundingLease, renderHoldKey, renewFundingLease, reserve, settle, type FundingLease, type HoldKey, type MapsFundingRequired, type MapsFundingReturn, type Settlement } from "../shared/metering.vibe"
+import { requestDigest } from "../shared/dispatch-once.vibe"
+import { newId, tokenDigest } from "../shared/sealing.vibe"
+import { Store, toInt, toText } from "../store/connection.vibe"
+import { cachedGrantRefusal, type ObservedInferenceGrant } from "./inference-admission.vibe"
+import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainKey, legacyInferenceReplayKey, type InferenceCache } from "./inference-cache.vibe"
+
+import type { PublicInferenceCapacity, PublicInferenceOperation, PublicInferencePermit } from "./public-inference-capacity.vibe"
+
+export interface CachedInference {
+  readonly grant: ObservedInferenceGrant
+  readonly cache: InferenceCache
+  readonly readOnly?: {
+    readonly defer: (work: () => Promise<void>) => void
+    readonly replay?: string
+    readonly capacity?: PublicInferenceCapacity
+    permit?: PublicInferencePermit
+  }
+  readonly background: (work: void!{ readonly _tag: string }!Store) => void
+}
+
+export effect function takeProviderCapacity(access: CachedInference | undefined, operation: PublicInferenceOperation) {
+  if (!access?.readOnly?.capacity) return
+  const permit = access.readOnly.capacity.take(access.grant, operation, try Clock.currentTimeMillis, access.readOnly.defer)
+  if (permit instanceof Refused) throw permit
+  access.readOnly.permit = permit
+}
+
+const recordCompletedReceipt = `
+if redis.call('HEXISTS', KEYS[1], 'state') == 1 then return 0 end
+redis.call('HSET', KEYS[1], 'state', ARGV[1], 'receipt', ARGV[2], 'settlement', ARGV[3])
+redis.call('ZADD', KEYS[2], ARGV[4], ARGV[5])
+return 1`
+
+const wireMoney = `
+local maxAmount = 9007199254740991
+local function money(value)
+  if value == 0 then return '0' end
+  return string.format('%.0f', value)
+end
+local function validAmount(value)
+  return value and value >= 0 and value <= maxAmount and value == math.floor(value)
+end
+`
+const reserveReceipts = wireMoney + `
+local sponsoredService = {SponsoredInference='MeteredInference', SponsoredSpeech='MeteredSpeech'}
+local function allocate(pool, leaseId, receipts)
+  local lease = redis.call('HMGET', pool, 'id', 'state', 'expires', 'allowance', 'credit')
+  if lease[1] ~= leaseId or lease[2] ~= 'open' or tonumber(lease[3]) <= receipts[1].at then return 'funding-unavailable' end
+  local allowance, credit = tonumber(lease[4]), tonumber(lease[5])
+  if not validAmount(allowance) or not validAmount(credit) then return 'funding-unavailable' end
+  local sponsor = sponsoredService[receipts[1].lane]
+  for _,receipt in ipairs(receipts) do
+    local quote = tonumber(receipt.quote)
+    if not validAmount(quote) or sponsoredService[receipt.lane] ~= sponsor or (sponsor and receipt.key.service ~= sponsor) then return 'funding-unavailable' end
+    if not sponsor then
+      local availableAllowance = receipt.lane == 'AllowanceThenCredits' and allowance or 0
+      local offer = math.min(maxAmount, availableAllowance + credit)
+      if offer < quote then return 'funding-short' end
+      local held = math.min(receipt.target, offer)
+      local fromAllowance = math.min(held, availableAllowance)
+      local fromCredit = held - fromAllowance
+      receipt.reservation = {leaseId=leaseId, fromAllowance=money(fromAllowance), fromCredits=money(fromCredit)}
+      allowance = allowance - fromAllowance
+      credit = credit - fromCredit
+    end
+  end
+  if not sponsor then
+    redis.call('HSET', pool, 'allowance', money(allowance), 'credit', money(credit))
+    redis.call('HINCRBY', pool, 'active', #receipts)
+  end
+  return 'fresh'
+end
+local function save(key, receipt, state)
+  receipt.quote = money(tonumber(receipt.quote))
+  receipt.target = nil
+  redis.call('HSET', key, 'state', state, 'receipt', cjson.encode(receipt))
+end
+`
+
+const openReceipt = reserveReceipts + `
+if redis.call('EXISTS', KEYS[4]) == 1 then return 'funding-unavailable' end
+local function replayState(receipt, archive)
+  local state = redis.call('HGET', receipt, 'state')
+  if state == 'dispatched' or state == 'chargeable' or state == 'free' or state == 'legacy-chargeable' or state == 'legacy-free' then return state end
+  if state or redis.call('EXISTS', receipt) == 1 then return 'replay-invalid' end
+  if not archive then return false end
+  local archived = redis.call('HGET', archive, ARGV[6])
+  if archived == 'chargeable' or archived == 'free' then return 'legacy-' .. archived end
+  if archived then return 'replay-invalid' end
+  return false
+end
+local archive = ARGV[6] ~= '' and KEYS[#KEYS] or nil
+local state
+if ARGV[5] == 'repeat' then
+  local original = replayState(KEYS[5], archive)
+  if original == 'replay-invalid' then return original end
+  if original ~= 'dispatched' and original ~= 'chargeable' and original ~= 'legacy-chargeable' then return 'repeat-refused' end
+  state = replayState(KEYS[1])
+else
+  state = replayState(KEYS[1], archive)
+end
+if state then return state end
+local receipt = cjson.decode(ARGV[1])
+local result = allocate(KEYS[3], ARGV[4], {receipt})
+if result ~= 'fresh' then return result end
+receipt.dispatchedAt = receipt.at
+save(KEYS[1], receipt, 'dispatched')
+redis.call('ZADD', KEYS[2], ARGV[2], ARGV[3])
+return 'fresh'`
+
+const openSpeechWindow = reserveReceipts + `
+if redis.call('EXISTS', KEYS[9]) == 1 then return 'funding-unavailable' end
+local window = cjson.decode(ARGV[1])
+local socket = redis.call('HMGET', KEYS[1], 'status', 'expires', 'window')
+if socket[1] ~= 'claimed' or tonumber(socket[2]) <= window.now or tonumber(socket[3] or '0') + 1 ~= window.number then return 'session-closed' end
+if redis.call('EXISTS', KEYS[7], KEYS[8]) ~= 0 then return 'session-closed' end
+local daily = redis.call('HMGET', KEYS[2], 'id', 'state', 'used', 'nonce', 'dayEndsAt')
+if daily[1] ~= window.dayOwnerId or daily[2] ~= 'open' or tonumber(daily[5]) <= window.now then return 'daily-unavailable' end
+local used = tonumber(daily[3])
+if not used or used < 0 then return 'daily-unavailable' end
+local total = used + window.duration
+if window.complimentaryCompute ~= true and total > window.limit then return 'allowance-short' end
+local receipts = {cjson.decode(ARGV[2]), cjson.decode(ARGV[3])}
+local result = allocate(KEYS[6], ARGV[4], receipts)
+if result ~= 'fresh' then return result end
+local state = 'reserved'
+if window.opening == 'first' then
+  state = 'dispatched'
+  receipts[1].dispatchedAt = window.now
+  receipts[2].dispatchedAt = window.now
+end
+save(KEYS[7], receipts[1], state)
+save(KEYS[8], receipts[2], state)
+redis.call('ZADD', KEYS[5], ARGV[5], ARGV[6], ARGV[5], ARGV[7])
+local sequence = redis.call('HINCRBY', KEYS[2], 'sequence', 1)
+redis.call('HSET', KEYS[2], 'used', total)
+redis.call('HSET', KEYS[1], 'expires', window.expiresAt, 'window', window.number)
+redis.call('PEXPIREAT', KEYS[1], window.retainUntil)
+redis.call('HSET', KEYS[3], ARGV[6], cjson.encode({id=daily[1], userId=receipts[1].owner.userId, day=window.day,
+  activationNonce=daily[4], sequence=sequence, sessionId=receipts[1].key.requestId, window=window.number, admittedAt=window.now,
+  complimentary=window.complimentaryCompute}))
+redis.call('ZADD', KEYS[4], window.now, ARGV[6])
+return 'fresh'`
+
+const markSpeechWindow = `
+if redis.call('HGET', KEYS[1], 'status') ~= 'claimed' or tonumber(redis.call('HGET', KEYS[1], 'expires')) <= tonumber(ARGV[1]) then return 0 end
+local receipts = {}
+for i=3,4 do
+  local stored = redis.call('HMGET', KEYS[i], 'state', 'receipt')
+  if stored[1] ~= 'reserved' or not stored[2] then return 0 end
+  receipts[i] = cjson.decode(stored[2])
+end
+for i=3,4 do
+  receipts[i].dispatchedAt = tonumber(ARGV[1])
+  redis.call('HSET', KEYS[i], 'state', 'dispatched', 'receipt', cjson.encode(receipts[i]))
+  redis.call('ZADD', KEYS[2], ARGV[2], ARGV[i])
+end
+return 1`
+
+const settleReceipt = wireMoney + `
+local function recordSettlement(key, pool, encodedOutcome)
+  local encoded = redis.call('HGET', key, 'receipt')
+  if not encoded then return false end
+  local receipt = cjson.decode(encoded)
+  local settlement = cjson.decode(encodedOutcome)
+  local reservation = receipt.reservation
+  if reservation then
+    if redis.call('HGET', pool, 'id') ~= reservation.leaseId then return false end
+    local freeCredit = tonumber(redis.call('HGET', pool, 'credit'))
+    local active = tonumber(redis.call('HGET', pool, 'active'))
+    if not validAmount(freeCredit) or not active or active < 1 then return false end
+    local actual = 0
+    if settlement.kind == 'known' then actual = settlement.actual
+    elseif settlement.kind == 'unknown' then actual = tonumber(receipt.quote) end
+    if not validAmount(actual) then return false end
+    local heldAllowance, heldCredit = tonumber(reservation.fromAllowance), tonumber(reservation.fromCredits)
+    local allowance = math.min(heldAllowance, actual)
+    local credit = math.min(heldCredit + freeCredit, actual - allowance)
+    redis.call('HINCRBY', pool, 'allowance', money(heldAllowance - allowance))
+    redis.call('HINCRBY', pool, 'credit', money(heldCredit - credit))
+    redis.call('HINCRBY', pool, 'active', -1)
+    receipt.projected = { sequence=redis.call('HINCRBY', pool, 'sequence', 1), charged=money(allowance+credit), uncollected=money(actual-allowance-credit) }
+    redis.call('HSET', key, 'receipt', cjson.encode(receipt))
+  end
+  return true
+end
+`
+const closeReceipt = settleReceipt + `
+local state = redis.call('HGET', KEYS[1], 'state')
+if not state then return 0 end
+if state ~= 'dispatched' and state ~= 'reserved' then return 1 end
+local outcome = cjson.decode(ARGV[2])
+if (state == 'reserved') ~= (outcome.kind == 'release') then return 0 end
+if not recordSettlement(KEYS[1], KEYS[3], ARGV[2]) then return 0 end
+redis.call('HSET', KEYS[1], 'state', ARGV[1], 'settlement', ARGV[2])
+redis.call('ZADD', KEYS[2], ARGV[3], ARGV[4])
+return 1`
+
+const dueReceipt = settleReceipt + `
+local at = redis.call('ZSCORE', KEYS[2], ARGV[1])
+if not at or tonumber(at) > tonumber(ARGV[2]) then return false end
+local state = redis.call('HGET', KEYS[1], 'state')
+if state == 'dispatched' or state == 'reserved' then
+  local outcome = state == 'reserved' and '{"kind":"release"}' or '{"kind":"unknown"}'
+  if not recordSettlement(KEYS[1], KEYS[3], outcome) then return redis.error_reply('funding receipt unavailable') end
+  redis.call('HSET', KEYS[1], 'state', state == 'reserved' and 'free' or 'chargeable', 'settlement', outcome)
+end
+return redis.call('HMGET', KEYS[1], 'receipt', 'settlement')`
+
+const acknowledgeReceipt = `
+redis.call('HDEL', KEYS[1], 'receipt', 'settlement')
+if ARGV[2] ~= 'keep' then redis.call('PEXPIREAT', KEYS[1], ARGV[2]) end
+return redis.call('ZREM', KEYS[2], ARGV[1])`
+
+const prepareFunding = `
+local prior = redis.call('HMGET', KEYS[1], 'id', 'state', 'nonce')
+if redis.call('EXISTS', KEYS[3]) == 1 then
+  if prior[1] == ARGV[1] then return false end
+  return 'draining'
+end
+if prior[1] == ARGV[1] then
+  if prior[2] == 'prepared' or prior[2] == 'open' then return prior[3] end
+  return false
+end
+if prior[1] and prior[2] ~= 'released' then return false end
+redis.call('HSET', KEYS[1], 'id', ARGV[1], 'state', 'prepared', 'expires', ARGV[2],
+           'allowance', ARGV[3], 'credit', ARGV[4], 'active', 0, 'sequence', 0, 'nonce', ARGV[6])
+redis.call('ZADD', KEYS[2], ARGV[2], ARGV[5])
+return ARGV[6]`
+
+const enableFunding = `
+if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
+local lease = redis.call('HMGET', KEYS[1], 'id', 'state', 'expires', 'nonce')
+if lease[1] ~= ARGV[1] or lease[4] ~= ARGV[3] or (lease[2] ~= 'prepared' and lease[2] ~= 'open') or tonumber(lease[3]) <= tonumber(ARGV[2]) then return 0 end
+local expiry = math.max(tonumber(lease[3]), tonumber(ARGV[4]))
+redis.call('HSET', KEYS[1], 'state', 'open', 'expires', expiry)
+redis.call('ZADD', KEYS[3], expiry, ARGV[5])
+return 1`
+
+const freezeFunding = `
+local lease = redis.call('HMGET', KEYS[1], 'id', 'state', 'expires', 'active', 'sequence', 'allowance', 'credit', 'nonce')
+if not lease[1] or lease[2] == 'released' or (tonumber(lease[3]) > tonumber(ARGV[1]) and redis.call('EXISTS', KEYS[2]) == 0) then return false end
+redis.call('HSET', KEYS[1], 'state', 'fenced')
+if tonumber(lease[4]) ~= 0 then return false end
+return {lease[1], tonumber(lease[5]), tonumber(lease[6]), tonumber(lease[7]), lease[8]}`
+
+const releaseFunding = `
+local lease = redis.call('HMGET', KEYS[1], 'id', 'state')
+if lease[1] ~= ARGV[1] or (lease[2] ~= 'fenced' and lease[2] ~= 'released') then return 0 end
+redis.call('HSET', KEYS[1], 'state', 'released')
+redis.call('ZREM', KEYS[2], ARGV[2])
+return 1`
+
+const returnMapsFunding = wireMoney + `
+local terms = cjson.decode(ARGV[1])
+local prior = redis.call('GET', KEYS[2])
+if prior then
+  if cjson.decode(prior).requestDigest ~= terms.requestDigest then return 'conflict' end
+  return prior
+end
+if redis.call('EXISTS', KEYS[5]) == 1 then return false end
+local pool = redis.call('HMGET', KEYS[1], 'id', 'nonce', 'state', 'expires', 'allowance', 'credit')
+local expiresAt, allowance, credit = tonumber(pool[4]), tonumber(pool[5]), tonumber(pool[6])
+if pool[1] ~= terms.leaseId or pool[2] ~= terms.activationNonce or pool[3] ~= 'open' or expiresAt <= terms.returnedAt then return false end
+if not validAmount(allowance) or not validAmount(credit) or not validAmount(terms.quote)
+  or not validAmount(terms.allowanceAvailable) or not validAmount(terms.creditAvailable) then return false end
+local paidAllowance = terms.lane == 'AllowanceThenCredits' and terms.allowanceAvailable or 0
+local leasedAllowance = terms.lane == 'AllowanceThenCredits' and allowance or 0
+local offered = math.min(maxAmount, paidAllowance + leasedAllowance + terms.creditAvailable + credit)
+if offered < terms.quote then return 'short' end
+local needed = math.min(math.max(terms.quote + math.floor(terms.quote / 2), 1), offered)
+local allowanceNeeded = math.min(needed, paidAllowance + leasedAllowance)
+local takeAllowance = math.max(0, allowanceNeeded - paidAllowance)
+local takeCredit = math.max(0, needed - allowanceNeeded - terms.creditAvailable)
+local sequence = redis.call('HINCRBY', KEYS[1], 'sequence', 1)
+redis.call('HINCRBY', KEYS[1], 'allowance', money(-takeAllowance))
+redis.call('HINCRBY', KEYS[1], 'credit', money(-takeCredit))
+local returned = cjson.encode({leaseId=terms.leaseId, organizationId=terms.organizationId, activationNonce=terms.activationNonce,
+  sequence=sequence, receiptId=terms.receiptId, returnedAt=terms.returnedAt, allowanceMicros=money(takeAllowance), creditMicros=money(takeCredit),
+  key=terms.key, requestDigest=terms.requestDigest, quote=money(terms.quote), lane=terms.lane, allowanceExhausted=leasedAllowance == takeAllowance})
+redis.call('SET', KEYS[2], returned, 'PXAT', expiresAt + tonumber(ARGV[2]))
+redis.call('HSET', KEYS[3], terms.receiptId, returned)
+redis.call('ZADD', KEYS[4], terms.returnedAt + 5000, terms.receiptId)
+return returned`
+const acknowledgeMapsReturn = `
+if redis.call('HGET', KEYS[1], ARGV[1]) ~= ARGV[2] then return 0 end
+if redis.call('GET', KEYS[3]) == ARGV[2] then redis.call('DEL', KEYS[3]) end
+redis.call('HDEL', KEYS[1], ARGV[1])
+return redis.call('ZREM', KEYS[2], ARGV[1])`
+
+const Amount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
+const WireAmount = Schema.Union([Amount, Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))])
+const decodeFrozenFunding = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyString, Amount, Amount, Amount, Schema.NonEmptyString]))
+const decodeMapsReturn = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({
+  leaseId: Schema.NonEmptyString, organizationId: Schema.NonEmptyString, activationNonce: Schema.NonEmptyString,
+  sequence: Schema.Int.check(Schema.isGreaterThan(0)), receiptId: Schema.NonEmptyString, returnedAt: Amount,
+  allowanceMicros: WireAmount, creditMicros: WireAmount, key: Schema.NonEmptyString, requestDigest: Schema.NonEmptyString, quote: WireAmount,
+  lane: Schema.Literals(["AllowanceThenCredits", "CreditsOnly"]), allowanceExhausted: Schema.Boolean
+})))
+const Outcome = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("known"), actual: Amount }),
+  Schema.Struct({ kind: Schema.Literal("release") }), Schema.Struct({ kind: Schema.Literal("unknown") })
+])
+const Receipt = Schema.Struct({
+  publicPermitId: Schema.optionalKey(Schema.String),
+  owner: Schema.Struct({ organizationId: Schema.String, userId: Schema.String }),
+  key: Schema.Struct({
+    service: Schema.Literals(["MeteredInference", "MeteredSpeech"]), caller: Schema.String, requestId: Schema.String,
+    part: Schema.Union([Schema.Struct({ tag: Schema.Literal("WholeRequest") }), Schema.Struct({
+      tag: Schema.Literal("SpeechWindow"), direction: Schema.Literals(["Transcribe", "Synthesize"]), window: Amount
+    })])
+  }),
+  lane: Schema.Literals(["SponsoredInference", "SponsoredSpeech", "AllowanceThenCredits", "CreditsOnly"]),
+  quote: WireAmount, at: Amount, replayUntil: Schema.NullOr(Amount), dispatchedAt: Schema.optionalKey(Amount),
+  reservation: Schema.optionalKey(Schema.Struct({ leaseId: Schema.NonEmptyString, fromAllowance: WireAmount, fromCredits: WireAmount })),
+  projected: Schema.optionalKey(Schema.Struct({ sequence: Schema.Int.check(Schema.isGreaterThan(0)), charged: WireAmount, uncollected: WireAmount }))
+})
+const decodePending = Schema.decodeUnknownEffect(Schema.Tuple([Schema.fromJsonString(Receipt), Schema.fromJsonString(Outcome)]))
+
+function queueKey(cache: InferenceCache) {
+  return `${cache.prefix}usage:due`
+}
+
+function receiptKey(cache: InferenceCache, key: string) {
+  return `${cache.prefix}usage:call:${key}`
+}
+
+function fundingKey(cache: InferenceCache, organizationId: string) {
+  return `${cache.prefix}funding:${encodeURIComponent(organizationId)}`
+}
+
+function fundingKeyFromReceipt(cache: InferenceCache, rendered: string) {
+  return `${cache.prefix}funding:${rendered.split("/")[0]}`
+}
+
+function fundingQueue(cache: InferenceCache) {
+  return `${cache.prefix}funding:due`
+}
+
+const mapsReturnQueue = (cache: InferenceCache) => cache.prefix + "funding:maps:due"
+const mapsReturns = (cache: InferenceCache) => cache.prefix + "funding:maps:pending"
+const mapsRequest = (cache: InferenceCache, leaseId: string, key: string) =>
+  cache.prefix + "funding:maps:return:" + requestDigest({ leaseId, key })
+
+effect function command(cache: InferenceCache, args: ReadonlyArray<string | number>) {
+  const now = try Clock.currentTimeMillis
+  return try tryPromise({ try: () => cache.command(args), catch: () => refused("ServiceUnavailable", "NoReason", now + 1000) })
+}
+
+const decodeIdleFunding = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString,
+  Schema.Literals(["prepared", "open", "fenced"]), WireAmount, WireAmount]))
+
+export effect function readIdleInferenceFunding(cache: InferenceCache, lease: FundingLease): { readonly allowanceMicros: number; readonly creditMicros: number }!Refused {
+  if (lease.cacheScope !== cache.prefix) throw refused("ServiceUnavailable")
+  const raw = try command(cache, ["HMGET", fundingKey(cache, lease.organizationId), "id", "nonce", "state", "allowance", "credit"])
+  const [id, nonce, , allowanceMicros, creditMicros] = decodeIdleFunding(raw) catch effect () => { throw refused("ServiceUnavailable") }
+  if (id !== lease.id || nonce !== lease.activationNonce || allowanceMicros > lease.remainingAllowanceMicros || creditMicros > lease.remainingCreditMicros) {
+    throw refused("ServiceUnavailable")
+  }
+  return { allowanceMicros, creditMicros }
+}
+
+export effect function reclaimFundingForMaps(cache: InferenceCache, short: MapsFundingRequired, key: string, digest: string): MapsFundingReturn!Refused {
+  const now = try Clock.currentTimeMillis
+  const { organizationId, leaseId, activationNonce, quote, lane, allowanceAvailable, creditAvailable } = short
+  const terms = { organizationId, leaseId, activationNonce, quote, lane, allowanceAvailable, creditAvailable,
+    receiptId: newId(), key, requestDigest: digest, returnedAt: now }
+  const returned = try command(cache, ["EVAL", returnMapsFunding, 5, fundingKey(cache, organizationId),
+    mapsRequest(cache, leaseId, key), mapsReturns(cache), mapsReturnQueue(cache), inferenceDrainKey(cache), JSON.stringify(terms), dispatchedTimeout])
+  if (returned === "short") throw refused("InsufficientCredits")
+  if (returned === "conflict") throw refused("IdempotencyConflict")
+  return decodeMapsReturn(returned) catch effect () => { throw refused("ServiceUnavailable", "NoReason", now + 1000) }
+}
+
+effect function flushMapsFundingReturns(cache: InferenceCache, now: number) {
+  const due = try command(cache, ["ZRANGEBYSCORE", mapsReturnQueue(cache), "-inf", now, "LIMIT", 0, 100])
+  const ids = Schema.decodeUnknownEffect(Schema.Array(Schema.String))(due) catch effect () => { throw refused("ServiceUnavailable") }
+  for (const id of ids) {
+    const project = effect {
+      const raw = try command(cache, ["HGET", mapsReturns(cache), id])
+      if (typeof raw !== "string") return
+      const returned = try decodeMapsReturn(raw)
+      if (returned.receiptId !== id) throw refused("ServiceUnavailable")
+      try applyMapsFundingReturn(returned)
+      try command(cache, ["EVAL", acknowledgeMapsReturn, 3, mapsReturns(cache), mapsReturnQueue(cache),
+        mapsRequest(cache, returned.leaseId, returned.key), id, raw])
+    }
+    project catch effect (failure) => {
+      try annotateLogs(logWarning("a maps funding return awaits its ledger"), { failure: failure._tag })
+      try deferInferenceSweep(cache, mapsReturnQueue(cache), id, now, false)
+    }
+  }
+}
+
+effect function closeFundingLease(cache: InferenceCache, organizationId: string, now: number) {
+  const key = fundingKey(cache, organizationId)
+  const frozen = try command(cache, ["EVAL", freezeFunding, 2, key, inferenceDrainKey(cache), now])
+  if (frozen === false || frozen === null) return false
+  const [leaseId, fenceThrough, remainingAllowanceMicros, remainingCreditMicros, activationNonce] = decodeFrozenFunding(frozen) catch effect () => { throw refused("ServiceUnavailable") }
+  const fence = { leaseId, organizationId, activationNonce, fenceThrough }
+  try fenceFundingLease(fence)
+  try releaseFundingLease({ ...fence, remainingAllowanceMicros, remainingCreditMicros })
+  try command(cache, ["EVAL", releaseFunding, 2, key, fundingQueue(cache), leaseId, organizationId])
+  return true
+}
+
+export effect function refreshInferenceFunding(cache: InferenceCache, organizationId: string) {
+  const now = try Clock.currentTimeMillis
+  closeFundingLease(cache, organizationId, now) catch () => undefined
+  const lease = try issueFundingLease({ id: newId(), organizationId, cacheScope: cache.prefix, expiresAt: now + fundingLeaseLifetime })
+  if (lease.expiresAt <= now || lease.phase === "fenced" || lease.phase === "released") return undefined
+  const key = fundingKey(cache, organizationId)
+  const activationNonce = lease.activationNonce ?? do {
+    const prepared = try command(cache, ["EVAL", prepareFunding, 3, key, fundingQueue(cache), inferenceDrainKey(cache), lease.id, lease.expiresAt,
+      lease.allowanceMicros, lease.creditMicros, organizationId, newId()])
+    if (prepared === "draining") {
+      const fence = { leaseId: lease.id, organizationId, activationNonce: null, fenceThrough: 0 }
+      try releaseFundingLease({ ...fence, remainingAllowanceMicros: lease.remainingAllowanceMicros, remainingCreditMicros: lease.remainingCreditMicros })
+      throw refused("ServiceUnavailable", "NoReason", now + 1000)
+    }
+    if (typeof prepared !== "string" || prepared === "") throw refused("ServiceUnavailable")
+    const opened = try activateFundingLease({ organizationId, leaseId: lease.id, activationNonce: prepared })
+    opened.activationNonce
+  }
+  if (activationNonce === null) return undefined
+  const expiry = lease.expiresAt - now > fundingLeaseRenewalLead ? lease.expiresAt :
+    (try renewFundingLease({ organizationId, leaseId: lease.id, activationNonce, expiresAt: now + fundingLeaseLifetime })).expiresAt
+  const opened = try command(cache, ["EVAL", enableFunding, 3, key, inferenceDrainKey(cache), fundingQueue(cache), lease.id, now, activationNonce, expiry, organizationId])
+  return opened === 1 ? lease.id : undefined
+}
+
+const unpreparedLeases = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
+  id: Schema.NonEmptyString, organizationId: Schema.NonEmptyString, remainingAllowanceMicros: Amount, remainingCreditMicros: Amount
+})))
+
+effect function returnUnpreparedFunding(cache: InferenceCache) {
+  const store = try Store
+  const rows = try store.transaction((tx) => tx.query(
+    `SELECT id, organization_id, remaining_allowance_micros, remaining_credit_micros
+     FROM metering_leases WHERE cache_scope = $1 AND phase = 'prepared' ORDER BY id LIMIT 100`, [cache.prefix]))
+  const leases = try unpreparedLeases(rows.map((row) => ({
+    id: row.id, organizationId: row.organization_id,
+    remainingAllowanceMicros: toInt(row.remaining_allowance_micros), remainingCreditMicros: toInt(row.remaining_credit_micros)
+  })))
+  for (const lease of leases) {
+    if (!(try canReturnUnpreparedInferenceState(cache, fundingKey(cache, lease.organizationId), lease.id))) continue
+    const fence = { leaseId: lease.id, organizationId: lease.organizationId, activationNonce: null, fenceThrough: 0 }
+    releaseFundingLease({ ...fence, remainingAllowanceMicros: lease.remainingAllowanceMicros, remainingCreditMicros: lease.remainingCreditMicros }) catch effect (failure) => {
+      try annotateLogs(logWarning("unprepared inference funding awaits its ledger"), { leaseId: lease.id, failure: failure._tag })
+    }
+  }
+}
+
+export effect function flushInferenceFunding(cache: InferenceCache, draining = false) {
+  const now = try Clock.currentTimeMillis
+  try flushMapsFundingReturns(cache, now)
+  const due = try command(cache, ["ZRANGEBYSCORE", fundingQueue(cache), "-inf", draining ? "+inf" : now, "LIMIT", 0, 100])
+  const organizations = Schema.decodeUnknownEffect(Schema.Array(Schema.String))(due) catch effect () => { throw refused("ServiceUnavailable") }
+  for (const organizationId of organizations) {
+    const released = closeFundingLease(cache, organizationId, now) catch effect (failure) => {
+      try annotateLogs(logError("inference funding awaits its ledger"), { organizationId, failure: failure._tag })
+      return false
+    }
+    if (!released) try deferInferenceSweep(cache, fundingQueue(cache), organizationId, now, draining)
+  }
+  if (draining) try returnUnpreparedFunding(cache)
+}
+
+const importPage = `
+local cursor = redis.call('GET', KEYS[1]) or ''
+if cursor ~= ARGV[1] then return cursor end
+for i=2,#KEYS do
+  local stored = redis.call('HGET', KEYS[i], 'state')
+  if not stored then
+    local offset = 2 * i - 1
+    redis.call('HSET', KEYS[i], 'state', 'legacy-' .. ARGV[offset])
+    if ARGV[offset+1] ~= 'keep' then redis.call('PEXPIREAT', KEYS[i], ARGV[offset+1]) end
+  elseif string.sub(stored, 1, 7) == 'legacy-' then redis.call('HSET', KEYS[i], 'state', 'legacy-conflict') end
+end
+redis.call('SET', KEYS[1], ARGV[2])
+return ARGV[2]`
+
+export effect function primeInferenceReplay(cache: InferenceCache, organizationId: string) {
+  const marker = `${cache.prefix}usage:import:${organizationId}`
+  const seen = try command(cache, ["GET", marker])
+  if (seen === "ready") return
+  let cursor = typeof seen === "string" ? seen : ""
+  const now = try Clock.currentTimeMillis
+  const store = try Store
+  while (cursor !== "ready") {
+    const rows = try store.transaction((tx) => tx.query(
+      `SELECT h.key, h.state->'key' AS request, h.phase, h.state->>'charged' AS charged,
+              h.state->>'uncollected' AS uncollected, s.credential_expires_at AS replay_until
+       FROM holds h LEFT JOIN speech_sessions s ON h.service='speech'
+         AND h.state->'key'->'part'->>'tag'='SpeechWindow' AND s.key=h.state->'key'->>'requestId'
+       WHERE h.organization_id=$1 AND h.key > $2 AND
+         (h.service='inference' OR (h.service='speech' AND
+          (s.credential_expires_at > $3 OR position(':' in h.state->'key'->>'requestId') > 0)))
+       ORDER BY h.key LIMIT 200`,
+      [organizationId, cursor, now]))
+    const keys: string[] = []
+    const states: Array<string | number> = []
+    for (const row of rows) {
+      const key = try Schema.decodeUnknownEffect(Receipt.fields.key)(row.request)
+      const rendered = renderHoldKey({ organizationId }, { ...key, caller: organizationId })
+      keys.push(receiptKey(cache, rendered))
+      states.push(row.phase === "dispatched" || (row.phase === "settled" && toInt(row.charged) + toInt(row.uncollected) > 0) ? "chargeable" : "free", row.replay_until == null ? "keep" : toInt(row.replay_until))
+    }
+    const next = rows.length < 200 ? "ready" : toText(rows.at(-1)?.key)
+    if (!next || next === cursor) throw refused("ServiceUnavailable")
+    const moved = try command(cache, ["EVAL", importPage, keys.length + 1, marker, ...keys, cursor, next, ...states])
+    if (typeof moved !== "string" || moved === "") throw refused("ServiceUnavailable")
+    cursor = moved
+  }
+}
+
+interface ReplayLocator {
+  readonly receipt: string
+  readonly legacy: { readonly hash: string; readonly digest: string } | undefined
+}
+
+type CachedDispatch =
+  | { readonly key: string; readonly replay: "fresh" | "free" }
+  | { readonly key: string; readonly replay: "chargeable"; readonly locator: ReplayLocator }
+
+effect function prepareReceipt(grant: ObservedInferenceGrant, key: HoldKey, quote: number, now: number, {
+  retain, readOnly = false, repeated = false,
+}: { readonly retain: boolean; readonly readOnly?: boolean; readonly repeated?: boolean }) {
+  const denied = cachedGrantRefusal(grant, now, readOnly)
+  if (denied !== undefined) throw denied
+  if (!Number.isSafeInteger(quote) || quote < 0) throw refused("ServiceUnavailable")
+  const target = readOnly ? undefined : try Effect.try({ try: () => reservedFor(quote), catch: () => refused("ServiceUnavailable") })
+  const owner = { userId: grant.caller.userId, organizationId: grant.caller.organizationId }
+  const canonical = { ...key, caller: owner.organizationId }
+  const grantLane = key.service === "MeteredInference" ? grant.inference : grant.speech
+  const lane = repeated ? synthesisReplayLane : grantLane
+  const replayUntil = key.part.tag === "SpeechWindow" ? grant.expiresAt : retain ? null : 0
+  return { key: renderHoldKey(owner, canonical), encoded: JSON.stringify({ owner, key: canonical, lane, quote, target, at: now, replayUntil }) }
+}
+
+export effect function cachedDispatch(access: CachedInference, key: HoldKey, quote: number, now: number, {
+  retain = true, parent,
+}: { readonly retain?: boolean; readonly parent?: ReplayLocator } = {}): CachedDispatch!Refused {
+  const { cache, grant } = access
+  const receipt = try prepareReceipt(grant, key, quote, now, { retain, repeated: parent !== undefined })
+  const rendered = receipt.key
+  const organizationId = grant.caller.organizationId
+  const service = key.service === "MeteredInference" ? "inference" : key.service === "MeteredSpeech" ? "speech" : undefined
+  const locator: ReplayLocator = {
+    receipt: receiptKey(cache, rendered),
+    legacy: parent === undefined && retain && key.part.tag === "WholeRequest" && service !== undefined
+      ? { hash: legacyInferenceReplayKey(cache, organizationId, service), digest: tokenDigest(key.requestId) } : undefined,
+  }
+  const legacy = (parent ?? locator).legacy
+  const keys = [locator.receipt, queueKey(cache), fundingKey(cache, organizationId), inferenceDrainKey(cache)]
+  if (parent !== undefined) keys.push(parent.receipt)
+  if (legacy !== undefined) keys.push(legacy.hash)
+  const opened = try command(cache, ["EVAL", openReceipt, keys.length, ...keys,
+    receipt.encoded, now + dispatchedTimeout, rendered, grant.fundingLeaseId ?? "", parent === undefined ? "new" : "repeat", legacy?.digest ?? ""])
+  if (opened === "repeat-refused") throw refused("IdempotencyConflict")
+  if (opened === "funding-short") throw refused("InsufficientCredits")
+  if (opened === "fresh" || opened === "free") return { key: rendered, replay: opened }
+  if (opened === "legacy-free") return { key: rendered, replay: "free" }
+  if (opened === "dispatched" || opened === "chargeable" || opened === "legacy-chargeable") return { key: rendered, replay: "chargeable", locator }
+  throw refused("ServiceUnavailable", "NoReason", now + 1000)
+}
+
+export type SpeechWindowOpening = "first" | "renewal"
+
+interface SpeechWindowFunding {
+  readonly socket: string
+  readonly daily: { readonly key: string; readonly pending: string; readonly due: string }
+  readonly terms: {
+    readonly number: number; readonly now: number; readonly expiresAt: number; readonly retainUntil: number
+    readonly day: number; readonly dayOwnerId: string; readonly duration: number; readonly limit: number; readonly opening: SpeechWindowOpening
+  }
+  readonly transcribe: { readonly key: HoldKey; readonly quote: number }
+  readonly synthesize: { readonly key: HoldKey; readonly quote: number }
+}
+
+type SpeechHolds = { readonly transcribe: string; readonly synthesize: string }
+type SpeechFunding = { readonly kind: "funded"; readonly holds: SpeechHolds } | { readonly kind: "short"; readonly shortfall: "AllowanceShort" | "CreditsShort" }
+
+export effect function fundCachedSpeechWindow({ cache, grant }: CachedInference, { socket, daily, terms, transcribe, synthesize }: SpeechWindowFunding): SpeechFunding!Refused {
+  const stt = try prepareReceipt(grant, transcribe.key, transcribe.quote, terms.now, { retain: true })
+  const tts = try prepareReceipt(grant, synthesize.key, synthesize.quote, terms.now, { retain: true })
+  const due = terms.now + (terms.opening === "first" ? dispatchedTimeout : reservedTimeout)
+  const result = try command(cache, ["EVAL", openSpeechWindow, 9, socket, daily.key, daily.pending, daily.due, queueKey(cache),
+    fundingKey(cache, grant.caller.organizationId), receiptKey(cache, stt.key), receiptKey(cache, tts.key), inferenceDrainKey(cache), JSON.stringify({ ...terms, complimentaryCompute: grant.complimentaryCompute }),
+    stt.encoded, tts.encoded, grant.fundingLeaseId ?? "", due, stt.key, tts.key])
+  if (result === "fresh") return { kind: "funded", holds: { transcribe: stt.key, synthesize: tts.key } }
+  if (result === "allowance-short") return { kind: "short", shortfall: "AllowanceShort" }
+  if (result === "funding-short") return { kind: "short", shortfall: "CreditsShort" }
+  if (result === "session-closed") throw refused("SessionClosed")
+  throw refused("ServiceUnavailable", "NoReason", terms.now + 1000)
+}
+
+export effect function dispatchCachedSpeechWindow(cache: InferenceCache, socket: string, { transcribe, synthesize }: SpeechHolds, now: number): void!Refused {
+  const result = try command(cache, ["EVAL", markSpeechWindow, 4, socket, queueKey(cache), receiptKey(cache, transcribe),
+    receiptKey(cache, synthesize), now, now + dispatchedTimeout, transcribe, synthesize])
+  if (result !== 1) throw refused("AlreadyDispatched")
+}
+
+effect function flushOne(cache: InferenceCache, key: string, now: number) {
+  const keys = [receiptKey(cache, key), queueKey(cache)]
+  const pending = try command(cache, ["EVAL", dueReceipt, 3, ...keys, fundingKeyFromReceipt(cache, key), key, now])
+  if (pending === null || pending === false) return
+  const [receipt, settlement] = decodePending(pending) catch effect () => { throw refused("ServiceUnavailable", "NoReason", now + 1000) }
+  if (renderHoldKey(receipt.owner, receipt.key) !== key || !sponsorshipFits(receipt.lane, receipt.key.service)) {
+    throw refused("ServiceUnavailable", "NoReason", now + 1000)
+  }
+  if (receipt.reservation === undefined) {
+    try recordDeliveredUsage(receipt.owner, receipt.key, receipt.quote, receipt.lane, receipt.at, settlement, now, receipt.publicPermitId)
+  } else {
+    const reservation = receipt.reservation
+    const projected = receipt.projected
+    if (projected === undefined || deploymentFunded(receipt.lane)) throw refused("ServiceUnavailable")
+    const held = try apply(initial, {
+      type: "reserve", key: receipt.key, quote: receipt.quote, lane: receipt.lane,
+      allowanceAvailable: reservation.fromAllowance, creditAvailable: reservation.fromCredits, now: receipt.at
+    })
+    const hold = settlement.kind === "release" ? try apply(held, { type: "release" }) : do {
+      const dispatched = try apply(held, { type: "markDispatched", now: receipt.dispatchedAt ?? receipt.at })
+      settlement.kind === "unknown" ? try apply(dispatched, { type: "settleUnknown" }) :
+        try apply(dispatched, { type: "settleKnown", actual: settlement.actual, creditFree: Math.max(0, projected.charged - held.reserved) })
+    }
+    if (held.fromAllowance !== reservation.fromAllowance || held.fromCredits !== reservation.fromCredits ||
+        hold.charged !== projected.charged || hold.uncollected !== projected.uncollected) throw refused("ServiceUnavailable")
+    try applyFundingReceipt({ leaseId: reservation.leaseId, sequence: projected.sequence, owner: receipt.owner, admittedAt: receipt.at, hold, settlement })
+  }
+  try command(cache, ["EVAL", acknowledgeReceipt, 2, ...keys, key, receipt.replayUntil ?? "keep"])
+}
+
+export effect function flushInferenceUsage(cache: InferenceCache) {
+  const now = try Clock.currentTimeMillis
+  const due = try command(cache, ["ZRANGEBYSCORE", queueKey(cache), "-inf", now, "LIMIT", 0, 100])
+  const keys = Schema.decodeUnknownEffect(Schema.Array(Schema.String))(due) catch effect () => { throw refused("ServiceUnavailable", "NoReason", now + 1000) }
+  for (const key of keys) {
+    flushOne(cache, key, now) catch effect (failure) => {
+      try annotateLogs(logError("inference usage is waiting for its ledger"), { key, failure: failure._tag })
+      try command(cache, ["ZADD", queueKey(cache), "XX", now + 5000, key])
+    }
+  }
+}
+
+export effect function finishInference(access: CachedInference, key: string, settlement: Settlement): void!Refused {
+  const now = try Clock.currentTimeMillis
+  const { cache } = access
+  const replay = settlement.kind === "release" || (settlement.kind === "known" && settlement.actual === 0) ? "free" : "chargeable"
+  const closed = try command(cache, ["EVAL", closeReceipt, 3, receiptKey(cache, key), queueKey(cache), fundingKeyFromReceipt(cache, key), replay, JSON.stringify(settlement), now, key])
+  if (closed !== 1) throw refused("ServiceUnavailable", "NoReason", now + 1000)
+  access.background(flushOne(cache, key, now))
+}
+
+interface Dispatch {
+  readonly key: string
+  readonly beforeProviderStart: void!Refused
+  readonly finish: (settlement: Settlement) => void!{ readonly _tag: string }
+}
+
+export effect function readOnlyDispatch(access: CachedInference, key: HoldKey, quote: number, now: number, retain = true): Dispatch!Refused {
+  const { cache, grant, readOnly } = access
+  if (!readOnly || key.service === "MeteredMaps") throw refused("ServiceUnavailable")
+  if (now >= (grant.caller.kind === "deviceKey" ? grant.caller.expiresAt : grant.caller.accessExpiresAt)) throw refused("AuthenticationRequired", "CredentialExpired")
+  if (now >= grant.expiresAt) throw refused("ServiceUnavailable", "NoReason", now + 1000)
+  const replay = readOnly.replay
+  const repeated = replay !== undefined
+  if (repeated) {
+    const chargeable = replay === "dispatched" || replay === "chargeable" || replay === "legacy-chargeable"
+    if (!chargeable && replay !== "reserved" && replay !== "free" && replay !== "legacy-free") throw refused("ServiceUnavailable")
+    if (!chargeable || key.service !== "MeteredSpeech" || key.part.tag !== "WholeRequest" || !retain) {
+      throw refused(key.service === "MeteredInference" ? "AlreadyDispatched" : "IdempotencyConflict")
+    }
+  } else {
+    if (grant.allowanceAvailable === undefined || grant.creditAvailable === undefined) throw refused("ServiceUnavailable", "NoReason", now + 1000)
+    const lane = key.service === "MeteredInference" ? grant.inference : grant.speech
+    const decision = admission(initial, true, lane, quote, grant.allowanceAvailable, grant.creditAvailable)
+    if (decision.tag === "RefuseHold") throw refused(decision.code, "NoReason", decision.code === "ServiceUnavailable" ? now + 1000 : 0)
+  }
+  const attempt = repeated ? { ...key, requestId: newId() } : key
+  const receipt = try prepareReceipt(grant, attempt, quote, now, { readOnly: true, retain: retain && !repeated, repeated })
+  let finished = false
+  const finish = (outcome: Settlement) => effect {
+    if (finished) return
+    finished = true
+    const at = try Clock.currentTimeMillis
+    readOnly.defer(async () => {
+      const replay = outcome.kind === "release" || (outcome.kind === "known" && outcome.actual === 0) ? "free" : "chargeable"
+      const recorded = await cache.command(["EVAL", recordCompletedReceipt, 2, receiptKey(cache, receipt.key), queueKey(cache),
+        replay, readOnly.permit ? JSON.stringify({ ...JSON.parse(receipt.encoded), publicPermitId: readOnly.permit.id }) : receipt.encoded, JSON.stringify(outcome), at, receipt.key])
+      if (recorded === 1) access.background(flushOne(cache, receipt.key, at))
+      else if (recorded !== 0) throw new Error("invalid usage receipt acknowledgement")
+    })
+  }
+  return { key: receipt.key, finish, beforeProviderStart: effect {
+    const denied = cachedGrantRefusal(grant, try Clock.currentTimeMillis, true)
+    if (denied === undefined) return
+    try finish({ kind: "known", actual: 0 })
+    throw denied
+  } }
+}
+
+function cachedTicket(access: CachedInference, key: string): Dispatch {
+  const finish = (outcome: Settlement) => finishInference(access, key, outcome)
+  return {
+    key,
+    finish,
+    beforeProviderStart: effect {
+      const denied = cachedGrantRefusal(access.grant, try Clock.currentTimeMillis)
+      if (denied === undefined) return
+      try Effect.uninterruptible(finish({ kind: "known", actual: 0 }))
+      throw denied
+    }
+  }
+}
+
+export effect function dispatchInference(context: RouteContext, caller: Signed, key: HoldKey, quote: number, replayPolicy: "chat" | "synthesis" | "transcription"): Dispatch!{ readonly _tag: string }!Store {
+  const denied = replayPolicy === "chat" ? "AlreadyDispatched" : "IdempotencyConflict"
+  const access = context.inference
+  if (access !== undefined) {
+    const retain = replayPolicy === "chat" || (replayPolicy === "synthesis" && context.request.headers["idempotency-key"] !== undefined)
+    if (access.readOnly) return try readOnlyDispatch(access, key, quote, try Clock.currentTimeMillis, retain)
+    const ticket = try cachedDispatch(access, key, quote, try Clock.currentTimeMillis, { retain })
+    if (ticket.replay === "fresh") return cachedTicket(access, ticket.key)
+    if (replayPolicy !== "synthesis" || ticket.replay !== "chargeable") throw refused(denied)
+    const attempt = try cachedDispatch(access, { ...key, requestId: newId() }, quote, try Clock.currentTimeMillis, {
+      retain: false, parent: ticket.locator,
+    })
+    if (attempt.replay !== "fresh") throw refused(denied)
+    return cachedTicket(access, attempt.key)
+  }
+  const store = try Store
+  const answer = (holdKey: string): Dispatch => ({ key: holdKey, beforeProviderStart: Effect.void,
+    finish: (outcome) => Effect.asVoid(Effect.provideService(settle(holdKey, outcome), Store, store)) })
+  const ticket = try reserve(caller, key, quote)
+  if (ticket.replayed) {
+    if (replayPolicy !== "synthesis") throw refused(denied)
+    return answer(try dispatchSynthesisRepeat(context.request.headers.authorization, caller, ticket, quote))
+  }
+  let marked = false
+  const prepare = Effect.uninterruptible(effect {
+    try dispatchWhileStanding(context.request.headers.authorization, caller, ticket)
+    marked = true
+  })
+  try Effect.onInterrupt(prepare, () => Effect.ignore(settle(ticket.key, marked ? { kind: "known", actual: 0 } : { kind: "release" })))
+  return answer(ticket.key)
+}

@@ -148,7 +148,7 @@ effect function wifValid(value: string) {
 
 export const wifValidOrThrow = thrown(wifValid)
 
-const IBAN_CANDIDATE = /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?\b/g
+const IBAN_CANDIDATE = /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?\b/gi
 
 const IBAN_LENGTH_BY_COUNTRY: ReadonlyMap<string, number> = new Map(
   "AD24 AE23 AL28 AO25 AT20 AX18 AZ28 BA20 BE16 BF28 BG22 BH22 BI27 BJ28 BL27 BR29 BY28 CF27 CG27 CH21 CI28 CM27 CR22 CV25 CY28 CZ24 DE22 DJ27 DK18 DO28 DZ26 EE20 EG29 ES24 FI18 FK18 FO18 FR27 GA27 GB22 GE22 GF27 GI23 GL18 GP27 GQ27 GR27 GT28 GW25 HN28 HR21 HU28 IE22 IL23 IQ23 IR26 IS26 IT27 JO30 KM27 KW30 KZ20 LB28 LC32 LI21 LT20 LU20 LV21 LY25 MA28 MC27 MD24 ME22 MF27 MG27 MK19 ML28 MN20 MQ27 MR27 MT31 MU30 MZ25 NC27 NE28 NI28 NL18 NO15 OM23 PF27 PK24 PL28 PM27 PS29 PT25 QA29 RE27 RO24 RS22 RU33 SA24 SC31 SD18 SE24 SI19 SK24 SM27 SN28 SO23 ST25 SV28 TD27 TF27 TG28 TL23 TN24 TR26 UA29 VA22 VG24 WF27 XK20 YE30 YT27"
@@ -166,16 +166,17 @@ function findIbanSpans(
     match;
     match = IBAN_CANDIDATE.exec(text)
   ) {
-    let value = match[0]
-    if (!ibanValid(value)) {
-      const length = IBAN_LENGTH_BY_COUNTRY.get(value.slice(0, 2)) ?? 0
-      while (value.replace(/ /g, "").length > length && value.includes(" ")) {
-        value = value.slice(0, value.lastIndexOf(" "))
-      }
-      if (value.replace(/ /g, "").length !== length || !ibanValid(value)) {
-        continue
+    const candidate = match[0]
+    const countryLength = IBAN_LENGTH_BY_COUNTRY.get(candidate.slice(0, 2).toUpperCase())
+    let countrySpan = candidate
+    if (countryLength !== undefined) {
+      while (countrySpan.replace(/ /g, "").length > countryLength && countrySpan.includes(" ")) {
+        countrySpan = countrySpan.slice(0, countrySpan.lastIndexOf(" "))
       }
     }
+    const validCountrySpan = countrySpan.replace(/ /g, "").length === countryLength && ibanValid(countrySpan)
+    if (!validCountrySpan && !ibanValid(candidate)) continue
+    const value = validCountrySpan ? countrySpan : candidate
     spans.push({ value, start: match.index, end: match.index + value.length })
     IBAN_CANDIDATE.lastIndex = match.index + value.length
   }
@@ -218,7 +219,7 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   {
     kind: "jwt",
-    pattern: /\beyJ[A-Za-z0-9_-]{6,}\.eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g,
+    pattern: /\beyJ[A-Za-z0-9_-]{6,}\.eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?![A-Za-z0-9_-])/g,
   },
 
   {
@@ -247,7 +248,7 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   {
     kind: "anthropic-key",
-    pattern: /\bsk-ant-(?:api03|admin01)-[A-Za-z0-9_-]{16,}\b/g,
+    pattern: /\bsk-ant-(?:api03|admin01)-[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g,
   },
 
   { kind: "stripe-webhook-secret", pattern: /\bwhsec_[A-Za-z0-9]{20,}\b/g },
@@ -259,24 +260,24 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   {
     kind: "basic-auth-header",
-    pattern: /\bAuthorization\s*:\s*Basic\s+([A-Za-z0-9+/]{12,}={0,2})/gi,
+    pattern: /\bAuthorization\s*:\s*Basic\s+([A-Za-z0-9+/]{4,}={0,2})/gi,
     validate: (_match, groups) => typeof groups[0] === "string" && basicAuthValid(groups[0]),
   },
 
   {
     kind: "google-oauth-refresh-token",
-    pattern: /(?<![\w/])1\/\/[0-9A-Za-z_-]{20,}\b/g,
+    pattern: /(?<![\w/])1\/\/[0-9A-Za-z_-]{20,}(?![0-9A-Za-z_-])/g,
   },
 
   {
     kind: "telegram-bot-token",
-    pattern: /\b\d{8,10}:AA[A-Za-z0-9_-]{30,}\b/g,
+    pattern: /\b\d{8,10}:AA[A-Za-z0-9_-]{30,}(?![A-Za-z0-9_-])/g,
   },
 
   {
     kind: "pgp-private-key",
     pattern:
-      /-----BEGIN PGP PRIVATE KEY BLOCK-----(?:(?!-----BEGIN PGP PRIVATE KEY BLOCK-----)[\s\S])+?(?:-----END PGP PRIVATE KEY BLOCK-----|(?=-----BEGIN PGP PRIVATE KEY BLOCK-----))|-----BEGIN PGP PRIVATE KEY BLOCK-----(?=-----BEGIN PGP PRIVATE KEY BLOCK-----)/g,
+      /-----BEGIN PGP PRIVATE KEY BLOCK-----(?:(?!-----BEGIN PGP PRIVATE KEY BLOCK-----)[\s\S])+?-----END PGP PRIVATE KEY BLOCK-----|-----BEGIN PGP PRIVATE KEY BLOCK-----[ \t]*\r?\n(?:[A-Za-z][A-Za-z0-9-]*:[^\r\n]*\r?\n|[ \t]*\r?\n)*[A-Za-z0-9+/=]+(?=[ \t]*\r?\n|$)(?:(?:[A-Za-z][A-Za-z0-9-]*:[^\r\n]*\r?\n|[ \t]*\r?\n)+[A-Za-z0-9+/=]+(?=[ \t]*\r?\n|$))*|-----BEGIN PGP PRIVATE KEY BLOCK-----(?:[ \t]*\r?\n(?:[ \t]*\r?\n)*)?(?=-----BEGIN PGP PRIVATE KEY BLOCK-----)/g,
   },
 
   {
@@ -289,21 +290,21 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
     pattern: /\b(?:sk|rk|pk)_(?:live|test)_[0-9A-Za-z]{16,}\b/g,
   },
 
-  { kind: "google-api-key", pattern: /\bAIza[0-9A-Za-z_-]{35}\b/g },
+  { kind: "google-api-key", pattern: /\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])/g },
 
   {
     kind: "github-token",
     pattern: /\b(?:ghp|gho|ghu|ghs|ghr)_[0-9A-Za-z]{36}\b|\bgithub_pat_[0-9A-Za-z_]{22,}\b/g,
   },
 
-  { kind: "openai-key", pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/g },
+  { kind: "openai-key", pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g },
 
-  { kind: "slack-token", pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/g },
+  { kind: "slack-token", pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}(?![0-9A-Za-z_-])/g },
 
   {
     kind: "private-key",
     pattern:
-      /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----(?:(?!-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----)[\s\S])+?(?:-----END (?:[A-Z]+ )?PRIVATE KEY-----|(?=-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----))|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----(?=-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----)/g,
+      /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----(?:(?!-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----)[\s\S])+?-----END (?:[A-Z]+ )?PRIVATE KEY-----|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----[ \t]*\r?\n(?:[A-Za-z][A-Za-z0-9-]*:[^\r\n]*\r?\n|[ \t]*\r?\n)*[A-Za-z0-9+/=]+(?=[ \t]*\r?\n|$)(?:(?:[A-Za-z][A-Za-z0-9-]*:[^\r\n]*\r?\n|[ \t]*\r?\n)+[A-Za-z0-9+/=]+(?=[ \t]*\r?\n|$))*|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----(?:[ \t]*\r?\n(?:[ \t]*\r?\n)*)?(?=-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----)/g,
   },
 
   { kind: "hex-secret", pattern: /\b0[xX][a-fA-F0-9]{64}\b/g },

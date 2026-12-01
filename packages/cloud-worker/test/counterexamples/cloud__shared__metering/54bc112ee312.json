@@ -1,0 +1,25 @@
+{
+  "origin": "journey \"Story: Never overdraw an account\" / \"A reserved hold is split exactly into its allowance and credit parts and covers its quote\"",
+  "seed": 1,
+  "trace": [
+    [
+      "a",
+      {
+        "type": "reserve",
+        "key": {
+          "service": "MeteredInference",
+          "caller": "c1",
+          "requestId": "r1",
+          "part": {
+            "tag": "WholeRequest"
+          }
+        },
+        "quote": 4,
+        "lane": "AllowanceThenCredits",
+        "allowanceAvailable": 2,
+        "creditAvailable": 3,
+        "now": 8100000
+      }
+    ]
+  ]
+}

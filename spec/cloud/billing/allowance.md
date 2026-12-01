@@ -104,10 +104,12 @@ pure val amountValues = Set(1, 3)
 
 ### A finished hold spends what it used and returns the rest to the period only while it is open and has not ended
 
-`held` is the hold's allowance part and `used` its allowance charge, both read
-from the metering hold: `used` is 0 for a released hold. The rest of a hold
-that finishes after the end, or after the period was retired, is forfeited;
-after a clawback it is clawed back.
+`held` is the hold's allowance part and `used` its allowance charge, the part
+of its charge up to `held`, both read from the metering hold: `used` is 0 for
+a released hold, and a sponsored hold takes no allowance, so it never settles
+here. The rest of a hold that finishes after a clawback is clawed back, even
+after the end; otherwise, finishing after the end or after the period expired
+or closed, it is forfeited.
 
 ```quint
 pure def heldOf(h: M::Hold): Micros = h.fromAllowance

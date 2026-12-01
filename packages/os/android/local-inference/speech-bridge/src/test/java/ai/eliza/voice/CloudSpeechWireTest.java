@@ -132,18 +132,18 @@ public final class CloudSpeechWireTest {
 
   @Test public void onlyAShortServiceUnavailableThatFitsTheDeadlineSendsConsentAgain() {
     long now = 1_800_000_000_000L, room = 10_000;
-    require(CloudSpeechWire.consentRetryMs(503, "1", now, room) == 1000, "cold limiter, one second");
-    require(CloudSpeechWire.consentRetryMs(503, "2", now, room) == 2000, "two seconds is the most");
-    require(CloudSpeechWire.consentRetryMs(503, "0", now, room) == 0, "at once");
-    require(CloudSpeechWire.consentRetryMs(503, "3", now, room) == -1, "a longer wait falls back as before");
-    require(CloudSpeechWire.consentRetryMs(503, null, now, room) == -1, "no Retry-After");
-    require(CloudSpeechWire.consentRetryMs(503, "soon", now, room) == -1, "an unreadable Retry-After");
+    require(CloudSpeechWire.sessionRetryMs(503, "1", now, room) == 1000, "cold limiter, one second");
+    require(CloudSpeechWire.sessionRetryMs(503, "2", now, room) == 2000, "two seconds is the most");
+    require(CloudSpeechWire.sessionRetryMs(503, "0", now, room) == 0, "at once");
+    require(CloudSpeechWire.sessionRetryMs(503, "3", now, room) == -1, "a longer wait falls back as before");
+    require(CloudSpeechWire.sessionRetryMs(503, null, now, room) == -1, "no Retry-After");
+    require(CloudSpeechWire.sessionRetryMs(503, "soon", now, room) == -1, "an unreadable Retry-After");
     String date = java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(java.time.Instant.ofEpochMilli(now + 1000).atZone(java.time.ZoneOffset.UTC));
-    require(CloudSpeechWire.consentRetryMs(503, date, now, room) == 1000, "an HTTP date");
-    for (int status : new int[] {429, 500, 502, 504, 401}) require(CloudSpeechWire.consentRetryMs(status, "1", now, room) == -1, "only 503, not " + status);
-    require(CloudSpeechWire.consentRetryMs(503, "1", now, 3000) == 1000, "the wait and one request fit exactly");
-    require(CloudSpeechWire.consentRetryMs(503, "1", now, 2999) == -1, "past the startup deadline");
-    require(CloudSpeechWire.consentRetryMs(503, "0", now, -1) == -1, "deadline already passed");
+    require(CloudSpeechWire.sessionRetryMs(503, date, now, room) == 1000, "an HTTP date");
+    for (int status : new int[] {429, 500, 502, 504, 401}) require(CloudSpeechWire.sessionRetryMs(status, "1", now, room) == -1, "only 503, not " + status);
+    require(CloudSpeechWire.sessionRetryMs(503, "1", now, 3000) == 1000, "the wait and one request fit exactly");
+    require(CloudSpeechWire.sessionRetryMs(503, "1", now, 2999) == -1, "past the startup deadline");
+    require(CloudSpeechWire.sessionRetryMs(503, "0", now, -1) == -1, "deadline already passed");
   }
 
   @Test public void theConnectionIsWarmedAtMostOnceAMinuteForEachOrigin() {
@@ -154,5 +154,50 @@ public final class CloudSpeechWireTest {
     require(warmups.admit("https://staging.cloud.example", now + 1), "another origin");
     require(warmups.admit("https://cloud.example", now + 60_000), "a minute later");
     require(!warmups.admit("https://cloud.example", now + 60_001), "counted from the last warm-up");
+  }
+
+  @Test public void aLongSessionsUtteranceRowsNeverEvictHowItStarted() {
+    CloudSpeechWire.TimingRows<String> rows = new CloudSpeechWire.TimingRows<>(4, 3);
+    for (String stage : List.of("start", "consent", "mint", "ready")) rows.add(1, stage, stage);
+    for (int i = 1; i <= 100; i++) rows.add(1, "tts-request", "tts-request-" + i);
+    require(rows.rows().equals(List.of("start", "consent", "mint", "ready", "tts-request-98", "tts-request-99", "tts-request-100")),
+        "startup through ready kept, only the newest later rows: " + rows.rows());
+    rows.add(2, "start", "start-2");
+    rows.add(1, "asr-final", "asr-final-1");
+    rows.add(2, "ready", "ready-2");
+    rows.add(2, "tts-request", "tts-request-2");
+    require(rows.rows().equals(List.of("start", "consent", "mint", "ready", "tts-request-100", "start-2", "asr-final-1", "ready-2", "tts-request-2")),
+        "each session's rows go to its own buffers, each buffer evicts only its own oldest rows, and the order of marking holds: " + rows.rows());
+    require(new CloudSpeechWire.TimingRows<String>(1, 1).rows().isEmpty(), "nothing marked");
+    require(refused(() -> new CloudSpeechWire.TimingRows<String>(0, 100)), "a startup bound of at least one row");
+    require(refused(() -> new CloudSpeechWire.TimingRows<String>(1, 1).add(0, "start", "start")), "sessions are numbered from 1");
+  }
+
+  @Test public void laterWarmStartsNeverEvictTheColdStart() {
+    CloudSpeechWire.TimingRows<String> rows = new CloudSpeechWire.TimingRows<>(8, 100);
+    List<String> stages = List.of("start", "consent", "mint", "relay-start", "ws-open", "ready");
+    for (String stage : stages) rows.add(1, stage, "cold-" + stage);
+    rows.add(1, "stop", "cold-stop");
+    for (long session = 2; session <= 12; session++) {
+      for (String stage : stages) rows.add(session, stage, "warm" + session + "-" + stage);
+      rows.add(session, "stop", "warm" + session + "-stop");
+    }
+    List<String> kept = rows.rows();
+    for (String stage : stages) require(kept.contains("cold-" + stage), "the cold start survives eleven warm starts: " + kept);
+    require(kept.contains("cold-stop") && kept.contains("warm12-stop"), "rows after ready are later rows");
+    for (String stage : stages) require(kept.contains("warm12-" + stage), "the newest warm start is kept: " + kept);
+    require(!kept.contains("warm11-mint") && !kept.contains("warm2-start"), "older warm starts give way within their own bound: " + kept);
+    require(kept.indexOf("cold-ready") < kept.indexOf("warm12-start"), "marking order holds");
+  }
+
+  @Test public void aSessionThatNeverStartsKeepsItsRowsWithItsStartupAndALateRowIsALaterRow() {
+    CloudSpeechWire.TimingRows<String> rows = new CloudSpeechWire.TimingRows<>(4, 2);
+    for (String stage : List.of("start", "consent", "consent-retry", "error")) rows.add(1, stage, "1-" + stage);
+    require(rows.rows().equals(List.of("1-start", "1-consent", "1-consent-retry", "1-error")),
+        "a session without ready keeps its rows with its startup: " + rows.rows());
+    for (long session = 2; session <= 10; session++) rows.add(session, "start", session + "-start");
+    rows.add(1, "stop", "1-stop");
+    require(rows.rows().equals(List.of("1-start", "1-consent", "1-consent-retry", "1-error", "7-start", "8-start", "9-start", "10-start", "1-stop")),
+        "a row from a session no longer tracked is a later row and evicts no startup: " + rows.rows());
   }
 }

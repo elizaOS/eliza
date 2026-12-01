@@ -1,7 +1,7 @@
 # Agent notice projection
 
 The agent's notifications reach Android through the native projection in
-`android/notifications/` (`NoticeProjection`, `NativeNotificationInbox`,
+`android/notifications/` (`NativeNotificationInbox`,
 `NativeNotificationWire`, `NativeNotificationChannels`,
 `NativeNotificationProjector`, `NativeNotificationRoute`). The agent owns the
 inbox and its pages ([notification cursor](../../core/notifications/cursor.md));
@@ -223,8 +223,8 @@ pure def lawLiveOrUncertainReceiptKeepsTheNotice(receipt: ApprovalReceipt, canFo
 
 > As the owner, I want an occurrence alert to land on the channel I left it
 > on and a new-mail notice to count only mail I have not dealt with, so that
-> a host's own grouping never overrides my choices and a count never runs
-> backwards while I read.
+> a host's own grouping never overrides my choices and shade-capping never
+> lowers the unread-mail count.
 
 ### An occurrence alert leaves the updates channel only while the owner left that channel as the host made it
 

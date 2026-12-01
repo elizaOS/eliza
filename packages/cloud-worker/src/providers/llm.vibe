@@ -1,0 +1,150 @@
+// spec/cloud/index.md, "Story: Use inference on my subscription or funded pilot account"; spec/cloud/index.md, "A streamed answer sends complete OpenAI frames and settles the same hold"; spec/cloud/services/inference.md, "A provider's refusal of the request passes on its listed code and parameter and nothing else"
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { noFault, passedFault, providerTimeout, readsFault, type ProviderFault } from "../../gen/cloud__services__inference.effect.vibe"
+import type { Millis } from "../../gen/cloud__shared__types.ts"
+import { type InferenceSettings, Deployment } from "@elizaos/cloud"
+import { WorkerResponse } from "../worker-platform.ts"
+import { boundedText } from "./bounded-body.vibe"
+
+export type LlmProvider = (typeof InferenceSettings.Type)["providers"][number]
+export type ChatBody = Readonly<Record<string, unknown>>
+type ProviderBody = ChatBody & { readonly model: string; readonly max_tokens?: number; readonly max_completion_tokens?: number }
+
+export error ProviderRefused { status: number; retryAfter?: Millis; fault?: ProviderFault }
+export error ProviderUnreachable
+export error ProviderTimedOut
+export error ProviderInvalidResponse
+export type LlmFailure = ProviderRefused | ProviderUnreachable | ProviderTimedOut | ProviderInvalidResponse
+
+export interface LlmAnswer {
+  readonly json: ChatBody
+  readonly usage?: unknown
+}
+
+export const maxReplyBytes = 16 * 1024 * 1024
+const refusalBytes = 64 * 1024
+const FaultFields = Schema.Struct({ code: Schema.optionalKey(Schema.Unknown), param: Schema.optionalKey(Schema.Unknown) })
+const readNestedFault = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ error: FaultFields })))
+const readFlatFault = Schema.decodeUnknownOption(Schema.fromJsonString(FaultFields))
+
+type LlmContext = Deployment | HttpClient.HttpClient
+
+const imfFixdate = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/
+const rfc850Date = /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), \d{2}-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2} \d{2}:\d{2}:\d{2} GMT$/
+const asctimeDate = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ( \d|\d{2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/
+const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+function asctimeUtc(value: string): number | undefined {
+  const parts = asctimeDate.exec(value)
+  if (parts === null) return undefined
+  const month = monthNames.indexOf(parts[2])
+  if (month === -1) return undefined
+  return Date.UTC(Number(parts[7]), month, Number(parts[3]), Number(parts[4]), Number(parts[5]), Number(parts[6]))
+}
+
+export function retryAfter(header: string | undefined, now = Date.now()): Millis | undefined {
+  if (header === undefined) return undefined
+  const value = header.trim()
+  if (value.length === 0) return undefined
+  if (/^\d{1,9}$/.test(value)) return Number(value) * 1000
+  const asctime = asctimeUtc(value)
+  if (asctime !== undefined) return Math.max(0, asctime - now)
+  if (!imfFixdate.test(value) && !rfc850Date.test(value)) return undefined
+  const at = Date.parse(value)
+  return Number.isFinite(at) ? Math.max(0, at - now) : undefined
+}
+
+export function readLlmObject(text: string): ChatBody | undefined {
+  try {
+    const value: unknown = JSON.parse(text)
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? value as ChatBody : undefined
+  } catch {
+    return undefined
+  }
+}
+
+effect function released(response: HttpClientResponse.HttpClientResponse): void!! {
+  Stream.runHead(response.stream) catch () => undefined
+}
+
+function word(value: unknown): string {
+  return typeof value === "string" ? value : ""
+}
+
+effect function refusalFault(response: HttpClientResponse.HttpClientResponse): ProviderFault!! {
+  if (!readsFault(response.status) || Number(response.headers["content-length"] ?? "0") > refusalBytes) {
+    try released(response)
+    return noFault
+  }
+  const text = timeout(boundedText(response, refusalBytes), "10 seconds") catch () => ""
+  const nested = readNestedFault(text)
+  const fields = nested._tag === "Some" ? nested.value.error : Option.getOrUndefined(readFlatFault(text))
+  return passedFault(response.status, word(fields?.code), word(fields?.param))
+}
+
+effect function workersAiResponse<E>(name: string, { model, max_completion_tokens, ...body }: ProviderBody, beforeStart: void!E) {
+  const binding = try orDie((try Deployment).workersAiBinding(name))
+  const input = max_completion_tokens === undefined ? body : { ...body, max_tokens: max_completion_tokens }
+  try beforeStart
+  const response = try tryPromise({ try: (signal) => binding.run(model, input, { returnRawResponse: true, signal }), catch: () => new ProviderUnreachable() })
+  if (!(response instanceof WorkerResponse)) throw new ProviderInvalidResponse()
+  return HttpClientResponse.fromWeb(HttpClientRequest.post("workers-ai:/chat/completions"), response)
+}
+
+effect function httpResponse<E>(provider: Exclude<LlmProvider, { kind: "workers-ai" }>, body: ProviderBody, beforeStart: void!E) {
+  const key = try orDie((try Deployment).secret(provider.apiKeyEnv))
+  const target = `${provider.baseUrl}/chat/completions`
+  let input = body
+  if (body.max_tokens !== undefined && URL.parse(target)?.href === "https://api.openai.com/v1/chat/completions") {
+    const { max_tokens, ...completion } = body
+    input = { ...completion, max_completion_tokens: completion.max_completion_tokens ?? max_tokens }
+  }
+  const request = HttpClientRequest.post(target).pipe(
+    HttpClientRequest.bearerToken(key),
+    HttpClientRequest.bodyText(JSON.stringify(input), "application/json")
+  )
+  try beforeStart
+  return Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "manual" }) catch effect () => { throw new ProviderUnreachable() }
+}
+
+effect function accepted<E>(provider: LlmProvider, body: ProviderBody, beforeStart: void!E) {
+  const response = provider.kind === "workers-ai" ? try workersAiResponse(provider.binding, body, beforeStart) : try httpResponse(provider, body, beforeStart)
+  if (response.status >= 200 && response.status < 300) return response
+  const fault = try refusalFault(response)
+  const wait = retryAfter(response.headers["retry-after"])
+  throw new ProviderRefused({ status: response.status, fault, ...(wait === undefined ? {} : { retryAfter: wait }) })
+}
+
+export effect function complete<E = never>(provider: LlmProvider, body: ProviderBody, beforeStart: void!E = Effect.void): LlmAnswer!(LlmFailure | E)!LlmContext {
+  const answer = effect {
+    const response = try accepted(provider, body, beforeStart)
+    const chunks: string[] = []
+    let length = 0
+    const decoder = new TextDecoder()
+    const bytes = Stream.mapError(response.stream, () => new ProviderUnreachable())
+    try Stream.runForEach(bytes, effect (chunk: Uint8Array) => {
+      length += chunk.byteLength
+      if (length > maxReplyBytes) throw new ProviderInvalidResponse()
+      chunks.push(decoder.decode(chunk, { stream: true }))
+    })
+    const json = readLlmObject(chunks.join("") + decoder.decode())
+    if (json === undefined) throw new ProviderInvalidResponse()
+    return json.usage === undefined ? { json } : { json, usage: json.usage }
+  }
+  return try timeoutOrElse(answer, { duration: providerTimeout, orElse: () => fail(new ProviderTimedOut()) })
+}
+
+export effect function stream<E = never>(provider: LlmProvider, body: ProviderBody, beforeStart: void!E = Effect.void): Stream.Stream<Uint8Array, LlmFailure>!(LlmFailure | E)!LlmContext {
+  const deadline = (try Clock.currentTimeMillis) + providerTimeout
+  const forced = { ...body, stream: true, stream_options: { include_usage: true } }
+  const response = try timeoutOrElse(accepted(provider, forced, beforeStart), { duration: providerTimeout, orElse: () => fail(new ProviderTimedOut()) })
+  if (!(response.headers["content-type"] ?? "").toLowerCase().startsWith("text/event-stream")) {
+    try released(response)
+    throw new ProviderInvalidResponse()
+  }
+  const expired = effect {
+    try sleep(Math.max(0, deadline - (try Clock.currentTimeMillis)))
+    throw new ProviderTimedOut()
+  }
+  return Stream.mapError(response.stream, (): LlmFailure => new ProviderUnreachable()).pipe(Stream.interruptWhen(expired))
+}

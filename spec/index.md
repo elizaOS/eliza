@@ -30,6 +30,7 @@ where ownership stays acyclic. Base packages never import plugins.
 | `@elizaos/plugin-calendar` | [Calendar](./calendar/) |
 | `@elizaos/plugin-inbox` | [Inbox](./inbox/) |
 | `@elizaos/plugin-notes` | [Notes](./notes/) |
+| `@elizaos/plugin-clock` | [Clock: alarms, timers, stopwatch and world clock](./clock/) |
 | `@elizaos/plugin-maps` | [Maps](./maps/) |
 | `@elizaos/plugin-files` | [Files](./files/) |
 | `@elizaos/plugin-personal-assistant` | [Personal assistance](./assistant/) |
@@ -58,29 +59,19 @@ The optional integrations and native bridge contracts are specified below.
 | `@elizaos/plugin-meetings` | [Meeting transcription](./meetings/) |
 | `@elizaos/capacitor-action-journal` | [Native action journal](./nativeActionJournal/) |
 | `@elizaos/native-activity-tracker` | [Native activity tracker](./nativeActivityTracker/) |
-| `@elizaos/capacitor-agent` | [Native agent bridge](./nativeAgent/) |
 | `@elizaos/capacitor-appblocker` | [Native app blocking](./nativeAppblocker/) |
-| `@elizaos/capacitor-browser-surface` | [Native browser surface](./nativeBrowserSurface/) |
-| `@elizaos/capacitor-bun-runtime` | [Native embedded runtime bridge](./nativeBunRuntime/) |
-| `@elizaos/capacitor-calendar` | [Native calendar](./nativeCalendar/) |
-| `@elizaos/capacitor-camera` | [Native camera](./nativeCamera/) |
 | `@elizaos/capacitor-canvas` | [Native canvas](./nativeCanvas/) |
 | `@elizaos/plugin-native-contacts` | [Native contacts](./nativeContacts/) |
-| `@elizaos/capacitor-desktop` | [Native desktop](./nativeDesktop/) |
 | `@elizaos/capacitor-eliza-tasks` | [Native background tasks](./nativeElizaTasks/) |
 | `@elizaos/plugin-native-filesystem` | [Native filesystem](./nativeFilesystem/) |
 | `@elizaos/capacitor-gateway` | [Native gateway](./nativeGateway/) |
-| `@elizaos/plugin-native-inference` | [Native inference](./nativeInference/) |
 | `@elizaos/capacitor-location` | [Native location](./nativeLocation/) |
 | `@elizaos/capacitor-owned-media` | [Native media](./nativeMedia/) |
 | `@elizaos/plugin-native-messages` | [Native messages](./nativeMessages/) |
 | `@elizaos/capacitor-mobile-signals` | [Native mobile signals](./nativeMobileSignals/) |
-| `@elizaos/capacitor-network-policy` | [Native network cost hints](./nativeNetworkPolicy/) |
 | `@elizaos/capacitor-notification-mirror` | [Native notifications](./nativeNotifications/) |
 | `@elizaos/capacitor-passwords` | [Native passwords](./nativePasswords/) |
 | `@elizaos/plugin-native-phone` | [Native phone](./nativePhone/) |
-| `@elizaos/macosreminders` | [Native reminders](./nativeReminders/) |
-| `@elizaos/capacitor-secure-store` | [Native secure store](./nativeSecureStore/) |
 | `@elizaos/plugin-native-settings` | [Native settings](./nativeSettings/) |
 | `@elizaos/native-plugin-shared-types` | [Native plugin shared types](./nativeSharedTypes/) |
 | `@elizaos/capacitor-swabble` | [Native wake detection](./nativeSwabble/) |
@@ -93,7 +84,7 @@ The optional integrations and native bridge contracts are specified below.
 | `@elizaos/plugin-pdf` | [PDF extraction](./pdf/) |
 | `@elizaos/plugin-pty` | [Interactive terminals](./pty/) |
 | `@elizaos/plugin-relationships` | [Relationship graph](./relationships/) |
-| `@elizaos/plugin-reminders` | [Reminder delivery records](./reminders/) |
+| `@elizaos/plugin-reminders` | [Reminders](./reminders/) |
 | `@elizaos/plugin-scheduling` | [Scheduled task delivery](./scheduling/) |
 | `@elizaos/plugin-slack` | [Slack](./slack/) |
 | `@elizaos/plugin-sql` | [PostgreSQL and PGlite persistence](./sql/) |

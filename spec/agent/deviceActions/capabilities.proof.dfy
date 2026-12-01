@@ -10,6 +10,18 @@ lemma lawEveryNamedCapabilityIsNegotiated_ensures(names: seq<string>, c: Capabil
   }
 }
 
+// A declared capability is in the vocabulary, and the filter keeps what passes.
+lemma lawADeclaredCapabilityIsNegotiated_ensures(names: seq<string>, c: Capability)
+  ensures (lawADeclaredCapabilityIsNegotiated(names, c) == true)
+{
+  if capabilityName(c) in names {
+    lawTheVocabularyListsEveryCapability_ensures(c);
+    var p := (x: Capability) => (capabilityName(x) in names);
+    ProofLib.FilterMember(p, allCapabilities, c);
+    assert c in namedCapabilities(names);
+  }
+}
+
 lemma lawTheVocabularyListsEveryCapability_ensures(c: Capability)
   ensures (lawTheVocabularyListsEveryCapability(c) == true)
 {
@@ -66,8 +78,9 @@ lemma lawTheVocabularyListsEveryCapability_ensures(c: Capability)
     case BrowserFindV1 => assert allCapabilities[47] == c;
     case BrowserHistoryV1 => assert allCapabilities[48] == c;
     case BrowserOpenNewTabV1 => assert allCapabilities[49] == c;
-    case FilesShownTargetV1 => assert allCapabilities[50] == c;
-    case TelephonyViewsV1 => assert allCapabilities[51] == c;
+    case BrowserOpenDirectV1 => assert allCapabilities[50] == c;
+    case FilesShownTargetV1 => assert allCapabilities[51] == c;
+    case TelephonyViewsV1 => assert allCapabilities[52] == c;
   }
 }
 
@@ -77,6 +90,35 @@ lemma lawTheOlderFormsRunUnderTheOlderCapability_ensures(n: Negotiation)
   assert Capability.SmsComposeV1 in smsComposeNeed(false, false).required;
   assert Capability.ContactsWriteV1 in contactUpdateNeed(false).required;
   assert Capability.PhoneDialV1 in phoneDialNeed(false).required;
+}
+
+lemma NegotiatedAlternativeMeetsNeed(n: Negotiation, need: Need, c: Capability)
+  requires negotiatedHas(n, c) && need.required == [] && c in need.oneOf
+  ensures meets(n, need)
+{
+  assert n.Negotiated? && c in n.capabilities;
+  assert namesSome(need.oneOf);
+  assert exists choice :: choice in need.oneOf && choice in n.capabilities;
+}
+
+lemma lawEitherSenderVersionNamesTheSuffix_ensures(n: Negotiation)
+  ensures (lawEitherSenderVersionNamesTheSuffix(n) == true)
+{
+  if negotiatedHas(n, Capability.SmsLatestSenderV1) {
+    NegotiatedAlternativeMeetsNeed(n, smsLatestSenderNeed(false), Capability.SmsLatestSenderV1);
+  } else if negotiatedHas(n, Capability.SmsLatestSenderV2) {
+    NegotiatedAlternativeMeetsNeed(n, smsLatestSenderNeed(false), Capability.SmsLatestSenderV2);
+  }
+}
+
+lemma lawEitherClockVersionRunsAnOrdinaryHandoff_ensures(n: Negotiation)
+  ensures (lawEitherClockVersionRunsAnOrdinaryHandoff(n) == true)
+{
+  if negotiatedHas(n, Capability.ClockHandoffV1) {
+    NegotiatedAlternativeMeetsNeed(n, clockHandoffNeed(false), Capability.ClockHandoffV1);
+  } else if negotiatedHas(n, Capability.ClockHandoffV2) {
+    NegotiatedAlternativeMeetsNeed(n, clockHandoffNeed(false), Capability.ClockHandoffV2);
+  }
 }
 
 lemma lawEveryOtherViewIsOffered_ensures(n: Negotiation, view: DeviceView)

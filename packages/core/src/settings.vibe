@@ -11,7 +11,7 @@ import type { World } from "./types/environment.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import type { Setting, SetupConfig, WorldSettings } from "./types/settings.vibe"
 import { BufferUtils } from "./utils/buffer.vibe"
-import { createDecipheriv, decryptAes256Gcm, encryptAes256Gcm } from "./utils/crypto-compat.vibe"
+import { installedSecretCipher } from "./utils/crypto-primitives.vibe"
 import { getEnv, getEnvironment } from "./utils/environment.vibe"
 
 export function createSettingFromConfig(
@@ -131,9 +131,14 @@ function isEncryptedV1(value: string): boolean {
 
 function isEncryptedV2(value: string): boolean {
   if (!value.startsWith("v2:")) return false
-  const parts = value.split(":")
+  const parts = value.trimEnd().split(":")
   if (parts.length !== 4) return false
-  return BufferUtils.fromHex(parts[1]).length === 12 && BufferUtils.fromHex(parts[3]).length === 16
+  const [, ivHex, ciphertextHex, tagHex] = parts
+  return (
+    /^[0-9a-fA-F]{24}$/.test(ivHex.replace(/\s/g, ""))
+    && /^([0-9a-fA-F]{2})*$/.test(ciphertextHex.replace(/\s/g, ""))
+    && /^[0-9a-fA-F]{32}$/.test(tagHex.replace(/\s/g, ""))
+  )
 }
 
 function envelopeKind(value: string, legacyFirst = false): EnvelopeKind {
@@ -155,7 +160,10 @@ export effect function encryptStringValue(value: string, salt: string) {
   const key = settingsKey(salt)
   const iv = BufferUtils.randomBytes(12)
   const plaintextBytes = BufferUtils.fromString(value, "utf8")
-  const { ciphertext, tag } = try encryptAes256Gcm(key, iv, plaintextBytes, SETTINGS_V2_AAD)
+  const { ciphertext, tag } = try Effect.try({
+    try: () => installedSecretCipher().encryptAes256Gcm(key, iv, plaintextBytes, SETTINGS_V2_AAD),
+    catch: (cause) => new Foreign({ cause }),
+  })
 
   return `v2:${BufferUtils.toHex(iv)}:${BufferUtils.toHex(ciphertext)}:${BufferUtils.toHex(tag)}`
 }
@@ -167,22 +175,25 @@ effect function decryptEnvelope(value: string, salt: string) {
   if (kind === "Plaintext") {
     return value
   }
-  const parts = value.split(":")
+  const parts = value.trimEnd().split(":")
   const key = settingsKey(salt)
 
   if (kind === "AuthenticatedGcm") {
     const iv = BufferUtils.fromHex(parts[1])
     const ciphertext = BufferUtils.fromHex(parts[2])
     const tag = BufferUtils.fromHex(parts[3])
-    const plaintextBytes = try decryptAes256Gcm(key, iv, ciphertext, tag, SETTINGS_V2_AAD)
+    const plaintextBytes = try Effect.try({
+      try: () => installedSecretCipher().decryptAes256Gcm(key, iv, ciphertext, tag, SETTINGS_V2_AAD),
+      catch: (cause) => new Foreign({ cause }),
+    })
     return BufferUtils.bufferToString(plaintextBytes, "utf8")
   }
 
-  const decipher = try createDecipheriv("aes-256-cbc", key, BufferUtils.fromHex(parts[0]))
-  return try Effect.try({
-    try: () => decipher.update(parts[1], "hex", "utf8") + decipher.final("utf8"),
+  const plaintextBytes = try Effect.try({
+    try: () => installedSecretCipher().decryptAes256Cbc(key, BufferUtils.fromHex(parts[0]), BufferUtils.fromHex(parts[1])),
     catch: (cause) => new Foreign({ cause }),
   })
+  return BufferUtils.bufferToString(plaintextBytes, "utf8")
 }
 
 export effect function decryptStringValue(value: string, salt: string) {

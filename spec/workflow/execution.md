@@ -111,8 +111,8 @@ pure def lawAnUnreadableRowKeepsWhatWasRecovered(recovered: int, unreadable: int
 
 The store keeps a run as JSON that cannot hold the character U+0000. Text a run
 carries can still contain one: a model's reply, a step's value, an approval's
-summary. Every string in the stored record is kept without that character, so
-the run is stored and finishes as it would have without it.
+summary. Every string value in the stored record is kept without that
+character, so the run is stored and finishes as it would have without it.
 If an object key contains U+0000, the store keeps the document as escaped
 JSON text and restores the exact key when it reads the record. A key that
 contains U+0000 stays distinct from a key that already omits it.

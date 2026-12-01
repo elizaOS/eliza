@@ -1,0 +1,329 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"; spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"
+import { readTurnContext, type LocalRoute, type RouteInput } from "@elizaos/agent"
+import { scheduledTasksServiceType, showsApp, type AgentModule, type AgentPlugin, type ModuleFactory, type ScheduledTasksApi } from "@elizaos/agent-host"
+import { NotificationService, type Action, type IAgentRuntime, type Provider } from "@elizaos/core"
+import { remindersContext, remindersRoutePrefix, type ReminderItem } from "@elizaos/plugin-reminders-client"
+import { civilDateIn, civilToEpochMs, completeItem, createItem, createList, deleteItem, isWeekend, listColorOf, listIconOf, priorityOf, recurrenceOf, restoreItem, updateList } from "./document.vibe"
+import { detachCompletedTask, followTask, patchItem, reconcile, remindersBook, snoozeFollowing, type Book, type Followed } from "./follow.vibe"
+import {
+  count, decodeReminderItem, deleteListFollowing, dueDateOf, dueMinuteOf, dueSummary, flag, manageOps, manageReminders, overdue, paramsOf, rawText, subtasksOf, text, type Params,
+} from "./manage.vibe"
+import { newId, remindersStore, RemindersUnavailable, type RemindersStoreOptions } from "./store.vibe"
+
+export const remindersModuleName = "@elizaos/plugin-reminders"
+
+function scheduledTasksOf(runtime: IAgentRuntime | undefined): ScheduledTasksApi | undefined {
+  const service: unknown = runtime?.getService(scheduledTasksServiceType)
+  return typeof service === "object" && service !== null && "list" in service && "create" in service && "applyVerb" in service ? service as ScheduledTasksApi : undefined
+}
+
+effect function notifySnoozed(runtime: IAgentRuntime | undefined, item: ReminderItem): void!! {
+  const found: unknown = runtime?.getService(NotificationService.serviceType)
+  if (!(found instanceof NotificationService)) return
+  tryPromise(() => found.notify({
+    title: `Snoozed: ${item.title}`, body: "Reminder snoozed.", category: "reminder", source: remindersModuleName,
+    groupKey: `reminder:${item.id}`, data: { reminderId: item.id },
+  })) catch () => undefined
+}
+
+export function remindersAction(book: Book): Action {
+  const action: Action = {
+    name: "REMINDERS_MANAGE",
+    similes: ["MANAGE_REMINDERS", "REMINDER_LISTS"],
+    description: "The owner's Reminders app: items (due reminders fire on time), custom lists, subtasks, flags, priorities, smart views (use OWNER_REMINDERS for scheduled nudge/escalation reminders).",
+    contexts: ["reminders", "general"],
+    roleGate: { minRole: "OWNER" },
+    parameters: [
+      { name: "op", description: "Op.", required: true, schema: { type: "string", enum: [...manageOps] } },
+      { name: "title", description: "Title (create/target).", required: false, schema: { type: "string" } },
+      { name: "id", description: "ID from a prior list call.", required: false, schema: { type: "string" } },
+      { name: "newTitle", description: "New title (update).", required: false, schema: { type: "string" } },
+      { name: "notes", description: "Notes.", required: false, schema: { type: "string" } },
+      { name: "dueDate", description: "Due YYYY-MM-DD (owner zone).", required: false, schema: { type: "string" } },
+      { name: "dueMinute", description: "Min past midnight, owner zone (18:00=1080).", required: false, schema: { type: "integer", minimum: 0, maximum: 1439 } },
+      { name: "recurrence", description: "Repeat.", required: false, schema: { type: "string", enum: ["none", "daily", "weekdays", "weekly", "monthly", "yearly"] } },
+      { name: "priority", description: "Priority.", required: false, schema: { type: "string", enum: ["none", "low", "medium", "high"] } },
+      { name: "flagged", description: "Flagged.", required: false, schema: { type: "boolean" } },
+      { name: "listName", description: "List name (create/list/move/rename_list/delete_list).", required: false, schema: { type: "string" } },
+      { name: "name", description: "New name (create_list/rename_list).", required: false, schema: { type: "string" } },
+      { name: "view", description: "Filter view.", required: false, schema: { type: "string", enum: ["all", "today", "scheduled", "flagged", "overdue", "completed"] } },
+      { name: "query", description: "Search text.", required: false, schema: { type: "string" } },
+      { name: "minutes", description: "Snooze min.", required: false, schema: { type: "integer", minimum: 1 } },
+      { name: "subtaskTitle", description: "Subtask (add/toggle).", required: false, schema: { type: "string" } },
+    ],
+    validate: async () => true,
+    handler: (runtime, _message, _state, options) => runPromise(effect {
+      const result = try manageReminders(book, options)
+      const snoozed = result.success === true && result.data?.op === "snooze" ? decodeReminderItem(result.data.item) : undefined
+      if (snoozed !== undefined && Option.isSome(snoozed)) try notifySnoozed(runtime, snoozed.value)
+      return result
+    }),
+  }
+  showsApp(action, "reminders")
+  return action
+}
+
+export function remindersProvider(book: Book): Provider {
+  return {
+    name: "REMINDERS_SUMMARY",
+    description: "Overdue and due-today reminders, flagged items, reminder lists, and the reminder selected on the owner's screen.",
+    dynamic: true,
+    contexts: ["reminders", "general"],
+    roleGate: { minRole: "OWNER" },
+    get: (_runtime, message) => runPromise(Effect.catch(book.serially(effect {
+      const zone = book.timeZone
+      try reconcile(book)
+      const now = try book.store.now()
+      const snapshot = try book.store.read()
+      const today = civilDateIn(now, zone)
+      const open = snapshot.items.filter((item) => !item.completed)
+      const late = open.filter((item) => overdue(item, now, zone))
+      const dueToday = open.filter((item) => item.dueDate === today && !late.includes(item))
+      const flagged = open.filter((item) => item.flagged)
+      const later = open.filter((item) => !late.includes(item) && !dueToday.includes(item))
+      const rows = (heading: string, items: readonly ReminderItem[]) => items.length === 0 ? [] : [heading, ...items.slice(0, 8).map((item) => `- [${item.id}] ${item.title}${dueSummary(item, now, zone)}`)]
+      const selectedId = text(paramsOf(paramsOf(readTurnContext(message)?.observation).selectedObject), "id")
+      const selected = snapshot.items.find((item) => item.id === selectedId)
+      return {
+        text: [
+          "# Reminders",
+          `Open: ${open.length} | Overdue: ${late.length} | Due today: ${dueToday.length} | Flagged: ${flagged.length}`,
+          ...rows("## Overdue", late), ...rows("## Due today", dueToday), ...rows("## Other open reminders", later),
+          "## Lists", ...snapshot.lists.map((list) => `- ${list.name} [${list.id}]: ${open.filter((item) => item.listId === list.id).length} open`),
+          ...(selected === undefined ? [] : [`Selected reminder: [${selected.id}] ${selected.title}${dueSummary(selected, now, zone)}`]),
+        ].join("\n"),
+        values: { openCount: open.length, overdueCount: late.length, dueTodayCount: dueToday.length, flaggedCount: flagged.length, listCount: snapshot.lists.length },
+        data: { version: snapshot.version, overdueIds: late.slice(0, 8).map((item) => item.id), dueTodayIds: dueToday.slice(0, 8).map((item) => item.id), selectedId: selected?.id ?? null },
+      }
+    }), (error) => Effect.succeed({ text: `REMINDERS: unavailable. ${error.reason} Do not infer that there are none.`, values: { remindersAvailable: false }, data: {} }))),
+  }
+}
+
+type Answer = { readonly status: number; readonly body: object }
+
+const missing = (error: string): Answer => ({ status: 404, body: { error } })
+const conflict = (error: string): Answer => ({ status: 409, body: { error } })
+const invalid = (error: string): Answer => ({ status: 400, body: { error } })
+
+function answer(book: Book, work: Answer!RemindersUnavailable): Promise<Answer> {
+  return runPromise(Effect.catch(book.serially(work), (error) => Effect.succeed({ status: 503, body: { error: "reminders_unavailable", reason: error.reason } })))
+}
+
+effect function withSnapshot(book: Book, status: number, fields: Record<string, unknown>): Answer!RemindersUnavailable {
+  return { status, body: { ...fields, snapshot: try book.store.read() } }
+}
+
+effect function taskAnswer(book: Book, followed: Followed): Answer!RemindersUnavailable {
+  return followed.followed ? try withSnapshot(book, 200, { item: followed.item }) : conflict("scheduled_task_kept")
+}
+
+function revisionOf(body: Params): number | null | undefined {
+  if (body.expectedRevision === undefined) return undefined
+  const revision = count(body, "expectedRevision")
+  return revision !== undefined && Number.isSafeInteger(revision) && revision >= 1 ? revision : null
+}
+
+effect function itemNamed(book: Book, id: string): (ReminderItem | undefined)!RemindersUnavailable {
+  return (try book.store.read()).items.find((item) => item.id === id)
+}
+
+effect function patchRoute(book: Book, id: string, body: Params): Answer!RemindersUnavailable {
+  const zone = book.timeZone
+  let before = try itemNamed(book, id)
+  const expected = revisionOf(body)
+  if (expected === null) return invalid("invalid_reminder_revision")
+  if (expected !== undefined) {
+    if (before === undefined) return missing("reminder_not_found")
+    if (before.revision !== expected) return conflict("reminder_revision_changed")
+  }
+  const now = try book.store.now()
+  const dueDate = dueDateOf(body, now, zone)
+  const dueMinute = dueMinuteOf(body)
+  const alertMinutes = body.alertMinutes === null ? null : count(body, "alertMinutes")
+  const recurrence = recurrenceOf(body.recurrence)
+  const reschedule = body.rescheduleCompleted === true
+  const retimed = before !== undefined && ((dueDate !== undefined && dueDate !== before.dueDate) || (dueMinute !== undefined && dueMinute !== before.dueMinute)
+    || (alertMinutes !== undefined && alertMinutes !== before.alertMinutes) || (recurrence !== undefined && recurrence !== before.recurrence))
+  if (!reschedule && expected !== undefined && before?.completed === true && retimed) return conflict("reminder_reschedule_needs_review")
+  if (reschedule) {
+    if (before === undefined || !before.completed || before.dueDate === null || expected === undefined || !retimed) return conflict("reminder_revision_changed")
+    const dueAt = dueDate != null && dueMinute !== undefined ? civilToEpochMs(dueDate, dueMinute, zone) : null
+    if (dueAt === null || dueDate == null || alertMinutes === undefined || (alertMinutes ?? 0) < 0 || recurrence === undefined || dueAt - (alertMinutes ?? 0) * 60_000 <= now
+      || (recurrence === "weekdays" && isWeekend(dueDate))) return invalid("invalid_reminder_reschedule")
+    if (alertMinutes === null) {
+      const detached = try detachCompletedTask(book, before)
+      if (!detached.followed) return try taskAnswer(book, detached)
+      before = try itemNamed(book, id)
+      if (before === undefined || before.revision !== detached.item?.revision || !before.completed) return conflict("reminder_revision_changed")
+    }
+  }
+  const updated = try patchItem(book, id, {
+    listId: text(body, "listId"), title: text(body, "title"), notes: rawText(body, "notes"), dueDate, dueMinute, alertMinutes, recurrence,
+    priority: priorityOf(body.priority), flagged: flag(body, "flagged"), subtasks: subtasksOf(body.subtasks),
+    completed: reschedule ? false : flag(body, "completed"), completedAtMs: reschedule ? null : undefined,
+    snoozedUntilMs: reschedule || body.snoozedUntilMs === null ? null : count(body, "snoozedUntilMs"),
+    notifiedAtMs: reschedule || body.notifiedAtMs === null ? null : count(body, "notifiedAtMs"),
+  })
+  if (updated === undefined) return missing("reminder_not_found")
+  return try taskAnswer(book, try followTask(book, before, updated))
+}
+
+effect function reopenRoute(book: Book, id: string, body: Params): Answer!RemindersUnavailable {
+  const before = try itemNamed(book, id)
+  if (body.expectedRevision === undefined) {
+    const reopened = try patchItem(book, id, { completed: false, completedAtMs: null })
+    return reopened === undefined ? missing("reminder_not_found") : try taskAnswer(book, try followTask(book, before, reopened))
+  }
+  const expected = revisionOf(body)
+  const dueDate = dueDateOf(body, try book.store.now(), book.timeZone)
+  const dueMinute = dueMinuteOf(body)
+  if (expected == null || dueDate == null || dueMinute == null) return invalid("invalid_reminder_reopen")
+  if (before === undefined) return missing("reminder_not_found")
+  if (before.revision !== expected || !before.completed || before.recurrence !== "none" || before.dueDate === null) return conflict("reminder_revision_changed")
+  const detached = try detachCompletedTask(book, before)
+  if (!detached.followed) return try taskAnswer(book, detached)
+  const current = try itemNamed(book, id)
+  if (current === undefined || current.revision !== detached.item?.revision || !current.completed) return conflict("reminder_revision_changed")
+  const item = try patchItem(book, id, { completed: false, completedAtMs: null, dueDate, dueMinute, alertMinutes: null, snoozedUntilMs: null, notifiedAtMs: null })
+  return try taskAnswer(book, { item, followed: true })
+}
+
+effect function snoozeRoute(book: Book, runtime: IAgentRuntime | undefined, id: string, body: Params): Answer!RemindersUnavailable {
+  const expected = revisionOf(body)
+  if (expected === null) return invalid("invalid_reminder_revision")
+  const reviewed = try itemNamed(book, id)
+  if (reviewed === undefined) return missing("reminder_not_found")
+  if (expected !== undefined && (reviewed.revision !== expected || reviewed.completed || reviewed.dueDate === null || reviewed.alertMinutes === null)) return conflict("reminder_revision_changed")
+  const now = try book.store.now()
+  const until = count(body, "untilMs") ?? count(body, "snoozedUntilMs") ?? now + Math.max(1, Math.min(10_080, Math.trunc(count(body, "minutes") ?? 10))) * 60_000
+  if (until <= now) return invalid("invalid_reminder_snooze")
+  const followed = try snoozeFollowing(book, reviewed, until)
+  if (!followed.followed || followed.item === undefined) return conflict("scheduled_task_kept")
+  try notifySnoozed(runtime, followed.item)
+  return try withSnapshot(book, 200, { item: followed.item })
+}
+
+effect function restoreRoute(book: Book, id: string, body: Params): Answer!RemindersUnavailable {
+  const given = paramsOf(body.item)
+  if (given.id !== undefined && (typeof given.id !== "string" || given.id.trim() !== id)) return invalid("invalid_reminder_item")
+  const fallback = body.item === undefined ? undefined : decodeReminderItem({ ...given, id })
+  const prior = (try book.store.stashed(id)) ?? (fallback !== undefined && Option.isSome(fallback) ? fallback.value : undefined)
+  if (prior === undefined) return missing("reminder_not_found")
+  const before = try itemNamed(book, id)
+  const restored = try book.store.change((document, now) => restoreItem(document, now, prior))
+  return try taskAnswer(book, try followTask(book, before, restored))
+}
+
+const idOf = (input: RouteInput) => input.parameters.get("id") ?? ""
+const bodyOf = (input: RouteInput): Params => paramsOf(input.body)
+
+export function remindersRoutes(book: Book, runtime?: IAgentRuntime): LocalRoute[] {
+  const items = `${remindersRoutePrefix}/items`
+  const lists = `${remindersRoutePrefix}/lists`
+  return [
+    { method: "GET", path: remindersRoutePrefix, handler: () => answer(book, effect {
+      try reconcile(book)
+      return { status: 200, body: try book.store.read() }
+    }) },
+    { method: "POST", path: lists, handler: (input) => answer(book, effect {
+      const body = bodyOf(input)
+      const name = text(body, "name")
+      if (name === undefined) return invalid("invalid_list_name")
+      const id = text(body, "id") ?? newId("list")
+      const list = try book.store.change((document, now) => {
+        if (document.lists.some((entry) => entry.id === id)) return { next: undefined, value: undefined }
+        return createList(document, now, { id, name, color: listColorOf(body.color), icon: listIconOf(body.icon) })
+      })
+      return list === undefined ? conflict("reminder_list_id_exists") : try withSnapshot(book, 201, { list })
+    }) },
+    { method: "PATCH", path: `${lists}/{id}`, handler: (input) => answer(book, effect {
+      const body = bodyOf(input)
+      const list = try book.store.change((document, now) => updateList(document, now, idOf(input), { name: text(body, "name"), color: listColorOf(body.color), icon: listIconOf(body.icon) }))
+      return list === undefined ? missing("reminder_list_not_found") : try withSnapshot(book, 200, { list })
+    }) },
+    { method: "DELETE", path: `${lists}/{id}`, query: [{ key: "mode", accepts: { kind: "pattern", pattern: "reassign|cascade" } }], handler: (input) => answer(book, effect {
+      const removal = input.query.get("mode") === "cascade" || text(bodyOf(input), "mode") === "cascade" ? "cascade" : "reassign"
+      const { removed, followed } = try deleteListFollowing(book, idOf(input), removal)
+      if (!followed) return conflict("scheduled_task_kept")
+      return removed === undefined ? missing("reminder_list_not_found") : try withSnapshot(book, 200, { list: removed })
+    }) },
+    { method: "POST", path: items, handler: (input) => answer(book, effect {
+      const body = bodyOf(input)
+      const title = text(body, "title")
+      if (title === undefined) return invalid("invalid_reminder_title")
+      const id = text(body, "id") ?? newId("rem")
+      const claimed = try book.store.change<{ readonly item: ReminderItem; readonly created: boolean }>((document, at) => {
+        const existing = document.items.find((entry) => entry.id === id)
+        if (existing !== undefined) return { next: undefined, value: { item: existing, created: false } }
+        const made = createItem(document, at, {
+          id, listId: text(body, "listId"), title, notes: rawText(body, "notes") ?? "", dueDate: dueDateOf(body, at, book.timeZone) ?? null,
+          dueMinute: dueMinuteOf(body) ?? null, alertMinutes: body.alertMinutes === null ? null : count(body, "alertMinutes") ?? null,
+          recurrence: recurrenceOf(body.recurrence), priority: priorityOf(body.priority), flagged: flag(body, "flagged"), subtasks: subtasksOf(body.subtasks) ?? [],
+        })
+        return { next: made.next, value: { item: made.value, created: true } }
+      })
+      if (!claimed.created) return body.createOnly === true
+        ? try withSnapshot(book, 200, { item: claimed.item })
+        : conflict("reminder_id_exists")
+      const followed = try followTask(book, undefined, claimed.item)
+      if (!followed.followed) return conflict("scheduled_task_not_made")
+      return try withSnapshot(book, 201, { item: followed.item })
+    }) },
+    { method: "PATCH", path: `${items}/{id}`, handler: (input) => answer(book, patchRoute(book, idOf(input), bodyOf(input))) },
+    { method: "DELETE", path: `${items}/{id}`, handler: (input) => answer(book, effect {
+      const target = try itemNamed(book, idOf(input))
+      if (target === undefined) return missing("reminder_not_found")
+      if (!(try followTask(book, target, undefined)).followed) return conflict("scheduled_task_kept")
+      const item = try book.store.change((document, now) => deleteItem(document, now, target.id))
+      return try withSnapshot(book, 200, { item })
+    }) },
+    { method: "POST", path: `${items}/{id}/complete`, handler: (input) => answer(book, effect {
+      const before = try itemNamed(book, idOf(input))
+      const completed = try book.store.change((document, now) => completeItem(document, now, idOf(input), book.timeZone))
+      if (completed === undefined || before === undefined) return missing("reminder_not_found")
+      try book.store.stash(before)
+      const followed = try followTask(book, before, completed.item)
+      if (!followed.followed) return conflict("scheduled_task_kept")
+      return try withSnapshot(book, 200, { item: followed.item, nextItem: completed.nextItem === null ? null : followed.item })
+    }) },
+    { method: "POST", path: `${items}/{id}/reopen`, handler: (input) => answer(book, reopenRoute(book, idOf(input), bodyOf(input))) },
+    { method: "POST", path: `${items}/{id}/snooze`, handler: (input) => answer(book, snoozeRoute(book, runtime, idOf(input), bodyOf(input))) },
+    { method: "POST", path: `${items}/{id}/restore`, handler: (input) => answer(book, restoreRoute(book, idOf(input), bodyOf(input))) },
+  ]
+}
+
+export interface RemindersOptions {
+  readonly stateDirectory?: string
+  readonly earlierDocument?: string
+  readonly timeZone?: string
+  readonly now?: () => number
+}
+
+export function remindersPlugin(book: Book, runtime?: IAgentRuntime): AgentPlugin {
+  return {
+    name: remindersModuleName,
+    description: "The owner's Reminders app: lists, reminders, smart views, and one scheduled task per dated reminder.",
+    contexts: ["reminders"],
+    init: async (_config, runtime) => { runtime.contexts.tryRegister(remindersContext) },
+    actions: [remindersAction(book)],
+    providers: [remindersProvider(book)],
+    routes: remindersRoutes(book, runtime),
+  }
+}
+
+export function remindersModuleWith(options: RemindersOptions = {}): ModuleFactory<never> {
+  return effect (context) => {
+    const runtime = context.runtime
+    const storeOptions: RemindersStoreOptions = {
+      stateDirectory: options.stateDirectory ?? context.stateDirectory,
+      ...(options.earlierDocument === undefined ? {} : { earlierDocument: options.earlierDocument }),
+      ...(options.now === undefined ? {} : { now: options.now }),
+    }
+    const book = remindersBook({ store: remindersStore(storeOptions), tasks: () => scheduledTasksOf(runtime), timeZone: options.timeZone ?? context.timeZone })
+    return { name: remindersModuleName, plugin: remindersPlugin(book, runtime) } satisfies AgentModule
+  }
+}
+
+export const remindersModule: ModuleFactory<never> = remindersModuleWith()
+
+export { RemindersUnavailable }

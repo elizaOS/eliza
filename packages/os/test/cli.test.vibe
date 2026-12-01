@@ -8,12 +8,13 @@ import { scratch, scratchRepo, writeTree, type Tree } from "./support/scratch.vi
 
 module node {
   import { execFile } from "node:child_process"
-  import { createHash, createPrivateKey, X509Certificate } from "node:crypto"
-  import { mkdtemp, rm, stat } from "node:fs/promises"
+  import { createHash, createPrivateKey, generateKeyPairSync, sign, X509Certificate } from "node:crypto"
+  import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
   import path from "node:path"
   import { fileURLToPath } from "node:url"
   import { promisify } from "node:util"
   import { compilerCommand, findCompiler } from "vibelang/project"
+  import { encodeAvbPublicKey } from "../src/image/signing-keys.vibe"
   import { androidTools, type AndroidTools } from "./support/android-tools.ts"
 
   export interface Run {
@@ -25,6 +26,7 @@ module node {
   export interface CompiledCli {
     readonly cwd: string
     readonly executable: string
+    readonly leases: string
     readonly children: Set<Promise<Run>>
     remove(): Promise<void>
   }
@@ -40,7 +42,7 @@ module node {
       if (!(await stat(executable)).isFile()) throw new Error("OS CLI build did not emit a regular executable")
       const children = new Set<Promise<Run>>()
       return {
-        cwd, executable, children,
+        cwd, executable, children, leases: path.join(output, "device-leases"),
         async remove() {
           await Promise.allSettled(children)
           await removeOutput()
@@ -55,7 +57,7 @@ module node {
   /** @throws {never} */
   export function eliza(cli: CompiledCli, args: readonly string[]): Promise<Run> {
     const child = new Promise<Run>((resolve) => {
-      execFile(process.execPath, ["--no-warnings", cli.executable, ...args], { cwd: cli.cwd, encoding: "utf8", timeout: 120_000, maxBuffer: 16 * 1024 * 1024 }, (failure, stdout, stderr) => {
+      execFile(process.execPath, ["--no-warnings", cli.executable, ...args], { cwd: cli.cwd, env: { ...process.env, ELIZA_DEVICE_LEASE_DIR: cli.leases }, encoding: "utf8", timeout: 120_000, maxBuffer: 16 * 1024 * 1024 }, (failure, stdout, stderr) => {
         resolve({ status: failure === null ? 0 : typeof failure.code === "number" ? failure.code : null, stdout, stderr })
       })
     })
@@ -93,8 +95,106 @@ module node {
   export function extensionAssets(packageDir: string): Promise<readonly string[]> {
     return import(path.join(packageDir, "browser/chromium/component/chromium-component.mjs")).then((component: { assetNames: readonly string[] }) => component.assetNames)
   }
+  async function zip(root: string, name: string, entries: Readonly<Record<string, string | Uint8Array>>) {
+    const work = await mkdtemp(path.join(root, "files-"))
+    const output = path.join(root, name)
+    for (const [entry, bytes] of Object.entries(entries)) {
+      const file = path.join(work, entry)
+      await mkdir(path.dirname(file), { recursive: true })
+      await writeFile(file, bytes)
+    }
+    await promisify(execFile)("zip", ["-q", output, ...Object.keys(entries)], { cwd: work })
+    const sha256 = createHash("sha256").update(await readFile(output)).digest("hex")
+    return { file: output, sha256 }
+  }
+
+  function releaseRecordBoot() {
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 4096 })
+    const publicKeyBytes = encodeAvbPublicKey(publicKey)
+    const chain = (partition: string, location: number) => {
+      const name = Buffer.from(partition)
+      const size = Math.ceil((76 + name.length + publicKeyBytes.length) / 8) * 8
+      const descriptor = Buffer.alloc(16 + size)
+      descriptor.writeBigUInt64BE(4n, 0)
+      descriptor.writeBigUInt64BE(BigInt(size), 8)
+      descriptor.writeUInt32BE(location, 16)
+      descriptor.writeUInt32BE(name.length, 20)
+      descriptor.writeUInt32BE(publicKeyBytes.length, 24)
+      name.copy(descriptor, 92)
+      publicKeyBytes.copy(descriptor, 92 + name.length)
+      return descriptor
+    }
+    const image = (descriptors: Buffer = Buffer.alloc(0)) => {
+      const header = Buffer.alloc(256)
+      const auxiliary = Buffer.concat([publicKeyBytes, descriptors])
+      header.write("AVB0")
+      header.writeUInt32BE(1, 4)
+      header.writeBigUInt64BE(576n, 12)
+      header.writeBigUInt64BE(BigInt(auxiliary.length), 20)
+      header.writeUInt32BE(2, 28)
+      header.writeBigUInt64BE(32n, 40)
+      header.writeBigUInt64BE(32n, 48)
+      header.writeBigUInt64BE(512n, 56)
+      header.writeBigUInt64BE(BigInt(publicKeyBytes.length), 72)
+      header.writeBigUInt64BE(BigInt(publicKeyBytes.length), 96)
+      header.writeBigUInt64BE(BigInt(descriptors.length), 104)
+      const data = Buffer.concat([header, auxiliary])
+      return Buffer.concat([header, createHash("sha256").update(data).digest(), sign("sha256", data, privateKey), Buffer.alloc(32), auxiliary])
+    }
+    return {
+      publicKeySha256: createHash("sha256").update(publicKeyBytes).digest("hex"),
+      images: {
+        "IMAGES/vbmeta.img": image(Buffer.concat([chain("vbmeta_system", 1), chain("vbmeta_vendor", 2)])),
+        "IMAGES/vbmeta_system.img": image(),
+        "IMAGES/vbmeta_vendor.img": image(),
+      },
+    }
+  }
+
+  export async function splitReleaseRecords(root: string, certificate: string) {
+    const boot = releaseRecordBoot()
+    const channel = { schema: 1, channel: "stable", product: "acme_stallion_phone", device: "stallion", otaCertificateSha256: certificate,
+      avbPublicKeySha256: boot.publicKeySha256, downgradeAllowed: false, recovery: { stockFactoryImage: { filename: "stock.zip", sha256: certificate } } }
+    const channelFile = path.join(root, "channel.json")
+    await writeFile(channelFile, JSON.stringify(channel))
+    const fingerprint = (incremental: string) => `Acme/${channel.product}/stallion:17/CP2A.260605.016/${incremental}:user/release-keys`
+    const generic = (incremental: string) => `Android/generic_system/generic:17/CP2A.260605.016/${incremental}:user/release-keys`
+    const patch = "2026-06-05"
+    const build = (name: string, incremental: string, timestamp: string, unsafe = false) => zip(root, name, {
+      ...boot.images,
+      "META/misc_info.txt": "avb_vbmeta_algorithm=SHA256_RSA4096\n",
+      "SYSTEM/bin/[": "test binary",
+      "SYSTEM/framework/oat/arm64/apex@com.android.adservices@javalib@service.jar@classes.odex": "test precompiled class",
+      ...(unsafe ? { "SYSTEM/control\nbyte": "invalid ZIP path" } : {}),
+      "SYSTEM/build.prop": `ro.system.build.fingerprint=${generic(incremental)}\nro.build.id=CP2A.260605.016\nro.build.version.release=17\nro.build.version.release_or_codename=17\nro.build.version.incremental=${incremental}\nro.build.type=user\nro.build.tags=release-keys\nro.build.date.utc=${timestamp}\nro.build.version.security_patch=${patch}\n`,
+      "PRODUCT/etc/build.prop": `ro.product.product.brand=Acme\nro.product.product.name=${channel.product}\nro.product.product.device=stallion\nro.product.build.fingerprint=${fingerprint(incremental)}\n`,
+    })
+    const target = await build("target.zip", "101", "1794629999")
+    const previous = await build("previous.zip", "100", "1794629998")
+    const unsafe = await build("unsafe.zip", "101", "1794629999", true)
+    const cases = [
+      { name: "full", post: fingerprint("101"), pre: null, expected: fingerprint("101"), target },
+      { name: "incremental", post: fingerprint("101"), pre: fingerprint("100"), expected: fingerprint("101"), target },
+      { name: "wrong-output", post: generic("101"), pre: null, expected: null, target },
+      { name: "wrong-base", post: fingerprint("101"), pre: generic("100"), expected: null, target },
+      { name: "unsafe-path", post: fingerprint("101"), pre: null, expected: null, target: unsafe },
+    ]
+    return Promise.all(cases.map(async ({ name, post, pre, expected, target }) => {
+      const payload = "a digest-bound test payload"
+      const hash = createHash("sha256").update(payload).digest("base64")
+      const ota = await zip(root, `${name}.zip`, { "payload.bin": payload, "payload_properties.txt": `FILE_HASH=${hash}\nFILE_SIZE=${payload.length}\n`,
+        "META-INF/com/android/metadata": `ota-type=AB\npost-build=${post}\npost-timestamp=1794629999\npost-security-patch-level=${patch}\npre-device=stallion\n${pre === null ? "" : `pre-build=${pre}\n`}` })
+      const out = path.join(root, `${name}-release.json`)
+      const file = path.join(root, `${name}-request.json`)
+      const request = { unsignedTargetFiles: target.file, signedTargetFiles: target.file, ota: ota.file, out, channel: channelFile, certificates: { releasekey: certificate },
+        inputs: { unsignedTargetFilesSha256: target.sha256, productDescriptorSha256: certificate, sourceLockSha256: certificate, signingMode: "key-files" },
+        androidRelease: "17", ...(pre === null ? {} : { incrementalFrom: previous }) }
+      await writeFile(file, JSON.stringify(request))
+      return { name, out, file, expected }
+    }))
+  }
 }
-import { certificateSha256, compileCli, eliza, extensionAssets, pairsWithCertificate, sdk, textSha256, type CompiledCli, type Run } from node
+import { certificateSha256, compileCli, eliza, extensionAssets, pairsWithCertificate, sdk, splitReleaseRecords, textSha256, type CompiledCli, type Run } from node
 import { qualificationGateProblems } from "../src/image/index.vibe"
 
 export error ChildFailed { step: string; cause: unknown }
@@ -412,6 +512,52 @@ it.live("Read an update's status from the device by cable (spec/os/update/operat
   assert.include(refusedFallback.stderr, "Fallback is not done")
 }), 120_000)
 
+it.live("Fall back to the original slot from an unconfirmed update by cable (spec/os/update/operator.md, \"Story: Get back if the update fails\")", () => journey(effect {
+  const root = try scratch("cli-ota-fallback")
+  const files = try FileSystem.FileSystem
+  const serial = "FAKE0002"
+  const installed = "example/example_device:16/BP2A.251201.001/1:user/release-keys"
+  const start = { device: "example_device", installedBuild: installed, candidateBuild: "example/example_device:16/BP2A.260101.001/2:user/release-keys",
+    candidatePatch: 20260105, originalSlot: "SlotA", originalBoot: "Green", wasLocked: true, virtualAb: true }
+  const binding = { serial, channel: "a".repeat(64), installedRecord: "b".repeat(64), candidateRecord: "c".repeat(64), ota: "d".repeat(64) }
+  try files.writeFileString(`${root}/journal.json`, JSON.stringify({ schema: 1, kind: "aosp-ota-update-journal", binding, events: [],
+    state: { phase: "Transferred", lock: { tag: "Unlocked" }, start } }), { mode: 0o600 })
+  const original = { selinux: "Enforcing" as const, props: { "sys.boot_completed": "1", "ro.product.device": start.device, "ro.build.fingerprint": installed,
+    "ro.boot.slot_suffix": "_a", "ro.boot.verifiedbootstate": "green", "ro.boot.flash.locked": "1", "ro.build.version.security_patch": "2025-12-05" } }
+  const phone = try Effect.try({ try: () => fakeAdb(root, device(serial, { mode: "bootloader", boots: [original], variables: { product: start.device,
+    "current-slot": "b", "slot-successful:b": "no", "slot-unbootable:a": "no", "snapshot-update-status": "snapshotted" } })), catch: failed("start the fake adb") })
+  const args = ["ota", "fallback", "--serial", serial, "--journal", `${root}/journal.json`, "--adb", phone.adb, "--fastboot", phone.fastboot]
+
+  const plan = try run(...args)
+  assert.strictEqual(plan.status, 0, plan.stderr)
+  assert.deepNestedInclude(try parsed("ota fallback plan", plan), { executed: false, admitted: true, "state.phase": "Transferred", "slots.currentSlot": "SlotB" })
+
+  const fell = try run(...args, "--execute", "--confirm-fallback")
+  assert.strictEqual(fell.status, 0, fell.stderr)
+  const result = try parsed("ota fallback", fell)
+  const rolledBack = { phase: "RolledBack", lock: { tag: "Unlocked" }, start }
+  const stored = try Schema.decodeUnknownEffect(Schema.Struct({ state: Schema.Unknown,
+    events: Schema.Array(Schema.Struct({ phase: Schema.String, lock: Schema.String })) }))(try readJson(`${root}/journal.json`))
+  const [calls, now] = try Effect.try({ try: () => [phone.calls(), phone.device()] as const, catch: failed("read the cable") })
+  assert.deepStrictEqual({
+    state: result.state,
+    stored: stored.state,
+    phases: stored.events.map(({ phase, lock }) => `${phase}/${lock}`),
+    writes: calls.filter(({ tool, args }) => tool === "fastboot" && (args[2] === "set_active" || args[2] === "reboot")).map(({ args }) => args.slice(2)),
+    mode: now.mode,
+  }, {
+    state: rolledBack, stored: rolledBack,
+    phases: ["Transferred/Locked", "FallingBack/Locked", "RolledBack/Locked", "RolledBack/Unlocked"],
+    writes: [["set_active", "a"], ["reboot"]],
+    mode: "device",
+  })
+
+  const settled = try files.readFileString(`${root}/journal.json`)
+  const repeated = try run(...args, "--execute", "--confirm-fallback")
+  assert.strictEqual(repeated.status, 1, repeated.stdout)
+  assert.strictEqual(try files.readFileString(`${root}/journal.json`), settled)
+}), 120_000)
+
 it.live("Refuse a malformed signing request and judge the release gates by their evidence (spec/os/image/signing.md, \"Story: Sign a release only with keys I enrolled\"; spec/os/image/signing.md, \"Story: Record my release's qualification gates honestly\"; spec/os/image/signing.md, \"A gate passes only on release evidence, source admission only for the pinned production lock, signed-update recovery only for a distributable channel, and user acceptance last\")", () => journey(effect {
   const root = try scratch("cli-release")
   const files = try FileSystem.FileSystem
@@ -456,6 +602,18 @@ it.live("Refuse a malformed signing request and judge the release gates by their
   ])
   assert.deepStrictEqual(consistent.gates, ["sourceAdmission", "apkVariants", "cuttlefishBoot", "physicalDevice", "signedUpdateRecovery", "userAcceptance"])
 }))
+
+it.live("Record full and incremental OTA identity for a branded product on a generic system (spec/os/image/signing.md, \"The release record binds the target files, the signed outputs and the certificates by digest and carries no key material\")", () => journey(effect {
+  const root = try scratch("cli-release-fingerprint")
+  const files = try FileSystem.FileSystem
+  const cases = try tryPromise({ try: () => splitReleaseRecords(root, CERTIFICATE), catch: failed("prepare split-build release archives") })
+  try Effect.forEach(cases, ({ name, file, out, expected }) => effect {
+    const result = try run("release-record", "--request", file)
+    assert.strictEqual(result.status, expected === null ? 1 : 0, `${name}: ${result.stderr}`)
+    if (expected === null) assert.strictEqual(try files.exists(out), false)
+    else assert.nestedPropertyVal(try readJson(out), "build.fingerprint", expected)
+  }, { concurrency: 4, discard: true })
+}), 90_000)
 
 it.live("Prepare the owned browser's component against the pinned sources (spec/os/browser/chromium.md, \"Story: Use the owned browser only with its expected identity\")", () => journey(effect {
   const root = try scratch("cli-chromium")
