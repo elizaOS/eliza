@@ -15,7 +15,7 @@ import { ModelRefusal } from "../models/chat.vibe"
 import { emptyTextTurnAccepted, readTurnContext, type BrowserPage, type ReviewedEmail } from "@elizaos/agent"
 import { plannerTemperature } from "../../gen/agent__conversation__planning.ts"
 import { actionNotes, agentCache, failureNote, offeredActions, plannerTools, planTurn, reportNote, type FailureNotice, type PlannedTurn, type Point, type Report } from "./planning.vibe"
-import { cueRule, hostNoteMark, ownerRule, pageRule } from "./reply-text.vibe"
+import { cueRule, hostNoteMark, ownerRule, pageRule, plainRule } from "./reply-text.vibe"
 import { runTurnEvaluators } from "./turn-evaluators.vibe"
 import { recordedTurn, toolRecordOf } from "./tool-record.vibe"
 
@@ -81,12 +81,16 @@ const none: Action = {
   handler: async () => ({ success: true }),
 }
 
-function plannerSystem(character: AgentRuntime["character"]): string {
+const browserViewId = "browser"
+
+function plannerSystem(runtime: AgentRuntime, roles: readonly RoleGateRole[]): string {
+  const { character } = runtime
+  const showsPages = runtime.plugins.some((plugin) => plugin.views?.some((view) => view.id === browserViewId) === true)
   const examples = (character.messageExamples ?? []).map(({ examples }) =>
     examples.flatMap(({ name, content }) => content.text ? [`${name}: ${content.text}`] : []).join("\n"))
     .filter(Boolean)
   return [character.system, ...(character.bio ?? []), ...(character.style?.all ?? []),
-    ...(character.style?.chat ?? []), ...examples, ownerRule, pageRule, cueRule].filter(Boolean).join("\n\n")
+    ...(character.style?.chat ?? []), ...examples, roles.includes("OWNER") ? ownerRule : "", plainRule, showsPages ? pageRule : "", cueRule].filter(Boolean).join("\n\n")
 }
 
 export const plannerWarmUps = new WeakMap<AgentRuntime, (message: Memory, signal: AbortSignal) => Promise<unknown>>()
@@ -103,7 +107,7 @@ export function ownerMessageService(
   plannerWarmUps.set(runtime, (message, signal) => {
     const tools = plannerTools(runtime, message, offeredActions(runtime, message, actionGate))
     return runtime.useModel(ModelType.TEXT_LARGE, {
-      system: plannerSystem(runtime.character), messages: [{ role: "user", content: "." }], reasoning: "off", temperature: plannerTemperature, signal,
+      system: plannerSystem(runtime, roles), messages: [{ role: "user", content: "." }], reasoning: "off", temperature: plannerTemperature, signal,
       providerOptions: { ...agentCache(runtime, "planner"), eliza: { warmUp: true } }, ...(tools.length === 0 ? {} : { tools, toolChoice: "auto" as const }),
     })
   })
@@ -451,7 +455,7 @@ async function respond(
           window.windowed ? historyWindowNotice(window, offersContextRestore(actions.length) && window.deferred.length > 0 ? { kind: "restoreContext" } : undefined) : undefined,
         ])
         const messages: ChatMessage[] = [...history, said(attachments.parts, asked, hostNotes)]
-        const system = plannerSystem(runtime.character)
+        const system = plannerSystem(runtime, roles)
         state = await runtime.composeState(message, [], true, true)
         const planned = await planTurn({
           runtime, message, state, roles, actionGate, system, messages, hostNotes: [...hostNotes, unansweredLead, unheardMark], signal,

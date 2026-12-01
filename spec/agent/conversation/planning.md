@@ -126,11 +126,13 @@ pure def lawOnlyTheCueIsRemovedFromActionFields(submittedFields: Set[str]): bool
 
 The system prompt is the character's: its system text, bio, style and
 message examples, then the agent's fixed rules, the same text in every
-call: the person is spoken to as "you" though tools call them the owner,
-and told plainly what was done or cannot be, never how or what it is
-called; a web page is seen only when one comes with the latest message,
-and never recalled from memory or earlier messages; and the cue a tool call
-carries (below). A character needs no more than its name and bio for these. The offered tools are sent in the order of their
+call of the launch: for an owner caller, the person is spoken to as "you"
+though tools call them the owner; anyone is told plainly what was done or
+cannot be, never how or what it is called; while a loaded plugin declares
+the Browser view, the page open there is seen only when one comes with the
+latest message, and never recalled from memory or earlier messages; and
+the cue a tool call carries (below). A character needs no more than its
+name and bio for these. The offered tools are sent in the order of their
 names, each in the form the turn gives it (below) with the same required
 `cue` field first (below), so they change only
 when what the turn offers does: no action's own check of a message
