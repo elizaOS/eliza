@@ -203,7 +203,7 @@ export class DeviceControl {
     const name = packageName.trim()
     if (name === "" || this.#blocked.has(name)) return true
     const activity = activityName.trim()
-    return activity !== "" && (blockedActivities[name] ?? []).some((marker) => activity.includes(marker))
+    return activity !== "" && Object.hasOwn(blockedActivities, name) && blockedActivities[name].some((marker) => activity.includes(marker))
   }
 
   get state(): ControlState {
