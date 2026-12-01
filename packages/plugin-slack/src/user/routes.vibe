@@ -6,7 +6,7 @@ import {
 } from "@elizaos/plugin-slack-client"
 import type { SlackAccount, SlackUserAccounts } from "./accounts.vibe"
 import type { SlackActivity } from "./activity.vibe"
-import type { SlackDrafts } from "./drafts.vibe"
+import { slackMessageTooLong, type SlackDrafts } from "./drafts.vibe"
 import type { SlackWorkspaces } from "./workspace.vibe"
 
 export interface SlackRoutePorts {
@@ -117,6 +117,7 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
     { method: "POST", path: `${account}/messages`, maxBodyBytes: 64_000, handler: (input) => answered(effect {
       const given = try bodyOf(input, SlackSendWire)
       if (given.text.trim() === "") throw new SlackBadRequest({ message: "A Slack message needs text." })
+      if (slackMessageTooLong(given.text)) throw new SlackBadRequest({ message: "A Slack message over 40,000 characters cannot be posted." })
       const since = (try Clock.currentTimeMillis) * 1000 - readBackWindow
       const outcome = try workspaces.send(parameter(input, "accountId"), given.channel, given.text, given.threadTs, given.broadcast)
       if (outcome.kind !== "unconfirmed") return outcome

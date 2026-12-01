@@ -1020,6 +1020,12 @@ it.effect('The forbidden-command list matches tokens through quoting, operators,
     for (const command of ["rm --rec --for /tmp/x", "rm --for /tmp/x", "git reset --ha HEAD", "git clean --for", "git push --for origin main", "git restore --staged --work file.txt", "git worktree remove --for ../wt", "env --split 'rm -rf /'", "env -iu X -S 'git reset --hard'", "env --uns X -S 'git reset --hard'", "env -uLC -S 'git reset --hard'"]) {
       assert.equal(classifyDestructiveCommand(command).destructive, true, command)
     }
+    for (const command of ["echo x >> /tmp/evil", "echo x >> ~/.bashrc", "echo x 2>> /tmp/evil", "echo x >& /tmp/evil", "echo x >> log 2>&1"]) {
+      assert.equal(classifyDestructiveCommand(command).destructive, true, command)
+    }
+    for (const command of ["echo x >> /dev/null", "echo x > /dev/null", "echo x 2>&1", "echo x >&2", "echo x >&-"]) {
+      assert.equal(classifyDestructiveCommand(command).destructive, false, command)
+    }
     assert.equal(classifyDestructiveCommand("git restore --staged file.txt").destructive, false)
     assert.equal(classifyDestructiveCommand("git restore --sta file.txt").destructive, true)
     const spacedArgument = 'env -S printf "example value"'

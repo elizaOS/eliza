@@ -5,13 +5,14 @@ import { Machine, mediaReadAllowed, compactVideoDateValid, machine, requestedDow
 
 module node {
   import { execFile } from "node:child_process"
-  import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+  import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
   import { promisify } from "node:util"
   import { fetchRemoteMedia } from "@elizaos/core-node"
 
   const run = promisify(execFile)
+  const convertedAudioMaxBytes = 24 * 1024 * 1024
 
   /** @throws {never} */
   export function approvedVideoSource(raw: string): URL | undefined {
@@ -31,15 +32,16 @@ module node {
     return Uint8Array.from((await fetchRemoteMedia({ url, maxBytes: limit, signal })).buffer)
   }
 
-  export async function audioFromVideo(bytes: Uint8Array, signal: AbortSignal): Promise<Uint8Array> {
+  export async function audioFromVideo(bytes: Uint8Array, signal: AbortSignal): Promise<Uint8Array | undefined> {
     const directory = await mkdtemp(join(tmpdir(), "eliza-video-"))
     try {
       const source = join(directory, "source")
       const output = join(directory, "transcription.wav")
       await writeFile(source, bytes)
-      await run("ffmpeg", ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-vn", "-ac", "1", "-ar", "16000", "-fs", "25165824", output], {
+      await run("ffmpeg", ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-vn", "-ac", "1", "-ar", "16000", "-fs", String(convertedAudioMaxBytes + 1), output], {
         maxBuffer: 1048576, signal, timeout: 120000,
       })
+      if ((await stat(output)).size > convertedAudioMaxBytes) return undefined
       return Uint8Array.from(await readFile(output))
     } finally {
       await rm(directory, { recursive: true, force: true })
@@ -144,6 +146,7 @@ effect function transcribeMedia(runtime: IAgentRuntime, bytes: Uint8Array) {
     try: (signal) => audioFromVideo(bytes, signal),
     catch: (cause) => new VideoFailure({ reason: "The media audio could not be converted.", cause }),
   })
+  if (audio === undefined) throw new VideoFailure({ reason: "The converted audio exceeds its byte budget." })
   return try tryPromise({
     try: (signal) => runtime.useModel(ModelType.TRANSCRIPTION, { audio, audioUrl: "", mimeType: "audio/wav", signal }),
     catch: (cause) => new VideoFailure({ reason: "The video transcription provider did not answer.", cause }),

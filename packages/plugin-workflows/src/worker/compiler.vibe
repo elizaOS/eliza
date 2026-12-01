@@ -37,6 +37,13 @@ module node {
     const calls: GeneratedCall[] = []
     if (/@ts-(?:ignore|expect-error|nocheck|check)\b/i.test(source)) rejected.push("TypeScript suppression and directive comments are not supported")
     if (parsed.referencedFiles.length > 0 || parsed.typeReferenceDirectives.length > 0 || parsed.libReferenceDirectives.length > 0 || parsed.hasNoDefaultLib) rejected.push("Source reference directives are not supported")
+    const reflectiveNames = new Set(["constructor", "__proto__", "prototype"])
+    const reflectiveKeys = new Set<string>()
+    const collect = (node: SyntaxNode): void => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined && ts.isStringLiteral(node.initializer) && reflectiveNames.has(node.initializer.text)) reflectiveKeys.add(node.name.text)
+      ts.forEachChild(node, collect)
+    }
+    collect(parsed)
     const visit = (node: SyntaxNode): void => {
       if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier !== undefined) {
         const typeOnly = ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly === true : node.isTypeOnly
@@ -46,7 +53,8 @@ module node {
       if (ts.isMetaProperty(node)) rejected.push("import.meta is not supported")
       if (ts.isIdentifier(node) && hostGlobals.has(node.text) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) rejected.push(`The host global ${node.text} is not available to workflows`)
       if ((ts.isPropertyAccessExpression(node) && (node.name.text === "constructor" || node.name.text === "__proto__" || node.name.text === "prototype"))
-        || (ts.isElementAccessExpression(node) && !ts.isNumericLiteral(node.argumentExpression) && !ts.isIdentifier(node.argumentExpression))) {
+        || (ts.isElementAccessExpression(node) && !ts.isNumericLiteral(node.argumentExpression) && !ts.isIdentifier(node.argumentExpression))
+        || (ts.isElementAccessExpression(node) && ts.isIdentifier(node.argumentExpression) && reflectiveKeys.has(node.argumentExpression.text))) {
         rejected.push("Reflective property access is not supported")
       }
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && methods.includes(node.expression.name.text)) {

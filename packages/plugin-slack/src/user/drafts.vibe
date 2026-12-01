@@ -11,6 +11,12 @@ module node {
 }
 import { freshDraftId } from node
 
+const slackMaxMessageChars = 40_000
+
+export function slackMessageTooLong(text: string): boolean {
+  return text.length > slackMaxMessageChars
+}
+
 export error SlackDraftRefused { code: string; message: string }
 
 export interface SlackDraftRequest {
@@ -96,6 +102,7 @@ export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackD
     revise: effect (id, text) => {
       const draft = try find(id)
       if (text.trim() === "") throw new SlackDraftRefused({ code: "SLACK_DRAFT_EMPTY", message: "A Slack message needs text." })
+      if (slackMessageTooLong(text)) throw new SlackDraftRefused({ code: "SLACK_DRAFT_TOO_LONG", message: "A Slack message over 40,000 characters cannot be posted." })
       try moved(id, draft, { type: "revise" })
       draft.text = text
       return try settled(id, draft)

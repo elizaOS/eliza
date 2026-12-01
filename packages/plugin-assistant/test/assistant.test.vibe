@@ -366,6 +366,21 @@ it.effect('Deliver the current title of a renamed reminder and preserve every su
   }
 })
 
+it.effect(`Name a reminder by its words in order without repeating the whole title (spec/assistant/names.md, "A title that is the name wins, and otherwise the titles that hold the name's words are the candidates")`, effect () => {
+  const seen = ports()
+  seen.answers.push(check({}), check({}))
+  provide portsLayer(seen) {
+    try createReminder({ ...asked("nw1"), plan: { ...plan, title: "Call the dentist" } })
+    try createReminder({ ...asked("nw2"), plan: { ...plan, title: "Email the dentist" } })
+    const inOrder = try renameReminder("call dentist", "Phone the dentist", "nw3")
+    const outOfOrder = try renameReminder("dentist call", "Phone the dentist", "nw4")
+    const both = try renameReminder("the dentist", "Phone the dentist", "nw5")
+    try equal([inOrder.success, outOfOrder.success, both.success, rowsOf(seen, reminderKind).map((row) => row.promptInstructions)], [
+      true, false, false, ["Phone the dentist", "Email the dentist"],
+    ])
+  }
+})
+
 it.effect('A reminder I named nudges me again on the channels I chose until I answer it, and a phone nudge inside my quiet hours is held (spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours"; spec/assistant/reminderEscalation.md, "A requested channel takes only the requested steps, and every other channel keeps its steps"; spec/assistant/reminderEscalation.md, "New steps keep the quiet hours of the reminder"; spec/assistant/reminderEscalation.md, "A step nudges only while its firing is unanswered, and a phone step inside quiet hours is held")', effect () => {
   const seen = ports()
   seen.answers.push(check({}))

@@ -156,7 +156,8 @@ module cachedJourney {
   import { workerBindings } from "../support/worker.ts"
   import assert from "node:assert/strict"
 
-  export async function useCachedServices(readOnly: boolean) {
+  export async function useCachedServices(scenario: "durable" | "readOnly" | "speechRecovery") {
+    const readOnly = scenario === "readOnly"
     const resources = new AsyncDisposableStack()
     const work = new Set<Promise<unknown>>()
     const lifetime = { waitUntil(task: Promise<unknown>) { work.add(task) } }
@@ -168,9 +169,9 @@ module cachedJourney {
       }
     }
     try {
-      let beforeCommand: ((name: string) => void | Promise<void>) | undefined
+      let beforeCommand: ((name: string, args: ReadonlyArray<string | number>) => void | Promise<void>) | undefined
       let afterReceipt: ((args: ReadonlyArray<string | number>, result: unknown) => void | Promise<void>) | undefined
-      const cache = await serveInferenceCache((name) => beforeCommand?.(name), (args, result) => afterReceipt?.(args, result))
+      const cache = await serveInferenceCache((name, args) => beforeCommand?.(name, args), (args, result) => afterReceipt?.(args, result))
       resources.defer(() => cache.close())
       let nextProviderReply: ((reply: FakeAnswer) => FakeAnswer) | undefined
       const network = await startFakeServer((reply) => nextProviderReply?.(reply) ?? reply)
@@ -273,9 +274,10 @@ module cachedJourney {
       }
       const profile = await Effect.runPromise(parseProfile(JSON.parse(env.CLOUD_PROFILE)))
       const deployment = Layer.merge(deploymentLayer(profile, "staging").pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)))), FetchHttpClient.layer)
-      const openSpeechRelay = async (sessionId: string, bindings: CloudBindings = offline, providers = ProviderSockets.defaultValue()) => {
+      const openSpeechRelay = async (sessionId: string, bindings: CloudBindings = offline, providers = ProviderSockets.defaultValue(), ended?: () => void) => {
         const runtime = await Effect.runPromise(computeRuntime(bindings, keepWorking(lifetime), readOnly ? Promise.resolve() : undefined))
-        const serving = HttpServer.serve(respond(relayRoutes, { compute: runtime })).pipe(
+        const response = respond(relayRoutes, { compute: runtime })
+        const serving = HttpServer.serve(ended === undefined ? response : Effect.ensuring(response, Effect.sync(ended))).pipe(
           Layer.provideMerge(listening(0, "127.0.0.1")),
           Layer.provide(Layer.mergeAll(deployment, storeLayer({ kind: "pg", url: offline.DATABASE_URL }), Layer.succeed(ProviderSockets, providers)))
         )
@@ -308,6 +310,132 @@ module cachedJourney {
         const spoken = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "complete")
         assert.ok(spoken.some((frame) => frame.kind === "binary" && frame.bytes.byteLength > 3_200))
         assert.ok(spoken.some((frame) => frame.kind === "text" && frame.frame.t === "complete"))
+      }
+      if (scenario === "speechRecovery") {
+        const serving = { ...env, PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify({
+          globalMicros: 50_000, accountMicros: 50_000, providers: { cartesia: 50_000 },
+          maximumPerCallMicros: { cartesia: { "realtime-window": 400 } },
+        }) }
+        requirePublicInferenceCapacity(serving)
+        const runtime = await Effect.runPromise(computeRuntime(serving, keepWorking(lifetime)))
+        const { cache } = runtime
+        const decodeTicket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))
+        const open = async (nearRenewal = false, ended?: () => void) => {
+          const response = await call("voice/speech/session", json({ consent: true }), serving)
+          assert.equal(response.status, 200, await response.clone().text())
+          const { sessionId, token } = decodeTicket(await response.json())
+          if (nearRenewal) {
+            const socket = cache.prefix + "speech:socket:" + sessionId
+            const ticket = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))(
+              await cache.command(["HGET", socket, "ticket"]))
+            assert.equal(typeof ticket.expiresAt, "number")
+            assert.equal(typeof ticket.mintedAt, "number")
+            const expiresAt = Date.now() + 15_000
+            const mintedDuration = Number(ticket.expiresAt) - Number(ticket.mintedAt)
+            await cache.command(["HSET", socket, "expires", expiresAt, "ticket", JSON.stringify({ ...ticket, expiresAt, mintedAt: expiresAt - mintedDuration })])
+          }
+          return { sessionId, token, relay: await openSpeechRelay(sessionId, serving, undefined, ended) }
+        }
+        const cold = await open()
+        try {
+          cold.relay.send({ t: "hello", token: cold.token, errorReasons: true })
+          assert.equal((await cold.relay.until((frame) => frame.kind === "close")).at(-1)?.kind, "close")
+          assert.equal(speech.connections.length, 0)
+        } finally { cold.relay.close() }
+        await drain()
+        const supplier = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ publicPermitId: Schema.NonEmptyString })))
+        const live = Schema.decodeUnknownSync(Schema.Tuple([Schema.Literal("dispatched"), Schema.fromJsonString(Schema.Struct({
+          publicPermitId: Schema.NonEmptyString,
+        }))]))
+        const uncommitted = await open()
+        const uncommittedSocket = cache.prefix + "speech:socket:" + uncommitted.sessionId
+        let unusedPermit: string | undefined
+        let fence: string | undefined
+        beforeCommand = (name, args) => {
+          const keyCount = args[2]
+          if (name !== "EVAL" || args[3] !== uncommittedSocket || keyCount !== 10) return
+          const terms = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ attemptId: Schema.NonEmptyString })))(args[keyCount + 3])
+          unusedPermit = supplier(args[keyCount + 4]).publicPermitId
+          fence = "aborted-window:" + terms.attemptId
+          throw new Error("fixture refused the open before Redis accepted it")
+        }
+        try {
+          uncommitted.relay.send({ t: "hello", token: uncommitted.token, errorReasons: true })
+          await uncommitted.relay.until((frame) => frame.kind === "close")
+          assert.ok(unusedPermit && fence)
+          assert.equal(await cache.command(["HGET", uncommittedSocket, fence]), "1")
+          assert.deepEqual(await cache.command(["KEYS", cache.prefix + "usage:call:*" + uncommitted.sessionId + "*"]), [])
+          assert.equal(speech.connections.length, 0)
+        } finally {
+          beforeCommand = undefined
+          uncommitted.relay.close()
+        }
+        for (const scenario of ["initialReply", "disconnect", "renewalReply"] as const) {
+          const window = scenario === "renewalReply" ? 2 : 1
+          const closed = Promise.withResolvers<void>()
+          const reply = Promise.withResolvers<void>()
+          const dispatched = Promise.withResolvers<void>()
+          const { sessionId, token, relay } = await open(window === 2, scenario === "disconnect" ? closed.resolve : undefined)
+          const socket = cache.prefix + "speech:socket:" + sessionId
+          const expectedConnections: number = speech.connections.length + (window === 1 ? 0 : 2)
+          let committed: { readonly holds: string[]; readonly permit: string } | undefined
+          afterReceipt = async (args, result) => {
+            const acknowledged = window === 1 ? result === "fresh" : args[2] === 4 && result === 1
+            if (args[0] !== "EVAL" || args[3] !== socket || !acknowledged) return
+            const holds = args.filter((item): item is string => typeof item === "string" &&
+              item.startsWith(cache.prefix + "usage:call:") && item.includes(sessionId))
+            assert.equal(holds.length, 2)
+            const receipts = await Promise.all(holds.map((hold) => cache.command(["HMGET", hold, "state", "receipt"]).then(live)))
+            assert.equal(receipts[0][1].publicPermitId, receipts[1][1].publicPermitId)
+            committed = { holds, permit: receipts[0][1].publicPermitId }
+            if (scenario === "disconnect") {
+              dispatched.resolve()
+              await reply.promise
+              return
+            }
+            throw new Error("fixture dropped the Redis reply after committing both speech directions")
+          }
+          try {
+            if (window === 1) relay.send({ t: "hello", token, errorReasons: true })
+            else await speakOnRelay(relay, token, undefined, false)
+            const sent = [speech.sttPcmBytes, speech.ttsMessages.length]
+            if (scenario === "disconnect") {
+              await Effect.runPromise(Effect.timeout(Effect.promise(() => dispatched.promise), "1800 millis"))
+              relay.close()
+              await Effect.runPromise(Effect.timeout(Effect.promise(() => closed.promise), "1800 millis"))
+              assert.equal(await cache.command(["HGET", socket, "status"]), "retired")
+              assert.ok(committed)
+              const states = await Promise.all(committed.holds.map((hold) => cache.command(["HGET", hold, "state"])))
+              assert.deepEqual(states, ["free", "free"], "Closing the live relay settles both directions while the Redis reply is held")
+            } else {
+              const frames = await relay.until((frame) => frame.kind === "close")
+              assert.ok(committed, JSON.stringify(frames))
+              if (scenario === "initialReply") assert.equal(committed.permit, unusedPermit, "The next attempt reuses the unused permit")
+            }
+            assert.deepEqual([speech.connections.length, speech.sttPcmBytes, speech.ttsMessages.length], [expectedConnections, ...sent])
+          } finally {
+            reply.resolve()
+            afterReceipt = undefined
+            relay.close()
+          }
+          assert.ok(committed)
+          await drain()
+          const keys = committed.holds.map((hold) => hold.slice((cache.prefix + "usage:call:").length))
+          for (const key of keys) await cache.command(["ZADD", cache.prefix + "usage:due", "XX", Date.now(), key])
+          await worker.scheduled({ scheduledTime: Date.now() }, serving)
+          const usage = await database.db.query(
+            "SELECT p.captured::integer, p.cost_upper::integer, u.outcome, u.charged::integer FROM public_inference_permits p JOIN usage_records u ON u.hold_key=ANY($1::text[]) WHERE p.id=$2",
+            [keys, committed.permit])
+          const zero = { captured: 0, cost_upper: 0, outcome: "known", charged: 0 }
+          assert.deepEqual(usage.rows, [zero, zero])
+          if (window === 2) {
+            const prior = await database.db.query("SELECT COUNT(*)::integer AS directions, SUM(charged)::integer AS charged FROM usage_records WHERE hold_key LIKE $1",
+              ["%/" + sessionId + "/%-1"])
+            assert.equal(prior.rows[0]?.directions, 2)
+            assert.ok(Number(prior.rows[0]?.charged) > 0)
+          }
+        }
+        return
       }
       const prompt = { model: "test-chat", messages: [{ role: "user", content: "Speak now" }] }
       if (readOnly) {
@@ -1320,6 +1448,8 @@ module cachedJourney {
 }
 import { useCachedServices } from cachedJourney
 
-it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"; spec/cloud/index.md, "A durable cached Clef decision records the provider attempt before calling the model")', () => tryPromise(() => useCachedServices(false)), 300_000)
+it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"; spec/cloud/index.md, "A durable cached Clef decision records the provider attempt before calling the model")', () => tryPromise(() => useCachedServices("durable")), 300_000)
 
-it.live('Chat and batch speech deliver first and final bytes, and a realtime window delivers transcript and audio, with one account read while cache writes are held (spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => tryPromise(() => useCachedServices(true)), 180_000)
+it.live('Chat and batch speech deliver first and final bytes, and a realtime window delivers transcript and audio, with one account read while cache writes are held (spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => tryPromise(() => useCachedServices("readOnly")), 180_000)
+
+it.live('Realtime sends with a lost Redis reply leave no customer debit (spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts")', () => tryPromise(() => useCachedServices("speechRecovery")), 100_000)

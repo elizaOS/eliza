@@ -1,5 +1,6 @@
 // spec/maps/screen/index.md, "The screen holds its connection, its trip, the search, the place on the card, the directions sheet, the saved places, the Calendar event it came from, the agent's question and the agent's last read"; spec/maps/screen/places.md, "A saved place keeps its name, its coordinates and the provider's identity of it, and nothing else"; spec/maps/screen/index.md, "A place's details are read from its provider once it is on the card, and shown only while it still is"
 import type { CloudClient } from "@elizaos/cloud"
+import type { Origin } from "../../gen/maps__screen__navigation.effect.vibe"
 import type { MapView, Point } from "./geometry.vibe"
 
 module browser {
@@ -11,6 +12,7 @@ module browser {
 import { freshHandle } from browser
 
 export type Coverage = Awaited<ReturnType<CloudClient["mapsCapabilities"]>>
+type CloudRoute = Awaited<ReturnType<CloudClient["mapsRoutes"]>>["routes"][number]
 
 export interface Spot {
   readonly name: string
@@ -32,7 +34,8 @@ export interface Turn {
   readonly maneuver?: string
 }
 
-export interface Way {
+export interface Way extends Pick<CloudRoute, "providerId" | "attribution" | "mode" | "traffic"> {
+  readonly origin: Origin
   readonly meters: number
   readonly seconds: number
   readonly line: readonly Point[]
@@ -44,6 +47,7 @@ export interface Here {
   readonly at: Point
   readonly accuracy: number
   readonly approximate: boolean
+  readonly taken: number
 }
 
 export interface Seen {
