@@ -502,11 +502,10 @@ pure def expireUndo(s: Reminders, now: int): Moved = holdEnding(s.undoData.kind,
 
 ### A change the owner starts while an Undo is held ends the hold at once: a held deletion is committed and a held completion settles
 
-The owner who checks off or deletes one reminder after another does not wait
-five seconds between them: list deletion, clearing completed items, toggling
-completion, and deleting an item all require no held Undo (ending the prior
-hold first via `settleUndo`, as its expiry would), while creating, renaming,
-editing, flagging, and moving do not enforce that guard in the machine.
+The app settles a held Undo before starting the next owner write, just as it
+does when the window expires. The machine requires the app to settle the hold
+before deleting a list, clearing completed items, toggling completion, or
+deleting an item.
 
 ```quint
 pure def canSettleUndo(s: Reminders): bool = undoHeld(s) and not(writing(s))

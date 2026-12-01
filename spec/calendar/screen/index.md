@@ -776,8 +776,8 @@ day found whose title, place or notes hold every word typed, case-folded,
 and names the window from the first of last month through the end of next
 month. Empty standalone Search without a connected calendar says Not connected
 with or without a query. The Calendars sheet lists the agent's calendar and the
-phone's, each with its switch. The wide-screen interface offers Search, layout
-choices and the Calendars sheet. On a phone, the header holds the month, Today
+phone's, each with its switch. Search, layout choices and the Calendars sheet
+are wide-screen controls. On a phone, the header holds the month, Today
 and New event, and the month dialog shows its days. The screen machine opens
 those overlays when Calendar is in front and its events, reminders, forms,
 reviews and other overlays are closed. Resizing preserves an open overlay.
