@@ -23,7 +23,7 @@ lemma PicksFilter(s: Trash)
 }
 
 lemma KeptAtFilter(s: Trash, now: int)
-  ensures keptAt(s, now) == ProofLib.Filter((e: Entry) => (now < e.until), s.entries)
+  ensures keptAt(s, now) == ProofLib.Filter((e: Entry) => restorable(e, now), s.entries)
 {
 }
 
@@ -34,7 +34,7 @@ lemma MarkFilter(s: Trash, entry: Entry, by_: Actor)
 }
 
 lemma RestoreMarkedEntriesFilter(s: Trash, now: int, by_: Actor)
-  ensures var kept := ProofLib.Filter((e: Entry) => (now < e.until), picks(s)); restoreMarked(s, now, by_) == take(Job(Kind.Restoring, seq(|kept|, i_map requires 0 <= i_map < |kept| => var e := kept[i_map]; e.item), kept, 0), s)
+  ensures var kept := ProofLib.Filter((e: Entry) => restorable(e, now), picks(s)); restoreMarked(s, now, by_) == take(Job(Kind.Restoring, seq(|kept|, i_map requires 0 <= i_map < |kept| => var e := kept[i_map]; e.item), kept, 0), s)
 {
 }
 
@@ -288,8 +288,11 @@ lemma restoreAll_ensures(s: Trash, now: int, by_: Actor)
 {
   if inv(s) && canRestoreAll(s, now, by_) {
     KeptAtFilter(s, now);
-    ProofLib.FilterSubset((e: Entry) => (now < e.until), s.entries);
+    ProofLib.FilterSubset((e: Entry) => restorable(e, now), s.entries);
     var kept := keptAt(s, now);
+    forall e | e in kept ensures !e.unreadable {
+      ProofLib.FilterMember((e: Entry) => restorable(e, now), s.entries, e);
+    }
     TakeWorks(Job(Kind.Restoring, seq(|kept|, i_map requires 0 <= i_map < |kept| => var e := kept[i_map]; e.item), kept, 0), s);
     var m := restoreAll(s, now, by_);
     assert m.out[0] in m.out;
@@ -320,10 +323,13 @@ lemma restoreMarked_ensures(s: Trash, now: int, by_: Actor)
     PicksFilter(s);
     ProofLib.FilterSubset((e: Entry) => (e.mark in s.marked), s.entries);
     RestoreMarkedEntriesFilter(s, now, by_);
-    var kept := ProofLib.Filter((e: Entry) => (now < e.until), picks(s));
-    ProofLib.FilterSubset((e: Entry) => (now < e.until), picks(s));
-    var w :| w in picks(s) && now < w.until;
-    ProofLib.FilterMember((e: Entry) => (now < e.until), picks(s), w);
+    var kept := ProofLib.Filter((e: Entry) => restorable(e, now), picks(s));
+    ProofLib.FilterSubset((e: Entry) => restorable(e, now), picks(s));
+    forall e | e in kept ensures !e.unreadable {
+      ProofLib.FilterMember((e: Entry) => restorable(e, now), picks(s), e);
+    }
+    var w :| w in picks(s) && restorable(w, now);
+    ProofLib.FilterMember((e: Entry) => restorable(e, now), picks(s), w);
     assert w in kept;
     assert |kept| > 0;
     TakeWorks(Job(Kind.Restoring, seq(|kept|, i_map requires 0 <= i_map < |kept| => var e := kept[i_map]; e.item), kept, 0), s);

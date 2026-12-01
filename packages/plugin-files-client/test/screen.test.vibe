@@ -30,6 +30,9 @@ interface Stored {
 interface Storage {
   readonly files: Map<string, Stored>
   readonly trash: { readonly id: string; readonly path: string; readonly was: Stored }[]
+  readonly unreadableTrash: Set<string>
+  readonly restored: string[][]
+  readonly erased: string[][]
   readonly shared: string[][]
   readonly calls: string[]
 }
@@ -109,10 +112,27 @@ function androidFiles(storage: Storage): ElizaFilesPlugin {
     }),
     storageTrashList: async () => ({
       status: "ready",
-      items: storage.trash.map(({ id, path, was }) => ({ id, name: base(path), origin: parent(path), directory: was.directory, mimeType: was.mimeType, size: was.size, deletedAt: day })),
+      items: [
+        ...storage.trash.map(({ id, path, was }) => ({ id, name: base(path), origin: parent(path), directory: was.directory, mimeType: was.mimeType, size: was.size, deletedAt: day })),
+        ...Array.from(storage.unreadableTrash, (id) => ({ id, name: id, unreadable: true as const })),
+      ],
     }),
-    storageRestore: async () => ({ status: "unsupported" }),
-    storageEmptyTrash: async () => ({ status: "unsupported" }),
+    storageRestore: async ({ ids }) => {
+      storage.restored.push([...ids])
+      const outcomes = ids.map((id): FileOutcomeRow => {
+        const index = storage.trash.findIndex((row) => row.id === id)
+        const found = storage.trash[index]
+        if (found === undefined) return { path: id, status: "failed" }
+        storage.files.set(found.path, found.was)
+        storage.trash.splice(index, 1)
+        return { path: id, status: "restored", to: found.path }
+      })
+      return { status: "ready", outcomes }
+    },
+    storageEmptyTrash: async ({ ids }) => {
+      storage.erased.push([...ids])
+      return { status: "ready", count: ids.filter((id) => storage.unreadableTrash.delete(id)).length }
+    },
     storageShare: async ({ paths }) => {
       storage.shared.push([...paths])
       return { status: "opened", count: paths.length }
@@ -217,7 +237,7 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
       ["Download", folder()], ["Download/beach.jpg", file("image/jpeg", 2048)], ["Download/lease.pdf", file("application/pdf", 10, day - 3 * 86_400_000)],
       ["Documents", folder()], ["Documents/notes.txt", file("text/plain", 5)], ["Documents/Old", folder()],
     ]),
-    trash: [], shared: [], calls: [],
+    trash: [], unreadableTrash: new Set(), restored: [], erased: [], shared: [], calls: [],
   }
   const screen = { page: true, files: true }
   const paths = () => [...storage.files.keys()].sort()
@@ -357,9 +377,33 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     assert.deepEqual(try fileAction(deleting.operation, call("trash-two"), deleting.review, () => Promise.resolve(true), (report) => trashed.push(report)), { kind: "applied" })
     assert.deepEqual([storage.trash.map((one) => one.path).sort(), trashed], [[renamed, "Download/during.pdf", "Download/earlier.pdf"].sort(), [{ kind: "Trash", done: 2, requested: 2 }]])
 
+    // spec/files/reviewedOperations.md, "A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied"
+    storage.unreadableTrash.add("damaged-record")
+    const bin = try FilesTrash.Machine
+    try bin.send({ type: "enter", allowed: true }, "Phone")
+    const listed = try bin.get()
+    assert.equal(FilesTrash.view(listed), "Listing")
+    const [readable] = listed.entries
+    const unreadable = listed.entries.find((entry) => entry.name === "damaged-record")
+    if (readable === undefined || unreadable === undefined) throw new Missing({ what: "Trash did not keep both readable and unreadable records" })
+    assert.deepEqual([listed.entries.length, unreadable.unreadable, FilesTrash.canRestore(listed, unreadable, day, "Owner")], [4, true, false])
+    try bin.send({ type: "mark", entry: unreadable }, "Owner")
+    assert.isFalse(FilesTrash.canRestoreMarked(try bin.get(), day, "Owner"))
+    try bin.send({ type: "mark", entry: readable }, "Owner")
+    try bin.send({ type: "restoreMarked", now: day }, "Owner")
+    assert.deepEqual(storage.restored, [["trashed-1"]])
+    assert.isTrue(storage.files.has(renamed))
+    const stillListed = try bin.get()
+    assert.isTrue(stillListed.entries.some((entry) => entry.mark === unreadable.mark && entry.unreadable))
+    try bin.send({ type: "askToErase", entry: unreadable }, "Owner")
+    assert.deepEqual(storage.erased, [])
+    try bin.send({ type: "erase" }, "Owner")
+    assert.deepEqual(storage.erased, [["damaged-record"]])
+    assert.deepEqual((try bin.get()).entries.map((entry) => entry.name).sort(), ["during.pdf", "earlier.pdf"])
+
     screen.files = false
     try files.send({ type: "leave" }, "Phone")
     assert.deepEqual(try approvedFileAction({ ticket: 10, act: "Deleting", file: beach, folder: downloads, name: "", dest: nowhere }, false), { ran: false, outcome: "Refused" })
-    assert.deepEqual(paths().filter((path) => path.startsWith("Download/")), ["Download/beach.jpg", "Download/plain.pdf"])
+    assert.deepEqual(paths().filter((path) => path.startsWith("Download/")), ["Download/beach.jpg", "Download/lease 2026.pdf", "Download/plain.pdf"])
   }
 })
