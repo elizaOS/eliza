@@ -701,6 +701,7 @@ function languageExposure(
 ): ProviderExposure {
   return {
     provider: d.billingSource === "bitrouter" ? "openrouter" : (d.billingSource ?? "gateway"),
+    rateClass: d.agent ? "standard" : "completions",
     operation: JSON.stringify(["chat", d.requestedModel ?? d.priceModel, d.input ?? "media"]),
     uniqueSettlement: true,
   };
@@ -718,6 +719,7 @@ function exposureDemand(
 ): InferenceExposureDemand {
   const snapshot = access.ctx.admission;
   if (!snapshot) throw new ApiError(503, "service_unavailable", "Inference standing is warming.");
+  const rateClass = cost.rateClass ?? "standard";
   return {
     owner: access.ctx.orgId,
     payer:
@@ -736,8 +738,8 @@ function exposureDemand(
       availableUsd === undefined
         ? 1_000_000_000_000
         : Math.min(1_000_000_000_000, Math.floor(availableUsd * 1e6)),
-    rateClass: access.speech ? "standard" : "completions",
-    accountRpm: access.speech
+    rateClass,
+    accountRpm: rateClass === "standard"
       ? snapshot.rateLimits.standardRpm
       : snapshot.rateLimits.completionsRpm,
     credential: access.ctx.apiKeyId ?? access.credentialDigest,

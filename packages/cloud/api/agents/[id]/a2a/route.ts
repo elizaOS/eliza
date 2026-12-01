@@ -81,6 +81,7 @@ const ProviderUsageSchema = z.object({
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
   totalTokens: z.number().int().nonnegative(),
+  raw: z.unknown().optional(),
 });
 
 const A2AChatParamsSchema = z.object({
@@ -527,6 +528,7 @@ async function handleChat(
     );
     const settlementTask = async () => {
       try {
+        admission.reservation?.recordSupplierUsage?.(usage.raw);
         const reconciliation = await admission.settle(actualBaseCost);
         if (reconciliation?.adjustmentType === "uncollected_overage") {
           logger.error("[Agent A2A] Final usage overage was not collected", {

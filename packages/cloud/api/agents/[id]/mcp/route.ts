@@ -79,6 +79,7 @@ const ProviderUsageSchema = z.object({
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
   totalTokens: z.number().int().nonnegative(),
+  raw: z.unknown().optional(),
 });
 
 const ToolCallParamsSchema = z.object({
@@ -619,6 +620,7 @@ export async function handleToolCall(
       );
       const settlementTask = async () => {
         try {
+          admission.reservation?.recordSupplierUsage?.(usage.raw);
           const reconciliation = await admission.settle(actualBaseCost);
           if (reconciliation?.adjustmentType === "uncollected_overage") {
             logger.error("[Agent MCP] Final usage overage was not collected", {

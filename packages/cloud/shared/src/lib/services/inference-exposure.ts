@@ -9,6 +9,7 @@ type Lifetime = { waitUntil(work: Promise<unknown>): void };
 export type ProviderExposure = {
   provider: string;
   uniqueSettlement: boolean;
+  rateClass?: "standard" | "completions";
   actualProviderUsd?: () => number | undefined;
 } & ({ maximumUsd: number; operation?: never } | { operation: string; maximumUsd?: never });
 export interface InferenceExposureDemand {
