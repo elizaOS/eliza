@@ -1480,8 +1480,8 @@ function workflowDefinitions(
           return try refuse(409, "Workflow changed before this edit was saved", { code: "WORKFLOW_GENERATED_NOT_APPLIED", workflowId: id })
         }
         const edited = try admitted(fresh.row, { type: "editWorkflow" })
-        const spec: PhoneWorkflowSpec = { ...revision.spec, name: fresh.row.name, description: fresh.row.description }
-        const changed: DefinitionRow = { ...fresh.row, admission: edited, spec, specDigest: try workflowSha([spec, code.sourceDigest]), generated: code, updatedAt: iso(try now) }
+        const spec: PhoneWorkflowSpec = { ...revision.spec, name: fresh.row.name }
+        const changed: DefinitionRow = { ...fresh.row, admission: edited, description: spec.description, spec, specDigest: try workflowSha([spec, code.sourceDigest]), generated: code, updatedAt: iso(try now) }
         const settled = edited.active ? try admitted(changed, { type: "changeActivation", form: "ExactRequest", expected: edited.version, enable: false }) : edited
         const next = { ...changed, admission: settled }
         try writeDefinition(fresh, next, { mutationId: try workflowUuid(), owner, kind: "generated", data: { receipt: { workflowId: id, operation: "restore", versionId: versionId(settled.version), sourceDigest: code.sourceDigest } } })
