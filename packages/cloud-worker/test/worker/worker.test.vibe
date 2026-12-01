@@ -139,6 +139,7 @@ module cachedJourney {
   import { cachedCloudWorker, cachedGraceCloudWorker, cachedGraceReadOnlyCloudWorker, cloudWorker, graceCloudWorker, readOnlyCloudWorker, type CloudBindings } from "../../src/index.vibe"
   import { inferenceDrainKey } from "../../src/services/inference-cache.vibe"
   import { requirePublicInferenceCapacity } from "../../src/services/public-inference-capacity.vibe"
+  import { ProviderSockets } from "../../src/providers/speech.vibe"
   import { requestDigest } from "../../src/shared/dispatch-once.vibe"
   import { renderHoldKey } from "../../src/shared/metering.vibe"
   import { minute, windowEndOf } from "../../src/shared/rate-limit.vibe"
@@ -272,11 +273,11 @@ module cachedJourney {
       }
       const profile = await Effect.runPromise(parseProfile(JSON.parse(env.CLOUD_PROFILE)))
       const deployment = Layer.merge(deploymentLayer(profile, "staging").pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)))), FetchHttpClient.layer)
-      const openSpeechRelay = async (sessionId: string) => {
-        const runtime = await Effect.runPromise(computeRuntime(offline, keepWorking(lifetime), readOnly ? Promise.resolve() : undefined))
+      const openSpeechRelay = async (sessionId: string, bindings: CloudBindings = offline, providers = ProviderSockets.defaultValue()) => {
+        const runtime = await Effect.runPromise(computeRuntime(bindings, keepWorking(lifetime), readOnly ? Promise.resolve() : undefined))
         const serving = HttpServer.serve(respond(relayRoutes, { compute: runtime })).pipe(
           Layer.provideMerge(listening(0, "127.0.0.1")),
-          Layer.provide(Layer.merge(deployment, storeLayer({ kind: "pg", url: offline.DATABASE_URL })))
+          Layer.provide(Layer.mergeAll(deployment, storeLayer({ kind: "pg", url: offline.DATABASE_URL }), Layer.succeed(ProviderSockets, providers)))
         )
         const scope = await Effect.runPromise(Scope.make())
         resources.defer(() => Effect.runPromise(Scope.close(scope, Exit.void)))
@@ -285,16 +286,22 @@ module cachedJourney {
         assert.ok("port" in address)
         return openRelay("http://127.0.0.1:" + address.port, sessionId)
       }
-      const speakOnRelay = async (socket: Awaited<ReturnType<typeof openRelay>>, token: string, afterReady?: () => Promise<void>) => {
+      const speakOnRelay = async (socket: Awaited<ReturnType<typeof openRelay>>, token: string, afterReady?: () => Promise<void>, expectTranscript = true) => {
         socket.send({ t: "hello", token, errorReasons: true, extend: true })
         const ready = await socket.until((frame) => frame.kind === "text" && frame.frame.t === "ready")
         assert.ok(ready.some((frame) => frame.kind === "text" && frame.frame.t === "ready"))
+        const connected = Schema.is(Schema.Struct({ kind: Schema.Literal("text"),
+          frame: Schema.Struct({ t: Schema.Literal("stt"), event: Schema.Struct({ type: Schema.Literal("connected") }) }) }))
+        if (!ready.some(connected)) assert.ok((await socket.until(connected)).some(connected))
         if (afterReady) await afterReady()
         if (readOnly) await Effect.runPromise(Effect.sleep(10_100))
+        const beforeAudio = speech.sttPcmBytes
         socket.send(new Uint8Array(3_200))
-        const isTranscript = Schema.is(Schema.Struct({ transcript: Schema.Literal(spokenTranscript) }))
-        const heard = await socket.until((frame) => frame.kind === "text" && isTranscript(frame.frame.event))
-        assert.ok(heard.some((frame) => frame.kind === "text" && isTranscript(frame.frame.event)), JSON.stringify(heard))
+        if (expectTranscript) {
+          const isTranscript = Schema.is(Schema.Struct({ transcript: Schema.Literal(spokenTranscript) }))
+          const heard = await socket.until((frame) => frame.kind === "text" && isTranscript(frame.frame.event))
+          assert.ok(heard.some((frame) => frame.kind === "text" && isTranscript(frame.frame.event)), JSON.stringify(heard))
+        } else await vi.waitFor(() => assert.equal(speech.sttPcmBytes - beforeAudio, 3_200))
         socket.send({ t: "prepare", id: "greeting" })
         socket.send({ t: "tts", id: "greeting", text: "Good afternoon", flush: true })
         socket.send({ t: "finish", id: "greeting" })
@@ -1034,8 +1041,8 @@ module cachedJourney {
       assert.equal(afterRevocation.status, 402, await afterRevocation.text())
 
       const exposure = JSON.stringify({
-        globalMicros: 50_000, accountMicros: 50_000, providers: { llm: 50_000, cloudflare: 50_000 },
-        maximumPerCallMicros: { llm: { "chat/upstream-chat": 200 }, cloudflare: { clef: 300 } },
+        globalMicros: 50_000, accountMicros: 50_000, providers: { llm: 50_000, cloudflare: 50_000, cartesia: 50_000 },
+        maximumPerCallMicros: { llm: { "chat/upstream-chat": 200 }, cloudflare: { clef: 300 }, cartesia: { "realtime-window": 400 } },
       })
       const publicOnline = { ...env, AI, PUBLIC_INFERENCE_EXPOSURE_LIMITS: exposure }
       const publicOffline = { ...offline, PUBLIC_INFERENCE_EXPOSURE_LIMITS: exposure }
@@ -1122,6 +1129,101 @@ module cachedJourney {
       } finally {
         inspectClef = undefined
       }
+
+      const publicCredential = inferenceCredential(bearer.authorization)
+      assert.ok(publicCredential)
+      await grantRuntime.lookup(publicCredential, true)
+      await drain()
+      const decodePublicTicket = Schema.decodeUnknownSync(Schema.Struct({ sessionId: Schema.String, token: Schema.String }))
+      const publicSpeechTicket = async () => {
+        const response = await call("voice/speech/session", json({ consent: true }), publicOnline)
+        assert.equal(response.status, 200, await response.clone().text())
+        return decodePublicTicket(await response.json())
+      }
+      const beforeRealtime = speech.connections.length
+      const unissued = await publicSpeechTicket()
+      const unissuedRelay = await openSpeechRelay(unissued.sessionId, publicOnline)
+      try {
+        unissuedRelay.send({ t: "hello", token: unissued.token, errorReasons: true })
+        const frames = await unissuedRelay.until((frame) => frame.kind === "close" || (frame.kind === "text" && frame.frame.t === "ready"))
+        assert.deepEqual([frames.at(-1)?.kind, speech.connections.length], ["close", beforeRealtime])
+      } finally { unissuedRelay.close() }
+      await drain()
+
+      const issued = await publicSpeechTicket()
+      const issuedRelay = await openSpeechRelay(issued.sessionId, publicOffline)
+      const livePair = Schema.Tuple([Schema.Literal("dispatched"), Schema.fromJsonString(Schema.Struct({
+        publicPermitId: Schema.NonEmptyString, publicPermitStartsBefore: Schema.Number,
+      }))])
+      const readPair = async (sessionId: string, before: number, args: ReadonlyArray<string | number>, result: unknown) => {
+        const { cache } = grantRuntime
+        const socket = cache.prefix + "speech:socket:" + sessionId
+        if (args[0] !== "EVAL" || result !== "fresh" || args[3] !== socket) return
+        const holds = args.filter((key): key is string => typeof key === "string" && key.startsWith(cache.prefix + "usage:call:") && key.includes(sessionId))
+        assert.equal(holds.length, 2)
+        assert.equal(speech.connections.length, before)
+        const receipts = await Promise.all(holds.map((key) => cache.command(["HMGET", key, "state", "receipt"]).then(Schema.decodeUnknownSync(livePair))))
+        const permit = receipts[0][1]
+        assert.deepEqual(receipts[1][1], permit)
+        const binding = await cache.command(["GET", cache.prefix + "usage:permit:" + permit.publicPermitId])
+        assert.deepEqual(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
+          socket: Schema.String, window: Schema.Int, transcribe: Schema.String, synthesize: Schema.String,
+        })))(binding), { socket, window: 1, transcribe: holds[0], synthesize: holds[1] })
+        return permit
+      }
+      let speechPermit: string | undefined
+      afterReceipt = async (args, result) => { speechPermit = (await readPair(issued.sessionId, beforeRealtime, args, result))?.publicPermitId ?? speechPermit }
+      try {
+        await speakOnRelay(issuedRelay, issued.token, async () => {
+          assert.ok(speechPermit)
+          assert.equal(speech.connections.length, beforeRealtime + 2)
+        }, false)
+        issuedRelay.send({ t: "stop" })
+        await issuedRelay.until((frame) => frame.kind === "close")
+      } finally {
+        afterReceipt = undefined
+        issuedRelay.close()
+      }
+      await drain()
+      await worker.scheduled({ scheduledTime: Date.now() }, publicOnline)
+      const realtimeCapture = await database.db.query(
+        "SELECT p.captured::integer, p.cost_upper::integer, COUNT(*)::integer AS directions, SUM(u.charged)::integer AS charged FROM public_inference_permits p JOIN usage_records u ON u.hold_key LIKE $1 WHERE p.id = $2 GROUP BY p.id",
+        ["%" + issued.sessionId + "%", speechPermit]
+      )
+      assert.deepEqual(realtimeCapture.rows.map((row) => [row.directions, row.captured === row.charged, Number(row.captured) > 0, row.cost_upper]), [[2, true, true, 400]])
+
+      await grantRuntime.lookup(publicCredential, true)
+      const split = await publicSpeechTicket()
+      const beforeSplit = speech.connections.length
+      const dialClock = vi.spyOn(Date, "now")
+      let splitPermit: typeof livePair.Type[1] | undefined
+      const provider = ProviderSockets.defaultValue()
+      const splitRelay = await openSpeechRelay(split.sessionId, publicOffline, {
+        open: (url, headers, beforeStart) => provider.open(url, headers, url.endsWith("/tts/websocket")
+          ? Effect.andThen(Effect.promise(() => vi.waitFor(() => {
+            assert.equal(speech.connections.length, beforeSplit + 1)
+            assert.ok(splitPermit)
+            dialClock.mockReturnValue(splitPermit.publicPermitStartsBefore)
+          })), beforeStart) : beforeStart),
+      })
+      afterReceipt = async (args, result) => { splitPermit = await readPair(split.sessionId, beforeSplit, args, result) ?? splitPermit }
+      try {
+        splitRelay.send({ t: "hello", token: split.token, errorReasons: true })
+        const frames = await splitRelay.until((frame) => frame.kind === "close" || (frame.kind === "text" && frame.frame.t === "ready"))
+        assert.deepEqual([frames.at(-1)?.kind, speech.connections.length], ["close", beforeSplit + 1])
+      } finally {
+        afterReceipt = undefined
+        dialClock.mockRestore()
+        splitRelay.close()
+      }
+      await drain()
+      assert.ok(splitPermit)
+      await sweepAt(splitPermit.publicPermitStartsBefore)
+      const splitUsage = await database.db.query(
+        "SELECT p.cost_upper::integer, u.outcome, u.charged::integer FROM public_inference_permits p JOIN usage_records u ON u.hold_key LIKE $1 WHERE p.id = $2 ORDER BY u.outcome",
+        ["%" + split.sessionId + "%", splitPermit.publicPermitId]
+      )
+      assert.deepEqual(splitUsage.rows.map((row) => [row.cost_upper, row.outcome, Number(row.charged) === 0]), [[400, "known", true], [400, "unknown", false]])
     } finally {
       await drain()
       await resources.disposeAsync()

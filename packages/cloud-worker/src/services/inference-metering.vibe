@@ -119,6 +119,7 @@ redis.call('ZADD', KEYS[2], ARGV[2], ARGV[3])
 return 'fresh'`
 
 const openSpeechWindow = reserveReceipts + `
+if KEYS[10] and redis.call('EXISTS', KEYS[10]) == 1 then return 'supplier-bound' end
 if redis.call('EXISTS', KEYS[9]) == 1 then return 'funding-unavailable' end
 local window = cjson.decode(ARGV[1])
 local socket = redis.call('HMGET', KEYS[1], 'status', 'expires', 'window')
@@ -131,6 +132,7 @@ if not used or used < 0 then return 'daily-unavailable' end
 local total = used + window.duration
 if window.complimentaryCompute ~= true and total > window.limit then return 'allowance-short' end
 local receipts = {cjson.decode(ARGV[2]), cjson.decode(ARGV[3])}
+if KEYS[10] and receipts[1].publicPermitStartsBefore <= window.now then return 'supplier-expired' end
 local result = allocate(KEYS[6], ARGV[4], receipts)
 if result ~= 'fresh' then return result end
 local state = 'reserved'
@@ -141,6 +143,10 @@ if window.opening == 'first' then
 end
 save(KEYS[7], receipts[1], state)
 save(KEYS[8], receipts[2], state)
+if KEYS[10] then
+  redis.call('SET', KEYS[10], cjson.encode({socket=KEYS[1], window=window.number, transcribe=KEYS[7], synthesize=KEYS[8]}),
+    'PXAT', math.max(window.retainUntil, receipts[1].publicPermitStartsBefore))
+end
 redis.call('ZADD', KEYS[5], ARGV[5], ARGV[6], ARGV[5], ARGV[7])
 local sequence = redis.call('HINCRBY', KEYS[2], 'sequence', 1)
 redis.call('HSET', KEYS[2], 'used', total)
@@ -602,16 +608,27 @@ interface SpeechWindowFunding {
 }
 
 type SpeechHolds = { readonly transcribe: string; readonly synthesize: string }
-type SpeechFunding = { readonly kind: "funded"; readonly holds: SpeechHolds } | { readonly kind: "short"; readonly shortfall: "AllowanceShort" | "CreditsShort" }
+type SpeechFunding = { readonly kind: "funded"; readonly holds: SpeechHolds; readonly supplierStartsBefore?: number }
+  | { readonly kind: "short"; readonly shortfall: "AllowanceShort" | "CreditsShort" }
 
-export effect function fundCachedSpeechWindow({ cache, grant }: CachedInference, { socket, daily, terms, transcribe, synthesize }: SpeechWindowFunding): SpeechFunding!Refused {
-  const stt = try prepareReceipt(grant, transcribe.key, transcribe.quote, terms.now, { retain: true })
-  const tts = try prepareReceipt(grant, synthesize.key, synthesize.quote, terms.now, { retain: true })
+export effect function fundCachedSpeechWindow({ cache, grant }: CachedInference, { socket, daily, terms, transcribe, synthesize }: SpeechWindowFunding, supplier?: PublicInferencePermit): SpeechFunding!Refused {
+  const { stt, tts } = (effect {
+    const stt = try prepareReceipt(grant, transcribe.key, transcribe.quote, terms.now, { retain: true, supplier })
+    const tts = try prepareReceipt(grant, synthesize.key, synthesize.quote, terms.now, { retain: true, supplier })
+    return { stt, tts }
+  }) catch effect (failure) => {
+    supplier?.returnUnused()
+    throw failure
+  }
   const due = terms.now + (terms.opening === "first" ? dispatchedTimeout : reservedTimeout)
-  const result = try command(cache, ["EVAL", openSpeechWindow, 9, socket, daily.key, daily.pending, daily.due, queueKey(cache),
-    fundingKey(cache, grant.caller.organizationId), receiptKey(cache, stt.key), receiptKey(cache, tts.key), inferenceDrainKey(cache), JSON.stringify({ ...terms, complimentaryCompute: grant.complimentaryCompute }),
+  const keys = [socket, daily.key, daily.pending, daily.due, queueKey(cache), fundingKey(cache, grant.caller.organizationId),
+    receiptKey(cache, stt.key), receiptKey(cache, tts.key), inferenceDrainKey(cache)]
+  if (supplier !== undefined) keys.push(cache.prefix + "usage:permit:" + supplier.id)
+  const result = try command(cache, ["EVAL", openSpeechWindow, keys.length, ...keys, JSON.stringify({ ...terms, complimentaryCompute: grant.complimentaryCompute }),
     stt.encoded, tts.encoded, grant.fundingLeaseId ?? "", due, stt.key, tts.key])
-  if (result === "fresh") return { kind: "funded", holds: { transcribe: stt.key, synthesize: tts.key } }
+  if (result === "fresh") return { kind: "funded", holds: { transcribe: stt.key, synthesize: tts.key }, supplierStartsBefore: supplier?.startsBefore }
+  if (result === "funding-unavailable" || result === "daily-unavailable" || result === "supplier-expired" || result === "allowance-short" ||
+      result === "funding-short" || result === "session-closed") supplier?.returnUnused()
   if (result === "allowance-short") return { kind: "short", shortfall: "AllowanceShort" }
   if (result === "funding-short") return { kind: "short", shortfall: "CreditsShort" }
   if (result === "session-closed") throw refused("SessionClosed")
