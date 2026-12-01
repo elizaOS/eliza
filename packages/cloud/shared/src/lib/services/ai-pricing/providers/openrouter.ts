@@ -1,6 +1,7 @@
 // Coordinates cloud service openrouter behavior behind route handlers.
 import { z } from "zod";
 import { toBitRouterModelId } from "../../../providers/model-id-translation";
+import { getOpenRouterBaseURL, OPENROUTER_API_BASE_URL } from "../../../providers/provider-env";
 import { logger } from "../../../utils/logger";
 import { inferProviderFromCanonicalModel, parseNumericPrice } from "../dimensions";
 import {
@@ -17,7 +18,7 @@ import {
 // of 500-ing "Pricing unavailable". A live BitRouter price or a FORCED row
 // (priority 0) always wins over these, so this never overrides a configured
 // price — it only fills gaps. Same source the gpt-oss-120b forced row cites.
-const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
+const OPENROUTER_MODELS_URL = OPENROUTER_API_BASE_URL + "/models";
 
 const tokenRate = z
   .string()
@@ -79,6 +80,7 @@ const latestTextTerms = new Map<
   { until: number; result: Promise<RouterTextTerms | undefined> }
 >();
 export async function loadRouterTextTerms(requested: string): Promise<RouterTextTerms | undefined> {
+  if (getOpenRouterBaseURL() !== OPENROUTER_API_BASE_URL) return;
   const model = openRouterWireModel(requested);
   if (!/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(model)) return;
   const now = Date.now();

@@ -1467,6 +1467,7 @@ async function fundedSpeechKey() {
 
 test("funded OpenRouter text pins the priced upstream while its receipt settles after delivery", async () => {
   const previous = process.env.OPENROUTER_API_KEY;
+  const previousBase = process.env.OPENROUTER_BASE_URL;
   process.env.OPENROUTER_API_KEY = "openrouter-key-for-single-store-call-test";
   try {
     const key = await fundedSpeechKey();
@@ -1490,7 +1491,14 @@ test("funded OpenRouter text pins the priced upstream while its receipt settles 
     });
     await finish(call);
     expect(pricingWhileServing).toEqual([false]);
+    process.env.OPENROUTER_BASE_URL = "https://api.openai.com/v1";
+    const unpriced = await invoke();
+    expect(unpriced.response.ok).toBe(false);
+    expect(unpriced.beforeProvider).toBeUndefined();
+    await finish(unpriced);
   } finally {
+    if (previousBase === undefined) delete process.env.OPENROUTER_BASE_URL;
+    else process.env.OPENROUTER_BASE_URL = previousBase;
     if (previous === undefined) delete process.env.OPENROUTER_API_KEY;
     else process.env.OPENROUTER_API_KEY = previous;
   }

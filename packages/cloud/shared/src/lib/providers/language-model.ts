@@ -25,7 +25,7 @@ import {
 } from "./cloudflare-embeddings";
 import { RETRYABLE_UPSTREAM_STATUSES } from "./failover";
 import { toBitRouterModelId } from "./model-id-translation";
-import { getProviderKey } from "./provider-env";
+import { getOpenRouterBaseURL, getProviderKey, OPENROUTER_API_BASE_URL } from "./provider-env";
 import { createTeiEmbeddingModel } from "./tei-embeddings";
 import { hasAnyVastProviderConfigured, resolveVastEndpointConfig } from "./vast-endpoints";
 
@@ -175,14 +175,6 @@ function getOpenRouterApiKey(): string | null {
   return getProviderKey("OPENROUTER_API_KEY");
 }
 
-function getOpenRouterBaseURL(): string {
-  const baseUrl = (getProviderKey("OPENROUTER_BASE_URL") ?? "https://openrouter.ai/api/v1").replace(
-    /\/+$/,
-    "",
-  );
-  return baseUrl.endsWith("/v1") ? baseUrl : `${baseUrl}/v1`;
-}
-
 function getOpenRouterClient() {
   if (!openRouterClient) {
     const apiKey = getOpenRouterApiKey();
@@ -220,12 +212,17 @@ function getOpenRouterLanguageModel(
     : model;
   const wireModel = toBitRouterModelId(openRouterModel);
   if (!terms) return getOpenRouterClient().chat(wireModel);
-  if (terms.model !== wireModel || Date.now() >= terms.validUntil)
-    throw new ProviderConfigurationError("OpenRouter funding terms expired.");
+  const baseURL = getOpenRouterBaseURL();
+  if (
+    terms.model !== wireModel ||
+    Date.now() >= terms.validUntil ||
+    baseURL !== OPENROUTER_API_BASE_URL
+  )
+    throw new ProviderConfigurationError("OpenRouter funding terms do not cover this request.");
   const client = createOpenAICompatible({
     name: "openrouter",
     apiKey: getOpenRouterApiKey() ?? undefined,
-    baseURL: getOpenRouterBaseURL(),
+    baseURL,
     headers: { "HTTP-Referer": "https://eliza.cloud", "X-Title": "Eliza Cloud" },
     includeUsage: true,
     supportsStructuredOutputs: true,
