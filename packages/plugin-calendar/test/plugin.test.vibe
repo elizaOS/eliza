@@ -892,11 +892,13 @@ it.effect(`Change my calendar only as I asked and know it happened, at a free ti
   const duration = try said("slot-28", "Rename the stretch on my first day out for about a week from tomorrow to Trail walk, just this one", { ...occurrence, query: "stretch", title: "Trail walk" })
   const fromYesterday = try said("slot-29", "Rename the stretch 3 days from yesterday to Recovery, just this one", { ...occurrence, query: "stretch", title: "Recovery" })
   const inDaysFromTomorrow = try said("slot-30", "Rename the standup in 4 days from tomorrow to Friday focus, just this one", { ...occurrence, query: "standup", title: "Friday focus" })
-  assert.deepStrictEqual([nextWeek, duration, fromYesterday, inDaysFromTomorrow].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
+  const namedFirst = try said("slot-31", "Rename tomorrow's standup to Packing, I am back 3 days from tomorrow, just this one", { ...occurrence, query: "standup", title: "Packing" })
+  assert.deepStrictEqual([nextWeek, duration, fromYesterday, inDaysFromTomorrow, namedFirst].map((result) => [result.success, at(result.data, "event", "title"), ...span(result)]), [
     [true, "Spring planning", "2030-03-11T15:00:00.000Z", "2030-03-11T15:15:00.000Z"],
     [true, "Trail walk", "2030-03-04T15:00:00.000Z", "2030-03-04T15:15:00.000Z"],
     [true, "Recovery", "2030-03-05T15:00:00.000Z", "2030-03-05T15:15:00.000Z"],
     [true, "Friday focus", "2030-03-08T16:00:00.000Z", "2030-03-08T16:15:00.000Z"],
+    [true, "Packing", "2030-03-04T16:00:00.000Z", "2030-03-04T16:15:00.000Z"],
   ])
   try TestClock.setTime(Date.parse("2030-03-01T12:00:00Z"))
 

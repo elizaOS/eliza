@@ -108,6 +108,8 @@ function dayOffsetIn(text: string): number | undefined {
   if (/\bday after tomorrow\b/.test(text)) return 2
   if (/\bday before yesterday\b/.test(text)) return -2
   const statedSpan = spanAhead.exec(text) ?? spanFromToday.exec(text) ?? spanFromNextDay.exec(text)
+  const namedDay = /\b(tomorrow|yesterday)\b/.exec(text)
+  if (statedSpan?.[3] !== undefined && namedDay !== null && namedDay.index < statedSpan.index) return namedDay[1] === "tomorrow" ? 1 : -1
   const days = spanDays(statedSpan)
   const anchor = statedSpan?.[3]
   if (days !== undefined) return days + (anchor === "tomorrow" ? 1 : anchor === "yesterday" ? -1 : 0)
