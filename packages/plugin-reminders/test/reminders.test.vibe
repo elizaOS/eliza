@@ -517,7 +517,7 @@ it.effect("An impossible civil due date is refused instead of rolling into the n
     const after = [savedDocument(dir), [...scheduled.tasks.values()]]
     const rolled = await run({ op: "create", title: "Rolled", dueDate: "2026-03-02", dueTime })
     const reopened = await phone.call("POST", `${items}/${leap.id}/reopen`, { dueDate: "2028-02-29", dueTime, expectedRevision: itemOf(completed).revision })
-    const reopenedItem = reopened.body.item as ReminderItem | undefined
+    const reopenedItem = Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)(reopened.body.item))
     return {
       chat: [february30?.success, february29?.success, april31?.success, chatEdit?.success],
       api: [[routeCreate.status, routeCreate.body.error], [routeEdit.status, routeEdit.body.error], [routeReopen.status, routeReopen.body.error]],
