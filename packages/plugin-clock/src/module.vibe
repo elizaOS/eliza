@@ -7,7 +7,7 @@ import { clockRoutes } from "./routes.vibe"
 
 export const clockModuleName = "@elizaos/plugin-clock"
 export const clockServiceType = "clock"
-export const clockStateUpdatedEvent = "clock:state-updated"
+const clockStateUpdatedEvent = "clock:state-updated"
 
 export interface ClockModuleOptions {
   readonly stateDirectory?: string

@@ -5,6 +5,7 @@
 //   ignoreIssues server.vibe exports        AGENTS is used in its own file, in a body ignoreExportsUsedInFile cannot see
 //   ignoreIssues sse.ts, relay-frames.ts exports  verified //@ modules whose laws and helpers the proof stage reads, not another module
 //   ignoreIssues assistant host.vibe exports  RecordUnreadable is thrown only in its own file, yet the declarations of the exported reads must name it
+//   ignoreIssues clock adopt.vibe exports  ClockEarlierUnreadable is thrown only in its own file, yet the declarations of the keeper's exported reads must name it
 //   root lemmascript                       run as an executable by vibestack/prove.ts
 //   root @vitest/browser                    loaded by Vitest's browser mode, beside @vitest/browser-playwright
 //   root @repo/design-system                read as files by vibestack/design/test/design.test.ts
@@ -29,6 +30,7 @@ export default {
     "packages/cloud/src/services/sse.ts": ["exports"],
     "packages/cloud/src/client/relay-frames.ts": ["exports"],
     "packages/plugin-assistant/src/host.vibe": ["exports"],
+    "packages/plugin-clock/src/adopt.vibe": ["exports"],
     "packages/agent-host/test/support/product-plugin/entry.ts": ["unlisted"],
     "packages/plugin-agent-orchestrator/src/index.vibe": ["duplicates"],
     "packages/plugin-anthropic/src/index.vibe": ["duplicates"],

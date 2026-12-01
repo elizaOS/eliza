@@ -1,11 +1,4 @@
-/**
- * Covers the private-key spans of `detectPii` for blocks that end without their END
- * marker: the span must cover the key material and stop where the key material stops,
- * leaving trailing prose, follow-up questions, and neighbouring blocks outside. The
- * detectors and `SecretSwapSession` run for real (deterministic, no mocks).
- * spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work";
- * spec/core/secretSession.md, "Every new secret has one stable placeholder in its session"
- */
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/secretSession.md, "Every new secret has one stable placeholder in its session"
 import { assert, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { detectPii, SecretSwapSession } from "../src/index.vibe"

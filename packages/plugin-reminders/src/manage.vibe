@@ -73,7 +73,7 @@ export function subtasksOf(value: unknown): ReminderSubtask[] | undefined {
   })
 }
 
-export function listNamed(snapshot: RemindersSnapshot, params: Params): ReminderList | undefined {
+function listNamed(snapshot: RemindersSnapshot, params: Params): ReminderList | undefined {
   const id = text(params, "listId")
   if (id !== undefined) return snapshot.lists.find((list) => list.id === id)
   const name = (text(params, "listName") ?? text(params, "list"))?.toLowerCase()
@@ -100,7 +100,7 @@ const views: Readonly<Record<string, SmartView>> = {
   all: "AllView", today: "TodayView", scheduled: "ScheduledView", flagged: "FlaggedView", overdue: "OverdueView", completed: "CompletedView",
 }
 
-export function shownIn(view: SmartView, item: ReminderItem, now: number, timeZone: string): boolean {
+function shownIn(view: SmartView, item: ReminderItem, now: number, timeZone: string): boolean {
   return inView(view, {
     completed: item.completed, dated: item.dueDate !== null, dueToday: item.dueDate === civilDateIn(now, timeZone),
     overdue: overdue(item, now, timeZone), flagged: item.flagged,
