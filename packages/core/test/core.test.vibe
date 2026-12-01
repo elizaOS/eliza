@@ -5545,6 +5545,9 @@ it.effect('Open-ended object schemas allow arbitrary keys while closed objects w
   }
   const schema = actionToJsonSchemaOrThrow(action)
   const openValid = validateToolArgsOrThrow(action, { input: { env: "prod", retries: 2 }, config: { mode: "fast" } })
+  const protoPayload = try Effect.try(() => JSON.parse('{"input":{"__proto__":{"isAdmin":true},"env":"prod"}}') as Record<string, unknown>)
+  const protoValid = validateToolArgsOrThrow(action, protoPayload)
+  const validatedInput = protoValid.args?.input as Record<string, unknown>
   const closedInvalid = validateToolArgsOrThrow(action, { closed: { extra: true } })
   const typedExtraInvalid = validateToolArgsOrThrow(action, { config: { mode: "fast", unknownKey: 1 } })
   assert.deepStrictEqual({
@@ -5552,6 +5555,10 @@ it.effect('Open-ended object schemas allow arbitrary keys while closed objects w
     closedAdditional: schema.properties.closed?.additionalProperties,
     configAdditional: schema.properties.config?.additionalProperties,
     openValid: openValid.valid,
+    protoValid: protoValid.valid,
+    protoPrototypePreserved: Object.getPrototypeOf(validatedInput) === Object.prototype,
+    protoOwnProperty: Object.hasOwn(validatedInput, "__proto__"),
+    protoInheritedAdmin: "isAdmin" in validatedInput,
     closedValid: closedInvalid.valid,
     typedExtraValid: typedExtraInvalid.valid,
   }, {
@@ -5559,6 +5566,10 @@ it.effect('Open-ended object schemas allow arbitrary keys while closed objects w
     closedAdditional: false,
     configAdditional: false,
     openValid: true,
+    protoValid: true,
+    protoPrototypePreserved: true,
+    protoOwnProperty: true,
+    protoInheritedAdmin: false,
     closedValid: false,
     typedExtraValid: false,
   })
