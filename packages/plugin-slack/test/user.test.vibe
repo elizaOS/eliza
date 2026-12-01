@@ -76,15 +76,23 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       assert.ok(rotated.messages.some((message) => message.text === "On my way, 5 minutes"))
       assert.equal(slack.calls.filter((method) => method === "oauth.v2.access").length, 2)
 
-      assert.equal((await call(routes, "POST", "/api/slack/accounts/T1/sign-out")).status, 200)
-      assert.deepEqual(decoded(SlackAccountsWire, (await call(routes, "GET", "/api/slack/accounts")).body).accounts, [])
-      assert.deepEqual(await offered(actions, host.runtime), [])
-      assert.equal(host.connectors.has("T1"), false)
+      const remote = slack.holdNextRevocation()
+      const signingOut = call(routes, "POST", "/api/slack/accounts/T1/sign-out")
+      await remote.started
+      try {
+        assert.deepEqual(decoded(SlackAccountsWire, (await call(routes, "GET", "/api/slack/accounts")).body).accounts, [])
+        assert.deepEqual(await offered(actions, host.runtime), [])
+        assert.equal(host.connectors.has("T1"), false)
 
-      const again = await call(routes, "POST", "/api/slack/oauth/start")
-      const asked = new URL(decoded(SlackSignInStartWire, again.body).authorizeUrl)
-      const reconsent = slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? "")
-      assert.equal((await call(routes, "POST", "/api/slack/oauth/complete", { code: reconsent, state: decoded(SlackSignInStartWire, again.body).state })).status, 200)
+        const again = await call(routes, "POST", "/api/slack/oauth/start")
+        const asked = new URL(decoded(SlackSignInStartWire, again.body).authorizeUrl)
+        const reconsent = slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? "")
+        assert.equal((await call(routes, "POST", "/api/slack/oauth/complete", { code: reconsent, state: decoded(SlackSignInStartWire, again.body).state })).status, 200)
+      } finally {
+        remote.finish()
+        assert.equal((await signingOut).status, 200)
+      }
+      assert.equal(decoded(SlackAccountsWire, (await call(routes, "GET", "/api/slack/accounts")).body).accounts.length, 1)
       assert.deepEqual(await offered(actions, host.runtime), everyAction)
       slack.revokeAll()
       assert.equal(failureCode((await call(routes, "GET", "/api/slack/accounts/T1/conversations/DBOB/history")).body), "token_revoked")

@@ -40,6 +40,7 @@ export interface FakeSlack {
   messages(channel: string): readonly FakeMessage[];
   loseNextAnswerOf(method: string): void;
   limitNext(method: string): void;
+  holdNextRevocation(): { readonly started: Promise<void>; finish(): void };
   revoked(token: string): boolean;
   expireAccess(): void;
   revokeAll(): void;
@@ -97,6 +98,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
   const grants = new Map<string, Grant>();
   const codes = new Map<string, { challenge: string; redirectUri: string }>();
   const revoked = new Set<string>();
+  let pendingRevocation: { readonly started: () => void; readonly finished: Promise<void> } | undefined;
   const expired = new Set<string>();
   const mailbox: { channel: string; ts: string; user: string; text: string; thread_ts?: string }[] = [];
   const lose = new Set<string>();
@@ -169,7 +171,16 @@ export async function startFakeSlack(): Promise<FakeSlack> {
       };
       switch (method) {
         case "auth.test": return answer({ team_id: "T1", user_id: user, team: "Acme", user: "ana" });
-        case "auth.revoke": revoked.add(bearer); return answer({ revoked: true });
+        case "auth.revoke": {
+          const held = pendingRevocation;
+          pendingRevocation = undefined;
+          if (held !== undefined) {
+            held.started();
+            await held.finished;
+          }
+          revoked.add(bearer);
+          return answer({ revoked: true });
+        }
         case "users.conversations": return answer({ channels: state.filter((candidate) => candidate.members.includes(user)).map((candidate) => view(candidate, user)), response_metadata: { next_cursor: "" } });
         case "conversations.info": return member ? answer({ channel: view(channel, user) }) : reply(response, { ok: false, error: "channel_not_found" });
         case "conversations.history": {
@@ -248,6 +259,12 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     messages: (channel) => find(channel)?.messages ?? [],
     loseNextAnswerOf: (method) => { lose.add(method); },
     limitNext: (method) => { limit.add(method); },
+    holdNextRevocation: () => {
+      const started = Promise.withResolvers<void>();
+      const finished = Promise.withResolvers<void>();
+      pendingRevocation = { started: started.resolve, finished: finished.promise };
+      return { started: started.promise, finish: () => finished.resolve() };
+    },
     revoked: (token) => revoked.has(token),
     expireAccess: () => { for (const [token, grant] of grants) if (token === grant.access) expired.add(token); },
     revokeAll: () => { for (const token of grants.keys()) revoked.add(token); },

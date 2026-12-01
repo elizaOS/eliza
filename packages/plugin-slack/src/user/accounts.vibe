@@ -271,8 +271,8 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
     signOut: effect (accountId) => {
       const account = try find(accountId)
       const step = model.send({ type: "signOut", team: account.team }) catch effect () => { throw new SlackNoAccount({ accountId }) }
-      for (const out of step.out) if (out.tag === "RevokeSlackToken") slackForm(ports.web, ports.web.api + "auth.revoke", {}, account.token) catch () => undefined
       try drop(account, "signedOut", "signed_out")
+      for (const out of step.out) if (out.tag === "RevokeSlackToken") slackForm(ports.web, ports.web.api + "auth.revoke", {}, account.token) catch () => undefined
     },
     withToken: effect (accountId, work) => {
       const held = try find(accountId)
