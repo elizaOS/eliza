@@ -27,8 +27,6 @@ schema RefusalReason { readonly code: string; readonly message: string }
 schema Refusal { readonly error: RefusalReason }
 const decodeRefusal = Schema.decodeUnknownOption(Refusal)
 
-// The agent router decodes query strings with `+` kept as a literal plus, so spaces
-// must travel as %20 (URLSearchParams would send them as `+`, corrupting search text).
 function query(entries: Readonly<Record<string, string | number | undefined>>): string {
   const pairs = Object.entries(entries).flatMap(([name, value]) => value === undefined || value === "" ? [] : [`${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`])
   return pairs.length === 0 ? "" : `?${pairs.join("&")}`
