@@ -578,8 +578,9 @@ it.effect(`To-dos change once per request, by their text whatever its case or pu
     const renamed = try changeTodos({ op: "rename", target: "PAY ELECTRICITY BILL", content: "Pay the power bill" }, heard("n8", "call it the power bill"))
     try changeTodos({ op: "create", content: "Read the news." }, heard("n9", "yes"))
     const twoTexts = try changeTodos({ op: "complete", target: "read the news" }, heard("n10", "read the news"))
-    try equal([news, notNews, swapped, looseDuplicate, looseDone, renamed, twoTexts].map(outcomeOf).map(({ success, outcome }) => [success, outcome ?? null]), [
-      [true, null], [true, null], [false, "not_found"], [false, "duplicate"], [true, null], [true, null], [false, "ambiguous"],
+    const exactTwoTexts = try changeTodos({ op: "complete", target: "Read the news" }, heard("n10b", "read the news"))
+    try equal([news, notNews, swapped, looseDuplicate, looseDone, renamed, twoTexts, exactTwoTexts].map(outcomeOf).map(({ success, outcome }) => [success, outcome ?? null]), [
+      [true, null], [true, null], [false, "not_found"], [false, "duplicate"], [true, null], [true, null], [false, "ambiguous"], [false, "ambiguous"],
     ])
     try equal([renamed.text, (try currentTodos()).todos.slice(-4).map(({ content, todoStatus, completedAt }) => [content, todoStatus, completedAt])], ['Renamed "Pay electricity bill" to "Pay the power bill".', [
       ["Read the news", "TodoPending", 0], ["Read the new", "TodoCompleted", seen.now], ["Pay the power bill", "TodoCompleted", seen.now], ["Read the news.", "TodoPending", 0],

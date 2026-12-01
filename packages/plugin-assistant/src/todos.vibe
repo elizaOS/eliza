@@ -38,7 +38,6 @@ function nearMisses(list: Todos, target: string): readonly Todo[] {
 }
 
 function namedTexts(list: Todos, words: string): readonly string[] {
-  if (list.todos.some((todo) => todo.content === words)) return [words]
   const loose = [...new Set(list.todos.filter((todo) => plain(todo.content) === plain(words)).map((todo) => todo.content))]
   return loose.length === 0 ? [words] : loose
 }
