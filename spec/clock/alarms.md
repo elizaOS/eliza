@@ -5,6 +5,8 @@ Undo window, ring on time, snooze, dismiss, auto-silence into a missed state,
 and recover across restarts. The agent passes the time into every event that
 needs it, and works out each next fire time on the device's wall clock: the
 next minute of the alarm's hour, on one of its repeat days when it has any.
+On a day the clocks change, a wall time they skip falls at the first instant
+after the gap, and a wall time they repeat at its later occurrence.
 Each alarm carries the owner's label and the sound it rings with.
 
 ## Story: Manage my alarms
