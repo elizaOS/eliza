@@ -214,14 +214,17 @@ jobs:
         run: |
           if [[ "$ELIZA_CLOUD_PRIVATE_BOOTSTRAP" != true ]]; then
             name="eliza-cloud-v4-$CLOUD_ENVIRONMENT-speech-binding"
+            source_branch=staging-v3
+            if [[ "$CLOUD_ENVIRONMENT" == production ]]; then source_branch=main-v3; fi
             gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f name="$name" -F per_page=100 |
-              jq -r --arg release "$GITHUB_REF_NAME" '.artifacts[] | select(.expired == false and .workflow_run.head_branch == $release) | .workflow_run.id' > "$RUNNER_TEMP/speech-candidate-runs"
+              jq -r --arg release "$GITHUB_REF_NAME" --arg source "$source_branch" '.artifacts[] | select(.expired == false and (.workflow_run.head_branch == $release or .workflow_run.head_branch == $source)) | .workflow_run.id' > "$RUNNER_TEMP/speech-candidate-runs"
             qualified_run=
             while read -r run; do
-              sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -r --arg release "$GITHUB_REF_NAME" --arg repo "$GITHUB_REPOSITORY" '
-                select(.conclusion == "success" and .head_repository.full_name == $repo and .head_branch == $release) |
-                select((.path == ".github/workflows/provision-eliza-v4-cartesia.yml" and .event == "workflow_dispatch") or
-                  (.path == ".github/workflows/deploy-cloud-worker.yml" and (.event == "push" or .event == "workflow_dispatch"))) | .head_sha')
+              sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -r --arg release "$GITHUB_REF_NAME" --arg source "$source_branch" --arg repo "$GITHUB_REPOSITORY" '
+                select(.conclusion == "success" and .head_repository.full_name == $repo) |
+                select((.head_branch == $release and .path == ".github/workflows/provision-eliza-v4-cartesia.yml" and .event == "workflow_dispatch") or
+                  (.head_branch == $release and .path == ".github/workflows/deploy-cloud-worker.yml" and (.event == "push" or .event == "workflow_dispatch")) or
+                  (.head_branch == $source and .path == ".github/workflows/cloud-cf-deploy.yml" and .event == "workflow_dispatch")) | .head_sha')
               if [[ -n "$sha" ]]; then qualified_run=$run; break; fi
             done < "$RUNNER_TEMP/speech-candidate-runs"
             [[ $qualified_run =~ ^[0-9]+$ ]]
