@@ -338,6 +338,7 @@ if (import.meta.main) {
       "packages/plugin-pty",
       "packages/plugin-relationships",
       "packages/plugin-reminders",
+      "packages/plugin-reminders-client",
       "packages/plugin-scheduling",
       "packages/plugin-slack",
       "packages/plugin-sql",

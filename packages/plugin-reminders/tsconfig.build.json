@@ -7,5 +7,9 @@
     "noEmitOnError": true,
     "rewriteRelativeImportExtensions": true
   },
-  "include": ["src"]
+  "include": [
+    "src",
+    "gen/*.ts",
+    "gen/*.vibe"
+  ]
 }
