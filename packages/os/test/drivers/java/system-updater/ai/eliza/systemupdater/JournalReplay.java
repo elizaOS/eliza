@@ -169,7 +169,7 @@ public final class JournalReplay {
     private boolean ownerMatches(JSONObject event, String action) {
         JSONObject proof = event.getJSONObject("proof");
         String boot = event.getString("boot");
-        return action.equals(proof.getString("action"))
+        return action.equals(proof.getString("decision"))
                 && "EngineNeedsReboot".equals(event.getString("engine")) && proof.getBoolean("signature")
                 && proof.getBoolean("currentDevice") && proof.getBoolean("fresh") && proof.getBoolean("unused")
                 && proof.getString("source").equals(journal.sourceBuild) && proof.getString("target").equals(journal.targetBuild)

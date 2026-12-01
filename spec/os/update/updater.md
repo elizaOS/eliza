@@ -266,23 +266,22 @@ slots through the cable recovery procedure before another update.
 
 ```quint
 type OwnerAction = FinishSuperseded | RecoverWithdrawn
-type OwnerProof = { action: OwnerAction, source: str, target: str, digest: str, boot: str, signature: bool, currentDevice: bool, fresh: bool, unused: bool }
+type OwnerProof = { decision: OwnerAction, source: str, target: str, digest: str, boot: str, signature: bool, currentDevice: bool, fresh: bool, unused: bool }
+pure val ownerRecoveryProof: OwnerProof = { decision: RecoverWithdrawn, source: "b1", target: "b2", digest: "d1", boot: "boot1", signature: true, currentDevice: true, fresh: true, unused: true }
 pure val proofValues = Set(
-  { action: FinishSuperseded, source: "b1", target: "b2", digest: "d1", boot: "boot1", signature: true, currentDevice: true, fresh: true, unused: true },
-  { action: RecoverWithdrawn, source: "b1", target: "b2", digest: "d1", boot: "boot1", signature: true, currentDevice: true, fresh: true, unused: true },
-  { action: RecoverWithdrawn, source: "b1", target: "b2", digest: "d1", boot: "boot1", signature: false, currentDevice: true, fresh: true, unused: true })
+  ownerRecoveryProof, { ...ownerRecoveryProof, decision: FinishSuperseded }, { ...ownerRecoveryProof, signature: false })
 pure def ownerMatches(proof: OwnerProof, boot: str, s: SystemUpdate): bool =
   proof.signature and proof.currentDevice and proof.fresh and proof.unused and proof.source == s.source and proof.target == s.target and proof.digest == s.digest and proof.boot == boot and boot == s.intentBoot
 pure def canOwnerWithdrawal(s: SystemUpdate, conditions: DeviceConditions, engine: EngineStatus, boot: str, proof: OwnerProof): bool =
-  s.phase == RebootReady and downloadAllowed(conditions) and engine == EngineNeedsReboot and ownerMatches(proof, boot, s) and proof.action == RecoverWithdrawn
+  s.phase == RebootReady and downloadAllowed(conditions) and engine == EngineNeedsReboot and ownerMatches(proof, boot, s) and proof.decision == RecoverWithdrawn
 pure def ownerWithdrawal(s: SystemUpdate, conditions: DeviceConditions, engine: EngineStatus, boot: str, proof: OwnerProof): SystemUpdate =
   { ...s, withdrawn: true, restartHold: HeldOwnerWithdrawal }
 pure def canOwnerRebootIntent(s: SystemUpdate, conditions: DeviceConditions, offer: Offer, engine: EngineStatus, boot: str, proof: OwnerProof, successorMatches: bool): bool =
-  s.phase == RebootReady and not(s.withdrawn) and installAllowed(conditions) and engine == EngineNeedsReboot and ownerMatches(proof, boot, s) and proof.action == FinishSuperseded and successorMatches and
+  s.phase == RebootReady and not(s.withdrawn) and installAllowed(conditions) and engine == EngineNeedsReboot and ownerMatches(proof, boot, s) and proof.decision == FinishSuperseded and successorMatches and
     (match offer { | Offered(o) => o.fingerprint != s.target and o.digest != s.digest | _ => false })
 pure def ownerRebootIntent(s: SystemUpdate, conditions: DeviceConditions, offer: Offer, engine: EngineStatus, boot: str, proof: OwnerProof, successorMatches: bool): SystemUpdate = movedTo(RebootIntent, s)
 pure def canOwnerRecoveryIntent(s: SystemUpdate, conditions: DeviceConditions, engine: EngineStatus, boot: str, proof: OwnerProof): bool =
-  s.phase == RebootReady and s.withdrawn and installAllowed(conditions) and engine == EngineNeedsReboot and ownerMatches(proof, boot, s) and proof.action == RecoverWithdrawn
+  s.phase == RebootReady and s.withdrawn and installAllowed(conditions) and engine == EngineNeedsReboot and ownerMatches(proof, boot, s) and proof.decision == RecoverWithdrawn
 pure def ownerRecoveryIntent(s: SystemUpdate, conditions: DeviceConditions, engine: EngineStatus, boot: str, proof: OwnerProof): SystemUpdate = movedTo(RecoveryIntent, s)
 pure def canConfirmOwnerRecovery(s: SystemUpdate, engine: EngineStatus, booted: str, boot: str, resetReturned: bool): bool =
   s.phase == RecoveryIntent and resetReturned and engine == EngineIdle and booted == s.source and boot == s.intentBoot
@@ -292,6 +291,15 @@ pure def stepOwnerDecisionNeverReapplies(before: SystemUpdate, via: str, after: 
 pure def stepOwnerWithdrawalBlocksRestart(before: SystemUpdate, via: str, after: SystemUpdate): bool =
   (before.phase == RebootReady and before.withdrawn) implies after.phase != RebootIntent
 pure def sometimesOwnerRecoveryRequested(s: SystemUpdate): bool = s.phase == RecoveryIntent
+pure val ownerTarget = { ...installedRelease, fingerprint: "b2", buildDate: 20260201 }
+pure val ownerTargetOffer = Offered({ fingerprint: "b2", digest: "d1" })
+pure val eval_witness_sometimesOwnerRecoveryRequested = (
+  ("download", installedRelease, ownerTarget, "d1", goodManifest, idlePhone),
+  ("verify", installedRelease, ownerTarget, "d1"),
+  ("applyIntent", "boot1", EngineIdle, idlePhone, ownerTargetOffer),
+  ("applyAccepted", "boot1"), ("completedApply", "boot1", 0),
+  ("ownerWithdrawal", idlePhone, EngineNeedsReboot, "boot1", ownerRecoveryProof),
+  ("ownerRecoveryIntent", idlePhone, EngineNeedsReboot, "boot1", ownerRecoveryProof))
 ```
 
 ### After a restart the journal follows the booted build, and an unknown outcome is never replayed
