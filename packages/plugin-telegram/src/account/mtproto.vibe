@@ -32,8 +32,8 @@ module mtproto {
           const mixed = input.map((byte, index) => byte ^ before[index])
           const done = block.update(mixed).map((byte, index) => byte ^ after[index])
           out.set(done, at)
-          before = encrypt ? done : input.slice()
-          after = encrypt ? input.slice() : done
+          before = done
+          after = input.slice()
         }
         return out
       }
