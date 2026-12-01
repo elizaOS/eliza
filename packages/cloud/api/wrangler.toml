@@ -677,6 +677,7 @@ binding = "AI"
 binding = "BROWSER"
 
 [env.staging.vars]
+PUBLIC_INFERENCE_EXPOSURE_LIMITS = '{"globalMicros":5000000}'
 NODE_ENV = "production"
 # Cloudflare login upstream; ELIZA_LOGIN_API_URL can select the same environment's workers.dev origin.
 LOGIN_API_URL = "https://login-staging.eliza.app"
@@ -1008,6 +1009,7 @@ binding = "AI"
 binding = "BROWSER"
 
 [env.production.vars]
+PUBLIC_INFERENCE_EXPOSURE_LIMITS = '{"globalMicros":5000000}'
 # Cloudflare login upstream (see the staging block above).
 LOGIN_API_URL = "https://login.eliza.app"
 NODE_ENV = "production"

@@ -42,13 +42,19 @@ the stage's Durable Object for more capacity after the response ends. Speech
 served from the first-line audio cache needs no provider permit.
 
 Configure `PUBLIC_INFERENCE_EXPOSURE_LIMITS` as a JSON object containing
-`globalMicros`, `accountMicros` and `providers`, a map from physical provider
-name to its limit. Amounts are positive integer millionths of a US dollar.
+`globalMicros`. Optional `accountMicros` and `providers` restrict an account
+or a named physical supplier further. Each inherits the global amount when its
+setting is absent. An explicit provider map admits only the names it contains.
+Each live stage gives this API $5 of the $10 total daily unpaid-cost budget.
+The separate v4 deployment holds the other $5. Amounts are positive integer millionths of a US dollar.
 They bound outstanding and uncovered costs per UTC day across all isolates and
 API keys. A lost isolate or settlement leaves its permit counted at full cost.
 A matched supplier cost and confirmed collection on a server-unique operation
 release the unused and covered parts of the reservation.
 Customer-free providers consume the stage's capacity for that organization.
+Direct Cerebras Qwen and GPT OSS reserve both sides of the published context
+window at their respective input and output token rates. This covers all
+output permitted by the window.
 
 Cartesia Sonic reserves the input character count at the deployment's Cartesia
 credit price. Other public speech dispatches require

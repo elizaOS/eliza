@@ -8,8 +8,8 @@ const usdMicros = z.number().int().min(1).max(1_000_000_000_000);
 const id = z.string().min(1).max(255);
 const limits = z.object({
   globalMicros: usdMicros,
-  accountMicros: usdMicros,
-  providers: z.record(z.string(), usdMicros),
+  accountMicros: usdMicros.optional(),
+  providers: z.record(z.string(), usdMicros).optional(),
   maximumPerCallMicros: z.record(id, z.record(id, usdMicros)).optional(),
 });
 const units = z.number().int().positive().max(2_147_483_647);
@@ -123,9 +123,11 @@ export async function handlePublicInferenceExposure(
   } catch {
     return new Response(null, { status: 503 });
   }
-  const cap = Object.hasOwn(configured.providers, input.provider)
-    ? configured.providers[input.provider]
-    : undefined;
+  const providerCaps = configured.providers;
+  const cap = providerCaps === undefined
+    ? configured.globalMicros
+    : Object.hasOwn(providerCaps, input.provider) ? providerCaps[input.provider] : undefined;
+  const accountCap = configured.accountMicros ?? configured.globalMicros;
   if (!cap) return new Response(null, { status: 503 });
   if (Boolean(input.maximumMicros) === Boolean(input.operation))
     return new Response(null, { status: 400 });
@@ -155,10 +157,10 @@ export async function handlePublicInferenceExposure(
   const exposure = [
     ["platform", configured.globalMicros],
     [dimension("provider", input.provider), cap],
-    [dimension("organization", input.owner), configured.accountMicros],
+    [dimension("organization", input.owner), accountCap],
     [
       dimension("payer", input.payer),
-      Math.min(configured.accountMicros, input.payerAvailableMicros),
+      Math.min(accountCap, input.payerAvailableMicros),
     ],
   ] as const;
   const rate: Array<readonly [string, number]> = [

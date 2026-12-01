@@ -9,7 +9,7 @@ import {
   type ProviderExposure,
 } from "./inference-exposure";
 import { consumeIsolateRateWindow } from "../middleware/rate-limit";
-import { resolvePooledDirectProviderForModel } from "../providers/language-model";
+import { canonicalizeCerebrasModelId, resolvePooledDirectProviderForModel } from "../providers/language-model";
 import { getTeamPoolRegistry, type SelectedPooledCredential } from "./team-credential-pool";
 import { getCachedInferenceAffiliateAttribution } from "./inference-affiliate-cache";
 import {
@@ -699,10 +699,15 @@ export function readonlyTokenCost(
 function languageExposure(
   d: Extract<ReadonlyInferenceDimensions, { service: "chat" }>,
 ): ProviderExposure {
+  const provider = d.billingSource === "bitrouter" ? "openrouter" : (d.billingSource ?? "gateway");
+  const model = d.requestedModel ?? d.priceModel;
+  const maximumUsd = provider === "cerebras" && model && d.input !== "search"
+    ? cerebrasTokenTariff(canonicalizeCerebrasModelId(model))?.maximumRequestUsd
+    : undefined;
   return {
-    provider: d.billingSource === "bitrouter" ? "openrouter" : (d.billingSource ?? "gateway"),
+    provider,
     rateClass: d.agent ? "standard" : "completions",
-    operation: JSON.stringify(["chat", d.requestedModel ?? d.priceModel, d.input ?? "media"]),
+    ...(maximumUsd ? { maximumUsd } : { operation: JSON.stringify(["chat", model, d.input ?? "media"]) }),
     uniqueSettlement: true,
   };
 }
@@ -922,7 +927,7 @@ export function admitReadonlyInference(
         ) {
           measuredSupplierUsd = raw.cost;
         } else if (funding?.provider === "cerebras") {
-          const tariff = cerebrasTokenTariff(params.context.model);
+          const tariff = cerebrasTokenTariff(canonicalizeCerebrasModelId(params.context.model));
           const input = raw.prompt_tokens,
             output = raw.completion_tokens;
           if (

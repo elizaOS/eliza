@@ -315,7 +315,10 @@ test("a signed hosted voice owner delivers PCM with one standing read, including
       events.push(
         typeof e.data === "string"
           ? e.data
-          : "audio:" + Buffer.from(e.data).toString("base64"),
+          : "audio:" +
+              Buffer.from(
+                e.data instanceof ArrayBuffer ? new Uint8Array(e.data) : e.data,
+              ).toString("base64"),
       );
       notify();
     });

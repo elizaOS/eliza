@@ -141,6 +141,7 @@ let providerAuthorization: string | null = null;
 let providerDestination: string | undefined;
 let providerModel: string | undefined;
 let providerOutputLimit: number | undefined;
+let exposureFixture = 0;
 let firstLineLookups = 0;
 let firstLineLookupsAtProvider = 0;
 let cartesiaAudio: (() => ReadableStream<Uint8Array>) | undefined;
@@ -170,7 +171,7 @@ const bindings = {
           if (path === "/public-inference-exposure") {
             const namespace =
               await speechStorage.getDurableObjectNamespace("EXPOSURE");
-            const holder = namespace.get(namespace.idFromName(name));
+            const holder = namespace.get(namespace.idFromName(exposureFixture + "/" + name));
             const response = await holder.fetch(request.url, {
               method: request.method,
               headers: { "content-type": "application/json" },
@@ -691,7 +692,7 @@ beforeAll(async () => {
         import { handlePublicInferenceExposure } from "./owner.js";
         export class Exposure {
           constructor(state, env) { this.state = state; this.env = env; }
-          fetch(request) { return handlePublicInferenceExposure(this.state, this.state.id.name, request, this.env.LIMITS); }
+          fetch(request) { return handlePublicInferenceExposure(this.state, this.state.id.name.split("/")[1], request, this.env.LIMITS); }
           alarm() {}
         }
         export default {fetch() {return new Response();}};`,
@@ -906,6 +907,7 @@ afterEach(async () => {
   strictBodyOpen = false;
   releaseOutstandingStore();
   for (const call of outstandingCalls) await finish(call);
+  exposureFixture += 1;
   providerCalls = 0;
   providerAuthorization = null;
   firstLineLookups = 0;
