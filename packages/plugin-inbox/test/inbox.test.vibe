@@ -512,6 +512,8 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   assert.match(handed?.text ?? "", /Inbox composer for the owner to review, change and send\. Nothing was sent/u)
   assert.equal(emailDraftAnswer(request, { parameters: { to: ["bo@example.com"], body: "Noon?", cc: ["cy@example.com"] } })?.data?.handoff, "inbox")
   assert.isUndefined(emailDraftAnswer({ ...request, content: { text: "Email Bo", source: "discord" } }, { parameters: { to: ["bo@example.com"], body: "Noon?" } }))
+  assert.deepEqual([{ to: ["bo@example"], body: "Noon?" }, { to: ["bo@example.com"], subject: "Hi\r\nBcc: x@y.co", body: "Noon?" }].map((parameters) => emailDraftAnswer(request, { parameters })?.data?.handoff),
+    ["incomplete", "incomplete"])
   assert.equal(cloud.state.dispatches, 0)
 
   const offered = [{ action: inboxComposeActionName, data: handed?.data ?? null }]

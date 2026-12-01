@@ -78,6 +78,13 @@ function recipientsOf(addresses: readonly string[]): string[] | undefined {
   return recipients
 }
 
+export function admitEmailDraft(draft: { readonly requestMessageId: string; readonly to: readonly string[]; readonly subject: string; readonly body: string }): EmailDraftHandoff | undefined {
+  const to = recipientsOf(draft.to)
+  return to === undefined || !subjectFits(draft.subject) || !bodyFits(draft.body)
+    ? undefined
+    : { version: 1, requestMessageId: draft.requestMessageId, to, subject: draft.subject, body: draft.body }
+}
+
 export function emailDraftIn(
   actionResults: ReadonlyArray<{ readonly action: string; readonly data: unknown }>,
   requestMessageId: string | undefined,
@@ -91,10 +98,9 @@ export function emailDraftIn(
     if (values === undefined) continue
     const { emailDraft } = values
     if (emailDraft.requestMessageId.trim().toLowerCase() !== expected) return undefined
-    const subject = emailDraft.subject ?? ""
-    const to = recipientsOf(emailDraft.to)
-    if (!subjectFits(subject) || !bodyFits(emailDraft.body) || to === undefined) return undefined
-    found.push({ version: 1, requestMessageId: expected, to, subject, body: emailDraft.body })
+    const admitted = admitEmailDraft({ requestMessageId: expected, to: emailDraft.to, subject: emailDraft.subject ?? "", body: emailDraft.body })
+    if (admitted === undefined) return undefined
+    found.push(admitted)
   }
   return found.length === 1 ? found[0] : undefined
 }
