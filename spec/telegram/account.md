@@ -235,10 +235,15 @@ pure def backToPhone(s: Auth): Moved =
 
 ### A revocation or a sign-out wipes the stored session, advances the credential revision and stops the update loop
 
-```quint
-pure def canRevoked(s: Auth): bool = s.stage == Authenticated and s.work == Idle
+A revocation applies only to the credential revision that reported it. A
+later sign-in has its own revision.
 
-pure def revoked(s: Auth): Moved =
+```quint
+pure val credentialRevValues = Set(0, 1, 2, 3)
+pure def canRevoked(s: Auth, credentialRev: int): bool =
+  s.stage == Authenticated and s.work == Idle and s.credentialRev == credentialRev
+
+pure def revoked(s: Auth, credentialRev: int): Moved =
   val rev = s.credentialRev + 1
   { state: { ...s, stage: SessionExpired, account: 0, credentialRev: rev, trouble: SessionRevoked }, out: List(WipeLocal({ credentialRev: rev }), StopSync) }
 

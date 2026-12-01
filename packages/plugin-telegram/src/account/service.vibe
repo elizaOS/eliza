@@ -405,8 +405,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
   }
 
   effect function revoke(credentialRev: number): void!! {
-    if (!try currentCredential(credentialRev)) return
-    const moved = account.send({ type: "revoked" }) catch () => undefined
+    const moved = account.send({ type: "revoked", credentialRev }) catch () => undefined
     if (moved !== undefined) try carry(moved.out)
   }
 
