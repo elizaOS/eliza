@@ -288,13 +288,12 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
 it.live(`A restart restores only a stored user session, catches up on what arrived while down, notices once the agent's notifications start, keeps the session while Telegram is unreachable, and wipes a revoked one (${stories.signIn}; ${stories.notices})`, () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
-    const fake = fakeTelegram({ initialQrLifetimeSeconds: 2 })
+    const fake = fakeTelegram({ qrReplies: [{ kind: "offer", lifetimeSeconds: 2 }, { kind: "offer", lifetimeSeconds: 2 }, { kind: "expired" }] })
     const first = await startAgent(dir, fake)
     const offered = await run(first.phone.qr())
     assert.strictEqual(offered.qrUrl, "tg://login?token=ZmFrZS1xcg")
     await until(() => first.events.some((event) => event.kind === "status" && event.status.auth.qrExpiresAt > offered.auth.qrExpiresAt))
-    fake.expireNextQrRequest()
-    fake.scanQr()
+    await fake.qrExpiryAnswered
     await until(() => first.events.some((event) => event.kind === "status" && event.status.auth.trouble === "ExpiredCode"))
     const expired = await run(first.phone.status())
     assert.deepStrictEqual([expired.auth.stage, expired.auth.qrExpiresAt, expired.qrUrl], ["QrPending", 0, undefined])
