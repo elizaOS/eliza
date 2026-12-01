@@ -455,6 +455,9 @@ pure def deleteItem(s: Reminders, itemId: int, at: int): Moved =
 
 ### Undo within five seconds restores a hidden deletion or reverts the completed reminder's exact prior state
 
+For a completed reminder, `undoAction` clears `completed` and restores
+`dueDay` and `snoozedUntil` from the snapshot (leaving `hasDue` as stored).
+
 ```quint
 pure def canUndoAction(s: Reminders, now: int): bool =
   U::canUndo(s.undo, now) and not(writing(s))
@@ -500,8 +503,10 @@ pure def expireUndo(s: Reminders, now: int): Moved = holdEnding(s.undoData.kind,
 ### A change the owner starts while an Undo is held ends the hold at once: a held deletion is committed and a held completion settles
 
 The owner who checks off or deletes one reminder after another does not wait
-five seconds between them: the next change ends the hold of the one before,
-as its expiry would.
+five seconds between them: list deletion, clearing completed items, toggling
+completion, and deleting an item all require no held Undo (ending the prior
+hold first via `settleUndo`, as its expiry would), while creating, renaming,
+editing, flagging, and moving do not enforce that guard in the machine.
 
 ```quint
 pure def canSettleUndo(s: Reminders): bool = undoHeld(s) and not(writing(s))
