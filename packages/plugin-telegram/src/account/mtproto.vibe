@@ -1,0 +1,469 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"
+import type { TelegramUserApi } from "./api.vibe"
+
+module mtproto {
+  import { createCipheriv, createDecipheriv, createHash, createHmac, pbkdf2Sync, randomFillSync } from "node:crypto"
+  import { gunzipSync, gzipSync, inflateSync } from "node:zlib"
+  import { connectWs } from "@fuman/net"
+  import { IntermediatePacketCodec, MemoryStorage, ObfuscatedPacketCodec, networkMiddlewares, tl, type Dialog, type ICorePlatform, type Message, type Peer, type RpcCallMiddleware, type TelegramTransport, type User } from "@mtcute/core"
+  import { TelegramClient } from "@mtcute/core/client.js"
+  import { BaseCryptoProvider, LogManager, type IAesCtr, type ICryptoProvider, type IEncryptionScheme } from "@mtcute/core/utils.js"
+  import type { ChatKind, ChatPage, Folder, MessagePage, Person, SearchPage, TelegramChat, TelegramMessage } from "@elizaos/plugin-telegram-client"
+  import type { AccountUpdate, CatchUp, DialogQuery, IncomingUpdate, QrAnswer, SentCode, SignInAnswer, TelegramUserApi } from "./api.vibe"
+
+  class NodeCrypto extends BaseCryptoProvider implements ICryptoProvider {
+    randomFill(buf: Uint8Array): void { randomFillSync(buf) }
+    sha1(data: Uint8Array): Uint8Array { return createHash("sha1").update(data).digest() }
+    sha256(data: Uint8Array): Uint8Array { return createHash("sha256").update(data).digest() }
+    pbkdf2(password: Uint8Array, salt: Uint8Array, iterations: number, keylen = 64, algo = "sha512"): Uint8Array { return pbkdf2Sync(password, salt, iterations, keylen, algo) }
+    hmacSha256(data: Uint8Array, key: Uint8Array): Uint8Array { return createHmac("sha256", key).update(data).digest() }
+    createAesCtr(key: Uint8Array, iv: Uint8Array, encrypt: boolean): IAesCtr {
+      const cipher = encrypt ? createCipheriv("aes-256-ctr", key, iv) : createDecipheriv("aes-256-ctr", key, iv)
+      return { process: (data) => cipher.update(data) }
+    }
+    createAesIge(key: Uint8Array, iv: Uint8Array): IEncryptionScheme {
+      const chain = (data: Uint8Array, encrypt: boolean) => {
+        const block = encrypt ? createCipheriv("aes-256-ecb", key, null).setAutoPadding(false) : createDecipheriv("aes-256-ecb", key, null).setAutoPadding(false)
+        const out = new Uint8Array(data.length)
+        let before = iv.slice(encrypt ? 0 : 16, encrypt ? 16 : 32)
+        let after = iv.slice(encrypt ? 16 : 0, encrypt ? 32 : 16)
+        for (let at = 0; at < data.length; at += 16) {
+          const input = data.subarray(at, at + 16)
+          const mixed = input.map((byte, index) => byte ^ before[index])
+          const done = block.update(mixed).map((byte, index) => byte ^ after[index])
+          out.set(done, at)
+          before = encrypt ? done : input.slice()
+          after = encrypt ? input.slice() : done
+        }
+        return out
+      }
+      return { encrypt: (data) => chain(data, true), decrypt: (data) => chain(data, false) }
+    }
+    gzip(data: Uint8Array, maxSize: number): Uint8Array | null {
+      const packed = gzipSync(data)
+      return packed.length > maxSize ? null : packed
+    }
+    gunzip(data: Uint8Array): Uint8Array { return gunzipSync(data) }
+    inflate(data: Uint8Array, maxSize: number): Uint8Array { return inflateSync(data, { maxOutputLength: maxSize }) }
+  }
+
+  const subdomains: Record<number, string> = { 1: "pluto", 2: "venus", 3: "aurora", 4: "vesta", 5: "flora" }
+
+  const webSocket: TelegramTransport = {
+    connect: (dc, signal) => connectWs({ url: `wss://${subdomains[dc.id]}.web.telegram.org/apiws${dc.testMode ? "_test" : ""}`, implementation: WebSocket, protocols: "binary" }, signal),
+    packetCodec: () => new ObfuscatedPacketCodec(new IntermediatePacketCodec()),
+  }
+
+  const loginRequests = new Set<string>(["auth.sendCode", "auth.resendCode", "auth.signIn", "auth.checkPassword", "account.getPassword", "auth.exportLoginToken", "auth.importLoginToken"])
+
+  const surfaceLoginFloods: RpcCallMiddleware = (ctx, next) => next(loginRequests.has(ctx.request._) ? { ...ctx, params: { ...ctx.params, floodSleepThreshold: 0 } } : ctx)
+
+  function platform(deviceModel: string): ICorePlatform {
+    return { beforeExit: () => () => {}, log: () => {}, getDefaultLogLevel: () => LogManager.OFF, getDeviceModel: () => deviceModel }
+  }
+
+  export interface TelegramApp {
+    readonly apiId: number
+    readonly apiHash: string
+    readonly deviceModel: string
+    readonly appVersion: string
+  }
+
+  function personOf(user: User): Person {
+    return { id: user.id, firstName: user.firstName, ...(user.lastName ? { lastName: user.lastName } : {}), ...(user.username ? { username: user.username } : {}), ...(user.phoneNumber ? { phone: user.phoneNumber } : {}) }
+  }
+
+  function peerOf(chat: string): tl.TypePeer {
+    const parts = /^(user|chat|channel):([1-9]\d{0,15})$/.exec(chat)
+    if (parts === null || !Number.isSafeInteger(Number(parts[2]))) throw new tl.RpcError(400, "PEER_ID_INVALID")
+    const id = Number(parts[2])
+    return parts[1] === "user" ? { _: "peerUser", userId: id } : parts[1] === "chat" ? { _: "peerChat", chatId: id } : { _: "peerChannel", channelId: id }
+  }
+
+  function keyOf(peer: tl.TypePeer): string {
+    return peer._ === "peerUser" ? `user:${peer.userId}` : peer._ === "peerChat" ? `chat:${peer.chatId}` : `channel:${peer.channelId}`
+  }
+
+  function kindOf(peer: Peer): ChatKind {
+    if (peer.type === "user") return "DirectMessage"
+    if (peer.chatType === "group") return "GroupChat"
+    return peer.chatType === "channel" ? "BroadcastChannel" : "Supergroup"
+  }
+
+  function rawKind(raw: tl.RawMessage | tl.RawMessageService): ChatKind {
+    if (raw.peerId._ === "peerUser") return "DirectMessage"
+    if (raw.peerId._ === "peerChat") return "GroupChat"
+    return raw._ === "message" && raw.post === true ? "BroadcastChannel" : "Supergroup"
+  }
+
+  function canPost(peer: Peer): boolean {
+    if (peer.type === "user") return !peer.isDeleted
+    if (!peer.isMember || peer.isBanned) return false
+    if (peer.isCreator) return true
+    if (peer.chatType === "channel" || peer.chatType === "gigagroup") return peer.adminRights?.postMessages === true
+    return peer.isAdmin || [peer.permissions, peer.defaultPermissions].every((rights) => !rights || (rights.canSendMessages && rights.canSendText))
+  }
+
+  function titleOf(peer: Peer): string {
+    return peer.type === "user" ? peer.displayName : peer.title
+  }
+
+  function messageOf(raw: tl.RawMessage | tl.RawMessageService, names?: ReadonlyMap<string, string>): TelegramMessage {
+    const from = raw.fromId ?? raw.peerId
+    const reply = raw.replyTo?._ === "messageReplyHeader" ? raw.replyTo.replyToMsgId : undefined
+    const sender = keyOf(from)
+    const name = names?.get(sender)
+    return {
+      id: raw.id, chat: keyOf(raw.peerId), from: sender, ...(name === undefined ? {} : { fromName: name }), date: raw.date,
+      text: raw._ === "message" ? raw.message : "", out: raw.out === true, mentioned: raw.mentioned === true,
+      ...(reply === undefined ? {} : { replyTo: reply }),
+      ...(raw._ === "message" && raw.editDate !== undefined ? { editDate: raw.editDate } : {}),
+      reactions: raw.reactions?.results.flatMap(({ reaction, count, chosenOrder }) => reaction._ === "reactionEmoji" ? [{ emoji: reaction.emoticon, count, chosen: chosenOrder !== undefined }] : []) ?? [],
+    }
+  }
+
+  function chatOf(item: Dialog): TelegramChat {
+    const last = item.lastMessage
+    return {
+      chat: keyOf(item.raw.peer), title: titleOf(item.peer), kind: kindOf(item.peer), ...(item.peer.username ? { username: item.peer.username } : {}),
+      unread: item.unreadCount, mentions: item.unreadMentionsCount, pinned: item.isPinned, archived: item.isArchived,
+      muteUntil: item.raw.notifySettings.muteUntil ?? 0, canPost: canPost(item.peer), readInboxMaxId: item.lastReadIngoing,
+      ...(last === null ? {} : { lastMessage: messageOf(last.raw) }),
+    }
+  }
+
+  function wanted(item: Dialog, query: DialogQuery): boolean {
+    const kind = kindOf(item.peer)
+    const named = query.query === "" || titleOf(item.peer).toLowerCase().includes(query.query.toLowerCase()) || (item.peer.username ?? "").toLowerCase().includes(query.query.toLowerCase())
+    if (!named) return false
+    switch (query.filter) {
+      case "unread": return item.isUnread
+      case "personal": return kind === "DirectMessage"
+      case "groups": return kind === "GroupChat" || kind === "Supergroup"
+      case "channels": return kind === "BroadcastChannel"
+      default: return true
+    }
+  }
+
+  function readCursor(cursor: string) {
+    if (cursor === "") return undefined
+    const fields = cursor.split("/")
+    if (fields.length !== 3 || !/^\d+$/.test(fields[1]) || !/^\d+$/.test(fields[2])) throw new tl.RpcError(400, "CURSOR_INVALID")
+    return { peer: peerOf(fields[0]), id: Number(fields[1]), offset: Number(fields[2]) }
+  }
+
+  const cursorOf = (peer: tl.TypePeer, id: number, offset: number) => `${keyOf(peer)}/${id}/${offset}`
+
+  const pageSize = (limit: number) => Math.min(100, Math.max(1, limit))
+
+  export function mtcuteTelegram(app: TelegramApp): TelegramUserApi {
+    const make = () => new TelegramClient({
+      apiId: app.apiId, apiHash: app.apiHash, storage: new MemoryStorage(), crypto: new NodeCrypto(), transport: webSocket, platform: platform(app.deviceModel),
+      logLevel: LogManager.OFF, network: { middlewares: [surfaceLoginFloods, ...networkMiddlewares.basic()] },
+      initConnectionOptions: { deviceModel: app.deviceModel, appVersion: app.appVersion },
+    })
+    type Pending = { client: TelegramClient; phone: string; codeHash: string; qr?: { url: string; expiresAt: number }; scanned: boolean; stop: () => void }
+    let pending: Pending | undefined
+    let active: TelegramClient | undefined
+
+    async function cancelLogin() {
+      const prior = pending
+      pending = undefined
+      prior?.stop()
+      await prior?.client.destroy()
+    }
+
+    async function begin(): Promise<Pending> {
+      await cancelLogin()
+      const client = make()
+      const held: Pending = { client, phone: "", codeHash: "", scanned: false, stop: () => client.onServerUpdate.remove(seen) }
+      function seen(update: tl.TypeUpdates) {
+        if (pending === held && update._ === "updateShort" && update.update._ === "updateLoginToken") held.scanned = true
+      }
+      client.onServerUpdate.add(seen)
+      pending = held
+      return held
+    }
+
+    function current(): Pending {
+      if (pending === undefined) throw new tl.RpcError(400, "AUTH_RESTART")
+      return pending
+    }
+
+    function signed(): TelegramClient {
+      if (active === undefined) throw new tl.RpcError(401, "AUTH_KEY_UNREGISTERED")
+      return active
+    }
+
+    async function adopt(held: Pending, user: User): Promise<SignInAnswer> {
+      if (user.isBot) {
+        await cancelLogin()
+        return { kind: "bot" }
+      }
+      const session = await held.client.exportSession()
+      held.stop()
+      pending = undefined
+      const prior = active
+      active = held.client
+      await prior?.destroy()
+      return { kind: "user", user: personOf(user), session }
+    }
+
+    async function passwordNeeded(client: TelegramClient): Promise<SignInAnswer> {
+      return { kind: "password", hint: (await client.getPasswordHint()) ?? "" }
+    }
+
+    function sent(answer: { readonly type: string; readonly length: number; readonly timeout: number }): SentCode {
+      return { delivery: answer.type, length: answer.length, resendAfterSeconds: answer.timeout }
+    }
+
+    async function dialogsPage(c: TelegramClient, query: DialogQuery, signal: AbortSignal): Promise<ChatPage> {
+      const cursor = readCursor(query.cursor)
+      const limit = pageSize(query.limit)
+      const folder = query.filter === "folder" ? query.folderId : undefined
+      const iter = c.iterDialogs({
+        ...(folder === undefined ? {} : { folder }),
+        archived: query.filter === "archived" ? "only" : "exclude",
+        pinned: cursor === undefined ? "include" : "exclude",
+        ...(cursor === undefined || folder !== undefined ? {} : { offsetPeer: await c.resolvePeer(cursor.peer), offsetId: cursor.id, offsetDate: cursor.offset * 1000 }),
+      })
+      const page: Dialog[] = []
+      let skipping = folder !== undefined && cursor !== undefined ? keyOf(cursor.peer) : undefined
+      let unread = 0
+      let mentions = 0
+      for await (const item of iter) {
+        signal.throwIfAborted()
+        if (skipping !== undefined) {
+          if (keyOf(item.raw.peer) === skipping) skipping = undefined
+          continue
+        }
+        if (!wanted(item, query)) continue
+        page.push(item)
+        if (page.length > limit) break
+      }
+      const more = page.length > limit
+      if (more) page.pop()
+      for (const item of page) { unread += item.unreadCount; mentions += item.unreadMentionsCount }
+      const last = page.at(-1)
+      const filters = await c.getFolders()
+      const folders: Folder[] = filters.filters.flatMap((f) => f._ === "dialogFilter" || f._ === "dialogFilterChatlist" ? [{ id: f.id, title: typeof f.title === "string" ? f.title : f.title.text }] : [])
+      return {
+        chats: page.map(chatOf), folders, found: page.length, unread, mentions, now: Math.floor(Date.now() / 1000),
+        cursor: more && last !== undefined ? cursorOf(last.raw.peer, last.raw.topMessage, last.lastMessage?.raw.date ?? 0) : "",
+      }
+    }
+
+    async function confirmed(result: Message): Promise<TelegramMessage> {
+      return messageOf(result.raw)
+    }
+
+    function incoming(raw: tl.TypeMessage, pts: number): IncomingUpdate | undefined {
+      if (raw._ === "messageEmpty") return undefined
+      return { pts, message: messageOf(raw), kind: rawKind(raw) }
+    }
+
+    return {
+      cancelLogin,
+      async sendCode(phone, signal) {
+        const held = await begin()
+        const answer = await held.client.sendCode({ phone, abortSignal: signal })
+        if (!("phoneCodeHash" in answer)) {
+          await cancelLogin()
+          throw new tl.RpcError(400, "AUTH_RESTART")
+        }
+        held.phone = phone
+        held.codeHash = answer.phoneCodeHash
+        return sent(answer)
+      },
+      async resendCode(signal) {
+        const held = current()
+        const answer = await held.client.resendCode({ phone: held.phone, phoneCodeHash: held.codeHash, abortSignal: signal })
+        held.codeHash = answer.phoneCodeHash
+        return sent(answer)
+      },
+      async signIn(code, signal) {
+        const held = current()
+        try {
+          return await adopt(held, await held.client.signIn({ phone: held.phone, phoneCodeHash: held.codeHash, phoneCode: code, abortSignal: signal }))
+        } catch (cause) {
+          if (tl.RpcError.is(cause, "SESSION_PASSWORD_NEEDED")) return passwordNeeded(held.client)
+          throw cause
+        }
+      },
+      async checkPassword(password, signal) {
+        const held = current()
+        return adopt(held, await held.client.checkPassword({ password, abortSignal: signal }))
+      },
+      async qr(resume, signal): Promise<QrAnswer> {
+        const held = resume ? current() : await begin()
+        if (held.qr !== undefined && !held.scanned && held.qr.expiresAt > Date.now()) return { kind: "qr", ...held.qr }
+        held.scanned = false
+        try {
+          let reply = await held.client.call({ _: "auth.exportLoginToken", apiId: app.apiId, apiHash: app.apiHash, exceptIds: [] }, { abortSignal: signal })
+          if (reply._ === "auth.loginTokenMigrateTo") {
+            await held.client.changePrimaryDc(reply.dcId)
+            reply = await held.client.call({ _: "auth.importLoginToken", token: reply.token }, { abortSignal: signal })
+          }
+          if (reply._ === "auth.loginTokenSuccess" && reply.authorization._ === "auth.authorization" && reply.authorization.user._ === "user") {
+            await held.client.notifyLoggedIn(reply.authorization.user)
+            return adopt(held, await held.client.getMe())
+          }
+          if (reply._ !== "auth.loginToken") throw new tl.RpcError(400, "AUTH_TOKEN_EXPIRED")
+          const token = Buffer.from(reply.token).toString("base64url")
+          held.qr = { url: `tg://login?token=${token}`, expiresAt: reply.expires * 1000 }
+          return { kind: "qr", ...held.qr }
+        } catch (cause) {
+          if (tl.RpcError.is(cause, "SESSION_PASSWORD_NEEDED")) return passwordNeeded(held.client)
+          throw cause
+        }
+      },
+      async restore(session, signal) {
+        await cancelLogin()
+        const client = make()
+        try {
+          await client.importSession(session)
+          signal.throwIfAborted()
+          const user = await client.getMe()
+          if (user.isBot) {
+            await client.destroy()
+            return { kind: "bot" }
+          }
+          const prior = active
+          active = client
+          await prior?.destroy()
+          return { kind: "user", user: personOf(user), session }
+        } catch (cause) {
+          await client.destroy()
+          throw cause
+        }
+      },
+      async logOut() {
+        const client = active
+        active = undefined
+        if (client === undefined) return
+        try { await client.logOut() } finally { await client.destroy() }
+      },
+      async close() {
+        const client = active
+        active = undefined
+        await Promise.all([cancelLogin(), client?.destroy()])
+      },
+      chats: (query, signal) => dialogsPage(signed(), query, signal),
+      async chat(chat) {
+        const [found] = await signed().getPeerDialogs([peerOf(chat)])
+        return found === null || found === undefined ? undefined : chatOf(found)
+      },
+      async folders() {
+        const filters = await signed().getFolders()
+        return filters.filters.flatMap((f) => f._ === "dialogFilter" || f._ === "dialogFilterChatlist" ? [{ id: f.id, title: typeof f.title === "string" ? f.title : f.title.text }] : [])
+      },
+      async history(chat, cursorText, limit): Promise<MessagePage> {
+        const c = signed()
+        const target = peerOf(chat)
+        const cursor = readCursor(cursorText)
+        const size = pageSize(limit)
+        const [page, [dialog]] = await Promise.all([c.getHistory(target, { limit: size + 1, offset: { id: cursor?.id ?? 0, date: cursor?.offset ?? 0 } }), c.getPeerDialogs([target])])
+        const names = new Map(page.map((m) => [keyOf(m.raw.fromId ?? m.raw.peerId), titleOf(m.sender)]))
+        const messages = page.slice(0, size).map((m) => messageOf(m.raw, names))
+        const last = messages.at(-1)
+        return {
+          messages, cursor: page.length > size && last !== undefined ? cursorOf(target, last.id, last.date) : "",
+          unread: dialog?.unreadCount ?? 0, readUpTo: dialog?.lastReadIngoing ?? 0,
+        }
+      },
+      async search(text, chat, cursorText, limit): Promise<SearchPage> {
+        const c = signed()
+        const cursor = readCursor(cursorText)
+        const size = pageSize(limit)
+        const page = chat !== ""
+          ? await c.searchMessages({ chatId: peerOf(chat), query: text, limit: size, ...(cursor === undefined ? {} : { offset: cursor.id }) })
+          : await c.searchGlobal({ query: text, limit: size, ...(cursor === undefined ? {} : { offset: { peer: await c.resolvePeer(cursor.peer), id: cursor.id, rate: cursor.offset } }) })
+        const last = page.at(-1)
+        const rate = page.next !== undefined && typeof page.next === "object" && page.next !== null && "rate" in page.next ? page.next.rate : 0
+        const chats = [...new Map(page.map((m) => [keyOf(m.raw.peerId), m.chat])).entries()]
+        return {
+          messages: page.map((m) => messageOf(m.raw)),
+          chats: chats.map(([key, peer]) => ({ chat: key, title: titleOf(peer), kind: kindOf(peer), unread: 0, mentions: 0, pinned: false, archived: false, muteUntil: 0, canPost: canPost(peer), readInboxMaxId: 0 })),
+          cursor: page.length === size && page.next !== undefined && last !== undefined ? cursorOf(last.raw.peerId, last.id, rate) : "",
+        }
+      },
+      async send(chat, text, key, replyTo) {
+        const { Long } = await import("@mtcute/core")
+        const randomId = Long.fromBytesBE([...createHash("sha256").update(key).digest().subarray(0, 8)])
+        return confirmed(await signed().sendText(peerOf(chat), text, { ...(replyTo > 0 ? { replyTo } : {}), randomId }))
+      },
+      async findSent(chat, text, after) {
+        const page = await signed().getHistory(peerOf(chat), { limit: 20 })
+        const found = page.find((m) => m.raw.out === true && m.raw._ === "message" && m.raw.message === text && m.raw.date >= after)
+        return found === undefined ? undefined : messageOf(found.raw)
+      },
+      async edit(chat, message, text) {
+        return confirmed(await signed().editMessage({ chatId: peerOf(chat), message, text }))
+      },
+      async remove(chat, messages) {
+        await signed().deleteMessagesById(peerOf(chat), [...messages], { revoke: true })
+      },
+      async react(chat, message, emoji) {
+        const c = signed()
+        const peer = peerOf(chat)
+        const result = await c.sendReaction({ chatId: peer, message, emoji: emoji === "" ? null : emoji })
+        const updated = result ?? (await c.getMessages(peer, message))[0]
+        if (updated === null || updated === undefined) throw new tl.RpcError(400, "MESSAGE_ID_INVALID")
+        return confirmed(updated)
+      },
+      async markRead(chat, upTo) {
+        const c = signed()
+        const target = peerOf(chat)
+        await c.readHistory(target, { maxId: upTo })
+        const [dialog] = await c.getPeerDialogs([target])
+        return { unread: dialog?.unreadCount ?? 0, readUpTo: dialog?.lastReadIngoing ?? upTo }
+      },
+      async mute(chat, muteUntil) {
+        const c = signed()
+        const notify = { _: "inputNotifyPeer" as const, peer: await c.resolvePeer(peerOf(chat)) }
+        if (!(await c.call({ _: "account.updateNotifySettings", peer: notify, settings: { _: "inputPeerNotifySettings", muteUntil } }))) throw new tl.RpcError(400, "NOTIFY_SETTINGS_REFUSED")
+        return (await c.call({ _: "account.getNotifySettings", peer: notify })).muteUntil ?? 0
+      },
+      async resolve(name) {
+        const [user] = await signed().getUsers([name])
+        return user === null || user === undefined || user.isBot ? undefined : { person: personOf(user), chat: `user:${user.id}` }
+      },
+      async contacts() {
+        return (await signed().getContacts()).filter((user) => !user.isBot).map(personOf)
+      },
+      async catchUp(): Promise<CatchUp> {
+        const state = await signed().call({ _: "updates.getState" })
+        return { pts: Math.max(1, state.pts), messages: [] }
+      },
+      async listen(receive) {
+        const c = signed()
+        let pts = 1
+        const listener = ({ update }: { update: tl.TypeUpdate }) => {
+          if ("pts" in update && typeof update.pts === "number") pts = Math.max(pts, update.pts)
+          switch (update._) {
+            case "updateNewMessage":
+            case "updateNewChannelMessage": {
+              const found = incoming(update.message, pts)
+              if (found !== undefined) receive({ kind: "message", update: found })
+              return
+            }
+            case "updateEditMessage":
+            case "updateEditChannelMessage":
+              if (update.message._ !== "messageEmpty") receive({ kind: "changed", chat: keyOf(update.message.peerId) })
+              return
+            case "updateReadHistoryInbox": receive({ kind: "read", chat: keyOf(update.peer) }); return
+            case "updateReadChannelInbox": receive({ kind: "read", chat: `channel:${update.channelId}` }); return
+            case "updateNotifySettings": if (update.peer._ === "notifyPeer") receive({ kind: "changed", chat: keyOf(update.peer.peer) }); return
+            default: return
+          }
+        }
+        c.onRawUpdate.add(listener)
+        await c.startUpdatesLoop()
+        return () => c.onRawUpdate.remove(listener)
+      },
+    } satisfies TelegramUserApi
+  }
+}
+
+export { mtcuteTelegram, type TelegramApp } from mtproto
+export type { TelegramUserApi }

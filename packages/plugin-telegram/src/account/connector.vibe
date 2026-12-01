@@ -1,0 +1,81 @@
+// spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"
+import { createUniqueUuid, type IAgentRuntime, type Memory, type MessageConnectorTarget, type MessageTargetKind, type SendHandlerOutcome } from "@elizaos/core"
+import type { ChatKind, TelegramChat, TelegramMessage } from "@elizaos/plugin-telegram-client"
+import { maxReadLimit } from "../../gen/telegram__agent.effect.vibe"
+import { findChat, scrubbed, telegramContext, type TelegramAgent } from "./agent.vibe"
+import type { TelegramAccount } from "./service.vibe"
+
+const targetKinds: Readonly<Record<ChatKind, MessageTargetKind>> = { DirectMessage: "user", GroupChat: "group", Supergroup: "group", BroadcastChannel: "channel" }
+
+function bounded(limit: number | undefined): number {
+  return limit === undefined || !Number.isSafeInteger(limit) ? 20 : Math.min(maxReadLimit, Math.max(1, limit))
+}
+
+export function personalAccountId(userId: number): string {
+  return `${userId}:personal`
+}
+
+export function registerTelegramAccountConnector(runtime: IAgentRuntime, account: TelegramAccount, agent: TelegramAgent, accountId: string): void {
+  const namespace = `telegram:${accountId}`
+  function memoryOf(message: TelegramMessage): Memory {
+    const shown = scrubbed(message)
+    return {
+      id: createUniqueUuid(runtime, `${namespace}:message:${shown.chat}:${shown.id}`),
+      entityId: shown.out ? runtime.agentId : createUniqueUuid(runtime, `${namespace}:sender:${shown.from ?? shown.chat}`),
+      roomId: createUniqueUuid(runtime, `${namespace}:chat:${shown.chat}`),
+      agentId: runtime.agentId,
+      createdAt: shown.date * 1000,
+      content: { text: shown.text, source: "telegram", ...(shown.fromName === undefined ? {} : { name: shown.fromName }) },
+      metadata: { type: "message", accountId, chat: shown.chat, messageId: String(shown.id) },
+    }
+  }
+  function targetOf(chat: TelegramChat | { readonly chat: string; readonly title: string; readonly kind?: ChatKind }): MessageConnectorTarget {
+    return {
+      target: { source: "telegram", accountId, channelId: chat.chat },
+      label: chat.title,
+      kind: targetKinds[chat.kind ?? "DirectMessage"],
+      contexts: [telegramContext.id],
+    }
+  }
+  runtime.registerMessageConnector({
+    source: "telegram",
+    accountId,
+    accountRouting: "connector",
+    label: "Telegram (owner's account)",
+    description: "The owner's own Telegram user account. A send is put to the owner for approval on the phone and is never made without it.",
+    capabilities: ["send_message", "read_messages", "search_messages"],
+    supportedTargetKinds: ["user", "group", "channel"],
+    contexts: [telegramContext.id],
+    sendHandler: async (_runtime, target, content): Promise<SendHandlerOutcome> => {
+      const chat = target.channelId
+      const text = content.text?.trim() ?? ""
+      if (target.accountId !== accountId || chat === undefined || text === "") return { kind: "not_delivered", code: "TELEGRAM_INVALID_SEND", message: "The Telegram chat or message is unavailable." }
+      const shown = await runPromise(effect { return agent.propose(chat, text) catch (failure) => ({ failed: { code: failure.code, message: failure.message } }) })
+      if ("failed" in shown) return { kind: "not_delivered", code: shown.failed.code, message: shown.failed.message }
+      return { kind: "not_delivered", code: "TELEGRAM_AWAITING_OWNER_APPROVAL", message: `The message to ${shown.title} is waiting for the owner's approval on the phone; nothing was sent.` }
+    },
+    listRooms: async () => {
+      const page = await runPromise(account.chats({ filter: "all", folderId: 0, query: "", cursor: "", limit: maxReadLimit }))
+      return page.chats.map(targetOf)
+    },
+    resolveTargets: async (query) => {
+      const found = await runPromise(effect { return findChat(account, query.trim()) catch () => ({ kind: "none" as const }) })
+      return found.kind === "found" ? [targetOf(found.chat)] : []
+    },
+    fetchMessages: async (_context, params) => {
+      const chat = params.target.channelId
+      if (chat === undefined) return []
+      const page = await runPromise(account.history(chat, params.cursor ?? "", bounded(params.limit)))
+      return page.messages.map(memoryOf)
+    },
+    searchMessages: async (_context, params) => {
+      if (params.query.trim() === "") return []
+      const page = await runPromise(account.search(params.query.trim(), params.target?.channelId ?? "", params.cursor ?? "", bounded(params.limit)))
+      return page.messages.map(memoryOf)
+    },
+  })
+}
+
+export function unregisterTelegramAccountConnector(runtime: IAgentRuntime, accountId: string): void {
+  runtime.unregisterMessageConnector("telegram", accountId)
+}

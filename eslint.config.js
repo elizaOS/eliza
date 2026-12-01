@@ -343,6 +343,7 @@ if (import.meta.main) {
       "packages/plugin-sql",
       "packages/plugin-sqlite",
       "packages/plugin-telegram",
+      "packages/plugin-telegram-client",
       "packages/plugin-todos",
       "packages/plugin-trajectory-logger",
       "packages/plugin-video",

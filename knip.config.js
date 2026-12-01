@@ -208,6 +208,9 @@ export default {
     "packages/plugin-inbox-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
+    "packages/plugin-telegram-client": {
+      "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
+    },
     "packages/plugin-maps-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },

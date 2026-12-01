@@ -1,0 +1,298 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"
+import type { TelegramUserApi } from "../src/index.vibe"
+
+module fake {
+  import type { ChatKind, ChatPage, Person, TelegramChat, TelegramMessage } from "@elizaos/plugin-telegram-client"
+  import type { AccountUpdate, DialogQuery, SignInAnswer, TelegramUserApi } from "../src/index.vibe"
+
+  export class FakeRpcError extends Error {
+    constructor(readonly code: number, readonly text: string, readonly seconds = 0) { super(text) }
+  }
+
+  interface Dialog {
+    readonly chat: string
+    readonly title: string
+    readonly kind: ChatKind
+    readonly username?: string
+    readonly canPost: boolean
+    archived: boolean
+    muteUntil: number
+    readInboxMaxId: number
+    readonly folder: number
+  }
+
+  interface Account {
+    readonly person: Person
+    readonly phone: string
+    readonly password?: { readonly value: string; readonly hint: string }
+  }
+
+  const testCode = /^\+99966(\d)\d{4}$/
+  const e164 = /^\+[1-9]\d{6,14}$/
+
+  export interface FakeTelegram extends TelegramUserApi {
+    readonly sent: TelegramMessage[]
+    readonly loggedOut: string[]
+    deliver(chat: string, text: string, options?: { readonly mentioned?: boolean; readonly from?: string }): void
+    revoke(session: string): void
+    scanQr(): void
+    floodNextSend(seconds: number): void
+    loseNextSendAnswer(): void
+  }
+
+  export function fakeTelegram(): FakeTelegram {
+    const owner: Account = { person: { id: 1001, firstName: "Ana", lastName: "Silva", username: "anasilva", phone: "+99966100001" }, phone: "+99966100001", password: { value: "cloud-pass", hint: "the usual" } }
+    const people: Person[] = [
+      { id: 2001, firstName: "Bo", lastName: "Chen", username: "bochen" },
+      { id: 2002, firstName: "Cy", username: "cyp" },
+    ]
+    const dialogs: Dialog[] = [
+      { chat: "user:2001", title: "Bo Chen", kind: "DirectMessage", username: "bochen", canPost: true, archived: false, muteUntil: 0, readInboxMaxId: 101, folder: 3 },
+      { chat: "chat:3001", title: "Family", kind: "GroupChat", canPost: true, archived: false, muteUntil: 0, readInboxMaxId: 103, folder: 2 },
+      { chat: "channel:4001", title: "Builders", kind: "Supergroup", username: "builders", canPost: true, archived: false, muteUntil: 0, readInboxMaxId: 106, folder: 2 },
+      { chat: "channel:4002", title: "Release Notes", kind: "BroadcastChannel", username: "releases", canPost: false, archived: false, muteUntil: 0, readInboxMaxId: 107, folder: 0 },
+      { chat: "user:2002", title: "Cy", kind: "DirectMessage", username: "cyp", canPost: true, archived: true, muteUntil: 0, readInboxMaxId: 108, folder: 1 },
+      { chat: "user:777000", title: "Telegram", kind: "DirectMessage", canPost: false, archived: false, muteUntil: 0, readInboxMaxId: 0, folder: 0 },
+    ]
+    let nextId = 110
+    let pts = 10
+    const message = (id: number, chat: string, from: string, date: number, text: string, out: boolean, mentioned = false, replyTo?: number): TelegramMessage =>
+      ({ id, chat, from, date, text, out, mentioned, reactions: [], ...(replyTo === undefined ? {} : { replyTo }) })
+    const messages: TelegramMessage[] = [
+      message(101, "user:2001", "user:1001", 1730001000, "Are we still on for lunch?", true),
+      message(102, "user:2001", "user:2001", 1730001060, "Yes, see you at noon!", false, false, 101),
+      message(109, "user:2001", "user:2001", 1730001100, "Bring the map", false),
+      message(103, "chat:3001", "user:1001", 1730002000, "Dinner on Sunday?", true),
+      message(104, "chat:3001", "user:2002", 1730002050, "@anasilva can you bring dessert?", false, true),
+      message(105, "chat:3001", "user:2001", 1730002090, "Count me in.", false),
+      message(106, "channel:4001", "user:2002", 1730003000, "Welcome, builders.", false),
+      message(107, "channel:4002", "channel:4002", 1730004000, "Version 2 is out.", false),
+      message(108, "user:2002", "user:2002", 1730005000, "Catching up next month!", false),
+      message(100, "user:777000", "user:777000", 1730000000, "Login code: 54321. Do not give this code to anyone.", false),
+    ]
+    const sessions = new Map<string, { readonly account: number; revoked: boolean }>()
+    const listeners = new Set<(update: AccountUpdate) => void>()
+    const seenKeys = new Map<string, TelegramMessage>()
+    let pending: { phone: string; code: string; passwordNeeded: boolean; scanned: boolean; qr: boolean } | undefined
+    let active: string | undefined
+    let floodSeconds = 0
+    let loseAnswer = false
+    const sent: TelegramMessage[] = []
+    const loggedOut: string[] = []
+
+    const now = () => Math.floor(Date.now() / 1000)
+    const signed = () => {
+      const session = active === undefined ? undefined : sessions.get(active)
+      if (session === undefined || session.revoked) throw new FakeRpcError(401, "AUTH_KEY_UNREGISTERED")
+      return session
+    }
+    const dialog = (chat: string) => {
+      const found = dialogs.find((item) => item.chat === chat)
+      if (found === undefined) throw new FakeRpcError(400, "PEER_ID_INVALID")
+      return found
+    }
+    const history = (chat: string) => messages.filter((item) => item.chat === chat).sort((a, b) => b.id - a.id)
+    const unreadOf = (item: Dialog) => history(item.chat).filter((m) => !m.out && m.id > item.readInboxMaxId)
+    const chatOf = (item: Dialog): TelegramChat => {
+      const unread = unreadOf(item)
+      const last = history(item.chat)[0]
+      return {
+        chat: item.chat, title: item.title, kind: item.kind, ...(item.username === undefined ? {} : { username: item.username }),
+        unread: unread.length, mentions: unread.filter((m) => m.mentioned).length, pinned: false, archived: item.archived,
+        muteUntil: item.muteUntil, canPost: item.canPost, readInboxMaxId: item.readInboxMaxId, ...(last === undefined ? {} : { lastMessage: last }),
+      }
+    }
+    const issue = (): SignInAnswer => {
+      const session = `fake-session-${sessions.size + 1}`
+      sessions.set(session, { account: owner.person.id, revoked: false })
+      active = session
+      pending = undefined
+      return { kind: "user", user: owner.person, session }
+    }
+    const emit = (update: AccountUpdate) => { for (const listener of listeners) listener(update) }
+    const mention = (name: string) => name.replace(/^@/, "").toLowerCase()
+
+    return {
+      sent, loggedOut,
+      async sendCode(phone) {
+        if (!e164.test(phone)) throw new FakeRpcError(400, "PHONE_NUMBER_INVALID")
+        if (floodSeconds > 0) {
+          const seconds = floodSeconds
+          floodSeconds = 0
+          throw new FakeRpcError(420, `FLOOD_WAIT_${seconds}`, seconds)
+        }
+        const digit = testCode.exec(phone)?.[1] ?? "1"
+        pending = { phone, code: digit.repeat(5), passwordNeeded: phone === owner.phone && owner.password !== undefined, scanned: false, qr: false }
+        return { delivery: "app", length: 5, resendAfterSeconds: 60 }
+      },
+      async resendCode() {
+        if (pending === undefined) throw new FakeRpcError(400, "AUTH_RESTART")
+        return { delivery: "sms", length: 5, resendAfterSeconds: 120 }
+      },
+      async signIn(code) {
+        if (pending === undefined) throw new FakeRpcError(400, "PHONE_CODE_EXPIRED")
+        if (pending.code !== code) throw new FakeRpcError(400, "PHONE_CODE_INVALID")
+        if (pending.passwordNeeded) return { kind: "password", hint: owner.password?.hint ?? "" }
+        return issue()
+      },
+      async checkPassword(password) {
+        if (pending === undefined) throw new FakeRpcError(400, "AUTH_RESTART")
+        if (password !== owner.password?.value) throw new FakeRpcError(400, "PASSWORD_HASH_INVALID")
+        return issue()
+      },
+      async qr(resume) {
+        if (!resume) pending = { phone: "", code: "", passwordNeeded: false, scanned: false, qr: true }
+        if (pending === undefined || !pending.qr) throw new FakeRpcError(400, "AUTH_TOKEN_EXPIRED")
+        if (pending.scanned) return issue()
+        return { kind: "qr", url: "tg://login?token=ZmFrZS1xcg", expiresAt: Date.now() + 30_000 }
+      },
+      async cancelLogin() { pending = undefined },
+      async restore(session) {
+        const found = sessions.get(session)
+        if (found === undefined || found.revoked) throw new FakeRpcError(401, "AUTH_KEY_UNREGISTERED")
+        active = session
+        return { kind: "user", user: owner.person, session }
+      },
+      async logOut() {
+        if (active !== undefined) {
+          sessions.delete(active)
+          loggedOut.push(active)
+        }
+        active = undefined
+      },
+      async close() { active = undefined },
+      async chats(query: DialogQuery): Promise<ChatPage> {
+        signed()
+        const wanted = dialogs.filter((item) => {
+          const named = query.query === "" || item.title.toLowerCase().includes(query.query.toLowerCase()) || (item.username ?? "").includes(mention(query.query))
+          if (!named) return false
+          switch (query.filter) {
+            case "archived": return item.archived
+            case "unread": return !item.archived && unreadOf(item).length > 0
+            case "personal": return !item.archived && item.kind === "DirectMessage"
+            case "groups": return !item.archived && (item.kind === "GroupChat" || item.kind === "Supergroup")
+            case "channels": return !item.archived && item.kind === "BroadcastChannel"
+            case "folder": return item.folder === query.folderId
+            case "all": return !item.archived
+          }
+        })
+        const start = query.cursor === "" ? 0 : Number(query.cursor)
+        const page = wanted.slice(start, start + query.limit).map(chatOf)
+        const more = start + query.limit < wanted.length
+        return {
+          chats: page, folders: [{ id: 2, title: "Work" }, { id: 3, title: "Friends" }], found: page.length,
+          unread: page.reduce((sum, chat) => sum + chat.unread, 0), mentions: page.reduce((sum, chat) => sum + chat.mentions, 0),
+          cursor: more ? String(start + query.limit) : "", now: now(),
+        }
+      },
+      async chat(chat) {
+        signed()
+        const found = dialogs.find((item) => item.chat === chat)
+        return found === undefined ? undefined : chatOf(found)
+      },
+      async folders() { return [{ id: 2, title: "Work" }, { id: 3, title: "Friends" }] },
+      async history(chat, cursor, limit) {
+        signed()
+        const item = dialog(chat)
+        const all = history(chat)
+        const start = cursor === "" ? 0 : Number(cursor)
+        return { messages: all.slice(start, start + limit), cursor: start + limit < all.length ? String(start + limit) : "", unread: unreadOf(item).length, readUpTo: item.readInboxMaxId }
+      },
+      async search(text, chat, cursor, limit) {
+        signed()
+        const found = messages.filter((m) => (chat === "" || m.chat === chat) && m.text.toLowerCase().includes(text.toLowerCase())).sort((a, b) => b.id - a.id)
+        const start = cursor === "" ? 0 : Number(cursor)
+        const page = found.slice(start, start + limit)
+        return { messages: page, chats: [...new Set(page.map((m) => m.chat))].map((key) => chatOf(dialog(key))), cursor: start + limit < found.length ? String(start + limit) : "" }
+      },
+      async send(chat, text, key, replyTo) {
+        signed()
+        const item = dialog(chat)
+        if (!item.canPost) throw new FakeRpcError(403, "CHAT_WRITE_FORBIDDEN")
+        const again = seenKeys.get(key)
+        if (again !== undefined) return again
+        const created = message(nextId++, chat, `user:${owner.person.id}`, now(), text, true, false, replyTo > 0 ? replyTo : undefined)
+        messages.push(created)
+        sent.push(created)
+        seenKeys.set(key, created)
+        pts += 1
+        if (loseAnswer) {
+          loseAnswer = false
+          throw new FakeRpcError(-503, "UNREACHABLE")
+        }
+        return created
+      },
+      async findSent(chat, text, after) {
+        signed()
+        return history(chat).find((m) => m.out && m.text === text && m.date >= after)
+      },
+      async edit(chat, id, text) {
+        signed()
+        const index = messages.findIndex((m) => m.chat === chat && m.id === id && m.out)
+        if (index < 0) throw new FakeRpcError(400, "MESSAGE_AUTHOR_REQUIRED")
+        messages[index] = { ...messages[index], text, editDate: now() }
+        return messages[index]
+      },
+      async remove(chat, ids) {
+        signed()
+        for (const id of ids) {
+          const index = messages.findIndex((m) => m.chat === chat && m.id === id)
+          if (index >= 0) messages.splice(index, 1)
+        }
+      },
+      async react(chat, id, emoji) {
+        signed()
+        const index = messages.findIndex((m) => m.chat === chat && m.id === id)
+        if (index < 0) throw new FakeRpcError(400, "MESSAGE_ID_INVALID")
+        messages[index] = { ...messages[index], reactions: emoji === "" ? [] : [{ emoji, count: 1, chosen: true }] }
+        return messages[index]
+      },
+      async markRead(chat, upTo) {
+        signed()
+        const item = dialog(chat)
+        item.readInboxMaxId = Math.max(item.readInboxMaxId, upTo)
+        return { unread: unreadOf(item).length, readUpTo: item.readInboxMaxId }
+      },
+      async mute(chat, muteUntil) {
+        signed()
+        dialog(chat).muteUntil = muteUntil
+        return muteUntil
+      },
+      async resolve(name) {
+        signed()
+        const person = people.find((p) => p.username === mention(name))
+        return person === undefined ? undefined : { person, chat: `user:${person.id}` }
+      },
+      async contacts() {
+        signed()
+        return people
+      },
+      async catchUp() {
+        signed()
+        return { pts, messages: [] }
+      },
+      async listen(receive) {
+        signed()
+        listeners.add(receive)
+        return () => { listeners.delete(receive) }
+      },
+      deliver(chat, text, options = {}) {
+        const item = dialog(chat)
+        pts += 1
+        const created = message(nextId++, chat, options.from ?? chat, now(), text, false, options.mentioned === true)
+        messages.push(created)
+        emit({ kind: "message", update: { pts, message: created, kind: item.kind } })
+      },
+      revoke(session) {
+        const found = sessions.get(session)
+        if (found !== undefined) found.revoked = true
+      },
+      scanQr() { if (pending !== undefined) pending.scanned = true },
+      floodNextSend(seconds) { floodSeconds = seconds },
+      loseNextSendAnswer() { loseAnswer = true },
+    }
+  }
+}
+
+export { fakeTelegram, FakeRpcError, type FakeTelegram } from fake
+export type { TelegramUserApi }
