@@ -498,16 +498,10 @@ public enum OnDeviceIntelligence {
                     var emitted = ""
                     let stream = session.streamResponse(to: Prompt(prompt))
                     for try await snapshot in stream {
-                        let cumulative = snapshot.content
-                        if cumulative.count > emitted.count, cumulative.hasPrefix(emitted) {
-                            let delta = String(cumulative.dropFirst(emitted.count))
-                            emitted = cumulative
-                            if !delta.isEmpty {
-                                await onDelta(delta, emitted)
-                            }
-                        } else if cumulative != emitted && !cumulative.isEmpty {
-                            emitted = cumulative
-                            await onDelta(cumulative, emitted)
+                        let step = computeStreamDelta(emitted: emitted, cumulative: snapshot.content)
+                        emitted = step.nextEmitted
+                        if !step.delta.isEmpty {
+                            await onDelta(step.delta, emitted)
                         }
                     }
                     let finalClean = emitted.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -596,16 +590,10 @@ public enum OnDeviceIntelligence {
                             finishReason: "aborted"
                         )
                     }
-                    let cumulative = snapshot.content
-                    if cumulative.count > emitted.count, cumulative.hasPrefix(emitted) {
-                        let delta = String(cumulative.dropFirst(emitted.count))
-                        emitted = cumulative
-                        if !delta.isEmpty {
-                            await onDelta(delta, emitted)
-                        }
-                    } else if cumulative != emitted && !cumulative.isEmpty {
-                        emitted = cumulative
-                        await onDelta(cumulative, emitted)
+                    let step = computeStreamDelta(emitted: emitted, cumulative: snapshot.content)
+                    emitted = step.nextEmitted
+                    if !step.delta.isEmpty {
+                        await onDelta(step.delta, emitted)
                     }
                 }
                 let finalClean = emitted.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -633,6 +621,48 @@ public enum OnDeviceIntelligence {
             available: false,
             finishReason: "unavailable"
         )
+    }
+
+    /// Computes the incremental append-only delta between the previously emitted cumulative snapshot
+    /// and a new cumulative snapshot from Apple FoundationModels.
+    /// Never emits the entire `cumulative` string as a delta on non-prefix revisions.
+    internal static func computeStreamDelta(emitted: String, cumulative: String) -> (delta: String, nextEmitted: String) {
+        guard !cumulative.isEmpty else {
+            return ("", emitted)
+        }
+        if cumulative == emitted {
+            return ("", emitted)
+        }
+        if emitted.isEmpty {
+            return (cumulative, cumulative)
+        }
+        if cumulative.hasPrefix(emitted) {
+            return (String(cumulative.dropFirst(emitted.count)), cumulative)
+        }
+
+        // Compute longest common prefix character-by-character.
+        var eIdx = emitted.startIndex
+        var cIdx = cumulative.startIndex
+        var lcpCount = 0
+        while eIdx < emitted.endIndex, cIdx < cumulative.endIndex, emitted[eIdx] == cumulative[cIdx] {
+            eIdx = emitted.index(after: eIdx)
+            cIdx = cumulative.index(after: cIdx)
+            lcpCount += 1
+        }
+
+        guard lcpCount > 0 else {
+            return ("", cumulative)
+        }
+        let remainingEmitted = emitted.distance(from: eIdx, to: emitted.endIndex)
+        let remainingCumulative = cumulative.distance(from: cIdx, to: cumulative.endIndex)
+        guard remainingCumulative > remainingEmitted else {
+            return ("", cumulative)
+        }
+        if remainingEmitted <= 2 {
+            let suffixStart = cumulative.index(cIdx, offsetBy: remainingEmitted)
+            return (String(cumulative[suffixStart...]), cumulative)
+        }
+        return ("", cumulative)
     }
 
     /// Generates an on-device semantic embedding vector via Apple `NaturalLanguage` (`NLEmbedding`).

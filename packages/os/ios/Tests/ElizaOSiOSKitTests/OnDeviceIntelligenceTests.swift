@@ -256,4 +256,62 @@ final class OnDeviceIntelligenceTests: XCTestCase {
         XCTAssertFalse(signal.summary.contains("Add comment"))
         XCTAssertTrue(signal.summary.contains("morning bun") || signal.summary.contains("600 Guerrero St"))
     }
+
+    func testComputeStreamDeltaPrefixAndNonPrefixSnapshots() {
+        // Initial chunk
+        let s1 = OnDeviceIntelligence.computeStreamDelta(emitted: "", cumulative: "Hello")
+        XCTAssertEqual(s1.delta, "Hello")
+        XCTAssertEqual(s1.nextEmitted, "Hello")
+
+        // Normal prefix append
+        let s2 = OnDeviceIntelligence.computeStreamDelta(emitted: "Hello", cumulative: "Hello world.")
+        XCTAssertEqual(s2.delta, " world.")
+        XCTAssertEqual(s2.nextEmitted, "Hello world.")
+
+        // Duplicate / empty snapshot emits no delta
+        let sDup = OnDeviceIntelligence.computeStreamDelta(emitted: "Hello world.", cumulative: "Hello world.")
+        XCTAssertEqual(sDup.delta, "")
+        XCTAssertEqual(sDup.nextEmitted, "Hello world.")
+
+        let sEmpty = OnDeviceIntelligence.computeStreamDelta(emitted: "Hello world.", cumulative: "")
+        XCTAssertEqual(sEmpty.delta, "")
+        XCTAssertEqual(sEmpty.nextEmitted, "Hello world.")
+
+        // Trailing 1-char punctuation revision + continuation emits only new suffix, never whole string
+        let sPunct = OnDeviceIntelligence.computeStreamDelta(
+            emitted: "Hello world.",
+            cumulative: "Hello world, how are you?"
+        )
+        XCTAssertEqual(sPunct.delta, " how are you?")
+        XCTAssertEqual(sPunct.nextEmitted, "Hello world, how are you?")
+
+        // Trailing 2-char smart-quote revision + continuation emits only new suffix
+        let sQuote = OnDeviceIntelligence.computeStreamDelta(
+            emitted: "I can't",
+            cumulative: "I can\u{2019}t help"
+        )
+        XCTAssertEqual(sQuote.delta, " help")
+        XCTAssertEqual(sQuote.nextEmitted, "I can\u{2019}t help")
+
+        // Shrinking snapshot suppresses append and updates emitted for streamDone
+        let sShrunk = OnDeviceIntelligence.computeStreamDelta(emitted: "Hello world", cumulative: "Hello")
+        XCTAssertEqual(sShrunk.delta, "")
+        XCTAssertEqual(sShrunk.nextEmitted, "Hello")
+
+        // Complete rewrite (LCP == 0) NEVER emits the entire cumulative string as delta
+        let sRewrite = OnDeviceIntelligence.computeStreamDelta(
+            emitted: "Hello world",
+            cumulative: "Goodbye world today"
+        )
+        XCTAssertEqual(sRewrite.delta, "")
+        XCTAssertEqual(sRewrite.nextEmitted, "Goodbye world today")
+
+        // Mid-string rewrite far back suppresses duplicate suffix and lets streamDone finalize
+        let sMid = OnDeviceIntelligence.computeStreamDelta(
+            emitted: "The quick brown fox",
+            cumulative: "The slow brown fox jumps"
+        )
+        XCTAssertEqual(sMid.delta, "")
+        XCTAssertEqual(sMid.nextEmitted, "The slow brown fox jumps")
+    }
 }
