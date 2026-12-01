@@ -936,11 +936,13 @@ it.effect(`Brief me on my morning, evening or week: the kind and days are the pl
     event("Offsite", Date.UTC(2026, 10, 21, 14, 0), { endAt: Date.UTC(2026, 10, 22, 22, 0), location: "Porto" }),
   ]
   const facts = [
-    "Dentist", "Offsite, Sat, Nov 21", "at Porto", "Flight to Lisbon", "buy milk", "Run a 10k: no check-in answered yet", "Call the dentist", "Stretch, afternoon (15:00) every day",
+    "Dentist", "Offsite, Sat, Nov 21", "at Porto", "Flight to Lisbon", "buy milk", "Run a 10k: no check-in answered yet", "Call the dentist", "Water plants", "Stretch, afternoon (15:00) every day",
     "# Done today", "To-do done: buy milk", "Routine done: Stretch", "Reminder done: Call the dentist", "# Reminders\nThis could not be read",
   ]
   provide portsLayer(seen) {
     try createReminder(asked("b1"))
+    seen.answers.push(check({}))
+    try createReminder({ plan: { title: "Water plants", due: { kind: "repeat", time: "09:00", days: ["tue"] }, destination: null, alert: null }, messageId: "b1b", text: "remind me every Tuesday at 9 to water the plants", roomId: undefined })
     try changeTodos({ op: "create", content: "buy milk" }, heard("b2", "add buy milk"))
     try changeGoal({ op: "create", title: "Run a 10k", cadence: "daily" }, "b3")
     try changeRoutine({ op: "create", title: "Stretch", windows: ["afternoon"] }, "b4")
@@ -973,7 +975,7 @@ it.effect(`Brief me on my morning, evening or week: the kind and days are the pl
     try equal({ briefs, unwritten: [unwritten.success, unwritten.data?.outcome] }, {
       briefs: [
         ["morning", "today", true, ["Dentist", "Offsite, Sat, Nov 21", "at Porto", "buy milk", "Run a 10k: no check-in answered yet", "Call the dentist", "Stretch, afternoon (15:00) every day"]],
-        ["weekly", "this week", true, ["Dentist", "Offsite, Sat, Nov 21", "at Porto", "Flight to Lisbon", "buy milk", "Run a 10k: no check-in answered yet", "Call the dentist", "Stretch, afternoon (15:00) every day"]],
+        ["weekly", "this week", true, ["Dentist", "Offsite, Sat, Nov 21", "at Porto", "Flight to Lisbon", "buy milk", "Run a 10k: no check-in answered yet", "Call the dentist", "Water plants", "Stretch, afternoon (15:00) every day"]],
         ["evening", "today", true, ["Dentist", "Offsite, Sat, Nov 21", "at Porto", "buy milk", "Run a 10k: no check-in answered yet", "Call the dentist", "Stretch, afternoon (15:00) every day", "# Done today"]],
         ["morning", "today", true, ["Dentist", "Offsite, Sat, Nov 21", "at Porto", "buy milk", "Run a 10k: no check-in answered yet", "Call the dentist", "Stretch, afternoon (15:00) every day"]],
         ["evening", "today", true, ["Dentist", "Offsite, Sat, Nov 21", "at Porto", "buy milk", "Run a 10k: no check-in answered yet", "Call the dentist", "Stretch, afternoon (15:00) every day", "# Done today", "To-do done: buy milk", "Routine done: Stretch", "Reminder done: Call the dentist"]],

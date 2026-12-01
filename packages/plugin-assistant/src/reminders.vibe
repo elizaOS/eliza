@@ -80,9 +80,23 @@ export function reminderWhen(task: TaskRow, zone: string): string {
 }
 
 export function reminderDueWithin(task: TaskRow, startAt: number, endAt: number): boolean {
-  if (task.trigger.kind !== "once") return task.trigger.kind === "cron"
-  const at = Date.parse(task.trigger.atIso)
-  return at >= startAt && at < endAt
+  if (task.trigger.kind === "once") {
+    const at = Date.parse(task.trigger.atIso)
+    return at >= startAt && at < endAt
+  }
+  if (task.trigger.kind !== "cron") return false
+  const [minute, hour, , , dow] = task.trigger.expression.split(" ")
+  if (stepOf(minute) !== undefined || stepOf(hour) !== undefined || dow === undefined || dow === "*") return true
+  const days = new Set(dow.split(",").map(Number))
+  const zone = task.trigger.tz
+  const first = civilDate(startAt, zone)
+  for (let offset = 0; offset < 8; offset++) {
+    const date = nextDate(first, offset)
+    const at = zonedInstant(date, hhmm(Number(hour) * 60 + Number(minute)), zone)
+    if (at !== undefined && at >= endAt) break
+    if (at !== undefined && at >= startAt && days.has(new Date(`${date}T12:00:00Z`).getUTCDay())) return true
+  }
+  return false
 }
 
 const DoneLog = Schema.Struct({ done: Schema.Array(Schema.Struct({ taskId: Schema.String, title: Schema.String, at: Schema.Number })) })
