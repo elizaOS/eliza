@@ -479,6 +479,11 @@ pure def undoAction(s: Reminders, now: int): Moved =
 
 ### Once the five-second window expires, a held deletion is committed and a held completion settles
 
+Reminders supplies a time that never goes back across a restart or a clock
+set back. A stored time more than a year and a day ahead of a clock that
+reads 2026 or later came from an earlier clock set far ahead. Reminders
+clears that stored time and uses the clock's current reading.
+
 ```quint
 pure def canExpireUndo(s: Reminders, now: int): bool =
   U::canRelease(s.undo, now) and not(writing(s))
