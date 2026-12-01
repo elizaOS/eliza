@@ -903,10 +903,14 @@ it.effect('A routine told to the assistant is added once, a change applies only 
     ]
     const brush = rowsOf(seen, routineKind).filter((row) => row.promptInstructions === "Brush teeth")
     try deliverRoutine(brush[1])
-    const snoozed = try changeRoutine({ op: "snooze", target: "Brush teeth" }, "h13")
+    const beforeSnooze = seen.verbs.length
+    seen.refusals = 1
+    const refusedSnooze = try changeRoutine({ op: "snooze", target: "Brush teeth" }, "h13")
+    const unchanged = seen.verbs.length === beforeSnooze
+    const snoozed = try changeRoutine({ op: "snooze", target: "Brush teeth" }, "h14")
     try equal({
       replies: replies.map((reply) => [reply.success, reply.text]), listed: listed.text,
-      snooze: [snoozed.success, snoozed.text, seen.verbs.at(-1)?.taskId === brush[1]?.taskId, seen.verbs.at(-1)?.verb],
+      snooze: [refusedSnooze.success, refusedSnooze.text, unchanged, snoozed.success, snoozed.text, seen.verbs.at(-1)?.taskId === brush[1]?.taskId, seen.verbs.at(-1)?.verb],
       timed: timed.map(outcomeOf).map(({ success, text, outcome }) => [success, success ? text : outcome]),
       triggers: rowsOf(seen, routineKind).filter((row) => row.promptInstructions === "Brush teeth").map((row) => row.trigger),
     }, {
@@ -919,7 +923,7 @@ it.effect('A routine told to the assistant is added once, a change applies only 
         [true, 'Marked done "Stretch".'], [true, '"Stretch" is now paused.'],
       ],
       listed: '- "Stretch" (paused, afternoon (15:00) every day)',
-      snooze: [true, 'Snoozed "Brush teeth".', true, { tag: "SnoozeFor", minutes: 10 }],
+      snooze: [false, '"Brush teeth" was not changed.', true, true, 'Snoozed "Brush teeth".', true, { tag: "SnoozeFor", minutes: 10 }],
     })
   }
 })
