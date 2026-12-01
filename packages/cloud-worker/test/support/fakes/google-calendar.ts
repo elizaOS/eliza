@@ -1,9 +1,14 @@
 // spec/cloud/services/google/calendar.md, "Story: Read my calendar for a window"; spec/cloud/services/google/calendar.md, "Story: Change an event only at the revision I read"
 import type { FakeAnswer, FakeHandler, FakeRequest } from "../fakes.ts";
-import { bearerGrant, switched, unauthenticated, type FakeCalendar, type FakeEvent, type GoogleFakeState } from "./google.ts";
+import { bearerGrant, switched, unauthenticated, type FakeCalendar, type FakeEvent, type FakeGrant, type GoogleFakeState } from "./google.ts";
 
 const base = "/api/calendar/v3";
-const calendarScopes = ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar"];
+// Google's scope matrix: calendarList (the only way to enumerate a user's calendars) is served to
+// `calendar.readonly`/`calendar` alone, event reads also accept `calendar.events`, writes need it.
+const listScopes: ReadonlyArray<string> = ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar"];
+const eventReadScopes: ReadonlyArray<string> = ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar"];
+const eventWriteScopes: ReadonlyArray<string> = ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar"];
+const admits = (grant: FakeGrant, scopes: ReadonlyArray<string>): boolean => grant.scopes.some((scope) => scopes.includes(scope));
 const writable: ReadonlyArray<FakeCalendar["accessRole"]> = ["writer", "owner"];
 const writes = (calendar: FakeCalendar): boolean => writable.includes(calendar.accessRole ?? "reader");
 
@@ -117,16 +122,18 @@ function deleteEvent(state: GoogleFakeState, calendar: FakeCalendar, event: Fake
   return { status: 204 };
 }
 
-function route(state: GoogleFakeState, request: FakeRequest): FakeAnswer | undefined {
+function route(state: GoogleFakeState, grant: FakeGrant, request: FakeRequest): FakeAnswer | undefined {
   const path = request.path.slice(base.length);
-  if (path === "/users/me/calendarList" && request.method === "GET") return calendarList(state);
+  if (path === "/users/me/calendarList" && request.method === "GET") return admits(grant, listScopes) ? calendarList(state) : forbidden;
   const listed = /^\/users\/me\/calendarList\/([^/]+)$/.exec(path);
   if (listed !== null && request.method === "GET") {
+    if (!admits(grant, listScopes)) return forbidden;
     const calendar = calendarOf(state, decodeURIComponent(listed[1] ?? ""));
     return calendar === undefined ? notFound : { status: 200, body: listEntry(calendar) };
   }
   const match = /^\/calendars\/([^/]+)\/events(?:\/([^/]+))?$/.exec(path);
   if (match === null) return undefined;
+  if (!admits(grant, request.method === "GET" ? eventReadScopes : eventWriteScopes)) return forbidden;
   const calendar = calendarOf(state, decodeURIComponent(match[1] ?? ""));
   if (calendar === undefined) return notFound;
   const eventId = match[2] === undefined ? undefined : decodeURIComponent(match[2]);
@@ -150,7 +157,6 @@ export function mountGoogleCalendar(state: GoogleFakeState): FakeHandler {
     if (!request.path.startsWith(`${base}/`)) return undefined;
     const grant = bearerGrant(state, request);
     if (grant === undefined) return unauthenticated;
-    if (!grant.scopes.some((scope) => calendarScopes.includes(scope))) return forbidden;
-    return switched(state, request, () => route(state, request));
+    return switched(state, request, () => route(state, grant, request));
   };
 }

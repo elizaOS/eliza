@@ -1223,8 +1223,9 @@ describe("WP2 Native clients and pages: native Google (spec/cloud/nativeClients/
       const appState = "s".repeat(43)
       const redirectUrl = `${registration.connectReturn}?state=${appState}`
       const requested = { side: "owner", capabilities: ["google.gmail.triage", "google.calendar.read"], redirectUrl }
-      const offered = [...scopeFor("google.basic_identity"), ...scopeFor("google.calendar.read"), ...scopeFor("google.gmail.triage")]
-      const granted = [offered[0] ?? "", offered[3] ?? ""]
+      // requestedScopes orders the scopes it offers by the spec's scope table (calendar.readonly before calendar.events).
+      const offered = [...scopeFor("google.basic_identity"), "https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events", ...scopeFor("google.gmail.triage")]
+      const granted = [scopeFor("google.basic_identity")[0] ?? "", scopeFor("google.gmail.triage")[0] ?? ""]
       const issued = (answer: { readonly body: unknown }) => answer.body as { readonly authUrl: string; readonly appReturn?: number }
       const visitLocal = (url: string) => tryPromise(() => visit(url))
       const returnToCloud = (location: string) => {
@@ -3646,7 +3647,7 @@ describe("WP8 Managed Google: grant access (spec/cloud/services/google/connectio
     }
   }))
 })
-effect function calendarSetup(email: string) {
+effect function calendarSetup(email: string, scopes: ReadonlyArray<string> = [...scopeFor("google.basic_identity"), ...scopeFor("google.calendar.write")]) {
   const google = try Effect.try(() => googleFakeState())
   const cloud = try testCloud({ mount: (fakes) => {
     fakes.mount("/google/", mountGoogleToken(google))
@@ -3654,7 +3655,6 @@ effect function calendarSetup(email: string) {
   } })
   const signed = try signedIn(cloud, email)
   const owner: Owner = { organizationId: signed.organizationId, userId: signed.user.id }
-  const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.calendar.write")]
   const refreshToken = try Effect.try(() => seedGrant(google, { subject: "subject-cal", email: "cal@example.com", scopes }))
   const now = try Clock.currentTimeMillis
   try cloud.inside(linkedGrant(cloud, owner, "cal", refreshToken, scopes, now - 1000))
@@ -3673,6 +3673,31 @@ function calendarRefusal(body: unknown): ReadonlyArray<unknown> {
 
 describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)", () => {
   const calendarBase = "/api/v1/eliza/google/calendar"
+
+  it.live("Calendar connects ask for calendar.readonly beside calendar.events, because Google serves calendarList to a calendar.events-only grant with 403 (#40973)", () => scoped(effect {
+    const eventsOnly = "https://www.googleapis.com/auth/calendar.events"
+    const readonly = "https://www.googleapis.com/auth/calendar.readonly"
+    try check(() => {
+      assert.deepStrictEqual(scopeFor("google.calendar.read"), [eventsOnly, readonly])
+      assert.deepStrictEqual(scopeFor("google.calendar.write"), [eventsOnly, readonly])
+    })
+    const stale = try calendarSetup("calendar-events-only@example.com", [...scopeFor("google.basic_identity"), eventsOnly])
+    const current = try calendarSetup("calendar-readonly@example.com")
+    try Effect.try(() => {
+      seedCalendar(current.google, { id: "own@example.com", summary: "Own", accessRole: "owner", primary: true, timeZone: "Europe/Berlin" })
+      seedCalendar(current.google, { id: "team@example.com", summary: "Team", accessRole: "reader", timeZone: "UTC" })
+    })
+    const [refused, listed] = try all([
+      stale.cloud.call(`${calendarBase}/calendars`, { headers: stale.headers }),
+      current.cloud.call(`${calendarBase}/calendars`, { headers: current.headers }),
+    ], { concurrency: "unbounded" })
+    const rows = listed.body as ReadonlyArray<{ readonly calendarId: string; readonly accessRole: string; readonly write: boolean }>
+    try check(() => assert.deepStrictEqual({
+      refused: [refused.status, calendarRefusal(refused.body)], listed: [listed.status, rows.map((row) => [row.calendarId, row.accessRole, row.write])]
+    }, {
+      refused: [503, ["provider_unavailable", undefined, undefined]], listed: [200, [["own@example.com", "owner", true], ["team@example.com", "reader", false]]]
+    }))
+  }))
 
   it.live("Read my calendars, a window of events and one event, refusing a window that is empty or in no time zone (spec/cloud/services/google/calendar.md, \"Story: Read my calendar for a window\")", () => scoped(effect {
     const { google, cloud, accountId, headers } = try calendarSetup("calendar-reads@example.com")
