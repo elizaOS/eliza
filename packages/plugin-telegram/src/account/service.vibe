@@ -2,7 +2,7 @@
 import type { AccountEvent, Change, ChatFilter, ChatPage, Marked, MessagePage, Muted, Person, SearchPage, Status, TelegramChat } from "@elizaos/plugin-telegram-client"
 import { canBeginRestore, canCodeVerified, canPasswordChecked, canQrAnswered, initial as signedOut, machineOver as accountOver, qrCheckAt, type AuthOutcome, type Effect as AccountEffect, type Machine as AccountMachine, type SendOutcome } from "../../gen/telegram__account.effect.vibe"
 import { initial as quiet, machineOver as noticesOver, mayNotify, type ChatKind, type Effect as NoticeEffect, type Incoming } from "../../gen/telegram__notices.effect.vibe"
-import { revokedCodes, type AccountUpdate, type IncomingUpdate, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
+import { revokedCodes, type AccountUpdate, type IncomingUpdate, type ObserveSendReceipt, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
 
 module files {
   import { createHash, randomUUID } from "node:crypto"
@@ -230,8 +230,7 @@ export interface TelegramAccount {
   chat(chat: string): (TelegramChat | undefined)!TelegramAccountRefused
   history(chat: string, cursor: string, limit: number): MessagePage!TelegramAccountRefused
   search(text: string, chat: string, cursor: string, limit: number): SearchPage!TelegramAccountRefused
-  send(chat: string, text: string, key: string, replyTo: number): Change!TelegramAccountRefused
-  findSent(chat: string, text: string, after: number): boolean!TelegramAccountRefused
+  send(chat: string, text: string, key: string, replyTo: number, observeReceipt?: ObserveSendReceipt): Change!TelegramAccountRefused
   edit(chat: string, message: number, text: string): Change!TelegramAccountRefused
   remove(chat: string, messages: readonly number[]): Change!TelegramAccountRefused
   react(chat: string, message: number, emoji: string): Change!TelegramAccountRefused
@@ -723,14 +722,11 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     chat: (chat) => guarded((api, signal) => api.chat(chat, signal)),
     history: (chat, cursor, limit) => guarded((api, signal) => api.history(chat, cursor, limit, signal)),
     search: (text, chat, cursor, limit) => guarded((api, signal) => api.search(text, chat, cursor, limit, signal)),
-    effect send(chat, text, key, replyTo) {
+    effect send(chat, text, key, replyTo, observeReceipt) {
       const target = try guarded((api, signal) => api.chat(chat, signal))
       if (target !== undefined && !target.canPost) return { outcome: "not-delivered", reason: "TELEGRAM_READ_ONLY_CHAT" } satisfies Change
-      const sent = try changed((api, signal) => api.send(chat, text, `${run}:${key}`, replyTo, signal), chat)
+      const sent = try changed((api, signal) => api.send(chat, text, `${run}:${key}`, replyTo, signal, observeReceipt), chat)
       return isFailed(sent) ? outcomeOf(sent.failed) : { outcome: "delivered", message: sent }
-    },
-    effect findSent(chat, text, after) {
-      return (try guarded((api, signal) => api.findSent(chat, text, after, signal))) !== undefined
     },
     effect edit(chat, message, text) {
       const edited = try changed((api, signal) => api.edit(chat, message, text, signal), chat)

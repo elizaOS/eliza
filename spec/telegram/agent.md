@@ -1,6 +1,6 @@
 # Telegram agent
 
-What the agent may do with the owner's Telegram account. Its Telegram actions are offered only while the account is signed in: listing chats, reading a chat and searching are bounded reads for the owner; sending is a proposal the owner reviews on the device, showing the destination and the exact text, and the agent sends only on the owner's approval of that very revision. A send ends sent, not sent, or unknown; an unknown send is read back once and never sent again blindly. A read-only channel is never proposed as a destination.
+What the agent may do with the owner's Telegram account. Its Telegram actions are offered only while the account is signed in: listing chats, reading a chat and searching are bounded reads for the owner; sending is a proposal the owner reviews on the device, showing the destination and the exact text, and the agent sends only on the owner's approval of that very revision. A send ends sent, not sent, or unknown. After a lost answer the agent checks for the exact send's receipt once and never sends again. A read-only channel is never proposed as a destination.
 
 ## Story: Let the agent read and send my Telegram messages only as I allow
 
@@ -117,7 +117,15 @@ pure def decline(s: AgentTelegram, id: int, by: Actor): Acted =
 
 ### A send ends as Telegram answers it, and an unknown send is read back at most once and never sent again
 
+After a lost reply the agent reports that the message was sent only when
+Telegram assigned a positive message ID to this exact attempt's random ID
+on the same signed-in client. Without that receipt the result stays
+unknown. A definite refusal still reports that the message was not sent.
+
 ```quint
+type ReadBackEvidence = ExactSendReceipt({ message: int }) | NoExactSendReceipt
+pure val evidenceValues = Set(ExactSendReceipt({ message: 1 }), ExactSendReceipt({ message: 0 }), NoExactSendReceipt)
+
 pure def canAnswered(s: AgentTelegram, id: int, by: Actor): bool = by == Network and O::canConclude(s.attempt, id)
 
 pure def answered(s: AgentTelegram, id: int, ok: bool, known: bool, by: Actor): Acted =
@@ -134,9 +142,16 @@ pure def readBackSend(s: AgentTelegram, by: Actor): Acted =
 
 pure def canReadBackAnswered(s: AgentTelegram, ticket: int, by: Actor): bool = by == Network and O::canAnswer(s.readback, ticket)
 
-pure def readBackAnswered(s: AgentTelegram, ticket: int, ok: bool, found: bool, by: Actor): Acted =
-  val told = if (not(ok)) Unsure else if (found) Delivered else NotDelivered
-  { state: { ...s, readback: O::answer(s.readback, ok), told: told }, out: List(Report({ id: s.carrying.id, told: told })) }
+pure def readBackAnswered(s: AgentTelegram, ticket: int, evidence: ReadBackEvidence, by: Actor): Acted =
+  val delivered = match evidence {
+    | ExactSendReceipt(receipt) => receipt.message > 0
+    | NoExactSendReceipt => false
+  }
+  val told = if (delivered) Delivered else Unsure
+  { state: { ...s, readback: O::answer(s.readback, delivered), told: told }, out: List(Report({ id: s.carrying.id, told: told })) }
+
+pure def lawReadbackWithoutAReceiptLeavesTheSendUnknown(s: AgentTelegram, ticket: int): bool =
+  readBackAnswered(s, ticket, NoExactSendReceipt, Network).state.told == Unsure
 ```
 
 ### Every send is the approved proposal, sent once

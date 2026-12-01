@@ -224,11 +224,31 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual(fake.sent.map((m) => [m.chat, m.text]), [["user:2001", "On my way"]])
     assert.strictEqual(await refusal(phone.approve(again.id, again.revision)), 409)
 
-    fake.loseNextSendAnswer()
-    await agent.act(telegramSendMessageActionName, { to: "Family", text: "Bringing pie" })
-    const lost = (await run(phone.proposals())).pending!
-    assert.strictEqual((await run(phone.approve(lost.id, lost.revision))).told, "Delivered")
-    assert.strictEqual(fake.sent.filter((m) => m.text === "Bringing pie").length, 1)
+    const sendsBeforeLosses = fake.asked.get("messages.sendMessage") ?? 0
+    const historiesBeforeLosses = fake.asked.get("messages.getHistory") ?? 0
+    const losses = [
+      ["without-receipt", "Bringing pie"],
+      ["without-message", "Bringing apples"],
+      ["with-receipt", "Bringing bread"],
+      ["internal-error", "Bringing pears"],
+    ] as const
+    const reported = []
+    for (const [loss, text] of losses) {
+      fake.loseNextSendAnswer(loss)
+      await agent.act(telegramSendMessageActionName, { to: "Family", text })
+      const lost = (await run(phone.proposals())).pending!
+      const answer = await run(phone.approve(lost.id, lost.revision))
+      reported.push([answer.told, await refusal(phone.approve(lost.id, lost.revision))])
+    }
+    assert.deepStrictEqual({
+      reported,
+      attempts: (fake.asked.get("messages.sendMessage") ?? 0) - sendsBeforeLosses,
+      historyReads: (fake.asked.get("messages.getHistory") ?? 0) - historiesBeforeLosses,
+      texts: fake.sent.filter((m) => m.chat === "chat:3001").map((m) => m.text),
+    }, {
+      reported: [["Unsure", 409], ["Unsure", 409], ["Delivered", 409], ["Unsure", 409]],
+      attempts: losses.length, historyReads: 0, texts: ["Bringing pie", "Bringing bread", "Bringing pears"],
+    })
 
     const list = await runPromise(chatListScreen(phone, 2))
     assert.isFalse(await runPromise(list.can({ type: "loadMore" })))
@@ -288,6 +308,11 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     await until(() => heard("user:2001") > bo)
     assert.strictEqual(agent.posted.length, 1)
 
+    const heldSend = fake.holdNextSendAnswer()
+    await agent.act(telegramSendMessageActionName, { to: "Family", text: "See you at lunch" })
+    const pendingSend = (await run(phone.proposals())).pending!
+    const lateSend = run(phone.approve(pendingSend.id, pendingSend.revision))
+    await heldSend.started
     const held = fake.holdNextChatList()
     const oldRead = refusal(phone.chats({}))
     await held.started
@@ -305,7 +330,11 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
       assert.strictEqual((await run(phone.checkPassword("cloud-pass"))).auth.stage, "Authenticated")
     } finally {
       held.finish()
+      heldSend.finish()
       assert.strictEqual(await oldRead, 409)
+      assert.notEqual((await lateSend).told, "Delivered")
+      assert.isFalse(agent.events.some((event) => event.kind === "proposal" && event.decided?.id === pendingSend.id && event.decided.told === "Delivered"))
+      assert.strictEqual(fake.sent.filter((m) => m.text === "See you at lunch").length, 1)
     }
     assert.deepStrictEqual([(await run(phone.status())).auth.stage, sessionMode(dir), [...agent.connectors.keys()]], ["Authenticated", 0o600, ["1001:personal"]])
     const sessionBeforeCleanup = sessionText(dir)

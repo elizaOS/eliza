@@ -42,6 +42,8 @@ export interface TelegramTrouble {
   readonly seconds: number
 }
 
+export type ObserveSendReceipt = (messageId: number) => void
+
 export interface TelegramUserApi {
   sendCode(phone: string, signal: AbortSignal): Promise<SentCode>
   resendCode(signal: AbortSignal): Promise<SentCode>
@@ -58,8 +60,7 @@ export interface TelegramUserApi {
   chat(chat: string, signal: AbortSignal): Promise<TelegramChat | undefined>
   history(chat: string, cursor: string, limit: number, signal: AbortSignal): Promise<MessagePage>
   search(text: string, chat: string, cursor: string, limit: number, signal: AbortSignal): Promise<SearchPage>
-  send(chat: string, text: string, key: string, replyTo: number, signal: AbortSignal): Promise<TelegramMessage>
-  findSent(chat: string, text: string, after: number, signal: AbortSignal): Promise<TelegramMessage | undefined>
+  send(chat: string, text: string, key: string, replyTo: number, signal: AbortSignal, observeReceipt?: ObserveSendReceipt): Promise<TelegramMessage>
   edit(chat: string, message: number, text: string, signal: AbortSignal): Promise<TelegramMessage>
   remove(chat: string, messages: readonly number[], signal: AbortSignal): Promise<void>
   react(chat: string, message: number, emoji: string, signal: AbortSignal): Promise<TelegramMessage>
