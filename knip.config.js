@@ -31,7 +31,6 @@ export default {
     "packages/cloud/src/client/relay-frames.ts": ["exports"],
     "packages/plugin-assistant/src/host.vibe": ["exports"],
     "packages/plugin-clock/src/adopt.vibe": ["exports"],
-    "packages/agent-host/test/support/product-plugin/entry.ts": ["unlisted"],
     "packages/plugin-agent-orchestrator/src/index.vibe": ["duplicates"],
     "packages/plugin-anthropic/src/index.vibe": ["duplicates"],
     "packages/plugin-coding-tools/src/index.vibe": ["duplicates"],
@@ -201,6 +200,10 @@ export default {
         "@effect/platform-node-shared"
       ]
     },
+    "packages/agent-host/test/support/product-plugin": {
+      "entry": ["entry.ts"]
+    },
+    "packages/agent-host/test/support/hosted-fixture": {},
     "packages/plugin-assistant": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },

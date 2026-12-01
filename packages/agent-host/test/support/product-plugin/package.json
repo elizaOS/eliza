@@ -6,12 +6,10 @@
   "exports": {
     ".": "./index.ts"
   },
-  "peerDependencies": {
-    "encoding": "^0.1.0"
+  "dependencies": {
+    "hosted-fixture": "file:../hosted-fixture"
   },
-  "peerDependenciesMeta": {
-    "encoding": {
-      "optional": true
-    }
+  "optionalDependencies": {
+    "encoding": "^0.1.0"
   }
 }
