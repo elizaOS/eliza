@@ -46,10 +46,10 @@ const monthName = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e
 function namedMonthDay(raw: string): readonly { readonly month: number; readonly day: number }[] {
   const found: { month: number; day: number }[] = []
   for (const match of raw.matchAll(new RegExp(`\\b${monthName}\\.?[^A-Za-z0-9]+(\\d{1,2})(?:st|nd|rd|th)?\\b`, "gi"))) {
-    found.push({ month: monthNumbers[match[1].toLowerCase()] ?? 0, day: Number(match[2]) })
+    found.push({ month: own(monthNumbers, match[1].toLowerCase()) ?? 0, day: Number(match[2]) })
   }
-  for (const match of raw.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[^A-Za-z0-9]+${monthName}\\b`, "gi"))) {
-    found.push({ month: monthNumbers[match[2].toLowerCase()] ?? 0, day: Number(match[1]) })
+  for (const match of raw.matchAll(new RegExp(`(?<!:)\\b(\\d{1,2})(?:st|nd|rd|th)?[^A-Za-z0-9]+${monthName}\\b`, "gi"))) {
+    found.push({ month: own(monthNumbers, match[2].toLowerCase()) ?? 0, day: Number(match[1]) })
   }
   return found
 }

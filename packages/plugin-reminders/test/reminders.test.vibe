@@ -519,8 +519,6 @@ it.effect("An impossible civil due date is refused instead of rolling into the n
     const february29Name = await run({ op: "create", title: "Not a leap year, named", dueDate: "Feb 29, 2026", dueTime })
     const april31Name = await run({ op: "create", title: "Thirty-one, named", dueDate: "April 31, 2026", dueTime })
     const dayFirstName = await run({ op: "create", title: "Thirty, day first", dueDate: "30 Feb 2026", dueTime })
-    const february28Name = await run({ op: "create", title: "Last valid February day", dueDate: "Feb 28, 2026", dueTime })
-    const leapName = await run({ op: "create", title: "Leap day, named", dueDate: "Feb 29, 2028", dueTime })
     const routeCreateName = await phone.call("POST", items, { title: "Invalid calendar, named", dueDate: "Feb 30, 2026", time: dueTime, alertMinutes: 0 })
     const routeEditName = await phone.call("PATCH", `${items}/${leap.id}`, { title: "Changed from the phone", dueDate: "February 31, 2026", dueTime, expectedRevision: leap.revision })
     const invalidKept = beforeInvalid === JSON.stringify([savedDocument(dir), [...scheduled.tasks.values()]])
@@ -529,6 +527,8 @@ it.effect("An impossible civil due date is refused instead of rolling into the n
     const routeReopen = await phone.call("POST", `${items}/${leap.id}/reopen`, { dueDate: impossible, dueTime, expectedRevision: itemOf(completed).revision })
     const after = [savedDocument(dir), [...scheduled.tasks.values()]]
     const rolled = await run({ op: "create", title: "Rolled", dueDate: "2026-03-02", dueTime })
+    const february28Name = await run({ op: "create", title: "Last valid February day", dueDate: "Feb 28, 2026", dueTime })
+    const leapName = await run({ op: "create", title: "Leap day, named", dueDate: "Feb 29, 2028", dueTime })
     const reopened = await phone.call("POST", `${items}/${leap.id}/reopen`, { dueDate: "2028-02-29", dueTime, expectedRevision: itemOf(completed).revision })
     const reopenedItem = Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)(reopened.body.item))
     const early = await phone.call("POST", items, { title: "Crosses into supported civil year", dueDate: "1969-12-31T23:30:00-07:00", dueTime, alertMinutes: 0 })
@@ -536,18 +536,18 @@ it.effect("An impossible civil due date is refused instead of rolling into the n
     const legacy = await phone.call("POST", items, { title: "Legacy day", dueDate: "12/04/2026 12:30 GMT", dueTime, alertMinutes: 0 })
     const due = (reply: Awaited<ReturnType<typeof phone.call>>) => Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)(reply.body.item))?.dueDate
     return {
-      chat: [february30?.success, february29?.success, april31?.success, chatEdit?.success, loose?.success, expanded?.success, february30Name?.success, february29Name?.success, april31Name?.success, dayFirstName?.success, february28Name?.success, leapName?.success],
+      chat: [february30?.success, february29?.success, april31?.success, chatEdit?.success, loose?.success, expanded?.success, february30Name?.success, february29Name?.success, april31Name?.success, dayFirstName?.success],
       api: [[routeCreate.status, routeCreate.body.error], [routeEdit.status, routeEdit.body.error], [routeReopen.status, routeReopen.body.error], [numericRoute.status, numericRoute.body.error], [routeCreateName.status, routeCreateName.body.error], [routeEditName.status, routeEditName.body.error]],
       kept: [invalidKept, JSON.stringify(after) === JSON.stringify(before)],
-      valid: [rolled?.success, reopened.status, reopenedItem?.dueDate ?? null, reopenedItem?.dueMinute ?? null],
+      valid: [rolled?.success, february28Name?.success, leapName?.success, reopened.status, reopenedItem?.dueDate ?? null, reopenedItem?.dueMinute ?? null],
       instants: [[early.status, due(early)], [offset.status, due(offset)], [legacy.status, due(legacy)]],
     }
   })
   try Effect.try(() => assert.deepStrictEqual(results, {
-    chat: [false, false, false, false, false, false, false, false, false, false, true, true],
+    chat: [false, false, false, false, false, false, false, false, false, false],
     api: [[400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"]],
     kept: [true, true],
-    valid: [true, 200, "2028-02-29", 9 * 60],
+    valid: [true, true, true, 200, "2028-02-29", 9 * 60],
     instants: [[201, "1970-01-01"], [201, "2026-12-04"], [201, "2026-12-04"]],
   }))
 })
