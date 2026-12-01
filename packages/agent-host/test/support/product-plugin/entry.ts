@@ -5,7 +5,7 @@ import { FixtureSocket, hostedFixtureModule, hostedFixtureName } from "hosted-fi
 import { productPlugin } from "./index.ts";
 import { legacyCharsets } from "./legacy-charsets.ts";
 
-legacyCharsets();
+await legacyCharsets();
 
 runAgentCli({
   bundled: [{ packageName: productPlugin.name, plugin: productPlugin }, { packageName: hostedFixtureName, plugin: undefined }],
