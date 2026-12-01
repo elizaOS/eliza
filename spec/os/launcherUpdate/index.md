@@ -502,8 +502,9 @@ pure def stepAnAutomaticInstallWaitsForIdle(before: Updates, after: Updates, out
 Android puts an install off while it is still starting, while its
 permission is missing, where it cannot install the launcher's updates itself, or
 for a reason of its own; the first three say what Android's permission is
-now. A changed offer waits for a new check before an automatic update; a
-withdrawn one is removed, and a check falls due at once.
+now. A changed offer, and one Android took, waits for a new check before an
+automatic update, so the same release is never handed to Android again and
+again; a withdrawn one is removed, and a check falls due at once.
 
 ```quint
 type Ending = Finished | Deferred | OfferChanged | OfferWithdrawn | WhileStarting | WithoutPermission | WithoutSupport
@@ -520,7 +521,7 @@ pure def permissionAfter(p: Permission, ending: Ending): Permission =
 pure def canEndInstall(s: Updates): bool = s.installing
 
 pure def endInstall(s: Updates, ending: Ending, now: int): Updates =
-  val offer = if (ending == OfferWithdrawn) noOffer else if (ending == OfferChanged) { ...s.offer, manifest: 0 } else s.offer
+  val offer = if (ending == OfferWithdrawn) noOffer else if (ending == OfferChanged or ending == Finished) { ...s.offer, manifest: 0 } else s.offer
   val deferred = s.automatic and putOff(ending)
   val deferrals = if (not(deferred)) 0 else if (s.deferrals >= maxDeferrals) maxDeferrals else s.deferrals + 1
   {
@@ -530,6 +531,13 @@ pure def endInstall(s: Updates, ending: Ending, now: int): Updates =
     checked: if (ending == OfferWithdrawn) Never else s.checked,
     note: if (s.automatic) s.note else installNote(ending),
   }
+```
+
+### An install Android took is not started again automatically before a new check
+
+```quint
+pure def lawATakenInstallWaitsForACheck(s: Updates, now: int): bool =
+  not(canStartAutomatically(endInstall(s, Finished, now), now))
 ```
 
 ### After Install update, Settings says whether Android took the update, the offer is gone, Android's permission is missing, or it could not start
