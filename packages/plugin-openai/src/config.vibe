@@ -345,7 +345,7 @@ export function getEmbeddingModel(runtime: IAgentRuntime): string {
 }
 
 export function getImageDescriptionModel(runtime: IAgentRuntime): string {
-  return getTrimmedSetting(runtime, "OPENAI_IMAGE_DESCRIPTION_MODEL") || "gpt-5-mini"
+  return getTrimmedSetting(runtime, "OPENAI_IMAGE_DESCRIPTION_MODEL") || "gpt-6.1-terra"
 }
 
 export function getTranscriptionModel(runtime: IAgentRuntime): string {
