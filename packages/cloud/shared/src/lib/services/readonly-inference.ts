@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { parseThinkingBudgetFromCharacterSettings } from "../providers/anthropic-thinking";
+import { takeInferenceExposure, type ProviderExposure } from "./inference-exposure";
 import { consumeIsolateRateWindow } from "../middleware/rate-limit";
 import { resolvePooledDirectProviderForModel } from "../providers/language-model";
 import { getTeamPoolRegistry, type SelectedPooledCredential } from "./team-credential-pool";
@@ -110,6 +111,9 @@ type SpeechData = { price?: PreparedPricingEntry; firstLine?: SpeechFirstLineAud
 export interface ReadonlyInferenceAccess extends ReadonlyInferenceAuthority {
   kind: "authorized";
   expiresAt: number;
+  standingUntil: number;
+  credentialDigest: string;
+  lifetime: Lifetime;
   speech?: SpeechData;
   firstLineEligible?: boolean;
   pooledCredential?: SelectedPooledCredential & { organizationId: string };
@@ -571,6 +575,9 @@ export async function readOnlyInference(
       ctx,
       payer,
       expiresAt,
+      standingUntil: Math.min(expiresAt, checkedAt + standingLifetimeMs),
+      credentialDigest: key.slice(key.lastIndexOf(":") + 1),
+      lifetime,
       ...(isApp(record.app) ? { app: record.app } : {}),
       ...(isAffiliateBillingAttribution(record.affiliate) ? { affiliate: record.affiliate } : {}),
       ensureInferenceCurrent() {
@@ -668,12 +675,55 @@ export function readonlyTokenCost(
   return access.tokenRates.input * inputTokens + access.tokenRates.output * outputTokens;
 }
 
+export function takeReadonlyExposure(
+  access: ReadonlyInferenceAccess,
+  cost: ProviderExposure,
+  availableUsd?: number,
+) {
+  access.ensureInferenceCurrent();
+  const snapshot = access.ctx.admission;
+  if (!snapshot) throw new ApiError(503, "service_unavailable", "Inference standing is warming.");
+  return takeInferenceExposure(
+    {
+      owner: access.ctx.orgId,
+      payer:
+        availableUsd === undefined
+          ? "sponsored:" + access.ctx.orgId
+          : access.payer.kind === "application"
+            ? access.payer.actor.billingAccountId
+            : access.ctx.orgId,
+      provider: cost.provider,
+      ...(cost.maximumUsd !== undefined
+        ? {
+            maximumMicros: Math.ceil(cost.maximumUsd * 1e6),
+          }
+        : { operation: cost.operation }),
+      payerAvailableMicros:
+        availableUsd === undefined
+          ? 1_000_000_000_000
+          : Math.min(1_000_000_000_000, Math.floor(availableUsd * 1e6)),
+      rateClass: access.speech ? "standard" : "completions",
+      accountRpm: access.speech
+        ? snapshot.rateLimits.standardRpm
+        : snapshot.rateLimits.completionsRpm,
+      credential: access.ctx.apiKeyId ?? access.credentialDigest,
+      credentialRpm:
+        access.ctx.apiKeyId && "apiKeyRateLimit" in access.ctx
+          ? access.ctx.apiKeyRateLimit
+          : undefined,
+      validUntil: access.standingUntil,
+    },
+    access.lifetime,
+  );
+}
+
 export function admitReadonlyInference(
   access: ReadonlyInferenceAccess,
   params: OrganizationInferenceAdmissionParams & {
     logicalOperationId?: string;
-    requestDigest?: string;
+    requestDigest?: () => string;
     additionalQuoteUsd?: number;
+    providerExposure?: ProviderExposure;
   },
 ): OrganizationInferenceAdmission {
   access.ensureInferenceCurrent();
@@ -715,6 +765,8 @@ export function admitReadonlyInference(
       );
     throw new InsufficientCreditsError(estimate, available);
   }
+  const exposure =
+    params.providerExposure && takeReadonlyExposure(access, params.providerExposure, available);
   const capture = async (actual: number) => {
     if (!Number.isFinite(actual) || actual < 0) throw new Error("Invalid actual inference cost");
     if (actual === 0) return null;
@@ -724,7 +776,7 @@ export function admitReadonlyInference(
       return settleReadOnlyApplicationInference({
         actor: access.payer.actor,
         logicalOperationId: params.logicalOperationId,
-        requestDigest: params.requestDigest,
+        requestDigest: params.requestDigest(),
         actualCost: actual,
       });
     }
@@ -753,21 +805,37 @@ export function admitReadonlyInference(
     await prepared.markProviderDispatched?.();
     return prepared.settle(actual);
   };
+  const account = async (actual: number) => {
+    const receipt = await capture(actual);
+    const collected =
+      params.providerExposure?.uniqueSettlement &&
+      access.payer.kind === "organization" &&
+      !access.app &&
+      !access.affiliate &&
+      !snapshot.subscriptionFunded &&
+      receipt &&
+      "collectedAmount" in receipt &&
+      typeof receipt.collectedAmount === "number"
+        ? receipt.collectedAmount
+        : 0;
+    await exposure?.close(collected);
+    return receipt;
+  };
   let terminal: ReturnType<typeof capture> | undefined;
   const settle = (actual: number) => {
-    const lifetime = params.executionCtx;
+    const lifetime = access.lifetime;
     if (lifetime && inferenceBodyOpen(lifetime)) {
       if (!terminal) {
         const settlement = Promise.withResolvers<Awaited<ReturnType<typeof capture>>>();
         terminal = settlement.promise;
         afterInferenceBody(lifetime, () => {
-          capture(actual).then(settlement.resolve, settlement.reject);
+          account(actual).then(settlement.resolve, settlement.reject);
           return settlement.promise;
         });
       }
       return Promise.resolve(null);
     }
-    return (terminal ??= capture(actual));
+    return (terminal ??= account(actual));
   };
   return {
     mode: "postpaid_cached",
@@ -785,6 +853,9 @@ export function admitReadonlyInference(
         : {}),
     },
     affiliateAttribution: access.affiliate,
-    markProviderDispatched: async () => access.ensureInferenceCurrent(),
+    markProviderDispatched: async () => {
+      access.ensureInferenceCurrent();
+      exposure?.beforeStart();
+    },
   };
 }

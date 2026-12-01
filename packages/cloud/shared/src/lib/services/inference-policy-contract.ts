@@ -1,5 +1,9 @@
 import type { InferenceAdmissionSnapshot } from "./inference-auth-cache";
 import { isOrganizationPolicyStamp } from "./organization-policy-stamp";
+export const exposureOwnerPrefix = "public-inference-exposure:v1:";
+export const exposureRoute = "/public-inference-exposure";
+export const exposureDayMs = 86_400_000;
+
 /** Private policy projection and stable rate-counter identity shared by Worker callers and the organization authority. */
 export interface InferenceBudgetPolicy {
   organizationId: string;

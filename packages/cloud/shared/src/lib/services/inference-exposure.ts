@@ -1,0 +1,158 @@
+import { inferenceStorePrefix } from "../cache/readonly-inference-store";
+import { ApiError } from "../api/cloud-worker-errors";
+import { getCloudBinding } from "../runtime/cloud-bindings";
+import type { RuntimeDurableObjectNamespace } from "../../types/cloud-worker-env";
+import { afterInferenceBody } from "../utils/settle-off-response-path";
+
+import { exposureOwnerPrefix, exposureRoute, exposureDayMs } from "./inference-policy-contract";
+type Lifetime = { waitUntil(work: Promise<unknown>): void };
+export type ProviderExposure = {
+  provider: string;
+  uniqueSettlement: boolean;
+} & ({ maximumUsd: number; operation?: never } | { operation: string; maximumUsd?: never });
+interface Demand {
+  owner: string;
+  payer: string;
+  provider: string;
+  maximumMicros?: number;
+  operation?: string;
+  payerAvailableMicros: number;
+  rateClass: string;
+  accountRpm: number;
+  credential: string;
+  credentialRpm?: number;
+  validUntil: number;
+}
+interface Assigned {
+  stage: string;
+  day: number;
+  permit: string;
+  endsAt: number;
+  maximumMicros: number;
+}
+const permits = new Map<string, Assigned>();
+const allocating = new Set<string>();
+const maxLocalPermits = 512;
+async function send(day: number, body: object) {
+  const namespace = getCloudBinding<RuntimeDurableObjectNamespace>("INFERENCE_ADMISSION_GATES");
+  if (!namespace) throw Error("Public inference capacity owner is unavailable");
+  return namespace.getByName(exposureOwnerPrefix + day).fetch(
+    new Request("https://inference-admission.internal" + exposureRoute, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+async function closeAssigned(assigned: Assigned, uncoveredMicros: number) {
+  const reply = await send(assigned.day, {
+    action: "close",
+    permit: assigned.permit,
+    uncoveredMicros,
+  });
+  if (!reply.ok) throw Error("Public inference capacity could not be reconciled");
+}
+function unavailable(): never {
+  throw new ApiError(503, "service_unavailable", "Inference capacity is being prepared.", {
+    retryable: true,
+    retryAfterSeconds: 1,
+  });
+}
+/** Allocate only after closing the response. An isolate losing its RAM cannot recover and spend the same assigned permit. */
+export function takeInferenceExposure(demand: Demand, lifetime: Lifetime) {
+  if (
+    !demand.operation &&
+    (demand.maximumMicros === undefined ||
+      !Number.isSafeInteger(demand.maximumMicros) ||
+      demand.maximumMicros <= 0 ||
+      demand.maximumMicros > 1_000_000_000_000)
+  )
+    return unavailable();
+  const now = Date.now();
+  const stage = inferenceStorePrefix();
+  const key = JSON.stringify([
+    stage,
+    demand.owner,
+    demand.payer,
+    demand.credential,
+    demand.rateClass,
+    demand.provider,
+    demand.operation ?? null,
+  ]);
+  let assigned = permits.get(key);
+  if (assigned) {
+    permits.delete(key);
+    if (assigned.endsAt <= now || assigned.maximumMicros < (demand.maximumMicros ?? 0)) {
+      const unused = assigned;
+      afterInferenceBody(lifetime, () => closeAssigned(unused, 0));
+      assigned = undefined;
+    }
+  }
+  afterInferenceBody(lifetime, async () => {
+    if (allocating.has(key) || permits.has(key) || demand.validUntil <= Date.now()) return;
+    if (permits.size + allocating.size >= maxLocalPermits) {
+      for (const [k, item] of permits) {
+        if (item.endsAt > Date.now()) continue;
+        permits.delete(k);
+        if (item.stage === stage) await closeAssigned(item, 0);
+      }
+      if (permits.size + allocating.size >= maxLocalPermits) return;
+    }
+    if (allocating.has(key) || permits.has(key)) return;
+    allocating.add(key);
+    try {
+      const day = Math.floor(Date.now() / exposureDayMs),
+        permit = crypto.randomUUID();
+      const reply = await send(day, { ...demand, action: "issue", permit });
+      if (reply.status !== 201) return;
+      const ack: unknown = await reply.json();
+      if (
+        !ack ||
+        typeof ack !== "object" ||
+        !("permit" in ack) ||
+        ack.permit !== permit ||
+        !("endsAt" in ack) ||
+        typeof ack.endsAt !== "number" ||
+        !Number.isSafeInteger(ack.endsAt) ||
+        ack.endsAt > demand.validUntil ||
+        !("maximumMicros" in ack) ||
+        typeof ack.maximumMicros !== "number" ||
+        !Number.isSafeInteger(ack.maximumMicros) ||
+        ack.maximumMicros <= 0 ||
+        ack.maximumMicros > 1_000_000_000_000 ||
+        (demand.maximumMicros !== undefined && ack.maximumMicros !== demand.maximumMicros)
+      )
+        return;
+      const made = { stage, day, permit, endsAt: ack.endsAt, maximumMicros: ack.maximumMicros };
+      if (made.endsAt <= Date.now()) {
+        await closeAssigned(made, 0);
+        return;
+      }
+      permits.set(key, made);
+    } finally {
+      allocating.delete(key);
+    }
+  });
+  if (!assigned) return unavailable();
+  const token = assigned;
+  let started = false;
+  let close: Promise<void> | undefined;
+  afterInferenceBody(lifetime, () => {
+    if (!started) close ??= closeAssigned(token, 0);
+    return close ?? Promise.resolve();
+  });
+  return {
+    beforeStart() {
+      if (started || Date.now() >= Math.min(token.endsAt, demand.validUntil)) return unavailable();
+      started = true;
+    },
+    /** Only a confirmed collection releases covered cost. Missing outcomes remain charged to the stage's bounded exposure until day rollover. */
+    close(coveredUsd: number) {
+      if (!Number.isFinite(coveredUsd) || coveredUsd < 0)
+        throw Error("Invalid inference collection");
+      const providerMicros = started ? (demand.maximumMicros ?? token.maximumMicros) : 0;
+      const uncovered = Math.max(0, providerMicros - Math.floor(coveredUsd * 1e6));
+      return (close ??= closeAssigned(token, uncovered));
+    },
+  };
+}

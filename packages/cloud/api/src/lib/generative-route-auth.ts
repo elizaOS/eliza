@@ -1,5 +1,6 @@
 import {
   admitReadonlyInference,
+  takeReadonlyExposure,
   readOnlyInference,
   type ReadonlyInferenceAccess,
   type SpeechInferenceDimensions,
@@ -373,11 +374,28 @@ export function asGenerativeCacheApiError(
 
 const speechAdmissions = new WeakMap<AppContext, ReadonlyInferenceAccess>();
 
+/** A customer-free provider operation uses the platform's bounded capacity for this account. */
+export function startSponsoredSpeech(
+  c: AppContext,
+  provider: string,
+  operation: "speech-to-text" | "text-to-speech",
+) {
+  const access = speechAdmissions.get(c);
+  if (!access) return;
+  const permit = takeReadonlyExposure(access, {
+    provider,
+    operation,
+    uniqueSettlement: false,
+  });
+  permit.beforeStart();
+}
+
 export async function admitFlatGenerativeOperation(params: {
   c: AppContext;
   context: BillingContext;
   apiKeyId: string | null;
   cost: FlatBillingCost;
+  providerExposure?: import("@elizaos/cloud-shared/lib/services/inference-exposure").ProviderExposure;
   idempotencyKey?: string;
   admissionSnapshot?: InferenceAdmissionSnapshot;
   credential?: InferenceCredentialCheck;

@@ -5,6 +5,9 @@
 
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { fileURLToPath } from "node:url";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runWithCloudBindings } from "@elizaos/cloud-shared/lib/runtime/cloud-bindings";
 import {
   type InferenceAdmissionLease,
@@ -69,6 +72,8 @@ for (const { name, filter, relative } of ADMISSION_RUNTIME_BOUNDARY_PATHS) {
 
 describe("Miniflare Durable Object integration", () => {
   let miniflare: Miniflare;
+  let settings: ConstructorParameters<typeof Miniflare>[0];
+  let statePath: string;
 
   beforeAll(async () => {
     const build = await Bun.build({
@@ -171,7 +176,9 @@ describe("Miniflare Durable Object integration", () => {
     if (!output)
       throw new Error("Admission test Worker bundle was not emitted");
 
-    miniflare = new Miniflare({
+    statePath = await mkdtemp(join(tmpdir(), "eliza-admission-gate-"));
+    settings = {
+      durableObjectsPersist: statePath,
       // Match the deployed API Worker so synchronous SQLite KV is exercised
       // under the exact production compatibility contract.
       compatibilityDate: "2026-04-01",
@@ -185,12 +192,22 @@ describe("Miniflare Durable Object integration", () => {
         },
       },
       kvNamespaces: ["TEST_AUTH_CACHE"],
-      bindings: { VOICE_SPEECH_RELAY_ENABLED: "true" },
-    });
+      bindings: {
+        VOICE_SPEECH_RELAY_ENABLED: "true",
+        PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify({
+          globalMicros: 1000,
+          accountMicros: 900,
+          providers: { one: 700, two: 700 },
+          maximumPerCallMicros: { two: { "speech-to-text": 80 } },
+        }),
+      },
+    };
+    miniflare = new Miniflare(settings);
   });
 
   afterAll(async () => {
     await miniflare?.dispose();
+    if (statePath) await rm(statePath, { recursive: true, force: true });
   });
 
   async function post(
@@ -461,6 +478,94 @@ describe("Miniflare Durable Object integration", () => {
 
   // Match the cloud test lane's budget because Miniflare startup can be delayed
   // when this integration test runs alongside the rest of the batched suite.
+  test("independent isolates cannot multiply the public provider exposure allowance", async () => {
+    const name =
+      "public-inference-exposure:v1:" + Math.floor(Date.now() / 86_400_000);
+    const submit = (input: Record<string, unknown>) =>
+      post("/public-inference-exposure", input, name);
+    const make = (owner: string, provider: string, amount: number) => ({
+      action: "issue",
+      owner,
+      payer: owner,
+      provider,
+      maximumMicros: amount,
+      payerAvailableMicros: 900,
+      rateClass: "chat",
+      accountRpm: 90,
+      credential: crypto.randomUUID(),
+      credentialRpm: 10,
+      validUntil: Date.now() + 59_000,
+      permit: crypto.randomUUID(),
+    });
+    const first = make("org-a", "one", 600);
+    const second = make("org-a", "one", 600);
+    const attempts = await Promise.all([submit(first), submit(second)]);
+    expect(attempts.map((r) => r.status).sort()).toEqual([201, 429]);
+    const granted = attempts[0]!.status === 201 ? first : second;
+    expect(
+      (await submit({ ...granted, credential: crypto.randomUUID() })).status,
+    ).toBe(409);
+    expect((await submit(make("other-organization", "one", 150))).status).toBe(
+      429,
+    );
+    expect((await submit(make("other-organization", "two", 500))).status).toBe(
+      429,
+    );
+    const finish = (uncoveredMicros: number) =>
+      submit({ action: "close", permit: granted.permit, uncoveredMicros });
+    expect((await finish(200)).status).toBe(204);
+    expect((await finish(200)).status).toBe(204);
+    expect((await finish(0)).status).toBe(409);
+    expect((await submit(make("other-organization", "one", 501))).status).toBe(
+      429,
+    );
+    expect((await submit(make("other-organization", "one", 500))).status).toBe(
+      201,
+    );
+    expect((await submit(make("new-isolate", "two", 301))).status).toBe(429);
+    await miniflare.dispose();
+    miniflare = new Miniflare(settings);
+    expect((await submit(granted)).status).toBe(409);
+    expect((await submit(make("after-restart", "two", 301))).status).toBe(429);
+    const { maximumMicros: _, ...configured } = make("speech-owner", "two", 1);
+    const selected = {
+      ...configured,
+      operation: "speech-to-text",
+      credentialRpm: 1,
+      accountRpm: 1,
+    };
+    expect(
+      (
+        await submit({
+          ...selected,
+          operation: "unverified-voice",
+          permit: crypto.randomUUID(),
+        })
+      ).status,
+    ).toBe(503);
+    const reserved = await submit(selected);
+    expect(reserved.status).toBe(201);
+    expect(JSON.parse(await reserved.text()).maximumMicros).toBe(80);
+    expect(
+      (
+        await submit({
+          ...selected,
+          permit: crypto.randomUUID(),
+          credential: crypto.randomUUID(),
+        })
+      ).status,
+    ).toBe(429);
+    expect(
+      (
+        await submit({
+          ...selected,
+          permit: crypto.randomUUID(),
+          owner: "second-owner",
+        })
+      ).status,
+    ).toBe(429);
+  });
+
   test("real Durable Object serialization prevents concurrent overspend", async () => {
     expect(
       (

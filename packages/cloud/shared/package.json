@@ -458,6 +458,7 @@
     "./lib/services/hf-proxy-egress-quota": "./src/lib/services/hf-proxy-egress-quota.ts",
     "./lib/services/identity-verification-gatekeeper": "./src/lib/services/identity-verification-gatekeeper.ts",
     "./lib/services/image-generation": "./src/lib/services/image-generation.ts",
+    "./lib/services/inference-exposure": "./src/lib/services/inference-exposure.ts",
     "./lib/services/inference-admission-gate": "./src/lib/services/inference-admission-gate.ts",
     "./lib/services/inference-settlement-receipt": "./src/lib/services/inference-settlement-receipt.ts",
     "./lib/services/inference-admission-recovery": "./src/lib/services/inference-admission-recovery.ts",

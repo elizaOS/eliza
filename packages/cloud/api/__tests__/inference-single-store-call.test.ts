@@ -80,6 +80,7 @@ const { handleChatCompletionsPOST } = await import(
   "../v1/chat/completions/route"
 );
 const routes = {
+  prompts: (await import("../v1/generate-prompts/route")).default,
   messages: (await import("../v1/messages/route")).default,
   embeddings: (await import("../v1/embeddings/route")).default,
   tts: (await import("../v1/voice/tts/route")).default,
@@ -89,6 +90,7 @@ const routes = {
   warm: (await import("../v1/inference/warm/route")).default,
 } as unknown as Record<
   | "messages"
+  | "prompts"
   | "embeddings"
   | "tts"
   | "stt"
@@ -138,6 +140,7 @@ let providerCalls = 0;
 let providerAuthorization: string | null = null;
 let providerDestination: string | undefined;
 let providerModel: string | undefined;
+let providerOutputLimit: number | undefined;
 let firstLineLookups = 0;
 let firstLineLookupsAtProvider = 0;
 let cartesiaAudio: (() => ReadableStream<Uint8Array>) | undefined;
@@ -155,7 +158,7 @@ const realFetch = globalThis.fetch;
 const bindings = {
   ENVIRONMENT: "single-store-fixture",
   INFERENCE_ADMISSION_GATES: {
-    getByName() {
+    getByName(name: string) {
       return {
         async fetch(request: Request) {
           const strict = strictBodyOpen;
@@ -164,6 +167,20 @@ const bindings = {
           if (!strict) counts.gateCalls += 1;
           const path = new URL(request.url).pathname;
           gatePaths.push(path);
+          if (path === "/public-inference-exposure") {
+            const namespace =
+              await speechStorage.getDurableObjectNamespace("EXPOSURE");
+            const holder = namespace.get(namespace.idFromName(name));
+            const response = await holder.fetch(request.url, {
+              method: request.method,
+              headers: { "content-type": "application/json" },
+              body: await request.text(),
+            });
+            return new Response(
+              response.status === 204 ? null : await response.text(),
+              { status: response.status },
+            );
+          }
           const reply = gateReply?.(path);
           if (reply) return reply;
           if (path === "/rate-limit")
@@ -400,6 +417,7 @@ function chat(
   rawKey: string,
   stream = true,
   model = "cerebras/qwen-3.8-27b",
+  limits: { max_tokens?: number; max_completion_tokens?: number } = {},
 ): Promise<Call> {
   return serve((executionCtx) =>
     handleChatCompletionsPOST(
@@ -411,6 +429,7 @@ function chat(
         },
         body: JSON.stringify({
           model,
+          ...limits,
           messages: [{ role: "user", content: "hello" }],
           ...(stream && {
             stream: true,
@@ -625,19 +644,62 @@ beforeAll(async () => {
       "utf8",
     ),
   );
-  function speechBucket() {
-    speechStorage ??= new Miniflare({
-      modules: true,
-      script: "export default { fetch() { return new Response(); } }",
-      compatibilityDate: "2025-04-01",
-      r2Buckets: ["BLOB"],
-    });
-    return speechStorage.getR2Bucket("BLOB");
-  }
+  const owner = await Bun.build({
+    entrypoints: [
+      new URL("../src/public-inference-exposure.ts", import.meta.url).pathname,
+    ],
+    target: "browser",
+    conditions: ["worker", "browser"],
+    format: "esm",
+  });
+  if (!owner.success || !owner.outputs[0])
+    throw new AggregateError(owner.logs, "Cannot build speech exposure owner");
+  speechStorage = new Miniflare({
+    modules: [
+      {
+        type: "ESModule",
+        path: "worker.js",
+        contents: `
+        import { handlePublicInferenceExposure } from "./owner.js";
+        export class Exposure {
+          constructor(state, env) { this.state = state; this.env = env; }
+          fetch(request) { return handlePublicInferenceExposure(this.state, this.state.id.name, request, this.env.LIMITS); }
+          alarm() {}
+        }
+        export default {fetch() {return new Response();}};`,
+      },
+      {
+        type: "ESModule",
+        path: "owner.js",
+        contents: await owner.outputs[0].text(),
+      },
+    ],
+    durableObjects: { EXPOSURE: { className: "Exposure", useSQLite: true } },
+    bindings: {
+      LIMITS: JSON.stringify({
+        globalMicros: 10000000,
+        accountMicros: 5000000,
+        providers: {
+          cartesia: 1000000,
+          deepgram: 1000000,
+          elevenlabs: 1000000,
+        },
+        maximumPerCallMicros: {
+          deepgram: { "speech-to-text": 10000 },
+          cartesia: { "speech-to-text": 10000 },
+          elevenlabs: { "speech-to-text": 10000, "text-to-speech": 10000 },
+        },
+      }),
+    },
+    compatibilityDate: "2026-04-01",
+    compatibilityFlags: ["nodejs_compat"],
+    r2Buckets: ["BLOB"],
+  });
+  const bucket = await speechStorage.getR2Bucket("BLOB");
   setRuntimeR2Bucket({
     async get(key) {
       firstLineLookups++;
-      const object = await (await speechBucket()).get(key);
+      const object = await bucket.get(key);
       return (
         object && {
           customMetadata: object.customMetadata,
@@ -649,13 +711,13 @@ beforeAll(async () => {
     async put(key, value, options) {
       if (!(value instanceof ArrayBuffer))
         throw new Error("Expected the speech service to write audio bytes");
-      return (await speechBucket()).put(key, value, {
+      return bucket.put(key, value, {
         customMetadata: options?.customMetadata,
         httpMetadata: options?.httpMetadata,
       });
     },
     async delete(key) {
-      return (await speechBucket()).delete(key);
+      return bucket.delete(key);
     },
   });
   await exec(
@@ -672,7 +734,7 @@ beforeAll(async () => {
            ('elevenlabs','elevenlabs','elevenlabs/scribe_v2','stt','generation','minute',0.03,'fixture','fixture')`);
   await exec(`INSERT INTO ai_pricing_entries(billing_source,provider,model,product_family,charge_type,unit,unit_price,source_kind,source_url)
       SELECT source, provider, model, 'language', charge, 'token', price, 'fixture','fixture'
-      FROM (VALUES ('cerebras','cerebras','cerebras/qwen-3.8-27b'),('gateway','cerebras','cerebras/qwen-3.8-27b'),('openai','openai','openai/gpt-5-mini'),('gateway','openai','openai/gpt-5-mini'),('anthropic','anthropic','anthropic/claude-sonnet-4-6')) models(source,provider,model)
+      FROM (VALUES ('cerebras','cerebras','cerebras/qwen-3.8-27b'),('gateway','cerebras','cerebras/qwen-3.8-27b'),('openai','openai','openai/gpt-5-mini'),('openai','openai','openai/gpt-4o'),('gateway','openai','openai/gpt-5-mini'),('anthropic','anthropic','anthropic/claude-sonnet-4-6')) models(source,provider,model)
       CROSS JOIN (VALUES ('input',0.00002),('output',0.00002)) rates(charge,price)`);
   await exec(
     `INSERT INTO ai_pricing_entries(billing_source,provider,model,product_family,charge_type,unit,unit_price,source_kind,source_url) VALUES('openai','openai','openai/text-embedding-3-small','embedding','input','token',0.00002,'fixture','fixture')`,
@@ -761,8 +823,11 @@ beforeAll(async () => {
     const body = JSON.parse(String(init?.body)) as {
       stream?: boolean;
       model: string;
+      max_tokens?: number;
+      max_completion_tokens?: number;
     };
     providerModel = body.model;
+    providerOutputLimit = body.max_completion_tokens ?? body.max_tokens;
     const chunk = {
       id: "chatcmpl-test",
       object: "chat.completion.chunk",
@@ -826,8 +891,14 @@ for (const stream of [true, false]) {
   test(`a warm ${stream ? "streamed" : "buffered"} request reaches the provider after one read with the primary offline`, async () => {
     const key = newKey();
     await seedEntry(key, snapshot());
-    const call = await chat(key.rawKey, stream);
+    const call = await chat(
+      key.rawKey,
+      stream,
+      undefined,
+      stream ? {} : { max_completion_tokens: 19 },
+    );
     expect(call.response.status).toBe(200);
+    expect(providerOutputLimit).toBe(stream ? 500 : 19);
     expect(providerCalls).toBe(1);
     expect(call.beforeProvider).toEqual({
       cacheReads: 1,
@@ -842,6 +913,21 @@ for (const stream of [true, false]) {
     });
   });
 }
+
+test("conflicting output caps are rejected before accessing standing or contacting a provider", async () => {
+  const call = await chat(newKey().rawKey, true, undefined, {
+    max_tokens: 10,
+    max_completion_tokens: 11,
+  });
+  expect(call.response.status).toBe(400);
+  expect(call.beforeResponse).toEqual({
+    cacheReads: 0,
+    gateCalls: 0,
+    primary: 0,
+  });
+  expect(providerCalls).toBe(0);
+  await finish(call);
+});
 
 for (const stream of [false, true]) {
   test(`Messages delivers a ${stream ? "streamed" : "buffered"} completion from one account read`, async () => {
@@ -877,6 +963,44 @@ for (const stream of [false, true]) {
     }
   });
 }
+
+test("prompt suggestions deliver the OpenAI text from a single read before billing", async () => {
+  const key = await fundedSpeechKey();
+  const generate = () =>
+    route("prompts", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key.rawKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ seed: "weekday" }),
+    });
+  await warmReadonlyInference(generate);
+  const call = await generate();
+  try {
+    expect(call.response.status).toBe(200);
+    expect(await call.response.text()).toBe("hi");
+    expect(providerOutputLimit).toBe(128);
+    expect([providerDestination, providerModel, providerCalls]).toEqual([
+      "api.openai.com",
+      "gpt-4o",
+      1,
+    ]);
+    expect(atProvider).toEqual({ cacheReads: 1, gateCalls: 0, primary: 0 });
+    expect(call.beforeResponse).toEqual({
+      cacheReads: 1,
+      gateCalls: 0,
+      primary: 0,
+    });
+  } finally {
+    await finish(call);
+  }
+  const ledger = await getPgliteClientForTests().query<{ balance: string }>(
+    "SELECT o.credit_balance::text AS balance FROM organizations o JOIN api_keys k ON k.organization_id=o.id WHERE k.id=$1",
+    [key.id],
+  );
+  expect(Number(ledger.rows[0]!.balance)).toBeLessThan(10);
+});
 
 test("a billing hold in the entry is refused with 402 before provider dispatch", async () => {
   const key = newKey();
@@ -972,11 +1096,24 @@ test("stale standing refuses paid inference even with a live credential and Redi
   await seedEntry(key, snapshot());
   const projection = chatProjectionKey(key.rawKey);
   const grant = JSON.parse((await redisClient.get(projection))!);
-  for (const checkedAt of [undefined, Date.now() - 60_000, Date.now() + 600_000]) {
-    await redisClient.set(projection, JSON.stringify({ ...grant, checkedAt }), "EX", 3600);
+  for (const checkedAt of [
+    undefined,
+    Date.now() - 60_000,
+    Date.now() + 600_000,
+  ]) {
+    await redisClient.set(
+      projection,
+      JSON.stringify({ ...grant, checkedAt }),
+      "EX",
+      3600,
+    );
     const call = await chat(key.rawKey);
     expect(call.response.status).toBe(503);
-    expect(call.beforeResponse).toEqual({ cacheReads: 1, gateCalls: 0, primary: 0 });
+    expect(call.beforeResponse).toEqual({
+      cacheReads: 1,
+      gateCalls: 0,
+      primary: 0,
+    });
     expect(providerCalls).toBe(0);
     await finish(call);
   }
@@ -1152,6 +1289,11 @@ const speechRead = { cacheReads: 1, gateCalls: 0, primary: 0 };
 test("canonical and legacy text-to-speech deliver first and final audio while accounting is held", async () => {
   const key = await fundedSpeechKey();
   await warmReadonlyInference(() => speak(key.rawKey));
+  const capacity = await speak(key.rawKey);
+  expect(capacity.response.status).toBe(503);
+  expect(capacity.beforeProvider).toBeUndefined();
+  expect(capacity.beforeResponse).toEqual(speechRead);
+  await finish(capacity);
   const idempotencyKey = crypto.randomUUID();
   for (const path of ["tts", "legacyTts"] as const) {
     const tail = Promise.withResolvers<void>();
@@ -1187,6 +1329,11 @@ test("canonical and legacy text-to-speech deliver first and final audio while ac
 test("a warm short utterance shares the auth read and preserves free first-line replay", async () => {
   const key = await fundedSpeechKey();
   await warmReadonlyInference(() => speak(key.rawKey));
+  const capacity = await speak(key.rawKey);
+  expect(capacity.response.status).toBe(503);
+  expect(capacity.beforeProvider).toBeUndefined();
+  expect(capacity.beforeResponse).toEqual(speechRead);
+  await finish(capacity);
   const before = providerCalls;
   const miss = await speak(key.rawKey, "Got it.");
   expect(miss.response.status).toBe(200);
@@ -1353,6 +1500,11 @@ const transcribe = (rawKey: string, name: "stt" | "legacyStt" = "stt") => {
 test("canonical and legacy speech-to-text deliver the complete transcript while accounting is held", async () => {
   const key = await fundedSpeechKey();
   await warmReadonlyInference(() => transcribe(key.rawKey));
+  const capacity = await transcribe(key.rawKey);
+  expect(capacity.response.status).toBe(503);
+  expect(capacity.beforeProvider).toBeUndefined();
+  expect(capacity.beforeResponse).toEqual(speechRead);
+  await finish(capacity);
   for (const path of ["stt", "legacyStt"] as const) {
     const call = await transcribe(key.rawKey, path);
     expect(call.response.status).toBe(200);

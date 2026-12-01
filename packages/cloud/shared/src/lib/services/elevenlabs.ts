@@ -194,7 +194,7 @@ export class ElevenLabsService {
 
   async textToSpeech(options: TTSOptions): Promise<ReadableStream<Uint8Array>> {
     const voiceId = options.voiceId || this.config.voiceId || DEFAULT_ELEVENLABS_VOICE_ID;
-    return this.client.textToSpeech.stream(voiceId, this.speechRequest(options));
+    return this.client.textToSpeech.stream(voiceId, this.speechRequest(options), { maxRetries: 0 });
   }
 
   /** Streaming audio with provider character timing; no implicit synthesis retry. */
@@ -236,11 +236,14 @@ export class ElevenLabsService {
 
     logger.info(`[ElevenLabs STT] Transcribing audio: model=${modelId}`);
 
-    const result = await this.client.speechToText.convert({
-      file: audioFile,
-      modelId,
-      languageCode: options.languageCode,
-    });
+    const result = await this.client.speechToText.convert(
+      {
+        file: audioFile,
+        modelId,
+        languageCode: options.languageCode,
+      },
+      { maxRetries: 0 },
+    );
 
     // Without `useMultiChannel` or `webhook` the SDK returns one chunk.
     const transcript = result.text || "";

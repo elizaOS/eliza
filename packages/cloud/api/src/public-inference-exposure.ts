@@ -1,0 +1,162 @@
+import {
+  exposureOwnerPrefix as exposurePrefix,
+  exposureDayMs as dayMs,
+} from "@elizaos/cloud-shared/lib/services/inference-policy-contract";
+import { z } from "zod";
+
+const usdMicros = z.number().int().min(1).max(1_000_000_000_000);
+const id = z.string().min(1).max(255);
+const limits = z.object({
+  globalMicros: usdMicros,
+  accountMicros: usdMicros,
+  providers: z.record(z.string(), usdMicros),
+  maximumPerCallMicros: z.record(id, z.record(id, usdMicros)).optional(),
+});
+const issue = z.object({
+  action: z.literal("issue"),
+  permit: z.uuid(),
+  owner: id,
+  payer: id,
+  provider: id,
+  maximumMicros: usdMicros.optional(),
+  operation: id.optional(),
+  payerAvailableMicros: usdMicros,
+  rateClass: id,
+  accountRpm: z.number().int().positive(),
+  credential: id,
+  credentialRpm: z.number().int().positive().optional(),
+  validUntil: z.number().int().positive(),
+});
+const close = z.object({
+  action: z.literal("close"),
+  permit: z.uuid(),
+  uncoveredMicros: z.number().int().nonnegative(),
+});
+const operation = z.discriminatedUnion("action", [issue, close]);
+type Permit = { dimensions: string[]; maximum: number; uncovered?: number };
+
+export async function handlePublicInferenceExposure(
+  state: DurableObjectState,
+  objectName: string,
+  request: Request,
+  policy: string | undefined,
+): Promise<Response> {
+  const day = Number(objectName.slice(exposurePrefix.length));
+  const now = Date.now();
+  if (
+    objectName !== exposurePrefix + day ||
+    !Number.isSafeInteger(day) ||
+    day < 0 ||
+    request.method !== "POST"
+  )
+    return new Response(null, { status: 404 });
+  let input: z.infer<typeof operation>;
+  try {
+    input = operation.parse(await request.json());
+  } catch {
+    return new Response(null, { status: 400 });
+  }
+  const rowKey = "permit:" + input.permit;
+  if (input.action === "close") {
+    return state.storage.transaction(async (tx) => {
+      const permit = await tx.get<Permit>(rowKey);
+      if (!permit || input.uncoveredMicros > permit.maximum)
+        return new Response(null, { status: 409 });
+      if (permit.uncovered !== undefined)
+        return new Response(null, {
+          status: permit.uncovered === input.uncoveredMicros ? 204 : 409,
+        });
+      const amounts = await tx.get<number>(permit.dimensions);
+      const release = permit.maximum - input.uncoveredMicros;
+      for (const key of permit.dimensions) {
+        const reserved = amounts.get(key);
+        if (reserved === undefined || reserved < permit.maximum)
+          throw Error("Invalid exposure balance");
+        await tx.put(key, reserved - release);
+      }
+      await tx.put<Permit>(rowKey, {
+        ...permit,
+        uncovered: input.uncoveredMicros,
+      });
+      return new Response(null, { status: 204 });
+    });
+  }
+  let configured: z.infer<typeof limits>;
+  try {
+    configured = limits.parse(JSON.parse(policy ?? ""));
+  } catch {
+    return new Response(null, { status: 503 });
+  }
+  const cap = Object.hasOwn(configured.providers, input.provider)
+    ? configured.providers[input.provider]
+    : undefined;
+  if (!cap) return new Response(null, { status: 503 });
+  if (Boolean(input.maximumMicros) === Boolean(input.operation))
+    return new Response(null, { status: 400 });
+  const operations = configured.maximumPerCallMicros;
+  const providerOperations =
+    operations && Object.hasOwn(operations, input.provider)
+      ? operations[input.provider]
+      : undefined;
+  const maximum =
+    input.maximumMicros ??
+    (input.operation &&
+    providerOperations &&
+    Object.hasOwn(providerOperations, input.operation)
+      ? providerOperations[input.operation]
+      : undefined);
+  if (!maximum) return new Response(null, { status: 503 });
+  const minute = Math.floor(now / 60_000);
+  const endsAt = Math.min(input.validUntil, (minute + 1) * 60_000);
+  if (
+    Math.floor(now / dayMs) !== day ||
+    endsAt <= now ||
+    input.validUntil > now + 60_000
+  )
+    return new Response(null, { status: 409 });
+  const dimension = (kind: string, value: string) =>
+    JSON.stringify([kind, value]);
+  const exposure = [
+    ["platform", configured.globalMicros],
+    [dimension("provider", input.provider), cap],
+    [dimension("organization", input.owner), configured.accountMicros],
+    [
+      dimension("payer", input.payer),
+      Math.min(configured.accountMicros, input.payerAvailableMicros),
+    ],
+  ] as const;
+  const rate: Array<readonly [string, number]> = [
+    [
+      JSON.stringify(["rpm", minute, input.owner, input.rateClass]),
+      input.accountRpm,
+    ],
+  ];
+  if (input.credentialRpm)
+    rate.push([
+      JSON.stringify(["key-rpm", minute, input.credential]),
+      input.credentialRpm,
+    ]);
+  return state.storage.transaction(async (tx) => {
+    if (await tx.get(rowKey)) return new Response(null, { status: 409 });
+    const dimensions = exposure.map(([key]) => key);
+    const amounts = await tx.get<number>([
+      ...dimensions,
+      ...rate.map(([key]) => key),
+    ]);
+    for (const [key, limit] of exposure)
+      if ((amounts.get(key) ?? 0) + maximum > limit)
+        return new Response(null, { status: 429 });
+    for (const [key, maximum] of rate)
+      if ((amounts.get(key) ?? 0) >= maximum)
+        return new Response(null, { status: 429 });
+    for (const key of dimensions)
+      await tx.put(key, (amounts.get(key) ?? 0) + maximum);
+    for (const [key] of rate) await tx.put(key, (amounts.get(key) ?? 0) + 1);
+    await tx.put<Permit>(rowKey, { dimensions, maximum: maximum });
+    await tx.setAlarm((day + 2) * dayMs);
+    return Response.json(
+      { permit: input.permit, endsAt, maximumMicros: maximum },
+      { status: 201 },
+    );
+  });
+}

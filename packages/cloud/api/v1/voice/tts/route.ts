@@ -1,3 +1,4 @@
+import { parseCartesiaUsdPerCredit } from "../stt/cartesia-pricing";
 import {
   CLOUDFLARE_TTS_MAX_CHARACTERS,
   CloudflareSpeechError,
@@ -57,6 +58,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import {
   admitFlatGenerativeOperation,
+  startSponsoredSpeech,
   asGenerativeCacheApiError,
   getGenerativeExecutionContext,
   serveGenerativeInference,
@@ -552,6 +554,7 @@ async function __hono_POST(c: AppContext) {
       timings.admissionMs = Date.now() - admissionStart;
       const synthesisStart = Date.now();
       ensureInferenceCurrent?.();
+      startSponsoredSpeech(c, "cloudflare", "text-to-speech");
       const audio = await synthesizeCloudflareAudio(
         env.AI,
         text,
@@ -574,6 +577,7 @@ async function __hono_POST(c: AppContext) {
       timings.admissionMs = Date.now() - admissionStart;
       const kokoroStart = Date.now();
       ensureInferenceCurrent?.();
+      startSponsoredSpeech(c, "kokoro", "text-to-speech");
       const kokoroResponse = await fetch(
         `${kokoroBaseUrl!.replace(/\/+$/, "")}/api/tts`,
         {
@@ -680,6 +684,17 @@ async function __hono_POST(c: AppContext) {
         context: billingContext,
         apiKeyId,
         cost: billingCost,
+        providerExposure: {
+          provider: providerSelection.provider,
+          ...(providerSelection.provider === "cartesia"
+            ? {
+                maximumUsd:
+                  text.length *
+                  parseCartesiaUsdPerCredit(c.env.CARTESIA_STT_USD_PER_CREDIT),
+              }
+            : { operation: "text-to-speech" }),
+          uniqueSettlement: ttsIdempotencyKey === null,
+        },
         admissionSnapshot,
         refreshAuthEntry,
         credential: credentialGuard.credentialForAdmission(),

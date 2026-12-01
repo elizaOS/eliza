@@ -1,3 +1,8 @@
+import {
+  exposureOwnerPrefix,
+  exposureRoute,
+  exposureDayMs,
+} from "@elizaos/cloud-shared/lib/services/inference-policy-contract";
 /**
  * Serialized admission controls for inference requests.
  *
@@ -2020,6 +2025,26 @@ export class InferenceAdmissionGate {
   private async route(request: Request): Promise<Response> {
     const route = new URL(request.url).pathname;
     const objectName = this.state.id?.name;
+
+    if (
+      objectName?.startsWith(exposureOwnerPrefix) ||
+      route === exposureRoute
+    ) {
+      if (
+        !objectName?.startsWith(exposureOwnerPrefix) ||
+        route !== exposureRoute
+      )
+        return new Response(null, { status: 404 });
+      const { handlePublicInferenceExposure } = await import(
+        "./public-inference-exposure"
+      );
+      return handlePublicInferenceExposure(
+        this.state,
+        objectName,
+        request,
+        this.env.PUBLIC_INFERENCE_EXPOSURE_LIMITS,
+      );
+    }
     const clockIdentity =
       objectName?.startsWith(CACHE_CIRCUIT_ID_PREFIX) === true;
     if (clockIdentity || route === CACHE_CIRCUIT_CLOCK_PATH) {
@@ -2444,6 +2469,13 @@ export class InferenceAdmissionGate {
   }
 
   async alarm(): Promise<void> {
+    const exposureName = this.state.id?.name;
+    if (exposureName?.startsWith(exposureOwnerPrefix)) {
+      const day = Number(exposureName.slice(exposureOwnerPrefix.length));
+      if (Number.isSafeInteger(day) && Date.now() >= (day + 2) * exposureDayMs)
+        await this.state.storage.deleteAll();
+      return;
+    }
     if (
       this.env.INFERENCE_FUNDED_BUDGET_ADMISSION === "true" ||
       this.env.INFERENCE_RATE_POLICY_ADMISSION === "true"

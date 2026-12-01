@@ -70,6 +70,7 @@ import { fileTypeFromBuffer } from "file-type";
 import { parseBuffer } from "music-metadata";
 import {
   admitFlatGenerativeOperation,
+  startSponsoredSpeech,
   asGenerativeCacheApiError,
   getGenerativeExecutionContext,
   serveGenerativeInference,
@@ -715,11 +716,18 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
     > => {
       const admissionStartedAt = performance.now();
       try {
+        if (!billingContext.provider)
+          throw new Error("Missing transcription provider");
         return await admitFlatGenerativeOperation({
           c,
           context: billingContext,
           apiKeyId,
           cost: sttCost,
+          providerExposure: {
+            provider: billingContext.provider,
+            operation: "speech-to-text",
+            uniqueSettlement: true,
+          },
           admissionSnapshot,
           refreshAuthEntry,
           credential: credentialGuard.credentialForAdmission(),
@@ -1264,6 +1272,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
       await credentialGuard[Symbol.asyncDispose]();
       ensureInferenceCurrent?.();
       const started = performance.now();
+      startSponsoredSpeech(c, "cloudflare", "speech-to-text");
       const payload = await transcribeCloudflareAudio(
         env.AI,
         new Uint8Array(buffer),
@@ -1315,6 +1324,7 @@ async function transcribeRequest(c: AppContext, timings: ServerTimingMetric[]) {
       form.append("timestamp_granularities[]", "word");
       form.append("timestamp_granularities[]", "segment");
       ensureInferenceCurrent?.();
+      startSponsoredSpeech(c, "whisper", "speech-to-text");
       const whisperResponse = await fetch(
         `${whisperBaseUrl.replace(/\/+$/, "")}/v1/audio/transcriptions`,
         { method: "POST", body: form },

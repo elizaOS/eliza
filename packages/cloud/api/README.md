@@ -24,7 +24,7 @@ Worker and accounting hosts. Enroll an organization through the internal
 `withInferencePolicyMutation({organizationIds, enable: true}, ...)` transaction.
 All policy writers must use the managed mutation service; the database rejects
 an unfenced change for an enrolled organization.
-Inference may reuse cached identity and funding snapshots, but every consumed
+Under delegated durable admission, inference may reuse cached identity and funding snapshots. Every consumed
 API-key decision checks the durable credential fence. Worker request limits use
 the shared organization Durable Object, and paid provider work requires an
 acknowledged durable lease/dispatch receipt before invocation. Post-response
@@ -33,6 +33,31 @@ are rechecked against the published projection and primary before returning a
 funding refusal; settlement also repairs the request's cached funding standing.
 The fixed-price speech relay may use the delegated session lane. Hosts without a
 Worker lifetime reserve synchronously against the primary.
+
+The hosted read-only batch speech routes check standing in Redis once. A valid
+observation lasts at most 60 seconds and ends earlier at credential or funding
+expiry. Before a paid vendor request, the Worker consumes a single-use permit
+already held in that isolate. A cold isolate returns a retryable 503. It asks
+the stage's Durable Object for more capacity after the response ends. Speech
+served from the first-line audio cache needs no provider permit.
+
+Configure `PUBLIC_INFERENCE_EXPOSURE_LIMITS` as a JSON object containing
+`globalMicros`, `accountMicros` and `providers`, a map from physical provider
+name to its limit. Amounts are positive integer millionths of a US dollar.
+They bound outstanding and uncovered costs per UTC day across all isolates and
+API keys. A lost isolate or settlement leaves its permit counted at full cost.
+A confirmed collection on a server-unique operation can free covered capacity.
+Customer-free providers consume the stage's capacity for that organization.
+
+Cartesia Sonic reserves the input character count at the deployment's Cartesia
+credit price. Other public speech dispatches require
+`maximumPerCallMicros[provider][operation]`, using `speech-to-text` or
+`text-to-speech`. Set that amount from an enforced supplier limit or a
+verified worst-case cost for every format, voice, model and option reachable
+in that deployment. ElevenLabs shared voices can carry custom rate
+multipliers. Compressed audio duration estimates only size customer billing.
+An unconfigured bound declines dispatch. Configured bounds and spend limits
+are stage-specific and must be verified before routing public traffic.
 
 Migration 0553 also rejects an unfenced policy write in a repeatable-read or
 serializable transaction with SQLSTATE `40001`. Restart that whole transaction
