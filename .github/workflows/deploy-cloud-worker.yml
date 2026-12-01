@@ -202,15 +202,14 @@ jobs:
         run: |
           if [[ "$ELIZA_CLOUD_PRIVATE_BOOTSTRAP" != true ]]; then
             name="eliza-cloud-v4-$CLOUD_ENVIRONMENT-speech-binding"
-            native_branch=$([[ "$CLOUD_ENVIRONMENT" == staging ]] && echo staging-v3 || echo main-v3)
             gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" -f name="$name" -F per_page=100 |
-              jq -r --arg native "$native_branch" --arg release "$GITHUB_REF_NAME" '.artifacts[] | select(.expired == false and (.workflow_run.head_branch == $native or .workflow_run.head_branch == $release)) | .workflow_run.id' > "$RUNNER_TEMP/speech-candidate-runs"
+              jq -r --arg release "$GITHUB_REF_NAME" '.artifacts[] | select(.expired == false and .workflow_run.head_branch == $release) | .workflow_run.id' > "$RUNNER_TEMP/speech-candidate-runs"
             qualified_run=
             while read -r run; do
-              sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -r --arg native "$native_branch" --arg release "$GITHUB_REF_NAME" --arg repo "$GITHUB_REPOSITORY" '
-                select(.head_repository.full_name == $repo and .conclusion == "success") |
-                select((.path == ".github/workflows/cloud-cf-deploy.yml" and .head_branch == $native and .event == "workflow_dispatch") or
-                  (.path == ".github/workflows/deploy-cloud-worker.yml" and .head_branch == $release and (.event == "push" or .event == "workflow_dispatch"))) | .head_sha')
+              sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -r --arg release "$GITHUB_REF_NAME" --arg repo "$GITHUB_REPOSITORY" '
+                select(.conclusion == "success" and .head_repository.full_name == $repo and .head_branch == $release) |
+                select((.path == ".github/workflows/provision-eliza-v4-cartesia.yml" and .event == "workflow_dispatch") or
+                  (.path == ".github/workflows/deploy-cloud-worker.yml" and (.event == "push" or .event == "workflow_dispatch"))) | .head_sha')
               if [[ -n "$sha" ]]; then qualified_run=$run; break; fi
             done < "$RUNNER_TEMP/speech-candidate-runs"
             [[ $qualified_run =~ ^[0-9]+$ ]]
