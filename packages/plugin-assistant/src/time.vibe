@@ -118,4 +118,4 @@ export function minuteOf(text: string): number | undefined {
 
 export const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`
 
-export { civilDate, dayStart, fireTimeText, recordTimeText, localMinutes, longDate, offsetInstant, wallText, zonedInstant } from node
+export { civilDate, dayStart, fireTimeText, recordTimeText, localMinutes, longDate, nextDate, offsetInstant, wallText, zonedInstant } from node
