@@ -112,7 +112,8 @@
         "HEADSCALE_USER": "tunnel",
         "TUNNEL_PROXY_HOST": "tunnel-staging.eliza.app",
         "TUNNEL_TAILNET_DOMAIN": "tunnel.staging.eliza.local",
-        "TUNNEL_AUTH_KEY_COST_USD": "0.01"
+        "TUNNEL_AUTH_KEY_COST_USD": "0.01",
+        "PUBLIC_INFERENCE_EXPOSURE_LIMITS": "{\"globalMicros\":5000000}"
       },
       "secrets": [
         "DATABASE_URL",
@@ -438,7 +439,8 @@
         "HEADSCALE_USER": "tunnel",
         "TUNNEL_PROXY_HOST": "tunnel.eliza.app",
         "TUNNEL_TAILNET_DOMAIN": "tunnel.eliza.local",
-        "TUNNEL_AUTH_KEY_COST_USD": "0.01"
+        "TUNNEL_AUTH_KEY_COST_USD": "0.01",
+        "PUBLIC_INFERENCE_EXPOSURE_LIMITS": "{\"globalMicros\":5000000}"
       },
       "secrets": [
         "DATABASE_URL",
