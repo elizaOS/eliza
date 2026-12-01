@@ -1,0 +1,85 @@
+// spec/calendar/screen/sharing.md, "Story: Offer the agent only the Calendar actions this phone runs"; spec/calendar/screen/actions.md, "Story: Let the agent change my phone's calendar only through my reviews"
+import type { DeviceOperation } from "@elizaos/agent"
+import type { Action as Offer } from "../../gen/calendar__screen__sharing.ts"
+import { advertised } from "../../gen/calendar__screen__sharing.ts"
+import { CALENDAR_AVAILABILITY_CAPABILITY } from "../availability/index.vibe"
+import { CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY } from "../client/named-read.vibe"
+
+export type CalendarOperation = Extract<DeviceOperation, { readonly type:
+  "calendar_create_local" | "calendar_read_next" | "calendar_create" | "calendar_read_selected" | "calendar_update" | "calendar_delete" | "calendar_named" | "read_calendar_range" | "calendar_availability" }>
+
+type ReviewedFields = { readonly title: string; readonly description: string; readonly location: string; readonly start: string; readonly end: string; readonly timeZone: string }
+
+export function calendarOperation(value: DeviceOperation): CalendarOperation | undefined {
+  switch (value.type) {
+    case "calendar_create_local":
+    case "calendar_read_next":
+    case "calendar_create":
+    case "calendar_read_selected":
+    case "calendar_update":
+    case "calendar_delete":
+    case "calendar_named":
+    case "read_calendar_range":
+    case "calendar_availability":
+      return value
+    default:
+      return undefined
+  }
+}
+
+const capabilities: ReadonlyArray<readonly [Offer, string]> = [
+  ["LocalEvent", CALENDAR_CAPABILITY], ["CreateOnPhone", "calendar.create.v1"], ["NextRead", "calendar.next-read.v1"], ["NamedRead", CALENDAR_NAMED_READ_CAPABILITY],
+  ["AvailabilityRead", CALENDAR_AVAILABILITY_CAPABILITY],
+]
+
+export function calendarCapabilities(offered: readonly string[]): string[] {
+  const names = capabilities.filter(([offer, name]) => advertised(offer, offered.includes(name), false)).map(([, name]) => name)
+  return offered.includes("device.named-target.v1") ? [...names, "device.named-target.v1"] : names
+}
+
+const spoken = (at: string, zone: string) => {
+  const ms = Date.parse(at)
+  return Number.isFinite(ms) ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: zone }).format(ms) : at
+}
+
+export function checkTime(value: string, timeZone: string): string {
+  const at = new Date(value)
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone, year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
+    ...(at.getUTCSeconds() !== 0 || at.getUTCMilliseconds() !== 0 ? { second: "2-digit" as const } : {}),
+    ...(at.getUTCMilliseconds() !== 0 ? { fractionalSecondDigits: 3 as const } : {}),
+    timeZoneName: "short",
+  }).format(at)
+}
+
+function detailOf(fields: ReviewedFields, where: "phone" | "chosen" | "open"): string {
+  const calendar = where === "phone" ? "Calendar: the calendar kept on this phone. No account calendar is changed."
+    : where === "chosen" ? "Calendar: the calendar you chose." : "Calendar: the calendar of the event you have open."
+  const people = where === "open" ? "Attendees: existing attendees are kept." : "Attendees: none. No invitations are sent."
+  return [fields.title, `${spoken(fields.start, fields.timeZone)} – ${spoken(fields.end, fields.timeZone)} (${fields.timeZone})`, fields.location === "" ? "" : `Location: ${fields.location}`, calendar, people,
+    fields.description.trim() === "" ? "" : `Description: ${fields.description.trim()}`].filter((line) => line.trim() !== "").join("\n")
+}
+
+export function calendarOperationWords(op: CalendarOperation): { readonly title: string; readonly detail: string } {
+  switch (op.type) {
+    case "calendar_create_local": return { title: "Add an event to this phone’s calendar", detail: detailOf(op.fields, "phone") }
+    case "calendar_read_next": return { title: "Share your next Calendar event", detail: "The phone reads its own calendar and shows you the event before it is shared." }
+    case "calendar_create": return { title: "Add an event to the calendar you chose", detail: detailOf(op.fields, "chosen") }
+    case "calendar_read_selected": return { title: "Share the event you have open", detail: "Only the open event is shared, after you review it." }
+    case "calendar_update": return { title: "Change the event you have open", detail: detailOf(op.fields, "open") }
+    case "calendar_delete": return { title: "Delete the event you have open", detail: "You can undo the deletion for 10 seconds." }
+    case "read_calendar_range": return {
+      title: "Share your calendar for these dates",
+      detail: `From ${spoken(op.start, op.timeZone)} to ${spoken(op.end, op.timeZone)} (${op.timeZone}), from ${op.calendarIds.length === 1 ? "one calendar" : `${op.calendarIds.length} calendars`} on this phone, up to ${op.maximumEvents} events. Titles and times only, never places, notes or guests.`,
+    }
+    case "calendar_availability": return {
+      title: "Check availability",
+      detail: `Check whether you are free from ${checkTime(op.start, op.timeZone)} to ${checkTime(op.end, op.timeZone)} (${op.timeZone}).\nYou choose which calendars this phone reads. Only busy times are shared with the agent, not event titles or details. Events marked free are ignored; all-day events count as busy.`,
+    }
+    case "calendar_named": return op.action === "update"
+      ? { title: `Change “${op.name}”`, detail: detailOf(op.fields, "open") }
+      : op.action === "read"
+        ? { title: `Share “${op.name}”`, detail: "Open the matching event in Calendar, then review what to share. Nothing changes yet." }
+        : { title: `Delete “${op.name}”`, detail: "Open the matching event in Calendar to review this deletion." }
+  }
+}

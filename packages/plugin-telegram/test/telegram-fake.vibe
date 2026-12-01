@@ -51,6 +51,7 @@ module fake {
     holdNextChatList(): { readonly started: Promise<void>; finish(): void }
     revokeSessions(): void
     scanQr(): void
+    expireNextQrRequest(): void
     floodNextSend(seconds: number): void
     loseNextSendAnswer(): void
     setOffline(offline: boolean): void
@@ -108,6 +109,7 @@ module fake {
 
   export function fakeTelegram({ initialQrLifetimeSeconds = 30 }: { initialQrLifetimeSeconds?: number } = {}): FakeTelegram {
     let qrLifetimeSeconds = initialQrLifetimeSeconds
+    let expireQr = false
     const people: Person[] = [
       { id: ownerId, firstName: "Ana", lastName: "Silva", username: "anasilva", phone: ownerPhone },
       { id: 2001, firstName: "Bo", lastName: "Chen", username: "bochen", phone: "15550002001" },
@@ -294,6 +296,10 @@ module fake {
           return issue(manager)
         }
         case "auth.exportLoginToken": {
+          if (expireQr) {
+            expireQr = false
+            return rpcError(400, "AUTH_TOKEN_EXPIRED")
+          }
           const login = pending?.qr === manager ? pending : { phone: "", hash: "", qr: manager, scanned: false }
           pending = login
           if (login.scanned) return { _: "auth.loginTokenSuccess", authorization: await issue(manager) }
@@ -495,6 +501,7 @@ module fake {
         pending.scanned = true
         pending.qr.params.onUpdate({ _: "updateShort", update: { _: "updateLoginToken" }, date: now() }, false)
       },
+      expireNextQrRequest() { expireQr = true },
       floodNextSend(seconds) { floodSeconds = seconds },
       loseNextSendAnswer() { loseAnswer = true },
       setOffline(on) { offline = on },

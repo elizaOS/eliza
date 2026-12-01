@@ -1,0 +1,29 @@
+// spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read"
+export interface Changes {
+  readonly snapshot: () => number
+  readonly subscribe: (listener: () => void) => () => void
+  readonly told: () => void
+  readonly reset: () => void
+}
+
+export function changes(): Changes {
+  let count = 0
+  const listeners = new Set<() => void>()
+  const tell = (next: number) => {
+    count = next
+    for (const listener of [...listeners]) listener()
+  }
+  return {
+    snapshot: () => count,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    told: () => tell(count + 1),
+    reset: () => {
+      if (count !== 0) tell(0)
+    },
+  }
+}

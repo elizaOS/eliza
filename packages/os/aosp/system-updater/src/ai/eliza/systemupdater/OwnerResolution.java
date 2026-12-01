@@ -47,7 +47,7 @@ final class OwnerResolution {
                     Offer replacement, String nonce, long expires) {
         if (!name(device.product()) || !name(device.device()) || !device.id().matches("[0-9a-f]{16}")
                 || !device.boot().matches("boot-[1-9][0-9]{0,9}") || !fingerprint(device.installed())
-                || !fingerprint(target) || device.installed().equals(target) || !hex(digest) || timestamp <= 0
+                || !fingerprint(target) || device.installed().equals(target) || !hex(digest) || timestamp < 0
                 || !hex(nonce) || expires <= 0 || (action == Action.RECOVER_WITHDRAWN && !Offer.NONE.equals(replacement))
                 || (action == Action.FINISH_SUPERSEDED && (!fingerprint(replacement.fingerprint())
                     || replacement.fingerprint().equals(target) || replacement.fingerprint().equals(device.installed())
@@ -81,13 +81,16 @@ final class OwnerResolution {
     }
 
     boolean isCurrent(UpdateJournal journal, Device observed, long now) {
-        return now > 0 && expires >= now && expires - now <= VALID_SECONDS && matches(journal, observed);
+        return now > 0 && expires >= now && matches(journal, observed);
     }
 
     boolean matches(UpdateJournal journal, Device observed) {
-        return device.equals(observed) && journal.phase == UpdateJournal.Phase.REBOOT_READY && device.installed().equals(journal.sourceBuild)
-                && device.boot().equals(journal.intentBoot) && target.equals(journal.targetBuild)
-                && digest.equals(journal.packageSha256) && timestamp == journal.targetTimestamp;
+        return device.equals(observed) && device.boot().equals(journal.intentBoot) && matchesCandidate(journal);
+    }
+
+    boolean matchesCandidate(UpdateJournal journal) {
+        return journal.phase == UpdateJournal.Phase.REBOOT_READY && device.installed().equals(journal.sourceBuild)
+                && target.equals(journal.targetBuild) && digest.equals(journal.packageSha256) && timestamp == journal.targetTimestamp;
     }
 
     boolean signedBy(PublicKey key, byte[] signature) throws GeneralSecurityException {
