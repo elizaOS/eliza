@@ -1,9 +1,9 @@
-// spec/assistant/reminders.md, "Story: Propose a reminder or alarm on my phone only as I asked"; spec/assistant/reminders.md, "A phone reminder is proposed only when the assistant keeps no reminders here or the phone's reminder is selected"; spec/assistant/reminders.md, "A selected or named phone reminder is the one the owner gave, and a change to it is only proposed for the owner's review"; spec/assistant/reminders.md, "A new phone reminder is due when the owner's words say, counted from the turn's start for a relative time"; spec/assistant/timezone.md, "A phone reminder or Clock alarm uses the zone the phone reported for this turn"
+// spec/assistant/reminders.md, "Story: Propose a reminder or alarm on my phone only as I asked"; spec/assistant/reminders.md, "A phone reminder is proposed only when the assistant keeps no reminders here or the phone's reminder is selected"; spec/assistant/reminders.md, "A selected or named phone reminder is the one the owner gave, and a change to it is only proposed for the owner's review"; spec/assistant/reminders.md, "A new phone reminder is due when the owner's words say, counted from the turn's start for a relative time"; spec/assistant/timezone.md, "A phone reminder or Clock alarm uses the zone the phone reported for this turn"; spec/assistant/reminders.md, "A Clock handoff is proposed only when the agent keeps no Clock of its own"
 import type { ActionParameterSchema } from "@elizaos/core"
 import { readResult, type DeviceOperation } from "@elizaos/agent"
 import type { DeviceProposalFamily, DeviceTurn, Grounding, NegotiatedDevice, PendingRequest, ProposalForm, ProposalText } from "@elizaos/agent-host"
 import { namedInWords, parseExplicitLocalDate, parseStatedClockTimes, wordsInWords } from "@elizaos/plugin-calendar"
-import { alertAt, newReminderStated, phoneReminderProposed, relativeDueAt, reminderLead, reminderTargetGrounded, reminderTimeAdmitted, reminderWordsKept } from "../gen/assistant__reminders.effect.vibe"
+import { alertAt, clockHandoffProposed, newReminderStated, phoneReminderProposed, relativeDueAt, reminderLead, reminderTargetGrounded, reminderTimeAdmitted, reminderWordsKept } from "../gen/assistant__reminders.effect.vibe"
 import { localDueGrounded, phoneZoneGrounded, reminderShownZone } from "../gen/assistant__timezone.effect.vibe"
 import { clockCapability, clockHandoffDispatch, clockRepeatCapability, describeClockHandoff, normalizeClockTimeZone } from "./clock.vibe"
 import { ownerRemindersAction } from "./reminders.vibe"
@@ -130,6 +130,11 @@ const reminderForms: readonly ProposalForm[] = [
 
 const clockGuidance = "clock_handoff: set needs phone timeZone; keep exact repeat days (never drop repeats or substitute reminder; 'wake me' is alarm set). Only show is navigation. After approval, set/dismiss/snooze act at once (dismiss may disable one-off or skip repeat; snooze hits all ringing). Alarms aren't readable: offer show if asked. Never promise a 2nd confirm, target 1 alarm, or claim opened receipt proves alarm state."
 const clocked = (device: NegotiatedDevice) => has(device, clockCapability) || has(device, clockRepeatCapability)
+const agentClockAction = "CLOCK_ALARM"
+const clockNow: NonNullable<ProposalForm["now"]> = {
+  unavailable: `the agent keeps the owner's alarms here, so an alarm is set, read, snoozed and dismissed with ${agentClockAction}, never the phone's Clock handoff`,
+  available: (turn) => clockHandoffProposed(turn.runtime.actions.some(({ name }) => name === agentClockAction)),
+}
 const setSchema = (withDays: boolean) => object({
   type: typed("clock_handoff"), action: typed("set"), hour: { type: "integer", minimum: 0, maximum: 23 }, minute: { type: "integer", minimum: 0, maximum: 59 },
   label: { type: "string", maxLength: 200 }, timeZone: { type: "string", maxLength: 100 },
@@ -138,13 +143,13 @@ const setSchema = (withDays: boolean) => object({
 
 const clockForms: readonly ProposalForm[] = [
   ...(["show", "dismiss"] as const).map((action): ProposalForm => ({
-    types: ["clock_handoff"], schema: object({ type: typed("clock_handoff"), action: typed(action) }), guidance: [clockGuidance], offered: clocked,
+    types: ["clock_handoff"], schema: object({ type: typed("clock_handoff"), action: typed(action) }), guidance: [clockGuidance], offered: clocked, now: clockNow,
   })),
-  { types: ["clock_handoff"], schema: setSchema(false), guidance: [clockGuidance], offered: (turn) => has(turn, clockCapability) && !has(turn, clockRepeatCapability) },
-  { types: ["clock_handoff"], schema: setSchema(true), guidance: [clockGuidance], offered: (turn) => has(turn, clockRepeatCapability) },
+  { types: ["clock_handoff"], schema: setSchema(false), guidance: [clockGuidance], offered: (turn) => has(turn, clockCapability) && !has(turn, clockRepeatCapability), now: clockNow },
+  { types: ["clock_handoff"], schema: setSchema(true), guidance: [clockGuidance], offered: (turn) => has(turn, clockRepeatCapability), now: clockNow },
   {
     types: ["clock_handoff"], schema: object({ type: typed("clock_handoff"), action: typed("snooze"), snoozeMinutes: { type: "integer", minimum: 1, maximum: 60 } }),
-    guidance: [clockGuidance], offered: clocked,
+    guidance: [clockGuidance], offered: clocked, now: clockNow,
   },
 ]
 

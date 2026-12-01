@@ -1,0 +1,323 @@
+// spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
+import type { Action, ActionResult, ContextDefinition, Provider, ProviderResult } from "@elizaos/core"
+import { ClockLabel, cityById, findCity, isTimeZone, type AlarmIntent, type TimerIntent, type WorldIntent } from "@elizaos/plugin-clock-client"
+import { defaultSnooze, type Alarm } from "../gen/clock__alarms.effect.vibe"
+import { remainingAt, type Timer } from "../gen/clock__timers.effect.vibe"
+import type { ClockKeeper } from "./keeper.vibe"
+
+export const clockAlarmActionName = "CLOCK_ALARM"
+export const clockTimerActionName = "CLOCK_TIMER"
+export const clockWorldActionName = "CLOCK_WORLD"
+export const clockContextProviderName = "CLOCK_CONTEXT"
+
+const ownerOnly = { minRole: "OWNER" } as const
+
+export const clockContext: ContextDefinition = {
+  id: "clock", label: "Clock", description: "The owner's alarms, timers and world clock, kept by the agent.",
+  descriptionCompressed: "Alarms, timers, world clock.", sensitivity: "personal", cacheScope: "agent", roleGate: ownerOnly,
+}
+
+module wall {
+  /** @throws {never} */
+  export function clockTime(now: number, timeZone: string): string {
+    try {
+      return new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(now))
+    } catch {
+      return new Date(now).toISOString()
+    }
+  }
+}
+import { clockTime } from wall
+
+type Params = Readonly<Record<string, unknown>>
+
+function paramsOf(options: unknown): Params {
+  const raw = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : options
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw) ? { ...raw } : {}
+}
+
+function textOf(params: Params, key: string): string | undefined {
+  const value = params[key]
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+}
+
+function numberOf(params: Params, key: string): number | undefined {
+  const value = params[key]
+  const number = typeof value === "number" ? value : typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value.trim()) ? Number(value) : Number.NaN
+  return Number.isFinite(number) ? Math.trunc(number) : undefined
+}
+
+function flagOf(params: Params, key: string): boolean | undefined {
+  const value = params[key]
+  return typeof value === "boolean" ? value : undefined
+}
+
+const opOf = (params: Params, fallback: string) => (textOf(params, "action") ?? textOf(params, "op") ?? fallback).toLowerCase()
+
+const said = (text: string, data: NonNullable<ActionResult["data"]> = {}): ActionResult => ({ success: true, text, data })
+const refused = (text: string): ActionResult => ({ success: false, text })
+
+const pad = (value: number) => String(value).padStart(2, "0")
+
+function hourMinute(hour: number, minute: number): string {
+  return `${hour % 12 === 0 ? 12 : hour % 12}:${pad(minute)} ${hour >= 12 ? "PM" : "AM"}`
+}
+
+function duration(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000))
+  const hours = Math.trunc(total / 3600)
+  const minutes = Math.trunc((total % 3600) / 60)
+  const seconds = total % 60
+  const parts = hours > 0 ? [`${hours}h`, `${minutes}m`] : minutes > 0 ? [`${minutes}m`] : []
+  return [...parts, ...(seconds > 0 || parts.length === 0 ? [`${seconds}s`] : [])].join(" ")
+}
+
+const dayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+
+function daysMaskOf(value: unknown): { readonly mask: number } | { readonly unknown: readonly string[] } {
+  if (typeof value === "number" && Number.isInteger(value)) return { mask: value }
+  const named: readonly unknown[] = Array.isArray(value) ? value : value === undefined || value === null ? [] : [value]
+  const days = named.map((day) => {
+    const name = typeof day === "string" ? day.trim().toLowerCase() : ""
+    const index = dayNames.findIndex((full) => full === name || full.slice(0, 3) === name)
+    return { day: typeof day === "string" ? day : "non-text value", index }
+  })
+  const unknown = days.filter((entry) => entry.index < 0).map((entry) => entry.day)
+  return unknown.length > 0 ? { unknown } : { mask: days.reduce((mask, entry) => mask | (1 << entry.index), 0) }
+}
+
+const unknownDays = (unknown: readonly string[]) =>
+  refused(`Not a day of the week: ${unknown.join(", ")}. Name each repeat day, sunday to saturday, or leave days out for an alarm that rings once.`)
+
+function labelOf(params: Params, fallback: string): string | undefined {
+  const value = params.label
+  if (value === undefined || value === null) return fallback
+  return typeof value === "string" && Option.isSome(Schema.decodeUnknownOption(ClockLabel)(value.trim())) ? value.trim() : undefined
+}
+
+const alarmLine = (alarm: Alarm) => `${hourMinute(alarm.hour, alarm.minute)}${alarm.label ? ` "${alarm.label}"` : ""} ${alarm.enabled ? alarm.phase.toLowerCase() : "off"}${alarm.missed ? ", missed" : ""} [${alarm.id}]`
+const timerLine = (timer: Timer, now: number) => `${timer.label || "Timer"}: ${duration(remainingAt(timer, now))} (${timer.status.toLowerCase()}) [${timer.id}]`
+
+function alarmTarget(alarms: readonly Alarm[], params: Params, op: string): Alarm | undefined {
+  const id = numberOf(params, "id")
+  if (id !== undefined) return alarms.find((alarm) => alarm.id === id)
+  if (op === "update") return alarms.length === 1 ? alarms[0] : undefined
+  const label = textOf(params, "label")?.toLowerCase()
+  const byLabel = label === undefined ? [] : alarms.filter((alarm) => alarm.label.toLowerCase() === label)
+  if (byLabel.length === 1) return byLabel[0]
+  const hour = numberOf(params, "hour")
+  const minute = numberOf(params, "minute") ?? 0
+  const byTime = hour === undefined ? [] : alarms.filter((alarm) => alarm.hour === hour && alarm.minute === minute)
+  if (byTime.length === 1) return byTime[0]
+  const ringing = alarms.filter((alarm) => alarm.phase === "Ringing")
+  if ((op === "snooze" || op === "dismiss") && ringing.length === 1) return ringing[0]
+  return label === undefined && hour === undefined && alarms.length === 1 ? alarms[0] : undefined
+}
+
+const live = (timer: Timer) => timer.status !== "Ready"
+
+function timerTarget(timers: readonly Timer[], params: Params, op: string): Timer | undefined {
+  const id = numberOf(params, "id")
+  if (id !== undefined) return timers.find((timer) => timer.id === id)
+  const label = textOf(params, "label")?.toLowerCase()
+  const byLabel = label === undefined ? [] : timers.filter((timer) => live(timer) && timer.label.toLowerCase() === label)
+  if (byLabel.length === 1) return byLabel[0]
+  const ringing = timers.filter((timer) => timer.status === "Ringing")
+  if (op === "dismiss" && ringing.length === 1) return ringing[0]
+  const running = timers.filter(live)
+  return label === undefined && running.length === 1 ? running[0] : undefined
+}
+
+function durationOf(params: Params): number | undefined {
+  const seconds = numberOf(params, "durationSeconds") ?? numberOf(params, "addSeconds")
+  if (seconds !== undefined && seconds > 0) return seconds * 1000
+  const total = (numberOf(params, "hours") ?? 0) * 3600 + (numberOf(params, "minutes") ?? 0) * 60 + (numberOf(params, "seconds") ?? 0)
+  return total > 0 ? total * 1000 : undefined
+}
+
+function directIntent(op: string, alarm: Alarm, params: Params): AlarmIntent | undefined {
+  switch (op) {
+    case "snooze": return { type: "snooze", id: alarm.id }
+    case "dismiss": return { type: "dismiss", id: alarm.id }
+    case "delete": return { type: "requestDelete", id: alarm.id }
+    case "toggle": return { type: "toggle", id: alarm.id, on: flagOf(params, "enabled") ?? !alarm.enabled }
+    default: return undefined
+  }
+}
+
+effect function alarmAction(keeper: ClockKeeper, params: Params) {
+  const op = opOf(params, "set")
+  const snapshot = try keeper.snapshot()
+  const items = snapshot.alarms.items
+  if (op === "list") return said(items.length === 0 ? "No alarms set." : `Alarms:\n${items.map(alarmLine).join("\n")}`, { op, alarms: items, readOnlyOperation: true })
+  if (op === "set" || op === "create") {
+    const hour = numberOf(params, "hour")
+    if (hour === undefined) return refused("Name the alarm's time, for example 7:30 AM.")
+    const days = daysMaskOf(params.days ?? params.daysMask)
+    if ("unknown" in days) return unknownDays(days.unknown)
+    const label = labelOf(params, "")
+    if (label === undefined) return refused("An alarm's label is at most 200 characters, with no control characters.")
+    const minute = numberOf(params, "minute") ?? 0
+    const intent: AlarmIntent = {
+      type: "create", hour, minute, daysMask: days.mask, snoozeMinutes: numberOf(params, "snoozeMinutes") ?? defaultSnooze,
+      vibrate: flagOf(params, "vibrate") ?? true, label, sound: "Radar",
+    }
+    const after = keeper.alarm(intent) catch () => undefined
+    if (after === undefined) return refused("Clock could not set that alarm: the time must be a real one, the snooze 1 to 60 minutes, and Clock holds at most 64 alarms.")
+    const created = after.alarms.items.at(-1)
+    return said(`Alarm set for ${hourMinute(hour, minute)}${label ? ` (${label})` : ""}.`, { op: "set", alarm: created })
+  }
+  if (!["update", "toggle", "snooze", "dismiss", "delete"].includes(op)) return refused(`Unknown alarm action "${op}".`)
+  const alarm = alarmTarget(items, params, op)
+  if (alarm === undefined) return refused("No single alarm matches: name it by its id from the Clock context.")
+  const at = hourMinute(alarm.hour, alarm.minute)
+  if (op === "snooze" && alarm.phase !== "Ringing") return refused(`The ${at} alarm is not ringing, so there is nothing to snooze.`)
+  if (op === "dismiss" && alarm.phase === "Idle") return refused(`The ${at} alarm is not ringing or snoozed, so there is nothing to dismiss.`)
+  const intent = directIntent(op, alarm, params)
+  if (intent !== undefined) {
+    const after = keeper.alarm(intent) catch () => undefined
+    if (after === undefined) return refused(`Clock could not ${op} the ${at} alarm now.`)
+    const told = op === "snooze" ? `Snoozed the ${at} alarm for ${alarm.snoozeMinutes} minutes.`
+      : op === "dismiss" ? `Dismissed the ${at} alarm.`
+      : op === "delete" ? `Deleted the ${at} alarm; Clock offers Undo for five seconds.`
+      : `The ${at} alarm is ${intent.type === "toggle" && intent.on ? "on" : "off"}.`
+    return said(told, { op, alarm: after.alarms.items.find((entry) => entry.id === alarm.id) ?? null })
+  }
+  const named = params.days ?? params.daysMask
+  const days = named === undefined || named === null ? { mask: alarm.daysMask } : daysMaskOf(named)
+  if ("unknown" in days) return unknownDays(days.unknown)
+  const label = labelOf(params, alarm.label)
+  if (label === undefined) return refused("An alarm's label is at most 200 characters, with no control characters.")
+  const hour = numberOf(params, "hour") ?? alarm.hour
+  const minute = numberOf(params, "minute") ?? (numberOf(params, "hour") === undefined ? alarm.minute : 0)
+  const update: AlarmIntent = {
+    type: "update", id: alarm.id, hour, minute, daysMask: days.mask, snoozeMinutes: numberOf(params, "snoozeMinutes") ?? alarm.snoozeMinutes,
+    vibrate: flagOf(params, "vibrate") ?? alarm.vibrate, label, sound: alarm.sound,
+  }
+  const after = keeper.alarm(update) catch () => undefined
+  if (after === undefined) return refused("Clock could not change that alarm: the time must be a real one and the snooze 1 to 60 minutes.")
+  return said(`Updated the alarm to ${hourMinute(hour, minute)}.`, { op: "update", alarm: after.alarms.items.find((entry) => entry.id === alarm.id) ?? null })
+}
+
+effect function timerAction(keeper: ClockKeeper, params: Params) {
+  const op = opOf(params, "start")
+  const snapshot = try keeper.snapshot()
+  const items = snapshot.timers.items
+  if (op === "list") return said(items.length === 0 ? "No timers." : `Timers:\n${items.map((timer) => timerLine(timer, snapshot.now)).join("\n")}`, { op, timers: items, readOnlyOperation: true })
+  if (op === "start" || op === "create") {
+    const durationMs = durationOf(params)
+    if (durationMs === undefined) return refused("A new timer needs its durationSeconds; to run a paused timer again, resume it.")
+    const label = labelOf(params, "")
+    if (label === undefined) return refused("A timer's label is at most 200 characters, with no control characters.")
+    const after = keeper.timer({ type: "create", durationMs, autoStart: true, label }) catch () => undefined
+    if (after === undefined) return refused("Clock could not start that timer: a timer runs at most a day, and Clock holds at most 16.")
+    return said(`Started a ${duration(durationMs)} timer${label ? ` for ${label}` : ""}.`, { op: "start", timer: after.timers.items.at(-1) })
+  }
+  const kinds = { pause: "pause", resume: "resume", reset: "reset", dismiss: "dismiss", cancel: "remove", delete: "remove", add_time: "addTime" } as const
+  const kind = op in kinds ? kinds[op as keyof typeof kinds] : undefined
+  if (kind === undefined) return refused(`Unknown timer action "${op}".`)
+  const timer = timerTarget(items, params, op)
+  if (timer === undefined) return refused("No single timer matches: name it by its id from the Clock context.")
+  const intent: TimerIntent = kind === "addTime" ? { type: "addTime", id: timer.id, deltaMs: durationOf(params) ?? 60_000 } : { type: kind, id: timer.id }
+  const after = keeper.timer(intent) catch () => undefined
+  const name = timer.label ? ` (${timer.label})` : ""
+  if (after === undefined) return refused(`Clock could not ${op.replace("_", " ")} that timer${name} while it is ${timer.status.toLowerCase()}.`)
+  const now = after.timers.items.find((entry) => entry.id === timer.id)
+  const told = kind === "remove" ? `Cancelled the timer${name}.`
+    : kind === "addTime" ? `Added time to the timer${name}; ${duration(now === undefined ? 0 : remainingAt(now, after.now))} left.`
+    : `Timer${name} ${kind === "pause" ? "paused" : kind === "resume" ? "resumed" : kind === "reset" ? "reset" : "dismissed"}.`
+  return said(told, { op: kind, timer: now ?? null })
+}
+
+effect function worldAction(keeper: ClockKeeper, params: Params) {
+  const op = opOf(params, "time_in")
+  const snapshot = try keeper.snapshot()
+  const pinned = snapshot.world.cities.flatMap((id) => cityById(id) ?? [])
+  if (op === "list") return said(pinned.length === 0 ? "No pinned world cities." : `World clock:\n${pinned.map((city) => `${city.city} (${city.timeZone}): ${clockTime(snapshot.now, city.timeZone)}`).join("\n")}`, { op, world: pinned, readOnlyOperation: true })
+  const query = textOf(params, "city") ?? textOf(params, "timeZone") ?? textOf(params, "query") ?? ""
+  if (op === "time_in") {
+    const city = findCity(query)
+    if (city !== undefined) return said(`It is ${clockTime(snapshot.now, city.timeZone)} in ${city.city}.`, { op, city, readOnlyOperation: true })
+    if (isTimeZone(query)) return said(`It is ${clockTime(snapshot.now, query)} in ${query}.`, { op, timeZone: query, readOnlyOperation: true })
+    return refused(`Could not recognize the city or time zone "${query}".`)
+  }
+  if (op !== "add_city" && op !== "remove_city") return refused(`Unknown world clock action "${op}".`)
+  const id = numberOf(params, "id")
+  const city = id !== undefined ? cityById(id) : op === "remove_city" ? pinned.find((entry) => entry.city.toLowerCase() === query.toLowerCase() || entry.timeZone.toLowerCase() === query.toLowerCase()) ?? findCity(query) : findCity(query)
+  if (city === undefined) return refused(`Could not recognize the city "${query}" in Clock's city list.`)
+  const intent: WorldIntent = { type: op === "add_city" ? "addCity" : "removeCity", cityId: city.id }
+  const after = keeper.world(intent) catch () => undefined
+  if (after === undefined) return refused(op === "add_city" ? `${city.city} is already pinned, or World Clock holds its 24 cities.` : `${city.city} is not pinned.`)
+  return said(op === "add_city" ? `Added ${city.city} (${clockTime(after.now, city.timeZone)}) to World Clock.` : `Removed ${city.city} from World Clock.`, { op, city })
+}
+
+const idParameter = { name: "id", description: "Id from the Clock context.", required: false, schema: { type: "integer" } }
+const labelParameter = { name: "label", description: "Name if the owner gave one.", required: false, schema: { type: "string" } }
+
+export function clockActions(keeper: ClockKeeper): Action[] {
+  const action = (name: string, similes: string[], description: string, parameters: NonNullable<Action["parameters"]>, run: (keeper: ClockKeeper, params: Params) => ActionResult!!): Action => ({
+    name, similes, description, parameters,
+    roleGate: ownerOnly,
+    validate: async () => true,
+    handler: async (_runtime, _message, _state, options) => runPromise(run(keeper, paramsOf(options))),
+  })
+  return [
+    action(clockAlarmActionName, ["SET_ALARM", "MANAGE_ALARM", "SNOOZE_ALARM", "DISMISS_ALARM"],
+      "The owner's alarms in Clock, which ring at a clock time on the device. Being woken up is an alarm, and a reminder never stands in for an alarm.", [
+        { name: "action", description: "Op.", required: true, schema: { type: "string", enum: ["set", "update", "toggle", "snooze", "dismiss", "delete", "list"] } },
+        { name: "hour", description: "24h hour.", required: false, schema: { type: "integer", minimum: 0, maximum: 23 } },
+        { name: "minute", description: "Minute.", required: false, schema: { type: "integer", minimum: 0, maximum: 59 } },
+        { name: "days", description: "Repeat days (omit for one-time).", required: false, schema: { type: "array", items: { type: "string" } } },
+        labelParameter,
+        { name: "enabled", description: "On/off.", required: false, schema: { type: "boolean" } },
+        { name: "snoozeMinutes", description: "Snooze min.", required: false, schema: { type: "integer", minimum: 1, maximum: 60 } },
+        idParameter,
+      ], alarmAction),
+    action(clockTimerActionName, ["START_TIMER", "SET_TIMER", "PAUSE_TIMER", "CANCEL_TIMER"], "The owner's countdown timers in Clock.", [
+      { name: "action", description: "Op.", required: true, schema: { type: "string", enum: ["start", "pause", "resume", "add_time", "reset", "cancel", "dismiss", "list"] } },
+      { name: "durationSeconds", description: "Sec (start/add_time).", required: false, schema: { type: "integer", minimum: 1 } },
+      labelParameter,
+      idParameter,
+    ], timerAction),
+    action(clockWorldActionName, ["WORLD_CLOCK", "TIME_IN_CITY"], "World times, and the cities pinned in Clock's World Clock.", [
+      { name: "action", description: "Op.", required: true, schema: { type: "string", enum: ["time_in", "add_city", "remove_city", "list"] } },
+      { name: "city", description: "City name.", required: false, schema: { type: "string" } },
+      { name: "timeZone", description: "IANA zone if no city (e.g. Europe/London).", required: false, schema: { type: "string" } },
+      idParameter,
+    ], worldAction),
+  ]
+}
+
+export function clockProvider(keeper: ClockKeeper): Provider {
+  return {
+    name: clockContextProviderName,
+    description: "The device's local time, ringing or upcoming alarms, running timers, and pinned world clock cities.",
+    dynamic: true,
+    roleGate: ownerOnly,
+    get: async (): Promise<ProviderResult> => runPromise(effect {
+      const snapshot = try keeper.snapshot()
+      const { now, zone } = snapshot
+      const alarms = snapshot.alarms.items
+      const timers = snapshot.timers.items
+      const ringingAlarms = alarms.filter((alarm) => alarm.phase === "Ringing")
+      const ringingTimers = timers.filter((timer) => timer.status === "Ringing")
+      const running = timers.filter((timer) => timer.status === "Running" || timer.status === "Paused")
+      const upcoming = alarms.filter((alarm) => alarm.enabled && alarm.phase !== "Ringing" && alarm.fireAt > 0).sort((a, b) => a.fireAt - b.fireAt)[0]
+      const cities = snapshot.world.cities.flatMap((id) => cityById(id) ?? [])
+      const lines = [
+        `# Clock (${zone})`,
+        `Current local time: ${clockTime(now, zone)}`,
+        ...(ringingAlarms.length + ringingTimers.length > 0 ? ["Ringing right now:", ...ringingAlarms.map((alarm) => `- Alarm ${alarmLine(alarm)}`), ...ringingTimers.map((timer) => `- Timer [${timer.id}] "${timer.label || "Timer"}" finished`)] : []),
+        ...(alarms.length > 0 ? ["Alarms:", ...alarms.map((alarm) => `- ${alarmLine(alarm)}`)] : []),
+        ...(upcoming === undefined ? [] : [`Next alarm: ${alarmLine(upcoming)} at ${clockTime(upcoming.fireAt, zone)}`]),
+        ...(running.length > 0 ? ["Active timers:", ...running.map((timer) => `- ${timerLine(timer, now)}`)] : []),
+        ...(cities.length > 0 ? ["Pinned world cities:", ...cities.map((city) => `- ${city.city} (${city.timeZone}): ${clockTime(now, city.timeZone)}`)] : []),
+      ]
+      return {
+        text: lines.join("\n"),
+        values: { timeZone: zone, ringingCount: ringingAlarms.length + ringingTimers.length, alarmCount: alarms.length, activeTimerCount: running.length },
+        data: { ringingAlarmIds: ringingAlarms.map((alarm) => alarm.id), ringingTimerIds: ringingTimers.map((timer) => timer.id), nextAlarmId: upcoming?.id ?? null },
+      } satisfies ProviderResult
+    }),
+  }
+}

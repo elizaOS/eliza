@@ -24,7 +24,6 @@ import {
   handleTextLarge,
   handleTextSmall,
   plugin,
-  resolveAnthropicMaxOutputTokens,
   shouldEnable,
 } from "../src/index.vibe"
 
@@ -43,14 +42,17 @@ module node {
   export interface CapturedAnthropicServer {
     readonly baseUrl: string
     readonly requests: CapturedRequest[]
+    readonly modelRequests: CapturedRequest[]
     close(): Promise<void>
   }
 
   /** @throws {unknown} */
   export async function startAnthropicServer(
     respond: (captured: CapturedRequest, req: IncomingMessage, res: ServerResponse) => void,
+    modelLimits: Readonly<Record<string, number>> = {},
   ): Promise<CapturedAnthropicServer> {
     const requests: CapturedRequest[] = []
+    const modelRequests: CapturedRequest[] = []
     const server = createServer((req, res) => {
       const chunks: Buffer[] = []
       req.on("data", (chunk: Buffer) => { chunks.push(chunk) })
@@ -71,6 +73,19 @@ module node {
           raw,
           json,
         }
+        if (entry.method === "GET" && entry.url.startsWith("/v1/models/")) {
+          modelRequests.push(entry)
+          const model = decodeURIComponent(entry.url.slice("/v1/models/".length))
+          if (model === "broken-meta") {
+            res.writeHead(500)
+            res.end()
+            return
+          }
+          res.writeHead(200, { "content-type": "application/json" })
+          const maxTokens = modelLimits[model] ?? 128_000
+          res.end(JSON.stringify({ id: model, max_tokens: maxTokens }))
+          return
+        }
         requests.push(entry)
         respond(entry, req, res)
       })
@@ -82,6 +97,7 @@ module node {
     return {
       baseUrl: `http://127.0.0.1:${port}/v1`,
       requests,
+      modelRequests,
       close: () => new Promise<void>((resolve) => { server.close(() => resolve()) }),
     }
   }
@@ -264,7 +280,7 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       }
       res.writeHead(200, { "content-type": "application/json" })
       res.end(JSON.stringify({ content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 5 } }))
-    })
+    }, { "claude-sonnet-4-5-20250929": 64_000, "invalid-meta": 0 })
     try {
       assert.strictEqual(shouldEnable({ env: { ANTHROPIC_API_KEY: "sk-ant" } }), true)
       assert.strictEqual(shouldEnable({ env: { CLAUDE_API_KEY: "sk-claude" } }), true)
@@ -272,8 +288,6 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       assert.strictEqual(plugin.modelMetadata?.[ModelType.TEXT_LARGE]?.streamable, true)
 
       const plannerModel = "claude-sonnet-4-5-20250929"
-      const expectedCap = resolveAnthropicMaxOutputTokens(makeRuntime(server.baseUrl), plannerModel)
-      assert.strictEqual(expectedCap, 64_000)
 
       await handleActionPlanner(
         makeRuntime(server.baseUrl, { ANTHROPIC_ACTION_PLANNER_MODEL: plannerModel, ANTHROPIC_COT_BUDGET: "10000" }),
@@ -333,26 +347,14 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       assert.strictEqual(server.requests[5]?.json?.temperature, 1)
       assert.strictEqual("top_p" in (server.requests[5]?.json ?? {}), false)
 
-      let budgetErr: unknown
-      try {
-        await handleTextSmall(makeRuntime(server.baseUrl, { ANTHROPIC_MAX_OUTPUT_TOKENS: "claude-sonnet-5:4096" }), {
-          prompt: "too big",
-          maxTokens: 5000,
-        })
-      } catch (err) {
-        budgetErr = err
+      assert.strictEqual(server.modelRequests[0]?.url, `/v1/models/${plannerModel}`)
+      assert.strictEqual(server.modelRequests[0]?.headers["x-api-key"], "test-anthropic-key")
+      for (const model of ["broken-meta", "invalid-meta"]) {
+        const unavailable = await handleTextSmall(makeRuntime(server.baseUrl, { ANTHROPIC_SMALL_MODEL: model }), {
+          prompt: "requires verified model capacity",
+        }).then(() => undefined, (error: unknown) => error)
+        assert.strictEqual((unavailable as { code?: string })?.code, "ANTHROPIC_OUTPUT_CAPACITY_UNKNOWN")
       }
-      assert.strictEqual((budgetErr as { code?: string })?.code, "ANTHROPIC_OUTPUT_BUDGET_UNSUPPORTED")
-
-      let invalidOverrideErr: unknown
-      try {
-        await handleTextSmall(makeRuntime(server.baseUrl, { ANTHROPIC_MAX_OUTPUT_TOKENS: "claude-sonnet-5:4096,other:8192junk" }), {
-          prompt: "bad override",
-        })
-      } catch (err) {
-        invalidOverrideErr = err
-      }
-      assert.strictEqual((invalidOverrideErr as { code?: string })?.code, "ANTHROPIC_MAX_OUTPUT_TOKENS_INVALID")
 
       let invalidCotErr: unknown
       try {
@@ -371,10 +373,22 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       const wire = server.requests.at(-1)?.json
       assert.deepStrictEqual([wire?.model, wire?.max_tokens], [compatibleModel, 100_000])
 
-      const overflow = await handleTextLarge(compatible, { prompt: "above the proxy capacity", maxTokens: 128_001 })
-        .then(() => undefined, (error: unknown) => error)
-      assert.strictEqual((overflow as { code?: string })?.code, "ANTHROPIC_OUTPUT_BUDGET_UNSUPPORTED")
-      assert.strictEqual(server.requests.length, 7)
+      const missingMetadata = makeRuntime(server.baseUrl, { ANTHROPIC_SMALL_MODEL: "broken-meta" })
+      const metadataRequests = server.modelRequests.length
+      assert.strictEqual(await handleTextSmall(missingMetadata, { prompt: "explicit proxy limit", maxTokens: 37 }), "ok")
+      assert.strictEqual(server.modelRequests.length, metadataRequests)
+      assert.strictEqual(server.requests.at(-1)?.json?.max_tokens, 37)
+
+      await handleTextLarge(compatible, { prompt: "look up capacity for the exact proxy id" })
+      assert.strictEqual(server.modelRequests.at(-1)?.url, "/v1/models/anthropic%2Fclaude-opus-4.6")
+      assert.strictEqual(server.requests.at(-1)?.json?.max_tokens, 128_000)
+
+      const noCliCapacity = await handleTextLarge(makeRuntime(server.baseUrl, {
+        ANTHROPIC_AUTH_MODE: "cli",
+        ANTHROPIC_LARGE_MODEL: "unknown-cli-model",
+      }), { prompt: "do not fall back to a guessed CLI limit" }).then(() => undefined, (error: unknown) => error)
+      assert.strictEqual((noCliCapacity as { code?: string })?.code, "ANTHROPIC_OUTPUT_CAPACITY_UNKNOWN")
+      assert.strictEqual(server.requests.length, 9)
     } finally {
       await server.close()
     }
@@ -720,16 +734,6 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
 
   it('supports multimodal attachments, UTF-8 text/plain base64, image description title/description parsing, AnthropicVisionProvider error boundary, and OAuth multi- and single-account 401/429 handling (spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"; spec/anthropic/index.md, "Completion follows the provider terminal reason")', async () => {
     const server = await startAnthropicServer((captured, _req, res) => {
-      if (captured.method === "GET" && captured.url.includes("/models/broken-meta")) {
-        res.writeHead(500, { "content-type": "text/plain" })
-        res.end("metadata backend down")
-        return
-      }
-      if (captured.method === "GET" && captured.url.includes("/models/")) {
-        res.writeHead(200, { "content-type": "application/json" })
-        res.end(JSON.stringify({ id: "claude-opus-4-7", max_tokens: 32000 }))
-        return
-      }
       if (captured.headers.authorization === "Bearer bad-token") {
         res.writeHead(401, { "content-type": "application/json" })
         res.end(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "expired" } }))
@@ -756,7 +760,7 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
         stop_reason: "end_turn",
         usage: { input_tokens: 20, output_tokens: 10 },
       }))
-    })
+    }, { "claude-opus-4-7": 32_000 })
     try {
       const rt = makeRuntime(server.baseUrl)
       const utf8TextB64 = "aMOpbGxvIPCfkLA="
@@ -815,6 +819,7 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       ])
 
       const described = await handleImageDescription(rt, { imageUrl: "https://example.com/bridge.png" })
+      assert.strictEqual(server.requests.at(-1)?.json?.max_tokens, 128_000)
       assert.deepStrictEqual(described, {
         title: "Golden Bridge",
         description: "A photo showing a book whose title: Sunset is visible.",
@@ -823,6 +828,7 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       const vision = new AnthropicVisionProvider({ apiKey: "vision-key", baseUrl: server.baseUrl })
       const visionOk = await vision.analyze({ imageUrl: "https://example.com/bridge.png", maxTokens: 1024 })
       assert.strictEqual(visionOk.success, true)
+      assert.strictEqual(server.requests.at(-1)?.json?.max_tokens, 1024)
       const visionTooHigh = await vision.analyze({ imageUrl: "https://example.com/bridge.png", maxTokens: 64000 }).then(
         () => undefined,
         (e: unknown) => e,

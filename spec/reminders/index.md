@@ -1,4 +1,16 @@
-# Reminder delivery records
+# Reminders
+
+The reminders package keeps the owner's Reminders app on the agent: the
+lists and reminders the owner reads by smart view and changes from a phone
+or in chat, each dated reminder's one scheduled task, and the delivery
+records the assistant's escalations keep. The Reminders screen a device
+shows is built from the client's machines.
+
+| Area | Specifications |
+| --- | --- |
+| On the agent | [Reminder lists on the agent](./lists.md), [recurrence](./recurrence.md) |
+| On a device | [The Reminders screen](./app.md), [its editor](./editor.md), [its alerts](./alerts.md) |
+| Shared components | [read](./kit/read.md), [attempt](./kit/attempt.md), [undo](./kit/undo.md), [draft](./kit/draft.md) |
 
 ## Story: Preserve a reminder and its escalation policy
 

@@ -1,0 +1,143 @@
+// spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"; spec/reminders/lists.md, "The earlier document is adopted once, exactly, and never over the current lists"; spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { adoption, type Earlier } from "../gen/reminders__lists.effect.vibe"
+import { RemindersSnapshot, type ReminderItem } from "@elizaos/plugin-reminders-client"
+import { emptyReminders, withDefaultList, type Changed } from "./document.vibe"
+
+module edge {
+  import { randomUUID } from "node:crypto"
+  import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+  import { dirname, join } from "node:path"
+  /** @throws {never} */
+  export function documentFile(stateDirectory: string): string {
+    return join(stateDirectory, "reminders", "reminders.json")
+  }
+  /** @throws {never} */
+  export function newId(prefix: string): string {
+    return `${prefix}-${randomUUID()}`
+  }
+  /** @throws {never} */
+  export function parsed(text: string): unknown {
+    try {
+      return JSON.parse(text)
+    } catch {
+      return undefined
+    }
+  }
+  export async function readText(file: string): Promise<string | undefined> {
+    try {
+      return await readFile(file, "utf8")
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return undefined
+      throw error
+    }
+  }
+  export async function writeAtomic(file: string, text: string): Promise<void> {
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+    const temporary = `${file}.${randomUUID()}.tmp`
+    await writeFile(temporary, text, { mode: 0o600 })
+    await rename(temporary, file)
+  }
+}
+import { documentFile, newId, parsed, readText, writeAtomic } from edge
+
+export { newId }
+
+export error RemindersUnavailable { reason: string; cause?: unknown }
+
+export interface RemindersStoreOptions {
+  readonly stateDirectory: string
+  readonly earlierDocument?: string
+  readonly now?: () => number
+}
+
+export interface RemindersStore {
+  now(): number!!
+  read(): RemindersSnapshot!RemindersUnavailable
+  change<A>(work: (document: RemindersSnapshot, now: number) => Changed<A>): A!RemindersUnavailable
+  stash(item: ReminderItem): void!!
+  stashed(id: string): (ReminderItem | undefined)!!
+}
+
+const decodeDocument = Schema.decodeUnknownOption(RemindersSnapshot)
+const stashLimit = 128
+
+function documentOf(raw: unknown, now: number): RemindersSnapshot | undefined {
+  const decoded = decodeDocument(raw)
+  return Option.isNone(decoded) ? undefined : { ...decoded.value, lists: withDefaultList(decoded.value.lists, now), deletedAgentTaskIds: [...(decoded.value.deletedAgentTaskIds ?? [])] }
+}
+
+effect function text(reason: string, file: string): (string | undefined)!RemindersUnavailable {
+  return try tryPromise({ try: () => readText(file), catch: (cause) => new RemindersUnavailable({ reason, cause }) })
+}
+
+export function remindersStore(options: RemindersStoreOptions): RemindersStore {
+  const file = documentFile(options.stateDirectory)
+  const clock = options.now ?? (() => Date.now())
+  const lock = Semaphore.makeUnsafe(1)
+  const deleted = new Map<string, ReminderItem>()
+  let kept: RemindersSnapshot | undefined
+
+  effect function keep(next: RemindersSnapshot): RemindersSnapshot!RemindersUnavailable {
+    try tryPromise({ try: () => writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`), catch: (cause) => new RemindersUnavailable({ reason: "Reminders could not be saved; nothing changed.", cause }) })
+    kept = next
+    return next
+  }
+
+  effect function earlier(now: number): { readonly found: Earlier; readonly document: RemindersSnapshot | undefined }!RemindersUnavailable {
+    if (options.earlierDocument === undefined) return { found: "EarlierAbsent", document: undefined }
+    const raw = try text("The earlier Reminders document could not be read; nothing started over it.", options.earlierDocument)
+    if (raw === undefined) return { found: "EarlierAbsent", document: undefined }
+    const document = documentOf(parsed(raw), now)
+    return { found: document === undefined ? "EarlierUnreadable" : "EarlierReadable", document }
+  }
+
+  effect function load(): RemindersSnapshot!RemindersUnavailable {
+    if (kept !== undefined) return kept
+    const now = clock()
+    const raw = try text("Reminders could not be read.", file)
+    if (raw !== undefined) {
+      const document = documentOf(parsed(raw), now)
+      if (document === undefined) throw new RemindersUnavailable({ reason: "The saved Reminders document needs review; nothing was read." })
+      kept = document
+      return document
+    }
+    const prior = try earlier(now)
+    switch (adoption(false, prior.found)) {
+      case "KeepCurrent":
+      case "StartEmpty":
+        return try keep(emptyReminders(now))
+      case "EarlierNeedsReview":
+        throw new RemindersUnavailable({ reason: "The earlier Reminders document needs review; nothing was adopted and Reminders did not start empty." })
+      case "AdoptEarlier":
+        return try keep(prior.document ?? emptyReminders(now))
+    }
+  }
+
+  function stash(item: ReminderItem): void {
+    deleted.delete(item.id)
+    deleted.set(item.id, item)
+    for (const id of [...deleted.keys()].slice(0, Math.max(0, deleted.size - stashLimit))) deleted.delete(id)
+  }
+
+  function remember(before: RemindersSnapshot, after: RemindersSnapshot): void {
+    const remaining = new Set(after.items.map((item) => item.id))
+    for (const item of before.items) if (!remaining.has(item.id)) stash(item)
+  }
+
+  effect function change<A>(work: (document: RemindersSnapshot, now: number) => Changed<A>): A!RemindersUnavailable {
+    const before = try load()
+    const changed = work(before, clock())
+    if (changed.next === undefined) return changed.value
+    try keep(changed.next)
+    remember(before, changed.next)
+    return changed.value
+  }
+
+  return {
+    now: () => sync(clock),
+    read: () => lock.withPermits(1)(load()),
+    change: (work) => lock.withPermits(1)(change(work)),
+    stash: (item) => sync(() => stash(item)),
+    stashed: (id) => sync(() => deleted.get(id)),
+  }
+}

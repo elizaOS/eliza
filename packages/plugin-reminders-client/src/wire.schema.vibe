@@ -1,0 +1,82 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"
+export schema ReminderListColor = "accent" | "blue" | "green" | "amber" | "rose" | "violet"
+
+export schema ReminderListIcon = "list" | "home" | "work" | "shopping" | "heart" | "star" | "bookmark" | "bolt"
+
+export schema ReminderRecurrence = "none" | "daily" | "weekdays" | "weekly" | "monthly" | "yearly"
+
+export schema ReminderPriority = "none" | "low" | "medium" | "high"
+
+export schema ReminderSmartView = "all" | "today" | "scheduled" | "flagged" | "overdue" | "completed"
+
+export schema ReminderListRemoval = "reassign" | "cascade"
+
+export schema ReminderList {
+  readonly id: string
+  readonly name: string
+  readonly color: ReminderListColor
+  readonly icon: ReminderListIcon
+  readonly isDefault: boolean
+  readonly order: number
+  readonly createdAtMs: number
+  readonly updatedAtMs: number
+}
+
+export schema ReminderSubtask {
+  readonly id: string
+  readonly title: string
+  readonly done: boolean
+}
+
+export schema ReminderCompletion {
+  readonly revision: number
+  readonly dueAtMs: number
+  readonly completedAtMs: number
+  readonly skippedDates?: number
+}
+
+export schema ReminderItem {
+  readonly id: string
+  readonly listId: string
+  readonly title: string
+  readonly notes: string
+  readonly dueDate: string | null
+  readonly dueMinute: number | null
+  readonly alertMinutes: number | null
+  readonly recurrence: ReminderRecurrence
+  readonly priority: ReminderPriority
+  readonly flagged: boolean
+  readonly subtasks: readonly ReminderSubtask[]
+  readonly completed: boolean
+  readonly completedAtMs: number | null
+  readonly history?: readonly ReminderCompletion[]
+  readonly snoozedUntilMs: number | null
+  readonly notifiedAtMs: number | null
+  readonly agentTaskId: string | null
+  readonly revision: number
+  readonly createdAtMs: number
+  readonly updatedAtMs: number
+}
+
+export schema RemindersSnapshot {
+  readonly version: number
+  readonly updatedAtMs: number
+  readonly lists: readonly ReminderList[]
+  readonly items: readonly ReminderItem[]
+  readonly deletedAgentTaskIds?: readonly string[]
+}
+
+export schema ReminderItemAnswer {
+  readonly item: ReminderItem
+  readonly nextItem?: ReminderItem | null
+  readonly snapshot: RemindersSnapshot
+}
+
+export schema ReminderListAnswer {
+  readonly list: ReminderList
+  readonly snapshot: RemindersSnapshot
+}
+
+export schema RemindersRefusal {
+  readonly error: string
+}

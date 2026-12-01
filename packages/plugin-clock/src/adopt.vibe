@@ -1,0 +1,97 @@
+// spec/clock/alarms.md, "Alarms are bounded and keep valid wall times, repeat masks, snooze lengths, and ringing phases"; spec/clock/timers.md, "Timers are bounded and keep positive durations, non-negative remaining times, and coherent endpoints"; spec/clock/world.md, "World Clock keeps an ordered list of unique positive city ids up to twenty-four"
+import { cityForZone, nextAlarmAt, type Moment } from "@elizaos/plugin-clock-client"
+import { decodeState as decodeAlarms, initial as noAlarms, maxAlarms, noAlarm, type Alarm, type Alarms, type Sound } from "../gen/clock__alarms.effect.vibe"
+import { decodeState as decodeTimers, initial as noTimers, maxDurationMs, maxTimers, type Timer, type Timers } from "../gen/clock__timers.effect.vibe"
+import { decodeState as decodeWorld, initial as noCities, maxCities, type WorldClock } from "../gen/clock__world.effect.vibe"
+
+export interface KeptClock {
+  readonly alarms: Alarms
+  readonly timers: Timers
+  readonly world: WorldClock
+}
+
+export error ClockEarlierUnreadable { reason: string }
+
+export const emptyClock: KeptClock = { alarms: noAlarms, timers: noTimers, world: noCities }
+
+const Count = Schema.Number.check(Schema.isFinite())
+const Instant = Schema.optionalKey(Schema.NullOr(Count))
+const EarlierAlarm = Schema.Struct({
+  hour: Count, minute: Count, daysMask: Schema.optionalKey(Count), label: Schema.optionalKey(Schema.String), sound: Schema.optionalKey(Schema.String),
+  vibrate: Schema.optionalKey(Schema.Boolean), enabled: Schema.optionalKey(Schema.Boolean), snoozeMinutes: Schema.optionalKey(Count),
+  phase: Schema.optionalKey(Schema.String), fireAtMs: Instant, snoozeUntilMs: Instant, missed: Schema.optionalKey(Schema.Boolean), revision: Schema.optionalKey(Count),
+})
+const EarlierTimer = Schema.Struct({
+  durationMs: Count, remainingMs: Schema.optionalKey(Count), label: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.String),
+  startedAtMs: Instant, endAtMs: Instant, ringStartedAtMs: Instant, revision: Schema.optionalKey(Count),
+})
+schema EarlierCity {
+  readonly city: string
+  readonly timeZone: string
+}
+const EarlierClock = Schema.Struct({
+  alarms: Schema.optionalKey(Schema.Array(Schema.Unknown)), timers: Schema.optionalKey(Schema.Array(Schema.Unknown)), world: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+})
+const readAlarm = Schema.decodeUnknownOption(EarlierAlarm)
+const readTimer = Schema.decodeUnknownOption(EarlierTimer)
+const readCity = Schema.decodeUnknownOption(EarlierCity)
+const readClock = Schema.decodeUnknownOption(EarlierClock)
+
+type EarlierAlarm = typeof EarlierAlarm.Type
+type EarlierTimer = typeof EarlierTimer.Type
+
+const whole = (value: number | null | undefined, low: number, high: number, fallback: number) =>
+  value === undefined || value === null ? fallback : Math.max(low, Math.min(high, Math.trunc(value)))
+const sounds: readonly Sound[] = ["Radar", "Chime", "Pulse", "Gentle", "Classic"]
+const soundOf = (name = "") => sounds.find((sound) => sound.toLowerCase() === name.toLowerCase()) ?? "Radar"
+const labelOf = (text = "") => [...text.trim()].filter((character) => { const code = character.charCodeAt(0); return code >= 32 && code !== 127 }).join("").slice(0, 200)
+
+function present<A>(rows: readonly unknown[] | undefined, read: (row: unknown) => Option.Option<A>): A[] {
+  return (rows ?? []).flatMap((row) => Option.toArray(read(row)))
+}
+
+function adoptAlarm(row: EarlierAlarm, id: number, at: Moment): Alarm {
+  const enabled = row.enabled ?? true
+  const hour = whole(row.hour, 0, 23, 0)
+  const minute = whole(row.minute, 0, 59, 0)
+  const daysMask = whole(row.daysMask, 0, 127, 0)
+  const snoozeUntil = whole(row.snoozeUntilMs, 0, Number.MAX_SAFE_INTEGER, 0)
+  const phase = !enabled ? "Idle" : row.phase === "ringing" ? "Ringing" : row.phase === "snoozed" && snoozeUntil > 0 ? "Snoozed" : "Idle"
+  const fireAt = !enabled ? 0 : whole(row.fireAtMs, 0, Number.MAX_SAFE_INTEGER, nextAlarmAt(hour, minute, daysMask, at.now, at.zone))
+  return {
+    ...noAlarm, id, hour, minute, daysMask, enabled, phase, fireAt,
+    snoozeMinutes: whole(row.snoozeMinutes, 1, 60, noAlarm.snoozeMinutes), vibrate: row.vibrate ?? true,
+    snoozeUntil: phase === "Snoozed" ? snoozeUntil : 0, missed: row.missed ?? false,
+    revision: whole(row.revision, 0, Number.MAX_SAFE_INTEGER, 1), label: labelOf(row.label), sound: soundOf(row.sound),
+  }
+}
+
+function adoptTimer(row: EarlierTimer, id: number): Timer {
+  const durationMs = whole(row.durationMs, 1000, maxDurationMs, 60_000)
+  const remainingMs = whole(row.remainingMs, 0, maxDurationMs, durationMs)
+  const startedAt = whole(row.startedAtMs, 0, Number.MAX_SAFE_INTEGER, 0)
+  const endAt = whole(row.endAtMs, 0, Number.MAX_SAFE_INTEGER, 0)
+  const kept = { id, durationMs, revision: whole(row.revision, 0, Number.MAX_SAFE_INTEGER, 1), label: labelOf(row.label) }
+  const ready: Timer = { ...kept, remainingMs: durationMs, status: "Ready", startedAt: 0, endAt: 0, ringStartedAt: 0 }
+  const paused: Timer = { ...ready, remainingMs, status: "Paused" }
+  switch (row.status) {
+    case "running": return endAt > startedAt && remainingMs > 0 ? { ...ready, remainingMs, status: "Running", startedAt, endAt } : remainingMs > 0 ? paused : ready
+    case "paused": return remainingMs > 0 ? paused : ready
+    case "ringing": return { ...ready, remainingMs: 0, status: "Ringing", ringStartedAt: whole(row.ringStartedAtMs, 0, Number.MAX_SAFE_INTEGER, 0) }
+    default: return ready
+  }
+}
+
+export effect function adoptEarlierClock(text: string, at: Moment) {
+  const parsed = Effect.try((): unknown => JSON.parse(text)) catch () => undefined
+  const earlier = Option.getOrUndefined(readClock(parsed))
+  if (earlier === undefined) throw new ClockEarlierUnreadable({ reason: "The earlier Clock snapshot is not a Clock records snapshot." })
+  const alarms = present(earlier.alarms, readAlarm).slice(0, maxAlarms).map((row, index) => adoptAlarm(row, index + 1, at))
+  const timers = present(earlier.timers, readTimer).slice(0, maxTimers).map((row, index) => adoptTimer(row, index + 1))
+  const cities = [...new Set(present(earlier.world, readCity).flatMap((row) => cityForZone(row.timeZone, row.city)?.id ?? []))].slice(0, maxCities)
+  return {
+    alarms: decodeAlarms({ ...noAlarms, issued: alarms.length, items: alarms }) catch () => noAlarms,
+    timers: decodeTimers({ issued: timers.length, items: timers }) catch () => noTimers,
+    world: decodeWorld({ cities }) catch () => noCities,
+  } satisfies KeptClock
+}

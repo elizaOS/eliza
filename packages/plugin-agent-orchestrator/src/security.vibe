@@ -436,12 +436,26 @@ const ALLOWED_REPO_HOSTS: ReadonlySet<string> = new Set([
   "bitbucket.org",
 ])
 
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
 export effect function assertSafeGitRemote(remote: string): string!UnsafeGitRemoteError {
   const trimmed = remote.trim()
   if (!trimmed || trimmed.startsWith("-") || /^ext::/iu.test(trimmed) || trimmed.includes("--upload-pack")) {
     throw new UnsafeGitRemoteError({ remote, reason: "unsafe_git_remote_option" })
   }
-  if (/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/u.test(trimmed)) {
+  const slugMatch = trimmed.match(/^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)$/u)
+  if (slugMatch) {
+    const owner = slugMatch[1]
+    const repo = slugMatch[2]
+    if (owner === "." || owner === ".." || repo === "." || repo === "..") {
+      throw new UnsafeGitRemoteError({ remote, reason: "invalid_remote_slug" })
+    }
     return `https://github.com/${trimmed}`
   }
   const parsed = try Effect.try({
@@ -454,6 +468,16 @@ export effect function assertSafeGitRemote(remote: string): string!UnsafeGitRemo
   if (!ALLOWED_REPO_HOSTS.has(parsed.hostname.toLowerCase())) {
     throw new UnsafeGitRemoteError({ remote, reason: `disallowed_host_${parsed.hostname}` })
   }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new UnsafeGitRemoteError({ remote, reason: "embedded_credentials_disallowed" })
+  }
+  if (parsed.port !== "" && parsed.port !== "443") {
+    throw new UnsafeGitRemoteError({ remote, reason: "disallowed_port" })
+  }
+  const pathSegments = parsed.pathname.split("/").filter(Boolean)
+  if (pathSegments.length < 2 || pathSegments.some((segment) => segment === "." || segment === "..")) {
+    throw new UnsafeGitRemoteError({ remote, reason: "invalid_remote_path" })
+  }
   return parsed.toString()
 }
 
@@ -461,12 +485,19 @@ export effect function assertSafeGitRef(ref: string): string!UnsafeGitRefError {
   const trimmed = ref.trim()
   if (
     !trimmed
+    || trimmed === "@"
     || trimmed.startsWith("-")
+    || trimmed.startsWith("/")
+    || trimmed.startsWith(".")
     || trimmed.includes("..")
+    || trimmed.includes("//")
+    || trimmed.includes("/.")
     || trimmed.includes("@{")
+    || hasControlChar(trimmed)
     || /[\s~^:?*[\]\\]/u.test(trimmed)
     || trimmed.endsWith(".lock")
     || trimmed.endsWith("/")
+    || trimmed.endsWith(".")
   ) {
     throw new UnsafeGitRefError({ ref, reason: "invalid_git_ref" })
   }
@@ -538,7 +569,7 @@ export effect function ensureTaskWorkdir(
   baseRoot?: string,
 ): string!WorkspaceOperationError {
   const root = baseRoot ?? defaultWorkspacesRoot()
-  const safeSlug = taskSlug.replace(/[^a-zA-Z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "") || "task"
+  const safeSlug = taskSlug.replace(/[^a-zA-Z0-9._-]+/gu, "-").replace(/^[.-]+|[.-]+$/gu, "") || "task"
   const target = joinPath(root, safeSlug)
   return try resolveAllowedWorkdir(target, [root], true)
 }

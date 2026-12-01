@@ -160,21 +160,26 @@ module node {
     const fingerprint = (incremental: string) => `Acme/${channel.product}/stallion:17/CP2A.260605.016/${incremental}:user/release-keys`
     const generic = (incremental: string) => `Android/generic_system/generic:17/CP2A.260605.016/${incremental}:user/release-keys`
     const patch = "2026-06-05"
-    const build = (name: string, incremental: string, timestamp: string) => zip(root, name, {
+    const build = (name: string, incremental: string, timestamp: string, unsafe = false) => zip(root, name, {
       ...boot.images,
       "META/misc_info.txt": "avb_vbmeta_algorithm=SHA256_RSA4096\n",
+      "SYSTEM/bin/[": "test binary",
+      "SYSTEM/framework/oat/arm64/apex@com.android.adservices@javalib@service.jar@classes.odex": "test precompiled class",
+      ...(unsafe ? { "SYSTEM/control\nbyte": "invalid ZIP path" } : {}),
       "SYSTEM/build.prop": `ro.system.build.fingerprint=${generic(incremental)}\nro.build.id=CP2A.260605.016\nro.build.version.release=17\nro.build.version.release_or_codename=17\nro.build.version.incremental=${incremental}\nro.build.type=user\nro.build.tags=release-keys\nro.build.date.utc=${timestamp}\nro.build.version.security_patch=${patch}\n`,
       "PRODUCT/etc/build.prop": `ro.product.product.brand=Acme\nro.product.product.name=${channel.product}\nro.product.product.device=stallion\nro.product.build.fingerprint=${fingerprint(incremental)}\n`,
     })
     const target = await build("target.zip", "101", "1794629999")
     const previous = await build("previous.zip", "100", "1794629998")
+    const unsafe = await build("unsafe.zip", "101", "1794629999", true)
     const cases = [
-      { name: "full", post: fingerprint("101"), pre: null, expected: fingerprint("101") },
-      { name: "incremental", post: fingerprint("101"), pre: fingerprint("100"), expected: fingerprint("101") },
-      { name: "wrong-output", post: generic("101"), pre: null, expected: null },
-      { name: "wrong-base", post: fingerprint("101"), pre: generic("100"), expected: null },
+      { name: "full", post: fingerprint("101"), pre: null, expected: fingerprint("101"), target },
+      { name: "incremental", post: fingerprint("101"), pre: fingerprint("100"), expected: fingerprint("101"), target },
+      { name: "wrong-output", post: generic("101"), pre: null, expected: null, target },
+      { name: "wrong-base", post: fingerprint("101"), pre: generic("100"), expected: null, target },
+      { name: "unsafe-path", post: fingerprint("101"), pre: null, expected: null, target: unsafe },
     ]
-    return Promise.all(cases.map(async ({ name, post, pre, expected }) => {
+    return Promise.all(cases.map(async ({ name, post, pre, expected, target }) => {
       const payload = "a digest-bound test payload"
       const hash = createHash("sha256").update(payload).digest("base64")
       const ota = await zip(root, `${name}.zip`, { "payload.bin": payload, "payload_properties.txt": `FILE_HASH=${hash}\nFILE_SIZE=${payload.length}\n`,

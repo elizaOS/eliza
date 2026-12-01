@@ -1,4 +1,4 @@
-// spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy"
+// spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy"; spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
 import { escalationDue, mayImportReminder, validReminderDelivery, type ReminderDelivery } from "../gen/reminders.effect.vibe"
 
 export error ReminderRecordsUnavailable { reason: string }
@@ -23,3 +23,5 @@ export effect function overdueReminders(ownerId: string) {
   const pending = try records.pendingForOwner(ownerId)
   return pending.filter((row) => row.ownerId === ownerId && validReminderDelivery(row) && escalationDue(row, at))
 }
+
+export { remindersAction, remindersModule, remindersModuleName, remindersModuleWith, remindersPlugin, remindersProvider, remindersRoutes, RemindersUnavailable, type RemindersOptions } from "./agent.vibe"
