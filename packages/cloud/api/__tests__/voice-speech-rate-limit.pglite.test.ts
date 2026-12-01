@@ -365,6 +365,7 @@ async function speakOnce(
       ),
     ),
   );
+  await response.clone().arrayBuffer();
   await Promise.allSettled(pending);
   return response;
 }
