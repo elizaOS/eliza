@@ -12,7 +12,19 @@ type InferenceStore = NonNullable<ReturnType<typeof buildRedisClient>> & {
 };
 let lastStore: { id: string; client: InferenceStore } | undefined;
 export function inferenceStoreClient(): InferenceStore {
-  const env = getCloudAwareEnv();
+  const bindings = getCloudAwareEnv();
+  const url = bindings.ELIZA_V3_INFERENCE_REDIS_URL;
+  const token = bindings.ELIZA_V3_INFERENCE_REDIS_TOKEN;
+  if ((url !== undefined || token !== undefined) && (!url?.trim() || !token?.trim()))
+    throw new Error("Dedicated inference Redis requires its stage URL and bearer.");
+  const env: NodeJS.ProcessEnv =
+    url && token
+      ? {
+          DIRECT_REDIS_BACKEND: "redis-rest",
+          KV_REST_API_URL: url,
+          KV_REST_API_TOKEN: token,
+        }
+      : bindings;
   const id = hash(
     JSON.stringify([
       env.DIRECT_REDIS_BACKEND,

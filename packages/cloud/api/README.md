@@ -36,7 +36,10 @@ Worker lifetime reserve synchronously against the primary.
 
 The hosted read-only batch speech routes check standing in Redis once. A valid
 observation lasts at most 60 seconds and ends earlier at credential or funding
-expiry. Before a paid vendor request, the Worker consumes a single-use permit
+expiry. A deployment with a distinct inference cache binds its stage's
+`ELIZA_V3_INFERENCE_REDIS_URL` and `ELIZA_V3_INFERENCE_REDIS_TOKEN`.
+Background account refresh continues to use the account service's own stores.
+Before a paid vendor request, the Worker consumes a single-use permit
 already held in that isolate. A cold isolate returns a retryable 503. It asks
 the stage's Durable Object for more capacity after the response ends. Speech
 served from the first-line audio cache needs no provider permit.

@@ -1395,6 +1395,27 @@ async function fundedSpeechKey() {
   return key;
 }
 
+test("a dedicated hosted inference cache leaves the ordinary account cache isolated", async () => {
+  const { inferenceStoreClient } = await import(
+    "@elizaos/cloud-shared/lib/cache/readonly-inference-store"
+  );
+  const config = {
+    ...inferenceRedis.bindings,
+    KV_REST_API_URL: "http://127.0.0.1:1",
+    ELIZA_V3_INFERENCE_REDIS_URL: inferenceRedis.bindings.KV_REST_API_URL,
+    ELIZA_V3_INFERENCE_REDIS_TOKEN: inferenceRedis.bindings.KV_REST_API_TOKEN,
+  };
+  await runWithCloudBindingsAsync(config, async () => {
+    expect(await inferenceStoreClient().evalRo("return 1", [], [])).toBe(1);
+  });
+  await runWithCloudBindingsAsync(
+    { ...config, ELIZA_V3_INFERENCE_REDIS_TOKEN: "" },
+    async () => {
+      expect(() => inferenceStoreClient()).toThrow("Dedicated inference Redis");
+    },
+  );
+});
+
 const speechRead = { cacheReads: 1, gateCalls: 0, primary: 0 };
 
 /** A real permit expires at the UTC minute boundary even between two fixture HTTP calls. */
