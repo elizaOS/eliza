@@ -175,7 +175,7 @@ export effect function transcribeVideo(runtime: IAgentRuntime, source: string) {
 
 export class VideoService extends Service {
   static override serviceType = ServiceType.VIDEO
-  override capabilityDescription = "Read video metadata and extract captions or transcribe direct video audio."
+  override capabilityDescription = "Read video metadata and extract captions or transcribe video audio."
 
   static override start(runtime: IAgentRuntime): Promise<VideoService> {
     return Promise.resolve(new VideoService(runtime))
