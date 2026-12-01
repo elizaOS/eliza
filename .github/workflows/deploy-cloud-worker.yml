@@ -298,7 +298,8 @@ jobs:
           const configured = models.map(({ id, provider, upstreamModel }) => {
             const settings = providers.find(({ id }) => id === provider)
             const target = targets.find(([base, binding, upstream]) =>
-              settings?.baseUrl === base && settings.apiKeyEnv === binding && upstreamModel === upstream)
+              settings?.baseUrl === base && (settings.kind === undefined || settings.kind === "http") &&
+              settings.apiKeyEnv === binding && upstreamModel === upstream)
             if (!target) throw new Error("No protected provider qualification for advertised chat model " + id)
             return target
           })
