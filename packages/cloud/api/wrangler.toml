@@ -159,6 +159,10 @@ name = "SPEECH_RELAY_SESSIONS"
 class_name = "SpeechRelayCoordinator"
 
 [[durable_objects.bindings]]
+name = "HOSTED_VOICE_CONNECTIONS"
+class_name = "HostedVoiceConnection"
+
+[[durable_objects.bindings]]
 name = "SHARED_RUNTIME_CONVERSATIONS"
 class_name = "SharedRuntimeConversation"
 
@@ -197,6 +201,10 @@ type = "durable-object"
 storage = "sqlite"
 
 [exports.SpeechRelayCoordinator]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.HostedVoiceConnection]
 type = "durable-object"
 storage = "sqlite"
 
@@ -601,6 +609,10 @@ storage = "sqlite"
 type = "durable-object"
 storage = "sqlite"
 
+[env.staging.exports.HostedVoiceConnection]
+type = "durable-object"
+storage = "sqlite"
+
 [env.staging.exports.HfEgressState]
 type = "durable-object"
 storage = "sqlite"
@@ -894,6 +906,10 @@ name = "SPEECH_RELAY_SESSIONS"
 class_name = "SpeechRelayCoordinator"
 
 [[env.staging.durable_objects.bindings]]
+name = "HOSTED_VOICE_CONNECTIONS"
+class_name = "HostedVoiceConnection"
+
+[[env.staging.durable_objects.bindings]]
 name = "SHARED_RUNTIME_CONVERSATIONS"
 class_name = "SharedRuntimeConversation"
 
@@ -1177,6 +1193,10 @@ class_name = "AuthenticationState"
 [[env.production.durable_objects.bindings]]
 name = "SPEECH_RELAY_SESSIONS"
 class_name = "SpeechRelayCoordinator"
+
+[[env.production.durable_objects.bindings]]
+name = "HOSTED_VOICE_CONNECTIONS"
+class_name = "HostedVoiceConnection"
 
 [[env.production.durable_objects.bindings]]
 name = "SHARED_RUNTIME_CONVERSATIONS"

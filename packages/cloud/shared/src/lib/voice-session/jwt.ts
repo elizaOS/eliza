@@ -209,6 +209,18 @@ export async function verifyVoiceSessionToken(
   expected?: Partial<VoiceSessionTokenClaims>,
   options?: { now?: () => number; store?: AuthenticationStateStore },
 ): Promise<VoiceSessionTokenVerifyResult> {
+  const result = await verifyVoiceSessionSignature(token, expected, options);
+  if (await readVoiceSessionRevocation(result.jti, options?.store)) {
+    throw new VoiceSessionTokenError("voice-session token has been revoked", "revoked");
+  }
+  return result;
+}
+
+export async function verifyVoiceSessionSignature(
+  token: string,
+  expected?: Partial<VoiceSessionTokenClaims>,
+  options?: { now?: () => number },
+): Promise<VoiceSessionTokenVerifyResult> {
   if (!isVoiceSessionJwtConfigured()) {
     throw new VoiceSessionTokenError(
       "voice-session JWT verification key is not configured",
@@ -269,10 +281,6 @@ export async function verifyVoiceSessionToken(
         );
       }
     }
-  }
-
-  if (await readVoiceSessionRevocation(jti, options?.store)) {
-    throw new VoiceSessionTokenError("voice-session token has been revoked", "revoked");
   }
 
   return { claims, jti, expSeconds };

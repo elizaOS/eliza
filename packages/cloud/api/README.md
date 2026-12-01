@@ -57,6 +57,27 @@ credit price. Other public speech dispatches require
 verified worst-case cost for every format, voice, model and option reachable
 in that deployment. ElevenLabs shared voices can carry custom rate
 multipliers. Compressed audio duration estimates only size customer billing.
+
+Conversational voice mints each signed session into its stage's
+`HOSTED_VOICE_CONNECTIONS` namespace. Configure `hostedVoice.providerOpens`,
+`pcmBytes`, `synthesisWireBytes`, and `conversationRequests` on that same
+exposure policy. The hold covers up to three Cartesia credits per second of
+16 kHz mono PCM, rounded up per connection, and one credit per input
+character bounded by the transmitted synthesis bytes. It uses the greater of
+the account override and the highest published self-serve Cartesia rate.
+Supported Fish models are bounded at $15 per million synthesis bytes,
+including fallback and retries. [Cartesia pricing](https://www.cartesia.ai/pricing)
+and [Fish API rates](https://fish.audio/app/developers/).
+
+Set `maximumPerCallMicros["agent-runtime"]["hosted-voice-session"]` for a
+certified conversation backend. The backend ceiling must cover every model,
+tool and retry it can invoke during the reserved conversation requests.
+The control request reserves the supplier exposures and daily voice minutes.
+The socket checks standing at each audio window and checks its remaining
+supplier budget locally before each connection, frame or turn. A restarted
+owner requires a fresh mint. Completed turns can refresh standing for the next
+window after reply delivery. A continuous turn stops at the previous
+observation's hard deadline.
 An unconfigured bound declines dispatch. Configured bounds and spend limits
 are stage-specific and must be verified before routing public traffic.
 

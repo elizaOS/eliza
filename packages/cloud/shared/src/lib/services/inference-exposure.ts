@@ -104,6 +104,28 @@ async function allocate(
   return made;
 }
 
+/** Mint paths own the permit in their live session instance. The public data plane only consumes it locally. */
+export async function reserveControlExposure(demand: InferenceExposureDemand) {
+  const assigned = await allocate(demand, inferenceStorePrefix());
+  if (!assigned) return unavailable();
+  let active = false;
+  let used = false;
+  let closed: Promise<void> | undefined;
+  return {
+    activate() {
+      if (closed || Date.now() >= assigned.endsAt) return unavailable();
+      active = true;
+    },
+    start() {
+      if (closed || !active) return unavailable();
+      used = true;
+    },
+    finish() {
+      return (closed ??= closeAssigned(assigned, { kind: used ? "unknown" : "unused" }));
+    },
+  };
+}
+
 function slot(demand: InferenceExposureDemand, stage: string): string {
   if (
     !demand.operation &&

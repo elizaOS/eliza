@@ -12,6 +12,23 @@ const limits = z.object({
   providers: z.record(z.string(), usdMicros),
   maximumPerCallMicros: z.record(id, z.record(id, usdMicros)).optional(),
 });
+const units = z.number().int().positive().max(2_147_483_647);
+const voiceSessionLimits = z.object({
+  hostedVoice: z.object({
+    providerOpens: units,
+    pcmBytes: units,
+    synthesisWireBytes: units,
+    conversationRequests: units,
+  }),
+});
+export function hostedVoiceLimits(policy: string | undefined) {
+  try {
+    return voiceSessionLimits.parse(JSON.parse(policy ?? "")).hostedVoice;
+  } catch {
+    return undefined;
+  }
+}
+
 const issue = z.object({
   action: z.literal("issue"),
   permit: z.uuid(),

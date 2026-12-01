@@ -92,8 +92,12 @@ export function observedSpeechWindows(
           }),
           { ex: Math.max(1, Math.ceil((until - Date.now()) / 1000)) },
         );
+        return { funding, until };
       });
-    tail = task;
+    tail = task.then(
+      () => {},
+      () => {},
+    );
     return task;
   };
 
@@ -101,61 +105,69 @@ export function observedSpeechWindows(
     if (!observed || Date.now() >= fundingEnd)
       throw Error("Speech funding or credential has expired");
   };
+  const observeStanding = async () => {
+    const value = await inferenceStoreClient().get<unknown>(key);
+    const entry: unknown =
+      typeof value === "string" ? JSON.parse(value) : value;
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      !("checkedAt" in entry) ||
+      typeof entry.checkedAt !== "number" ||
+      !Number.isSafeInteger(entry.checkedAt) ||
+      entry.checkedAt > Date.now() ||
+      Date.now() - entry.checkedAt >= 60_000 ||
+      !("until" in entry) ||
+      typeof entry.until !== "number" ||
+      !Number.isSafeInteger(entry.until) ||
+      Date.now() >= Math.min(horizon, entry.until) ||
+      !("credentialEnd" in entry) ||
+      typeof entry.credentialEnd !== "number" ||
+      !Number.isSafeInteger(entry.credentialEnd) ||
+      !("funding" in entry) ||
+      !isInferenceAdmissionSnapshot(entry.funding) ||
+      entry.funding.billingHold === undefined ||
+      !("daily" in entry) ||
+      !entry.daily ||
+      typeof entry.daily !== "object"
+    )
+      throw Error("Speech authorization is unavailable");
+    const d = entry.daily;
+    if (
+      !("day" in d) ||
+      d.day !== resolveDay(Date.now()).day ||
+      !("userUsedMinutes" in d) ||
+      typeof d.userUsedMinutes !== "number" ||
+      !Number.isFinite(d.userUsedMinutes) ||
+      d.userUsedMinutes < 0 ||
+      !("organizationUsedMinutes" in d) ||
+      typeof d.organizationUsedMinutes !== "number" ||
+      !Number.isFinite(d.organizationUsedMinutes) ||
+      d.organizationUsedMinutes < 0
+    )
+      throw Error("Speech quota is unavailable");
+    observed = entry.funding;
+    fundingEnd = Math.min(
+      horizon,
+      entry.credentialEnd,
+      entry.until,
+      entry.checkedAt + 60_000,
+      observed.subscriptionFunded && observed.authority.effectiveUntil
+        ? Date.parse(observed.authority.effectiveUntil)
+        : horizon,
+    );
+    assertCurrent();
+    if (observed.billingHold)
+      throw new BillingHoldActiveError(identity.organizationId, "0.000000");
+    return {
+      day: d.day,
+      userUsedMinutes: d.userUsedMinutes,
+      organizationUsedMinutes: d.organizationUsedMinutes,
+    };
+  };
   const usageStore: VoiceUsageStore = {
     async checkAndRecord(_identity, requestedMinutes, requestedLimits) {
-      const value = await inferenceStoreClient().get<unknown>(key);
-      const entry: unknown =
-        typeof value === "string" ? JSON.parse(value) : value;
-      if (
-        !entry ||
-        typeof entry !== "object" ||
-        !("checkedAt" in entry) ||
-        typeof entry.checkedAt !== "number" ||
-        !Number.isSafeInteger(entry.checkedAt) ||
-        entry.checkedAt > Date.now() ||
-        Date.now() - entry.checkedAt >= 60_000 ||
-        !("until" in entry) ||
-        typeof entry.until !== "number" ||
-        !Number.isSafeInteger(entry.until) ||
-        Date.now() >= Math.min(horizon, entry.until) ||
-        !("credentialEnd" in entry) ||
-        typeof entry.credentialEnd !== "number" ||
-        !Number.isSafeInteger(entry.credentialEnd) ||
-        !("funding" in entry) ||
-        !isInferenceAdmissionSnapshot(entry.funding) ||
-        entry.funding.billingHold === undefined ||
-        !("daily" in entry) ||
-        !entry.daily ||
-        typeof entry.daily !== "object"
-      )
-        throw Error("Speech authorization is unavailable");
-      const d = entry.daily;
-      if (
-        !("day" in d) ||
-        d.day !== resolveDay(Date.now()).day ||
-        !("userUsedMinutes" in d) ||
-        typeof d.userUsedMinutes !== "number" ||
-        !Number.isFinite(d.userUsedMinutes) ||
-        d.userUsedMinutes < 0 ||
-        !("organizationUsedMinutes" in d) ||
-        typeof d.organizationUsedMinutes !== "number" ||
-        !Number.isFinite(d.organizationUsedMinutes) ||
-        d.organizationUsedMinutes < 0
-      )
-        throw Error("Speech quota is unavailable");
-      observed = entry.funding;
-      fundingEnd = Math.min(
-        horizon,
-        entry.credentialEnd,
-        entry.until,
-        entry.checkedAt + 60_000,
-        observed.subscriptionFunded && observed.authority.effectiveUntil
-          ? Date.parse(observed.authority.effectiveUntil)
-          : horizon,
-      );
-      assertCurrent();
-      if (observed.billingHold)
-        throw new BillingHoldActiveError(identity.organizationId, "0.000000");
+      const d = await observeStanding();
       if (prepaid) {
         const window = ready.get(next);
         if (!window || requestedMinutes !== 1 || window.day !== d.day)
@@ -261,6 +273,8 @@ export function observedSpeechWindows(
   };
   return {
     refresh,
+    assertCurrent,
+    observeStanding,
     usageStore,
     prepare,
     reserve,
