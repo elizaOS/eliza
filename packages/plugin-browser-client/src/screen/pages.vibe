@@ -6,6 +6,16 @@ import type { Event as ShareEvent } from "../../gen/browser__screen__share.effec
 export type PageMachine = Page.Machine.Shape
 export type PageRuntime = ManagedRuntime.ManagedRuntime<Page.Machine, never>
 
+interface NavigationApproval {
+  readonly load: number
+  readonly current: boolean!!
+}
+
+interface PageAim {
+  readonly address: string
+  readonly approval?: NavigationApproval
+}
+
 export type HistoryRow = { readonly url: string; readonly stamp: number; readonly title?: string; readonly at?: number }
 export type HistoryEdit = { readonly ticket: number; readonly stamps: ReadonlySet<number> }
 export type HistoryChange =
@@ -19,8 +29,9 @@ export service BrowserPages {
   notify(): void!!
   of(tab: number): PageMachine!!
   runtime(tab: number): PageRuntime!!
-  aim(tab: number, address: string): void!!
+  aim(tab: number, address: string, approval?: NavigationApproval): void!!
   aimed(tab: number): Option.Option<string>!!
+  navigationAim(tab: number): Option.Option<PageAim>!!
   seek(tab: number, text: string): void!!
   sought(tab: number): string!!
   findTicket(tab: number, ticket: number): void!!
@@ -46,7 +57,7 @@ export interface PageMaking {
 
 export effect function browserPages(making: PageMaking): BrowserPages.Shape!!Scope.Scope {
   const made = new Map<number, { readonly machine: PageMachine; runtime?: PageRuntime }>()
-  const aims = new Map<number, string>()
+  const aims = new Map<number, PageAim>()
   const finds = new Map<number, { text: string; ticket: number }>()
   const desktops = new Set<number>()
   const listeners = new Set<() => void>()
@@ -91,8 +102,9 @@ export effect function browserPages(making: PageMaking): BrowserPages.Shape!!Sco
       if (one.runtime === undefined) one.runtime = ManagedRuntime.make(Layer.succeed(Page.Machine, one.machine))
       return one.runtime
     },
-    aim: (tab: number, address: string) => sync(() => { aims.set(tab, address) }),
-    aimed: (tab: number) => sync(() => Option.fromNullishOr(aims.get(tab))),
+    aim: (tab: number, address: string, approval?: NavigationApproval) => sync(() => { aims.set(tab, { address, ...(approval === undefined ? {} : { approval }) }) }),
+    aimed: (tab: number) => sync(() => Option.fromNullishOr(aims.get(tab)?.address)),
+    navigationAim: (tab: number) => sync(() => Option.fromNullishOr(aims.get(tab))),
     seek: (tab: number, text: string) => sync(() => { finds.set(tab, { text, ticket: finds.get(tab)?.ticket ?? 0 }); notifyListeners() }),
     sought: (tab: number) => sync(() => finds.get(tab)?.text ?? ""),
     findTicket: (tab: number, ticket: number) => sync(() => {

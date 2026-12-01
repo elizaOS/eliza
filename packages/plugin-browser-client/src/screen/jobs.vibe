@@ -210,27 +210,33 @@ effect function visited(tab: number, load: number): void!!(BrowserPages | Browse
   try tellTabs({ type: "touch", tab })
 }
 
-// spec/browser/screen/address.md, "Submitting text opens it, searches for it or says why not, and blank text is not submitted"; spec/browser/screen/address.md, "Back and forward move through the tab's own pages"; spec/browser/screen/address.md, "Reload loads a shown, failed or stopped page again"
+// spec/browser/screen/address.md, "Submitting text opens it, searches for it or says why not, and blank text is not submitted"; spec/browser/screen/address.md, "Back and forward move through the tab's own pages"; spec/browser/screen/address.md, "Reload loads a shown, failed or stopped page again"; spec/browser/screen/index.md, "A page the owner's whole message asked for opens at once, typed or spoken, and any other page waits for the owner's Open"
 effect function went(tab: number, load: number, way: Way): PageEvent!!(BrowserTabHost | BrowserPages | Tabs.Machine) {
   const failed: PageEvent = { type: "failed", load }
   return effect {
     const host = try BrowserTabHost
     if (!(try host.observing())) return failed
-    const s = try (try Tabs.Machine).get()
-    const p = try pageOf(tab)
-    if (!s.open.includes(tab) || p.phase !== "Loading" || p.load !== load) return failed
+    const tabs = try Tabs.Machine
+    const s = try tabs.get()
+    if (!s.open.includes(tab) || !Page.canCommitted(try pageOf(tab), load)) return failed
+    const pages = try BrowserPages
+    const aimed = try pages.navigationAim(tab)
     elsewhere.delete(browserTabId(tab))
     try tellShare(tab, { type: "pageChanged" })
     if (!s.native.includes(tab) && !(try tellTabs({ type: "load", tab }))) return failed
     try made(tab, Tabs.kindOf(s, tab))
     const id = browserTabId(tab)
     if (way === "Address" || way === "Query") {
-      const aimed = try (try BrowserPages).aimed(tab)
       if (Option.isNone(aimed)) return failed
+      const { address, approval } = aimed.value
+      if (approval !== undefined && (approval.load !== load || !(try approval.current))) return failed
+      if (!(try tabs.get()).open.includes(tab) || !Page.canCommitted(try pageOf(tab), load)) return failed
+      const current = try pages.navigationAim(tab)
+      if (Option.isNone(current) || current.value !== aimed.value) return failed
       if (host.web === undefined) {
-        host.session.beginNavigation(id, aimed.value)
-        try hosted("navigate", (plugin, session) => plugin.navigate({ session, id, url: aimed.value }))
-      } else if (!(try sync(() => host.web?.navigate(id, load, aimed.value)))) return failed
+        host.session.beginNavigation(id, address)
+        try hosted("navigate", (plugin, session) => plugin.navigate({ session, id, url: address }))
+      } else if (!(try sync(() => host.web?.navigate(id, load, address)))) return failed
     } else {
       if (host.web === undefined) {
         const command = way === "Again" ? "reload" : way === "Backward" ? "back" : "forward"
