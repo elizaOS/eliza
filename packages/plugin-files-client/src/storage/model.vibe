@@ -242,8 +242,7 @@ export effect function decodeFilesFilter(input: unknown): FilesFilter!FilterRefu
 
 export function filterTime(value: string, end = false): number {
   if (value.length !== 10) return Date.parse(value)
-  const [year, month, day] = value.split("-").map(Number)
-  return end ? new Date(year, month - 1, day + 1).getTime() - 1 : new Date(year, month - 1, day).getTime()
+  return end ? Date.parse(`${value}T24:00`) - 1 : Date.parse(`${value}T00:00`)
 }
 
 const words = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^\p{L}\p{N}\p{M}]+/u).filter((word) => word !== "")

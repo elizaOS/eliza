@@ -207,7 +207,10 @@ it.effect('Claim an empty or complete folder only when the listing knows (spec/f
       const throughToday = { from: noon, to: "2026-11-23" }
       const dateFilter = try decodeFilesFilter(throughToday)
       const reversedRange = try Effect.flip(decodeFilesFilter({ from: tomorrow, to: throughToday.to }))
+      const acrossEarlyYears = { from: "0099-12-31", to: "0100-01-01" }
+      const earlyYearFilter = try decodeFilesFilter(acrossEarlyYears)
       assert.deepEqual(dateFilter, throughToday)
+      assert.deepEqual(earlyYearFilter, acrossEarlyYears)
       assert.equal(reversedRange._tag, "FilterRefused")
       const local = try on(localVolume(root), effect { return ((try FilesVolume).list("Download") catch () => undefined) })
       const empty = try on(localVolume(root), effect { return try (try FilesVolume).query({ text: "nothing" }) })
