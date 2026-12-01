@@ -163,7 +163,7 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
     return response.status
   }
   const spendLimits = { globalMicros: 50_000, accountMicros: 50_000, providers: { llm: 50_000, cartesia: 50_000 },
-    pcmBatchMicrosPerSecond: 400, maximumPerCallMicros: { llm: { "chat/upstream-chat": 200 }, cartesia: { "synthesis/model-1/voice-1": 300, "transcription/pcm": 400, "realtime-window": 500 } } }
+    batchMicrosPerSecond: 400, maximumPerCallMicros: { llm: { "chat/upstream-chat": 200 }, cartesia: { "synthesis/model-1/voice-1": 300, "transcription/pcm": 400, "transcription/opus": 400, "realtime-window": 500 } } }
   return { bindings: { ...bindings, DATABASE_URL: upstream.href, PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify(spendLimits) },
     async standing() {
       const work = new Set<Promise<unknown>>()
@@ -331,22 +331,28 @@ test('streams chat and batch speech with one read while writes wait, and starts 
         if (typeof sessionId !== "string" || typeof token !== "string") throw new Error("Missing speech session ticket")
         return { sessionId, token, relay: await openRelay(url, sessionId) }
       }
+      const opus = new Uint8Array(Buffer.from("T2dnUwACAAAAAAAAAAB9/1QyAAAAADDJH1MBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAH3/VDIBAAAAan2CxAE8T3B1c1RhZ3MMAAAATGF2ZjYzLjEuMTAxAQAAABwAAABlbmNvZGVyPUxhdmM2My4xLjEwMSBsaWJvcHVzT2dnUwAEuBcAAAAAAAB9/1QyAgAAAOPa5XQHAwMDAwMDA/j//vj//vj//vj//vj//vj//vj//g==", "base64"))
+      const transcribe = (body: FormData) => fetch(url + "/api/v1/voice/stt", { method: "POST", headers: { authorization: speech.headers.authorization }, body, signal })
       const requests = [
         () => fetch(url + "/api/v1/chat/completions", { method: "POST", headers: speech.headers, body: JSON.stringify({ model: "test-chat", messages: [{ role: "user", content: "Hello" }] }), signal }),
         () => fetch(url + "/api/v1/voice/tts", { method: "POST", headers: speech.headers, body: JSON.stringify({ text: "Read this aloud" }), signal }),
-        () => fetch(url + "/api/v1/voice/stt", { method: "POST", headers: { authorization: speech.headers.authorization }, body: recordingForm({}), signal }),
+        () => transcribe(recordingForm({})),
+        () => transcribe(recordingForm({}, "audio/ogg", opus)),
       ]
       const disguised = oneSecondWav()
       new DataView(disguised.buffer).setUint32(28, 3_200_000, true)
       const unsupported = await fetch(url + "/api/v1/voice/stt", { method: "POST", headers: { authorization: speech.headers.authorization }, body: recordingForm({}, "audio/wav", disguised), signal })
       expect(unsupported.status).toBe(503)
       await unsupported.text()
+      const incomplete = await transcribe(recordingForm({}, "audio/ogg", opus.slice(0, -1)))
+      expect(incomplete.status).toBe(503)
+      await incomplete.text()
       expect(await speech.reservations()).toEqual({})
       for (const [index, issue] of requests.entries()) {
         const denied = await issue()
         expect(denied.status).toBe(503)
         await denied.text()
-        await expect.poll(speech.reservations, { timeout: 10_000 }).toHaveProperty(String([200, 300, 400][index]), 4)
+        await expect.poll(speech.reservations, { timeout: 10_000 }).toHaveProperty(String([200, 300, 400, 400][index]), index === 3 ? 8 : 4)
       }
       const cold = await open({ consent: true })
       try {
@@ -354,7 +360,7 @@ test('streams chat and batch speech with one read while writes wait, and starts 
         await cold.relay.until((frame) => frame.kind === "close")
         expect(speech.voice.connections).toHaveLength(0)
       } finally { cold.relay.close() }
-      await expect.poll(speech.reservations, { timeout: 10_000 }).toEqual({ 200: 4, 300: 4, 400: 4, 500: 4 })
+      await expect.poll(speech.reservations, { timeout: 10_000 }).toEqual({ 200: 4, 300: 4, 400: 8, 500: 4 })
       speech.disconnectDatabase()
       const { relay, token } = await open({ consent: true })
       const liveCutoff = await speech.observeNextCutoff()
@@ -412,11 +418,13 @@ test('streams chat and batch speech with one read while writes wait, and starts 
         expect(audio.status).toBe(200)
         expect(new Uint8Array(await audio.arrayBuffer())).toEqual(synthesizedAudio)
       })
-      await speech.withOneRead(async () => {
-        const heard = await fetch(`${url}/api/v1/voice/stt`, { method: "POST", headers: { authorization: speech.headers.authorization }, body: recordingForm({}), signal })
-        expect(heard.status).toBe(200)
-        expect(await heard.text()).toContain(spokenTranscript)
-      })
+      for (const body of [recordingForm({}), recordingForm({}, "audio/ogg", opus)]) {
+        await speech.withOneRead(async () => {
+          const heard = await transcribe(body)
+          expect(heard.status).toBe(200)
+          expect(await heard.text()).toContain(spokenTranscript)
+        })
+      }
       const readEnd = (session: Awaited<ReturnType<typeof open>>) => Promise.race([
         session.relay.until((frame) => frame.kind === "close"),
         once(signal, "abort").then(() => { throw new Error("Timed out waiting for the refused speech relay") }),

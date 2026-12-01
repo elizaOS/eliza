@@ -16,6 +16,7 @@ const limitsSchema = Schema.Struct({
   accountMicros: money,
   providers: Schema.Record(Schema.String, money),
   maximumPerCallMicros: Schema.Record(Schema.String, Schema.Record(Schema.String, money)),
+  batchMicrosPerSecond: Schema.optionalKey(money),
   pcmBatchMicrosPerSecond: Schema.optionalKey(money),
   reportedTokenPrices: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Struct({ inputPer1K: money, outputPer1K: money, router: Schema.optionalKey(Schema.Struct({ endpoint: Schema.NonEmptyString, maximumPromptPer1K: money, maximumCompletionPer1K: money })) }))))
 })
@@ -28,7 +29,7 @@ const maximumSlots = 512
 export interface PublicInferenceOperation {
   readonly provider: string
   readonly operation: string
-  readonly pcmSeconds?: number
+  readonly maximumAudioSeconds?: number
 }
 
 interface Dimension {
@@ -121,7 +122,7 @@ export function missingPublicSupplierLimits(encoded: string | undefined, setting
     for (const model of settings.speech.tts.modelIds) for (const voice of settings.speech.tts.voiceIds) {
       operations.push({ provider: "cartesia", operation: "synthesis/" + model + "/" + voice })
     }
-    for (const mime of [...audioTypes, "pcm"]) operations.push({ provider: "cartesia", operation: "transcription/" + mime })
+    for (const mime of [...audioTypes, "pcm", "opus"]) operations.push({ provider: "cartesia", operation: "transcription/" + mime })
     operations.push({ provider: "cartesia", operation: "realtime-window" })
   }
   operations.push({ provider: "cloudflare", operation: "clef" })
@@ -174,8 +175,9 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
     const providerCap = limits?.providers[operation.provider]
     const maximum = limits?.maximumPerCallMicros[operation.provider]?.[operation.operation]
     if (!limits || typeof providerCap !== "number" || typeof maximum !== "number" || now < grant.checkedAt || now >= until) return retry()
-    const cost = operation.pcmSeconds === undefined || limits.pcmBatchMicrosPerSecond === undefined ? maximum :
-      Math.pow(2, Math.ceil(Math.log2(operation.pcmSeconds))) * limits.pcmBatchMicrosPerSecond
+    const perSecond = limits.batchMicrosPerSecond ?? (operation.operation === "transcription/pcm" ? limits.pcmBatchMicrosPerSecond : undefined)
+    const cost = operation.maximumAudioSeconds === undefined || perSecond === undefined ? maximum :
+      Math.pow(2, Math.ceil(Math.log2(operation.maximumAudioSeconds))) * perSecond
     if (!Number.isSafeInteger(cost) || cost < 1 || cost > maximum) return retry()
     const owner = grant.caller
     const keyId = owner.kind === "deviceKey" ? owner.grantKey : owner.sessionKey
