@@ -141,6 +141,7 @@ export type {
 export * from "./bridges/definitions/contacts.ts"
 export * from "./bridges/definitions/deep-links.ts"
 export * from "./bridges/definitions/files.ts"
+export * from "./bridges/definitions/launcher-update.ts"
 export * from "./bridges/definitions/location.ts"
 export type {
   AlbumChange,
