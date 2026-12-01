@@ -106,23 +106,6 @@ function authFailure(failure: TelegramCallFailed, wrong: "WrongCode" | "WrongPas
   return { tag: "AuthFailed", trouble: "Unreachable", wait: 0 }
 }
 
-function refusalOf(failure: TelegramCallFailed): TelegramAccountRefused {
-  if (floodCodes.has(failure.code)) return new TelegramAccountRefused({ status: 429, code: "TELEGRAM_FLOOD_WAIT", message: `Telegram asks to wait ${failure.seconds} seconds.` })
-  if (failure.code === "PEER_ID_INVALID") return new TelegramAccountRefused({ status: 404, code: failure.code, message: "Telegram does not know that chat." })
-  return new TelegramAccountRefused({ status: failure.code === "UNREACHABLE" ? 503 : 400, code: failure.code, message: failure.code === "UNREACHABLE" ? "Telegram could not be reached." : "Telegram refused the request." })
-}
-
-function statusOf(seen: { readonly configured: boolean; readonly auth: Status["auth"]; readonly now: number; readonly shown: Lobby; readonly person: Person | undefined }): Status {
-  const { shown, person } = seen
-  return {
-    configured: seen.configured, auth: seen.auth, now: seen.now,
-    ...(person === undefined ? {} : { user: person }),
-    ...(shown.code === undefined ? {} : { code: shown.code }),
-    ...(shown.passwordHint === undefined ? {} : { passwordHint: shown.passwordHint }),
-    ...(shown.qrUrl === undefined ? {} : { qrUrl: shown.qrUrl }),
-  }
-}
-
 function isFailed(value: unknown): value is Failed {
   return typeof value === "object" && value !== null && "failed" in value
 }
@@ -342,6 +325,26 @@ effect function needApi(api: TelegramUserApi | undefined): TelegramUserApi!Teleg
   return api
 }
 
+effect function accountStatus(
+  configured: boolean,
+  readAuth: Status["auth"]!!,
+  lobby: Ref.Ref<Lobby>,
+  user: Ref.Ref<Person | undefined>,
+): Status!! {
+  const now = try Clock.currentTimeMillis
+  const shown = try Ref.get(lobby)
+  const person = try Ref.get(user)
+  const auth = try readAuth
+  const qrUrl = auth.stage === "QrPending" && auth.qrExpiresAt > now ? shown.qrUrl : undefined
+  return {
+    configured, auth, now,
+    ...(person === undefined ? {} : { user: person }),
+    ...(shown.code === undefined ? {} : { code: shown.code }),
+    ...(shown.passwordHint === undefined ? {} : { passwordHint: shown.passwordHint }),
+    ...(qrUrl === undefined ? {} : { qrUrl }),
+  }
+}
+
 export effect function openTelegramAccount(host: AccountHost): TelegramAccount!! {
   const auth = try Ref.make(signedOut)
   const account = try accountOver(() => Ref.get(auth), (next) => Ref.set(auth, next))
@@ -360,9 +363,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
   }
   const run = freshRun()
 
-  effect function status(): Status!! {
-    return statusOf({ configured: api !== undefined, auth: try account.get(), now: try Clock.currentTimeMillis, shown: try Ref.get(lobby), person: try Ref.get(user) })
-  }
+  const status = () => accountStatus(api !== undefined, account.get(), lobby, user)
 
   effect function announce(): void!! {
     const shown = try status()
@@ -500,7 +501,9 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
         try revoke(state.credentialRev)
         throw notSignedIn
       }
-      throw refusalOf(failure)
+      if (floodCodes.has(failure.code)) throw new TelegramAccountRefused({ status: 429, code: "TELEGRAM_FLOOD_WAIT", message: `Telegram asks to wait ${failure.seconds} seconds.` })
+      if (failure.code === "PEER_ID_INVALID") throw new TelegramAccountRefused({ status: 404, code: failure.code, message: "Telegram does not know that chat." })
+      throw new TelegramAccountRefused({ status: failure.code === "UNREACHABLE" ? 503 : 400, code: failure.code, message: failure.code === "UNREACHABLE" ? "Telegram could not be reached." : "Telegram refused the request." })
     })
   }
 
