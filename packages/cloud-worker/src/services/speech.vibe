@@ -1,4 +1,4 @@
-// spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/speech.md, "Story: Speak a reply as audio"; spec/cloud/services/speech.md, "Story: Transcribe a recording"; spec/cloud/services/speech.md, "Batch speech uses its organization request key and the applicable standard limit"
+// spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/speech.md, "Story: Speak a reply as audio"; spec/cloud/services/speech.md, "Story: Transcribe a recording"; spec/cloud/services/speech.md, "Batch speech uses its organization request key and the applicable standard limit"; spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"
 import { Sink } from "effect"
 import { addFrame, maxSttBodyBytes, providerRetryMs, replyOf, settlementOf, speechHoldKey, sttCheck, sttCost, sttMeasured, ttsCheck, ttsHeaders, ttsQuote, type Pick as SpeechPick, type ProviderReply, type SpeechProfile, type SpeechSettlement, type TimedStream, type TtsRequest } from "../../gen/cloud__services__speech.effect.vibe"
 import { refused, Refused } from "../http/refusal.vibe"

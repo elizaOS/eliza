@@ -1,4 +1,4 @@
-// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"; spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"
+// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"; spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"; spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"
 import { maxSttBodyBytes } from "../../gen/cloud__services__speech.effect.vibe"
 import { corsGrant, enabledServices, profileAccepted, routeOpen, speechDeliveryOffered, type SpeechDelivery, methodsAnswer, type MethodsAnswer, type Capability as SpecCapability, type EnvironmentProfile as ProfileRow, type Profile as SpecProfile, type SignInSetup } from "../../gen/cloud__deployment.effect.vibe"
 import { CloudEnvironment as EnvironmentSchema, CloudProfile, type Capability, type EnvironmentProfile, type LegalDocument } from "./profile.schema.ts"

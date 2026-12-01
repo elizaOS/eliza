@@ -1,4 +1,4 @@
-// spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"
+// spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"; spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"
 import { offersSpeech, type EnvironmentProfile } from "@elizaos/cloud"
 import { audioTypes } from "../../gen/cloud__services__speech.effect.vibe"
 import { providerCapacityRemaining } from "../../gen/cloud__shared__metering.effect.vibe"

@@ -237,7 +237,7 @@ const stack = beforeAll(deploy(CloudWorkerWorkerdStack))
 afterAll(destroy(CloudWorkerWorkerdStack))
 
 test(
-  'serves health, public service document, sign-in methods, and static checkout outcome inside local workerd (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker")',
+  'serves health, public service document, sign-in methods, and constrained recording formats inside local workerd (spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A deployment serves the speech operations it advertises")',
   Effect.gen(function* () {
     const outputs = yield* stack
     expect(outputs?.url).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):/)
