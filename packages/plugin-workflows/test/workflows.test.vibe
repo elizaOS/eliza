@@ -445,8 +445,8 @@ it.live('Remove a workflow only when its runs are settled and restore it safely 
   try check(() => assert.deepStrictEqual([
     restoredRevision.removed, restoredRevision.active, restoredSource.sourceDigest, restoredRow?.name, restoredRow?.description,
     restoredRow?.spec.name, restoredRow?.spec.description, restoredRow?.specDigest,
-  ], [false, false, original.sourceDigest, "Renamed generated note", "Current description",
-    "Renamed generated note", "Current description", restoredDigest]))
+  ], [false, false, original.sourceDigest, "Renamed generated note", "v1",
+    "Renamed generated note", "v1", restoredDigest]))
 })
 
 it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A workflow the owner names never shares its name"; spec/workflow/lifecycle.md, "Story: Hear from chat what my workflows are and what happened to them"; spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"; spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/hostedDigest.md, "A chat dossier reads only the one current reviewed phone source the owner chose")`, effect () => {
