@@ -106,23 +106,26 @@ export function civilToEpochMs(dueDate: string, dueMinute: number | null, timeZo
   if (date === undefined) return null
   const minute = dueMinute === null ? unalertedMinute : clamp(dueMinute, 0, 1439)
   const wall = Date.UTC(date.year, date.month - 1, date.day, Math.floor(minute / 60), minute % 60)
-  const samples = [wall - 86_400_000, wall, wall + 86_400_000]
-  const offsets = samples.flatMap((instant) => {
-    const offset = utcOffsetAt(instant, timeZone)
-    return offset === undefined ? [] : [offset]
-  })
-  if (offsets.length === 0) return wall
+  const wallOffset = utcOffsetAt(wall, timeZone)
+  if (wallOffset === undefined) return wall
+  const first = wall - wallOffset
+  const firstOffset = utcOffsetAt(first, timeZone) ?? wallOffset
+  if (firstOffset === wallOffset) return first
+  const second = wall - firstOffset
+  if (utcOffsetAt(second, timeZone) === firstOffset) return second
+
+  const offsets = [utcOffsetAt(wall - 86_400_000, timeZone), wallOffset, utcOffsetAt(wall + 86_400_000, timeZone)]
+    .filter((offset) => offset !== undefined)
   const candidates = [...new Set(offsets.map((offset) => wall - offset))].sort((left, right) => left - right)
   let forward: { readonly instant: number; readonly shift: number } | undefined
   for (const candidate of candidates) {
-    const parts = zoneParts(candidate, timeZone)
-    if (parts === undefined) continue
-    const localWall = Date.UTC(parts.year, parts.month - 1, parts.day, Math.floor(parts.minute / 60), parts.minute % 60, new Date(candidate).getUTCSeconds())
-    if (localWall === wall) return candidate
-    const shift = localWall - wall
+    const offset = utcOffsetAt(candidate, timeZone)
+    if (offset === undefined) continue
+    const shift = candidate + offset - wall
+    if (shift === 0) return candidate
     if (shift > 0 && (forward === undefined || shift < forward.shift)) forward = { instant: candidate, shift }
   }
-  return forward?.instant ?? candidates[0] ?? wall
+  return forward?.instant ?? first
 }
 
 function dueInstant(item: ReminderItem | undefined, timeZone: string): number | null {

@@ -102,9 +102,9 @@ interface Phone {
   readonly call: (method: string, path: string, body?: unknown) => Promise<{ readonly status: number; readonly body: Record<string, unknown> }>
 }
 
-function phoneOver(dir: string, port: ReminderTasks, earlierDocument?: string): Phone {
+function phoneOver(dir: string, port: ReminderTasks, earlierDocument?: string, timeZone = zone): Phone {
   const clock = { ms: start }
-  const book = remindersBook({ store: remindersStore({ stateDirectory: dir, now: () => clock.ms, ...(earlierDocument === undefined ? {} : { earlierDocument }) }), tasks: () => port, timeZone: zone })
+  const book = remindersBook({ store: remindersStore({ stateDirectory: dir, now: () => clock.ms, ...(earlierDocument === undefined ? {} : { earlierDocument }) }), tasks: () => port, timeZone })
   const routes = remindersRoutes(book)
   const call = async (method: string, path: string, body?: unknown) => {
     const [pathname = "", search = ""] = path.split("?")
@@ -204,6 +204,35 @@ it.effect("Keep my reminder lists on the agent: a dated reminder's one task foll
     },
     tasks: 2,
     saved: ["Buy milk", "Water the plants"],
+  }))
+})
+
+it.effect("A reminder keeps one task when its due time moves from a skipped hour to a repeated hour (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port, undefined, "Europe/Berlin")
+  phone.clock.ms = Date.parse("2026-03-28T12:00:00.000Z")
+  const seen = try tryPromise(async () => {
+    const created = await phone.call("POST", "/api/reminders/items", { title: "Water the plants", dueDate: "2026-03-29", dueMinute: 150, alertMinutes: 0 })
+    const item = itemOf(created)
+    const before = scheduled.tasks.get(item.agentTaskId ?? "")?.trigger
+    const moved = await phone.call("PATCH", `/api/reminders/items/${item.id}`, { dueDate: "2026-10-25", expectedRevision: item.revision })
+    const reopened = phoneOver(dir, scheduled.port, undefined, "Europe/Berlin")
+    reopened.clock.ms = phone.clock.ms
+    const reread = await runPromise(Effect.provideService(readReminders(), HttpClient.HttpClient, agentClient(reopened)))
+    const saved = reread.items.find((entry) => entry.id === item.id)
+    return {
+      created: { status: created.status, task: item.agentTaskId, trigger: before },
+      moved: { status: moved.status, trigger: scheduled.tasks.get(item.agentTaskId ?? "")?.trigger },
+      saved: { dueDate: saved?.dueDate, dueMinute: saved?.dueMinute, task: saved?.agentTaskId },
+      tasks: scheduled.tasks.size,
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(seen, {
+    created: { status: 201, task: "task-1", trigger: { kind: "once", atIso: "2026-03-29T01:30:00.000Z" } },
+    moved: { status: 200, trigger: { kind: "once", atIso: "2026-10-25T01:30:00.000Z" } },
+    saved: { dueDate: "2026-10-25", dueMinute: 150, task: "task-1" },
+    tasks: 1,
   }))
 })
 
