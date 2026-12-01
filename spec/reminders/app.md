@@ -22,7 +22,7 @@ synchronization with the resident agent.
 List 1 is always the default non-deletable Reminders list.
 
 ```quint
-import read as R from "./kit/read"
+import read as R from "../core/read"
 import attempt as A from "./kit/attempt"
 import undo as U from "./kit/undo"
 import recurrence.* from "./recurrence"
