@@ -37,7 +37,7 @@ module files {
 }
 import { freshRun, keepSession, readSession, wipeSession } from files
 
-export error TelegramCallFailed { code: string; seconds: number }
+error TelegramCallFailed { code: string; seconds: number }
 export error TelegramAccountRefused { status: number; code: string; message: string }
 
 interface Failed { readonly failed: TelegramCallFailed }
@@ -316,6 +316,15 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
   }
 }
 
+function outcomeOf(failure: TelegramCallFailed): Change {
+  return failure.code === "UNREACHABLE" ? { outcome: "unknown" } : { outcome: "not-delivered", reason: failure.code }
+}
+
+effect function needApi(api: TelegramUserApi | undefined): TelegramUserApi!TelegramAccountRefused {
+  if (api === undefined) throw notConfigured
+  return api
+}
+
 export effect function openTelegramAccount(host: AccountHost): TelegramAccount!! {
   const auth = try Ref.make(signedOut)
   const account = try accountOver(() => Ref.get(auth), (next) => Ref.set(auth, next))
@@ -332,11 +341,6 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     return state.stage === "Authenticated" && state.credentialRev === credentialRev
   }
   const run = freshRun()
-
-  effect function needApi(): TelegramUserApi!TelegramAccountRefused {
-    if (api === undefined) throw notConfigured
-    return api
-  }
 
   effect function status(): Status!! {
     const now = try Clock.currentTimeMillis
@@ -495,16 +499,12 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     return result
   }
 
-  function outcomeOf(failure: TelegramCallFailed): Change {
-    return failure.code === "UNREACHABLE" ? { outcome: "unknown" } : { outcome: "not-delivered", reason: failure.code }
-  }
-
   return {
     configured: api !== undefined,
     status,
     signedIn: () => Effect.map(account.get(), (state) => state.stage === "Authenticated"),
     effect signIn(step) {
-      try needApi()
+      try needApi(api)
       const now = try Clock.currentTimeMillis
       const current = try account.get()
       const event = match (step) {
