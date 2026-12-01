@@ -10,6 +10,7 @@ interface CandidateIdentity {
   readonly sourceFingerprint: string
   readonly targetFingerprint: string
   readonly appliedSha256: string
+  /** 0 when the phone recorded none; the successor of a finish must still be newer. */
   readonly appliedTimestamp: number
   readonly expiresAt: number
 }
@@ -22,6 +23,8 @@ const name = /^[A-Za-z0-9._-]{1,128}$/
 const fingerprint = /^[A-Za-z0-9._/+:-]{1,512}$/
 const digest = /^[0-9a-f]{64}$/
 const integer = /^(0|[1-9][0-9]{0,15})$/
+const validSeconds = 3600
+const clockSkewSeconds = 300
 
 export effect function reviewAppliedCandidateChallenge(bytes: Uint8Array, nowSeconds: number): AppliedCandidateChallenge!AppliedCandidateChallengeRefused {
   if (bytes.length === 0 || bytes.length > 2048 || bytes.some((byte) => byte !== 10 && (byte < 32 || byte > 126))) {
@@ -38,9 +41,9 @@ export effect function reviewAppliedCandidateChallenge(bytes: Uint8Array, nowSec
       || !/^[0-9a-f]{16}$/.test(deviceId) || !/^boot-[1-9][0-9]{0,9}$/.test(boot)
       || !fingerprint.test(sourceFingerprint) || !fingerprint.test(targetFingerprint) || sourceFingerprint === targetFingerprint
       || !digest.test(appliedSha256) || !digest.test(nonce) || engine !== "UPDATED_NEED_REBOOT"
-      || !integer.test(appliedRaw) || !Number.isSafeInteger(appliedTimestamp) || appliedTimestamp <= 0
+      || !integer.test(appliedRaw) || !Number.isSafeInteger(appliedTimestamp)
       || !integer.test(expiresRaw) || !Number.isSafeInteger(expiresAt) || !Number.isSafeInteger(nowSeconds)
-      || nowSeconds <= 0 || expiresAt < nowSeconds || expiresAt - nowSeconds > 3600) {
+      || nowSeconds <= 0 || expiresAt < nowSeconds || expiresAt - nowSeconds > validSeconds + clockSkewSeconds) {
     throw new AppliedCandidateChallengeRefused({ reason: "The applied-candidate request is malformed or expired" })
   }
   const identity: CandidateIdentity = { product, device, deviceId, boot, sourceFingerprint, targetFingerprint, appliedSha256, appliedTimestamp, expiresAt }
