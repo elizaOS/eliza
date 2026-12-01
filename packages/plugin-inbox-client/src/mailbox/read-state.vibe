@@ -18,6 +18,7 @@ export interface ReadStateChange {
 export type MailReadStateOutcome =
   | { readonly status: "busy" }
   | { readonly status: "skipped" }
+  | { readonly status: "needs-fresh-list" }
   | { readonly status: "unconfirmed" }
   | { readonly status: "failed"; readonly error: MailFailure }
   | { readonly status: "changed"; readonly unread: boolean; readonly historyId: string | null }
@@ -42,6 +43,7 @@ export effect function setGmailReadState(client: GmailReadStateClient, grantId: 
 export interface MailReadStateGuard {
   set(client: GmailReadStateClient, grantId: string, input: ReadStateChange, explicit: boolean): MailReadStateOutcome!!
   clear(): void!!
+  listReadAfresh(): void!!
   step(event: Event): (ReadStateView | undefined)!!
   state(): ReadStateView!!
 }
@@ -65,9 +67,10 @@ export effect function mailReadStateGuard(): MailReadStateGuard!! {
     effect set(client, grantId, input, explicit) {
       const key = JSON.stringify([grantId, input.messageId])
       const now = try view.get()
-      const decision = changeDecision(now.inFlight, now.unconfirmed, key, explicit)
+      const decision = changeDecision(now.inFlight, now.unconfirmed, now.refreshed, key, explicit)
       if (decision === "ChangeBusy") return { status: "busy" } satisfies MailReadStateOutcome
       if (decision === "ChangeSkipped") return { status: "skipped" } satisfies MailReadStateOutcome
+      if (decision === "ChangeNeedsFreshList") return { status: "needs-fresh-list" } satisfies MailReadStateOutcome
       try step({ type: "beginChange", key, explicit })
       const attempt = onInterrupt(setGmailReadState(client, grantId, input), () => settle(key, "ChangeFailed"))
       const outcome: MailReadStateOutcome = Effect.map(attempt, (changed): MailReadStateOutcome =>
@@ -77,6 +80,9 @@ export effect function mailReadStateGuard(): MailReadStateGuard!! {
     },
     effect clear() {
       try step({ type: "forgetKeys" })
+    },
+    effect listReadAfresh() {
+      try step({ type: "listReadAfresh" })
     },
   }
 }

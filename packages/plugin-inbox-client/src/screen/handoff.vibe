@@ -1,5 +1,5 @@
-// spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/handoff.md, "An agent's new email reaches only the requesting phone's composer"; spec/inbox/screen/drafts.md, "Text the owner reviewed goes into the draft it was shown against, as that draft still is, open or set aside; text for a new message or reply starts one with it; a file handed over with no draft open starts a new message with it"
-import { type Mailbox, readable } from "../../gen/inbox__screen.effect.vibe"
+// spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/screen/suggestion.md, "Story: Review what is offered into my email"; spec/inbox/handoff.md, "An agent's new email reaches only the requesting phone's composer"; spec/inbox/screen/drafts.md, "Text the owner reviewed goes into the draft it was shown against, as that draft still is, open or set aside; text for a new message or reply starts one with it; a file handed over with no draft open starts a new message with it"
+import { type Mailbox, accessOf, readable } from "../../gen/inbox__screen.effect.vibe"
 import { type Composer, canStartedWith } from "../../gen/inbox__screen__drafts.effect.vibe"
 
 export const inboxComposeActionName = "INBOX_COMPOSE_EMAIL"
@@ -107,4 +107,17 @@ export function emailDraftAvailability(mailbox: Mailbox | undefined, composer: C
   if (account <= 0 || !readable(mailbox)) return "choose-account"
   if (composer === undefined || composer.open || !canStartedWith(composer, "Fresh", account)) return "draft-open"
   return "ready"
+}
+
+export interface EmailDestination {
+  readonly account: number
+  readonly draft: number
+  readonly session: number
+}
+
+export function emailDestination(mailbox: Mailbox | undefined, composer: Composer | undefined): EmailDestination | undefined {
+  if (!mailbox?.signedIn || mailbox.accounts.status !== "Loaded" || mailbox.failure === "Revoked" || composer === undefined) return undefined
+  const account = composer.open ? composer.letter.account : mailbox.selected.account
+  if (!accessOf(mailbox, account).grant.read || (!composer.open && !canStartedWith(composer, "Fresh", account))) return undefined
+  return { account, draft: composer.open ? composer.letter.id : 0, session: composer.session }
 }

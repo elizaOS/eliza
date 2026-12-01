@@ -40,11 +40,8 @@ export function emailDraftAnswer(message: Memory, options: unknown): ActionResul
       const emailDraft = {
         version: 1, requestMessageId: (message.id ?? "").toLowerCase(), to, subject: typeof parameters.subject === "string" ? parameters.subject : "", body,
       } satisfies EmailDraftHandoff
-      return {
-        success: true, text: draftOpened,
-        values: { mode: "local-compose", targetId: "inbox", emailDraft: { ...emailDraft, to: [...emailDraft.to] } },
-        data: { actionName: inboxComposeActionName },
-      }
+      const values = { mode: "local-compose", targetId: "inbox", emailDraft: { ...emailDraft, to: [...emailDraft.to] } }
+      return { success: true, text: draftOpened, values, data: { actionName: inboxComposeActionName, values } }
     }
   }
 }

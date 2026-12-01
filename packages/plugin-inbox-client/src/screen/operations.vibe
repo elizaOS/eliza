@@ -1,0 +1,52 @@
+// spec/inbox/screen/access.md, "A grant is the consent to read, to send and to change the mailbox that Google gave for one account"; spec/inbox/screen/sending.md, "The answer to the request in flight ends it; a reply that does not match it, or none, leaves it unknown"; spec/inbox/screen/sending.md, "A recorded operation sends its one request, for its own account under that account's grant now, exactly as reviewed: a draft while it is at the revision shown and its hand-over is written to the phone, archive and Trash once the undo window has passed"
+import type { CloudClient, MailOperation } from "@elizaos/cloud"
+import type { Grant } from "../../gen/inbox__screen__access.ts"
+import { gmailReadable } from "../mailbox/grants.vibe"
+import type { GmailAccount } from "../mailbox/types.vibe"
+import type { Attached } from "./words.vibe"
+
+export function accountGrantOf(account: GmailAccount): Grant {
+  const has = (capability: string) => account.grantedCapabilities.includes(capability)
+  const read = gmailReadable(account)
+  return { read, send: read && has("google.gmail.send"), modify: read && (has("google.gmail.manage") || has("google.gmail.mailbox")) }
+}
+
+export interface Changed {
+  readonly done: boolean
+  readonly known: boolean
+  readonly expired: boolean
+  readonly result?: Readonly<Record<string, unknown>>
+}
+
+export function endedAs(operation: MailOperation): Changed {
+  const state = operation.receipt.state
+  if (state === "succeeded") return { done: true, known: true, expired: false, result: operation.receipt.providerResult ?? {} }
+  return { done: false, known: state === "rejected", expired: false }
+}
+
+export type MailProposal = Parameters<CloudClient["gmailPrepare"]>[0]["proposal"]
+
+type ProposedFiles = Pick<Extract<MailProposal, { mode: string }>, "attachments" | "forwardAttachments">
+
+export interface DraftFiles {
+  readonly fields: ProposedFiles
+  readonly matches: (review: MailOperation["review"]) => boolean
+}
+
+export function draftFilesOf(files: readonly Attached[]): DraftFiles | undefined {
+  const picked = files.flatMap((file) => file.data === undefined ? [] : [{ name: file.name, mimeType: file.mimeType, dataBase64: file.data }])
+  const carried = files.flatMap((file) => file.original === undefined ? [] : [{ file, source: file.original }])
+  const source = carried[0]?.source
+  if (source !== undefined && carried.some((part) => part.source.messageId !== source.messageId || part.source.historyId !== source.historyId)) return undefined
+  return {
+    fields: {
+      ...(picked.length === 0 ? {} : { attachments: picked }),
+      ...(source === undefined ? {} : { forwardAttachments: { messageId: source.messageId, historyId: source.historyId, partIds: carried.map((part) => part.source.partId) } }),
+    },
+    matches: (review) => carried.length === 0 || (review !== undefined && "forwardedAttachments" in review
+      && carried.length === review.forwardedAttachments.length && carried.every(({ file, source: part }, index) => {
+        const checked = review.forwardedAttachments[index]
+        return checked?.partId === part.partId && checked.name === file.name && checked.mimeType === file.mimeType && checked.size === file.size
+      })),
+  }
+}

@@ -1576,6 +1576,9 @@ importers:
       '@elizaos/cloud':
         specifier: workspace:*
         version: link:../cloud
+      '@elizaos/plugin-files-client':
+        specifier: workspace:*
+        version: link:../plugin-files-client
       effect:
         specifier: 4.1.1
         version: 4.1.1

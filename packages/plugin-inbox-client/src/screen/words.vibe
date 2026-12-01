@@ -1,6 +1,7 @@
-// spec/inbox/screen/drafts.md, "Story: Write a message"; spec/inbox/screen/drafts.md, "Story: Keep my draft on the phone"; spec/inbox/screen/letter.md, "Attachments stay within what the From account accepts: so many files, and so much in all"; spec/inbox/screen/suggestion.md, "Only the owner puts it in, once, as it was last shown, into the draft as it still is, adding or replacing as the owner chooses; text that does not fit is refused whole and the offer stays"; spec/inbox/handoff.md, "An inserted reply lands whole in the reviewed draft or is blocked"
+// spec/inbox/screen/drafts.md, "Story: Write a message"; spec/inbox/screen/drafts.md, "Story: Keep my draft on the phone"; spec/inbox/screen/letter.md, "Attachments stay within what the From account accepts: so many files, and so much in all"; spec/inbox/screen/suggestion.md, "Only the owner puts it in, once, as it was last shown, into the draft as it still is, adding or replacing as the owner chooses; text that does not fit is refused whole and the offer stays"; spec/inbox/handoff.md, "An inserted reply lands whole in the reviewed draft or is blocked"; spec/inbox/screen/drafts.md, "A draft from Gmail's Drafts opens only with no draft open and none set aside that holds it, and only when the app can open it whole; otherwise the owner is offered Open in Gmail"; spec/inbox/screen/drafts.md, "On a clash the owner chooses Restore my edits or Use latest saved draft, is told which was kept, and the choice is written to the phone"
 import type { Policy } from "../../gen/inbox__screen__letter.ts"
 import { emailTargetTakes } from "../mailbox/mail-context.vibe"
+import type { GmailDraftContent } from "../mailbox/types.vibe"
 
 export type Attached = {
   readonly name: string
@@ -30,19 +31,44 @@ export const attachmentPolicy: Policy = { files: 10, mib: 5 }
 
 export const draftTextLimit = 100_000
 
+const Addresses = Schema.Array(Schema.String)
+const fileFields = { name: Schema.String, mimeType: Schema.String, size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }
+const WordsSchema = Schema.Struct({
+  to: Addresses,
+  cc: Addresses,
+  bcc: Addresses,
+  pending: Schema.optionalKey(Schema.Struct({ to: Schema.String, cc: Schema.String, bcc: Schema.String })),
+  subject: Schema.String,
+  text: Schema.String,
+  files: Schema.Array(Schema.Union([
+    Schema.Struct({ ...fileFields, data: Schema.String }),
+    Schema.Struct({ ...fileFields, original: Schema.Struct({ messageId: Schema.String, historyId: Schema.String, partId: Schema.String }) }),
+  ])),
+  answers: Schema.optionalKey(Schema.String),
+  mode: Schema.Literals(["compose", "reply", "reply-all", "forward"]),
+  earlier: Schema.optionalKey(Schema.String),
+})
+const decodeWords = Schema.decodeUnknownOption(WordsSchema)
 const decodeObject = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
 const decodeIds = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)))
 
-function objectIn(text: string | undefined): Readonly<Record<string, unknown>> | undefined {
-  return text === undefined ? undefined : Option.getOrUndefined(decodeObject(text))
+function wordsOf(value: unknown): Words | undefined {
+  const found = Option.getOrUndefined(decodeWords(value))
+  return found === undefined ? undefined : { ...found, answers: found.answers }
 }
 
 export function readWords(text: string | undefined): Record<string, Words> | undefined {
-  return objectIn(text) as Record<string, Words> | undefined
+  const found = text === undefined ? undefined : Option.getOrUndefined(decodeObject(text))
+  if (found === undefined) return undefined
+  return Object.fromEntries(Object.entries(found).flatMap(([id, value]) => {
+    const words = wordsOf(value)
+    return words === undefined ? [] : [[id, words]]
+  }))
 }
 
 export function readOneWords(text: string | undefined): Words | undefined {
-  return objectIn(text) as Words | undefined
+  const found = text === undefined ? undefined : Option.getOrUndefined(decodeObject(text))
+  return found === undefined ? undefined : wordsOf(found)
 }
 
 export function readDraftIds(text: string | undefined): string[] | undefined {
@@ -69,4 +95,15 @@ export function isQuotaError(cause: unknown): boolean {
 
 export function fitsDraft(before: string, text: string, appends: boolean): boolean {
   return emailTargetTakes({ ready: true, room: draftTextLimit - (appends ? before.length + 2 : 0) }, text)
+}
+
+export function addressCounts(words: Pick<Words, "to" | "cc" | "bcc">): { readonly recipients: number; readonly invalid: number } {
+  const recipients = [...words.to, ...words.cc, ...words.bcc]
+  return { recipients: recipients.length, invalid: recipients.filter((one) => !acceptable(one)).length }
+}
+
+export function editableCopy(content: GmailDraftContent): Pick<Words, "to" | "cc" | "bcc" | "subject" | "text"> | undefined {
+  if (content.threaded || !content.plainText || content.attachmentCount > 0 || content.subject.length > 500 || content.bodyText.length > 64_000) return undefined
+  const { to, cc, bcc, subject, bodyText } = content
+  return { to, cc, bcc, subject, text: bodyText }
 }
