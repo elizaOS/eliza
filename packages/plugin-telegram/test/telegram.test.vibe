@@ -1,7 +1,7 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
 import { assert, it } from "@effect/vitest"
 import { NotificationService, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
-import type { ModuleContext } from "@elizaos/agent-host"
+import { admitRoute, type ModuleContext } from "@elizaos/agent-host"
 import { chatListScreen, conversationScreen, telegramAccountClient, telegramAccountEvent, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
 import { mtcuteTelegram, telegramAccountModuleWith, telegramListChatsActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName } from "../src/index.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
@@ -83,6 +83,7 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
   const plugin = (await runPromise(telegramAccountModuleWith({ api })(context))).plugin
   await plugin.init?.({}, runtime)
   const routes = plugin.routes ?? []
+  const listed = routes.map(({ method, path, stream, query, maxBodyBytes }) => ({ method, path, ...(stream === undefined ? {} : { stream }), ...(query === undefined ? {} : { query }), ...(maxBodyBytes === undefined ? {} : { maxBodyBytes }) }))
   const actions = plugin.actions ?? []
   const signal = new AbortController().signal
   const phone = telegramAccountClient({
@@ -90,6 +91,7 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
       const [path, search = ""] = target.split("?")
       const route = routes.find((r) => r.method === method && r.path === path)
       assert.isDefined(route, `${method} ${path}`)
+      assert.strictEqual(admitRoute(listed, { method, target, streamed: route!.stream === true, body: body === undefined ? undefined : new TextEncoder().encode(JSON.stringify(body)) }).tag, "Admitted", `${method} ${target}`)
       const reply = await route!.handler({ parameters: new Map(), query: new Map(new URLSearchParams(search.replaceAll("+", "%2B"))), headers: new Map(), body, signal })
       return "status" in reply && "body" in reply ? { status: reply.status, body: reply.body } : { status: 500, body: {} }
     }),
@@ -208,6 +210,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual([firstPage.chats.map((chat) => chat.chat), firstPage.attention.standing, firstPage.folders.map((f) => f.title)], [["user:2001", "chat:3001"], "Ready", ["Work", "Friends"]])
     assert.deepStrictEqual((await run(phone.chats({ filter: "folder", folderId: 2 }))).chats.map((chat) => chat.chat), ["chat:3001", "channel:4001"])
     assert.deepStrictEqual((await run(phone.chats({ filter: "archived" }))).chats.map((chat) => [chat.chat, chat.archived]), [["user:2002", true]])
+    assert.deepStrictEqual((await run(phone.chats({ query: "release" }))).chats.map((chat) => chat.chat), ["channel:4002"])
     while (await runPromise(list.can({ type: "loadMore" }))) await runPromise(list.send({ type: "loadMore" }))
     const paged = await runPromise(list.view())
     assert.deepStrictEqual([paged.chats.map((chat) => chat.chat), paged.state.pages, paged.state.spent.length], [["user:2001", "chat:3001", "channel:4002", "channel:4001", "user:777000"], 3, 2])
