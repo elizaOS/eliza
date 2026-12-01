@@ -79,7 +79,7 @@ const systemSubtypes = new Set(["channel_join", "channel_leave", "group_join", "
 const sectionOf: Readonly<Record<SlackSectionName, SlackSection>> = { all: "SlackAllSection", unread: "SlackUnreadSection", mentions: "SlackMentionsSection", channels: "SlackChannelsSection", direct: "SlackDirectSection" }
 const modelKind: Readonly<Record<SlackConversationKind, SlackChannelKind>> = { channel: "SlackPublicChannel", private: "SlackPrivateChannel", direct: "SlackDirectChannel", group: "SlackGroupChannel" }
 
-export function slackKindOf(channel: typeof Channel.Type): SlackConversationKind {
+function slackKindOf(channel: typeof Channel.Type): SlackConversationKind {
   return channel.is_im === true ? "direct" : channel.is_mpim === true ? "group" : channel.is_private === true || channel.is_group === true ? "private" : "channel"
 }
 

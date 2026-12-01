@@ -7,7 +7,7 @@ import { slackUserAccounts, type SlackAccount, type SlackAccountChange } from ".
 import { slackActivity } from "./activity.vibe"
 import { slackAccessProvider, slackActions, slackContext } from "./agent.vibe"
 import { slackDrafts } from "./drafts.vibe"
-import { slackAccountView, slackUserRoutes } from "./routes.vibe"
+import { slackUserRoutes } from "./routes.vibe"
 import { slackTsMicros } from "./web.vibe"
 import { slackWorkspaces } from "./workspace.vibe"
 
@@ -130,4 +130,3 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
   }
 }
 
-export { slackAccountView }

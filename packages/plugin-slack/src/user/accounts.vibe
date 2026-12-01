@@ -1,6 +1,6 @@
 // spec/slack/accounts.md, "A sign-in waits ten minutes for its code, and only a pending sign-in's code is exchanged, once"; spec/slack/accounts.md, "Only a user token connects a workspace, as one account per team"; spec/slack/accounts.md, "A rotated token replaces the credential it was refreshed from, and nothing else"; spec/slack/accounts.md, "Signing out revokes the token, and a revoked or expired token ends its account"
-import { Machine as AccountsMachine, Rejected, decodeState, machine as accountsMachine, type SlackAccounts, type SlackTokenKind } from "../../gen/slack__accounts.effect.vibe"
-import { SlackLost, SlackRefused, SlackTokenEnded, SlackTokenExpired, isSlackUserToken, slackForm, slackGetJson, slackMethod, type SlackFailure, type SlackWeb } from "./web.vibe"
+import { Machine as AccountsMachine, decodeState, machine as accountsMachine, type SlackAccounts, type SlackTokenKind } from "../../gen/slack__accounts.effect.vibe"
+import { SlackTokenEnded, isSlackUserToken, slackForm, slackGetJson, slackMethod, type SlackFailure, type SlackWeb } from "./web.vibe"
 
 module node {
   import { createHash, randomBytes } from "node:crypto"
@@ -294,4 +294,3 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
   }
 }
 
-export { Rejected as SlackAccountsRejected, SlackLost, SlackRefused, SlackTokenExpired }

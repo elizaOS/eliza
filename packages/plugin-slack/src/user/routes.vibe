@@ -24,7 +24,7 @@ const failureStatus: Readonly<Record<string, number>> = {
   SlackNoAccount: 404, SlackSignInFailed: 409, SlackTokenEnded: 401, SlackTokenExpired: 401, SlackRefused: 422, SlackLost: 502, SlackDraftRefused: 409, SlackBadRequest: 400,
 }
 
-export function slackAccountView(account: SlackAccount): SlackAccountView {
+function slackAccountView(account: SlackAccount): SlackAccountView {
   return { accountId: account.accountId, teamId: account.teamId, teamName: account.teamName, userId: account.userId, userName: account.userName }
 }
 
