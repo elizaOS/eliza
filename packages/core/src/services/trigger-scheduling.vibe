@@ -179,8 +179,8 @@ export function parseCronExpression(expression: string): CronSchedule | null {
     dayOfMonth,
     month,
     dayOfWeek,
-    dayOfMonthRestricted: !parts[2].trim().startsWith("*"),
-    dayOfWeekRestricted: !parts[4].trim().startsWith("*"),
+    dayOfMonthRestricted: dayOfMonth.size < CRON_RANGES[2].max - CRON_RANGES[2].min + 1,
+    dayOfWeekRestricted: dayOfWeek.size < CRON_RANGES[4].max - CRON_RANGES[4].min + 1,
   }
 }
 
