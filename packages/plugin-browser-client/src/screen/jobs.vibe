@@ -7,7 +7,7 @@ import * as Page from "../../gen/browser__screen__address.effect.vibe"
 import type { Effect as PageOut, Event as PageEvent, Page as PageState, Way } from "../../gen/browser__screen__address.effect.vibe"
 import * as Share from "../../gen/browser__screen__share.effect.vibe"
 import type { Event as ShareEvent } from "../../gen/browser__screen__share.effect.vibe"
-import { BrowserScreenHost, BrowserTabHost, BrowserWebStore, type ViewIntentDetail, hosted } from "./host.vibe"
+import { BrowserScreenHost, BrowserTabHost, BrowserWebStore, type PagePlace, type PageStage, type ViewIntentDetail, hosted } from "./host.vibe"
 import { type BrowserDue, type BrowserJob, answer, contained, run, secure } from "./job.vibe"
 import { BrowserPages } from "./pages.vibe"
 
@@ -402,6 +402,66 @@ effect function opening(): void!!(BrowserScreenHost | BrowserPages | Tabs.Machin
   })
 }
 
+let presentations = 0
+
+// spec/browser/screen/address.md, "The find bar opens over a shown page"
+effect function drawPage(id: string, place: PagePlace, stage: PageStage, below: boolean): boolean!!(BrowserScreenHost | BrowserTabHost) {
+  const host = try BrowserTabHost
+  if (Option.isNone(host.plugin)) return false
+  const screen = try BrowserScreenHost
+  presentations += 1
+  const ticket = presentations
+  if (below) try screen.underlay(place)
+  const drew = try contained(hosted("present", (plugin, session) => plugin.present(below
+    ? { session, id, ...place, layer: "below-host", hostRects: stage.raised ? [{ ...place, cornerRadius: 0 }] : stage.over }
+    : { session, id, ...place })))
+  if (ticket === presentations && !(below && drew)) try screen.underlay(undefined)
+  return drew
+}
+
+effect function present(tab: number, stage: PageStage, below: boolean): void!!(BrowserScreenHost | BrowserTabHost) {
+  const host = try BrowserTabHost
+  const { place } = stage
+  if (host.web !== undefined) {
+    try sync(() => host.web?.present(tab === 0 || place === undefined ? null : { id: browserTabId(tab), ...place }))
+    return
+  }
+  if (Option.isNone(host.plugin)) return
+  if (tab !== 0 && place !== undefined) {
+    try drawPage(browserTabId(tab), place, stage, below)
+    return
+  }
+  presentations += 1
+  try (try BrowserScreenHost).underlay(undefined)
+  try contained(hosted("present", (plugin, session) => plugin.present({ session, id: null })))
+}
+
+// spec/browser/screen/index.md, "One layer at a time covers the page, and Back uncovers it"; spec/browser/screen/index.md, "Clearing is asked for from the Library's history, and confirmed or cancelled"; spec/browser/screen/address.md, "The find bar opens over a shown page"
+effect function drawing(): void!!(BrowserScreenHost | BrowserTabHost | BrowserPages | Tabs.Machine) {
+  const screen = try BrowserScreenHost
+  const tabs = try Tabs.Machine
+  const pages = try BrowserPages
+  const shown = Stream.concat(Stream.succeed(try screen.showing()), screen.visible)
+  const stages = Stream.concat(Stream.succeed(try screen.stage()), screen.stages)
+  const finding = tabs.changes
+    |> Stream.map(%, (s) => s.selected)
+    |> Stream.changes(%)
+    |> Stream.switchMap(%, (tab) => Stream.unwrap(Effect.map(pages.of(tab), (page) => Stream.map(page.changes, (state) => state.finding))))
+  try Stream.runForEach(Stream.zipLatestAll(screen.inFrontChanges, shown, stages, tabs.changes, finding), effect ([inFront, showing, stage, s, findOpen]) => {
+    try present(inFront && showing && stage.clear && Tabs.pageShown(s) ? s.selected : 0, stage, findOpen)
+  })
+}
+
+// spec/browser/screen/share.md, "Story: Open the page in another browser"; spec/browser/screen/reading.md, "Story: Hear the page read aloud"
+export effect function presentForAction(id: string): boolean!!(BrowserScreenHost | BrowserTabHost | BrowserPages | Tabs.Machine) {
+  const tabs = try (try Tabs.Machine).get()
+  const screen = try BrowserScreenHost
+  const stage = try screen.stage()
+  const { place } = stage
+  if (place === undefined || browserTabId(tabs.selected) !== id || !Tabs.pageShown(tabs) || !(try screen.inFront())) return false
+  return try drawPage(id, place, stage, (try pageOf(tabs.selected)).finding)
+}
+
 effect function steadyWithin(ms: number): boolean!!Tabs.Machine {
   const tabs = try Tabs.Machine
   return Option.isSome(try race(Stream.runHead(Stream.filter(tabs.changes, Tabs.steady)), Effect.as(sleep(ms), Option.none())))
@@ -523,6 +583,7 @@ export type TabsFollowerNeeds = BrowserTabHost | BrowserPages | BrowserScreenHos
 export const tabsFollowers: ReadonlyArray<{ readonly name: string; readonly follow: void!!TabsFollowerNeeds }> = [
   { name: "the tab host", follow: told() },
   { name: "opening the Browser", follow: opening() },
+  { name: "drawing the page", follow: drawing() },
   { name: "links the device hands the Browser", follow: deviceLinks() },
   { name: "addresses and searches other apps hand the Browser", follow: viewIntents() },
 ]

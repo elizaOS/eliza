@@ -6,7 +6,7 @@ import * as Reader from "../../gen/browser__screen__reading.effect.vibe"
 import { type Found, type Front, handed } from "../../gen/browser__screen__reading.effect.vibe"
 import type { FrameRequest } from "./frames.vibe"
 import { BrowserReadingHost, BrowserScreenHost, BrowserTabHost, type NativePageSpeech, type ReviewedDraft, type SpeechOwner, sameSpeechOwner } from "./host.vibe"
-import { browserTabId, pageOf } from "./jobs.vibe"
+import { browserTabId, pageOf, presentForAction } from "./jobs.vibe"
 import { type BrowserJob, answer, contained, run } from "./job.vibe"
 import { BrowserPages } from "./pages.vibe"
 
@@ -155,7 +155,7 @@ effect function excerpt(ticket: number): Reader.Event!!ReadingNeeds {
     words = result?.text
   } else if (Option.isSome(host.plugin)) {
     const plugin = host.plugin.value
-    if (!(try (try BrowserScreenHost).presentPage(page.id))) return outcome(ticket, "Late")
+    if (!(try presentForAction(page.id))) return outcome(ticket, "Late")
     if (!(try current(question))) return outcome(ticket, "Late")
     if (question.purpose === "OnPhone") return try nativeExcerpt(question, page, ticket)
     if (question.purpose !== "Ask") return outcome(ticket, "Failed")

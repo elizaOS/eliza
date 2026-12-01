@@ -4,7 +4,7 @@ import * as Tabs from "../../gen/browser__screen.effect.vibe"
 import * as Share from "../../gen/browser__screen__share.effect.vibe"
 import type { FrameRequest } from "./frames.vibe"
 import { BrowserScreenHost, BrowserTabHost, hosted } from "./host.vibe"
-import { browserInFront, browserTabId, leaving, pageOf } from "./jobs.vibe"
+import { browserInFront, browserTabId, leaving, pageOf, presentForAction } from "./jobs.vibe"
 import { type BrowserJob, answer, contained, secure } from "./job.vibe"
 import { type BrowserPages } from "./pages.vibe"
 
@@ -89,7 +89,7 @@ effect function delivered(panel: number, dest: ShareDestination): Share.Event!!S
   const ok = dest === "Copy"
     ? try screen.copyText(link.url)
     : dest === "Email" ? try screen.emailLink(link.url)
-    : "load" in link ? false : (try screen.presentPage(link.id)) && (try currentPage(link)) && (try contained(hosted("share", (plugin) => plugin.share(host.session.guard(link)))))
+    : "load" in link ? false : (try presentForAction(link.id)) && (try currentPage(link)) && (try contained(hosted("share", (plugin) => plugin.share(host.session.guard(link)))))
   const shown = try currentPage(link)
   if (shown && Share.canDelivered(try machine.get(), panel, ok, shown)) {
     if (dest === "Copy") try screen.say(ok ? "Link copied" : "Clipboard unavailable", !ok)
@@ -158,7 +158,7 @@ effect function handedOff(page: ViewedPage, confirmed: boolean): boolean!!ShareN
   const host = try BrowserTabHost
   if ((try tabs.get()).layer !== "Menu" || !host.session.mayOpenElsewhere(page, page.id, confirmed)) return false
   if (!(try contained(tabs.send({ type: "uncover" })))) return false
-  if (!(try screen.presentPage(page.id)) || !(try currentPage(page))) return false
+  if (!(try presentForAction(page.id)) || !(try currentPage(page))) return false
   const guard = host.session.guard(page)
   return try contained(hosted("openExternalBrowser", (plugin) => plugin.openExternalBrowser({ ...guard, privateConfirmed: confirmed })))
 }
