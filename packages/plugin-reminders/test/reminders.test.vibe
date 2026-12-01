@@ -515,6 +515,14 @@ it.effect("An impossible civil due date is refused instead of rolling into the n
     const loose = await run({ op: "create", title: "Loose rollover", dueDate: "2026-2-30", dueTime })
     const expanded = await run({ op: "create", title: "Expanded rollover", dueDate: "+002026-02-30T09:00:00Z", dueTime })
     const numericRoute = await phone.call("POST", items, { title: "Slash rollover", due: "02/30/2026", time: dueTime, alertMinutes: 0 })
+    const february30Name = await run({ op: "create", title: "Thirty, named", dueDate: "Feb 30, 2026", dueTime })
+    const february29Name = await run({ op: "create", title: "Not a leap year, named", dueDate: "Feb 29, 2026", dueTime })
+    const april31Name = await run({ op: "create", title: "Thirty-one, named", dueDate: "April 31, 2026", dueTime })
+    const dayFirstName = await run({ op: "create", title: "Thirty, day first", dueDate: "30 Feb 2026", dueTime })
+    const february28Name = await run({ op: "create", title: "Last valid February day", dueDate: "Feb 28, 2026", dueTime })
+    const leapName = await run({ op: "create", title: "Leap day, named", dueDate: "Feb 29, 2028", dueTime })
+    const routeCreateName = await phone.call("POST", items, { title: "Invalid calendar, named", dueDate: "Feb 30, 2026", time: dueTime, alertMinutes: 0 })
+    const routeEditName = await phone.call("PATCH", `${items}/${leap.id}`, { title: "Changed from the phone", dueDate: "February 31, 2026", dueTime, expectedRevision: leap.revision })
     const invalidKept = beforeInvalid === JSON.stringify([savedDocument(dir), [...scheduled.tasks.values()]])
     const completed = await phone.call("POST", `${items}/${leap.id}/complete`, {})
     const before = [savedDocument(dir), [...scheduled.tasks.values()]]
@@ -528,16 +536,16 @@ it.effect("An impossible civil due date is refused instead of rolling into the n
     const legacy = await phone.call("POST", items, { title: "Legacy day", dueDate: "12/04/2026 12:30 GMT", dueTime, alertMinutes: 0 })
     const due = (reply: Awaited<ReturnType<typeof phone.call>>) => Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)(reply.body.item))?.dueDate
     return {
-      chat: [february30?.success, february29?.success, april31?.success, chatEdit?.success, loose?.success, expanded?.success],
-      api: [[routeCreate.status, routeCreate.body.error], [routeEdit.status, routeEdit.body.error], [routeReopen.status, routeReopen.body.error], [numericRoute.status, numericRoute.body.error]],
+      chat: [february30?.success, february29?.success, april31?.success, chatEdit?.success, loose?.success, expanded?.success, february30Name?.success, february29Name?.success, april31Name?.success, dayFirstName?.success, february28Name?.success, leapName?.success],
+      api: [[routeCreate.status, routeCreate.body.error], [routeEdit.status, routeEdit.body.error], [routeReopen.status, routeReopen.body.error], [numericRoute.status, numericRoute.body.error], [routeCreateName.status, routeCreateName.body.error], [routeEditName.status, routeEditName.body.error]],
       kept: [invalidKept, JSON.stringify(after) === JSON.stringify(before)],
       valid: [rolled?.success, reopened.status, reopenedItem?.dueDate ?? null, reopenedItem?.dueMinute ?? null],
       instants: [[early.status, due(early)], [offset.status, due(offset)], [legacy.status, due(legacy)]],
     }
   })
   try Effect.try(() => assert.deepStrictEqual(results, {
-    chat: [false, false, false, false, false, false],
-    api: [[400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"]],
+    chat: [false, false, false, false, false, false, false, false, false, false, true, true],
+    api: [[400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"], [400, "invalid_reminder_due_date"]],
     kept: [true, true],
     valid: [true, 200, "2028-02-29", 9 * 60],
     instants: [[201, "1970-01-01"], [201, "2026-12-04"], [201, "2026-12-04"]],
