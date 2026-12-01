@@ -54,7 +54,7 @@ runs:
         archive="$RUNNER_TEMP/dafny-$version-x64-ubuntu-22.04.zip"
         checksum="a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179"
         if ! { [ -f "$archive" ] && printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --strict --status; }; then
-          curl --fail --location --retry 3 -o "$archive" "https://github.com/dafny-lang/dafny/releases/download/v$version/dafny-$version-x64-ubuntu-22.04.zip"
+          curl --fail --location --retry 3 --retry-all-errors -o "$archive" "https://github.com/dafny-lang/dafny/releases/download/v$version/dafny-$version-x64-ubuntu-22.04.zip"
           printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --strict
         fi
         unzip -q "$archive" -d "$RUNNER_TEMP"
@@ -363,7 +363,8 @@ runs:
         evaluator_dir="$HOME/.quint/rust-evaluator-$EVALUATOR_VERSION"
         if [ ! -x "$evaluator_dir/quint_evaluator" ]; then
           mkdir -p "$evaluator_dir"
-          curl --fail --location --retry 3 "https://github.com/quint-co/quint/releases/download/evaluator/$EVALUATOR_VERSION/quint_evaluator-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$evaluator_dir"
+          curl --fail --location --retry 3 --retry-all-errors -o "$RUNNER_TEMP/quint_evaluator.tar.gz" "https://github.com/quint-co/quint/releases/download/evaluator/$EVALUATOR_VERSION/quint_evaluator-x86_64-unknown-linux-gnu.tar.gz"
+          tar -xzf "$RUNNER_TEMP/quint_evaluator.tar.gz" -C "$evaluator_dir"
         elif [[ -n $RESTORED_EVALUATORS ]] &&
           stamp=$(stat -c '%d:%i:%s:%y:%z' -- "$evaluator_dir/quint_evaluator") &&
           grep -Fxq -- "$stamp" <<< "$RESTORED_EVALUATORS"; then
