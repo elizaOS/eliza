@@ -101,11 +101,11 @@ effect function reserveCapacity(dimensions: ReadonlyArray<Dimension>, until: num
     const ends = dimensions.map((d) => d.end)
     const scopes = dimensions.map((d) => d.scope)
     try tx.query("INSERT INTO public_inference_capacity (period_end, scope) SELECT period_end, scope FROM unnest($1::bigint[], $2::text[]) AS d(period_end, scope) ORDER BY period_end, scope ON CONFLICT DO NOTHING", [ends, scopes])
-    const rows = try tx.query("SELECT c.scope, c.reserved FROM public_inference_capacity c JOIN unnest($1::bigint[], $2::text[]) AS d(period_end, scope) USING (period_end, scope) ORDER BY c.period_end, c.scope FOR UPDATE OF c", [ends, scopes])
+    const rows = try tx.query("SELECT c.period_end, c.scope, c.reserved FROM public_inference_capacity c JOIN unnest($1::bigint[], $2::text[]) AS d(period_end, scope) USING (period_end, scope) ORDER BY c.period_end, c.scope FOR UPDATE OF c", [ends, scopes])
     if (rows.length !== dimensions.length || Date.now() >= until) return [] as string[]
     let count = requested
     for (const dimension of dimensions) {
-      const row = rows.find((r) => r.scope === dimension.scope)
+      const row = rows.find((r) => r.scope === dimension.scope && toInt(r.period_end) === dimension.end)
       if (!row) return [] as string[]
       count = Math.min(count, providerCapacityRemaining(dimension.ceiling, toInt(row.reserved), dimension.units))
     }
@@ -135,7 +135,8 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
     return { provider: { only: [priced.endpoint], allow_fallbacks: false, require_parameters: true,
       max_price: { prompt: priced.maximumPromptPer1K / 1000, completion: priced.maximumCompletionPer1K / 1000, request: 0, image: 0 } } }
   }, take(grant, operation, now, defer) {
-    const until = Math.min(cachedGrantExpiry(grant), grant.checkedAt + minute, (Math.floor(now / minute) + 1) * minute)
+    const daily = (Math.floor(now / day) + 1) * day
+    const until = Math.min(cachedGrantExpiry(grant), grant.checkedAt + minute, daily)
     const retry = () => refused("ServiceUnavailable", "NoReason", now + 1000)
     const providerCap = limits?.providers[operation.provider]
     const maximum = limits?.maximumPerCallMicros[operation.provider]?.[operation.operation]
@@ -145,7 +146,6 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
     if (!Number.isSafeInteger(cost) || cost < 1 || cost > maximum) return retry()
     const owner = grant.caller
     const keyId = owner.kind === "deviceKey" ? owner.grantKey : owner.sessionKey
-    const daily = (Math.floor(now / day) + 1) * day
     const rateEnd = (Math.floor(now / minute) + 1) * minute
     const rateClass = operation.operation.startsWith("chat/") ? "CompletionsRequests" : "StandardRequests"
     const dimensions: Dimension[] = [
@@ -154,9 +154,11 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
       { end: daily, scope: "org/" + owner.organizationId, ceiling: limits.accountMicros, units: cost, financial: true },
       { end: daily, scope: "user/" + owner.userId, ceiling: limits.accountMicros, units: cost, financial: true },
     ]
-    if (owner.kind === "deviceKey") dimensions.push({ end: rateEnd, scope: "device/" + keyId, ceiling: deviceKeyPerMinute, units: 1, financial: false })
     const rpm = planRpm(grant.planKey, rateClass)
-    if (!grant.complimentaryCompute && rpm > 0) dimensions.push({ end: rateEnd, scope: rateClass + "/" + owner.organizationId, ceiling: rpm, units: 1, financial: false })
+    for (const end of until <= rateEnd ? [rateEnd] : [rateEnd, rateEnd + minute]) {
+      if (owner.kind === "deviceKey") dimensions.push({ end, scope: "device/" + keyId, ceiling: deviceKeyPerMinute, units: 1, financial: false })
+      if (!grant.complimentaryCompute && rpm > 0) dimensions.push({ end, scope: rateClass + "/" + owner.organizationId, ceiling: rpm, units: 1, financial: false })
+    }
     const key = JSON.stringify([keyId, owner.userId, owner.organizationId, operation.provider, operation.operation, cost, grant.planKey, grant.complimentaryCompute === true])
     const retire = (entry: LocalPermits) => {
       const unused = entry.available.splice(0)

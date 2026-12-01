@@ -433,11 +433,11 @@ Before the standalone public Worker starts a provider operation, it consumes one
 permit held only by its own isolate. The background issuer reserves the verified
 worst-case supplier cost for that operation against the UTC day's deployment,
 provider, organization and account limits. It also reserves applicable credential
-and plan rate capacity for the minute. Every dimension must fit in the same
-transaction. A missing supplier ceiling, expired account observation, missing
+and plan rate capacity in every minute during which the permit can dispatch.
+Every dimension must fit in the same transaction. A missing supplier ceiling, expired account observation, missing
 permit or unavailable issuer refuses dispatch. Credentials and funding must be
 current within sixty seconds and eligible at dispatch. A permit expires no
-later than its observation, credential, funding or minute ends. Unused permits
+later than its observation, credential, funding or UTC day ends. Unused permits
 lost with an isolate and lost settlements continue to count for the period.
 A surviving isolate can return capacity it proves unused. A measured supplier
 upper bound and money actually collected from the customer can reduce the
