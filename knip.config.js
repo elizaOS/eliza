@@ -205,7 +205,7 @@ export default {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-calendar-client": {
-      "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
+      "entry": ["gen/calendar__screen{,__editor,__deletions,__agent,__link,__sharing,__reminderReopen}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-inbox-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
