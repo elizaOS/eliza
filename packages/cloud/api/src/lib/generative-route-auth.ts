@@ -236,8 +236,10 @@ export function serveGenerativeInference(
 export function getGenerativeExecutionContext(
   c: AppContext,
 ): { waitUntil(promise: Promise<unknown>): void } | undefined {
-  const lifetime = localLifetimes.get(c);
-  if (lifetime) return lifetime;
+  return localLifetimes.get(c) ?? nativeWorkerLifetime(c);
+}
+
+function nativeWorkerLifetime(c: AppContext): InferenceLifetime | undefined {
   try {
     const candidate = c.executionCtx;
     return typeof candidate?.waitUntil === "function" ? candidate : undefined;
@@ -405,7 +407,7 @@ export async function admitFlatGenerativeOperation(params: {
   /** Use only when the caller must invoke the returned dispatch marker. */
   atomicProviderBoundary?: boolean;
 }): Promise<OrganizationInferenceAdmission> {
-  const executionCtx = getGenerativeExecutionContext(params.c);
+  const executionCtx = nativeWorkerLifetime(params.c);
   const { provider, billingSource, requestId } = params.context;
   if (!provider || !billingSource || !requestId) {
     throw new Error(
