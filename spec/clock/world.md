@@ -3,6 +3,9 @@
 The owner's pinned world cities, kept by the agent, unique and ordered, with
 add, remove and reorder. A city is named by its number in the city catalog
 the Clock client ships, which gives each its name, region and time zone.
+Each catalog city keeps its number forever, and a city added to the catalog
+takes the next unused number, so the cities kept on the agent and those the
+phone names stay the same cities.
 
 ## Story: Track times around the world
 
@@ -65,6 +68,12 @@ pure def stepMovePreservesSet(before: WorldClock, via: str, after: WorldClock): 
   via == "moveCity" implies (
     after.cities.every(c => before.cities.includes(c))
     and before.cities.every(c => after.cities.includes(c)))
+```
+
+### Reopening after a restart keeps the pinned cities as they were
+
+```quint
+pure def reopen(s: WorldClock): WorldClock = s
 ```
 
 ### Cities stay positive, unique, and bounded, and multiple cities and reordering are reachable

@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { NotificationService, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type NotificationInput } from "@elizaos/core"
 import type { ModuleContext } from "@elizaos/agent-host"
-import { cityById, clockClient, findCity, type ClockClient, type ClockFailure } from "@elizaos/plugin-clock-client"
+import { cities, cityById, clockClient, findCity, type ClockClient, type ClockFailure } from "@elizaos/plugin-clock-client"
 import { clockAlarmActionName, clockContextProviderName, clockModuleWith, clockTimerActionName, clockWorldActionName } from "../src/index.vibe"
 
 module host {
@@ -225,6 +225,7 @@ journey(`Pin cities to World Clock by asking the agent and from the device, reor
   const agent = await startAgent(dir)
   const tokyo = findCity("tokyo")?.id ?? 0
   const paris = findCity("Paris")?.id ?? 0
+  assert.deepStrictEqual([tokyo, paris, findCity("kabul")?.id, new Set(cities.map((entry) => entry.id)).size], [118, 45, 130, cities.length])
   const added = await agent.act(clockWorldActionName, { action: "add_city", city: "Tokyo" })
   assert.isTrue(added.success, added.text)
   await run(agent.phone.world({ type: "addCity", cityId: paris }))
