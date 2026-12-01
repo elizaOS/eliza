@@ -347,12 +347,14 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     const now = try Clock.currentTimeMillis
     const shown = try Ref.get(lobby)
     const person = try Ref.get(user)
+    const auth = try account.get()
+    const qrUrl = auth.stage === "QrPending" && auth.qrExpiresAt > now ? shown.qrUrl : undefined
     return {
-      configured: api !== undefined, auth: try account.get(), now,
+      configured: api !== undefined, auth, now,
       ...(person === undefined ? {} : { user: person }),
       ...(shown.code === undefined ? {} : { code: shown.code }),
       ...(shown.passwordHint === undefined ? {} : { passwordHint: shown.passwordHint }),
-      ...(shown.qrUrl === undefined ? {} : { qrUrl: shown.qrUrl }),
+      ...(qrUrl === undefined ? {} : { qrUrl }),
     }
   }
 
