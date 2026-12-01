@@ -602,12 +602,12 @@ it.live("Record full and incremental OTA identity for a branded product on a gen
   const root = try scratch("cli-release-fingerprint")
   const files = try FileSystem.FileSystem
   const cases = try tryPromise({ try: () => splitReleaseRecords(root, CERTIFICATE), catch: failed("prepare split-build release archives") })
-  for concurrent(4) (const { name, file, out, expected } of cases) {
+  try Effect.forEach(cases, ({ name, file, out, expected }) => effect {
     const result = try run("release-record", "--request", file)
     assert.strictEqual(result.status, expected === null ? 1 : 0, `${name}: ${result.stderr}`)
     if (expected === null) assert.strictEqual(try files.exists(out), false)
     else assert.nestedPropertyVal(try readJson(out), "build.fingerprint", expected)
-  }
+  }, { concurrency: 4, discard: true })
 }), 90_000)
 
 it.live("Prepare the owned browser's component against the pinned sources (spec/os/browser/chromium.md, \"Story: Use the owned browser only with its expected identity\")", () => journey(effect {
