@@ -110,6 +110,13 @@ pure def alwaysValidEditAlarmSheet(s: ClockView): bool = validSheet(s.sheet)
 
 The device keeps the next enabled alarm and each running timer while Clock
 is closed. Pausing, editing, deleting and dismissing update those deadlines.
+Its scheduler is the `clock` Android module, reached through the
+`ElizaClockAlerts` bridge: it is given each enabled alarm at its due time,
+each running or ringing timer, and every alarm and timer the agent keeps, so
+it drops a deadline the agent no longer has. It keeps them sealed on the
+device, arms them again after a restart, an update, or a change of the time
+or time zone, rings a repeating alarm again on its next day, and, as the
+agent does, never rings an alarm ten minutes or more after its due time.
 Tapping a posted notice opens its Clock tab and selects the matching ringing
 alert within its kind. If an alarm has priority, a tapped timer opens after
 the alarm settles. Clock shows when the device's notification or exact alarm
