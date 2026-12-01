@@ -429,6 +429,10 @@ export effect function readActivation(): void!!(LauncherUpdates | LauncherActiva
     return
   }
   const read = reply.value
+  if (read.pending && Option.isNone(read.ids)) {
+    try Effect.ignore(page.send({ type: "unreadable" }))
+    return
+  }
   const state = try page.get()
   const { activation, bridge } = Option.isSome(read.ids) ? try activations.numbered(read.ids.value) : state
   if (Option.isSome(read.ids) && (state.activation === 0 || bridge === state.bridge)) try activations.keep(activation, read.ids.value)
