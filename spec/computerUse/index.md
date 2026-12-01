@@ -6,6 +6,7 @@ This area defines the formal rules for desktop, browser, sandbox, and mobile com
 - [Approvals](./approvals.md) — approval modes (`full_control`, `smart_approve`, `approve_all`, `off`) and pending approval queue
 - [Observation](./observation.md) — dHash change detection, image attachment policy, pixel budgets, coordinate bounds, and bounded history
 - [Batching](./batching.md) — multi-step action sequences that reduce LLM round-trips while preserving stop-on-error semantics
+- [Device control](./deviceControl.md) — the owner's lease on one app of the phone, the closed operations the native executor carries out one at a time, and the stop switch
 
 ## Story: Control an authorized computer session
 
