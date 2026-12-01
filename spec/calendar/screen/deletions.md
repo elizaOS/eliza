@@ -159,9 +159,9 @@ pure def undo(s: Deletions, now: int): Deletions = { ...s, waiting: 0, undo: U::
 The notices area says when the notice goes; a notice still shown keeps
 Undo possible past the window.
 
-Calendar times this window with the app's clock. App time does not move
-backward when the wall clock is set back during use, and its latest saved
-reading sets a floor across restarts. At startup, if the wall clock reads
+Calendar times this window with the app's clock. App time holds its prior
+reading during backward wall-clock adjustments. Its latest saved reading
+sets a floor across restarts. At startup, if the wall clock reads
 January 1, 2026 at 00:00 UTC or later and the saved floor is more than
 366 days ahead, the app discards that floor and uses the wall-clock reading.
 
