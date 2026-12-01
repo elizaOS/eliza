@@ -1,9 +1,10 @@
-// spec/agent/plugins/profile.md, "A load list names only plugins the bundle carries or the agent's own modules"; spec/agent/deviceActions/index.md, "Story: Propose what I asked for on my phone, in my own words"
+// spec/agent/plugins/profile.md, "A load list names only plugins the bundle carries or the agent's own modules"; spec/agent/plugins/profile.md, "Host runtime services register with storage before every listed plugin, never under an agent service's name, and a pinned worker is the workflow-worker service"; spec/agent/deviceActions/index.md, "Story: Propose what I asked for on my phone, in my own words"
 import { ModuleRefused, type AgentModule, type ModuleFactory } from "../../host/module.vibe"
 import { proposeDeviceAction } from "./action.vibe"
 import { surfacesFamily } from "./families/surfaces.vibe"
 import { telephonyFamily } from "./families/telephony.vibe"
 import { registerDeviceProposalFamily } from "./registry.vibe"
+import { WorkflowDeviceService } from "../workflow-offer.vibe"
 
 export const deviceActionsModuleName = "@elizaos/agent/device-actions"
 
@@ -19,6 +20,7 @@ export const deviceActionsModule: ModuleFactory<never> = effect ({ runtime }) =>
       name: deviceActionsModuleName,
       description: "Proposes one operation the owner asked for in chat to the enrolled phone for review; runs nothing itself",
       actions: [proposeDeviceAction],
+      services: [WorkflowDeviceService],
     },
   } satisfies AgentModule
 }

@@ -23,7 +23,7 @@ module's actions and routes exist only when the load list names it:
 | Module `@elizaos/agent/…` | Registers |
 |---|---|
 | `basic-actions` | `CALCULATE`: arithmetic only, no I/O, for a User caller |
-| `device-actions` | `PROPOSE_DEVICE_ACTION`, for an Owner caller: one operation proposed to the enrolled device for review ([device requests](../deviceActions/index.md)); it runs nothing itself |
+| `device-actions` | `PROPOSE_DEVICE_ACTION`, for an Owner caller: one operation proposed to the enrolled device for review ([device requests](../deviceActions/index.md)); it runs nothing itself. Also the `workflow-device` service: a reviewed workflow's device step offered to the enrolled device the same way, and abandoned when the agent stops |
 | `approvals` | `/api/approvals` ([approvals](../approvals.md)) |
 | `notifications` | `/api/notifications` ([notifications](../notifications.md)) |
 | `views` | `VIEWS` and `/api/views` ([views](../views.md)) |
@@ -253,31 +253,32 @@ runtime starts a service only after every plugin has initialized, so a
 plugin looks a bridge up each time it uses one and never keeps what it
 found while initializing. When the launch pins a worker the agent registers
 `workflow-worker`, whose `spawnWorker` runs the verified worker under the
-rules above and refuses until the agent is ready. Every other bridge comes
+rules above and refuses until the agent is ready. The enrolled device's
+workflow steps are the agent's own `workflow-device`, which its
+`device-actions` module registers. Every other bridge comes
 from the consumer: `runAgentCli({ runtimeServices, hostServices })` hands
 each the resident host, its state directory and the launch's `environment`
 (empty in the load smoke), and `runtimeServices` returns service classes
-over it, as a consumer entry does for `workflow-device` (the enrolled
-phone's device steps) and `workflow-native-digests` (reviewed native digest
-sources). A host service
+over it, as a consumer entry does for `workflow-native-digests` (reviewed
+native digest sources). A host service
 with an empty name, or one an agent service or another host service
 already uses (`task`, `agent_event`, `publishEvent`, `cloud`,
-`notification`, `workflow-worker` with a pinned worker), refuses boot with
-`Config`.
+`notification`, `workflow-device`, `workflow-worker` with a pinned worker),
+refuses boot with `Config`.
 
 ```quint
 pure val workflowWorkerService = "workflow-worker"
-pure val agentServiceNames = Set("task", "agent_event", "publishEvent", "cloud", "notification")
+pure val agentServiceNames = Set("task", "agent_event", "publishEvent", "cloud", "notification", "workflow-device")
 pure def ownedServiceNames(pinnedWorker: bool): Set[str] =
   if (pinnedWorker) agentServiceNames.union(Set(workflowWorkerService)) else agentServiceNames
 pure def hostServicesAdmitted(names: List[str], pinnedWorker: bool): bool =
   names.every(n => n != "" and not(ownedServiceNames(pinnedWorker).contains(n))) and distinct(names)
-pure val namesValues = Set(List(), List("workflow-device", "workflow-native-digests"), List("workflow-worker"), List("cloud"), List("workflow-device", "workflow-device"))
+pure val namesValues = Set(List(), List("workflow-native-digests"), List("workflow-device"), List("workflow-worker"), List("cloud"), List("workflow-native-digests", "workflow-native-digests"))
 pure val pinnedWorkerValues = Set(true, false)
 pure def lawAHostServiceNeverTakesAnAgentServiceName(names: List[str], pinnedWorker: bool): bool =
   hostServicesAdmitted(names, pinnedWorker) implies names.every(n => not(ownedServiceNames(pinnedWorker).contains(n)))
 pure def lawAPinnedWorkerOwnsTheWorkerService(names: List[str]): bool =
   names.includes(workflowWorkerService) implies not(hostServicesAdmitted(names, true))
-pure def lawTheWorkflowBridgesAreHostServices(pinnedWorker: bool): bool =
-  hostServicesAdmitted(List("workflow-device", "workflow-native-digests"), pinnedWorker)
+pure def lawTheNativeDigestBridgeIsAHostService(pinnedWorker: bool): bool =
+  hostServicesAdmitted(List("workflow-native-digests"), pinnedWorker)
 ```

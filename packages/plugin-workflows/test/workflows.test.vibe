@@ -11,7 +11,7 @@ import {
 import { importWorkflowSource, publishWorkflowSource, SourceRefused } from "../src/worker/source.vibe"
 import { WORKFLOW_MODEL_DRAFT_STATIC_PREFIX } from "../src/worker/protocol.vibe"
 import { verifyWorkerArtifact, workerArtifactClosure, workerProvenance, WorkerArtifactRefused } from "@elizaos/plugin-workflow-worker"
-import { createWorkflowDispatchService, generatedDraftPrompt, generatedWorkflows, hostedDigests, openWorkflows, registerWorkflowDispatchService, unregisterWorkflowDispatchService, workflowPlugin, WORKFLOW_DEVICE_SERVICE, WORKFLOW_DISPATCH_SERVICE_TYPE, WORKFLOW_NATIVE_DIGEST_SERVICE, type WorkflowDevicePort, type WorkflowDraftOptions, type WorkflowHost, type WorkflowNativeDigests, type WorkflowNotice, type WorkflowSql } from "../src/index.vibe"
+import { createWorkflowDispatchService, generatedDraftPrompt, generatedWorkflows, hostedDigests, openWorkflows, registerWorkflowDispatchService, unregisterWorkflowDispatchService, workflowPlugin, WORKFLOW_DISPATCH_SERVICE_TYPE, WORKFLOW_NATIVE_DIGEST_SERVICE, type WorkflowDevicePort, type WorkflowDraftOptions, type WorkflowHost, type WorkflowNativeDigests, type WorkflowNotice, type WorkflowSql } from "../src/index.vibe"
 import { inProcessWorkerPort, type WorkflowWorkerPort } from "../src/service/host.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { EARLIER_RUN_STOPPED_TEXT } from "../src/service/prior.vibe"
@@ -1013,27 +1013,25 @@ function hostBridge(serviceType: string): ServiceClass {
     static override serviceType = serviceType
     override capabilityDescription = "A host bridge the workflow plugin finds by name"
     static override start(runtime: IAgentRuntime): Promise<Service> { return Promise.resolve(new HostBridge(runtime)) }
-    enrollment(): Promise<undefined> { return Promise.resolve(undefined) }
-    perform(): Promise<unknown> { return Promise.resolve({ kind: "applied" }) }
     grant(): Promise<{ readonly timeZone: string }> { return Promise.resolve({ timeZone: "UTC" }) }
     read(): Promise<string> { return Promise.resolve("") }
     override stop(): Promise<void> { return Promise.resolve() }
   }
 }
 
-it.live(`Offer workflows through the pinned worker and the host's bridges, which start after the plugin has initialized (spec/agent/plugins/profile.md, "Story: Run my workflows only in the pinned worker"; spec/agent/plugins/profile.md, "Host runtime services register with storage before every listed plugin, never under an agent service's name, and a pinned worker is the workflow-worker service")`, effect () => {
+it.live(`Offer workflows through the pinned worker, the agent's device steps and the host's bridges, which start after the plugin has initialized (spec/agent/plugins/profile.md, "Story: Run my workflows only in the pinned worker"; spec/agent/plugins/profile.md, "Host runtime services register with storage before every listed plugin, never under an agent service's name, and a pinned worker is the workflow-worker service")`, effect () => {
   const state = try acquireRelease(promise(() => scratch("workflow-agent-")), (made) => promise(() => made.remove()))
   const workers = try acquireRelease(promise(() => scratch("workflow-pinned-")), (made) => promise(() => made.remove()))
   const { workflowWorker, token, socket } = try promise(() => pinnedLaunch(workers.path, state.path))
   const parsed = try parseLaunch(JSON.stringify({
     schema: 1, character: { name: "Eliza", system: "Help the owner run reviewed workflows." },
-    policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE"] }, plugins: { load: [workflowPlugin.name] } },
+    policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE"] }, plugins: { load: [workflowPlugin.name, "@elizaos/agent/device-actions"] } },
     model: { backend: "none" }, embeddings: "none", persistMemory: false, callerRole: "owner", workflowWorker,
   }), JSON.stringify({ version: 1, token, epoch: 1 }))
   try acquireRelease(
     startAgent({
       ...parsed, stateDirectory: state.path, binding: { kind: "socket", path: socket },
-      bundled: new Map([[workflowPlugin.name, workflowPlugin]]), runtimeServices: [hostBridge(WORKFLOW_DEVICE_SERVICE), hostBridge(WORKFLOW_NATIVE_DIGEST_SERVICE)],
+      bundled: new Map([[workflowPlugin.name, workflowPlugin]]), runtimeServices: [hostBridge(WORKFLOW_NATIVE_DIGEST_SERVICE)],
     }),
     (agent) => promise(() => agent.stop()),
   )

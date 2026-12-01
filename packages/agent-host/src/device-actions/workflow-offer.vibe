@@ -1,5 +1,5 @@
 // spec/agent/deviceActions/index.md, "An offer goes only to the enrolled device, for a capability it declared"; spec/agent/deviceActions/index.md, "An unclaimed offer retires at its deadline or at the end of its turn"; spec/agent/deviceActions/index.md, "A receipt from the claimed attempt settles a dispatched request once"; spec/agent/deviceActions/index.md, "Only a confirmed review settles an uncertain request"; spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/workflow/approvals.md, "Device steps require the exact reviewed scope and enrolled device"; spec/agent/deviceActions/index.md, "A settled request never changes again"; spec/agent/deviceActions/capabilities.md, "A workflow step negotiates what its device declared at registration"
-import { hashStableJson, stringToUuid, type IAgentRuntime, type IDatabaseAdapter } from "@elizaos/core"
+import { hashStableJson, Service, stringToUuid, type IAgentRuntime, type IDatabaseAdapter } from "@elizaos/core"
 import { beforeDeadline, canExpire, enrolledOwner, Rejected, settledApplied, type DeviceRequest } from "../../gen/agent__deviceActions.effect.vibe"
 import type { SessionOwner } from "../../gen/core__sessions.effect.vibe"
 import { declaredNegotiation } from "../../gen/agent__deviceActions__capabilities.effect.vibe"
@@ -116,5 +116,30 @@ export function workflowDeviceOffer(runtime: Pick<IAgentRuntime, "adapter">, tim
     enrollment: () => runPromise(map(enrolledDevice(runtime.adapter), (device) => device?.target)),
     perform: (binding, target, operation, signal) =>
       runPromise(offered(runtime.adapter, timing, binding, target, operation), signal === undefined ? undefined : { signal }),
+  }
+}
+
+export const workflowDeviceServiceType = "workflow-device"
+
+export class WorkflowDeviceService extends Service {
+  static override serviceType = workflowDeviceServiceType
+  override capabilityDescription = "Reviewed workflow steps offered to the enrolled device"
+  private readonly stopping = new AbortController()
+
+  static override start(runtime: IAgentRuntime): Promise<Service> {
+    return Promise.resolve(new WorkflowDeviceService(runtime))
+  }
+
+  enrollment(): Promise<WorkflowStepDevice | undefined> {
+    return workflowDeviceOffer(this.runtime).enrollment()
+  }
+
+  perform(binding: WorkflowStep, target: WorkflowStepTarget, operation: unknown): Promise<unknown> {
+    return workflowDeviceOffer(this.runtime).perform(binding, target, operation, this.stopping.signal)
+  }
+
+  override stop(): Promise<void> {
+    this.stopping.abort()
+    return Promise.resolve()
   }
 }

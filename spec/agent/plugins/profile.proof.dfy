@@ -59,11 +59,11 @@ lemma lawAPinnedWorkerOwnsTheWorkerService_ensures(names: seq<string>)
   assert workflowWorkerService in ownedServiceNames(true);
 }
 
-lemma lawTheWorkflowBridgesAreHostServices_ensures(pinnedWorker: bool)
-  ensures (lawTheWorkflowBridgesAreHostServices(pinnedWorker) == true)
+lemma lawTheNativeDigestBridgeIsAHostService_ensures(pinnedWorker: bool)
+  ensures (lawTheNativeDigestBridgeIsAHostService(pinnedWorker) == true)
 {
   ProfileOwnedFilter(pinnedWorker);
-  var names := ["workflow-device", "workflow-native-digests"];
+  var names := ["workflow-native-digests"];
   forall n | n in names
     ensures !(n in ownedServiceNames(pinnedWorker))
   {
