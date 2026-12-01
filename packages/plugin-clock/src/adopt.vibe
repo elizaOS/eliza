@@ -85,7 +85,7 @@ function adoptTimer(row: EarlierTimer, id: number): Timer {
 export effect function adoptEarlierClock(text: string, at: Moment) {
   const parsed = Effect.try((): unknown => JSON.parse(text)) catch () => undefined
   const earlier = Option.getOrUndefined(readClock(parsed))
-  if (earlier === undefined) throw new ClockEarlierUnreadable()
+  if (earlier === undefined) throw new ClockEarlierUnreadable({ reason: "The earlier Clock snapshot is not a Clock records snapshot." })
   const alarms = present(earlier.alarms, readAlarm).slice(0, maxAlarms).map((row, index) => adoptAlarm(row, index + 1, at))
   const timers = present(earlier.timers, readTimer).slice(0, maxTimers).map((row, index) => adoptTimer(row, index + 1))
   const cities = [...new Set(present(earlier.world, readCity).flatMap((row) => cityForZone(row.timeZone, row.city)?.id ?? []))].slice(0, maxCities)
