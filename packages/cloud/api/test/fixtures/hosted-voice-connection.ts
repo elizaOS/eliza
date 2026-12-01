@@ -2,7 +2,9 @@ import { runWithCloudBindingsAsync } from "@elizaos/cloud-shared/lib/runtime/clo
 import { personalSharedAgentId } from "@elizaos/cloud-shared/lib/services/shared-runtime/personal-shared-agent";
 import { mintVoiceSessionToken } from "@elizaos/cloud-shared/lib/voice-session/jwt";
 import type { Bindings } from "@elizaos/cloud-shared/types/cloud-worker-env";
+
 export { PublicInferenceExposure } from "../../src/public-inference-exposure";
+
 import socket from "../../v1/voice/session/ws/route";
 
 export { HostedVoiceConnection } from "../../src/hosted-voice-connection";
