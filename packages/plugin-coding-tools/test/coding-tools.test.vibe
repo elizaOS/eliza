@@ -1,6 +1,6 @@
 // spec/codingTools/index.md, "Story: Read and edit my authorized project files"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/fileSession.md, "Story: Protect workspace files against stale edits, accidental overwrites, and secret leaks"; spec/codingTools/fileSession.md, "A device file follows the same read-before-overwrite rule, by content"; spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts"; spec/codingTools/worktree.md, "Story: Enter and exit git worktrees without losing the previous working directory"; spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"; spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"
 import { assert, it } from "@effect/vitest"
-import { actionToTool, type Content, type IAgentRuntime, type Memory, type Service, type State, type UUID } from "@elizaos/core"
+import { actionToTool, type Content, type IAgentRuntime, type Memory, processEnv, type Service, type State, type UUID } from "@elizaos/core"
 import {
   BACKGROUND_SHELL_SERVICE,
   BackgroundShellService,
@@ -32,6 +32,7 @@ import {
   extractCompactFailureDiagnostics,
   fileAction,
   htmlToReadableText,
+  isCodingWebSearchEnabled,
   isForbiddenCommand,
   parseKeylessSearchResponse,
   readAction,
@@ -894,6 +895,39 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
       })
     },
     Effect.ignore(tryPromise(() => env.stopAll())),
+  )
+})
+
+it.effect("WEB_SEARCH is gated by the single ELIZA_WEB_SEARCH kill switch; the retired ELIZA_INLINE_WEB_SEARCH no longer disables the capability (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\")", () => effect {
+  const liveEnv = processEnv()
+  const savedSearch = liveEnv.ELIZA_WEB_SEARCH
+  const savedInline = liveEnv.ELIZA_INLINE_WEB_SEARCH
+  const env = try tryPromise(() => createTestRuntime({}))
+  const msg = makeMessage("room-web-kill-switch")
+  try Effect.ensuring(
+    effect {
+      delete liveEnv.ELIZA_WEB_SEARCH
+      liveEnv.ELIZA_INLINE_WEB_SEARCH = "0"
+      const enabled = isCodingWebSearchEnabled()
+      assert.equal(enabled, true)
+      const notKilled = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
+      assert.equal(notKilled.success, false)
+      assert.include(notKilled.text, "missing_param")
+
+      liveEnv.ELIZA_WEB_SEARCH = "off"
+      const disabled = isCodingWebSearchEnabled()
+      assert.equal(disabled, false)
+      const refused = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, { query: "eliza" }))
+      assert.equal(refused.success, false)
+      assert.include(refused.text, "WEB_SEARCH disabled via ELIZA_WEB_SEARCH")
+    },
+    Effect.ignore(effect {
+      if (savedSearch === undefined) delete liveEnv.ELIZA_WEB_SEARCH
+      else liveEnv.ELIZA_WEB_SEARCH = savedSearch
+      if (savedInline === undefined) delete liveEnv.ELIZA_INLINE_WEB_SEARCH
+      else liveEnv.ELIZA_INLINE_WEB_SEARCH = savedInline
+      try tryPromise(() => env.stopAll())
+    }),
   )
 })
 
