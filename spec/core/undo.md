@@ -29,8 +29,8 @@ pure def undo(u: Undo): Undo = { ...u, holding: Undone }
 
 ### A held change takes effect only once its time has come
 
-The holder passes the current time with each event. The change becomes
-eligible for release when that time reaches its deadline.
+For a time-based release, the holder supplies the current time. A held
+change becomes eligible for release when that time reaches its deadline.
 
 ```quint
 pure def canRelease(u: Undo, now: int): bool = u.holding == Held and now >= u.until
