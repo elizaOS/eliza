@@ -41,6 +41,7 @@ export interface FakeSlack {
   loseNextAnswerOf(method: string): void;
   limitNext(method: string): void;
   failNext(method: string, errors: readonly string[]): void;
+  refuseIn(method: string, channel: string, error: string | undefined): void;
   expireGrantsIn(seconds: number | undefined): void;
   holdNextReplyOf(method: string, channel?: string): { readonly started: Promise<void>; finish(): void };
   revoked(token: string): boolean;
@@ -108,6 +109,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
   const lose = new Set<string>();
   const limit = new Set<string>();
   const failing = new Map<string, string[]>();
+  const refusedIn = new Map<string, string>();
   let grantSeconds: number | undefined = 43200;
   const calls: string[] = [];
   let mailboxRefusing = false;
@@ -181,6 +183,8 @@ export async function startFakeSlack(): Promise<FakeSlack> {
       if (expired.has(bearer)) return reply(response, { ok: false, error: "token_expired" });
       const failure = failing.get(method)?.shift();
       if (failure !== undefined) return reply(response, { ok: false, error: failure });
+      const refusal = refusedIn.get(`${method} ${fields.channel}`);
+      if (refusal !== undefined) return reply(response, { ok: false, error: refusal });
       const user = grant.user;
       const channel = find(fields.channel ?? "");
       const member = channel !== undefined && channel.members.includes(user);
@@ -276,6 +280,10 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     loseNextAnswerOf: (method) => { lose.add(method); },
     limitNext: (method) => { limit.add(method); },
     failNext: (method, errors) => { failing.set(method, [...errors]); },
+    refuseIn: (method, channel, error) => {
+      if (error === undefined) refusedIn.delete(`${method} ${channel}`);
+      else refusedIn.set(`${method} ${channel}`, error);
+    },
     expireGrantsIn: (seconds) => { grantSeconds = seconds; },
     holdNextReplyOf: (method, channel) => {
       const started = Promise.withResolvers<void>();

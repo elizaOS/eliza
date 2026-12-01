@@ -365,11 +365,13 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       assert.deepEqual([host.withdrawn.at(-1), await shown()], ["slack:T1:DBOB", [["Cat Reyes replied in a thread in #general", "/slack/conversations/T1/CGENERAL/1700000200.000000"]]])
       const threadNotice = [["Cat Reyes replied in a thread in #general", "/slack/conversations/T1/CGENERAL/1700000200.000000"]]
       const conversation = "/api/slack/accounts/T1/conversations/CGENERAL"
-      slack.failNext("conversations.history", ["channel_not_found"])
+      slack.refuseIn("conversations.history", "CGENERAL", "channel_not_found")
       assert.isAtLeast((await call(routes, "GET", conversation + "/history")).status, 400)
+      slack.refuseIn("conversations.history", "CGENERAL", undefined)
       assert.deepEqual(await shown(), threadNotice)
-      slack.failNext("conversations.replies", ["thread_not_found"])
+      slack.refuseIn("conversations.replies", "CGENERAL", "thread_not_found")
       assert.isAtLeast((await call(routes, "GET", conversation + "/replies?thread=1700000200.000000")).status, 400)
+      slack.refuseIn("conversations.replies", "CGENERAL", undefined)
       assert.deepEqual(await shown(), threadNotice)
       await run(agent.history("T1", "CGENERAL"))
       assert.deepEqual([host.withdrawn.at(-1), await shown()], ["slack:T1:CGENERAL", []])
