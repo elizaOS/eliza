@@ -40,8 +40,11 @@ pure val planValues = Set(
   { ownerId: 1, destination: "park", travel: Transit, providerReady: true, modeSupported: false, validReference: true }
 )
 pure val fixValues = Set({ present: true, precise: true, age: 100, accuracy: 50 }, { present: true, precise: true, age: 30001, accuracy: 10 }, { present: true, precise: false, age: 0, accuracy: 10 }, { present: true, precise: true, age: -5001, accuracy: 10 }, { present: false, precise: false, age: 0, accuracy: 0 })
-pure def freshFix(age: int): bool = age >= -5000 and age <= 30000
-pure def guidanceQuality(precise: bool, age: int, accuracy: int): bool = precise and freshFix(age) and accuracy >= 0 and accuracy <= 50
+pure val maxFixAgeMs = 30000
+pure val maxFixAheadMs = 5000
+pure val maxGuidingAccuracy = 50
+pure def freshFix(age: int): bool = age >= 0 - maxFixAheadMs and age <= maxFixAgeMs
+pure def guidanceQuality(precise: bool, age: int, accuracy: int): bool = precise and freshFix(age) and accuracy >= 0 and accuracy <= maxGuidingAccuracy
 pure def usableFix(fix: Fix): bool = fix.present and guidanceQuality(fix.precise, fix.age, fix.accuracy)
 pure def lawApproximateFixCannotPlan(fix: Fix): bool = not(fix.precise) implies not(usableFix(fix))
 pure def canStartPlan(s: Directions, plan: PlanAdmission): bool =
