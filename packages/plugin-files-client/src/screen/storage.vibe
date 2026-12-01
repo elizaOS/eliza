@@ -406,7 +406,9 @@ effect function performed(ticket: number, work: string, items: ReadonlyArray<Ite
       const item = items[0]
       const at = item === undefined ? Option.none<FileSpot>() : try spotOf(item.id)
       if (item === undefined || Option.isNone(at)) return { type: "finished", ticket, done, failed: items.map((one) => one.id) }
-      const expected = joinPath(parentOf(at.value.path), name)
+      const { volume, path } = at.value
+      const parent = parentOf(path)
+      const expected = joinPath(parent, name)
       const browser = try Browser.Machine
       const current = effect {
         const active = try browser.get()
@@ -416,15 +418,12 @@ effect function performed(ticket: number, work: string, items: ReadonlyArray<Ite
       }
       const requested = effect {
         if (!(try current)) return "Refused" as const
-        if (folder === 0) {
-          const { volume, path } = at.value
-          const read = storageCall("storageList", (plugin) => plugin.storageList({ volume, path: parentOf(path) })) catch () => undefined
-          if (read === undefined) return "Unknown" as const
-          const entry = read.status === "ready" ? read.entries?.find((one) => one.path === path) : undefined
-          if (entry === undefined || entry.directory || entry.name !== item.name || Math.trunc(entry.modified) !== item.revision
-            || Math.trunc(entry.size) !== item.bytes || !(try current)) return "Refused" as const
-        }
-        const reply = storageCall("storageRename", (plugin) => plugin.storageRename({ volume: at.value.volume, path: at.value.path, name })) catch () => undefined
+        const read = storageCall("storageList", (plugin) => plugin.storageList({ volume, path: parent })) catch () => undefined
+        const entry = read?.status === "ready" ? read.entries?.find((one) => one.path === path) : undefined
+        if (entry === undefined || entry.directory !== (item.kind === "Folder") || (folder === 0 && entry.directory)
+          || entry.name !== item.name || Math.max(0, Math.trunc(entry.modified)) !== item.revision
+          || (!entry.directory && Math.max(0, Math.trunc(entry.size)) !== item.bytes) || !(try current)) return "Refused" as const
+        const reply = storageCall("storageRename", (plugin) => plugin.storageRename({ volume, path, name })) catch () => undefined
         if (reply === undefined) return "Unknown" as const
         if (reply.status !== "ready") return "Refused" as const
         return reply.path === expected ? { path: reply.path } : "Unknown" as const

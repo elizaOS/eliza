@@ -29,6 +29,7 @@ interface Stored {
 
 interface Storage {
   readonly files: Map<string, Stored>
+  readonly refusedListings: Set<string>
   readonly trash: { readonly id: string; readonly path: string; readonly was: Stored }[]
   readonly unreadableTrash: Set<string>
   readonly restored: string[][]
@@ -59,8 +60,11 @@ function androidFiles(storage: Storage): ElizaFilesPlugin {
   return {
     storageState: async () => ({ status: "ready", access: "granted", volumes: [{ id: "primary", name: "Internal storage", primary: true, free: 50, total: 100 }] }),
     storageRequestAccess: async () => ({ status: "ready", access: "granted" }),
-    storageList: async ({ path }) => path !== "" && storage.files.get(path)?.directory !== true ? { status: "missing" }
-      : { status: "ready", truncated: false, entries: [...storage.files].filter(([at]) => parent(at) === path).map(([at, stored]) => entry(at, stored)) },
+    storageList: async ({ path }) => {
+      if (storage.refusedListings.delete(path)) throw new Error("The device could not read this folder")
+      return path !== "" && storage.files.get(path)?.directory !== true ? { status: "missing" }
+        : { status: "ready", truncated: false, entries: [...storage.files].filter(([at]) => parent(at) === path).map(([at, stored]) => entry(at, stored)) }
+    },
     storageCategory: async () => ({ status: "ready", count: 0, bytes: 0, entries: [], truncated: false, folders: [] }),
     storageQuery: async ({ text, mimePrefix, folders, folder: inside, from, to }) => ({
       status: "ready", truncated: false,
@@ -241,7 +245,7 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
       ["Download", folder()], ["Download/beach.jpg", file("image/jpeg", 2048)], ["Download/lease.pdf", file("application/pdf", 10, day - 3 * 86_400_000)],
       ["Documents", folder()], ["Documents/notes.txt", file("text/plain", 5)], ["Documents/Old", folder()],
     ]),
-    trash: [], unreadableTrash: new Set(), restored: [], erased: [], shared: [], calls: [], renames: 0,
+    refusedListings: new Set(), trash: [], unreadableTrash: new Set(), restored: [], erased: [], shared: [], calls: [], renames: 0,
   }
   const screen = { page: true, files: true }
   const paths = () => [...storage.files.keys()].sort()
@@ -374,26 +378,39 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     const openedAgain = try recent.send({ type: "reached", ticket: reaching.ticket, ok: selected?.status === "selected", ended: selected?.status === "missing" }, "Phone")
     assert.deepEqual([(try now()).items.find((item) => item.name === "lease 2026.pdf")?.id, selected?.status, openedAgain.out, restored.retired, restored.other],
       [lease.id, "selected", [{ tag: "Open", key: row.key, grant: row.grant }], Option.none(), Option.some(otherSpot)])
-    const shown = (try now()).items.find((item) => item.id === lease.id)
-    if (shown === undefined) throw new Missing({ what: "the renamed lease is not listed" })
-    const blockedWrite = try Deferred.make<void>()
-    const finishWrite = try Deferred.make<void>()
-    paused = { writing: blockedWrite, release: finishWrite }
-    const saving = try fork numbered.of({ volume: "primary", path: "Documents/new-handle.txt" })
-    try Deferred.await(blockedWrite)
-    const late = try fork approvedFileAction({ ticket: 12, act: "Naming", file: shown, folder: downloads, name: "late.pdf", dest: nowhere }, false)
-    try Stream.runHead(Stream.filter(files.changes, (state) => state.change.approval === 12 && state.change.attempt.outcome === "Sent"))
-    screen.files = false
-    try files.send({ type: "leave" }, "Phone")
-    try Deferred.succeed(finishWrite, undefined)
-    try join saving
-    assert.deepEqual([try join late, storage.renames, storage.files.has(renamed)], [{ ran: true, outcome: "Refused" }, 1, true])
+    const listedLease = (try now()).items.find((item) => item.id === lease.id)
+    if (listedLease === undefined) throw new Missing({ what: "the renamed lease is not listed" })
+    const shown = listedLease
+    effect function queuedRename(ticket: number, name: string, whileWaiting: void!FilesBrowsing.Rejected) {
+      const blockedWrite = try Deferred.make<void>()
+      const finishWrite = try Deferred.make<void>()
+      paused = { writing: blockedWrite, release: finishWrite }
+      const saving = try fork numbered.of({ volume: "primary", path: `Documents/new-handle-${ticket}.txt` })
+      try Deferred.await(blockedWrite)
+      const queued = try fork approvedFileAction({ ticket, act: "Naming", file: shown, folder: downloads, name, dest: nowhere }, false)
+      try Stream.runHead(Stream.filter(files.changes, (state) => state.change.approval === ticket && state.change.attempt.outcome === "Sent"))
+      try whileWaiting
+      try Deferred.succeed(finishWrite, undefined)
+      try join saving
+      return try join queued
+    }
+    const late = try queuedRename(12, "late.pdf", effect {
+      screen.files = false
+      try files.send({ type: "leave" }, "Phone")
+    })
+    assert.deepEqual([late, storage.renames, storage.files.has(renamed)], [{ ran: true, outcome: "Refused" }, 1, true])
     screen.files = true
     try files.send({ type: "enter" }, "Phone")
-    const reviewed = () => storageCall("storageReviewedIdentities", (plugin) => plugin.storageReviewedIdentities({ volume: "primary", paths: [renamed] }))
-    const before = (try reviewed()).reviewed ?? []
+    storage.refusedListings.add("Download")
+    try files.send({ type: "renameShown", file: shown, name: "unreadable.pdf", siblings: [] }, "Owner")
+    const refusedRename = (try now()).change
+    assert.deepEqual([refusedRename.attempt.outcome, refusedRename.unsure, storage.renames], ["Refused", [], 1])
     const changed = storage.files.get(renamed)
     if (changed === undefined) throw new Missing({ what: "the renamed lease is not on the device" })
+    const staleRename = try queuedRename(13, "stale.pdf", effect { changed.modified += 1 })
+    assert.deepEqual([staleRename, storage.renames, storage.files.has(renamed)], [{ ran: true, outcome: "Refused" }, 1, true])
+    const reviewed = () => storageCall("storageReviewedIdentities", (plugin) => plugin.storageReviewedIdentities({ volume: "primary", paths: [renamed] }))
+    const before = (try reviewed()).reviewed ?? []
     changed.modified = 77
     try files.send({ type: "refresh" }, "Phone")
     assert.isTrue((try now()).items.some((item) => item.name === "lease 2026.pdf" && item.revision === 77))
@@ -496,5 +513,13 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     refuse = true
     const uncertain = try approvedFileAction({ ticket: 11, act: "Naming", file: plain, folder: downloads, name: "renamed plain.pdf", dest: nowhere }, false)
     assert.deepEqual([uncertain, storage.files.has("Download/renamed plain.pdf"), storage.renames], [{ ran: true, outcome: "Unknown" }, true, 2])
+
+    const parent = try ask({ type: "files_open", path: "Documents/Old" })
+    assert.deepEqual(try fileAction(parent.operation, call("open-old"), parent.review), { kind: "applied" })
+    const showing = try now()
+    const subfolder = showing.items.find((item) => item.name === "Reviewed folder")
+    if (subfolder === undefined) throw new Missing({ what: "the reviewed subfolder is not listed" })
+    const confirmed = try approvedFileAction({ ticket: 14, act: "Naming", file: subfolder, folder: FilesBrowsing.here(showing), name: "Renamed folder", dest: nowhere }, false)
+    assert.deepEqual([confirmed, storage.files.get("Documents/Old/Renamed folder")?.directory, storage.renames], [{ ran: true, outcome: "Confirmed" }, true, 3])
   }
 })
