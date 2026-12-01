@@ -1,0 +1,4 @@
+// spec/files/screen/index.md, "Story: Browse my storage"; spec/files/screen/index.md, "Story: Let the agent read my files"; spec/files/screen/shared.md, "Story: Name files once, and keep draft revisions aligned"
+export * from "./machines.vibe"
+export * from "./items.vibe"
+export * from "./agent.vibe"

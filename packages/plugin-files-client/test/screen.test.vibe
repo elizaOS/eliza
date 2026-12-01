@@ -1,0 +1,82 @@
+// spec/files/screen/index.md, "Story: Browse my storage"; spec/files/screen/index.md, "Story: Let the agent read my files"
+import { assert, it } from "@effect/vitest"
+import { decodeFilesOperation, filesFilterOf } from "../src/contract.vibe"
+import type { StorageEntry } from "../src/storage/model.vibe"
+import {
+  FilesBrowsing, fileActionResultOf, filterActionResultOf, itemChildrenOf, itemKindOf, screenFilterOf,
+} from "../src/screen/index.vibe"
+
+const day = Date.parse("2026-03-04T12:00:00")
+const stored: StorageEntry[] = [
+  { path: "Download/Receipts", name: "Receipts", directory: true, mimeType: "", size: 0, modified: day, children: 3 },
+  { path: "Download/during.pdf", name: "during.pdf", directory: false, mimeType: "application/pdf", size: 10, modified: day },
+  { path: "Download/earlier.pdf", name: "earlier.pdf", directory: false, mimeType: "application/pdf", size: 10, modified: day - 86_400_000 },
+  { path: "Download/beach.jpg", name: "beach.jpg", directory: false, mimeType: "image/jpeg", size: 2048, modified: day },
+  { path: "Download/notes.txt", name: "notes.txt", directory: false, mimeType: "text/plain", size: 5, modified: day },
+]
+const volume = 1
+const items = stored.map((entry, at) => ({
+  id: at + 2, name: entry.name, revision: entry.modified, kind: itemKindOf(entry), volume, bytes: entry.directory ? 0 : entry.size, children: itemChildrenOf(entry),
+}))
+
+error Missing { what: string }
+
+const told = (out: ReadonlyArray<FilesBrowsing.Effect>) => out.flatMap((one) => one.tag === "Tell" ? [one] : [])
+const searchOf = (out: ReadonlyArray<FilesBrowsing.Effect>) => out.flatMap((one) => one.tag === "Search" ? [one] : [])
+
+it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let the agent read my files")', effect () => {
+  assert.deepEqual(items.map((item) => [item.kind, item.children]), [["Folder", 3], ["Pdf", 0], ["Pdf", 0], ["Image", 0], ["Document", 0]])
+  provide FilesBrowsing.machine() {
+    const files = try FilesBrowsing.Machine
+    try files.send({ type: "enter" }, "Phone")
+    try files.send({ type: "accessReported", grant: "Granted", supported: true }, "Phone")
+    try files.send({ type: "storageRead", ticket: (try files.get()).storage.ticket, ok: true, volumes: [{ id: volume, used: 10, total: 100 }], tally: FilesBrowsing.untallied }, "Phone")
+    try files.send({ type: "openVolume", target: volume }, "Owner")
+    try files.send({ type: "listed", ticket: (try files.get()).listing.ticket, ok: true, gone: false, complete: true, entries: items }, "Phone")
+    assert.deepEqual((try files.get()).items.map((item) => item.name), stored.map((entry) => entry.name))
+
+    // spec/files/screen/index.md, "Folders come before files in every sort: by name in the phone's order of names, by date the newest first, by size the largest first; choosing the sort again turns the order within the folders and within the files"
+    try files.send({ type: "sortBy", order: "ByName" }, "Owner")
+    const shown = try files.get()
+    const sorted = [...shown.items].sort((first, second) => FilesBrowsing.ahead(shown.order, shown.reversed, first, second) ? -1 : FilesBrowsing.ahead(shown.order, shown.reversed, second, first) ? 1 : 0)
+    assert.deepEqual(sorted.map((item) => item.name), ["Receipts", "beach.jpg", "during.pdf", "earlier.pdf", "notes.txt"])
+
+    // spec/files/screen/index.md, "The agent sets the owner's filter on Files on screen, and is told how many it found; otherwise it is told it failed"
+    const operation = try decodeFilesOperation({ type: "files_filter", kind: "pdf", from: "2026-03-04", to: "2026-03-04" })
+    if (operation.type !== "files_filter") throw new Missing({ what: "the filter was not decoded as a filter" })
+    const wanted = screenFilterOf(filesFilterOf(operation))
+    if (wanted === undefined) throw new Missing({ what: "a one-day filter was refused" })
+    assert.deepEqual([wanted.kind, wanted.anyKind, wanted.from <= day, day <= wanted.to, wanted.to - wanted.from], ["Pdf", false, true, true, 86_399_999])
+    const asked = try files.send({ type: "agentFilter", request: 1, wanted, guarded: false }, "Agent")
+    const [search] = searchOf(asked.out)
+    if (search === undefined) throw new Missing({ what: "the agent's filter asked nothing of the phone" })
+    const answered = try files.send({ type: "searched", ticket: search.ticket, ok: true, complete: true, entries: items }, "Phone")
+    const [found] = told(answered.out)
+    if (found === undefined) throw new Missing({ what: "the agent was not told what the filter found" })
+    assert.deepEqual([found.request, found.items.map((item) => item.name), filterActionResultOf(found)],
+      [1, ["during.pdf"], { result: { kind: "applied" }, report: { kind: "Filter", count: 1, complete: true } }])
+
+    const cutShort = try files.send({ type: "agentFilter", request: 2, wanted, guarded: false }, "Agent")
+    const [again] = searchOf(cutShort.out)
+    if (again === undefined) throw new Missing({ what: "the second filter asked nothing of the phone" })
+    const [partial] = told((try files.send({ type: "searched", ticket: again.ticket, ok: true, complete: false, entries: items }, "Phone")).out)
+    if (partial === undefined) throw new Missing({ what: "the agent was not told the filter was cut short" })
+    assert.deepEqual(filterActionResultOf(partial).result, { kind: "refused", code: "FILES_SEARCH_INCOMPLETE" })
+
+    const [protectedScreen] = told((try files.send({ type: "agentFilter", request: 3, wanted, guarded: true }, "Agent")).out)
+    if (protectedScreen === undefined) throw new Missing({ what: "a protected screen told the agent nothing" })
+    assert.deepEqual(filterActionResultOf(protectedScreen), { result: { kind: "refused", code: "FILES_NOT_SHOWN" } })
+  }
+
+  const reversed = try decodeFilesOperation({ type: "files_filter", text: "pdf" })
+  if (reversed.type !== "files_filter") throw new Missing({ what: "the filter was not decoded as a filter" })
+  assert.equal(screenFilterOf({ ...filesFilterOf(reversed), from: "2026-03-05", to: "2026-03-04" }), undefined)
+
+  // spec/files/screen/index.md, "An approved request runs only in Files on screen, in the folder the owner approved, on a screen that is not protected, and on the item as it was shown; otherwise the agent is told it did not run"
+  assert.deepEqual([
+    fileActionResultOf({ ran: true, outcome: "Confirmed", done: 1 }),
+    fileActionResultOf({ ran: true, outcome: "Refused", done: 2 }),
+    fileActionResultOf({ ran: false, outcome: "Refused" }),
+    fileActionResultOf({ ran: true, outcome: "Unknown", done: 1 }),
+  ], [{ kind: "applied" }, { kind: "applied" }, { kind: "refused", code: "FILES_UNCHANGED" }, undefined])
+})

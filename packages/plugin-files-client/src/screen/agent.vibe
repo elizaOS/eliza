@@ -1,0 +1,42 @@
+// spec/files/screen/index.md, "The agent sets the owner's filter on Files on screen, and is told how many it found; otherwise it is told it failed"; spec/files/screen/index.md, "An approved filter for a named folder goes to that folder before it searches"; spec/files/screen/index.md, "An approved request runs only in Files on screen, in the folder the owner approved, on a screen that is not protected, and on the item as it was shown; otherwise the agent is told it did not run"
+import type { Effect as FilesEffect } from "../../gen/files__screen.effect.vibe"
+import { everything, type Filter } from "../../gen/files__screen__search.effect.vibe"
+import type { Kind } from "../../gen/files__screen__shared.effect.vibe"
+import { filterTime, type FilesFilter, type FilterKind } from "../storage/model.vibe"
+
+export type FileActionRefusal = "FILES_NOT_SHOWN" | "FILES_SEARCH_INCOMPLETE" | "FILES_UNSUPPORTED" | "FILES_UNCHANGED"
+export type FileActionResult = { readonly kind: "applied" } | { readonly kind: "refused"; readonly code: FileActionRefusal }
+export type FileActionReport =
+  | { readonly kind: "Filter"; readonly count: number; readonly complete: boolean }
+  | { readonly kind: "Move" | "Trash"; readonly done: number; readonly requested: number }
+
+export type FilesTold = Pick<Extract<FilesEffect, { tag: "Tell" }>, "ok" | "items" | "complete">
+export type FilesReceipt = Pick<Extract<FilesEffect, { tag: "Receipt" }>, "ran" | "outcome"> & { readonly done?: number }
+
+export const fileActionApplied: FileActionResult = { kind: "applied" }
+export const fileActionRefused = (code: FileActionRefusal): FileActionResult => ({ kind: "refused", code })
+
+const screenKinds: Readonly<Record<FilterKind, Kind>> = {
+  image: "Image", video: "Video", audio: "Audio", document: "Document", pdf: "Pdf", folder: "Folder",
+}
+
+export function screenFilterOf(filter: FilesFilter): Filter | undefined {
+  const first = filter.from === undefined ? everything.from : Math.max(everything.from, filterTime(filter.from))
+  const last = filter.to === undefined ? everything.to : filterTime(filter.to, true)
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || last < first) return undefined
+  const kind = filter.kind === undefined ? undefined : screenKinds[filter.kind]
+  return { text: filter.text ?? "", kind: kind ?? "Other", anyKind: kind === undefined, from: first, to: last }
+}
+
+export function filterActionResultOf(found: FilesTold): { readonly result: FileActionResult; readonly report?: FileActionReport } {
+  if (!found.ok) return { result: fileActionRefused("FILES_NOT_SHOWN") }
+  return {
+    result: found.complete ? fileActionApplied : fileActionRefused("FILES_SEARCH_INCOMPLETE"),
+    report: { kind: "Filter", count: found.items.length, complete: found.complete },
+  }
+}
+
+export function fileActionResultOf(receipt: FilesReceipt): FileActionResult | undefined {
+  if (receipt.outcome === "Unknown") return undefined
+  return receipt.outcome === "Confirmed" || (receipt.done ?? 0) > 0 ? fileActionApplied : fileActionRefused("FILES_UNCHANGED")
+}
