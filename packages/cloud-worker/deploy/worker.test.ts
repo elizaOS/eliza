@@ -1,5 +1,6 @@
 // spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
 import { once } from "node:events"
+import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { createConnection, createServer, type Socket } from "node:net"
 import * as Cloudflare from "@alchemy.run/cloudflare"
@@ -7,12 +8,15 @@ import * as Test from "@alchemy.run/test/Vitest"
 import * as Alchemy from "alchemy"
 import { SecureRandom } from "effect/crypto"
 import * as Effect from "effect/Effect"
-import { afterAll as vitestAfterAll, beforeAll as vitestBeforeAll, expect } from "vitest"
+import * as ManagedRuntime from "effect/ManagedRuntime"
+import { afterAll as vitestAfterAll, beforeAll as vitestBeforeAll, expect, test as vitestTest } from "vitest"
 import { hashAssetDirectory, resolveStage, verifyDeploymentEndpoints } from "vibestack/alchemy"
 import { addCredits } from "../dist/src/billing/funds.js"
 import { inferenceCredential } from "../dist/src/http/request-auth.js"
 import { signInWithProof } from "../dist/src/identity-store.js"
-import { storeLayer } from "../dist/src/store/store.js"
+import type { ObservedInferenceGrant } from "../dist/src/services/inference-admission.js"
+import { publicInferenceCapacity, reconcilePublicPermit, requirePublicInferenceCapacity } from "../dist/src/services/public-inference-capacity.js"
+import { Store, storeLayer } from "../dist/src/store/store.js"
 import { readOnlyCloudWorker } from "../dist/src/worker.js"
 import { warmCredential } from "../dist/src/worker/canonical.js"
 import { serveInferenceCache } from "../test/support/database.ts"
@@ -440,3 +444,55 @@ test('streams chat and batch speech with one read while writes wait, and starts 
     })
   }),
 )
+
+vitestTest('concurrent public issuers retain lost work and reconcile each paid attempt (spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation")', async () => {
+  const runtime = ManagedRuntime.make(storeLayer({ kind: "pglite", file: undefined }))
+  try {
+    const schema = await readFile(path.join(packageDir, "src/store/migrations/0134_public_inference_capacity.sql"), "utf8")
+    await runtime.runPromise(Effect.flatMap(Store, (store) => store.transaction((tx) => tx.script(schema))))
+    const env = { PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify({ globalMicros: 300, accountMicros: 250, providers: { vendor: 300 },
+      maximumPerCallMicros: { vendor: { "chat/paid": 100 } }, reportedTokenPrices: { vendor: { "chat/paid": { inputPer1K: 100, outputPer1K: 100 } } } }) }
+    requirePublicInferenceCapacity(env)
+    const issuers = ["first-region", "second-region", "restarted"].map((process) => {
+      const issuer = publicInferenceCapacity(env, process, runtime.runPromise)
+      if (!issuer) throw new Error("Public issuer was not installed")
+      return issuer
+    })
+    const remaining = 60_000 - Date.now() % 60_000
+    if (remaining < 10_000) await Effect.runPromise(Effect.sleep(remaining + 1))
+    const checkedAt = Date.now()
+    const expiresAt = checkedAt + 60_000
+    const pending: Array<() => Promise<void>> = []
+    const take = (region: number, owner: string) => {
+      const grant: ObservedInferenceGrant = { caller: { kind: "deviceKey", userId: owner, organizationId: owner, grantKey: owner, credentialScope: "test", expiresAt },
+        checkedAt, expiresAt, prices: [], planKey: "Free", inference: "CreditsOnly", speech: "CreditsOnly",
+        clefFunding: { tag: "BaseDecisionFunding" }, deviceClientId: null, speechUsageDay: 0 }
+      return issuers[region].take(grant, { provider: "vendor", operation: "chat/paid" }, Date.now(), (start) => pending.push(start))
+    }
+    const drain = async () => { while (pending.length) await Promise.all(pending.splice(0).map((start) => start())) }
+    const total = async () => {
+      const rows = await runtime.runPromise(Effect.flatMap(Store, (store) => store.transaction((tx) => tx.query("SELECT reserved::integer AS amount FROM public_inference_capacity WHERE scope='stage'"))))
+      return rows[0]?.amount ?? 0
+    }
+    expect([take(0, "alice"), take(1, "bob")].every((result) => "_tag" in result)).toBe(true)
+    expect(await total()).toBe(0)
+    await drain()
+    const permits = [take(0, "alice"), take(1, "bob"), take(0, "alice"), take(1, "bob")].filter((result) => "id" in result)
+    expect(new Set(permits.map(({ id }) => id)).size).toBe(3)
+    expect(await total()).toBe(300)
+    expect(take(2, "alice")).toHaveProperty("_tag", "Refused")
+    await drain()
+    expect(take(2, "alice")).toHaveProperty("_tag", "Refused")
+    const receipt = { prompt_tokens: 100, completion_tokens: 100 }
+    permits[0].reportTokens(receipt)
+    expect(await total()).toBe(300)
+    await drain()
+    expect(await total()).toBe(220)
+    await runtime.runPromise(Effect.flatMap(Store, (store) => store.transaction((tx) => reconcilePublicPermit(tx, permits[0].id, 10))))
+    permits[0].reportTokens(receipt)
+    await drain()
+    expect(await total()).toBe(210)
+  } finally {
+    await runtime.dispose()
+  }
+})
