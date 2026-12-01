@@ -9,8 +9,7 @@ cloud. This spec is the list. What is opened from it has its own:
 - [Drafts](./drafts.md): what the owner is writing, kept on the phone, with [what one draft holds](./letter.md), [the shelf](./shelf.md), [adding](./adding.md) and [text offered into an email](./suggestion.md)
 - [Operations](./sending.md): sending, saving to Gmail, deleting a Gmail draft, archiving, moving to Trash and restoring, each reviewed
 - [Marking](./marking.md): marking read or unread
-- Notices: opening and asking about a mail notice are the mailbox
-  library's [background notices](../backgroundNotices.md)
+- [Notices](./notices.md): opening the message a notice names, and asking the agent about it
 
 Whether the owner is signed in to the cloud, and the session, come from
 the identity area and are told here as `sessionChanged`. The connected

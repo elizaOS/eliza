@@ -22,7 +22,9 @@ one before review.
 
 An ordinary tap consumes the token first. Only a successful consume
 under the still-current scope opens the Inbox list for the selected
-grant. That path performs no message read or mark-read. A failed or
+grant. That path performs no message read or mark-read. A device whose
+Inbox screen shows one message opens the notified message there instead,
+as [its notices](./screen/notices.md) say. A failed or
 stale request has no visible navigation. For an Ask tap, the current
 agent, enrollment and non-sensitive foreground must also hold.
 It reads the exact message and thread. A definite initial read failure
