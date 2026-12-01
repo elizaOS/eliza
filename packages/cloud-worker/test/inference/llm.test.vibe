@@ -6,7 +6,7 @@ import { issueSession } from "../../src/identity/sessions.vibe"
 import { setModelPrice } from "../../src/services/models.vibe"
 import { Store } from "../../src/store/connection.vibe"
 import { complete, retryAfter, stream, type LlmFailure } from "../../src/providers/llm.vibe"
-import { contentFrames, doneFrame, llmFake, replyText, streamText, upstreamModel, usage, wholeAnswer } from "../support/llm-fake.ts"
+import { contentFrames, doneFrame, llmFake, longCompletionFrame, longCompletionFrames, longCompletionUsageFrame, replyText, streamText, upstreamModel, usage, wholeAnswer } from "../support/llm-fake.ts"
 import { secrets } from "../support/profile.ts"
 import { check, testCloud, type TestCloud } from "../support/cloud.vibe"
 import { signedCaller } from "../support/caller.vibe"
@@ -233,6 +233,10 @@ it.live("Fund chat once and stream live complete frames, even when delivery ends
       first.value?.choices[0]?.delta.role, await pending]
   })
   try timeout(promise(() => llm.untilAborted(2)), "10 seconds")
+  try sync(() => llm.script({ kind: "longStream" }))
+  const uncapped = { model: chatRequest.model, messages: chatRequest.messages, stream: true, stream_options: { include_usage: true } }
+  const longAnswer = try call(17, uncapped)
+  const replayedLong = try call(17, uncapped)
   let settled = try usageRows(cloud)
   for (let attempt = 0; settled.find((row) => row.request === chatKey(16))?.phase !== "settled" && attempt < 80; attempt += 1) {
     try sleep("25 millis")
@@ -248,6 +252,14 @@ it.live("Fund chat once and stream live complete frames, even when delivery ends
     assert.deepStrictEqual([streamed.headers["content-type"], streamed.body, noUsage.body, truncated.body, malformedFrame.body, oversizedFrame.body, code(refused), usageNotAsked.body, reportedBeforeFailure.body],
       ["text/event-stream", cloudStream, cloudFrames.join("") + doneFrame, cloudFrames.join("") + errorEnd, cloudFrames[0] + errorEnd, errorEnd,
         [429, "rate_limited"], cloudFrames.join("") + doneFrame, cloudFrames.join("") + errorEnd])
+    assert.isAbove(new TextEncoder().encode(longCompletionFrame).length * longCompletionFrames, 16 * 1024 * 1024)
+    const longText = String(longAnswer.body)
+    const longFrame = longCompletionFrame.replaceAll(upstreamModel, chatRequest.model)
+    const delivered = longText.split(longFrame).length - 1
+    assert.deepStrictEqual([longAnswer.status, delivered, longText.includes(streamError),
+      longText.endsWith(longCompletionUsageFrame.replaceAll(upstreamModel, chatRequest.model) + doneFrame),
+      longText.split(doneFrame).length - 1, code(replayedLong)],
+    [200, longCompletionFrames, false, true, 1, [409, "already_dispatched"]])
     assert.isAbove(Number(refused.headers["retry-after"]), 0)
     assert.deepStrictEqual([live.status, live.type, partial.startsWith(cloudFrames[0] ?? ""), beforeCancel?.phase, llm.aborted, decoded],
       [200, "text/event-stream", true, "dispatched", 2, [replyText, 1, "assistant", true]])
@@ -258,10 +270,12 @@ it.live("Fund chat once and stream live complete frames, even when delivery ends
       [chatKey(11), "settled", "known", 42, 0], [chatKey(12), "settled", "known", 42, 31],
       [chatKey(13), "settled", "known", 42, 31], [chatKey(14), "settled", "known", 42, 6],
       [chatKey(15), "settled", "known", 42, 31], [chatKey(16), "settled", "known", 42, 4],
+      [chatKey(17), "settled", "known", 1204, 9844],
     ])
     assert.deepStrictEqual(llm.bodies, [
       request,
       ...Array.from({ length: 11 }, () => ({ ...request, stream: true, stream_options: { include_usage: true } })),
+      { ...uncapped, model: upstreamModel },
     ])
   })
 }), 90_000)
