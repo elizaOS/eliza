@@ -42,6 +42,7 @@ const RoutineRecord = Schema.Struct({
   times: Schema.optionalKey(Schema.Array(Schema.String)),
   days: Schema.optionalKey(Schema.Array(Schema.Literals(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]))),
   moreTaskIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  shownTaskId: Schema.optionalKey(Schema.String),
   done: Schema.optionalKey(Schema.Array(Schema.Number)),
 })
 export type RoutineRecord = typeof RoutineRecord.Type
@@ -169,7 +170,7 @@ effect function answerOccurrence(routineId: string, answer: OccurrenceAnswer) {
     throw failure
   }
   if (state instanceof Rejected) return { refused: true, routine: wireRoutine(record, state.state) }
-  if (answer.op === "snooze") (try Scheduler).answer(record.taskId, { tag: "SnoozeFor", minutes: 10 }, `routine:${routineId}:snooze:${state.occurrences}:${state.snoozes}`) catch () => undefined
+  if (answer.op === "snooze") (try Scheduler).answer(record.shownTaskId ?? record.taskId, { tag: "SnoozeFor", minutes: 10 }, `routine:${routineId}:snooze:${state.occurrences}:${state.snoozes}`) catch () => undefined
   if (answer.op === "complete" || answer.op === "skip" || answer.op === "snooze") try noteOwnerAnswer()
   const kept = answer.op === "complete" ? { ...record, done: [...(record.done ?? []), try (try Facts).now()].slice(-doneLogLimit) } : record
   if (kept !== record) try keepRoutine(kept)
@@ -197,6 +198,8 @@ export effect function deliverRoutine(task: TaskRow) {
   }
   if (state.muted) return { kind: "undeliverable", error: "The routine is muted" } satisfies DeliveryAnswer
   const shown = try stepRoutine(routineId, { type: "showOccurrence" })
+  const record = (try routineIndex()).routines.find((routine) => routine.routineId === routineId)
+  if (record !== undefined && record.shownTaskId !== task.taskId) keepRoutine({ ...record, shownTaskId: task.taskId }) catch () => undefined
   const title = typeof task.metadata.title === "string" && task.metadata.title.trim() !== "" ? task.metadata.title : task.promptInstructions
   const presentation = Effect.try({ try: () => createReminderPresentation(title, title, "Routine"), catch: () => "unpresentable" }) catch () => undefined
   if (presentation === undefined) return { kind: "undeliverable", error: "The routine has no text to present" } satisfies DeliveryAnswer
