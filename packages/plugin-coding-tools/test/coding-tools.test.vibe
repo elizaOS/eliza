@@ -889,6 +889,7 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
         assert.equal(truncateHead("a\nb\nc\nd\ne", 2, 100).truncated, true)
         assert.equal(truncateTail("a\nb\nc\nd\ne", 2, 100).text, "d\ne")
         assert.equal(htmlToReadableText("<p>Hi &amp; bye</p>"), "Hi & bye")
+        assert.equal(htmlToReadableText("<p>&constructor; &toString;</p>"), "&constructor; &toString;")
         assert.equal(webFetchAction.toolSchemaStrict, true)
       })
     },
