@@ -38,7 +38,7 @@ pure def lawRefinedCriteriaMeetsFloor(keptTemplate: int, goalChecks: int): bool 
 
 ### Bounded verification and classification tasks route to fast low-latency evaluators
 
-Fast code verification, diff scoring, stall detection, and compact summarization route to the fast-eval lane (Cerebras when configured, else `TEXT_SMALL`), while complex multi-file planning and architecture route to the frontier planner (`TEXT_LARGE`).
+Fast code verification, diff scoring, stall detection, and compact summarization route to the fast-eval lane (Cerebras when configured, else `TEXT_SMALL`), while complex multi-file planning and architecture route to the frontier planner (`TEXT_LARGE`). The evaluator forwards an explicit caller completion limit when present.
 
 ```quint
 type EvalTaskKind = EvalDiffCheck | EvalAcceptanceJudge | EvalStallClassify | EvalDigestSummary | EvalArchitecturePlan | EvalComplexDebug
