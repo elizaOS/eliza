@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -274,8 +275,37 @@ public final class StorageBrowser {
   }
   return out;
  }
- public static final class TrashRow{public final String id,name,origin,mime;public final boolean directory;public final long size,deletedAt;
-  TrashRow(String id,JSONObject r){this.id=id;name=r.optString("name");origin=r.optString("origin");mime=r.optString("mime");directory=r.optBoolean("directory");size=r.optLong("size");deletedAt=r.optLong("deletedAt");}}
+ // spec/os/android/files/storage.md, "Listing erases only an entry past its 30 days, and removes the record only after the data is gone"
+ public static final class TrashRow {
+  public final String id, name, origin, mime;
+  public final boolean directory;
+  public final long size, deletedAt;
+
+  TrashRow(String id, JSONObject record) throws IOException, JSONException {
+   if (!(record.get("name") instanceof String name)
+       || !(record.get("origin") instanceof String origin)
+       || !(record.get("mime") instanceof String mime)
+       || !(record.get("directory") instanceof Boolean directory)) {
+    throw new IOException("Unreadable Trash record");
+   }
+   validName(name);
+   this.id = id;
+   this.name = name;
+   this.origin = origin;
+   this.mime = mime;
+   this.directory = directory;
+   this.size = trashAmount(record.get("size"));
+   this.deletedAt = trashAmount(record.get("deletedAt"));
+  }
+ }
+
+ private static long trashAmount(Object encoded) throws IOException {
+  try {
+   long value = encoded instanceof Number number ? new java.math.BigDecimal(number.toString()).longValueExact() : -1;
+   if (value >= 0) return value;
+  } catch (ArithmeticException | NumberFormatException invalid) {}
+  throw new IOException("Unreadable Trash record");
+ }
  /** Items in trash, newest first. Items past the 30-day retention are deleted here. */
  public List<TrashRow> trashList(long now)throws IOException{
   File trash=existingTrash();List<TrashRow> out=new ArrayList<>();if(trash==null)return out;File[] infos=new File(trash,"info").listFiles();
@@ -285,7 +315,7 @@ public final class StorageBrowser {
    if(isLink(info)||isLink(data))continue;
    try{JSONObject r=new JSONObject(read(info));TrashRow row=new TrashRow(id,r);
     if(!exists(data)){deleteRecord(root,info);continue;}
-    if(now>=row.deletedAt+RETENTION_MS&&deleteInside(root,data)){if(deleteRecord(root,info))continue;}
+    if(now>=row.deletedAt&&now-row.deletedAt>=RETENTION_MS&&deleteInside(root,data)){if(deleteRecord(root,info))continue;}
     out.add(row);
    }catch(Exception e){/* An unreadable record is left alone; its data stays recoverable by hand. */}
   }

@@ -60,9 +60,9 @@ it.effect('A leased background mail check is admitted only in the foreground for
   try Effect.try(() => assert.strictEqual(answer, "MailBackgroundDeliveryTest checks: 34"))
 }, 180_000)
 
-it.effect('Browse hidden entries only when asked, never the Trash, and move or copy into another volume (spec/os/android/files/storage.md, "A listing or folder walk shows dot entries only when asked, and never the Trash under any spelling"; spec/os/android/files/storage.md, "A move into another volume takes the copy path, and its copy is written and cleaned up on that volume")', () => effect {
+it.effect('Browse stored files and preserve unreadable Trash data (spec/os/android/files/storage.md, "A listing or folder walk shows dot entries only when asked, and never the Trash under any spelling"; spec/os/android/files/storage.md, "A move into another volume takes the copy path, and its copy is written and cleaned up on that volume"; spec/os/android/files/storage.md, "Listing erases only an entry past its 30 days, and removes the record only after the data is gone")', () => effect {
   const answer = try tryPromise(() => storageBrowsing())
-  try Effect.try(() => assert.match(answer, /^StorageBrowsingCheck checks: (18|21)$/))
+  try Effect.try(() => assert.match(answer, /^StorageBrowsingCheck checks: (21|24)$/))
 }, 180_000)
 
 const HOUR = 3_600_000
