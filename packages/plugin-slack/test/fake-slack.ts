@@ -40,6 +40,8 @@ export interface FakeSlack {
   messages(channel: string): readonly FakeMessage[];
   loseNextAnswerOf(method: string): void;
   limitNext(method: string): void;
+  failNext(method: string, errors: readonly string[]): void;
+  expireGrantsIn(seconds: number | undefined): void;
   holdNextRevocation(): { readonly started: Promise<void>; finish(): void };
   revoked(token: string): boolean;
   expireAccess(): void;
@@ -104,6 +106,8 @@ export async function startFakeSlack(): Promise<FakeSlack> {
   const mailbox: { channel: string; ts: string; user: string; text: string; thread_ts?: string }[] = [];
   const lose = new Set<string>();
   const limit = new Set<string>();
+  const failing = new Map<string, string[]>();
+  let grantSeconds: number | undefined = 43200;
   const calls: string[] = [];
   let mailboxRefusing = false;
   let minted = 0;
@@ -117,6 +121,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     grants.set(grant.refresh, grant);
     return grant;
   };
+  const lifetime = () => grantSeconds === undefined ? {} : { expires_in: grantSeconds };
   const find = (id: string) => state.find((channel) => channel.id === id);
   const reply = (response: ServerResponse, body: unknown, status = 200, headers: Record<string, string> = {}) => {
     response.writeHead(status, { "content-type": "application/json", ...headers });
@@ -146,14 +151,14 @@ export async function startFakeSlack(): Promise<FakeSlack> {
           if (grant === undefined || revoked.has(fields.refresh_token ?? "")) return reply(response, { ok: false, error: "invalid_refresh_token" });
           revoked.add(grant.refresh);
           const next = mint(grant.user);
-          return reply(response, { ok: true, token_type: "user", access_token: next.access, refresh_token: next.refresh, expires_in: 43200 });
+          return reply(response, { ok: true, token_type: "user", access_token: next.access, refresh_token: next.refresh, ...lifetime() });
         }
         const asked = codes.get(fields.code ?? "");
         codes.delete(fields.code ?? "");
         const verified = asked !== undefined && createHash("sha256").update(fields.code_verifier ?? "").digest("base64url") === asked.challenge && asked.redirectUri === fields.redirect_uri;
         if (!verified || fields.client_secret !== undefined) return reply(response, { ok: false, error: "invalid_code" });
         const grant = mint(owner);
-        return reply(response, { ok: true, app_id: "A1", team: { id: "T1", name: "Acme" }, authed_user: { id: owner, scope: "chat:write", access_token: grant.access, token_type: "user", refresh_token: grant.refresh, expires_in: 43200 } });
+        return reply(response, { ok: true, app_id: "A1", team: { id: "T1", name: "Acme" }, authed_user: { id: owner, scope: "chat:write", access_token: grant.access, token_type: "user", refresh_token: grant.refresh, ...lifetime() } });
       }
       const bearer = (request.headers.authorization ?? "").replace(/^Bearer /, "");
       const grant = grants.get(bearer);
@@ -164,6 +169,8 @@ export async function startFakeSlack(): Promise<FakeSlack> {
       }
       if (grant === undefined || revoked.has(bearer)) return reply(response, { ok: false, error: revoked.has(bearer) ? "token_revoked" : "invalid_auth" });
       if (expired.has(bearer)) return reply(response, { ok: false, error: "token_expired" });
+      const failure = failing.get(method)?.shift();
+      if (failure !== undefined) return reply(response, { ok: false, error: failure });
       const user = grant.user;
       const channel = find(fields.channel ?? "");
       const member = channel !== undefined && channel.members.includes(user);
@@ -262,6 +269,8 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     messages: (channel) => find(channel)?.messages ?? [],
     loseNextAnswerOf: (method) => { lose.add(method); },
     limitNext: (method) => { limit.add(method); },
+    failNext: (method, errors) => { failing.set(method, [...errors]); },
+    expireGrantsIn: (seconds) => { grantSeconds = seconds; },
     holdNextRevocation: () => {
       const started = Promise.withResolvers<void>();
       const finished = Promise.withResolvers<void>();
