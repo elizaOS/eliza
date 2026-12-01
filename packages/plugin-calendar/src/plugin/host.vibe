@@ -8,7 +8,7 @@ import { positiveOverlap } from "../../gen/calendar__availability.effect.vibe"
 import { type ManagedCalendarBroker, sameSourceKey, sourceKeyId, type CalendarEvent, type CalendarEventFields, type CalendarProvider, type CalendarSourceHealth, type CalendarSourceKey, type CalendarSourceStatus, type CalendarSummary, calendarMutationLedger, type CalendarLedgerUnavailable, type CalendarAnswerScope, type CalendarInvitationResponse, type CalendarMutationOutcome, type CalendarMutationPayload, type CalendarMutationRequest, PayloadRecord, type CalendarWriteScope, WriteScopeRecord, type CalendarRecurrence } from "@elizaos/plugin-calendar-client"
 import { invitationChangeOf, providerMutationPort, reviewDigest } from "../mutations/provider-port.vibe"
 import { eventInWindow, eventVersion, hasOtherAttendees, ownerRole, residentCalendar, type CalendarAccount, type CalendarProviderPort } from "./providers.vibe"
-import { blockingSpans } from "./free-time.vibe"
+import { blockingSpans, dayMs } from "./free-time.vibe"
 import { lookupMatches } from "./lookup.vibe"
 import { managedGoogleCalendar } from "./managed-provider.vibe"
 import { cacheKeyValueStore, type CalendarCache } from "./runtime-store.vibe"
@@ -99,7 +99,6 @@ export interface CalendarHostOptions {
   readonly managed?: ManagedCalendarBroker
 }
 
-const dayMs = 86_400_000
 const decodePayload = Schema.decodeUnknownOption(PayloadRecord, { onExcessProperty: "error" })
 const decodeQuestion = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ eventId: Schema.String, askedIn: Schema.String, askedAt: Schema.Number, scope: Schema.optionalKey(WriteScopeRecord) })))
 const questionKey = (conversation: string) => `calendar.delete-question.${encodeURIComponent(conversation)}`

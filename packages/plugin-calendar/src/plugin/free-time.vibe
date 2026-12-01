@@ -3,7 +3,7 @@ import { alignedStart, eventBlocks, nextSearchStart, quarterHour, slotOffered } 
 import type { TimeWindow } from "../../gen/calendar__availability.effect.vibe"
 import { addDaysToLocalDate, buildUtcDateFromLocalParts, getZonedDateParts, startOfCivilDay, type LocalDate, type CalendarEvent } from "@elizaos/plugin-calendar-client"
 
-const dayMs = 86_400_000
+export const dayMs = 86_400_000
 
 export function hourOfDay(instant: number, timeZone: string, hour: number): number | undefined {
   const day = getZonedDateParts(new Date(instant), timeZone)

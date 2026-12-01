@@ -2,7 +2,7 @@
 import { cloudServiceType } from "@elizaos/agent-host"
 import { Service, type IAgentRuntime } from "@elizaos/core"
 import { cloudCalendar, type CloudCalendarLink, providerTimestamps, type CalendarEvent, type LocalDate } from "@elizaos/plugin-calendar-client"
-import { allDayDates } from "./free-time.vibe"
+import { allDayDates, dayMs } from "./free-time.vibe"
 import { calendarHost, type CalendarApprovalRecord, type CalendarApprovalRow, type CalendarApprovals, type CalendarHost, type CalendarLedgerOutcome } from "./host.vibe"
 import { eventInWindow, type CalendarAccount, type CalendarProviderPort } from "./providers.vibe"
 
@@ -55,7 +55,6 @@ export interface CalendarEventFacts {
   readonly copyUpdatedAt: number
 }
 
-const dayMs = 86_400_000
 const dayText = ({ year, month, day }: LocalDate) => `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`
 
 function eventFacts(event: CalendarEvent, allDay?: CivilDays): CalendarEventFacts {
