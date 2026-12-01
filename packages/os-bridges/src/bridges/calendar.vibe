@@ -429,10 +429,12 @@ effect function refresh(session: Session) {
   const end = Math.min(Math.max(session.expected.end, begin + 1), begin + maxReadSpanMs)
   const answer = try exit(nativeReply(session.name, "list", Listing, () => session.plugin.list({ begin, end })))
   const listing = Exit.isSuccess(answer) && answer.value.status === "ready" ? answer.value : undefined
-  if (listing !== undefined && !listing.events.some((event) => event.id === session.id)) try keepRow(session, false, { kept: false })
+  const seen = listing !== undefined && listing.events.some((event) => event.id === session.id)
+  const complete = listing !== undefined && (!listing.truncated || seen)
+  if (complete && !seen) try keepRow(session, false, { kept: false })
   const after = try orDie(session.edit.send({
     type: "observeRead",
-    read: { kind: "ExplicitRead", startedAfterSettle: true, succeeded: listing !== undefined },
+    read: { kind: "ExplicitRead", startedAfterSettle: true, succeeded: complete },
   }))
   return after.gate
 }
