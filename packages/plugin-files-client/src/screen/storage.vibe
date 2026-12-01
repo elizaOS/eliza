@@ -537,6 +537,7 @@ effect function volumesOf(): string[]!!FilesScreenHost {
   return named.length === 0 ? [primary] : named
 }
 
+// spec/files/reviewedOperations.md, "A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied"
 effect function trashed(): Bin.Entry[]!FilesUnreachable!(FilesScreenHost | FileHandles | FilesTrashFacts) {
   const numbered = try FileHandles
   const read: { volume: string; item: TrashEntry }[] = []
@@ -545,9 +546,10 @@ effect function trashed(): Bin.Entry[]!FilesUnreachable!(FilesScreenHost | FileH
     if (reply.status !== "ready") throw new FilesUnreachable({ method: "storageTrashList", cause: reply.status })
     for (const item of reply.items ?? []) read.push({ volume, item })
   }
-  read.sort((a, b) => b.item.deletedAt - a.item.deletedAt)
+  const deletedAt = (item: TrashEntry) => item.unreadable ? Number.NEGATIVE_INFINITY : item.deletedAt
+  read.sort((a, b) => deletedAt(b.item) - deletedAt(a.item))
   const handles = try numbered.many(read.flatMap(({ volume, item }) => [
-    { volume, path: trashPath(item.id) }, { volume, path: joinPath(item.origin, item.name) }, { volume, path: "" },
+    { volume, path: trashPath(item.id) }, { volume, path: item.unreadable ? "" : joinPath(item.origin, item.name) }, { volume, path: "" },
   ]))
   const entries: Bin.Entry[] = []
   const facts = new Map<number, TrashItemFacts>()
@@ -556,9 +558,13 @@ effect function trashed(): Bin.Entry[]!FilesUnreachable!(FilesScreenHost | FileH
     const id = handles[at * 3 + 1]
     const root = handles[at * 3 + 2]
     if (mark === undefined || id === undefined || root === undefined) continue
+    if (item.unreadable) {
+      entries.push({ mark, item: 0, name: item.name, volume: root, until: 0, unreadable: true })
+      continue
+    }
     const label = Option.getOrElse(try numbered.label(root), () => volume === primary ? "Internal storage" : "Storage")
     const location = [label, ...item.origin.split("/").filter((one) => one !== "")].join(" › ")
-    entries.push({ mark, item: id, name: item.name, volume: root, until: Bin.keptUntil(Math.max(0, Math.trunc(item.deletedAt))) })
+    entries.push({ mark, item: id, name: item.name, volume: root, until: Bin.keptUntil(Math.max(0, Math.trunc(item.deletedAt))), unreadable: false })
     facts.set(mark, { location, directory: item.directory, mimeType: item.mimeType, bytes: Math.max(0, Math.trunc(item.size)) })
   }
   try (try FilesTrashFacts).hold(facts)

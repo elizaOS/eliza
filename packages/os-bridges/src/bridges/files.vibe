@@ -1,4 +1,4 @@
-// spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"; spec/os/android/files/storage.md, "Erasing forever takes the owner's confirmation and is counted only when both data and record are gone"; spec/os/android/files/handoff.md, "A chooser reply reports dispatch only, and a start that comes after the timeout never changes it"; spec/os/android/files/storageWatch.md, "Only the watch of the newest ticket publishes a change"
+// spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"; spec/os/android/files/storage.md, "Erasing forever takes the owner's confirmation and is counted only when both data and record are gone"; spec/os/android/files/handoff.md, "A chooser reply reports dispatch only, and a start that comes after the timeout never changes it"; spec/os/android/files/storageWatch.md, "Only the watch of the newest ticket publishes a change"; spec/files/reviewedOperations.md, "A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied"
 import { nativeAcknowledged, receiptOutcome, type FilesOp, type WriteResult } from "../../gen/os__android__files__storage.effect.vibe"
 import { nativeReply, settled } from "./bridge.vibe"
 import type { ElizaFilesPlugin, FileOutcomeRow, FilesResult } from "./definitions/files.ts"
@@ -28,7 +28,8 @@ const answered = {
 schema Volume { id: string; name: string; primary: boolean; free: number; total: number }
 schema Entry { path: string; name: string; directory: boolean; mimeType: string; size: number; modified: number; children?: number }
 schema Folder { folder: string; count: number; latest: Entry }
-schema TrashItem { id: string; name: string; origin: string; directory: boolean; mimeType: string; size: number; deletedAt: number }
+schema TrashItem { id: string; name: string; origin: string; directory: boolean; mimeType: string; size: number; deletedAt: number; unreadable?: Schema.Undefined }
+const UnreadableTrashItem = Schema.Struct({ id: Schema.NonEmptyString, name: Schema.String, unreadable: Schema.Literal(true) })
 schema Row { path: string; status: "copied" | "moved" | "unchanged" | "trashed" | "restored" | "changed" | "missing" | "invalid" | "failed"; to?: string }
 const Answer = Schema.Struct(answered)
 const Volumes = Schema.Struct({ ...answered, volumes: Schema.optionalKey(Schema.Array(Volume)) })
@@ -37,7 +38,7 @@ const Category = Schema.Struct({ ...answered, entries: Schema.optionalKey(Schema
 const Reviewed = Schema.Struct({ ...answered, reviewed: Schema.optionalKey(Schema.Array(Schema.String)) })
 const Outcomes = Schema.Struct({ ...answered, outcomes: Schema.optionalKey(Schema.Array(Row)) })
 const Placed = Schema.Struct({ ...answered, path: Schema.optionalKey(Schema.String) })
-const Trash = Schema.Struct({ ...answered, items: Schema.optionalKey(Schema.Array(TrashItem)) })
+const Trash = Schema.Struct({ ...answered, items: Schema.optionalKey(Schema.Array(Schema.Union([UnreadableTrashItem, TrashItem]))) })
 const Erased = Schema.Struct({ ...answered, count: Schema.optionalKey(Schema.Int) })
 const Handoff = Schema.Union([Schema.Struct({ status: Schema.Literal("opened"), count: Schema.Int }), Answer])
 const Selection = Schema.Union([
