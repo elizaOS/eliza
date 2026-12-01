@@ -237,6 +237,10 @@ effect function followRedirects(route: Route) {
     if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
       throw new InvalidUrl({ message: "Invalid URL: must be http or https" })
     }
+    const requestUrl = parsedUrl.toString()
+    const requestKey = `${(hopMethod ?? "GET").toUpperCase()} ${requestUrl.split("#", 1)[0]}`
+    if (visited.has(requestKey)) throw new SsrfBlockedError("Redirect loop detected")
+    visited.add(requestKey)
     const pinned = try screenHost(route, parsedUrl.hostname, allowedHostnames)
 
     const init: RequestInit = {
@@ -259,7 +263,7 @@ effect function followRedirects(route: Route) {
         lookup: pinned.lookup,
         addresses: pinned.addresses,
       })
-      : try foreign(() => route.fetcher(parsedUrl.toString(), init))
+      : try foreign(() => route.fetcher(requestUrl, init))
 
     if (!isRedirectStatus(response.status)) {
       return { response, finalUrl: currentUrl }
@@ -283,12 +287,6 @@ effect function followRedirects(route: Route) {
       try: () => new URL(location, parsedUrl),
       catch: (cause) => new Foreign({ cause }),
     })
-    const nextUrl = nextParsedUrl.toString()
-    if (visited.has(nextUrl)) {
-      throw new SsrfBlockedError("Redirect loop detected")
-    }
-    visited.add(nextUrl)
-
     if (shouldRewriteToGet(response.status, hopMethod ?? "GET")) {
       hopMethod = "GET"
       hopBodyDropped = true
@@ -298,7 +296,7 @@ effect function followRedirects(route: Route) {
     if (parsedUrl.origin !== nextParsedUrl.origin) {
       hopHeaders = try withoutHeaders(hopHeaders, CROSS_ORIGIN_STRIPPED_HEADERS)
     }
-    currentUrl = nextUrl
+    currentUrl = nextParsedUrl.toString()
   }
 }
 
