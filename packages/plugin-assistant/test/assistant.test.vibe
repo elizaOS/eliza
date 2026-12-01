@@ -3,8 +3,9 @@ import { assert, it } from "@effect/vitest"
 import { negotiatedOwnerTurn, type DeviceTurn, activityLabel } from "@elizaos/agent-host"
 import { readOperation, type CheckedOperation, admitRoute } from "@elizaos/agent"
 import { reminderProposalFamily } from "../src/device-proposals.vibe"
-import { canActionRun, ContextRegistry, readReminderPresentation, resolveActionContexts, validateToolArgs, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
-import { composeBrief, recalibrateBrief } from "../src/brief.vibe"
+import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, executePlannedToolCall, readReminderPresentation, resolveActionContexts, validateToolArgs, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
+import { calendarHost, CalendarService, runCalendarAction } from "@elizaos/plugin-calendar"
+import { briefAction, composeBrief, recalibrateBrief } from "../src/brief.vibe"
 import { checkinKind, checkinSchedules, collectFacts, followOwnerClock, reconcileCheckins, runCheckin, checkinReport, setCheckinTimes } from "../src/checkin.vibe"
 import { ownerActivity, setDossier } from "../src/dossier.vibe"
 import { restoreEarlier } from "../src/evaluators/pages.vibe"
@@ -942,7 +943,38 @@ it.effect('Check-ins come at the times I chose: the morning one at eight until I
   }
 })
 
-it.effect(`Brief me on my morning, evening or week: the kind and days are the planner's reading of my words, a choice outside the lists counts as none, an unnamed brief follows my clock, a weekly one covers seven days, every source is told or said unchecked, and only the evening one recaps what I finished today (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"; spec/assistant/checkin.md, "A brief is the kind the owner named, else the morning one before five in the evening and the evening one from then"; spec/assistant/todos.md, "An item's completion time is set exactly while it is completed")`, effect () => {
+it.effect(`Brief me on my morning, evening or week: the kind and days are the planner's reading of my words, a choice outside the lists counts as none, an unnamed brief follows my clock, a weekly one covers seven days, every source is told or said unchecked, and only the evening one recaps what I finished today (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"; spec/assistant/checkin.md, "A brief is the kind the owner named, else the morning one before five in the evening and the evening one from then"; spec/assistant/todos.md, "An item's completion time is set exactly while it is completed"; spec/assistant/ownerBrief.md, "Story: See a private brief assembled from my connected data"; spec/calendar/actions.md, "The calendar reaches the agent only in a turn whose audience is the owner alone")`, effect () => {
+  const { runtime, prompts } = ownerTurnRuntime()
+  const owner = "00000000-0000-4000-8000-000000000001" as UUID
+  const agent = "00000000-0000-4000-8000-000000000002" as UUID
+  const other = "00000000-0000-4000-8000-000000000003" as UUID
+  const privateRoom = "00000000-0000-4000-8000-000000000004" as UUID
+  const sharedRoom = "00000000-0000-4000-8000-000000000005" as UUID
+  const host = try calendarHost({ cache: runtime, agentId: agent, approvals: () => undefined })
+  const service = new CalendarService(runtime, host)
+  const zone = "America/New_York"
+  const startAt = new Date(Date.now() + 86_400_000).toISOString()
+  const endAt = new Date(Date.parse(startAt) + 3_600_000).toISOString()
+  const created = try runCalendarAction(host, { by: owner, conversation: privateRoom, id: "brief-facts", text: "", ownerZone: zone }, {
+    subaction: "create_event", title: "Checkup", description: "Appointment instructions", location: "Example Clinic", startAt, endAt, timeZone: zone, reviewBeforeCreate: false, statedClock: "none",
+  })
+  try Effect.sync(() => Object.assign(runtime, {
+    agentId: agent, actions: [briefAction], getService: (name: string) => name === "calendar" ? service : null,
+    getSetting: (key: string) => key === "ELIZA_ADMIN_ENTITY_ID" ? owner : key === "TIMEZONE" ? zone : undefined,
+    getRoom: async (id: UUID) => ({ id, worldId: agent }), getWorld: async () => ({ id: agent, agentId: agent }), getEntityById: async () => null,
+    getParticipantsForRoom: async (room: UUID) => room === privateRoom ? [agent, owner] : [agent, owner, other],
+  }))
+  const dispatch = effect (roomId: UUID, id: UUID) => {
+    const message: Memory = { id, entityId: owner, agentId: agent, roomId, content: { text: "Give me my weekly brief." } }
+    try tryPromise(() => attestAuthenticatedApiDeliveryAudience(runtime, message, { kind: "owner_session", principalId: "owner" }))
+    return try tryPromise(() => executePlannedToolCall(runtime, { message, userRoles: ["OWNER"], activeContexts: ["general"] }, { name: "BRIEF", params: { action: "compose_weekly" } }))
+  }
+  const toldPrivately = try dispatch(privateRoom, "00000000-0000-4000-8000-000000000006" as UUID)
+  const toldInSharedRoom = try dispatch(sharedRoom, "00000000-0000-4000-8000-000000000007" as UUID)
+  assert.strictEqual(toldPrivately.success, true, toldPrivately.text)
+  const expectedEnd = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(endAt))
+  try equal([created.success, toldPrivately.success, toldInSharedRoom.success, prompts.length, prompts[0]?.includes(` to ${expectedEnd}, at Example Clinic`), prompts[0]?.includes("Appointment instructions")], [true, true, false, 1, true, false])
+
   const seen = ports()
   seen.answers.push(check({}))
   const event = (title: string, startAt: number, more: object = {}) => ({ title, startAt, synced: false, metadataValid: true, providerEditedAt: undefined, providerCreatedAt: undefined, copyUpdatedAt: seen.now, ...more })
