@@ -112,6 +112,10 @@ it.effect("Keep my reminder lists on the agent: a dated reminder's one task foll
     const created = await phone.call("POST", "/api/reminders/items", { title: "Buy milk", listId, dueDate: "2026-12-01", dueMinute: 18 * 60, alertMinutes: 0, flagged: true })
     const item = itemOf(created)
     const taskAtCreate = scheduled.tasks.get(item.agentTaskId ?? "")
+    const duplicateList = await phone.call("POST", "/api/reminders/lists", { id: "default", name: "Replacement" })
+    const duplicateItem = await phone.call("POST", "/api/reminders/items", { id: item.id, title: "Replaced", dueDate: "2026-12-02", dueMinute: 12 * 60 })
+    const retryItem = await phone.call("POST", "/api/reminders/items", { id: item.id, title: item.title, createOnly: true })
+    const oldTaskKept = scheduled.tasks.get(item.agentTaskId ?? "") === taskAtCreate
     const moved = await phone.call("PATCH", `/api/reminders/items/${item.id}`, { dueMinute: 19 * 60, expectedRevision: itemOf(created).revision })
     const taskAfterMove = scheduled.tasks.get(item.agentTaskId ?? "")
     const completed = await phone.call("POST", `/api/reminders/items/${item.id}/complete`, {})
@@ -128,6 +132,7 @@ it.effect("Keep my reminder lists on the agent: a dated reminder's one task foll
     const watering = (reread.body as unknown as RemindersSnapshot).items.filter((entry) => entry.title === "Water the plants")
     return {
       created: { status: created.status, listId: item.listId, dueDate: item.dueDate, hasTask: item.agentTaskId !== null, firesAt: taskAtCreate?.trigger },
+      duplicateCreation: [duplicateList.status, duplicateItem.status, retryItem.status, itemOf(retryItem).id === item.id, oldTaskKept],
       moved: { status: moved.status, firesAt: taskAfterMove?.trigger, sameTask: itemOf(moved).agentTaskId === item.agentTaskId },
       completed: { status: completed.status, completed: itemOf(completed).completed, task: statusAfterComplete },
       reopened: { status: reopened.status, completed: itemOf(reopened).completed, task: statusAfterReopen },
@@ -144,6 +149,7 @@ it.effect("Keep my reminder lists on the agent: a dated reminder's one task foll
   })
   try Effect.try(() => assert.deepStrictEqual(said, {
     created: { status: 201, listId: said.created.listId, dueDate: "2026-12-01", hasTask: true, firesAt: { kind: "once", atIso: "2026-12-01T23:00:00.000Z" } },
+    duplicateCreation: [409, 409, 200, true, true],
     moved: { status: 200, firesAt: { kind: "once", atIso: "2026-12-02T00:00:00.000Z" }, sameTask: true },
     completed: { status: 200, completed: true, task: "Completed" },
     reopened: { status: 200, completed: false, task: "Scheduled" },

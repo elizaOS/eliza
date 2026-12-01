@@ -229,8 +229,12 @@ export function remindersRoutes(book: Book, runtime?: IAgentRuntime): LocalRoute
       const body = bodyOf(input)
       const name = text(body, "name")
       if (name === undefined) return invalid("invalid_list_name")
-      const list = try book.store.change((document, now) => createList(document, now, { id: text(body, "id") ?? newId("list"), name, color: listColorOf(body.color), icon: listIconOf(body.icon) }))
-      return try withSnapshot(book, 201, { list })
+      const id = text(body, "id") ?? newId("list")
+      const list = try book.store.change((document, now) => {
+        if (document.lists.some((entry) => entry.id === id)) return { next: undefined, value: undefined }
+        return createList(document, now, { id, name, color: listColorOf(body.color), icon: listIconOf(body.icon) })
+      })
+      return list === undefined ? conflict("reminder_list_id_exists") : try withSnapshot(book, 201, { list })
     }) },
     { method: "PATCH", path: `${lists}/{id}`, handler: (input) => answer(effect {
       const body = bodyOf(input)
@@ -247,17 +251,22 @@ export function remindersRoutes(book: Book, runtime?: IAgentRuntime): LocalRoute
       const body = bodyOf(input)
       const title = text(body, "title")
       if (title === undefined) return invalid("invalid_reminder_title")
-      const id = text(body, "id")
-      const existing = id === undefined || body.createOnly !== true ? undefined : try itemNamed(book, id)
-      if (existing !== undefined) return try withSnapshot(book, 200, { item: existing })
-      const now = try book.store.now()
-      const created = try book.store.change((document, at) => createItem(document, at, {
-        id: id ?? newId("rem"), listId: text(body, "listId"), title, notes: rawText(body, "notes") ?? "", dueDate: dueDateOf(body, now, book.timeZone) ?? null,
-        dueMinute: dueMinuteOf(body) ?? null, alertMinutes: body.alertMinutes === null ? null : count(body, "alertMinutes") ?? null,
-        recurrence: recurrenceOf(body.recurrence), priority: priorityOf(body.priority), flagged: flag(body, "flagged"), subtasks: subtasksOf(body.subtasks) ?? [],
-        agentTaskId: text(body, "agentTaskId") ?? null,
-      }))
-      const followed = try followTask(book, undefined, created)
+      const id = text(body, "id") ?? newId("rem")
+      const claimed = try book.store.change<{ readonly item: ReminderItem; readonly created: boolean }>((document, at) => {
+        const existing = document.items.find((entry) => entry.id === id)
+        if (existing !== undefined) return { next: undefined, value: { item: existing, created: false } }
+        const made = createItem(document, at, {
+          id, listId: text(body, "listId"), title, notes: rawText(body, "notes") ?? "", dueDate: dueDateOf(body, at, book.timeZone) ?? null,
+          dueMinute: dueMinuteOf(body) ?? null, alertMinutes: body.alertMinutes === null ? null : count(body, "alertMinutes") ?? null,
+          recurrence: recurrenceOf(body.recurrence), priority: priorityOf(body.priority), flagged: flag(body, "flagged"), subtasks: subtasksOf(body.subtasks) ?? [],
+          agentTaskId: text(body, "agentTaskId") ?? null,
+        })
+        return { next: made.next, value: { item: made.value, created: true } }
+      })
+      if (!claimed.created) return body.createOnly === true
+        ? try withSnapshot(book, 200, { item: claimed.item })
+        : conflict("reminder_id_exists")
+      const followed = try followTask(book, undefined, claimed.item)
       if (!followed.followed) return conflict("scheduled_task_not_made")
       return try withSnapshot(book, 201, { item: followed.item })
     }) },

@@ -20,6 +20,10 @@ The owner picks, when deleting a custom list, whether its reminders move to
 the default list or go with it. Either way no remaining reminder names a
 list that is gone.
 
+Creating a list or reminder with a used identifier leaves the saved item
+and its scheduled work as they are. A reminder retry with `createOnly`
+returns that reminder. A change to an existing reminder uses its edit route.
+
 ```quint
 type ListRemoval = ReassignItems | CascadeItems
 
