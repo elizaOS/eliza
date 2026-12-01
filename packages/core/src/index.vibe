@@ -403,7 +403,6 @@ export {
   isSyntheticConversationArtifactMemory,
   isSyntheticConversationArtifactText,
 } from "./utils/synthetic-conversation-artifact.vibe"
-export { isTtsDebugEnabled, ttsDebug, ttsDebugTextPreview } from "./utils/tts-debug.vibe"
 export {
   buildAccessContextPromise as buildAccessContext,
   buildCrossWorldConversationAccessContextPromise as buildCrossWorldConversationAccessContext,

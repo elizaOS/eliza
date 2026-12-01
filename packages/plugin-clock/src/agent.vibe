@@ -1,7 +1,7 @@
 // spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
 import type { Action, ActionResult, ContextDefinition, Provider, ProviderResult } from "@elizaos/core"
 import { ClockLabel, cityById, findCity, isTimeZone, type AlarmIntent, type TimerIntent, type WorldIntent } from "@elizaos/plugin-clock-client"
-import { defaultSnooze, type Alarm } from "../gen/clock__alarms.effect.vibe"
+import { defaultSnooze, dueAtOf, type Alarm } from "../gen/clock__alarms.effect.vibe"
 import { remainingAt, type Timer } from "../gen/clock__timers.effect.vibe"
 import type { ClockKeeper } from "./keeper.vibe"
 
@@ -302,14 +302,14 @@ export function clockProvider(keeper: ClockKeeper): Provider {
       const ringingAlarms = alarms.filter((alarm) => alarm.phase === "Ringing")
       const ringingTimers = timers.filter((timer) => timer.status === "Ringing")
       const running = timers.filter((timer) => timer.status === "Running" || timer.status === "Paused")
-      const upcoming = alarms.filter((alarm) => alarm.enabled && alarm.phase !== "Ringing" && alarm.fireAt > 0).sort((a, b) => a.fireAt - b.fireAt)[0]
+      const upcoming = alarms.filter((alarm) => alarm.enabled && alarm.phase !== "Ringing" && dueAtOf(alarm) > 0).sort((a, b) => dueAtOf(a) - dueAtOf(b))[0]
       const cities = snapshot.world.cities.flatMap((id) => cityById(id) ?? [])
       const lines = [
         `# Clock (${zone})`,
         `Current local time: ${clockTime(now, zone)}`,
         ...(ringingAlarms.length + ringingTimers.length > 0 ? ["Ringing right now:", ...ringingAlarms.map((alarm) => `- Alarm ${alarmLine(alarm)}`), ...ringingTimers.map((timer) => `- Timer [${timer.id}] "${timer.label || "Timer"}" finished`)] : []),
         ...(alarms.length > 0 ? ["Alarms:", ...alarms.map((alarm) => `- ${alarmLine(alarm)}`)] : []),
-        ...(upcoming === undefined ? [] : [`Next alarm: ${alarmLine(upcoming)} at ${clockTime(upcoming.fireAt, zone)}`]),
+        ...(upcoming === undefined ? [] : [`Next alarm: ${alarmLine(upcoming)} at ${clockTime(dueAtOf(upcoming), zone)}`]),
         ...(running.length > 0 ? ["Active timers:", ...running.map((timer) => `- ${timerLine(timer, now)}`)] : []),
         ...(cities.length > 0 ? ["Pinned world cities:", ...cities.map((city) => `- ${city.city} (${city.timeZone}): ${clockTime(now, city.timeZone)}`)] : []),
       ]
