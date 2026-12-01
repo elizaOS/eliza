@@ -678,6 +678,39 @@ it.effect('A trip told in conversation lasts until the day I named, a return nam
   }
 })
 
+it.effect('A return day whose zone skips midnight still ends the trip when that day begins, and the days around it keep their midnight (spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back")', effect () => {
+  const santiago = ports(Date.UTC(2026, 7, 25, 12, 0))
+  provide portsLayer(santiago) {
+    try stateOwnerZone("America/Santiago")
+    const before = try stateTravel({ signal: "SaysAway", until: "2026-09-05" })
+    const skipped = try stateTravel({ signal: "SaysAway", until: "2026-09-06" })
+    const after = try stateTravel({ signal: "SaysAway", until: "09-07" })
+    try equal([before?.trip.endAt, skipped?.trip.endAt, skipped?.travelling, after?.trip.endAt], [Date.UTC(2026, 8, 5, 4, 0), Date.UTC(2026, 8, 6, 4, 0), true, Date.UTC(2026, 8, 7, 3, 0)])
+  }
+  const cairo = ports(Date.UTC(2026, 3, 10, 12, 0))
+  provide portsLayer(cairo) {
+    try stateOwnerZone("Africa/Cairo")
+    const before = try stateTravel({ signal: "SaysAway", until: "2026-04-23" })
+    const skipped = try stateTravel({ signal: "SaysAway", until: "2026-04-24" })
+    const after = try stateTravel({ signal: "SaysAway", until: "2026-04-25" })
+    try equal([before?.trip.endAt, skipped?.trip.endAt, after?.trip.endAt], [Date.UTC(2026, 3, 22, 22, 0), Date.UTC(2026, 3, 23, 22, 0), Date.UTC(2026, 3, 24, 21, 0)])
+  }
+})
+
+it.effect('A day whose zone skips midnight is briefed from its first instant, so the evening before is left out of that day (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask")', effect () => {
+  // Santiago jumps from 00:00 to 01:00 on 2026-09-06, so 01:00Z is still the evening of 09-05 there.
+  const seen = ports(Date.UTC(2026, 8, 6, 1, 0))
+  const event = (title: string, startAt: number) => ({ title, startAt, synced: false, metadataValid: true, providerEditedAt: undefined, providerCreatedAt: undefined, copyUpdatedAt: seen.now })
+  seen.events = [event("Late show", Date.UTC(2026, 8, 6, 3, 30)), event("Brunch", Date.UTC(2026, 8, 6, 12, 0))]
+  seen.answers.push("Your brief")
+  provide portsLayer(seen) {
+    try stateOwnerZone("America/Santiago")
+    const brief: ActionResult = try composeBrief("compose_morning", "tomorrow")
+    const prompt = seen.prompts.at(-1) ?? ""
+    try equal([brief.success, prompt.includes("Brunch"), prompt.includes("9:00"), prompt.includes("Late show")], [true, true, true, false])
+  }
+})
+
 interface OwnerTurnRuntime {
   readonly runtime: IAgentRuntime
   readonly prompts: string[]
