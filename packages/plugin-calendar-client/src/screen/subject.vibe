@@ -1,0 +1,28 @@
+// spec/calendar/screen/index.md, "The assistant is given the open event only while it shows, and the day shown only on a plain, current day"
+export type CalendarObject =
+  | { readonly kind: "canonical-calendar-event"; readonly id: string; readonly revision: string }
+  | { readonly kind: "calendar-event" | "calendar-source"; readonly id: string; readonly revision: string; readonly accountId: string; readonly sourceRevision: string }
+
+export interface CalendarSubject {
+  readonly day: number
+  readonly event: CalendarObject | undefined
+}
+
+export const noSubject: CalendarSubject = { day: 0, event: undefined }
+
+const identifier = /^[A-Za-z0-9][A-Za-z0-9._:@=+-]{0,511}$/
+const token = /^[A-Za-z0-9][A-Za-z0-9._:@=+-]{0,255}$/
+const revision = /^(?:[A-Za-z0-9][A-Za-z0-9._:@=+-]{0,255}|(?:W\/)?"[!#-~]+")$/
+
+export function subjectAdmitted(event: CalendarObject): boolean {
+  if (!identifier.test(event.id) || event.revision.length > 256 || !revision.test(event.revision)) return false
+  return event.kind === "canonical-calendar-event" || (token.test(event.accountId) && token.test(event.sourceRevision))
+}
+
+export function subjectDay(day: number): string {
+  return new Date(day * 86_400_000).toISOString().slice(0, 10)
+}
+
+export function sameSubject(a: CalendarSubject, b: CalendarSubject): boolean {
+  return a.day === b.day && JSON.stringify(a.event) === JSON.stringify(b.event)
+}

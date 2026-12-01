@@ -110,6 +110,8 @@ it.effect("Generate my app's Android host from data: a complete schema-2 profile
   try Effect.try(() => assert.deepStrictEqual(admitted, expected))
   const appUpdate = try admitHostProfile(defined({ ...PROFILE, agent: undefined, agentService: undefined, nativeLibraries: undefined, osModules: [{ module: "app-update" }, { module: "runtime-files" }] }), SETTING)
   try Effect.try(() => assert.deepStrictEqual(appUpdate.osModules.map((entry) => entry.project), ["eliza-app-update", "eliza-runtime-files"], "app-update builds without the agent service"))
+  const clock = try admitHostProfile(defined({ ...PROFILE, osModules: [...PROFILE.osModules, { module: "clock" }, { module: "secure-store" }] }), SETTING)
+  try Effect.try(() => assert.deepStrictEqual(clock.osModules.slice(-2).map((entry) => [entry.module, entry.project, entry.directory]), [["clock", "eliza-clock", `${OS}/android/clock`], ["secure-store", "eliza-secure-store", `${OS}/android/secure-store`]], "the clock rings over the secure store's frame"))
 })
 
 it.effect("Each broken rule refuses the profile by name (spec/os/build/androidHost.md, \"A profile is admitted only when every rule holds, and a refusal names the first one broken\"; spec/os/build/androidHost.md, \"Version override and release signing each name all of their distinct environment variables or none\"; spec/os/build/androidHost.md, \"A schema-1 field without a successor is refused when it is set, and an upstream source becomes the os module its path lies in\")", () => effect {
@@ -144,6 +146,7 @@ it.effect("Each broken rule refuses the profile by name (spec/os/build/androidHo
   const more = {
     relativeRoot: try outcome(PROFILE, { ...SETTING, osRoot: "vendor/eliza/packages/os" }),
     moduleWithoutNeeds: try outcome({ ...PROFILE, osModules: [{ module: "agent-service" }] }),
+    clockWithoutSecureStore: try outcome({ ...PROFILE, osModules: [...PROFILE.osModules, { module: "clock" }] }),
     emptyArgument: try outcome({ ...PROFILE, admission: [{ name: "verifyDeployment", command: ["node", ""], directory: consumer(".") }] }),
     generatorTask: try outcome({ ...PROFILE, admission: [{ name: "preBuild", command: ["node", "stage.mjs"], directory: consumer(".") }] }),
     debugAbi: try outcome({ ...PROFILE, buildTypes: { ...PROFILE.buildTypes, debug: { abiFilters: ["mips"] } } }),
@@ -153,6 +156,7 @@ it.effect("Each broken rule refuses the profile by name (spec/os/build/androidHo
   try Effect.try(() => assert.deepStrictEqual(more, {
     relativeRoot: "OutputMisplaced",
     moduleWithoutNeeds: "OsModulesInvalid",
+    clockWithoutSecureStore: "OsModulesInvalid",
     emptyArgument: "ExtrasInvalid",
     generatorTask: "ExtrasInvalid",
     debugAbi: "BuildTypesInvalid",

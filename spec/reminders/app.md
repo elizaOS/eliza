@@ -23,8 +23,8 @@ List 1 is always the default non-deletable Reminders list.
 
 ```quint
 import read as R from "../core/read"
-import attempt as A from "./kit/attempt"
-import undo as U from "./kit/undo"
+import attempt as A from "../core/attempt"
+import undo as U from "../core/undo"
 import recurrence.* from "./recurrence"
 
 type SmartView = TodayView | ScheduledView | AllView | FlaggedView | OverdueView | CompletedView
@@ -749,6 +749,36 @@ pure def sometimesDeleteUndone(s: Reminders): bool =
 
 pure def sometimesListDeletedWithItems(s: Reminders): bool =
   s.nextListId >= 3 and s.lists.length() == 1 and s.items.length() > 0
+
+pure val deletionTarget: ItemSpec = {
+  listId: 2, hasDue: false, dueDay: 0, hasDueTime: false, dueMinute: 0,
+  repeat: NoRepeat, priority: NoPriority, flagged: false,
+}
+pure val deletionControl: ItemSpec = { ...deletionTarget, listId: defaultListId, flagged: true }
+pure val unaffectedByListDeletion: ItemEntry = { ...blankItem, id: 2, flagged: true, revision: 1 }
+pure val reassignedByListDeletion: ItemEntry = { ...blankItem, id: 1, revision: 2 }
+
+pure def sometimesListDeletedByReassign(s: Reminders): bool =
+  s.lists == List(defaultList) and s.nextListId == 3 and s.nextItemId == 3 and s.write.id == 4 and writing(s)
+    and s.items == List(reassignedByListDeletion, unaffectedByListDeletion)
+
+pure val eval_witness_sometimesListDeletedByReassign = (
+  "createList", ("writeAnswered", 1, true, true),
+  ("createItem", deletionTarget), ("writeAnswered", 2, true, true),
+  ("createItem", deletionControl), ("writeAnswered", 3, true, true),
+  ("deleteList", 2, ReassignToDefault),
+)
+
+pure def sometimesListDeletedByCascade(s: Reminders): bool =
+  s.lists == List(defaultList) and s.nextListId == 3 and s.nextItemId == 3 and s.write.id == 4 and writing(s)
+    and s.items == List(unaffectedByListDeletion)
+
+pure val eval_witness_sometimesListDeletedByCascade = (
+  "createList", ("writeAnswered", 1, true, true),
+  ("createItem", deletionTarget), ("writeAnswered", 2, true, true),
+  ("createItem", deletionControl), ("writeAnswered", 3, true, true),
+  ("deleteList", 2, CascadeItems),
+)
 
 pure def sometimesSyncFailed(s: Reminders): bool = s.sync.status == R::Failed
 

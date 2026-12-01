@@ -1,12 +1,12 @@
 # Undo
 
-A change the owner can take back, as Clock's alarm deletion is: it is held
-for a while before it takes effect, and until then Undo cancels it.
+A change the owner can take back: it is held for a while before it takes
+effect, and until then Undo cancels it.
 
 ## Story: Take it back
 
-> As the owner, I want a moment to undo a deletion before it really
-> happens.
+> As the owner, I want a moment to undo a deletion or a send before it
+> really happens.
 
 ### A change is held until a time, and then released or undone
 
@@ -29,7 +29,11 @@ pure def undo(u: Undo): Undo = { ...u, holding: Undone }
 
 ### A held change takes effect only once its time has come
 
-The time a change waits for is the one the agent passes in with each event.
+The time a change waits for is the one its holder passes in with each
+event, which never goes back across a restart or a clock set back. A time
+kept more than a year and a day ahead of a clock that reads 2026 or later
+came from a clock once set far ahead; it is let go, and the clock is taken
+as it reads.
 
 ```quint
 pure def canRelease(u: Undo, now: int): bool = u.holding == Held and now >= u.until

@@ -1,0 +1,225 @@
+// spec/calendar/screen/agent.md, "The agent proposes one change at a time, for the revision of the event it selected, and the card shows it"; spec/calendar/screen/agent.md, "A card is complete only with known fields, a valid time and, for a change, a verified target"
+import { Option, Schema } from "effect"
+import type { Change, Reply, RequestState, Result } from "../../gen/calendar__screen__agent.ts"
+import { cardComplete, targetVerified } from "../../gen/calendar__screen__agent.ts"
+import { deviceTimeZone, knownTimeZone } from "../clock.vibe"
+import { changes } from "./changes.vibe"
+import type { ShownRow } from "./rows.vibe"
+import { localDateStart } from "./time.vibe"
+
+export schema ChangeRequestFields { readonly title: string; readonly description: string; readonly location: string; readonly startAt: string; readonly endAt: string; readonly isAllDay: boolean; readonly timeZone: string; readonly attendees: readonly string[] }
+
+export type ChangeOccurrences = "instance" | "this_and_following" | "series" | ""
+
+export interface ChangeRequest {
+  readonly filing: number
+  readonly id: string
+  readonly revision: string
+  readonly changes: number
+  readonly change: Change
+  readonly reply: Reply
+  readonly fields: ChangeRequestFields | undefined
+  readonly occurrences: ChangeOccurrences
+  readonly eventId: string
+  readonly calendarId: string
+  readonly targetStartAt: string
+  readonly expectedVersion: string
+  readonly notify: boolean
+  readonly known: boolean
+  readonly expiresAt: string
+  readonly state: RequestState
+}
+
+export const ChangeRequestSchema = Schema.Struct({
+  filing: Schema.Number,
+  id: Schema.String,
+  revision: Schema.String,
+  changes: Schema.Number,
+  change: Schema.Literals(["Create", "Update", "Delete", "Respond"]),
+  reply: Schema.Literals(["NoReply", "Going", "Maybe", "NotGoing"]),
+  fields: Schema.optionalKey(ChangeRequestFields),
+  occurrences: Schema.Literals(["instance", "this_and_following", "series", ""]),
+  eventId: Schema.String,
+  calendarId: Schema.String,
+  targetStartAt: Schema.optionalKey(Schema.String),
+  expectedVersion: Schema.String,
+  notify: Schema.Boolean,
+  known: Schema.Boolean,
+  expiresAt: Schema.String,
+  state: Schema.optionalKey(Schema.Literals(["RequestPending", "RequestExpired", "RequestRetryable", "RequestRejected", "RequestDone", "RequestFailed"])),
+})
+
+const decodeStored = Schema.decodeUnknownOption(Schema.fromJsonString(ChangeRequestSchema))
+
+export function decodeChangeRequest(raw: string): ChangeRequest | undefined {
+  const decoded = decodeStored(raw)
+  if (Option.isNone(decoded)) return undefined
+  const value = decoded.value
+  return { ...value, fields: value.fields, targetStartAt: value.targetStartAt ?? "", state: value.state ?? "RequestPending" }
+}
+
+const states: Readonly<Record<string, RequestState>> = {
+  pending: "RequestPending", expired: "RequestExpired", retryable: "RequestRetryable", rejected: "RequestRejected",
+  approved: "RequestDone", done: "RequestDone", executed: "RequestDone", failed: "RequestFailed",
+}
+const kinds: Readonly<Record<string, Change>> = { schedule_event: "Create", modify_event: "Update", cancel_event: "Delete", respond_invitation: "Respond" }
+const answers: Readonly<Record<string, Reply>> = { accepted: "Going", tentative: "Maybe", declined: "NotGoing" }
+const fieldKeys = new Set(["title", "description", "location", "startAt", "endAt", "isAllDay", "timeZone", "attendees"])
+const changeKeys = new Set(["action", "account", "source", "target", "scope", "fields", "recurrence", "response", "notifyAttendees"])
+
+const lookup = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined)
+
+function asRecord(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : ""
+}
+
+function fieldsOf(value: unknown): { fields: ChangeRequestFields | undefined; known: boolean } {
+  const fields = asRecord(value)
+  if (fields === undefined) return { fields: undefined, known: value === undefined }
+  const attendees = Array.isArray(fields.attendees) ? fields.attendees.filter((one): one is string => typeof one === "string") : []
+  return {
+    fields: {
+      title: text(fields.title), description: text(fields.description), location: text(fields.location), startAt: text(fields.startAt),
+      endAt: text(fields.endAt), isAllDay: fields.isAllDay === true, timeZone: text(fields.timeZone), attendees,
+    },
+    known: Object.keys(fields).every((key) => fieldKeys.has(key)) && typeof fields.title === "string" && typeof fields.startAt === "string" && typeof fields.endAt === "string",
+  }
+}
+
+export type ReviewedTimes =
+  | { readonly kind: "all-day"; readonly start: number; readonly end: number }
+  | { readonly kind: "timed"; readonly start: number; readonly end: number; readonly timeZone: string }
+
+export function reviewedTimes({ startAt, endAt, isAllDay, timeZone }: ChangeRequestFields): ReviewedTimes | undefined {
+  const start = Date.parse(startAt)
+  const end = Date.parse(endAt)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) return undefined
+  if (isAllDay) return { kind: "all-day", start, end }
+  if (timeZone !== "" && !knownTimeZone(timeZone)) return undefined
+  return { kind: "timed", start, end, timeZone: timeZone || deviceTimeZone() }
+}
+
+export function changeRequestTimeValid(request: ChangeRequest): boolean {
+  return request.fields === undefined || reviewedTimes(request.fields) !== undefined
+}
+
+function matchesStart(matched: ShownRow, expectedStartAt: string): boolean {
+  if (expectedStartAt === "") return true
+  const parsed = matched.allDay ? localDateStart(expectedStartAt) : Date.parse(expectedStartAt)
+  return Number.isFinite(parsed) && matched.begin === parsed
+}
+
+export function changeRequestVerified(request: ChangeRequest, rows: ReadonlyArray<ShownRow>): boolean {
+  const byId = rows.filter((row) => row.key === request.eventId)
+  const matchingCalendar = request.calendarId === "" ? byId : byId.filter((row) => row.calendarId === request.calendarId)
+  const calendars = new Set(byId.map((row) => row.calendarId))
+  const matched = matchingCalendar.length === 1 ? matchingCalendar[0] : undefined
+  const startMatches = matched !== undefined && matchesStart(matched, request.targetStartAt)
+  const versionMatches = matched !== undefined && matched.version === request.expectedVersion
+  return targetVerified(calendars.size, matchingCalendar.length, startMatches, versionMatches)
+}
+
+export function changeRequestComplete(request: ChangeRequest, rows: ReadonlyArray<ShownRow>): boolean {
+  return request.state === "RequestPending" && cardComplete(request.change, request.known, changeRequestVerified(request, rows), changeRequestTimeValid(request))
+}
+
+export interface ChangeRequestsStore {
+  readonly snapshot: () => number
+  readonly subscribe: (listener: () => void) => () => void
+  readonly fromWire: (row: unknown, floor: number, now?: number) => ChangeRequest | undefined
+  readonly keep: (request: ChangeRequest) => void
+  readonly find: (filing: number) => ChangeRequest | undefined
+  readonly markExpired: (filing: number) => void
+  readonly isExpired: (filing: number) => boolean
+  readonly recordResult: (filing: number, result: Result) => void
+  readonly lastResult: (filing: number) => Result | undefined
+  readonly owner: () => number
+  readonly clear: (owner: number) => void
+  readonly reset: () => void
+}
+
+export function createChangeRequestsStore(): ChangeRequestsStore {
+  const numbers = new Map<string, { filing: number; revision: string; changes: number }>()
+  const held = new Map<number, ChangeRequest>()
+  const expired = new Set<number>()
+  const reported = new Map<number, Result>()
+  const version = changes()
+  let next = 0
+  let current = 0
+
+  const forget = () => {
+    numbers.clear()
+    held.clear()
+    expired.clear()
+    reported.clear()
+    next = 0
+  }
+
+  return {
+    snapshot: version.snapshot,
+    subscribe: version.subscribe,
+    fromWire(row, floor, now) {
+      const wire = asRecord(row)
+      const payload = asRecord(wire?.payload)
+      const change = asRecord(payload?.change)
+      if (wire === undefined || change === undefined) return undefined
+      const kind = lookup(kinds, text(change.action))
+      const id = text(wire.id)
+      if (kind === undefined || id === "" || text(wire.state) !== "pending") return undefined
+      const revision = text(wire.revision)
+      const before = numbers.get(id)
+      next = Math.max(next, floor)
+      const counted = before === undefined
+        ? { filing: ++next, revision, changes: 0 }
+        : before.revision === revision ? before : { ...before, revision, changes: before.changes + 1 }
+      numbers.set(id, counted)
+      const target = asRecord(change.target)
+      const source = asRecord(target?.source ?? change.source)
+      const { fields, known } = fieldsOf(change.fields)
+      const scope = text(change.scope)
+      const expiresAt = text(wire.expiresAt)
+      const expiredAt = now !== undefined && Date.parse(expiresAt) <= now
+      return {
+        filing: counted.filing, id, revision, changes: counted.changes, change: kind,
+        reply: kind === "Respond" ? (lookup(answers, text(change.response)) ?? "NoReply") : "NoReply",
+        fields, occurrences: scope === "instance" || scope === "this_and_following" || scope === "series" ? scope : "",
+        eventId: text(target?.eventId), calendarId: text(source?.calendarId), targetStartAt: text(target?.startAt),
+        expectedVersion: text(target?.expectedVersion),
+        notify: change.notifyAttendees === true, known: known && Object.keys(change).every((key) => changeKeys.has(key)),
+        expiresAt,
+        state: expiredAt ? "RequestExpired" : (lookup(states, text(wire.state)) ?? "RequestFailed"),
+      }
+    },
+    keep(request) {
+      held.set(request.filing, request)
+      version.told()
+    },
+    find: (filing) => held.get(filing),
+    markExpired(filing) {
+      if (expired.has(filing)) return
+      expired.add(filing)
+      version.told()
+    },
+    isExpired: (filing) => expired.has(filing),
+    recordResult(filing, result) {
+      reported.set(filing, result)
+      version.told()
+    },
+    lastResult: (filing) => reported.get(filing),
+    owner: () => current,
+    clear(owner) {
+      current = owner
+      forget()
+      version.told()
+    },
+    reset() {
+      forget()
+      current = 0
+      version.reset()
+    },
+  }
+}

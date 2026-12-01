@@ -28,7 +28,7 @@ import { joinPath, makeTempDir, realPath, removeTempDir } from node
 import { assert, it } from "@effect/vitest"
 import { assertSafeGitRef, assertSafeGitRemote, ensureTaskWorkdir } from "../src/security.vibe"
 
-it.effect("ensureTaskWorkdir isolates dot slugs and git remote/ref validators reject traversal, credentials, ports, and malformed refs (spec/agentOrchestrator/sessionAdmission.md, \"Disk budget and subscription attendance fail closed\")", () => effect {
+it.effect('ensureTaskWorkdir isolates dot slugs and git remote/ref validators reject traversal, credentials, ports, and malformed refs (spec/agentOrchestrator/sessionAdmission.md, "Disk budget and subscription attendance fail closed")', () => effect {
   const root = makeTempDir("orch-workdir-sec-")
   const realRoot = realPath(root)
   const dotDir = try ensureTaskWorkdir(".", root)
