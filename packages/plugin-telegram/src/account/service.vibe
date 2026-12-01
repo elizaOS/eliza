@@ -6,8 +6,8 @@ import { revokedCodes, type AccountUpdate, type IncomingUpdate, type SignInAnswe
 
 module files {
   import { randomUUID } from "node:crypto"
-  import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises"
-  import { dirname } from "node:path"
+  import { mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
+  import { basename, dirname, join } from "node:path"
 
   /** @throws {never} */
   export function freshRun(): string {
@@ -15,6 +15,7 @@ module files {
   }
 
   const cleanupMarker = "telegram-cleanup-owed-v1"
+  const draftUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
   export type LocalSession = { readonly kind: "Missing" | "CleanupOwed" | "Unreadable" } | { readonly kind: "Held"; readonly session: string }
 
   export async function readSession(file: string): Promise<LocalSession> {
@@ -42,11 +43,20 @@ module files {
     try { await parent.sync() } finally { await parent.close() }
   }
 
-  export function markSessionCleanup(file: string): Promise<void> {
-    return keepSession(file, cleanupMarker)
+  export function markSessionCleanup(file: string, alreadyMarked: boolean): Promise<void> {
+    return alreadyMarked ? syncSessionDirectory(file) : keepSession(file, cleanupMarker)
   }
 
   export async function wipeSession(file: string): Promise<void> {
+    const directory = dirname(file)
+    const prefix = `${basename(file)}.`
+    const suffix = ".next"
+    for (const entry of await readdir(directory)) {
+      if (entry === `${prefix}next` || (entry.startsWith(prefix) && entry.endsWith(suffix) && draftUuid.test(entry.slice(prefix.length, -suffix.length)))) {
+        await rm(join(directory, entry), { force: true })
+      }
+    }
+    await syncSessionDirectory(file)
     await rm(file, { force: true })
     await syncSessionDirectory(file)
   }
@@ -370,6 +380,16 @@ function sessionFiles(file: string, account: AccountMachine.Shape, call: Call, c
   const permit = Semaphore.makeUnsafe(1)
   const read = () => promise(() => readSession(file))
 
+  effect function recordCleanup(alreadyMarked: boolean): boolean!! {
+    return (effect {
+      try tryPromise(() => markSessionCleanup(file, alreadyMarked))
+      return true
+    }) catch effect () => {
+      try Effect.logWarning("Telegram could not record local session cleanup")
+      return false
+    }
+  }
+
   effect function removeLocalSession(): boolean!! {
     return (effect {
       try call((api) => api.forget())
@@ -386,6 +406,7 @@ function sessionFiles(file: string, account: AccountMachine.Shape, call: Call, c
     forEntry: (): LocalSession!! => Effect.uninterruptible(permit.withPermits(1)(effect {
       const stored = try read()
       if (stored.kind !== "CleanupOwed" || (try account.get()).work !== "Idle") return stored
+      if (!(try recordCleanup(true))) return stored
       return (try removeLocalSession()) ? { kind: "Missing" } : stored
     })),
     store: (revision: number, session: string) => permit.withPermits(1)(Effect.uninterruptible(effect {
@@ -396,11 +417,7 @@ function sessionFiles(file: string, account: AccountMachine.Shape, call: Call, c
       if (wiping.ticket !== ticket || wiping.work !== "LoggingOut") return
       try clear()
       const stored = try read()
-      const marked = stored.kind === "CleanupOwed" || ((tryPromise(() => markSessionCleanup(file)) |> Effect.as(%, true)) catch () => false)
-      if (!marked) {
-        try Effect.logWarning("Telegram could not record local session cleanup")
-        return
-      }
+      if (!(try recordCleanup(stored.kind === "CleanupOwed"))) return
       if (remote) call((api) => api.logOut()) catch () => undefined
       if (try removeLocalSession()) account.send({ type: "loggedOut", ticket }) catch () => undefined
     })),

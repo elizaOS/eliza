@@ -7,7 +7,7 @@ import { mtcuteTelegram, telegramAccountModuleWith, telegramListChatsActionName,
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 
 module host {
-  import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, existsSync } from "node:fs"
+  import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, existsSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
   /** @throws {never} */
@@ -23,6 +23,14 @@ module host {
     const file = sessionFile(dir)
     return existsSync(file) ? readFileSync(file, "utf8") : ""
   }
+  export function abandonSessionDrafts(dir: string): () => boolean[] {
+    const file = sessionFile(dir)
+    const drafts = [`${file}.next`, `${file}.00000000-0000-4000-8000-000000000001.next`]
+    const neighbor = `${file}.notes.next`
+    for (const draft of drafts) writeFileSync(draft, sessionText(dir), { mode: 0o600 })
+    writeFileSync(neighbor, "unrelated", "utf8")
+    return () => [...drafts.map(existsSync), existsSync(neighbor)]
+  }
   /** @throws {never} */
   export function keptFile(dir: string): string { return join(dir, "telegram", "account-cache.json") }
   export function holdFile(file: string): () => void {
@@ -37,7 +45,7 @@ module host {
   /** @throws {never} */
   export function forget(dir: string): void { rmSync(dir, { recursive: true, force: true }) }
 }
-import { forget, holdFile, keptFile, scratch, sessionFile, sessionMode, sessionText } from host
+import { abandonSessionDrafts, forget, holdFile, keptFile, scratch, sessionFile, sessionMode, sessionText } from host
 
 const stories = {
   signIn: 'spec/telegram/account.md, "Story: Sign in to my Telegram user account"',
@@ -292,6 +300,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     }
     assert.deepStrictEqual([(await run(phone.status())).auth.stage, sessionMode(dir), [...agent.connectors.keys()]], ["Authenticated", 0o600, ["1001:personal"]])
     const sessionBeforeCleanup = sessionText(dir)
+    const drafts = abandonSessionDrafts(dir)
     const unblockSession = holdFile(sessionFile(dir))
     try {
       assert.strictEqual(await refusal(phone.signOut()), 503)
@@ -321,7 +330,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
 
     const recovered = await startAgent(dir, fake)
     try {
-      assert.deepStrictEqual([(await run(recovered.phone.status())).auth.stage, sessionMode(dir)], ["SignedOut", undefined])
+      assert.deepStrictEqual([(await run(recovered.phone.status())).auth.stage, sessionMode(dir), drafts()], ["SignedOut", undefined, [false, false, true]])
       assert.strictEqual((await run(recovered.phone.sendPhone("+99966100001"))).auth.stage, "CodePending")
       await run(recovered.phone.verifyCode("11111"))
       assert.strictEqual((await run(recovered.phone.checkPassword("cloud-pass"))).auth.stage, "Authenticated")
