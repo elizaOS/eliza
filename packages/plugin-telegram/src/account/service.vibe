@@ -1,6 +1,6 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/conversation.md, "A send, an edit, a reviewed delete or a reaction is one attempt at a time, under its own number, with an honest outcome"; spec/telegram/chats.md, "Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer"
 import type { AccountEvent, Change, ChatFilter, ChatPage, Marked, MessagePage, Muted, Person, SearchPage, Status, TelegramChat } from "@elizaos/plugin-telegram-client"
-import { initial as signedOut, machineOver as accountOver, type AuthOutcome, type Effect as AccountEffect, type SendOutcome } from "../../gen/telegram__account.effect.vibe"
+import { initial as signedOut, machineOver as accountOver, qrCheckAt, type AuthOutcome, type Effect as AccountEffect, type SendOutcome } from "../../gen/telegram__account.effect.vibe"
 import { initial as quiet, machineOver as noticesOver, mayNotify, type ChatKind, type Effect as NoticeEffect, type Incoming } from "../../gen/telegram__notices.effect.vibe"
 import { revokedCodes, type AccountUpdate, type IncomingUpdate, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
 
@@ -325,6 +325,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
   const api = host.api
   const call = callWith(api)
   const sessionFiles = Semaphore.makeUnsafe(1)
+  const qrScope = try Scope.make()
   const updates = try openUpdates(host, call, (revision) => revoke(revision), (revision) => currentCredential(revision), listeners)
 
   effect function currentCredential(credentialRev: number): boolean!! {
@@ -386,8 +387,18 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
         case "StartQrLogin": {
           const answer = call((api, signal) => api.qr(effect.resume, signal)) catch (failure) => ({ failed: failure })
           if (!("failed" in answer) && answer.kind === "qr") {
-            try Ref.set(lobby, { qrUrl: answer.url })
-            account.send({ type: "qrOffered", ticket: effect.ticket, expiresAt: answer.expiresAt, now: try Clock.currentTimeMillis }) catch () => undefined
+            const now = try Clock.currentTimeMillis
+            const offered = account.send({ type: "qrOffered", ticket: effect.ticket, expiresAt: answer.expiresAt, now }) catch () => undefined
+            if (offered !== undefined && offered.state.qrExpiresAt > now) {
+              try Ref.set(lobby, { qrUrl: answer.url })
+              try Effect.forkIn(qrScope)(effect {
+                try sleep(Duration.millis(qrCheckAt(offered.state) - now))
+                const current = try account.get()
+                if (current.ticket !== offered.state.ticket) return
+                const checked = account.send({ type: "checkQr", now: try Clock.currentTimeMillis }) catch () => undefined
+                if (checked !== undefined) try carry(checked.out)
+              })
+            } else if (offered !== undefined) try Ref.set(lobby, {})
           } else {
             try answered(answer, "WrongCode", (outcome, session, at) => account.send({ type: "qrAnswered", ticket: effect.ticket, authOutcome: outcome, session, now: at }))
           }
@@ -457,10 +468,11 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
   ): void!! {
     const outcome: AuthOutcome = "failed" in answer ? authFailure(answer.failed, wrong) : answer.kind === "qr" ? { tag: "AuthFailed", trouble: "Unreachable", wait: 0 } : authOf(answer)
     const session = !("failed" in answer) && answer.kind === "user" ? answer.session : ""
+    const moved = send(outcome, session, try Clock.currentTimeMillis) catch () => undefined
+    if (moved === undefined) return
     if (!("failed" in answer) && answer.kind === "user") try Ref.set(user, answer.user)
     if (!("failed" in answer) && answer.kind === "password") try Ref.set(lobby, { passwordHint: answer.hint })
-    const moved = send(outcome, session, try Clock.currentTimeMillis) catch () => undefined
-    if (moved !== undefined) try carry(moved.out)
+    try carry(moved.out)
   }
 
   effect function revoke(credentialRev: number): void!! {
@@ -519,7 +531,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
         account.send({ type: "openSignIn" }) catch effect () => { throw notNow(step.kind) }
       }
       const ahead = try account.get()
-      if (event.type === "checkQr" && ahead.stage === "QrPending" && now < ahead.qrExpiresAt && now < ahead.clock + 2000) return try status()
+      if (event.type === "checkQr" && ahead.stage === "QrPending" && now < qrCheckAt(ahead)) return try status()
       const moved = (account.send(event) catch effect () => { throw notNow(step.kind) })
       try carry(moved.out)
       return try status()
@@ -537,6 +549,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
       if (moved !== undefined) try carry(moved.out)
     },
     effect close() {
+      try Scope.close(qrScope, Exit.void)
       try updates.close()
       if (api !== undefined) tryPromise(() => api.close()) catch () => undefined
     },
