@@ -28,6 +28,7 @@ module android {
     lists: number
     saves: number
     loseNextSave: boolean
+    truncateNextList: boolean
     opened: string[]
     dispatched: string[]
   }
@@ -47,6 +48,7 @@ module android {
       lists: 0,
       saves: 0,
       loseNextSave: false,
+      truncateNextList: false,
       opened: [],
       dispatched: [],
     }
@@ -79,6 +81,10 @@ module android {
       list: async ({ begin, end }) => {
         phone.lists += 1
         if (!phone.granted) return { status: "permission-required" }
+        if (phone.truncateNextList) {
+          phone.truncateNextList = false
+          return { status: "ready", calendars: [CALENDAR], events: [], truncated: true }
+        }
         const events = phone.rows.filter((one) => one.event.begin < end && one.event.end > begin).map((one) => ({ ...one.event }))
         return { status: "ready", calendars: [CALENDAR], events, truncated: false }
       },
@@ -274,6 +280,9 @@ it.live("Change only the event I reviewed, under the current ticket, and block a
   const gateAfterLoss = (try promise(() => review.state())).gate
   const blockedReview = try promise(() => review.inspectUpdate())
   const blocked = try refusal(() => review.save(blockedReview.kind === "ready" ? blockedReview.ticket : firstTicket, fields))
+  phone.truncateNextList = true
+  const gateAfterTruncated = try promise(() => review.refresh())
+  const rowAfterTruncated = (try promise(() => review.state())).row.tag
   const gateAfterRead = try promise(() => review.refresh())
   const retried = try promise(() => review.inspectUpdate())
   const settledAgain = try promise(() => review.save(retried.kind === "ready" ? retried.ticket : firstTicket, { ...fields, title: "Checked" }))
@@ -287,7 +296,7 @@ it.live("Change only the event I reviewed, under the current ticket, and block a
     {
       first: first.kind, second: second.kind, retired, emptyTitle, applied, consumed, titleAfterApply,
       stale, staleWrote, titleAfterStale, afterPause,
-      lost, gateAfterLoss, blocked, gateAfterRead, settledAgain, finalTitle: phone.rows[0]?.event.title, locked, series,
+      lost, gateAfterLoss, blocked, gateAfterTruncated, rowAfterTruncated, gateAfterRead, settledAgain, finalTitle: phone.rows[0]?.event.title, locked, series,
     },
     {
       first: "ready",
@@ -304,43 +313,14 @@ it.live("Change only the event I reviewed, under the current ticket, and block a
       lost: "Uncertain",
       gateAfterLoss: "WriteUnsettled",
       blocked: "not allowed save",
+      gateAfterTruncated: "WriteUnsettled",
+      rowAfterTruncated: "RowLive",
       gateAfterRead: "WriteIdle",
       settledAgain: "Applied",
       finalTitle: "Checked",
       locked: "refused inspect HostNotReady",
       series: { kind: "editor" },
     },
-  ))
-})
-
-it.live("A truncated calendar refresh that omits the reviewed event keeps WriteUnsettled and does not mark the live event RowGone (spec/os/android/calendar.md, \"Story: Change exactly the event I reviewed\")", () => effect {
-  const phone = device()
-  phone.granted = true
-  const base = androidCalendar(phone)
-  let truncated = false
-  const calendar = calendarClient({
-    plugin: {
-      ...base,
-      list: (asked) => truncated
-        ? Promise.resolve({ status: "ready" as const, calendars: [], events: [], truncated: true })
-        : base.list(asked),
-    },
-  })
-  const review = try Effect.try(() => calendar.review(pick(phone, "1")))
-  const fields = { title: "Planning", body: "Room 4", begin: T0, end: T0 + 3600000 }
-  const beforeLoss = try promise(() => review.inspectUpdate())
-  const ticket = beforeLoss.kind === "ready" ? beforeLoss.ticket : try die(new Error("No ticket"))
-  phone.loseNextSave = true
-  const lost = try promise(() => review.save(ticket, { ...fields, title: "Lost answer" }))
-  truncated = true
-  const gateAfterTruncated = try promise(() => review.refresh())
-  const rowAfterTruncated = (try promise(() => review.state())).row.tag
-  truncated = false
-  const gateAfterComplete = try promise(() => review.refresh())
-  const retried = try promise(() => review.inspectUpdate())
-  try Effect.try(() => assert.deepStrictEqual(
-    { lost, gateAfterTruncated, rowAfterTruncated, gateAfterComplete, retried: retried.kind },
-    { lost: "Uncertain", gateAfterTruncated: "WriteUnsettled", rowAfterTruncated: "RowLive", gateAfterComplete: "WriteIdle", retried: "ready" },
   ))
 })
 
