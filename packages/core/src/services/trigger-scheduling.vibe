@@ -312,6 +312,7 @@ export function computeNextCronRunAtMs(
   expression: string,
   fromMs: number,
   timezone?: string,
+  beforeMs = Number.POSITIVE_INFINITY,
 ): number | null {
   const schedule = parseCronExpression(expression)
   if (!schedule) return null
@@ -328,7 +329,7 @@ export function computeNextCronRunAtMs(
 
   for (
     let candidate = start + CRON_MINUTE_MS;
-    candidate <= cutoff;
+    candidate <= cutoff && candidate < beforeMs;
     candidate += CRON_MINUTE_MS
   ) {
     const day = Math.floor(candidate / CRON_DAY_MS) * CRON_DAY_MS
