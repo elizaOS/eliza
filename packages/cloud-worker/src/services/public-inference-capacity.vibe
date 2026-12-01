@@ -21,6 +21,7 @@ const readLimits = Schema.decodeUnknownOption(Schema.fromJsonString(limitsSchema
 const day = 86_400_000
 const minute = 60_000
 const maximumClaims = 4
+const maximumSlots = 512
 
 export interface PublicInferenceOperation {
   readonly provider: string
@@ -167,13 +168,18 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
     let held = slots.get(key)
     if (!held || held.end <= now) {
       if (held) retire(held)
-      if (slots.size >= 512) {
+      slots.delete(key)
+      if (slots.size >= maximumSlots) {
         for (const [name, entry] of slots) {
           if (entry.end > now) continue
           retire(entry)
           slots.delete(name)
         }
-        if (slots.size >= 512) return retry()
+      }
+      for (const [name, entry] of slots) {
+        if (slots.size < maximumSlots) break
+        retire(entry)
+        slots.delete(name)
       }
       held = { end: until, available: [], pending: false }
       slots.set(key, held)
@@ -189,6 +195,8 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
           const issued = await run(reserveCapacity(dimensions, slot.end, requested))
           if (Date.now() < slot.end && slots.get(key) === slot) slot.available.push(...issued)
           else if (issued.length) await run(returnUnusedCapacity(issued))
+        } catch (cause) {
+          await run(annotateLogs(logWarning("public inference permits could not be issued"), { provider: operation.provider, operation: operation.operation, failure: String(cause) }))
         } finally {
           slot.pending = false
         }
