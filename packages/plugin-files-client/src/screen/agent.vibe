@@ -30,6 +30,7 @@ const notShown: FileActionResult = { kind: "refused", code: "FILES_NOT_SHOWN" }
 const incomplete: FileActionResult = { kind: "refused", code: "FILES_SEARCH_INCOMPLETE" }
 const unsupported: FileActionResult = { kind: "refused", code: "FILES_UNSUPPORTED" }
 const unchanged: FileActionResult = { kind: "refused", code: "FILES_UNCHANGED" }
+const nothingShown = (): FilesTold => ({ ok: false, items: [], complete: false })
 const primary = "primary"
 const screenKinds: Readonly<Record<FilterKind, Kind>> = {
   image: "Image", video: "Video", audio: "Audio", document: "Document", pdf: "Pdf", folder: "Folder",
@@ -41,9 +42,9 @@ effect function asked(request: number, event: Event, by: Browser.Actor): FilesTo
   const answers = try FilesAnswers
   const waiting = try answers.expect(request)
   const sent = try exit((try Browser.Machine).send(event, by))
-  if (Exit.isFailure(sent)) try answers.tell(request, { ok: false, items: [], complete: false })
+  if (Exit.isFailure(sent)) try answers.tell(request, nothingShown())
   const outcome = try ensuring(Effect.timeoutOption(Deferred.await(waiting), "30 seconds"), answers.dropTold(request))
-  return Option.getOrElse(outcome, () => ({ ok: false, items: [], complete: false }))
+  return Option.getOrElse(outcome, nothingShown)
 }
 
 // spec/files/screen/index.md, "The phone offers Files to an agent that takes Files' operations, and naming files by their place among the results shown only beside them; a request the phone cannot take is never shown for approval"
@@ -91,8 +92,22 @@ export effect function agentFilterFiles(request: number, wanted: Filter, guarded
 
 // spec/files/screen/index.md, "The agent opens a file the owner is shown, as listed or found now, when no file is open over Files; otherwise it is told it failed"
 export effect function agentOpenFile(request: number, file: Item, guarded: boolean): FilesTold!!(FilesAnswers | Browser.Machine | Shown.Machine) {
-  const previewing = Shown.showing(try (try Shown.Machine).get())
-  return try asked(request, { type: "agentOpen", request, file, previewing, guarded }, "Agent")
+  const viewer = try Shown.Machine
+  const before = try viewer.get()
+  const accepted = try asked(request, { type: "agentOpen", request, file, previewing: Shown.showing(before), guarded }, "Agent")
+  if (!accepted.ok) return accepted
+  const result = try shownResult(viewer, file, before.viewers)
+  return result?.kind === "applied" ? accepted : nothingShown()
+}
+
+effect function shownResult(viewer: Shown.Machine.Shape, item: Item, previous: number): (FileActionResult | undefined)!! {
+  const expected = (state: Shown.Preview) => state.viewer === previous + 1 && state.item === item.id && state.revision === item.revision
+  const readable = (state: Shown.Preview) => Shown.loaded(state) && (state.kind !== "Pdf" || state.drawing.status === "Loaded")
+  const observed = Stream.filter(viewer.changes, (state) => state.viewers > previous
+    && (!expected(state) || !Shown.usable(state) || state.content.status === "Failed" || state.drawing.status === "Failed" || readable(state)))
+  const result = try Effect.timeoutOption(Stream.runHead(observed), "10 seconds")
+  if (Option.isNone(result) || Option.isNone(result.value) || !expected(result.value.value)) return undefined
+  return readable(result.value.value) ? applied : notShown
 }
 
 export interface ApprovedFileAction {
@@ -240,15 +255,8 @@ effect function openReviewedFile(review: FileReview, request: number, current: (
     const floor = try Effect.timeoutOption(Stream.runHead(listed), "10 seconds")
     return Option.isSome(floor) && Option.isSome(floor.value) && (try filesShownNow()) ? applied : undefined
   }
-  const expected = (next: Shown.Preview) => next.item === target.item.id && next.revision === target.item.revision
-  const readable = (next: Shown.Preview) => Shown.loaded(next) && (next.kind !== "Pdf" || next.drawing.status === "Loaded")
-  const observed = Stream.filter(viewer.changes, (next) => next.viewer !== before.viewer && next.viewer !== 0
-    && (!expected(next) || !Shown.usable(next) || next.content.status === "Failed" || next.drawing.status === "Failed" || readable(next)))
-  const shown = try Effect.timeoutOption(Stream.runHead(observed), "10 seconds")
-  if (Option.isNone(shown) || Option.isNone(shown.value)) return undefined
-  const landed = shown.value.value
-  if (!expected(landed) || !(try filesShownNow())) return undefined
-  return readable(landed) ? applied : notShown
+  const result = try shownResult(viewer, target.item, before.viewers)
+  return result !== undefined && (try filesShownNow()) ? result : undefined
 }
 
 function screenFilterOf(operation: Extract<FilesAgentOperation, { type: "files_filter" }>): Filter | undefined {

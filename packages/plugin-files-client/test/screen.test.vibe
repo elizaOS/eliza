@@ -118,7 +118,11 @@ function androidFiles(storage: Storage): ElizaFilesPlugin {
       return { status: "opened", count: paths.length }
     },
     storageOpen: async () => ({ status: "unsupported" }),
-    storageSelect: async () => ({ status: "unsupported" }),
+    storageSelect: async ({ path }) => {
+      const found = storage.files.get(path)
+      return found === undefined || found.directory ? { status: "missing" }
+        : { status: "selected", action: "files", selectionId: path, name: base(path), mimeType: found.mimeType, canRename: true }
+    },
     storageWatch: async () => ({ status: "ready" }),
     storageUnwatch: async () => ({ status: "ready" }),
     addListener: async () => ({ remove: async () => undefined }),
@@ -146,7 +150,11 @@ function onDevice(storage: Storage, screen: { page: boolean; files: boolean }) {
 
     effect function carryViewer(out: ReadonlyArray<FilesPreview.Effect>): void!!Device {
       for (const fx of out) {
-        if (fx.tag === "Read") try ignore(viewer.send({ type: "contentRead", ticket: fx.ticket, ok: true, pages: 1, why: "Fine", secret: false }, "Phone"))
+        if (fx.tag === "Read") {
+          const spot = try (try FileHandles).spot(fx.item)
+          const selected = Option.isSome(spot) ? (storageCall("storageSelect", (plugin) => plugin.storageSelect(spot.value)) catch () => undefined) : undefined
+          try ignore(viewer.send({ type: "contentRead", ticket: fx.ticket, ok: selected?.status === "selected", pages: 1, why: "Fine", secret: false }, "Phone"))
+        }
         if (fx.tag === "Draw") try ignore(viewer.send({ type: "drawn", ticket: fx.ticket, ok: true, isolated: true, readOnly: true }, "Phone"))
       }
     }
@@ -260,6 +268,14 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     assert.isTrue((try agentOpenFile(4, beach, false)).ok)
     assert.equal((try viewer.get()).item, beach.id)
     assert.isFalse((try agentOpenFile(5, beach, false)).ok)
+    try viewer.send({ type: "close" }, "Owner")
+    const path = "Download/beach.jpg"
+    const contents = storage.files.get(path)
+    if (contents === undefined) throw new Missing({ what: "beach.jpg is not stored" })
+    storage.files.delete(path)
+    const missing = try agentOpenFile(6, beach, false)
+    storage.files.set(path, contents)
+    assert.deepEqual([missing, (try viewer.get()).content.status], [{ ok: false, items: [], complete: false }, "Failed"])
     try viewer.send({ type: "close" }, "Owner")
     try files.send({ type: "clearFilter" }, "Owner")
 
