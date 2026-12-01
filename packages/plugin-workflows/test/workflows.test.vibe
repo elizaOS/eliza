@@ -419,7 +419,14 @@ it.live('Remove a workflow only when its runs are settled and restore it safely 
     name: "Generated note", description: "v2", source: generatedSource.replace("() => 2", "() => 3"),
     mutationId: "23232323-2323-4232-8232-232323232323", expectedVersionId: first.versionId,
   }))).receipt
-  const retired = try rig.client.lifecycle(first.workflowId, second.versionId, "remove", () => succeed(undefined))
+  const renamed = (try readGeneratedReceipt(try rig.request(`/api/workflow/workflows/${first.workflowId}/metadata`, {
+    name: "Renamed generated note", description: "Current description", mutationId: "34343434-3434-4434-8434-343434343434", expectedVersionId: second.versionId,
+  }))).receipt
+  const renamedRow = (try rig.service.store.definition(first.workflowId))?.row
+  const renamedDigest = try workflowSha([renamedRow?.spec, renamedRow?.generated?.sourceDigest])
+  try check(() => assert.deepStrictEqual([renamedRow?.spec.name, renamedRow?.spec.description, renamedRow?.specDigest],
+    ["Renamed generated note", "Current description", renamedDigest]))
+  const retired = try rig.client.lifecycle(first.workflowId, renamed.versionId, "remove", () => succeed(undefined))
   const removedSource = try rig.client.generatedSource(first.workflowId)
   const removedHistory = try rig.client.revisions(first.workflowId)
   const refusedRevision = try Effect.flip(rig.client.restoreRevision(first.workflowId, first.versionId))
@@ -433,8 +440,13 @@ it.live('Remove a workflow only when its runs are settled and restore it safely 
   try rig.client.lifecycle(first.workflowId, retired.versionId, "restore", () => succeed(undefined))
   const restoredRevision = try rig.client.restoreRevision(first.workflowId, first.versionId)
   const restoredSource = try rig.client.generatedSource(first.workflowId)
-  try check(() => assert.deepStrictEqual([restoredRevision.removed, restoredRevision.active, restoredSource.sourceDigest],
-    [false, false, original.sourceDigest]))
+  const restoredRow = (try rig.service.store.definition(first.workflowId))?.row
+  const restoredDigest = try workflowSha([restoredRow?.spec, original.sourceDigest])
+  try check(() => assert.deepStrictEqual([
+    restoredRevision.removed, restoredRevision.active, restoredSource.sourceDigest, restoredRow?.name, restoredRow?.description,
+    restoredRow?.spec.name, restoredRow?.spec.description, restoredRow?.specDigest,
+  ], [false, false, original.sourceDigest, "Renamed generated note", "Current description",
+    "Renamed generated note", "Current description", restoredDigest]))
 })
 
 it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A workflow the owner names never shares its name"; spec/workflow/lifecycle.md, "Story: Hear from chat what my workflows are and what happened to them"; spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"; spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/hostedDigest.md, "A chat dossier reads only the one current reviewed phone source the owner chose")`, effect () => {
