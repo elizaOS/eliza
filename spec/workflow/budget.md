@@ -1,6 +1,6 @@
 # Workflow budgets, context compaction and model routing
 
-A workflow run enforces token, model-call and cost ceilings, bounds step context
+A workflow run uses token, model-call and cost ceilings to admit calls, bounds step context
 so multi-step chains do not grow quadratically, schedules independent DAG steps
 in parallel waves without crossing approval or control barriers, and routes fast
 evaluations and short drafts to the fast model tier. [Execution](./execution.md)
@@ -9,36 +9,37 @@ replay journal.
 
 ## Story: Bound workflow tokens, model calls and cost across multi-step runs
 
-> As the owner, I want every workflow run to stay within explicit token,
-> model-call and cost ceilings so a multi-step or looped workflow never runs
-> away with my budget.
+> As the owner, I want a workflow to stop sending model calls once it uses my
+> budget so a multi-step or looped workflow does not keep spending.
 
 ### Every model call is admitted only within remaining run and step ceilings
 
-A run starts with a 32-model-call ceiling. The owner can also give it
-run-token, step-token and estimated cost ceilings before its first model
-call. Zero represents an absent ceiling. With any owner token or cost
-ceiling, a draft reserves its estimated prompt tokens plus completion
-tokens. The smallest remaining ceiling determines the maximum completion
-sent to the provider. A smaller caller limit still applies. When no
-completion fits, the budget refuses the call and exhausts the budget.
-Without an owner token or cost ceiling a draft has its full completion
-capacity, subject to any caller limit; the run records estimated prompt
-tokens.
+A run starts with a 32-model-call ceiling. The owner can set ceilings for
+run tokens, step tokens, and estimated cost before the first model call.
+Zero represents an absent ceiling. The workflow checks the estimated
+prompt tokens and cost and one model call before dispatching a draft
+with full completion capacity. A caller can supply a completion limit
+explicitly. A known reservation that would exceed a ceiling refuses the
+call and exhausts the budget.
 
-For a bounded draft, the workflow records that it used a model-call slot
-and is awaiting usage before dispatch. An eligible local refusal can use
-the normal fallback when the adapter proves it sent no generation request.
-Once an attempt may have spent tokens, settlement is for that one attempt.
-A reported prompt and completion count settles the call and determines
-the estimated cost, even if the answer was incomplete. The workflow waits
-for settlement before dispatching another bounded draft, including in a
-batch. Measured use within the remaining ceilings counts against them.
-A larger report is kept separately as provider overage and blocks later
-dispatch. Missing usage blocks the budget, including after recovery of a
-pending reservation that may already have reached the provider. Reaching a
-run ceiling exhausts the budget. An admitted call that reaches only a step
-ceiling leaves the budget open for later steps. Halting is permanent.
+A run with a token or cost ceiling records that it used a model-call
+slot and is awaiting usage before dispatch. It settles the provider's
+reported prompt and completion tokens and the estimate based on those
+tokens before dispatching any later draft, including in a batch. A
+failed completion also counts when the provider reports both counts.
+An eligible local refusal can use the normal fallback when the adapter
+proves it sent no generation request. Once an attempt may have spent
+tokens, settlement is for that one attempt. The current call can
+exceed a ceiling when its actual usage arrives. Reaching or exceeding a
+run ceiling exhausts the budget for later calls. The completed reply is
+still available to the current step. A step ceiling applies
+to that step's reservation. An admitted call that reaches only the step
+ceiling leaves the budget open for later steps. Missing usage blocks
+the budget.
+A restart that finds a pending reservation also blocks later dispatch
+because the earlier call may already have occurred. Halting is permanent.
+Stored runs in `BudgetUsageOverage` remain blocked and retain their
+separately recorded provider usage in the execution view.
 
 ```quint
 type BudgetPhase = BudgetOpen | BudgetAwaitingUsage | BudgetUsageUnknown | BudgetUsageOverage | BudgetExhausted | BudgetHalted
@@ -56,39 +57,11 @@ pure val defaultMaxRunTokens: int = 0
 pure val defaultMaxStepTokens: int = 0
 pure val defaultMaxModelCalls: int = 32
 pure val defaultMaxCostMicros: int = 0
-type DraftOutput = FullCompletion | LimitedCompletion({ tokens: int }) | NoOutputRoom
 pure def costPerTokenFifths(tier: ModelTier): int = if (tier == FastEvalTier) 3 else 15
 pure def estimatedWorkflowCost(tokens: int, tier: ModelTier): int =
   if (tokens <= 0) 0 else (tokens * costPerTokenFifths(tier) + 4) / 5
 pure def withinCeiling(used: int, ceiling: int): bool = ceiling == 0 or used <= ceiling
 pure def reachesCeiling(used: int, ceiling: int): bool = ceiling != 0 and used >= ceiling
-pure def withDraftCeiling(bound: DraftOutput, ceiling: int, used: int): DraftOutput =
-  if (ceiling == 0) bound
-  else if (used >= ceiling) NoOutputRoom
-  else match bound {
-    | NoOutputRoom => NoOutputRoom
-    | FullCompletion => LimitedCompletion({ tokens: ceiling - used })
-    | LimitedCompletion(prior) => if (prior.tokens <= ceiling - used) bound else LimitedCompletion({ tokens: ceiling - used })
-  }
-pure def draftOutputBound(b: RunBudget, promptTokens: int, tier: ModelTier): DraftOutput = {
-  val stepRoom = withDraftCeiling(FullCompletion, b.maxStepTokens, promptTokens)
-  val runRoom = withDraftCeiling(stepRoom, b.maxRunTokens, b.tokensUsed + promptTokens)
-  val budgetedTokens = (b.maxCostMicros - b.costMicrosUsed) * 5 / costPerTokenFifths(tier)
-  if (b.maxCostMicros == 0) runRoom
-  else if (budgetedTokens <= promptTokens) NoOutputRoom
-  else withDraftCeiling(runRoom, budgetedTokens, promptTokens)
-}
-pure def lawDraftOutputBoundFitsCeilings(b: RunBudget, promptTokens: int, tier: ModelTier): bool = {
-  val output = draftOutputBound(b, promptTokens, tier)
-  promptTokens >= 0 implies (match output {
-    | FullCompletion => b.maxRunTokens == 0 and b.maxStepTokens == 0 and b.maxCostMicros == 0
-    | LimitedCompletion(bound) => withinCeiling(promptTokens + bound.tokens, b.maxStepTokens)
-      and withinCeiling(b.tokensUsed + promptTokens + bound.tokens, b.maxRunTokens)
-      and withinCeiling(b.costMicrosUsed + estimatedWorkflowCost(promptTokens + bound.tokens, tier), b.maxCostMicros)
-    | NoOutputRoom => true
-  })
-}
-pure val promptTokensValues = Set(0, 10, 4000, 16000, 20000)
 pure def requiresModelUsage(b: RunBudget): bool =
   b.maxRunTokens != 0 or b.maxStepTokens != 0 or b.maxCostMicros != 0
 pure def awaitingModelUsage(b: RunBudget): bool = b.phase == BudgetAwaitingUsage
@@ -108,11 +81,11 @@ pure def canConfigureBudget(b: RunBudget, maxRunTokens: int, maxStepTokens: int,
 pure def configureBudget(b: RunBudget, maxRunTokens: int, maxStepTokens: int, maxModelCalls: int, maxCostMicros: int): RunBudget = {
   ...b, maxRunTokens: maxRunTokens, maxStepTokens: maxStepTokens, maxModelCalls: maxModelCalls, maxCostMicros: maxCostMicros
 }
-pure def withinUsageBudget(b: RunBudget, tokens: int, costMicros: int): bool =
-  tokens >= 0 and costMicros >= 0 and withinCeiling(tokens, b.maxStepTokens) and
-    withinCeiling(b.tokensUsed + tokens, b.maxRunTokens) and withinCeiling(b.costMicrosUsed + costMicros, b.maxCostMicros)
 pure def withinBudget(b: RunBudget, tokens: int, costMicros: int): bool =
-  b.modelCallsUsed + 1 <= b.maxModelCalls and withinUsageBudget(b, tokens, costMicros)
+  tokens >= 0 and costMicros >= 0 and withinCeiling(tokens, b.maxStepTokens) and
+    withinCeiling(b.tokensUsed + tokens, b.maxRunTokens) and
+    b.modelCallsUsed + 1 <= b.maxModelCalls and
+    withinCeiling(b.costMicrosUsed + costMicros, b.maxCostMicros)
 pure def canAdmitModelCall(b: RunBudget, tokens: int, costMicros: int): bool =
   b.phase == BudgetOpen and withinBudget(b, tokens, costMicros)
 pure def usageRecorded(tokens: int, b: RunBudget, costMicros: int): RunBudget = {
@@ -128,9 +101,7 @@ pure def admitModelCall(b: RunBudget, tokens: int, costMicros: int): RunBudget =
 }
 pure def canSettleModelUsage(b: RunBudget, tokens: int, costMicros: int): bool =
   awaitingModelUsage(b) and tokens >= 0 and costMicros >= 0
-pure def settleModelUsage(b: RunBudget, tokens: int, costMicros: int): RunBudget =
-  if (withinUsageBudget(b, tokens, costMicros)) usageRecorded(tokens, b, costMicros)
-  else { ...b, phase: BudgetUsageOverage }
+pure def settleModelUsage(b: RunBudget, tokens: int, costMicros: int): RunBudget = usageRecorded(tokens, b, costMicros)
 pure def canLoseModelUsage(b: RunBudget): bool = awaitingModelUsage(b)
 pure def loseModelUsage(b: RunBudget): RunBudget = { ...b, phase: BudgetUsageUnknown }
 pure def canRefuseOverBudget(b: RunBudget, tokens: int, costMicros: int): bool =
@@ -147,9 +118,7 @@ pure val costMicrosValues = Set(0, 5, 10, 6000000)
 pure def alwaysBudgetBounds(b: RunBudget): bool =
   b.maxRunTokens >= 0 and b.maxStepTokens >= 0 and
     b.maxModelCalls >= 1 and b.maxCostMicros >= 0 and
-    b.tokensUsed >= 0 and withinCeiling(b.tokensUsed, b.maxRunTokens) and
-    b.modelCallsUsed >= 0 and b.modelCallsUsed <= b.maxModelCalls and
-    b.costMicrosUsed >= 0 and withinCeiling(b.costMicrosUsed, b.maxCostMicros)
+    b.tokensUsed >= 0 and b.modelCallsUsed >= 0 and b.modelCallsUsed <= b.maxModelCalls and b.costMicrosUsed >= 0
 pure def alwaysPendingUsageHasCall(b: RunBudget): bool =
   awaitingModelUsage(b) implies (requiresModelUsage(b) and b.modelCallsUsed > 0)
 pure def alwaysOpenHasRemainingCapacity(b: RunBudget): bool =
@@ -158,11 +127,12 @@ pure def stepBudgetMonotonic(before: RunBudget, after: RunBudget): bool =
   after.tokensUsed >= before.tokensUsed and after.modelCallsUsed >= before.modelCallsUsed and after.costMicrosUsed >= before.costMicrosUsed
 pure def stepHaltedStaysHalted(before: RunBudget, after: RunBudget): bool =
   before.phase == BudgetHalted implies after.phase == BudgetHalted
-pure def stepUnsettledUsageStaysBlocked(before: RunBudget, after: RunBudget): bool =
+pure def stepUnresolvedUsageStaysBlocked(before: RunBudget, after: RunBudget): bool =
   (before.phase == BudgetUsageUnknown or before.phase == BudgetUsageOverage) implies
     (after.phase == before.phase or after.phase == BudgetHalted)
 pure def sometimesBudgetUsageUnknown(b: RunBudget): bool = b.phase == BudgetUsageUnknown
-pure def sometimesBudgetUsageOverage(b: RunBudget): bool = b.phase == BudgetUsageOverage
+pure def sometimesSettledAboveCeiling(b: RunBudget): bool =
+  b.phase == BudgetExhausted and not(withinCeiling(b.tokensUsed, b.maxRunTokens))
 pure def sometimesModelCallAdmitted(b: RunBudget): bool = b.modelCallsUsed > 0 and b.phase == BudgetOpen
 pure def sometimesBudgetExhausted(b: RunBudget): bool = b.phase == BudgetExhausted
 pure def sometimesBudgetHalted(b: RunBudget): bool = b.phase == BudgetHalted

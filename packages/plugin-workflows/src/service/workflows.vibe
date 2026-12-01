@@ -806,18 +806,18 @@ effect function beforeDeadline<A>(work: A!!, deadline: number): Option.Option<A>
 type DraftRequest = { readonly prompt: string; readonly tier: B.ModelTier }
 type DraftAnswer = { readonly text: string | undefined; readonly failure: string | undefined }
 
-function reportedUsage(usage: Partial<TokenUsage> | undefined) {
-  const promptTokens = usage?.promptTokens
-  const completionTokens = usage?.completionTokens
-  if (promptTokens === undefined || completionTokens === undefined || !Number.isSafeInteger(promptTokens) || promptTokens < 0
-    || !Number.isSafeInteger(completionTokens) || completionTokens < 0) return undefined
-  const tokens = promptTokens + completionTokens
-  return Number.isSafeInteger(tokens) ? { promptTokens, completionTokens, tokens } : undefined
+function reportedTokens(usage: Partial<TokenUsage> | undefined): number | undefined {
+  const prompt = usage?.promptTokens
+  const completion = usage?.completionTokens
+  if (prompt === undefined || completion === undefined || !Number.isSafeInteger(prompt) || prompt < 0
+    || !Number.isSafeInteger(completion) || completion < 0) return undefined
+  const tokens = prompt + completion
+  return Number.isSafeInteger(tokens) ? tokens : undefined
 }
 
 function workflowModelDrafts(host: WorkflowHost, { lock, persist, runOf }: Pick<WorkflowRows, "lock" | "persist" | "runOf">) {
-  const optionsFor = (tier: B.ModelTier, maxTokens?: number): WorkflowDraftOptions =>
-    ({ modelClass: tier === "FastEvalTier" ? "TEXT_SMALL" : "TEXT_LARGE", purpose: "step_draft", maxTokens })
+  const optionsFor = (tier: B.ModelTier): WorkflowDraftOptions =>
+    ({ modelClass: tier === "FastEvalTier" ? "TEXT_SMALL" : "TEXT_LARGE", purpose: "step_draft" })
   const budgetError = "Workflow run exceeded its token, cost, or model-call budget"
   const unknownUsage = "Workflow cannot start another model call because the preceding call did not settle its usage"
   const overage = "Workflow provider reported token or estimated cost use above the authorized budget"
@@ -825,47 +825,34 @@ function workflowModelDrafts(host: WorkflowHost, { lock, persist, runOf }: Pick<
   const admit = (runId: string, requests: readonly DraftRequest[]) => lock(effect {
     const row = try runOf(runId)
     let budget = row.budget ?? B.initial
-    const caps: (number | undefined)[] = []
     for (const request of requests) {
-      const promptTokens = estimateWorkflowTokens(request.prompt.length)
-      const output = B.draftOutputBound(budget, promptTokens, request.tier)
-      const maxTokens = output.tag === "LimitedCompletion" ? output.tokens : undefined
-      const tokens = promptTokens + (output.tag === "NoOutputRoom" ? 1 : maxTokens ?? 0)
+      const tokens = estimateWorkflowTokens(request.prompt.length)
       const micros = estimateWorkflowCostMicros(tokens, request.tier)
-      if (output.tag === "NoOutputRoom" || !B.canAdmitModelCall(budget, tokens, micros)) {
+      if (!B.canAdmitModelCall(budget, tokens, micros)) {
         if (B.canRefuseOverBudget(budget, tokens, micros)) budget = B.refuseOverBudget(budget, tokens, micros)
         try persist({ ...row, budget })
         const failure = B.awaitingModelUsage(budget) || budget.phase === "BudgetUsageUnknown" ? unknownUsage :
           budget.phase === "BudgetUsageOverage" ? overage : budgetError
-        return { failure, caps, modelCall: budget.modelCallsUsed }
+        return { failure, modelCall: budget.modelCallsUsed }
       }
       budget = B.admitModelCall(budget, tokens, micros)
-      caps.push(maxTokens)
     }
     try persist({ ...row, budget })
-    return { failure: undefined, caps, modelCall: budget.modelCallsUsed }
+    return { failure: undefined, modelCall: budget.modelCallsUsed }
   })
 
   const settle = (runId: string, modelCall: number, tier: B.ModelTier, usage: Partial<TokenUsage> | undefined) => lock(effect {
     const row = try runOf(runId)
     const budget = row.budget ?? B.initial
-    if (!B.canLoseModelUsage(budget) || modelCall !== budget.modelCallsUsed) return undefined
-    const counts = reportedUsage(usage)
-    const cost = counts === undefined ? undefined : estimateWorkflowCostMicros(counts.tokens, tier)
-    if (counts === undefined || cost === undefined || !Number.isSafeInteger(cost)
-      || !Number.isSafeInteger(budget.tokensUsed + counts.tokens) || !Number.isSafeInteger(budget.costMicrosUsed + cost)
-      || !B.canSettleModelUsage(budget, counts.tokens, cost)) {
-      try persist({ ...row, budget: B.loseModelUsage(budget) })
-      return undefined
-    }
-    const settled = B.settleModelUsage(budget, counts.tokens, cost)
-    if (settled.phase !== "BudgetUsageOverage") {
-      try persist({ ...row, budget: settled })
-      return undefined
-    }
-    const { promptTokens, completionTokens } = counts
-    try persist({ ...row, budget: settled, providerUsageOverage: { modelCall, promptTokens, completionTokens, estimatedCostMicros: cost } })
-    return overage
+    if (!B.canLoseModelUsage(budget) || modelCall !== budget.modelCallsUsed) return
+    const tokens = reportedTokens(usage)
+    const cost = tokens === undefined ? undefined : estimateWorkflowCostMicros(tokens, tier)
+    const next = tokens !== undefined && cost !== undefined
+      && Number.isSafeInteger(budget.tokensUsed + tokens) && Number.isSafeInteger(budget.costMicrosUsed + cost)
+      && B.canSettleModelUsage(budget, tokens, cost)
+      ? B.settleModelUsage(budget, tokens, cost)
+      : B.loseModelUsage(budget)
+    try persist({ ...row, budget: next })
   })
 
   return effect function draftRequests(runId: string, requests: readonly DraftRequest[], deadline: number): readonly DraftAnswer[]!WorkflowRefused {
@@ -883,19 +870,19 @@ function workflowModelDrafts(host: WorkflowHost, { lock, persist, runOf }: Pick<
 
     const answers: DraftAnswer[] = []
     for (const request of requests) {
-      const admission = try admit(runId, [request])
-      if (admission.failure !== undefined) {
-        answers.push({ text: undefined, failure: admission.failure })
+      const { failure, modelCall } = try admit(runId, [request])
+      if (failure !== undefined) {
+        answers.push({ text: undefined, failure })
         continue
       }
-      const options = optionsFor(request.tier, admission.caps[0])
+      const options = optionsFor(request.tier)
       const work: ({ readonly text: string | undefined; readonly usage?: Partial<TokenUsage> } | undefined)!! = draftWithUsage !== undefined
         ? Effect.catch(draftWithUsage(request.prompt, options), (failure) => succeed({ text: undefined, usage: failure.usage }))
         : draft === undefined ? succeed(undefined)
         : map(orElseSucceed(draft(request.prompt, options), () => undefined), (text) => text === undefined ? undefined : { text })
       const answer = Option.getOrUndefined(try beforeDeadline(work, deadline))
-      const failure = try settle(runId, admission.modelCall, request.tier, answer?.usage)
-      answers.push({ text: failure === undefined ? answer?.text : undefined, failure })
+      try settle(runId, modelCall, request.tier, answer?.usage)
+      answers.push({ text: answer?.text, failure: undefined })
     }
     return answers
   }

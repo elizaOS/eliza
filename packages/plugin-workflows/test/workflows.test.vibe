@@ -1033,13 +1033,22 @@ it.live(`Recover a parked workflow without creating a second execution, past row
   })
   try Deferred.await(usageBegan)
   const budgetPending = (try budgetRig.service.runOf(budgetRun.execution.id)).budget
+  if (budgetPending === undefined) return try die(new Error("The provider call did not reserve a budget slot"))
+  const legacyReceipt = (try saved(budgetRig, manual("Earlier budget overage", budgetSpec.steps))).receipt
+  const legacy = (try budgetRig.service.submit(legacyReceipt.workflowId, "75757575-7575-4575-8757-757575757575", Number(legacyReceipt.versionId.slice(1)), { budget: { maxRunTokens: 10_000 } })).run
+  const providerUsageOverage = { modelCall: 1, promptTokens: 500, completionTokens: 20_000, estimatedCostMicros: 12_300 }
+  try budgetRig.service.store.writeRun({ ...legacy, budget: { ...budgetPending, phase: "BudgetUsageOverage" }, providerUsageOverage })
   try budgetRig.service.stop()
   const budgetRestarted = try openWorkflows(budgetRig.host)
   try addFinalizer(() => budgetRestarted.stop())
   try budgetRestarted.start()
   const budgetRecovered = (try budgetRestarted.runOf(budgetRun.execution.id)).budget
-  try check(() => assert.deepStrictEqual([budgetPending?.phase, budgetPending?.modelCallsUsed, budgetRecovered?.phase, budgetRecovered?.modelCallsUsed, usageSent],
+  try settled(budgetRig.client, legacy, (found) => found.finished, 4000)
+  const { execution: legacyFinished } = try budgetRestarted.execution(legacy.id)
+  try check(() => assert.deepStrictEqual([budgetPending.phase, budgetPending.modelCallsUsed, budgetRecovered?.phase, budgetRecovered?.modelCallsUsed, usageSent],
     ["BudgetAwaitingUsage", 1, "BudgetUsageUnknown", 1, 1]))
+  try check(() => assert.deepStrictEqual([legacyFinished.status, legacyFinished.budget?.phase, legacyFinished.budget?.tokensUsed, legacyFinished.budget?.providerUsageOverage],
+    ["failed", "BudgetUsageOverage", 0, providerUsageOverage]))
 }, 120_000)
 
 it.live('Import only complete reviewed workflow source, and run only a worker built and installed intact (spec/workflow/sourcePublication.md, "Story: Import only complete reviewed workflow source"; spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets")', effect () => {
@@ -1312,6 +1321,7 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
   const compactDone = try waitForWorker(compactRun.id)
   const compactStored = try rig.service.runOf(compactDone.id)
 
+  usageMode = "overshoot"
   const explicitCallAt = seenCalls.length
   const explicitBudget = try rig.service.run(compactReceipt.workflowId, {
     input: { budget: { maxRunTokens: 10_000, maxStepTokens: 10_000, maxModelCalls: 1, maxCostMicros: 500_000 } },
@@ -1321,6 +1331,7 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
   const explicitDone = try waitForWorker(explicitBudget.execution.id)
   const explicitCall = seenCalls[explicitCallAt]
   const explicitUsage = (try rig.service.runOf(explicitDone.id)).budget
+  usageMode = "normal"
 
   const costCallAt = seenCalls.length
   const costBudget = try rig.service.run(compactReceipt.workflowId, {
@@ -1340,9 +1351,7 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
     })
     const done = try waitForWorker(sent.execution.id)
     const stored = try rig.service.runOf(done.id)
-    const ranges = seenCalls.slice(firstCall).map((call, index) =>
-      (call.maxTokens ?? -1) + Math.ceil(call.prompt.length / 3.5) + (mode === "normal" ? 4_100 * index : 0))
-    return { providerCalls: ranges.length, ranges, budget: stored.budget, overage: stored.providerUsageOverage, status: done.status }
+    return { providerCalls: seenCalls.length - firstCall, budget: stored.budget }
   }
   const remaining = try checkWave("normal", "71717171-7171-4171-8171-717171717171", 20_000)
   const overshoot = try checkWave("overshoot", "74747474-7474-4474-8474-747474747474")
@@ -1351,13 +1360,6 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
   usageMode = "normal"
 
   const callsBeforeRefusals = seenCalls.length
-  const exactPrompt = Math.ceil((explicitCall?.prompt.length ?? 0) / 3.5)
-  const noOutput = try rig.service.run(compactReceipt.workflowId, {
-    input: { budget: { maxStepTokens: exactPrompt } },
-    submissionId: "78787878-7878-4878-8878-787878787878",
-    expectedVersionId: compactReceipt.versionId,
-  })
-  const noOutputDone = try waitForWorker(noOutput.execution.id)
   const promptBudget = try rig.service.run(compactReceipt.workflowId, {
     input: { budget: { maxStepTokens: 1 } },
     submissionId: "75757575-7575-4575-8757-757575757575",
@@ -1409,15 +1411,15 @@ export default async function (ctx: WorkflowContext) {
     dagStatus: dagDone.status,
     dagModelCalls: dagStored.budget?.modelCallsUsed,
     draftsUseFullCompletionCapacity: shortDraftCalls.every((call) => call.maxTokens === undefined),
-    tokenBudgetUsed: [explicitDone.status, explicitCall?.includeUsage, (explicitCall?.maxTokens ?? -1) + exactPrompt],
-    costBudgetUsed: [costDone.status, costCall?.includeUsage, ((costCall?.maxTokens ?? -1) + Math.ceil((costCall?.prompt.length ?? 0) / 3.5)) * 3],
-    noOutputRefused: noOutputDone.status === "failed" && (noOutputDone.error ?? "").includes("budget"),
+    tokenBudgetLeavesCompletionUncapped: explicitDone.status === "finished" && explicitCall?.includeUsage === true && explicitCall.maxTokens === undefined,
+    costBudgetLeavesCompletionUncapped: costDone.status === "finished" && costCall?.includeUsage === true && costCall.maxTokens === undefined,
+    completedReplyAfterOvershoot: explicitDone.output === `ok:${explicitCallAt + 1}`,
     tokensSettled: explicitUsage?.tokensUsed,
     estimatedCostSettled: costUsage?.costMicrosUsed,
-    remaining: [remaining.ranges, remaining.budget?.tokensUsed, remaining.budget?.phase],
-    overshoot: [overshoot.ranges, overshoot.budget?.tokensUsed, overshoot.budget?.phase, overshoot.overage, overshoot.status],
-    incomplete: [incomplete.ranges, incomplete.budget?.tokensUsed, incomplete.budget?.phase, incomplete.overage, incomplete.status],
-    unknown: [unknown.providerCalls, unknown.budget?.modelCallsUsed, unknown.budget?.phase, unknown.overage],
+    remaining: [remaining.providerCalls, remaining.budget?.tokensUsed, remaining.budget?.phase],
+    overshoot: [overshoot.providerCalls, overshoot.budget?.tokensUsed, overshoot.budget?.phase],
+    incomplete: [incomplete.providerCalls, incomplete.budget?.tokensUsed, incomplete.budget?.phase],
+    unknown: [unknown.providerCalls, unknown.budget?.modelCallsUsed, unknown.budget?.phase],
     explicitCallerLimit: seenCalls.at(-1)?.maxTokens,
     promptAboveBudgetFailed: promptDone.status === "failed" && (promptDone.error ?? "").includes("budget"),
     refusedCallsReachedProvider: callsAfterRefusals - callsBeforeRefusals,
@@ -1436,15 +1438,15 @@ export default async function (ctx: WorkflowContext) {
     dagStatus: "finished",
     dagModelCalls: 3,
     draftsUseFullCompletionCapacity: true,
-    tokenBudgetUsed: ["finished", true, 10_000],
-    costBudgetUsed: ["finished", true, 19_998],
-    noOutputRefused: true,
-    tokensSettled: 4_100,
+    tokenBudgetLeavesCompletionUncapped: true,
+    costBudgetLeavesCompletionUncapped: true,
+    completedReplyAfterOvershoot: true,
+    tokensSettled: 20_500,
     estimatedCostSettled: 12_300,
-    remaining: [[20_000, 20_000, 20_000], 12_300, "BudgetOpen"],
-    overshoot: [[10_000], 0, "BudgetUsageOverage", { modelCall: 1, promptTokens: 500, completionTokens: 20_000, estimatedCostMicros: 12_300 }, "failed"],
-    incomplete: [[10_000], 0, "BudgetUsageOverage", { modelCall: 1, promptTokens: 500, completionTokens: 20_000, estimatedCostMicros: 12_300 }, "failed"],
-    unknown: [1, 1, "BudgetUsageUnknown", undefined],
+    remaining: [3, 12_300, "BudgetOpen"],
+    overshoot: [1, 20_500, "BudgetExhausted"],
+    incomplete: [1, 20_500, "BudgetExhausted"],
+    unknown: [1, 1, "BudgetUsageUnknown"],
     explicitCallerLimit: 37,
     promptAboveBudgetFailed: true,
     refusedCallsReachedProvider: 0,
