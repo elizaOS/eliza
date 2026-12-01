@@ -1,0 +1,147 @@
+// spec/notes/trash.md, "A device proves an erase only inside its own request for that exact receipt, and a browser only for a recording it kept"; spec/notes/audioCustody.md, "A window a browser kept is transcribed only by a local model, one at a time, and answers only its text"
+import { encodeMonoPcm16WavChunks, type LocalRoute } from "@elizaos/agent"
+import { ModelType, type IAgentRuntime } from "@elizaos/core"
+import { CleanupReceipt, type NotesTrashRecordingCleanup } from "@elizaos/plugin-notes-client"
+import { localTranscription, windowMaxSamples } from "../gen/notes__audioCustody.effect.vibe"
+import { requestProvesErase, type ProofChannel } from "../gen/notes__trash.effect.vibe"
+import { sameCleanup } from "./collection.vibe"
+import type { NotesCollection, VerifyRecordingCleanup } from "./service.vibe"
+
+export const deviceErasedPath = "/api/notes/trash/recordings/device-erased"
+export const browserErasedPath = "/api/notes/trash/recordings/browser-erased"
+export const transcriptionPath = "/api/notes/transcription"
+
+interface ServingScope {
+  readonly userId: string
+  readonly organizationId: string
+  readonly agentId: string
+  readonly epoch: number
+}
+
+export interface LocalTranscriptionModel {
+  readonly provider: string
+  ready(signal: AbortSignal): Promise<boolean>
+}
+
+schema ProofScope { userId: string; organizationId: string; agentId: string; epoch: Schema.Int }
+schema DeviceErase { phase: "prepare" | "confirm"; receipt: CleanupReceipt; scope: ProofScope }
+
+const readDeviceErase = Schema.decodeUnknownOption(DeviceErase, { onExcessProperty: "error" })
+const readBrowserErase = Schema.decodeUnknownOption(CleanupReceipt, { onExcessProperty: "error" })
+const readWindow = Schema.decodeUnknownOption(Schema.Struct({
+  pcm: Schema.Uint8ArrayFromBase64.check(Schema.isMinLength(2), Schema.isMaxLength(windowMaxSamples * 2)),
+}), { onExcessProperty: "error" })
+const browserAudio = /^browser-audio-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const erasedLimitBytes = 2048
+const transcriptionLimitBytes = 1_100_000
+const sampleRate = 16_000
+
+type Answer = { readonly status: number; readonly body: object }
+const invalid: Answer = { status: 400, body: { status: "invalid" } }
+const wrongScope: Answer = { status: 403, body: { status: "wrong-scope" } }
+const unproved: Answer = { status: 409, body: { status: "unavailable" } }
+
+function sameScope(serving: ServingScope, scope: ProofScope): boolean {
+  return serving.userId === scope.userId && serving.organizationId === scope.organizationId && serving.agentId === scope.agentId && serving.epoch === scope.epoch
+}
+
+export function recordingProof(serving: ServingScope | undefined) {
+  const proving = new WeakMap<AbortSignal, NotesTrashRecordingCleanup>()
+
+  const verify: VerifyRecordingCleanup = (receipt, signal) => {
+    const proof = signal === undefined ? undefined : proving.get(signal)
+    return Promise.resolve(proof !== undefined && sameCleanup(proof, receipt))
+  }
+
+  effect function prove(notes: NotesCollection, request: { channel: ProofChannel; scopeCurrent: boolean; browserAudio: boolean; confirming: boolean }, receipt: NotesTrashRecordingCleanup, signal: AbortSignal): Answer!! {
+    const pending = notes.canVerifyRecordingCleanup(receipt, signal) catch () => false
+    const asked = { ...request, signedIn: serving !== undefined, pending, cancelled: signal.aborted }
+    if (!asked.confirming && pending && !asked.cancelled) return { status: 200, body: { status: "pending" } }
+    if (!requestProvesErase(asked)) return unproved
+    try sync(() => { proving.set(signal, receipt) })
+    const confirmed = Effect.ensuring(notes.acknowledgeTrashRecordingCleanup(receipt, signal), sync(() => { proving.delete(signal) })) catch () => false
+    return confirmed ? { status: 200, body: { status: "confirmed" } } : unproved
+  }
+
+  function routes(notes: NotesCollection): LocalRoute[] {
+    return [
+      {
+        method: "POST", path: deviceErasedPath, maxBodyBytes: erasedLimitBytes,
+        handler: ({ body, signal }) => runPromise(effect {
+          const input = Option.getOrUndefined(readDeviceErase(body))
+          if (input === undefined) return invalid
+          if (serving === undefined || !sameScope(serving, input.scope)) return wrongScope
+          return try prove(notes, { channel: "DeviceChannel", scopeCurrent: true, browserAudio: false, confirming: input.phase === "confirm" }, input.receipt, signal)
+        }, { signal }),
+      },
+      {
+        method: "POST", path: browserErasedPath, maxBodyBytes: erasedLimitBytes,
+        handler: ({ body, signal }) => runPromise(effect {
+          if (serving === undefined) return wrongScope
+          const receipt = Option.getOrUndefined(readBrowserErase(body))
+          if (receipt === undefined || !browserAudio.test(receipt.audioId)) return invalid
+          return try prove(notes, { channel: "BrowserChannel", scopeCurrent: false, browserAudio: true, confirming: true }, receipt, signal)
+        }, { signal }),
+      },
+    ]
+  }
+
+  return { verify, routes }
+}
+
+function framesOf(pcm: Uint8Array): Float32Array {
+  const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength)
+  const frames = new Float32Array(pcm.byteLength / 2)
+  for (let index = 0; index < frames.length; index++) frames[index] = view.getInt16(index * 2, true) / 32_768
+  return frames
+}
+
+export function transcriptionRoutes(runtime: IAgentRuntime, model: LocalTranscriptionModel): LocalRoute[] {
+  const local = () => {
+    const models = runtime.getModelRegistrations().filter((registered) => registered.modelType === ModelType.TRANSCRIPTION && registered.provider === model.provider)
+    return models.length > 0 && models.every((registered) => registered.metadata?.local === true)
+  }
+  effect function ready(signal: AbortSignal): boolean!! {
+    if (signal.aborted || !local()) return false
+    const answered = tryPromise(() => model.ready(signal)) catch () => false
+    return answered && !signal.aborted && local()
+  }
+  const answers: Readonly<Record<string, Answer>> = {
+    TranscriptionBusy: { status: 429, body: { error: "LOCAL_TRANSCRIPTION_BUSY" } },
+    WindowRefused: { status: 400, body: { error: "INVALID_NOTE_AUDIO" } },
+    TranscriptionUnavailable: { status: 503, body: { error: "LOCAL_TRANSCRIPTION_UNAVAILABLE" } },
+    TranscriptUnconfirmed: { status: 503, body: { error: "LOCAL_TRANSCRIPTION_UNCONFIRMED" } },
+  }
+  let busy = false
+
+  effect function transcribe(pcm: Uint8Array, samples: number, signal: AbortSignal): Answer!! {
+    const modelsLocal = try ready(signal)
+    if (!modelsLocal) return answers.TranscriptionUnavailable
+    const audio = encodeMonoPcm16WavChunks([framesOf(pcm)], sampleRate) catch () => undefined
+    if (audio === undefined) return answers.TranscriptionUnavailable
+    const answer: unknown = tryPromise(() => runtime.useModel(ModelType.TRANSCRIPTION, {
+      audioUrl: "", audio, mimeType: "audio/wav", signal, transcriptionPurpose: "final",
+    }, model.provider)) catch () => undefined
+    if (answer === undefined) return answers.TranscriptionUnavailable
+    const text = typeof answer === "string" ? answer.trim() : ""
+    const decided = localTranscription(false, samples, true, typeof answer === "string" && !signal.aborted && local(), text.length)
+    return decided === "TranscribedLocally" ? { status: 200, body: { text, local: true } } : answers[decided] ?? answers.TranscriptUnconfirmed
+  }
+
+  return [
+    { method: "GET", path: transcriptionPath, handler: ({ signal }) => runPromise(effect {
+      return { status: 200, body: { local: try ready(signal) } }
+    }, { signal }) },
+    {
+      method: "POST", path: transcriptionPath, maxBodyBytes: transcriptionLimitBytes,
+      handler: ({ body, signal }) => runPromise(effect {
+        const window = Option.getOrUndefined(readWindow(body))
+        const samples = window === undefined || window.pcm.byteLength % 2 !== 0 || signal.aborted ? 0 : window.pcm.byteLength / 2
+        const admitted = localTranscription(busy, samples, true, true, 0)
+        if (admitted !== "TranscribedLocally" || window === undefined) return answers[admitted] ?? answers.WindowRefused
+        try sync(() => { busy = true })
+        return try Effect.ensuring(transcribe(window.pcm, samples, signal), sync(() => { busy = false }))
+      }, { signal }),
+    },
+  ]
+}

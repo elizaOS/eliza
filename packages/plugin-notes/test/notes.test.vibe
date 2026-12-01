@@ -10,6 +10,7 @@ import {
   createNotesClient, noteScheduleText, recordNoteOriginFor, authoredNoteText, noteShareText, parseNoteFormat, decodeNotesOrganizeOperation, findNoteFolder, isNotesOrganizeType, notesOrganizeContextAllowed, notesOrganizeOffered, notesOrganizeRunsDirectly, readNoteFolders, noteLimits, type NotesOrganizeType, NotesReadRefused, selectedNotes, StoredDocument, type NotesAuthority, type NotesClaim, type NotesOwner, type NotesReadOperation, type NotesReadPorts, type NotesTarget, type StickyNote,
 } from "@elizaos/plugin-notes-client"
 import { notesCollection, notesServiceClass, type NotesFailure, type NotesHost, type VerifyRecordingCleanup } from "../src/service.vibe"
+import { browserErasedPath, deviceErasedPath, recordingProof, transcriptionPath, transcriptionRoutes } from "../src/device-routes.vibe"
 import type { NotesStorage } from "../src/store.vibe"
 
 const day = 86_400_000
@@ -546,6 +547,96 @@ it.effect(`Erase only a reviewed, unshared deletion, sweep after three days and 
   assert.equal(try code(notes.restore({ id: plain.value.note.id, expectedRevision: (try notes.snapshot()).revision })), "NOTES_NOT_FOUND")
   assert.deepEqual((try notes.snapshot()).trash?.map((row) => row.note.id), [shared.value.note.id, unclear.value.note.id])
   assert.isTrue(f.published.includes("trash:expired"))
+})
+
+function answered(answer: Awaited<ReturnType<LocalRoute["handler"]>>): [number, object] {
+  const { status, body } = answer as { readonly status: number; readonly body: object }
+  return [status, body]
+}
+
+it.effect(`Prove a recording's erase only from the device's own request or the browser that kept it, and transcribe a kept window only on a local model (spec/notes/trash.md, "A device proves an erase only inside its own request for that exact receipt, and a browser only for a recording it kept"; spec/notes/audioCustody.md, "A window a browser kept is transcribed only by a local model, one at a time, and answers only its text")`, effect () => {
+  const f = fixture()
+  const serving = { userId: "user-1", organizationId: "org-1", agentId: "agent-1", epoch: 3 }
+  const proof = recordingProof(serving)
+  const notes = notesOver(f, { threeDayTrash: true, verify: proof.verify })
+  const kept = `browser-audio-${"1".repeat(8)}-1111-4111-8111-${"1".repeat(12)}`
+  const deviceMemo = try notes.create({ content: "Device memo", format: { kind: "voice", data: { audioId: "audio-device", durationMs: 1000 } } })
+  const browserMemo = try notes.create({ content: "Browser memo", format: { kind: "voice", data: { audioId: kept, durationMs: 1000 } } })
+  try notes.delete({ id: deviceMemo.value.note.id })
+  const trashed = try notes.delete({ id: browserMemo.value.note.id })
+  for (const row of trashed.snapshot.trash ?? []) {
+    try notes.eraseTrash({ scope: "entry", expectedRevision: (try notes.snapshot()).revision, id: row.note.id, deletedAt: row.deletedAt })
+  }
+  const pending = try notes.readTrashRecordingCleanup()
+  const onDevice = pending.find((row) => row.audioId === "audio-device")!
+  const inBrowser = pending.find((row) => row.audioId === kept)!
+  const routes = proof.routes(notes)
+  const post = (path: string, body: unknown, signal = new AbortController().signal) => promise(async () => {
+    const route = routes.find((found) => found.path === path)!
+    const answer = await route.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body, signal })
+    return answered(answer)
+  })
+  const device = (phase: string, receipt: unknown, scope: unknown = serving) => post(deviceErasedPath, { phase, receipt, scope })
+  const stopped = new AbortController()
+  stopped.abort()
+  const steps = [
+    try device("prepare", onDevice, { ...serving, epoch: 2 }),
+    try device("prepare", onDevice),
+    try post(browserErasedPath, onDevice),
+    try device("confirm", { ...onDevice, operationId: turnId(9) }),
+    try device("confirm", onDevice, serving),
+    try device("confirm", onDevice),
+    try post(browserErasedPath, inBrowser, stopped.signal),
+    try post(browserErasedPath, inBrowser),
+    try post(deviceErasedPath, { phase: "confirm", receipt: inBrowser }),
+  ]
+  const signedOut = recordingProof(undefined).routes(notes).find((found) => found.path === browserErasedPath)!
+  const outside = try promise(async () => answered(await signedOut.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body: inBrowser, signal: new AbortController().signal })))
+  assert.deepEqual([...steps, outside[0], try notes.readTrashRecordingCleanup()], [
+    [403, { status: "wrong-scope" }],
+    [200, { status: "pending" }],
+    [400, { status: "invalid" }],
+    [409, { status: "unavailable" }],
+    [200, { status: "confirmed" }],
+    [409, { status: "unavailable" }],
+    [409, { status: "unavailable" }],
+    [200, { status: "confirmed" }],
+    [400, { status: "invalid" }],
+    403,
+    [],
+  ])
+  assert.isFalse(try promise(() => proof.verify(onDevice, new AbortController().signal)))
+
+  const registrations = [{ modelType: "TRANSCRIPTION", provider: "local", metadata: { local: true } }]
+  const heard: unknown[] = []
+  let answer: unknown = " Buy milk "
+  const runtime = {
+    getModelRegistrations: () => registrations,
+    useModel: async (_type: string, params: { readonly audio: Uint8Array }) => { heard.push(params.audio.byteLength); return answer },
+  } as unknown as IAgentRuntime
+  const transcription = transcriptionRoutes(runtime, { provider: "local", ready: async () => true })
+  const ask = (method: "GET" | "POST", body?: unknown) => promise(async () => {
+    const route = transcription.find((found) => found.path === transcriptionPath && found.method === method)!
+    const reply = await route.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body, signal: new AbortController().signal })
+    return answered(reply)
+  })
+  const window = (samples: number) => ({ pcm: Base64.encode(new Uint8Array(samples * 2)) })
+  const ready = try ask("GET")
+  const heardOnce = try ask("POST", window(16_000))
+  const tooLong = try ask("POST", window(400_001))
+  answer = "x".repeat(8_001)
+  const overlong = try ask("POST", window(16_000))
+  registrations.push({ modelType: "TRANSCRIPTION", provider: "local", metadata: { local: false } })
+  const notLocal = [try ask("GET"), try ask("POST", window(16_000))]
+  assert.deepEqual([ready, heardOnce, tooLong, overlong, ...notLocal, heard.length], [
+    [200, { local: true }],
+    [200, { text: "Buy milk", local: true }],
+    [400, { error: "INVALID_NOTE_AUDIO" }],
+    [503, { error: "LOCAL_TRANSCRIPTION_UNCONFIRMED" }],
+    [200, { local: false }],
+    [503, { error: "LOCAL_TRANSCRIPTION_UNAVAILABLE" }],
+    2,
+  ])
 })
 
 it.effect('Offer organizing and recording only where the device advertised and can review it (spec/notes/organize.md, "Story: Organize my notes only where I can see it")', effect () => {

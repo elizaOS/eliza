@@ -9,6 +9,7 @@ import {
   json, findNoteFolder, noteFolderId, readNoteFolders, noteIdPattern, noteLimits, notesContext, projectNoteForModel, reconstructNoteContent, type NotesSnapshot, type StickyNote,
 } from "@elizaos/plugin-notes-client"
 import { notesNamedIn, titleAppearsAsNamedPhrase } from "./lookup.vibe"
+import { recordingProof, transcriptionRoutes, type LocalTranscriptionModel } from "./device-routes.vibe"
 import {
   notesCollection, notesServiceClass, notesStateUpdatedEvent, runtimeNotesHost,
   type NotesCollection, type NotesFailure, type NotesOptions,
@@ -706,20 +707,32 @@ export function notesPlugin(notes: NotesCollection): AgentPlugin {
   }
 }
 
-export function notesModuleWith(options: NotesOptions = {}): ModuleFactory<never> {
+export interface NotesModuleOptions extends NotesOptions {
+  readonly transcription?: LocalTranscriptionModel
+}
+
+export function notesModuleWith(options: NotesModuleOptions = {}): ModuleFactory<never> {
   return effect (context) => {
+    const { transcription, ...notesOptions } = options
     const publishEvent = context.publishEvent
+    const account = context.launch.account
+    const proof = recordingProof(account === undefined ? undefined
+      : { userId: account.userId, organizationId: account.organizationId, agentId: String(context.runtime.agentId), epoch: context.epoch })
     const notes = notesCollection(runtimeNotesHost(context.runtime, {
-      ...options,
-      stateDirectory: options.stateDirectory ?? context.stateDirectory,
-      ...(options.publish !== undefined || publishEvent === undefined ? {} : {
+      ...notesOptions,
+      verifyRecordingCleanup: notesOptions.verifyRecordingCleanup ?? proof.verify,
+      stateDirectory: notesOptions.stateDirectory ?? context.stateDirectory,
+      ...(notesOptions.publish !== undefined || publishEvent === undefined ? {} : {
         publish: (snapshot: NotesSnapshot, mutation: string) => publishEvent(notesStateUpdatedEvent, { revision: snapshot.revision, mutation }),
       }),
     }))
-    return { name: notesModuleName, plugin: notesPlugin(notes) } satisfies AgentModule
+    const plugin = notesPlugin(notes)
+    const routes = [...notesRoutes(notes), ...proof.routes(notes), ...(transcription === undefined ? [] : transcriptionRoutes(context.runtime, transcription))]
+    return { name: notesModuleName, plugin: { ...plugin, routes } } satisfies AgentModule
   }
 }
 
 export const notesModule: ModuleFactory<never> = notesModuleWith()
 
 export { notesRecordingCleanupHost, type NotesRecordingCleanupHost } from "./service.vibe"
+export { browserErasedPath, deviceErasedPath, transcriptionPath, type LocalTranscriptionModel } from "./device-routes.vibe"

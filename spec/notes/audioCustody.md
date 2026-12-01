@@ -219,6 +219,43 @@ pure def lawCloseWithoutDeleteCannotConfirmAbsence(held: WindowFile): bool =
   held != NoWindowFile implies temporaryAfterClose(held, false) == CleanupUnconfirmed
 ```
 
+### A window a browser kept is transcribed only by a local model, one at a time, and answers only its text
+
+A host may let a browser that kept its own recording transcribe it: it
+gives the Notes module the provider of a local transcription model and a
+readiness check. The browser asks whether local transcription is ready and
+sends one window of 16 kHz mono 16-bit audio, at most 25 seconds. While a
+window is being transcribed another is refused as busy. A window is
+transcribed only while every transcription model of that provider is
+local, before and after the model answers; the answer is the recognized
+text alone, at most 8,000 units, and nothing is published as a live voice
+event. A window that is empty, too long or not whole samples is refused.
+
+```quint
+type TranscriptionAnswer = TranscribedLocally | TranscriptionBusy | WindowRefused | TranscriptionUnavailable | TranscriptUnconfirmed
+pure val windowMaxSamples = 400000
+pure val transcriptMaxUnits = 8000
+pure def localTranscription(busy: bool, samples: int, modelsLocal: bool, stillLocal: bool, textUnits: int): TranscriptionAnswer =
+  if (busy) TranscriptionBusy
+  else if (samples < 1 or samples > windowMaxSamples) WindowRefused
+  else if (not(modelsLocal)) TranscriptionUnavailable
+  else if (not(stillLocal) or textUnits > transcriptMaxUnits) TranscriptUnconfirmed
+  else TranscribedLocally
+pure val busyValues = Set(true, false)
+pure val samplesValues = Set(0, 1, 400000, 400001)
+pure val modelsLocalValues = Set(true, false)
+pure val stillLocalValues = Set(true, false)
+pure val textUnitsValues = Set(0, 8000, 8001)
+pure def lawOnlyALocalModelTranscribes(busy: bool, samples: int, stillLocal: bool, textUnits: int): bool =
+  localTranscription(busy, samples, false, stillLocal, textUnits) != TranscribedLocally
+pure def lawOneWindowAtATime(samples: int, modelsLocal: bool, stillLocal: bool, textUnits: int): bool =
+  localTranscription(true, samples, modelsLocal, stillLocal, textUnits) == TranscriptionBusy
+pure def lawAWindowIsAtMostTwentyFiveSeconds(busy: bool, modelsLocal: bool, stillLocal: bool, textUnits: int): bool =
+  localTranscription(busy, windowMaxSamples + 1, modelsLocal, stillLocal, textUnits) != TranscribedLocally
+pure def lawAModelThatStoppedBeingLocalConfirmsNothing(busy: bool, samples: int, modelsLocal: bool, textUnits: int): bool =
+  localTranscription(busy, samples, modelsLocal, false, textUnits) != TranscribedLocally
+```
+
 ## Story: Keep a stopped recording until it is claimed for its note
 
 > As the owner, I want a recording I stopped kept until it is saved to its
