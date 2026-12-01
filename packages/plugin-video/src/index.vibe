@@ -27,6 +27,19 @@ module node {
     return JSON.parse(stdout)
   }
 
+  export async function downloadYouTubeAudio(url: URL, signal: AbortSignal): Promise<Uint8Array> {
+    const directory = await mkdtemp(join(tmpdir(), "eliza-video-"))
+    try {
+      const source = join(directory, "audio")
+      await run("yt-dlp", ["--no-playlist", "--no-config", "-f", "bestaudio", "--max-filesize", "268435456", "-o", source, "--", url.href], {
+        maxBuffer: 1048576, signal, timeout: 120000,
+      })
+      return Uint8Array.from(await readFile(source))
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  }
+
   export async function remoteMedia(url: string, limit: number, signal: AbortSignal): Promise<Uint8Array> {
     return Uint8Array.from((await fetchRemoteMedia({ url, maxBytes: limit, signal })).buffer)
   }
@@ -46,7 +59,7 @@ module node {
     }
   }
 }
-import { approvedVideoSource, audioFromVideo, inspect, remoteMedia } from node
+import { approvedVideoSource, audioFromVideo, downloadYouTubeAudio, inspect, remoteMedia } from node
 
 export error VideoFailure { reason: string; cause?: unknown }
 
@@ -87,8 +100,8 @@ function youtubePage(url: URL): boolean {
 
 export effect function probeVideo(source: string) {
   const url = approvedVideoSource(source)
-  if (url === undefined || !youtubePage(url)) throw new VideoFailure({ reason: "Select a supported HTTPS video site." })
-  const raw = try tryPromise({ try: (signal) => inspect(url, signal), catch: (cause) => new VideoFailure({ reason: "Video site metadata could not be read.", cause }) })
+  if (url === undefined || !youtubePage(url)) throw new VideoFailure({ reason: "Select a supported HTTPS video URL.", cause: undefined })
+  const raw = try tryPromise({ try: (signal) => inspect(url, signal), catch: (cause) => new VideoFailure({ reason: "The video page could not be inspected.", cause }), })
   const info = try Schema.decodeUnknownEffect(videoMetadata)(raw)
   const date = info.upload_date
   const uploaded = date !== undefined && /^\d{8}$/.test(date) && compactVideoDateValid(Number(date.slice(0, 4)), Number(date.slice(4, 6)), Number(date.slice(6)))
@@ -103,7 +116,7 @@ effect function readVideo(source: string, kind: VideoInputKind) {
     try: (signal) => remoteMedia(url.href, requestedDownloadLimit(kind), signal),
     catch: (cause) => new VideoFailure({ reason: "Video media could not be downloaded.", cause }),
   })
-  if (!mediaReadAllowed({ sourceRef: url.href, kind, sourceAllowed: true }, bytes.byteLength)) throw new VideoFailure({ reason: "Video media exceeds its byte budget." })
+  if (!mediaReadAllowed({ sourceRef: url.href, kind, sourceAllowed: true }, bytes.byteLength)) throw new VideoFailure({ reason: "The video media is too large." })
   return bytes
 }
 
@@ -115,7 +128,7 @@ effect function extractCaption(metadata: typeof videoMetadata.Type) {
   if (selected.formatKind === "JsonCaptions" || text.trimStart().startsWith("{")) {
     const raw = try Effect.try((): unknown => JSON.parse(text))
     const reply = try Schema.decodeUnknownEffect(autoCaptions)(raw)
-    return reply.events.flatMap((entry) => entry.segs?.map((segment) => segment.utf8 ?? "") ?? []).join("").replace(/\r\n?|\n/g, " ").trim()
+    return reply.events.flatMap((entry) => entry.segs?.map((segment) => segment.utf8 ?? "") ?? []).join("")
   }
   return text.split(/\r?\n/).filter((line) => line.trim() !== "" && !/^\d+$/.test(line.trim()) && !line.includes("-->") && line.trim() !== "WEBVTT").join(" ")
 }
@@ -125,12 +138,21 @@ export effect function transcribeVideo(runtime: IAgentRuntime, source: string) {
   if (url === undefined) throw new VideoFailure({ reason: "A video URL must use HTTPS." })
   provide machine() {
     const run = try Machine
-    try run.send({ type: "beginVideo", sourceRef: url.href, job: "BuildTranscript", formatName: "text", sourceAllowed: true })
+    try run.send({ type: "beginVideo", sourceRef: url.href, job: "BuildTranscript", formatName: "text", sourceKind: "YouTube", sourceUrl: url.href, sourceType: "video" })
     let text: string
     if (youtubePage(url)) {
       const metadata = try probeVideo(url.href)
       text = (extractCaption(metadata)) catch () => ""
-      if (text === "") throw new VideoFailure({ reason: "The video page supplied no usable transcript or downloadable media." })
+      if (text === "") {
+        const audio = try tryPromise({
+          try: async (signal) => audioFromVideo(await downloadYouTubeAudio(url, signal), signal),
+          catch: (cause) => new VideoFailure({ reason: "The video audio could not be downloaded or converted.", cause }),
+        })
+        text = try tryPromise({
+          try: (signal) => runtime.useModel(ModelType.TRANSCRIPTION, { audio: audio, audioUrl: "", mimeType: "audio/wav", signal }),
+          catch: (cause) => new VideoFailure({ reason: "The video transcription provider did not answer.", cause }),
+        })
+      }
     } else {
       const video = try readVideo(source, "DirectVideo")
       const audio = try tryPromise({
