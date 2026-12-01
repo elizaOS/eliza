@@ -366,7 +366,7 @@ it.effect('Deliver the current title of a renamed reminder and preserve every su
   }
 })
 
-it.effect('Name a reminder by its words in order without repeating the whole title (spec/assistant/names.md, "A title that is the name wins, and otherwise the titles that hold the name\'s words are the candidates")', effect () => {
+it.effect(`Name a reminder by its words in order without repeating the whole title (spec/assistant/names.md, "A title that is the name wins, and otherwise the titles that hold the name's words are the candidates")`, effect () => {
   const seen = ports()
   seen.answers.push(check({}), check({}))
   provide portsLayer(seen) {
