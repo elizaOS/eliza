@@ -5,7 +5,7 @@ import { filesClient, type ElizaFilesPlugin, type FileOutcomeRow } from "@elizao
 import { decodeFilesOperation, type FilesAgentOperation } from "../src/contract.vibe"
 import {
   type FilesAnswers, type FilesCategoryGroups, type FilesItems, type FilesTrashing,
-  FileHandles, FilesBrowsing, FilesPreview, FilesScreenHost, FilesSearch, FilesTrash, FilesTrashFacts,
+  FileHandles, FilesBrowsing, FilesPreview, FilesRecent, FilesScreenHost, FilesSearch, FilesTrash, FilesTrashFacts,
   agentFilterFiles, agentOpenFile, agentReadFiles, approvedFileAction, fileAction, fileHandles, filesAccessReported, filesAnswers,
   filesCategoryGroups, filesJob, filesOffer, filesShownAt, filesTrashing, reviewFileAction, storageCall, trashJob,
 } from "../src/screen/index.vibe"
@@ -35,6 +35,7 @@ interface Storage {
   readonly erased: string[][]
   readonly shared: string[][]
   readonly calls: string[]
+  renames: number
 }
 
 const day = Date.parse("2026-03-04T12:00:00")
@@ -86,6 +87,7 @@ function androidFiles(storage: Storage): ElizaFilesPlugin {
       }
     },
     storageRename: async ({ path, name }) => {
+      storage.renames += 1
       const found = storage.files.get(path)
       if (found === undefined) return { status: "missing" }
       const into = join(parent(path), name)
@@ -155,8 +157,10 @@ const previewKinds: Readonly<Record<FilesItems.Kind, FilesPreview.Kind>> = {
   Folder: "Text", Image: "Photo", Video: "Media", Audio: "Media", Document: "Text", Pdf: "Pdf", Download: "Text", Other: "Text",
 }
 
-function onDevice(storage: Storage, screen: { page: boolean; files: boolean }) {
-  const shared = Layer.mergeAll(Layer.provide(fileHandles("files/handles"), KeyValueStore.layerMemory), filesAnswers, filesCategoryGroups, filesTrashing)
+const handlesKey = "files/handles"
+
+function onDevice(storage: Storage, screen: { page: boolean; files: boolean }, bindings: Layer.Layer<KeyValueStore.KeyValueStore>) {
+  const shared = Layer.mergeAll(Layer.provideMerge(fileHandles(handlesKey), bindings), filesAnswers, filesCategoryGroups, filesTrashing)
   return Layer.provideMerge(Layer.effectContext(effect {
     const services = try Effect.context<FileHandles | FilesAnswers | FilesCategoryGroups | FilesTrashing>()
     const browsingKept = try Ref.make(FilesBrowsing.initial)
@@ -237,11 +241,30 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
       ["Download", folder()], ["Download/beach.jpg", file("image/jpeg", 2048)], ["Download/lease.pdf", file("application/pdf", 10, day - 3 * 86_400_000)],
       ["Documents", folder()], ["Documents/notes.txt", file("text/plain", 5)], ["Documents/Old", folder()],
     ]),
-    trash: [], unreadableTrash: new Set(), restored: [], erased: [], shared: [], calls: [],
+    trash: [], unreadableTrash: new Set(), restored: [], erased: [], shared: [], calls: [], renames: 0,
   }
   const screen = { page: true, files: true }
   const paths = () => [...storage.files.keys()].sort()
-  provide onDevice(storage, screen) {
+  const writing = try Deferred.make<void>()
+  const release = try Deferred.make<void>()
+  let pause = false
+  let refuse = false
+  const bindings = Layer.effect(KeyValueStore.KeyValueStore, effect {
+    const store = try KeyValueStore.KeyValueStore
+    return { ...store, set: (key: string, value: string | Uint8Array) => effect {
+      if (key === handlesKey && refuse) {
+        refuse = false
+        throw new KeyValueStore.KeyValueStoreError({ message: "The store is full", method: "set", key })
+      }
+      if (key === handlesKey && pause) {
+        pause = false
+        try Deferred.succeed(writing, undefined)
+        try Deferred.await(release)
+      }
+      try store.set(key, value)
+    } }
+  }) |> Layer.provide(%, KeyValueStore.layerMemory)
+  provide onDevice(storage, screen, bindings), FilesRecent.machine() {
     const files = try FilesBrowsing.Machine
     const viewer = try FilesPreview.Machine
     const now = () => files.get()
@@ -302,11 +325,54 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     // spec/files/screen/index.md, "An approved request runs only in Files on screen, in the folder the owner approved, on a screen that is not protected, and on the item as it was shown; otherwise the agent is told it did not run"; spec/files/screen/index.md, "An approved request acts on its own item alone, in the folder showing, and never while Files is away"
     const lease = (try now()).items.find((item) => item.name === "lease.pdf")
     if (lease === undefined) throw new Missing({ what: "lease.pdf is not listed" })
+    // spec/files/screen/recent.md, "A file Files moved or the Trash took leaves the list, with the access no viewer holds"; spec/files/screen/recent.md, "Opening a row again asks the phone first: it opens, moves to the front and is the document open, or its access has ended and it must be selected again, or its provider cannot be reached and it stays"
+    const recent = try FilesRecent.Machine
+    try files.send({ type: "view", file: lease }, "Owner")
+    assert.isTrue(FilesPreview.loaded(try viewer.get()))
+    try recent.send({ type: "remember", key: lease.id }, "Phone")
+    try viewer.send({ type: "close" }, "Owner")
+    const renamed = "Download/lease 2026.pdf"
+    const oldDestination = try numbered.of({ volume: "primary", path: renamed })
     const nowhere = { folder: 0, path: [], names: [] }
     assert.deepEqual(try approvedFileAction({ ticket: 7, act: "Naming", file: lease, folder: downloads, name: "lease 2026.pdf", dest: nowhere }, true), { ran: false, outcome: "Refused" })
-    assert.deepEqual(try approvedFileAction({ ticket: 8, act: "Naming", file: lease, folder: downloads, name: "lease 2026.pdf", dest: nowhere }, false), { ran: true, outcome: "Confirmed" })
+    pause = true
+    const renaming = try fork approvedFileAction({ ticket: 8, act: "Naming", file: lease, folder: downloads, name: "lease 2026.pdf", dest: nowhere }, false)
+    try Deferred.await(writing)
+    const unpublished = Option.getOrUndefined(try numbered.spot(lease.id))?.path
+    const otherSpot = { volume: "primary", path: "Documents/receipt.txt" }
+    const queued = try Deferred.make<void>()
+    let added = false
+    const adding = try fork effect {
+      try Deferred.succeed(queued, undefined)
+      const id = try numbered.of(otherSpot)
+      added = true
+      return id
+    }
+    try Deferred.await(queued)
+    try Effect.yieldNow
+    const addedBeforeCommit = added
+    try Deferred.succeed(release, undefined)
+    const additional = try join adding
+    assert.deepEqual([try join renaming, unpublished, addedBeforeCommit, storage.renames], [{ ran: true, outcome: "Confirmed" }, "Download/lease.pdf", false, 1])
     assert.isTrue((try now()).items.some((item) => item.name === "lease 2026.pdf"))
-    const renamed = "Download/lease 2026.pdf"
+    const row = (try recent.get()).rows[0]
+    if (row === undefined) throw new Missing({ what: "the lease is not in Recent" })
+    const reopening = try recent.send({ type: "reopen", row }, "Owner")
+    const reaching = reopening.out.find((intent) => intent.tag === "Reach")
+    if (reaching === undefined) throw new Missing({ what: "Recent did not look for the lease" })
+    const store = try KeyValueStore.KeyValueStore
+    const reopened = Layer.provide(fileHandles(handlesKey), Layer.succeed(KeyValueStore.KeyValueStore, store))
+    const restored = try effect {
+      provide reopened {
+        const kept = try FileHandles
+        return { spot: try kept.spot(reaching.key), retired: try kept.spot(oldDestination), other: try kept.spot(additional) }
+      }
+    }
+    const spot = restored.spot
+    const selected = Option.isSome(spot) ? (storageCall("storageSelect", (plugin) => plugin.storageSelect(spot.value)) catch () => undefined) : undefined
+    const openedAgain = try recent.send({ type: "reached", ticket: reaching.ticket, ok: selected?.status === "selected", ended: selected?.status === "missing" }, "Phone")
+    assert.deepEqual([(try now()).items.find((item) => item.name === "lease 2026.pdf")?.id, selected?.status, openedAgain.out, restored.retired, restored.other],
+      [lease.id, "selected", [{ tag: "Open", key: row.key, grant: row.grant }], Option.none(), Option.some(otherSpot)])
     const reviewed = () => storageCall("storageReviewedIdentities", (plugin) => plugin.storageReviewedIdentities({ volume: "primary", paths: [renamed] }))
     const before = (try reviewed()).reviewed ?? []
     const changed = storage.files.get(renamed)
@@ -405,5 +471,13 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     try files.send({ type: "leave" }, "Phone")
     assert.deepEqual(try approvedFileAction({ ticket: 10, act: "Deleting", file: beach, folder: downloads, name: "", dest: nowhere }, false), { ran: false, outcome: "Refused" })
     assert.deepEqual(paths().filter((path) => path.startsWith("Download/")), ["Download/beach.jpg", "Download/lease 2026.pdf", "Download/plain.pdf"])
+
+    screen.files = true
+    try files.send({ type: "enter" }, "Phone")
+    const plain = (try now()).items.find((item) => item.name === "plain.pdf")
+    if (plain === undefined) throw new Missing({ what: "plain.pdf is not listed" })
+    refuse = true
+    const uncertain = try approvedFileAction({ ticket: 11, act: "Naming", file: plain, folder: downloads, name: "renamed plain.pdf", dest: nowhere }, false)
+    assert.deepEqual([uncertain, storage.files.has("Download/renamed plain.pdf"), storage.renames], [{ ran: true, outcome: "Unknown" }, true, 2])
   }
 })
