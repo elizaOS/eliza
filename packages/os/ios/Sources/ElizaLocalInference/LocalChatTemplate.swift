@@ -273,22 +273,40 @@ public enum LocalChatTemplate {
             out += "<start_of_turn>system\n\(systemText)<end_of_turn>\n"
         }
 
-        for msg in nonSystem {
-            let role = msg.role.lowercased()
+        var index = 0
+        while index < nonSystem.count {
+            let msg = nonSystem[index]
+            let role = msg.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if role == "assistant" || role == "model" {
                 out += "<start_of_turn>model\n"
                 if !msg.content.isEmpty {
                     out += msg.content
                 }
-                for call in msg.toolCalls {
-                    out += "<|tool_call>call:\(call.name)\(call.argumentsJSON)<tool_call|>"
+                if !msg.toolCalls.isEmpty {
+                    if !msg.content.isEmpty && !msg.content.hasSuffix("\n") {
+                        out += "\n"
+                    }
+                    for call in msg.toolCalls {
+                        out += "<|tool_call>call:\(call.name)\(call.argumentsJSON)<tool_call|>"
+                    }
                 }
                 out += "<end_of_turn>\n"
+                index += 1
             } else if role == "tool" {
-                let toolName = (msg.name?.isEmpty == false) ? msg.name! : "tool"
-                out += "<start_of_turn>user\n<|tool_response>response:\(toolName){result:\(jsonQuote(msg.content))}<tool_response|><end_of_turn>\n"
+                // Group consecutive tool responses into one user turn to preserve Gemma 4 turn alternation.
+                var blocks: [String] = []
+                while index < nonSystem.count,
+                      nonSystem[index].role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "tool" {
+                    let toolMsg = nonSystem[index]
+                    let rawName = toolMsg.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let toolName = rawName.isEmpty ? "tool" : rawName
+                    blocks.append("<|tool_response>response:\(toolName){result:\(jsonQuote(toolMsg.content))}<tool_response|>")
+                    index += 1
+                }
+                out += "<start_of_turn>user\n\(blocks.joined(separator: "\n"))<end_of_turn>\n"
             } else {
                 out += "<start_of_turn>user\n\(msg.content)<end_of_turn>\n"
+                index += 1
             }
         }
 
@@ -344,26 +362,62 @@ public enum LocalChatTemplate {
             out += "<|im_start|>system\n\(systemText)<|im_end|>\n"
         }
 
-        for msg in nonSystem {
-            let role = msg.role.lowercased()
+        var index = 0
+        while index < nonSystem.count {
+            let msg = nonSystem[index]
+            let role = msg.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if role == "assistant" || role == "model" {
                 out += "<|im_start|>assistant\n"
                 if !msg.content.isEmpty {
                     out += msg.content
                 }
-                for call in msg.toolCalls {
-                    out += "\n<tool_call>\n{\"name\":\(jsonQuote(call.name)),\"arguments\":\(call.argumentsJSON)}\n</tool_call>"
+                for (callIdx, call) in msg.toolCalls.enumerated() {
+                    if !msg.content.isEmpty || callIdx > 0 {
+                        out += "\n"
+                    }
+                    out += "<tool_call>\n{\"name\":\(jsonQuote(call.name)),\"arguments\":\(call.argumentsJSON)}\n</tool_call>"
                 }
                 out += "<|im_end|>\n"
+                index += 1
             } else if role == "tool" {
-                out += "<|im_start|>user\n<tool_response>\n\(msg.content)\n</tool_response><|im_end|>\n"
+                // Group consecutive tool results into a single Qwen `<|im_start|>user` turn with `<tool_response>` blocks.
+                var blocks: [String] = []
+                while index < nonSystem.count,
+                      nonSystem[index].role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "tool" {
+                    let toolMsg = nonSystem[index]
+                    let body = formatQwenToolResponsePayload(name: toolMsg.name, content: toolMsg.content)
+                    blocks.append("<tool_response>\n\(body)\n</tool_response>")
+                    index += 1
+                }
+                out += "<|im_start|>user\n\(blocks.joined(separator: "\n"))<|im_end|>\n"
             } else {
                 out += "<|im_start|>user\n\(msg.content)<|im_end|>\n"
+                index += 1
             }
         }
 
         out += "<|im_start|>assistant\n"
         return out
+    }
+
+    private static func formatQwenToolResponsePayload(name: String?, content: String) -> String {
+        let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmedName.isEmpty else {
+            return content
+        }
+        let trimmedContent = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let data = trimmedContent.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: data) {
+            if let dict = parsed as? [String: Any],
+               let existingName = dict["name"] as? String,
+               !existingName.isEmpty {
+                return trimmedContent
+            }
+            if parsed is [String: Any] || parsed is [Any] {
+                return "{\"name\":\(jsonQuote(trimmedName)),\"content\":\(trimmedContent)}"
+            }
+        }
+        return "{\"name\":\(jsonQuote(trimmedName)),\"content\":\(jsonQuote(content))}"
     }
 
     // MARK: - Tool-Call Parsing

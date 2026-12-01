@@ -28,6 +28,109 @@ public struct ChatHistoryTurn: Sendable {
     }
 }
 
+/// Declarative tool schema passed into `OnDeviceIntelligence.generateWithTools(...)`.
+public struct IntelligenceToolDefinition: Codable, Sendable, Equatable {
+    public let name: String
+    public let description: String
+    /// Raw JSON Schema object string describing the tool's expected parameters.
+    public let parametersJSON: String
+
+    public init(
+        name: String,
+        description: String = "",
+        parametersJSON: String = "{}"
+    ) {
+        self.name = name
+        self.description = description
+        let trimmed = parametersJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.parametersJSON = trimmed.isEmpty ? "{}" : trimmed
+    }
+
+    public init(
+        name: String,
+        description: String = "",
+        parameters: [String: Any]
+    ) {
+        self.name = name
+        self.description = description
+        self.parametersJSON = OnDeviceIntelligence.canonicalJSONString(from: parameters)
+    }
+}
+
+/// Structured tool invocation returned by `OnDeviceIntelligence.generateWithTools(...)`.
+public struct IntelligenceToolCall: Codable, Sendable, Equatable {
+    public let id: String
+    public let name: String
+    /// Canonical JSON object string representing the parsed tool arguments.
+    public let argumentsJSON: String
+
+    public init(
+        id: String = UUID().uuidString,
+        name: String,
+        argumentsJSON: String = "{}"
+    ) {
+        self.id = id
+        self.name = name
+        let trimmed = argumentsJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.argumentsJSON = trimmed.isEmpty ? "{}" : trimmed
+    }
+
+    /// Decodes `argumentsJSON` into a Foundation JSON dictionary.
+    public func decodedArguments() -> [String: Any] {
+        guard let data = argumentsJSON.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return [:]
+        }
+        return dict
+    }
+}
+
+/// Conversation message turn passed into `OnDeviceIntelligence.generateWithTools(...)`.
+public struct IntelligenceChatMessage: Codable, Sendable, Equatable {
+    public let role: String
+    public let content: String
+    public let name: String?
+    public let toolCallId: String?
+    public let toolCalls: [IntelligenceToolCall]
+
+    public init(
+        role: String,
+        content: String,
+        name: String? = nil,
+        toolCallId: String? = nil,
+        toolCalls: [IntelligenceToolCall] = []
+    ) {
+        self.role = role
+        self.content = content
+        self.name = name
+        self.toolCallId = toolCallId
+        self.toolCalls = toolCalls
+    }
+}
+
+/// Structured response returned by `OnDeviceIntelligence.generateWithTools(...)`.
+public struct IntelligenceToolResponse: Codable, Sendable, Equatable {
+    public let text: String
+    public let toolCalls: [IntelligenceToolCall]
+    public let engine: String
+    public let available: Bool
+    public let finishReason: String
+
+    public init(
+        text: String,
+        toolCalls: [IntelligenceToolCall] = [],
+        engine: String,
+        available: Bool,
+        finishReason: String
+    ) {
+        self.text = text
+        self.toolCalls = toolCalls
+        self.engine = engine
+        self.available = available
+        self.finishReason = finishReason
+    }
+}
+
 private final class LockedRecordCollector: @unchecked Sendable {
     private let lock = NSLock()
     private var ordered: [MemoryRecord] = []
@@ -68,6 +171,24 @@ private struct EnrichedMemoryCard {
     var placeName: String
     @Guide(description: "Store, brand, or merchant name if present, otherwise empty string")
     var merchant: String
+}
+
+@available(iOS 26.0, macOS 26.0, *)
+@Generable
+private struct FoundationToolCallDraft {
+    @Guide(description: "Exact name of a declared tool to invoke")
+    var name: String
+    @Guide(description: "Compact valid JSON object string matching the tool parameters schema, e.g. {\"viewId\":\"notes\"}")
+    var argumentsJSON: String
+}
+
+@available(iOS 26.0, macOS 26.0, *)
+@Generable
+private struct FoundationToolTurnDraft {
+    @Guide(description: "Tool calls to invoke now. Leave empty when answering the user directly in plain text.")
+    var toolCalls: [FoundationToolCallDraft]
+    @Guide(description: "Natural conversational reply for the user when no tools are needed. Leave empty if calling tools.")
+    var reply: String
 }
 
 @available(iOS 26.0, macOS 26.0, *)
@@ -573,7 +694,11 @@ public enum OnDeviceIntelligence {
                 : LanguageModelSession(instructions: trimmedSystem)
             var options = GenerationOptions()
             if let temperature {
-                options.temperature = max(0.0, min(2.0, temperature))
+                if temperature.isFinite && temperature <= 0.01 {
+                    options.samplingMode = .greedy
+                } else if temperature.isFinite {
+                    options.temperature = max(0.0, min(2.0, temperature))
+                }
             }
             if let maxTokens, maxTokens > 0 {
                 options.maximumResponseTokens = maxTokens
@@ -604,10 +729,8 @@ public enum OnDeviceIntelligence {
                     finishReason: "stop"
                 )
             } catch {
-                let desc = error.localizedDescription
-                let lower = desc.lowercased()
-                let reason = lower.contains("guardrail") ? "guardrail" : (lower.contains("context") ? "context_limit" : "error")
-                ElizaDiagnosticsLog.record("FoundationModels pure completion \(reason) (promptChars=\(trimmedPrompt.count)): \(desc)")
+                let reason = classifyFoundationModelError(error)
+                ElizaDiagnosticsLog.record("FoundationModels pure completion \(reason) (promptChars=\(trimmedPrompt.count)): \(error.localizedDescription)")
                 return ModelProviderResult(
                     text: "",
                     engine: "Apple FoundationModels (On-Device)",
@@ -624,6 +747,899 @@ public enum OnDeviceIntelligence {
             available: false,
             finishReason: "unavailable"
         )
+    }
+
+    /// Multi-step tool-calling inference entry point backed by Apple `FoundationModels` (`iOS 26+` / `macOS 26+`).
+    /// Uses guided `@Generable` output when tools are declared with automatic JSON-protocol retry and
+    /// strict sanitization so raw tool JSON never leaks into conversational `text`.
+    public static func generateWithTools(
+        systemPrompt: String = "",
+        messages: [IntelligenceChatMessage],
+        tools: [IntelligenceToolDefinition] = [],
+        maxTokens: Int? = nil,
+        temperature: Double? = nil
+    ) async -> IntelligenceToolResponse {
+        let conversationPrompt = buildToolConversationPrompt(messages: messages)
+        guard !conversationPrompt.isEmpty else {
+            return IntelligenceToolResponse(
+                text: "",
+                toolCalls: [],
+                engine: activeEngineLabel,
+                available: appleIntelligenceAvailable,
+                finishReason: "empty"
+            )
+        }
+
+        let mergedSystem = mergeSystemPrompt(systemPrompt: systemPrompt, messages: messages)
+
+        #if canImport(FoundationModels)
+        if #available(iOS 26.0, macOS 26.0, *), SystemLanguageModel.default.isAvailable {
+            let engineName = "Apple FoundationModels (On-Device)"
+            var options = GenerationOptions()
+            if let temperature {
+                if temperature.isFinite && temperature <= 0.01 {
+                    options.samplingMode = .greedy
+                } else if temperature.isFinite {
+                    options.temperature = max(0.0, min(2.0, temperature))
+                }
+            } else if !tools.isEmpty {
+                // Default to deterministic greedy sampling during tool planning.
+                options.samplingMode = .greedy
+            }
+            if let maxTokens, maxTokens > 0 {
+                options.maximumResponseTokens = maxTokens
+            }
+
+            if tools.isEmpty {
+                let session: LanguageModelSession = mergedSystem.isEmpty
+                    ? LanguageModelSession()
+                    : LanguageModelSession(instructions: mergedSystem)
+                do {
+                    if Task.isCancelled {
+                        return IntelligenceToolResponse(text: "", toolCalls: [], engine: engineName, available: true, finishReason: "aborted")
+                    }
+                    let response = try await session.respond(to: Prompt(conversationPrompt), options: options)
+                    let cleaned = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return IntelligenceToolResponse(
+                        text: cleaned,
+                        toolCalls: [],
+                        engine: engineName,
+                        available: true,
+                        finishReason: "stop"
+                    )
+                } catch {
+                    let reason = classifyFoundationModelError(error)
+                    ElizaDiagnosticsLog.record("FoundationModels generateWithTools (no-tools) \(reason): \(error.localizedDescription)")
+                    return IntelligenceToolResponse(text: "", toolCalls: [], engine: engineName, available: true, finishReason: reason)
+                }
+            }
+
+            let guidedInstructions = buildGuidedToolSystemInstructions(systemPrompt: mergedSystem, tools: tools)
+            let guidedSession = LanguageModelSession(instructions: guidedInstructions)
+            var shouldRetryWithJSONProtocol = false
+
+            do {
+                if Task.isCancelled {
+                    return IntelligenceToolResponse(text: "", toolCalls: [], engine: engineName, available: true, finishReason: "aborted")
+                }
+                let guidedResponse = try await guidedSession.respond(
+                    to: Prompt(conversationPrompt),
+                    generating: FoundationToolTurnDraft.self,
+                    options: options
+                )
+                let draft = guidedResponse.content
+                let rawPairs = draft.toolCalls.map { ($0.name, $0.argumentsJSON) }
+                let validated = validateGuidedToolTurn(rawToolCalls: rawPairs, reply: draft.reply, allowedTools: tools)
+                if !validated.needsRetry {
+                    return IntelligenceToolResponse(
+                        text: validated.text,
+                        toolCalls: validated.toolCalls,
+                        engine: engineName,
+                        available: true,
+                        finishReason: validated.finishReason
+                    )
+                }
+                shouldRetryWithJSONProtocol = true
+            } catch {
+                let reason = classifyFoundationModelError(error)
+                if reason == "guardrail" || reason == "context_limit" || reason == "rate_limited" || reason == "aborted" {
+                    ElizaDiagnosticsLog.record("FoundationModels generateWithTools guided \(reason): \(error.localizedDescription)")
+                    return IntelligenceToolResponse(text: "", toolCalls: [], engine: engineName, available: true, finishReason: reason)
+                }
+                ElizaDiagnosticsLog.record("FoundationModels generateWithTools guided fallback (\(reason)): \(error.localizedDescription)")
+                shouldRetryWithJSONProtocol = true
+            }
+
+            if shouldRetryWithJSONProtocol {
+                let jsonInstructions = buildToolSystemInstructions(systemPrompt: mergedSystem, tools: tools)
+                var retryOptions = options
+                retryOptions.samplingMode = .greedy
+                retryOptions.temperature = nil
+
+                var retryPrompt = conversationPrompt
+                for attempt in 0..<2 {
+                    if Task.isCancelled {
+                        return IntelligenceToolResponse(text: "", toolCalls: [], engine: engineName, available: true, finishReason: "aborted")
+                    }
+                    let session = LanguageModelSession(instructions: jsonInstructions)
+                    do {
+                        let response = try await session.respond(to: Prompt(retryPrompt), options: retryOptions)
+                        let parsed = parseToolCallResponse(response.content, allowedTools: tools)
+                        if !parsed.needsRetry {
+                            return IntelligenceToolResponse(
+                                text: parsed.text,
+                                toolCalls: parsed.toolCalls,
+                                engine: engineName,
+                                available: true,
+                                finishReason: parsed.finishReason
+                            )
+                        }
+                        if attempt == 0 {
+                            let names = tools.map(\.name).joined(separator: ", ")
+                            retryPrompt = """
+                            \(conversationPrompt)
+
+                            IMPORTANT: Your previous output had invalid tool JSON. Either return ONLY valid JSON matching {"tool_calls":[{"name":"TOOL_NAME","arguments":{...}}]} using only [\(names)], or answer directly in plain natural text with NO JSON.
+                            """
+                        }
+                    } catch {
+                        let reason = classifyFoundationModelError(error)
+                        ElizaDiagnosticsLog.record("FoundationModels generateWithTools JSON retry \(attempt + 1) \(reason): \(error.localizedDescription)")
+                        return IntelligenceToolResponse(text: "", toolCalls: [], engine: engineName, available: true, finishReason: reason)
+                    }
+                }
+
+                return IntelligenceToolResponse(
+                    text: "",
+                    toolCalls: [],
+                    engine: engineName,
+                    available: true,
+                    finishReason: "invalid_json"
+                )
+            }
+        }
+        #endif
+
+        return IntelligenceToolResponse(
+            text: "",
+            toolCalls: [],
+            engine: "Apple FoundationModels (Unavailable)",
+            available: false,
+            finishReason: "unavailable"
+        )
+    }
+
+    /// Internal parsed result for tool-calling output validation and recovery.
+    internal struct ParsedToolTurn: Sendable, Equatable {
+        let text: String
+        let toolCalls: [IntelligenceToolCall]
+        let finishReason: String
+        let needsRetry: Bool
+    }
+
+    internal static func classifyFoundationModelError(_ error: Error) -> String {
+        if error is CancellationError {
+            return "aborted"
+        }
+        #if canImport(FoundationModels)
+        if #available(iOS 27.0, macOS 27.0, *) {
+            if let lmErr = error as? LanguageModelError {
+                switch lmErr {
+                case .guardrailViolation, .refusal:
+                    return "guardrail"
+                case .contextSizeExceeded:
+                    return "context_limit"
+                case .rateLimited:
+                    return "rate_limited"
+                case .timeout:
+                    return "timeout"
+                case .unsupportedGenerationGuide, .unsupportedCapability, .unsupportedTranscriptContent, .unsupportedLanguageOrLocale:
+                    return "unsupported"
+                @unknown default:
+                    break
+                }
+            }
+        }
+        #endif
+
+        let combined = "\(error.localizedDescription) \(String(describing: error))".lowercased()
+        if combined.contains("guardrail") || combined.contains("refusal") || combined.contains("safety") {
+            return "guardrail"
+        }
+        if combined.contains("context") || combined.contains("token limit") || combined.contains("window") {
+            return "context_limit"
+        }
+        if combined.contains("decoding") || combined.contains("parsing") || combined.contains("schema") {
+            return "decoding_failure"
+        }
+        if combined.contains("rate") && combined.contains("limit") {
+            return "rate_limited"
+        }
+        if combined.contains("timeout") || combined.contains("timed out") {
+            return "timeout"
+        }
+        if combined.contains("cancel") || combined.contains("abort") {
+            return "aborted"
+        }
+        return "error"
+    }
+
+    private static func mergeSystemPrompt(systemPrompt: String, messages: [IntelligenceChatMessage]) -> String {
+        var parts: [String] = []
+        let trimmedBase = systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedBase.isEmpty {
+            parts.append(trimmedBase)
+        }
+        for msg in messages {
+            let role = msg.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if role == "system" || role == "developer" {
+                let text = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty && !parts.contains(text) {
+                    parts.append(text)
+                }
+            }
+        }
+        return parts.joined(separator: "\n\n")
+    }
+
+    internal static func buildGuidedToolSystemInstructions(
+        systemPrompt: String,
+        tools: [IntelligenceToolDefinition]
+    ) -> String {
+        var sections: [String] = []
+        if !systemPrompt.isEmpty {
+            sections.append(systemPrompt)
+        }
+        if !tools.isEmpty {
+            let toolLines = tools.map { tool -> String in
+                let desc = tool.description.trimmingCharacters(in: .whitespacesAndNewlines)
+                let params = compactJSONText(tool.parametersJSON)
+                if desc.isEmpty {
+                    return "- \(tool.name) | parameters: \(params)"
+                }
+                return "- \(tool.name): \(desc) | parameters: \(params)"
+            }.joined(separator: "\n")
+            sections.append("""
+            Available tools:
+            \(toolLines)
+
+            Tool usage rules:
+            - Populate `toolCalls` ONLY with exact declared tool names and valid JSON object `argumentsJSON` when an action or lookup is needed.
+            - Never invent tool names or parameters outside the declared schemas.
+            - When answering the user directly (or summarizing tool results), leave `toolCalls` empty and write a concise natural response in `reply` with NO raw JSON.
+            """)
+        }
+        return sections.joined(separator: "\n\n")
+    }
+
+    internal static func buildToolSystemInstructions(
+        systemPrompt: String,
+        tools: [IntelligenceToolDefinition]
+    ) -> String {
+        var sections: [String] = []
+        if !systemPrompt.isEmpty {
+            sections.append(systemPrompt)
+        }
+        if !tools.isEmpty {
+            let toolLines = tools.map { tool -> String in
+                let desc = tool.description.trimmingCharacters(in: .whitespacesAndNewlines)
+                let params = compactJSONText(tool.parametersJSON)
+                if desc.isEmpty {
+                    return "- \(tool.name) | parameters: \(params)"
+                }
+                return "- \(tool.name): \(desc) | parameters: \(params)"
+            }.joined(separator: "\n")
+            sections.append("""
+            Available tools:
+            \(toolLines)
+
+            Response protocol:
+            - If calling one or more tools, respond with ONLY valid JSON (no markdown fences, no commentary):
+              {"tool_calls":[{"name":"TOOL_NAME","arguments":{...}}]}
+            - Only use declared tool names and parameter keys matching their JSON schema.
+            - If no tool is needed (or after tool results give you the answer), respond with plain natural text only and NEVER output raw JSON.
+            """)
+        }
+        return sections.joined(separator: "\n\n")
+    }
+
+    internal static func buildToolConversationPrompt(messages: [IntelligenceChatMessage]) -> String {
+        let nonSystem = messages.filter {
+            let role = $0.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return role != "system" && role != "developer"
+        }
+        guard !nonSystem.isEmpty else { return "" }
+
+        var lines: [String] = []
+        for (idx, msg) in nonSystem.enumerated() {
+            let role = msg.role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let isRecent = idx >= max(0, nonSystem.count - 4)
+            let maxChars = isRecent ? 2_400 : 800
+            let content = truncatePreservingMeaning(msg.content.trimmingCharacters(in: .whitespacesAndNewlines), maxChars: maxChars)
+
+            switch role {
+            case "assistant", "model":
+                var parts: [String] = []
+                if !content.isEmpty {
+                    parts.append("Assistant: \(content)")
+                }
+                for call in msg.toolCalls {
+                    parts.append("Assistant called tool \(call.name) with \(call.argumentsJSON)")
+                }
+                if !parts.isEmpty {
+                    lines.append(parts.joined(separator: "\n"))
+                }
+            case "tool":
+                let toolName = (msg.name?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "tool"
+                lines.append("Tool result (\(toolName)): \(content)")
+            default:
+                if !content.isEmpty {
+                    lines.append("User: \(content)")
+                }
+            }
+        }
+        return lines.joined(separator: "\n\n")
+    }
+
+    internal static func validateGuidedToolTurn(
+        rawToolCalls: [(name: String, argumentsJSON: String)],
+        reply: String,
+        allowedTools: [IntelligenceToolDefinition]
+    ) -> ParsedToolTurn {
+        let canonicalByLower = buildCanonicalToolMap(allowedTools)
+        var validCalls: [IntelligenceToolCall] = []
+        var hadMalformedDraftCall = false
+
+        for item in rawToolCalls {
+            let rawName = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if rawName.isEmpty { continue }
+            guard let canonicalName = resolveCanonicalToolName(rawName, canonicalByLower: canonicalByLower, restrictToAllowed: !allowedTools.isEmpty) else {
+                hadMalformedDraftCall = true
+                continue
+            }
+            let rawArgs = item.argumentsJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+            if rawArgs.isEmpty {
+                validCalls.append(IntelligenceToolCall(id: "call_fm_\(validCalls.count + 1)", name: canonicalName, argumentsJSON: "{}"))
+            } else if let parsedDict = parseOrRepairJSONObject(rawArgs) {
+                validCalls.append(IntelligenceToolCall(
+                    id: "call_fm_\(validCalls.count + 1)",
+                    name: canonicalName,
+                    argumentsJSON: canonicalJSONString(from: parsedDict)
+                ))
+            } else {
+                hadMalformedDraftCall = true
+            }
+        }
+
+        if !validCalls.isEmpty {
+            return ParsedToolTurn(text: "", toolCalls: validCalls, finishReason: "tool_calls", needsRetry: false)
+        }
+
+        let trimmedReply = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedReply.isEmpty {
+            let parsedReply = parseToolCallResponse(trimmedReply, allowedTools: allowedTools)
+            if !parsedReply.toolCalls.isEmpty || (!parsedReply.needsRetry && !parsedReply.text.isEmpty) {
+                return parsedReply
+            }
+            return ParsedToolTurn(text: "", toolCalls: [], finishReason: "invalid_json", needsRetry: true)
+        }
+
+        if hadMalformedDraftCall {
+            return ParsedToolTurn(text: "", toolCalls: [], finishReason: "invalid_json", needsRetry: true)
+        }
+        return ParsedToolTurn(text: "", toolCalls: [], finishReason: "stop", needsRetry: false)
+    }
+
+    /// Parses raw FoundationModels text into structured tool calls or clean natural reply text.
+    /// Supports direct JSON, markdown fenced JSON, `<tool_call>` blocks, embedded JSON objects,
+    /// reply envelopes (`{"reply":"..."}`), and deterministic repair of mildly malformed JSON.
+    /// Guarantees ZERO raw tool JSON is ever returned in `text`.
+    internal static func parseToolCallResponse(
+        _ rawOutput: String,
+        allowedTools: [IntelligenceToolDefinition]
+    ) -> ParsedToolTurn {
+        let trimmed = rawOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return ParsedToolTurn(text: "", toolCalls: [], finishReason: "stop", needsRetry: false)
+        }
+
+        let canonicalByLower = buildCanonicalToolMap(allowedTools)
+        let restrictToAllowed = !allowedTools.isEmpty
+
+        // 1. Check `<tool_call>...</tool_call>` blocks if emitted.
+        let xmlResult = extractXMLToolCalls(from: trimmed, canonicalByLower: canonicalByLower, restrictToAllowed: restrictToAllowed)
+        if !xmlResult.calls.isEmpty {
+            let safeProse = looksLikeRawJSONOrToolEnvelope(xmlResult.remainingText) ? "" : xmlResult.remainingText
+            return ParsedToolTurn(text: safeProse, toolCalls: xmlResult.calls, finishReason: "tool_calls", needsRetry: false)
+        }
+
+        // 2. Check markdown fenced JSON blocks (```json ... ``` or ``` ... ```).
+        if let fenced = extractFirstFencedBlock(from: trimmed) {
+            if let envelope = decodeToolEnvelope(from: fenced.body, canonicalByLower: canonicalByLower, restrictToAllowed: restrictToAllowed) {
+                if !envelope.calls.isEmpty {
+                    let safeProse = looksLikeRawJSONOrToolEnvelope(fenced.outsideText) ? "" : fenced.outsideText
+                    return ParsedToolTurn(text: safeProse, toolCalls: envelope.calls, finishReason: "tool_calls", needsRetry: false)
+                }
+                if let replyText = envelope.reply, !replyText.isEmpty, !looksLikeRawJSONOrToolEnvelope(replyText) {
+                    return ParsedToolTurn(text: replyText, toolCalls: [], finishReason: "stop", needsRetry: false)
+                }
+                return ParsedToolTurn(text: "", toolCalls: [], finishReason: "invalid_json", needsRetry: true)
+            }
+            if looksLikeRawJSONOrToolEnvelope(fenced.body) || fenced.language == "json" {
+                return ParsedToolTurn(text: "", toolCalls: [], finishReason: "invalid_json", needsRetry: true)
+            }
+        }
+
+        // 3. Direct top-level JSON object or array (with deterministic syntax repair).
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
+            if let envelope = decodeToolEnvelope(from: trimmed, canonicalByLower: canonicalByLower, restrictToAllowed: restrictToAllowed) {
+                if !envelope.calls.isEmpty {
+                    return ParsedToolTurn(text: "", toolCalls: envelope.calls, finishReason: "tool_calls", needsRetry: false)
+                }
+                if let replyText = envelope.reply, !replyText.isEmpty, !looksLikeRawJSONOrToolEnvelope(replyText) {
+                    return ParsedToolTurn(text: replyText, toolCalls: [], finishReason: "stop", needsRetry: false)
+                }
+                return ParsedToolTurn(text: "", toolCalls: [], finishReason: "invalid_json", needsRetry: true)
+            }
+            return ParsedToolTurn(text: "", toolCalls: [], finishReason: "invalid_json", needsRetry: true)
+        }
+
+        // 4. Embedded JSON object inside surrounding prose (e.g. `Sure: {"tool_calls":[...]}`).
+        if let embedded = extractEmbeddedJSONObject(from: trimmed) {
+            if let envelope = decodeToolEnvelope(from: embedded.jsonText, canonicalByLower: canonicalByLower, restrictToAllowed: restrictToAllowed) {
+                if !envelope.calls.isEmpty {
+                    let safeProse = looksLikeRawJSONOrToolEnvelope(embedded.outsideText) ? "" : embedded.outsideText
+                    return ParsedToolTurn(text: safeProse, toolCalls: envelope.calls, finishReason: "tool_calls", needsRetry: false)
+                }
+                if let replyText = envelope.reply, !replyText.isEmpty, !looksLikeRawJSONOrToolEnvelope(replyText) {
+                    return ParsedToolTurn(text: replyText, toolCalls: [], finishReason: "stop", needsRetry: false)
+                }
+                return ParsedToolTurn(text: "", toolCalls: [], finishReason: "invalid_json", needsRetry: true)
+            }
+            let lowerJSON = embedded.jsonText.lowercased()
+            if lowerJSON.contains("tool_calls") || lowerJSON.contains("toolcalls")
+                || lowerJSON.contains("tool_call") || lowerJSON.contains("\"arguments\"") {
+                return ParsedToolTurn(text: "", toolCalls: [], finishReason: "invalid_json", needsRetry: true)
+            }
+        }
+
+        // 5. Never leak broken tool JSON fragments to the user.
+        if looksLikeRawJSONOrToolEnvelope(trimmed) {
+            return ParsedToolTurn(text: "", toolCalls: [], finishReason: "invalid_json", needsRetry: true)
+        }
+
+        return ParsedToolTurn(text: trimmed, toolCalls: [], finishReason: "stop", needsRetry: false)
+    }
+
+    private struct DecodedToolEnvelope {
+        let calls: [IntelligenceToolCall]
+        let reply: String?
+    }
+
+    private static func buildCanonicalToolMap(_ tools: [IntelligenceToolDefinition]) -> [String: String] {
+        var map: [String: String] = [:]
+        for tool in tools {
+            let trimmed = tool.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                map[trimmed.lowercased()] = trimmed
+            }
+        }
+        return map
+    }
+
+    private static func resolveCanonicalToolName(
+        _ rawName: String,
+        canonicalByLower: [String: String],
+        restrictToAllowed: Bool
+    ) -> String? {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if !restrictToAllowed {
+            return trimmed
+        }
+        return canonicalByLower[trimmed.lowercased()]
+    }
+
+    private static func decodeToolEnvelope(
+        from raw: String,
+        canonicalByLower: [String: String],
+        restrictToAllowed: Bool
+    ) -> DecodedToolEnvelope? {
+        guard let parsed = parseOrRepairJSONValue(raw) else { return nil }
+
+        if let arr = parsed as? [Any] {
+            var calls: [IntelligenceToolCall] = []
+            for entry in arr {
+                if let dict = entry as? [String: Any],
+                   let call = decodeSingleToolCall(dict, index: calls.count + 1, canonicalByLower: canonicalByLower, restrictToAllowed: restrictToAllowed) {
+                    calls.append(call)
+                }
+            }
+            return DecodedToolEnvelope(calls: calls, reply: nil)
+        }
+
+        guard let dict = parsed as? [String: Any] else { return nil }
+
+        var calls: [IntelligenceToolCall] = []
+        let rawList = (dict["tool_calls"] as? [Any]) ?? (dict["toolCalls"] as? [Any])
+        if let rawList {
+            for entry in rawList {
+                if let item = entry as? [String: Any],
+                   let call = decodeSingleToolCall(item, index: calls.count + 1, canonicalByLower: canonicalByLower, restrictToAllowed: restrictToAllowed) {
+                    calls.append(call)
+                }
+            }
+        } else if let single = (dict["tool_call"] as? [String: Any]) ?? (dict["toolCall"] as? [String: Any]) {
+            if let call = decodeSingleToolCall(single, index: 1, canonicalByLower: canonicalByLower, restrictToAllowed: restrictToAllowed) {
+                calls.append(call)
+            }
+        } else if let directCall = decodeSingleToolCall(dict, index: 1, canonicalByLower: canonicalByLower, restrictToAllowed: restrictToAllowed) {
+            calls.append(directCall)
+        }
+
+        let replyCandidate = (dict["reply"] as? String)
+            ?? (dict["text"] as? String)
+            ?? (dict["response"] as? String)
+            ?? (dict["message"] as? String)
+            ?? (dict["content"] as? String)
+        let cleanReply = replyCandidate?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // If the JSON object is unrelated to tool calling and has no reply/calls, return nil so callers don't treat arbitrary objects as valid.
+        let hasToolKey = dict["tool_calls"] != nil || dict["toolCalls"] != nil || dict["tool_call"] != nil || dict["toolCall"] != nil
+            || dict["name"] != nil || dict["tool"] != nil || dict["action"] != nil
+        if calls.isEmpty && (cleanReply == nil || cleanReply!.isEmpty) && !hasToolKey {
+            return nil
+        }
+
+        return DecodedToolEnvelope(calls: calls, reply: cleanReply)
+    }
+
+    private static func decodeSingleToolCall(
+        _ raw: [String: Any],
+        index: Int,
+        canonicalByLower: [String: String],
+        restrictToAllowed: Bool
+    ) -> IntelligenceToolCall? {
+        let fnObj = (raw["function"] as? [String: Any]) ?? raw
+        let rawName = (fnObj["name"] as? String)
+            ?? (fnObj["tool"] as? String)
+            ?? (fnObj["action"] as? String)
+            ?? ""
+        guard let canonicalName = resolveCanonicalToolName(rawName, canonicalByLower: canonicalByLower, restrictToAllowed: restrictToAllowed) else {
+            return nil
+        }
+
+        let id = (raw["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let callId = (id?.isEmpty == false) ? id! : "call_fm_\(index)"
+
+        let argsObj: [String: Any]
+        if let dict = (fnObj["arguments"] as? [String: Any]) ?? (fnObj["parameters"] as? [String: Any]) ?? (fnObj["args"] as? [String: Any]) {
+            argsObj = dict
+        } else if let jsonStr = (fnObj["argumentsJSON"] as? String) ?? (fnObj["arguments"] as? String) ?? (fnObj["parameters"] as? String) {
+            if jsonStr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                argsObj = [:]
+            } else if let parsed = parseOrRepairJSONObject(jsonStr) {
+                argsObj = parsed
+            } else {
+                return nil
+            }
+        } else {
+            argsObj = [:]
+        }
+
+        return IntelligenceToolCall(
+            id: callId,
+            name: canonicalName,
+            argumentsJSON: canonicalJSONString(from: argsObj)
+        )
+    }
+
+    private static func extractXMLToolCalls(
+        from text: String,
+        canonicalByLower: [String: String],
+        restrictToAllowed: Bool
+    ) -> (calls: [IntelligenceToolCall], remainingText: String) {
+        guard text.contains("<tool_call>"),
+              let regex = try? NSRegularExpression(pattern: #"<tool_call>([\s\S]*?)</tool_call>"#, options: []) else {
+            return ([], text)
+        }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return ([], text) }
+
+        var calls: [IntelligenceToolCall] = []
+        var remaining = ""
+        var cursor = 0
+        for match in matches {
+            let fullRange = match.range(at: 0)
+            if fullRange.location > cursor {
+                remaining += ns.substring(with: NSRange(location: cursor, length: fullRange.location - cursor))
+            }
+            let body = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let envelope = decodeToolEnvelope(from: body, canonicalByLower: canonicalByLower, restrictToAllowed: restrictToAllowed),
+               !envelope.calls.isEmpty {
+                for c in envelope.calls {
+                    calls.append(IntelligenceToolCall(id: "call_fm_\(calls.count + 1)", name: c.name, argumentsJSON: c.argumentsJSON))
+                }
+            }
+            cursor = fullRange.location + fullRange.length
+        }
+        if cursor < ns.length {
+            remaining += ns.substring(from: cursor)
+        }
+        return (calls, remaining.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private static func extractFirstFencedBlock(from text: String) -> (language: String, body: String, outsideText: String)? {
+        guard text.contains("```"),
+              let regex = try? NSRegularExpression(pattern: #"```([A-Za-z0-9_-]*)\s*\n?([\s\S]*?)```"#, options: []) else {
+            return nil
+        }
+        let ns = text as NSString
+        guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        let lang = ns.substring(with: match.range(at: 1)).lowercased()
+        let body = ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let fullRange = match.range(at: 0)
+        let before = ns.substring(to: fullRange.location)
+        let after = ns.substring(from: fullRange.location + fullRange.length)
+        let outside = "\(before) \(after)".trimmingCharacters(in: .whitespacesAndNewlines)
+        return (lang, body, outside)
+    }
+
+    private static func extractEmbeddedJSONObject(from text: String) -> (jsonText: String, outsideText: String)? {
+        guard let startIdx = text.firstIndex(of: "{") else { return nil }
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var endIdx: String.Index?
+
+        var idx = startIdx
+        while idx < text.endIndex {
+            let ch = text[idx]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inString = false
+                }
+            } else {
+                if ch == "\"" {
+                    inString = true
+                } else if ch == "{" {
+                    depth += 1
+                } else if ch == "}" {
+                    depth -= 1
+                    if depth == 0 {
+                        endIdx = idx
+                        break
+                    }
+                }
+            }
+            idx = text.index(after: idx)
+        }
+
+        let jsonSlice: String
+        let outside: String
+        if let endIdx {
+            let afterEnd = text.index(after: endIdx)
+            jsonSlice = String(text[startIdx...endIdx])
+            let before = String(text[..<startIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let after = String(text[afterEnd...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            outside = [before, after].filter { !$0.isEmpty }.joined(separator: " ")
+        } else {
+            // Unclosed JSON object at the end — pass to repair logic.
+            jsonSlice = String(text[startIdx...])
+            outside = String(text[..<startIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        // Only treat as embedded tool envelope if it actually resembles tool/reply JSON.
+        let lower = jsonSlice.lowercased()
+        let looksLikeEnvelope = lower.contains("tool_calls") || lower.contains("toolcalls")
+            || lower.contains("tool_call") || lower.contains("\"arguments\"")
+            || lower.contains("\"reply\"") || lower.contains("\"name\"")
+        guard looksLikeEnvelope else { return nil }
+        return (jsonSlice, outside)
+    }
+
+    private static func looksLikeRawJSONOrToolEnvelope(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") || trimmed.hasPrefix("```") {
+            return true
+        }
+        let lower = trimmed.lowercased()
+        if lower.contains("\"tool_calls\"") || lower.contains("\"toolcalls\"")
+            || lower.contains("\"argumentsjson\"") || lower.contains("<tool_call>")
+            || lower.contains("<|tool_call>") {
+            return true
+        }
+        return false
+    }
+
+    private static func parseOrRepairJSONObject(_ raw: String) -> [String: Any]? {
+        parseOrRepairJSONValue(raw) as? [String: Any]
+    }
+
+    private static func parseOrRepairJSONValue(_ raw: String) -> Any? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if let direct = decodeRawJSON(trimmed) {
+            return direct
+        }
+
+        var candidate = stripTrailingCommas(trimmed)
+        if let parsed = decodeRawJSON(candidate) {
+            return parsed
+        }
+
+        candidate = quoteUnquotedJSONKeys(candidate)
+        if let parsed = decodeRawJSON(candidate) {
+            return parsed
+        }
+
+        let singleQuotedFixed = convertSingleQuotedJSONStrings(candidate)
+        if singleQuotedFixed != candidate {
+            let cleanedSingle = stripTrailingCommas(quoteUnquotedJSONKeys(singleQuotedFixed))
+            if let parsed = decodeRawJSON(cleanedSingle) {
+                return parsed
+            }
+            candidate = cleanedSingle
+        }
+
+        let balanced = balanceTruncatedJSONDelimiters(candidate)
+        if balanced != candidate, let parsed = decodeRawJSON(balanced) {
+            return parsed
+        }
+
+        return nil
+    }
+
+    private static func decodeRawJSON(_ text: String) -> Any? {
+        guard let data = text.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data)
+    }
+
+    private static func stripTrailingCommas(_ text: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: #",\s*([}\]])"#, options: []) else {
+            return text
+        }
+        let ns = text as NSString
+        return regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: "$1")
+    }
+
+    private static func quoteUnquotedJSONKeys(_ text: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: #"([{,]\s*)([A-Za-z_][A-Za-z0-9_-]*)\s*:"#, options: []) else {
+            return text
+        }
+        let ns = text as NSString
+        return regex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: ns.length), withTemplate: "$1\"$2\":")
+    }
+
+    private static func convertSingleQuotedJSONStrings(_ text: String) -> String {
+        guard text.contains("'") else { return text }
+        var out = ""
+        out.reserveCapacity(text.count + 8)
+        var inDouble = false
+        var inSingle = false
+        var escaped = false
+
+        for ch in text {
+            if inDouble {
+                out.append(ch)
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inDouble = false
+                }
+            } else if inSingle {
+                if escaped {
+                    if ch == "'" {
+                        out.append("'")
+                    } else {
+                        out.append("\\")
+                        out.append(ch)
+                    }
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "'" {
+                    out.append("\"")
+                    inSingle = false
+                } else if ch == "\"" {
+                    out.append("\\\"")
+                } else {
+                    out.append(ch)
+                }
+            } else {
+                if ch == "\"" {
+                    inDouble = true
+                    out.append(ch)
+                } else if ch == "'" {
+                    inSingle = true
+                    out.append("\"")
+                } else {
+                    out.append(ch)
+                }
+            }
+        }
+        return out
+    }
+
+    private static func balanceTruncatedJSONDelimiters(_ text: String) -> String {
+        var stack: [Character] = []
+        var inString = false
+        var escaped = false
+
+        for ch in text {
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inString = false
+                }
+                continue
+            }
+            switch ch {
+            case "\"":
+                inString = true
+            case "{":
+                stack.append("}")
+            case "[":
+                stack.append("]")
+            case "}":
+                if stack.last == "}" { stack.removeLast() }
+            case "]":
+                if stack.last == "]" { stack.removeLast() }
+            default:
+                break
+            }
+        }
+
+        guard !inString, !stack.isEmpty else { return text }
+        var repaired = stripTrailingCommas(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        if repaired.hasSuffix(",") {
+            repaired.removeLast()
+        }
+        for closer in stack.reversed() {
+            repaired.append(closer)
+        }
+        return repaired
+    }
+
+    private static func compactJSONText(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let data = trimmed.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data),
+              JSONSerialization.isValidJSONObject(obj),
+              let compact = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+              let str = String(data: compact, encoding: .utf8) else {
+            return trimmed.isEmpty ? "{}" : trimmed
+        }
+        return str
+    }
+
+    private static func truncatePreservingMeaning(_ text: String, maxChars: Int) -> String {
+        guard text.count > maxChars, maxChars > 16 else { return text }
+        return String(text.prefix(maxChars - 3)) + "..."
+    }
+
+    internal static func canonicalJSONString(from dict: [String: Any]) -> String {
+        guard JSONSerialization.isValidJSONObject(dict),
+              let data = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return str
     }
 
     /// Computes the incremental append-only delta between the previously emitted cumulative snapshot
@@ -668,9 +1684,24 @@ public enum OnDeviceIntelligence {
         return ("", cumulative)
     }
 
-    /// Generates an on-device semantic embedding vector via Apple `NaturalLanguage` (`NLEmbedding`).
+    /// Generates an on-device semantic embedding vector (using the registered external BGE-small
+    /// embedder when available, falling back seamlessly to Apple `NaturalLanguage` `NLEmbedding`).
     public static func embedText(_ text: String) -> [Double] {
         guard let packed = SemanticVectorEngine.embed(text: text),
+              packed.count >= MemoryLayout<Float>.size else {
+            return []
+        }
+        let count = packed.count / MemoryLayout<Float>.size
+        return packed.withUnsafeBytes { raw in
+            let floats = raw.bindMemory(to: Float.self)
+            return (0..<count).map { Double(floats[$0]) }
+        }
+    }
+
+    /// Async variant of `embedText(_:)` that prefers any registered async BGE-small embedder
+    /// before falling back to synchronous external embedder / Apple `NLEmbedding`.
+    public static func embedTextAsync(_ text: String) async -> [Double] {
+        guard let packed = await SemanticVectorEngine.embedAsync(text: text),
               packed.count >= MemoryLayout<Float>.size else {
             return []
         }

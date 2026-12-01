@@ -163,8 +163,35 @@ private enum LlamaBackendBootstrap {
 }
 #endif
 
+/// Internal abstraction over `LlamaMetalEngine` enabling deterministic multi-slot coordinator tests
+/// without requiring multi-gigabyte GGUF model fixtures on disk.
+internal protocol LocalInferenceBackend: Sendable {
+    func currentModel() async -> LoadedLlamaModelInfo?
+    @discardableResult
+    func loadModel(
+        path: String,
+        modelId: String,
+        family: LocalModelFamily,
+        role: LocalModelRole,
+        contextLength: Int,
+        gpuLayers: Int32?
+    ) async throws -> LoadedLlamaModelInfo
+    func unload() async
+    func generateStream(
+        prompt: String,
+        stopSequences: [String],
+        maxTokens: Int,
+        temperature: Double,
+        topP: Double,
+        topK: Int,
+        abortFlag: LlamaAbortFlag?,
+        onDelta: (@Sendable (_ delta: String, _ accumulated: String) async -> Void)?
+    ) async throws -> LlamaRawGenerationResult
+    func embed(text: String) async throws -> [Float]
+}
+
 /// Actor wrapping the pinned `elizaOS/llama.cpp` Apple Metal C API for on-device chat generation and embeddings.
-public actor LlamaMetalEngine {
+public actor LlamaMetalEngine: LocalInferenceBackend {
     /// True when compiled and linked against `ElizaLlama.xcframework`.
     public static var isNativeEngineLinked: Bool {
         #if canImport(ElizaLlama)
@@ -272,6 +299,10 @@ public actor LlamaMetalEngine {
         ctxParams.n_threads = Int32(threadCount)
         ctxParams.n_threads_batch = Int32(threadCount)
         ctxParams.embeddings = (role == .embedding)
+        if role == .embedding {
+            ctxParams.pooling_type = LLAMA_POOLING_TYPE_UNSPECIFIED
+            ctxParams.attention_type = LLAMA_ATTENTION_TYPE_UNSPECIFIED
+        }
         ctxParams.offload_kqv = (effectiveGpuLayers != 0)
         ctxParams.no_perf = true
 
@@ -418,8 +449,8 @@ public actor LlamaMetalEngine {
         }
         defer { llama_sampler_free(sampler) }
 
-        let clampedTemp = Float(max(0.0, min(2.0, temperature)))
-        if clampedTemp <= 0.01 {
+        let clampedTemp = Self.normalizedTemperature(temperature)
+        if Self.shouldUseGreedySampling(temperature: temperature) {
             llama_sampler_chain_add(sampler, llama_sampler_init_greedy())
         } else {
             if topK > 0 {
@@ -545,12 +576,17 @@ public actor LlamaMetalEngine {
             throw LlamaMetalEngineError.tokenizationFailed("llama_model_get_vocab returned NULL")
         }
 
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw LlamaMetalEngineError.embeddingFailed("Input text is empty")
+        }
+
         if let memory = llama_get_memory(ctx) {
             llama_memory_clear(memory, true)
         }
         llama_set_embeddings(ctx, true)
 
-        let tokens = try tokenize(text, vocab: vocab, addSpecial: true, parseSpecial: false)
+        let tokens = try tokenize(trimmed, vocab: vocab, addSpecial: true, parseSpecial: false)
         guard !tokens.isEmpty else {
             throw LlamaMetalEngineError.embeddingFailed("Input text produced zero tokens")
         }
@@ -709,6 +745,15 @@ public actor LlamaMetalEngine {
             }
         }
         return earliest
+    }
+
+    internal static func normalizedTemperature(_ temperature: Double) -> Float {
+        guard temperature.isFinite else { return 0.0 }
+        return Float(max(0.0, min(2.0, temperature)))
+    }
+
+    internal static func shouldUseGreedySampling(temperature: Double) -> Bool {
+        normalizedTemperature(temperature) <= 0.01
     }
 
     internal static func l2Normalize(_ vector: [Float]) -> [Float] {

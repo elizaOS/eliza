@@ -13,6 +13,8 @@ public struct LocalInferenceStatus: Codable, Sendable, Equatable {
     public let activeStatus: String
     public let activeContextLength: Int
     public let loadedEmbeddingModelId: String?
+    public let activeEmbeddingModelId: String?
+    public let activeEmbeddingStatus: String
     public let activeStreamIds: [String]
     public let lastError: String?
     public let deviceRamMb: Int64
@@ -28,12 +30,15 @@ public struct LocalInferenceStatus: Codable, Sendable, Equatable {
         activeStatus: String,
         activeContextLength: Int,
         loadedEmbeddingModelId: String?,
+        activeEmbeddingModelId: String? = nil,
+        activeEmbeddingStatus: String? = nil,
         activeStreamIds: [String],
         lastError: String?,
         deviceRamMb: Int64,
         freeDiskMb: Int64,
         ramTier: LocalRamTier
     ) {
+        let resolvedEmbeddingId = activeEmbeddingModelId ?? loadedEmbeddingModelId
         self.engineLinked = engineLinked
         self.engineReady = engineReady
         self.supportsGPUOffload = supportsGPUOffload
@@ -41,12 +46,41 @@ public struct LocalInferenceStatus: Codable, Sendable, Equatable {
         self.activeModelId = activeModelId
         self.activeStatus = activeStatus
         self.activeContextLength = activeContextLength
-        self.loadedEmbeddingModelId = loadedEmbeddingModelId
+        self.loadedEmbeddingModelId = resolvedEmbeddingId
+        self.activeEmbeddingModelId = resolvedEmbeddingId
+        self.activeEmbeddingStatus = activeEmbeddingStatus ?? (resolvedEmbeddingId != nil ? "ready" : "idle")
         self.activeStreamIds = activeStreamIds
         self.lastError = lastError
         self.deviceRamMb = deviceRamMb
         self.freeDiskMb = freeDiskMb
         self.ramTier = ramTier
+    }
+}
+
+/// Catalog snapshot enriched with live active chat and embedding model slot identifiers.
+public struct LocalCoordinatorCatalogSnapshot: Codable, Sendable, Equatable {
+    public let defaultModelId: String
+    public let defaultEmbeddingId: String
+    public let activeModelId: String?
+    public let activeEmbeddingModelId: String?
+    public let deviceRamMb: Int64
+    public let freeDiskMb: Int64
+    public let ramTier: LocalRamTier
+    public let models: [LocalCatalogModelInfo]
+
+    public init(
+        snapshot: LocalCatalogSnapshot,
+        activeModelId: String?,
+        activeEmbeddingModelId: String?
+    ) {
+        self.defaultModelId = snapshot.defaultModelId
+        self.defaultEmbeddingId = snapshot.defaultEmbeddingId
+        self.activeModelId = activeModelId
+        self.activeEmbeddingModelId = activeEmbeddingModelId
+        self.deviceRamMb = snapshot.deviceRamMb
+        self.freeDiskMb = snapshot.freeDiskMb
+        self.ramTier = snapshot.ramTier
+        self.models = snapshot.models
     }
 }
 
@@ -131,15 +165,26 @@ public final class LocalInferenceCoordinator {
 
     private let baseDirectory: URL
     private let downloader: LocalModelDownloader
-    private let chatEngine: LlamaMetalEngine
-    private let embeddingEngine: LlamaMetalEngine
+    private let chatEngine: any LocalInferenceBackend
+    private let embeddingEngine: any LocalInferenceBackend
 
     private var activeModelInfo: LoadedLlamaModelInfo?
     private var loadedEmbeddingInfo: LoadedLlamaModelInfo?
     private var activeStatusLabel: String = "idle"
+    private var activeEmbeddingStatusLabel: String = "idle"
     private var lastErrorMessage: String?
     private var activeStreams: [String: (flag: LlamaAbortFlag, task: Task<Void, Never>?)] = [:]
     private var memoryWarningObserver: NSObjectProtocol?
+
+    /// Identifier of the currently loaded chat model (e.g. `gemma-4-e2b-it-q4` or `qwen3.5-4b-q4`), if any.
+    public var activeModelId: String? {
+        activeModelInfo?.modelId
+    }
+
+    /// Identifier of the currently loaded concurrent embedding model (e.g. `bge-small-en-v1.5`), if any.
+    public var activeEmbeddingModelId: String? {
+        loadedEmbeddingInfo?.modelId
+    }
 
     public init(
         baseDirectory: URL? = nil,
@@ -155,13 +200,27 @@ public final class LocalInferenceCoordinator {
         installMemoryWarningObserver()
     }
 
+    internal init(
+        baseDirectory: URL? = nil,
+        downloader: LocalModelDownloader? = nil,
+        chatBackend: any LocalInferenceBackend,
+        embeddingBackend: any LocalInferenceBackend
+    ) {
+        let root = baseDirectory ?? LocalLlmCatalog.defaultModelsDirectory()
+        self.baseDirectory = root
+        self.downloader = downloader ?? LocalModelDownloader(baseDirectory: root)
+        self.chatEngine = chatBackend
+        self.embeddingEngine = embeddingBackend
+        installMemoryWarningObserver()
+    }
+
     deinit {
         if let observer = memoryWarningObserver {
             NotificationCenter.default.removeObserver(observer)
         }
     }
 
-    /// Returns live engine readiness, Metal capabilities, active model, and host RAM/disk metrics.
+    /// Returns live engine readiness, Metal capabilities, active chat & embedding slots, and host RAM/disk metrics.
     public func status() -> LocalInferenceStatus {
         let caps = LlamaMetalEngine.backendCapabilities()
         let ramMb = LocalLlmCatalog.physicalMemoryMb()
@@ -175,6 +234,8 @@ public final class LocalInferenceCoordinator {
             activeStatus: activeStatusLabel,
             activeContextLength: activeModelInfo?.contextLength ?? 0,
             loadedEmbeddingModelId: loadedEmbeddingInfo?.modelId,
+            activeEmbeddingModelId: loadedEmbeddingInfo?.modelId,
+            activeEmbeddingStatus: activeEmbeddingStatusLabel,
             activeStreamIds: Array(activeStreams.keys).sorted(),
             lastError: lastErrorMessage,
             deviceRamMb: ramMb,
@@ -183,12 +244,19 @@ public final class LocalInferenceCoordinator {
         )
     }
 
-    /// Returns the pinned GGUF catalog annotated with host RAM/disk eligibility and local install state.
-    public func catalog() -> LocalCatalogSnapshot {
-        LocalLlmCatalog.snapshot(baseDirectory: baseDirectory)
+    /// Returns the pinned GGUF catalog annotated with host RAM/disk eligibility, local install state,
+    /// and live active chat (`activeModelId`) + embedding (`activeEmbeddingModelId`) slots.
+    public func catalog() -> LocalCoordinatorCatalogSnapshot {
+        LocalCoordinatorCatalogSnapshot(
+            snapshot: LocalLlmCatalog.snapshot(baseDirectory: baseDirectory),
+            activeModelId: activeModelInfo?.modelId,
+            activeEmbeddingModelId: loadedEmbeddingInfo?.modelId
+        )
     }
 
     /// Starts or resumes a download for `modelId` with live byte progress and streaming SHA-256 verification.
+    /// Automatically warms the dedicated `embeddingEngine` slot when an embedding model finishes downloading,
+    /// without unloading any active chat model.
     @discardableResult
     public func download(
         modelId: String,
@@ -197,6 +265,11 @@ public final class LocalInferenceCoordinator {
         do {
             let url = try await downloader.download(modelId: modelId, onProgress: onProgress)
             lastErrorMessage = nil
+            if let entry = LocalLlmCatalog.entry(id: modelId),
+               entry.role == .embedding,
+               loadedEmbeddingInfo == nil {
+                _ = try? await activate(modelId: entry.id, verifyChecksum: false)
+            }
             return url
         } catch {
             lastErrorMessage = error.localizedDescription
@@ -210,7 +283,9 @@ public final class LocalInferenceCoordinator {
         await downloader.cancelDownload(modelId: modelId)
     }
 
-    /// Verifies and loads an installed catalog model into the Apple Metal engine.
+    /// Verifies and loads an installed catalog model into its dedicated Apple Metal slot:
+    /// chat models load into `chatEngine` (`activeModelId`), while embedding models load into
+    /// `embeddingEngine` (`activeEmbeddingModelId`) without disturbing the other slot.
     @discardableResult
     public func activate(
         modelId: String,
@@ -236,16 +311,18 @@ public final class LocalInferenceCoordinator {
         let recommendedCtx = LocalLlmCatalog.recommendedContextTokens(for: entry, totalRamMb: ramMb)
 
         do {
-            let engine = entry.role == .embedding ? embeddingEngine : chatEngine
+            let engine: any LocalInferenceBackend = entry.role == .embedding ? embeddingEngine : chatEngine
             let loaded = try await engine.loadModel(
                 path: fileURL.path,
                 modelId: entry.id,
                 family: entry.family,
                 role: entry.role,
-                contextLength: recommendedCtx
+                contextLength: recommendedCtx,
+                gpuLayers: nil
             )
             if entry.role == .embedding {
                 loadedEmbeddingInfo = loaded
+                activeEmbeddingStatusLabel = "ready"
             } else {
                 activeModelInfo = loaded
                 activeStatusLabel = "ready"
@@ -259,7 +336,9 @@ public final class LocalInferenceCoordinator {
                 gpuLayers: loaded.gpuLayers
             )
         } catch {
-            if entry.role != .embedding {
+            if entry.role == .embedding {
+                activeEmbeddingStatusLabel = "failed"
+            } else {
                 activeStatusLabel = "failed"
             }
             lastErrorMessage = error.localizedDescription
@@ -267,33 +346,61 @@ public final class LocalInferenceCoordinator {
         }
     }
 
-    /// Aborts any active generation streams and unloads resident models from unified memory.
-    public func unload() async {
+    /// Ensures the dedicated embedding slot (`bge-small-en-v1.5`) is loaded if installed on disk,
+    /// without disturbing the active chat model. Returns `true` when ready for `embed(text:)`.
+    @discardableResult
+    public func ensureEmbeddingModelLoaded(verifyChecksum: Bool = false) async -> Bool {
+        if loadedEmbeddingInfo != nil {
+            return true
+        }
+        let candidates = [LocalLlmCatalog.defaultEmbeddingModel] + LocalLlmCatalog.entries.filter {
+            $0.role == .embedding && $0.id != LocalLlmCatalog.defaultEmbeddingId
+        }
+        for candidate in candidates {
+            if LocalLlmCatalog.isInstalled(candidate, baseDirectory: baseDirectory) {
+                if (try? await activate(modelId: candidate.id, verifyChecksum: verifyChecksum)) != nil {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Aborts active generation streams and unloads ONLY the chat model, keeping the compact embedding model warm.
+    public func unloadChat() async {
         for (_, entry) in activeStreams {
             entry.flag.abort()
             entry.task?.cancel()
         }
         activeStreams.removeAll()
         await chatEngine.unload()
-        await embeddingEngine.unload()
         activeModelInfo = nil
-        loadedEmbeddingInfo = nil
         activeStatusLabel = "idle"
     }
 
-    /// Unloads (if active) and deletes an installed or partially downloaded model from disk.
+    /// Unloads ONLY the dedicated embedding model, keeping any active chat model resident.
+    public func unloadEmbedding() async {
+        await embeddingEngine.unload()
+        loadedEmbeddingInfo = nil
+        activeEmbeddingStatusLabel = "idle"
+    }
+
+    /// Aborts any active generation streams and unloads BOTH resident chat and embedding models from unified memory.
+    public func unload() async {
+        await unloadChat()
+        await unloadEmbedding()
+    }
+
+    /// Unloads (if active in its corresponding slot) and deletes an installed or partially downloaded model from disk.
     public func delete(modelId: String) async throws {
         guard let entry = LocalLlmCatalog.entry(id: modelId) else {
             throw LocalInferenceCoordinatorError.unknownModel(modelId)
         }
         if activeModelInfo?.modelId == entry.id {
-            await chatEngine.unload()
-            activeModelInfo = nil
-            activeStatusLabel = "idle"
+            await unloadChat()
         }
         if loadedEmbeddingInfo?.modelId == entry.id {
-            await embeddingEngine.unload()
-            loadedEmbeddingInfo = nil
+            await unloadEmbedding()
         }
         try await downloader.delete(modelId: entry.id)
     }
@@ -349,11 +456,14 @@ public final class LocalInferenceCoordinator {
         defer { activeStreams.removeValue(forKey: streamId) }
 
         do {
+            let safeTemperature = temperature.isFinite ? max(0.0, min(2.0, temperature)) : 0.0
             let raw = try await chatEngine.generateStream(
                 prompt: formattedPrompt,
                 stopSequences: stopSequences,
                 maxTokens: maxTokens,
-                temperature: temperature,
+                temperature: safeTemperature,
+                topP: 0.9,
+                topK: 40,
                 abortFlag: abortFlag,
                 onDelta: onDelta
             )
@@ -387,13 +497,16 @@ public final class LocalInferenceCoordinator {
         entry.task?.cancel()
     }
 
-    /// Computes an L2-normalized embedding vector for `text`.
-    /// Automatically loads `bge-small-en-v1.5` if installed and no embedding model is loaded yet.
+    /// Computes an L2-normalized embedding vector for `text` using the dedicated `embeddingEngine` slot.
+    /// Automatically loads `bge-small-en-v1.5` (if downloaded on disk) without unloading the active chat model.
     public func embed(text: String) async throws -> [Float] {
         if loadedEmbeddingInfo == nil {
             let defaultEmbed = LocalLlmCatalog.defaultEmbeddingModel
-            if LocalLlmCatalog.isInstalled(defaultEmbed, baseDirectory: baseDirectory) {
-                _ = try await activate(modelId: defaultEmbed.id, verifyChecksum: false)
+            let candidates = [defaultEmbed] + LocalLlmCatalog.entries.filter {
+                $0.role == .embedding && $0.id != defaultEmbed.id
+            }
+            if let installed = candidates.first(where: { LocalLlmCatalog.isInstalled($0, baseDirectory: baseDirectory) }) {
+                _ = try await activate(modelId: installed.id, verifyChecksum: false)
             } else {
                 throw LocalInferenceCoordinatorError.modelNotInstalled(defaultEmbed.id)
             }

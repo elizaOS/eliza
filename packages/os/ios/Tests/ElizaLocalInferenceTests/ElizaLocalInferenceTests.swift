@@ -511,4 +511,259 @@ final class ElizaLocalInferenceTests: XCTestCase {
         await coordinator.unload()
         XCTAssertEqual(coordinator.status().activeStatus, "idle")
     }
+
+    // MARK: - 5. Multi-Step Tool Role Formatting (Qwen 3.5 & Gemma 4)
+
+    func testMultiStepToolRoleFormattingForQwen35AndGemma4() {
+        let tools = [
+            LocalToolSpec(
+                name: "NOTES_CREATE",
+                description: "Create a note",
+                parameters: [
+                    "type": "object",
+                    "properties": ["title": ["type": "string"], "body": ["type": "string"]],
+                ]
+            ),
+            LocalToolSpec(
+                name: "VIEWS",
+                description: "Open a view",
+                parameters: [
+                    "type": "object",
+                    "properties": ["viewId": ["type": "string"]],
+                ]
+            ),
+        ]
+
+        let messages = [
+            LocalChatMessage(role: "system", content: "You are Alpha."),
+            LocalChatMessage(role: "user", content: "Save a Groceries note with Milk and open Notes"),
+            LocalChatMessage(
+                role: "assistant",
+                content: "",
+                toolCalls: [
+                    LocalToolCall(id: "c1", name: "NOTES_CREATE", argumentsJSON: #"{"body":"Milk","title":"Groceries"}"#),
+                    LocalToolCall(id: "c2", name: "VIEWS", argumentsJSON: #"{"viewId":"notes"}"#),
+                ]
+            ),
+            LocalChatMessage(role: "tool", content: #"{"ok":true,"id":"note-1"}"#, name: "NOTES_CREATE", toolCallId: "c1"),
+            LocalChatMessage(role: "tool", content: #"{"ok":true,"viewId":"notes"}"#, name: "VIEWS", toolCallId: "c2"),
+        ]
+
+        // Gemma 4 multi-step tool chaining groups consecutive tool responses in one user turn.
+        let gemmaPrompt = LocalChatTemplate.formatPrompt(
+            familyOrModelId: "gemma-4-e2b-it-q4",
+            messages: messages,
+            tools: tools
+        )
+        XCTAssertTrue(gemmaPrompt.contains(#"<start_of_turn>model\n<|tool_call>call:NOTES_CREATE{"body":"Milk","title":"Groceries"}<tool_call|><|tool_call>call:VIEWS{"viewId":"notes"}<tool_call|><end_of_turn>"#.replacingOccurrences(of: "\\n", with: "\n")))
+        XCTAssertTrue(gemmaPrompt.contains("<start_of_turn>user\n<|tool_response>response:NOTES_CREATE{result:"))
+        XCTAssertTrue(gemmaPrompt.contains("\n<|tool_response>response:VIEWS{result:"))
+        XCTAssertEqual(gemmaPrompt.components(separatedBy: "<start_of_turn>user\n").count - 1, 2)
+        XCTAssertTrue(gemmaPrompt.hasSuffix("<start_of_turn>model\n"))
+
+        // Qwen 3.5 multi-step tool chaining groups consecutive tool responses into one `<|im_start|>user` turn with tool names.
+        let qwenPrompt = LocalChatTemplate.formatPrompt(
+            familyOrModelId: "qwen3.5-4b-q4",
+            messages: messages,
+            tools: tools
+        )
+        XCTAssertTrue(qwenPrompt.contains("<|im_start|>assistant\n<tool_call>\n{\"name\":\"NOTES_CREATE\",\"arguments\":{\"body\":\"Milk\",\"title\":\"Groceries\"}}\n</tool_call>\n<tool_call>\n{\"name\":\"VIEWS\",\"arguments\":{\"viewId\":\"notes\"}}\n</tool_call><|im_end|>"))
+        XCTAssertTrue(qwenPrompt.contains("<|im_start|>user\n<tool_response>\n{\"name\":\"NOTES_CREATE\",\"content\":{\"ok\":true,\"id\":\"note-1\"}}\n</tool_response>\n<tool_response>\n{\"name\":\"VIEWS\",\"content\":{\"ok\":true,\"viewId\":\"notes\"}}\n</tool_response><|im_end|>"))
+        XCTAssertEqual(qwenPrompt.components(separatedBy: "<|im_start|>user\n").count - 1, 2)
+        XCTAssertTrue(qwenPrompt.hasSuffix("<|im_start|>assistant\n"))
+
+        // Qwen tool result without name preserves raw content directly.
+        let unnamedQwenPrompt = LocalChatTemplate.formatPrompt(
+            familyOrModelId: "qwen35",
+            messages: [
+                LocalChatMessage(role: "user", content: "Check clock"),
+                LocalChatMessage(role: "tool", content: "2 active timers"),
+            ],
+            tools: tools
+        )
+        XCTAssertTrue(unnamedQwenPrompt.contains("<|im_start|>user\n<tool_response>\n2 active timers\n</tool_response><|im_end|>"))
+    }
+
+    // MARK: - 6. Concurrent Dual-Slot Chat + Embedding Coordinator & Greedy Sampling
+
+    func testGreedySamplingTemperatureHandling() {
+        XCTAssertTrue(LlamaMetalEngine.shouldUseGreedySampling(temperature: 0.0))
+        XCTAssertTrue(LlamaMetalEngine.shouldUseGreedySampling(temperature: -0.25))
+        XCTAssertTrue(LlamaMetalEngine.shouldUseGreedySampling(temperature: 0.005))
+        XCTAssertTrue(LlamaMetalEngine.shouldUseGreedySampling(temperature: .nan))
+        XCTAssertFalse(LlamaMetalEngine.shouldUseGreedySampling(temperature: 0.2))
+        XCTAssertFalse(LlamaMetalEngine.shouldUseGreedySampling(temperature: 0.8))
+    }
+
+    @MainActor
+    func testCoordinatorIndependentChatAndEmbeddingSlotsDoNotClobberEachOther() async throws {
+        actor MockInferenceBackend: LocalInferenceBackend {
+            var loaded: LoadedLlamaModelInfo?
+            var loadHistory: [String] = []
+            var unloadCount: Int = 0
+            var lastTemperature: Double?
+            var embedCallCount: Int = 0
+            var cannedRawOutput: String = ""
+            var cannedEmbedding: [Float] = []
+
+            init(cannedRawOutput: String = "", cannedEmbedding: [Float] = []) {
+                self.cannedRawOutput = cannedRawOutput
+                self.cannedEmbedding = cannedEmbedding
+            }
+
+            func currentModel() -> LoadedLlamaModelInfo? { loaded }
+
+            func loadModel(
+                path: String,
+                modelId: String,
+                family: LocalModelFamily,
+                role: LocalModelRole,
+                contextLength: Int,
+                gpuLayers: Int32?
+            ) throws -> LoadedLlamaModelInfo {
+                let info = LoadedLlamaModelInfo(
+                    modelId: modelId,
+                    filePath: path,
+                    family: family,
+                    role: role,
+                    contextLength: contextLength,
+                    gpuLayers: gpuLayers ?? 99,
+                    embeddingDimensions: role == .embedding ? 384 : 2048
+                )
+                loaded = info
+                loadHistory.append(modelId)
+                return info
+            }
+
+            func unload() {
+                unloadCount += 1
+                loaded = nil
+            }
+
+            func generateStream(
+                prompt: String,
+                stopSequences: [String],
+                maxTokens: Int,
+                temperature: Double,
+                topP: Double,
+                topK: Int,
+                abortFlag: LlamaAbortFlag?,
+                onDelta: (@Sendable (_ delta: String, _ accumulated: String) async -> Void)?
+            ) async throws -> LlamaRawGenerationResult {
+                guard loaded != nil else { throw LlamaMetalEngineError.modelNotLoaded }
+                lastTemperature = temperature
+                if !cannedRawOutput.isEmpty {
+                    await onDelta?(cannedRawOutput, cannedRawOutput)
+                }
+                return LlamaRawGenerationResult(
+                    rawText: cannedRawOutput,
+                    promptTokens: 32,
+                    completionTokens: 12,
+                    aborted: false,
+                    stoppedBySequence: false
+                )
+            }
+
+            func embed(text: String) throws -> [Float] {
+                guard loaded != nil else { throw LlamaMetalEngineError.modelNotLoaded }
+                embedCallCount += 1
+                return LlamaMetalEngine.l2Normalize(cannedEmbedding)
+            }
+
+            func metrics() -> (loads: [String], unloads: Int, lastTemp: Double?, embeds: Int) {
+                (loadHistory, unloadCount, lastTemperature, embedCallCount)
+            }
+        }
+
+        // Pre-stage local GGUF placeholders for chat models + bge-small-en-v1.5.
+        for modelId in ["qwen3.5-4b-q4", "gemma-4-e2b-it-q4", "bge-small-en-v1.5"] {
+            let entry = try XCTUnwrap(LocalLlmCatalog.entry(id: modelId))
+            let fileURL = LocalLlmCatalog.modelFileURL(for: entry, baseDirectory: tempDir)
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("gguf-fixture-\(modelId)".utf8).write(to: fileURL)
+        }
+
+        var unit384 = [Float](repeating: 0, count: 384)
+        unit384[0] = 3.0
+        unit384[1] = 4.0
+
+        let chatBackend = MockInferenceBackend(
+            cannedRawOutput: #"<tool_call>{"name":"VIEWS","arguments":{"viewId":"notes"}}</tool_call>"#
+        )
+        let embedBackend = MockInferenceBackend(cannedEmbedding: unit384)
+
+        let coordinator = LocalInferenceCoordinator(
+            baseDirectory: tempDir,
+            chatBackend: chatBackend,
+            embeddingBackend: embedBackend
+        )
+
+        // 1. Activate chat model Qwen 3.5 4B.
+        _ = try await coordinator.activate(modelId: "qwen3.5-4b-q4", verifyChecksum: false)
+        XCTAssertEqual(coordinator.activeModelId, "qwen3.5-4b-q4")
+        XCTAssertNil(coordinator.activeEmbeddingModelId)
+        XCTAssertEqual(coordinator.status().activeModelId, "qwen3.5-4b-q4")
+        XCTAssertNil(coordinator.status().activeEmbeddingModelId)
+        XCTAssertEqual(coordinator.catalog().activeModelId, "qwen3.5-4b-q4")
+        XCTAssertNil(coordinator.catalog().activeEmbeddingModelId)
+
+        // 2. Activate bge-small-en-v1.5 — MUST NOT unload Qwen 3.5 4B!
+        _ = try await coordinator.activate(modelId: "bge-small-en-v1.5", verifyChecksum: false)
+        XCTAssertEqual(coordinator.activeModelId, "qwen3.5-4b-q4")
+        XCTAssertEqual(coordinator.activeEmbeddingModelId, "bge-small-en-v1.5")
+        let dualStatus = coordinator.status()
+        XCTAssertEqual(dualStatus.activeModelId, "qwen3.5-4b-q4")
+        XCTAssertEqual(dualStatus.activeEmbeddingModelId, "bge-small-en-v1.5")
+        XCTAssertEqual(dualStatus.loadedEmbeddingModelId, "bge-small-en-v1.5")
+        XCTAssertEqual(dualStatus.activeEmbeddingStatus, "ready")
+        let dualCatalog = coordinator.catalog()
+        XCTAssertEqual(dualCatalog.activeModelId, "qwen3.5-4b-q4")
+        XCTAssertEqual(dualCatalog.activeEmbeddingModelId, "bge-small-en-v1.5")
+        let chatMetricsAfterEmbedLoad = await chatBackend.metrics()
+        XCTAssertEqual(chatMetricsAfterEmbedLoad.unloads, 0)
+
+        // 3. Greedy temperature 0 tool-call generation uses chatBackend without disturbing embedding slot.
+        let completion = try await coordinator.generateStream(
+            messages: [LocalChatMessage(role: "user", content: "Open notes")],
+            tools: [LocalToolSpec(name: "VIEWS", description: "Open view", parameters: ["type": "object"])],
+            temperature: 0.0
+        )
+        XCTAssertEqual(completion.finishReason, "tool_calls")
+        XCTAssertEqual(completion.toolCalls.first?.name, "VIEWS")
+        XCTAssertEqual(coordinator.activeEmbeddingModelId, "bge-small-en-v1.5")
+        let chatMetricsAfterGen = await chatBackend.metrics()
+        XCTAssertEqual(chatMetricsAfterGen.lastTemp, 0.0)
+
+        // 4. Switching chat model to Gemma 4 E2B keeps bge-small-en-v1.5 resident!
+        _ = try await coordinator.activate(modelId: "gemma-4-e2b-it-q4", verifyChecksum: false)
+        XCTAssertEqual(coordinator.activeModelId, "gemma-4-e2b-it-q4")
+        XCTAssertEqual(coordinator.activeEmbeddingModelId, "bge-small-en-v1.5")
+        let embedMetricsAfterChatSwitch = await embedBackend.metrics()
+        XCTAssertEqual(embedMetricsAfterChatSwitch.unloads, 0)
+
+        // 5. embed(text:) routes to embeddingBackend and returns 384-d L2-normalized vector.
+        let vec = try await coordinator.embed(text: "find my ramen receipts")
+        XCTAssertEqual(vec.count, 384)
+        XCTAssertEqual(vec[0], 0.6, accuracy: 1e-5)
+        XCTAssertEqual(vec[1], 0.8, accuracy: 1e-5)
+
+        // 6. unloadChat() leaves bge-small-en-v1.5 warm; unloadEmbedding() + embed() auto-loads bge-small from disk!
+        await coordinator.unloadChat()
+        XCTAssertNil(coordinator.activeModelId)
+        XCTAssertEqual(coordinator.activeEmbeddingModelId, "bge-small-en-v1.5")
+
+        await coordinator.unloadEmbedding()
+        XCTAssertNil(coordinator.activeEmbeddingModelId)
+
+        let autoLoadedVec = try await coordinator.embed(text: "auto load bge small")
+        XCTAssertEqual(autoLoadedVec.count, 384)
+        XCTAssertEqual(coordinator.activeEmbeddingModelId, "bge-small-en-v1.5")
+        XCTAssertEqual(coordinator.status().activeEmbeddingModelId, "bge-small-en-v1.5")
+
+        // 7. Deleting bge-small unloads ONLY the embedding slot, leaving active chat model untouched.
+        _ = try await coordinator.activate(modelId: "qwen3.5-4b-q4", verifyChecksum: false)
+        try await coordinator.delete(modelId: "bge-small-en-v1.5")
+        XCTAssertEqual(coordinator.activeModelId, "qwen3.5-4b-q4")
+        XCTAssertNil(coordinator.activeEmbeddingModelId)
+    }
 }
