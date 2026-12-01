@@ -175,6 +175,7 @@ local scope = target == 2 and "organization-day" or "subscription-minute"
 redis.call("ZADD", KEYS[5], ARGV[11], ARGV[7])
 redis.call("HSET", KEYS[4], "state", "dispatched", "id", ARGV[7], "userId", ARGV[8], "organizationId", ARGV[9],
   "admittedAt", ARGV[10], "recoverAt", ARGV[11], "observedAt", ARGV[12], "scope", scope)
+if ARGV[13] ~= "" then redis.call("HSET", KEYS[4], "supplierId", ARGV[13], "supplierStartsBefore", ARGV[14]) end
 count(KEYS[1], ARGV[2])
 count(KEYS[target], target == 2 and ARGV[4] or ARGV[6])
 return scope`
@@ -207,6 +208,7 @@ export effect function sweepClefAttempts(cache: InferenceCache, at: number) {
 
 interface DecisionAdmission {
   readonly scope: Scope
+  readonly supplierStartsBefore?: number
   readonly settle?: (outcome: DecisionAttemptOutcome) => Promise<unknown>
 }
 
@@ -214,6 +216,9 @@ async function cachedQuota(runtime: InferenceRuntime, grant: ObservedInferenceGr
   const now = Date.now()
   const denied = cachedGrantRefusal(grant, now)
   if (denied !== undefined) throw denied
+  const gate = runtime.durableProvider
+  const supplier = gate?.capacity.take(grant, { provider: "cloudflare", operation: "clef" }, now, gate.defer)
+  if (supplier instanceof Refused) throw supplier
   const daily = decisionDailyLimit(grant.clefFunding)
   const extra = decisionContinuationLimit(grant.clefFunding.tag === "SubscribedDecisionFunding" ? grant.clefFunding.rpm : 0)
   const { cache } = runtime
@@ -221,6 +226,10 @@ async function cachedQuota(runtime: InferenceRuntime, grant: ObservedInferenceGr
   const id = newId()
   const settle = (end: DecisionAttemptOutcome) => {
     const result = settleClefAttempt(cache, id, end, Date.now(), "live")
+      .then((closed) => {
+        if (closed === 1 && end === "DecisionUnsent") supplier?.returnUnused()
+        return closed
+      })
     retain(result)
     return result
   }
@@ -229,14 +238,16 @@ async function cachedQuota(runtime: InferenceRuntime, grant: ObservedInferenceGr
     prefix + daily.name + ":" + grant.caller.organizationId,
     prefix + extra.name + ":" + grant.caller.organizationId, attemptKey(cache, id), attemptQueue(cache),
     decisionAccountLimit.limit, decisionAccountLimit.windowMs, daily.limit, daily.windowMs, extra.limit, extra.windowMs,
-    id, grant.caller.userId, grant.caller.organizationId, now, now + decisionAttemptRecoveryMs, grant.checkedAt])
+    id, grant.caller.userId, grant.caller.organizationId, now, now + decisionAttemptRecoveryMs, grant.checkedAt,
+    supplier?.id ?? "", supplier?.startsBefore ?? 0])
     .catch(async (failure: unknown) => {
       await settle("DecisionUnsent").catch(() => undefined)
       throw failure
     })
+  if (outcome === "organization-day" || outcome === "subscription-minute") return { scope: outcome, settle, supplierStartsBefore: supplier?.startsBefore }
+  if (outcome === "account-full" || outcome === "daily-full" || outcome === "minute-full" || outcome === "attempt-exists") supplier?.returnUnused()
   if (outcome === "account-full") throw new RateLimited()
   if (outcome === "daily-full" || outcome === "minute-full") throw new DecisionLimited({ scope: outcome === "daily-full" ? "organization-day" : "subscription-minute" })
-  if (outcome === "organization-day" || outcome === "subscription-minute") return { scope: outcome, settle }
   throw new Error("unrecognized Clef quota result")
 }
 
@@ -320,9 +331,13 @@ async function answerDecision(request: Request, env: ClefEnv, account: string, q
     const input: Parameters<typeof binding.run>[1] = { model, ...question(decoded.value) }
     const answer = await Effect.runPromise(Effect.timeout(Effect.tryPromise({
       try: () => {
-        const denied = grant === undefined ? undefined : cachedGrantRefusal(grant, Date.now())
+        const now = Date.now()
+        const denied = grant === undefined ? undefined : cachedGrantRefusal(grant, now)
         if (denied) return Promise.reject(denied)
-        const permit = grant && observed?.capacity?.take(grant, { provider: "cloudflare", operation: "clef" }, Date.now(), observed.defer)
+        if (admitted.supplierStartsBefore !== undefined && now >= admitted.supplierStartsBefore) {
+          return Promise.reject(refused("ServiceUnavailable", "NoReason", now + 1000))
+        }
+        const permit = grant && observed?.capacity?.take(grant, { provider: "cloudflare", operation: "clef" }, now, observed.defer)
         if (permit instanceof Refused) return Promise.reject(permit)
         started = true
         return binding.run(modelId, input)

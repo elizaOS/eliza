@@ -706,10 +706,10 @@ module cachedJourney {
       const heard = await call("voice/stt", { method:"POST", headers:bearer, body:recordingForm({}) })
       assert.equal(heard.status, 200, await heard.clone().text())
       assert.match(await heard.text(), new RegExp(spokenTranscript))
-      const decide = () => call("decisions", {
+      const decide = (bindings = offline) => call("decisions", {
         method: "POST", headers: { origin: web, cookie: "__Host-eliza-session=" + session.access, "content-type": "application/json" },
         body: JSON.stringify({ kind: "mode", action: "Send an email" })
-      })
+      }, bindings)
       const clefQueue = ledger.prefix + "clef:pending"
       const clefKey = (id: string) => ledger.prefix + "clef:attempt:" + id
       const clefPending = async () => Schema.decodeUnknownSync(Schema.Array(Schema.String))(
@@ -1034,9 +1034,10 @@ module cachedJourney {
       assert.equal(afterRevocation.status, 402, await afterRevocation.text())
 
       const exposure = JSON.stringify({
-        globalMicros: 50_000, accountMicros: 50_000, providers: { llm: 50_000 }, maximumPerCallMicros: { llm: { "chat/upstream-chat": 200 } },
+        globalMicros: 50_000, accountMicros: 50_000, providers: { llm: 50_000, cloudflare: 50_000 },
+        maximumPerCallMicros: { llm: { "chat/upstream-chat": 200 }, cloudflare: { clef: 300 } },
       })
-      const publicOnline = { ...env, PUBLIC_INFERENCE_EXPOSURE_LIMITS: exposure }
+      const publicOnline = { ...env, AI, PUBLIC_INFERENCE_EXPOSURE_LIMITS: exposure }
       const publicOffline = { ...offline, PUBLIC_INFERENCE_EXPOSURE_LIMITS: exposure }
       requirePublicInferenceCapacity(publicOnline)
       requirePublicInferenceCapacity(publicOffline)
@@ -1096,6 +1097,31 @@ module cachedJourney {
         ["%" + expiredPublicKey + "%", expiredPermit.publicPermitId]
       )
       assert.deepEqual(unsent.rows, [{ cost_upper: 0, captured: 0, charged: 0 }])
+
+      const priorClefCalls = clefModels.length
+      const warmingClef = await decide(publicOnline)
+      assert.equal(warmingClef.status, 503, await warmingClef.text())
+      await drain()
+      assert.deepEqual([await clefPending(), clefModels.length], [[], priorClefCalls])
+      let publicClefReceipt: string | undefined
+      inspectClef = async () => {
+        const id = (await clefPending())[0]
+        assert.ok(id)
+        publicClefReceipt = clefKey(id)
+        const [state, supplier, startsBefore] = Schema.decodeUnknownSync(Schema.Tuple([Schema.String, Schema.NonEmptyString, Schema.NumberFromString]))(
+          await ledger.command(["HMGET", publicClefReceipt, "state", "supplierId", "supplierStartsBefore"])
+        )
+        assert.equal(state, "dispatched")
+        assert.ok(supplier && startsBefore > Date.now())
+      }
+      try {
+        const answered = await decide(publicOffline)
+        assert.equal(answered.status, 200, await answered.text())
+        assert.ok(publicClefReceipt)
+        assert.deepEqual([await clefOutcome(publicClefReceipt), clefModels.length], [["DecisionResponded", "1"], priorClefCalls + 1])
+      } finally {
+        inspectClef = undefined
+      }
     } finally {
       await drain()
       await resources.disposeAsync()
