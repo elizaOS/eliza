@@ -5,7 +5,7 @@ import { bindingHash, readOperation, receiptOutcome } from "@elizaos/agent"
 import {
   type CalendarPhoneNow, type CalendarPhonePort, type FeedEvent, type KeptNumbers, type ShownRead, CalendarPhoneActions, agentEventFields, boundIn, calendarCapabilities, changeRequestAsAsked, changeRequestComplete,
   changeRequestRevision, civilDay, createChangeRequestsStore, createInspections, createShownStore, decodeChangeRequest, executeCalendarOnPhone, feedParams, feedRow, feedRows, filedBy,
-  filedRequests, localWallTime, numbersStartAt, numbersUnreadAt, readHolds, repeatText, reviewedReadsMachine, shiftDays, wallDateTime, writeSeen,
+  filedRequests, localWallTime, numbersStartAt, numbersUnreadAt, phoneRow, readHolds, repeatText, reviewedReadsMachine, shiftDays, wallDateTime, writeSeen,
 } from "../src/index.vibe"
 
 module node {
@@ -181,10 +181,23 @@ describe("The agent's calendar as the phone shows it", () => {
         feedEvent({ id: "year-only-allday", isAllDay: true, startAt: "2026", endAt: "2026" }),
         feedEvent({ id: "impossible-allday", isAllDay: true, startAt: "2026-02-30", endAt: "2026-03-01" }),
         feedEvent({ id: "bad-month-allday", isAllDay: true, startAt: "2026-13-01", endAt: "2026-13-02" }),
+        feedEvent({ id: "bad-time-allday", isAllDay: true, startAt: "2026-11-24Tinvalid", endAt: "2026-11-25" }),
+        feedEvent({ id: "extra-line-allday", isAllDay: true, startAt: "2026-11-24\n", endAt: "2026-11-25" }),
       ],
     }, asked)
-    expect([whole?.rows.map((row) => row.key), whole?.partial, whole?.exact, feedRows({ state: "unavailable", timeMin: "", timeMax: "", events: [] }, asked)])
+    expect.soft([whole?.rows.map((row) => row.key), whole?.partial, whole?.exact, feedRows({ state: "unavailable", timeMin: "", timeMax: "", events: [] }, asked)])
       .toEqual([["lunch", "holiday"], true, true, undefined])
+
+    inZone("Atlantic/Azores")
+    const historical = feedEvent({ isAllDay: true, startAt: "1916-06-17", endAt: "1916-06-18" })
+    const dayOnPhone = phoneRow({
+      id: historical.id, calendarId: historical.calendarId,
+      begin: Date.parse(historical.startAt), end: Date.parse(historical.endAt), allDay: true, recurring: false,
+    })
+    const stamped = feedRow({ ...historical, provider: "eliza", startAt: "1916-06-17T00:00:00.000Z", endAt: "1916-06-18T00:00:00.000Z" })
+    const localDays = [feedRow(historical), dayOnPhone, stamped].map(({ begin, end }) => [begin, end])
+    const expected = [Date.parse("1916-06-17T02:00:00Z"), Date.parse("1916-06-18T01:00:00Z")]
+    expect(localDays).toEqual([expected, expected, expected])
   })
 
   it(`An agent write is read back, and an all-day event goes as whole UTC dates (spec/calendar/screen/writing.md, "An applied create, change or answer is read back; only a read back that finds it as asked says saved"; spec/calendar/screen/writing.md, "An applied deletion is never reported as an event Calendar could not look up"; spec/calendar/screen/editor.md, "An event ends after it starts")`, () => {

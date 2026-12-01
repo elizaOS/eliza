@@ -80,15 +80,12 @@ export function weekStart(civil: number): number {
 }
 
 export function localDateStart(iso: string): number {
-  const match = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/.exec(iso)
-  if (match === null) return Number.NaN
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const date = Number(match[3])
-  const at = new Date(0)
-  at.setFullYear(year, month - 1, date)
-  at.setHours(0, 0, 0, 0)
-  return at.getFullYear() === year && at.getMonth() === month - 1 && at.getDate() === date ? at.getTime() : Number.NaN
+  const day = /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2}))?$/.exec(iso)
+  if (day === null || day[0] !== iso || !Number.isFinite(Date.parse(iso.replace(" ", "T")))) return Number.NaN
+  const midnight = new Date(`${iso.slice(0, 10)}T00:00:00`)
+  return midnight.getFullYear() === Number(day[1]) && midnight.getMonth() === Number(day[2]) - 1 && midnight.getDate() === Number(day[3])
+    ? midnight.getTime()
+    : Number.NaN
 }
 
 export function plainHttps(url: string): boolean {
