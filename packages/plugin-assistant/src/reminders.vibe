@@ -18,7 +18,7 @@ import { namedRoutines } from "./routines.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 import { plain } from "./todos.vibe"
 
-import { fireTimeText, hhmm, localMinutes, minuteOf, offsetInstant, wallText, zonedInstant } from "./time.vibe"
+import { civilDate, fireTimeText, hhmm, localMinutes, minuteOf, offsetInstant, wallText, zonedInstant } from "./time.vibe"
 
 export const reminderKind = "personal-assistant.reminder"
 
@@ -307,7 +307,23 @@ export effect function liveReminders() {
   return (try scheduler.list()).filter((task) => task.kind === reminderKind && live.has(task.status))
 }
 
-function verbOf(answer: ReminderAnswer, at: number, minuteOfDay: number): TaskVerb {
+function nextCivilDate(date: string): string {
+  const day = new Date(`${date}T12:00:00Z`)
+  day.setUTCDate(day.getUTCDate() + 1)
+  return day.toISOString().slice(0, 10)
+}
+
+function snoozeUntil(answer: ReminderAnswer, at: number, minuteOfDay: number, zone: string): number {
+  const minutes = answer.until === "tonight" ? minutesUntilTonight(minuteOfDay) : minutesUntilTomorrowMorning(minuteOfDay)
+  const fallback = (Math.floor(at / 60_000) + minutes) * 60_000
+  const date = civilDate(at, zone)
+  const target = answer.until === "tonight"
+    ? zonedInstant(minuteOfDay < 1200 ? date : nextCivilDate(date), "20:00", zone)
+    : zonedInstant(nextCivilDate(date), "08:00", zone)
+  return target !== undefined && target > at ? target : fallback
+}
+
+function verbOf(answer: ReminderAnswer, at: number, minuteOfDay: number, zone: string): TaskVerb {
   switch (answer.op) {
     case "complete": return { tag: "Complete" }
     case "dismiss": return { tag: "Dismiss" }
@@ -315,8 +331,7 @@ function verbOf(answer: ReminderAnswer, at: number, minuteOfDay: number): TaskVe
     case "skip": return { tag: "Skip" }
     case "snooze": {
       if (answer.until === undefined) return { tag: "SnoozeFor", minutes: answer.minutes ?? 10 }
-      const minutes = answer.until === "tonight" ? minutesUntilTonight(minuteOfDay) : minutesUntilTomorrowMorning(minuteOfDay)
-      return { tag: "SnoozeUntil", until: (Math.floor(at / 60_000) + minutes) * 60_000 }
+      return { tag: "SnoozeUntil", until: snoozeUntil(answer, at, minuteOfDay, zone) }
     }
   }
 }
@@ -371,7 +386,7 @@ export effect function answerReminder(input: unknown, messageId: string) {
   const facts = { operation: `reminder.${answer.op}`, kind: "reminder", id: task.taskId, key, at }
   const scheduler = try Scheduler
   const zone = try ownerClockAt(at)
-  const verb = verbOf(answer, at, localMinutes(at, zone) % 1440)
+  const verb = verbOf(answer, at, localMinutes(at, zone) % 1440, zone)
   const until = verb.tag === "SnoozeUntil" ? ` until ${fireTimeText(verb.until, zone, at)}` : ""
   const reply: VerbAnswer | SchedulerUnavailable = scheduler.answer(task.taskId, verb, key) catch (refused) => refused
   const receipt = schedulerReceipt(facts, reply)
