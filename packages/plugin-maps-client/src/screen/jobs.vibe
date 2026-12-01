@@ -2,7 +2,7 @@
 import { CloudError } from "@elizaos/cloud"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import type { Grant as Allowed } from "../../gen/core__permission.effect.vibe"
-import { maxFixAgeMs, maxFixAheadMs } from "../../gen/maps__navigation.effect.vibe"
+import { freshFix } from "../../gen/maps__navigation.effect.vibe"
 import { savedChangeDone } from "../../gen/maps__savedPlaces.effect.vibe"
 import * as Screen from "../../gen/maps__screen.effect.vibe"
 import { pressMs, typingMs } from "../../gen/maps__screen.effect.vibe"
@@ -274,7 +274,7 @@ function located(session: number, once: boolean): Stream.Stream<Ev, never, MapsS
       |> Stream.mapEffect(%, (entry) => effect {
         if (entry === undefined) return undefined
         const ageMs = (try Clock.currentTimeMillis) - entry.fix.taken
-        const fresh = ageMs <= maxFixAgeMs && ageMs >= -maxFixAheadMs
+        const fresh = freshFix(ageMs)
         if (entry.fromGps && fresh) gps = true
         if (once && !fresh) return undefined
         return { fix: entry.fix, ageMs, fresh }
@@ -673,9 +673,10 @@ effect function handoffs(): void!!(MapsScreenHost | MapsHandoff | Screen.Machine
     const query = try handoff.handed()
     if (query === undefined) return
     const current = try screen.get()
-    if (!Screen.canHandOver(current, query, query.length, 0) || Screen.canContinueDisclosure(current)) return
+    const chars = [...query].length
+    if (!Screen.canHandOver(current, query, chars, 0) || Screen.canContinueDisclosure(current)) return
     try handoff.begin(query)
-    const taken = try (screen.send({ type: "handOver", query, chars: query.length, meeting: 0 }) |> Effect.as(%, true) |> Effect.orElseSucceed(%, () => false))
+    const taken = try (screen.send({ type: "handOver", query, chars, meeting: 0 }) |> Effect.as(%, true) |> Effect.orElseSucceed(%, () => false))
     try handoff.settle(query, taken)
   })
 }
