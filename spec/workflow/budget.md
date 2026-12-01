@@ -23,9 +23,9 @@ It records its estimated prompt tokens, while the provider accounts for
 actual usage. With any owner ceiling a call reserves its estimated prompt
 tokens plus the output it is allowed to request. The smallest remaining
 owner allowance determines that output request. When no output fits,
-the budget refuses the call. Reaching a run ceiling exhausts the budget.
-Reaching the step ceiling leaves room for subsequent steps. Halting a
-budget is permanent.
+the budget refuses the call. Reaching a run ceiling or refusing an over-budget call exhausts the budget;
+an admitted call that hits the step ceiling leaves room for subsequent steps.
+Halting a budget is permanent.
 
 ```quint
 type BudgetPhase = BudgetOpen | BudgetExhausted | BudgetHalted
