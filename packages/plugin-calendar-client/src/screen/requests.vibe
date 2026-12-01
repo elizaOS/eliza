@@ -3,6 +3,7 @@ import { Option, Schema } from "effect"
 import type { Change, InConversation, Reply, RequestState, Result } from "../../gen/calendar__screen__agent.ts"
 import { cardComplete, targetVerified } from "../../gen/calendar__screen__agent.ts"
 import { deviceTimeZone, knownTimeZone } from "../clock.vibe"
+import { PayloadRecord } from "../mutations/records.schema.vibe"
 import { changes } from "./changes.vibe"
 import { type FeedEvent, feedVersion } from "./feed.vibe"
 import type { ShownRow } from "./rows.vibe"
@@ -51,24 +52,21 @@ export const ChangeRequestSchema = Schema.Struct({
 })
 
 const decodeStored = Schema.decodeUnknownOption(Schema.fromJsonString(ChangeRequestSchema))
+const decodePayload = Schema.decodeUnknownOption(PayloadRecord, { onExcessProperty: "error" })
 
 export function decodeChangeRequest(raw: string): ChangeRequest | undefined {
   const decoded = decodeStored(raw)
   if (Option.isNone(decoded)) return undefined
   const value = decoded.value
-  return { ...value, fields: value.fields, targetStartAt: value.targetStartAt ?? "", state: value.state ?? "RequestPending" }
+  const targetStartAt = value.targetStartAt ?? ""
+  const known = value.known && value.change !== "Create" && value.revision.trim() !== ""
+    && Number.isFinite(Date.parse(value.expiresAt)) && Number.isFinite(Date.parse(targetStartAt))
+    && ((value.change === "Update") === (value.fields !== undefined))
+  return { ...value, fields: value.fields, targetStartAt, known, state: value.state ?? "RequestPending" }
 }
 
-const states: Readonly<Record<string, RequestState>> = {
-  pending: "RequestPending", expired: "RequestExpired", retryable: "RequestRetryable", rejected: "RequestRejected",
-  approved: "RequestDone", done: "RequestDone", executed: "RequestDone", failed: "RequestFailed",
-}
 const kinds: Readonly<Record<string, Change>> = { schedule_event: "Create", modify_event: "Update", cancel_event: "Delete", respond_invitation: "Respond" }
-const answers: Readonly<Record<string, Reply>> = { accepted: "Going", tentative: "Maybe", declined: "NotGoing" }
-const fieldKeys = new Set(["title", "description", "location", "startAt", "endAt", "isAllDay", "timeZone", "attendees"])
-const changeKeys = new Set(["action", "account", "source", "target", "scope", "fields", "recurrence", "response", "notifyAttendees"])
-const fielded = new Set<Change>(["Create", "Update"])
-
+const answers: Readonly<Record<"accepted" | "tentative" | "declined", Reply>> = { accepted: "Going", tentative: "Maybe", declined: "NotGoing" }
 const lookup = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined)
 
 function asRecord(value: unknown): Readonly<Record<string, unknown>> | undefined {
@@ -77,19 +75,6 @@ function asRecord(value: unknown): Readonly<Record<string, unknown>> | undefined
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : ""
-}
-
-function fieldsOf(value: unknown): { fields: ChangeRequestFields | undefined; known: boolean } {
-  const fields = asRecord(value)
-  if (fields === undefined) return { fields: undefined, known: value === undefined }
-  const attendees = Array.isArray(fields.attendees) ? fields.attendees.filter((one): one is string => typeof one === "string") : []
-  return {
-    fields: {
-      title: text(fields.title), description: text(fields.description), location: text(fields.location), startAt: text(fields.startAt),
-      endAt: text(fields.endAt), isAllDay: fields.isAllDay === true, timeZone: text(fields.timeZone), attendees,
-    },
-    known: Object.keys(fields).every((key) => fieldKeys.has(key)) && typeof fields.title === "string" && typeof fields.startAt === "string" && typeof fields.endAt === "string",
-  }
 }
 
 export type ReviewedTimes =
@@ -110,9 +95,8 @@ export function changeRequestTimeValid(request: ChangeRequest): boolean {
 }
 
 function matchesStart(matched: ShownRow, expectedStartAt: string): boolean {
-  if (expectedStartAt === "") return true
-  const parsed = matched.allDay ? localDateStart(expectedStartAt) : Date.parse(expectedStartAt)
-  return Number.isFinite(parsed) && matched.begin === parsed
+  const parsed = Date.parse(expectedStartAt)
+  return Number.isFinite(parsed) && matched.begin === (matched.allDay ? localDateStart(expectedStartAt) : parsed)
 }
 
 export function changeRequestVerified(request: ChangeRequest, rows: ReadonlyArray<ShownRow>): boolean {
@@ -224,32 +208,31 @@ export function createChangeRequestsStore(): ChangeRequestsStore {
       if (wire === undefined || change === undefined) return undefined
       const kind = lookup(kinds, text(change.action))
       const id = text(wire.id)
-      if (kind === undefined || id === "" || text(wire.state) !== "pending") return undefined
       const revision = text(wire.revision)
+      if (kind === undefined || id === "" || revision.trim() === "" || text(wire.state) !== "pending") return undefined
       const before = numbers.get(id)
       next = Math.max(next, floor)
       const counted = before === undefined
         ? { filing: ++next, revision, changes: 0 }
         : before.revision === revision ? before : { ...before, revision, changes: before.changes + 1 }
       numbers.set(id, counted)
-      const target = asRecord(change.target)
-      const source = asRecord(target?.source ?? change.source)
-      const { fields, known } = fieldsOf(change.fields)
+      const checked = Option.getOrUndefined(decodePayload(change))
+      const target = checked !== undefined && "target" in checked ? checked.target : undefined
+      const source = checked?.action === "schedule_event" ? checked.source : target?.source
+      const fields = checked !== undefined && "fields" in checked ? { ...checked.fields, attendees: checked.fields.attendees ?? [] } : undefined
       const targetStartAt = text(payload?.targetStartAt)
-      const shownWhole = known && Object.keys(change).every((key) => changeKeys.has(key)) && (change.recurrence === undefined || change.recurrence === null)
-        && fielded.has(kind) === (fields !== undefined) && (kind === "Create" || targetStartAt !== "")
-      const scope = text(change.scope)
       const expiresAt = text(wire.expiresAt)
-      const expiredAt = now !== undefined && Date.parse(expiresAt) <= now
+      const expiry = Date.parse(expiresAt)
+      const known = checked !== undefined && Number.isFinite(expiry)
+        && (checked.action === "schedule_event" ? checked.recurrence === null : Number.isFinite(Date.parse(targetStartAt)))
       return {
         filing: counted.filing, id, revision, changes: counted.changes, change: kind,
-        reply: kind === "Respond" ? (lookup(answers, text(change.response)) ?? "NoReply") : "NoReply",
-        fields, occurrences: scope === "instance" || scope === "this_and_following" || scope === "series" ? scope : "",
-        eventId: text(target?.eventId), calendarId: text(source?.calendarId), targetStartAt,
-        expectedVersion: text(target?.expectedVersion),
-        notify: change.notifyAttendees === true, known: shownWhole,
-        expiresAt,
-        state: expiredAt ? "RequestExpired" : (lookup(states, text(wire.state)) ?? "RequestFailed"),
+        reply: checked?.action === "respond_invitation" ? answers[checked.response] : "NoReply",
+        fields, occurrences: checked !== undefined && "scope" in checked ? checked.scope : "",
+        eventId: target?.eventId ?? "", calendarId: source?.calendarId ?? "", targetStartAt,
+        expectedVersion: target?.expectedVersion ?? "", notify: checked !== undefined && "notifyAttendees" in checked && checked.notifyAttendees === true,
+        known, expiresAt,
+        state: !Number.isFinite(expiry) ? "RequestFailed" : now !== undefined && expiry <= now ? "RequestExpired" : "RequestPending",
       }
     },
     keep(request) {

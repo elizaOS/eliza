@@ -97,9 +97,10 @@ describe("The agent's change cards", () => {
     const lunch = createShownStore().keep("Google", day, [event(day, "lunch", "Lunch", 12, { version: "v1", answer: "AnswerAwaited", answerable: true, cancel: "DeclineInvitation" })])
     const begin = lunch[0]?.begin ?? 0
     const requests = createChangeRequestsStore()
+    const source = { provider: "google", side: "owner", grantId: "grant", connectorAccountId: "owner", calendarId: "primary" }
     const wire = (id: string, startAt: number, revision = "r1") => ({
       id, revision, state: "pending", expiresAt: new Date(begin).toISOString(),
-      payload: { change: { action: "respond_invitation", account: "owner", scope: "instance", response: "accepted", target: { source: { calendarId: "primary" }, eventId: "lunch", expectedVersion: "v1" } }, targetStartAt: new Date(startAt).toISOString() },
+      payload: { change: { action: "respond_invitation", account: "owner", scope: "instance", response: "accepted", target: { source, eventId: "lunch", expectedVersion: "v1" } }, targetStartAt: new Date(startAt).toISOString() },
     })
     const matching = requests.fromWire(wire("req-1", begin), 0, begin - 60_000)
     const moved = requests.fromWire(wire("req-2", begin + 3_600_000), 0, begin - 60_000)
@@ -111,17 +112,34 @@ describe("The agent's change cards", () => {
     const fields = { title: "Gym", description: "", location: "", startAt: new Date(begin).toISOString(), endAt: new Date(begin + 3_600_000).toISOString(), isAllDay: false, timeZone: "UTC", attendees: [] }
     const filed = (id: string, change: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
       requests.fromWire({ id, revision: "r1", state: "pending", expiresAt: new Date(begin).toISOString(), payload: { change, ...extra } }, 0, begin - 60_000)
-    const create = { action: "schedule_event", account: "owner", source: { calendarId: "primary" }, fields, recurrence: null }
-    const target = { source: { calendarId: "primary" }, eventId: "lunch", expectedVersion: "v1" }
+    const create = { action: "schedule_event", account: "owner", source, fields, recurrence: null }
+    const target = { source, eventId: "lunch", expectedVersion: "v1" }
     const cards = [
       filed("create", create),
-      filed("repeating", { ...create, recurrence: { frequency: "daily", interval: 1 } }),
-      filed("no-fields", { action: "schedule_event", account: "owner", source: { calendarId: "primary" }, recurrence: null }),
+      filed("repeating", { ...create, recurrence: { rule: "daily" } }),
+      filed("no-fields", { action: "schedule_event", account: "owner", source, recurrence: null }),
       filed("update-unplaced", { action: "modify_event", account: "owner", target, scope: "instance", fields }),
       filed("update", { action: "modify_event", account: "owner", target, scope: "instance", fields }, { targetStartAt: new Date(begin).toISOString() }),
     ]
     expect(cards.map((card) => [card?.known, card !== undefined && changeRequestComplete(card, lunch)])).toEqual([[true, true], [false, false], [false, false], [false, false], [true, true]])
+    const malformed = [
+      filed("missing-description", { ...create, fields: { ...fields, description: undefined } }),
+      filed("non-boolean-all-day", { ...create, fields: { ...fields, isAllDay: "true" } }),
+      filed("bad-attendee", { ...create, fields: { ...fields, attendees: ["guest@example.test", false] } }),
+      filed("unknown-scope", { action: "modify_event", account: "owner", target, scope: "some", fields }, { targetStartAt: new Date(begin).toISOString() }),
+      filed("unknown-response", { action: "respond_invitation", account: "owner", target, scope: "instance", response: "later" }, { targetStartAt: new Date(begin).toISOString() }),
+      filed("absent-recurrence", { ...create, recurrence: undefined }),
+    ]
+    expect(malformed.map((card) => [card?.known, card !== undefined && changeRequestComplete(card, lunch)])).toEqual(Array.from({ length: 6 }, () => [false, false]))
+    const badExpiry = requests.fromWire({ ...wire("bad-expiry", begin), expiresAt: "invalid" }, 0)
+    expect([badExpiry?.state, badExpiry !== undefined && changeRequestComplete(badExpiry, lunch)]).toEqual(["RequestFailed", false])
+    expect(requests.fromWire(wire("no-revision", begin, ""), 0)).toBeUndefined()
     expect(decodeChangeRequest(JSON.stringify(matching))).toEqual(matching)
+    const legacy = decodeChangeRequest(JSON.stringify({ ...matching, targetStartAt: undefined }))
+    expect([legacy?.id, legacy?.state, legacy !== undefined && changeRequestComplete(legacy, lunch)]).toEqual(["req-1", "RequestPending", false])
+    const restoredCreate = decodeChangeRequest(JSON.stringify(cards[0]))
+    expect([restoredCreate?.id, restoredCreate?.fields, restoredCreate?.state, restoredCreate !== undefined && changeRequestComplete(restoredCreate, lunch)])
+      .toEqual(["create", fields, "RequestPending", false])
     expect([decodeChangeRequest("not-json"), decodeChangeRequest(JSON.stringify({ filing: "bad" }))]).toEqual([undefined, undefined])
   })
 })
