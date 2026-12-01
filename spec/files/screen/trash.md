@@ -17,10 +17,12 @@ area's, given with each answer.
 ### The Trash holds whether the owner is looking at it and the app may read the storage, the items it lists, the job it is working on, the items waiting to go in, what is shown before erasing, and what was just deleted
 
 A listed item is named by the mark the phone gave it when it went in, the
-file it was, its name, its volume, and the time it is kept until. A job
-moves items in, brings entries back, or erases entries; it may carry the
-number of an agent's request the owner approved. The owner may mark several
-listed entries, by their marks, to bring back or erase together.
+file it was, its name, its volume, the time it is kept until, and whether
+its record could be read; an entry whose record could not be read names no
+file and no time, is never brought back, and leaves only when it is erased.
+A job moves items in, brings entries back, or erases entries; it may carry
+the number of an agent's request the owner approved. The owner may mark
+several listed entries, by their marks, to bring back or erase together.
 
 ```quint
 import read as R from "../../core/read"
@@ -470,6 +472,8 @@ pure def restoreMarked(s: Trash, now: int, by: Actor): Moved =
 ```
 
 ### Only entries the Trash lists are brought back
+
+An entry whose record could not be read is never brought back.
 
 ```quint
 pure def stepOnlyListedEntriesAreRestored(before: Trash, after: Trash, out: List[Effect]): bool =
