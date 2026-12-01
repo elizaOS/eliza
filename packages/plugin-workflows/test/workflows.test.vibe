@@ -845,6 +845,40 @@ it.live('Turn on generated code only after review and resume it without repeatin
   try check(() => assert.deepStrictEqual([limited.status, drafts], ["failed", 1]))
 })
 
+it.live('Concurrent generated workflow saves with the same mutationId replay one receipt or return 409 on conflict (spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes")', effect () => {
+  const rig = try harness()
+  const request = (path: string, body: object) => promise(() => call(rig.routes, path, body))
+  const save = { name: "Summary", description: "Drafts a summary", source: generatedSource, mutationId: "44444444-4444-4444-8444-444444444441" }
+  const [firstCreate, secondCreate] = try Effect.all([
+    request("/api/workflow/workflows", save), request("/api/workflow/workflows", save),
+  ], { concurrency: 2 })
+  const created = (firstCreate.body as { readonly receipt: { readonly workflowId: string; readonly versionId: string } }).receipt
+  const path = `/api/workflow/workflows/${created.workflowId}`
+  const editedSource = generatedSource.replace("Summarize ", "Outline ")
+  const edit = { ...save, description: "Edited", source: editedSource, mutationId: "44444444-4444-4444-8444-444444444442", expectedVersionId: created.versionId }
+  const [firstEdit, secondEdit] = try Effect.all([request(path, edit), request(path, edit)], { concurrency: 2 })
+  const edited = (firstEdit.body as { readonly receipt: { readonly versionId: string; readonly previousVersionId: string } }).receipt
+  const [replayEdit, reboundEdit] = try Effect.all([
+    request(path, edit), request(path, { ...edit, expectedVersionId: edited.versionId }),
+  ], { concurrency: 2 })
+  const conflict = { ...save, mutationId: "44444444-4444-4444-8444-444444444443" }
+  const conflictOutcomes = try Effect.all([
+    request("/api/workflow/workflows", conflict),
+    request("/api/workflow/workflows", { ...conflict, source: editedSource }),
+  ], { concurrency: 2 })
+  try check(() => assert.deepStrictEqual({
+    creates: [firstCreate.status, secondCreate.status, secondCreate.body],
+    edits: [firstEdit.status, secondEdit.status, replayEdit.status, reboundEdit.status, secondEdit.body, replayEdit.body],
+    previousVersionId: edited.previousVersionId,
+    conflicts: conflictOutcomes.map(({ status }) => status).sort((a, b) => a - b),
+  }, {
+    creates: [201, 201, firstCreate.body],
+    edits: [200, 200, 200, 409, firstEdit.body, firstEdit.body],
+    previousVersionId: created.versionId,
+    conflicts: [201, 409],
+  }))
+})
+
 it.effect('End a run whose worker stops answering (spec/workflow/execution.md, "Story: End a run whose worker stops answering"; spec/workflow/execution.md, "A worker that overruns its run, its check or its line is stopped")', effect () => {
   try TestClock.setTime(Date.now())
   const silent: WorkflowWorkerPort = { open: () => succeed({ send: () => Effect.void, next: Effect.never, alive: succeed(true), close: Effect.void }) }
