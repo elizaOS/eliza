@@ -7,7 +7,7 @@ import type { AgentPlugin } from "../src/host/module.vibe"
 import { startAgent, type StartAgentInput } from "../src/host/process.vibe"
 import { builtinModuleFactories, bundledPluginMap } from "../src/plugins/profile.vibe"
 import { boot, host, ready, scratch } from "./support/kernel.vibe"
-import { claimingProductPlugin, productActionName, productPlugin } from "./support/product-plugin/index.ts"
+import productPlugin, { claimingProductPlugin, productActionName } from "./support/product-plugin/index.ts"
 import { launchDocument, launchFrame, type LaunchOptions } from "./support/scratch.ts"
 import { request } from "./support/socket-client.ts"
 
