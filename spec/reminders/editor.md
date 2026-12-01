@@ -1,7 +1,7 @@
 # Reminder editor
 
 The form for creating a new reminder or editing an existing one, built on the
-kit's [draft](./kit/draft.md). It validates the title, notes, list choice,
+shared [draft](../core/draft.md). It validates the title, notes, list choice,
 due date, optional due time, optional recurrence and bounded subtasks, enables
 Save only when the draft is both valid and dirty, and recovers an unsaved draft
 after a restart.
@@ -17,7 +17,7 @@ after a restart.
 Item id 0 is a new reminder; any positive id is an existing reminder.
 
 ```quint
-import draft as D from "./kit/draft"
+import draft as D from "../core/draft"
 
 type Editor = {
   open: bool,

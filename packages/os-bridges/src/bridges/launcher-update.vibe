@@ -18,6 +18,8 @@ module capacitor {
 }
 import { launcherUpdatePlugin } from capacitor
 export { launcherUpdatePlugin, LauncherUpdate, LauncherUpdatePage }
+export { useMachine as useLauncherUpdate } from "../../gen/os__launcherUpdate.react.ts"
+export { useMachine as useLauncherUpdatePage } from "../../gen/os__launcherUpdate__page.react.ts"
 
 module pure {
   /** @throws {never} */
@@ -86,7 +88,7 @@ export service LauncherUpdates {
   answer(ids: LauncherActivationIds, ready: boolean): void!BridgeFailure
   continueInstall(ids: LauncherActivationIds): void!BridgeFailure
   allowAutomatic(): boolean!!
-  readonly told: Stream.Stream<void>
+  readonly told: Stream.Stream<void, BridgeUnavailable>
 }
 
 export service UpdateNames {
@@ -228,9 +230,9 @@ export function phoneLauncherUpdates(port: LauncherUpdatePort) {
     continueInstall: (ids: LauncherActivationIds) => Effect.asVoid(nativeReply(name, "continueUpdate", Schema.Unknown, () => plugin.continueUpdate(ids))),
     allowAutomatic: () => Effect.map(Effect.option(nativeReply(name, "openUpdatePermissionSettings", Opened, () => plugin.openUpdatePermissionSettings())),
       (opened) => Option.isSome(opened) && opened.value.status === "opened"),
-    told: Stream.callback<void>((queue) => Effect.asVoid(Effect.forEach([port.ready, port.settled], (event) => Effect.acquireRelease(
-      Effect.option(tryPromise(() => plugin.addListener(event, () => Queue.offerUnsafe(queue, undefined)))),
-      (handle) => Option.isSome(handle) ? Effect.ignore(tryPromise(() => handle.value.remove())) : Effect.void,
+    told: Stream.callback<void, BridgeUnavailable>((queue) => Effect.asVoid(Effect.forEach([port.ready, port.settled], (event) => Effect.acquireRelease(
+      Effect.mapError(tryPromise(() => plugin.addListener(event, () => Queue.offerUnsafe(queue, undefined))), () => new BridgeUnavailable({ plugin: name, method: `addListener(${event})` })),
+      (handle) => Effect.ignore(tryPromise(() => handle.remove())),
     )))),
   })
 }
@@ -294,13 +296,14 @@ export const launcherClock = Layer.succeed(LauncherClock, {
 })
 
 // spec/os/launcherUpdate/index.md, "The installed version never goes down, the signing root never changes, and a phone past its first 30 seconds is never starting again"
-export effect function observeLauncher(): void!!(LauncherUpdates | UpdateNames | LauncherUpdate.Machine) {
+export effect function observeLauncher(): boolean!!(LauncherUpdates | UpdateNames | LauncherUpdate.Machine) {
   const mine = Option.getOrUndefined(try Effect.option((try LauncherUpdates).installed()))
-  if (mine === undefined || !hex64.test(mine.signer)) return
+  if (mine === undefined || !hex64.test(mine.signer)) return false
   const signer = try (try UpdateNames).number(mine.signer)
   const updates = try LauncherUpdate.Machine
   const event: Event = { type: "observePhone", installed: whole(mine.version), signer, permission: mine.permission }
-  if (LauncherUpdate.canObservePhone(try updates.get(), event.installed, event.signer, event.permission)) try Effect.ignore(updates.send(event))
+  if (!LauncherUpdate.canObservePhone(try updates.get(), event.installed, event.signer, event.permission)) return false
+  return Exit.isSuccess(try Effect.exit(updates.send(event)))
 }
 
 // spec/os/launcherUpdate/index.md, "Only the answer to the newest check is taken: a complete manifest replaces the offer, a withdrawn one removes it, and anything else keeps it"
@@ -388,14 +391,21 @@ export effect function followLauncher(returned: Stream.Stream<unknown>): void!!(
   const returns = try Queue.sliding<void>(1)
   try fork(Stream.runForEach(returned, () => Queue.offer(returns, undefined)))
   const shown = Queue.take(returns)
-  let wokeStarting = false
+  let startCheckAt: number | "done" | undefined
+  let misses = 0
   for (;;) {
-    try observeLauncher()
-    const state = try updates.get()
-    if (state.permission === "Starting" && !wokeStarting) {
-      wokeStarting = try race(Effect.as(shown, false), Effect.as(clock.until((try clock.now()) + startingWake), true))
-    } else {
+    const taken = try observeLauncher()
+    misses = taken ? 0 : Math.min(misses + 1, LauncherUpdate.maxDeferrals)
+    const now: number = try clock.now()
+    const { permission } = try updates.get()
+    if (permission === "Starting") startCheckAt ??= now + startingWake
+    const startup = permission === "Starting" && typeof startCheckAt === "number" ? startCheckAt : undefined
+    const wakes = [...(startup === undefined ? [] : [startup]), ...(taken ? [] : [now + LauncherUpdate.backoff(misses)])]
+    if (wakes.length === 0) {
       try shown
+    } else {
+      const wakeAt = Math.min(...wakes)
+      if ((try race(Effect.as(shown, false), Effect.as(clock.until(wakeAt), true))) && wakeAt === startup) startCheckAt = "done"
     }
   }
 }
@@ -464,11 +474,18 @@ export effect function followLauncherPage(returned: Stream.Stream<unknown>): voi
   const page = try LauncherUpdatePage.Machine
   const clock = try LauncherClock
   const told = try Queue.sliding<void>(1)
-  try fork(Stream.runForEach(Stream.merge((try LauncherUpdates).told, returned), () => Queue.offer(told, undefined)))
+  const deaf = try Ref.make(false)
+  const heard = () => Queue.offer(told, undefined)
+  try fork(Stream.runForEach(returned, heard))
+  try fork(Effect.catch(Stream.runForEach((try LauncherUpdates).told, heard), (refused) => effect {
+    try Effect.logWarning("The launcher's updater cannot tell of an update; its activation is read every second instead", refused)
+    try Ref.set(deaf, true)
+    try heard()
+  }))
   const next = Queue.take(told)
   for (;;) {
     try readActivation()
-    if (LauncherUpdatePage.following(try page.get())) try race(next, clock.until((try clock.now()) + LauncherUpdatePage.readEvery))
+    if (LauncherUpdatePage.following(try page.get()) || (try Ref.get(deaf))) try race(next, clock.until((try clock.now()) + LauncherUpdatePage.readEvery))
     else try next
   }
 }

@@ -114,7 +114,8 @@ effect function machinesAt(directory: string, earlierFile: string | undefined, t
   const alarms = try keeping(file("alarms"), found.alarms, start.alarms, touched)
   const timers = try keeping(file("timers"), found.timers, start.timers, touched)
   const world = try keeping(file("world"), found.world, start.world, touched)
-  return { alarms: try alarmsOver(alarms.load, alarms.keep), timers: try timersOver(timers.load, timers.keep), world: try worldOver(world.load, world.keep) }
+  const notified = ringingNotices(found.alarms ?? emptyClock.alarms, found.timers ?? emptyClock.timers)
+  return { alarms: try alarmsOver(alarms.load, alarms.keep), timers: try timersOver(timers.load, timers.keep), world: try worldOver(world.load, world.keep), notified }
 }
 
 export effect function openClockKeeper(options: ClockKeeperOptions) {
@@ -124,10 +125,10 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
   }
   const opened = try moment()
   const touched = try Ref.make(false)
-  const { alarms, timers, world } = try machinesAt(options.directory, options.earlierSnapshot, touched, opened)
+  const { alarms, timers, world, notified } = try machinesAt(options.directory, options.earlierSnapshot, touched, opened)
   const turn = (try Semaphore.make(1)).withPermits(1)
   const poke = try Queue.unbounded<void>()
-  const shown = try Ref.make(ringingNotices(try alarms.get(), try timers.get()))
+  const shown = try Ref.make(notified)
 
   effect function sendAlarm(event: AlarmEvent) {
     try ignore(alarms.send(event))

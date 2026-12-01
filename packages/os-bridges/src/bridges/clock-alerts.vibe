@@ -1,0 +1,44 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
+import { decoded, nativeCall, nativeReply, settled } from "./bridge.vibe"
+import type { ClockAlertsAccess, ClockAlertsClient, ClockAlertsPlugin, ClockAlertTap } from "./definitions/clock-alerts.ts"
+
+export type * from "./definitions/clock-alerts.ts"
+
+module capacitor {
+  import { registerPlugin } from "@capacitor/core"
+  import type { ClockAlertsPlugin } from "./definitions/clock-alerts.ts"
+
+  /** @throws {never} */
+  export function clockAlertsPlugin(name = "ElizaClockAlerts"): ClockAlertsPlugin {
+    return registerPlugin<ClockAlertsPlugin>(name)
+  }
+}
+import { clockAlertsPlugin } from capacitor
+export { clockAlertsPlugin }
+
+schema Delivery { notificationsEnabled: boolean; exact: boolean }
+schema Grant { notifications: "granted" | "denied" | "prompt" | "prompt-with-rationale" }
+schema Tap { token: Schema.NonEmptyString; kind: "alarm" | "timer"; remoteId: Schema.NonEmptyString }
+
+effect function pendingTap(name: string, plugin: ClockAlertsPlugin) {
+  const raw = try nativeCall(name, "pendingTap", () => plugin.pendingTap())
+  if (typeof raw === "object" && raw !== null && !("token" in raw)) return null
+  return (try decoded(name, "pendingTap", Tap, raw)) satisfies ClockAlertTap
+}
+
+effect function openAccess(name: string, plugin: ClockAlertsPlugin, access: ClockAlertsAccess) {
+  if (access === "exact") return try nativeCall(name, "openExactAlarmSettings", () => plugin.openExactAlarmSettings())
+  const grant = (try nativeReply(name, "checkPermissions", Grant, () => plugin.checkPermissions())).notifications
+  if (grant === "granted" || grant === "denied") return try nativeCall(name, "openNotificationSettings", () => plugin.openNotificationSettings())
+  return try nativeCall(name, "requestPermissions", () => plugin.requestPermissions({ permissions: ["notifications"] }))
+}
+
+export function clockAlertsClient(plugin: ClockAlertsPlugin = clockAlertsPlugin(), name = "ElizaClockAlerts"): ClockAlertsClient {
+  return {
+    reconcile: (projection) => settled(nativeReply(name, "reconcile", Delivery, () => plugin.reconcile(projection))),
+    pendingTap: () => settled(pendingTap(name, plugin)),
+    consumeTap: (token) => settled(nativeCall(name, "consumeTap", () => plugin.consumeTap({ token }))).then(() => undefined),
+    openAccess: (access) => settled(openAccess(name, plugin, access)).then(() => undefined),
+    onOpen: (listener) => plugin.addListener("clockAlertOpen", listener),
+  }
+}

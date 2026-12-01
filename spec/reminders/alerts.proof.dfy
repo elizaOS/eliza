@@ -130,7 +130,7 @@ lemma schedule_ensures(s: Alerts, id: int, dueAt: int, revision: int, now: int)
 {
   if inv(s) && canSchedule(s, id, dueAt, revision, now) {
     UniqueFromCounts(s.entries);
-    var entry := AlertEntry(id, dueAt, revision, AlertPhase.Scheduled, 0, 0, 0, false, reminders__kit__attempt_plan(0));
+    var entry := AlertEntry(id, dueAt, revision, AlertPhase.Scheduled, 0, 0, 0, false, core__attempt_plan(0));
     PutEntryPreserves(s.entries, entry);
     var ys := putEntry(s.entries, entry);
     CountsFromUnique(ys);
@@ -197,7 +197,7 @@ lemma completeFromBanner_ensures(s: Alerts, id: int, expectedRevision: int)
     UniqueFromCounts(s.entries);
     EntryOfMember(s.entries, id);
     var cur := entryOf(s.entries, id);
-    var done := cur.(phase := AlertPhase.Completed, completed := true, revision := cur.revision + 1, attempt := reminders__kit__attempt_dispatch(reminders__kit__attempt_record(reminders__kit__attempt_plan(s.nextAttempt))));
+    var done := cur.(phase := AlertPhase.Completed, completed := true, revision := cur.revision + 1, attempt := core__attempt_dispatch(core__attempt_record(core__attempt_plan(s.nextAttempt))));
     PutEntryPreserves(s.entries, done);
     var ys := putEntry(s.entries, done);
     CountsFromUnique(ys);
@@ -222,7 +222,7 @@ lemma snoozeFromBanner_ensures(s: Alerts, id: int, expectedRevision: int, until:
     UniqueFromCounts(s.entries);
     EntryOfMember(s.entries, id);
     var cur := entryOf(s.entries, id);
-    var snoozed := cur.(phase := AlertPhase.Snoozed, dueAt := until, snoozedUntil := until, revision := cur.revision + 1, attempt := reminders__kit__attempt_dispatch(reminders__kit__attempt_record(reminders__kit__attempt_plan(s.nextAttempt))));
+    var snoozed := cur.(phase := AlertPhase.Snoozed, dueAt := until, snoozedUntil := until, revision := cur.revision + 1, attempt := core__attempt_dispatch(core__attempt_record(core__attempt_plan(s.nextAttempt))));
     PutEntryPreserves(s.entries, snoozed);
     var ys := putEntry(s.entries, snoozed);
     CountsFromUnique(ys);
@@ -251,7 +251,7 @@ lemma snoozeFromCalendar_ensures(s: Alerts, id: int, itemRevision: int, until: i
       EntryOfMissing(s.entries, id);
     }
     var cur := entryOf(s.entries, id);
-    var pending := cur.(id := id, revision := if cur.revision > 0 then cur.revision else 1, requestedSnooze := until, attempt := reminders__kit__attempt_dispatch(reminders__kit__attempt_record(reminders__kit__attempt_plan(s.nextAttempt))));
+    var pending := cur.(id := id, revision := if cur.revision > 0 then cur.revision else 1, requestedSnooze := until, attempt := core__attempt_dispatch(core__attempt_record(core__attempt_plan(s.nextAttempt))));
     PutEntryPreserves(s.entries, pending);
     var ys := putEntry(s.entries, pending);
     CountsFromUnique(ys);
@@ -274,7 +274,7 @@ lemma calendarSnoozeSaved_ensures(s: Alerts, id: int, attemptId: int, itemRevisi
     UniqueFromCounts(s.entries);
     EntryOfMember(s.entries, id);
     var cur := entryOf(s.entries, id);
-    var afterReceipt := cur.(requestedSnooze := 0, attempt := reminders__kit__attempt_conclude(cur.attempt, confirmed, known));
+    var afterReceipt := cur.(requestedSnooze := 0, attempt := core__attempt_conclude(cur.attempt, confirmed, known));
     var snoozed := afterReceipt.(phase := AlertPhase.Snoozed, dueAt := cur.requestedSnooze, snoozedUntil := cur.requestedSnooze, revision := cur.revision + 1, completed := false);
     var next := if stored then snoozed else afterReceipt;
     PutEntryPreserves(s.entries, next);
@@ -301,7 +301,7 @@ lemma dismissFromBanner_ensures(s: Alerts, id: int, expectedRevision: int)
     UniqueFromCounts(s.entries);
     EntryOfMember(s.entries, id);
     var cur := entryOf(s.entries, id);
-    var dismissed := cur.(phase := AlertPhase.Dismissed, revision := cur.revision + 1, attempt := reminders__kit__attempt_dispatch(reminders__kit__attempt_record(reminders__kit__attempt_plan(s.nextAttempt))));
+    var dismissed := cur.(phase := AlertPhase.Dismissed, revision := cur.revision + 1, attempt := core__attempt_dispatch(core__attempt_record(core__attempt_plan(s.nextAttempt))));
     PutEntryPreserves(s.entries, dismissed);
     var ys := putEntry(s.entries, dismissed);
     CountsFromUnique(ys);
@@ -326,7 +326,7 @@ lemma syncAnswered_ensures(s: Alerts, id: int, attemptId: int, confirmed: bool, 
     UniqueFromCounts(s.entries);
     EntryOfMember(s.entries, id);
     var cur := entryOf(s.entries, id);
-    var settled := cur.(attempt := reminders__kit__attempt_conclude(cur.attempt, confirmed, known));
+    var settled := cur.(attempt := core__attempt_conclude(cur.attempt, confirmed, known));
     PutEntryPreserves(s.entries, settled);
     var ys := putEntry(s.entries, settled);
     CountsFromUnique(ys);
