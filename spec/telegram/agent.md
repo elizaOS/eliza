@@ -96,10 +96,12 @@ pure def lawAReadOnlyChannelIsNeverProposed(id: int, chat: str, text: str): bool
 
 ### A proposal waiting for the owner's review has one notice that opens it, withdrawn once it is decided, replaced or dropped
 
-The notice names the proposal it opens; a new proposal's notice replaces
-it. Approving or declining the proposal, or signing out, withdraws it.
-Proposals do not outlive the agent, so the agent withdraws the notice when
-it starts.
+The notice names the proposal it opens and shows the first 200 characters
+of its text; a new proposal's notice replaces it. Approving or declining
+the proposal, or signing out, withdraws it. Proposals do not outlive the
+agent, so the agent withdraws the notice when it starts, and it numbers
+proposals from the time it started, so a notice an earlier run left never
+opens a later run's proposal.
 
 ```quint
 pure def noticedProposal(s: AgentTelegram): int = if (s.review.showing) s.pending.id else 0

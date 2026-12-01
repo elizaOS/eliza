@@ -49,7 +49,7 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
   const kept = try Ref.make(unasked)
   const agent = try agentOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
   const titles = try Ref.make<ReadonlyMap<number, string>>(new Map())
-  const nextId = try Ref.make(0)
+  const nextId = try Ref.make(try Clock.currentTimeMillis)
   const noticed = try Ref.make(0)
 
   effect function shade(): void!! {

@@ -238,6 +238,11 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual([await waitingNotice(), proposalWithdrawals() - withdrawalsBeforeDecisions], [[], 2])
     assert.deepStrictEqual(fake.sent.map((m) => [m.chat, m.text]), [["user:2001", "On my way"]])
     assert.strictEqual(await refusal(phone.approve(again.id, again.revision)), 409)
+    await agent.act(telegramSendMessageActionName, { to: "Bo Chen", text: "y".repeat(3000) })
+    const long = (await run(phone.proposals())).pending!
+    assert.deepStrictEqual(await waitingNotice(), [["Telegram message to Bo Chen waits for your review", "y".repeat(200), `/telegram/proposals/${long.id}`]])
+    await run(phone.decline(long.id))
+    assert.deepStrictEqual(await waitingNotice(), [])
 
     const approvedRandomId = fake.sendRandomIds.at(-1)
     assert.isDefined(approvedRandomId)

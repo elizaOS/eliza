@@ -40,13 +40,14 @@ function notificationsOf(runtime: IAgentRuntime): NotificationService | undefine
 }
 
 const proposalNotices = "telegram:proposal"
+const noticeLength = 200
 const noticeWaits = 60
 
 function proposalNoticePort(runtime: IAgentRuntime): ProposalNotices {
   return {
     async show(proposal) {
       await notificationsOf(runtime)?.notify({
-        title: `Telegram message to ${proposal.title} waits for your review`, body: proposal.text, category: "message", source: "telegram",
+        title: `Telegram message to ${proposal.title} waits for your review`, body: proposal.text.slice(0, noticeLength), category: "message", source: "telegram",
         groupKey: proposalNotices, deepLink: telegramProposalDeepLink(proposal.id),
       })
     },
