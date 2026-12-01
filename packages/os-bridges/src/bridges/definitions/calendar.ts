@@ -162,7 +162,7 @@ export interface AndroidCalendarAgentRun {
 }
 
 export type AndroidCalendarAgentReply =
-  | { status: "applied"; result: unknown }
+  | { status: "applied"; result: unknown; feedComplete?: true }
   | { status: "queued"; result?: unknown }
   | { status: "cancelled" | "conflict" | "unknown" | "unavailable" | "busy" | "permission-required" };
 

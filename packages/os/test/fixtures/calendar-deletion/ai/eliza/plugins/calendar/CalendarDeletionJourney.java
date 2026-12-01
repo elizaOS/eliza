@@ -122,8 +122,33 @@ public final class CalendarDeletionJourney {
     return state;
   }
 
+  private boolean selectedReadRefused(CalendarEventGuard.Snapshot reviewed) throws Exception {
+    try {
+      plugin.selectedReadReceipt(host.provider, reviewed);
+      return false;
+    } catch (IllegalStateException | IllegalArgumentException | org.json.JSONException refused) {
+      return true;
+    }
+  }
+
+  private JSONObject selectedRead() throws Exception {
+    fresh();
+    CalendarEventGuard.Snapshot reviewed = CalendarEventGuard.read(host.provider, 1, 7);
+    JSObject complete = plugin.selectedReadReceipt(host.provider, reviewed);
+    host.provider.sql("UPDATE events SET title='Changed' WHERE _id=1;");
+    boolean changed = selectedReadRefused(reviewed);
+    host.provider.sql("DELETE FROM events WHERE _id=1;");
+    boolean absent = selectedReadRefused(reviewed);
+    fresh();
+    host.provider.sql("UPDATE events SET title=NULL WHERE _id=1;");
+    boolean partial = selectedReadRefused(CalendarEventGuard.read(host.provider, 1, 7));
+    JSONObject target = new JSONObject().put("sourceId", Long.toString(reviewed.calendarId)).put("sourceRevision", reviewed.sourceRevision)
+      .put("eventId", Long.toString(reviewed.id)).put("revision", reviewed.revision);
+    return new JSONObject().put("target", target).put("complete", complete).put("changed", changed).put("absent", absent).put("partial", partial);
+  }
+
   private JSONObject journeys() throws Exception {
-    JSONObject out = new JSONObject();
+    JSONObject out = new JSONObject().put("selectedRead", selectedRead());
 
     fresh();
     JSObject single = inspect(1, 7, "Probe single", FIRST, "event");
