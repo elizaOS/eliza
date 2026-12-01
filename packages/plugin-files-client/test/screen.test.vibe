@@ -77,6 +77,7 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     fileActionResultOf({ ran: true, outcome: "Confirmed", done: 1 }),
     fileActionResultOf({ ran: true, outcome: "Refused", done: 2 }),
     fileActionResultOf({ ran: false, outcome: "Refused" }),
+    fileActionResultOf({ ran: false, outcome: "Refused", done: 2 }),
     fileActionResultOf({ ran: true, outcome: "Unknown", done: 1 }),
-  ], [{ kind: "applied" }, { kind: "applied" }, { kind: "refused", code: "FILES_UNCHANGED" }, undefined])
+  ], [{ kind: "applied" }, { kind: "applied" }, { kind: "refused", code: "FILES_UNCHANGED" }, { kind: "refused", code: "FILES_UNCHANGED" }, undefined])
 })

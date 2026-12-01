@@ -38,5 +38,5 @@ export function filterActionResultOf(found: FilesTold): { readonly result: FileA
 
 export function fileActionResultOf(receipt: FilesReceipt): FileActionResult | undefined {
   if (receipt.outcome === "Unknown") return undefined
-  return receipt.outcome === "Confirmed" || (receipt.done ?? 0) > 0 ? fileActionApplied : fileActionRefused("FILES_UNCHANGED")
+  return receipt.ran && (receipt.outcome === "Confirmed" || (receipt.done ?? 0) > 0) ? fileActionApplied : fileActionRefused("FILES_UNCHANGED")
 }
