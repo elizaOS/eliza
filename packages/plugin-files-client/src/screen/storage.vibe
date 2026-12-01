@@ -6,7 +6,7 @@ import { type Filter, type Where, everything, inDates, ofKind } from "../../gen/
 import { type Item, type Kind, fitsKind } from "../../gen/files__screen__shared.effect.vibe"
 import * as Bin from "../../gen/files__screen__trash.effect.vibe"
 import { groupByFolder, joinPath, parentOf, validPath } from "../storage/model.vibe"
-import { trashedAt } from "../storage/trash-journal.vibe"
+import { newerFirst } from "../storage/trash-journal.vibe"
 import { FilesAnswers, type FilesReceipt, type ReviewedBatch } from "./answers.vibe"
 import { FileHandles, type FileSpot } from "./handles.vibe"
 import { FilesScreenHost, FilesUnreachable, storageCall } from "./host.vibe"
@@ -556,7 +556,7 @@ effect function trashed(): Bin.Entry[]!FilesUnreachable!(FilesScreenHost | FileH
     if (reply.status !== "ready") throw new FilesUnreachable({ method: "storageTrashList", cause: reply.status })
     for (const item of reply.items ?? []) read.push({ volume, item })
   }
-  read.sort((a, b) => trashedAt(a.item) === trashedAt(b.item) ? 0 : trashedAt(b.item) > trashedAt(a.item) ? 1 : -1)
+  read.sort((a, b) => newerFirst(a.item, b.item))
   const handles = try numbered.many(read.flatMap(({ volume, item }) => [
     { volume, path: trashPath(item.id) }, { volume, path: item.unreadable ? "" : joinPath(item.origin, item.name) }, { volume, path: "" },
   ]))

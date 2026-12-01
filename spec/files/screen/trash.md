@@ -19,7 +19,7 @@ area's, given with each answer.
 A listed item is named by the mark the phone gave it when it went in, the
 file it was, its name, its volume, the time it is kept until, and whether
 its record could be read; an entry whose record could not be read names no
-file and no time, is never brought back, and leaves only when it is erased.
+file and no time, is never brought back, and is not dropped for its age.
 A job moves items in, brings entries back, or erases entries; it may carry
 the number of an agent's request the owner approved. The owner may mark
 several listed entries, by their marks, to bring back or erase together.
