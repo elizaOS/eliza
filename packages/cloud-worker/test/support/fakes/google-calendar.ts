@@ -3,7 +3,9 @@ import type { FakeAnswer, FakeHandler, FakeRequest } from "../fakes.ts";
 import { bearerGrant, switched, unauthenticated, type FakeCalendar, type FakeEvent, type GoogleFakeState } from "./google.ts";
 
 const base = "/api/calendar/v3";
-const calendarScopes = ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar"];
+const calendarReadScopes = ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar"];
+const calendarWriteScopes = ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar"];
+const calendarListScopes = ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar"];
 const writable: ReadonlyArray<FakeCalendar["accessRole"]> = ["writer", "owner"];
 const writes = (calendar: FakeCalendar): boolean => writable.includes(calendar.accessRole ?? "reader");
 
@@ -117,11 +119,14 @@ function deleteEvent(state: GoogleFakeState, calendar: FakeCalendar, event: Fake
   return { status: 204 };
 }
 
-function route(state: GoogleFakeState, request: FakeRequest): FakeAnswer | undefined {
+function route(state: GoogleFakeState, request: FakeRequest, scopes: ReadonlyArray<string>): FakeAnswer | undefined {
   const path = request.path.slice(base.length);
-  if (path === "/users/me/calendarList" && request.method === "GET") return calendarList(state);
+  if (path === "/users/me/calendarList" && request.method === "GET") {
+    return scopes.some((scope) => calendarListScopes.includes(scope)) ? calendarList(state) : forbidden;
+  }
   const listed = /^\/users\/me\/calendarList\/([^/]+)$/.exec(path);
   if (listed !== null && request.method === "GET") {
+    if (!scopes.some((scope) => calendarListScopes.includes(scope))) return forbidden;
     const calendar = calendarOf(state, decodeURIComponent(listed[1] ?? ""));
     return calendar === undefined ? notFound : { status: 200, body: listEntry(calendar) };
   }
@@ -129,18 +134,19 @@ function route(state: GoogleFakeState, request: FakeRequest): FakeAnswer | undef
   if (match === null) return undefined;
   const calendar = calendarOf(state, decodeURIComponent(match[1] ?? ""));
   if (calendar === undefined) return notFound;
+  const canWrite = scopes.some((scope) => calendarWriteScopes.includes(scope));
   const eventId = match[2] === undefined ? undefined : decodeURIComponent(match[2]);
   if (eventId === undefined) {
     if (request.method === "GET") return listEvents(state, calendar, request.query);
-    if (request.method === "POST") return insertEvent(state, calendar, request);
+    if (request.method === "POST") return canWrite ? insertEvent(state, calendar, request) : forbidden;
     return undefined;
   }
   const event = state.events.get(eventKey(calendar.id, eventId));
   if (event === undefined) return ["GET", "PATCH", "DELETE"].includes(request.method) ? notFound : undefined;
   switch (request.method) {
     case "GET": return { status: 200, body: shown(event) };
-    case "PATCH": return changeEvent(state, calendar, event, request);
-    case "DELETE": return deleteEvent(state, calendar, event, request);
+    case "PATCH": return canWrite ? changeEvent(state, calendar, event, request) : forbidden;
+    case "DELETE": return canWrite ? deleteEvent(state, calendar, event, request) : forbidden;
     default: return undefined;
   }
 }
@@ -150,7 +156,7 @@ export function mountGoogleCalendar(state: GoogleFakeState): FakeHandler {
     if (!request.path.startsWith(`${base}/`)) return undefined;
     const grant = bearerGrant(state, request);
     if (grant === undefined) return unauthenticated;
-    if (!grant.scopes.some((scope) => calendarScopes.includes(scope))) return forbidden;
-    return switched(state, request, () => route(state, request));
+    if (!grant.scopes.some((scope) => calendarReadScopes.includes(scope))) return forbidden;
+    return switched(state, request, () => route(state, request, grant.scopes));
   };
 }

@@ -90,7 +90,7 @@ jobs:
           }
       - uses: ./.github/actions/setup
         with:
-          job: ""
+          job: test-deploy
           verification: "false"
       - name: Build the local verification Worker and static return pages
         run: pnpm all '@elizaos/cloud-worker#build'

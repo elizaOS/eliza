@@ -5,7 +5,7 @@ and when it may start installing it. The launcher reads its update channel's man
 minutes while it is on screen, keeps the offer that fits this phone, shows
 it in Settings, and starts an automatic update only while the owner and the
 phone are idle. A page that opens or is open during an update is
-[Page](./page.md). A read of the channel follows [Read](./read.md). How a
+[Page](./page.md). A read of the channel follows [Read](../../core/read.md). How a
 release reaches the channel is the product's own, which publishes within
 the limits below.
 
@@ -26,7 +26,7 @@ characters; anything else is 0. A feed is one release, or an index of
 releases, with the digest of the manifest's bytes.
 
 ```quint
-import read as R from "./read"
+import read as R from "../../core/read"
 
 type Variant = Launcher | OtherVariant
 type Release = {
