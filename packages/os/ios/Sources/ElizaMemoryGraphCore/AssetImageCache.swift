@@ -79,6 +79,116 @@ private final class LockedPhotoRequestState: @unchecked Sendable {
     }
 }
 
+private final class LockedCGImageRequestState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var requestID: PHImageRequestID = PHInvalidImageRequestID
+    private var finished = false
+    private var cancelledBeforeStart = false
+    private var continuation: CheckedContinuation<CGImage?, Never>?
+    private var timer: DispatchSourceTimer?
+
+    func setContinuation(_ cont: CheckedContinuation<CGImage?, Never>) -> Bool {
+        lock.lock()
+        if finished {
+            lock.unlock()
+            cont.resume(returning: nil)
+            return false
+        }
+        continuation = cont
+        lock.unlock()
+        return true
+    }
+
+    func setTimer(_ newTimer: DispatchSourceTimer) {
+        lock.lock()
+        if finished {
+            lock.unlock()
+            newTimer.cancel()
+            return
+        }
+        timer = newTimer
+        lock.unlock()
+    }
+
+    func setRequestID(_ id: PHImageRequestID) -> Bool {
+        lock.lock()
+        requestID = id
+        let shouldCancel = cancelledBeforeStart
+        lock.unlock()
+        return shouldCancel
+    }
+
+    func finish(with image: CGImage?) {
+        lock.lock()
+        guard !finished else {
+            lock.unlock()
+            return
+        }
+        finished = true
+        let cont = continuation
+        continuation = nil
+        let activeTimer = timer
+        timer = nil
+        lock.unlock()
+        activeTimer?.cancel()
+        cont?.resume(returning: image)
+    }
+
+    func cancelAndFinish() -> PHImageRequestID {
+        lock.lock()
+        cancelledBeforeStart = true
+        let id = requestID
+        if finished {
+            lock.unlock()
+            return PHInvalidImageRequestID
+        }
+        finished = true
+        let cont = continuation
+        continuation = nil
+        let activeTimer = timer
+        timer = nil
+        lock.unlock()
+        activeTimer?.cancel()
+        cont?.resume(returning: nil)
+        return id
+    }
+}
+
+public enum ElizaDiagnosticsLog {
+    private static let lock = NSLock()
+    private static let maxBytes = 32 * 1024
+
+    public static var logURL: URL {
+        AppGroupContainer.sharedRootURL.appendingPathComponent("diagnostics.log", isDirectory: false)
+    }
+
+    public static func record(_ message: String) {
+        let timestamp = ISO8601DateFormatter().string(from: Date())
+        let line = "[\(timestamp)] \(message)\n"
+        guard let lineData = line.data(using: .utf8) else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        let url = logURL
+        let fm = FileManager.default
+        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let attrs = try? fm.attributesOfItem(atPath: url.path),
+           let size = attrs[.size] as? Int,
+           size > maxBytes,
+           let existing = try? Data(contentsOf: url) {
+            let tail = existing.suffix(maxBytes / 2)
+            try? tail.write(to: url, options: .atomic)
+        }
+        if fm.fileExists(atPath: url.path),
+           let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: lineData)
+        } else {
+            try? lineData.write(to: url, options: .atomic)
+        }
+    }
+}
+
 public final class AssetImageCache: @unchecked Sendable {
     public static let shared = AssetImageCache()
 
@@ -156,12 +266,22 @@ public final class AssetImageCache: @unchecked Sendable {
     }
 
     public func cacheThumbnail(from cgImage: CGImage, forAssetId assetID: String, maxDimension: CGFloat = 320) {
-        let sourceImage = UIImage(cgImage: cgImage)
-        guard let data = sourceImage.jpegData(compressionQuality: 0.78),
-              let thumbCG = Self.downsampleCGImage(from: data, maxDimension: maxDimension) else {
-            return
+        let width = CGFloat(cgImage.width)
+        let height = CGFloat(cgImage.height)
+        guard width > 0, height > 0 else { return }
+        let longest = max(width, height)
+        let scale = min(1.0, maxDimension / longest)
+        let targetSize = CGSize(
+            width: max(1, (width * scale).rounded()),
+            height: max(1, (height * scale).rounded())
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        let thumbImage = renderer.image { _ in
+            UIImage(cgImage: cgImage).draw(in: CGRect(origin: .zero, size: targetSize))
         }
-        let thumbImage = UIImage(cgImage: thumbCG)
         setMemoryImage(thumbImage, forAssetId: assetID, maxDimension: 220)
         setMemoryImage(thumbImage, forAssetId: assetID, maxDimension: 360)
         if let thumbJPEG = thumbImage.jpegData(compressionQuality: 0.78) {
@@ -349,14 +469,98 @@ public final class AssetImageCache: @unchecked Sendable {
         }
     }
 
+    private static let sharedCIContext = CIContext(options: nil)
+
     public static func loadDownsampledCGImage(
         for asset: PHAsset,
         maxDimension: CGFloat = 1400,
         timeoutSeconds: TimeInterval = 5.0
     ) async -> CGImage? {
-        guard let data = await loadImageData(for: asset, timeoutSeconds: timeoutSeconds) else {
-            return nil
+        // Use PHImageManager.requestImage with bounded targetSize so iOS serves local
+        // downscaled derivatives (~2 MB) instead of pulling 48MP ProRAW/HEIC blobs (25-75 MB).
+        let state = LockedCGImageRequestState()
+        let pixelTarget = max(64, maxDimension)
+        let targetSize = CGSize(width: pixelTarget, height: pixelTarget)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<CGImage?, Never>) in
+                guard state.setContinuation(continuation) else {
+                    return
+                }
+
+                let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+                timer.schedule(deadline: .now() + max(0.5, timeoutSeconds))
+                timer.setEventHandler {
+                    let id = state.cancelAndFinish()
+                    if id != PHInvalidImageRequestID {
+                        PHImageManager.default().cancelImageRequest(id)
+                    }
+                }
+                state.setTimer(timer)
+                timer.resume()
+
+                let options = PHImageRequestOptions()
+                options.version = .current
+                options.deliveryMode = .highQualityFormat
+                options.resizeMode = .fast
+                options.isNetworkAccessAllowed = true
+                options.isSynchronous = false
+
+                let reqID = PHImageManager.default().requestImage(
+                    for: asset,
+                    targetSize: targetSize,
+                    contentMode: .aspectFit,
+                    options: options
+                ) { image, info in
+                    let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                    if isDegraded {
+                        return
+                    }
+                    let cancelled = (info?[PHImageCancelledKey] as? Bool) ?? false
+                    let hasError = info?[PHImageErrorKey] != nil
+                    if cancelled || hasError {
+                        state.finish(with: nil)
+                        return
+                    }
+                    let cg: CGImage? = autoreleasepool {
+                        guard let image else { return nil }
+                        if image.imageOrientation == .up {
+                            if let existingCG = image.cgImage {
+                                return existingCG
+                            }
+                            if let ci = image.ciImage {
+                                return sharedCIContext.createCGImage(ci, from: ci.extent)
+                            }
+                            return nil
+                        }
+                        let rawSize = image.size
+                        guard rawSize.width > 0, rawSize.height > 0 else { return image.cgImage }
+                        let longest = max(rawSize.width, rawSize.height)
+                        let scale = min(1.0, pixelTarget / longest)
+                        let drawSize = CGSize(
+                            width: max(1, (rawSize.width * scale).rounded()),
+                            height: max(1, (rawSize.height * scale).rounded())
+                        )
+                        let format = UIGraphicsImageRendererFormat()
+                        format.scale = 1.0
+                        format.opaque = true
+                        let renderer = UIGraphicsImageRenderer(size: drawSize, format: format)
+                        let normalized = renderer.image { _ in
+                            image.draw(in: CGRect(origin: .zero, size: drawSize))
+                        }
+                        return normalized.cgImage
+                    }
+                    state.finish(with: cg)
+                }
+
+                if state.setRequestID(reqID), reqID != PHInvalidImageRequestID {
+                    PHImageManager.default().cancelImageRequest(reqID)
+                }
+            }
+        } onCancel: {
+            let id = state.cancelAndFinish()
+            if id != PHInvalidImageRequestID {
+                PHImageManager.default().cancelImageRequest(id)
+            }
         }
-        return downsampleCGImage(from: data, maxDimension: maxDimension)
     }
 }

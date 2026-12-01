@@ -255,13 +255,23 @@ public actor ScreenshotScanner {
         let processed = indexedIDs.union(skippedIDs)
         let counts: (total: Int, remaining: Int) = await Task.detached(priority: .utility) {
             let fetchResult = Self.fetchLibraryAssets(screenshotsOnly: screenshotsOnly)
+            let total = fetchResult.count
             var remaining = 0
-            fetchResult.enumerateObjects { asset, _, _ in
-                if !processed.contains(asset.localIdentifier) {
-                    remaining += 1
+            let chunk = 512
+            var start = 0
+            while start < total {
+                let end = min(start + chunk, total)
+                autoreleasepool {
+                    for idx in start..<end {
+                        let asset = fetchResult.object(at: idx)
+                        if !processed.contains(asset.localIdentifier) {
+                            remaining += 1
+                        }
+                    }
                 }
+                start = end
             }
-            return (fetchResult.count, remaining)
+            return (total, remaining)
         }.value
 
         return ScreenshotLibraryOverview(
@@ -295,8 +305,18 @@ public actor ScreenshotScanner {
         onProgress: (@Sendable (ScreenshotScanProgress) -> Void)? = nil,
         onRecordIndexed: (@Sendable (MemoryRecord) -> Void)? = nil
     ) async throws -> ScreenshotScanProgress {
-        guard control.beginScan() else {
-            let busy = ScreenshotScanProgress(
+        var acquired = control.beginScan()
+        if !acquired && control.isCancelled {
+            for _ in 0..<40 {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                if control.beginScan() {
+                    acquired = true
+                    break
+                }
+            }
+        }
+        guard acquired else {
+            let busy = control.currentProgress ?? ScreenshotScanProgress(
                 totalInLibrary: 0,
                 batchTotal: 0,
                 scannedInBatch: 0,
@@ -331,38 +351,52 @@ public actor ScreenshotScanner {
         let processedIDs = existingIDs.union(skippedIDs)
         let timedOutSnapshot = sessionTimedOutIDs
 
-        let enumerated = await Task.detached(priority: .utility) { () -> (total: Int, fresh: [PHAsset], timedOut: [PHAsset]) in
+        ElizaDiagnosticsLog.record("scanLibrary start screenshotsOnly=\(screenshotsOnly) batchSize=\(batchSize) indexed=\(existingIDs.count) skipped=\(skippedIDs.count)")
+
+        let enumerated = await Task.detached(priority: .utility) { () -> (fetchResult: PHFetchResult<PHAsset>, total: Int, freshIndices: [Int], timedOutIndices: [Int]) in
             let fetchResult = Self.fetchLibraryAssets(screenshotsOnly: screenshotsOnly)
-            var fresh: [PHAsset] = []
-            var timedOut: [PHAsset] = []
-            fetchResult.enumerateObjects { asset, _, _ in
-                let id = asset.localIdentifier
-                if processedIDs.contains(id) { return }
-                if timedOutSnapshot.contains(id) {
-                    timedOut.append(asset)
-                } else {
-                    fresh.append(asset)
+            let total = fetchResult.count
+            var freshIndices: [Int] = []
+            var timedOutIndices: [Int] = []
+            let chunk = 512
+            var start = 0
+            while start < total {
+                let end = min(start + chunk, total)
+                autoreleasepool {
+                    for idx in start..<end {
+                        let asset = fetchResult.object(at: idx)
+                        let id = asset.localIdentifier
+                        if processedIDs.contains(id) { continue }
+                        if timedOutSnapshot.contains(id) {
+                            timedOutIndices.append(idx)
+                        } else {
+                            freshIndices.append(idx)
+                        }
+                    }
                 }
+                start = end
             }
-            return (fetchResult.count, fresh, timedOut)
+            return (fetchResult, total, freshIndices, timedOutIndices)
         }.value
 
-        var unindexedAssets = enumerated.fresh
-        let retryableTimedOutAssets = enumerated.timedOut
-        let didPromoteTimedOut = unindexedAssets.isEmpty && !retryableTimedOutAssets.isEmpty
+        let fetchResult = enumerated.fetchResult
+        var unindexedIndices = enumerated.freshIndices
+        let retryableTimedOutIndices = enumerated.timedOutIndices
+        let didPromoteTimedOut = unindexedIndices.isEmpty && !retryableTimedOutIndices.isEmpty
         if didPromoteTimedOut {
             sessionTimedOutIDs.removeAll()
-            unindexedAssets = retryableTimedOutAssets
+            unindexedIndices = retryableTimedOutIndices
         }
 
         let nounSingular = screenshotsOnly ? "screenshot" : "photo"
         let nounPlural = screenshotsOnly ? "screenshots" : "photos"
         let totalInLibrary = enumerated.total
-        let totalUnindexedBeforeBatch = unindexedAssets.count + (didPromoteTimedOut ? 0 : retryableTimedOutAssets.count)
-        let batchAssets: [PHAsset] = batchSize <= 0
-            ? unindexedAssets
-            : Array(unindexedAssets.prefix(batchSize))
-        let batchTotal = batchAssets.count
+        let totalUnindexedBeforeBatch = unindexedIndices.count + (didPromoteTimedOut ? 0 : retryableTimedOutIndices.count)
+        let batchIndices: [Int] = batchSize <= 0
+            ? unindexedIndices
+            : Array(unindexedIndices.prefix(batchSize))
+        let batchTotal = batchIndices.count
+        ElizaDiagnosticsLog.record("scanLibrary enumerated total=\(totalInLibrary) unindexed=\(totalUnindexedBeforeBatch) batch=\(batchTotal)")
 
         if batchTotal == 0 {
             let statusMessage: String
@@ -414,11 +448,13 @@ public actor ScreenshotScanner {
         var wasCancelled = false
         var geocodeQueue: [(MemoryRecord, String)] = []
 
-        for asset in batchAssets {
+        for assetIndex in batchIndices {
             if control.isCancelled || Task.isCancelled {
                 wasCancelled = true
                 break
             }
+
+            let asset = autoreleasepool { fetchResult.object(at: assetIndex) }
 
             let cgImage = await AssetImageCache.loadDownsampledCGImage(
                 for: asset,
@@ -564,6 +600,7 @@ public actor ScreenshotScanner {
             wasCancelled: wasCancelled
         )
         onProgress?(finalProgress)
+        ElizaDiagnosticsLog.record("scanLibrary done scanned=\(scannedInBatch)/\(batchTotal) indexed=\(newlyIndexed) skipped=\(skippedInBatch) cancelled=\(wasCancelled)")
 
         let candidatesToGeocode = geocodeQueue
         Task.detached(priority: .utility) {
@@ -828,6 +865,7 @@ public actor ScreenshotScanner {
             wasCancelled: wasCancelled
         )
         onProgress?(finalProgress)
+        ElizaDiagnosticsLog.record("indexPickedStream done scanned=\(scannedInBatch)/\(total) indexed=\(newlyIndexed) skipped=\(skippedInBatch) cancelled=\(wasCancelled)")
 
         let candidatesToGeocode = geocodeQueue
         Task.detached(priority: .utility) {
@@ -1116,20 +1154,18 @@ public actor ScreenshotScanner {
 
     public func recognizeText(in cgImage: CGImage) async -> String {
         await Task.detached(priority: .userInitiated) {
-            await withCheckedContinuation { continuation in
+            autoreleasepool {
+                var recognized = ""
                 let request = VNRecognizeTextRequest { request, _ in
                     let observations = (request.results as? [VNRecognizedTextObservation]) ?? []
                     let lines = observations.compactMap { $0.topCandidates(1).first?.string }
-                    continuation.resume(returning: lines.joined(separator: "\n"))
+                    recognized = lines.joined(separator: "\n")
                 }
                 request.recognitionLevel = .accurate
                 request.usesLanguageCorrection = true
                 let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-                do {
-                    try handler.perform([request])
-                } catch {
-                    continuation.resume(returning: "")
-                }
+                try? handler.perform([request])
+                return recognized
             }
         }.value
     }

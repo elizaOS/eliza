@@ -69,6 +69,7 @@ public final class PhotoGraphViewModel: ObservableObject {
     private var reloadTask: Task<Void, Never>?
     private var scanTask: Task<Void, Never>?
     private var didRunTitleRepair = false
+    private var lastProgressUIUpdateAt: TimeInterval = 0
 
     public init(sourceFilter: [MemorySource]? = [.screenshot, .photo]) {
         self.sourceFilter = sourceFilter
@@ -114,6 +115,9 @@ public final class PhotoGraphViewModel: ObservableObject {
         if matchesSource && matchesKind && matchesQuery {
             records.removeAll { $0.id == record.id }
             records.insert(record, at: 0)
+            if records.count > 500 {
+                records.removeLast(records.count - 500)
+            }
         }
         let isPhotoSource = record.source == .screenshot || record.source == .photo
         stats = MemoryGraphStats(
@@ -143,6 +147,7 @@ public final class PhotoGraphViewModel: ObservableObject {
         )
         statusBanner = "Preparing \(scope.itemPlural)…"
 
+        lastProgressUIUpdateAt = 0
         scanTask = Task {
             do {
                 let result = try await ScreenshotScanner.shared.scanLibrary(
@@ -150,10 +155,14 @@ public final class PhotoGraphViewModel: ObservableObject {
                     batchSize: batchSize,
                     onProgress: { progress in
                         Task { @MainActor in
-                            self.scanProgress = progress
-                            self.statusBanner = progress.statusText
-                            self.remainingUnindexed = progress.remainingUnindexed
-                            self.totalInLibrary = progress.totalInLibrary
+                            let now = Date().timeIntervalSinceReferenceDate
+                            if !progress.isScanning || progress.scannedInBatch <= 1 || (now - self.lastProgressUIUpdateAt) >= 0.15 {
+                                self.lastProgressUIUpdateAt = now
+                                self.scanProgress = progress
+                                self.statusBanner = progress.statusText
+                                self.remainingUnindexed = progress.remainingUnindexed
+                                self.totalInLibrary = progress.totalInLibrary
+                            }
                         }
                     },
                     onRecordIndexed: { record in
