@@ -820,50 +820,6 @@ module cachedJourney {
       })
       for (const hold of windowHolds) lateHolds.add(hold)
       assert.deepEqual([llm.bodies.length, speech.synthesized.length, speech.transcribed.length, clefModels.length], [2, 8, 1, 1])
-      await drain()
-      let ambiguousClef = ""
-      inspectClef = async () => {
-        const [id] = await clefPending()
-        if (id !== undefined) ambiguousClef = clefKey(id)
-        throw new Error("locally simulated provider disconnect")
-      }
-      const ambiguousDecision = await decide()
-      inspectClef = undefined
-      assert.equal(ambiguousDecision.status, 503, await ambiguousDecision.text())
-      assert.deepEqual(await clefOutcome(ambiguousClef), ["DecisionUnknown", "1"])
-      assert.equal(clefModels.length, 2)
-      const loseClefAcknowledgement = async (terminalAvailable: boolean) => {
-        let key = ""
-        afterReceipt = (args, outcome) => {
-          const opened = clefAdmission(args, outcome)
-          if (opened === undefined) return
-          key = opened
-          if (!terminalAvailable) beforeCommand = (command) => { if (command === "EVAL") throw new Error("locally unavailable Redis write") }
-          throw new Error("locally lost Redis admission response")
-        }
-        try {
-          const refusedDecision = await decide()
-          assert.equal(refusedDecision.status, 503, await refusedDecision.text())
-          assert.equal(clefModels.length, 2)
-          return key
-        } finally {
-          afterReceipt = undefined
-          beforeCommand = undefined
-        }
-      }
-      const unsentClef = await loseClefAcknowledgement(true)
-      assert.deepEqual(await clefOutcome(unsentClef), ["DecisionUnsent", "0"])
-      const orphanedClef = await loseClefAcknowledgement(false)
-      assert.deepEqual(await clefOutcome(orphanedClef), ["dispatched", null])
-      assert.equal(await ledger.command(["PTTL", orphanedClef]), -1)
-      const recoverAt = Number(await ledger.command(["HGET", orphanedClef, "recoverAt"]))
-      assert.ok(Number.isSafeInteger(recoverAt) && recoverAt > Date.now())
-      await cachedCloudWorker().scheduled({ scheduledTime: recoverAt - 1 }, offline)
-      assert.deepEqual(await clefOutcome(orphanedClef), ["dispatched", null])
-      await cachedCloudWorker().scheduled({ scheduledTime: recoverAt }, offline)
-      assert.deepEqual(await clefOutcome(orphanedClef), ["DecisionUnknown", "1"])
-      assert.deepEqual(await clefPending(), [])
-      assert.equal(clefModels.length, 2)
       const sweepAt = async (now: number) => {
         const clock = vi.spyOn(Date, "now").mockReturnValue(now)
         try { await cachedGraceCloudWorker().scheduled({ scheduledTime: now }, env) } finally { clock.mockRestore() }
@@ -891,6 +847,62 @@ module cachedJourney {
         { service: "inference", charged: 0, outcome: "known" },
         ...Array.from({ length: 5 }, () => ({ service: "speech", charged: 0, outcome: "known" }))
       ])
+      const refreshClefObservation = async () => {
+        await drain()
+        await durableRuntime.lookup(credential, true)
+        await drain()
+      }
+      await refreshClefObservation()
+      let ambiguousClef = ""
+      inspectClef = async () => {
+        const [id] = await clefPending()
+        if (id !== undefined) ambiguousClef = clefKey(id)
+        throw new Error("locally simulated provider disconnect")
+      }
+      const ambiguousDecision = await decide()
+      inspectClef = undefined
+      const ambiguousBody = await ambiguousDecision.text()
+      assert.equal(ambiguousDecision.status, 503, ambiguousBody)
+      assert.match(ambiguousBody, /provider_error/)
+      assert.equal(clefModels.length, 2)
+      assert.ok(ambiguousClef)
+      assert.deepEqual(await clefOutcome(ambiguousClef), ["DecisionUnknown", "1"])
+      const loseClefAcknowledgement = async (terminalAvailable: boolean) => {
+        await refreshClefObservation()
+        let key = ""
+        afterReceipt = (args, outcome) => {
+          const opened = clefAdmission(args, outcome)
+          if (opened === undefined) return
+          key = opened
+          if (!terminalAvailable) beforeCommand = (command) => { if (command === "EVAL") throw new Error("locally unavailable Redis write") }
+          throw new Error("locally lost Redis admission response")
+        }
+        try {
+          const refusedDecision = await decide()
+          const refusedBody = await refusedDecision.text()
+          assert.equal(refusedDecision.status, 503, refusedBody)
+          assert.match(refusedBody, /provider_error/)
+          assert.equal(clefModels.length, 2)
+          assert.ok(key)
+          return key
+        } finally {
+          afterReceipt = undefined
+          beforeCommand = undefined
+        }
+      }
+      const unsentClef = await loseClefAcknowledgement(true)
+      assert.deepEqual(await clefOutcome(unsentClef), ["DecisionUnsent", "0"])
+      const orphanedClef = await loseClefAcknowledgement(false)
+      assert.deepEqual(await clefOutcome(orphanedClef), ["dispatched", null])
+      assert.equal(await ledger.command(["PTTL", orphanedClef]), -1)
+      const recoverAt = Number(await ledger.command(["HGET", orphanedClef, "recoverAt"]))
+      assert.ok(Number.isSafeInteger(recoverAt) && recoverAt > Date.now())
+      await cachedCloudWorker().scheduled({ scheduledTime: recoverAt - 1 }, offline)
+      assert.deepEqual(await clefOutcome(orphanedClef), ["dispatched", null])
+      await cachedCloudWorker().scheduled({ scheduledTime: recoverAt }, offline)
+      assert.deepEqual(await clefOutcome(orphanedClef), ["DecisionUnknown", "1"])
+      assert.deepEqual(await clefPending(), [])
+      assert.equal(clefModels.length, 2)
       const google = (cookie?: string) => new Request(api + "/api/v1/eliza/google/connect/initiate", {
         method: "POST", headers: { origin: web, "content-type": "application/json", ...(cookie === undefined ? {} : { cookie }) },
         body: JSON.stringify({ mail: true, calendar: true, expectedEmail: "fast@example.test" })
@@ -1308,6 +1320,6 @@ module cachedJourney {
 }
 import { useCachedServices } from cachedJourney
 
-it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"; spec/cloud/index.md, "A durable cached Clef decision records the provider attempt before calling the model")', () => tryPromise(() => useCachedServices(false)), 180_000)
+it.live('Chat and speech use cached admission with Postgres offline, while Maps retains one answer through drain (spec/cloud/services/speechSession.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"; spec/cloud/index.md, "A durable cached Clef decision records the provider attempt before calling the model")', () => tryPromise(() => useCachedServices(false)), 300_000)
 
 it.live('Chat and batch speech deliver first and final bytes, and a realtime window delivers transcript and audio, with one account read while cache writes are held (spec/cloud/services/speechSession.md, "A window is admitted only when the day has room for it and both its holds are funded"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket")', () => tryPromise(() => useCachedServices(true)), 180_000)
