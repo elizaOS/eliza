@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { activityLabel, type CloudLinkService } from "@elizaos/agent-host"
 import { ContextRegistry, type IAgentRuntime, type Memory } from "@elizaos/core"
 import {
-  InboxDrafts, InboxScreen, blankLedger, emailDestination, emailDraftAvailability, emailDraftIn, fitsDraft, inboxComposeActionName, readLedger, readOneWords, readWords, revisionOf, type EmailDestination, managedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, checkOutgoingAttachments, classifyGmailFailure, createMailBackground, disconnectGmailAccount, encodeInboxUnsaved, gmailActionGrant, gmailConsentCapabilities, gmailGrantChange, gmailReadCacheKey, gmailReadable, inboxOperation, inboxOperationKey, mailCaches, mailReadKey, mailReadStateGuard, mailboxFeed, openNoticeTap, openProviderDraft, readInboxUnsaved, readSavedMailbox, reviewOpaqueAttachment, saveMailbox, clearMailbox, sha256Hex, type GmailAccount, type InboxOperationStore, type MailBackgroundNative, type MailNoticeTap, type NoticeTapPorts, type ProviderDraftPorts, type SavedLocalDraft, type SavedMailboxStore,
+  InboxDrafts, InboxScreen, blankLedger, decodeEmailDraftOffers, emailDestination, emailDraftAvailability, emailDraftIn, type EmailDraftOffer, fitsDraft, inboxComposeActionName, readLedger, readOneWords, readWords, revisionOf, type EmailDestination, managedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, checkOutgoingAttachments, classifyGmailFailure, createMailBackground, disconnectGmailAccount, encodeInboxUnsaved, gmailActionGrant, gmailConsentCapabilities, gmailGrantChange, gmailReadCacheKey, gmailReadable, inboxOperation, inboxOperationKey, mailCaches, mailReadKey, mailReadStateGuard, mailboxFeed, openNoticeTap, openProviderDraft, readInboxUnsaved, readSavedMailbox, reviewOpaqueAttachment, saveMailbox, clearMailbox, sha256Hex, type GmailAccount, type InboxOperationStore, type MailBackgroundNative, type MailNoticeTap, type NoticeTapPorts, type ProviderDraftPorts, type SavedLocalDraft, type SavedMailboxStore,
 } from "@elizaos/plugin-inbox-client"
 import { brokerTransport, emailDraftAnswer, gmailTransportOf, inboxPlugin, managedInboxRead } from "../src/index.vibe"
 
@@ -523,6 +523,23 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
     { version: 1, requestMessageId: "m2u", to: ["carol@example.com", "dan@example.com"], subject: "", body: "Ping" })
   assert.deepEqual([{ to: ["a@b.co"], subject: "Bad\r\nBcc: x@y.co" }, { to: ["a@b.co\n"] }, { to: [] }, { to: ["a@b.co"], body: " " }].map((draft) => emailDraftIn(direct(draft), "m2u")),
     [undefined, undefined, undefined, undefined])
+  const draft = emailDraftIn(offered, request.id)
+  if (draft === undefined) return try die("The exact owner turn did not produce a draft")
+  const historical = {
+    id: "offer-lunch", conversation: 1, conversationId: request.roomId, message: "reply-to-lunch", from: "Inbox",
+    draft: { ...draft, to: ["  Bo@Example.com ", "bo@example.com", "noon+notes@example.com"] }, status: "pending",
+  } satisfies EmailDraftOffer
+  const invalid = { ...historical, id: "invalid-offer", draft: { ...draft, to: ["bo@example"] } }
+  const tooMany = Array.from({ length: 21 }, () => "bo@example.com")
+  assert.deepEqual({
+    fresh: [emailDraftIn(direct({ to: invalid.draft.to }), "m2u"), emailDraftIn(direct({ to: tooMany }), "m2u")],
+    recovered: decodeEmailDraftOffers(JSON.stringify([invalid, historical])),
+    malformedHistory: decodeEmailDraftOffers(JSON.stringify([historical, { ...historical, draft: null }])),
+  }, {
+    fresh: [undefined, undefined],
+    recovered: [{ ...historical, draft: { ...draft, to: ["Bo@Example.com", "noon+notes@example.com"] } }],
+    malformedHistory: [],
+  })
   const availability: string[] = []
   provide Layer.merge(InboxScreen.machine(), InboxDrafts.machine()) {
     const list = try InboxScreen.Machine

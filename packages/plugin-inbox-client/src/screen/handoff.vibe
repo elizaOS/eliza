@@ -1,6 +1,7 @@
 // spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"; spec/inbox/screen/suggestion.md, "Story: Review what is offered into my email"; spec/inbox/handoff.md, "An agent's new email reaches only the requesting phone's composer"; spec/inbox/screen/drafts.md, "Text the owner reviewed goes into the draft it was shown against, as that draft still is, open or set aside; text for a new message or reply starts one with it; a file handed over with no draft open starts a new message with it"
 import { type Mailbox, accessOf, readable } from "../../gen/inbox__screen.effect.vibe"
 import { type Composer, canStartedWith } from "../../gen/inbox__screen__drafts.effect.vibe"
+import { acceptable } from "./words.vibe"
 
 export const inboxComposeActionName = "INBOX_COMPOSE_EMAIL"
 
@@ -28,7 +29,6 @@ const maxRecipients = 20
 const maxAddressLength = 254
 const maxSubjectLength = 998
 const maxBodyLength = 64_000
-const addressPattern = /^[^\s@]{1,64}@[^\s@]{1,189}$/
 const headerBreak = /[\r\n]/
 
 const DraftPayload = Schema.Struct({
@@ -59,14 +59,23 @@ const decodeWrapped = Schema.decodeUnknownOption(Schema.Struct({ values: Compose
 const decodeDirect = Schema.decodeUnknownOption(ComposeValues)
 const decodeStoredOffers = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(StoredOffer)))
 
-const addressFits = (address: string) => !headerBreak.test(address) && address.length <= maxAddressLength && addressPattern.test(address.trim())
 const subjectFits = (subject: string) => subject.length <= maxSubjectLength && !headerBreak.test(subject)
 const bodyFits = (body: string) => body.trim() !== "" && body.length <= maxBodyLength
 
 function recipientsOf(addresses: readonly string[]): string[] | undefined {
-  if (addresses.length === 0 || addresses.length > maxRecipients || !addresses.every(addressFits)) return undefined
-  const trimmed = addresses.map((address) => address.trim())
-  return trimmed.filter((address, index) => trimmed.findIndex((other) => other.toLowerCase() === address.toLowerCase()) === index)
+  if (addresses.length === 0 || addresses.length > maxRecipients) return undefined
+  const seen = new Set<string>()
+  const recipients: string[] = []
+  for (const raw of addresses) {
+    if (headerBreak.test(raw) || raw.length > maxAddressLength) return undefined
+    const address = raw.trim()
+    if (!acceptable(address)) return undefined
+    const key = address.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    recipients.push(address)
+  }
+  return recipients
 }
 
 export function emailDraftIn(
@@ -93,9 +102,11 @@ export function emailDraftIn(
 export function decodeEmailDraftOffers(raw: string | undefined): ReadonlyArray<EmailDraftOffer> {
   const parsed = raw === undefined ? Option.none() : decodeStoredOffers(raw)
   if (Option.isNone(parsed)) return []
-  return parsed.value.filter((item) =>
-    item.id.trim() !== "" && item.conversationId.trim() !== "" && item.draft.to.length > 0 && item.draft.to.length <= maxRecipients
-    && subjectFits(item.draft.subject) && bodyFits(item.draft.body) && item.draft.to.every(addressFits))
+  return parsed.value.flatMap((item) => {
+    const to = recipientsOf(item.draft.to)
+    if (item.id.trim() === "" || item.conversationId.trim() === "" || to === undefined || !subjectFits(item.draft.subject) || !bodyFits(item.draft.body)) return []
+    return [{ ...item, draft: { ...item.draft, to } }]
+  })
 }
 
 export function emailDraftAvailability(mailbox: Mailbox | undefined, composer: Composer | undefined, ownerConfirmed: boolean): EmailDraftAvailability {
