@@ -228,8 +228,18 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       assert.deepEqual([authorize.searchParams.get("redirect_uri"), compactAuthorize.searchParams.get("redirect_uri")], [defaultRedirect, compactRedirect])
       const code = slack.consent(authorize.searchParams.get("code_challenge") ?? "", defaultRedirect)
       const compactCode = slack.consent(compactAuthorize.searchParams.get("code_challenge") ?? "", compactRedirect)
-      assert.equal((await run(agent.finishSignIn(compactCode, compact.state))).accountId, "T1")
-      assert.deepEqual(await run(agent.finishSignIn(code, started.state)), { accountId: "T1", teamId: "T1", teamName: "Acme", userId: "UOWNER", userName: "ana" })
+      const exchangesBefore = refreshes()
+      const exchange = slack.holdNextReplyOf("oauth.v2.access")
+      const defaultAccount = run(agent.finishSignIn(code, started.state))
+      try {
+        assert.equal(await Promise.race([exchange.started.then(() => true), defaultAccount.then(() => false)]), true)
+        assert.equal(await refused(agent.finishSignIn(code, started.state)), "SLACK_SIGN_IN_UNKNOWN")
+        assert.equal(refreshes(), exchangesBefore + 1)
+        assert.equal((await run(agent.finishSignIn(compactCode, compact.state))).accountId, "T1")
+      } finally {
+        exchange.finish()
+      }
+      assert.deepEqual(await defaultAccount, { accountId: "T1", teamId: "T1", teamName: "Acme", userId: "UOWNER", userName: "ana" })
       assert.equal(await refused(agent.finishSignIn(code, started.state)), "SLACK_SIGN_IN_UNKNOWN")
       assert.deepEqual(await offered(actions, host.runtime), everyAction)
       assert.deepEqual(host.connectors.get("T1")?.capabilities, ["send_message", "read_messages", "search_messages"])
@@ -312,7 +322,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       await signIn()
 
       const unsent = decoded(SlackDraftWire, (await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: "general", text: "never sent" }))?.values?.slackDraft)
-      const remote = slack.holdNextRevocation()
+      const remote = slack.holdNextReplyOf("auth.revoke")
       const signingOut = run(agent.signOut("T1"))
       await remote.started
       try {

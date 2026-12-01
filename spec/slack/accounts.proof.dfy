@@ -1,16 +1,16 @@
 // spec/slack/accounts.md, "A sign-in waits ten minutes for its code, and only a pending sign-in's code is exchanged, once"; spec/slack/accounts.md, "Only a user token connects a workspace, as one account per team"; spec/slack/accounts.md, "Signing out revokes the token, and a revoked or expired token ends its account"
-lemma beginSignIn_ensures(s: SlackAccounts, nonce: int, at: int)
-  ensures (inv(s) ==> canBeginSignIn(s, nonce, at) ==> alwaysSlackSpentSignInsStaySpent(beginSignIn(s, nonce, at)))
-  ensures (inv(s) ==> canBeginSignIn(s, nonce, at) ==> alwaysSlackConnectedWorkspacesHoldACredential(beginSignIn(s, nonce, at)))
-  ensures (inv(s) ==> canBeginSignIn(s, nonce, at) ==> stepSlackExchangesOnlyAPendingSignInOnce(s, beginSignIn(s, nonce, at), []))
-  ensures (inv(s) ==> canBeginSignIn(s, nonce, at) ==> stepSlackConnectsOnlyByAUserGrant(s, "beginSignIn", beginSignIn(s, nonce, at)))
-  ensures (inv(s) ==> canBeginSignIn(s, nonce, at) ==> stepSlackCredentialsOnlyGrow(s, beginSignIn(s, nonce, at)))
-  ensures (inv(s) ==> canBeginSignIn(s, nonce, at) ==> stepSlackActionsLeaveWithTheLastWorkspace(s, beginSignIn(s, nonce, at)))
+lemma beginSignIn_ensures(s: SlackAccounts, nonce: int, at: int, callback: string)
+  ensures (inv(s) ==> canBeginSignIn(s, nonce, at, callback) ==> alwaysSlackSpentSignInsStaySpent(beginSignIn(s, nonce, at, callback)))
+  ensures (inv(s) ==> canBeginSignIn(s, nonce, at, callback) ==> alwaysSlackConnectedWorkspacesHoldACredential(beginSignIn(s, nonce, at, callback)))
+  ensures (inv(s) ==> canBeginSignIn(s, nonce, at, callback) ==> stepSlackExchangesOnlyAPendingSignInOnce(s, beginSignIn(s, nonce, at, callback), []))
+  ensures (inv(s) ==> canBeginSignIn(s, nonce, at, callback) ==> stepSlackConnectsOnlyByAUserGrant(s, "beginSignIn", beginSignIn(s, nonce, at, callback)))
+  ensures (inv(s) ==> canBeginSignIn(s, nonce, at, callback) ==> stepSlackCredentialsOnlyGrow(s, beginSignIn(s, nonce, at, callback)))
+  ensures (inv(s) ==> canBeginSignIn(s, nonce, at, callback) ==> stepSlackActionsLeaveWithTheLastWorkspace(s, beginSignIn(s, nonce, at, callback)))
 {
-  if inv(s) && canBeginSignIn(s, nonce, at) {
-    var after := beginSignIn(s, nonce, at);
+  if inv(s) && canBeginSignIn(s, nonce, at, callback) {
+    var after := beginSignIn(s, nonce, at, callback);
     forall n | n in after.waiting ensures !(n in after.spent) {
-      ProofLib.FilterMember((n: int) => ((n in s.startedAt) && (at < (s.startedAt[n] + slackSignInSeconds))), s.waiting, n);
+      ProofLib.FilterMember((n: int) => ((n in s.startOf) && (at < (s.startOf[n].at + slackSignInSeconds))), s.waiting, n);
       ProofLib.FilterMember((set_x: int) => !((set_x in slackLiveSignIns(s, at))), [nonce], n);
     }
     assert alwaysSlackSpentSignInsStaySpent(after);

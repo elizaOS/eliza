@@ -42,7 +42,7 @@ export interface FakeSlack {
   limitNext(method: string): void;
   failNext(method: string, errors: readonly string[]): void;
   expireGrantsIn(seconds: number | undefined): void;
-  holdNextRevocation(): { readonly started: Promise<void>; finish(): void };
+  holdNextReplyOf(method: string): { readonly started: Promise<void>; finish(): void };
   revoked(token: string): boolean;
   expireAccess(): void;
   revokeAll(): void;
@@ -101,7 +101,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
   const grants = new Map<string, Grant>();
   const codes = new Map<string, { challenge: string; redirectUri: string }>();
   const revoked = new Set<string>();
-  let pendingRevocation: { readonly started: () => void; readonly finished: Promise<void> } | undefined;
+  const heldReplies = new Map<string, { readonly started: () => void; readonly finished: Promise<void> }>();
   const expired = new Set<string>();
   const mailbox: { channel: string; ts: string; user: string; text: string; thread_ts?: string }[] = [];
   const lose = new Set<string>();
@@ -120,6 +120,13 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     grants.set(grant.access, grant);
     grants.set(grant.refresh, grant);
     return grant;
+  };
+  const waitForReply = async (method: string) => {
+    const held = heldReplies.get(method);
+    if (held === undefined) return;
+    heldReplies.delete(method);
+    held.started();
+    await held.finished;
   };
   const lifetime = () => grantSeconds === undefined ? {} : { expires_in: grantSeconds };
   const find = (id: string) => state.find((channel) => channel.id === id);
@@ -157,6 +164,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
         codes.delete(fields.code ?? "");
         const verified = asked !== undefined && createHash("sha256").update(fields.code_verifier ?? "").digest("base64url") === asked.challenge && asked.redirectUri === fields.redirect_uri;
         if (!verified || fields.client_secret !== undefined) return reply(response, { ok: false, error: "invalid_code" });
+        await waitForReply(method);
         const grant = mint(owner);
         return reply(response, { ok: true, app_id: "A1", team: { id: "T1", name: "Acme" }, authed_user: { id: owner, scope: "chat:write", access_token: grant.access, token_type: "user", refresh_token: grant.refresh, ...lifetime() } });
       }
@@ -182,12 +190,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
       switch (method) {
         case "auth.test": return answer({ team_id: "T1", user_id: user, team: "Acme", user: "ana" });
         case "auth.revoke": {
-          const held = pendingRevocation;
-          pendingRevocation = undefined;
-          if (held !== undefined) {
-            held.started();
-            await held.finished;
-          }
+          await waitForReply(method);
           revoked.add(bearer);
           return answer({ revoked: true });
         }
@@ -271,10 +274,10 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     limitNext: (method) => { limit.add(method); },
     failNext: (method, errors) => { failing.set(method, [...errors]); },
     expireGrantsIn: (seconds) => { grantSeconds = seconds; },
-    holdNextRevocation: () => {
+    holdNextReplyOf: (method) => {
       const started = Promise.withResolvers<void>();
       const finished = Promise.withResolvers<void>();
-      pendingRevocation = { started: started.resolve, finished: finished.promise };
+      heldReplies.set(method, { started: started.resolve, finished: finished.promise });
       return { started: started.promise, finish: () => finished.resolve() };
     },
     revoked: (token) => revoked.has(token),
