@@ -44,14 +44,14 @@ type Row = ScheduledTaskView
 
 interface Scheduler {
   readonly tasks: Map<string, Row>
-  readonly down: { create: boolean }
+  readonly down: { create: boolean; dismiss: string }
   readonly port: ReminderTasks
 }
 
 function scheduler(): Scheduler {
   const tasks = new Map<string, Row>()
   const keys = new Map<string, string>()
-  const down = { create: false }
+  const down = { create: false, dismiss: "" }
   const statusAfter = { Complete: "Completed", Dismiss: "Dismissed", Reopen: "Scheduled", SnoozeUntil: "Scheduled" } as const
   const answer = (taskId: string, request: VerbRequest) => {
     const row = tasks.get(taskId)
@@ -91,7 +91,10 @@ function scheduler(): Scheduler {
       },
       get: async (taskId) => tasks.get(taskId),
       list: async () => [...tasks.values()],
-      applyVerb: async (taskId, request) => answer(taskId, request),
+      applyVerb: async (taskId, request) => {
+        if (taskId === down.dismiss && request.kind === "verb" && request.verb.tag === "Dismiss") throw new Error("the scheduler is busy")
+        return answer(taskId, request)
+      },
     },
   }
 }
@@ -204,6 +207,38 @@ it.effect("Keep my reminder lists on the agent: a dated reminder's one task foll
     },
     tasks: 2,
     saved: ["Buy milk", "Water the plants"],
+  }))
+  const cascade = try tryPromise(async () => {
+    const cascadeList = await phone.call("POST", "/api/reminders/lists", { name: "Work" })
+    const cascadeId = (cascadeList.body.list as { readonly id: string }).id
+    const first = itemOf(await phone.call("POST", "/api/reminders/items", { title: "Send the draft", listId: cascadeId, dueDate: "2026-12-02", dueMinute: 9 * 60, alertMinutes: 0 }))
+    const second = itemOf(await phone.call("POST", "/api/reminders/items", { title: "Call the editor", listId: cascadeId, dueDate: "2026-12-02", dueMinute: 10 * 60, alertMinutes: 0 }))
+    scheduled.down.dismiss = second.agentTaskId ?? ""
+    scheduled.down.create = true
+    const refused = await phone.call("DELETE", "/api/reminders/lists/" + cascadeId + "?mode=cascade")
+    scheduled.down.create = false
+    const restored = await phoneOver(dir, scheduled.port).call("GET", "/api/reminders")
+    const snapshot = restored.body as unknown as RemindersSnapshot
+    const recovered = snapshot.items.find((entry) => entry.id === first.id)
+    return {
+      refused: refused.status,
+      listKept: snapshot.lists.some((entry) => entry.id === cascadeId),
+      first: {
+        listKept: recovered?.listId === cascadeId, title: recovered?.title, newTask: recovered?.agentTaskId !== first.agentTaskId,
+        oldTaskStatus: scheduled.tasks.get(first.agentTaskId ?? "")?.status,
+        newTaskStatus: scheduled.tasks.get(recovered?.agentTaskId ?? "")?.status,
+        trigger: scheduled.tasks.get(recovered?.agentTaskId ?? "")?.trigger,
+      },
+      second: {
+        taskKept: snapshot.items.find((entry) => entry.id === second.id)?.agentTaskId === second.agentTaskId,
+        status: scheduled.tasks.get(second.agentTaskId ?? "")?.status,
+      },
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(cascade, {
+    refused: 409, listKept: true,
+    first: { listKept: true, title: "Send the draft", newTask: true, oldTaskStatus: "Dismissed", newTaskStatus: "Scheduled", trigger: { kind: "once", atIso: "2026-12-02T14:00:00.000Z" } },
+    second: { taskKept: true, status: "Scheduled" },
   }))
 })
 
