@@ -277,7 +277,7 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
   {
     kind: "pgp-private-key",
     pattern:
-      /-----BEGIN PGP PRIVATE KEY BLOCK-----(?:(?!-----BEGIN PGP PRIVATE KEY BLOCK-----)[\s\S])+?(?:-----END PGP PRIVATE KEY BLOCK-----|(?=-----BEGIN PGP PRIVATE KEY BLOCK-----)|$)|-----BEGIN PGP PRIVATE KEY BLOCK-----(?=-----BEGIN PGP PRIVATE KEY BLOCK-----)/g,
+      /-----BEGIN PGP PRIVATE KEY BLOCK-----(?:(?!-----BEGIN PGP PRIVATE KEY BLOCK-----)[\s\S])+?-----END PGP PRIVATE KEY BLOCK-----|-----BEGIN PGP PRIVATE KEY BLOCK-----[ \t]*\r?\n(?:(?:[A-Za-z][A-Za-z0-9-]*:[^\n]*\r?\n|[ \t]*\r?\n)+)*[A-Za-z0-9+/=]+(?=[ \t]*\r?\n|$)(?:(?:[A-Za-z][A-Za-z0-9-]*:[^\n]*\r?\n|[ \t]*\r?\n)+[A-Za-z0-9+/=]+(?=[ \t]*\r?\n|$))*|-----BEGIN PGP PRIVATE KEY BLOCK-----(?:[ \t]*\r?\n(?:[ \t]*\r?\n)*)?(?=-----BEGIN PGP PRIVATE KEY BLOCK-----)/g,
   },
 
   {
@@ -304,7 +304,7 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
   {
     kind: "private-key",
     pattern:
-      /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----(?:(?!-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----)[\s\S])+?(?:-----END (?:[A-Z]+ )?PRIVATE KEY-----|(?=-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----)|$)|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----(?=-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----)/g,
+      /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----(?:(?!-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----)[\s\S])+?-----END (?:[A-Z]+ )?PRIVATE KEY-----|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----[ \t]*\r?\n(?:(?:[A-Za-z][A-Za-z0-9-]*:[^\n]*\r?\n|[ \t]*\r?\n)+)*[A-Za-z0-9+/=]+(?=[ \t]*\r?\n|$)(?:(?:[A-Za-z][A-Za-z0-9-]*:[^\n]*\r?\n|[ \t]*\r?\n)+[A-Za-z0-9+/=]+(?=[ \t]*\r?\n|$))*|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----(?:[ \t]*\r?\n(?:[ \t]*\r?\n)*)?(?=-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----)/g,
   },
 
   { kind: "hex-secret", pattern: /\b0[xX][a-fA-F0-9]{64}\b/g },
