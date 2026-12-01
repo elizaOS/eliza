@@ -325,6 +325,26 @@ effect function needApi(api: TelegramUserApi | undefined): TelegramUserApi!Teleg
   return api
 }
 
+effect function accountStatus(
+  configured: boolean,
+  readAuth: Status["auth"]!!,
+  lobby: Ref.Ref<Lobby>,
+  user: Ref.Ref<Person | undefined>,
+): Status!! {
+  const now = try Clock.currentTimeMillis
+  const shown = try Ref.get(lobby)
+  const person = try Ref.get(user)
+  const auth = try readAuth
+  const qrUrl = auth.stage === "QrPending" && auth.qrExpiresAt > now ? shown.qrUrl : undefined
+  return {
+    configured, auth, now,
+    ...(person === undefined ? {} : { user: person }),
+    ...(shown.code === undefined ? {} : { code: shown.code }),
+    ...(shown.passwordHint === undefined ? {} : { passwordHint: shown.passwordHint }),
+    ...(qrUrl === undefined ? {} : { qrUrl }),
+  }
+}
+
 export effect function openTelegramAccount(host: AccountHost): TelegramAccount!! {
   const auth = try Ref.make(signedOut)
   const account = try accountOver(() => Ref.get(auth), (next) => Ref.set(auth, next))
@@ -343,20 +363,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
   }
   const run = freshRun()
 
-  effect function status(): Status!! {
-    const now = try Clock.currentTimeMillis
-    const shown = try Ref.get(lobby)
-    const person = try Ref.get(user)
-    const auth = try account.get()
-    const qrUrl = auth.stage === "QrPending" && auth.qrExpiresAt > now ? shown.qrUrl : undefined
-    return {
-      configured: api !== undefined, auth, now,
-      ...(person === undefined ? {} : { user: person }),
-      ...(shown.code === undefined ? {} : { code: shown.code }),
-      ...(shown.passwordHint === undefined ? {} : { passwordHint: shown.passwordHint }),
-      ...(qrUrl === undefined ? {} : { qrUrl }),
-    }
-  }
+  const status = () => accountStatus(api !== undefined, account.get(), lobby, user)
 
   effect function announce(): void!! {
     const shown = try status()
