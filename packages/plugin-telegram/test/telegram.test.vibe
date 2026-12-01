@@ -265,6 +265,9 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
       assert.deepStrictEqual([out.auth.stage, sessionMode(dir), [...agent.connectors.keys()], fake.loggedOut], ["SignedOut", undefined, [], 1])
       assert.deepStrictEqual(await agent.offered(), [false, false, false, false])
       assert.strictEqual(await refusal(phone.chats({})), 409)
+      assert.isTrue(await runPromise(list.send({ type: "refresh" })))
+      const revoked = await runPromise(list.view())
+      assert.deepStrictEqual([revoked.state.failure, revoked.chats, revoked.folders], ["Revoked", [], []])
 
       await run(phone.sendPhone("+99966100001"))
       await run(phone.verifyCode("11111"))
@@ -281,12 +284,16 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
 it.live(`A restart restores only a stored user session, catches up on what arrived while down, notices once the agent's notifications start, keeps the session while Telegram is unreachable, and wipes a revoked one (${stories.signIn}; ${stories.notices})`, () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
-    const fake = fakeTelegram()
+    const fake = fakeTelegram({ initialQrLifetimeSeconds: 2 })
     const first = await startAgent(dir, fake)
-    assert.strictEqual((await run(first.phone.qr())).qrUrl, "tg://login?token=ZmFrZS1xcg")
+    const offered = await run(first.phone.qr())
+    assert.strictEqual(offered.qrUrl, "tg://login?token=ZmFrZS1xcg")
+    await until(() => first.events.some((event) => event.kind === "status" && event.status.auth.qrExpiresAt > offered.auth.qrExpiresAt))
+    assert.strictEqual((await run(first.phone.backToPhone())).auth.stage, "PhoneEntry")
+    await run(first.phone.qr())
     fake.scanQr()
-    await runPromise(sleep("2100 millis"))
-    assert.strictEqual((await run(first.phone.qr())).auth.stage, "Authenticated")
+    await until(() => first.events.some((event) => event.kind === "status" && event.status.auth.stage === "Authenticated"))
+    assert.strictEqual((await run(first.phone.status())).auth.stage, "Authenticated")
 
     await first.stop()
 
