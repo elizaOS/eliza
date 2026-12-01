@@ -8,7 +8,7 @@ import { Deployment, type EnvironmentProfile, IdempotencyKey, SynthesisBody } fr
 import { synthesize, timedFrames, prepareTranscription, ProviderInvalidResponse, type SpeechFailure, type Synthesis, type Transcription } from "../providers/speech.vibe"
 import { requestDigest } from "../shared/dispatch-once.vibe"
 import type { Settlement } from "../shared/metering.vibe"
-import { dispatchInference } from "./inference-metering.vibe"
+import { takeProviderCapacity, dispatchInference } from "./inference-metering.vibe"
 import { newId } from "../shared/sealing.vibe"
 
 type SpeechSettings = NonNullable<EnvironmentProfile["speech"]>
@@ -143,11 +143,14 @@ function providerRefusal(failure: SpeechFailure, now: number): Refused {
   }
 }
 
-effect function heldTranscription<R>(context: RouteContext, quote: number, call: (beforeStart: void!Refused) => Transcription!(SpeechFailure | Refused)!R, measure: (answer: Transcription) => number) {
+effect function heldTranscription<R>(context: RouteContext, quote: number, mimeType: string, call: (beforeStart: void!Refused) => Transcription!(SpeechFailure | Refused)!R, measure: (answer: Transcription) => number) {
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired")
   const ticket = try dispatchInference(context, caller, speechHoldKey(caller.organizationId, newId()), quote, "transcription")
-  const answer = call(ticket.beforeProviderStart) catch effect (failure) => {
+  const answer = call(effect {
+    try ticket.beforeProviderStart
+    try takeProviderCapacity(context.inference, { provider: "cartesia", operation: "transcription/" + mimeType })
+  }) catch effect (failure) => {
     if (failure instanceof Refused) throw failure
     try ticket.finish(meteredOf(settlementOf(true, replyOfFailure(failure), 0)))
     throw providerRefusal(failure, try Clock.currentTimeMillis)
@@ -231,6 +234,10 @@ effect function speak(context: RouteContext): HttpServerResponse.HttpServerRespo
       phase = "settled"
       throw failure
     }
+    takeProviderCapacity(context.inference, { provider: "cartesia", operation: "synthesis/" + synthesis.modelId + "/" + synthesis.voiceId }) catch effect (failure) => {
+      phase = "settled"
+      throw failure
+    }
     phase = "started"
   }
   const abandoned = Effect.ignore(effect {
@@ -305,7 +312,7 @@ effect function hear(context: RouteContext): HttpServerResponse.HttpServerRespon
   const request = { audio: upload.audio, mimeType: upload.mimeType, ...(upload.languageCode === undefined ? {} : { languageCode: upload.languageCode }) }
   const call = prepareTranscription(settings, request) catch effect (failure) => { throw providerRefusal(failure, context.now) }
   const quote = sttCost(profile, upload.durationMs)
-  const heard: Transcription = try heldTranscription(context, quote, call, (answer) => sttMeasured(profile, { tag: "DurationReported", ms: answer.durationMs }, quote))
+  const heard: Transcription = try heldTranscription(context, quote, upload.mimeType, call, (answer) => sttMeasured(profile, { tag: "DurationReported", ms: answer.durationMs }, quote))
   return HttpServerResponse.jsonUnsafe({
     transcript: heard.transcript,
     duration_ms: heard.durationMs,

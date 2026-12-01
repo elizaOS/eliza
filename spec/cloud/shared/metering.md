@@ -426,3 +426,28 @@ pure def sweepActionFor(h: Hold, now: Millis): SweepAction =
 pure def canSweep(h: Hold, now: Millis): bool = sweepActionFor(h, now) != SweepNothing
 pure def sweep(h: Hold, now: Millis): Hold = if (sweepActionFor(h, now) == SweepRelease) release(h) else settleUnknown(h)
 ```
+
+### Public provider work consumes one locally held permit from a bounded shared reservation
+
+Before the standalone public Worker starts a provider operation, it consumes one
+permit held only by its own isolate. The background issuer reserves the verified
+worst-case supplier cost for that operation against the UTC day's deployment,
+provider, organization and account limits. It also reserves applicable credential
+and plan rate capacity for the minute. Every dimension must fit in the same
+transaction. A missing supplier ceiling, expired account observation, missing
+permit or unavailable issuer refuses dispatch. Credentials and funding must be
+current within sixty seconds and eligible at dispatch. A permit expires no
+later than its observation, credential, funding or minute ends. Unused permits
+lost with an isolate and lost settlements continue to count for the period.
+A surviving isolate can return capacity it proves unused. A measured supplier
+upper bound and money actually collected from the customer can reduce the
+reserved loss once for that physical attempt. A sponsored accounting entry
+collects no customer money, and retries cannot reuse a prior payment.
+
+```quint
+pure def providerCapacityRemaining(ceiling: int, reserved: int, units: int): int =
+  if (ceiling <= reserved or reserved < 0 or units <= 0) 0 else (ceiling - reserved) / units
+pure def lawIssuedProviderCapacityFits(ceiling: int, reserved: int, units: int): bool =
+  (ceiling >= reserved and reserved >= 0 and units > 0) implies
+    reserved + providerCapacityRemaining(ceiling, reserved, units) * units <= ceiling
+```

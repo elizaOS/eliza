@@ -1,6 +1,7 @@
 // spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
 import { once } from "node:events"
 import path from "node:path"
+import { createConnection, createServer, type Socket } from "node:net"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import * as Test from "@alchemy.run/test/Vitest"
 import * as Alchemy from "alchemy"
@@ -39,6 +40,28 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
   let cutoff: Cutoff | undefined
   let holdWrites: Promise<void> | undefined
   let lookups = 0
+  let connected = true
+  const peers = new Set<Socket>()
+  const upstream = new URL(database.databaseUrl)
+  const upstreamPort = Number(upstream.port)
+  const proxy = createServer((client) => {
+    if (!connected) { client.destroy(); return }
+    const server = createConnection({ host: upstream.hostname, port: upstreamPort })
+    peers.add(client)
+    client.on("close", () => { peers.delete(client); server.destroy() })
+    client.on("error", () => server.destroy())
+    server.on("error", () => client.destroy())
+    client.pipe(server).pipe(client)
+  })
+  proxy.listen(0, "127.0.0.1")
+  await once(proxy, "listening")
+  resources.defer(async () => {
+    for (const socket of peers) socket.destroy()
+    await new Promise<void>((done) => proxy.close(() => done()))
+  })
+  const address = proxy.address()
+  if (!address || typeof address === "string") throw new Error("Missing fixture SQL address")
+  upstream.port = String(address.port)
   const cache = await serveInferenceCache((name) => {
     if (name === "EVAL_RO") lookups++
     else if (holdWrites) return holdWrites
@@ -135,7 +158,20 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
     }
     return response.status
   }
-  return { bindings: { ...bindings, DATABASE_URL: "postgres://unavailable@127.0.0.1:1/unavailable" },
+  const spendLimits = { globalMicros: 50_000, accountMicros: 50_000, providers: { llm: 50_000, cartesia: 50_000 },
+    maximumPerCallMicros: { llm: { "chat/upstream-chat": 200 }, cartesia: { "synthesis/model-1/voice-1": 300, "transcription/audio/wav": 400, "realtime-window": 500 } } }
+  return { bindings: { ...bindings, DATABASE_URL: upstream.href, PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify(spendLimits) },
+    async standing() {
+      const work = new Set<Promise<unknown>>()
+      warmCredential(bindings, access, { waitUntil(promise) { work.add(promise) } }, true)
+      while (work.size > 0) { const batch = [...work]; work.clear(); await Promise.all(batch) }
+    },
+    async reservations() {
+      const result = await database.db.query("SELECT maximum::integer AS maximum, COUNT(*)::integer AS issued FROM public_inference_permits GROUP BY maximum ORDER BY maximum")
+      return Object.fromEntries(result.rows.map((row) => [row.maximum, row.issued]))
+    },
+    disconnectDatabase() { connected = false; for (const socket of peers) socket.destroy() },
+
     headers, receiptsAtProviderStart, voice, observeNextCutoff, withOneRead, signOut,
     receiptKeys: (sessionId: string) => redis("KEYS", "*usage:call:*" + sessionId + "*") }
 }
@@ -269,7 +305,8 @@ test('streams chat and batch speech with one read while writes wait, and starts 
     const url = (yield* stack)?.cachedUrl
     if (!url) throw new Error("Missing cached workerd URL")
     yield* Effect.promise(async () => {
-      const signal = AbortSignal.timeout(25_000)
+      const signal = AbortSignal.timeout(45_000)
+      await speech.standing()
       const models = await fetch(`${url}/api/v1/models`, { headers: speech.headers, signal })
       expect(models.status).toBe(200)
       await models.text()
@@ -290,6 +327,25 @@ test('streams chat and batch speech with one read while writes wait, and starts 
         if (typeof sessionId !== "string" || typeof token !== "string") throw new Error("Missing speech session ticket")
         return { sessionId, token, relay: await openRelay(url, sessionId) }
       }
+      const requests = [
+        () => fetch(url + "/api/v1/chat/completions", { method: "POST", headers: speech.headers, body: JSON.stringify({ model: "test-chat", messages: [{ role: "user", content: "Hello" }] }), signal }),
+        () => fetch(url + "/api/v1/voice/tts", { method: "POST", headers: speech.headers, body: JSON.stringify({ text: "Read this aloud" }), signal }),
+        () => fetch(url + "/api/v1/voice/stt", { method: "POST", headers: { authorization: speech.headers.authorization }, body: recordingForm({}), signal }),
+      ]
+      for (const [index, issue] of requests.entries()) {
+        const denied = await issue()
+        expect(denied.status).toBe(503)
+        await denied.text()
+        await expect.poll(speech.reservations, { timeout: 10_000 }).toHaveProperty(String([200, 300, 400][index]), 4)
+      }
+      const cold = await open({ consent: true })
+      try {
+        cold.relay.send({ t: "hello", token: cold.token, errorReasons: true, extend: true })
+        await cold.relay.until((frame) => frame.kind === "close")
+        expect(speech.voice.connections).toHaveLength(0)
+      } finally { cold.relay.close() }
+      await expect.poll(speech.reservations, { timeout: 10_000 }).toEqual({ 200: 4, 300: 4, 400: 4, 500: 4 })
+      speech.disconnectDatabase()
       const { relay, token } = await open({ consent: true })
       const liveCutoff = await speech.observeNextCutoff()
       try {
