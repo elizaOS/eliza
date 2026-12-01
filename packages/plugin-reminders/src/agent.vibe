@@ -2,7 +2,7 @@
 import { readTurnContext, type LocalRoute, type RouteInput } from "@elizaos/agent"
 import { scheduledTasksServiceType, showsApp, type AgentModule, type AgentPlugin, type ModuleFactory, type ScheduledTasksApi } from "@elizaos/agent-host"
 import { NotificationService, type Action, type IAgentRuntime, type Provider } from "@elizaos/core"
-import { remindersRoutePrefix, type ReminderItem } from "@elizaos/plugin-reminders-client"
+import { remindersContext, remindersRoutePrefix, type ReminderItem } from "@elizaos/plugin-reminders-client"
 import { civilDateIn, civilToEpochMs, completeItem, createItem, createList, deleteItem, isWeekend, listColorOf, listIconOf, priorityOf, recurrenceOf, restoreItem, updateList } from "./document.vibe"
 import { detachCompletedTask, followTask, patchItem, reconcile, remindersBook, snoozeFollowing, type Book, type Followed } from "./follow.vibe"
 import {
@@ -304,6 +304,7 @@ export function remindersPlugin(book: Book, runtime?: IAgentRuntime): AgentPlugi
     name: remindersModuleName,
     description: "The owner's Reminders app: lists, reminders, smart views, and one scheduled task per dated reminder.",
     contexts: ["reminders"],
+    init: async (_config, runtime) => { runtime.contexts.tryRegister(remindersContext) },
     actions: [remindersAction(book)],
     providers: [remindersProvider(book)],
     routes: remindersRoutes(book, runtime),

@@ -33,6 +33,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@elizaos/core": "workspace:*",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13"
   },
