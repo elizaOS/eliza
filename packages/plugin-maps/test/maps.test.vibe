@@ -3,7 +3,7 @@ import { assert, it, layer } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { CloudError } from "@elizaos/cloud"
 import { activityLabel, turnNotes } from "@elizaos/agent-host"
-import { ContextRegistry, TurnControllerRegistry, type IAgentRuntime, type JsonObject, type Memory } from "@elizaos/core"
+import { ContextRegistry, sha256Hex, TurnControllerRegistry, type IAgentRuntime, type JsonObject, type Memory } from "@elizaos/core"
 import { mapsChat, mapsToolCall } from "./support/cloud.ts"
 import {
   appendMapsCard, recognizedMapsCards, withoutMapsCards, cloudMaps, viewportAttribution, type CloudMapsBasemap, type MapsCloud, MapsFailure, type MapsProvider, type Place, type ProviderConfig, type Route, backgroundNavigation, deviceMapsNavigation, RelayUnavailable, withMapsNavigationRelay, type ActiveGuidance, type MapsNavigationSurface, type NavigationSnapshot, advanceStep, GuidanceSpeechStopped, navigationVoice, nativeMapsLocation, type NativeFix, type Position, usableNavigationFix, mapsObservation, routeProgress, savedPlaces,
@@ -11,7 +11,7 @@ import {
 import { mapsModule, mapsPlugin } from "../src/index.vibe"
 import { addressArea, createMapsPlugin, phonePositionProvider } from "../src/plugin.vibe"
 import { mapsNavigationRelay, type MapsDeviceNavigation } from "../src/relay.vibe"
-import type { AgentSavedPlaceStore } from "../src/saves.vibe"
+import { AgentSavedPlace, type AgentSavedPlaceStore } from "../src/saves.vibe"
 import type { MapsCloudLink } from "../src/service.vibe"
 
 const ferry = { latitude: 37.7955, longitude: -122.3937 }
@@ -512,6 +512,7 @@ it.live('Save a place with my assistant once across a hosted restart (spec/maps/
     const { conversation } = try Schema.decodeUnknownEffect(Schema.Struct({ conversation: Schema.Struct({ id: Schema.String }) }))(opened.body)
     const answer = try tryPromise(() => chat.post(`/api/conversations/${conversation.id}/messages`, { text: `Save Coit Tower as ${label}.` }))
     try Effect.try(() => assert.strictEqual(answer.status, 200))
+    return answer.body
   }
   try save("Work", "maps-save-work")
   const transient = try tryPromise(() => chat.saves())
@@ -522,7 +523,13 @@ it.live('Save a place with my assistant once across a hosted restart (spec/maps/
   const committed = try tryPromise(() => chat.saves())
   const original = committed[0]
   if (original === undefined) return try die("No saved place was committed by the durable Maps host")
-  const rowSchema = Schema.fromJsonString(Schema.Struct({ revision: Schema.Int, text: Schema.fromJsonString(Schema.Struct({ savedPlaces: Schema.Array(Schema.Struct({ label: Schema.String })) })) }))
+  const rowSchema = Schema.fromJsonString(Schema.Struct({
+    revision: Schema.Int,
+    text: Schema.fromJsonString(Schema.Struct({
+      version: Schema.Literal(1), ownerEntityId: Schema.String, savedPlaces: Schema.Array(AgentSavedPlace),
+      changes: Schema.Array(Schema.Struct({ key: Schema.String, digest: Schema.String, mutationId: Schema.String, committedAt: Schema.String, result: AgentSavedPlace })),
+    })),
+  }))
   const first = try Schema.decodeUnknownEffect(rowSchema)(original.body)
   const stageName = `${original.name}.00000000-0000-4000-8000-000000000001.part`
   try tryPromise(() => chat.setSave(stageName, "abandoned test write"))
@@ -532,6 +539,68 @@ it.live('Save a place with my assistant once across a hosted restart (spec/maps/
   try save("Office", "maps-save-office")
   const replaced = try tryPromise(() => chat.saves())
   const latest = try Schema.decodeUnknownEffect(rowSchema)(replaced.find(({ name }) => name === original.name)?.body)
+  const [firstChange] = latest.text.changes
+  const office = latest.text.changes.at(-1)
+  if (firstChange === undefined || office === undefined) return try die("Missing committed Maps history")
+  const bytesOf = (text: string) => new TextEncoder().encode(text)
+  const historyLength = 128
+  const origin = Date.parse(firstChange.committedAt) - historyLength
+  const archived = { ...office.result.place, providerPlaceId: "fixture-archive", formattedAddress: "" }
+  const archivedId = "maps-place:" + sha256Hex(JSON.stringify([latest.text.ownerEntityId, archived.provider, archived.providerPlaceId]))
+  const historyWith = (place: AgentSavedPlace["place"], digest: string) => {
+    const current = {
+      id: archivedId, ownerEntityId: latest.text.ownerEntityId, place, label: "Archive",
+      createdAt: new Date(origin).toISOString(), updatedAt: new Date(origin + historyLength - 1).toISOString(),
+    }
+    const history = Array.from({ length: historyLength }, (_, index) => {
+      const committedAt = new Date(origin + index).toISOString()
+      return {
+        key: `archive-${index}`, digest, mutationId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`, committedAt,
+        result: { ...current, updatedAt: committedAt },
+      }
+    })
+    return { ...latest.text, savedPlaces: [...latest.text.savedPlaces, current], changes: [...history, ...latest.text.changes] }
+  }
+  const capacity = 256 * 1024
+  const baseBytes = bytesOf(JSON.stringify(historyWith(archived, office.digest))).byteLength
+  const padding = Math.floor((capacity - 1 - baseBytes) / ((historyLength + 1) * bytesOf("駅").byteLength))
+  const fullPlace = { ...archived, formattedAddress: "駅".repeat(padding) }
+  const archiveDigest = sha256Hex(JSON.stringify({ place: fullPlace, label: "Archive" }))
+  const nearLimit = historyWith(fullPlace, archiveDigest)
+  const fullText = JSON.stringify(nearLimit)
+  const fullBytes = bytesOf(fullText).byteLength
+  try Effect.try(() => {
+    assert.isBelow(fullText.length, capacity - 1000)
+    assert.isAbove(fullBytes, capacity - 400)
+    assert.isBelow(fullBytes, capacity)
+    assert.isBelow(nearLimit.changes.length, 256)
+  })
+  const seeded = JSON.stringify({ revision: latest.revision + historyLength, text: fullText })
+  try tryPromise(() => chat.setSave(original.name, seeded))
+  const afterSeed = chat.prompts.length
+  try save("Overflow", "new-maps-save-" + "x".repeat(160))
+  const refusedSave = try tryPromise(() => chat.saves())
+  const prompts = try Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({
+    messages: Schema.Array(Schema.Struct({ role: Schema.String, content: Schema.optionalKey(Schema.Unknown) })),
+  })))(chat.prompts.slice(afterSeed))
+  const toolContent = prompts.flatMap(({ messages }) => messages).find(({ role }) => role === "tool")?.content
+  const refused = try Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({
+    success: Schema.Boolean, text: Schema.String, effects: Schema.Array(Schema.Unknown),
+    data: Schema.Struct({ code: Schema.String, retryable: Schema.Boolean }),
+  })))(toolContent)
+  const replay = try Schema.decodeUnknownEffect(Schema.Struct({
+    actionResults: Schema.Array(Schema.Struct({ action: Schema.String, data: Schema.Unknown })),
+  }))(try save("Office", "maps-save-office"))
+  const replayedOffice = try Schema.decodeUnknownEffect(Schema.Struct({
+    replayed: Schema.Boolean, commitId: Schema.String, committedAt: Schema.String, savedPlace: AgentSavedPlace,
+  }))(replay.actionResults.find(({ action }) => action === "MAPS_SAVE")?.data)
+  const kept = try tryPromise(() => chat.saves())
+  try Effect.try(() => {
+    assert.deepStrictEqual({ ...refused, text: /storage is full/i.test(refused.text) }, { success: false, text: true, effects: [], data: { code: "storage", retryable: false } }, refused.text)
+    assert.deepStrictEqual(replayedOffice, { replayed: true, commitId: office.mutationId, committedAt: office.committedAt, savedPlace: office.result })
+    assert.deepStrictEqual([refusedSave, kept].map((files) => files.map(({ name, body }) => ({ name, unchanged: body === seeded }))),
+      [[{ name: original.name, unchanged: true }], [{ name: original.name, unchanged: true }]])
+  })
   try tryPromise(() => chat.setSave(original.name, "{"))
   try save("Gym", "maps-save-gym")
   const preserved = try tryPromise(() => chat.saves())
