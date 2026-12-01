@@ -1744,14 +1744,16 @@ word in that order.
 `is today`, followed only by `right now`, `now`, `today`, `for me` or
 `please` and closing punctuation. "What time is it now
 that the meeting has ended?" is not one. The answer is standalone when
-nothing is left after removing its month-day dates, weekdays and clock
-times (minutes optional, so `5 PM` is one), the fillers `it's`, `it is`,
+nothing is left after removing its dates, weekdays and clock times
+(minutes optional, so `5 PM` is one), the fillers `it's`, `it is`,
 `today is`, `currently`, `right now`, `about`, `at`, `for you`, `in your
 local time` and `your local time`, `AM` and `PM`, every zone label the
 clock renders (`EST`, `EDT`, `CST`, `CDT`, `MST`, `MDT`, `PST`, `PDT`,
 `AKST`, `AKDT`, `HST`, `HAST`, `HADT`, `AST`, `ADT`, and `UTC` or `GMT`
 alone or with an offset such as `GMT+9` or `GMT+5:30`), and spaces and
-`,.!():`. A stated date disagrees when its month or day, or a year it
+`,.!():`. A date can be `YYYY-MM-DD` or a full or abbreviated month name
+before or after the day, with an optional four-digit year.
+A stated date disagrees when its month or day, or a year it
 states, is not the local date's; a weekday when it is not today's; a clock
 when it is more than ten minutes from the local time, counted the short
 way around midnight. The model is then asked once more with the clock's

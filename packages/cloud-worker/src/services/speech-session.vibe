@@ -16,11 +16,12 @@ import { loadRow, machineRows, stepRow, type RowConflict, type RowCorrupt } from
 import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
 import { inspectKey } from "../native-clients/grants.vibe"
 
-import { cachedProviderInputAllowed, observeProviderCredential, type ProviderObservation } from "../../gen/cloud__identity__requestAuth.effect.vibe"
+import { cachedProviderInputAllowed, readOnlyProviderInputAllowed, observeProviderCredential, type ProviderObservation } from "../../gen/cloud__identity__requestAuth.effect.vibe"
 import { cachedGrantExpiry, cachedGrantRefusal, inferenceCredential } from "./inference-admission.vibe"
 import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainKey, type InferenceCache } from "./inference-cache.vibe"
-import { dispatchCachedSpeechWindow, finishInference, fundCachedSpeechWindow, type CachedInference, type SpeechWindowOpening } from "./inference-metering.vibe"
-import type { InferenceRuntime } from "./inference-runtime.vibe"
+import { admission, initial as emptyHold } from "../../gen/cloud__shared__metering.effect.vibe"
+import { readOnlyDispatch, dispatchCachedSpeechWindow, finishInference, fundCachedSpeechWindow, type SpeechWindowOpening, type CachedInference } from "./inference-metering.vibe"
+import type { DeferInference, InferenceRuntime } from "./inference-runtime.vibe"
 
 export type { Session, SessionEnd, WindowAdmission, WindowUsage }
 
@@ -522,11 +523,16 @@ const mintTicket = `
 if redis.call('EXISTS', KEYS[3]) == 1 then return 'usage-unavailable' end
 local nonce = KEYS[4]
 if nonce and redis.call('GET', nonce) ~= ARGV[1] then return 'consent' end
-local daily = redis.call('HMGET', KEYS[2], 'id', 'state', 'used', 'dayEndsAt')
-if daily[1] ~= ARGV[6] or daily[2] ~= 'open' or tonumber(daily[4]) <= tonumber(ARGV[9]) then return 'usage-unavailable' end
-local used = tonumber(daily[3])
+local used
+if ARGV[11] == 'observed' then
+  used = math.max(tonumber(redis.call('GET', KEYS[2]) or 0), tonumber(ARGV[6]))
+else
+  local daily = redis.call('HMGET', KEYS[2], 'id', 'state', 'used', 'dayEndsAt')
+  if daily[1] ~= ARGV[6] or daily[2] ~= 'open' or tonumber(daily[4]) <= tonumber(ARGV[9]) then return 'usage-unavailable' end
+  used = tonumber(daily[3])
+end
 if not used or used < 0 then return 'usage-unavailable' end
-if ARGV[10] ~= 'complimentary' and used + tonumber(ARGV[7]) > tonumber(ARGV[8]) then return 'allowance' end
+if ARGV[10] ~= "complimentary" and used + tonumber(ARGV[7]) > tonumber(ARGV[8]) then return 'allowance' end
 redis.call('HSET', KEYS[1], 'ticket', ARGV[2], 'owner', ARGV[3], 'status', 'minted', 'expires', ARGV[4])
 redis.call('PEXPIREAT', KEYS[1], ARGV[5])
 if nonce then redis.call('SET', nonce, 'spent:' .. ARGV[1], 'KEEPTTL') end
@@ -569,6 +575,19 @@ local daily = redis.call('HMGET', KEYS[1], 'id', 'state', 'nonce')
 if daily[1] ~= ARGV[1] or daily[2] ~= 'fenced' or daily[3] ~= ARGV[2] then return 0 end
 redis.call('DEL', KEYS[1])
 return redis.call('ZREM', KEYS[2], KEYS[1])`
+const countWindow = `
+local status = redis.call('HGET', KEYS[1], 'status')
+if not status then return -1 end
+local requested = tonumber(ARGV[6])
+local marker = 'counted:' .. ARGV[6]
+if redis.call('HSETNX', KEYS[1], marker, '1') == 0 then return tonumber(redis.call('GET', KEYS[2]) or '0') end
+local total = math.max(tonumber(redis.call('GET', KEYS[2]) or '0'), tonumber(ARGV[1])) + tonumber(ARGV[2])
+redis.call('SET', KEYS[2], total, 'PXAT', ARGV[3])
+if status == 'claimed' and requested > tonumber(redis.call('HGET', KEYS[1], 'window') or '0') then
+  redis.call('HSET', KEYS[1], 'expires', ARGV[4], 'window', requested, 'windowTotal', total)
+  redis.call('PEXPIREAT', KEYS[1], ARGV[5])
+end
+return total`
 const revokeTicket = `
 if redis.call('HGET', KEYS[1], 'owner') ~= ARGV[1] then return 0 end
 local status = redis.call('HGET', KEYS[1], 'status')
@@ -582,6 +601,7 @@ return 1`
 const consentKey = (cache: InferenceCache, nonce: string) => cache.prefix + 'speech:consent:' + nonce
 const socketKey = (cache: InferenceCache, id: string) => cache.prefix + 'speech:socket:' + id
 const dayKey = (cache: InferenceCache, user: string, now: number) => cache.prefix + 'speech:day:owner:' + encodeURIComponent(user) + ':' + utcDayStart(now)
+const observedDayKey = (cache: InferenceCache, user: string, day: number) => cache.prefix + "speech:day:" + user + ":" + day
 const pendingDailyUse = (cache: InferenceCache) => cache.prefix + 'speech:day:pending'
 const dueDailyUse = (cache: InferenceCache) => cache.prefix + 'speech:day:due'
 const closingSpeechDays = (cache: InferenceCache) => cache.prefix + 'speech:day:closing'
@@ -679,19 +699,20 @@ effect function cachedMint(context: RouteContext, access: CachedInference, calle
   const digest = inferenceCredential(context.request.headers.authorization)
   if (digest === undefined || digest.kind === "lease") throw refused("AuthenticationRequired", "CredentialUnknown")
   const now = try Clock.currentTimeMillis
-  const denied = cachedGrantRefusal(access.grant, now)
+  const denied = cachedGrantRefusal(access.grant, now, access.readOnly !== undefined)
   if (denied !== undefined) throw denied
-  const dayOwner = access.grant.speechDayOwnerId
-  if (dayOwner === undefined || access.grant.speechUsageDay !== utcDayStart(now)) throw refused("ServiceUnavailable", "NoReason", now + 1000)
+  const day = utcDayStart(now)
+  const prior = access.readOnly ? (access.grant.speechUsageDay === day ? access.grant.speechUsedToday : 0) : access.grant.speechDayOwnerId
+  if (prior === undefined || (!access.readOnly && access.grant.speechUsageDay !== day)) throw refused("ServiceUnavailable", "NoReason", now + 1000)
+  const daily = access.readOnly ? observedDayKey(access.cache, caller.userId, day) : dayKey(access.cache, caller.userId, now)
   const expiresAt = firstSessionDeadline(now, credential.expiresAt)
   if (expiresAt <= now) throw refused("AuthenticationRequired", "CredentialExpired")
   const ticket: SpeechTicket = { userId: caller.userId, organizationId: caller.organizationId, credential: { kind: digest.kind, digest: digest.digest },
     tokenDigest: tokenDigest(token), expiresAt, mintedAt: now, credentialExpiresAt: credential.expiresAt }
-  const keys = [socketKey(access.cache, id), dayKey(access.cache, caller.userId, now), inferenceDrainKey(access.cache)]
+  const keys = [socketKey(access.cache, id), daily, inferenceDrainKey(access.cache)]
   if (source.kind === "nonce") keys.push(consentKey(access.cache, source.nonce))
   const result = try cacheCommand(access.cache, ["EVAL", mintTicket, keys.length, ...keys,
-    consentOwner(caller, credential), JSON.stringify(ticket), caller.userId, expiresAt, expiresAt + consentLifetime, dayOwner, windowLength, realtimeSpeechPerDay, now,
-    access.grant.complimentaryCompute ? "complimentary" : "ordinary"])
+    consentOwner(caller, credential), JSON.stringify(ticket), caller.userId, expiresAt, expiresAt + consentLifetime, prior, windowLength, realtimeSpeechPerDay, now, access.grant.complimentaryCompute ? "complimentary" : "ordinary", access.readOnly ? "observed" : "reserved"])
   if (result === "consent") throw refused("SpeechConsentRequired")
   if (result === "allowance") throw refused("AllowanceExhausted", "NoReason", realtimeSpeechResetsAt(now))
   if (result !== "minted") throw refused("ServiceUnavailable", "NoReason", now + 1000)
@@ -770,14 +791,27 @@ export effect function migrateSpeechTickets(cache: InferenceCache) {
   }
 }
 
+interface AdmittedSpeechWindow {
+  readonly access: CachedInference
+  readonly rates: Rates
+  dispatched: boolean
+  readonly receipt: { readonly kind: "reserved"; readonly holds: WindowHolds } | { readonly kind: "observed"; readonly finishes: Map<SpeechDirection, (outcome: Settlement) => void!{ readonly _tag: string }> }
+}
+
 export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
   const { cache } = runtime
   let ticket: SpeechTicket | undefined
   let state = initial
-  const windows = new Map<number, { access: CachedInference; rates: Rates; holds: WindowHolds; dispatched: boolean }>()
   let providerObservation: ProviderObservation = { tag: "WaitingProviderObservation" }
-  const standing = (opened: SpeechTicket) => effect {
-    const decision = try tryPromise({ try: () => runtime.lookup(opened.credential), catch: () => refused("ServiceUnavailable") })
+  const windows = new Map<number, AdmittedSpeechWindow>()
+  let localUsage: { readonly day: number; readonly used: number } | undefined
+  const completed = new Map<number, () => void>()
+  const complete = (window: number) => {
+    completed.get(window)?.()
+    completed.delete(window)
+  }
+  const standing = (opened: SpeechTicket, id: string, afterWindow?: DeferInference) => effect {
+    const decision = try tryPromise({ try: () => runtime.lookup(opened.credential, false, runtime.readOnly ? { socket: { id } } : undefined, afterWindow), catch: () => refused("ServiceUnavailable") })
     if (decision.kind === "denied") {
       providerObservation = { tag: "RefusedProviderObservation" }
       throw new Refused({ refusal: decision.refusal })
@@ -787,29 +821,66 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       throw refused("AuthenticationRequired", "CredentialRevoked")
     }
     providerObservation = observeProviderCredential(providerObservation, decision.grant.checkedAt, cachedGrantExpiry(decision.grant))
-    return { grant: decision.grant, cache, background: runtime.background } satisfies CachedInference
+    return decision
   }
   const beforeProviderStart = (window: number) => effect {
     const known = windows.get(window)
     if (!known?.dispatched || providerObservation.tag === "RefusedProviderObservation") throw refused("SessionClosed")
-    const denied = cachedGrantRefusal(known.access.grant, try Clock.currentTimeMillis)
+    const denied = cachedGrantRefusal(known.access.grant, try Clock.currentTimeMillis, runtime.readOnly !== undefined)
     if (denied !== undefined) throw denied
   }
-  effect function admitCachedWindow(id: string, window: number, opening: SpeechWindowOpening) {
+  const admit = effect (id: string, window: number, opening: SpeechWindowOpening, afterWindow?: DeferInference) => {
     const opened = ticket
     if (opened === undefined) throw refused("SessionClosed")
-    const access = try standing(opened)
+    const { grant, socket } = try standing(opened, id, afterWindow)
+    const access: CachedInference = { grant, cache, background: runtime.background, ...(afterWindow ? { readOnly: { defer: afterWindow } } : {}) }
     const rates = try speechRates()
     const now = try Clock.currentTimeMillis
-    const denied = cachedGrantRefusal(access.grant, now)
+    const denied = cachedGrantRefusal(grant, now, runtime.readOnly !== undefined)
     if (denied !== undefined) throw denied
     const expiresAt = nextWindowDeadline(state, window, now)
     if (!windowRequestAdmitted(state, window, expiresAt, now)) throw refused("SessionClosed")
     const day = utcDayStart(now)
+    if (afterWindow) {
+      if (!socket || socket.status !== "claimed") throw refused("SessionClosed")
+      if (grant.allowanceAvailable === undefined || grant.creditAvailable === undefined || grant.speechUsedToday === undefined) throw refused("ServiceUnavailable")
+      const prior = grant.speechUsageDay === day ? grant.speechUsedToday : 0
+      const used = Math.max(prior, socket.used, localUsage?.day === day ? localUsage.used : 0)
+      if (!realtimeSpeechAdmits(used, windowLength, grant.complimentaryCompute === true)) {
+        return { kind: "short", shortfall: "AllowanceShort" } satisfies WindowAdmission
+      }
+      const quote = quoteOf("Transcribe", rates) + quoteOf("Synthesize", rates)
+      const funding = admission(emptyHold, true, access.grant.speech, quote, grant.allowanceAvailable, grant.creditAvailable)
+      if (funding.tag === "RefuseHold") {
+        if (funding.code === "InsufficientCredits") return { kind: "short", shortfall: "CreditsShort" } satisfies WindowAdmission
+        throw refused(funding.code)
+      }
+      state = try apply(state, { type: "admitWindow", window, expiresAt, now, funded: true, allowanceAvailable: true })
+      localUsage = { day, used: used + windowLength }
+      const finishes = new Map<SpeechDirection, (outcome: Settlement) => void!{ readonly _tag: string }>()
+      for (const direction of directions) {
+        const result = try readOnlyDispatch(access, holdKey(opened.organizationId, id, direction, window), quoteOf(direction, rates), now, false)
+        finishes.set(direction, result.finish)
+      }
+      windows.set(window, { access, rates, dispatched: opening === "first", receipt: { kind: "observed", finishes } })
+      afterWindow(async () => {
+        const used = await cache.command(["EVAL", countWindow, 2, socketKey(cache, id), observedDayKey(cache, opened.userId, day),
+          prior, windowLength, realtimeSpeechResetsAt(now), expiresAt, expiresAt + consentLifetime, window])
+        if (typeof used !== "number" || used < 0) throw new Error("speech window usage unavailable")
+        runtime.background(effect {
+          const store = try Store
+          try store.transaction((tx) => tx.query(
+            "INSERT INTO speech_usage_days (user_id, usage_day, used_ms, updated_at) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id, usage_day) DO UPDATE SET used_ms = GREATEST(speech_usage_days.used_ms, EXCLUDED.used_ms), updated_at = GREATEST(speech_usage_days.updated_at, EXCLUDED.updated_at)",
+            [opened.userId, day, used, now]))
+        })
+      })
+      return { kind: "admitted", expiresAt } satisfies WindowAdmission
+    }
     const dayOwnerId = access.grant.speechDayOwnerId
     if (dayOwnerId === undefined || access.grant.speechUsageDay !== day) throw refused("ServiceUnavailable", "NoReason", now + 1000)
+    const usageKey = dayKey(cache, opened.userId, day)
     const funding = try fundCachedSpeechWindow(access, {
-      socket: socketKey(cache, id), daily: { key: dayKey(cache, opened.userId, day), pending: pendingDailyUse(cache), due: dueDailyUse(cache) },
+      socket: socketKey(cache, id), daily: { key: usageKey, pending: pendingDailyUse(cache), due: dueDailyUse(cache) },
       terms: { number: window, now, expiresAt, retainUntil: expiresAt + consentLifetime, day, dayOwnerId,
         duration: windowLength, limit: realtimeSpeechPerDay, opening },
       transcribe: { key: holdKey(opened.organizationId, id, "Transcribe", window), quote: quoteOf("Transcribe", rates) },
@@ -817,9 +888,26 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
     })
     if (funding.kind === "short") return funding
     state = try apply(state, { type: "admitWindow", window, expiresAt, now, funded: true, allowanceAvailable: true })
-    windows.set(window, { access, rates, holds: funding.holds, dispatched: opening === "first" })
+    windows.set(window, { access, rates, dispatched: opening === "first", receipt: { kind: "reserved", holds: funding.holds } })
     access.background(flushDailyUse(cache, funding.holds.transcribe))
     return { kind: "admitted", expiresAt } satisfies WindowAdmission
+  }
+  const admitWindow = (id: string, window: number, opening: SpeechWindowOpening) => effect {
+    const readOnly = runtime.readOnly
+    if (!readOnly) return try admit(id, window, opening)
+    if (completed.has(window)) throw refused("SessionClosed")
+    let waiting: Array<() => Promise<void>> | undefined = []
+    const afterWindow: DeferInference = (work) => {
+      if (waiting) waiting.push(work)
+      else readOnly.defer(work)
+    }
+    completed.set(window, () => {
+      for (const work of waiting ?? []) readOnly.defer(work)
+      waiting = undefined
+    })
+    return try Effect.onExit(admit(id, window, opening, afterWindow), (exit) => Effect.sync(() => {
+      if (Exit.isFailure(exit) || exit.value.kind !== "admitted") complete(window)
+    }))
   }
   return {
     openSocket: (id) => effect {
@@ -833,27 +921,34 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       ticket = opened
     },
     tokenMatches: (_id, token) => Effect.succeed(ticket !== undefined && sameText(tokenDigest(token), ticket.tokenDigest)),
-    openFirstWindow: (id) => admitCachedWindow(id, 1, "first"),
-    admitWindow: (id, window) => admitCachedWindow(id, window, "renewal"),
+    openFirstWindow: (id) => admitWindow(id, 1, "first"),
+    admitWindow: (id, window) => admitWindow(id, window, "renewal"),
     dispatchWindow: (id, window) => effect {
       const known = windows.get(window)
       if (!known) throw refused("SessionClosed")
       const now = try Clock.currentTimeMillis
-      const denied = cachedGrantRefusal(known.access.grant, now)
+      const denied = cachedGrantRefusal(known.access.grant, now, runtime.readOnly !== undefined)
       if (denied !== undefined) throw denied
-      try dispatchCachedSpeechWindow(cache, socketKey(cache, id), known.holds, now)
+      if (known.receipt.kind === "reserved") try dispatchCachedSpeechWindow(cache, socketKey(cache, id), known.receipt.holds, now)
       known.dispatched = true
       try beforeProviderStart(window)
     },
     beforeProviderStart,
     providerInputAllowed: () => effect {
-      return cachedProviderInputAllowed(providerObservation, try Clock.currentTimeMillis)
+      const now = try Clock.currentTimeMillis
+      return runtime.readOnly ? readOnlyProviderInputAllowed(providerObservation, now) : cachedProviderInputAllowed(providerObservation, now)
     },
     settleWindow: (_id, window, usage) => effect {
       const known = windows.get(window)
       if (!known) return
+      complete(window)
       for (const direction of directions) {
-        try finishInference(known.access, holdOf(known.holds, direction), settlementFor(direction, known.dispatched, usage, known.rates))
+        const outcome = settlementFor(direction, known.dispatched, usage, known.rates)
+        if (known.receipt.kind === "reserved") try finishInference(known.access, holdOf(known.receipt.holds, direction), outcome)
+        else {
+          const finish = known.receipt.finishes.get(direction)
+          if (finish) try finish(outcome)
+        }
       }
       state = try apply(state, { type: "settleWindow", window })
       windows.delete(window)
@@ -861,18 +956,28 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
     },
     retire: (id) => effect {
       if (ticket === undefined) return
-      try cacheCommand(cache, ["EVAL", revokeTicket, 1, socketKey(cache, id), ticket.userId])
+      for (const window of completed.keys()) complete(window)
+      const args = ["EVAL", revokeTicket, 1, socketKey(cache, id), ticket.userId]
+      if (runtime.readOnly) runtime.readOnly.defer(async () => { await cache.command(args) })
+      else try cacheCommand(cache, args)
       state = try apply(state, { type: "retire" })
       if (canClose(state)) state = try apply(state, { type: "close" })
     },
     ended: (id) => effect {
       const opened = ticket
       if (opened === undefined) return "SessionOver" as const
+      if (runtime.readOnly) {
+        while (true) {
+          const remaining = opened.credentialExpiresAt - (try Clock.currentTimeMillis)
+          if (remaining <= 0) return "CredentialRefused" as const
+          try sleep(Duration.millis(Math.min(windowLength, remaining)))
+        }
+      }
       while (true) {
         try sleep(reaperEveryMs)
         const status = cacheCommand(cache, ["HGET", socketKey(cache, id), "status"]) catch () => undefined
         if (status !== "claimed") return "SessionOver" as const
-        const valid = standing(opened) catch () => undefined
+        const valid = standing(opened, id) catch () => undefined
         if (valid === undefined) return "CredentialRefused" as const
       }
     },
@@ -887,7 +992,7 @@ effect function acquireConsent(context: RouteContext) {
   const expiresAt = Math.min(context.now + consentLifetime, credential.expiresAt)
   const access = context.inference
   if (access !== undefined) {
-    const denied = cachedGrantRefusal(access.grant, try Clock.currentTimeMillis)
+    const denied = cachedGrantRefusal(access.grant, try Clock.currentTimeMillis, access.readOnly !== undefined)
     if (denied !== undefined) throw denied
   }
   const record: unknown!(Refused | StoreFailure) = access ? cacheCommand(access.cache, ["EVAL", createConsent, 2, consentKey(access.cache, nonce), inferenceDrainKey(access.cache),

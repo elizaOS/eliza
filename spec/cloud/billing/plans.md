@@ -142,18 +142,22 @@ pure def lawClassesNeverShareALimit(a: RateClass, b: RateClass): bool = planRate
 
 > As the operator, I want ordinary accounts to share a daily speech limit
 > across their devices and every live session to have a deadline, so that
-> each account gets the access I approved and each speech window is counted.
+> each window is checked against the access I approved.
 
-### An account without complimentary approval may use at most 120 minutes of realtime speech per UTC day
+### Without complimentary approval, a speech window must fit within the account's remaining 120 minutes for the observed UTC day
 
-An account has one organization (`spec/cloud/identity/accounts.md`), so all
-its devices share the same day. It starts at midnight UTC and resets at the
-next midnight. A request for less than one millisecond is never admitted,
-and an ordinary request must fit in the remaining 120 minutes.
-An active direct complimentary compute grant exempts its account from that
-cap. Every admitted window still counts toward the recorded day, so after
-revocation ordinary limits include earlier complimentary usage. The
-session deadline and funding checks apply to every window.
+All devices of an account share its organization's day, which resets at midnight
+UTC. Every window requests at least one millisecond. An ordinary window must fit
+within the time remaining from the daily 120 minutes. A deployment with durable
+reservations counts a full window at admission, enforcing the daily cap across
+simultaneous sessions. Read-only Workers check the recorded day once per window
+and count usage after the window ends. Concurrent windows can see the same
+remaining minutes. A Worker that terminates before recording a window can leave
+it uncounted.
+
+An active direct complimentary compute grant exempts its account from the cap.
+Recorded complimentary windows count toward the same day if the grant is
+revoked. Every window still checks funding and has a deadline.
 
 ```quint
 pure val realtimeSpeechPerDay: Millis = 120 * millisPerMinute

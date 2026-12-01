@@ -129,6 +129,14 @@ type RelayPayload = { readonly transcript?: string; readonly pcm?: Uint8Array }
 type Sent = "sent" | "unwritable" | "gone"
 
 const providerFailed: Arrival = { kind: "edge", input: { tag: "ProviderFailed" } }
+function windowFailure(failure: Failure): Arrival {
+  if (failure instanceof Refused) {
+    if (failure.refusal.code === "AuthenticationRequired") return { kind: "edge", input: { tag: "CredentialRefused" } }
+    if (failure.refusal.code === "SessionClosed" || failure.refusal.code === "AccessDenied") return { kind: "edge", input: { tag: "SessionOver" } }
+  }
+  return providerFailed
+}
+
 const utf8 = new TextEncoder()
 const fromUtf8 = new TextDecoder()
 
@@ -405,10 +413,7 @@ effect function openProviders(shell: Shell, ports: RelayPorts, sessionId: string
 effect function openFirstWindow(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals) {
   openProviders(shell, ports, sessionId, arrivals) catch effect (failure) => {
     try annotateLogs(logError("a speech relay could not open its first window"), { sessionId, failure: failure._tag })
-    const code = failure instanceof Refused ? failure.refusal.code : undefined
-    const input: RelayInput = code === "AuthenticationRequired" ? { tag: "CredentialRefused" }
-      : code === "SessionClosed" ? { tag: "SessionOver" } : { tag: "ProviderFailed" }
-    try Queue.offer(arrivals, { kind: "edge", input })
+    try Queue.offer(arrivals, windowFailure(failure))
   }
 }
 
@@ -433,7 +438,7 @@ effect function watchWindow(shell: Shell, ports: RelayPorts, sessionId: string, 
     const outcome = try ensuring(effect {
       const arrival = renew(ports, sessionId, window) catch effect (failure) => {
         try annotateLogs(logError("a speech window could not be renewed"), { sessionId, window: window.number + 1, failure: failure._tag })
-        return providerFailed
+        return windowFailure(failure)
       }
       if (arrival.kind === "renewed") shell.windows.push(arrival.window)
       return arrival

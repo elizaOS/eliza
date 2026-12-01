@@ -25,6 +25,7 @@ export const Digest = pattern(/^[0-9a-f]{64}$/);
 export const MailAddress = pattern(/^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/);
 export const Audience = pattern(/^[A-Za-z0-9._-]{1,128}$/);
 export const Identifier = pattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
+const CatalogModel = Schema.String.check(Schema.isMaxLength(128), Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]*(?:\/[A-Za-z0-9][A-Za-z0-9._:-]*)*$/));
 export const UpstreamModel = pattern(/^[A-Za-z0-9@][A-Za-z0-9._:@/-]{0,255}$/);
 export const CountryCallingCode = pattern(/^\+[1-9]\d{0,2}$/);
 
@@ -79,7 +80,7 @@ export const InferenceSettings = Schema.Struct({
     Schema.Struct({ id: Identifier, kind: Schema.Literal("workers-ai"), binding: SecretName }),
   ])),
   models: Schema.NonEmptyArray(Schema.Struct({
-    id: Identifier, provider: Identifier, upstreamModel: UpstreamModel, vision: Schema.Boolean,
+    id: CatalogModel, provider: Identifier, upstreamModel: UpstreamModel, vision: Schema.Boolean,
     defaultMaxTokens: Schema.optionalKey(bounded(1, maxTokensPerSide)),
   })),
 });

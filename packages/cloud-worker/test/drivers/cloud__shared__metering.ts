@@ -71,7 +71,10 @@ async function fundOrganization(key: string, lane: FundingLane, allowanceAvailab
   await cloud.sql("UPDATE organizations SET credit_balance = 0 WHERE id = $1", [organizationId]);
   if (creditAvailable > 0) must("adding credits", await cloud.run(addCredits({ organizationId, amount: creditAvailable, requestKey: `setup-${++requests}` })));
   if (lane === "CreditsOnly") return;
-  if (isSponsoredLane(lane)) return provisionSponsorship(key, lane);
+  if (isSponsoredLane(lane)) {
+    await provisionSponsorship(key, lane);
+    if (lane === "SponsoredInference" || allowanceAvailable === 0) return;
+  }
   await cloud.sql(
     "INSERT INTO grants (id, organization_id, family, plan_key, effective_from, effective_until, created_at) VALUES ($1, $2, 'conformance', $3, 0, $4, 0)",
     [`grant-${organizationId}`, organizationId, lane === "Refused" ? "unknown_plan" : "pro_monthly", periodEnd]

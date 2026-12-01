@@ -88,11 +88,13 @@ pure def sometimesSettledWhileAnotherHolds(f: Funds): bool = f.collected > 0 and
 
 ### Funds accept every hold and every settle that metering derives from them
 
-For any hold metering admits, at reserve the row's free credits are
-metering's `creditAvailable`; at settlement they are its `creditFree`, with
-the hold's credit part still held. The row then takes the hold's credit part,
-and accepts its release, its settle at a measured cost and its settle at the
-quote, each whenever it has a credit part or a credit charge to step.
+When metering reserves an account-funded hold directly from the funds row,
+`creditAvailable` is the row's free balance at reservation and `creditFree`
+is its free balance at settlement, while the hold's credit part is still held.
+The row reserves that part and accepts its release or settlement at the
+measured cost or quote whenever there are credits to release or charge.
+Sponsored inference and speech use no account credits, so their holds leave
+this row untouched.
 
 ```quint
 pure def lawMeteredChargeFitsTheFunds(lane: M::FundingLane, quote: Micros, allowanceAvailable: Micros, creditAvailable: Micros, actual: Micros, creditFree: Micros): bool = {

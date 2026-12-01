@@ -2,8 +2,8 @@
 
 `POST /api/v1/chat/completions` answers a live credential with an
 OpenAI-compatible chat completion, streamed or whole, from a model of
-[the price table](./models.md), charged over one hold of
-[metering](../shared/metering.md). It is the only inference route; an image
+[the price table](./models.md), with [metering](../shared/metering.md) tracking
+charges by organization and request ID. It is the only inference route; an image
 description is a chat completion with an image part. Sources are develop
 `packages/cloud/api/v1/chat/completions/route.ts`,
 `packages/cloud/shared/src/lib/services/{ai-billing,inference-provider-outcome}.ts`
@@ -12,27 +12,36 @@ and the Quint models `ChatSdkStreamSettlement` and `sse_segmentation`.
 The shell runs the deployment's `inference` capability gate
 ([the deployment](../deployment.md)), `admitCompletion`, `dispatchVerdict`,
 `M::markDispatched`, the provider and one `closeHold`, each stage's store
-work in its own transaction on standalone deployments. A cache-backed
-deployment reads the caller, funding lane and catalog from its cached grant.
+work in its own transaction on standalone deployments. A Worker that reserves
+funds in the cache reads the caller, funding lane and catalog from its cached grant.
 It atomically claims the organization's request ID, reserves any account
 funding in the active lease, and records a pending usage receipt before it
 sends the provider request. Completing
 the call stores its terminal outcome there. Background delivery settles the
 ledger once and removes the pending receipt after the transaction commits.
 A pending dispatch with no final outcome takes the usual dispatched timeout
-and the quote. The hold's caller is the organization. The
+and the quote. With [read-only admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time),
+one lookup supplies the funding, limits, prices and known replay state. The
+Worker sends an eligible call directly to the provider and returns its reply
+while usage recording and account refresh are deferred. The hold's caller is
+the organization. The
 shell supplies the validated `Idempotency-Key` UUID, or the server request
-ID when absent, as the model's `requestId`. A repeated key returns
-`409 already_dispatched` before another provider call can start. Wire shapes
+ID when absent, as the model's `requestId`. A known replay returns
+`409 already_dispatched`. With read-only admission, overlapping calls can
+reach the provider before either outcome is recorded. Wire shapes
 are the Effect Schemas of `src/services/chat-request.schema.ts`. Every
 answer is `Cache-Control: no-store`.
 
 ## Story: Answer a chat completion once and charge it once
 
-> As the developer of an agent's cloud provider, I want each chat completion
-> admitted only when my account or its sponsor can pay for it, sent to the provider once
-> and charged once for what it used, so that a refused, cancelled or failed
-> call never costs more than it should.
+> As the developer of an agent's cloud provider, I want a chat completion
+> admitted when the funding check covers its quote and at most one customer
+> charge for the same request key, so that retrying the request cannot bill
+> my account twice.
+
+A deployment that reserves funds claims the key before sending the request.
+A Worker using read-only admission checks for a recorded key at admission. Concurrent retries can
+reach the provider before either outcome has been recorded.
 
 ### A request passes the ingress limit, authentication, the plan limit, the body, the model, the quote and the hold in that order, and the first that fails answers
 
@@ -49,9 +58,11 @@ empty `messages` and an image part with neither a URL nor a data URL are
 refused `400 invalid_request` (an unknown part kind fails the schema the
 same way). The model is the one `Mo::chooseModel` gives. A standalone hold
 reads `funding` in the hold's transaction: the allowance as
-`E::meteredAllowance` gives it and the free credit balance. Cached admission
-uses the funds still available in the active lease, under the lane in the grant. A
-request refused at the ingress limit or at authentication is answered before
+`E::meteredAllowance` gives it and the free credit balance. A deployment
+with durable cache reservations uses the funds available in the active lease.
+A Worker using read-only admission uses the allowance and credits observed in the cached grant.
+Both apply the grant's funding lane. A request refused at the ingress limit
+or at authentication is answered before
 its plan window is counted or its body read. Direct complimentary approval
 skips the plan window. Its funding still follows the signed account's
 inference lane.
@@ -160,7 +171,7 @@ pure val catalogValues: Set[Catalog] = {
 pure val fundingValues: Set[Funding] = Set({ allowanceAvailable: 0, creditAvailable: 0 }, { allowanceAvailable: 0, creditAvailable: 20 }, { allowanceAvailable: 5, creditAvailable: 5 }, { allowanceAvailable: 0, creditAvailable: -1 })
 ```
 
-### A request is admitted only for a live caller under any applicable plan limit, held under the policy's lane at its quote, and otherwise refused well formed
+### A chat request needs a live caller and must pass its applicable rate and funding checks before dispatch
 
 The output cap is the output the request allows: `max_completion_tokens`,
 else `max_tokens`, else the selected upstream model’s configured maximum
@@ -231,13 +242,14 @@ pure def lawAnAdmittedCallIsHeldAtItsQuote(ingress: R::Window, auth: RA::Admissi
 ### A connected call dispatches under the standing and lane observed for this request
 
 A cache-backed request uses the credential standing and funding lane observed
-at its single grant lookup. It starts provider work only while the
-credential and [observation deadline](../identity/requestAuth.md) are both
-in the future. If the deadline passes after the durable dispatch record
-but before provider work starts, the record settles at a known zero. Later
-lookups use refreshed standing and funding as soon as the background check
-publishes them. A standalone request reads its credential and lane again
-just before dispatch. A caller who has gone gets no answer (the log records 499), a lost
+at its single grant lookup. The [credential and funding deadlines](../identity/requestAuth.md)
+bound that decision. A Worker that reserves funds in the cache also checks
+the age of its authoritative observation. The provider boundary checks the
+deadline after preparation and any required dispatch record. A record for a
+confirmed unsent request settles at a known zero. Later lookups use refreshed
+standing and funding as soon as
+the background check publishes them. A standalone request reads its credential and lane again just
+before dispatch. A caller who has gone gets no answer (the log records 499), a lost
 credential answers what `requestAuth` answers now, a changed lane answers
 `409 billing_state_conflict`, and each releases the hold.
 

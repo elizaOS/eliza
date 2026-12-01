@@ -1,5 +1,5 @@
 // spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"
-import { apply, deploymentFunded, dispatchedTimeout, initial, reservedFor, reservedTimeout, sponsorshipFits } from "../../gen/cloud__shared__metering.effect.vibe"
+import { admission, apply, deploymentFunded, dispatchedTimeout, initial, reservedFor, reservedTimeout, sponsorshipFits } from "../../gen/cloud__shared__metering.effect.vibe"
 import { synthesisReplayLane } from "../../gen/cloud__services__speech.effect.vibe"
 import { refused, type Refused } from "../http/refusal.vibe"
 import type { Signed } from "../http/request-auth.vibe"
@@ -14,8 +14,18 @@ import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainK
 export interface CachedInference {
   readonly grant: ObservedInferenceGrant
   readonly cache: InferenceCache
+  readonly readOnly?: {
+    readonly defer: (work: () => Promise<void>) => void
+    readonly replay?: string
+  }
   readonly background: (work: void!{ readonly _tag: string }!Store) => void
 }
+
+const recordCompletedReceipt = `
+if redis.call('HEXISTS', KEYS[1], 'state') == 1 then return 0 end
+redis.call('HSET', KEYS[1], 'state', ARGV[1], 'receipt', ARGV[2], 'settlement', ARGV[3])
+redis.call('ZADD', KEYS[2], ARGV[4], ARGV[5])
+return 1`
 
 const wireMoney = `
 local maxAmount = 9007199254740991
@@ -509,12 +519,12 @@ type CachedDispatch =
   | { readonly key: string; readonly replay: "chargeable"; readonly locator: ReplayLocator }
 
 effect function prepareReceipt(grant: ObservedInferenceGrant, key: HoldKey, quote: number, now: number, {
-  retain, repeated = false,
-}: { readonly retain: boolean; readonly repeated?: boolean }) {
-  const denied = cachedGrantRefusal(grant, now)
+  retain, readOnly = false, repeated = false,
+}: { readonly retain: boolean; readonly readOnly?: boolean; readonly repeated?: boolean }) {
+  const denied = cachedGrantRefusal(grant, now, readOnly)
   if (denied !== undefined) throw denied
   if (!Number.isSafeInteger(quote) || quote < 0) throw refused("ServiceUnavailable")
-  const target = try Effect.try({ try: () => reservedFor(quote), catch: () => refused("ServiceUnavailable") })
+  const target = readOnly ? undefined : try Effect.try({ try: () => reservedFor(quote), catch: () => refused("ServiceUnavailable") })
   const owner = { userId: grant.caller.userId, organizationId: grant.caller.organizationId }
   const canonical = { ...key, caller: owner.organizationId }
   const grantLane = key.service === "MeteredInference" ? grant.inference : grant.speech
@@ -643,6 +653,48 @@ interface Dispatch {
   readonly finish: (settlement: Settlement) => void!{ readonly _tag: string }
 }
 
+export effect function readOnlyDispatch(access: CachedInference, key: HoldKey, quote: number, now: number, retain = true): Dispatch!Refused {
+  const { cache, grant, readOnly } = access
+  if (!readOnly || key.service === "MeteredMaps") throw refused("ServiceUnavailable")
+  if (now >= (grant.caller.kind === "deviceKey" ? grant.caller.expiresAt : grant.caller.accessExpiresAt)) throw refused("AuthenticationRequired", "CredentialExpired")
+  if (now >= grant.expiresAt) throw refused("ServiceUnavailable", "NoReason", now + 1000)
+  const replay = readOnly.replay
+  const repeated = replay !== undefined
+  if (repeated) {
+    const chargeable = replay === "dispatched" || replay === "chargeable" || replay === "legacy-chargeable"
+    if (!chargeable && replay !== "reserved" && replay !== "free" && replay !== "legacy-free") throw refused("ServiceUnavailable")
+    if (!chargeable || key.service !== "MeteredSpeech" || key.part.tag !== "WholeRequest" || !retain) {
+      throw refused(key.service === "MeteredInference" ? "AlreadyDispatched" : "IdempotencyConflict")
+    }
+  } else {
+    if (grant.allowanceAvailable === undefined || grant.creditAvailable === undefined) throw refused("ServiceUnavailable", "NoReason", now + 1000)
+    const lane = key.service === "MeteredInference" ? grant.inference : grant.speech
+    const decision = admission(initial, true, lane, quote, grant.allowanceAvailable, grant.creditAvailable)
+    if (decision.tag === "RefuseHold") throw refused(decision.code, "NoReason", decision.code === "ServiceUnavailable" ? now + 1000 : 0)
+  }
+  const attempt = repeated ? { ...key, requestId: newId() } : key
+  const receipt = try prepareReceipt(grant, attempt, quote, now, { readOnly: true, retain: retain && !repeated, repeated })
+  let finished = false
+  const finish = (outcome: Settlement) => effect {
+    if (finished) return
+    finished = true
+    const at = try Clock.currentTimeMillis
+    readOnly.defer(async () => {
+      const replay = outcome.kind === "release" || (outcome.kind === "known" && outcome.actual === 0) ? "free" : "chargeable"
+      const recorded = await cache.command(["EVAL", recordCompletedReceipt, 2, receiptKey(cache, receipt.key), queueKey(cache),
+        replay, receipt.encoded, JSON.stringify(outcome), at, receipt.key])
+      if (recorded === 1) access.background(flushOne(cache, receipt.key, at))
+      else if (recorded !== 0) throw new Error("invalid usage receipt acknowledgement")
+    })
+  }
+  return { key: receipt.key, finish, beforeProviderStart: effect {
+    const denied = cachedGrantRefusal(grant, try Clock.currentTimeMillis, true)
+    if (denied === undefined) return
+    try finish({ kind: "known", actual: 0 })
+    throw denied
+  } }
+}
+
 function cachedTicket(access: CachedInference, key: string): Dispatch {
   const finish = (outcome: Settlement) => finishInference(access, key, outcome)
   return {
@@ -662,6 +714,7 @@ export effect function dispatchInference(context: RouteContext, caller: Signed, 
   const access = context.inference
   if (access !== undefined) {
     const retain = replayPolicy === "chat" || (replayPolicy === "synthesis" && context.request.headers["idempotency-key"] !== undefined)
+    if (access.readOnly) return try readOnlyDispatch(access, key, quote, try Clock.currentTimeMillis, retain)
     const ticket = try cachedDispatch(access, key, quote, try Clock.currentTimeMillis, { retain })
     if (ticket.replay === "fresh") return cachedTicket(access, ticket.key)
     if (replayPolicy !== "synthesis" || ticket.replay !== "chargeable") throw refused(denied)
