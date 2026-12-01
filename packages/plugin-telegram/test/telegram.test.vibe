@@ -224,6 +224,20 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual(fake.sent.map((m) => [m.chat, m.text]), [["user:2001", "On my way"]])
     assert.strictEqual(await refusal(phone.approve(again.id, again.revision)), 409)
 
+    const approvedRandomId = fake.sendRandomIds.at(-1)
+    assert.isDefined(approvedRandomId)
+    const beforeDirect = fake.sendRandomIds.length
+    const directKey = `telegram-proposal:${again.id}`
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      fake.loseNextSendAnswer("without-message")
+      const direct = await run(phone.send(again.chat, "From my phone", directKey))
+      assert.strictEqual(direct.outcome, "unknown")
+    }
+    const directRandomIds = fake.sendRandomIds.slice(beforeDirect)
+    assert.lengthOf(directRandomIds, 2)
+    assert.strictEqual(directRandomIds[0], directRandomIds[1])
+    assert.notStrictEqual(directRandomIds[0], approvedRandomId)
+
     const sendsBeforeLosses = fake.asked.get("messages.sendMessage") ?? 0
     const historiesBeforeLosses = fake.asked.get("messages.getHistory") ?? 0
     const losses = [
