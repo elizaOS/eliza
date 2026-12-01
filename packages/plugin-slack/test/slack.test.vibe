@@ -191,7 +191,10 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
   it.live("signs in, counts unread, reads a thread, sends only what was approved, notices activity, and signs out", () => scoped(effect {
     const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
     const host = try Effect.try(() => hostFor(slack))
-    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "30 millis" })(host.context)
+    const defaultRedirect = "app.example://slack/oauth/callback"
+    const compactRedirect = "app.example://slack/oauth/compact"
+    const signInRedirects = new Map([["compact", compactRedirect]])
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "30 millis", signInRedirects })(host.context)
     const routes = built.plugin.routes ?? []
     const actions = built.plugin.actions ?? []
     try promise(() => Promise.resolve(built.plugin.init?.({}, host.runtime)))
@@ -211,15 +214,32 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     try promise(async () => {
       assert.deepEqual(await run(agent.accounts()), { accounts: [], signIn: "available" })
       assert.deepEqual(await offered(actions, host.runtime), [])
+      assert.equal((await call(routes, "POST", "/api/slack/oauth/start", { redirect: "unregistered" })).status, 409)
+      assert.equal((await call(routes, "POST", "/api/slack/oauth/start", { redirectUri: compactRedirect })).status, 400)
 
       const started = await run(agent.startSignIn())
       const authorize = new URL(started.authorizeUrl)
+      const compact = await run(agent.startSignIn({ redirect: "compact" }))
+      const compactAuthorize = new URL(compact.authorizeUrl)
       assert.equal(authorize.origin + authorize.pathname, slack.authorize)
       assert.equal(authorize.searchParams.get("scope"), null)
       assert.ok(authorize.searchParams.get("user_scope")?.split(",").includes("chat:write"))
       assert.equal(authorize.searchParams.get("code_challenge_method"), "S256")
-      const code = slack.consent(authorize.searchParams.get("code_challenge") ?? "", authorize.searchParams.get("redirect_uri") ?? "")
-      assert.deepEqual(await run(agent.finishSignIn(code, started.state)), { accountId: "T1", teamId: "T1", teamName: "Acme", userId: "UOWNER", userName: "ana" })
+      assert.deepEqual([authorize.searchParams.get("redirect_uri"), compactAuthorize.searchParams.get("redirect_uri")], [defaultRedirect, compactRedirect])
+      const code = slack.consent(authorize.searchParams.get("code_challenge") ?? "", defaultRedirect)
+      const compactCode = slack.consent(compactAuthorize.searchParams.get("code_challenge") ?? "", compactRedirect)
+      const exchangesBefore = refreshes()
+      const exchange = slack.holdNextReplyOf("oauth.v2.access")
+      const defaultAccount = run(agent.finishSignIn(code, started.state))
+      try {
+        assert.equal(await Promise.race([exchange.started.then(() => true), defaultAccount.then(() => false)]), true)
+        assert.equal(await refused(agent.finishSignIn(code, started.state)), "SLACK_SIGN_IN_UNKNOWN")
+        assert.equal(refreshes(), exchangesBefore + 1)
+        assert.equal((await run(agent.finishSignIn(compactCode, compact.state))).accountId, "T1")
+      } finally {
+        exchange.finish()
+      }
+      assert.deepEqual(await defaultAccount, { accountId: "T1", teamId: "T1", teamName: "Acme", userId: "UOWNER", userName: "ana" })
       assert.equal(await refused(agent.finishSignIn(code, started.state)), "SLACK_SIGN_IN_UNKNOWN")
       assert.deepEqual(await offered(actions, host.runtime), everyAction)
       assert.deepEqual(host.connectors.get("T1")?.capabilities, ["send_message", "read_messages", "search_messages"])
@@ -281,10 +301,11 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       assert.ok(activity.events.some((event) => event.kind === "message" && event.notice === "direct"))
       assert.ok((await run(agent.activity(999_999_999_999_999))).events.some((event) => event.kind === "message" && event.notice === "direct"))
 
+      const beforeRotation = refreshes()
       slack.expireAccess()
       const rotated = await run(agent.history("T1", "DBOB"))
       assert.ok(rotated.messages.some((message) => message.text === "On my way, 5 minutes"))
-      assert.equal(refreshes(), 2)
+      assert.equal(refreshes(), beforeRotation + 1)
 
       slack.expireGrantsIn(30)
       slack.expireAccess()
@@ -301,7 +322,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       await signIn()
 
       const unsent = decoded(SlackDraftWire, (await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: "general", text: "never sent" }))?.values?.slackDraft)
-      const remote = slack.holdNextRevocation()
+      const remote = slack.holdNextReplyOf("auth.revoke")
       const signingOut = run(agent.signOut("T1"))
       await remote.started
       try {
