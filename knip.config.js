@@ -213,6 +213,9 @@ export default {
     "packages/plugin-telegram-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
+    "packages/plugin-computeruse-client": {
+      "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
+    },
     "packages/plugin-maps-client": {
       "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },

@@ -13,6 +13,7 @@
   "dependencies": {
     "@elizaos/agent-host": "workspace:*",
     "@elizaos/core": "workspace:*",
+    "@elizaos/plugin-computeruse-client": "workspace:*",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13"
   },

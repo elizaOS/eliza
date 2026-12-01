@@ -1,0 +1,156 @@
+// spec/computerUse/deviceControl.md, "Story: Let my agent work inside an app I approved"
+export const maxLeaseOps = 12
+export const minLeaseMs = 1_000
+export const maxLeaseMs = 300_000
+export const maxObservedNodes = 250
+
+export const packagePattern = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/
+const nodeIdPattern = /^[A-Za-z0-9_.:-]{1,128}$/
+
+export function httpsAddress(value: string): string | undefined {
+  if (value === "" || value.length > 4096 || value.includes("\0")) return undefined
+  try {
+    const parsed = new URL(value.trim())
+    return parsed.protocol === "https:" && parsed.username === "" && parsed.password === "" ? parsed.href : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const withoutNul = Schema.makeFilter((value: string) => !value.includes("\0"))
+export const PackageName = Schema.String.check(Schema.isMaxLength(160), Schema.isPattern(packagePattern))
+export const NodeId = Schema.String.check(Schema.isPattern(nodeIdPattern))
+const Coordinate = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000 }))
+export const PositiveId = Schema.Int.check(Schema.isGreaterThan(0))
+const Https = Schema.String.check(Schema.makeFilter((value: string) => httpsAddress(value) !== undefined))
+const Primitive = Schema.Union([Schema.String.check(Schema.isMaxLength(1024), withoutNul), Schema.Finite, Schema.Boolean])
+const Bound = { snapshotId: PositiveId, expectedPackage: PackageName }
+
+export const ControlOperation = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("app_launch_package"), packageName: PackageName }),
+  Schema.Struct({ type: Schema.Literal("app_open_url"), url: Https, packageName: Schema.optionalKey(PackageName) }),
+  Schema.Struct({ type: Schema.Literal("ui_read_tree"), includeNonInteractive: Schema.optionalKey(Schema.Boolean), maxNodes: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maxObservedNodes }))) }),
+  Schema.Struct({ type: Schema.Literal("ui_capture_screen"), maxWidth: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 360, maximum: 1440 }))), quality: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 40, maximum: 85 }))) }),
+  Schema.Struct({ type: Schema.Literal("ui_click"), ...Bound, nodeId: Schema.optionalKey(NodeId), x: Schema.optionalKey(Coordinate), y: Schema.optionalKey(Coordinate), longClick: Schema.optionalKey(Schema.Boolean) })
+    .check(Schema.makeFilter((click) => (click.x === undefined) === (click.y === undefined) && (click.nodeId !== undefined || click.x !== undefined))),
+  Schema.Struct({ type: Schema.Literal("ui_set_text"), ...Bound, nodeId: NodeId, text: Schema.String.check(Schema.isMaxLength(4096), withoutNul), submit: Schema.optionalKey(Schema.Boolean) }),
+  Schema.Struct({ type: Schema.Literal("ui_scroll"), ...Bound, nodeId: Schema.optionalKey(NodeId), direction: Schema.Literals(["up", "down", "left", "right"]), distanceRatio: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 0.9 }))) }),
+  Schema.Struct({ type: Schema.Literal("ui_key_event"), ...Bound, keyCode: Schema.Literals(["ENTER", "DEL", "TAB", "ESCAPE", "SPACE", "BACK", "SEARCH", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "DPAD_CENTER"]) }),
+  Schema.Struct({ type: Schema.Literal("ui_gesture"), ...Bound, kind: Schema.Literals(["tap", "swipe", "long_press"]), startX: Coordinate, startY: Coordinate, endX: Schema.optionalKey(Coordinate), endY: Schema.optionalKey(Coordinate), durationMs: Schema.Int.check(Schema.isBetween({ minimum: 50, maximum: 2_000 })) })
+    .check(Schema.makeFilter((gesture) => gesture.kind !== "swipe" || (gesture.endX !== undefined && gesture.endY !== undefined))),
+  Schema.Struct({ type: Schema.Literal("ui_global_action"), ...Bound, action: Schema.Literals(["back", "home", "recents", "notifications", "dismiss_shade"]) }),
+  Schema.Struct({ type: Schema.Literal("app_functions_discover"), packageName: Schema.optionalKey(PackageName) }),
+  Schema.Struct({ type: Schema.Literal("app_function_execute"), ...Bound, functionId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.:/-]{1,160}$/)), parameters: Schema.optionalKey(Schema.Record(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80)), Primitive).check(Schema.makeFilter((entries) => Object.keys(entries).length <= 32))) }),
+])
+export type ControlOperation = typeof ControlOperation.Type
+
+export const controlOperationTypes = ["app_launch_package", "app_open_url", "ui_read_tree", "ui_capture_screen", "ui_click", "ui_set_text", "ui_scroll", "ui_key_event", "ui_gesture", "ui_global_action", "app_functions_discover", "app_function_execute"] as const satisfies readonly ControlOperation["type"][]
+
+export const ControlTierName = Schema.Literals(["TierNone", "TierAccessibility", "TierPrivileged"])
+export const ScreenProtectionName = Schema.Literals(["ScreenClear", "ScreenLocked", "SecureFlag", "PrivateTab", "SensitiveView"])
+const TargetKindName = Schema.Literals(["AllowedApp", "BlockedApp", "NoTarget"])
+export schema OperationOutcome = "done" | "refused" | "preempted"
+
+schema Bounds {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+}
+
+export const ObservedNode = Schema.Struct({
+  nodeId: NodeId,
+  role: Schema.String,
+  resourceId: Schema.optionalKey(Schema.String),
+  text: Schema.optionalKey(Schema.String),
+  contentDescription: Schema.optionalKey(Schema.String),
+  hintText: Schema.optionalKey(Schema.String),
+  bounds: Bounds,
+  clickable: Schema.Boolean,
+  editable: Schema.Boolean,
+  scrollable: Schema.Boolean,
+  sensitive: Schema.Boolean,
+})
+export type ObservedNode = typeof ObservedNode.Type
+
+export const ForegroundView = Schema.Struct({
+  snapId: Schema.Int,
+  packageName: Schema.String,
+  activityName: Schema.String,
+  webUri: Schema.NullOr(Schema.String),
+  targetKind: TargetKindName,
+  protection: ScreenProtectionName,
+  windowCount: Schema.Int,
+  nodes: Schema.Array(ObservedNode),
+  screenshotBase64: Schema.NullOr(Schema.String),
+  screenshotWidth: Schema.NullOr(Schema.Int),
+  screenshotHeight: Schema.NullOr(Schema.Int),
+  observedAtMs: Schema.Int,
+})
+export type ForegroundView = typeof ForegroundView.Type
+
+export schema DeviceLease {
+  readonly leaseId: number
+  readonly packageName: string
+  readonly maxOps: number
+  readonly usedOps: number
+  readonly expiresAtMs: number
+  readonly status: "LeaseInactive" | "LeaseActive" | "LeaseRevoked"
+}
+
+export const ControlReceipt = Schema.Struct({
+  opId: Schema.Int,
+  leaseId: Schema.Int,
+  snapshotId: Schema.Int,
+  outcome: OperationOutcome,
+  refusalCode: Schema.optionalKey(Schema.String),
+  postSnapshotId: Schema.optionalKey(Schema.Int),
+  result: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  receivedAtMs: Schema.Int,
+})
+export type ControlReceipt = typeof ControlReceipt.Type
+
+export schema PendingOperation {
+  readonly opId: number
+  readonly leaseId: number
+  readonly boundSnapId: number
+  readonly expectedPackage: string
+  readonly op: ControlOperation
+  readonly createdAtMs: number
+}
+
+export const LeaseRequest = Schema.Struct({
+  packageName: Schema.String,
+  requestedOp: Schema.Literals(controlOperationTypes),
+  requestedAt: Schema.Int,
+})
+
+export const DeviceControlView = Schema.Struct({
+  tier: ControlTierName,
+  capabilities: Schema.Array(Schema.String),
+  foreground: ForegroundView,
+  lease: DeviceLease,
+  leaseRequest: Schema.NullOr(LeaseRequest),
+  pending: Schema.NullOr(PendingOperation),
+  lastResult: OperationOutcome,
+  killed: Schema.Boolean,
+  recentReceipts: Schema.Array(ControlReceipt),
+})
+export type DeviceControlView = typeof DeviceControlView.Type
+
+export schema LeaseAsk {
+  readonly packageName: string
+  readonly maxOps: number
+  readonly durationMs: number
+}
+
+export const deviceControlRefusals = [
+  "INVALID_OPERATION", "CONTROL_TIER_UNAVAILABLE", "KILL_SWITCH_ACTIVE", "OPERATION_IN_FLIGHT", "PROTECTED_SCREEN",
+  "BLOCKED_PACKAGE", "BLOCKED_FOREGROUND", "LEASE_REQUIRED", "LEASE_EXHAUSTED", "STALE_SNAPSHOT", "SENSITIVE_VIEW",
+  "INVALID_MAX_OPS", "INVALID_DURATION", "INVALID_OBSERVATION", "STALE_SNAPSHOT_ID", "INVALID_RECEIPT", "NO_MATCHING_OPERATION", "NOT_ALLOWED",
+] as const
+export const DeviceControlRefusal = Schema.Literals(deviceControlRefusals)
+export type DeviceControlRefusal = typeof DeviceControlRefusal.Type
+
+export const DeviceControlRefused = Schema.Struct({ error: DeviceControlRefusal })
+export const DeviceLeaseAnswer = Schema.Struct({ lease: DeviceLease })

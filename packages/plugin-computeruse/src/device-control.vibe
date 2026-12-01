@@ -2,26 +2,18 @@
 import type { Action, ActionResult, Provider } from "@elizaos/core"
 import { turnNotes, type AgentPlugin, type LocalRoute } from "@elizaos/agent-host"
 import {
+  ControlOperation, ControlTierName, LeaseAsk, NodeId, OperationOutcome, PositiveId, ScreenProtectionName,
+  controlOperationTypes, deviceControlPaths, httpsAddress, maxLeaseMs, maxLeaseOps, maxObservedNodes, minLeaseMs, packagePattern,
+  type ControlReceipt, type DeviceControlRefusal, type DeviceControlView, type ForegroundView, type ObservedNode, type PendingOperation,
+} from "@elizaos/plugin-computeruse-client"
+import {
   Machine, canKillSwitch, canRequestLease, machine, screenProtected,
-  type Actor, type ControlEffect, type ControlOp, type ControlOutcome, type ControlState, type ControlTier, type Event,
-  type ScreenProtection, type TargetKind,
+  type Actor, type ControlEffect, type ControlOp, type ControlOutcome, type ControlState, type Event, type TargetKind,
 } from "../gen/computerUse__deviceControl.effect.vibe"
 
 export const deviceControlActionName = "DEVICE_CONTROL"
 export const deviceControlPluginName = "@elizaos/plugin-computeruse/device-control"
-export const deviceControlPaths = {
-  state: "/api/computer-use/device",
-  lease: "/api/computer-use/device/lease",
-  stop: "/api/computer-use/device/stop",
-  observe: "/api/computer-use/device-executor/observe",
-  next: "/api/computer-use/device-executor/next",
-  receipt: "/api/computer-use/device-executor/receipt",
-  interrupt: "/api/computer-use/device-executor/interrupt",
-} as const
 
-const minLeaseMs = 1_000
-const maxLeaseMs = 300_000
-const maxObservedNodes = 250
 const keptReceipts = 20
 
 export const blockedPackages: readonly string[] = [
@@ -38,50 +30,14 @@ const blockedActivities: Readonly<Record<string, readonly string[]>> = {
   "com.google.android.gms": ["Auth", "Account", "Credential", "Wallet", "TapAndPay", "Fido", "Security", "Lockscreen"],
 }
 
-const packagePattern = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/
-const nodeIdPattern = /^[A-Za-z0-9_.:-]{1,128}$/
 const capabilityPattern = /^[a-z0-9][a-z0-9._-]{1,63}$/
+const unprintable = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu
 
-function httpsAddress(value: string): string | undefined {
-  if (value === "" || value.length > 4096 || value.includes("\0")) return undefined
-  try {
-    const parsed = new URL(value.trim())
-    return parsed.protocol === "https:" && parsed.username === "" && parsed.password === "" ? parsed.href : undefined
-  } catch {
-    return undefined
-  }
+function flat(value: string, length: number): string {
+  return value.replace(unprintable, " ").trim().slice(0, length)
 }
 
-const Package = Schema.String.check(Schema.isMaxLength(160), Schema.isPattern(packagePattern))
-const NodeId = Schema.String.check(Schema.isPattern(nodeIdPattern))
-const Coordinate = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000 }))
-const SnapshotId = Schema.Int.check(Schema.isGreaterThan(0))
-const Https = Schema.String.check(Schema.makeFilter((value: string) => httpsAddress(value) !== undefined))
-const Primitive = Schema.Union([Schema.String.check(Schema.isMaxLength(1024), Schema.makeFilter((value: string) => !value.includes("\0"))), Schema.Finite, Schema.Boolean])
-const Bound = { snapshotId: SnapshotId, expectedPackage: Package }
-
-const ControlOperation = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("app_launch_package"), packageName: Package }),
-  Schema.Struct({ type: Schema.Literal("app_open_url"), url: Https, packageName: Schema.optionalKey(Package) }),
-  Schema.Struct({ type: Schema.Literal("ui_read_tree"), includeNonInteractive: Schema.optionalKey(Schema.Boolean), maxNodes: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maxObservedNodes }))) }),
-  Schema.Struct({ type: Schema.Literal("ui_capture_screen"), maxWidth: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 360, maximum: 1440 }))), quality: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 40, maximum: 85 }))) }),
-  Schema.Struct({ type: Schema.Literal("ui_click"), ...Bound, nodeId: Schema.optionalKey(NodeId), x: Schema.optionalKey(Coordinate), y: Schema.optionalKey(Coordinate), longClick: Schema.optionalKey(Schema.Boolean) })
-    .check(Schema.makeFilter((click) => (click.x === undefined) === (click.y === undefined) && (click.nodeId !== undefined || click.x !== undefined))),
-  Schema.Struct({ type: Schema.Literal("ui_set_text"), ...Bound, nodeId: NodeId, text: Schema.String.check(Schema.isMaxLength(4096), Schema.makeFilter((value: string) => !value.includes("\0"))), submit: Schema.optionalKey(Schema.Boolean) }),
-  Schema.Struct({ type: Schema.Literal("ui_scroll"), ...Bound, nodeId: Schema.optionalKey(NodeId), direction: Schema.Literals(["up", "down", "left", "right"]), distanceRatio: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 0.9 }))) }),
-  Schema.Struct({ type: Schema.Literal("ui_key_event"), ...Bound, keyCode: Schema.Literals(["ENTER", "DEL", "TAB", "ESCAPE", "SPACE", "BACK", "SEARCH", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "DPAD_CENTER"]) }),
-  Schema.Struct({ type: Schema.Literal("ui_gesture"), ...Bound, kind: Schema.Literals(["tap", "swipe", "long_press"]), startX: Coordinate, startY: Coordinate, endX: Schema.optionalKey(Coordinate), endY: Schema.optionalKey(Coordinate), durationMs: Schema.Int.check(Schema.isBetween({ minimum: 50, maximum: 2_000 })) })
-    .check(Schema.makeFilter((gesture) => gesture.kind !== "swipe" || (gesture.endX !== undefined && gesture.endY !== undefined))),
-  Schema.Struct({ type: Schema.Literal("ui_global_action"), ...Bound, action: Schema.Literals(["back", "home", "recents", "notifications", "dismiss_shade"]) }),
-  Schema.Struct({ type: Schema.Literal("app_functions_discover"), packageName: Schema.optionalKey(Package) }),
-  Schema.Struct({ type: Schema.Literal("app_function_execute"), ...Bound, functionId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.:/-]{1,160}$/)), parameters: Schema.optionalKey(Schema.Record(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80)), Primitive).check(Schema.makeFilter((entries) => Object.keys(entries).length <= 32))) }),
-])
-
-export type ControlOperation = typeof ControlOperation.Type
-
 const decodeOperation = Schema.decodeUnknownOption(ControlOperation)
-
-export const controlOperationTypes = ["app_launch_package", "app_open_url", "ui_read_tree", "ui_capture_screen", "ui_click", "ui_set_text", "ui_scroll", "ui_key_event", "ui_gesture", "ui_global_action", "app_functions_discover", "app_function_execute"] as const satisfies readonly ControlOperation["type"][]
 
 const specOp: { readonly [K in ControlOperation["type"]]: ControlOp } = {
   app_launch_package: "OpLaunchPackage", app_open_url: "OpOpenUrl", ui_read_tree: "OpReadTree", ui_capture_screen: "OpCaptureScreen",
@@ -89,7 +45,7 @@ const specOp: { readonly [K in ControlOperation["type"]]: ControlOp } = {
   ui_global_action: "OpGlobalAction", app_functions_discover: "OpFunctionsDiscover", app_function_execute: "OpFunctionExecute",
 }
 
-const Node = Schema.Struct({
+const RawNode = Schema.Struct({
   nodeId: NodeId,
   role: Schema.String,
   resourceId: Schema.optionalKey(Schema.String),
@@ -102,11 +58,11 @@ const Node = Schema.Struct({
   scrollable: Schema.optionalKey(Schema.Boolean),
   sensitive: Schema.optionalKey(Schema.Boolean),
 })
-const decodeNode = Schema.decodeUnknownOption(Node)
+const decodeNode = Schema.decodeUnknownOption(RawNode)
 
 const Observation = Schema.Struct({
-  tier: Schema.Literals(["TierNone", "TierAccessibility", "TierPrivileged"]),
-  protection: Schema.optionalKey(Schema.Literals(["ScreenClear", "ScreenLocked", "SecureFlag", "PrivateTab", "SensitiveView"])),
+  tier: ControlTierName,
+  protection: Schema.optionalKey(ScreenProtectionName),
   snapshotId: Schema.optionalKey(Schema.Unknown),
   packageName: Schema.optionalKey(Schema.String),
   activityName: Schema.optionalKey(Schema.String),
@@ -120,83 +76,15 @@ const Observation = Schema.Struct({
 })
 const decodeObservation = Schema.decodeUnknownOption(Observation)
 
-const decodeLeaseAsk = Schema.decodeUnknownOption(Schema.Struct({ packageName: Schema.String, maxOps: Schema.Int, durationMs: Schema.Int }))
+const decodeLeaseAsk = Schema.decodeUnknownOption(LeaseAsk)
 const decodeReason = Schema.decodeUnknownOption(Schema.Struct({ reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))), packageName: Schema.optionalKey(Schema.String) }))
 const decodeReceipt = Schema.decodeUnknownOption(Schema.Struct({
-  opId: SnapshotId,
-  outcome: Schema.Literals(["done", "refused", "preempted"]),
+  opId: PositiveId,
+  outcome: OperationOutcome,
   refusalCode: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
   postSnapshotId: Schema.optionalKey(Schema.Unknown),
   result: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
 }))
-
-export interface ObservedNode {
-  readonly nodeId: string
-  readonly role: string
-  readonly resourceId?: string
-  readonly text?: string
-  readonly contentDescription?: string
-  readonly hintText?: string
-  readonly bounds: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
-  readonly clickable: boolean
-  readonly editable: boolean
-  readonly scrollable: boolean
-  readonly sensitive: boolean
-}
-
-export interface ForegroundView {
-  readonly snapId: number
-  readonly packageName: string
-  readonly activityName: string
-  readonly webUri: string | null
-  readonly targetKind: TargetKind
-  readonly protection: ScreenProtection
-  readonly windowCount: number
-  readonly nodes: readonly ObservedNode[]
-  readonly screenshotBase64: string | null
-  readonly screenshotWidth: number | null
-  readonly screenshotHeight: number | null
-  readonly observedAtMs: number
-}
-
-type Outcome = "done" | "refused" | "preempted"
-
-export interface ControlReceipt {
-  readonly opId: number
-  readonly leaseId: number
-  readonly snapshotId: number
-  readonly outcome: Outcome
-  readonly refusalCode?: string
-  readonly postSnapshotId?: number
-  readonly result?: Readonly<Record<string, unknown>>
-  readonly receivedAtMs: number
-}
-
-export interface PendingOperation {
-  readonly opId: number
-  readonly leaseId: number
-  readonly boundSnapId: number
-  readonly expectedPackage: string
-  readonly op: ControlOperation
-  readonly createdAtMs: number
-}
-
-export interface DeviceControlView {
-  readonly tier: ControlTier
-  readonly capabilities: readonly string[]
-  readonly foreground: ForegroundView
-  readonly lease: { readonly leaseId: number; readonly packageName: string; readonly maxOps: number; readonly usedOps: number; readonly expiresAtMs: number; readonly status: ControlState["lease"]["status"] }
-  readonly leaseRequest: { readonly packageName: string; readonly requestedOp: ControlOperation["type"]; readonly requestedAt: number } | null
-  readonly pending: PendingOperation | null
-  readonly lastResult: Outcome
-  readonly killed: boolean
-  readonly recentReceipts: readonly ControlReceipt[]
-}
-
-export type DeviceControlRefusal =
-  | "INVALID_OPERATION" | "CONTROL_TIER_UNAVAILABLE" | "KILL_SWITCH_ACTIVE" | "OPERATION_IN_FLIGHT" | "PROTECTED_SCREEN"
-  | "BLOCKED_PACKAGE" | "BLOCKED_FOREGROUND" | "LEASE_REQUIRED" | "LEASE_EXHAUSTED" | "STALE_SNAPSHOT" | "SENSITIVE_VIEW"
-  | "INVALID_MAX_OPS" | "INVALID_DURATION" | "INVALID_OBSERVATION" | "STALE_SNAPSHOT_ID" | "INVALID_RECEIPT" | "NO_MATCHING_OPERATION" | "NOT_ALLOWED"
 
 export interface DeviceControlOptions {
   readonly blockedPackages?: readonly string[]
@@ -232,8 +120,8 @@ const refusalText: Readonly<Record<DeviceControlRefusal, string>> = {
   NOT_ALLOWED: "Device control does not allow that now.",
 }
 
-const outcomeOf: Readonly<Record<ControlOutcome, Outcome>> = { OutcomeDone: "done", OutcomeRefused: "refused", OutcomePreempted: "preempted" }
-const verdictOf: Readonly<Record<Outcome, ControlOutcome>> = { done: "OutcomeDone", refused: "OutcomeRefused", preempted: "OutcomePreempted" }
+const outcomeOf: Readonly<Record<ControlOutcome, OperationOutcome>> = { OutcomeDone: "done", OutcomeRefused: "refused", OutcomePreempted: "preempted" }
+const verdictOf: Readonly<Record<OperationOutcome, ControlOutcome>> = { done: "OutcomeDone", refused: "OutcomeRefused", preempted: "OutcomePreempted" }
 
 type Answer = { readonly status: number; readonly body: object }
 const refused = (code: DeviceControlRefusal): Answer => ({ status: refusalStatus[code], body: { error: code } })
@@ -269,14 +157,14 @@ function observedNode(raw: unknown): ObservedNode | undefined {
   const node = Option.getOrUndefined(decodeNode(raw))
   if (node === undefined) return undefined
   const sensitive = node.sensitive === true
-  const shown = (value: string | undefined, length: number) => value === undefined ? undefined : sensitive ? "[REDACTED]" : value.slice(0, length)
+  const shown = (value: string | undefined, length: number) => value === undefined ? undefined : sensitive ? "[REDACTED]" : flat(value, length)
   const text = shown(node.text, 256)
   const description = shown(node.contentDescription, 256)
   const hint = shown(node.hintText, 128)
   return {
     nodeId: node.nodeId,
-    role: node.role.slice(0, 64),
-    ...(node.resourceId === undefined ? {} : { resourceId: node.resourceId.slice(0, 160) }),
+    role: flat(node.role, 64),
+    ...(node.resourceId === undefined ? {} : { resourceId: flat(node.resourceId, 160) }),
     ...(text === undefined ? {} : { text }),
     ...(description === undefined ? {} : { contentDescription: description }),
     ...(hint === undefined ? {} : { hintText: hint }),
@@ -344,7 +232,7 @@ export class DeviceControl {
     const reason = this.#leaseRefusal(state, ask)
     if (reason !== undefined || ask === undefined) return refused(reason ?? "NOT_ALLOWED")
     const now = this.#now()
-    const moved = this.#send({ type: "grantLease", leaseId: state.lease.leaseId + 1, app: ask.packageName, appBlocked: false, maxOps: ask.maxOps, expiresAt: now + ask.durationMs, now }, "Owner")
+    const moved = this.#send({ type: "grantLease", leaseId: this.#freshId(state.lease.leaseId), app: ask.packageName, appBlocked: false, maxOps: ask.maxOps, expiresAt: now + ask.durationMs, now }, "Owner")
     if (moved === undefined) return refused("NOT_ALLOWED")
     this.#request = undefined
     return { status: 200, body: { lease: this.view().lease } }
@@ -363,6 +251,7 @@ export class DeviceControl {
     if (seen.snapshotId !== undefined && (explicit === undefined || explicit <= before.foreground.snapId)) return refused("STALE_SNAPSHOT_ID")
     if (seen.tier !== before.tier) this.#send({ type: "setTier", tier: seen.tier }, "Device")
     const packageName = seen.packageName?.trim() ?? ""
+    if (packageName !== "" && !packagePattern.test(packageName)) return refused("INVALID_OBSERVATION")
     const activityName = seen.activityName?.trim() ?? ""
     const protection = seen.protection ?? "ScreenClear"
     const targetKind: TargetKind = packageName === "" ? "NoTarget" : this.isBlocked(packageName, activityName) ? "BlockedApp" : "AllowedApp"
@@ -386,7 +275,11 @@ export class DeviceControl {
   }
 
   next(): PendingOperation | null {
-    return this.view().pending
+    const state = this.#settled()
+    const operation = this.#operation
+    if (!state.pending.active || operation === undefined) return null
+    if (!state.pending.started) this.#send({ type: "takeOp", opId: operation.opId }, "Device")
+    return operation
   }
 
   receipt(input: unknown): Answer {
@@ -398,7 +291,7 @@ export class DeviceControl {
     const postSnapshotId = positive(report.postSnapshotId)
     const receipt: ControlReceipt = {
       opId: report.opId, leaseId: operation.leaseId, snapshotId: operation.boundSnapId, outcome: report.outcome,
-      ...(report.refusalCode === undefined ? {} : { refusalCode: report.refusalCode }),
+      ...(report.refusalCode === undefined ? {} : { refusalCode: flat(report.refusalCode, 64) }),
       ...(postSnapshotId === undefined ? {} : { postSnapshotId }),
       ...(report.result === undefined ? {} : { result: report.result }),
       receivedAtMs: this.#now(),
@@ -411,7 +304,7 @@ export class DeviceControl {
   interrupt(input: unknown): DeviceControlView {
     const asked = Option.getOrUndefined(decodeReason(input))
     const state = this.#settled()
-    if (canKillSwitch(state, "Device")) this.#send({ type: "killSwitch" }, "Device", asked?.reason ?? "interrupted")
+    if (canKillSwitch(state, "Device")) this.#send({ type: "killSwitch" }, "Device", flat(asked?.reason ?? "", 64) || "interrupted")
     const named = asked?.packageName?.trim() ?? ""
     if (packagePattern.test(named) && this.isBlocked(named)) {
       const snapId = this.state.foreground.snapId + 1
@@ -437,7 +330,7 @@ export class DeviceControl {
       this.#request = { requestedOp: op.type, requestedAt: now }
     }
     if (refusal !== undefined) return refusal === "LEASE_REQUIRED" ? { refusal, packageName: app } : { refusal }
-    const opId = state.lastOpId + 1
+    const opId = this.#freshId(state.lastOpId)
     if (this.#send({ type: "dispatch", opId, op: specOp[op.type], snapId, app, targetSensitive: sensitive, now }, "Agent") === undefined) return { refusal: "NOT_ALLOWED" }
     const resolved: ControlOperation = op.type === "app_open_url" && op.packageName === undefined ? { ...op, packageName: app } : op
     const pending: PendingOperation = { opId, leaseId: state.lease.leaseId, boundSnapId: snapId, expectedPackage: app, op: resolved, createdAtMs: now }
@@ -459,8 +352,8 @@ export class DeviceControl {
     if (screenProtected(state.foreground.protection)) return "PROTECTED_SCREEN"
     if (state.foreground.targetKind === "BlockedApp") return "BLOCKED_FOREGROUND"
     if (ask === undefined || !packagePattern.test(ask.packageName) || this.isBlocked(ask.packageName)) return "BLOCKED_PACKAGE"
-    if (ask.maxOps < 1 || ask.maxOps > 12) return "INVALID_MAX_OPS"
-    if (ask.durationMs < minLeaseMs || ask.durationMs > maxLeaseMs) return "INVALID_DURATION"
+    if (!Number.isSafeInteger(ask.maxOps) || ask.maxOps < 1 || ask.maxOps > maxLeaseOps) return "INVALID_MAX_OPS"
+    if (!Number.isSafeInteger(ask.durationMs) || ask.durationMs < minLeaseMs || ask.durationMs > maxLeaseMs) return "INVALID_DURATION"
     return undefined
   }
 
@@ -474,6 +367,10 @@ export class DeviceControl {
     if (state.lease.usedOps >= state.lease.maxOps || now >= state.lease.expiresAt) return "LEASE_EXHAUSTED"
     if (requiresSnapshot(op) && (state.foreground.targetKind !== "AllowedApp" || state.foreground.app !== app || snapId <= 0 || snapId !== state.foreground.snapId)) return "STALE_SNAPSHOT"
     return sensitive ? "SENSITIVE_VIEW" : undefined
+  }
+
+  #freshId(last: number): number {
+    return Math.max(last + 1, Math.floor(this.#now() / 1_000))
   }
 
   #settled(): ControlState {
@@ -518,7 +415,7 @@ export function describeDeviceControl(view: DeviceControlView): string {
   const controls = view.foreground.nodes.filter((node) => node.clickable || node.editable || node.scrollable).slice(0, 20)
   if (controls.length > 0) lines.push("Visible controls:", ...controls.map((node) => {
     const label = node.text ?? node.contentDescription ?? node.hintText ?? node.resourceId ?? node.role
-    return `- ${node.nodeId} [${node.role}] "${label}" (${node.bounds.left},${node.bounds.top},${node.bounds.right},${node.bounds.bottom})`
+    return `- ${node.nodeId} [${JSON.stringify(node.role)}] ${JSON.stringify(label)} (${node.bounds.left},${node.bounds.top},${node.bounds.right},${node.bounds.bottom})`
   }))
   return lines.join("\n")
 }

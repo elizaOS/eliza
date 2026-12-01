@@ -1,0 +1,56 @@
+// spec/computerUse/deviceControl.md, "Story: Let my agent work inside an app I approved"; spec/computerUse/deviceControl.md, "Only the owner grants a bounded lease, for an unblocked app, while the screen is clear and unblocked, nothing is in flight and the device has a tier"; spec/computerUse/deviceControl.md, "The stop switch, pressed by the owner or raised by the device, revokes the lease, drops the operation in flight and the pending request, and halts the executor and the overlay"
+import { HttpClient, HttpClientRequest } from "effect/http"
+import { DeviceControlRefused, DeviceControlView, DeviceLeaseAnswer, type DeviceControlRefusal, type DeviceLease, type LeaseAsk } from "./wire.schema.vibe"
+
+export const deviceControlPaths = {
+  state: "/api/computer-use/device",
+  lease: "/api/computer-use/device/lease",
+  stop: "/api/computer-use/device/stop",
+  observe: "/api/computer-use/device-executor/observe",
+  next: "/api/computer-use/device-executor/next",
+  receipt: "/api/computer-use/device-executor/receipt",
+  interrupt: "/api/computer-use/device-executor/interrupt",
+} as const
+
+export error DeviceControlUnanswered { cause: unknown }
+
+export type DeviceLeaseOutcome =
+  | { readonly kind: "granted"; readonly lease: DeviceLease }
+  | { readonly kind: "refused"; readonly refusal: DeviceControlRefusal; readonly status: number }
+
+const unanswered = (cause: unknown) => new DeviceControlUnanswered({ cause })
+const decodeView = Schema.decodeUnknownEffect(DeviceControlView)
+const decodeLease = Schema.decodeUnknownEffect(DeviceLeaseAnswer)
+const decodeRefused = Schema.decodeUnknownOption(DeviceControlRefused)
+
+effect function sent(request: HttpClientRequest.HttpClientRequest): { readonly status: number; readonly body: unknown }!DeviceControlUnanswered!HttpClient.HttpClient {
+  const client = try HttpClient.HttpClient
+  const response = try Effect.mapError(client.execute(request), unanswered)
+  const body = response.json catch () => undefined
+  return { status: response.status, body }
+}
+
+effect function viewOf(request: HttpClientRequest.HttpClientRequest): DeviceControlView!DeviceControlUnanswered!HttpClient.HttpClient {
+  const answer = try sent(request)
+  if (answer.status !== 200) throw unanswered(answer)
+  return try Effect.mapError(decodeView(answer.body), unanswered)
+}
+
+export effect function readDeviceControl(): DeviceControlView!DeviceControlUnanswered!HttpClient.HttpClient {
+  return try viewOf(HttpClientRequest.get(deviceControlPaths.state))
+}
+
+export effect function stopDeviceControl(): DeviceControlView!DeviceControlUnanswered!HttpClient.HttpClient {
+  return try viewOf(HttpClientRequest.post(deviceControlPaths.stop))
+}
+
+export effect function grantDeviceLease(ask: LeaseAsk): DeviceLeaseOutcome!DeviceControlUnanswered!HttpClient.HttpClient {
+  const answer = try sent(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(deviceControlPaths.lease), ask))
+  if (answer.status === 200) {
+    const granted = try Effect.mapError(decodeLease(answer.body), unanswered)
+    return { kind: "granted", lease: granted.lease }
+  }
+  const refused = decodeRefused(answer.body)
+  if (Option.isNone(refused)) throw unanswered(answer)
+  return { kind: "refused", refusal: refused.value.error, status: answer.status }
+}

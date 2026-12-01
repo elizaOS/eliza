@@ -1,0 +1,9 @@
+// spec/computerUse/deviceControl.md, "Story: Let my agent work inside an app I approved"
+export * from "./wire.schema.vibe"
+export * from "./client.vibe"
+export {
+  Machine as DeviceControlMachine, machine as deviceControlMachine, initial as deviceControlInitial, enabled as deviceControlEnabled,
+  canGrantLease, canKillSwitch, canRequestLease, screenProtected,
+  type Actor as DeviceControlActor, type ControlEffect, type ControlOp, type ControlOutcome, type ControlState, type ControlTier,
+  type Event as DeviceControlEvent, type ScreenProtection, type TargetKind,
+} from "../gen/computerUse__deviceControl.effect.vibe"

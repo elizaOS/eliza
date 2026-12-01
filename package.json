@@ -80,6 +80,7 @@
     "browser": ["packages/plugin-browser-client"],
     "calendar": ["packages/plugin-calendar-client"],
     "clock": ["packages/plugin-clock-client"],
+    "computerUse": ["packages/plugin-computeruse-client"],
     "cloud": ["packages/cloud-worker"],
     "core": ["packages/core-node"],
     "files": ["packages/plugin-files-client"],

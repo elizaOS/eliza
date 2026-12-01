@@ -322,6 +322,7 @@ if (import.meta.main) {
       "packages/plugin-blocker",
       "packages/plugin-coding-tools",
       "packages/plugin-computeruse",
+      "packages/plugin-computeruse-client",
       "packages/plugin-discord",
       "packages/plugin-elizacloud",
       "packages/plugin-embeddings",

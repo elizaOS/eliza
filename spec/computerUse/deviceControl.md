@@ -21,6 +21,13 @@ a global action, and discovering or executing an app function. Launching,
 opening an address and discovering functions may run before the target is in
 the foreground; every other operation binds the snapshot it was chosen from.
 
+The executor takes an operation before it acts and checks the bound
+snapshot and app itself when it acts, so once it has taken an operation only
+its receipt, the stop switch or the loss of its tier ends it: the screen it
+reports after acting, and a lease that runs out while it acts, do not.
+Operation and lease ids keep rising across the agent's restarts, because the
+executor and the owner's screen remember the ids they have seen.
+
 ## Story: Let my agent work inside an app I approved
 
 > As the owner, I want to let my agent work inside an app like my browser for
@@ -48,7 +55,7 @@ type ControlOp =
 
 type Snapshot = { snapId: int, app: str, targetKind: TargetKind, protection: ScreenProtection }
 type ControlLease = { leaseId: int, leasedApp: str, maxOps: int, usedOps: int, expiresAt: int, status: LeaseStatus }
-type PendingOp = { pendingId: int, op: ControlOp, boundSnapId: int, boundApp: str, active: bool }
+type PendingOp = { pendingId: int, op: ControlOp, boundSnapId: int, boundApp: str, active: bool, started: bool }
 type ControlEffect =
   | DispatchOp({ opId: int, op: ControlOp, snapId: int, opApp: str })
   | HaltBridge({ reason: str })
@@ -72,7 +79,7 @@ pure val initial: ControlState = {
   tier: TierNone,
   foreground: { snapId: 0, app: "", targetKind: NoTarget, protection: ScreenClear },
   lease: { leaseId: 0, leasedApp: "", maxOps: 0, usedOps: 0, expiresAt: 0, status: LeaseInactive },
-  pending: { pendingId: 0, op: OpReadTree, boundSnapId: 0, boundApp: "", active: false },
+  pending: { pendingId: 0, op: OpReadTree, boundSnapId: 0, boundApp: "", active: false, started: false },
   requested: "",
   lastResult: OutcomeDone,
   lastOpId: 0,
@@ -100,6 +107,7 @@ pure val weight_observe = 15
 pure val weight_requestLease = 10
 pure val weight_grantLease = 15
 pure val weight_dispatch = 25
+pure val weight_takeOp = 10
 pure val weight_finish = 15
 pure val weight_killSwitch = 10
 ```
@@ -126,7 +134,7 @@ pure def setTier(c: ControlState, tier: ControlTier, by: Actor): ControlMoved =
   }
 ```
 
-### Each observation advances the snapshot, preempts the operation in flight when the screen turns protected, blocked or leaves the bound app, and a locked screen revokes the lease
+### Each observation advances the snapshot, preempts an operation the device has not taken when the screen turns protected, blocked or leaves the bound app, and a locked screen revokes the lease
 
 A protected or blocked screen also drops the app awaiting approval, so the
 owner is never asked to approve over such a screen.
@@ -137,7 +145,7 @@ pure def canObserve(c: ControlState, snapId: int, app: str, targetKind: TargetKi
 
 pure def observe(c: ControlState, snapId: int, app: str, targetKind: TargetKind, protection: ScreenProtection, by: Actor): ControlMoved =
   val nextSnap: Snapshot = { snapId: snapId, app: app, targetKind: targetKind, protection: protection }
-  val preempt = c.pending.active and (
+  val preempt = c.pending.active and not(c.pending.started) and (
     screenProtected(protection) or targetKind == BlockedApp
       or (requiresSnapshot(c.pending.op) and (app != c.pending.boundApp or targetKind != AllowedApp))
   )
@@ -215,11 +223,21 @@ pure def dispatch(c: ControlState, opId: int, op: ControlOp, snapId: int, app: s
     state: {
       ...c,
       lease: { ...c.lease, usedOps: c.lease.usedOps + 1 },
-      pending: { pendingId: opId, op: op, boundSnapId: snapId, boundApp: app, active: true },
+      pending: { pendingId: opId, op: op, boundSnapId: snapId, boundApp: app, active: true, started: false },
       lastOpId: opId,
     },
     out: List(DispatchOp({ opId: opId, op: op, snapId: snapId, opApp: app })),
   }
+```
+
+### The device takes the operation in flight once, before it acts
+
+```quint
+pure def canTakeOp(c: ControlState, opId: int, by: Actor): bool =
+  by == Device and c.pending.active and c.pending.pendingId == opId and not(c.pending.started)
+
+pure def takeOp(c: ControlState, opId: int, by: Actor): ControlMoved =
+  { state: { ...c, pending: { ...c.pending, started: true } }, out: List() }
 ```
 
 ### The device reports when the operation in flight ends, and an operation the owner's own touch preempted revokes the lease and engages the stop switch
@@ -242,7 +260,7 @@ pure def finish(c: ControlState, opId: int, verdict: ControlOutcome, by: Actor):
   }
 ```
 
-### A lease whose time is up is revoked and halts the operation in flight
+### A lease whose time is up is revoked and halts an operation the device has not taken
 
 ```quint
 pure def canExpireLease(c: ControlState, now: int): bool =
@@ -253,9 +271,9 @@ pure def expireLease(c: ControlState, now: int): ControlMoved =
     state: {
       ...c,
       lease: { ...c.lease, status: LeaseRevoked },
-      pending: { ...c.pending, active: false },
+      pending: if (c.pending.started) c.pending else { ...c.pending, active: false },
     },
-    out: if (c.pending.active) List(HaltBridge({ reason: "lease_expired" })) else List(),
+    out: if (c.pending.active and not(c.pending.started)) List(HaltBridge({ reason: "lease_expired" })) else List(),
   }
 ```
 
@@ -283,35 +301,38 @@ pure def killSwitch(c: ControlState, by: Actor): ControlMoved =
 > As the owner, I want it guaranteed that no operation runs on a protected or
 > blocked screen, on a stale snapshot, past its lease or after I press Stop.
 
-### No operation is in flight on a protected screen, while stopped, or without a native tier
+### No operation waits for the device on a protected screen, and none is in flight while stopped or without a native tier
 
 ```quint
 pure def alwaysNoActionOnProtectedScreen(c: ControlState): bool =
-  c.pending.active implies (not(screenProtected(c.foreground.protection)) and not(c.killed) and c.tier != TierNone)
+  c.pending.active implies (
+    not(c.killed) and c.tier != TierNone
+      and (c.pending.started or not(screenProtected(c.foreground.protection)))
+  )
 ```
 
-### No operation is in flight over a blocked app, and a screen operation runs only over an allowed foreground app
+### No operation waits for the device over a blocked app, and a screen operation waits only over an allowed foreground app
 
 ```quint
 pure def alwaysBlockedPackagesProtected(c: ControlState): bool =
-  c.pending.active implies (
+  (c.pending.active and not(c.pending.started)) implies (
     c.foreground.targetKind != BlockedApp
       and (requiresSnapshot(c.pending.op) implies c.foreground.targetKind == AllowedApp)
   )
 ```
 
-### A screen operation in flight names the foreground app and a positive snapshot no newer than the current one
+### A screen operation in flight names a positive snapshot no newer than the current one, and the foreground app until the device takes it
 
 ```quint
 pure def alwaysNoStaleSnapshotActuation(c: ControlState): bool =
   (c.pending.active and requiresSnapshot(c.pending.op)) implies (
-    c.pending.boundApp == c.foreground.app
-      and c.pending.boundSnapId > 0
+    c.pending.boundSnapId > 0
       and c.pending.boundSnapId <= c.foreground.snapId
+      and (not(c.pending.started) implies c.pending.boundApp == c.foreground.app)
   )
 ```
 
-### Every lease stays within its budget, and the operation in flight belongs to the active lease
+### Every lease stays within its budget, and the operation in flight belongs to its lease, which stays active until the device takes the operation
 
 ```quint
 pure def alwaysLeaseBounded(c: ControlState): bool =
@@ -319,7 +340,8 @@ pure def alwaysLeaseBounded(c: ControlState): bool =
     and c.lease.maxOps >= 0 and c.lease.maxOps <= maxLeaseOps
     and c.lease.usedOps >= 0 and c.lease.usedOps <= c.lease.maxOps
     and (c.pending.active implies (
-      c.lease.status == LeaseActive and c.lease.leasedApp == c.pending.boundApp and c.lease.usedOps > 0
+      (c.pending.started or c.lease.status == LeaseActive)
+        and c.lease.leasedApp == c.pending.boundApp and c.lease.usedOps > 0
     ))
 ```
 
@@ -370,7 +392,7 @@ pure def lawKilledStateRefusesDispatch(c: ControlState, opId: int, op: ControlOp
   c.killed implies not(canDispatch(c, opId, op, snapId, app, targetSensitive, now, by))
 ```
 
-### The agent can click in an approved app, launch an app before it is in the foreground, ask for a lease, spend a lease, and be stopped
+### The agent can click in an approved app, launch an app before it is in the foreground, ask for a lease, spend a lease, keep an operation the device took after its lease ran out, and be stopped
 
 ```quint
 pure def sometimesOpDispatched(c: ControlState): bool =
@@ -384,6 +406,9 @@ pure def sometimesLeaseRequested(c: ControlState): bool =
 
 pure def sometimesLeaseExhausted(c: ControlState): bool =
   c.lease.status == LeaseActive and c.lease.maxOps > 0 and c.lease.usedOps == c.lease.maxOps
+
+pure def sometimesTakenOpOutlivesLease(c: ControlState): bool =
+  c.pending.active and c.pending.started and c.lease.status == LeaseRevoked
 
 pure def sometimesKillSwitchStopped(c: ControlState): bool =
   c.killed and c.lease.status == LeaseRevoked
@@ -409,10 +434,25 @@ pure val eval_witness_sometimesLeaseExhausted = (
   ("grantLease", 1, "org.example.browser", false, 1, 8, 1, Owner),
   ("dispatch", 1, OpClick, 1, "org.example.browser", false, 1, Agent),
 )
+pure val eval_witness_sometimesTakenOpOutlivesLease = (
+  ("setTier", TierPrivileged, Device),
+  ("observe", 1, "org.example.browser", AllowedApp, ScreenClear, Device),
+  ("grantLease", 1, "org.example.browser", false, 2, 4, 1, Owner),
+  ("dispatch", 1, OpClick, 1, "org.example.browser", false, 1, Agent),
+  ("takeOp", 1, Device),
+  ("expireLease", 5, Device),
+)
 pure val eval_witness_sometimesKillSwitchStopped = (
   ("setTier", TierPrivileged, Device),
   ("grantLease", 1, "org.example.browser", false, 1, 8, 1, Owner),
   ("killSwitch", Owner),
+)
+pure val eval_witness_canTakeOp = (
+  ("setTier", TierPrivileged, Device),
+  ("observe", 1, "org.example.browser", AllowedApp, ScreenClear, Device),
+  ("grantLease", 1, "org.example.browser", false, 2, 8, 1, Owner),
+  ("dispatch", 1, OpClick, 1, "org.example.browser", false, 1, Agent),
+  ("takeOp", 1, Device),
 )
 pure val eval_witness_canFinish = (
   ("setTier", TierPrivileged, Device),

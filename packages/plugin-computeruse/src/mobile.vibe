@@ -1,21 +1,10 @@
 // spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
-import type { SceneAxNode } from "./types.vibe"
 
-export const ANDROID_BRIDGE_JS_NAME = "__ELIZA_ANDROID_COMPUTERUSE__"
-export const ANDROID_DEFAULT_FPS = 2
-export const ANDROID_LOGICAL_DISPLAY_ID = 100
 export const IOS_BRIDGE_JS_NAME = "__ELIZA_IOS_COMPUTERUSE__"
 export const IOS_APP_GROUP_ID = "group.ai.elizaos.computeruse"
 export const IOS_LOGICAL_DISPLAY_ID = 200
 export const REPLAYKIT_FOREGROUND_MAX_BUFFER = 4
 export const REPLAYKIT_FOREGROUND_MAX_SESSION_SEC = 300
-
-export type AndroidBridgeErrorCode =
-  | "bridge_unavailable"
-  | "permission_denied"
-  | "projection_inactive"
-  | "gesture_failed"
-  | "invalid_args"
 
 export type IosBridgeErrorCode =
   | "bridge_unavailable"
@@ -24,38 +13,11 @@ export type IosBridgeErrorCode =
   | "replaykit_inactive"
   | "ocr_failed"
 
-export interface AndroidBridgeResult<T> {
-  readonly ok: boolean
-  readonly value?: T
-  readonly errorCode?: AndroidBridgeErrorCode
-  readonly error?: string
-}
-
 export interface IosBridgeResult<T> {
   readonly ok: boolean
   readonly value?: T
   readonly errorCode?: IosBridgeErrorCode
   readonly error?: string
-}
-
-export interface AndroidAxNode {
-  readonly id: string
-  readonly className: string
-  readonly text: string
-  readonly contentDescription?: string
-  readonly bounds: readonly [number, number, number, number]
-  readonly clickable: boolean
-  readonly editable: boolean
-  readonly password?: boolean
-}
-
-export interface AndroidComputerUseBridge {
-  captureFrame(): Promise<AndroidBridgeResult<{ readonly pngBase64: string; readonly width: number; readonly height: number }>>
-  getAccessibilityTree(): Promise<AndroidBridgeResult<readonly AndroidAxNode[]>>
-  tap(x: number, y: number): Promise<AndroidBridgeResult<{ readonly dispatched: boolean }>>
-  swipe(x1: number, y1: number, x2: number, y2: number, durationMs?: number): Promise<AndroidBridgeResult<{ readonly dispatched: boolean }>>
-  inputText(text: string): Promise<AndroidBridgeResult<{ readonly dispatched: boolean }>>
-  globalAction(action: "back" | "home" | "recents" | "notifications"): Promise<AndroidBridgeResult<{ readonly dispatched: boolean }>>
 }
 
 export interface IosIntentParameterSpec {
@@ -132,16 +94,7 @@ export function findIosAppIntentsForBundle(bundleId: string): readonly IosIntent
   return IOS_APP_INTENT_REGISTRY.filter((intent) => intent.bundleId === bundleId)
 }
 
-let registeredAndroidBridge: AndroidComputerUseBridge | null = null
 let registeredIosBridge: IosComputerUseBridge | null = null
-
-export function setAndroidBridge(bridge: AndroidComputerUseBridge | null): void {
-  registeredAndroidBridge = bridge
-}
-
-export function getAndroidBridge(): AndroidComputerUseBridge | null {
-  return registeredAndroidBridge
-}
 
 export function setIosBridge(bridge: IosComputerUseBridge | null): void {
   registeredIosBridge = bridge
@@ -151,14 +104,6 @@ export function getIosBridge(): IosComputerUseBridge | null {
   return registeredIosBridge
 }
 
-export function androidFeatureCheck(): { readonly available: boolean; readonly bridgeName: string; readonly defaultFps: number } {
-  return {
-    available: registeredAndroidBridge !== null,
-    bridgeName: ANDROID_BRIDGE_JS_NAME,
-    defaultFps: ANDROID_DEFAULT_FPS,
-  }
-}
-
 export function iosFeatureCheck(): { readonly available: boolean; readonly bridgeName: string; readonly appGroupId: string; readonly intentCount: number } {
   return {
     available: registeredIosBridge !== null,
@@ -166,24 +111,6 @@ export function iosFeatureCheck(): { readonly available: boolean; readonly bridg
     appGroupId: IOS_APP_GROUP_ID,
     intentCount: IOS_APP_INTENT_REGISTRY.length,
   }
-}
-
-export function normalizeAndroidAxNode(node: AndroidAxNode, displayId = ANDROID_LOGICAL_DISPLAY_ID): SceneAxNode {
-  const actions: string[] = []
-  if (node.clickable) actions.push("click")
-  if (node.editable) actions.push("set_value")
-  return {
-    id: `a${displayId}-${node.id}`,
-    role: node.password ? "passwordField" : node.className,
-    label: node.password ? "[REDACTED_SECURE_FIELD]" : (node.text || node.contentDescription || ""),
-    bbox: node.bounds,
-    actions,
-    displayId,
-  }
-}
-
-export function parseAndroidAxTree(nodes: readonly AndroidAxNode[], displayId = ANDROID_LOGICAL_DISPLAY_ID): SceneAxNode[] {
-  return nodes.map((node) => normalizeAndroidAxNode(node, displayId))
 }
 
 export interface OcrLine {
