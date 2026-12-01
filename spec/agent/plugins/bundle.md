@@ -179,10 +179,10 @@ pure def requiredFilesPresent(b: Build): bool =
 The load smoke boots the finished bundle in memory with model backend
 `none` and loads every listed plugin, the agent's own modules and the
 product plugin, so its registry holds every action a launch can register.
-It boots the bundle as the device's agent service does, with no
-environment but `PATH`, `HOME` and `TMPDIR`: the builder's own variables,
-such as the `NODE_ENV=production` its bundler sets, never decide whether a
-plugin loads.
+The smoke supplies the device launcher's base environment. It takes
+`PATH` from the host and sets `HOME` and `TMPDIR` to its scratch state
+directory. It exercises this baseline before the device supplies its
+own deployment settings.
 
 ```quint
 pure def bundledPlugins(b: Build): List[str] = { val product = b.productPlugin
