@@ -250,13 +250,12 @@ candidate held.
 
 A signed withdrawal is written to the journal, and from then on the
 updater never restarts into the candidate: only a new download clears it.
-In the model, taking a signed withdrawal or recovery decision from
-`RebootReady` checks `downloadAllowed` (battery/charging, unmetered network,
-and no blocking policy) without waiting for an idle phone, marking
-`withdrawn` on `RebootReady` and entering `RecoveryIntent`; the updater
-shell writes both in one step, retires and consumes the decision, and asks
-the engine to keep the source slot active without waiting for an idle phone,
-since the reset restarts nothing. A recovery whose settled journal would
+The model takes the exact signed decision when the journal is `RebootReady`,
+the engine needs a reboot and the download conditions above hold. It first
+marks the candidate withdrawn, then enters `RecoveryIntent`. The updater
+writes both in one journal entry, consumes the decision, and asks the engine
+to keep the source slot active. The reset can run while the phone is in use
+because it restarts nothing. A recovery whose settled journal would
 exceed the journal's bound is not attempted and waits for review. A recovery
 settles only when that reset call returns with the engine idle while the
 source build runs. An idle engine or a new boot alone is not proof: the

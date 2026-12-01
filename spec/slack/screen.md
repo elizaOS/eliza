@@ -88,9 +88,9 @@ pure def stepSlackScreenReadsCarryANewTicket(before: SlackScreen, after: SlackSc
 ### Opening a conversation reads its history and marks it read once shown, and opening a thread reads its replies
 
 Only the newest history read and the newest replies read are answered.
-The screen machine emits `MarkSlackRead` for every matching `historyAnswered`
-once shown, and the carrier skips the network call when a conversation has no
-messages to mark.
+Once the newest history answer is shown, the screen machine emits
+`MarkSlackRead`. When the conversation contains a message, the carrier tells
+Slack the owner read through the newest message shown.
 
 ```quint
 pure def canOpenConversation(s: SlackScreen, channel: int): bool = s.workspace != 0 and channel > 0 and channel != s.channel

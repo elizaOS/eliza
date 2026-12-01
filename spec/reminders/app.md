@@ -455,8 +455,8 @@ pure def deleteItem(s: Reminders, itemId: int, at: int): Moved =
 
 ### Undo within five seconds restores a hidden deletion or reverts the completed reminder's exact prior state
 
-For a completed reminder, `undoAction` clears `completed` and restores
-`dueDay` and `snoozedUntil` from the snapshot (leaving `hasDue` as stored).
+Undo of a completion restores `completed`, `dueDay` and `snoozedUntil`
+from the snapshot. The reminder's current due-date setting still applies.
 
 ```quint
 pure def canUndoAction(s: Reminders, now: int): bool =

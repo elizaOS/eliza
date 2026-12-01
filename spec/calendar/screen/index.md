@@ -776,11 +776,11 @@ day found whose title, place or notes hold every word typed, case-folded,
 and names the window from the first of last month through the end of next
 month. Empty standalone Search without a connected calendar says Not connected
 with or without a query. The Calendars sheet lists the agent's calendar and the
-phone's, each with its switch. The wide-screen UI offers Search, the layouts and the Calendars sheet: on a
-phone, Calendar's header holds the month, Today and New event, and the month
-dialog only its days. The screen machine itself guards opening those overlays
-on the screen being in front with no open event or overlay, independent of
-`wide`, and leaves overlays open across `resize`.
+phone's, each with its switch. The wide-screen interface offers Search, layout
+choices and the Calendars sheet. On a phone, the header holds the month, Today
+and New event, and the month dialog shows its days. The screen machine opens
+those overlays when Calendar is in front and its events, reminders, forms,
+reviews and other overlays are closed. Resizing preserves an open overlay.
 
 ```quint
 pure def canOpenSearch(s: Calendar): bool = s.overlay == NoOverlay and s.open == 0 and s.reminder == 0 and s.front and uncovered(s)
