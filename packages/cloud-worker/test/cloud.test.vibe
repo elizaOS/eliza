@@ -3683,6 +3683,8 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
     try Effect.try(() => {
       seedCalendar(google, { id: "busy@example.com", summary: "Busy", accessRole: "freeBusyReader", timeZone: "UTC" })
       seedCalendar(google, { id: "plain@example.com", summary: "Plain", timeZone: "UTC" })
+      seedEvent(google, "busy@example.com", "private-busy", { summary: "Private sync", start: { dateTime: "2026-12-01T10:00:00Z" }, end: { dateTime: "2026-12-01T11:00:00Z" } })
+      seedEvent(google, "team@example.com", "team-sync", { summary: "Team sync", start: { dateTime: "2026-12-01T13:00:00Z" }, end: { dateTime: "2026-12-01T13:30:00Z" } })
       seedEvent(google, "own@example.com", "standup-moved", {
         summary: "Moved standup", start: { dateTime: "2026-12-01T10:00:00Z" }, end: { dateTime: "2026-12-01T10:15:00Z" },
         recurringEventId: "daily-standup", originalStartTime: { dateTime: "2026-12-01T09:00:00Z" },
@@ -3695,8 +3697,8 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
     const empty = try cloud.call(`${calendarBase}/feed?timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-01T00:00:00Z`, { headers })
     const noZone = try cloud.call(`${calendarBase}/feed?${window}&timeZone=Mars/Olympus`, { headers })
     const busyFeed = try cloud.call(`${calendarBase}/feed?${window}&calendarId=busy@example.com`, { headers })
-    try Effect.sync(() => seedEvent(google, "busy@example.com", "private-busy", { summary: "Private sync", start: { dateTime: "2026-12-01T10:00:00Z" }, end: { dateTime: "2026-12-01T11:00:00Z" } }))
     const busyEvent = try cloud.call(`${calendarBase}/events/private-busy?calendarId=busy@example.com`, { headers })
+    const teamEvent = try cloud.call(`${calendarBase}/events/team-sync?calendarId=team@example.com`, { headers })
     const plainFeed = try cloud.call(`${calendarBase}/feed?${window}&calendarId=plain@example.com`, { headers })
     const one = try cloud.call(`${calendarBase}/events/standup?expectedAccountId=subject-cal`, { headers })
     const wrongOwner = try cloud.call(`${calendarBase}/feed?${window}&expectedAccountId=subject-other`, { headers })
@@ -3717,7 +3719,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         moved: [feedBody.events[1]?.seriesId, feedBody.events[1]?.metadata.originalStartTime],
         wrongOwner: [wrongOwner, wrongEventOwner].map((reply) => [reply.status, ...calendarRefusal(reply.body)]),
         refused: [reversed.status, empty.status, noZone.status, calendarRefusal(reversed.body)],
-        rowAccess: [busyFeed.status, calendarRefusal(busyFeed.body), busyEvent.status, calendarRefusal(busyEvent.body), plainFeed.status],
+        rowAccess: [busyFeed.status, calendarRefusal(busyFeed.body), busyEvent.status, calendarRefusal(busyEvent.body), plainFeed.status, teamEvent.status],
         one: [one.status, (one.body as { readonly event: { readonly externalId: string } }).event.externalId],
         missing: [missing.status, calendarRefusal(missing.body)],
         anonymous: anonymous.status
@@ -3733,7 +3735,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
         moved: ["daily-standup", "2026-12-01T09:00:00Z"],
         wrongOwner: [[403, "access_denied", "google_account_changed", undefined], [403, "access_denied", "google_account_changed", undefined]],
         refused: [400, 400, 400, ["invalid_request", undefined, undefined]],
-        rowAccess: [403, ["access_denied", undefined, undefined], 403, ["access_denied", undefined, undefined], 200],
+        rowAccess: [403, ["access_denied", undefined, undefined], 403, ["access_denied", undefined, undefined], 200, 200],
         one: [200, "standup"],
         missing: [404, ["not_found", undefined, undefined]],
         anonymous: 401
