@@ -36,11 +36,13 @@ import {
 import { openCliStreamEffect, runCliWholeEffect } from "./cli.vibe"
 import {
   ANTHROPIC_EFFORT_LEVELS,
+  DEFAULT_BASE_URL,
   DEFAULT_LARGE_MODEL,
   DEFAULT_SMALL_MODEL,
   fromSpecEffort,
   getActionPlannerModel,
   getAnthropicEffort,
+  getAnthropicModelOutputLimit,
   getApiKeyOptional,
   getAuthMode,
   getBaseURL,
@@ -59,7 +61,6 @@ import {
   isOpus4Model,
   isStreamDisabledEnv,
   isTemperatureLockedModel,
-  resolveAnthropicMaxOutputTokensEffect,
   resolveRequestedModelName,
   shouldEnable,
   supportsEffortParameter,
@@ -252,35 +253,27 @@ effect function makePreparedGuard(
   })
 }
 
-effect function dispatchAnthropicHttp(options: {
-  runtime: IAgentRuntime
+effect function requestAnthropicHttp(options: {
+  url: string
   auth: "AnthropicApi" | "AnthropicOAuth"
   apiKey: string
-  serializedBody: string
-  guard: PreparedModelRequestGuard
+  method: "GET" | "POST"
+  serializedBody?: string
   signal: AbortSignal | undefined
 }): Response!(AnthropicFailed | ElizaError) {
-  const url = `${getBaseURL(options.runtime).replace(/\/+$/, "")}/messages`
-  try Effect.try({
-    try: () => options.guard.assertBeforeAttempt(),
-    catch: (cause) =>
-      cause instanceof ElizaError
-        ? cause
-        : new AnthropicFailed({ reason: "Anthropic prepared-request admission failed.", cause }),
-  })
-
+  const { url } = options
   const oauthToken =
     options.auth === "AnthropicOAuth" ? try getClaudeOAuthTokenAsyncEffect() : undefined
   const headers = buildAuthHeaders(options.auth, options.apiKey, oauthToken)
 
-  const performPost = (reqHeaders: Record<string, string>) =>
+  const performRequest = (reqHeaders: Record<string, string>) =>
     tryPromise({
       try: (signal) =>
         anthropicFetch(
           url,
           reqHeaders,
           options.serializedBody,
-          "POST",
+          options.method,
           options.signal ? AbortSignal.any([signal, options.signal]) : signal,
           HTTP_TIMEOUT_MS,
         ),
@@ -293,14 +286,14 @@ effect function dispatchAnthropicHttp(options: {
         }),
     })
 
-  let response = try performPost(headers)
+  let response = try performRequest(headers)
 
   const retryWithFallbackToken = effect function (
     candidate: Exit.Exit<OAuthToken, ElizaError>,
   ): void!(AnthropicFailed | ElizaError) {
     if (oauthToken && Exit.isSuccess(candidate) && candidate.value.accessToken !== oauthToken.accessToken) {
       try Effect.ignore(tryPromise(async () => { await response.body?.cancel() }))
-      response = try performPost(buildAuthHeaders("AnthropicOAuth", options.apiKey, candidate.value))
+      response = try performRequest(buildAuthHeaders("AnthropicOAuth", options.apiKey, candidate.value))
     }
   }
 
@@ -322,9 +315,31 @@ effect function dispatchAnthropicHttp(options: {
     }
   }
 
-  if (!response.ok) {
-    throw try parseAnthropicHttpError(response, url)
-  }
+  return response
+}
+
+effect function dispatchAnthropicHttp(options: {
+  baseUrl: string
+  auth: "AnthropicApi" | "AnthropicOAuth"
+  apiKey: string
+  serializedBody: string
+  guard: PreparedModelRequestGuard
+  signal: AbortSignal | undefined
+}): Response!(AnthropicFailed | ElizaError) {
+  const url = `${options.baseUrl}/messages`
+  try Effect.try({
+    try: () => options.guard.assertBeforeAttempt(),
+    catch: (cause) =>
+      cause instanceof ElizaError
+        ? cause
+        : new AnthropicFailed({ reason: "Anthropic prepared-request admission failed.", cause }),
+  })
+
+  const response = try requestAnthropicHttp({
+    url, auth: options.auth, apiKey: options.apiKey, method: "POST",
+    serializedBody: options.serializedBody, signal: options.signal,
+  })
+  if (!response.ok) throw try parseAnthropicHttpError(response, url)
   return response
 }
 
@@ -740,35 +755,90 @@ effect function buildSerializedWireBody(options: {
   })
 }
 
+type ModelAccess = {
+  readonly baseUrl: string
+  readonly modelName: string
+  readonly auth: "AnthropicApi" | "AnthropicOAuth" | "AnthropicCli"
+  readonly apiKey: string
+  readonly signal: AbortSignal | undefined
+}
+
+function unavailableCapacity(modelName: string, reason: string, cause?: unknown): ElizaError {
+  return new ElizaError(`Anthropic output capacity is unknown for ${modelName}: ${reason}`, {
+    code: "ANTHROPIC_OUTPUT_CAPACITY_UNKNOWN",
+    context: { modelName },
+    cause,
+  })
+}
+
+const modelCapacitySchema = Schema.Struct({ max_tokens: Schema.Int.check(Schema.isGreaterThan(0)) })
+
+effect function readModelCapacity(options: ModelAccess): number!(AnthropicFailed | ElizaError) {
+  const { auth, apiKey, baseUrl, modelName, signal } = options
+  if (auth === "AnthropicCli") throw unavailableCapacity(modelName, "the CLI model has no verified capacity")
+
+  const modelSegment = try Effect.try({
+    try: () => encodeURIComponent(modelName),
+    catch: (cause) => unavailableCapacity(modelName, "the model id could not be encoded", cause),
+  })
+  if (modelSegment === "." || modelSegment === "..") {
+    throw unavailableCapacity(modelName, "the model id is not a valid path segment")
+  }
+  const url = `${baseUrl}/models/${modelSegment}`
+  const response = requestAnthropicHttp({
+    url, auth, apiKey, method: "GET", signal,
+  }) catch effect (cause) => {
+    if (cause instanceof ElizaError) throw cause
+    throw unavailableCapacity(modelName, "the model metadata request failed", cause)
+  }
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403 || response.status === 429) {
+      throw try parseAnthropicHttpError(response, url)
+    }
+    try Effect.ignore(tryPromise(() => response.body?.cancel() ?? Promise.resolve()))
+    throw unavailableCapacity(modelName, `the model metadata request returned HTTP ${response.status}`)
+  }
+  const raw = try tryPromise({
+    try: (): Promise<unknown> => response.json(),
+    catch: (cause) => unavailableCapacity(modelName, "the model metadata was not valid JSON", cause),
+  })
+  const metadata = Schema.decodeUnknownEffect(modelCapacitySchema)(raw) catch effect (cause) => {
+    throw unavailableCapacity(modelName, "the model metadata omitted a positive max_tokens", cause)
+  }
+  return metadata.max_tokens
+}
+
+function isFirstPartyCli(): boolean {
+  const env = processEnv()
+  return (!env.ANTHROPIC_BASE_URL || env.ANTHROPIC_BASE_URL.replace(/\/+$/, "") === DEFAULT_BASE_URL)
+    && env.CLAUDE_CODE_USE_BEDROCK !== "1"
+    && env.CLAUDE_CODE_USE_VERTEX !== "1"
+    && env.CLAUDE_CODE_USE_FOUNDRY !== "1"
+}
+
 effect function resolveRequestBudget(
-  runtime: IAgentRuntime,
-  params: GenerateTextParams,
-  modelName: string,
-): { readonly capacity: number; readonly cap: AnthropicOutputCap; readonly maxTokens: number }!ElizaError {
-  const capacity = try resolveAnthropicMaxOutputTokensEffect(runtime, modelName)
-  if (
-    !params.omitMaxTokens
-    && params.maxTokens !== undefined
-    && (!Number.isSafeInteger(params.maxTokens) || params.maxTokens <= 0)
-  ) {
+  options: ModelAccess,
+  requested: number | undefined,
+): { readonly capacity: number; readonly cap: AnthropicOutputCap; readonly maxTokens: number }!(AnthropicFailed | ElizaError) {
+  const { auth, baseUrl, modelName } = options
+  if (requested !== undefined && (!Number.isSafeInteger(requested) || requested <= 0)) {
     throw new ElizaError("Anthropic maxTokens must be a positive safe integer", {
       code: "ANTHROPIC_OUTPUT_BUDGET_INVALID",
-      context: { modelName, requestedMaxTokens: params.maxTokens },
+      context: { modelName, requestedMaxTokens: requested },
     })
   }
-  const cap: AnthropicOutputCap =
-    params.maxTokens === undefined || params.omitMaxTokens
-      ? { tag: "AutoCap" }
-      : { tag: "AskedCap", tokens: params.maxTokens }
+
+  const firstParty = auth === "AnthropicCli" ? isFirstPartyCli() : baseUrl === DEFAULT_BASE_URL
+  const documentedCapacity = firstParty ? getAnthropicModelOutputLimit(modelName) : undefined
+  const cap: AnthropicOutputCap = requested === undefined
+    ? { tag: "AutoCap" }
+    : { tag: "AskedCap", tokens: requested }
+  const capacity = documentedCapacity ?? (requested === undefined || auth === "AnthropicCli" ? try readModelCapacity(options) : 0)
   const maxTokens = anthropicOutputBudget(capacity, cap)
-  if (!params.omitMaxTokens && params.maxTokens !== undefined && maxTokens === 0) {
+  if (maxTokens === 0) {
     throw new ElizaError("Anthropic model cannot satisfy the requested output budget", {
       code: "ANTHROPIC_OUTPUT_BUDGET_UNSUPPORTED",
-      context: {
-        modelName,
-        requestedMaxTokens: params.maxTokens,
-        supportedMaxTokens: capacity,
-      },
+      context: { modelName, requestedMaxTokens: requested, supportedMaxTokens: capacity },
     })
   }
   return { capacity, cap, maxTokens }
@@ -817,9 +887,8 @@ effect function inference(
     streamingAllowed: !isStreamDisabledEnv(runtime),
   }
 
-  const { capacity, cap, maxTokens } = try resolveRequestBudget(runtime, params, modelName)
   const transport = anthropicTransport(auth, input)
-  if (transport === "RefuseAnthropic") {
+  if (transport === "RefuseAnthropic" || auth === "NoAnthropicAuth") {
     if (auth === "AnthropicCli" && shouldReturnNative) {
       throw new AnthropicFailed({
         reason: "[Anthropic] Native messages, tools, toolChoice, and responseSchema are not supported when ANTHROPIC_AUTH_MODE=cli.",
@@ -837,6 +906,12 @@ effect function inference(
       }),
     )
   }
+
+  const baseUrl = getBaseURL(runtime).replace(/\/+$/, "")
+  const { capacity, cap, maxTokens } = try resolveRequestBudget(
+    { auth, baseUrl, modelName, apiKey, signal: params.signal },
+    params.omitMaxTokens ? undefined : params.maxTokens,
+  )
 
   const runtimeCache = getRuntimeCacheControl(runtime)
   const anthropicOpts = providerOptions?.anthropic
@@ -931,7 +1006,7 @@ effect function inference(
 
     if (transport === "SdkStream") {
       const response = dispatchAnthropicHttp({
-        runtime,
+        baseUrl,
         auth: httpAuth,
         apiKey,
         serializedBody,
@@ -956,7 +1031,7 @@ effect function inference(
       () =>
         effect {
           const response = try dispatchAnthropicHttp({
-            runtime,
+            baseUrl,
             auth: httpAuth,
             apiKey,
             serializedBody,
@@ -1129,7 +1204,12 @@ export async function handleImageDescription(
         )
       }
       const promptText = params.prompt ?? DEFAULT_IMAGE_DESCRIPTION_PROMPT
-      const maxOutputTokens = try resolveAnthropicMaxOutputTokensEffect(runtime, modelName)
+      const baseUrl = getBaseURL(runtime).replace(/\/+$/, "")
+      const httpAuth = authMode === "oauth" ? "AnthropicOAuth" : "AnthropicApi"
+      const { maxTokens: maxOutputTokens } = try resolveRequestBudget(
+        { auth: httpAuth, baseUrl, modelName, apiKey, signal },
+        undefined,
+      )
       const serializedBody = JSON.stringify({
         model: modelName,
         max_tokens: maxOutputTokens,
@@ -1144,7 +1224,6 @@ export async function handleImageDescription(
         ],
       })
       const guard = try makePreparedGuard(modelName, serializedBody, maxOutputTokens)
-      const httpAuth = authMode === "oauth" ? "AnthropicOAuth" : "AnthropicApi"
       logger.log(`[Anthropic] Using ${ModelType.IMAGE_DESCRIPTION} model: ${modelName}`)
 
       const answer = executeWithRetry(
@@ -1152,7 +1231,7 @@ export async function handleImageDescription(
         () =>
           effect {
             const response = try dispatchAnthropicHttp({
-              runtime,
+              baseUrl,
               auth: httpAuth,
               apiKey,
               serializedBody,
@@ -1243,32 +1322,20 @@ export class AnthropicVisionProvider {
   constructor(config: AnthropicVisionConfig) {
     this.#apiKey = config.apiKey.trim()
     this.#model = config.model?.trim() || "claude-opus-4-7"
-    this.#baseUrl = (config.baseUrl?.trim() || "https://api.anthropic.com/v1").replace(/\/+$/, "")
+    this.#baseUrl = (config.baseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, "")
   }
 
   async #resolveModelMaxOutputTokens(signal?: AbortSignal): Promise<number> {
     if (this.#modelMaxOutputTokens !== undefined) return this.#modelMaxOutputTokens
-    const response = await anthropicFetch(
-      `${this.#baseUrl}/models/${encodeURIComponent(this.#model)}`,
-      {
-        "x-api-key": this.#apiKey,
-        "anthropic-version": ANTHROPIC_VERSION,
-      },
-      undefined,
-      "GET",
+    const capacity = await runDetached(readModelCapacity({
+      auth: "AnthropicApi",
+      baseUrl: this.#baseUrl,
+      modelName: this.#model,
+      apiKey: this.#apiKey,
       signal,
-      HTTP_TIMEOUT_MS,
-    )
-    if (!response.ok) {
-      const text = await response.text()
-      throw new Error(`Anthropic model metadata error: ${response.status} ${text}`)
-    }
-    const data = (await response.json()) as { max_tokens?: unknown }
-    if (typeof data.max_tokens !== "number" || !Number.isSafeInteger(data.max_tokens) || data.max_tokens <= 0) {
-      throw new Error(`Anthropic model metadata omitted max_tokens for ${this.#model}`)
-    }
-    this.#modelMaxOutputTokens = data.max_tokens
-    return data.max_tokens
+    }), signal)
+    this.#modelMaxOutputTokens = capacity
+    return capacity
   }
 
   async analyze(options: VisionAnalysisOptions): Promise<MediaProviderResult<VisionAnalysisResult>> {
@@ -1358,7 +1425,7 @@ export class AnthropicVisionProvider {
       }
       return { success: true, data: { description: textBlock.text } }
     } catch (error) {
-      if (error instanceof ElizaError) throw error
+      if (error instanceof ElizaError && error.code !== "ANTHROPIC_OUTPUT_CAPACITY_UNKNOWN") throw error
       return {
         success: false,
         error: error instanceof Error ? error.message : String(error),
@@ -1512,7 +1579,6 @@ export const plugin: Plugin = {
     ANTHROPIC_REASONING_SMALL_MODEL: env.ANTHROPIC_REASONING_SMALL_MODEL ?? null,
     ANTHROPIC_REASONING_LARGE_MODEL: env.ANTHROPIC_REASONING_LARGE_MODEL ?? null,
     ANTHROPIC_TEMPERATURE_LOCKED_MODELS: env.ANTHROPIC_TEMPERATURE_LOCKED_MODELS ?? null,
-    ANTHROPIC_MAX_OUTPUT_TOKENS: env.ANTHROPIC_MAX_OUTPUT_TOKENS ?? null,
     ANTHROPIC_PROMPT_CACHE_TTL: env.ANTHROPIC_PROMPT_CACHE_TTL ?? null,
   },
   init: async (config, runtime) => {
@@ -1560,7 +1626,6 @@ export {
   getExperimentalTelemetry,
   getImageModel,
   getLargeModel,
-  getMaxOutputTokensOverride,
   getMediumModel,
   getMegaModel,
   getNanoModel,
@@ -1571,7 +1636,6 @@ export {
   getSmallModel,
   isTemperatureLockedModel,
   resolveAnthropicBaseURL,
-  resolveAnthropicMaxOutputTokens,
   shouldEnable,
   type AnthropicAuthMode,
   type AnthropicCacheControl,

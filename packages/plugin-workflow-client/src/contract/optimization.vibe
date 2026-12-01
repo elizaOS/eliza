@@ -1,7 +1,7 @@
 // spec/workflow/budget.md, "Story: Bound workflow tokens, model calls and cost across multi-step runs"; spec/workflow/budget.md, "Step context compaction bounds every prompt input to the configured window"; spec/workflow/budget.md, "Parallel DAG waves batch only ready non-barrier steps"; spec/workflow/budget.md, "Fast evaluations and short step drafts route to the fast model tier"
 import {
   compactedLength, defaultContextWindowChars, defaultMaxCostMicros, defaultMaxModelCalls, defaultMaxRunTokens, defaultMaxStepTokens,
-  fastDraftThresholdChars, routeModelTier, waveAdmitsStep, type CallPurpose, type ModelTier,
+  estimatedWorkflowCost, fastDraftThresholdChars, routeModelTier, waveAdmitsStep, type CallPurpose, type ModelTier,
 } from "../../gen/workflow__budget.effect.vibe"
 import type { PhoneStep } from "./phone.vibe"
 
@@ -27,8 +27,7 @@ export function estimateWorkflowTokens(chars: number): number {
 }
 
 export function estimateWorkflowCostMicros(tokens: number, tier: ModelTier): number {
-  if (tokens <= 0) return 0
-  return tier === "FastEvalTier" ? Math.max(1, Math.ceil(tokens * 0.6)) : Math.max(1, Math.ceil(tokens * 3))
+  return estimatedWorkflowCost(tokens, tier)
 }
 
 export function compactStepOutput(text: string, maxChars: number = defaultContextWindowChars): CompactedText {
