@@ -162,14 +162,17 @@ function hasBlockedFlag(
 ): string | null {
   for (const arg of args) {
     const trimmed = arg.trim()
+    const shortCluster = /^-[A-Za-z]+/.exec(trimmed)?.[0].slice(1) ?? ""
     for (const flag of blockedFlags) {
       if (trimmed === flag || trimmed.startsWith(`${flag}=`)) {
         return flag
       }
       if (
         /^-[A-Za-z]$/.test(flag)
-        && trimmed.startsWith(flag)
-        && trimmed.length > flag.length
+        && (
+          (trimmed.startsWith(flag) && trimmed.length > flag.length)
+          || shortCluster.includes(flag[1])
+        )
       ) {
         return flag
       }
@@ -202,15 +205,26 @@ function hasBlockedFlagPrefix(
   return null
 }
 
-function firstRemoteUrlPositionalArg(args: string[]): string | null {
+function collectRemoteUrlArgs(args: string[]): string[] {
+  const urls: string[] = []
   for (const arg of args) {
     const trimmed = arg.trim()
-    if (!trimmed || trimmed === "--" || trimmed.startsWith("-")) continue
+    if (!trimmed || trimmed === "--") continue
+    if (trimmed.startsWith("-")) {
+      const eqIndex = trimmed.indexOf("=")
+      if (eqIndex !== -1) {
+        const value = trimmed.slice(eqIndex + 1).trim()
+        if (/^https?:\/\//i.test(value)) {
+          urls.push(value)
+        }
+      }
+      continue
+    }
     if (/^https?:\/\//i.test(trimmed)) {
-      return trimmed
+      urls.push(trimmed)
     }
   }
-  return null
+  return urls
 }
 
 effect function resolveMcpRemoteUrlRejection(rawUrl: string) {
@@ -321,8 +335,7 @@ effect function validateMcpServerConfig(
         if (blockedDenoFlagPrefix) {
           return `Flag "${blockedDenoFlagPrefix}" is not allowed for deno MCP servers`
         }
-        const remoteUrlArg = firstRemoteUrlPositionalArg(args)
-        if (remoteUrlArg) {
+        for (const remoteUrlArg of collectRemoteUrlArgs(args)) {
           const urlRejection = try resolveMcpRemoteUrlRejection(remoteUrlArg)
           if (urlRejection) return urlRejection
         }
