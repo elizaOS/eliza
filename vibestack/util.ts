@@ -507,7 +507,7 @@ export function testInputs(root: string, mode: TestProfile = "normal", read: Inp
     const top = gen && fs.existsSync(path.join(from, "gen")) ? fs.readdirSync(path.join(from, "gen"), { withFileTypes: true }).filter((e) => e.isFile()).map((e) => `gen/${e.name}`).sort() : [];
     for (const file of top.filter(reads[read])) update(from, file, false);
   }
-  // Turbo runs OS tests directly. Their Vibestack receipt covers the installed Android toolchain.
+  // The OS tests run or skip their Android journeys by the installed toolchain, which Turbo cannot hash: their result is keyed by it.
   const isOs = read === "tests" && manifest(root).name === "@elizaos/os";
   const android = isOs ? androidToolchainIdentity() : undefined;
   if (android) hash.update(android);

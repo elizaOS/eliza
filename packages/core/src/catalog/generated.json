@@ -2474,15 +2474,6 @@
 					"help": "Override the default NEAR AI large text model identifier.",
 					"placeholder": "e.g., google/gemma-4-31B-it",
 					"advanced": false
-				},
-				"NEARAI_EXPERIMENTAL_TELEMETRY": {
-					"type": "boolean",
-					"required": false,
-					"sensitive": false,
-					"default": false,
-					"label": "Experimental Telemetry",
-					"help": "Enable experimental telemetry features for enhanced debugging and usage analytics.",
-					"advanced": true
 				}
 			},
 			"render": {

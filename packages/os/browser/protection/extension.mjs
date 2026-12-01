@@ -36,10 +36,9 @@ export function installBrowserProtection({
     : null;
   const HOUR = 3600000;
   async function source(feed) {
-    const { body, publishedAt } = await downloadThreatFeed(
-      { ...feed, mirror: feed.mirror ?? feed.id === "phishing" },
-      { fetchImpl: fetch },
-    );
+    const { body, publishedAt } = await downloadThreatFeed(feed, {
+      fetchImpl: fetch,
+    });
     const publication = Number.isFinite(publishedAt)
       ? { tag: "PublishedAt", at: publishedAt }
       : { tag: "UnknownPublication" };

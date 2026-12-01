@@ -1,8 +1,7 @@
 /**
- * The OS test fingerprint and the Android toolchain that actually ran: a
- * fingerprint is recorded only while a complete toolchain is installed, it
- * changes when a selected tool changes, and comes back when the original
- * bytes are restored.
+ * The OS test fingerprint and the Android toolchain that actually ran: a run without the toolchain, which skips the
+ * Android journeys, is keyed apart from every equipped one; the key changes when a selected tool changes, including the
+ * java the stock apksigner launcher finds through PATH, and comes back when the original bytes are restored.
  */
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
@@ -11,6 +10,8 @@ import path from "node:path";
 import { testInputs } from "../../util.ts";
 
 const root = path.resolve(import.meta.dirname, "../../..");
+const HEX = /^[0-9a-f]{64}$/;
+const SUCCEEDS = "#!/bin/sh\nexit 0\n";
 
 function fixture(directory: string, name: string) {
   const dir = path.join(import.meta.dirname, ".cache", directory);
@@ -21,22 +22,34 @@ function fixture(directory: string, name: string) {
   return dir;
 }
 
+function jdk(home: string, release: string) {
+  const bin = path.join(home, "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(home, "release"), release);
+  for (const name of ["java", "javac", "keytool"]) fs.writeFileSync(path.join(bin, name), SUCCEEDS, { mode: 0o755 });
+  return bin;
+}
+
 describe("Android toolchain fingerprints", () => {
   it("keys the OS test fingerprint to the Android toolchain that actually ran", () => {
     const dir = fixture("android-toolchain", "@elizaos/os");
     const controlDir = fixture("android-toolchain-control", "android-toolchain-control");
     const home = fs.mkdtempSync(path.join(tmpdir(), "vibestack-home-"));
-    const jdk = path.join(home, "jdk");
-    const bin = path.join(jdk, "bin");
-    const release = path.join(jdk, "release");
-    const java = "#!/bin/sh\nexit 0\n";
+    const javaHome = path.join(home, "jdk");
+    const bin = jdk(javaHome, 'JAVA_VERSION="21"\n');
+    const release = path.join(javaHome, "release");
+    const otherBin = jdk(path.join(home, "other-jdk"), 'JAVA_VERSION="25"\n');
+    const launcherBin = path.join(home, "launcher");
+    fs.mkdirSync(launcherBin);
+    fs.writeFileSync(path.join(launcherBin, "java"), "#!/bin/sh\nexit 71\n", { mode: 0o755 });
     const sdk = path.join(home, "sdk");
-    const aapt = path.join(sdk, "build-tools", "36.0.0", "aapt");
-    const tools = ["aapt", "aapt2", "apksigner", "zipalign"].map((tool) =>
-      path.join("build-tools", "36.0.0", tool),
-    );
+    const apksigner = path.join(sdk, "build-tools", "36.0.0", "apksigner");
+    const androidJar = path.join(sdk, "platforms", "android-36", "android.jar");
     const install = () => {
-      for (const file of [...tools, path.join("platforms", "android-36", "android.jar")]) {
+      for (const file of [
+        ...["aapt", "aapt2", "apksigner", "zipalign", "lib/apksigner.jar"].map((tool) => path.join("build-tools", "36.0.0", tool)),
+        path.join("platforms", "android-36", "android.jar"),
+      ]) {
         const at = path.join(sdk, file);
         fs.mkdirSync(path.dirname(at), { recursive: true });
         fs.writeFileSync(at, `${file}\n`);
@@ -52,56 +65,72 @@ describe("Android toolchain fingerprints", () => {
     };
     try {
       // Keep the evaluator where it was, so moving HOME below cannot hide it.
-      process.env.QUINT_HOME =
-        process.env.QUINT_HOME ?? path.join(homedir(), ".quint");
+      process.env.QUINT_HOME = process.env.QUINT_HOME ?? path.join(homedir(), ".quint");
       process.env.HOME = home;
       delete process.env.ANDROID_HOME;
       delete process.env.ANDROID_SDK_ROOT;
       delete process.env.JAVA_HOME;
-      fs.mkdirSync(bin, { recursive: true });
-      fs.writeFileSync(release, 'JAVA_VERSION="21"\n');
-      for (const name of ["java", "javac", "keytool"])
-        fs.writeFileSync(path.join(bin, name), java, { mode: 0o755 });
-      process.env.PATH = `${bin}${path.delimiter}${process.env.PATH ?? ""}`;
-      // Cold: with no toolchain anywhere the OS tests would look, the OS
-      // tests record no fingerprint, so no pass can be reused for them.
-      expect(testInputs(dir)).toBeUndefined();
+      const searched = process.env.PATH ?? "";
+      process.env.PATH = `${bin}${path.delimiter}${searched}`;
       const control = testInputs(controlDir);
-      expect(control ?? "").toMatch(/^[0-9a-f]{64}$/);
-      // Cold install: installing the toolchain records a fingerprint, and a
-      // warm repeat of the same toolchain records the same one.
+      expect(control ?? "").toMatch(HEX);
+      // Absent: with no SDK anywhere the OS tests look, they skip the Android journeys, and their result is keyed to
+      // that absence, so it stays reusable here and no equipped run reuses it.
+      const absent = testInputs(dir);
+      expect(absent ?? "").toMatch(HEX);
+      expect(testInputs(dir)).toBe(absent);
+      // Cold install at the same SDK path: a key of its own, which a warm repeat and a same-path reinstall repeat.
       install();
       process.env.ANDROID_HOME = sdk;
       const cold = testInputs(dir);
-      expect(cold ?? "").toMatch(/^[0-9a-f]{64}$/);
+      expect(cold ?? "").toMatch(HEX);
+      expect(cold).not.toBe(absent);
       expect(testInputs(dir)).toBe(cold);
       expect(testInputs(controlDir)).toBe(control);
-      // Same-path installation: removing and reinstalling the same bytes at
-      // the same path records the same fingerprint again.
       fs.rmSync(sdk, { force: true, recursive: true });
       install();
       expect(testInputs(dir)).toBe(cold);
-      // Replacement: changing one build tool records a different fingerprint.
-      const original = fs.readFileSync(aapt);
-      fs.writeFileSync(aapt, "replaced\n");
+      // Incomplete: an SDK without the platform JAR skips too, under a key of its own.
+      const jar = fs.readFileSync(androidJar);
+      fs.rmSync(androidJar);
+      const incomplete = testInputs(dir);
+      expect(incomplete ?? "").toMatch(HEX);
+      expect(new Set([absent, cold, incomplete]).size).toBe(3);
+      fs.writeFileSync(androidJar, jar);
+      expect(testInputs(dir)).toBe(cold);
+      // Replacement: a failing apksigner is another toolchain, and restoring its bytes is the cold one again.
+      const signer = fs.readFileSync(apksigner);
+      fs.writeFileSync(apksigner, "#!/bin/sh\nexit 71\n");
       const replaced = testInputs(dir);
-      expect(replaced ?? "").toMatch(/^[0-9a-f]{64}$/);
-      expect(replaced).not.toBe(cold);
-      // Restoration: restoring the replaced bytes records the cold fingerprint.
-      fs.writeFileSync(aapt, original);
+      expect(replaced ?? "").toMatch(HEX);
+      expect(new Set([absent, cold, incomplete, replaced]).size).toBe(4);
+      fs.writeFileSync(apksigner, signer);
       expect(testInputs(dir)).toBe(cold);
       const javac = path.join(bin, "javac");
-      fs.writeFileSync(javac, "#!/bin/sh\nexit 1\n");
+      fs.writeFileSync(javac, "#!/bin/sh\nexit 127\n");
       expect(testInputs(dir)).not.toBe(cold);
-      fs.writeFileSync(javac, java);
+      fs.writeFileSync(javac, SUCCEEDS);
       expect(testInputs(dir)).toBe(cold);
+      // The java apksigner finds through PATH: with JAVA_HOME and every SDK file unchanged, another JDK first on PATH is
+      // another toolchain, and a launcher outside any JDK cannot be named, so nothing is recorded or reused under it.
+      process.env.JAVA_HOME = javaHome;
+      expect(testInputs(dir)).toBe(cold);
+      process.env.PATH = `${otherBin}${path.delimiter}${bin}${path.delimiter}${searched}`;
+      const otherJava = testInputs(dir);
+      expect(otherJava ?? "").toMatch(HEX);
+      expect(new Set([absent, cold, incomplete, replaced, otherJava]).size).toBe(5);
+      process.env.PATH = `${launcherBin}${path.delimiter}${bin}${path.delimiter}${searched}`;
+      expect(testInputs(dir)).toBeUndefined();
+      process.env.PATH = `${bin}${path.delimiter}${searched}`;
+      expect(testInputs(dir)).toBe(cold);
+      delete process.env.JAVA_HOME;
       fs.rmSync(release);
       expect(testInputs(dir)).toBeUndefined();
       fs.writeFileSync(release, 'JAVA_VERSION="21"\n');
       expect(testInputs(dir)).toBe(cold);
-      // Removal: with the SDK gone, no fingerprint is recorded again.
+      // Removal: with the SDK gone, the result is keyed to its absence again.
       fs.rmSync(sdk, { force: true, recursive: true });
-      expect(testInputs(dir)).toBeUndefined();
+      expect(testInputs(dir)).toBe(absent);
       expect(testInputs(controlDir)).toBe(control);
     } finally {
       for (const [key, value] of Object.entries(saved)) {

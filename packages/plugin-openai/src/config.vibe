@@ -302,24 +302,20 @@ export function getMegaModel(runtime: IAgentRuntime): string {
 
 export function getResponseHandlerModel(runtime: IAgentRuntime): string {
   return openAiModelId(
-    getTrimmedSetting(runtime, "OPENAI_RESPONSE_HANDLER_MODEL")
-      || getTrimmedSetting(runtime, "OPENAI_SHOULD_RESPOND_MODEL"),
+    getTrimmedSetting(runtime, "OPENAI_RESPONSE_HANDLER_MODEL"),
     getCerebrasSmallModel(runtime)
       || getEvoLinkModel(runtime)
-      || getTrimmedSetting(runtime, "RESPONSE_HANDLER_MODEL")
-      || getTrimmedSetting(runtime, "SHOULD_RESPOND_MODEL"),
+      || getTrimmedSetting(runtime, "RESPONSE_HANDLER_MODEL"),
     getSmallModel(runtime),
   )
 }
 
 export function getActionPlannerModel(runtime: IAgentRuntime): string {
   return openAiModelId(
-    getTrimmedSetting(runtime, "OPENAI_ACTION_PLANNER_MODEL")
-      || getTrimmedSetting(runtime, "OPENAI_PLANNER_MODEL"),
+    getTrimmedSetting(runtime, "OPENAI_ACTION_PLANNER_MODEL"),
     getCerebrasSmallModel(runtime)
       || getEvoLinkModel(runtime)
-      || getTrimmedSetting(runtime, "ACTION_PLANNER_MODEL")
-      || getTrimmedSetting(runtime, "PLANNER_MODEL"),
+      || getTrimmedSetting(runtime, "ACTION_PLANNER_MODEL"),
     getMediumModel(runtime),
   )
 }
@@ -368,16 +364,8 @@ export function getImageModel(runtime: IAgentRuntime): string {
   return getTrimmedSetting(runtime, "OPENAI_IMAGE_MODEL") || "dall-e-3"
 }
 
-export function getExperimentalTelemetry(runtime: IAgentRuntime): boolean {
-  return getBooleanSetting(runtime, "OPENAI_EXPERIMENTAL_TELEMETRY", false)
-}
-
 export function getResearchModel(runtime: IAgentRuntime): string {
   return getTrimmedSetting(runtime, "OPENAI_RESEARCH_MODEL") || "o3-deep-research"
-}
-
-export function getResearchTimeout(runtime: IAgentRuntime): number {
-  return getNumericSetting(runtime, "OPENAI_RESEARCH_TIMEOUT", 3600000) ?? 3600000
 }
 
 export function shouldEnable(env: Record<string, string | undefined>): boolean {
@@ -421,9 +409,7 @@ export function buildPluginConfig(): Record<string, string | null> {
     "OPENAI_LARGE_MODEL",
     "OPENAI_MEGA_MODEL",
     "OPENAI_RESPONSE_HANDLER_MODEL",
-    "OPENAI_SHOULD_RESPOND_MODEL",
     "OPENAI_ACTION_PLANNER_MODEL",
-    "OPENAI_PLANNER_MODEL",
     "OPENAI_REASONING_SMALL_MODEL",
     "OPENAI_REASONING_LARGE_MODEL",
     "NANO_MODEL",
@@ -432,9 +418,7 @@ export function buildPluginConfig(): Record<string, string | null> {
     "LARGE_MODEL",
     "MEGA_MODEL",
     "RESPONSE_HANDLER_MODEL",
-    "SHOULD_RESPOND_MODEL",
     "ACTION_PLANNER_MODEL",
-    "PLANNER_MODEL",
     "OPENAI_EMBEDDING_MODEL",
     "OPENAI_EMBEDDING_API_KEY",
     "OPENAI_EMBEDDING_URL",
@@ -447,9 +431,7 @@ export function buildPluginConfig(): Record<string, string | null> {
     "OPENAI_TTS_MODEL",
     "OPENAI_TTS_VOICE",
     "OPENAI_TTS_INSTRUCTIONS",
-    "OPENAI_EXPERIMENTAL_TELEMETRY",
     "OPENAI_RESEARCH_MODEL",
-    "OPENAI_RESEARCH_TIMEOUT",
   ]
   const config: Record<string, string | null> = {}
   for (const key of keys) {

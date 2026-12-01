@@ -372,9 +372,9 @@ both directions before starting either provider. Clef records each provider
 attempt before calling the model. These rules apply to account-funded and
 sponsored work.
 
-An Alpha release can use `readOnlyCloudWorker` when it pins that Worker and
-supplies its cache bindings. Grace uses `cachedGraceReadOnlyCloudWorker`
-to include its Google mount. Those Workers dispatch after one read-only
+A product release can use `readOnlyCloudWorker` when it pins that Worker and
+supplies its cache bindings, or `cachedGraceReadOnlyCloudWorker` to include
+the declared Google mount. Those Workers dispatch after one read-only
 cache decision and schedule validation and usage recording outside the
 response path. Concurrent paid requests can spend against the same
 observation and a terminated Worker can lose a receipt. Chat, model
@@ -399,8 +399,8 @@ assets `ASSETS`, with the Worker run first so no template is served bare;
 The standalone release bundles a reviewed profile for staging and production.
 Each environment enables inference and speech. Every advertised chat model names
 a provider in that environment and a nonempty upstream model. This allows
-multiple providers and preserves the model a caller selects. Alpha and Grace
-select their Cerebras Qwen routes in their own product profiles. The standalone
+multiple providers and preserves the model a caller selects. A product selects
+its own provider routes in its own product profile. The standalone
 speech adapter uses the environment's Cartesia binding and Clef uses its
 separate decision binding. A traffic-bearing standalone release checks
 each advertised chat route against its configured provider. A route without

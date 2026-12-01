@@ -7,7 +7,7 @@ import {
   shouldReuseCachedPlan,
   type ImageAttachPolicy,
 } from "../gen/computerUse__observation.effect.vibe"
-import { base64ToBytes, getEnvValue, parseJsonSafe } from "./platform-native.ts"
+import { base64ToBytes, parseJsonSafe } from "./platform-native.ts"
 import { type DisplayCapture } from "./platform.vibe"
 import { BRAIN_PIXELS_PER_IMAGE_TOKEN, frameDhash, hamming, serializeSceneForPrompt } from "./scene.vibe"
 import { buildComputerUseAgentStepTrajectoryPayload } from "./security.vibe"
@@ -26,12 +26,6 @@ export function toSpecImagePolicy(policy: BrainImagePolicy): ImageAttachPolicy {
   if (policy === "always") return "AttachAlways"
   if (policy === "never") return "AttachNever"
   return "AttachOnEscalation"
-}
-
-export function resolveBrainImagePolicy(override?: string): BrainImagePolicy {
-  const raw = (override ?? getEnvValue("COMPUTERUSE_BRAIN_IMAGE_POLICY") ?? DEFAULT_BRAIN_IMAGE_POLICY).trim().toLowerCase()
-  if (raw === "always" || raw === "on-escalation" || raw === "never") return raw
-  return DEFAULT_BRAIN_IMAGE_POLICY
 }
 
 export type BrainActionKind =
@@ -271,7 +265,7 @@ export class Brain {
 
   constructor(deps: BrainDeps = {}) {
     this.deps = deps
-    this.imagePolicy = deps.imagePolicy ?? resolveBrainImagePolicy()
+    this.imagePolicy = deps.imagePolicy ?? DEFAULT_BRAIN_IMAGE_POLICY
   }
 
   getStats(): BrainStats {

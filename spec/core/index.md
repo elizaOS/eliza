@@ -24,7 +24,11 @@ from develop). A later develop change becomes part of this version only when
 a rule of the spec that owns its behavior ports it, and the public surface
 and consumer imports change only with the exports that port adds or removes.
 The baseline does not record which later develop changes were ported or
-declined.
+declined. A source this version removed keeps its records, which then need
+no current owner: the request restriction issuer in
+`actions/task-extraction-context.ts`, whose state ownership, state-model gap
+and security-storage records name the request issuer, completion and
+authority specs that were removed with it.
 
 | Cluster | Specifications |
 | --- | --- |

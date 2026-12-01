@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { beforeAll } from "vitest"
-import { buildApk, testSigner, type AndroidTools } from "./support/android-tools.ts"
+import { androidTools, buildApk, testSigner, type AndroidTools } from "./support/android-tools.ts"
 import { device, fakeAdb } from "./support/fake-adb.ts"
 import { scratch, scratchRepo, writeTree, type Tree } from "./support/scratch.vibe"
 
@@ -15,7 +15,6 @@ module node {
   import { promisify } from "node:util"
   import { compilerCommand, findCompiler } from "vibelang/project"
   import { encodeAvbPublicKey } from "../src/image/signing-keys.vibe"
-  import { androidTools, type AndroidTools } from "./support/android-tools.ts"
 
   export interface Run {
     readonly status: number | null
@@ -65,15 +64,6 @@ module node {
     const settled = () => cli.children.delete(child)
     void child.then(settled, settled)
     return child
-  }
-
-  /** @throws {never} */
-  export function sdk(): AndroidTools {
-    try {
-      return androidTools()
-    } catch (cause) {
-      return { kind: "missing", reason: String(cause) }
-    }
   }
 
   /** @throws {never} */
@@ -194,7 +184,7 @@ module node {
     }))
   }
 }
-import { certificateSha256, compileCli, eliza, extensionAssets, pairsWithCertificate, sdk, splitReleaseRecords, textSha256, type CompiledCli, type Run } from node
+import { certificateSha256, compileCli, eliza, extensionAssets, pairsWithCertificate, splitReleaseRecords, textSha256, type CompiledCli, type Run } from node
 import { qualificationGateProblems } from "../src/image/index.vibe"
 
 export error ChildFailed { step: string; cause: unknown }
@@ -202,7 +192,7 @@ export error ChildFailed { step: string; cause: unknown }
 const PASSPHRASE = "a passphrase only this test knows"
 const CERTIFICATE = "c".repeat(64)
 const USAGE_LINE = "eliza-os stage-launcher --descriptor FILE"
-const TOOLS = sdk()
+const TOOLS = androidTools()
 let compiledCli: CompiledCli | undefined
 
 beforeAll(async () => {

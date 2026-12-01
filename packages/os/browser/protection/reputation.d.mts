@@ -10,12 +10,13 @@ export interface ReputationFeed {
   license?: string;
   licenseUrl?: string;
   threats: readonly string[];
-  mirror?: boolean;
 }
 
 /**
  * `no-known-threat` never claims a site is safe: only that no loaded feed lists
- * the host. `unavailable` is never a clean result and never a block.
+ * the host and at least one of them is dated within seven days. A stale feed
+ * still blocks; when only stale feeds are loaded the check is `feed-stale`.
+ * `unavailable` is never a clean result and never a block.
  */
 export type ReputationVerdict =
   | {
@@ -27,7 +28,7 @@ export type ReputationVerdict =
   | { status: "no-known-threat"; source: string; scope: "domain" }
   | {
       status: "unavailable";
-      reason: "invalid-address" | "local-address" | "feed-unavailable";
+      reason: "invalid-address" | "local-address" | "feed-unavailable" | "feed-stale";
     };
 
 export interface WebsiteReputationCheck {
@@ -43,6 +44,5 @@ export function createWebsiteReputation(options: {
   now?: () => number;
   minEntries?: number;
   cacheDir?: string | null;
-  userAgent?: string;
   waitForRefresh?: boolean;
 }): WebsiteReputationCheck;

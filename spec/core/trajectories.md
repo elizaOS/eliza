@@ -26,8 +26,8 @@ pure val sourceValues = Set("live-chat", "synthetic")
 pure def known(s: Trajectories, id: int): bool = s.trajectories.some(t => t.id == id)
 pure val noTrajectory: Trajectory = { id: 0, runId: "", source: "", status: Errored, steps: List(), promptTokens: 0, completionTokens: 0, exported: false }
 pure def trajectoryAt(s: Trajectories, id: int): Trajectory = s.trajectories.select(t => t.id == id).nthOr(0, noTrajectory)
-pure def configurePersistence(s: Trajectories, hardDisabled: bool, explicit: LoggingChoice, protectedProfile: bool, testProfile: bool, productionProfile: bool): Trajectories =
-  { ...s, persistence: trajectoryEnabled(hardDisabled, explicit, protectedProfile, testProfile, productionProfile) }
+pure def configurePersistence(s: Trajectories, explicit: LoggingChoice, protectedProfile: bool, testProfile: bool, productionProfile: bool): Trajectories =
+  { ...s, persistence: trajectoryEnabled(explicit, protectedProfile, testProfile, productionProfile) }
 pure def canStartTrajectory(s: Trajectories, id: int, runId: str, source: str): bool = s.persistence and id > 0 and not(known(s, id)) and runId != "" and source != ""
 pure def startTrajectory(s: Trajectories, id: int, runId: str, source: str): Trajectories =
   { ...s, trajectories: s.trajectories.append({ id: id, runId: runId, source: source, status: Running, steps: List(), promptTokens: 0, completionTokens: 0, exported: false }) }
@@ -228,16 +228,17 @@ pure def leadsToTrajectoryEnds(s: Trajectories, later: Trajectories): bool =
 
 ### Trajectory persistence follows the existing precedence order
 
-Hard disable turns persistence off whatever else is set. Otherwise an
-explicit setting decides, and without one, protected, test and production
-profiles default off and development defaults on.
+The operator's single explicit setting decides first: an explicit
+disable turns persistence off and an explicit enable turns it on, whatever
+the profile. Without one, protected, test and production profiles default
+off and development defaults on.
 
 ```quint
 type LoggingChoice = Unspecified | Enabled | Disabled
-pure def trajectoryEnabled(hardDisabled: bool, explicit: LoggingChoice, protectedProfile: bool, testProfile: bool, productionProfile: bool): bool =
-  not(hardDisabled) and (if (explicit == Enabled) true else if (explicit == Disabled) false else not(protectedProfile or testProfile or productionProfile))
-pure def lawHardDisableWins(explicit: LoggingChoice, protectedProfile: bool, testProfile: bool, productionProfile: bool): bool =
-  not(trajectoryEnabled(true, explicit, protectedProfile, testProfile, productionProfile))
+pure def trajectoryEnabled(explicit: LoggingChoice, protectedProfile: bool, testProfile: bool, productionProfile: bool): bool =
+  if (explicit == Enabled) true else if (explicit == Disabled) false else not(protectedProfile or testProfile or productionProfile)
+pure def lawExplicitDisableWins(protectedProfile: bool, testProfile: bool, productionProfile: bool): bool =
+  not(trajectoryEnabled(Disabled, protectedProfile, testProfile, productionProfile))
 pure def lawProductionRequiresOptIn(protectedProfile: bool, testProfile: bool): bool =
-  not(trajectoryEnabled(false, Unspecified, protectedProfile, testProfile, true))
+  not(trajectoryEnabled(Unspecified, protectedProfile, testProfile, true))
 ```
