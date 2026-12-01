@@ -149,13 +149,29 @@ module mtproto {
       for (const [key, value] of kept.updates) kv.set(key, Buffer.from(value, "base64"))
       for (const peer of kept.peers) peers.store({ ...peer, usernames: [...peer.usernames], isMin: false, complete: Buffer.from(peer.complete, "base64") })
     }
-    async function persist() {
+    let writing: Promise<void> | undefined
+    let again = false
+    function persist(): Promise<void> {
+      if (writing !== undefined) {
+        again = true
+        return writing
+      }
+      const run = async () => {
+        do {
+          again = false
+          await writeKept(file, snapshot()).catch(() => undefined)
+        } while (again)
+      }
+      writing = run().finally(() => { writing = undefined })
+      return writing
+    }
+    function snapshot(): Kept {
       const updates = [...kv.state].flatMap(([key, value]) => key.startsWith(keptUpdatesPrefix) ? [[key, Buffer.from(value).toString("base64")] as const] : [])
       const known = [...peers.state.entities.values()].filter((peer) => !peer.isMin).sort((a, b) => b.updated - a.updated).slice(0, keptPeerLimit)
-      await writeKept(file, {
+      return {
         updates,
         peers: known.map((peer) => ({ id: peer.id, accessHash: peer.accessHash, usernames: peer.usernames, updated: peer.updated, ...(peer.phone === undefined ? {} : { phone: peer.phone }), complete: Buffer.from(peer.complete).toString("base64") })),
-      })
+      }
     }
     return { provider: { driver, kv, authKeys: new MemoryAuthKeysRepository(driver), peers, refMessages: new MemoryRefMessagesRepository(driver) }, keeping }
   }
@@ -220,7 +236,7 @@ module mtproto {
     const kind = kindOf(item.peer)
     return {
       chat: keyOf(item.raw.peer), title: titleOf(item.peer), kind, ...(item.peer.username ? { username: item.peer.username } : {}),
-      unread: item.unreadCount, mentions: item.unreadMentionsCount, pinned: item.isPinned, archived: item.isArchived,
+      unread: item.unreadCount, mentions: item.unreadMentionsCount, pinned: item.raw.pinned === true, archived: item.isArchived,
       muteUntil: item.raw.notifySettings.muteUntil ?? defaults[kind], canPost: canPost(item.peer), readInboxMaxId: item.lastReadIngoing,
       ...(last === null ? {} : { lastMessage: messageOf(last.raw) }),
     }
@@ -229,7 +245,7 @@ module mtproto {
   function ofKind(item: Dialog, filter: DialogQuery["filter"]): boolean {
     const kind = kindOf(item.peer)
     switch (filter) {
-      case "unread": return item.isUnread
+      case "unread": return item.unreadCount > 0 || item.raw.unreadMark === true
       case "personal": return kind === "DirectMessage"
       case "groups": return kind === "GroupChat" || kind === "Supergroup"
       case "channels": return kind === "BroadcastChannel"

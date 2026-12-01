@@ -3,11 +3,11 @@ import { assert, it } from "@effect/vitest"
 import { NotificationService, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
 import type { ModuleContext } from "@elizaos/agent-host"
 import { chatListScreen, conversationScreen, telegramAccountClient, telegramAccountEvent, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
-import { telegramAccountModuleWith, telegramListChatsActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName } from "../src/index.vibe"
+import { mtcuteTelegram, telegramAccountModuleWith, telegramListChatsActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName } from "../src/index.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 
 module host {
-  import { mkdtempSync, rmSync, statSync, existsSync } from "node:fs"
+  import { mkdtempSync, readFileSync, rmSync, statSync, existsSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
   /** @throws {never} */
@@ -18,9 +18,16 @@ module host {
     return existsSync(file) ? statSync(file).mode & 0o777 : undefined
   }
   /** @throws {never} */
+  export function sessionText(dir: string): string {
+    const file = join(dir, "telegram", "account-session")
+    return existsSync(file) ? readFileSync(file, "utf8") : ""
+  }
+  /** @throws {never} */
+  export function keptFile(dir: string): string { return join(dir, "telegram", "account-cache.json") }
+  /** @throws {never} */
   export function forget(dir: string): void { rmSync(dir, { recursive: true, force: true }) }
 }
-import { forget, scratch, sessionMode } from host
+import { forget, keptFile, scratch, sessionMode, sessionText } from host
 
 const stories = {
   signIn: 'spec/telegram/account.md, "Story: Sign in to my Telegram user account"',
@@ -72,7 +79,8 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram, noticesLat
   }
   const notices = new RecordedNotices(runtime)
   const context = { runtime, stateDirectory, publishEvent: (stream: string, payload: unknown) => { if (stream === telegramAccountEvent) events.push(payload as AccountEvent) } } as unknown as ModuleContext
-  const plugin = (await runPromise(telegramAccountModuleWith({ api: fake })(context))).plugin
+  const api = mtcuteTelegram({ apiId: 1, apiHash: "0123456789abcdef0123456789abcdef", deviceModel: "journey", appVersion: "1.0", keptFile: keptFile(stateDirectory), transport: fake.transport, middlewares: [fake.rpc] })
+  const plugin = (await runPromise(telegramAccountModuleWith({ api })(context))).plugin
   await plugin.init?.({}, runtime)
   const routes = plugin.routes ?? []
   const actions = plugin.actions ?? []
@@ -148,7 +156,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual([asked.auth.stage, asked.passwordHint], ["TwoFactorRequired", "the usual"])
     assert.strictEqual((await run(phone.checkPassword("wrong"))).auth.trouble, "WrongPassword")
     const signed = await run(phone.checkPassword("cloud-pass"))
-    assert.deepStrictEqual([signed.auth.stage, signed.user?.id, JSON.stringify(signed).includes("fake-session")], ["Authenticated", 1001, false])
+    assert.deepStrictEqual([signed.auth.stage, signed.user?.id, sessionText(dir).length > 100, JSON.stringify(signed).includes(sessionText(dir))], ["Authenticated", 1001, true, false])
     assert.strictEqual(sessionMode(dir), 0o600)
     assert.deepStrictEqual([...agent.connectors.keys()], ["1001:personal"])
     assert.deepStrictEqual([agent.connectors.get("1001:personal")?.capabilities, agent.connectors.get("1001:personal")?.sendHandler], [["read_messages", "search_messages"], undefined])
@@ -160,6 +168,9 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     const older = await run(phone.history("user:2001", newest.cursor, 2))
     assert.deepStrictEqual([newest.messages.map((m) => m.id), older.messages.map((m) => m.id), older.cursor], [[109, 102], [101], ""])
 
+    assert.deepStrictEqual([(await run(phone.resolve("@bochen"))).id, (await run(phone.resolve("+1 555 000 2001"))).id, await refusal(phone.resolve("nobody_here"))], [2001, 2001, 404])
+    assert.deepStrictEqual((await run(phone.contacts())).map((person) => person.firstName), ["Bo", "Cy", "Mom"])
+    assert.deepStrictEqual((await run(phone.search("map", "user:2001"))).messages.map((m) => m.id), [109])
     assert.isFalse((await agent.act(telegramListChatsActionName, { limit: 51 })).success)
     assert.include((await agent.act(telegramReadMessagesActionName, { chat: "Bo Chen", limit: 5 })).text ?? "", "Bring the map")
     assert.notInclude((await agent.act(telegramReadMessagesActionName, { chat: "user:777000", limit: 5 })).text ?? "", "54321")
@@ -167,6 +178,9 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
 
     assert.isFalse((await agent.act(telegramSendMessageActionName, { to: "Release Notes", text: "hello" })).success)
     assert.isTrue((await agent.act(telegramSendMessageActionName, { to: "@bochen", text: "On my way" })).success)
+    const lookups = fake.asked.get("contacts.resolveUsername")
+    assert.isFalse((await agent.act(telegramSendMessageActionName, { to: "mom", text: "hi" })).success)
+    assert.strictEqual(fake.asked.get("contacts.resolveUsername"), lookups)
     assert.deepStrictEqual(fake.sent, [])
     const proposal = (await run(phone.proposals())).pending
     assert.deepStrictEqual([proposal?.chat, proposal?.title, proposal?.text], ["user:2001", "Bo Chen", "On my way"])
@@ -191,9 +205,12 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     await runPromise(list.send({ type: "sessionChanged", credentialRev: signed.auth.credentialRev, signedIn: true }))
     const firstPage = await runPromise(list.view())
     assert.deepStrictEqual([firstPage.chats.map((chat) => chat.chat), firstPage.attention.standing, firstPage.folders.map((f) => f.title)], [["user:2001", "chat:3001"], "Ready", ["Work", "Friends"]])
+    assert.deepStrictEqual((await run(phone.chats({ filter: "folder", folderId: 2 }))).chats.map((chat) => chat.chat), ["chat:3001", "channel:4001"])
+    assert.deepStrictEqual((await run(phone.chats({ filter: "archived" }))).chats.map((chat) => [chat.chat, chat.archived]), [["user:2002", true]])
     while (await runPromise(list.can({ type: "loadMore" }))) await runPromise(list.send({ type: "loadMore" }))
     const paged = await runPromise(list.view())
-    assert.deepStrictEqual([paged.chats.map((chat) => chat.chat), paged.state.pages, paged.state.spent.length], [["user:2001", "chat:3001", "channel:4001", "channel:4002", "user:777000"], 3, 2])
+    assert.deepStrictEqual([paged.chats.map((chat) => chat.chat), paged.state.pages, paged.state.spent.length], [["user:2001", "chat:3001", "channel:4002", "channel:4001", "user:777000"], 3, 2])
+    assert.deepStrictEqual(paged.chats.map((chat) => [chat.kind, chat.canPost]), [["DirectMessage", true], ["GroupChat", true], ["BroadcastChannel", false], ["Supergroup", true], ["DirectMessage", true]])
     assert.isTrue(await runPromise(list.send({ type: "toggleMute", chat: "chat:3001", muted: true })))
     assert.deepStrictEqual([(await runPromise(list.view())).state.mutedChats, await runPromise(list.can({ type: "toggleMute", chat: "chat:3001", muted: true }))], [["chat:3001"], false])
     await runPromise(list.send({ type: "toggleMute", chat: "chat:3001", muted: false }))
@@ -208,6 +225,10 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     const told = await runPromise(talk.view())
     assert.deepStrictEqual([told.told?.outcome, told.messages[0]?.text, fake.sent.at(-1)?.text], ["delivered", "See you soon", "See you soon"])
     const mine = told.messages[0]!.id
+    await runPromise(talk.send({ type: "edit", msg: mine, text: "See you at six" }))
+    await runPromise(talk.send({ type: "react", msg: mine, emoji: "👍" }))
+    const changed = (await runPromise(talk.view())).messages[0]
+    assert.deepStrictEqual([changed?.text, changed?.reactions], ["See you at six", [{ emoji: "👍", count: 1, chosen: true }]])
     assert.isFalse(await runPromise(talk.can({ type: "confirmDelete" })))
     await runPromise(talk.send({ type: "askDelete", msg: mine }))
     await runPromise(talk.send({ type: "confirmDelete" }))
@@ -241,7 +262,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
     await held.started
     try {
       const out = await run(phone.signOut())
-      assert.deepStrictEqual([out.auth.stage, sessionMode(dir), [...agent.connectors.keys()], fake.loggedOut.length], ["SignedOut", undefined, [], 1])
+      assert.deepStrictEqual([out.auth.stage, sessionMode(dir), [...agent.connectors.keys()], fake.loggedOut], ["SignedOut", undefined, [], 1])
       assert.deepStrictEqual(await agent.offered(), [false, false, false, false])
       assert.strictEqual(await refusal(phone.chats({})), 409)
 
@@ -257,7 +278,7 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
   }), sync(() => forget(dir)))
 })
 
-it.live(`A restart restores only a stored user session, notices once the agent's notifications start, and a revoked one is wiped (${stories.signIn}; ${stories.notices})`, () => effect {
+it.live(`A restart restores only a stored user session, catches up on what arrived while down, notices once the agent's notifications start, keeps the session while Telegram is unreachable, and wipes a revoked one (${stories.signIn}; ${stories.notices})`, () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
     const fake = fakeTelegram()
@@ -267,18 +288,36 @@ it.live(`A restart restores only a stored user session, notices once the agent's
     await runPromise(sleep("2100 millis"))
     assert.strictEqual((await run(first.phone.qr())).auth.stage, "Authenticated")
 
-    const second = await startAgent(dir, fake, true)
+    await first.stop()
+
+    fake.deliver("user:2001", "Missed you")
+    const second = await startAgent(dir, fake)
     const restored = await second.settled()
     assert.deepStrictEqual([restored.auth.stage, restored.user?.id, [...second.connectors.keys()]], ["Authenticated", 1001, ["1001:personal"]])
-    second.noticesReady()
-    fake.deliver("user:2001", "Back online?")
-    await until(() => second.posted.length === 1)
-    assert.strictEqual(second.posted[0]?.body, "Back online?")
+    await until(() => second.posted.some((n) => n.body === "Missed you"))
+    await second.stop()
 
-    fake.revoke("fake-session-1")
-    const third = await startAgent(dir, fake)
-    const wiped = await third.settled()
+    const third = await startAgent(dir, fake, true)
+    assert.strictEqual((await third.settled()).auth.stage, "Authenticated")
+    fake.deliver("user:2001", "Back online?")
+    await until(() => third.events.some((event) => event.kind === "messages" && event.chat === "user:2001"))
+    third.noticesReady()
+    fake.deliver("user:2001", "Still there?")
+    await until(() => third.posted.length === 1)
+    assert.strictEqual(third.posted[0]?.body, "Still there?")
+    await third.stop()
+
+    fake.setOffline(true)
+    const offline = await startAgent(dir, fake)
+    const kept = await offline.settled()
+    assert.deepStrictEqual([kept.auth.stage, kept.auth.trouble, sessionMode(dir)], ["SignedOut", "Unreachable", 0o600])
+    await offline.stop()
+    fake.setOffline(false)
+
+    fake.revokeSessions()
+    const revoked = await startAgent(dir, fake)
+    const wiped = await revoked.settled()
     assert.deepStrictEqual([wiped.auth.stage, wiped.auth.trouble, sessionMode(dir)], ["SessionExpired", "SessionRevoked", undefined])
-    for (const agent of [first, second, third]) await agent.stop()
+    await revoked.stop()
   }), sync(() => forget(dir)))
 })
