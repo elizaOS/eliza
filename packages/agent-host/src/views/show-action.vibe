@@ -175,7 +175,7 @@ export function viewsShowAction(views: ViewHost.Shape, labels: ReadonlyMap<strin
   const action: Action = {
     name: viewsActionName,
     similes: ["VIEWS_SHOW", "OPEN_VIEW", "NAVIGATE_VIEW"],
-    description: `Show one of the owner's views (id, label, or alias).${namedViews(declared, labels)} Going to a view by its name, such as go home, go to Calendar or back to Notes, is showing that view with VIEWS; only directions/routes use Maps. Navigation only: does not read, change, or act on records. Showing Camera takes no photo; showing Maps searches/routes nothing—use the action that does it.`,
+    description: `Show one of the owner's views (id, label, or alias).${namedViews(declared, labels)} Going to a view by its name, such as go home, go to Calendar or back to Notes, is showing that view with VIEWS, without asking which one they meant; only directions/routes use Maps. Navigation only: does not read, change, or act on records. Showing Camera takes no photo; showing Maps searches/routes nothing—use the action that does it.`,
     roleGate: { minRole: "OWNER" },
     parameters: [
       { name: "action", description: "", required: false, schema: { type: "string", enum: ["show"] } },

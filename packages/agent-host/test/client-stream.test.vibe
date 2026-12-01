@@ -8,7 +8,7 @@ import { builtinModuleFactories } from "../src/plugins/profile.vibe"
 import { answerOf, call, cloudFake, deviceKey, host, startInProcess, stream, type InProcess } from "./support/kernel.vibe"
 import { conversation, streamingConversation } from "./support/streaming.vibe"
 import { REPLY_STREAM_PROTOCOL, type ReplyOutcome } from "@elizaos/agent"
-import { cueRule, hostObjects, streamable, withoutWrittenCalls, writtenCallOf } from "../src/conversation/reply-text.vibe"
+import { cueRule, hostObjects, ownerRule, pageRule, streamable, withoutWrittenCalls, writtenCallOf } from "../src/conversation/reply-text.vibe"
 import { deviceActionsModuleName } from "../src/device-actions/proposal/module.vibe"
 import { viewsModuleName } from "../src/views/module.vibe"
 import { recordedTurn } from "../src/conversation/tool-record.vibe"
@@ -416,7 +416,7 @@ it.live(`Hear that the agent heard me once while work is pending, and see which 
   }
   try Effect.try(() => assert.deepStrictEqual({
     exemptionInRule: [cueRule.includes("A request only to open one app, with nothing to read, find or change there, still calls the tool that opens it, with no cue: leave its cue empty"), cueRule.includes("Any question or lookup gets its cue, even one about what is on the screen."), cueRule.includes("When one message asks for several lookups, or about several named people or items, keep the cue general and name no source; name a source only for one simple lookup."), cueRule.includes("in the person's own language"), ["On it", "One sec", "Sure, one sec", "Let me open", "Let me check"].some((phrase) => cueRule.includes(phrase)), cueRule.includes("Say that something was saved, sent, opened or changed only when a tool result in this turn shows it")],
-    ruleInEverySystemPrompt: system.length > 0 && system.every((content) => content.includes(cueRule)),
+    ruleInEverySystemPrompt: system.length > 0 && system.every((content) => [ownerRule, pageRule, cueRule].every((rule) => content.includes(rule))),
   }, { exemptionInRule: [true, true, true, true, false, true], ruleInEverySystemPrompt: true }))
   try Effect.try(() => assert.deepStrictEqual({
     instruction, question, politeAsk, answer, assentWithoutWork, promiseWithoutWork, workAfterPromise, promisedTwice, cueBesideWrittenCall, openAsPart, cutBeforeTheEnd, twoDecisions, navigationOnly, calendarOnly, sharedNamedInWords, sharedBothNamedInWords, sharedUnnamed, coached, directFast, directSlow, directQuiet, directStopped, modelQuiet,
