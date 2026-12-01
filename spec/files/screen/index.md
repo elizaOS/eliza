@@ -17,7 +17,6 @@ library](../library.md) is not this screen's.
 - [Recent](./recent.md): the files opened lately, the access the app keeps for them, and the system picker
 - [Trash](./trash.md): what was deleted, and bringing it back or erasing it
 - [Preview](./preview.md): one file, shown and acted on
-- [Scan](./scan.md): pages made into a PDF
 - [Shared](./shared.md): the file vocabulary and the free-name rule
 
 A place opened from the start of Files, and a file's preview, rise over

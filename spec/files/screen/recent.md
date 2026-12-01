@@ -147,16 +147,17 @@ pure def remember(s: Recent, key: int, by: Actor): Moved =
   { state: updated, out: dropped(s, updated) }
 ```
 
-### The earlier version's Recent is carried over once, while this one is still empty: each document it held access to becomes a row of its own, the newest first; one it held without access, and the document it had open, are not carried
+### Selections the device kept before this Recent existed are carried over once, while it is still empty: each document still held with access becomes a row of its own, the newest first; one held without access, and the document that was open, are not carried
 
-The earlier version kept each picked document by the selection Android gave
-it, which the phone still holds; the shell gives the earlier selections,
-the oldest first, at most twenty-four, each document once, by its newest
-row. A restart closes the viewer, so the document open when the earlier
-version stopped is not shown again. Once the carried rows are in, Android's
-access to every earlier document that was not carried, the one it had
-open among them, is given back, so that the app holds no access it does not
-list; while this Recent is in use the earlier one is left as it is.
+A device may already hold picked documents by the selections Android gave
+before this Recent kept any list, for example from a store of its own. The
+shell gives those selections, the oldest first, at most twenty-four, each
+document once, by its newest row. A restart closes the viewer, so a
+document that was open then is not shown again. Once the carried rows are
+in, Android's access to every earlier document that was not carried, the
+one that was open among them, is given back, so that the app holds no
+access it does not list; while this Recent is in use the earlier store is
+left as it is.
 
 ```quint
 pure val keptValues = Set(List(), List("a"), List("a", "b"))
@@ -166,7 +167,7 @@ pure def canAdopt(s: Recent, kept: List[str], by: Actor): bool =
 
 pure def adopt(s: Recent, kept: List[str], by: Actor): Recent = kept.foldl(s, (acc, selection) => given(Picked, 0, acc))
 
-pure def sometimesTheEarlierRecentWasCarried(s: Recent): bool = s.rows.length() > 1 and s.rows.every(r => r.origin == Picked and r.grant != 0)
+pure def sometimesKeptSelectionsWereCarried(s: Recent): bool = s.rows.length() > 1 and s.rows.every(r => r.origin == Picked and r.grant != 0)
 ```
 
 ### The recent list never holds more than twenty-four rows
