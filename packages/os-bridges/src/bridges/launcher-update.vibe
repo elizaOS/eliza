@@ -1,0 +1,328 @@
+// spec/os/launcherUpdate/index.md, "Story: Read the update channel"; spec/os/launcherUpdate/index.md, "Story: Check for updates"; spec/os/launcherUpdate/index.md, "Story: Install an update"; spec/os/launcherUpdate/index.md, "Story: Allow automatic updates"; spec/os/launcherUpdate/page.md, "Story: Open the launcher while an update is pending"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import * as LauncherUpdate from "../../gen/os__launcherUpdate.effect.vibe"
+import * as LauncherUpdatePage from "../../gen/os__launcherUpdate__page.effect.vibe"
+import type { Ending, Event, Feed, Permission, Release, Updates } from "../../gen/os__launcherUpdate.ts"
+import { BridgeUnavailable, nativeReply, type BridgeFailure } from "./bridge.vibe"
+import type { LauncherUpdatePlugin } from "./definitions/launcher-update.ts"
+
+module capacitor {
+  import { registerPlugin } from "@capacitor/core"
+  import type { LauncherUpdatePlugin } from "./definitions/launcher-update.ts"
+
+  /** @throws {never} */
+  export function launcherUpdatePlugin(name: string): LauncherUpdatePlugin {
+    return registerPlugin<LauncherUpdatePlugin>(name)
+  }
+}
+import { launcherUpdatePlugin } from capacitor
+export { launcherUpdatePlugin, LauncherUpdate, LauncherUpdatePage }
+
+module pure {
+  /** @throws {never} */
+  export function parsed(text: string): unknown {
+    try { return JSON.parse(text) as unknown } catch { return undefined }
+  }
+  /** @throws {never} */
+  export function address(url: string): { https: boolean; credentials: boolean } {
+    const at = URL.canParse(url) ? new URL(url) : undefined
+    return { https: at?.protocol === "https:", credentials: at !== undefined && (at.username !== "" || at.password !== "") }
+  }
+}
+import { address, parsed } from pure
+
+export interface LauncherInstalled {
+  readonly version: number
+  readonly signer: string
+  readonly permission: Permission
+}
+
+export interface LauncherRelease {
+  readonly apkUrl: string
+  readonly sha256: string
+  readonly sizeBytes: number
+  readonly versionCode: number
+}
+
+export interface LauncherActivationIds {
+  readonly activationId: string
+  readonly bridgeId: string
+}
+
+export interface LauncherActivation {
+  readonly pending: boolean
+  readonly paused: boolean
+  readonly automatic: boolean
+  readonly canContinue: boolean
+  readonly outcome: Option.Option<string>
+  readonly resume: boolean
+  readonly idle: boolean
+  readonly ids: Option.Option<LauncherActivationIds>
+}
+
+export interface LauncherChannel {
+  readonly manifest: Option.Option<string>
+  readonly digest: Option.Option<string>
+}
+
+export interface LauncherUpdatePort {
+  readonly plugin: LauncherUpdatePlugin
+  readonly name: string
+  readonly ready: string
+  readonly settled: string
+}
+
+export interface ManifestFormat {
+  readonly release: string
+  readonly index: string
+}
+
+export service LauncherUpdates {
+  installed(): LauncherInstalled!BridgeFailure
+  check(): LauncherChannel!BridgeFailure
+  install(release: LauncherRelease, manifest: Option.Option<string>): Ending!!
+  activation(): LauncherActivation!BridgeFailure
+  answer(ids: LauncherActivationIds, ready: boolean): void!BridgeFailure
+  continueInstall(ids: LauncherActivationIds): void!BridgeFailure
+  allowAutomatic(): boolean!!
+  readonly told: Stream.Stream<void>
+}
+
+export service UpdateNames {
+  number(name: string): number!!
+  name(number: number): Option.Option<string>!!
+}
+
+const hex64 = /^[0-9a-f]{64}$/
+const keptManifest = "manifest@1"
+const keptNames = "names@1"
+const patience = "60 seconds"
+const ephemeralPrefix = "activation:"
+const ephemeralBase = 1_000_000
+
+schema Snapshot {
+  readonly appVersionCode?: number
+  readonly appSigner?: string
+  readonly appAutomaticUpdates?: "starting" | "permission-required" | "supported" | "unsupported"
+}
+schema Channel { readonly manifest?: string; readonly manifestSha256?: string }
+schema Installing {
+  readonly status?: "offer-unavailable" | "offer-withdrawn" | "offer-response-changed" | "starting" | "permission-required" | "unsupported"
+}
+schema UpdateState {
+  readonly pending?: boolean
+  readonly phase?: "preparing" | "paused"
+  readonly activationId?: string
+  readonly bridgeId?: string
+  readonly canContinue?: boolean
+  readonly automatic?: boolean
+  readonly outcome?: string
+  readonly resume?: boolean
+  readonly idle?: boolean
+}
+schema Opened { readonly status: "opened" | "unsupported" }
+schema Row {
+  readonly schema: string
+  readonly versionCode: number
+  readonly versionName?: string
+  readonly notes?: string
+  readonly variant: string
+  readonly signerSha256: string
+  readonly apkUrl: string
+  readonly sha256: string
+  readonly sizeBytes: number
+}
+schema Index { readonly schema: string; readonly releases: Row[] }
+const KeptNames = Schema.fromJsonString(Schema.Array(Schema.String))
+
+const permissions: Readonly<Record<NonNullable<Snapshot["appAutomaticUpdates"]>, Permission>> = {
+  starting: "Starting", "permission-required": "Required", supported: "Supported", unsupported: "Unsupported",
+}
+const endings: Readonly<Record<NonNullable<Installing["status"]>, Ending>> = {
+  "offer-unavailable": "Deferred", "offer-withdrawn": "OfferWithdrawn", "offer-response-changed": "OfferChanged",
+  starting: "WhileStarting", "permission-required": "WithoutPermission", unsupported: "WithoutSupport",
+}
+
+const nothingPending: LauncherActivation = {
+  pending: false, paused: false, automatic: false, canContinue: false, outcome: Option.none(), resume: false, idle: true, ids: Option.none(),
+}
+
+const whole = (value: number) => (Number.isSafeInteger(value) && value > 0 ? value : 0)
+
+const isPlainName = (text: string) => ![...text].some((character) => {
+  const code = character.charCodeAt(0)
+  return code <= 0x1f || code === 0x7f
+})
+
+function rowsOf(format: ManifestFormat, text: string): Option.Option<{ readonly index: boolean; readonly rows: ReadonlyArray<Row> }> {
+  const value = parsed(text)
+  const index = Option.filter(Schema.decodeUnknownOption(Index)(value), (found) => found.schema === format.index && found.releases.every((row) => row.schema === format.release))
+  if (Option.isSome(index)) return Option.some({ index: true, rows: index.value.releases })
+  const row = Option.filter(Schema.decodeUnknownOption(Row)(value), (found) => found.schema === format.release)
+  return Option.map(row, (found) => ({ index: false, rows: [found] }))
+}
+
+// spec/os/launcherUpdate/index.md, "A release names its variant, signer, version, download address, digest, size, version name and notes"
+effect function releaseOf(row: Row): Release!!UpdateNames {
+  const named = try UpdateNames
+  const { https, credentials } = address(row.apkUrl)
+  const shownName = row.versionName !== undefined && isPlainName(row.versionName) ? row.versionName : ""
+  return {
+    variant: row.variant === "launcher" ? "Launcher" : "OtherVariant",
+    signer: hex64.test(row.signerSha256) ? try named.number(row.signerSha256) : 0,
+    version: whole(row.versionCode),
+    digest: hex64.test(row.sha256) ? try named.number(row.sha256) : 0,
+    bytes: whole(row.sizeBytes),
+    https, credentials, url: row.apkUrl.length,
+    name: shownName.length, notes: row.notes?.length ?? 0, versionName: shownName, releaseNotes: row.notes ?? "",
+  }
+}
+
+function activationOf(state: UpdateState): LauncherActivation {
+  const ids = state.activationId !== undefined && state.bridgeId !== undefined
+    ? Option.some({ activationId: state.activationId, bridgeId: state.bridgeId }) : Option.none<LauncherActivationIds>()
+  return {
+    pending: state.pending === true, paused: state.phase === "paused", automatic: state.automatic === true, canContinue: state.canContinue === true,
+    outcome: Option.fromNullishOr(state.outcome), resume: state.resume === true, idle: state.idle === true, ids,
+  }
+}
+
+export function phoneLauncherUpdates(port: LauncherUpdatePort) {
+  const { plugin, name } = port
+  return Layer.succeed(LauncherUpdates, {
+    installed: () => effect {
+      const snapshot = try nativeReply(name, "snapshot", Snapshot, () => plugin.snapshot())
+      if (snapshot.appVersionCode === undefined) throw new BridgeUnavailable({ plugin: name, method: "snapshot" })
+      return { version: snapshot.appVersionCode, signer: snapshot.appSigner ?? "", permission: snapshot.appAutomaticUpdates === undefined ? "Unsupported" : permissions[snapshot.appAutomaticUpdates] }
+    },
+    check: () => Effect.map(nativeReply(name, "checkForUpdate", Channel, () => plugin.checkForUpdate()),
+      (reply) => ({ manifest: Option.fromNullishOr(reply.manifest), digest: Option.fromNullishOr(reply.manifestSha256) })),
+    install: (release: LauncherRelease, manifest: Option.Option<string>) => effect {
+      const options = Option.isSome(manifest) ? { ...release, automatic: true, manifestSha256: manifest.value } : release
+      const reply = nativeReply(name, "installUpdate", Installing, () => plugin.installUpdate(options)) catch () => undefined
+      if (reply === undefined) return "Deferred"
+      return reply.status === undefined ? "Finished" : endings[reply.status]
+    },
+    activation: () => Effect.catchTag(Effect.map(nativeReply(name, "updateState", UpdateState, () => plugin.updateState()), activationOf), "BridgeUnavailable", () => succeed(nothingPending)),
+    answer: (ids: LauncherActivationIds, ready: boolean) =>
+      Effect.asVoid(nativeReply(name, "activateUpdate", Schema.Unknown, () => plugin.activateUpdate({ ...ids, ready, ...(ready ? { resumeEligible: true } : {}) }))),
+    continueInstall: (ids: LauncherActivationIds) => Effect.asVoid(nativeReply(name, "continueUpdate", Schema.Unknown, () => plugin.continueUpdate(ids))),
+    allowAutomatic: () => Effect.map(Effect.option(nativeReply(name, "openUpdatePermissionSettings", Opened, () => plugin.openUpdatePermissionSettings())),
+      (opened) => Option.isSome(opened) && opened.value.status === "opened"),
+    told: Stream.callback<void>((queue) => Effect.asVoid(Effect.acquireRelease(
+      Effect.option(tryPromise(() => Promise.all([port.ready, port.settled].map((event) => plugin.addListener(event, () => Queue.offerUnsafe(queue, undefined)))))),
+      (handles) => Option.isSome(handles) ? Effect.ignore(tryPromise(() => Promise.all(handles.value.map((handle) => handle.remove())))) : Effect.void,
+    ))),
+  })
+}
+
+export const browserLauncherUpdates = Layer.succeed(LauncherUpdates, {
+  installed: () => Effect.fail(new BridgeUnavailable({ plugin: "browser", method: "snapshot" })),
+  check: () => Effect.fail(new BridgeUnavailable({ plugin: "browser", method: "checkForUpdate" })),
+  install: () => succeed<Ending>("Deferred"),
+  activation: () => succeed(nothingPending),
+  answer: () => Effect.fail(new BridgeUnavailable({ plugin: "browser", method: "activateUpdate" })),
+  continueInstall: () => Effect.fail(new BridgeUnavailable({ plugin: "browser", method: "continueUpdate" })),
+  allowAutomatic: () => succeed(false),
+  told: Stream.empty,
+})
+
+// spec/os/launcherUpdate/index.md, "A release names its variant, signer, version, download address, digest, size, version name and notes"; spec/os/launcherUpdate/page.md, "A page is opening, holding for an update, or mounted, and knows the update it last read"
+export const updateNames = Layer.effect(UpdateNames, effect {
+  const store = try KeyValueStore.KeyValueStore
+  const text = store.get(keptNames) catch () => undefined
+  const list = [...(text === undefined ? [] : Option.getOrElse(Schema.decodeUnknownOption(KeptNames)(text), () => []))]
+  const ephemeral = new Map<string, number>()
+  const ephemeralNames = new Map<number, string>()
+  const remember = (name: string): number => {
+    const known = ephemeral.get(name)
+    if (known !== undefined) return known
+    const given = ephemeralBase + ephemeral.size + 1
+    ephemeral.set(name, given)
+    ephemeralNames.set(given, name)
+    return given
+  }
+  return {
+    effect number(name: string): number!! {
+      if (name.startsWith(ephemeralPrefix)) return remember(name)
+      const found = list.indexOf(name)
+      if (found >= 0) return found + 1
+      const saved = effect { try store.set(keptNames, JSON.stringify([...list, name])); return true } catch () => false
+      if (!saved) return remember(name)
+      list.push(name)
+      return list.length
+    },
+    effect name(number: number): Option.Option<string>!! {
+      if (number > ephemeralBase) return Option.fromNullishOr(ephemeralNames.get(number))
+      return number >= 1 ? Option.fromNullishOr(list[number - 1]) : Option.none()
+    },
+  }
+})
+
+// spec/os/launcherUpdate/index.md, "The installed version never goes down, the signing root never changes, and a phone past its first 30 seconds is never starting again"
+export effect function observeLauncher(): void!!(LauncherUpdates | UpdateNames | LauncherUpdate.Machine) {
+  const mine = Option.getOrUndefined(try Effect.option((try LauncherUpdates).installed()))
+  if (mine === undefined || !hex64.test(mine.signer)) return
+  const signer = try (try UpdateNames).number(mine.signer)
+  const updates = try LauncherUpdate.Machine
+  const event: Event = { type: "observePhone", installed: whole(mine.version), signer, permission: mine.permission }
+  if (LauncherUpdate.canObservePhone(try updates.get(), event.installed, event.signer, event.permission)) try Effect.ignore(updates.send(event))
+}
+
+// spec/os/launcherUpdate/index.md, "Only the answer to the newest check is taken: a complete manifest replaces the offer, a withdrawn one removes it, and anything else keeps it"
+export effect function checkFeed(format: ManifestFormat, ticket: number): Event!!(LauncherUpdates | KeyValueStore.KeyValueStore | UpdateNames | LauncherUpdate.Machine) {
+  const store = try KeyValueStore.KeyValueStore
+  const updates = try LauncherUpdate.Machine
+  const reply = try Effect.timeoutOption(Effect.option((try LauncherUpdates).check()), patience)
+  const now = try Clock.currentTimeMillis
+  const unreadable: Event = { type: "answer", ticket, reply: { tag: "Unreadable" }, now }
+  const channel = Option.flatten(reply)
+  if (Option.isNone(channel)) return unreadable
+  const { manifest, digest } = channel.value
+  if (Option.isNone(manifest)) {
+    if (Option.isSome(digest)) return unreadable
+    if (LauncherUpdate.canAnswer(try updates.get(), ticket)) try Effect.ignore(store.remove(keptManifest))
+    return { type: "answer", ticket, reply: { tag: "Withdrawn" }, now }
+  }
+  const found = rowsOf(format, manifest.value)
+  if (Option.isNone(found)) return unreadable
+  const releases: Release[] = []
+  for (const row of found.value.rows) releases.push(try releaseOf(row))
+  const signed = Option.isSome(digest) && hex64.test(digest.value) ? try (try UpdateNames).number(digest.value) : 0
+  const feed: Feed = { index: found.value.index, releases, manifest: signed }
+  if (LauncherUpdate.complete(feed) && LauncherUpdate.canAnswer(try updates.get(), ticket)) try Effect.ignore(store.set(keptManifest, manifest.value))
+  return { type: "answer", ticket, reply: { tag: "Answered", ...feed }, now }
+}
+
+// spec/os/launcherUpdate/index.md, "An install is only ever of the offer that applies, never while a check or another install is under way"; spec/os/launcherUpdate/index.md, "Every check and every install ends, so Settings never waits on one for ever"
+export effect function startInstall(format: ManifestFormat, offer: Extract<LauncherUpdate.Effect, { tag: "StartInstall" }>): Event!!(LauncherUpdates | KeyValueStore.KeyValueStore | UpdateNames) {
+  const store = try KeyValueStore.KeyValueStore
+  const named = try UpdateNames
+  const signer = Option.getOrUndefined(try named.name(offer.signer))
+  const digest = Option.getOrUndefined(try named.name(offer.digest))
+  const manifest = Option.getOrUndefined(try named.name(offer.manifest))
+  const text = (store.get(keptManifest) catch () => undefined) ?? ""
+  const row = Option.getOrUndefined(Option.flatMap(rowsOf(format, text), ({ rows }) => Option.fromNullishOr(rows.find((one) =>
+    one.variant === "launcher" && one.signerSha256 === signer && one.versionCode === offer.version && one.sha256 === digest))))
+  if (row === undefined || (offer.automatic && manifest === undefined)) return { type: "endInstall", ending: "OfferChanged", now: try Clock.currentTimeMillis }
+  const release = { apkUrl: row.apkUrl, sha256: row.sha256, sizeBytes: row.sizeBytes, versionCode: row.versionCode }
+  const ending = try (try LauncherUpdates).install(release, offer.automatic ? Option.fromNullishOr(manifest) : Option.none())
+  if (ending === "OfferWithdrawn") try Effect.ignore(store.remove(keptManifest))
+  return { type: "endInstall", ending, now: try Clock.currentTimeMillis }
+}
+
+// spec/os/launcherUpdate/index.md, "Allow automatic updates is offered only while the permission is required, and opens Android's setting"
+export effect function carryLauncherUpdate(format: ManifestFormat, out: LauncherUpdate.Effect): (Event | undefined)!!(LauncherUpdates | KeyValueStore.KeyValueStore | UpdateNames | LauncherUpdate.Machine) {
+  if (out.tag === "CheckFeed") return try checkFeed(format, out.ticket)
+  if (out.tag === "StartInstall") return try startInstall(format, out)
+  try (try LauncherUpdates).allowAutomatic()
+  return undefined
+}
+
+// spec/os/launcherUpdate/index.md, "A check is due fifteen minutes after one that was answered, a minute after one that failed, and at once before the first or when the clock went back"; spec/os/launcherUpdate/index.md, "An automatic update Android put off is tried again after a minute, then two, four and eight, and then every fifteen"
+export function nextLauncherWake(state: Updates, now: number): Option.Option<number> {
+  if (!state.visible || !LauncherUpdate.free(state)) return Option.none()
+  const check = state.checked === "Never" ? 0 : state.checkedAt + (state.checked === "Missed" ? LauncherUpdate.backoff(state.misses) : LauncherUpdate.interval)
+  const candidates = [check, ...(state.deferrals > 0 ? [state.retryAt] : [])].filter((at) => at > now)
+  return candidates.length > 0 ? Option.some(Math.min(...candidates)) : Option.none()
+}

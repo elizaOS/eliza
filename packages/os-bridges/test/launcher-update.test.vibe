@@ -1,0 +1,99 @@
+// spec/os/launcherUpdate/index.md, "Story: Read the update channel"; spec/os/launcherUpdate/index.md, "Story: Check for updates"; spec/os/launcherUpdate/index.md, "Story: Install an update"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { LauncherUpdate, LauncherUpdates, UpdateNames, carryLauncherUpdate, observeLauncher, phoneLauncherUpdates, updateNames, type ManifestFormat } from "../src/bridges/launcher-update.vibe"
+
+module android {
+  import type { LauncherUpdatePlugin } from "../src/bridges/definitions/launcher-update.ts"
+
+  export const signer = "a".repeat(64)
+  export const otherSigner = "b".repeat(64)
+  export const apkDigest = "c".repeat(64)
+  export const manifestDigest = "d".repeat(64)
+
+  export interface Phone {
+    channel: { manifest?: string; manifestSha256?: string }
+    installs: unknown[]
+    opened: number
+  }
+
+  /** @throws {never} */
+  export function phone(): Phone {
+    return { channel: {}, installs: [], opened: 0 }
+  }
+
+  /** @throws {never} */
+  export function updater(device: Phone): LauncherUpdatePlugin {
+    return {
+      snapshot: () => Promise.resolve({ appVersionCode: 1, appSigner: signer, appAutomaticUpdates: "supported" }),
+      checkForUpdate: () => Promise.resolve(device.channel),
+      installUpdate: (options) => {
+        device.installs.push(options)
+        return Promise.resolve({})
+      },
+      updateState: () => Promise.resolve({ idle: true }),
+      activateUpdate: () => Promise.resolve(),
+      continueUpdate: () => Promise.resolve(),
+      openUpdatePermissionSettings: () => {
+        device.opened += 1
+        return Promise.resolve({ status: "opened" })
+      },
+      addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+    }
+  }
+}
+import { apkDigest, manifestDigest, otherSigner, phone, signer, updater, type Phone } from android
+
+const format: ManifestFormat = { release: "launcher-update/v1", index: "launcher-update/index-v1" }
+
+function release(versionCode: number, signedBy: string) {
+  return { schema: format.release, versionCode, versionName: "2.0", variant: "launcher", signerSha256: signedBy, apkUrl: `https://updates.example/launcher-${versionCode}.apk`, sha256: apkDigest, sizeBytes: 1024 }
+}
+
+function publish(device: Phone, releases: readonly ReturnType<typeof release>[]): void {
+  device.channel = { manifest: JSON.stringify({ schema: format.index, releases }), manifestSha256: manifestDigest }
+}
+
+effect function step(event: LauncherUpdate.Event): void!!(LauncherUpdate.Machine | LauncherUpdates | KeyValueStore.KeyValueStore | UpdateNames) {
+  const updates = try LauncherUpdate.Machine
+  const moved = try Effect.orDie(updates.send(event))
+  for (const out of moved.out) {
+    const answer = try carryLauncherUpdate(format, out)
+    if (answer !== undefined) try step(answer)
+  }
+}
+
+it.live("Read the channel, keep the offer signed for this launcher, install it from Settings, and drop it once the channel withdraws it (spec/os/launcherUpdate/index.md, \"Story: Read the update channel\"; spec/os/launcherUpdate/index.md, \"Story: Check for updates\"; spec/os/launcherUpdate/index.md, \"Story: Install an update\")", () => {
+  const device = phone()
+  const layers = Layer.mergeAll(LauncherUpdate.machine(), phoneLauncherUpdates({ plugin: updater(device), name: "LauncherUpdater", ready: "updateReady", settled: "updateSettled" }), updateNames)
+    |> Layer.provideMerge(%, KeyValueStore.layerMemory)
+  return effect {
+    const updates = try LauncherUpdate.Machine
+    try observeLauncher()
+    try step({ type: "show", visible: true })
+    publish(device, [release(2, otherSigner)])
+    try step({ type: "checkNow" })
+    const foreign = try updates.get()
+    publish(device, [release(2, signer), release(3, otherSigner)])
+    try step({ type: "checkNow" })
+    const offered = try updates.get()
+    try step({ type: "install" })
+    const installed = try updates.get()
+    device.channel = {}
+    try step({ type: "checkNow" })
+    const withdrawn = try updates.get()
+    assert.deepStrictEqual({
+      foreign: { installed: foreign.installed, permission: foreign.permission, applies: LauncherUpdate.applies(foreign), checked: foreign.checked },
+      offered: { applies: LauncherUpdate.applies(offered), version: offered.offer.release.version, name: offered.offer.release.versionName },
+      installed: { installing: installed.installing, note: installed.note },
+      installs: device.installs,
+      withdrawn: LauncherUpdate.applies(withdrawn),
+    }, {
+      foreign: { installed: 1, permission: "Supported", applies: false, checked: "Fine" },
+      offered: { applies: true, version: 2, name: "2.0" },
+      installed: { installing: false, note: "Installing" },
+      installs: [{ apkUrl: "https://updates.example/launcher-2.apk", sha256: apkDigest, sizeBytes: 1024, versionCode: 2 }],
+      withdrawn: false,
+    })
+  } |> Effect.provide(%, layers)
+})
