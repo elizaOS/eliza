@@ -135,48 +135,32 @@ export interface TelegramAccount {
   onSession(listener: (signedIn: boolean) => void!!): void!!
 }
 
-export effect function openTelegramAccount(host: AccountHost): TelegramAccount!! {
-  const auth = try Ref.make(signedOut)
-  const account = try accountOver(() => Ref.get(auth), (next) => Ref.set(auth, next))
-  const watched = try Ref.make(quiet)
-  const notices = try noticesOver(() => Ref.get(watched), (next) => Ref.set(watched, next))
-  const lobby = try Ref.make<Lobby>({})
-  const user = try Ref.make<Person | undefined>(undefined)
-  const loop = try Ref.make<Fiber.Fiber<void, never> | undefined>(undefined)
-  const listeners: Array<(signedIn: boolean) => void!!> = []
-  const api = host.api
+type Call = <A>(run: (api: TelegramUserApi, signal: AbortSignal) => Promise<A>) => A!TelegramCallFailed
 
-  effect function needApi(): TelegramUserApi!TelegramAccountRefused {
-    if (api === undefined) throw notConfigured
-    return api
-  }
-
-  effect function call<A>(run: (api: TelegramUserApi, signal: AbortSignal) => Promise<A>): A!TelegramCallFailed {
+function callWith(api: TelegramUserApi | undefined): Call {
+  return effect (run) => {
     if (api === undefined) throw new TelegramCallFailed({ code: "TELEGRAM_NOT_CONFIGURED", seconds: 0 })
     return try tryPromise({ try: (signal) => run(api, signal), catch: (cause) => new TelegramCallFailed(troubleOf(cause)) })
   }
+}
 
-  effect function status(): Status!! {
-    const now = try Clock.currentTimeMillis
-    const shown = try Ref.get(lobby)
-    const person = try Ref.get(user)
-    return {
-      configured: api !== undefined, auth: try account.get(), now,
-      ...(person === undefined ? {} : { user: person }),
-      ...(shown.code === undefined ? {} : { code: shown.code }),
-      ...(shown.passwordHint === undefined ? {} : { passwordHint: shown.passwordHint }),
-      ...(shown.qrUrl === undefined ? {} : { qrUrl: shown.qrUrl }),
-    }
-  }
+effect function publishTo(host: AccountHost, event: AccountEvent): void!! {
+  Effect.try(() => host.publish(event)) catch () => undefined
+}
 
-  effect function announce(): void!! {
-    const shown = try status()
-    Effect.try(() => host.publish({ kind: "status", status: shown })) catch () => undefined
-  }
+interface Updates {
+  start(): void!!
+  stop(): void!!
+  read(chat: string): void!!
+  front(chat: string): void!!
+  close(): void!!
+}
 
-  effect function publish(event: AccountEvent): void!! {
-    Effect.try(() => host.publish(event)) catch () => undefined
-  }
+effect function openUpdates(host: AccountHost, call: Call, revoke: () => void!!, listeners: ReadonlyArray<(signedIn: boolean) => void!!>): Updates!! {
+  const watched = try Ref.make(quiet)
+  const notices = try noticesOver(() => Ref.get(watched), (next) => Ref.set(watched, next))
+  const loop = try Ref.make<Fiber.Fiber<void, never> | undefined>(undefined)
+  const publish = (event: AccountEvent) => publishTo(host, event)
 
   effect function notice(effects: readonly NoticeEffect[], title: string, body: string): void!! {
     const port = host.notices
@@ -230,9 +214,6 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
         try publish({ kind: "chats" })
         return
       }
-      case "revoked":
-        fork.detached revoke()
-        return
     }
   }
 
@@ -258,6 +239,58 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     const fiber = try Ref.getAndSet(loop, undefined)
     if (fiber !== undefined) try Fiber.interrupt(fiber)
     try setSyncing(false)
+  }
+
+  return {
+    start: startSync,
+    stop: stopSync,
+    effect read(chat) {
+      const moved = notices.send({ type: "chatRead", chat }) catch () => undefined
+      if (moved !== undefined) try notice(moved.out, "", "")
+      try publish({ kind: "chats" })
+    },
+    effect front(chat) {
+      const moved = notices.send({ type: "frontChatChanged", chat }) catch () => undefined
+      if (moved !== undefined) try notice(moved.out, "", "")
+    },
+    effect close() {
+      const fiber = try Ref.getAndSet(loop, undefined)
+      if (fiber !== undefined) try Fiber.interrupt(fiber)
+    },
+  }
+}
+
+export effect function openTelegramAccount(host: AccountHost): TelegramAccount!! {
+  const auth = try Ref.make(signedOut)
+  const account = try accountOver(() => Ref.get(auth), (next) => Ref.set(auth, next))
+  const lobby = try Ref.make<Lobby>({})
+  const user = try Ref.make<Person | undefined>(undefined)
+  const listeners: Array<(signedIn: boolean) => void!!> = []
+  const api = host.api
+  const call = callWith(api)
+  const updates = try openUpdates(host, call, () => revoke(), listeners)
+
+  effect function needApi(): TelegramUserApi!TelegramAccountRefused {
+    if (api === undefined) throw notConfigured
+    return api
+  }
+
+  effect function status(): Status!! {
+    const now = try Clock.currentTimeMillis
+    const shown = try Ref.get(lobby)
+    const person = try Ref.get(user)
+    return {
+      configured: api !== undefined, auth: try account.get(), now,
+      ...(person === undefined ? {} : { user: person }),
+      ...(shown.code === undefined ? {} : { code: shown.code }),
+      ...(shown.passwordHint === undefined ? {} : { passwordHint: shown.passwordHint }),
+      ...(shown.qrUrl === undefined ? {} : { qrUrl: shown.qrUrl }),
+    }
+  }
+
+  effect function announce(): void!! {
+    const shown = try status()
+    Effect.try(() => host.publish({ kind: "status", status: shown })) catch () => undefined
   }
 
   effect function carry(effects: readonly AccountEffect[]): void!! {
@@ -326,10 +359,10 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           break
         case "StartSync":
           try Ref.set(lobby, {})
-          try startSync()
+          try updates.start()
           break
         case "StopSync":
-          try stopSync()
+          try updates.stop()
           break
       }
     }
@@ -375,8 +408,8 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
       try revoke()
       throw notSignedIn
     }
-    try publish({ kind: "messages", chat })
-    try publish({ kind: "chats" })
+    try publishTo(host, { kind: "messages", chat })
+    try publishTo(host, { kind: "chats" })
     return result
   }
 
@@ -422,8 +455,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
       if (moved !== undefined) try carry(moved.out)
     },
     effect close() {
-      const fiber = try Ref.getAndSet(loop, undefined)
-      if (fiber !== undefined) try Fiber.interrupt(fiber)
+      try updates.close()
       if (api !== undefined) tryPromise(() => api.close()) catch () => undefined
     },
     chats: (query) => guarded((api, signal) => api.chats(query, signal)),
@@ -453,9 +485,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     },
     effect markRead(chat, upTo) {
       const read = try guarded((api, signal) => api.markRead(chat, upTo, signal))
-      const moved = notices.send({ type: "chatRead", chat }) catch () => undefined
-      if (moved !== undefined) try notice(moved.out, "", "")
-      try publish({ kind: "chats" })
+      try updates.read(chat)
       return { chat, unread: read.unread, readUpTo: read.readUpTo }
     },
     effect mute(chat, muted) {
@@ -465,10 +495,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
     },
     resolve: (name) => guarded((api, signal) => api.resolve(name, signal)),
     contacts: () => guarded((api, signal) => api.contacts(signal)),
-    effect front(chat) {
-      const moved = notices.send({ type: "frontChatChanged", chat }) catch () => undefined
-      if (moved !== undefined) try notice(moved.out, "", "")
-    },
+    front: (chat) => updates.front(chat),
     effect onSession(listener) { listeners.push(listener) },
   }
 }

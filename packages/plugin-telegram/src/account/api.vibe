@@ -1,5 +1,5 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"
-import type { ChatFilter, ChatKind, ChatPage, Folder, MessagePage, Person, SearchPage, TelegramChat, TelegramMessage } from "@elizaos/plugin-telegram-client"
+import type { ChatFilter, ChatKind, ChatPage, MessagePage, Person, SearchPage, TelegramChat, TelegramMessage } from "@elizaos/plugin-telegram-client"
 
 export type SignInAnswer =
   | { readonly kind: "user"; readonly user: Person; readonly session: string }
@@ -32,11 +32,9 @@ export type AccountUpdate =
   | { readonly kind: "message"; readonly update: IncomingUpdate }
   | { readonly kind: "changed"; readonly chat: string }
   | { readonly kind: "read"; readonly chat: string }
-  | { readonly kind: "revoked" }
 
 export interface CatchUp {
   readonly pts: number
-  readonly messages: readonly IncomingUpdate[]
 }
 
 export interface TelegramTrouble {
@@ -56,7 +54,6 @@ export interface TelegramUserApi {
   close(): Promise<void>
   chats(query: DialogQuery, signal: AbortSignal): Promise<ChatPage>
   chat(chat: string, signal: AbortSignal): Promise<TelegramChat | undefined>
-  folders(signal: AbortSignal): Promise<readonly Folder[]>
   history(chat: string, cursor: string, limit: number, signal: AbortSignal): Promise<MessagePage>
   search(text: string, chat: string, cursor: string, limit: number, signal: AbortSignal): Promise<SearchPage>
   send(chat: string, text: string, key: string, replyTo: number, signal: AbortSignal): Promise<TelegramMessage>

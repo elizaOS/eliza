@@ -1,8 +1,8 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
 import { assert, it } from "@effect/vitest"
-import { NotificationService, type Action, type AgentNotification, type IAgentRuntime, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
-import type { LocalRoute, ModuleContext } from "@elizaos/agent-host"
-import { telegramAccountEvent, type AccountEvent } from "@elizaos/plugin-telegram-client"
+import { NotificationService, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core"
+import type { ModuleContext } from "@elizaos/agent-host"
+import { telegramAccountClient, telegramAccountEvent, type AccountEvent, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
 import { telegramAccountModuleWith, telegramListChatsActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName } from "../src/index.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 
@@ -30,33 +30,31 @@ const stories = {
 }
 
 interface Agent {
-  readonly fake: FakeTelegram
+  readonly phone: TelegramAccountClient
   readonly events: AccountEvent[]
   readonly posted: NotificationInput[]
   readonly withdrawn: string[]
   readonly connectors: Map<string, MessageConnectorRegistration>
-  readonly runtime: IAgentRuntime
-  readonly routes: readonly LocalRoute[]
-  readonly actions: readonly Action[]
-  call(method: "GET" | "POST", path: string, body?: object): Promise<{ readonly status: number; readonly body: any }>
-  act(name: string, parameters: Record<string, unknown>): Promise<{ readonly success: boolean; readonly text?: string; readonly data?: any }>
-  offered(name: string): Promise<boolean>
+  act(name: string, parameters: Record<string, unknown>): Promise<ActionResult>
+  offered(): Promise<readonly boolean[]>
   stop(): Promise<void>
 }
+
+const names = [telegramListChatsActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName]
+const turn = { content: { text: "" } } as Memory
 
 async function startAgent(stateDirectory: string, fake: FakeTelegram): Promise<Agent> {
   const events: AccountEvent[] = []
   const posted: NotificationInput[] = []
   const withdrawn: string[] = []
   const connectors = new Map<string, MessageConnectorRegistration>()
-  const contexts: string[] = []
   const runtime = {
     agentId: "00000000-0000-4000-8000-000000000001",
     getSetting: () => undefined,
     getService: (type: string) => type === NotificationService.serviceType ? notices : null,
     registerMessageConnector: (registration: MessageConnectorRegistration) => { connectors.set(registration.accountId ?? "", registration) },
     unregisterMessageConnector: (_source: string, accountId?: string) => connectors.delete(accountId ?? ""),
-    contexts: { tryRegister: (context: { id: string }) => { contexts.push(context.id) } },
+    contexts: { tryRegister: () => undefined },
   } as unknown as IAgentRuntime
   class RecordedNotices extends NotificationService {
     override async notify(input: NotificationInput): Promise<AgentNotification> {
@@ -70,39 +68,37 @@ async function startAgent(stateDirectory: string, fake: FakeTelegram): Promise<A
   }
   const notices = new RecordedNotices(runtime)
   const context = { runtime, stateDirectory, publishEvent: (stream: string, payload: unknown) => { if (stream === telegramAccountEvent) events.push(payload as AccountEvent) } } as unknown as ModuleContext
-  const module = await runPromise(telegramAccountModuleWith({ api: fake })(context))
-  const plugin = module.plugin
+  const plugin = (await runPromise(telegramAccountModuleWith({ api: fake })(context))).plugin
   await plugin.init?.({}, runtime)
   const routes = plugin.routes ?? []
   const actions = plugin.actions ?? []
   const signal = new AbortController().signal
+  const phone = telegramAccountClient({
+    request: (method, target, body) => Effect.promise(async () => {
+      const [path, search = ""] = target.split("?")
+      const route = routes.find((r) => r.method === method && r.path === path)
+      assert.isDefined(route, `${method} ${path}`)
+      const reply = await route!.handler({ parameters: new Map(), query: new Map(new URLSearchParams(search)), headers: new Map(), body, signal })
+      return "status" in reply && "body" in reply ? { status: reply.status, body: reply.body } : { status: 500, body: {} }
+    }),
+  })
   return {
-    fake, events, posted, withdrawn, connectors, runtime, routes, actions,
-    async call(method, path, body) {
-      const [target, search = ""] = path.split("?")
-      const route = routes.find((r) => r.method === method && r.path === `/api/telegram/account${target}`)
-      if (route === undefined) throw new Error(`no route ${method} ${path}`)
-      const reply = await route.handler({ parameters: new Map(), query: new Map(new URLSearchParams(search)), headers: new Map(), body, signal })
-      if (!("body" in reply) || !("status" in reply)) throw new Error("unexpected raw response")
-      return reply as { readonly status: number; readonly body: any }
-    },
+    phone, events, posted, withdrawn, connectors,
     async act(name, parameters) {
       const action = actions.find((a) => a.name === name)
-      if (action === undefined) throw new Error(`no action ${name}`)
-      const result = await action.handler(runtime, { content: { text: "" } } as never, undefined, { parameters } as never)
-      return result as { success: boolean; text?: string; data?: any }
+      assert.isDefined(action, name)
+      return (await action!.handler(runtime, turn, undefined, { parameters } as never)) as ActionResult
     },
-    async offered(name) {
-      const action = actions.find((a) => a.name === name)
-      return action !== undefined && await action.validate(runtime, { content: { text: "" } } as never)
-    },
+    offered: () => Promise.all(names.map(async (name) => (await actions.find((a) => a.name === name)?.validate(runtime, turn)) === true)),
     async stop() {
       for (const kind of plugin.services ?? []) await (await kind.start(runtime)).stop()
     },
   }
 }
 
-const names = [telegramListChatsActionName, telegramReadMessagesActionName, telegramSearchMessagesActionName, telegramSendMessageActionName]
+const run = <A>(work: A!TelegramAccountFailure) => runPromise(work)
+const refusal = (work: unknown!TelegramAccountFailure) => runPromise(Effect.map(Effect.flip(work), (failure) => failure._tag === "TelegramAccountRefused" ? failure.status : 0))
+
 async function until(check: () => boolean): Promise<void> {
   for (let tries = 0; tries < 300 && !check(); tries += 1) await runPromise(sleep("10 millis"))
   assert.isTrue(check())
@@ -113,15 +109,14 @@ it.live(`Meet Telegram's flood wait while signing in, and be refused until it pa
   try ensuring(Effect.tryPromise(async () => {
     const fake = fakeTelegram()
     const agent = await startAgent(dir, fake)
-
-    assert.deepStrictEqual((await agent.call("GET", "/status")).body.auth.stage, "SignedOut")
-    assert.deepStrictEqual(await Promise.all(names.map((name) => agent.offered(name))), [false, false, false, false])
+    assert.strictEqual((await run(agent.phone.status())).auth.stage, "SignedOut")
+    assert.deepStrictEqual(await agent.offered(), [false, false, false, false])
 
     fake.floodNextSend(30)
-    const flooded = await agent.call("POST", "/sign-in/phone", { phone: "+99966100001" })
-    assert.strictEqual(flooded.body.auth.trouble, "FloodWait")
-    assert.isAtLeast(flooded.body.auth.floodUntil - flooded.body.now, 29_000)
-    assert.strictEqual((await agent.call("POST", "/sign-in/phone", { phone: "+99966100001" })).status, 409)
+    const flooded = await run(agent.phone.sendPhone("+99966100001"))
+    assert.strictEqual(flooded.auth.trouble, "FloodWait")
+    assert.isAtLeast(flooded.auth.floodUntil - flooded.now, 29_000)
+    assert.strictEqual(await refusal(agent.phone.sendPhone("+99966100001")), 409)
     await agent.stop()
   }), sync(() => forget(dir)))
 })
@@ -131,84 +126,79 @@ it.live(`Sign in with a code and the two-factor password, browse and read, send 
   try ensuring(Effect.tryPromise(async () => {
     const fake = fakeTelegram()
     const agent = await startAgent(dir, fake)
+    const phone = agent.phone
 
-    const coded = await agent.call("POST", "/sign-in/phone", { phone: "+99966100001" })
-    assert.deepStrictEqual([coded.status, coded.body.auth.stage, coded.body.code], [200, "CodePending", { delivery: "app", length: 5, phone: "+99966100001" }])
-    assert.strictEqual((await agent.call("POST", "/sign-in/code", { code: "00000" })).body.auth.trouble, "WrongCode")
-    const asked = await agent.call("POST", "/sign-in/code", { code: "11111" })
-    assert.deepStrictEqual([asked.body.auth.stage, asked.body.passwordHint], ["TwoFactorRequired", "the usual"])
-    assert.strictEqual((await agent.call("POST", "/sign-in/password", { password: "wrong" })).body.auth.trouble, "WrongPassword")
-    const signed = await agent.call("POST", "/sign-in/password", { password: "cloud-pass" })
-    assert.deepStrictEqual([signed.body.auth.stage, signed.body.user.id, JSON.stringify(signed.body).includes("fake-session")], ["Authenticated", 1001, false])
+    const coded = await run(phone.sendPhone("+99966100001"))
+    assert.deepStrictEqual([coded.auth.stage, coded.code], ["CodePending", { delivery: "app", length: 5, phone: "+99966100001" }])
+    assert.strictEqual((await run(phone.verifyCode("00000"))).auth.trouble, "WrongCode")
+    const asked = await run(phone.verifyCode("11111"))
+    assert.deepStrictEqual([asked.auth.stage, asked.passwordHint], ["TwoFactorRequired", "the usual"])
+    assert.strictEqual((await run(phone.checkPassword("wrong"))).auth.trouble, "WrongPassword")
+    const signed = await run(phone.checkPassword("cloud-pass"))
+    assert.deepStrictEqual([signed.auth.stage, signed.user?.id, JSON.stringify(signed).includes("fake-session")], ["Authenticated", 1001, false])
     assert.strictEqual(sessionMode(dir), 0o600)
     assert.deepStrictEqual([...agent.connectors.keys()], ["1001:personal"])
     assert.deepStrictEqual(agent.connectors.get("1001:personal")?.capabilities, ["send_message", "read_messages", "search_messages"])
-    assert.deepStrictEqual(await Promise.all(names.map((name) => agent.offered(name))), [true, true, true, true])
+    assert.deepStrictEqual(await agent.offered(), [true, true, true, true])
 
-    const listed = await agent.call("GET", "/chats?filter=unread&limit=10")
-    assert.deepStrictEqual(listed.body.chats.map((chat: { chat: string; unread: number; mentions: number }) => [chat.chat, chat.unread, chat.mentions]), [["user:2001", 2, 0], ["chat:3001", 2, 1], ["user:777000", 1, 0]])
-    const firstPage = await agent.call("GET", "/history?chat=user:2001&limit=2")
-    const older = await agent.call("GET", `/history?chat=user:2001&limit=2&cursor=${firstPage.body.cursor}`)
-    assert.deepStrictEqual([firstPage.body.messages.map((m: { id: number }) => m.id), older.body.messages.map((m: { id: number }) => m.id), older.body.cursor], [[109, 102], [101], ""])
+    const unread = await run(phone.chats({ filter: "unread", limit: 10 }))
+    assert.deepStrictEqual(unread.chats.map((chat) => [chat.chat, chat.unread, chat.mentions]), [["user:2001", 2, 0], ["chat:3001", 2, 1], ["user:777000", 1, 0]])
+    const newest = await run(phone.history("user:2001", undefined, 2))
+    const older = await run(phone.history("user:2001", newest.cursor, 2))
+    assert.deepStrictEqual([newest.messages.map((m) => m.id), older.messages.map((m) => m.id), older.cursor], [[109, 102], [101], ""])
 
     assert.isFalse((await agent.act(telegramListChatsActionName, { limit: 51 })).success)
-    const read = await agent.act(telegramReadMessagesActionName, { chat: "Bo Chen", limit: 5 })
-    assert.isTrue(read.success)
-    assert.include(read.text ?? "", "Bring the map")
-    const service = await agent.act(telegramReadMessagesActionName, { chat: "user:777000", limit: 5 })
-    assert.notInclude(service.text ?? "", "54321")
-    const found = await agent.act(telegramSearchMessagesActionName, { query: "dessert", limit: 5 })
-    assert.include(found.text ?? "", "Family")
+    assert.include((await agent.act(telegramReadMessagesActionName, { chat: "Bo Chen", limit: 5 })).text ?? "", "Bring the map")
+    assert.notInclude((await agent.act(telegramReadMessagesActionName, { chat: "user:777000", limit: 5 })).text ?? "", "54321")
+    assert.include((await agent.act(telegramSearchMessagesActionName, { query: "dessert", limit: 5 })).text ?? "", "Family")
 
     assert.isFalse((await agent.act(telegramSendMessageActionName, { to: "Release Notes", text: "hello" })).success)
-    const first = await agent.act(telegramSendMessageActionName, { to: "@bochen", text: "On my way" })
-    assert.isTrue(first.success)
+    assert.isTrue((await agent.act(telegramSendMessageActionName, { to: "@bochen", text: "On my way" })).success)
     assert.deepStrictEqual(fake.sent, [])
-    const proposal = (await agent.call("GET", "/proposals")).body.pending
-    assert.deepStrictEqual([proposal.chat, proposal.title, proposal.text], ["user:2001", "Bo Chen", "On my way"])
-    const stale = await agent.call("POST", "/proposals/approve", { id: proposal.id, revision: proposal.revision + 1 })
-    assert.deepStrictEqual([stale.body.told, fake.sent.length], ["Stale", 0])
-    assert.strictEqual((await agent.call("POST", "/proposals/approve", { id: proposal.id, revision: proposal.revision })).status, 409)
+    const proposal = (await run(phone.proposals())).pending
+    assert.deepStrictEqual([proposal?.chat, proposal?.title, proposal?.text], ["user:2001", "Bo Chen", "On my way"])
+    const stale = await run(phone.approve(proposal!.id, proposal!.revision + 1))
+    assert.deepStrictEqual([stale.told, fake.sent.length], ["Stale", 0])
+    assert.strictEqual(await refusal(phone.approve(proposal!.id, proposal!.revision)), 409)
 
     await agent.act(telegramSendMessageActionName, { to: "Bo Chen", text: "On my way" })
-    const again = (await agent.call("GET", "/proposals")).body.pending
-    const approved = await agent.call("POST", "/proposals/approve", { id: again.id, revision: again.revision })
-    assert.deepStrictEqual([approved.body.told, fake.sent.map((m) => [m.chat, m.text])], ["Delivered", [["user:2001", "On my way"]]])
-    assert.strictEqual((await agent.call("POST", "/proposals/approve", { id: again.id, revision: again.revision })).status, 409)
+    const again = (await run(phone.proposals())).pending!
+    assert.strictEqual((await run(phone.approve(again.id, again.revision))).told, "Delivered")
+    assert.deepStrictEqual(fake.sent.map((m) => [m.chat, m.text]), [["user:2001", "On my way"]])
+    assert.strictEqual(await refusal(phone.approve(again.id, again.revision)), 409)
 
     fake.loseNextSendAnswer()
     await agent.act(telegramSendMessageActionName, { to: "Family", text: "Bringing pie" })
-    const lost = (await agent.call("GET", "/proposals")).body.pending
-    const readBack = await agent.call("POST", "/proposals/approve", { id: lost.id, revision: lost.revision })
-    assert.deepStrictEqual([readBack.body.told, fake.sent.filter((m) => m.text === "Bringing pie").length], ["Delivered", 1])
+    const lost = (await run(phone.proposals())).pending!
+    assert.strictEqual((await run(phone.approve(lost.id, lost.revision))).told, "Delivered")
+    assert.strictEqual(fake.sent.filter((m) => m.text === "Bringing pie").length, 1)
 
+    const heard = (chat: string) => agent.events.filter((event) => event.kind === "messages" && event.chat === chat).length
     fake.deliver("user:2001", "Where are you?")
     await until(() => agent.posted.length === 1)
     assert.deepStrictEqual(agent.posted.map((n) => [n.title, n.body, n.groupKey, n.deepLink]), [["Bo Chen", "Where are you?", "telegram:user:2001", "eliza://telegram/chats/user%3A2001"]])
-    const heard = (chat: string) => agent.events.filter((event) => event.kind === "messages" && event.chat === chat).length
     fake.deliver("channel:4002", "Version 3 is out.")
     fake.deliver("channel:4001", "Lunch at noon", { from: "user:2002" })
     await until(() => heard("channel:4002") > 0 && heard("channel:4001") > 0)
     assert.strictEqual(agent.posted.length, 1)
-    await agent.call("POST", "/front", { chat: "chat:3001" })
+    await run(phone.front("chat:3001"))
     assert.include(agent.withdrawn, "telegram:chat:3001")
     const family = heard("chat:3001")
     fake.deliver("chat:3001", "Are you here?", { from: "user:2002" })
     await until(() => heard("chat:3001") > family)
     assert.strictEqual(agent.posted.length, 1)
-    await agent.call("POST", "/read", { chat: "user:2001", upTo: 200 })
+    await run(phone.markRead("user:2001", 200))
     assert.include(agent.withdrawn, "telegram:user:2001")
-    assert.strictEqual((await agent.call("POST", "/mute", { chat: "user:2001", muted: true })).body.outcome, "delivered")
+    assert.strictEqual((await run(phone.mute("user:2001", true))).outcome, "delivered")
     const bo = heard("user:2001")
     fake.deliver("user:2001", "Hello?")
     await until(() => heard("user:2001") > bo)
     assert.strictEqual(agent.posted.length, 1)
-    assert.isTrue(agent.events.some((event) => event.kind === "messages" && event.chat === "user:2001"))
 
-    const out = await agent.call("POST", "/sign-out")
-    assert.deepStrictEqual([out.body.auth.stage, sessionMode(dir), [...agent.connectors.keys()], fake.loggedOut.length], ["SignedOut", undefined, [], 1])
-    assert.deepStrictEqual(await Promise.all(names.map((name) => agent.offered(name))), [false, false, false, false])
-    assert.strictEqual((await agent.call("GET", "/chats")).status, 409)
+    const out = await run(phone.signOut())
+    assert.deepStrictEqual([out.auth.stage, sessionMode(dir), [...agent.connectors.keys()], fake.loggedOut.length], ["SignedOut", undefined, [], 1])
+    assert.deepStrictEqual(await agent.offered(), [false, false, false, false])
+    assert.strictEqual(await refusal(phone.chats({})), 409)
     await agent.stop()
   }), sync(() => forget(dir)))
 })
@@ -218,20 +208,19 @@ it.live(`A restart restores only a stored user session, and a revoked one is wip
   try ensuring(Effect.tryPromise(async () => {
     const fake = fakeTelegram()
     const first = await startAgent(dir, fake)
-    await first.call("POST", "/sign-in/qr")
+    assert.strictEqual((await run(first.phone.qr())).qrUrl, "tg://login?token=ZmFrZS1xcg")
     fake.scanQr()
     await runPromise(sleep("2100 millis"))
-    const scanned = await first.call("POST", "/sign-in/qr")
-    assert.strictEqual(scanned.body.auth.stage, "Authenticated")
+    assert.strictEqual((await run(first.phone.qr())).auth.stage, "Authenticated")
 
     const second = await startAgent(dir, fake)
-    const restored = await second.call("GET", "/status")
-    assert.deepStrictEqual([restored.body.auth.stage, restored.body.user.id, [...second.connectors.keys()]], ["Authenticated", 1001, ["1001:personal"]])
+    const restored = await run(second.phone.status())
+    assert.deepStrictEqual([restored.auth.stage, restored.user?.id, [...second.connectors.keys()]], ["Authenticated", 1001, ["1001:personal"]])
 
     fake.revoke("fake-session-1")
     const third = await startAgent(dir, fake)
-    const wiped = await third.call("GET", "/status")
-    assert.deepStrictEqual([wiped.body.auth.stage, wiped.body.auth.trouble, sessionMode(dir)], ["SessionExpired", "SessionRevoked", undefined])
+    const wiped = await run(third.phone.status())
+    assert.deepStrictEqual([wiped.auth.stage, wiped.auth.trouble, sessionMode(dir)], ["SessionExpired", "SessionRevoked", undefined])
     for (const agent of [first, second, third]) await agent.stop()
   }), sync(() => forget(dir)))
 })

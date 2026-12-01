@@ -190,7 +190,6 @@ module fake {
         const found = dialogs.find((item) => item.chat === chat)
         return found === undefined ? undefined : chatOf(found)
       },
-      async folders() { return [{ id: 2, title: "Work" }, { id: 3, title: "Friends" }] },
       async history(chat, cursor, limit) {
         signed()
         const item = dialog(chat)
@@ -269,7 +268,7 @@ module fake {
       },
       async catchUp() {
         signed()
-        return { pts, messages: [] }
+        return { pts }
       },
       async listen(receive) {
         signed()
