@@ -43,7 +43,7 @@ env:
 
 jobs:
   deploy:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: eliza-cloud-v4-${{ github.event_name == 'workflow_dispatch' && inputs.stage || (github.ref_name == 'staging' && 'staging' || 'production') }}
     env:
