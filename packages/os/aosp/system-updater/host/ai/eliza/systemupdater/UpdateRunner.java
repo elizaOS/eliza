@@ -110,6 +110,7 @@ final class UpdateRunner {
                         SystemClock.elapsedRealtime() + 1000L * OwnerResolution.VALID_SECONDS, withdrawn));
                 status(context, "Owner request saved");
             } catch (IOException | RuntimeException failure) {
+                Log.w("ElizaSystemUpdater", "Owner request export refused", failure);
                 status(context, "No eligible applied update request could be saved");
             }
         });
@@ -136,6 +137,7 @@ final class UpdateRunner {
                 status(context, "Owner decision verified; waiting for idle conditions");
                 SystemUpdateJob.schedule(context, true, false);
             } catch (IOException | GeneralSecurityException | RuntimeException failure) {
+                Log.w("ElizaSystemUpdater", "Owner decision import refused", failure);
                 status(context, "Owner decision could not be verified");
             }
         });

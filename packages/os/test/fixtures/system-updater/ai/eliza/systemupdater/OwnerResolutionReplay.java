@@ -12,6 +12,7 @@ import java.security.Signature;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class OwnerResolutionReplay {
@@ -68,9 +69,10 @@ public final class OwnerResolutionReplay {
         require(!request.matches(pending.rebootIntent(true, true), request.device), "restart replay admitted");
 
         Path data = Files.createDirectories(Path.of(args[0]));
-        Files.writeString(data.resolve("journal.json"), new JSONObject().put("schema", 2).put("phase", intent.phase.name())
+        Files.writeString(data.resolve("journal.json"), new JSONObject().put("schema", 3).put("phase", intent.phase.name())
                 .put("source", intent.sourceBuild).put("target", intent.targetBuild).put("sha256", intent.packageSha256)
-                .put("boot", intent.intentBoot).put("targetTimestamp", intent.targetTimestamp).toString());
+                .put("boot", intent.intentBoot).put("targetTimestamp", intent.targetTimestamp)
+                .put("recovered", new JSONArray()).toString());
         JournalStore store = new JournalStore(data.toFile());
         store.write(intent, retained);
         String source = request.device.installed();

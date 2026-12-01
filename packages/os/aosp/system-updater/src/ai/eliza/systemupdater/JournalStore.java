@@ -26,8 +26,7 @@ final class JournalStore {
             if (data.length > MAX_BYTES) throw new IOException("Update journal exceeds bound");
             JSONObject value = new JSONObject(new String(data, StandardCharsets.UTF_8));
             int schema = value.getInt("schema");
-            if (!((schema == 1 && value.length() == 6) || (schema == 2 && value.length() == 7)
-                    || (schema == 3 && value.length() == 8))) {
+            if (!((schema == 1 && value.length() == 6) || (schema == 3 && value.length() == 8))) {
                 throw new IOException("Unknown update journal format");
             }
             var recovered = new ArrayList<UpdateJournal.RecoveredCandidate>();
@@ -43,7 +42,7 @@ final class JournalStore {
             return new UpdateJournal(UpdateJournal.Phase.valueOf(value.getString("phase")),
                     value.getString("source"), value.getString("target"),
                     value.getString("sha256"), value.getString("boot"),
-                    schema >= 2 ? value.getLong("targetTimestamp") : 0, recovered);
+                    schema == 3 ? value.getLong("targetTimestamp") : 0, recovered);
         } catch (FileNotFoundException absent) {
             File directory = file.getBaseFile().getParentFile();
             String[] entries = directory.list();
