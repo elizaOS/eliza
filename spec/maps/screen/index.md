@@ -1764,9 +1764,10 @@ only when what is shown changes: the place, its route, the route chosen,
 the directions, or the agent's question. The handle is `maps_` and a random id: it is
 never a provider's place id, so the agent never sends it to the cloud as
 one, and a request whose only place is the handle goes back to the agent's
-planner to name the place. A route is named by its destination; a search is
-never readable. Outside Maps, or with the phone locked over it, nothing is
-shown.
+planner to name the place. A route is named by its destination. A route that
+used a phone location or transit gives the agent only a place handle for the
+destination. A search is never readable. Outside Maps, or with the phone
+locked over it, nothing is shown.
 
 ```quint
 type Shown = ShowsNothing | ShowsPlace | ShowsRoute | ShowsSearch
@@ -1791,25 +1792,27 @@ pure def stepTheRevisionChangesOnlyWithWhatIsShown(before: Maps, after: Maps): b
 ### The agent may propose a route to a place from coordinates, another place or the phone, which is put to the owner when it arrives
 
 From the phone only with location already allowed: the agent never makes
-Android ask, and a request it cannot locate for ends as denied. The route is
-then asked from the phone's own fix.
+Android ask, and a request it cannot locate for ends as denied. The proposal
+stores an offered way of travelling before it asks for a fix. The route uses
+that way from the first fix.
 
 ```quint
-pure def canProposeRoute(m: Maps, place: int, origin: N::Origin, lat: int, lng: int): bool =
+pure def canProposeRoute(m: Maps, place: int, origin: N::Origin, lat: int, lng: int, travel: N::Travel): bool =
   place > 0 and m.trip.guidance == N::Stopped
     and onScreen(m) and C::working(m.link) and not(C::holding(m.link)) and m.question == NoQuestion
-    and coordinatesValid(lat, lng)
+    and coordinatesValid(lat, lng) and N::offers(m.link.offer, travel)
     and ((origin == N::Coordinates or origin == N::SomePlace)
       or (origin == N::MyLocation and P::allows(m.link.location) and C::canLocate(C::stopLocating(m.link), C::Finder)))
 
-pure def proposeRoute(m: Maps, place: int, origin: N::Origin, lat: int, lng: int): Stepped =
+pure def proposeRoute(m: Maps, place: int, origin: N::Origin, lat: int, lng: int, travel: N::Travel): Stepped =
   val there = chosen(place, m)
-  val trip = N::plan(there.trip, origin)
+  val way = N::chooseTravel(there.trip, travel)
+  val trip = N::plan(way, origin)
   val proposed = { ...there, directions: true, sheet: Half, trip: trip, link: withoutFinder(m.link), renaming: false, quiet: false, notice: unnamed(there.notice),
       question: StartTrip, review: voided(there.review), startLat: lat, startLng: lng, startPlace: 0 }
   val found = C::locate(C::stopLocating(m.link), C::Finder)
   if (origin == N::MyLocation)
-    { state: { ...proposed, trip: there.trip, link: found, quiet: false },
+    { state: { ...proposed, trip: way, link: found, quiet: false },
       out: finderStops(m.link).concat(List(StartLocation({ session: found.session, once: true }))) }
   else { state: proposed, out: List(asked(proposed, trip, place)).concat(finderStops(m.link)) }
 
