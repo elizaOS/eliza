@@ -1,0 +1,368 @@
+// spec/slack/activity.md, "A message is unread when it is newer than the owner's last read, and not the owner's own"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"
+import type { SlackConversationKind, SlackConversationView, SlackConversationsPage, SlackMessageView, SlackMessagesPage, SlackSearchPage, SlackSectionName, SlackSendOutcome, SlackUserView } from "@elizaos/plugin-slack-client"
+import { slackInSection, slackMentionsOf, slackUnreadOf, type SlackChannelKind, type SlackSection, type SlackSeen } from "../../gen/slack__activity.effect.vibe"
+import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts.vibe"
+import { decodeSlackText } from "../text.vibe"
+import { slackMethod, slackTsMicros, slackTsOf, type SlackFailure, type SlackWeb } from "./web.vibe"
+
+const Channel = Schema.Struct({
+  id: Schema.String, name: Schema.optionalKey(Schema.String), is_im: Schema.optionalKey(Schema.Boolean), is_mpim: Schema.optionalKey(Schema.Boolean),
+  is_private: Schema.optionalKey(Schema.Boolean), is_group: Schema.optionalKey(Schema.Boolean), user: Schema.optionalKey(Schema.String),
+  last_read: Schema.optionalKey(Schema.String), updated: Schema.optionalKey(Schema.Number), created: Schema.optionalKey(Schema.Number),
+})
+const Next = Schema.optionalKey(Schema.Struct({ next_cursor: Schema.optionalKey(Schema.String) }))
+const ChannelsPage = Schema.Struct({ channels: Schema.Array(Channel), response_metadata: Next })
+const ChannelInfo = Schema.Struct({ channel: Channel })
+const Message = Schema.Struct({
+  ts: Schema.String, user: Schema.optionalKey(Schema.String), bot_id: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String),
+  thread_ts: Schema.optionalKey(Schema.String), subtype: Schema.optionalKey(Schema.String), reply_count: Schema.optionalKey(Schema.Number),
+  latest_reply: Schema.optionalKey(Schema.String), reply_users: Schema.optionalKey(Schema.Array(Schema.String)),
+  reactions: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String, users: Schema.optionalKey(Schema.Array(Schema.String)), count: Schema.Number }))),
+  edited: Schema.optionalKey(Schema.Struct({ ts: Schema.String })),
+})
+const MessagesPage = Schema.Struct({ messages: Schema.Array(Message), has_more: Schema.optionalKey(Schema.Boolean), response_metadata: Next })
+const User = Schema.Struct({
+  id: Schema.String, name: Schema.optionalKey(Schema.String), real_name: Schema.optionalKey(Schema.String), deleted: Schema.optionalKey(Schema.Boolean),
+  profile: Schema.optionalKey(Schema.Struct({ real_name: Schema.optionalKey(Schema.String), display_name: Schema.optionalKey(Schema.String) })),
+})
+const UsersPage = Schema.Struct({ members: Schema.Array(User), response_metadata: Next })
+schema Posted {
+  readonly ts: string
+}
+schema Opened {
+  readonly channel: { readonly id: string }
+}
+schema Done {
+  readonly ok: true
+}
+const Found = Schema.Struct({
+  messages: Schema.Struct({
+    total: Schema.Number,
+    matches: Schema.Array(Schema.Struct({
+      ts: Schema.String, user: Schema.optionalKey(Schema.String), username: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String),
+      channel: Schema.Struct({ id: Schema.String, name: Schema.optionalKey(Schema.String) }), permalink: Schema.optionalKey(Schema.String), thread_ts: Schema.optionalKey(Schema.String),
+    })),
+  }),
+})
+
+export type SlackMessageRecord = typeof Message.Type
+
+export interface SlackConversation {
+  readonly id: string
+  readonly kind: SlackConversationKind
+  readonly name: string
+  readonly peer?: string
+  readonly activity: number
+}
+
+interface Counted {
+  readonly lastRead: string
+  readonly unread: number
+  readonly unreadAtLeast: boolean
+  readonly mentions: number
+  readonly latestTs: string
+  readonly dirty: boolean
+  readonly at: number
+}
+
+interface Cache {
+  conversations?: { readonly at: number; readonly list: readonly SlackConversation[] }
+  users?: { readonly at: number; readonly byId: ReadonlyMap<string, SlackUserView> }
+  readonly counts: Map<string, Counted>
+  readonly threadReplies: Map<string, number>
+}
+
+const listLife = 60_000
+const usersLife = 600_000
+const pageSize = 50
+const countWindow = 100
+const countLife = 300_000
+const listPages = 50
+const systemSubtypes = new Set(["channel_join", "channel_leave", "group_join", "group_leave", "channel_topic", "channel_purpose", "channel_name", "group_topic", "group_purpose", "group_name", "pinned_item", "unpinned_item", "bot_add", "bot_remove"])
+const sectionOf: Readonly<Record<SlackSectionName, SlackSection>> = { all: "SlackAllSection", unread: "SlackUnreadSection", mentions: "SlackMentionsSection", channels: "SlackChannelsSection", direct: "SlackDirectSection" }
+const modelKind: Readonly<Record<SlackConversationKind, SlackChannelKind>> = { channel: "SlackPublicChannel", private: "SlackPrivateChannel", direct: "SlackDirectChannel", group: "SlackGroupChannel" }
+
+function slackKindOf(channel: typeof Channel.Type): SlackConversationKind {
+  return channel.is_im === true ? "direct" : channel.is_mpim === true ? "group" : channel.is_private === true || channel.is_group === true ? "private" : "channel"
+}
+
+export function slackModelKind(kind: SlackConversationKind): SlackChannelKind {
+  return modelKind[kind]
+}
+
+export function slackMentions(text: string, owner: string): boolean {
+  return text.includes(`<@${owner}>`) || text.includes(`<@${owner}|`)
+}
+
+export function slackIsSystem(subtype: string | undefined): boolean {
+  return subtype !== undefined && systemSubtypes.has(subtype)
+}
+
+function conversationOf(channel: typeof Channel.Type): SlackConversation {
+  const kind = slackKindOf(channel)
+  const name = kind === "group" ? (channel.name ?? channel.id).replace(/^mpdm-/, "").replace(/-\d+$/, "").split("--").join(", ") : channel.name ?? channel.id
+  const activity = Math.max((channel.updated ?? 0) * 1000, (channel.created ?? 0) * 1_000_000)
+  return { id: channel.id, kind, name, ...(channel.user === undefined ? {} : { peer: channel.user }), activity }
+}
+
+function userView(user: typeof User.Type): SlackUserView {
+  const realName = user.profile?.real_name ?? user.real_name ?? ""
+  return { id: user.id, name: user.profile?.display_name || user.name || realName || user.id, realName }
+}
+
+function slackPlain(text: string): string {
+  return decodeSlackText(text.replace(/<([^<>|]+)(?:\|([^<>]*))?>/g, (_whole, target: string, label: string | undefined) => label ?? target)).trim()
+}
+
+function seenOf(message: SlackMessageRecord, owner: string): SlackSeen {
+  return { ts: slackTsMicros(message.ts), fromOwner: message.user === owner, mentionsOwner: slackMentions(message.text ?? "", owner), system: slackIsSystem(message.subtype) }
+}
+
+const cursorPage = (cursor: string | undefined) => {
+  const offset = cursor === undefined ? 0 : Number(cursor)
+  return Number.isSafeInteger(offset) && offset >= 0 ? offset : 0
+}
+
+export interface SlackWorkspaces {
+  conversations(accountId: string, section: SlackSectionName, query: string, cursor?: string): SlackConversationsPage!(SlackFailure | SlackNoAccount)
+  conversation(accountId: string, channel: string): SlackConversation!(SlackFailure | SlackNoAccount)
+  info(accountId: string, channel: string): SlackConversationView!(SlackFailure | SlackNoAccount)
+  recent(accountId: string, limit: number): readonly SlackConversation[]!(SlackFailure | SlackNoAccount)
+  countSome(accountId: string, limit: number): number!(SlackFailure | SlackNoAccount)
+  noteActivity(accountId: string, channel: string, ts: string, ownerThreadReply: boolean): void!!
+  history(accountId: string, channel: string, cursor?: string, limit?: number): SlackMessagesPage!(SlackFailure | SlackNoAccount)
+  replies(accountId: string, channel: string, thread: string, cursor?: string, limit?: number): SlackMessagesPage!(SlackFailure | SlackNoAccount)
+  rawSince(accountId: string, channel: string, oldest: string, limit: number): readonly SlackMessageRecord[]!(SlackFailure | SlackNoAccount)
+  ownerInThread(accountId: string, channel: string, thread: string): boolean!(SlackFailure | SlackNoAccount)
+  markRead(accountId: string, channel: string, ts: string): void!(SlackFailure | SlackNoAccount)
+  users(accountId: string, query: string): readonly SlackUserView[]!(SlackFailure | SlackNoAccount)
+  userName(accountId: string, user: string): string!!
+  openDirect(accountId: string, user: string): string!(SlackFailure | SlackNoAccount)
+  send(accountId: string, channel: string, text: string, threadTs?: string, broadcast?: boolean): SlackSendOutcome!SlackNoAccount
+  findPosted(accountId: string, channel: string, text: string, since: number, threadTs?: string): (string | undefined)!(SlackFailure | SlackNoAccount)
+  edit(accountId: string, channel: string, ts: string, text: string): void!(SlackFailure | SlackNoAccount)
+  remove(accountId: string, channel: string, ts: string): void!(SlackFailure | SlackNoAccount)
+  react(accountId: string, channel: string, ts: string, name: string, add: boolean): void!(SlackFailure | SlackNoAccount)
+  search(accountId: string, query: string, page?: number): SlackSearchPage!(SlackFailure | SlackNoAccount)
+  forget(accountId: string): void!!
+}
+
+export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): SlackWorkspaces {
+  const caches = new Map<string, Cache>()
+  const counting = new Map<string, Semaphore.Semaphore>()
+  const cacheOf = (accountId: string): Cache => {
+    const known = caches.get(accountId)
+    if (known !== undefined) return known
+    const made: Cache = { counts: new Map(), threadReplies: new Map() }
+    caches.set(accountId, made)
+    return made
+  }
+  const call = <A, I>(account: SlackAccount, method: string, fields: Readonly<Record<string, string | number | boolean | undefined>>, shape: Schema.Codec<A, I>) =>
+    slackMethod(web, method, fields, account.token, shape)
+
+  effect function listed(accountId: string): readonly SlackConversation[]!(SlackFailure | SlackNoAccount) {
+    const cache = cacheOf(accountId)
+    const at = try Clock.currentTimeMillis
+    if (cache.conversations !== undefined && at - cache.conversations.at < listLife) return cache.conversations.list
+    const list = try accounts.withToken(accountId, effect (account) => {
+      const found: SlackConversation[] = []
+      let cursor: string | undefined
+      for (let page = 0; page < listPages; page++) {
+        const answer = try call(account, "users.conversations", { types: "public_channel,private_channel,mpim,im", exclude_archived: true, limit: 200, cursor }, ChannelsPage)
+        found.push(...answer.channels.map(conversationOf))
+        cursor = answer.response_metadata?.next_cursor
+        if (cursor === undefined || cursor === "") break
+      }
+      return found
+    })
+    cache.conversations = { at, list }
+    return list
+  }
+
+  effect function directory(accountId: string): ReadonlyMap<string, SlackUserView>!(SlackFailure | SlackNoAccount) {
+    const cache = cacheOf(accountId)
+    const at = try Clock.currentTimeMillis
+    if (cache.users !== undefined && at - cache.users.at < usersLife) return cache.users.byId
+    const byId = try accounts.withToken(accountId, effect (account) => {
+      const found = new Map<string, SlackUserView>()
+      let cursor: string | undefined
+      for (let page = 0; page < listPages; page++) {
+        const answer = try call(account, "users.list", { limit: 200, cursor }, UsersPage)
+        for (const user of answer.members) if (user.deleted !== true) found.set(user.id, userView(user))
+        cursor = answer.response_metadata?.next_cursor
+        if (cursor === undefined || cursor === "") break
+      }
+      return found
+    })
+    cache.users = { at, byId }
+    return byId
+  }
+
+  effect function titled(accountId: string, conversation: SlackConversation): string!! {
+    if (conversation.peer === undefined) return conversation.name
+    const people = directory(accountId) catch () => new Map<string, SlackUserView>()
+    const person = people.get(conversation.peer)
+    return person === undefined ? conversation.peer : person.realName || person.name
+  }
+
+  effect function count(accountId: string, conversation: SlackConversation): void!(SlackFailure | SlackNoAccount) {
+    const cache = cacheOf(accountId)
+    const counted = try accounts.withToken(accountId, effect (account) => {
+      const info = try call(account, "conversations.info", { channel: conversation.id }, ChannelInfo)
+      const lastRead = info.channel.last_read ?? "0"
+      const page = try call(account, "conversations.history", { channel: conversation.id, oldest: lastRead, limit: countWindow }, MessagesPage)
+      const seen = page.messages.map((message) => seenOf(message, account.userId))
+      const lastReadAt = slackTsMicros(lastRead)
+      return {
+        lastRead, unread: slackUnreadOf(lastReadAt, seen), unreadAtLeast: page.has_more === true, mentions: slackMentionsOf(slackModelKind(conversation.kind), lastReadAt, seen),
+        latestTs: page.messages[0]?.ts ?? cache.counts.get(conversation.id)?.latestTs ?? "", dirty: false, at: try Clock.currentTimeMillis,
+      } satisfies Counted
+    })
+    cache.counts.set(conversation.id, counted)
+  }
+
+  const activityOf = (cache: Cache, conversation: SlackConversation) => Math.max(conversation.activity, slackTsMicros(cache.counts.get(conversation.id)?.latestTs ?? "0"))
+  const sorted = (cache: Cache, list: readonly SlackConversation[]) => [...list].sort((a, b) => activityOf(cache, b) - activityOf(cache, a))
+
+  effect function countDue(accountId: string, limit: number): number!(SlackFailure | SlackNoAccount) {
+    const cache = cacheOf(accountId)
+    const at = try Clock.currentTimeMillis
+    const listedNow = sorted(cache, try listed(accountId))
+    const unsettled = listedNow.filter((conversation) => cache.counts.get(conversation.id)?.dirty !== false)
+    const stale = listedNow
+      .filter((conversation) => { const counted = cache.counts.get(conversation.id); return counted !== undefined && !counted.dirty && at - counted.at >= countLife })
+      .sort((a, b) => (cache.counts.get(a.id)?.at ?? 0) - (cache.counts.get(b.id)?.at ?? 0))
+    const waiting = [...unsettled, ...stale].slice(0, limit)
+    for (const conversation of waiting) try count(accountId, conversation)
+    return waiting.length
+  }
+
+  effect function countSome(accountId: string, limit: number): number!(SlackFailure | SlackNoAccount) {
+    const known = counting.get(accountId)
+    const turn = known ?? Semaphore.makeUnsafe(1)
+    if (known === undefined) counting.set(accountId, turn)
+    return try turn.withPermits(1)(countDue(accountId, limit))
+  }
+
+  effect function viewOf(accountId: string, cache: Cache, conversation: SlackConversation): SlackConversationView!! {
+    const counted = cache.counts.get(conversation.id)
+    return {
+      id: conversation.id, kind: conversation.kind, name: conversation.name, title: try titled(accountId, conversation), latestTs: counted?.latestTs ?? "", lastRead: counted?.lastRead ?? "",
+      counted: counted !== undefined && !counted.dirty, unread: counted?.unread ?? 0, unreadAtLeast: counted?.unreadAtLeast ?? false, mentions: counted?.mentions ?? 0,
+      threadReplies: cache.threadReplies.get(conversation.id) ?? 0, muted: try accounts.muted(accountId, conversation.id),
+    }
+  }
+
+  effect function nameOf(accountId: string, user: string): string!! {
+    const people = directory(accountId) catch () => new Map<string, SlackUserView>()
+    return people.get(user)?.realName || people.get(user)?.name || user
+  }
+
+  effect function messageView(accountId: string, owner: string, message: SlackMessageRecord): SlackMessageView!! {
+    const people = directory(accountId) catch () => new Map<string, SlackUserView>()
+    const user = message.user ?? message.bot_id ?? ""
+    return {
+      ts: message.ts, user, userName: people.get(user)?.realName || people.get(user)?.name || user, text: message.text ?? "",
+      ...(message.thread_ts === undefined ? {} : { threadTs: message.thread_ts }), replyCount: message.reply_count ?? 0,
+      ...(message.latest_reply === undefined ? {} : { latestReply: message.latest_reply }),
+      reactions: (message.reactions ?? []).map((reaction) => ({ name: reaction.name, count: reaction.count, mine: (reaction.users ?? []).includes(owner) })),
+      edited: message.edited !== undefined, own: message.user === owner,
+    }
+  }
+
+  effect function page(accountId: string, method: string, fields: Readonly<Record<string, string | number | undefined>>): SlackMessagesPage!(SlackFailure | SlackNoAccount) {
+    const answer = try accounts.withToken(accountId, (account) => Effect.map(call(account, method, fields, MessagesPage), (found) => ({ found, owner: account.userId })))
+    const messages: SlackMessageView[] = []
+    for (const message of answer.found.messages) messages.push(try messageView(accountId, answer.owner, message))
+    const next = answer.found.response_metadata?.next_cursor
+    return { messages, ...(next === undefined || next === "" ? {} : { nextCursor: next }) }
+  }
+
+  effect function found(accountId: string, channel: string): SlackConversation!(SlackFailure | SlackNoAccount) {
+    const known = (try listed(accountId)).find((conversation) => conversation.id === channel)
+    if (known !== undefined) return known
+    const info = try accounts.withToken(accountId, (account) => call(account, "conversations.info", { channel }, ChannelInfo))
+    return conversationOf(info.channel)
+  }
+
+  effect function settle(work: (account: SlackAccount) => string!SlackFailure, accountId: string): SlackSendOutcome!SlackNoAccount {
+    const posted = accounts.withToken(accountId, work) catch effect (failure) => {
+      if (failure._tag === "SlackNoAccount") throw failure
+      return failure._tag === "SlackLost" ? { kind: "unconfirmed" as const } : { kind: "not_sent" as const, reason: failure.code }
+    }
+    return typeof posted === "string" ? { kind: "sent" as const, ts: posted } : posted
+  }
+
+  return {
+    conversations: effect (accountId, section, query, cursor) => {
+      const cache = cacheOf(accountId)
+      const list = try listed(accountId)
+      const wanted = query.trim().toLowerCase()
+      const views: SlackConversationView[] = []
+      for (const conversation of sorted(cache, list)) {
+        const view = try viewOf(accountId, cache, conversation)
+        if (!slackInSection({ kind: slackModelKind(conversation.kind), unread: view.unread, mentions: view.mentions, threadReplies: view.threadReplies }, sectionOf[section])) continue
+        if (wanted !== "" && !view.title.toLowerCase().includes(wanted) && !conversation.name.toLowerCase().includes(wanted)) continue
+        views.push(view)
+      }
+      const offset = cursorPage(cursor)
+      const shown = views.slice(offset, offset + pageSize)
+      return { conversations: shown, ...(offset + pageSize < views.length ? { nextCursor: String(offset + pageSize) } : {}) }
+    },
+    conversation: found,
+    info: effect (accountId, channel) => try viewOf(accountId, cacheOf(accountId), try found(accountId, channel)),
+    recent: effect (accountId, limit) => sorted(cacheOf(accountId), try listed(accountId)).slice(0, limit),
+    countSome,
+    noteActivity: effect (accountId, channel, ts, ownerThreadReply) => {
+      const cache = cacheOf(accountId)
+      const counted = cache.counts.get(channel)
+      cache.counts.set(channel, { ...(counted ?? { lastRead: "", unread: 0, unreadAtLeast: false, mentions: 0, at: 0 }), latestTs: slackTsMicros(ts) > slackTsMicros(counted?.latestTs ?? "0") ? ts : counted?.latestTs ?? ts, dirty: true })
+      if (ownerThreadReply) cache.threadReplies.set(channel, (cache.threadReplies.get(channel) ?? 0) + 1)
+    },
+    history: (accountId, channel, cursor, limit) => page(accountId, "conversations.history", { channel, cursor, limit: limit ?? pageSize }),
+    replies: effect (accountId, channel, thread, cursor, limit) => {
+      cacheOf(accountId).threadReplies.delete(channel)
+      return try page(accountId, "conversations.replies", { channel, ts: thread, cursor, limit: limit ?? pageSize })
+    },
+    rawSince: (accountId, channel, oldest, limit) => accounts.withToken(accountId, (account) => Effect.map(call(account, "conversations.history", { channel, oldest, limit }, MessagesPage), (found) => found.messages)),
+    ownerInThread: (accountId, channel, thread) => accounts.withToken(accountId, (account) => Effect.map(
+      call(account, "conversations.replies", { channel, ts: thread, limit: 200 }, MessagesPage),
+      (found) => found.messages.some((message) => message.user === account.userId))),
+    markRead: effect (accountId, channel, ts) => {
+      try accounts.withToken(accountId, (account) => call(account, "conversations.mark", { channel, ts }, Done))
+      const cache = cacheOf(accountId)
+      const counted = cache.counts.get(channel)
+      cache.counts.set(channel, { lastRead: ts, unread: 0, unreadAtLeast: false, mentions: 0, latestTs: counted?.latestTs ?? ts, dirty: false, at: try Clock.currentTimeMillis })
+      cache.threadReplies.delete(channel)
+    },
+    users: effect (accountId, query) => {
+      const wanted = query.trim().toLowerCase()
+      return [...(try directory(accountId)).values()].filter((user) => wanted === "" || user.name.toLowerCase().includes(wanted) || user.realName.toLowerCase().includes(wanted)).slice(0, 50)
+    },
+    userName: nameOf,
+    openDirect: (accountId, user) => accounts.withToken(accountId, (account) => Effect.map(call(account, "conversations.open", { users: user }, Opened), (opened) => opened.channel.id)),
+    send: (accountId, channel, text, threadTs, broadcast) => settle(
+      (account) => Effect.map(call(account, "chat.postMessage", { channel, text, thread_ts: threadTs, reply_broadcast: threadTs === undefined ? undefined : broadcast === true }, Posted), (posted) => posted.ts),
+      accountId,
+    ),
+    findPosted: (accountId, channel, text, since, threadTs) => accounts.withToken(accountId, (account) => Effect.map(
+      call(account, threadTs === undefined ? "conversations.history" : "conversations.replies", { channel, ts: threadTs, oldest: slackTsOf(since), limit: pageSize }, MessagesPage),
+      (page) => page.messages.find((message) => message.user === account.userId && slackTsMicros(message.ts) >= since && [text.trim(), slackPlain(text)].includes(slackPlain(message.text ?? "")))?.ts)),
+    edit: (accountId, channel, ts, text) => Effect.asVoid(accounts.withToken(accountId, (account) => call(account, "chat.update", { channel, ts, text }, Done))),
+    remove: (accountId, channel, ts) => Effect.asVoid(accounts.withToken(accountId, (account) => call(account, "chat.delete", { channel, ts }, Done))),
+    react: (accountId, channel, ts, name, add) => Effect.asVoid(accounts.withToken(accountId, (account) => call(account, add ? "reactions.add" : "reactions.remove", { channel, timestamp: ts, name: name.replace(/^:|:$/g, "") }, Done))),
+    search: effect (accountId, query, page) => {
+      const found = try accounts.withToken(accountId, (account) => call(account, "search.messages", { query, count: 20, page: page ?? 1 }, Found))
+      const matches = []
+      for (const match of found.messages.matches) {
+        const user = match.user ?? ""
+        matches.push({
+          channel: match.channel.id, channelName: match.channel.name ?? match.channel.id, ts: match.ts, user, userName: match.username ?? (try nameOf(accountId, user)),
+          text: match.text ?? "", ...(match.thread_ts === undefined ? {} : { threadTs: match.thread_ts }), permalink: match.permalink ?? "",
+        })
+      }
+      return { matches, total: found.messages.total }
+    },
+    forget: effect (accountId) => { caches.delete(accountId) },
+  }
+}

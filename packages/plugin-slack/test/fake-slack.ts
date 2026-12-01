@@ -1,0 +1,277 @@
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+
+export interface FakeMessage {
+  ts: string;
+  user: string;
+  text: string;
+  thread_ts?: string;
+  subtype?: string;
+  reply_count?: number;
+  reactions?: { name: string; users: string[]; count: number }[];
+  edited?: { ts: string };
+}
+
+interface FakeChannel {
+  id: string;
+  name: string;
+  kind: "channel" | "private" | "im" | "mpim";
+  members: string[];
+  peer?: string;
+  lastRead: Record<string, string>;
+  messages: FakeMessage[];
+}
+
+interface Grant {
+  user: string;
+  access: string;
+  refresh: string;
+}
+
+export interface FakeSlack {
+  readonly api: string;
+  readonly authorize: string;
+  readonly origin: string;
+  readonly owner: string;
+  readonly calls: string[];
+  consent(challenge: string, redirectUri: string): string;
+  post(user: string, channel: string, text: string, thread?: string): string;
+  messages(channel: string): readonly FakeMessage[];
+  loseNextAnswerOf(method: string): void;
+  limitNext(method: string): void;
+  holdNextRevocation(): { readonly started: Promise<void>; finish(): void };
+  revoked(token: string): boolean;
+  expireAccess(): void;
+  revokeAll(): void;
+  refuseMailbox(refusing: boolean): void;
+  close(): void;
+}
+
+const owner = "UOWNER";
+const users = [
+  { id: owner, name: "ana", real_name: "Ana Owner" },
+  { id: "UBOB", name: "bob", real_name: "Bob Stone" },
+  { id: "UCAT", name: "cat", real_name: "Cat Reyes" },
+];
+
+function channels(): FakeChannel[] {
+  return [
+    {
+      id: "CGENERAL", name: "general", kind: "channel", members: [owner, "UBOB", "UCAT"], lastRead: { [owner]: "1700000100.000000" },
+      messages: [
+        { ts: "1700000050.000000", user: "UBOB", text: "old news" },
+        { ts: "1700000150.000000", user: owner, text: "I wrote this" },
+        { ts: "1700000200.000000", user: "UCAT", text: "launch thread", reply_count: 2 },
+        { ts: "1700000210.000000", user: "UBOB", text: "ok", thread_ts: "1700000200.000000" },
+        { ts: "1700000220.000000", user: owner, text: "count me in", thread_ts: "1700000200.000000" },
+        { ts: "1700000300.000000", user: "UBOB", text: "<@UOWNER> can you look &amp; reply?" },
+      ],
+    },
+    { id: "CDESIGN", name: "design", kind: "private", members: [owner, "UCAT"], lastRead: { [owner]: "1700000400.000000" }, messages: [{ ts: "1700000400.000000", user: "UCAT", text: "seen" }] },
+    {
+      id: "DBOB", name: "DBOB", kind: "im", members: [owner, "UBOB"], peer: "UBOB", lastRead: { [owner]: "0" },
+      messages: [{ ts: "1700000500.000000", user: "UBOB", text: "hi" }, { ts: "1700000510.000000", user: "UBOB", text: "are you there?" }],
+    },
+    { id: "CRANDOM", name: "random", kind: "channel", members: ["UBOB"], lastRead: {}, messages: [{ ts: "1700000600.000000", user: "UBOB", text: "not a member" }] },
+  ];
+}
+
+const compare = (a: string, b: string) => Number(a) - Number(b);
+
+function view(channel: FakeChannel, user: string) {
+  return {
+    id: channel.id, name: channel.name, is_channel: channel.kind === "channel", is_group: channel.kind === "private", is_private: channel.kind === "private",
+    is_im: channel.kind === "im", is_mpim: channel.kind === "mpim", ...(channel.peer === undefined ? {} : { user: channel.peer }),
+    last_read: channel.lastRead[user] ?? "0", updated: 1_699_000_000_000,
+  };
+}
+
+async function fieldsOf(request: IncomingMessage): Promise<Record<string, string>> {
+  let body = "";
+  for await (const chunk of request) body += String(chunk);
+  if ((request.headers["content-type"] ?? "").includes("json")) return body === "" ? {} : JSON.parse(body) as Record<string, string>;
+  return Object.fromEntries(new URLSearchParams(body));
+}
+
+export async function startFakeSlack(): Promise<FakeSlack> {
+  const state = channels();
+  const grants = new Map<string, Grant>();
+  const codes = new Map<string, { challenge: string; redirectUri: string }>();
+  const revoked = new Set<string>();
+  let pendingRevocation: { readonly started: () => void; readonly finished: Promise<void> } | undefined;
+  const expired = new Set<string>();
+  const mailbox: { channel: string; ts: string; user: string; text: string; thread_ts?: string }[] = [];
+  const lose = new Set<string>();
+  const limit = new Set<string>();
+  const calls: string[] = [];
+  let mailboxRefusing = false;
+  let minted = 0;
+  let clock = Math.floor(Date.now() / 1000) + 60;
+
+  const nextTs = () => { clock += 1; return `${clock}.000000`; };
+  const mint = (user: string): Grant => {
+    minted += 1;
+    const grant = { user, access: `xoxe.xoxp-1-access${minted}`, refresh: `xoxe-1-refresh${minted}` };
+    grants.set(grant.access, grant);
+    grants.set(grant.refresh, grant);
+    return grant;
+  };
+  const find = (id: string) => state.find((channel) => channel.id === id);
+  const reply = (response: ServerResponse, body: unknown, status = 200, headers: Record<string, string> = {}) => {
+    response.writeHead(status, { "content-type": "application/json", ...headers });
+    response.end(JSON.stringify(body));
+  };
+  const add = (channel: FakeChannel, user: string, text: string, thread?: string): FakeMessage => {
+    const message: FakeMessage = { ts: nextTs(), user, text, ...(thread === undefined ? {} : { thread_ts: thread }) };
+    channel.messages.push(message);
+    if (thread !== undefined) {
+      const parent = channel.messages.find((candidate) => candidate.ts === thread);
+      if (parent !== undefined) parent.reply_count = (parent.reply_count ?? 0) + 1;
+    }
+    mailbox.push({ channel: channel.id, ts: message.ts, user, text, ...(thread === undefined ? {} : { thread_ts: thread }) });
+    return message;
+  };
+
+  const server = createServer((request, response) => {
+    void (async () => {
+      const url = new URL(request.url ?? "/", "http://fake");
+      const method = url.pathname.replace(/^\/api\//, "");
+      const fields = { ...Object.fromEntries(url.searchParams), ...await fieldsOf(request) };
+      calls.push(method);
+      if (limit.delete(method)) return reply(response, { ok: false, error: "ratelimited" }, 429, { "retry-after": "0" });
+      if (method === "oauth.v2.access") {
+        if (fields.grant_type === "refresh_token") {
+          const grant = grants.get(fields.refresh_token ?? "");
+          if (grant === undefined || revoked.has(fields.refresh_token ?? "")) return reply(response, { ok: false, error: "invalid_refresh_token" });
+          revoked.add(grant.refresh);
+          const next = mint(grant.user);
+          return reply(response, { ok: true, token_type: "user", access_token: next.access, refresh_token: next.refresh, expires_in: 43200 });
+        }
+        const asked = codes.get(fields.code ?? "");
+        codes.delete(fields.code ?? "");
+        const verified = asked !== undefined && createHash("sha256").update(fields.code_verifier ?? "").digest("base64url") === asked.challenge && asked.redirectUri === fields.redirect_uri;
+        if (!verified || fields.client_secret !== undefined) return reply(response, { ok: false, error: "invalid_code" });
+        const grant = mint(owner);
+        return reply(response, { ok: true, app_id: "A1", team: { id: "T1", name: "Acme" }, authed_user: { id: owner, scope: "chat:write", access_token: grant.access, token_type: "user", refresh_token: grant.refresh, expires_in: 43200 } });
+      }
+      const bearer = (request.headers.authorization ?? "").replace(/^Bearer /, "");
+      const grant = grants.get(bearer);
+      if (url.pathname === "/api/slack/events/read") {
+        if (mailboxRefusing || grant === undefined || revoked.has(bearer)) return reply(response, { ok: false, error: "invalid_auth" }, 401);
+        const events = mailbox.splice(0, 5).map((event) => ({ event }));
+        return reply(response, { cursor: minted + events.length, events });
+      }
+      if (grant === undefined || revoked.has(bearer)) return reply(response, { ok: false, error: revoked.has(bearer) ? "token_revoked" : "invalid_auth" });
+      if (expired.has(bearer)) return reply(response, { ok: false, error: "token_expired" });
+      const user = grant.user;
+      const channel = find(fields.channel ?? "");
+      const member = channel !== undefined && channel.members.includes(user);
+      const kept = lose.delete(method);
+      const answer = (body: unknown) => {
+        if (kept) { request.socket.destroy(); return; }
+        reply(response, { ok: true, ...body as object });
+      };
+      switch (method) {
+        case "auth.test": return answer({ team_id: "T1", user_id: user, team: "Acme", user: "ana" });
+        case "auth.revoke": {
+          const held = pendingRevocation;
+          pendingRevocation = undefined;
+          if (held !== undefined) {
+            held.started();
+            await held.finished;
+          }
+          revoked.add(bearer);
+          return answer({ revoked: true });
+        }
+        case "users.conversations": return answer({ channels: state.filter((candidate) => candidate.members.includes(user)).map((candidate) => view(candidate, user)), response_metadata: { next_cursor: "" } });
+        case "conversations.info": return member ? answer({ channel: view(channel, user) }) : reply(response, { ok: false, error: "channel_not_found" });
+        case "conversations.history": {
+          if (!member) return reply(response, { ok: false, error: "channel_not_found" });
+          const oldest = fields.oldest ?? "0";
+          const top = channel.messages.filter((message) => (message.thread_ts === undefined || message.thread_ts === message.ts) && compare(message.ts, oldest) > 0).sort((a, b) => compare(b.ts, a.ts));
+          const size = Number(fields.limit ?? "100");
+          return answer({ messages: top.slice(0, size), has_more: top.length > size });
+        }
+        case "conversations.replies": {
+          if (!member) return reply(response, { ok: false, error: "channel_not_found" });
+          return answer({ messages: channel.messages.filter((message) => message.ts === fields.ts || message.thread_ts === fields.ts).sort((a, b) => compare(a.ts, b.ts)) });
+        }
+        case "conversations.mark": if (!member) return reply(response, { ok: false, error: "channel_not_found" }); channel.lastRead[user] = fields.ts ?? "0"; return answer({});
+        case "conversations.open": {
+          const direct = state.find((candidate) => candidate.kind === "im" && candidate.peer === fields.users);
+          return direct === undefined ? reply(response, { ok: false, error: "user_not_found" }) : answer({ channel: { id: direct.id } });
+        }
+        case "chat.postMessage": {
+          if (!member) return reply(response, { ok: false, error: "not_in_channel" });
+          const posted = add(channel, user, fields.text ?? "", fields.thread_ts);
+          return answer({ channel: channel.id, ts: posted.ts, message: posted });
+        }
+        case "chat.update": {
+          const message = channel?.messages.find((candidate) => candidate.ts === fields.ts && candidate.user === user);
+          if (message === undefined) return reply(response, { ok: false, error: "cant_update_message" });
+          message.text = fields.text ?? "";
+          message.edited = { ts: nextTs() };
+          return answer({ channel: fields.channel, ts: message.ts, text: message.text });
+        }
+        case "chat.delete": {
+          if (channel === undefined) return reply(response, { ok: false, error: "channel_not_found" });
+          channel.messages = channel.messages.filter((candidate) => !(candidate.ts === fields.ts && candidate.user === user));
+          return answer({ channel: fields.channel, ts: fields.ts });
+        }
+        case "reactions.add":
+        case "reactions.remove": {
+          const message = channel?.messages.find((candidate) => candidate.ts === fields.timestamp);
+          if (message === undefined) return reply(response, { ok: false, error: "message_not_found" });
+          const others = (message.reactions ?? []).filter((reaction) => reaction.name !== fields.name);
+          const current = (message.reactions ?? []).find((reaction) => reaction.name === fields.name)?.users ?? [];
+          const people = method === "reactions.add" ? [...new Set([...current, user])] : current.filter((person) => person !== user);
+          message.reactions = people.length === 0 ? others : [...others, { name: fields.name ?? "", users: people, count: people.length }];
+          return answer({});
+        }
+        case "search.messages": {
+          const words = (fields.query ?? "").toLowerCase();
+          const matches = state.filter((candidate) => candidate.members.includes(user)).flatMap((candidate) => candidate.messages
+            .filter((message) => message.text.toLowerCase().includes(words))
+            .map((message) => ({ ts: message.ts, user: message.user, username: users.find((person) => person.id === message.user)?.name ?? message.user, text: message.text, channel: { id: candidate.id, name: candidate.name }, permalink: `https://acme.slack.com/archives/${candidate.id}/p${message.ts.replace(".", "")}` })));
+          return answer({ query: fields.query, messages: { total: matches.length, pagination: { total_count: matches.length, page: 1, per_page: 20, page_count: 1 }, matches } });
+        }
+        case "users.list": return answer({ members: users, response_metadata: { next_cursor: "" } });
+        default: return reply(response, { ok: false, error: "unknown_method" }, 404);
+      }
+    })();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  const port = typeof address === "object" && address !== null ? address.port : 0;
+  const origin = `http://127.0.0.1:${port}`;
+  return {
+    api: `${origin}/api/`, authorize: `${origin}/oauth/v2/authorize`, origin, owner, calls,
+    consent: (challenge, redirectUri) => {
+      minted += 1;
+      const code = `code-${minted}`;
+      codes.set(code, { challenge, redirectUri });
+      return code;
+    },
+    post: (user, channel, text, thread) => {
+      const target = find(channel);
+      if (target === undefined) throw new Error(`no channel ${channel}`);
+      return add(target, user, text, thread).ts;
+    },
+    messages: (channel) => find(channel)?.messages ?? [],
+    loseNextAnswerOf: (method) => { lose.add(method); },
+    limitNext: (method) => { limit.add(method); },
+    holdNextRevocation: () => {
+      const started = Promise.withResolvers<void>();
+      const finished = Promise.withResolvers<void>();
+      pendingRevocation = { started: started.resolve, finished: finished.promise };
+      return { started: started.promise, finish: () => finished.resolve() };
+    },
+    revoked: (token) => revoked.has(token),
+    expireAccess: () => { for (const [token, grant] of grants) if (token === grant.access) expired.add(token); },
+    revokeAll: () => { for (const token of grants.keys()) revoked.add(token); },
+    refuseMailbox: (refusing) => { mailboxRefusing = refusing; },
+    close: () => { server.close(); },
+  };
+}

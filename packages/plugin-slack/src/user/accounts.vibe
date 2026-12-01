@@ -1,0 +1,323 @@
+// spec/slack/accounts.md, "A sign-in waits ten minutes for its code, and only a pending sign-in's code is exchanged, once"; spec/slack/accounts.md, "Only a user token connects a workspace, as one account per team"; spec/slack/accounts.md, "A rotated token replaces the credential it was refreshed from, and nothing else"; spec/slack/accounts.md, "Signing out revokes the token, and a revoked or expired token ends its account"
+import { Machine as AccountsMachine, decodeState, machine as accountsMachine, type SlackAccounts, type SlackTokenKind } from "../../gen/slack__accounts.effect.vibe"
+import { SlackLost, SlackTokenEnded, isSlackUserToken, slackForm, slackGetJson, slackMethod, type SlackFailure, type SlackWeb } from "./web.vibe"
+
+module node {
+  import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto"
+  import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+  import { dirname } from "node:path"
+  export function randomText(bytes: number): string { return randomBytes(bytes).toString("base64url") }
+  export function challengeOf(verifier: string): string { return createHash("sha256").update(verifier).digest("base64url") }
+  export function readKept(file: string): string | undefined { return existsSync(file) ? readFileSync(file, "utf8") : undefined }
+  export function keep(file: string, text: string): void {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+    const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`
+    writeFileSync(temporary, text, { mode: 0o600 })
+    renameSync(temporary, file)
+  }
+  export function forget(file: string): void { rmSync(file, { force: true }) }
+  const sealedMark = "sealed:v1:"
+  const keyOf = (key: string) => Buffer.from(hkdfSync("sha256", Buffer.from(key, "base64"), Buffer.alloc(0), "slack-accounts v1", 32))
+  export function seal(text: string, key: string | undefined): string {
+    if (key === undefined) return text
+    const iv = randomBytes(12)
+    const cipher = createCipheriv("aes-256-gcm", keyOf(key), iv)
+    const sealed = Buffer.concat([cipher.update(text, "utf8"), cipher.final()])
+    return sealedMark + Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString("base64url")
+  }
+  export function unseal(text: string, key: string | undefined): string {
+    if (!text.startsWith(sealedMark)) return text
+    if (key === undefined) throw new Error("The Slack accounts are sealed and no storage key was given")
+    const bytes = Buffer.from(text.slice(sealedMark.length), "base64url")
+    const decipher = createDecipheriv("aes-256-gcm", keyOf(key), bytes.subarray(0, 12))
+    decipher.setAuthTag(bytes.subarray(12, 28))
+    return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString("utf8")
+  }
+}
+import { challengeOf, forget, keep, randomText, readKept, seal, unseal } from node
+
+export const slackUserScopes = [
+  "channels:read", "channels:history", "channels:write", "groups:read", "groups:history", "groups:write", "im:read", "im:history", "im:write",
+  "mpim:read", "mpim:history", "mpim:write", "chat:write", "reactions:read", "reactions:write", "search:read", "users:read", "team:read",
+].join(",")
+
+export error SlackSignInFailed { code: string; message: string }
+export error SlackNoAccount { accountId: string }
+
+export interface SlackAccount {
+  readonly accountId: string
+  readonly team: number
+  readonly teamId: string
+  readonly teamName: string
+  readonly userId: string
+  readonly userName: string
+  readonly credential: number
+  readonly token: Redacted.Redacted<string>
+  readonly refresh?: Redacted.Redacted<string>
+  readonly expiresAt?: number
+}
+
+export type SlackAccountChange = { readonly kind: "connected"; readonly account: SlackAccount } | { readonly kind: "ended" | "signedOut"; readonly account: SlackAccount; readonly code: string }
+
+export interface SlackOAuthSettings {
+  readonly clientId?: string
+  readonly registrationUrl?: string
+  readonly redirectUri?: string
+  readonly brokerUrl?: string
+  readonly eventsUrl?: string
+}
+
+export interface SlackAccountsPorts {
+  readonly web: SlackWeb
+  readonly file: string
+  readonly sealing?: Redacted.Redacted<string>
+  settings(): SlackOAuthSettings
+  changed(change: SlackAccountChange): void!!
+}
+
+export interface SlackUserAccounts {
+  list(): readonly SlackAccount[]!!
+  get(accountId: string): SlackAccount!SlackNoAccount
+  signInAvailable(): boolean
+  eventsUrl(): (string | undefined)!!
+  startSignIn(): { readonly authorizeUrl: string; readonly state: string; readonly expiresAt: number }!SlackSignInFailed
+  finishSignIn(code: string, state: string): SlackAccount!SlackSignInFailed
+  signOut(accountId: string): boolean!SlackNoAccount
+  withToken<A, E>(accountId: string, work: (account: SlackAccount) => A!(E | SlackFailure)): A!(E | SlackFailure | SlackNoAccount)
+  muted(accountId: string, channel: string): boolean!!
+  setMuted(accountId: string, channel: string, muted: boolean): void!SlackNoAccount
+}
+
+const StoredAccount = Schema.Struct({
+  team: Schema.Int, teamId: Schema.String, teamName: Schema.String, userId: Schema.String, userName: Schema.String, credential: Schema.Int,
+  access: Schema.String, refresh: Schema.optionalKey(Schema.String), expiresAt: Schema.optionalKey(Schema.Number),
+})
+const StoredAccounts = Schema.Struct({ version: Schema.Literal(1), teams: Schema.Int, accounts: Schema.Array(StoredAccount), muted: Schema.Array(Schema.String) })
+type Stored = typeof StoredAccounts.Type
+
+const Registration = Schema.Struct({ clientId: Schema.String.check(Schema.isPattern(/^\d+\.\d+$/)), notifications: Schema.optionalKey(Schema.Boolean) })
+const Exchanged = Schema.Struct({
+  team: Schema.Struct({ id: Schema.String, name: Schema.optionalKey(Schema.String) }),
+  authed_user: Schema.Struct({ id: Schema.String, access_token: Schema.optionalKey(Schema.String), refresh_token: Schema.optionalKey(Schema.String), expires_in: Schema.optionalKey(Schema.Number) }),
+})
+const Rotated = Schema.Struct({ access_token: Schema.String, refresh_token: Schema.String, expires_in: Schema.optionalKey(Schema.Number) })
+const Identity = Schema.Struct({ team_id: Schema.String, user_id: Schema.String, team: Schema.optionalKey(Schema.String), user: Schema.optionalKey(Schema.String), bot_id: Schema.optionalKey(Schema.String) })
+
+const refreshAhead = 60_000
+
+function accountOf(kept: typeof StoredAccount.Type): SlackAccount {
+  return {
+    accountId: kept.teamId, team: kept.team, teamId: kept.teamId, teamName: kept.teamName, userId: kept.userId, userName: kept.userName, credential: kept.credential,
+    token: Redacted.make(kept.access), ...(kept.refresh === undefined ? {} : { refresh: Redacted.make(kept.refresh) }), ...(kept.expiresAt === undefined ? {} : { expiresAt: kept.expiresAt }),
+  }
+}
+
+function storedOf(account: SlackAccount): typeof StoredAccount.Type {
+  return {
+    team: account.team, teamId: account.teamId, teamName: account.teamName, userId: account.userId, userName: account.userName, credential: account.credential,
+    access: Redacted.value(account.token), ...(account.refresh === undefined ? {} : { refresh: Redacted.value(account.refresh) }), ...(account.expiresAt === undefined ? {} : { expiresAt: account.expiresAt }),
+  }
+}
+
+function modelOf(stored: Stored): SlackAccounts {
+  return {
+    waiting: [], startedAt: {}, exchanging: [], spent: [],
+    teams: stored.accounts.map((account) => account.team),
+    userOf: Object.fromEntries(stored.accounts.map((account) => [account.team, account.team])),
+    credentialOf: Object.fromEntries(stored.accounts.map((account) => [account.team, account.credential])),
+    credentials: stored.accounts.reduce((top, account) => Math.max(top, account.credential), 0),
+  }
+}
+
+function originOf(url: string): string | undefined {
+  return URL.parse(url)?.origin
+}
+
+const signInFailed = (code: string, message: string) => new SlackSignInFailed({ code, message })
+
+effect function accountsModel(start: SlackAccounts): AccountsMachine.Shape!! {
+  provide accountsMachine(start) {
+    return try AccountsMachine
+  }
+}
+
+export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAccounts!SlackSignInFailed {
+  const sealing = ports.sealing === undefined ? undefined : Redacted.value(ports.sealing)
+  const raw = try Effect.try({ try: () => { const kept = readKept(ports.file); return kept === undefined ? undefined : unseal(kept, sealing) }, catch: () => signInFailed("SLACK_STORE_UNREADABLE", "The Slack accounts could not be read.") })
+  const parsed = raw === undefined ? undefined : Schema.decodeUnknownOption(Schema.fromJsonString(StoredAccounts))(raw)
+  if (parsed?._tag === "None") throw signInFailed("SLACK_STORE_UNREADABLE", "The Slack accounts could not be read.")
+  const stored = try Ref.make<Stored>(parsed?.value ?? { version: 1, teams: 0, accounts: [], muted: [] })
+  const start = decodeState(modelOf(try Ref.get(stored))) catch effect () => { throw signInFailed("SLACK_STORE_UNREADABLE", "The Slack accounts disagree with their rules.") }
+  const model = try accountsModel(start)
+  const pending = new Map<string, { readonly nonce: number; readonly verifier: string; readonly clientId: string; readonly redirectUri: string; readonly expiresAt: number }>()
+  const registration = try Ref.make<typeof Registration.Type | undefined>(undefined)
+  const refreshing = Semaphore.makeUnsafe(1)
+  let nonces = 0
+
+  effect function persist(next: Stored) {
+    try Ref.set(stored, next)
+    Effect.try(() => next.accounts.length === 0 && next.muted.length === 0 ? forget(ports.file) : keep(ports.file, seal(JSON.stringify(next), sealing))) catch effect () => {
+      try logWarning("The Slack accounts could not be saved; a restart reads the last saved copy")
+    }
+  }
+
+  effect function registered() {
+    const known = try Ref.get(registration)
+    const url = ports.settings().registrationUrl
+    if (known !== undefined || url === undefined) return known
+    const fetched = slackGetJson(ports.web, url) catch () => undefined
+    const decoded = fetched === undefined ? undefined : Schema.decodeUnknownOption(Registration)(fetched)
+    if (decoded?._tag !== "Some") return undefined
+    try Ref.set(registration, decoded.value)
+    return decoded.value
+  }
+
+  effect function oauth(fields: Readonly<Record<string, string>>) {
+    const broker = ports.settings().brokerUrl
+    return try slackForm(ports.web, broker ?? ports.web.api + "oauth.v2.access", fields)
+  }
+
+  effect function find(accountId: string): SlackAccount!SlackNoAccount {
+    const kept = (try Ref.get(stored)).accounts.find((account) => account.teamId === accountId)
+    if (kept === undefined) throw new SlackNoAccount({ accountId })
+    return accountOf(kept)
+  }
+
+  effect function drop(account: SlackAccount, kind: "ended" | "signedOut", code: string) {
+    const now = try Ref.get(stored)
+    try persist({ ...now, accounts: now.accounts.filter((kept) => kept.teamId !== account.teamId), muted: now.muted.filter((key) => !key.startsWith(`${account.teamId}:`)) })
+    try ports.changed({ kind, account, code })
+  }
+
+  effect function ended(account: SlackAccount, code: string) {
+    const moved = model.send({ type: "credentialEnded", team: account.team, credential: account.credential }) catch () => undefined
+    if (moved !== undefined) try drop(account, "ended", code)
+  }
+
+  effect function refreshed(held: SlackAccount): SlackAccount!(SlackFailure | SlackNoAccount) {
+    return try (refreshing.withPermits(1)(effect {
+      const current = try find(held.accountId)
+      if (current.credential !== held.credential) return current
+      if (current.refresh === undefined) {
+        try ended(current, "token_expired")
+        throw new SlackTokenEnded({ code: "token_expired" })
+      }
+      const clientId = ports.settings().clientId ?? (try registered())?.clientId
+      if (clientId === undefined) throw new SlackLost({ stage: "registration" })
+      const answer = oauth({ grant_type: "refresh_token", refresh_token: Redacted.value(current.refresh), client_id: clientId }) catch effect (failure) => {
+        if (failure._tag === "SlackTokenEnded") try ended(current, failure.code)
+        throw failure
+      }
+      const rotation = Schema.decodeUnknownOption(Rotated)(answer)
+      if (rotation._tag === "None" || !isSlackUserToken(rotation.value.access_token)) {
+        try ended(current, "invalid_refresh_token")
+        throw new SlackTokenEnded({ code: "invalid_refresh_token" })
+      }
+      const step = model.send({ type: "rotated", team: current.team, credential: current.credential }) catch effect () => { throw new SlackTokenEnded({ code: "credential_replaced" }) }
+      const at = try Clock.currentTimeMillis
+      const next: SlackAccount = {
+        ...current, credential: step.state.credentials, token: Redacted.make(rotation.value.access_token), refresh: Redacted.make(rotation.value.refresh_token),
+        ...(rotation.value.expires_in === undefined ? {} : { expiresAt: at + rotation.value.expires_in * 1000 }),
+      }
+      const now = try Ref.get(stored)
+      try persist({ ...now, accounts: now.accounts.map((kept) => kept.teamId === next.teamId ? storedOf(next) : kept) })
+      return next
+    }))
+  }
+
+  return {
+    list: () => Effect.map(Ref.get(stored), (now) => now.accounts.map(accountOf)),
+    get: find,
+    signInAvailable: () => ports.settings().redirectUri !== undefined && (ports.settings().clientId !== undefined || ports.settings().registrationUrl !== undefined),
+    eventsUrl: effect () => {
+      const settings = ports.settings()
+      if (settings.eventsUrl !== undefined) return settings.eventsUrl
+      const origin = settings.brokerUrl === undefined ? undefined : originOf(settings.brokerUrl)
+      return origin !== undefined && (try registered())?.notifications === true ? `${origin}/api/slack/events/read` : undefined
+    },
+    startSignIn: effect () => {
+      const redirectUri = ports.settings().redirectUri
+      const clientId = ports.settings().clientId ?? (try registered())?.clientId
+      if (redirectUri === undefined || clientId === undefined) throw signInFailed("SLACK_SIGN_IN_UNCONFIGURED", "Slack sign-in is not configured on this agent.")
+      const at = try Clock.currentTimeMillis
+      nonces += 1
+      const nonce = nonces
+      model.send({ type: "beginSignIn", nonce, at: Math.floor(at / 1000) }) catch effect () => { throw signInFailed("SLACK_SIGN_IN_BUSY", "Too many Slack sign-ins are waiting. Try again in ten minutes.") }
+      const state = try Effect.try({ try: () => randomText(32), catch: () => signInFailed("SLACK_SIGN_IN_FAILED", "A sign-in could not be started.") })
+      const verifier = try Effect.try({ try: () => randomText(48), catch: () => signInFailed("SLACK_SIGN_IN_FAILED", "A sign-in could not be started.") })
+      const challenge = try Effect.try({ try: () => challengeOf(verifier), catch: () => signInFailed("SLACK_SIGN_IN_FAILED", "A sign-in could not be started.") })
+      const expiresAt = at + 600_000
+      for (const [kept, asked] of pending) if (asked.expiresAt <= at) pending.delete(kept)
+      pending.set(state, { nonce, verifier, clientId, redirectUri, expiresAt })
+      const query = new URLSearchParams({ client_id: clientId, user_scope: slackUserScopes, redirect_uri: redirectUri, state, code_challenge: challenge, code_challenge_method: "S256" })
+      return { authorizeUrl: `${ports.web.authorize}?${query.toString()}`, state, expiresAt }
+    },
+    finishSignIn: effect (code, state) => {
+      const asked = pending.get(state)
+      if (asked === undefined) throw signInFailed("SLACK_SIGN_IN_UNKNOWN", "This Slack sign-in is unknown or was already used. Start again.")
+      pending.delete(state)
+      const at = try Clock.currentTimeMillis
+      model.send({ type: "codeReturned", nonce: asked.nonce, at: Math.floor(at / 1000) }) catch effect () => { throw signInFailed("SLACK_SIGN_IN_EXPIRED", "This Slack sign-in took longer than ten minutes. Start again.") }
+      const failed = effect (code: string, message: string) => {
+        model.send({ type: "exchangeFailed", nonce: asked.nonce }) catch () => undefined
+        throw signInFailed(code, message)
+      }
+      const answer = oauth({ client_id: asked.clientId, code, code_verifier: asked.verifier, redirect_uri: asked.redirectUri }) catch () => undefined
+      if (answer === undefined) return try failed("SLACK_EXCHANGE_FAILED", "Slack did not accept the sign-in. Start again.")
+      const grant = Schema.decodeUnknownOption(Exchanged)(answer)
+      if (grant._tag === "None") return try failed("SLACK_EXCHANGE_FAILED", "Slack's sign-in answer could not be read.")
+      const access = grant.value.authed_user.access_token ?? ""
+      const kind: SlackTokenKind = isSlackUserToken(access) ? "SlackUserToken" : access.startsWith("xapp-") ? "SlackAppToken" : "SlackBotToken"
+      const token = Redacted.make(access)
+      const identity = kind === "SlackUserToken" ? slackMethod(ports.web, "auth.test", {}, token, Identity) catch () => undefined : undefined
+      if (identity === undefined || identity.bot_id !== undefined || identity.team_id !== grant.value.team.id || identity.user_id !== grant.value.authed_user.id) {
+        model.send({ type: "grantRefused", nonce: asked.nonce, kind: kind === "SlackUserToken" ? "SlackBotToken" : kind }) catch () => undefined
+        throw signInFailed("SLACK_USER_TOKEN_REQUIRED", "Slack returned no user token for this account, so nothing was connected.")
+      }
+      const now = try Ref.get(stored)
+      const known = now.accounts.find((account) => account.teamId === identity.team_id)
+      const team = known?.team ?? now.teams + 1
+      const step = model.send({ type: "granted", nonce: asked.nonce, team, user: team, kind }) catch effect () => { throw signInFailed("SLACK_SIGN_IN_REFUSED", "This Slack sign-in could not be completed. Start again.") }
+      const expiresIn = grant.value.authed_user.expires_in
+      const refresh = grant.value.authed_user.refresh_token
+      const account: SlackAccount = {
+        accountId: identity.team_id, team, teamId: identity.team_id, teamName: grant.value.team.name ?? identity.team ?? identity.team_id, userId: identity.user_id,
+        userName: identity.user ?? identity.user_id, credential: step.state.credentials, token,
+        ...(refresh === undefined ? {} : { refresh: Redacted.make(refresh) }), ...(expiresIn === undefined ? {} : { expiresAt: at + expiresIn * 1000 }),
+      }
+      try persist({ ...now, teams: Math.max(now.teams, team), accounts: [...now.accounts.filter((kept) => kept.teamId !== account.teamId), storedOf(account)] })
+      try ports.changed({ kind: "connected", account })
+      return account
+    },
+    signOut: effect (accountId) => {
+      const account = try find(accountId)
+      const step = model.send({ type: "signOut", team: account.team, credential: account.credential }) catch effect () => { throw new SlackNoAccount({ accountId }) }
+      try drop(account, "signedOut", "signed_out")
+      for (const out of step.out) {
+        if (out.tag !== "RevokeSlackToken") continue
+        const answer = slackMethod(ports.web, "auth.revoke", {}, account.token, Schema.Struct({ revoked: Schema.Boolean })) catch () => undefined
+        return answer?.revoked === true
+      }
+      return false
+    },
+    withToken: effect (accountId, work) => {
+      const held = try find(accountId)
+      const at = try Clock.currentTimeMillis
+      const fresh = held.expiresAt !== undefined && at >= held.expiresAt - refreshAhead ? try refreshed(held) : held
+      return work(fresh) catch effect (failure) => {
+        if (typeof failure !== "object" || failure === null || !("_tag" in failure)) throw failure
+        if (failure._tag === "SlackTokenExpired") return try work(try refreshed(fresh))
+        if (failure._tag === "SlackTokenEnded" && failure instanceof SlackTokenEnded) try ended(fresh, failure.code)
+        throw failure
+      }
+    },
+    muted: effect (accountId, channel) => (try Ref.get(stored)).muted.includes(`${accountId}:${channel}`),
+    setMuted: effect (accountId, channel, muted) => {
+      try find(accountId)
+      const now = try Ref.get(stored)
+      const key = `${accountId}:${channel}`
+      try persist({ ...now, muted: muted ? [...new Set([...now.muted, key])] : now.muted.filter((kept) => kept !== key) })
+    },
+  }
+}
+
