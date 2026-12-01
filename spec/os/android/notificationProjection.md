@@ -223,13 +223,13 @@ pure def shadeEffect(change: LiveChange): ShadeEffect = match change {
 pure def lawAChangeNeverPosts(change: LiveChange): bool = change != NewNotice implies shadeEffect(change) != ShadeProjects
 pure def lawAReadOrRemovedNoticeLeavesTheShade(change: LiveChange): bool =
   (change == ChangedRead or change == ChangedRemoved) implies shadeEffect(change) == ShadeWithdraws
-pure def reconnectShade(current: bool, sameEpoch: bool, complete: bool, exactReceipt: bool, stillUnread: bool): ShadeEffect =
-  if (current and sameEpoch and complete and exactReceipt and not(stillUnread)) ShadeWithdraws else ShadeKeeps
-pure def lawAReconnectNeverPosts(current: bool, sameEpoch: bool, complete: bool, exactReceipt: bool, stillUnread: bool): bool =
-  reconnectShade(current, sameEpoch, complete, exactReceipt, stillUnread) != ShadeProjects
-pure def lawAReconnectWithdrawsWhatTheInboxNoLongerHoldsUnread(current: bool, sameEpoch: bool, complete: bool, exactReceipt: bool, stillUnread: bool): bool =
-  reconnectShade(current, sameEpoch, complete, exactReceipt, stillUnread) == ShadeWithdraws iff
-    (current and sameEpoch and complete and exactReceipt and not(stillUnread))
+pure def reconnectShade(sameConnection: bool, sameEpoch: bool, complete: bool, exactReceipt: bool, stillUnread: bool): ShadeEffect =
+  if (sameConnection and sameEpoch and complete and exactReceipt and not(stillUnread)) ShadeWithdraws else ShadeKeeps
+pure def lawAReconnectNeverPosts(sameConnection: bool, sameEpoch: bool, complete: bool, exactReceipt: bool, stillUnread: bool): bool =
+  reconnectShade(sameConnection, sameEpoch, complete, exactReceipt, stillUnread) != ShadeProjects
+pure def lawAReconnectWithdrawsWhatTheInboxNoLongerHoldsUnread(sameConnection: bool, sameEpoch: bool, complete: bool, exactReceipt: bool, stillUnread: bool): bool =
+  reconnectShade(sameConnection, sameEpoch, complete, exactReceipt, stillUnread) == ShadeWithdraws iff
+    (sameConnection and sameEpoch and complete and exactReceipt and not(stillUnread))
 ```
 
 ## Story: Keep an approval notice whose publication failed until it provably ended
