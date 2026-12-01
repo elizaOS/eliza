@@ -82,7 +82,7 @@ import { openAiJsonPost, openAiPost, resolveAllowKeyless } from "./transport.vib
 const CEREBRAS_STREAM_IDLE_TIMEOUT_MS = 60000
 const DEFAULT_HTTP_TIMEOUT_MS = 120000
 const STREAM_OUTPUT_LIMIT_BYTES = 16 * 1024 * 1024
-const STREAM_OUTPUT_ENTRY_MIN_BYTES = 64
+const STREAM_TOOL_SLOT_BYTES = 64
 const streamOutputEncoder = new TextEncoder()
 const MAX_GENERATE_RETRIES = 3
 const MAX_STREAM_START_RETRIES = 5
@@ -280,7 +280,7 @@ interface StreamSummary {
 
 interface StreamContinuation {
   readonly kind: "live"
-  readonly queue: Queue.Queue<string, OpenAiFailure | ElizaError | Cause.Done>
+  readonly textSnapshots: Queue.Queue<string, OpenAiFailure | ElizaError | Cause.Done>
   readonly produce: StreamSummary!(OpenAiFailure | ElizaError)
   readonly providerMetadata: Record<string, unknown>
 }
@@ -312,10 +312,9 @@ effect function accumulateToolCallDeltas(
     const id = delta.id || existing.id
     const name = delta.function?.name ?? ""
     const argumentsText = delta.function?.arguments ?? ""
-    const fragmentBytes = (id === existing.id ? 0 : streamOutputBytes(id))
-      + streamOutputBytes(name) + streamOutputBytes(argumentsText)
-    try retainStreamOutput(state, (prior === undefined ? STREAM_OUTPUT_ENTRY_MIN_BYTES : 0)
-      + (fragmentBytes === 0 ? 0 : Math.max(STREAM_OUTPUT_ENTRY_MIN_BYTES, fragmentBytes)))
+    const idBytes = id === existing.id ? 0 : streamOutputBytes(id) - streamOutputBytes(existing.id)
+    const slotBytes = prior === undefined ? STREAM_TOOL_SLOT_BYTES : 0
+    try retainStreamOutput(state, slotBytes + idBytes + streamOutputBytes(name) + streamOutputBytes(argumentsText))
     existing.id = id
     existing.name += name
     existing.argumentsText += argumentsText
@@ -377,9 +376,9 @@ effect function processStreamFrame(args: {
   needsSchema: boolean
   toolSlots: Map<number, AccumulatedToolCall>
   progressGuard: ReturnType<typeof createStructuredOutputProgressTracker> | undefined
-  onVisibleDelta: (delta: string) => void!(OpenAiFailure | ElizaError)
+  onVisibleText: () => void!(OpenAiFailure | ElizaError)
 }): ("done" | "visible" | "continue")!(OpenAiFailure | ElizaError) {
-  const { data, state, model, attempt, needsSchema, toolSlots, progressGuard, onVisibleDelta } = args
+  const { data, state, model, attempt, needsSchema, toolSlots, progressGuard, onVisibleText } = args
   if (data === "[DONE]") {
     state.done = true
     return "done"
@@ -407,11 +406,11 @@ effect function processStreamFrame(args: {
         )
       }
     }
-    try retainStreamOutput(state, Math.max(STREAM_OUTPUT_ENTRY_MIN_BYTES, streamOutputBytes(delta)))
+    try retainStreamOutput(state, streamOutputBytes(delta))
     state.text += delta
     if (!needsSchema) {
       try publishStreamPiece(model, attempt, state)
-      try onVisibleDelta(delta)
+      try onVisibleText()
     }
   }
   return state.publishedFirst ? "visible" : "continue"
@@ -452,9 +451,9 @@ effect function finalizeStreamState(args: {
   restoreText: (text: string) => string | undefined
   needsSchema: boolean
   retryState: ModelRetryTelemetry
-  queue: Queue.Queue<string, OpenAiFailure | ElizaError | Cause.Done>
+  textSnapshots: Queue.Queue<string, OpenAiFailure | ElizaError | Cause.Done>
 }): StreamSummary!(OpenAiFailure | ElizaError) {
-  const { runtime, params, modelType, target, model, attempt, state, toolSlots, reverseToolNameMap, restoreText, needsSchema, retryState, queue } = args
+  const { runtime, params, modelType, target, model, attempt, state, toolSlots, reverseToolNameMap, restoreText, needsSchema, retryState, textSnapshots } = args
   if (state.usage) {
     emitModelUsageEvent(runtime, modelType, params.prompt ?? "", state.usage, target.specEndpoint.modelId, retryState, target.provider)
   }
@@ -483,7 +482,7 @@ effect function finalizeStreamState(args: {
       catch: () => new OpenAiFailure({ reason: "OpenAI structured output was not valid JSON.", retryable: false }),
     })
     if (restoredText.length > 0) {
-      try Queue.offer(queue, restoredText)
+      try Queue.offer(textSnapshots, restoredText)
     }
   }
   const finalText = restoredText ?? state.text
@@ -554,16 +553,13 @@ effect function openStreamingAttempt(args: AttemptExecutionBase & { readonly cer
 
   const iterator = iteratorOf(Stream.toAsyncIterable(sseStream))
   const closeIterator = Effect.ignore(tryPromise(async () => { await iterator.return?.() }))
-  const queue = try Queue.unbounded<string, OpenAiFailure | ElizaError | Cause.Done>()
+  const textSnapshots = try Queue.sliding<string, OpenAiFailure | ElizaError | Cause.Done>(1)
   const progressGuard = cerebrasMode && needsSchema ? createStructuredOutputProgressTracker() : undefined
   const toolSlots = new Map<number, AccumulatedToolCall>()
   const state: StreamState = { text: "", outputBytesRemaining: STREAM_OUTPUT_LIMIT_BYTES, reason: undefined, usage: undefined, done: false, publishedFirst: false }
-  const prePulledDeltas: string[] = []
+  const publishCurrentText = effect () => { try Queue.offer(textSnapshots, state.text) }
 
-  const pumpFrames = effect (
-    stopOnVisible: boolean,
-    onVisibleDelta: (delta: string) => void!(OpenAiFailure | ElizaError),
-  ) => {
+  const pumpFrames = effect (stopOnVisible: boolean) => {
     while (!state.done && (!stopOnVisible || !state.publishedFirst)) {
       const step = try nextBoundedSseEvent(iterator, target.idleTimeoutMs)
       if (step.done) break
@@ -575,19 +571,16 @@ effect function openStreamingAttempt(args: AttemptExecutionBase & { readonly cer
         needsSchema,
         toolSlots,
         progressGuard,
-        onVisibleDelta,
+        onVisibleText: publishCurrentText,
       })
       if (outcome === "done" || (stopOnVisible && outcome === "visible")) break
     }
   }
 
-  try Effect.onError(pumpFrames(true, effect (delta) => { prePulledDeltas.push(delta) }), () => closeIterator)
+  try Effect.onError(pumpFrames(true), () => closeIterator)
 
   const produce: StreamSummary!(OpenAiFailure | ElizaError) = effect {
-    for (const chunk of prePulledDeltas) {
-      try Queue.offer(queue, chunk)
-    }
-    try pumpFrames(false, effect (delta) => { try Queue.offer(queue, delta) })
+    try pumpFrames(false)
     return try finalizeStreamState({
       runtime,
       params,
@@ -601,18 +594,18 @@ effect function openStreamingAttempt(args: AttemptExecutionBase & { readonly cer
       restoreText,
       needsSchema,
       retryState,
-      queue,
+      textSnapshots,
     })
   }
 
   return {
     kind: "live" as const,
-    queue,
+    textSnapshots,
     produce: Effect.onExit(Effect.ensuring(produce, closeIterator), (outcome) =>
       Exit.isSuccess(outcome)
-        ? Queue.end(queue)
+        ? Queue.end(textSnapshots)
         : Queue.fail(
-          queue,
+          textSnapshots,
           do {
             const err = Cause.squash(outcome.cause)
             err instanceof OpenAiFailure || err instanceof ElizaError
@@ -1049,8 +1042,17 @@ function createTextHandler(modelType: ModelTypeName, resolveTierModel: (runtime:
     const answer = await runPromise(executeTextRequest(runtime, params, modelType, resolveTierModel), { signal: params.signal })
     if (answer.kind === "live") {
       const completion = observed(runPromise(answer.produce, { signal: params.signal }))
+      let delivered = 0
+      const textDeltas = Stream.fromQueue(answer.textSnapshots).pipe(
+        Stream.map((snapshot) => {
+          const delta = snapshot.slice(delivered)
+          delivered = snapshot.length
+          return delta
+        }),
+        Stream.filter((delta) => delta.length > 0),
+      )
       return {
-        textStream: Stream.toAsyncIterable(Stream.fromQueue(answer.queue)),
+        textStream: Stream.toAsyncIterable(textDeltas),
         text: observed(completion.then((result) => result.text)),
         finishReason: observed(completion.then((result) => result.reason)),
         usage: observed(completion.then((result) => result.usage)),

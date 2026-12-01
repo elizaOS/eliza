@@ -54,10 +54,10 @@ pure def lawCerebrasBlocksUnoverriddenMedia(operation: OpenAiOperation): bool =
 
 Provider parsing, a bounded timeout, and response-schema normalization
 are shell responsibilities. The stream parser checks each event's size
-and gives retained UTF-8 text and tool fragments a shared 16 MiB budget
-that also accounts for stored entries. Stream metadata uses no output
-budget. Within those bounds, the terminal reply keeps the full text and
-reported usage.
+and shares a 16 MiB limit across retained UTF-8 text and tool
+calls. The consumer reads the new text from the most recent snapshot, so
+the number of stream events does not reduce the available output space.
+Within those bounds, the terminal reply keeps the full text and reported usage.
 Report a first visible text or tool event as
 progress before exposing it. Before this boundary a retryable failure may
 select one eligible fallback. An output-size failure, invalid response
