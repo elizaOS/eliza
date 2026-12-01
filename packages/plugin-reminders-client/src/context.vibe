@@ -1,0 +1,7 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import type { ContextDefinition } from "@elizaos/core"
+
+export const remindersContext: ContextDefinition = {
+  id: "reminders", label: "Reminders", description: "The owner's reminders.", descriptionCompressed: "The owner's reminders.",
+  sensitivity: "personal", cacheScope: "agent",
+}

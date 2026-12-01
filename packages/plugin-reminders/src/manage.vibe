@@ -1,0 +1,295 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A smart view holds the open reminders it names, and Completed holds only the completed ones"; spec/reminders/lists.md, "A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"
+import type { ActionResult, EffectReceipt } from "@elizaos/core"
+import { carriesReceipt, defaultListId, inView, isOverdue, type ManageOp, type SmartView } from "../gen/reminders__lists.effect.vibe"
+import { ReminderItem as ReminderItemSchema, type ReminderItem, type ReminderList, type ReminderSubtask, type RemindersSnapshot } from "@elizaos/plugin-reminders-client"
+import {
+  addCivilDays, civilDateIn, civilDayNumber, civilToEpochMs, completeItem, createItem, createList, deleteItem, deleteList, isoOf, listColorOf, listIconOf,
+  parseCivilDate, priorityOf, recurrenceOf, updateList, clamp,
+} from "./document.vibe"
+import { followTask, patchItem, reconcile, snoozeFollowing, type Book, type Followed } from "./follow.vibe"
+import { newId, type RemindersUnavailable } from "./store.vibe"
+
+export type Params = Readonly<Record<string, unknown>>
+
+export function paramsOf(value: unknown): Params {
+  const raw = typeof value === "object" && value !== null && "parameters" in value && typeof value.parameters === "object" ? value.parameters : value
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw) ? { ...raw } : {}
+}
+
+export function text(params: Params, key: string): string | undefined {
+  const value = params[key]
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+}
+
+export function rawText(params: Params, key: string): string | undefined {
+  const value = params[key]
+  return typeof value === "string" ? value : undefined
+}
+
+export function count(params: Params, key: string): number | undefined {
+  const value = params[key]
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+export function flag(params: Params, key: string): boolean | undefined {
+  const value = params[key]
+  return typeof value === "boolean" ? value : undefined
+}
+
+export function dueDateOf(params: Params, now: number, timeZone: string): string | null | undefined {
+  if (params.dueDate === null) return null
+  const raw = text(params, "dueDate") ?? text(params, "due")
+  if (raw === undefined) return undefined
+  const today = civilDateIn(now, timeZone)
+  const relative: Readonly<Record<string, string>> = { today, tomorrow: addCivilDays(today, 1), "next week": addCivilDays(today, 7) }
+  const named = relative[raw.toLowerCase()]
+  if (named !== undefined) return named
+  if (parseCivilDate(raw) !== undefined) return raw
+  const instant = Date.parse(raw)
+  return Number.isFinite(instant) ? civilDateIn(instant, timeZone) : undefined
+}
+
+export function dueMinuteOf(params: Params): number | null | undefined {
+  if (params.dueMinute === null) return null
+  const minute = count(params, "dueMinute")
+  if (minute !== undefined) return clamp(minute, 0, 1439)
+  const written = text(params, "dueTime") ?? text(params, "time")
+  const match = written === undefined ? null : /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(written)
+  if (match === null) return undefined
+  const meridiem = match[3]?.toLowerCase()
+  const hour = Number(match[1]) % (meridiem === undefined ? 24 : 12) + (meridiem === "pm" ? 12 : 0)
+  const minutes = match[2] === undefined ? 0 : Number(match[2])
+  return Number(match[1]) > 23 || minutes > 59 ? undefined : hour * 60 + minutes
+}
+
+export function subtasksOf(value: unknown): ReminderSubtask[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  return value.flatMap((entry: unknown): ReminderSubtask[] => {
+    if (typeof entry === "string") return entry.trim() === "" ? [] : [{ id: newId("sub"), title: entry.trim(), done: false }]
+    if (typeof entry !== "object" || entry === null) return []
+    const row = paramsOf(entry)
+    const title = text(row, "title")
+    return title === undefined ? [] : [{ id: text(row, "id") ?? newId("sub"), title, done: flag(row, "done") ?? false }]
+  })
+}
+
+export function listNamed(snapshot: RemindersSnapshot, params: Params): ReminderList | undefined {
+  const id = text(params, "listId")
+  if (id !== undefined) return snapshot.lists.find((list) => list.id === id)
+  const name = (text(params, "listName") ?? text(params, "list"))?.toLowerCase()
+  return name === undefined ? undefined : snapshot.lists.find((list) => list.id.toLowerCase() === name || list.name.toLowerCase() === name)
+}
+
+function reminderNamed(snapshot: RemindersSnapshot, params: Params): ReminderItem | undefined {
+  const id = text(params, "id") ?? text(params, "itemId")
+  if (id !== undefined) return snapshot.items.find((item) => item.id === id)
+  const title = (text(params, "title") ?? text(params, "query"))?.toLowerCase()
+  if (title === undefined) return undefined
+  return snapshot.items.find((item) => item.title.toLowerCase() === title) ?? snapshot.items.find((item) => item.title.toLowerCase().includes(title))
+}
+
+export function overdue(item: ReminderItem, now: number, timeZone: string): boolean {
+  const at = item.dueDate === null ? null : civilToEpochMs(item.dueDate, item.dueMinute, timeZone)
+  return isOverdue(
+    { dated: item.dueDate !== null, day: item.dueDate === null ? 0 : civilDayNumber(item.dueDate), timed: item.dueMinute !== null, at: at ?? 0 },
+    item.completed, civilDayNumber(civilDateIn(now, timeZone)), now,
+  )
+}
+
+const views: Readonly<Record<string, SmartView>> = {
+  all: "AllView", today: "TodayView", scheduled: "ScheduledView", flagged: "FlaggedView", overdue: "OverdueView", completed: "CompletedView",
+}
+
+export function shownIn(view: SmartView, item: ReminderItem, now: number, timeZone: string): boolean {
+  return inView(view, {
+    completed: item.completed, dated: item.dueDate !== null, dueToday: item.dueDate === civilDateIn(now, timeZone),
+    overdue: overdue(item, now, timeZone), flagged: item.flagged,
+  })
+}
+
+export function dueSummary(item: ReminderItem, now: number, timeZone: string): string {
+  const state = item.completed ? "completed" : overdue(item, now, timeZone) ? "overdue" : "pending"
+  if (item.dueDate === null) return ` (${state}, no due time)`
+  if (item.dueMinute === null) return ` due ${item.dueDate} (${timeZone}; ${state})`
+  const hour = Math.floor(item.dueMinute / 60)
+  return ` due ${item.dueDate} ${hour % 12 === 0 ? 12 : hour % 12}:${String(item.dueMinute % 60).padStart(2, "0")} ${hour >= 12 ? "PM" : "AM"} (${timeZone}; ${state})`
+}
+
+function query(snapshot: RemindersSnapshot, params: Params, now: number, timeZone: string): ReminderItem[] {
+  const view = views[(text(params, "view") ?? text(params, "filter") ?? "all").toLowerCase()] ?? "AllView"
+  const search = text(params, "query")?.toLowerCase()
+  const named = text(params, "listId") ?? text(params, "list") ?? text(params, "listName")
+  const list = named === undefined ? undefined : listNamed(snapshot, { listName: named })
+  if (named !== undefined && list === undefined) return []
+  return snapshot.items.filter((item) => (list === undefined || item.listId === list.id)
+    && (search === undefined || item.title.toLowerCase().includes(search) || item.notes.toLowerCase().includes(search))
+    && shownIn(view, item, now, timeZone))
+}
+
+const opNames: Readonly<Record<string, ManageOp>> = {
+  list: "ListOp", query: "QueryOp", create: "CreateOp", update: "UpdateOp", complete: "CompleteOp", reopen: "ReopenOp", snooze: "SnoozeOp", flag: "FlagOp",
+  move: "MoveOp", delete: "DeleteOp", add_subtask: "AddSubtaskOp", toggle_subtask: "ToggleSubtaskOp", create_list: "CreateListOp", rename_list: "RenameListOp", delete_list: "DeleteListOp",
+}
+
+export const manageOps = Object.keys(opNames)
+
+function receipted(result: ActionResult, op: string, now: number): ActionResult {
+  const kind = opNames[op]
+  const data = paramsOf(result.data)
+  const item = paramsOf(data.item)
+  const list = paramsOf(data.list)
+  if (kind === undefined || !carriesReceipt(kind, result.success === true)) return result
+  const itemId = text(item, "id")
+  const listId = text(list, "id")
+  const resource = itemId !== undefined ? { kind: "reminders.reminder", id: itemId, version: String(count(item, "revision") ?? 0) }
+    : listId !== undefined ? { kind: "reminders.list", id: listId } : undefined
+  if (resource === undefined) return result
+  const at = isoOf(now)
+  const receipt: EffectReceipt = {
+    receiptId: `reminders-receipt-v1:${op}:${resource.id}:${"version" in resource ? resource.version : ""}:${now}`,
+    operation: `reminders.${op}`, resource, artifacts: [], idempotency: { key: null, replayed: false }, observedAt: at,
+    outcome: "applied", commit: { kind: "durable", id: resource.id, committedAt: at },
+  }
+  return { ...result, effectReceipts: [receipt] }
+}
+
+const refused = (message: string, data?: ActionResult["data"]): ActionResult => ({ success: false, text: message, ...(data === undefined ? {} : { data }) })
+
+export effect function deleteListFollowing(book: Book, listId: string, removal: "reassign" | "cascade"): { readonly removed: ReminderList | undefined; readonly followed: boolean }!RemindersUnavailable {
+  if (removal === "cascade" && listId !== defaultListId) {
+    for (const item of (try book.store.read()).items.filter((entry) => entry.listId === listId)) {
+      if (!(try followTask(book, item, undefined)).followed) return { removed: undefined, followed: false }
+    }
+  }
+  const removed = try book.store.change((document, now) => deleteList(document, now, listId, removal === "cascade" ? "CascadeItems" : "ReassignItems"))
+  return { removed, followed: true }
+}
+
+effect function listOp(book: Book, op: string, params: Params): ActionResult!RemindersUnavailable {
+  if (op === "create_list") {
+    const name = text(params, "name") ?? text(params, "listName") ?? text(params, "title")
+    if (name === undefined) return refused("Please provide a name for the new reminder list.")
+    const list = try book.store.change((document, now) => createList(document, now, { id: newId("list"), name, color: listColorOf(params.color), icon: listIconOf(params.icon) }))
+    return { success: true, text: `Created list "${list.name}".`, data: { op, list } }
+  }
+  const target = listNamed(try book.store.read(), params)
+  if (target === undefined) return refused("Reminder list not found.")
+  if (op === "rename_list") {
+    const name = text(params, "newName") ?? text(params, "name")
+    if (name === undefined) return refused("Please provide the new list name.")
+    const list = try book.store.change((document, now) => updateList(document, now, target.id, { name, color: listColorOf(params.color), icon: listIconOf(params.icon) }))
+    return list === undefined ? refused("Reminder list not found.") : { success: true, text: `Renamed list to "${list.name}".`, data: { op, list } }
+  }
+  const { removed, followed } = try deleteListFollowing(book, target.id, text(params, "mode") === "cascade" ? "cascade" : "reassign")
+  if (!followed) return refused("A reminder in that list kept its scheduled task, so the list was not deleted.")
+  return removed === undefined ? refused("Cannot delete that reminder list.") : { success: true, text: `Deleted list "${removed.name}".`, data: { op, list: removed } }
+}
+
+effect function itemOp(book: Book, op: string, params: Params, target: ReminderItem): ActionResult!RemindersUnavailable {
+  const now = try book.store.now()
+  const zone = book.timeZone
+  const done = (message: string, item: ReminderItem | undefined, extra: Record<string, unknown> = {}): ActionResult => ({ success: true, text: message, data: { op, item, ...extra } })
+  const kept = (message: string, followed: Followed): ActionResult => refused(`"${target.title}" ${message}`, { op, item: followed.item })
+  switch (op) {
+    case "complete": {
+      const completed = try book.store.change((document, at) => completeItem(document, at, target.id, zone))
+      if (completed === undefined) return refused("Reminder not found.")
+      try book.store.stash(target)
+      const followed = try followTask(book, target, completed.item)
+      if (!followed.followed) return kept("kept its scheduled task, so it will not stay completed.", followed)
+      const item = followed.item ?? completed.item
+      return completed.nextItem === null ? done(`Completed "${target.title}".`, item, { nextItem: null })
+        : done(`Completed "${target.title}" and scheduled next occurrence on ${item.dueDate}.`, item, { nextItem: item })
+    }
+    case "reopen": {
+      const reopened = try patchItem(book, target.id, { completed: false, completedAtMs: null })
+      const followed = try followTask(book, target, reopened)
+      return followed.followed ? done(`Reopened "${target.title}".`, followed.item) : kept("kept its completed scheduled task, so it will not stay reopened.", followed)
+    }
+    case "snooze": {
+      const until = count(params, "untilMs") ?? now + clamp(count(params, "minutes") ?? 10, 1, 10_080) * 60_000
+      if (until <= now) return refused("A snooze must end later than now.")
+      const followed = try snoozeFollowing(book, target, until)
+      return followed.followed ? done(`Snoozed "${target.title}".`, followed.item) : kept("could not be snoozed: it has no alert that can move.", followed)
+    }
+    case "flag": {
+      const flagged = flag(params, "flagged") ?? !target.flagged
+      return done(`${flagged ? "Flagged" : "Unflagged"} "${target.title}".`, try patchItem(book, target.id, { flagged }))
+    }
+    case "move": {
+      const list = listNamed(try book.store.read(), params)
+      return list === undefined ? refused("Reminder list not found.") : done(`Moved "${target.title}" to list ${list.name}.`, try patchItem(book, target.id, { listId: list.id }))
+    }
+    case "delete": {
+      if (!(try followTask(book, target, undefined)).followed) return kept("kept its scheduled task, so it was not deleted.", { item: target, followed: false })
+      return done(`Deleted reminder "${target.title}".`, try book.store.change((document, at) => deleteItem(document, at, target.id)))
+    }
+    case "add_subtask": {
+      const title = text(params, "subtaskTitle") ?? text(params, "subtask")
+      if (title === undefined) return refused("Please specify a subtask title.")
+      return done(`Added subtask "${title}" to "${target.title}".`, try patchItem(book, target.id, { subtasks: [...target.subtasks, { id: newId("sub"), title, done: false }] }))
+    }
+    case "toggle_subtask": {
+      const id = text(params, "subtaskId")
+      const title = text(params, "subtaskTitle")?.toLowerCase()
+      if (id === undefined && title === undefined) return refused("Please specify a subtask to toggle.")
+      const matches = (sub: ReminderSubtask) => sub.id === id || (title !== undefined && sub.title.toLowerCase().includes(title))
+      if (!target.subtasks.some(matches)) return refused("No matching subtask found.")
+      return done(`Updated subtask on "${target.title}".`, try patchItem(book, target.id, { subtasks: target.subtasks.map((sub) => matches(sub) ? { ...sub, done: !sub.done } : sub) }))
+    }
+    default: {
+      const named = params.listId !== undefined || params.listName !== undefined || params.list !== undefined
+      const list = named ? listNamed(try book.store.read(), params) : undefined
+      if (named && list === undefined) return refused("Reminder list not found.")
+      const updated = try patchItem(book, target.id, {
+        title: text(params, "newTitle"), notes: rawText(params, "notes"), dueDate: dueDateOf(params, now, zone), dueMinute: dueMinuteOf(params),
+        alertMinutes: params.alertMinutes === null ? null : count(params, "alertMinutes"), recurrence: recurrenceOf(params.recurrence),
+        priority: priorityOf(params.priority), flagged: flag(params, "flagged"), listId: list?.id, subtasks: subtasksOf(params.subtasks),
+      })
+      if (updated === undefined) return refused("Reminder not found.")
+      const followed = try followTask(book, target, updated)
+      return followed.followed ? done(`Updated reminder "${followed.item?.title ?? target.title}".`, followed.item) : kept("kept its scheduled task at the old time.", followed)
+    }
+  }
+}
+
+effect function manage(book: Book, params: Params): ActionResult!RemindersUnavailable {
+  try reconcile(book)
+  const op = (text(params, "op") ?? text(params, "action") ?? "list").toLowerCase()
+  if (opNames[op] === undefined) return refused(`Unknown reminders action "${op}".`)
+  if (op === "create_list" || op === "rename_list" || op === "delete_list") return try listOp(book, op, params)
+  const now = try book.store.now()
+  if (op === "list" || op === "query") {
+    const snapshot = try book.store.read()
+    const items = query(snapshot, params, now, book.timeZone)
+    const lines = items.map((item) => `- ${item.title}${dueSummary(item, now, book.timeZone)}${item.flagged ? " [flagged]" : ""}${item.priority === "none" ? "" : ` [${item.priority}]`} (${item.id})`)
+    return { success: true, text: lines.length === 0 ? "No matching reminders." : `Reminders:\n${lines.join("\n")}`, data: { op, items, lists: snapshot.lists, readOnlyOperation: true } }
+  }
+  if (op === "create") {
+    const title = text(params, "title")
+    if (title === undefined) return refused("A reminder needs a title: pass it as title.")
+    const list = listNamed(try book.store.read(), params)
+    const created = try book.store.change((document, at) => createItem(document, at, {
+      id: newId("rem"), listId: list?.id, title, notes: rawText(params, "notes") ?? "", dueDate: dueDateOf(params, now, book.timeZone) ?? null,
+      dueMinute: dueMinuteOf(params) ?? null, alertMinutes: count(params, "alertMinutes") ?? 0, recurrence: recurrenceOf(params.recurrence),
+      priority: priorityOf(params.priority), flagged: flag(params, "flagged"), subtasks: subtasksOf(params.subtasks) ?? [],
+    }))
+    const followed = try followTask(book, undefined, created)
+    const item = followed.item ?? created
+    if (!followed.followed) return refused(`Added reminder "${item.title}", but its alert could not be scheduled yet, so it will not alert until the scheduler answers.`, { op, item })
+    return { success: true, text: `Added reminder "${item.title}"${dueSummary(item, now, book.timeZone)}.`, data: { op, item } }
+  }
+  const target = reminderNamed(try book.store.read(), params)
+  return target === undefined ? refused("No matching reminder found.") : try itemOp(book, op, params, target)
+}
+
+export effect function manageReminders(book: Book, options: unknown): ActionResult!! {
+  const params = paramsOf(options)
+  const op = (text(params, "op") ?? text(params, "action") ?? "list").toLowerCase()
+  return book.serially(effect {
+    const result = try manage(book, params)
+    return receipted(result, op, try book.store.now())
+  }) catch (error) => refused(error.reason, { code: "REMINDERS_UNAVAILABLE" })
+}
+
+export const decodeReminderItem = Schema.decodeUnknownOption(ReminderItemSchema)

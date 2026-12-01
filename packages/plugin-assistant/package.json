@@ -18,6 +18,7 @@
     "@elizaos/core": "workspace:*",
     "@elizaos/plugin-assistant-client": "workspace:*",
     "@elizaos/plugin-calendar": "workspace:*",
+    "@elizaos/plugin-reminders-client": "workspace:*",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13"
   },

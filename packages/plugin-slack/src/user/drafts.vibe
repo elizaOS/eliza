@@ -4,6 +4,13 @@ import { Machine as ReviewedMachine, machine as reviewedMachine, type Event as R
 import { slackTsMicros } from "./web.vibe"
 import type { SlackWorkspaces } from "./workspace.vibe"
 
+module node {
+  import { randomUUID } from "node:crypto"
+  /** @throws {never} */
+  export function freshDraftId(): string { return `slack-draft-${randomUUID()}` }
+}
+import { freshDraftId } from node
+
 export error SlackDraftRefused { code: string; message: string }
 
 export interface SlackDraftRequest {
@@ -74,7 +81,7 @@ export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackD
 
   return {
     create: effect (request) => {
-      const id = `slack-draft-${crypto.randomUUID()}`
+      const id = freshDraftId()
       const machine = try reviewedModel()
       const draft: Draft = { request, machine, text: request.text }
       drafts.set(id, draft)

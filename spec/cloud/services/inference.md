@@ -48,9 +48,10 @@ reach the provider before either outcome has been recorded.
 The ingress limit is 600 requests a minute per client address; the plan
 limit is the plan's chat completions limit ([plans](../billing/plans.md))
 per organization, and an unreadable policy answers `503`. The body accepts
-exactly `acceptedFields`, passed to the provider as sent: an agent's planning
-turn, with its sampling settings, its function tools and tool choice, the
-assistant's earlier tool calls and their tool results, and a
+exactly `acceptedFields`. Requests to `https://api.openai.com/v1/chat/completions`
+send an explicit caller cap as `max_completion_tokens`. Accepted fields
+include an agent's planning turn with its sampling settings, its function tools
+and tool choice, the assistant's earlier tool calls and their tool results, and a
 `prompt_cache_key` of at most 1,024 characters that keeps one
 conversation's turns on the provider's prompt cache. An unlisted top-level
 field is refused `400 invalid_request` with reason `unsupported_field`;
@@ -79,10 +80,10 @@ type ContentPart = TextPart | ImagePart | SourcelessImagePart
 type TokenAsk = NoAsk | AskFor({ tokens: int })
 type ChatBody = { fields: Set[str], model: str, messageCount: int, parts: List[ContentPart], inputChars: CharCount, maxCompletionTokens: TokenAsk, maxTokens: TokenAsk }
 type Arrival = { ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, complimentaryCompute: bool, planWindow: R::Window, body: ChatBody, organization: str, requestId: str, now: Millis }
-type Catalog = { profile: List[Mo::ProfiledModel], prices: List[Mo::PriceRow] }
+type Catalog = { profile: List[Mo::ProfiledModel], prices: List[Mo::PriceRow], workersAiProviders: Set[str] }
 type Funding = { allowanceAvailable: Micros, creditAvailable: Micros }
 type Stage = AtIngress | AtAuth | AtPlanLimit | AtBody | AtModel | AtQuote | AtHold
-type AdmittedCall = { model: Mo::Model, counts: Mo::TokenCounts, outputCap: int, quote: Micros, lane: M::FundingLane, hold: M::Hold }
+type AdmittedCall = { model: Mo::Model, counts: Mo::TokenCounts, wireLimit: TokenAsk, quote: Micros, lane: M::FundingLane, hold: M::Hold }
 type CompletionAdmission = RefusedAt({ stage: Stage, refusal: Refusal }) | Admit({ call: AdmittedCall })
 pure val acceptedFields: Set[str] = Set("model", "messages", "stream", "stream_options", "temperature", "max_tokens", "max_completion_tokens", "reasoning_effort", "response_format", "tools", "tool_choice",
   "top_p", "stop", "seed", "frequency_penalty", "presence_penalty", "prompt_cache_key")
@@ -102,26 +103,26 @@ pure def arrivalLane(a: Arrival): M::FundingLane = {
     | PolicyUnavailable => M::Refused
   }
 }
-pure def holdStage(a: Arrival, model: Mo::Model, counts: Mo::TokenCounts, outputCap: int, funding: Funding): CompletionAdmission = {
+pure def holdStage(a: Arrival, model: Mo::Model, counts: Mo::TokenCounts, wireLimit: TokenAsk, funding: Funding): CompletionAdmission = {
   val lane = arrivalLane(a)
   val quote = Mo::callCost(model, counts)
   val verdict = M::admission(M::initial, true, lane, quote, funding.allowanceAvailable, funding.creditAvailable)
   match verdict {
     | RefuseHold(x) => RefusedAt({ stage: AtHold, refusal: refuse(x.code) })
-    | _ => Admit({ call: { model: model, counts: counts, outputCap: outputCap, quote: quote, lane: lane,
+    | _ => Admit({ call: { model: model, counts: counts, wireLimit: wireLimit, quote: quote, lane: lane,
         hold: M::reserve(M::initial, inferenceHoldKey(a.organization, a.requestId), quote, lane, funding.allowanceAvailable, funding.creditAvailable, a.now) } })
   }
 }
-pure def quoteStage(a: Arrival, model: Mo::Model, outputTokens: int, funding: Funding): CompletionAdmission = {
-  val counts = quoteCounts(a.body.inputChars, heldOutput(callerCapped(a.body), outputTokens))
-  if (Mo::countsInBound(counts) and outputTokens <= Mo::maxTokensPerSide) holdStage(a, model, counts, outputTokens, funding) else RefusedAt({ stage: AtQuote, refusal: refuse(InvalidRequest) })
+pure def quoteStage(a: Arrival, model: Mo::Model, limit: TokenAsk, workersAi: bool, funding: Funding): CompletionAdmission = {
+  val capped = callerCapped(a.body)
+  val counts = quoteCounts(a.body.inputChars, heldOutput(capped, limit))
+  val wireLimit = wireOutputCap(capped, workersAi, limit)
+  if (Mo::countsInBound(counts) and wireLimitInBound(wireLimit)) holdStage(a, model, counts, wireLimit, funding) else RefusedAt({ stage: AtQuote, refusal: refuse(InvalidRequest) })
 }
-pure def afterModel(a: Arrival, model: Mo::Model, funding: Funding): CompletionAdmission = {
+pure def afterModel(a: Arrival, model: Mo::Model, workersAi: bool, funding: Funding): CompletionAdmission = {
   val limit = outputLimit(a.body.maxCompletionTokens, a.body.maxTokens, model.defaultMaxTokens)
-  match limit {
-    | NoAsk => RefusedAt({ stage: AtModel, refusal: Mo::modelRefusal })
-    | AskFor(x) => quoteStage(a, model, x.tokens, funding)
-  }
+  if (workersAi and limit == NoAsk) RefusedAt({ stage: AtModel, refusal: Mo::modelRefusal })
+  else quoteStage(a, model, limit, workersAi, funding)
 }
 pure def afterAuth(a: Arrival, catalog: Catalog, funding: Funding): CompletionAdmission = {
   val plan = checkOf(a.planWindow, planLimit(planOf(a.policy)))
@@ -131,7 +132,7 @@ pure def afterAuth(a: Arrival, catalog: Catalog, funding: Funding): CompletionAd
   else if (not(bodyAccepted(a.body))) RefusedAt({ stage: AtBody, refusal: bodyRefusal(a.body) })
   else match choice {
     | Unavailable => RefusedAt({ stage: AtModel, refusal: Mo::modelRefusal })
-    | Chosen(m) => afterModel(a, m.model, funding)
+    | Chosen(m) => afterModel(a, m.model, catalog.workersAiProviders.contains(m.model.provider), funding)
   }
 }
 pure def admitCompletion(a: Arrival, catalog: Catalog, funding: Funding): CompletionAdmission = {
@@ -165,33 +166,33 @@ pure val bodyValues: Set[ChatBody] = Set(textBody, { ...textBody, parts: List(Te
   { ...textBody, model: "m9" }, { ...textBody, maxTokens: AskFor({ tokens: 9 }), maxCompletionTokens: AskFor({ tokens: 3000000 }) })
 pure val otherBodyValues: Set[ChatBody] = bodyValues
 pure val catalogValues: Set[Catalog] = {
-  val seeing = { profile: List({ id: "m1", provider: "p1", upstreamModel: "u1", vision: true, defaultMaxTokens: Mo::OutputDefaultOf({ tokens: 4096 }) }), prices: List({ modelId: "m1", inputPer1K: 3, cachedInputPer1K: 1, outputPer1K: 15 }) }
-  Set({ profile: List(), prices: List() }, seeing, { ...seeing, profile: List({ id: "m1", provider: "p1", upstreamModel: "u1", vision: false, defaultMaxTokens: Mo::NoOutputDefault }) })
+  val seeing: Catalog = { profile: List({ id: "m1", provider: "p1", upstreamModel: "u1", vision: true, defaultMaxTokens: Mo::OutputDefaultOf({ tokens: 4096 }) }), prices: List({ modelId: "m1", inputPer1K: 3, cachedInputPer1K: 1, outputPer1K: 15 }), workersAiProviders: Set() }
+  val noMaximum = { ...seeing, profile: List({ id: "m1", provider: "p1", upstreamModel: "u1", vision: false, defaultMaxTokens: Mo::NoOutputDefault }) }
+  Set({ profile: List(), prices: List(), workersAiProviders: Set() }, seeing, noMaximum,
+    { ...seeing, workersAiProviders: Set("p1") }, { ...noMaximum, workersAiProviders: Set("p1") })
 }
 pure val fundingValues: Set[Funding] = Set({ allowanceAvailable: 0, creditAvailable: 0 }, { allowanceAvailable: 0, creditAvailable: 20 }, { allowanceAvailable: 5, creditAvailable: 5 }, { allowanceAvailable: 0, creditAvailable: -1 })
 ```
 
 ### A chat request needs a live caller and must pass its applicable rate and funding checks before dispatch
 
-The output cap is the output the request allows: `max_completion_tokens`,
-else `max_tokens`, else the selected upstream model’s configured maximum
-generation length. An HTTPS provider receives an output cap only when the
-caller explicitly asked for `max_completion_tokens` or `max_tokens`; an
-uncapped request omits both fields so the model's full native output length
-applies without a cloud-imposed cap. Workers AI applies its own short default
-when `max_tokens` is missing (256 tokens on many of its models), which would
-cut an uncapped reply off, so a Workers AI call always receives the output cap,
-the configured maximum when the caller set none. The quote counts a token per four input characters, rounded up, none
-of them as read from a prompt cache, and the output it holds: the whole cap
-when the caller set one, and for a call that set none the smaller of the cap
-and `uncappedHoldTokens` (500, develop's `DEFAULT_OUTPUT_TOKENS`). An uncapped
+An explicit `max_completion_tokens` takes precedence over `max_tokens`.
+HTTPS requests with no caller limit omit both fields and use the provider's
+native output capacity. Workers AI applies its own short default when
+`max_tokens` is omitted (256 tokens on many of its models). A Workers AI
+request sends the caller's limit or the configured model maximum.
+An uncapped Workers AI model needs a configured maximum. Without one the
+request returns `400 model_unavailable` before any hold or provider call.
+The quote counts one token per four input characters, rounded up, and
+assumes zero cached input tokens. It holds the output limit when the caller
+supplies one. Otherwise the hold
+uses the smaller of the known model maximum and `uncappedHoldTokens` (500),
+or the estimate itself for HTTPS models with no configured maximum. An uncapped
 call is mostly a short agent turn, so holding the model's full maximum would
 hold far more than it spends and refuse a funded account that still has a few
 cents. For account-funded calls, free credits cover usage beyond the hold
 up to the available balance. For sponsored inference, the deployment pays
-the full usage cost ([metering](../shared/metering.md)). A
-model with no configured maximum requires a caller cap. An uncapped request
-for it is refused `400 model_unavailable` before any hold or provider call.
+the full usage cost ([metering](../shared/metering.md)).
 A side that is negative or over `Mo::maxTokensPerSide` is refused
 `400 invalid_request`. A fresh server request id names no hold, so
 `M::admission` is asked about `M::initial` and never replays. Refusals of the
@@ -207,18 +208,27 @@ pure def quoteCounts(chars: CharCount, outputTokens: int): Mo::TokenCounts =
   { inputTokens: tokensOf(chars), cachedTokens: 0, outputTokens: outputTokens }
 pure val uncappedHoldTokens: int = 500
 pure def callerCapped(b: ChatBody): bool = b.maxCompletionTokens != NoAsk or b.maxTokens != NoAsk
-pure def heldOutput(capped: bool, outputCap: int): int = if (capped) outputCap else M::minOf(outputCap, uncappedHoldTokens)
-pure def wireOutputCap(capped: bool, workersAi: bool, outputCap: int): TokenAsk = if (capped or workersAi) AskFor({ tokens: outputCap }) else NoAsk
+pure def heldOutput(capped: bool, limit: TokenAsk): int = match limit {
+  | NoAsk => uncappedHoldTokens
+  | AskFor(x) => if (capped) x.tokens else M::minOf(x.tokens, uncappedHoldTokens)
+}
+pure def wireOutputCap(capped: bool, workersAi: bool, limit: TokenAsk): TokenAsk = if (capped or workersAi) limit else NoAsk
+pure def wireLimitInBound(limit: TokenAsk): bool = match limit {
+  | NoAsk => true
+  | AskFor(x) => Mo::countsInBound(quoteCounts(0, x.tokens))
+}
+pure def admittedWireFollowsCaller(body: ChatBody, call: AdmittedCall, workersAi: bool): bool = {
+  val limit = outputLimit(body.maxCompletionTokens, body.maxTokens, call.model.defaultMaxTokens)
+  (callerCapped(body) implies (call.wireLimit == limit and call.wireLimit == AskFor({ tokens: call.counts.outputTokens })))
+    and (workersAi implies call.wireLimit == limit and limit != NoAsk)
+    and (not(callerCapped(body)) implies (call.counts.outputTokens <= uncappedHoldTokens
+      and (not(workersAi) implies call.wireLimit == NoAsk)))
+}
 pure def lawAnUncappedCallHoldsAtMostItsEstimateAndCapsOnlyWorkersAi(ingress: R::Window, auth: RA::Admission, policy: E::PolicyAnswer, planWindow: R::Window, body: ChatBody, catalog: Catalog, funding: Funding, complimentaryCompute: bool): bool = {
   val a = arrivalOf(ingress, auth, policy, planWindow, body, complimentaryCompute)
   val result = admitCompletion(a, catalog, funding)
   match result {
-    | Admit(x) => x.call.counts.outputTokens <= x.call.outputCap
-        and (callerCapped(body) implies (x.call.counts.outputTokens == x.call.outputCap and wireOutputCap(true, false, x.call.outputCap) == AskFor({ tokens: x.call.outputCap })))
-        and (not(callerCapped(body)) implies (x.call.counts.outputTokens <= uncappedHoldTokens
-          and wireOutputCap(false, false, x.call.outputCap) == NoAsk
-          and wireOutputCap(false, true, x.call.outputCap) == AskFor({ tokens: x.call.outputCap })
-          and outputLimit(NoAsk, NoAsk, x.call.model.defaultMaxTokens) == AskFor({ tokens: x.call.outputCap })))
+    | Admit(x) => admittedWireFollowsCaller(body, x.call, catalog.workersAiProviders.contains(x.call.model.provider))
     | RefusedAt(r) => true
   }
 }
