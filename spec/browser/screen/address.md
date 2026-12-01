@@ -125,9 +125,11 @@ pure def lawPlainTextIsSearched(facts: A::AddressFacts): bool =
 
 ### An address typed with http or https is opened or refused, never searched
 
+Such an address is never a bare number or a time of day.
+
 ```quint
 pure def lawAWebAddressIsNeverSearched(facts: A::AddressFacts): bool =
-  (A::explicitScheme(facts) and facts.typedScheme != A::OtherScheme and not(facts.searchOperator)) implies verdict(facts) != Search
+  (A::explicitScheme(facts) and facts.typedScheme != A::OtherScheme and not(facts.searchOperator) and not(facts.numeric)) implies verdict(facts) != Search
 ```
 
 ### A typed address can be refused, and a search can be under way

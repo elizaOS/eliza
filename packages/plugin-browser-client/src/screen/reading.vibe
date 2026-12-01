@@ -1,0 +1,406 @@
+// spec/browser/screen/reading.md, "Story: Review an excerpt to ask about"; spec/browser/screen/reading.md, "Story: Hear the page read aloud"; spec/browser/screen/reading.md, "An explicit reading starts from the current committed HTTPS page"; spec/browser/screen/reading.md, "Cancel, Back, the app going to the background and the page loading something else all end the reading, and sending nothing"
+import { BrowserPage } from "@elizaos/agent"
+import { type BrowserPageBinding, type BrowserReadingBinding, type BrowserTabSelection, type ReadingSupport, createReadingSupport, pageQuestionReading, readPublicPageSource, sensitiveReadingText, sensitiveReadingUrl, SENSITIVE_PAGE } from "@elizaos/os-bridges"
+import * as Tabs from "../../gen/browser__screen.effect.vibe"
+import * as Reader from "../../gen/browser__screen__reading.effect.vibe"
+import { type Found, type Front, handed } from "../../gen/browser__screen__reading.effect.vibe"
+import type { FrameRequest } from "./frames.vibe"
+import { BrowserReadingHost, BrowserScreenHost, BrowserTabHost, type NativePageSpeech, type ReviewedDraft, type SpeechOwner, sameSpeechOwner } from "./host.vibe"
+import { browserTabId, pageOf } from "./jobs.vibe"
+import { type BrowserJob, answer, contained, run } from "./job.vibe"
+import { BrowserPages } from "./pages.vibe"
+
+type ReadPage = BrowserPageBinding | FrameRequest
+type BoundPage = {
+  readonly page: ReadPage
+  readonly tab: number
+  readonly source: string
+  excerpt: string
+}
+type Question = BoundPage & { readonly purpose: "Ask"; readonly draft: ReviewedDraft; question: string }
+type Aloud = BoundPage & { readonly purpose: "Aloud"; status?: string; edited: boolean }
+type OnPhone = BoundPage & { readonly purpose: "OnPhone"; approval?: { readonly owner: SpeechOwner; readonly speech: NativePageSpeech } }
+type Review = Question | Aloud | OnPhone
+
+export service PageReading {
+  readonly review: { held?: Review }
+  readonly support: {
+    readonly snapshot: () => ReadingSupport
+    readonly subscribe: (listener: () => void) => () => void
+    readonly check: () => Promise<ReadingSupport>
+  }
+}
+
+type Surface = Tabs.Machine | BrowserPages | BrowserScreenHost | BrowserTabHost
+export type ReadingNeeds = Surface | Reader.Machine | PageReading | BrowserReadingHost
+
+const proposed = "Summarize this excerpt."
+
+export const pageReading: Layer.Layer<PageReading, never, BrowserTabHost> = Layer.effect(PageReading, effect {
+  const plugin = Option.getOrUndefined((try BrowserTabHost).plugin)
+  return try sync(() => {
+    const listeners = new Set<() => void>()
+    const probe = createReadingSupport(() => plugin?.readingSupport() ?? Promise.resolve(undefined), () => {
+      for (const listener of listeners) listener()
+    })
+    return {
+      review: {},
+      support: {
+        snapshot: () => probe.state,
+        subscribe(listener: () => void) {
+          listeners.add(listener)
+          return () => { listeners.delete(listener) }
+        },
+        check: () => probe.check(),
+      },
+    }
+  })
+})
+
+const nativeToken = Schema.decodeUnknownOption(Schema.Struct({ readingToken: Schema.NonEmptyString }))
+
+function eligible(address: string): boolean {
+  const url = URL.parse(address)
+  return url !== null && url.protocol === "https:" && url.username === "" && url.password === ""
+}
+
+effect function selected(tab: number): (ReadPage | undefined)!!(BrowserPages | BrowserTabHost) {
+  const panel = try pageOf(tab)
+  if (panel.phase !== "Shown") return undefined
+  const host = try BrowserTabHost
+  const web = host.web
+  const id = browserTabId(tab)
+  return try sync(() => {
+    if (web === undefined) return panel.secure ? host.session.pageBinding(id, { https: true }) : undefined
+    return web.snapshot().frames.find(({ request, status }) => request.id === id && request.load === panel.load && status === undefined)?.request
+  })
+}
+
+effect function current(question: BoundPage): boolean!!Surface {
+  const state = try (try Tabs.Machine).get()
+  const screen = try BrowserScreenHost
+  if (state.selected !== question.tab || (state.layer !== "Uncovered" && state.layer !== "ReadingReview") ||
+    !(try screen.inFront()) || !(try screen.showing())) return false
+  const page = try selected(question.tab)
+  return "load" in question.page ? question.page === page : page !== undefined && !("load" in page) &&
+    page.id === question.page.id && page.url === question.page.url && page.navigation === question.page.navigation && page.revision === question.page.revision
+}
+
+export effect function reviewPage(tab: number, purpose: Reader.Purpose): void!!ReadingNeeds {
+  const reader = try Reader.Machine
+  const tabs = try Tabs.Machine
+  const state = try tabs.get()
+  if (state.layer !== "Menu" || state.selected !== tab || Reader.busy(try reader.get())) return
+  const page = try selected(tab)
+  const { review: held, support } = try PageReading
+  const supported = (try BrowserTabHost).web !== undefined || (try promise(() => support.check())) !== "unavailable"
+  if (!(try (try BrowserScreenHost).inFront())) return
+  const closeMenu = () => contained(tabs.send({ type: "uncover" }, (s) => s.layer === "Menu" && s.selected === tab))
+  if (!supported || page === undefined || !eligible(page.url)) {
+    if (!(try closeMenu())) return
+    held.held = undefined
+    try contained(reader.send({ type: "request", purpose, secure: false, supported }))
+    return
+  }
+  const draft = purpose === "Ask" ? try (try BrowserReadingHost).reviewedDraft() : undefined
+  if ((purpose === "Ask" && draft === undefined) || !(try closeMenu())) return
+  const host = try BrowserTabHost
+  const info = try sync(() => "load" in page ? host.web?.info(page.id) : host.session.info(page.id))
+  const title = info?.title?.trim()
+  const label = title ? Array.from(title).filter((char) => char >= " " && char !== "\u007f").join("").slice(0, 120) || page.url : page.url
+  const source = purpose === "Ask" && sensitiveReadingText(label) ? "Current page" : label
+  const target = { page, tab, source, excerpt: "" }
+  const review: Review = draft !== undefined ? { ...target, purpose: "Ask", draft, question: proposed }
+    : purpose === "OnPhone" ? { ...target, purpose } : { ...target, purpose: "Aloud", edited: false }
+  if (!(try current(review)) || (review.purpose === "Aloud" && !(try cover(review)))) return
+  held.held = review
+  if (!(try contained(reader.send({ type: "request", purpose: review.purpose, secure: true, supported: true }))) && held.held === review) {
+    held.held = undefined
+    if (review.purpose === "Aloud") try uncover()
+  }
+}
+
+effect function cover(question: BoundPage): boolean!!Surface {
+  if (!(try current(question))) return false
+  return try contained((try Tabs.Machine).send({ type: "cover", layer: "ReadingReview" }, (s) => s.layer === "Uncovered" && s.selected === question.tab))
+}
+
+effect function uncover(): void!!Tabs.Machine {
+  const tabs = try Tabs.Machine
+  if ((try tabs.get()).layer === "ReadingReview") try contained(tabs.send({ type: "uncover" }, (s) => s.layer === "ReadingReview"))
+}
+
+function outcome(ticket: number, found: Found): Reader.Event {
+  return { type: "extracted", ticket, found }
+}
+
+function blocked(review: Review, ticket: number): Reader.Event {
+  review.excerpt = ""
+  return outcome(ticket, "Sensitive")
+}
+
+const refusedAs = (failure: unknown): Found => typeof failure === "object" && failure !== null && "code" in failure && failure.code === SENSITIVE_PAGE ? "Sensitive" : "Failed"
+
+effect function excerpt(ticket: number): Reader.Event!!ReadingNeeds {
+  const question = (try PageReading).review.held
+  const reader = try Reader.Machine
+  if (question === undefined || !Reader.canExtracted(try reader.get(), ticket, "Visible") || !(try current(question))) return outcome(ticket, "Late")
+  if (sensitiveReadingUrl(question.page.url)) return blocked(question, ticket)
+  const host = try BrowserTabHost
+  const page = question.page
+  let words: string | undefined
+  if ("load" in page) {
+    const result = Option.getOrUndefined(try Effect.option(tryPromise((signal: AbortSignal) => readPublicPageSource(page.url, signal))))
+    if (result?.blocked) return blocked(question, ticket)
+    words = result?.text
+  } else if (Option.isSome(host.plugin)) {
+    const plugin = host.plugin.value
+    if (!(try (try BrowserScreenHost).presentPage(page.id))) return outcome(ticket, "Late")
+    if (!(try current(question))) return outcome(ticket, "Late")
+    if (question.purpose === "OnPhone") return try nativeExcerpt(question, page, ticket)
+    if (question.purpose !== "Ask") return outcome(ticket, "Failed")
+    const deadline = (try Clock.currentTimeMillis) + 1_000
+    for (let attempt = 0; ; attempt += 1) {
+      if (attempt > 0) {
+        const now = try Clock.currentTimeMillis
+        if (now >= deadline) break
+        try Effect.sleep(Math.min(deadline, now + 200) - now)
+        if (!Reader.canExtracted(try reader.get(), ticket, "Visible") || !(try current(question))) return outcome(ticket, "Late")
+      }
+      const read = try promise(() => pageQuestionReading(() => plugin.reviewQuestion(host.session.guard(page))).then(
+        (result) => ({ kind: "read" as const, result }),
+        (failure: unknown) => ({ kind: "failed" as const, failure }),
+      ))
+      if (read.kind === "failed") return outcome(ticket, refusedAs(read.failure))
+      words = read.result.text
+      if (words.trim() !== "" || attempt >= 4) break
+    }
+  } else return outcome(ticket, "Failed")
+  if (!Reader.canExtracted(try reader.get(), ticket, "Visible") || !(try current(question))) return outcome(ticket, "Late")
+  if (question.purpose === "Ask" && !(try cover(question))) return outcome(ticket, "Late")
+  if (question.purpose === "Aloud" && question.edited) return outcome(ticket, question.excerpt.trim() === "" ? "Unreadable" : "Visible")
+  question.excerpt = words?.slice(0, question.purpose === "Ask" ? 12000 : 5000) ?? ""
+  if (question.purpose === "Aloud" && question.excerpt.trim() === "") question.status = "Paste text"
+  return outcome(ticket, question.excerpt.trim() === "" ? "Unreadable" : "Visible")
+}
+
+effect function nativeExcerpt(review: OnPhone, page: BrowserPageBinding, ticket: number): Reader.Event!!ReadingNeeds {
+  const reading = try BrowserReadingHost
+  const owner = try reading.owner()
+  const host = try BrowserTabHost
+  if (owner === undefined || Option.isNone(host.plugin) || !(try reading.canSpeak())) return outcome(ticket, "Failed")
+  const plugin = host.plugin.value
+  const binding: Extract<BrowserReadingBinding, { execution: "device" }> = {
+    execution: "device", ownerId: owner.identityId, sessionId: host.session.session, expiresAt: Math.trunc(try Clock.currentTimeMillis) + 120000,
+  }
+  if (!(try current(review))) return outcome(ticket, "Late")
+  const raw = try promise(() => plugin.reviewReading({ ...host.session.guard(page), ...binding }).then(
+    (reply) => ({ kind: "read" as const, reply }),
+    (failure: unknown) => ({ kind: "failed" as const, failure }),
+  ))
+  if (raw.kind === "failed") return outcome(ticket, refusedAs(raw.failure))
+  const receipt = Option.getOrUndefined(nativeToken(raw.reply))
+  if (receipt === undefined) return outcome(ticket, "Failed")
+  if (!(try current(review)) || !sameSpeechOwner(owner, try reading.owner())) return outcome(ticket, "Late")
+  review.approval = { owner, speech: { ...binding, readingToken: receipt.readingToken } }
+  return outcome(ticket, "Visible")
+}
+
+effect function cancelNative(): void!!BrowserTabHost {
+  const host = try BrowserTabHost
+  if (Option.isSome(host.plugin)) {
+    const plugin = host.plugin.value
+    try ignore(tryPromise(() => plugin.cancelReading({ session: host.session.session })))
+  }
+}
+
+export effect function cancelReading(): boolean!!ReadingNeeds {
+  const reader = try Reader.Machine
+  const state = try reader.get()
+  if (!Reader.canCancel(state)) return false
+  const holder = (try PageReading).review
+  const review = holder.held
+  holder.held = undefined
+  const cancelled = try contained(reader.send({ type: "cancel" }))
+  if (cancelled) {
+    if (state.phase === "Sent" && review?.purpose !== "Ask") try (try BrowserReadingHost).stopPageSpeech(state.extract.ticket)
+    if (review !== undefined && !("load" in review.page)) try cancelNative()
+    try uncover()
+  }
+  return cancelled
+}
+
+export effect function editQuestion(field: "question" | "excerpt", value: string): void!!(PageReading | Reader.Machine) {
+  const hold = (try PageReading).review.held
+  const machine = try Reader.Machine
+  const state = try machine.get()
+  if (hold?.purpose !== "Ask" || state.purpose !== "Ask" || state.phase !== "Reviewing") return
+  const previous = hold[field]
+  hold[field] = value.slice(0, field === "question" ? 2000 : 12000)
+  const event: Reader.Event = { type: "edit", question: hold.question.trim() !== "", excerpt: hold.excerpt.trim() !== "" ? "PageText" : "Empty" }
+  if (!(try contained(machine.send(event, (before) => before.review.revision === state.review.revision)))) hold[field] = previous
+}
+
+export effect function editPageExcerpt(value: string): void!!(PageReading | Reader.Machine) {
+  const hold = (try PageReading).review.held
+  const machine = try Reader.Machine
+  if (hold?.purpose !== "Aloud" || !Reader.canEdit(try machine.get(), false, "PageText")) return
+  hold.edited = true
+  hold.excerpt = value.slice(0, 5000)
+  try contained(machine.send({ type: "edit", question: false, excerpt: hold.excerpt.trim() === "" ? "Empty" : "PageText" }))
+}
+
+export effect function readPageExcerpt(): void!!ReadingNeeds {
+  const hold = (try PageReading).review.held
+  const machine = try Reader.Machine
+  const state = try machine.get()
+  if (hold?.purpose !== "Aloud" || state.phase !== "Reviewing" || !(try current(hold))) return
+  const words = hold.excerpt.trim()
+  if (sensitiveReadingText(words)) {
+    hold.excerpt = ""
+    hold.status = "Contains secrets"
+    try contained(machine.send({ type: "block" }))
+    return
+  }
+  if (words === "" || !(try (try BrowserReadingHost).canSpeak())) {
+    hold.status = words === "" ? "0/5,000" : "Speech needs the local agent on this computer. Read the reply as text."
+    try contained(machine.send({ type: "edit", question: false, excerpt: words === "" ? "Empty" : "PageText" }))
+    return
+  }
+  try contained(machine.send({ type: "confirm", safe: true }, (before) => before.review.revision === state.review.revision))
+}
+
+export effect function confirmQuestion(): void!!ReadingNeeds {
+  const question = (try PageReading).review.held
+  const machine = try Reader.Machine
+  const state = try machine.get()
+  if (question?.purpose !== "Ask" || state.purpose !== "Ask" || !(try current(question))) { try cancelReading(); return }
+  const safe = !sensitiveReadingText(question.excerpt)
+  if (!Reader.canConfirm(state, safe)) return
+  try contained(machine.send({ type: "confirm", safe }, (before) => before.review.revision === state.review.revision))
+}
+
+effect function fillDraft(ticket: number): void!!ReadingNeeds {
+  const holder = (try PageReading).review
+  const question = holder.held
+  if (question?.purpose !== "Ask") return
+  const reader = try Reader.Machine
+  const environment = try Effect.context<Surface>()
+  const active = effect {
+    const state = try reader.get()
+    return holder.held === question && state.extract.ticket === ticket && state.phase === "Sent" && (try Effect.provideContext(current(question), environment))
+  }
+  try question.draft(`${question.question.trim()}\n\nSource: ${question.source}\n\n${question.excerpt.trim()}`, active)
+  if (holder.held === question) { holder.held = undefined; try uncover() }
+}
+
+effect function speakPage(ticket: number): void!!ReadingNeeds {
+  const holder = (try PageReading).review
+  const review = holder.held
+  if (review === undefined || review.purpose === "Ask") return
+  const reader = try Reader.Machine
+  const reading = try BrowserReadingHost
+  const context = try Effect.context<Surface | BrowserReadingHost>()
+  const native = review.purpose === "OnPhone" ? review.approval : undefined
+  const words = review.purpose === "Aloud" ? review.excerpt.trim() : native?.speech
+  if (words === undefined) return
+  const active = effect () => {
+    const state = try reader.get()
+    if (holder.held !== review || state.extract.ticket !== ticket || state.phase !== "Sent") return false
+    if (!(try Effect.provideContext(current(review), context))) return false
+    return native === undefined || sameSpeechOwner(native.owner, try reading.owner())
+  }
+  const retire = effect () => {
+    if (holder.held !== review) return
+    if (native !== undefined) try Effect.provideContext(cancelNative(), context)
+    holder.held = undefined
+    try contained(reader.send({ type: "cancel" }, (state) => state.extract.ticket === ticket))
+    try Effect.provideContext(uncover(), context)
+  }
+  if (!(try reading.offerPageSpeech({ item: ticket, words, current: active, retire }))) try retire()
+}
+
+export function readerJob(fx: Reader.Effect): BrowserJob<Reader.Event, ReadingNeeds> {
+  return match (fx) {
+    when { tag: "Extract", let ticket }: answer(`page excerpt ${ticket}`, excerpt(ticket), outcome(ticket, "Failed"));
+    when { tag: "Cancel", let ticket }: { kind: "stop", key: `page excerpt ${ticket}` };
+    when { tag: "Draft", let ticket }: run(`reviewed question ${ticket}`, fillDraft(ticket));
+    when { tag: "Speak", let ticket }: run(`read page ${ticket}`, speakPage(ticket));
+  }
+}
+
+effect function retired(): void!!ReadingNeeds {
+  const screen = try BrowserScreenHost
+  const tabs = try Tabs.Machine
+  const pages = try BrowserPages
+  const holder = (try PageReading).review
+  const tab = Stream.changes(Stream.map(tabs.changes, (state) => state.selected))
+  const navigation = Stream.switchMap(tab, (shown) => Stream.unwrap(Effect.map(pages.of(shown), (machine) => machine.changes)))
+  const changes = Stream.merge(Stream.merge(screen.inFrontChanges, tabs.changes), Stream.merge(navigation, screen.visible))
+  try Stream.runForEach(changes, effect () => {
+    const question = holder.held
+    if (question === undefined || (try current(question))) return
+    try cancelReading()
+  })
+}
+
+effect function phoneApproval(): void!!ReadingNeeds {
+  const reader = try Reader.Machine
+  const holder = (try PageReading).review
+  try Stream.runForEach(reader.changes, effect (state) => {
+    const review = holder.held
+    if (review?.purpose !== "OnPhone" || review.approval === undefined || !Reader.canConfirm(state, true)) return
+    if (!(try current(review))) { try cancelReading(); return }
+    try contained(reader.send({ type: "confirm", safe: true }, (before) => before.review.revision === state.review.revision))
+  })
+}
+
+effect function supportInView(): void!!(BrowserTabHost | BrowserScreenHost | PageReading) {
+  if (Option.isNone((try BrowserTabHost).plugin)) return
+  const support = (try PageReading).support
+  try Stream.runForEach(Stream.filter(Stream.changes((try BrowserScreenHost).inFrontChanges), (shown) => shown), () => ignore(promise(() => support.check())))
+}
+
+export const readerFollowers: ReadonlyArray<{ readonly name: string; readonly follow: void!!ReadingNeeds }> = [
+  { name: "following the page under review", follow: retired() },
+  { name: "following the device's page approval", follow: phoneApproval() },
+  { name: "checking the device's page reading support", follow: supportInView() },
+]
+
+export type PageInFront = { readonly selection: BrowserTabSelection; readonly page: BrowserPage }
+
+const readPage = Schema.decodeUnknownOption(BrowserPage, { onExcessProperty: "error" })
+const pageWait = "1500 millis"
+
+function frontOf(host: BrowserTabHost.Shape, id: string | undefined): Front {
+  if (id === undefined || !host.session.has(id)) return "NoTab"
+  if (host.session.isPrivate(id)) return "PrivateTab"
+  if (host.session.pageBinding(id) === undefined) return "NotLoaded"
+  return host.session.pageBinding(id, { https: true }) === undefined ? "NotSecure" : "Committed"
+}
+
+function foundOf(page: BrowserPage | undefined): Found {
+  if (page === undefined) return "Failed"
+  if (!("withheld" in page)) return "Visible"
+  return page.withheld === "unreadable" ? "Unreadable" : "Sensitive"
+}
+
+// spec/browser/screen/reading.md, "A question asked while Browser is the open screen reads the tab in front once, only when it is a normal tab whose HTTPS page has committed and the owner lets the assistant see the Browser page"; spec/browser/screen/reading.md, "The read hands over the text the owner can see, at most 6,000 characters, with the page's address and title, or its address and title alone where this phone cannot read the page"; spec/browser/screen/reading.md, "A page that may hold a password, a payment or a code hands over nothing, nor does a read that failed or came too late"
+export effect function pageInFront(onBrowser: boolean, allowed: boolean): (PageInFront | undefined)!!BrowserTabHost {
+  const host = try BrowserTabHost
+  if (Option.isNone(host.plugin)) return undefined
+  const id = host.presented()
+  const front = frontOf(host, id)
+  const binding = id === undefined ? undefined : host.session.pageBinding(id, { https: true })
+  const selection = id === undefined ? undefined : host.session.selection(id)
+  if (binding === undefined || selection === undefined || handed(onBrowser, allowed, front, "Visible") === "NoPage") return undefined
+  const plugin = host.plugin.value
+  const asked = Effect.orElseSucceed(tryPromise(() => plugin.pageContext(host.session.guard(binding))), (): unknown => undefined)
+  const read = try Effect.timeoutOption(asked, pageWait)
+  const reply = Option.isNone(read) ? undefined : read.value
+  const now = try Clock.currentTimeMillis
+  const page = typeof reply === "object" && reply !== null ? Option.getOrUndefined(readPage({ ...reply, tabId: selection.id, revision: selection.revision, capturedAt: Math.trunc(now) })) : undefined
+  const found: Found = Option.isNone(read) ? "Late" : foundOf(page)
+  if (page === undefined || handed(onBrowser, allowed, front, found) === "NoPage") return undefined
+  return { selection, page }
+}

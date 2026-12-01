@@ -1,0 +1,210 @@
+// spec/browser/screen/share.md, "Story: Share the page"; spec/browser/screen/share.md, "Story: Open the page in another browser"; spec/browser/screen/share.md, "Choosing where to send the page sends it once, if it is still the page the panel opened on, and closes the panel"; spec/browser/screen/share.md, "The answer for the current choice says whether it was carried out"
+import type { BrowserPageBinding } from "@elizaos/os-bridges"
+import * as Tabs from "../../gen/browser__screen.effect.vibe"
+import * as Share from "../../gen/browser__screen__share.effect.vibe"
+import type { FrameRequest } from "./frames.vibe"
+import { BrowserScreenHost, BrowserTabHost, hosted } from "./host.vibe"
+import { browserInFront, browserTabId, leaving, pageOf } from "./jobs.vibe"
+import { type BrowserJob, answer, contained, secure } from "./job.vibe"
+import { type BrowserPages } from "./pages.vibe"
+
+type ViewedPage = BrowserPageBinding | FrameRequest
+export type ShareDestination = "System" | "Copy" | "Email"
+
+export service SharePages {
+  readonly pages: Map<number, ViewedPage>
+  readonly external: { page: ViewedPage | undefined }
+  readonly reviewTurn: Semaphore.Semaphore
+}
+
+export const sharePages: Layer.Layer<SharePages> = Layer.effect(SharePages, effect {
+  const reviewTurn = try Semaphore.make(1)
+  return { pages: new Map<number, ViewedPage>(), external: { page: undefined }, reviewTurn }
+})
+
+export type ShareNeeds = SharePages | Share.Machine | Tabs.Machine | BrowserTabHost | BrowserPages | BrowserScreenHost
+
+effect function foreground(): boolean!!BrowserScreenHost {
+  return try (try BrowserScreenHost).foreground()
+}
+
+effect function currentPage(binding: ViewedPage): boolean!!(BrowserScreenHost | Tabs.Machine | BrowserTabHost | BrowserPages) {
+  const selector = try (try Tabs.Machine).get()
+  const host = try BrowserTabHost
+  const id = browserTabId(selector.selected)
+  if (binding.id !== id || !(try foreground()) || !(try browserInFront())) return false
+  if ("load" in binding) {
+    const page = try pageOf(selector.selected)
+    return page.phase === "Shown" && page.load === binding.load &&
+      (try sync(() => host.web?.snapshot().frames.some(({ request, status }) => request === binding && status === undefined))) === true
+  }
+  return host.session.current(binding, id)
+}
+
+export effect function offerShare(dest: ShareDestination, link: ViewedPage | undefined): void!!ShareNeeds {
+  const tabs = try Tabs.Machine
+  const screen = try BrowserScreenHost
+  if ((try tabs.get()).layer !== "Menu" || !(try browserInFront()) || !(try foreground())) return
+  const share = try Share.Machine
+  if (dest === "System" && (try BrowserTabHost).web !== undefined) return
+  if (!(try contained(share.send({ type: "openPanel", ready: link !== undefined })))) return
+  if (link === undefined) {
+    try screen.say("Load a page before sharing it.", true)
+    return
+  }
+  if (!(try currentPage(link)) || !(try contained(tabs.send({ type: "uncover" }))) || !(try currentPage(link))) {
+    try contained(share.send({ type: "closePanel" }))
+    try screen.say("The page changed before sharing. Try again.", true)
+    return
+  }
+  const pages = (try SharePages).pages
+  const { panel } = try share.get()
+  pages.clear()
+  pages.set(panel, link)
+  if (!(try contained(share.send({ type: "choose", dest })))) pages.delete(panel)
+}
+
+const absent = (panel: number): Share.Event => ({ type: "delivered", panel, ok: false, shown: false })
+const noBrowser: Share.Event = { type: "launched", ok: false, found: false }
+
+effect function launched(): Share.Event!!(BrowserTabHost | Tabs.Machine | Share.Machine | BrowserScreenHost) {
+  const event = try leaving()
+  if (event.type === "launched" && !event.ok) try (try BrowserScreenHost).say(event.found ? "The other browser did not open. The page is still here." : "No other browser on this device can open this page.", true)
+  return event
+}
+
+effect function delivered(panel: number, dest: ShareDestination): Share.Event!!ShareNeeds {
+  const pages = (try SharePages).pages
+  const link = pages.get(panel)
+  pages.delete(panel)
+  if (link === undefined) return absent(panel)
+  const machine = try Share.Machine
+  const screen = try BrowserScreenHost
+  if (!Share.canDelivered(try machine.get(), panel, false, false)) return absent(panel)
+  if (!(try currentPage(link))) {
+    if ((try foreground()) && (try browserInFront())) try screen.say("The page changed before sharing. Try again.", true)
+    return absent(panel)
+  }
+  const host = try BrowserTabHost
+  const ok = dest === "Copy"
+    ? try screen.copyText(link.url)
+    : dest === "Email" ? try screen.emailLink(link.url)
+    : "load" in link ? false : (try screen.presentPage(link.id)) && (try currentPage(link)) && (try contained(hosted("share", (plugin) => plugin.share(host.session.guard(link)))))
+  const shown = try currentPage(link)
+  if (shown && Share.canDelivered(try machine.get(), panel, ok, shown)) {
+    if (dest === "Copy") try screen.say(ok ? "Link copied" : "Clipboard unavailable", !ok)
+    else if (dest === "Email" && !ok) try screen.say("Could not start an email with this link.", true)
+    else if (!ok) try screen.say("Could not open the share sheet.", true)
+  }
+  return { type: "delivered", panel, ok, shown }
+}
+
+// spec/browser/screen/share.md, "The owner can review opening a shown private web frame in another browser"; spec/browser/screen/share.md, "The owner confirms the private page as shown, or cancels"
+export effect function offerPrivateFrame(frame: FrameRequest): boolean!!ShareNeeds {
+  const held = try SharePages
+  return try Semaphore.withPermit(held.reviewTurn, effect {
+    const tabs = try (try Tabs.Machine).get()
+    const host = try BrowserTabHost
+    if (!frame.privateTab || !secure(frame.url) || tabs.layer !== "Uncovered" ||
+      (try sync(() => host.web?.snapshot().placement?.id)) !== frame.id || !(try currentPage(frame))) return false
+    const machine = try Share.Machine
+    if (!Share.canReviewPrivateFrame(try machine.get(), true)) return false
+    held.external.page = frame
+    if (try contained(machine.send({ type: "reviewPrivateFrame", ready: true }))) return true
+    held.external.page = undefined
+    return false
+  })
+}
+
+export effect function offerNativeHandoff(page: BrowserPageBinding | undefined): void!!ShareNeeds {
+  const held = try SharePages
+  try Semaphore.withPermit(held.reviewTurn, effect {
+    const tabs = try (try Tabs.Machine).get()
+    if (tabs.layer !== "Menu" || !(try browserInFront()) || !(try foreground()) || Option.isNone((try BrowserTabHost).plugin)) return
+    if (page === undefined || !secure(page.url) || !(try currentPage(page))) {
+      try (try BrowserScreenHost).say("Load an HTTPS page before opening another browser.", true)
+      return
+    }
+    const machine = try Share.Machine
+    const prompt = { type: "openExternally", kind: page.private ? "Private" : "Normal", secure: true } as const
+    if (!Share.enabled(try machine.get(), prompt)) return
+    held.external.page = page
+    if (!(try contained(machine.send(prompt)))) held.external.page = undefined
+  })
+}
+
+export effect function cancelExternal(): boolean!!(SharePages | Share.Machine) {
+  const machine = try Share.Machine
+  const held = try SharePages
+  if (!Share.canCancelExternally(try machine.get())) return false
+  held.external.page = undefined
+  return try contained(machine.send({ type: "cancelExternally" }))
+}
+
+export effect function confirmExternal(): void!!ShareNeeds {
+  const machine = try Share.Machine
+  const page = (try SharePages).external.page
+  if (page === undefined || !Share.canConfirmExternally(try machine.get()) || !(try currentPage(page))) {
+    try cancelExternal()
+    return
+  }
+  try contained(machine.send({ type: "confirmExternally" }))
+}
+
+effect function handedOff(page: ViewedPage, confirmed: boolean): boolean!!ShareNeeds {
+  const screen = try BrowserScreenHost
+  if ("load" in page) return confirmed && (try screen.openWindow(page.url))
+  const tabs = try Tabs.Machine
+  const host = try BrowserTabHost
+  if ((try tabs.get()).layer !== "Menu" || !host.session.mayOpenElsewhere(page, page.id, confirmed)) return false
+  if (!(try contained(tabs.send({ type: "uncover" })))) return false
+  if (!(try screen.presentPage(page.id)) || !(try currentPage(page))) return false
+  const guard = host.session.guard(page)
+  return try contained(hosted("openExternalBrowser", (plugin) => plugin.openExternalBrowser({ ...guard, privateConfirmed: confirmed })))
+}
+
+effect function launchOtherBrowser(confirmed: boolean): Share.Event!!ShareNeeds {
+  const holder = (try SharePages).external
+  const page = holder.page
+  holder.page = undefined
+  if (page === undefined || !(try currentPage(page))) return noBrowser
+  if (!Share.canLaunched(try (try Share.Machine).get(), false, true)) return noBrowser
+  const ok = try handedOff(page, confirmed)
+  if (!ok && (try currentPage(page))) try (try BrowserScreenHost).say("Could not open the browser. The page is still here.", true)
+  return { type: "launched", ok, found: true }
+}
+
+effect function elsewhereOf(confirmed: boolean): Share.Event!!ShareNeeds {
+  if ((try SharePages).external.page !== undefined) return try launchOtherBrowser(confirmed)
+  return try launched()
+}
+
+export function shareJob(fx: Share.Effect): BrowserJob<Share.Event, ShareNeeds> {
+  return match (fx) {
+    when { tag: "Sheet", let panel }: answer("share the page", delivered(panel, "System"), absent(panel));
+    when { tag: "CopyLink", let panel }: answer("copy the page link", delivered(panel, "Copy"), absent(panel));
+    when { tag: "Draft", let panel }: answer("start an email with the page link", delivered(panel, "Email"), absent(panel));
+    when { tag: "Elsewhere", let confirmed }: answer("open the page in another browser", elsewhereOf(confirmed), noBrowser);
+  }
+}
+
+effect function leftBrowser(): void!!(BrowserScreenHost | Share.Machine | SharePages) {
+  const screen = try BrowserScreenHost
+  const share = try Share.Machine
+  const external = (try SharePages).external
+  const visible = Stream.map(Stream.zipLatest(screen.inFrontChanges, Stream.concat(Stream.succeed(try screen.showing()), screen.visible)), ([browser, shown]) => browser && shown)
+  try Stream.runForEach(Stream.filter(Stream.changes(visible), (shown) => !shown), () => effect {
+    external.page = undefined
+    try contained(share.send({ type: "hidden" }))
+  })
+}
+
+effect function changedTab(): void!!(Tabs.Machine | Share.Machine) {
+  const share = try Share.Machine
+  try Stream.runForEach(Stream.drop(Stream.changes(Stream.map((try Tabs.Machine).changes, (tabs) => tabs.selected)), 1), () => contained(share.send({ type: "pageChanged" })))
+}
+
+export const shareFollowers: ReadonlyArray<{ readonly name: string; readonly follow: void!!(BrowserScreenHost | Share.Machine | SharePages | Tabs.Machine) }> = [
+  { name: "Browser sharing visibility", follow: leftBrowser() },
+  { name: "the tab in front for sharing", follow: changedTab() },
+]

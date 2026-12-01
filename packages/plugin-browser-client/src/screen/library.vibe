@@ -1,0 +1,198 @@
+// spec/browser/screen/library.md, "The library is read when it opens and again on request, never under a write"; spec/browser/screen/library.md, "The latest read gives the bookmarks and history, says it could not read them, or finds the bookmark list damaged and offers once to replace it"; spec/browser/screen/library.md, "Bookmarking the shown page adds it when it is an HTTPS page without a user name or password and fewer than a hundred are saved, and otherwise says why not"; spec/browser/screen/library.md, "A write that lands changes the lists, and one that fails changes nothing and says so"
+import { bookmarkBrowserUrl, type BrowserBookmarkList, type BrowserPageBinding } from "@elizaos/os-bridges"
+import * as Tabs from "../../gen/browser__screen.effect.vibe"
+import * as Library from "../../gen/browser__screen__library.effect.vibe"
+import type { FrameRequest } from "./frames.vibe"
+import { BrowserScreenHost, BrowserTabHost, BrowserWebStore, hosted } from "./host.vibe"
+import { browserTabId, pageOf, persistHistory } from "./jobs.vibe"
+import { type BrowserJob, answer, contained, run } from "./job.vibe"
+import { BrowserPages } from "./pages.vibe"
+
+export type Bookmark = { readonly url: string; readonly title?: string }
+type WriteIntent =
+  | { readonly kind: "bookmark"; readonly ticket: number; readonly entry: Bookmark; readonly saved: boolean }
+  | { readonly kind: "history"; readonly ticket: number; readonly stamps: ReadonlySet<number> }
+export type HistoryChoice = "all" | number | { readonly since: number }
+export type BookmarkPage = BrowserPageBinding | FrameRequest
+
+export service LibraryRows {
+  readonly turn: Semaphore.Semaphore
+  readonly subscribe: (listener: () => void) => () => void
+  readonly snapshot: () => readonly Bookmark[]
+  bookmarks(): readonly Bookmark[]!!
+  keep(bookmarks: readonly Bookmark[]): void!!
+  prepare(intent: WriteIntent): void!!
+  take(ticket: number): (WriteIntent | undefined)!!
+}
+
+export const libraryRows: Layer.Layer<LibraryRows> = Layer.effect(LibraryRows, effect {
+  let stored: readonly Bookmark[] = []
+  let offered: WriteIntent | undefined
+  const listeners = new Set<() => void>()
+  const turn = try Semaphore.make(1)
+  return {
+    turn,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    snapshot: () => stored,
+    bookmarks: () => sync(() => stored),
+    keep: (bookmarks: readonly Bookmark[]) => sync(() => {
+      stored = bookmarks
+      for (const listener of [...listeners]) listener()
+    }),
+    prepare: (intent: WriteIntent) => sync(() => { offered = intent }),
+    take: (ticket: number) => sync(() => {
+      if (offered?.ticket !== ticket) return undefined
+      const intent = offered
+      offered = undefined
+      return intent
+    }),
+  }
+})
+
+function entries(saved: BrowserBookmarkList): Bookmark[] {
+  const titles = new Map(saved.entries?.map((entry) => [entry.url, entry.title]))
+  return [...new Set(saved.urls.filter(bookmarkBrowserUrl))].slice(0, Library.maxMarks).map((url) => {
+    const title = titles.get(url)
+    return title ? { url, title } : { url }
+  })
+}
+
+effect function load(ticket: number): Library.Event!!(BrowserTabHost | BrowserWebStore | BrowserPages | LibraryRows | Library.Machine) {
+  return effect {
+    const host = try BrowserTabHost
+    const saved = host.web === undefined ? try hosted("bookmarks", (plugin, session) => plugin.bookmarks({ session })) : try (try BrowserWebStore).readBookmarks()
+    const bookmarks = entries(saved)
+    const visits = try (try BrowserPages).history()
+    if (Library.canLoaded(try (try Library.Machine).get(), ticket, bookmarks.length, visits.length)) try (try LibraryRows).keep(bookmarks)
+    return { type: "loaded", ticket, ok: true, damaged: false, count: bookmarks.length, entries: visits.length }
+  } catch (cause) => ({ type: "loaded", ticket, ok: false, damaged: /recovery|damaged/i.test(String(cause)), count: 0, entries: 0 })
+}
+
+effect function setMarkInside(entry: Bookmark, saved: boolean): boolean!!(LibraryRows | Library.Machine) {
+  const rows = try LibraryRows
+  const machine = try Library.Machine
+  const s = try machine.get()
+  const known = (try rows.bookmarks()).some((bookmark) => bookmark.url === entry.url)
+  if (known === saved) return false
+  const secure = bookmarkBrowserUrl(entry.url)
+  if (saved ? !Library.canMark(s, secure, false) : !Library.canUnmark(s)) return false
+  const ticket = s.write + 1
+  const changes = !saved || (secure && s.marks < Library.maxMarks)
+  if (changes) try rows.prepare({ kind: "bookmark", ticket, entry, saved })
+  const sent = try contained(machine.send(saved ? { type: "mark", secure, userInfo: false } : { type: "unmark" }))
+  if (!sent) try rows.take(ticket)
+  return changes && sent
+}
+
+export effect function setMark(entry: Bookmark, saved: boolean): boolean!!(LibraryRows | Library.Machine) {
+  return try Semaphore.withPermit((try LibraryRows).turn, setMarkInside(entry, saved))
+}
+
+export effect function markPage(binding: BookmarkPage, saved: boolean): boolean!!(BrowserTabHost | BrowserScreenHost | Tabs.Machine | BrowserPages | LibraryRows | Library.Machine) {
+  return try Semaphore.withPermit((try LibraryRows).turn, effect {
+    const tabs = try (try Tabs.Machine).get()
+    const host = try BrowserTabHost
+    const id = browserTabId(tabs.selected)
+    if (tabs.layer !== "Menu" || binding.id !== id || !(try (try BrowserScreenHost).inFront())) return false
+    let title: string | undefined
+    if ("load" in binding) {
+      const page = try pageOf(tabs.selected)
+      if (page.phase !== "Shown" || page.load !== binding.load || (try sync(() => host.web?.current(id, page.load))) !== binding) return false
+      title = (try sync(() => host.web?.info(id)))?.title
+    } else {
+      if (!host.session.current(binding, id)) return false
+      title = host.session.info(id)?.title
+    }
+    return try setMarkInside(title && title !== binding.url ? { url: binding.url, title } : { url: binding.url }, saved)
+  })
+}
+
+effect function bookmarkWritten(ticket: number): Library.Event!!(BrowserTabHost | BrowserWebStore | LibraryRows | Library.Machine) {
+  const rows = try LibraryRows
+  const intent = try rows.take(ticket)
+  const failed: Library.Event = { type: "written", ticket, ok: false }
+  if (intent?.kind !== "bookmark") return failed
+  return effect {
+    const { entry, saved } = intent
+    const host = try BrowserTabHost
+    const before = (try rows.bookmarks()).map((bookmark) => bookmark.url)
+    const result = host.web === undefined
+      ? try hosted("setBookmark", (plugin, session) => plugin.setBookmark({ session, ...entry, saved }))
+      : try (try BrowserWebStore).writeBookmark({ ...entry, saved, before, limit: Library.maxMarks })
+    const list = entries(result)
+    if (list.some((one) => one.url === entry.url) !== saved) return failed
+    if (Library.canWritten(try (try Library.Machine).get(), ticket)) try rows.keep(list)
+    return { type: "written", ticket, ok: true }
+  } catch () => failed
+}
+
+effect function repairedBookmarks(ticket: number): Library.Event!!(LibraryRows | Library.Machine) {
+  if (Library.canWritten(try (try Library.Machine).get(), ticket)) try (try LibraryRows).keep([])
+  return { type: "written", ticket, ok: true }
+}
+
+// spec/browser/screen/library.md, "Removing a history row forgets only the visit the owner selected"; spec/browser/screen/library.md, "Clearing history asks first, and can be cancelled"
+export effect function editHistory(choice: HistoryChoice): boolean!!(BrowserPages | LibraryRows | Library.Machine) {
+  const rows = try LibraryRows
+  return try Semaphore.withPermit(rows.turn, effect {
+    const machine = try Library.Machine
+    const state = try machine.get()
+    const clearing = typeof choice !== "number"
+    if (clearing ? !Library.canConfirmClear(state, 1) : !Library.canRemoveVisit(state)) return false
+    const current = try (try BrowserPages).history()
+    const chosen = current.filter((row) => choice === "all" || (typeof choice === "number" ? row.stamp === choice : row.at !== undefined && row.at >= choice.since))
+    if (chosen.length === 0) return false
+    if (Library.canVisited(state, current.length, state.kept)) try contained(machine.send({ type: "visited", count: current.length, remaining: state.kept }))
+    const ticket = state.write + 1
+    try rows.prepare({ kind: "history", ticket, stamps: new Set(chosen.map((row) => row.stamp)) })
+    const sent = try contained(machine.send(clearing ? { type: "confirmClear", count: chosen.length } : { type: "removeVisit" }))
+    if (!sent) try rows.take(ticket)
+    return sent
+  })
+}
+
+export effect function cancelHistory(): boolean!!Library.Machine {
+  const machine = try Library.Machine
+  if (!Library.canCancelClear(try machine.get())) return false
+  return try contained(machine.send({ type: "cancelClear" }))
+}
+
+effect function historyRequested(ticket: number): void!!(BrowserPages | Tabs.Machine | LibraryRows | Library.Machine) {
+  const intent = try (try LibraryRows).take(ticket)
+  if (intent?.kind === "history" && (try persistHistory(ticket, intent.stamps))) return
+  try contained((try Library.Machine).send({ type: "written", ticket, ok: false }))
+}
+
+effect function historyChanges(): void!!(BrowserPages | LibraryRows | Library.Machine) {
+  const machine = try Library.Machine
+  const rows = try LibraryRows
+  try Stream.runForEach((try BrowserPages).historyChanges, (change) => Semaphore.withPermit(rows.turn, effect {
+    const state = try machine.get()
+    if (change.kind === "wiped") {
+      try contained(machine.send({ type: "wiped" }))
+      return
+    }
+    if (change.kind === "edited" && !Library.canWritten(state, change.ticket)) return
+    const remaining = change.kind === "visited" ? state.kept : change.remaining
+    if (Library.canVisited(state, change.count, remaining)) try contained(machine.send({ type: "visited", count: change.count, remaining }))
+    if (change.kind === "edited") try contained(machine.send({ type: "written", ticket: change.ticket, ok: change.ok }))
+  }))
+}
+
+export type LibraryNeeds = BrowserTabHost | BrowserWebStore | BrowserPages | Tabs.Machine | LibraryRows | Library.Machine
+
+export function libraryJob(fx: Library.Effect): BrowserJob<Library.Event, LibraryNeeds> {
+  return match (fx) {
+    when { tag: "Load", let ticket }: answer("read library", load(ticket), { type: "loaded", ticket, ok: false, damaged: false, count: 0, entries: 0 } as Library.Event);
+    when { tag: "Write", let write, let job }: job === "Clearing" ? run("write history", historyRequested(write))
+      : job === "Repairing" ? answer("repair bookmarks", repairedBookmarks(write), { type: "written", ticket: write, ok: false } as Library.Event)
+      : answer("write library", bookmarkWritten(write), { type: "written", ticket: write, ok: false } as Library.Event);
+  }
+}
+
+export const libraryFollowers: ReadonlyArray<{ readonly name: string; readonly follow: void!!(BrowserPages | LibraryRows | Library.Machine) }> = [
+  { name: "Browser history changes", follow: historyChanges() },
+]

@@ -1,0 +1,34 @@
+// spec/browser/screen/index.md, "The Browser holds its open tabs, which are private, the one shown, their native tabs, the saved session and its writer, and what covers the page"
+export type BrowserJob<Ev, R> =
+  | { readonly kind: "answer"; readonly key: string; readonly answered: Ev!!R; readonly lost: Ev }
+  | { readonly kind: "run"; readonly key: string; readonly work: void!!R }
+  | { readonly kind: "stop"; readonly key: string }
+
+export function answer<Ev, R>(key: string, answered: Ev!!R, lost: Ev): BrowserJob<Ev, R> {
+  return { kind: "answer", key, answered, lost }
+}
+
+export function run<Ev, R>(key: string, work: void!!R): BrowserJob<Ev, R> {
+  return { kind: "run", key, work }
+}
+
+export interface BrowserDue<Ev> {
+  readonly key: string
+  readonly at: number
+  readonly event: Ev
+}
+
+export effect function contained<A, E, R>(work: A!E!R): boolean!!R {
+  return try (work |> Effect.as(%, true) |> Effect.orElseSucceed(%, () => false))
+}
+
+module checks {
+  import { isSecureWebAddress } from "@elizaos/os-bridges"
+
+  /** @throws {never} */
+  export function secure(href: string): boolean {
+    return isSecureWebAddress(href)
+  }
+}
+import { secure } from checks
+export { secure }
