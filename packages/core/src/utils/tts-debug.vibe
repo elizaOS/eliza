@@ -1,27 +1,19 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
-import { logger } from "../logger.vibe"
-import { parseBooleanValue } from "./boolean.vibe"
-import { rawEnv } from "./environment.vibe"
+import { logger, RUNTIME_DEBUG_LOG_ENABLED } from "../logger.vibe"
 import { toWellFormedUnicode, truncateWellFormed } from "./unicode.vibe"
 
-type TtsBuildImportMeta = ImportMeta & {
-  env: { ELIZA_TTS_DEBUG?: string; VITE_ELIZA_TTS_DEBUG?: string }
-}
-
+/** True when the shared debug log level is on, so TTS traces are emitted. */
 export function isTtsDebugEnabled(): boolean {
-  if (parseBooleanValue(rawEnv("ELIZA_TTS_DEBUG")) === true) return true
-
-  try {
-    const env = (import.meta as TtsBuildImportMeta).env
-    return parseBooleanValue(String(env.ELIZA_TTS_DEBUG ?? "")) === true
-      || parseBooleanValue(String(env.VITE_ELIZA_TTS_DEBUG ?? "")) === true
-  } catch {
-    return false
-  }
+  return RUNTIME_DEBUG_LOG_ENABLED
 }
 
 const DEFAULT_PREVIEW_MAX = 160
 
+/**
+ * Single-line preview of text for TTS debug logs (avoids huge console lines).
+ * Enable debug logging (`LOG_LEVEL=debug`) only when you accept that spoken lines
+ * may appear in logs.
+ */
 export function ttsDebugTextPreview(
   text: string,
   maxChars: number = DEFAULT_PREVIEW_MAX,
@@ -32,32 +24,19 @@ export function ttsDebugTextPreview(
   return `${truncateWellFormed(wellFormed, maxChars)}…`
 }
 
-function ttsEmit(): (typeof logger)["info"] {
-  const configuredLevel = rawEnv("LOG_LEVEL")
-    ?? logger.level
-    ?? "info"
-  if (typeof configuredLevel === "number") {
-    if (configuredLevel >= 60) return logger.fatal.bind(logger)
-    if (configuredLevel >= 50) return logger.error.bind(logger)
-    if (configuredLevel >= 40) return logger.warn.bind(logger)
-    return logger.info.bind(logger)
-  }
-  const level = String(configuredLevel).trim().toLowerCase()
-  if (level === "fatal" || level === "alert") return logger.fatal.bind(logger)
-  if (level === "error") return logger.error.bind(logger)
-  if (level === "warn") return logger.warn.bind(logger)
-  return logger.info.bind(logger)
-}
-
+/**
+ * Emit one TTS trace line through the structured logger when the shared debug
+ * log level is on (`LOG_LEVEL=debug`, `verbose`, or `trace`); a no-op otherwise.
+ * There is no TTS-specific flag: one level controls every runtime diagnostic trace.
+ */
 export function ttsDebug(
   phase: string,
   detail?: Record<string, unknown>,
 ): void {
-  if (!isTtsDebugEnabled()) return
-  const emit = ttsEmit()
+  if (!RUNTIME_DEBUG_LOG_ENABLED) return
   if (detail && Object.keys(detail).length > 0) {
-    emit(detail, `[eliza][tts] ${phase}`)
+    logger.debug(detail, `[eliza][tts] ${phase}`)
   } else {
-    emit(`[eliza][tts] ${phase}`)
+    logger.debug(`[eliza][tts] ${phase}`)
   }
 }
