@@ -374,7 +374,8 @@ export async function readOnlyInferenceGrant(input: Omit<ReadGrant, "waitUntil">
   const grant = entry?.decision.kind === "allowed" ? entry.decision.grant : undefined
   const checkedAt = entry?.checkedAt ?? 0
   const now = Date.now()
-  const course = readOnlyCacheCourse(ownsDecision, checkedAt, grant?.expiresAt ?? checkedAt + cacheMaxAgeMs, now)
+  const observedForRequest = ownsDecision && (input.rate === undefined || checkedAt <= input.now)
+  const course = readOnlyCacheCourse(observedForRequest, checkedAt, grant?.expiresAt ?? checkedAt + cacheMaxAgeMs, now)
   const credentialExpired = grant !== undefined && !cachedCredentialLive(grant.caller.kind === "deviceKey" ? grant.caller.expiresAt : grant.caller.accessExpiresAt, now)
   const usable = grant !== undefined && course !== "WaitForRefresh" && !credentialExpired
   const counters: string[] = []
