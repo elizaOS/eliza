@@ -145,6 +145,20 @@ public final class NativeNotificationProjector {
             throw new IOException("Withdrawn notification tap could not be retired");
     }
 
+    public static java.util.Set<String> shown(Context context, String owner) {
+        if (!validOwner(owner)) throw new SecurityException("Invalid notification presentation owner");
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager == null) return ids;
+        String prefix = TAG + owner + ":";
+        for (StatusBarNotification active : manager.getActiveNotifications()) {
+            String tag = active.getTag();
+            if (active.getId() == 0 && tag != null && tag.startsWith(prefix) && owner.equals(active.getNotification().extras.getString(OWNER))
+                    && validId(tag.substring(prefix.length()))) ids.add(tag.substring(prefix.length()));
+        }
+        return ids;
+    }
+
     /** Retire only this transport's exact owner scope, including NMS posts still pending visibility. */
     public static void retireOwner(Context context, String owner) throws IOException {
         if (!validOwner(owner)) throw new SecurityException("Invalid notification retirement owner");

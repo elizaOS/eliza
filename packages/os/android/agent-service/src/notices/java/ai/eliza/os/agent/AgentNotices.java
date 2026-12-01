@@ -9,6 +9,7 @@ import android.util.Log;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
@@ -20,10 +21,11 @@ public final class AgentNotices {
 
   public static AutoCloseable mount(Context context, Class<? extends Activity> tapComponent, String owner) throws IOException {
     Context app = context.getApplicationContext();
-    NativeNotificationProjection projection = new NativeNotificationProjection(app.getNoBackupFilesDir().toPath(), owner,
+    NativeNotificationProjection projection = new NativeNotificationProjection(app.getNoBackupFilesDir().toPath().toRealPath(), owner,
       new NativeNotificationProjection.Shade() {
         @Override public boolean post(JSONObject notification) throws Exception { return NativeNotificationProjector.post(app, tapComponent, owner, notification); }
         @Override public void withdraw(String id) throws Exception { NativeNotificationProjector.withdraw(app, owner, id); }
+        @Override public Set<String> shown() { return NativeNotificationProjector.shown(app, owner); }
       },
       NativeNotificationProjector::syncDirectory, AGENT, Executors.newSingleThreadExecutor(),
       error -> Log.w(TAG, "Agent notices paused until the agent is ready again", error));

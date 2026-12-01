@@ -72,11 +72,17 @@ public final class AgentNoticeProjectionTest {
   static final class Shade implements NativeNotificationProjection.Shade {
     final List<String> posted = new ArrayList<>();
     final List<String> withdrawn = new ArrayList<>();
+    final java.util.Map<String, String> showing = new java.util.LinkedHashMap<>();
     @Override public boolean post(JSONObject notification) {
       posted.add(notification.getString("id") + " " + NativeNotificationRoute.view(notification.optString("deepLink", null)));
+      showing.put(notification.optString("groupKey", notification.getString("id")), notification.getString("id"));
       return true;
     }
-    @Override public void withdraw(String id) { withdrawn.add(id); }
+    @Override public void withdraw(String id) {
+      withdrawn.add(id);
+      showing.values().remove(id);
+    }
+    @Override public java.util.Set<String> shown() { return new java.util.HashSet<>(showing.values()); }
   }
 
   private static void settle(ExecutorService work) throws Exception {
@@ -130,16 +136,24 @@ public final class AgentNoticeProjectionTest {
     check(shade.withdrawn.equals(List.of(reply.getString("id"), proposal.getString("id"))), "a change that leaves a notice unread keeps it; a removed one leaves the shade");
 
     JSONObject missed = agent.notify("Carol", "/telegram/chats/chat:7", "telegram:chat:7");
+    chat.put("readAt", 3);
     projection.connect();
     settle(work);
     check(shade.posted.size() == 7 && shade.posted.get(6).equals(missed.getString("id") + " telegram/chats/chat:7"), "a notice missed while away is posted by the next crawl");
+    check(shade.withdrawn.equals(List.of(reply.getString("id"), proposal.getString("id"), chat.getString("id")))
+        && shade.shown().equals(java.util.Set.of(draft.getString("id"), foreign.getString("id"), missed.getString("id"))),
+        "a notice the agent marked read while the device was away leaves the shade on reconnect, and the unread ones stay");
     agent.arrive(missed);
     settle(work);
     check(shade.posted.size() == 7 && agent.watchers.size() == 1, "its late live frame never posts it twice, and a reconnect keeps one watch");
     check(failures.isEmpty() && before.getLong("nativeSequence") == 1, "nothing failed");
 
+    java.util.concurrent.CountDownLatch busy = new java.util.concurrent.CountDownLatch(1);
+    work.execute(() -> { try { busy.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); } });
+    agent.arrive(agent.notify("Dana", "/telegram/chats/user:9", "telegram:user:9"));
     projection.close();
-    check(work.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS) && agent.watchers.isEmpty(), "closing stops watching");
+    check(work.isTerminated() && agent.watchers.isEmpty() && shade.posted.size() == 7 && failures.isEmpty(),
+        "closing waits for the work, drops what was queued, posts nothing more and stops watching");
     System.out.println("AgentNoticeProjectionTest checks: " + checks);
   }
 }

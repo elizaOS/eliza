@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** Presentation-only notification routes: core's closed link vocabulary. No producer URL, auth/runtime switch,
+/** Presentation-only notification routes. No producer URL, auth/runtime switch,
  * nested command or mutable component crosses this closed navigation policy. */
 public final class NativeNotificationRoute {
     private static final Set<String> FIXED_VIEWS = Set.of("/chat", "/automations", "/clock", "/notes", "/calendar", "/reminders", "/tasks", "/apps/tasks");
