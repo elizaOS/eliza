@@ -53,10 +53,11 @@ pure def lawAutoCapUsesFullCapacity(capacity: int): bool =
 
 ### Temperature and nucleus sampling are mutually exclusive
 
-If both are requested, temperature wins. A locked model's explicit
-temperature normalizes to one. Extended or adaptive thinking drops
-nucleus sampling and normalizes temperature to one. When only top-p is
-sent to an unlocked model, omit temperature. Effort wins over a fixed
+If both are requested, temperature wins. Extended or adaptive thinking
+drops nucleus sampling and normalizes temperature to one. A locked model
+normalizes temperature to one when temperature is requested or neither
+sampling parameter is supplied. When only top-p is sent without thinking,
+omit temperature. Effort wins over a fixed
 chain-of-thought budget when supported by the model, unsupported models
 drop effort, models without extended effort clamp xhigh and max to high,
 and always-adaptive models map a positive budget to adaptive thinking.

@@ -441,24 +441,26 @@ public class AgentService extends Service {
       return;
     }
     synchronized (LOCK) {
-      AgentCredentials.Active active = null;
-      try { active = credentials().current(); }
-      catch (Exception unreadable) { Log.w(TAG, "The device credential could not be read", unreadable); }
       synchronized (EPOCH_LOCK) {
         AgentPolicy.UpdateTarget held = null;
         ChildJournal.LaunchState launch = new ChildJournal.LaunchState(0, 0);
+        AgentPolicy.Counters saved = AgentPolicy.Counters.EMPTY;
         try {
           directories = new AgentDirectories(getFilesDir().toPath(), AndroidRuntimeDirectories::syncRuntimeDirectory);
           journal = new ChildJournal(directories.journal(), new AndroidChildProcesses(), directories.sync());
           hold = UpdateHold.of(this);
           launch = journal.restoreLaunch();
+          saved = journal.restoreCounters();
           held = hold.held();
         } catch (IOException | RuntimeException unreadable) {
           initFailure = "The agent's private storage could not be read: " + unreadable.getMessage();
           Log.e(TAG, initFailure, unreadable);
         }
-        policy = new AgentPolicy(active == null ? null : remember(active.account()), held, launch.epoch(), launch.staleEpoch(), this::reserveLaunch);
-        live = this;
+        policy = new AgentPolicy(null, held, launch.epoch(), launch.staleEpoch(), saved, this::reserveLaunch, this::saveCounters);
+        synchronized (policy) {
+          live = this;
+          if (initFailure == null) syncCredential();
+        }
       }
     }
     later(() -> settled(this::syncCredential));
@@ -614,6 +616,14 @@ public class AgentService extends Service {
     }
   }
 
+  private void saveCounters(AgentPolicy.Counters value) throws IOException {
+    synchronized (EPOCH_LOCK) {
+      if (live != this) throw new IOException("The agent service has ended");
+      if (initFailure != null) throw new IOException(initFailure);
+      journal.saveCounters(value);
+    }
+  }
+
   private AgentPolicy.Step publish(AgentPolicy.Step step) {
     if (!step.accepted()) return step;
     for (Effect effect : step.effects()) carryOut(effect);
@@ -700,7 +710,12 @@ public class AgentService extends Service {
     sync(active);
     AgentPolicy.State current = policy.state();
     if (!checking(current, epoch)) return;
-    if (!before.credentialHeld() && current.credentialHeld() && !Objects.equals(before.account(), current.account())) {
+    if (active == null || expired(active) || !current.holds(accountKey(active.account()), active.version())) {
+      if (current.credentialHeld()) step(new AgentPolicy.FailUnclassified("The device credential changed before launch"));
+      else step(new AgentPolicy.Refuse(AgentPolicy.Cause.CREDENTIAL, "no current device credential"));
+      return;
+    }
+    if (!Objects.equals(before.account(), current.account())) {
       later(() -> settled(() -> launchChecked(epoch, config, prepared)));
       return;
     }
@@ -917,21 +932,26 @@ public class AgentService extends Service {
 
   private void sync(AgentCredentials.Active active) {
     AgentPolicy.State state = policy.state();
-    boolean expired = active != null && active.expiresAt() > 0 && active.expiresAt() <= System.currentTimeMillis();
-    if (active == null || expired) {
-      if (state.credentialHeld()) step(expired ? new AgentPolicy.CredentialExpired() : new AgentPolicy.SignedOut());
-      return;
+    if (active == null) {
+      step(new AgentPolicy.SignedOut());
+    } else if (expired(active)) {
+      if (!state.credentialHeld() || active.version() > state.credentialVersion() || state.holds(accountKey(active.account()), active.version()))
+        step(new AgentPolicy.CredentialExpired());
+    } else {
+      publish(policy.observeCredential(remember(active.account()), active.version()));
     }
-    String account = remember(active.account());
-    if (!account.equals(state.account())) {
-      if (state.credentialHeld()) step(new AgentPolicy.SignedOut());
-      step(new AgentPolicy.AccountChanged(account));
-    }
-    step(new AgentPolicy.CredentialArrived(active.version()));
+  }
+
+  private static boolean expired(AgentCredentials.Active active) {
+    return active.expiresAt() > 0 && active.expiresAt() <= System.currentTimeMillis();
+  }
+
+  private static String accountKey(AgentCredentials.Account account) {
+    return AgentDirectories.accountDigest(account.userId(), account.organizationId());
   }
 
   private String remember(AgentCredentials.Account account) {
-    String digest = AgentDirectories.accountDigest(account.userId(), account.organizationId());
+    String digest = accountKey(account);
     accounts.put(digest, account);
     return digest;
   }
@@ -945,7 +965,7 @@ public class AgentService extends Service {
       Log.w(TAG, "The device credential could not be read for the push", unreadable);
       return;
     }
-    if (active == null || active.version() != push.version()) {
+    if (active == null || expired(active) || active.version() != push.version() || !policy.state().holds(accountKey(active.account()), active.version())) {
       Log.w(TAG, "The device credential changed before version " + push.version() + " could be pushed");
       return;
     }

@@ -136,8 +136,10 @@ shell waits 480 s before it kills the child; the child's exit then begins
 the next launch after `H::restartDelay`, as a crash does. An exit before
 readiness fails the service as `Config` or `Storage` when `L::exitClass`
 says so; any other exit before readiness is restarted after the same
-delay. Only an explicit start or a stable run resets that delay, and a
-stop asked while the child is being killed still stops the service.
+delay. A stable run resets that delay, and so does every launch that is
+not a crash restart: an explicit start, or a start after a sign-in, another
+account's key or a new mail broker. A stop asked while the child is being
+killed still stops the service.
 
 ```quint
 pure val readinessTimeoutMs = 480000
@@ -298,8 +300,9 @@ pure def sometimesAStopIsOnTheStatusChannel(s: AgentService): bool = isStopping(
 ### Any exit after readiness is a crash, and every crash is restarted after the health delay
 
 The agent never exits on its own once ready, so any code is a crash. The
-delay grows with the crashes since the last explicit start or stable run
-and stops growing at 60 s; no number of crashes leaves the agent failed.
+delay grows with the crashes since the last launch that was not a crash
+restart or the last stable run, and stops growing at 60 s; no number of
+crashes leaves the agent failed.
 
 ```quint
 pure def restartAfterCrash(attempt: int, s: AgentService): ServiceStep = launch(attempt + 1, H::restartDelay(attempt), s)
@@ -360,12 +363,19 @@ pure def stepRestartDelayResetOnlyByStartOrStableRun(before: AgentService, via: 
 
 ### Sign-out or an expired key fails the agent as Credential, and a key that arrives then starts it
 
-The credential's `SignedOutNotice` and `ExpiredNotice` withdraw the key;
-a live child is killed first, and a stopped service stays stopped. The
-next `Announce` starts the agent with no restart delay, unless an
-update holds it. A pending check keeps its epoch when its first key
-arrives. If the key selects the account, the shell lets a queued stop or
-hold run, then reads the current key before opening that account's storage.
+The credential's `SignedOutNotice` and `ExpiredNotice` withdraw the key.
+A live child is killed first and the credential failure follows its exit.
+A pending stop keeps its result. The Android shell also preserves a runtime
+failure already pending on that exit. A stopped service stays stopped and
+a storage failure stays a storage failure; a pending check or any other
+failure becomes `Failed(Credential)`. The next `Announce` starts an agent
+failed as `Credential` with no restart delay, or, while an update holds it,
+clears the failure to `Stopped`; a key that arrives while its child is being
+killed for the credential starts the agent after the exit. In any other
+state an arriving key is held and nothing starts: a stopped service stays
+stopped, and a pending check keeps its epoch. If the key selects the
+account, the shell lets a queued stop or hold run, then reads the current
+key before opening that account's storage.
 
 ```quint
 pure val versionValues = Set(1, 2, 3)
@@ -406,7 +416,9 @@ pure val weight_credentialArrived = 18
 
 The agent refuses a store opened under another account, so a live child
 is killed and a new launch follows its exit; this is not counted as a
-crash.
+crash. A crash restart pending on a killed child's exit becomes such a
+launch too. Another account's key clears a storage failure to `Stopped`;
+in any other state it only replaces the held key.
 
 ```quint
 pure def canAccountChanged(s: AgentService, version: int, account: C::Account): bool =
@@ -550,15 +562,15 @@ type UpdateOutcome = Installed({ artifact: int }) | AttemptEnded
 pure def canHoldForUpdate(s: AgentService, target: int): bool =
   s.hold == NotHeld and target >= 1 and s.child == NoChild
     and (s.phase == Stopped or isFailed(s.phase) or s.phase == Starting({ step: Checking }))
-pure def stopCheckingForHold(s: AgentService): AgentService =
-  if (s.phase == Starting({ step: Checking })) stop(s).state else s
+pure def checkedForHold(phase: ServicePhase, s: AgentService): AgentService =
+  if (phase == Starting({ step: Checking })) stop(s).state else s
 pure def holdForUpdate(s: AgentService, target: int): AgentService = {
-  val stopped = stopCheckingForHold(s)
+  val stopped = checkedForHold(s.phase, s)
   { ...stopped, hold: HeldFor({ target: target }) }
 }
 pure def canHoldWriteFailed(s: AgentService, target: int, absenceConfirmed: bool): bool = canHoldForUpdate(s, target)
 pure def holdWriteFailed(s: AgentService, target: int, absenceConfirmed: bool): AgentService = {
-  val stopped = stopCheckingForHold(s)
+  val stopped = checkedForHold(s.phase, s)
   if (absenceConfirmed) stopped else { ...stopped, hold: UnconfirmedHold({ pendingTarget: target }) }
 }
 pure def holdTarget(hold: UpdateHold): int = match hold {
@@ -587,7 +599,7 @@ pure def stepHoldChangesOnlyByReleaseOrReadback(before: AgentService, via: str, 
       and (after.hold == NotHeld or holdTarget(before.hold) == holdTarget(after.hold))))
 pure def stepHoldCancelsOnlyChecking(before: AgentService, via: str, after: AgentService, out: List[ServiceEffect]): bool =
   (via == "holdForUpdate" or via == "holdWriteFailed") implies
-    (out == List() and { ...after, hold: before.hold } == stopCheckingForHold(before))
+    (out == List() and { ...after, hold: before.hold } == checkedForHold(before.phase, before))
 pure def stepFailedReleaseKeepsState(before: AgentService, via: str, after: AgentService): bool =
   via == "releaseUpdateFailed" implies after == before
 pure def sometimesHeldForUpdate(s: AgentService): bool = s.hold != NotHeld and not(unconfirmed(s.hold)) and s.key != NoKey

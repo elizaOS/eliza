@@ -173,7 +173,9 @@ const readableDesk = Layer.effect(KeyValueStore.KeyValueStore, effect {
     if (raw.startsWith(requestsVersion)) return raw.slice(requestsVersion.length)
     const parsed = Effect.try((): unknown => JSON.parse(raw)) catch () => undefined
     const envelope = Option.getOrUndefined(decodeRequestEnvelope(parsed))
-    if (envelope === undefined || envelope.waiting.some((row) => "sender" in row)) return raw
+    if (envelope === undefined || envelope.waiting.some((row) => "sender" in row)) {
+      throw new KeyValueStore.KeyValueStoreError({ method: "get", key, message: "The wallet request desk has an unrecognized format." })
+    }
     const waiting = envelope.waiting.map((row) => ({ ...row, sender: { tag: "PrimaryAccount" } }))
     return JSON.stringify({ ...envelope, waiting })
   }

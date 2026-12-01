@@ -39,7 +39,7 @@ pure def leaseCaller(c: ControllerFacts): LeaseCaller =
   else OtherCaller
 ```
 
-### Acquiring starts a new generation that is pending until SystemUI acknowledges a visible indicator
+### Acquiring starts a new generation that is pending until SystemUI sends an extending renewal
 
 SystemUI acquires only when it holds no generation and the listener it reads
 is admitted. A lease that was still live is replaced and can never be renewed
@@ -88,11 +88,12 @@ pure def stepRefusedRenewalDropsTheGeneration(before: IndicatorLease, via: str, 
 
 ### A renewal that shows the indicator or explains why it is hidden extends the lease by 3,000 ms
 
-SystemUI renews every `renewMs`; a lease not extended within `ttlMs` (three
-renewals) expires. A visible surface, an unknown display state, or a hidden
-indicator with an explained pause extends it. Any other renewal is accepted
-and recorded, but does not extend the lease, and leaves a pending lease
-pending.
+SystemUI renews every `renewMs`; an acknowledged lease not extended within
+`ttlMs` (three renewals) expires. A visible surface, an unknown display
+state, or a hidden indicator with an explained pause extends it. Any other
+renewal is accepted without extending the lease: an acknowledged lease
+records the measurement, while a pending lease stays pending with no
+acknowledgement recorded.
 
 ```quint
 pure val renewMs = 1000

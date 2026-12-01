@@ -2,7 +2,7 @@
 
 The operator runs a deployment through the `elizaos-cloud` command line only;
 there is no HTTP admin route. The commands are `migrate`, `client
-register|update|apply|disable`, `grants mint|assign|disable|revoke`, `prices set|check`,
+register|update|apply|disable`, `grants mint|assign|complimentary-compute|disable|revoke`, `prices set|check`,
 `credits add --organization <id> --amount <µUSD> --request <id>` and
 `account delete|devices|revoke-devices --user <id>`; `serve` belongs to
 `deployment`. The organization or user named resolves to its one account
@@ -22,7 +22,11 @@ count or by the operator's own identifiers.
 > their account or sign out a lost device from one command line, so that I
 > never need to open a database row, a token or a provider secret to do it.
 
-### Only credits add and the three account commands require an existing account
+### The shared admission check requires an existing account for credit, deletion and device commands
+
+The shared check covers `credits add`, `account delete`, `account devices`
+and `account revoke-devices`. [The complimentary grant rule](#a-complimentary-offer-can-revoke-only-the-grant-it-issued)
+checks the recipient separately.
 
 Each command goes through the spec that owns its record. `client register`
 registers a client or replaces its registration
@@ -133,11 +137,12 @@ pure def lawMintRunsOnlyForABatchThatFits(accepted: bool, identity: StoreIdentit
 ### Assignment schedules a sponsored offer even before the intended account exists
 
 `grants assign --email <address> --family <family>` schedules one offer
-identified by the exact verified Gmail address and family. The command
-returns pending or activates it immediately when the address belongs to an
-eligible active account. It returns an existing offer on repeat, and creates
-no user, session or bearer code. `billing/grantCodes` owns the offer terms
-and redemption.
+identified by the Gmail address and family. An offer waits for verified
+sign-in or activates immediately for an eligible active account. The command
+reports when a paid plan or a prior grant in the family blocks the claim,
+or when the assignment has retired. A repeat uses the same offer. Assignment
+creates no user, session or bearer code. `billing/grantCodes` owns the offer
+terms and redemption.
 
 ```quint
 pure def lawAssignmentDoesNotRequireAnExistingAccount(accepted: bool, identity: StoreIdentity, account: A::AccountStatus): bool =

@@ -276,8 +276,11 @@ lemma ReversedFold(acc: seq<Candidate>, xs: seq<Candidate>)
   decreases |xs|
 {
   if |xs| > 0 {
+    var f := (acc: seq<Candidate>, c: Candidate) => ([c] + acc);
+    assert Std.Collections.Seq.FoldLeft(f, acc, xs) == Std.Collections.Seq.FoldLeft(f, [xs[0]] + acc, xs[1..]);
     ReversedFold([xs[0]] + acc, xs[1..]);
     assert forall x :: x in xs <==> x == xs[0] || x in xs[1..];
+    assert forall x :: x in ([xs[0]] + acc) <==> x == xs[0] || x in acc;
   }
 }
 

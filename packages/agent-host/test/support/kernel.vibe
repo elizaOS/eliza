@@ -2,7 +2,7 @@
 import type { DeviceStorageSnapshot } from "../../src/storage/index.vibe"
 import type { AgentPlugin, ModuleFactory } from "../../src/host/module.vibe"
 import type { RunningAgent } from "../../src/host/process.vibe"
-import { freePort, startAgentChild, type AgentChild, type AgentRun, type Transport } from "./child.ts"
+import { startAgentChild, type AgentChild, type AgentRun, type Transport } from "./child.ts"
 import { startCloudFake, type CloudFake } from "./cloud-fake.ts"
 import { httpRequest, httpRequestStream, httpSubscribe } from "./http-client.ts"
 import { launchDocument, launchFrame, scratchDirectory, writeLaunch, type FrameOptions, type LaunchFrame, type LaunchOptions, type Scratch } from "./scratch.ts"
@@ -41,7 +41,6 @@ export interface BootOptions {
   readonly launch?: LaunchOptions
   readonly frame?: FrameOptions
   readonly cloud?: boolean
-  readonly http?: boolean
   readonly env?: Readonly<Record<string, string>>
   readonly state?: Scratch
   readonly entry?: string
@@ -55,14 +54,12 @@ effect function prepare(options: BootOptions) {
   const launch = cloud === undefined ? options.launch : { ...options.launch, backend: options.launch?.backend ?? { kind: "cloud" as const, origin: cloud.origin } }
   const document = launchDocument(launch)
   const frame = launchFrame(cloud === undefined ? options.frame : { credential: { version: 1, value: deviceKey }, ...options.frame })
-  const transport: Transport = options.http === true
-    ? { kind: "http", port: try host("free port", () => freePort()) }
-    : { kind: "socket", path: state.file("agent.sock") }
-  return { state, cloud, document, frame, transport }
+  return { state, cloud, document, frame }
 }
 
 export effect function boot(options: BootOptions = {}) {
-  const { state, cloud, document, frame, transport } = try prepare(options)
+  const { state, cloud, document, frame } = try prepare(options)
+  const transport: Transport = { kind: "socket", path: state.file("agent.sock") }
   const launchFile = try host("launch file", () => writeLaunch(state, document))
   const child = try agentChild({
     launchFile,
@@ -80,6 +77,7 @@ export effect function ready(booted: Booted) {
 }
 
 export interface InProcessOptions extends BootOptions {
+  readonly http?: boolean
   readonly bundled?: ReadonlyMap<string, AgentPlugin>
   readonly modules?: ReadonlyMap<string, ModuleFactory<never>>
   readonly snapshot?: DeviceStorageSnapshot
@@ -94,20 +92,21 @@ export interface InProcess {
 }
 
 export effect function startInProcess(options: InProcessOptions = {}) {
-  const { state, cloud, document, frame, transport } = try prepare(options)
+  const { state, cloud, document, frame } = try prepare(options)
+  const binding: Transport = options.http === true ? { kind: "http", port: 0 } : { kind: "socket", path: state.file("agent.sock") }
   const [{ parseLaunch }, { startAgent }] = try host("agent host modules", () =>
     Promise.all([import("../../src/host/launch.vibe"), import("../../src/host/process.vibe")]))
   const parsed = try parseLaunch(JSON.stringify(document), JSON.stringify(frame))
   const agent = try acquireRelease(
     startAgent({
-      ...parsed, stateDirectory: state.path, binding: transport,
+      ...parsed, stateDirectory: state.path, binding,
       ...(options.bundled === undefined ? {} : { bundled: options.bundled }),
       ...(options.modules === undefined ? {} : { modules: options.modules }),
       ...(options.snapshot === undefined ? {} : { snapshot: options.snapshot }),
     }),
     (running: RunningAgent) => orDie(host("agent stop", () => running.stop())),
   )
-  return { agent, state, frame, transport, cloud } satisfies InProcess
+  return { agent, state, frame, transport: agent.binding, cloud } satisfies InProcess
 }
 
 export interface Reachable {

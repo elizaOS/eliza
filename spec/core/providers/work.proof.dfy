@@ -188,6 +188,21 @@ lemma invokeWork_ensures(s: ProviderState, workId: int)
       }
     }
     MapProviderKeepsKey(s, after);
+    assert forall i :: 0 <= i < |s.works| ==>
+      (s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+        (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+        !after.works[i].phase.Dormant? &&
+        (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)) by {
+      reveal alwaysCreatedWorkHasStarted, alwaysCleanedWorkIsInactive;
+      forall i | 0 <= i < |s.works|
+        ensures s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+          (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+          !after.works[i].phase.Dormant? &&
+          (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)
+      {
+        assert s.works[i] in s.works;
+      }
+    }
     MapProviderLifecycle(s, after);
     ProviderProgress(after);
   }
@@ -205,6 +220,8 @@ lemma settleWork_ensures(s: ProviderState, workId: int)
   ensures (inv(s) ==> canSettleWork(s, workId) ==> alwaysCreatedWorkHasStarted(settleWork(s, workId)))
   ensures (inv(s) ==> canSettleWork(s, workId) ==> stepAbortedWorkCannotStart(s, settleWork(s, workId)))
 {
+  hide *;
+  reveal inv, canSettleWork, settleWork;
   if inv(s) && canSettleWork(s, workId) {
     var after := settleWork(s, workId);
     FindProviderWork(s, workId);
@@ -212,6 +229,7 @@ lemma settleWork_ensures(s: ProviderState, workId: int)
     MapProviderAbort(s, after);
     assert forall i :: 0 <= i < |s.works| && s.works[i].id == after.keyedId ==>
       (after.works[i].id == s.works[i].id && !after.works[i].phase.WorkCleaned? && after.works[i].active && after.works[i].cause.NoAbort?) by {
+      reveal alwaysKeyedWorkCanBeJoined;
       forall i | 0 <= i < |s.works| && s.works[i].id == after.keyedId
         ensures after.works[i].id == s.works[i].id && !after.works[i].phase.WorkCleaned? && after.works[i].active && after.works[i].cause.NoAbort?
       {
@@ -223,6 +241,21 @@ lemma settleWork_ensures(s: ProviderState, workId: int)
       }
     }
     MapProviderKeepsKey(s, after);
+    assert forall i :: 0 <= i < |s.works| ==>
+      (s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+        (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+        !after.works[i].phase.Dormant? &&
+        (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)) by {
+      reveal alwaysCreatedWorkHasStarted, alwaysCleanedWorkIsInactive;
+      forall i | 0 <= i < |s.works|
+        ensures s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+          (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+          !after.works[i].phase.Dormant? &&
+          (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)
+      {
+        assert s.works[i] in s.works;
+      }
+    }
     MapProviderLifecycle(s, after);
     ProviderProgress(after);
   }
@@ -258,6 +291,21 @@ lemma cleanWork_ensures(s: ProviderState, workId: int)
       }
     }
     MapProviderKeepsKey(s, after);
+    assert forall i :: 0 <= i < |s.works| ==>
+      (s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+        (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+        !after.works[i].phase.Dormant? &&
+        (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)) by {
+      reveal alwaysCreatedWorkHasStarted, alwaysCleanedWorkIsInactive;
+      forall i | 0 <= i < |s.works|
+        ensures s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+          (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+          !after.works[i].phase.Dormant? &&
+          (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)
+      {
+        assert s.works[i] in s.works;
+      }
+    }
     MapProviderLifecycle(s, after);
     ProviderProgress(after);
   }
@@ -432,17 +480,46 @@ lemma detachCancelled_ensures(s: ProviderState, caller: int)
   ensures (inv(s) ==> canDetachCancelled(s, caller) ==> alwaysCreatedWorkHasStarted(detachCancelled(s, caller)))
   ensures (inv(s) ==> canDetachCancelled(s, caller) ==> stepAbortedWorkCannotStart(s, detachCancelled(s, caller)))
 {
+  hide *;
+  reveal inv, canDetachCancelled, detachCancelled;
   if inv(s) && canDetachCancelled(s, caller) {
     var captured :| captured in s.callers && captured.id == caller;
     ProviderCallerLookup(s, caller, captured);
     var workId := captured.workId;
     var finalWaiter := waiters(s, workId) == 1;
     var after := detachCancelled(s, caller);
-    assert after.callers == ProofLib.Filter((c: ProviderCaller) => (c.id != caller), s.callers);
+    assert after.callers == ProofLib.Filter((c: ProviderCaller) => (c.id != caller), s.callers) by {
+      reveal ProofLib.Filter;
+    }
     ProviderCallerRemoved(s, after, captured);
     MapProviderWorks(s, after);
     ProviderCallersFilter(s, after, caller);
     MapProviderAbort(s, after);
+    DetachCancelledWorkInvariants(s, after, captured, workId, finalWaiter);
+    ProviderProgress(after);
+  }
+}
+
+lemma DetachCancelledWorkInvariants(s: ProviderState, after: ProviderState, captured: ProviderCaller, workId: int, finalWaiter: bool)
+  requires inv(s) && captured in s.callers && workId == captured.workId
+  requires finalWaiter == (waiters(s, workId) == 1)
+  requires after == detachCancelled(s, captured.id)
+  requires alwaysExecutionIdentitiesUnique(after)
+  requires forall c :: c in s.callers && c != captured ==> c in after.callers
+  requires forall c :: c in after.callers ==> c in s.callers && c != captured
+  requires finalWaiter <==> !(exists c :: c in after.callers && c.workId == workId)
+  ensures alwaysCreatedWorkHasStarted(after)
+  ensures alwaysCleanedWorkIsInactive(after)
+  ensures alwaysStopReachesEveryExecution(after)
+  ensures alwaysUnwantedWorkAborted(after)
+  ensures alwaysWaiterAbortHasNoCallers(after)
+  ensures alwaysKeyedWorkCanBeJoined(after)
+{
+  hide *;
+  reveal inv, detachCancelled;
+  ProviderCallerLookup(s, captured.id, captured);
+  assert alwaysCreatedWorkHasStarted(after) && alwaysCleanedWorkIsInactive(after) && alwaysStopReachesEveryExecution(after) by {
+    reveal alwaysCreatedWorkHasStarted, alwaysCleanedWorkIsInactive, alwaysStopReachesEveryExecution;
     forall a | a in after.works
       ensures (!a.phase.Dormant? &&
         (a.phase.WorkCleaned? ==> !a.active) &&
@@ -452,6 +529,9 @@ lemma detachCancelled_ensures(s: ProviderState, caller: int)
       var w := s.works[i];
       assert w in s.works && w.phase == a.phase && w.active == a.active;
     }
+  }
+  assert alwaysUnwantedWorkAborted(after) by {
+    reveal alwaysUnwantedWorkAborted;
     forall a | a in after.works && a.phase.Working? && a.cause.NoAbort?
       ensures exists c :: c in after.callers && c.workId == a.id
     {
@@ -466,6 +546,9 @@ lemma detachCancelled_ensures(s: ProviderState, caller: int)
         assert c in after.callers;
       }
     }
+  }
+  assert alwaysWaiterAbortHasNoCallers(after) by {
+    reveal alwaysWaiterAbortHasNoCallers;
     forall a | a in after.works && a.cause.LastWaiter?
       ensures !(exists c :: c in after.callers && c.workId == a.id)
     {
@@ -476,6 +559,9 @@ lemma detachCancelled_ensures(s: ProviderState, caller: int)
         forall c | c in after.callers ensures c.workId != a.id { assert c in s.callers; }
       }
     }
+  }
+  assert alwaysKeyedWorkCanBeJoined(after) by {
+    reveal alwaysKeyedWorkCanBeJoined;
     if after.keyedId != 0 {
       FindProviderWork(s, s.keyedId);
       var w := providerWork(s, s.keyedId);
@@ -484,7 +570,6 @@ lemma detachCancelled_ensures(s: ProviderState, caller: int)
       FindProviderWork(after, after.keyedId);
       assert providerWork(after, after.keyedId) == w;
     }
-    ProviderProgress(after);
   }
 }
 

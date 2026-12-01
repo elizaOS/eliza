@@ -210,6 +210,36 @@ The warning uses the publication dates supplied by the loaded lists and
 ignores missing dates. The age disclosure leaves the existing rules in use.
 
 ```quint
+type Publication = UnknownPublication | PublishedAt({ at: int })
+pure def earlierPublication(oldest: Publication, candidate: Publication): Publication = match candidate {
+  | UnknownPublication => oldest
+  | PublishedAt(chosen) => match oldest {
+      | UnknownPublication => candidate
+      | PublishedAt(prior) => if (chosen.at < prior.at) candidate else oldest
+    }
+}
+pure def oldestKnownPublication(publications: List[Publication]): Publication =
+  publications.foldl(UnknownPublication, earlierPublication)
+pure def isUnknownPublication(publication: Publication): bool = match publication {
+  | UnknownPublication => true
+  | PublishedAt(_) => false
+}
+pure def publicationIsAtLeast(publication: Publication, at: int): bool = match publication {
+  | UnknownPublication => true
+  | PublishedAt(date) => date.at >= at
+}
+pure def lawOldestPublicationIsAbsentOrAnInputMinimum(publications: List[Publication]): bool = {
+  val oldest = oldestKnownPublication(publications)
+  match oldest {
+    | UnknownPublication => publications.every(isUnknownPublication)
+    | PublishedAt(date) => publications.includes(oldest) and
+        publications.every((publication) => publicationIsAtLeast(publication, date.at))
+  }
+}
+pure val publicationsValues: Set[List[Publication]] = Set(
+  List(), List(UnknownPublication), List(PublishedAt({ at: 0 })),
+  List(PublishedAt({ at: 1000 }), UnknownPublication, PublishedAt({ at: 0 })),
+  List(PublishedAt({ at: 0 }), PublishedAt({ at: 1000 }), PublishedAt({ at: 0 })))
 pure val publicationNoticeAfterMs = 604800000
 pure def publishedListIsStale(publishedAt: int, now: int): bool =
   now - publishedAt > publicationNoticeAfterMs

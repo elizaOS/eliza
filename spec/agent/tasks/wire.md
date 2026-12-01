@@ -164,8 +164,10 @@ pure def storageProbe(h: TH::TaskHost, inspected: TaskStorage): TaskStorage = if
 ### A view shows six public fields of the held task, or null
 
 `hasUnknownOutcome` is true exactly while the task's operation is unknown.
-The client copies the six fields; a reply with no `task` member, or one that
-is neither null nor a valid view, is invalid and never read as no task.
+The wire view carries `schemaVersion: 1` (checked by `wellFormed`) beside
+the five fields modeled in `ShownView`; a reply with no `task` member, or
+one that is neither null nor a valid view, is invalid and never read as no
+task.
 
 ```quint
 type ViewStatus = ShownActive | ShownPaused | ShownWaiting | ShownBlocked | ShownCompleted | ShownCancelled

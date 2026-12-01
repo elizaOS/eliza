@@ -108,8 +108,9 @@ event read may be proposed from any screen; a new event on the phone's own
 calendar, a named event and an availability check from Home or Calendar;
 a selected read, delete or new event in a chosen calendar only with that
 phone record selected. A selected app calendar record is never proposed to
-the phone. A new event on the phone's own calendar is offered wherever the
-phone negotiated it, beside the agent's own calendar: the model reads from
+the phone. The tool form for a new event on the phone's own calendar is
+advertised wherever the phone negotiated it, beside the agent's own
+calendar, and admitted from Home or Calendar: the model reads from
 the owner's request which calendar it names, so one request writes one
 store, and code matches no calendar words.
 

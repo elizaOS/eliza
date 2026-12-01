@@ -18,7 +18,7 @@ says.
 
 ### Only the answer to the current foreground start can make the viewfinder ready
 
-Every start and every stop takes a new epoch. A start waits for the queued
+Every start with a registered plugin and every stop takes a new epoch. A start waits for the queued
 preview releases before it asks the bridge for a preview, so a new preview
 never races the release of the last one. An answer to an older epoch moves
 nothing; if that late preview did come up and no newer start owns the

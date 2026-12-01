@@ -717,7 +717,7 @@ it.effect(`The stager a consumer runs by path takes the descriptors, launchers a
   }
 }, 240_000)
 
-it.effect.skipIf(skipped !== null)(`Refuse to stage over an existing output and stop at admission when asked, leaving nothing behind${suffix} (spec/os/image/staging.md, "Only an admitted, rendered overlay is published, once, and never over an existing output"; spec/os/image/staging.md, "A call settles as published, refused or admission-checked, with its private copy cleaned up")`, effect () => {
+it.effect.skipIf(skipped !== null)(`Refuse to stage over an existing output and stop at admission when asked, leaving nothing behind${suffix} (spec/os/image/staging.md, "Only an admitted, rendered overlay is published, once, and never over an existing output"; spec/os/image/staging.md, "A call settles as published, refused or admission-checked after any needed cleanup is attempted")`, effect () => {
   provide NodeServices.layer {
     const k = try kit("image-publish")
     if (k === undefined) return

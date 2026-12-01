@@ -404,21 +404,22 @@ pure def coverageAnswer(served: bool): CoverageAnswer = if (served) ReportedCove
 
 ## Story: Hear Maps answer in its own words
 
-> As the owner, I want what Maps found said to me as Maps wrote it, with
-> its card, nearest places first, and a failure that tells me whether
-> asking again can help.
+> As the owner, I want Maps results returned with their cards, nearest
+> places first, verbatim only where the wording rules require it, and a
+> failure that tells me whether asking again can help.
 
-### Every Maps answer is the action's own text, and a failure says whether asking again can help
+### A Maps failure tells the reply model whether asking again can help
 
-A Maps action's answer, its numbered question and its card are shown to
-the owner as the action wrote them, never reworded by the model. Only the
-coaching refusal of a screen selection handle (above) stays out of what
-the owner sees. A failure carries Cloud's own sentence and whether the
-same request can be tried again: only when Maps was unreachable, timed
-out or asked the owner to wait. Every Maps action declares the Maps
-context, registered with its label, beside the general context every
-owner turn is planned in, so it runs on any owner turn and the owner sees
-"Using Maps" while it does ([planning](../agent/conversation/planning.md)).
+A Maps action supplies its result text and card to the reply model (using
+its own text verbatim only for a share-permission question per Rule 1 above;
+ordinary replies are worded by the model). Only the coaching refusal of a
+screen selection handle (above) stays out of what the owner sees. A failure
+carries Cloud's own sentence and whether the same request can be tried
+again: only when Maps was unreachable, timed out or asked the owner to
+wait. Every Maps action declares the Maps context, registered with its
+label, beside the general context every owner turn is planned in, so it
+runs on any owner turn and the owner sees "Using Maps" while it does
+([planning](../agent/conversation/planning.md)).
 
 ```quint
 pure val mapsContext = "maps"

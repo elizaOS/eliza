@@ -4,9 +4,10 @@ Sources are `runtime/run-terminal-owner.ts`, `types/effects.ts` and `services/po
 
 ## Story: Finalize one run after all admitted child work
 
-> As a host, I want a run to end once, with its first terminal outcome and
-> error, after every captured child and terminal subscriber has finished,
-> so that RUN_ENDED is emitted exactly once and reports what happened.
+> As a host, I want a run to emit RUN_ENDED once, with its first terminal
+> outcome and error, after every captured child has finished, and to return
+> only after every terminal subscriber has finished, so that RUN_ENDED
+> reports what happened.
 
 A schedule failure clears the request so a caller may retry. Work failure is diagnosed and the child promise then fulfills; it does not overwrite the terminal outcome.
 

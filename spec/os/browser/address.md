@@ -96,9 +96,10 @@ pure def lawUnreadableTextIsRefusedFirst(facts: AddressFacts, fallback: DefaultP
 
 ### Only an HTTP or HTTPS address that parsed without credentials is ever opened
 
-`javascript:`, `file:` and every other typed scheme is refused, whatever
-protocol the host assumes, and so is an address with a user name or
-password.
+`javascript:`, `file:` and every other non-web typed scheme is never opened
+(explicit typed schemes are refused, while scheme-shaped search operators
+such as `site:` fall back to search), whatever protocol the host assumes,
+and so is an address with a user name or password.
 
 ```quint
 pure def lawOnlyWebAddressesOpen(facts: AddressFacts, fallback: DefaultProtocol): bool = {

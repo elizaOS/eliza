@@ -87,15 +87,16 @@ the owner wrote are matched first; a spoken reading ("four one five, five five
 five, oh one double oh", or the digits an ASR split up) is matched only when no
 written number is the same, so a written number is never made ambiguous by a
 spoken reading of the words around it. Two of the owner's numbers that both
-match are never chosen between. The text the owner asked to send is cut out
+match are never chosen between, unless one of them has exactly the proposed
+digits. The text the owner asked to send is cut out
 of the words first, where it occurs as whole words and preferably last, never
 by a cut that would take away the proposed recipient; when the model reworded
 the text, no number inside it can be the recipient. When the owner's number
 reached the model only as a contact reference, digits the model wrote for it
-are invented: the model is told which reference to copy. When the owner wrote
-the proposed number's digits but not as one number ("415-555 0100 0199",
-"415/555/0100"), or wrote a run of digits longer than a dial form holds,
-the owner is asked to type it again with digits only.
+are invented: the model is told which reference to copy. Otherwise, when the
+owner wrote the proposed number's digits but not as one number ("415-555 0100
+0199", "415/555/0100"), or inside a run of digits longer than a dial form
+holds, the owner is asked to type it again with digits only.
 
 ```quint
 type NumberMatch = NoOwnerNumber | WrittenOwnerNumber | SpokenOwnerNumber | SeveralOwnerNumbers

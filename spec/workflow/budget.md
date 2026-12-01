@@ -22,8 +22,9 @@ the call count by one and records its cost. A call's tokens are its estimated
 prompt tokens plus the output bound it is sent with as its maximum: the smaller
 of 4,096 tokens and what remains under the step and run token ceilings, so the
 ceilings bound everything a run can spend; a call with no output room left is
-not admitted. Reaching any ceiling exhausts the
-budget so no further model call is admitted. A call exceeding any remaining
+not admitted. Reaching any run ceiling (total run tokens, model calls, or
+cost) exhausts the budget so no further model call is admitted (a step
+reaching only its per-step token ceiling leaves room for later steps). A call exceeding any remaining
 ceiling exhausts the budget without admitting the call. Halting a budget is
 permanent.
 

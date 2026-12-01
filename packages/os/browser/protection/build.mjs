@@ -90,32 +90,43 @@ export async function buildBrowserProtection(
     !existsSync(join(root, "../../dist/gen/os__browser__protection.js"))
   )
     throw Error("The browser protection model has not been generated");
-  await build({
-    entryPoints: [join(root, "advisory.mjs"), join(root, "warning.mjs")],
-    ...(useSourceModel ? { conditions: ["eliza-source", "module"] } : {}),
-    bundle: true,
-    format: "esm",
-    platform: "browser",
-    charset: "utf8",
-    outdir: output,
-    outExtension: { ".js": ".mjs" },
-    logLevel: "silent",
-  });
   const engine = await readFile(join(root, "extension.mjs"), "utf8");
   // Attribution fields stay at build time; a local notice path never ships.
   const runtimeFeeds = feeds.map(({ notice, homepage, ...feed }) => feed);
-  await writeFile(
-    join(output, "background.mjs"),
+  const background =
     engine +
-      "\nexport const protection = installBrowserProtection({chrome:globalThis.chrome,..." +
-      JSON.stringify({
-        feeds: runtimeFeeds,
-        ...(excluded.length ? { neverBlock: excluded } : {}),
-        refreshAlarm,
-        exceptionAlarm,
-        advisory,
-      }) +
-      "});\n",
+    "\nexport const protection = installBrowserProtection({chrome:globalThis.chrome,..." +
+    JSON.stringify({
+      feeds: runtimeFeeds,
+      ...(excluded.length ? { neverBlock: excluded } : {}),
+      refreshAlarm,
+      exceptionAlarm,
+      advisory,
+    }) +
+    "});\n";
+  await Promise.all(
+    [
+      {
+        entryPoints: [join(root, "advisory.mjs"), join(root, "warning.mjs")],
+        outdir: output,
+        outExtension: { ".js": ".mjs" },
+      },
+      {
+        stdin: { contents: background, sourcefile: "background.mjs", resolveDir: root },
+        external: ["./advisory.mjs", "./policy.mjs"],
+        outfile: join(output, "background.mjs"),
+      },
+    ].map((entry) =>
+      build({
+        ...entry,
+        ...(useSourceModel ? { conditions: ["eliza-source", "module"] } : {}),
+        bundle: true,
+        format: "esm",
+        platform: "browser",
+        charset: "utf8",
+        logLevel: "silent",
+      }),
+    ),
   );
   const manifest = {
     manifest_version: 3,

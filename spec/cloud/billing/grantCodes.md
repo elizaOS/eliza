@@ -44,8 +44,10 @@ allowance months a grant opens are `spec/cloud/billing/allowance.md`.
 ### A redeem accepts the idempotency header or a legacy body key and rejects conflicting values
 
 The caller can send `Idempotency-Key` or the legacy `idempotencyKey` body
-field. If both are present and differ, or the key is missing or malformed,
-the request is invalid before any code is used.
+field. The shell rejects an explicitly empty field. `agreedRequestKey`
+selects the key when the supplied fields agree or only one is present.
+The shell checks the result against the 8-to-128-character key format
+before using any code. A missing, conflicting or malformed key is invalid.
 
 ```quint
 pure def agreedRequestKey(header: str, body: str): str =
@@ -161,14 +163,21 @@ pure def stepTermsNeverChangeOnceMinted(before: Code, after: Code): bool =
 
 ### A sponsored inference offer is lifetime Pro for one account with a verified Gmail address and no open paid plan
 
-An operator can mint a bearer code or assign an offer to one exact Gmail
-address. An assigned offer has no bearer code and can be issued only to the
-active account that proves that address. If the account does not yet exist,
-the offer waits for authenticated billing or inference after that address is
+An operator can mint sponsored bearer codes or assign an offer to one exact
+Gmail address. Either kind is lifetime Pro, redeemable once, and requires no
+paid plan. A sponsored mint with other terms is refused. A sponsored bearer
+code is redeemable only by an account with a verified Gmail address. An active
+account without one receives `400 grant_code_invalid`, as for an unknown
+code, unless its organization already redeemed that code and gets its grant
+back as a replay. An assigned offer has no bearer code and can be issued only
+to the active account that proves the assigned address. If the account does
+not yet exist, the offer waits for authenticated billing or inference after that address is
 verified. The deployment stores only the keyed digest of the assigned address
-and a stable key for that address and family. A retry finds the same offer,
-and a refused or interrupted claim leaves the offer pending. The usual family,
-replay and paid-plan rules apply to both kinds of sponsor offer.
+and a stable key for that address and family. A retry finds the same offer.
+An open paid plan or a prior grant in its family blocks the claim. An
+interrupted claim leaves a pending offer available for retry. An erased
+account's retired offer stays retired. The usual family, replay and
+paid-plan rules apply to both kinds of sponsor offer.
 
 ```quint
 type GrantAudience = AnyAccount | VerifiedGmail | AssignedGmail
