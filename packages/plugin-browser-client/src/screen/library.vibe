@@ -1,4 +1,4 @@
-// spec/browser/screen/library.md, "The library is read when it opens and again on request, never under a write"; spec/browser/screen/library.md, "The latest read gives the bookmarks and history, says it could not read them, or finds the bookmark list damaged and offers once to replace it"; spec/browser/screen/library.md, "Bookmarking the shown page adds it when it is an HTTPS page without a user name or password and fewer than a hundred are saved, and otherwise says why not"; spec/browser/screen/library.md, "A write that lands changes the lists, and one that fails changes nothing and says so"
+// spec/browser/screen/library.md, "The library is read when it opens and again on request, never under a write"; spec/browser/screen/library.md, "The latest read gives the bookmarks and history, says it could not read them, or finds the bookmark list damaged"; spec/browser/screen/library.md, "Bookmarking the shown page adds it when it is an HTTPS page without a user name or password and fewer than a hundred are saved, and otherwise says why not"; spec/browser/screen/library.md, "A write that lands changes the lists, and one that fails changes nothing and says so"
 import { bookmarkBrowserUrl, type BrowserBookmarkList, type BrowserPageBinding } from "@elizaos/os-bridges"
 import * as Tabs from "../../gen/browser__screen.effect.vibe"
 import * as Library from "../../gen/browser__screen__library.effect.vibe"
@@ -129,11 +129,6 @@ effect function bookmarkWritten(ticket: number): Library.Event!!(BrowserTabHost 
   } catch () => failed
 }
 
-effect function repairedBookmarks(ticket: number): Library.Event!!(LibraryRows | Library.Machine) {
-  if (Library.canWritten(try (try Library.Machine).get(), ticket)) try (try LibraryRows).keep([])
-  return { type: "written", ticket, ok: true }
-}
-
 // spec/browser/screen/library.md, "Removing a history row forgets only the visit the owner selected"; spec/browser/screen/library.md, "Clearing history asks first, and can be cancelled"
 export effect function editHistory(choice: HistoryChoice): boolean!!(BrowserPages | LibraryRows | Library.Machine) {
   const rows = try LibraryRows
@@ -188,7 +183,6 @@ export function libraryJob(fx: Library.Effect): BrowserJob<Library.Event, Librar
   return match (fx) {
     when { tag: "Load", let ticket }: answer("read library", load(ticket), { type: "loaded", ticket, ok: false, damaged: false, count: 0, entries: 0 } as Library.Event);
     when { tag: "Write", let write, let job }: job === "Clearing" ? run("write history", historyRequested(write))
-      : job === "Repairing" ? answer("repair bookmarks", repairedBookmarks(write), { type: "written", ticket: write, ok: false } as Library.Event)
       : answer("write library", bookmarkWritten(write), { type: "written", ticket: write, ok: false } as Library.Event);
   }
 }

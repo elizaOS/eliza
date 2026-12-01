@@ -3,8 +3,8 @@
 Bookmarks and history, shown together from the Browser's menu. The device
 keeps both in its [tab host storage](../../os/browser/tabHost/storage.md),
 or in the web app's local storage. The library reads
-them, changes them one write at a time, and offers to replace a saved bookmark
-list it cannot read. The web app keeps the saved addresses readable by earlier
+them, changes them one write at a time, and says when the saved bookmark
+list is damaged, which the device keeps as it is. The web app keeps the saved addresses readable by earlier
 versions. It uses saved titles when their ordered addresses match the list. A page enters
 history when it commits in a normal tab ([Address](./address.md)), and
 clearing all browsing data ([Browser](./index.md)) empties history too.
@@ -16,18 +16,19 @@ clearing all browsing data ([Browser](./index.md)) empties history too.
 
 ### The library holds its read of the saved lists, the bookmarks and history counted, the one write under way, and what it last told the owner
 
-A damaged saved list cannot be read; the Browser offers once to replace it.
-The limits are the tab host storage's: its bookmarks and its saved history.
+A damaged saved list cannot be read, and the device keeps it as it is, so
+that the bookmarks in it are never lost to a replacement: the Browser says
+so, and changes nothing in it. The limits are the tab host storage's: its bookmarks and its saved history.
 
 ```quint
 import read as R from "../../core/read"
 import storage as S from "../../os/browser/tabHost/storage"
 
-type Job = Idle | Adding | Removing | Repairing | Clearing
+type Job = Idle | Adding | Removing | Clearing
 type Notice = Quiet | NotSecure | Full | Unread | Failed | HistoryFailed
 type Effect = Load({ ticket: int }) | Write({ write: int, job: Job })
 type Library = {
-  read: R::Read, damaged: bool, offered: bool, marks: int, history: int,
+  read: R::Read, damaged: bool, marks: int, history: int,
   job: Job, write: int, kept: int, confirming: bool, notice: Notice,
 }
 type Step = { state: Library, out: List[Effect] }
@@ -36,7 +37,7 @@ pure val maxMarks = S::maxBookmarks
 pure val maxHistory = S::maxSavedHistory
 
 pure val initial: Library = {
-  read: R::unread, damaged: false, offered: false, marks: 0, history: 0,
+  read: R::unread, damaged: false, marks: 0, history: 0,
   job: Idle, write: 0, kept: 0, confirming: false, notice: Quiet,
 }
 
@@ -61,18 +62,18 @@ pure def askRead(s: Library): Step =
   { state: { ...s, read: asked }, out: List(Load({ ticket: asked.ticket })) }
 ```
 
-### The latest read gives the bookmarks and history, says it could not read them, or finds the bookmark list damaged and offers once to replace it
+### The latest read gives the bookmarks and history, says it could not read them, or finds the bookmark list damaged
 
-A failure leaves what was saved untouched. While the offer stands, later
-failures say nothing more.
+A failure leaves what was saved untouched. While the list is known to be
+damaged, later failures say nothing more.
 
 ```quint
 pure def canLoaded(s: Library, ticket: int, count: int, entries: int): bool =
   R::canAnswer(s.read, ticket) and count >= 0 and count <= maxMarks and entries >= 0 and entries <= maxHistory
 
 pure def loaded(s: Library, ticket: int, ok: bool, damaged: bool, count: int, entries: int): Library =
-  if (ok) { ...s, read: R::answer(s.read, true), damaged: false, offered: false, marks: count, history: entries, notice: Quiet }
-  else if (damaged) { ...s, read: R::answer(s.read, false), damaged: true, offered: true, notice: if (s.offered) s.notice else Quiet }
+  if (ok) { ...s, read: R::answer(s.read, true), damaged: false, marks: count, history: entries, notice: Quiet }
+  else if (damaged) { ...s, read: R::answer(s.read, false), damaged: true, notice: if (s.damaged) s.notice else Quiet }
   else { ...s, read: R::answer(s.read, false), notice: Unread }
 ```
 
@@ -106,14 +107,6 @@ pure def lawOnlySecurePagesAreBookmarked(secure: bool, userInfo: bool): bool =
   mark(readLibrary, secure, userInfo).out.length() > 0 implies (secure and not(userInfo))
 ```
 
-### The damaged list is replaced, when the owner asks, by an empty one
-
-```quint
-pure def canRepair(s: Library): bool = s.damaged and s.job == Idle and s.read.status != R::Loading
-
-pure def repair(s: Library): Step = writing(Repairing, s)
-```
-
 ### A write that lands changes the lists, and one that fails changes nothing and says so
 
 ```quint
@@ -124,24 +117,18 @@ pure def written(s: Library, ticket: int, ok: bool): Library =
   if (not(ok)) done
   else if (s.job == Adding) { ...done, marks: s.marks + 1 }
   else if (s.job == Removing) { ...done, marks: s.marks - 1 }
-  else if (s.job == Repairing) { ...done, damaged: false, offered: false, marks: 0, read: R::answer(s.read, true) }
   else { ...done, history: s.history - s.kept }
 ```
 
-### Nothing is written to a list that has not been read, nor while it is being read, and a damaged list is only ever replaced
+### Nothing is written to a list that has not been read, nor while it is being read, and a damaged list is never written
+
+As the device's [tab host storage](../../os/browser/tabHost/storage.md)
+keeps a damaged bookmark record as it is, the library never writes to one.
 
 ```quint
 pure def alwaysWritesWaitForTheRead(s: Library): bool =
-  ((s.job == Adding or s.job == Removing or s.job == Clearing) implies hydrated(s))
-    and (s.job != Idle implies s.read.status != R::Loading)
-    and (s.job == Repairing implies s.damaged)
+  (s.job != Idle implies (hydrated(s) and s.read.status != R::Loading))
     and (s.damaged implies not(hydrated(s)))
-```
-
-### The recovery offer stands only for a damaged list
-
-```quint
-pure def alwaysTheOfferIsForADamagedList(s: Library): bool = s.offered implies s.damaged
 ```
 
 ### At most a hundred bookmarks are kept
@@ -176,7 +163,7 @@ pure def sometimesEmpty(s: Library): bool = hydrated(s) and s.marks == 0 and s.h
 
 pure def sometimesFull(s: Library): bool = s.notice == Full
 
-pure def sometimesDamaged(s: Library): bool = s.offered and s.job == Idle
+pure def sometimesDamaged(s: Library): bool = s.damaged and s.job == Idle
 
 pure def sometimesUnread(s: Library): bool = s.notice == Unread and s.marks > 0
 ```
