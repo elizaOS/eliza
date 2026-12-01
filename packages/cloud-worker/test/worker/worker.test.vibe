@@ -1195,6 +1195,9 @@ module cachedJourney {
       await grantRuntime.lookup(publicCredential, true)
       const split = await publicSpeechTicket()
       const beforeSplit = speech.connections.length
+      const splitHold = (direction: "Transcribe" | "Synthesize") => grantRuntime.cache.prefix + "usage:call:" + renderHoldKey({ organizationId: org }, {
+        service: "MeteredSpeech", caller: org, requestId: split.sessionId, part: { tag: "SpeechWindow", direction, window: 1 },
+      })
       const dialClock = vi.spyOn(Date, "now")
       let splitPermit: typeof livePair.Type[1] | undefined
       const provider = ProviderSockets.defaultValue()
@@ -1206,11 +1209,23 @@ module cachedJourney {
             dialClock.mockReturnValue(splitPermit.publicPermitStartsBefore)
           })), beforeStart) : beforeStart),
       })
-      afterReceipt = async (args, result) => { splitPermit = await readPair(split.sessionId, beforeSplit, args, result) ?? splitPermit }
+      let droppedClose = false
+      afterReceipt = async (args, result) => {
+        splitPermit = await readPair(split.sessionId, beforeSplit, args, result) ?? splitPermit
+        if (!droppedClose && args[0] === "EVAL" && args[2] === 3 && args[3] === splitHold("Transcribe") && args[6] === "chargeable" && result === 1) {
+          droppedClose = true
+          throw new Error("fixture dropped the transcription close reply")
+        }
+      }
       try {
         splitRelay.send({ t: "hello", token: split.token, errorReasons: true })
         const frames = await splitRelay.until((frame) => frame.kind === "close" || (frame.kind === "text" && frame.frame.t === "ready"))
         assert.deepEqual([frames.at(-1)?.kind, speech.connections.length], ["close", beforeSplit + 1])
+        await vi.waitFor(async () => {
+          assert.equal(droppedClose, true)
+          assert.deepEqual(await grantRuntime.cache.command(["HMGET", splitHold("Synthesize"), "state", "settlement"]),
+            ["free", JSON.stringify({ kind: "known", actual: 0 })])
+        })
       } finally {
         afterReceipt = undefined
         dialClock.mockRestore()
@@ -1219,6 +1234,7 @@ module cachedJourney {
       await drain()
       assert.ok(splitPermit)
       await sweepAt(splitPermit.publicPermitStartsBefore)
+      await sweepAt(splitPermit.publicPermitStartsBefore + 5_000)
       const splitUsage = await database.db.query(
         "SELECT p.cost_upper::integer, u.outcome, u.charged::integer FROM public_inference_permits p JOIN usage_records u ON u.hold_key LIKE $1 WHERE p.id = $2 ORDER BY u.outcome",
         ["%" + split.sessionId + "%", splitPermit.publicPermitId]

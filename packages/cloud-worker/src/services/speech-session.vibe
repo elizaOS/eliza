@@ -826,9 +826,10 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
     return decision
   }
   const checkWindow = (known: AdmittedSpeechWindow, now: number) => effect {
-    if (now >= known.expiresAt || providerObservation.tag === "RefusedProviderObservation") throw refused("SessionClosed")
+    if (providerObservation.tag === "RefusedProviderObservation") throw refused("SessionClosed")
     const denied = cachedGrantRefusal(known.access.grant, now)
     if (denied !== undefined) throw denied
+    if (now >= known.expiresAt) throw refused("SessionClosed")
     if (known.supplierStartsBefore !== undefined && now >= known.supplierStartsBefore) throw refused("ServiceUnavailable", "NoReason", now + 1000)
   }
   const beforeProviderStart = (window: number) => effect {
@@ -953,14 +954,16 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       const known = windows.get(window)
       if (!known) return
       complete(window)
-      for (const direction of directions) {
+      const closed = try Effect.all(directions.map((direction) => Effect.result(effect {
         const outcome = settlementFor(direction, known.dispatched, usage, known.rates)
         if (known.receipt.kind === "reserved") try finishInference(known.access, holdOf(known.receipt.holds, direction), outcome)
         else {
           const finish = known.receipt.finishes.get(direction)
           if (finish) try finish(outcome)
         }
-      }
+      })))
+      const failed = closed.find(Result.isFailure)
+      if (failed !== undefined) throw failed.failure
       state = try apply(state, { type: "settleWindow", window })
       windows.delete(window)
       if (canClose(state)) state = try apply(state, { type: "close" })
