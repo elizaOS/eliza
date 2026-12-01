@@ -687,7 +687,10 @@ grants the install of its own updates without asking: a phone handed to
 someone new updates on its own, while a launcher installed by hand asks
 once. The permission comes from the phone in `observePhone`. While the phone
 reports starting, the launcher reads it again once the 30-second window has passed
-so automatic updates do not wait for a visibility change.
+so automatic updates do not wait for a visibility change. A reading the launcher
+could not take, because the phone did not answer or its signing root could not
+be kept, is read again after a minute, then two, four and eight, and then every
+fifteen, for the same reason.
 
 ```quint
 pure def automaticStatus(s: Updates): str =
