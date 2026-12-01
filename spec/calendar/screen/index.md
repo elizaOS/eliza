@@ -158,7 +158,7 @@ agent than the one asked is no answer: the read failed.
 pure def canPhoneAnswered(s: Calendar, ticket: int): bool = P::allows(s.access) and R::canAnswer(s.phone, ticket)
 
 pure def phoneAnswered(s: Calendar, ticket: int, ok: bool, rows: int, limited: bool): Calendar =
-  { ...s, phone: R::answer(s.phone, ok), phoneRows: if (ok and rows > 0) rows else 0, phoneLimited: ok and rows > 0 and limited }
+  { ...s, phone: R::answer(s.phone, ok), phoneRows: if (ok and rows > 0) rows else 0, phoneLimited: ok and limited }
 
 pure def canGoogleAnswered(s: Calendar, ticket: int): bool = s.connected and R::canAnswer(s.google, ticket)
 
@@ -171,14 +171,16 @@ pure def googleAnswered(s: Calendar, ticket: int, ok: bool, rows: int, limited: 
 Android gives at most two thousand events to one read and says when it
 stopped there; the agent says when Google gave only part of its window. The
 rows given are shown with that said; a day shown as limited is never shown
-as empty, even where Google's part held none of it.
+as empty, even where the part returned held none of it.
 
 ```quint
-pure def alwaysOnlyRowsShownAreLimited(s: Calendar): bool =
-  (s.phoneLimited implies s.phoneRows > 0)
+pure def alwaysLimitedReadsAreForTheAnchoredDay(s: Calendar): bool =
+  (s.phoneLimited implies (P::allows(s.access) and s.phoneDay == s.anchor and (s.phone.status == R::Loaded or s.phone.status == R::Loading)))
     and (s.googleLimited implies (s.connected and s.googleDay == s.anchor and (s.google.status == R::Loaded or s.google.status == R::Loading)))
 
 pure def sometimesLimited(s: Calendar): bool = s.phoneLimited and s.googleRows > 0
+
+pure def sometimesPhoneLimitedWithoutRows(s: Calendar): bool = s.phoneLimited and s.phoneRows == 0
 
 pure def sometimesGoogleLimitedWithoutRows(s: Calendar): bool = s.googleLimited and s.googleRows == 0
 ```
@@ -500,10 +502,16 @@ no empty day, only one to connect.
 ```quint
 pure def empty(s: Calendar): bool =
   canRefresh(s)
-    and (P::allows(s.access) implies (s.phone.status == R::Loaded and s.phoneRows == 0))
+    and (P::allows(s.access) implies (s.phone.status == R::Loaded and s.phoneRows == 0 and not(s.phoneLimited)))
     and (s.connected implies (s.google.status == R::Loaded and s.googleRows == 0 and not(s.googleLimited)))
     and s.hidden.size() == 0
     and s.reminders == 0
+
+pure def lawAnEmptyPhoneReadNeedsCompleteness(limited: bool): bool =
+  val waiting = accessAnswered(initial, P::Granted).state
+  val answered = phoneAnswered(waiting, waiting.phone.ticket, true, 0, limited)
+  canPhoneAnswered(waiting, waiting.phone.ticket)
+    and answered.phoneLimited == limited and empty(answered) == not(limited)
 ```
 
 ### A day can be empty, with Google alone too
