@@ -84,7 +84,8 @@ export function generatedWorkflows(service: WorkflowService) {
     const priorReceipt = effect () => {
       const prior = try receiptOf(mutationId)
       if (prior === undefined) return undefined
-      if (prior.sourceDigest !== sourceDigest || prior.operation !== (workflowId === undefined ? "create" : "edit") || (workflowId !== undefined && prior.workflowId !== workflowId)) {
+      const editMatches = workflowId === undefined || (prior.workflowId === workflowId && prior.previousVersionId === p.expectedVersionId)
+      if (prior.sourceDigest !== sourceDigest || prior.operation !== (workflowId === undefined ? "create" : "edit") || !editMatches) {
         throw new WorkflowRefused({ status: 409, message: "This save identity was used for another change", ...notApplied })
       }
       return { receipt: prior }
