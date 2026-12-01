@@ -27,11 +27,11 @@ import {
 } from "./render";
 import {
   ADMISSION_GATE_CLASS,
-  ELIZA_DEPLOYMENT_ID,
   DEPLOYMENT_COMPONENTS,
   type DeploymentComponentName,
   type DeploymentEnvironment,
   type DeploymentRoute,
+  ELIZA_DEPLOYMENT_ID,
   LOGIN_DERIVED_VARS,
   WEB_DERIVED_VARS,
 } from "./schema";

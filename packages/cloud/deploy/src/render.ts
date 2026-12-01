@@ -17,12 +17,12 @@
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
+  ADMISSION_GATE_CLASS,
   type Deployment,
   type DeploymentComponentName,
   type DeploymentEnvironment,
   type DeploymentEnvironmentName,
   ELIZA_DEPLOYMENT_ID,
-  ADMISSION_GATE_CLASS,
   mentionsElizaHost,
 } from "./schema";
 

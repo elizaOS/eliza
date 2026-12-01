@@ -138,6 +138,7 @@ const outstandingCalls = new Set<Call>();
 let releaseOutstandingStore = () => {};
 const gatePaths: string[] = [];
 const confirmedSupplierCosts: number[] = [];
+const exposureOwners = new Set<string>();
 const issuedSpeechPermits: Array<{
   provider: string;
   maximumMicros: number;
@@ -152,7 +153,6 @@ let providerOutputLimit: number | undefined;
 let routedPreference: unknown;
 let directServiceTier: unknown;
 const pricingWhileServing: boolean[] = [];
-let exposureFixture = 0;
 const elevenFixtureKey = "eleven-key-for-single-store-call-test";
 const ownVoice = "OwnedVoice01abcDEFGHI";
 const libraryVoice = "LibraryVoice02abcDEFG";
@@ -188,9 +188,8 @@ function gateNamespace(exposure: boolean) {
           if (path === "/public-inference-exposure") {
             const namespace =
               await speechStorage.getDurableObjectNamespace("EXPOSURE");
-            const holder = namespace.get(
-              namespace.idFromName(exposureFixture + "/" + name),
-            );
+            exposureOwners.add(name);
+            const holder = namespace.get(namespace.idFromName(name));
             const payload = await request.text();
             const command = JSON.parse(payload);
             if (
@@ -733,7 +732,21 @@ beforeAll(async () => {
         type: "ESModule",
         path: "worker.js",
         contents: `
-        export { PublicInferenceExposure } from "./owner.js";
+        import { PublicInferenceExposure } from "./owner.js";
+        export class TestExposure extends PublicInferenceExposure {
+          constructor(state, env) {
+            super(state, env);
+            this.storage = state.storage;
+          }
+          async fetch(request) {
+            if (new URL(request.url).pathname === "/reset-test-storage") {
+              await this.storage.deleteAlarm();
+              await this.storage.deleteAll();
+              return new Response(null, {status: 204});
+            }
+            return super.fetch(request);
+          }
+        }
         export default {fetch() {return new Response();}};`,
       },
       {
@@ -743,7 +756,7 @@ beforeAll(async () => {
       },
     ],
     durableObjects: {
-      EXPOSURE: { className: "PublicInferenceExposure", useSQLite: true },
+      EXPOSURE: { className: "TestExposure", useSQLite: true },
     },
     bindings: {
       PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify({
@@ -1021,7 +1034,16 @@ afterEach(async () => {
   strictBodyOpen = false;
   releaseOutstandingStore();
   for (const call of outstandingCalls) await finish(call);
-  exposureFixture += 1;
+  if (exposureOwners.size) {
+    const namespace = await speechStorage.getDurableObjectNamespace("EXPOSURE");
+    for (const name of exposureOwners) {
+      const owner = namespace.get(namespace.idFromName(name));
+      expect(
+        (await owner.fetch("https://fixture/reset-test-storage")).status,
+      ).toBe(204);
+    }
+    exposureOwners.clear();
+  }
   providerCalls = 0;
   providerAuthorization = null;
   firstLineLookups = 0;

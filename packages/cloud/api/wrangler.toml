@@ -624,10 +624,6 @@ storage = "sqlite"
 type = "durable-object"
 storage = "sqlite"
 
-[env.staging.exports.PublicInferenceExposure]
-type = "durable-object"
-storage = "sqlite"
-
 [env.staging.exports.AnonymousChatGate]
 type = "durable-object"
 storage = "sqlite"
