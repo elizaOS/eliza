@@ -442,6 +442,26 @@ module cachedJourney {
         const upload = new Request(api, { method: "POST", body: recordingForm({}) })
         const bytes = new Uint8Array(await upload.arrayBuffer())
         await drain()
+        const requestStarted = Date.now()
+        const requestClock = vi.spyOn(Date, "now").mockReturnValue(requestStarted)
+        const previousCalls = calls()
+        let publishedDuringRead = false
+        beforeCommand = async (name) => {
+          if (name !== "EVAL_RO" || publishedDuringRead) return
+          publishedDuringRead = true
+          const checkedAt = requestStarted + 1
+          requestClock.mockReturnValue(checkedAt)
+          await runtime.cache.command(["SET", grantKey, JSON.stringify({ digest: credential.digest, checkedAt, decision }), "PX", 60_000])
+        }
+        try {
+          const response = await call("chat/completions", json(prompt))
+          await response.text()
+          assert.deepEqual([publishedDuringRead, response.status, calls() - previousCalls], [true, 503, 0])
+        } finally {
+          beforeCommand = undefined
+          requestClock.mockRestore()
+          await drain()
+        }
         // spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"; spec/cloud/identity/requestAuth.md, "A read-only deployment returns inference before accounting and revalidates verified accounts after idle time"
         for (const deadline of ["credential", "funding", "observation"]) {
           const observedNow = Date.now()
