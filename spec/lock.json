@@ -17315,13 +17315,13 @@
         "e9897a8bdbc6"
       ],
       "Story: Let the agent help with Maps / While Maps is in front the agent is told what it shows, a place, a route or a search, by a handle that names it on this phone only": [
-        "4c7a39454a28",
+        "11c808539d2a",
         "f491602d89f1",
         "e9897a8bdbc6"
       ],
       "Story: Let the agent help with Maps / The agent may propose a route to a place from coordinates, another place or the phone, which is put to the owner when it arrives": [
-        "c1552f61dea9",
-        "7bf99dee6ad3",
+        "f88ac1efdbbc",
+        "b9d63818e5cb",
         "54f16cdc789d"
       ],
       "Story: Let the agent help with Maps / The agent may reroute the guidance the owner started, from a fix that can guide when the reroute is sent, or stop it": [
