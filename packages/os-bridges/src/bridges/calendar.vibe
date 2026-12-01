@@ -49,15 +49,31 @@ export type * from "./definitions/calendar.ts"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
-  import type { AndroidCalendarPlugin } from "./definitions/calendar.ts"
+  import type { AndroidCalendarCreations, AndroidCalendarPlugin } from "./definitions/calendar.ts"
+
+  const registered = new Map<string, AndroidCalendarPlugin & AndroidCalendarCreations>()
+
+  /** @throws {never} */
+  function nativeCalendar(name: string): AndroidCalendarPlugin & AndroidCalendarCreations {
+    const known = registered.get(name)
+    if (known !== undefined) return known
+    const made = registerPlugin<AndroidCalendarPlugin & AndroidCalendarCreations>(name)
+    registered.set(name, made)
+    return made
+  }
 
   /** @throws {never} */
   export function calendarPlugin(name = "ElizaCalendar"): AndroidCalendarPlugin {
-    return registerPlugin<AndroidCalendarPlugin>(name)
+    return nativeCalendar(name)
+  }
+
+  /** @throws {never} */
+  export function calendarCreations(name = "ElizaCalendar"): AndroidCalendarCreations {
+    return nativeCalendar(name)
   }
 }
-import { calendarPlugin } from capacitor
-export { calendarPlugin }
+import { calendarCreations, calendarPlugin } from capacitor
+export { calendarCreations, calendarPlugin }
 
 export const CALENDAR_TITLE_MAX = 500
 export const CALENDAR_BODY_MAX = 16000

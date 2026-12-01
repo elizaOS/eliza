@@ -6,7 +6,7 @@ import type { Scope } from "../../gen/calendar__screen__editor.ts"
 import { rowShown } from "../../gen/calendar__screen__presentation.ts"
 import type { Cancellation, OwnAnswer } from "../../gen/calendar__screen__writing.ts"
 import { changes } from "./changes.vibe"
-import { civilDay, utcStart } from "./time.vibe"
+import { civilDay, dayStart, utcStart } from "./time.vibe"
 
 export interface ShownPerson {
   readonly name: string
@@ -44,6 +44,11 @@ export interface ShownRow {
 }
 
 export type ShownRead = Omit<ShownRow, "id" | "source" | "revision" | "calendar"> & { readonly changedAt?: number }
+
+// spec/calendar/screen/index.md, "Calendar shows the reminders it is told of for the day it shows, among that day's events"
+export function reminderSpan(due: number): { readonly begin: number; readonly end: number } {
+  return { begin: due, end: Math.min(due + 15 * 60_000, dayStart(civilDay(due) + 1)) }
+}
 
 const weekdays: Readonly<Record<string, string>> = { MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat", SU: "Sun" }
 const units: Readonly<Record<string, readonly [string, string]>> = { DAILY: ["daily", "days"], WEEKLY: ["weekly", "weeks"], MONTHLY: ["monthly", "months"], YEARLY: ["yearly", "years"] }
@@ -249,7 +254,7 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
   }
 
   function revised(source: Source, row: ShownRead): number {
-    if (row.changedAt !== undefined && Number.isFinite(row.changedAt)) return Math.floor(row.changedAt / 1000)
+    if (row.changedAt !== undefined && Number.isFinite(row.changedAt)) return Math.trunc(row.changedAt)
     const name = `${source}:${row.key}`
     const series = source === "Phone" && row.recurring
     const content = JSON.stringify(series ? [row.title, row.place, row.notes, row.allDay] : [row.title, row.place, row.notes, row.begin, row.end, row.allDay])

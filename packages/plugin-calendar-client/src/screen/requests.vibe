@@ -1,9 +1,10 @@
 // spec/calendar/screen/agent.md, "The agent proposes one change at a time, for the revision of the event it selected, and the card shows it"; spec/calendar/screen/agent.md, "A card is complete only with known fields, a valid time and, for a change, a verified target"
 import { Option, Schema } from "effect"
-import type { Change, Reply, RequestState, Result } from "../../gen/calendar__screen__agent.ts"
+import type { Change, InConversation, Reply, RequestState, Result } from "../../gen/calendar__screen__agent.ts"
 import { cardComplete, targetVerified } from "../../gen/calendar__screen__agent.ts"
 import { deviceTimeZone, knownTimeZone } from "../clock.vibe"
 import { changes } from "./changes.vibe"
+import { type FeedEvent, feedVersion } from "./feed.vibe"
 import type { ShownRow } from "./rows.vibe"
 import { localDateStart } from "./time.vibe"
 
@@ -66,6 +67,7 @@ const kinds: Readonly<Record<string, Change>> = { schedule_event: "Create", modi
 const answers: Readonly<Record<string, Reply>> = { accepted: "Going", tentative: "Maybe", declined: "NotGoing" }
 const fieldKeys = new Set(["title", "description", "location", "startAt", "endAt", "isAllDay", "timeZone", "attendees"])
 const changeKeys = new Set(["action", "account", "source", "target", "scope", "fields", "recurrence", "response", "notifyAttendees"])
+const fielded = new Set<Change>(["Create", "Update"])
 
 const lookup = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined)
 
@@ -127,6 +129,59 @@ export function changeRequestComplete(request: ChangeRequest, rows: ReadonlyArra
   return request.state === "RequestPending" && cardComplete(request.change, request.known, changeRequestVerified(request, rows), changeRequestTimeValid(request))
 }
 
+const replies: Readonly<Record<Reply, string>> = { Going: "accepted", Maybe: "tentative", NotGoing: "declined", NoReply: "" }
+
+function holds(event: FeedEvent, fields: ChangeRequestFields): boolean {
+  return event.title === fields.title && event.location === fields.location && event.description === fields.description
+    && Date.parse(event.startAt) === Date.parse(fields.startAt) && Date.parse(event.endAt) === Date.parse(fields.endAt) && event.isAllDay === fields.isAllDay
+}
+
+// spec/calendar/screen/agent.md, "The read back says whether the change is there as approved, and the agent is told"
+export function changeRequestAsAsked(request: ChangeRequest, events: ReadonlyArray<FeedEvent>): boolean {
+  const onCalendar = (event: FeedEvent) => request.calendarId === "" || event.calendarId === request.calendarId
+  const { fields } = request
+  if (request.change === "Create") return fields !== undefined && events.some((event) => onCalendar(event) && holds(event, fields))
+  const event = events.find((one) => one.id === request.eventId && onCalendar(one))
+  if (event === undefined) return false
+  if (request.change === "Delete") return feedVersion(event) === request.expectedVersion
+  if (request.change === "Respond") return event.attendees.some((person) => person.self && person.responseStatus === replies[request.reply])
+  return fields === undefined || holds(event, fields)
+}
+
+export function changeRequestRevision(request: ChangeRequest, rows: ReadonlyArray<ShownRow>): number {
+  const moved = request.change !== "Create" && rows.some((row) => row.key === request.eventId && row.version !== request.expectedVersion)
+  return 2 * request.changes + (moved ? 1 : 0)
+}
+
+export interface FiledRequest {
+  readonly conversation: number
+  readonly message: string
+  readonly request: string
+}
+
+export interface ConversationRequests {
+  readonly filed: ReadonlyArray<FiledRequest>
+  readonly shown: InConversation
+  readonly holds: string
+}
+
+export function filedRequests(ran: ReadonlyArray<{ readonly action: string; readonly data?: unknown }>): string[] {
+  return ran.flatMap(({ action, data }) => {
+    const id = action === "CALENDAR" ? asRecord(data)?.approvalRequestId : undefined
+    return typeof id === "string" && id !== "" ? [id] : []
+  })
+}
+
+// spec/calendar/screen/agent.md, "The card shows in the conversation too, under the reply that filed its request, typed or spoken"
+export function boundIn(now: ConversationRequests, conversation: number): string | undefined {
+  return now.holds !== "" && now.filed.some((one) => one.conversation === conversation && one.request === now.holds) ? now.holds : undefined
+}
+
+export function filedBy(now: ConversationRequests, conversation: number): string | undefined {
+  const request = boundIn(now, conversation)
+  return request === undefined ? undefined : now.filed.find((one) => one.conversation === conversation && one.request === request)?.message
+}
+
 export interface ChangeRequestsStore {
   readonly snapshot: () => number
   readonly subscribe: (listener: () => void) => () => void
@@ -180,6 +235,9 @@ export function createChangeRequestsStore(): ChangeRequestsStore {
       const target = asRecord(change.target)
       const source = asRecord(target?.source ?? change.source)
       const { fields, known } = fieldsOf(change.fields)
+      const targetStartAt = text(payload?.targetStartAt)
+      const shownWhole = known && Object.keys(change).every((key) => changeKeys.has(key)) && (change.recurrence === undefined || change.recurrence === null)
+        && fielded.has(kind) === (fields !== undefined) && (kind === "Create" || targetStartAt !== "")
       const scope = text(change.scope)
       const expiresAt = text(wire.expiresAt)
       const expiredAt = now !== undefined && Date.parse(expiresAt) <= now
@@ -187,9 +245,9 @@ export function createChangeRequestsStore(): ChangeRequestsStore {
         filing: counted.filing, id, revision, changes: counted.changes, change: kind,
         reply: kind === "Respond" ? (lookup(answers, text(change.response)) ?? "NoReply") : "NoReply",
         fields, occurrences: scope === "instance" || scope === "this_and_following" || scope === "series" ? scope : "",
-        eventId: text(target?.eventId), calendarId: text(source?.calendarId), targetStartAt: text(target?.startAt),
+        eventId: text(target?.eventId), calendarId: text(source?.calendarId), targetStartAt,
         expectedVersion: text(target?.expectedVersion),
-        notify: change.notifyAttendees === true, known: known && Object.keys(change).every((key) => changeKeys.has(key)),
+        notify: change.notifyAttendees === true, known: shownWhole,
         expiresAt,
         state: expiredAt ? "RequestExpired" : (lookup(states, text(wire.state)) ?? "RequestFailed"),
       }

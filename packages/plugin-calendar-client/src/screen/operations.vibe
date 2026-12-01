@@ -29,7 +29,7 @@ export function calendarOperation(value: DeviceOperation): CalendarOperation | u
 
 const capabilities: ReadonlyArray<readonly [Offer, string]> = [
   ["LocalEvent", CALENDAR_CAPABILITY], ["CreateOnPhone", "calendar.create.v1"], ["NextRead", "calendar.next-read.v1"], ["NamedRead", CALENDAR_NAMED_READ_CAPABILITY],
-  ["AvailabilityRead", CALENDAR_AVAILABILITY_CAPABILITY],
+  ["AvailabilityRead", CALENDAR_AVAILABILITY_CAPABILITY], ["AgendaRead", "calendar.agenda-read.v1"],
 ]
 
 export function calendarCapabilities(offered: readonly string[]): string[] {
