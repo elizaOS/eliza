@@ -42,7 +42,12 @@ function readBundledProfile(): string | undefined {
   const profileFile = process.env.ELIZA_CLOUD_PROFILE_FILE?.trim()
   const raw = process.env.ELIZA_CLOUD_V4_PROFILE?.trim() || (profileFile ? fs.readFileSync(profileFile, "utf8").trim() : undefined)
   if (raw === undefined) return undefined
-  const input: unknown = JSON.parse(raw)
+  let input: unknown
+  try {
+    input = JSON.parse(raw)
+  } catch {
+    throw new Error("The reviewed Eliza Cloud profile must contain valid JSON")
+  }
   const { environments } = Effect.runSync(parseProfile(input))
   for (const [stage, settings] of Object.entries(environments)) {
     const { inference, speech } = settings

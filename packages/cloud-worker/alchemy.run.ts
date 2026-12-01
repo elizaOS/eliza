@@ -300,19 +300,25 @@ function buildWorkerEnv(
         const name = provider.apiKeyEnv
         const value = supportedSecrets.has(name) ? process.env[name]?.trim() : undefined
         if (value) env[name] = Redacted.make(value)
-        else if (!inherited.has(name)) throw new Error(`Missing configured provider binding ${name}`)
+        else if (!inherited.has(name)) {
+          if (!supportedSecrets.has(name)) throw new Error(`Provider ${provider.id} requires an externally provisioned Worker secret named ${name}`)
+          throw new Error(`Missing configured provider binding ${name}`)
+        }
       }
     }
     if (!privateBootstrap && process.env.ELIZA_CLOUD_VERIFIED_SPEECH !== "true") throw new Error("Managed releases require the verified external Cartesia binding")
     if (target.kind === "production") {
+      const raw = process.env.ELIZA_CLOUD_V4_BOOTSTRAP_SECRETS?.trim()
+      if (!raw) throw new Error("Set ELIZA_CLOUD_V4_BOOTSTRAP_SECRETS in the protected production environment")
       let bootstrap: Record<string, unknown> | undefined
       try {
-        bootstrap = asRecord(JSON.parse(process.env.ELIZA_CLOUD_V4_BOOTSTRAP_SECRETS || "{}"))
+        bootstrap = asRecord(JSON.parse(raw))
       } catch {
-        throw new Error("Eliza v4 production requires its JSON identity bootstrap bindings")
+        throw new Error("ELIZA_CLOUD_V4_BOOTSTRAP_SECRETS must contain valid JSON")
       }
+      if (!bootstrap) throw new Error("ELIZA_CLOUD_V4_BOOTSTRAP_SECRETS must be a JSON object")
       for (const name of ["CLOUD_DIGEST_KEY", "CLOUD_ENTITLEMENT_PRIVATE_KEY", "CLOUD_SEALING_KEY"]) {
-        const value = asNonEmptyString(bootstrap?.[name])
+        const value = asNonEmptyString(bootstrap[name])
         if (!value) throw new Error(`The isolated Eliza Cloud Worker requires ${name}`)
         env[name] = Redacted.make(value)
       }
