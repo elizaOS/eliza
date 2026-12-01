@@ -14,13 +14,13 @@ the spec decides what the facts mean. "Address-shaped" text names a
 scheme, a dotted domain, a host with a numeric port or a bracketed IPv6
 literal, starts with `//`, or is `localhost`, alone or before a path. A
 number or a time of day is digits, then at most one dot or colon and more
-digits. A colon query is a word and a colon before more text, which is not
-a host with a port, where the word is no scheme the platform knows: the
-known schemes are `about`, `blob`, `chrome`, `content`, `data`, `file`,
-`filesystem`, `ftp`, `http`, `https`, `intent`, `javascript`, `mailto`,
-`market`, `sms`, `tel`, `vbscript`, `view-source`, `ws` and `wss`. Text is
-too long past 8,192 units, the same bound as a web address. No
-top-level-domain list is consulted.
+digits. A colon query is a word and a colon before more text that does
+not start with `//`, which is not a host with a port, where the word is no
+scheme the platform knows: the known schemes are `about`, `blob`,
+`chrome`, `content`, `data`, `file`, `filesystem`, `ftp`, `http`, `https`,
+`intent`, `javascript`, `mailto`, `market`, `sms`, `tel`, `vbscript`,
+`view-source`, `ws` and `wss`. Text is too long past 8,192 units, the
+same bound as a web address. No top-level-domain list is consulted.
 
 ## Story: Classify what I typed
 
@@ -167,7 +167,8 @@ pure def lawANumberOrATimeIsSearched(facts: AddressFacts, fallback: DefaultProto
 
 "Re:hello", "weather:paris" and "isbn:978-0-306" are words to search for;
 "javascript:alert(1)" and "file:///etc/hosts" name schemes the platform
-knows and are refused.
+knows and are refused, and so is "otpauth://totp/x": a word before `//` is
+a typed scheme, never words to search for.
 
 ```quint
 pure def lawAColonQueryIsSearched(facts: AddressFacts, fallback: DefaultProtocol): bool =
