@@ -898,7 +898,7 @@ it.effect('WEB_FETCH / WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readabilit
   )
 })
 
-it.effect("WEB_SEARCH is gated by the single ELIZA_WEB_SEARCH kill switch; the retired ELIZA_INLINE_WEB_SEARCH no longer disables the capability (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\")", () => effect {
+it.effect("WEB_SEARCH names the switch that disabled it (spec/codingTools/webGuard.md, \"Story: Fetch and search the public web without leaking secrets or touching private networks\")", () => effect {
   const liveEnv = processEnv()
   const savedSearch = liveEnv.ELIZA_WEB_SEARCH
   const savedInline = liveEnv.ELIZA_INLINE_WEB_SEARCH
@@ -906,20 +906,20 @@ it.effect("WEB_SEARCH is gated by the single ELIZA_WEB_SEARCH kill switch; the r
   const msg = makeMessage("room-web-kill-switch")
   try Effect.ensuring(
     effect {
-      delete liveEnv.ELIZA_WEB_SEARCH
-      liveEnv.ELIZA_INLINE_WEB_SEARCH = "0"
-      const enabled = isCodingWebSearchEnabled()
-      assert.equal(enabled, true)
-      const notKilled = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
-      assert.equal(notKilled.success, false)
-      assert.include(notKilled.text, "missing_param")
-
-      liveEnv.ELIZA_WEB_SEARCH = "off"
-      const disabled = isCodingWebSearchEnabled()
-      assert.equal(disabled, false)
-      const refused = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, { query: "eliza" }))
-      assert.equal(refused.success, false)
-      assert.include(refused.text, "WEB_SEARCH disabled via ELIZA_WEB_SEARCH")
+      const settings = [
+        ["on", "0", "ELIZA_INLINE_WEB_SEARCH"],
+        [" Off ", "on", "ELIZA_WEB_SEARCH"],
+        ["false", "off", "ELIZA_WEB_SEARCH"],
+        ["on", "on", undefined],
+      ] as const
+      for (const [master, inline, disabledBy] of settings) {
+        liveEnv.ELIZA_WEB_SEARCH = master
+        liveEnv.ELIZA_INLINE_WEB_SEARCH = inline
+        const offered = try tryPromise(() => webSearchAction.validate(env.runtime, msg, emptyState))
+        const answer = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
+        assert.deepEqual([offered, isCodingWebSearchEnabled(), answer.success], [disabledBy === undefined, disabledBy === undefined, false])
+        assert.include(answer.text, disabledBy === undefined ? "missing_param" : `WEB_SEARCH disabled via ${disabledBy}`)
+      }
     },
     Effect.ignore(effect {
       if (savedSearch === undefined) delete liveEnv.ELIZA_WEB_SEARCH
