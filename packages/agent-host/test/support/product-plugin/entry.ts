@@ -2,7 +2,7 @@
 import { Layer } from "effect";
 import { runAgentCli } from "../../../src/cli.vibe";
 import { FixtureSocket, hostedFixtureModule, hostedFixtureName } from "hosted-fixture";
-import { productPlugin } from "./index.ts";
+import productPlugin from "./index.ts";
 import { legacyCharsets } from "./legacy-charsets.ts";
 
 if (process.argv[2] === "smoke") {

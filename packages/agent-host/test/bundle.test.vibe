@@ -5,7 +5,7 @@ import { admitPayload, buildAgentBundle, BundleManifestUnreadable, BundleRefused
 import { migrations } from "../src/storage/schema.vibe"
 import { AGENT_EXIT_CODES } from "../src/host/launch.vibe"
 import { boot, host, scratch } from "./support/kernel.vibe"
-import { productActionName, productPlugin } from "./support/product-plugin/index.ts"
+import productPlugin, { productActionName } from "./support/product-plugin/index.ts"
 import { hostedFixtureName } from "./support/hosted-fixture/index.ts"
 
 module node {
