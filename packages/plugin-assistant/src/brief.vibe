@@ -77,10 +77,10 @@ effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zo
   }
   const today = (at: number | undefined) => at !== undefined && at >= todayStart && at <= now
   const recap = [
-    ...(list === undefined ? ["- To-dos: could not be read; say they were not checked."] : list.todos.filter((todo) => todo.todoStatus === "TodoCompleted" && today(todo.completedAt)).map((todo) => `- To-do done: ${todo.content}`)),
-    ...(routines === undefined ? ["- Routines: could not be read; say they were not checked."] : routines.flatMap((routine) => routine.done.filter(today).map((at) => `- Routine done: ${routine.title}, ${timeOf(at)}`))),
-    ...(remindersDone === undefined ? ["- Reminders: could not be read; say they were not checked."] : remindersDone.map(({ title, at }) => `- Reminder done: ${title}, ${timeOf(at)}`)),
-    ...(goals === undefined ? ["- Goal check-ins: could not be read; say they were not checked."]
+    ...(hidden.has("todos") ? [] : list === undefined ? ["- To-dos: could not be read; say they were not checked."] : list.todos.filter((todo) => todo.todoStatus === "TodoCompleted" && today(todo.completedAt)).map((todo) => `- To-do done: ${todo.content}`)),
+    ...(hidden.has("routines") ? [] : routines === undefined ? ["- Routines: could not be read; say they were not checked."] : routines.flatMap((routine) => routine.done.filter(today).map((at) => `- Routine done: ${routine.title}, ${timeOf(at)}`))),
+    ...(hidden.has("reminders") ? [] : remindersDone === undefined ? ["- Reminders: could not be read; say they were not checked."] : remindersDone.map(({ title, at }) => `- Reminder done: ${title}, ${timeOf(at)}`)),
+    ...(hidden.has("goals") ? [] : goals === undefined ? ["- Goal check-ins: could not be read; say they were not checked."]
       : goals.flatMap(({ record }) => record.log.filter((entry) => today(entry.at)).map(({ progress, note }) => `- Goal check-in: ${record.title}, ${progress.replace("_", " ")}${note === "" ? "" : ` (${note})`}`))),
   ]
   return [
