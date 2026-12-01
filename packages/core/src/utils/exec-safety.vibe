@@ -1,25 +1,7 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 const UNSAFE_CHARS = /[\0\r\n;&|`$<>"']/
 const BARE_NAME = /^[A-Za-z0-9._+-]+$/
-
-function hasPathArguments(value: string): boolean {
-  let index = 0
-  while (index < value.length) {
-    if (value[index]?.trim() !== "") {
-      index += 1
-      continue
-    }
-
-    while (index < value.length && value[index]?.trim() === "") index += 1
-    const tokenStart = index
-    while (index < value.length && value[index]?.trim() !== "") index += 1
-    if (tokenStart === index) return false
-
-    const token = value.slice(tokenStart, index)
-    if (token.startsWith("-") || BARE_NAME.test(token)) return true
-  }
-  return false
-}
+const DRIVE_PATH = /^[A-Za-z]:[\\/]/
 
 function isLikelyPath(value: string): boolean {
   return (
@@ -27,8 +9,35 @@ function isLikelyPath(value: string): boolean {
     || value.startsWith("~")
     || value.includes("/")
     || value.includes("\\")
-    || /^[A-Za-z]:[\\/]/.test(value)
+    || DRIVE_PATH.test(value)
   )
+}
+
+function isArgumentToken(token: string): boolean {
+  return (
+    token.startsWith("-")
+    || token.startsWith("/")
+    || token.startsWith("\\")
+    || token.startsWith("~")
+    || token.startsWith("./")
+    || token.startsWith("../")
+    || token.startsWith(".\\")
+    || token.startsWith("..\\")
+    || DRIVE_PATH.test(token)
+    || token.includes("=")
+    || token.includes("://")
+    || BARE_NAME.test(token)
+  )
+}
+
+function hasPathArguments(value: string): boolean {
+  const tokens = value.split(/\s+/)
+  if (tokens.length <= 1) return false
+  if (!isLikelyPath(tokens[0])) return true
+  for (let index = 1; index < tokens.length; index += 1) {
+    if (isArgumentToken(tokens[index])) return true
+  }
+  return false
 }
 
 export function isSafeExecutableValue(value: unknown): boolean {
