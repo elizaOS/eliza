@@ -321,7 +321,7 @@ journey(`An alarm rings at its time on the zone the host gives, with nobody read
   await agent.stop()
 })
 
-journey(`An alarm set for a wall time the clocks skip rings at the first instant after the gap (${stories.manage})`, async (dir) => {
+journey(`An alarm set for a wall time the clocks skip moves forward by the size of the gap (${stories.manage})`, async (dir) => {
   const agent = await startAgent(dir, undefined, Date.UTC(2026, 2, 29, 0, 45), "Europe/Berlin")
   const set = await run(agent.phone.alarm({ type: "create", hour: 2, minute: 30, daysMask: 0, snoozeMinutes: 10, vibrate: true, label: "", sound: "Radar" }))
   assert.strictEqual(set.alarms.items[0]?.fireAt, Date.UTC(2026, 2, 29, 1, 30))
