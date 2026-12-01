@@ -1270,10 +1270,13 @@ pure val eval_witness_sometimesRerouting = (
 
 Maps is left when another view is shown, when the page is hidden, and when
 the phone locks over it: what the agent may read follows the same. Leaving
-withdraws the search, starting places and route still on their way while
-keeping what had arrived, and clears place details; the typing pause ends, the location
-disclosure closes unread, and the map's surface is released. Coming back asks again for the search leaving
-withdrew, and for a locate Android allowed while Maps was away.
+withdraws the search and starting places still on their way while keeping
+what had arrived, and clears place details. It withdraws a pending route
+request when guidance is stopped. A reroute stays pending while the service
+keeps guidance running. The typing pause ends, the location disclosure
+closes unread, and the map's surface is released. Coming back asks again
+for the search leaving withdrew, and for a locate Android allowed while
+Maps was away.
 
 ```quint
 pure def canLeaveMaps(m: Maps): bool = N::canLeaveMaps(m.trip)
