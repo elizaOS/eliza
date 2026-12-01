@@ -2,6 +2,7 @@
 import { HttpEffect } from "effect/http"
 import { Socket } from "effect/socket"
 import { workerStart, type CatalogObservation, type IdentityRead } from "../../gen/cloud__deployment.effect.vibe"
+import { sweepClefAttempts } from "../clef-worker.vibe"
 import { observeCatalog } from "../billing/plans.vibe"
 import { refusalBody, refusalResponse, refused } from "../http/refusal.vibe"
 import { respond } from "../http/transport.vibe"
@@ -350,19 +351,20 @@ export function sweepTable(env: ProfileBindings, scheduledAt: number, cached = f
   const ticked = scoped(effect {
     if (due.length === 0 && !cached) return
     const ready = try preparedFor(env)
+    const cache = cached && bindingsAgree(env, ready) ? inferenceCacheFor(env) : undefined
+    if (cache !== undefined) {
+      sweepClefAttempts(cache, scheduledAt) catch effect () => { try logWarning("Clef attempts await the next scheduled sweep") }
+    }
     const { db, store } = try connected(env)
     provide platformLayer(env, ready, store) {
       try start(env, ready)
-      if (cached) {
-        const cache = inferenceCacheFor(env)
-        if (cache !== undefined) {
-          const draining = inferenceAdmissionDraining(cache) catch () => true
-          migrateSpeechTickets(cache) catch effect () => { try logWarning("live speech tickets await migration") }
-          sweepPublicInferenceCapacity(env, scheduledAt) catch effect () => { try logWarning("expired public provider reservations await the next sweep") }
-          flushInferenceUsage(cache) catch effect () => { try logWarning("inference usage awaits the next scheduled sweep") }
-          flushSpeechDailyUse(cache, draining) catch effect () => { try logWarning("realtime speech use awaits the next scheduled sweep") }
-          flushInferenceFunding(cache, draining) catch effect () => { try logWarning("inference funding awaits the next scheduled sweep") }
-        }
+      if (cache !== undefined) {
+        const draining = inferenceAdmissionDraining(cache) catch () => true
+        migrateSpeechTickets(cache) catch effect () => { try logWarning("live speech tickets await migration") }
+        sweepPublicInferenceCapacity(env, scheduledAt) catch effect () => { try logWarning("expired public provider reservations await the next sweep") }
+        flushInferenceUsage(cache) catch effect () => { try logWarning("inference usage awaits the next scheduled sweep") }
+        flushSpeechDailyUse(cache, draining) catch effect () => { try logWarning("realtime speech use awaits the next scheduled sweep") }
+        flushInferenceFunding(cache, draining) catch effect () => { try logWarning("inference funding awaits the next scheduled sweep") }
       }
       tryPromise({ try: () => sweepDeviceOffers(db), catch: (error) => error }) catch effect () => {
         try annotateLogs(logError("a sweep failed"), { sweep: "device offers" })
