@@ -58,9 +58,9 @@ export function decodeChangeRequest(raw: string): ChangeRequest | undefined {
   if (Option.isNone(decoded)) return undefined
   const value = decoded.value
   const targetStartAt = value.targetStartAt ?? ""
-  const known = value.known && value.revision.trim() !== "" && Number.isFinite(Date.parse(value.expiresAt))
-    && (value.change === "Create" || Number.isFinite(Date.parse(targetStartAt)))
-    && ((value.change === "Create" || value.change === "Update") === (value.fields !== undefined))
+  const known = value.known && value.change !== "Create" && value.revision.trim() !== ""
+    && Number.isFinite(Date.parse(value.expiresAt)) && Number.isFinite(Date.parse(targetStartAt))
+    && ((value.change === "Update") === (value.fields !== undefined))
   return { ...value, fields: value.fields, targetStartAt, known, state: value.state ?? "RequestPending" }
 }
 
