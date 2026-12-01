@@ -8,7 +8,7 @@ import { mapsChat, mapsToolCall } from "./support/cloud.ts"
 import {
   appendMapsCard, recognizedMapsCards, withoutMapsCards, cloudMaps, viewportAttribution, type CloudMapsBasemap, type MapsCloud, MapsFailure, type MapsProvider, type Place, type ProviderConfig, type Route, backgroundNavigation, deviceMapsNavigation, RelayUnavailable, withMapsNavigationRelay, type ActiveGuidance, type MapsNavigationSurface, type NavigationSnapshot, advanceStep, GuidanceSpeechStopped, navigationVoice, nativeMapsLocation, type NativeFix, type Position, usableNavigationFix, mapsObservation, routeProgress, savedPlaces,
 } from "@elizaos/plugin-maps-client"
-import { mapsPlugin } from "../src/index.vibe"
+import { mapsModule, mapsPlugin } from "../src/index.vibe"
 import { addressArea, createMapsPlugin, phonePositionProvider } from "../src/plugin.vibe"
 import { mapsNavigationRelay, type MapsDeviceNavigation } from "../src/relay.vibe"
 import type { AgentSavedPlaceStore } from "../src/saves.vibe"
@@ -501,6 +501,47 @@ layer(mapsChatFixture, { excludeTestServices: true, timeout: "3 minutes" })("Map
       })
     })
   })
+})
+
+it.live('Save a place with my assistant once across a hosted restart (spec/maps/savedPlaces.md, "Story: Save a place with my assistant once"; spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes")', effect () => {
+  const { link } = linkFake()
+  const chat = try acquireRelease(tryPromise(() => mapsChat(mapsPlugin, link.request, mapsModule)), (running) => promise(() => running.close()))
+  effect function save(label: string, id: string) {
+    try Effect.try(() => chat.script(mapsToolCall("MAPS_SAVE", { query: "Coit Tower", label, idempotencyKey: id }), { content: "I checked your saved places." }))
+    const opened = try tryPromise(() => chat.post("/api/conversations", {}))
+    const { conversation } = try Schema.decodeUnknownEffect(Schema.Struct({ conversation: Schema.Struct({ id: Schema.String }) }))(opened.body)
+    const answer = try tryPromise(() => chat.post(`/api/conversations/${conversation.id}/messages`, { text: `Save Coit Tower as ${label}.` }))
+    try Effect.try(() => assert.strictEqual(answer.status, 200))
+  }
+  try save("Work", "maps-save-work")
+  const transient = try tryPromise(() => chat.saves())
+  try Effect.try(() => assert.deepStrictEqual(transient, []))
+  try tryPromise(() => chat.restart(true))
+  const refusedContender = try tryPromise(() => chat.contend())
+  try save("Work", "maps-save-work")
+  const committed = try tryPromise(() => chat.saves())
+  const original = committed[0]
+  if (original === undefined) return try die("No saved place was committed by the durable Maps host")
+  const rowSchema = Schema.fromJsonString(Schema.Struct({ revision: Schema.Int, text: Schema.fromJsonString(Schema.Struct({ savedPlaces: Schema.Array(Schema.Struct({ label: Schema.String })) })) }))
+  const first = try Schema.decodeUnknownEffect(rowSchema)(original.body)
+  const stageName = `${original.name}.00000000-0000-4000-8000-000000000001.part`
+  try tryPromise(() => chat.setSave(stageName, "abandoned test write"))
+  try tryPromise(() => chat.restart(true))
+  try save("Work", "maps-save-work")
+  const replayed = try tryPromise(() => chat.saves())
+  try save("Office", "maps-save-office")
+  const replaced = try tryPromise(() => chat.saves())
+  const latest = try Schema.decodeUnknownEffect(rowSchema)(replaced.find(({ name }) => name === original.name)?.body)
+  try tryPromise(() => chat.setSave(original.name, "{"))
+  try save("Gym", "maps-save-gym")
+  const preserved = try tryPromise(() => chat.saves())
+  try Effect.try(() => assert.deepStrictEqual({
+    refusedContender, first: [first.revision, first.text.savedPlaces.map(({ label }) => label)],
+    replayed: replayed.find(({ name }) => name === original.name)?.body === original.body,
+    latest: [latest.revision, latest.text.savedPlaces.map(({ label }) => label), replaced.map(({ name }) => name)], preserved,
+  }, {
+    refusedContender: true, first: [1, ["Work"]], replayed: true, latest: [2, ["Office"], [original.name]], preserved: [{ name: original.name, body: "{" }],
+  }))
 })
 
 it.effect('Keep my saved places safe on this phone: saving the same place again replaces it, and a list that cannot be read is never written over (spec/maps/savedPlaces.md, "Story: Keep my saved places safe on this phone")', effect () => {
