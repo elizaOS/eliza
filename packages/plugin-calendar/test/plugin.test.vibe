@@ -1090,6 +1090,14 @@ it.effect(`Keep the calendar events I saved before this version (spec/calendar/r
   assert.deepStrictEqual([blocked.success, broken.has(rowsKey)], [false, false])
 })
 
+it.effect('Calendar facts for a brief keep the event end and place (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"; spec/assistant/checkin.md, "A brief is the kind the owner named, else the morning one before five in the evening and the evening one from then")', effect () => {
+  const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
+  const created = try runCalendarAction(host, { by: "owner-entity", conversation: "room:owner", id: "brief-facts", text: "", ownerZone: "UTC" }, { subaction: "create_event", title: "Dentist", location: "Main St", startAt: "2030-03-04T15:00:00Z", endAt: "2030-03-04T16:00:00Z", timeZone: "UTC", reviewBeforeCreate: false, statedClock: "none" })
+  const service = new CalendarService(undefined, host)
+  const facts = try tryPromise(() => service.eventsBetween({ startAt: Date.parse("2030-03-04T00:00:00Z"), endAt: Date.parse("2030-03-05T00:00:00Z") }))
+  assert.deepStrictEqual([created.success, facts.map((fact) => [fact.title, fact.endAt, fact.location])], [true, [["Dentist", Date.parse("2030-03-04T16:00:00Z"), "Main St"]]])
+})
+
 it.effect(`A read with no connected calendar account says that none is connected, beside what the agent's own calendar holds (spec/calendar/actions.md, "A read with no connected calendar account says that none is connected, never only that the calendar is empty")`, effect () => {
   try TestClock.setTime(Date.parse("2030-03-03T20:00:00Z"))
   const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
