@@ -49,7 +49,7 @@ export function completionSettlement(actual: number | undefined): ChatSettlement
   return actual === undefined ? { kind: "unknown" } : { kind: "known", actual }
 }
 
-export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, price, finishHold, includeUsage }: {
+export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, price, finishHold, includeUsage, verifiedUsage }: {
   readonly upstream: Stream.Stream<Uint8Array, LlmFailure>
   readonly publicModelId: string
   readonly quoted: TokenCounts
@@ -57,12 +57,14 @@ export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, pr
   readonly price: (counts: TokenCounts) => number!!
   readonly finishHold: (settlement: ChatSettlement) => void!({ readonly _tag: string })
   readonly includeUsage: boolean
+  readonly verifiedUsage?: (usage: unknown) => void
 }) {
   let pending = segmenter()
   let total = 0
   let reported: TokenCounts | undefined
   let deliveredChars = 0
   let usageFrame = ""
+  let providerUsage: unknown
   let settled = false
   let failed = false
 
@@ -86,6 +88,7 @@ export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, pr
     if (frame.length > frameBytes) throw new ProviderInvalidResponse()
     if (isDone(frame)) {
       try Effect.uninterruptible(effect {
+        if (providerUsage !== undefined) verifiedUsage?.(providerUsage)
         const actual = reported === undefined ? undefined : try price(reported)
         try finishHold(completionSettlement(actual))
         settled = true
@@ -97,6 +100,7 @@ export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, pr
     const { usage, ...delta } = payload
     const served = { ...delta, model: publicModelId }
     if (usage != null && reported === undefined) {
+      providerUsage = usage
       const billed = try billedFromUsage(usage)
       if (billed.tag === "Reported") {
         reported = billed.counts

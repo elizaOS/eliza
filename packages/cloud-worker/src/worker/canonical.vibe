@@ -24,12 +24,14 @@ import { WorkerRequest, WorkerResponse, type WorkerLifetime } from "../worker-pl
 import { clientStore, closeCloudDatabase, openCloudDatabase, type WorkerDatabase } from "../worker-store.vibe"
 import { legacyGmailResponse, type LegacyBindings } from "./legacy.vibe"
 import { sweepDeviceOffers } from "../identity.vibe"
+import { publicInferenceCapacity, sweepPublicInferenceCapacity } from "../services/public-inference-capacity.vibe"
 import { computeRoutes, dueSweeps, relayRoutes, workerRoutes } from "./routes.vibe"
 import { dialSocket, socketPair } from "./sockets.ts"
 import type { Registration } from "../../gen/cloud__nativeClients__registry.effect.vibe"
 
 export type ProfileBindings = WorkerDatabase & NativeRegistryEnv & InferenceCacheBindings & {
   readonly CLOUD_PROFILE: string
+  readonly PUBLIC_INFERENCE_EXPOSURE_LIMITS?: string
   readonly ASSETS?: { fetch(request: Request): Promise<Response> }
 }
 
@@ -200,7 +202,7 @@ export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Pr
   if (afterReply !== undefined) {
     const defer = (start: () => Promise<void>) => keepAlive(afterReply.then(start))
     return {
-      cache, readOnly: { defer },
+      cache, readOnly: { defer, capacity: publicInferenceCapacity(env, cache.grantsPrefix, run) },
       background: (work) => defer(() => run(work)),
       admit: (authorization, rate) => readOnlyInferenceGrant({ authorization, cache, rate, now: Date.now(), waitUntil: defer, refresh: () => refresh(loadInferenceGrant(authorization, true)) }),
       lookup: (credential, forceRefresh, rate, afterWindow = defer) => readOnlyInferenceGrant({ credential, forceRefresh, rate, cache, now: Date.now(), waitUntil: afterWindow, refresh: () => refresh(loadInferenceGrantFor(credential, true)) })
@@ -354,6 +356,7 @@ export function sweepTable(env: ProfileBindings, scheduledAt: number, cached = f
         if (cache !== undefined) {
           const draining = inferenceAdmissionDraining(cache) catch () => true
           migrateSpeechTickets(cache) catch effect () => { try logWarning("live speech tickets await migration") }
+          sweepPublicInferenceCapacity(env, scheduledAt) catch effect () => { try logWarning("expired public provider reservations await the next sweep") }
           flushInferenceUsage(cache) catch effect () => { try logWarning("inference usage awaits the next scheduled sweep") }
           flushSpeechDailyUse(cache, draining) catch effect () => { try logWarning("realtime speech use awaits the next scheduled sweep") }
           flushInferenceFunding(cache, draining) catch effect () => { try logWarning("inference funding awaits the next scheduled sweep") }

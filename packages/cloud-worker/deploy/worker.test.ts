@@ -1,22 +1,27 @@
 // spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
 import { once } from "node:events"
+import { readFile } from "node:fs/promises"
 import path from "node:path"
+import { createConnection, createServer, type Socket } from "node:net"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import * as Test from "@alchemy.run/test/Vitest"
 import * as Alchemy from "alchemy"
 import { SecureRandom } from "effect/crypto"
 import * as Effect from "effect/Effect"
-import { afterAll as vitestAfterAll, beforeAll as vitestBeforeAll, expect } from "vitest"
+import * as ManagedRuntime from "effect/ManagedRuntime"
+import { afterAll as vitestAfterAll, beforeAll as vitestBeforeAll, expect, test as vitestTest } from "vitest"
 import { hashAssetDirectory, resolveStage, verifyDeploymentEndpoints } from "vibestack/alchemy"
 import { addCredits } from "../dist/src/billing/funds.js"
 import { inferenceCredential } from "../dist/src/http/request-auth.js"
 import { signInWithProof } from "../dist/src/identity-store.js"
-import { storeLayer } from "../dist/src/store/store.js"
+import type { ObservedInferenceGrant } from "../dist/src/services/inference-admission.js"
+import { publicInferenceCapacity, reconcilePublicPermit, requirePublicInferenceCapacity } from "../dist/src/services/public-inference-capacity.js"
+import { Store, storeLayer } from "../dist/src/store/store.js"
 import { readOnlyCloudWorker } from "../dist/src/worker.js"
 import { warmCredential } from "../dist/src/worker/canonical.js"
 import { serveInferenceCache } from "../test/support/database.ts"
 import { llmFake } from "../test/support/llm-fake.ts"
-import { recordingForm } from "../test/support/recording.ts"
+import { oneSecondWav, recordingForm } from "../test/support/recording.ts"
 import { speechFake, spokenTranscript, synthesizedAudio } from "../test/support/fake-speech.ts"
 import { startFakeServer } from "../test/support/fakes.ts"
 import { openBackupDatabase } from "../test/support/password-backup.ts"
@@ -39,6 +44,28 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
   let cutoff: Cutoff | undefined
   let holdWrites: Promise<void> | undefined
   let lookups = 0
+  let connected = true
+  const peers = new Set<Socket>()
+  const upstream = new URL(database.databaseUrl)
+  const upstreamPort = Number(upstream.port)
+  const proxy = createServer((client) => {
+    if (!connected) { client.destroy(); return }
+    const server = createConnection({ host: upstream.hostname, port: upstreamPort })
+    peers.add(client)
+    client.on("close", () => { peers.delete(client); server.destroy() })
+    client.on("error", () => server.destroy())
+    server.on("error", () => client.destroy())
+    client.pipe(server).pipe(client)
+  })
+  proxy.listen(0, "127.0.0.1")
+  await once(proxy, "listening")
+  resources.defer(async () => {
+    for (const socket of peers) socket.destroy()
+    await new Promise<void>((done) => proxy.close(() => done()))
+  })
+  const address = proxy.address()
+  if (!address || typeof address === "string") throw new Error("Missing fixture SQL address")
+  upstream.port = String(address.port)
   const cache = await serveInferenceCache((name) => {
     if (name === "EVAL_RO") lookups++
     else if (holdWrites) return holdWrites
@@ -135,7 +162,20 @@ async function prepareCachedSpeech(database: Awaited<ReturnType<typeof openBacku
     }
     return response.status
   }
-  return { bindings: { ...bindings, DATABASE_URL: "postgres://unavailable@127.0.0.1:1/unavailable" },
+  const spendLimits = { globalMicros: 50_000, accountMicros: 50_000, providers: { llm: 50_000, cartesia: 50_000 },
+    pcmBatchMicrosPerSecond: 400, maximumPerCallMicros: { llm: { "chat/upstream-chat": 200 }, cartesia: { "synthesis/model-1/voice-1": 300, "transcription/pcm": 400, "realtime-window": 500 } } }
+  return { bindings: { ...bindings, DATABASE_URL: upstream.href, PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify(spendLimits) },
+    async standing() {
+      const work = new Set<Promise<unknown>>()
+      warmCredential(bindings, access, { waitUntil(promise) { work.add(promise) } }, true)
+      while (work.size > 0) { const batch = [...work]; work.clear(); await Promise.all(batch) }
+    },
+    async reservations() {
+      const result = await database.db.query("SELECT maximum::integer AS maximum, COUNT(*)::integer AS issued FROM public_inference_permits GROUP BY maximum ORDER BY maximum")
+      return Object.fromEntries(result.rows.map((row) => [row.maximum, row.issued]))
+    },
+    disconnectDatabase() { connected = false; for (const socket of peers) socket.destroy() },
+
     headers, receiptsAtProviderStart, voice, observeNextCutoff, withOneRead, signOut,
     receiptKeys: (sessionId: string) => redis("KEYS", "*usage:call:*" + sessionId + "*") }
 }
@@ -269,7 +309,8 @@ test('streams chat and batch speech with one read while writes wait, and starts 
     const url = (yield* stack)?.cachedUrl
     if (!url) throw new Error("Missing cached workerd URL")
     yield* Effect.promise(async () => {
-      const signal = AbortSignal.timeout(25_000)
+      const signal = AbortSignal.timeout(45_000)
+      await speech.standing()
       const models = await fetch(`${url}/api/v1/models`, { headers: speech.headers, signal })
       expect(models.status).toBe(200)
       await models.text()
@@ -290,6 +331,31 @@ test('streams chat and batch speech with one read while writes wait, and starts 
         if (typeof sessionId !== "string" || typeof token !== "string") throw new Error("Missing speech session ticket")
         return { sessionId, token, relay: await openRelay(url, sessionId) }
       }
+      const requests = [
+        () => fetch(url + "/api/v1/chat/completions", { method: "POST", headers: speech.headers, body: JSON.stringify({ model: "test-chat", messages: [{ role: "user", content: "Hello" }] }), signal }),
+        () => fetch(url + "/api/v1/voice/tts", { method: "POST", headers: speech.headers, body: JSON.stringify({ text: "Read this aloud" }), signal }),
+        () => fetch(url + "/api/v1/voice/stt", { method: "POST", headers: { authorization: speech.headers.authorization }, body: recordingForm({}), signal }),
+      ]
+      const disguised = oneSecondWav()
+      new DataView(disguised.buffer).setUint32(28, 3_200_000, true)
+      const unsupported = await fetch(url + "/api/v1/voice/stt", { method: "POST", headers: { authorization: speech.headers.authorization }, body: recordingForm({}, "audio/wav", disguised), signal })
+      expect(unsupported.status).toBe(503)
+      await unsupported.text()
+      expect(await speech.reservations()).toEqual({})
+      for (const [index, issue] of requests.entries()) {
+        const denied = await issue()
+        expect(denied.status).toBe(503)
+        await denied.text()
+        await expect.poll(speech.reservations, { timeout: 10_000 }).toHaveProperty(String([200, 300, 400][index]), 4)
+      }
+      const cold = await open({ consent: true })
+      try {
+        cold.relay.send({ t: "hello", token: cold.token, errorReasons: true, extend: true })
+        await cold.relay.until((frame) => frame.kind === "close")
+        expect(speech.voice.connections).toHaveLength(0)
+      } finally { cold.relay.close() }
+      await expect.poll(speech.reservations, { timeout: 10_000 }).toEqual({ 200: 4, 300: 4, 400: 4, 500: 4 })
+      speech.disconnectDatabase()
       const { relay, token } = await open({ consent: true })
       const liveCutoff = await speech.observeNextCutoff()
       try {
@@ -384,3 +450,55 @@ test('streams chat and batch speech with one read while writes wait, and starts 
     })
   }),
 )
+
+vitestTest('concurrent public issuers retain lost work and reconcile each paid attempt (spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation")', async () => {
+  const runtime = ManagedRuntime.make(storeLayer({ kind: "pglite", file: undefined }))
+  try {
+    const schema = await readFile(path.join(packageDir, "src/store/migrations/0134_public_inference_capacity.sql"), "utf8")
+    await runtime.runPromise(Effect.flatMap(Store, (store) => store.transaction((tx) => tx.script(schema))))
+    const env = { PUBLIC_INFERENCE_EXPOSURE_LIMITS: JSON.stringify({ globalMicros: 300, accountMicros: 250, providers: { vendor: 300 },
+      maximumPerCallMicros: { vendor: { "chat/paid": 100 } }, reportedTokenPrices: { vendor: { "chat/paid": { inputPer1K: 100, outputPer1K: 100 } } } }) }
+    requirePublicInferenceCapacity(env)
+    const issuers = ["first-region", "second-region", "restarted"].map((process) => {
+      const issuer = publicInferenceCapacity(env, process, runtime.runPromise)
+      if (!issuer) throw new Error("Public issuer was not installed")
+      return issuer
+    })
+    const remaining = 60_000 - Date.now() % 60_000
+    if (remaining < 10_000) await Effect.runPromise(Effect.sleep(remaining + 1))
+    const checkedAt = Date.now()
+    const expiresAt = checkedAt + 60_000
+    const pending: Array<() => Promise<void>> = []
+    const take = (region: number, owner: string) => {
+      const grant: ObservedInferenceGrant = { caller: { kind: "deviceKey", userId: owner, organizationId: owner, grantKey: owner, credentialScope: "test", expiresAt },
+        checkedAt, expiresAt, prices: [], planKey: "Free", inference: "CreditsOnly", speech: "CreditsOnly",
+        clefFunding: { tag: "BaseDecisionFunding" }, deviceClientId: null, speechUsageDay: 0 }
+      return issuers[region].take(grant, { provider: "vendor", operation: "chat/paid" }, Date.now(), (start) => pending.push(start))
+    }
+    const drain = async () => { while (pending.length) await Promise.all(pending.splice(0).map((start) => start())) }
+    const total = async () => {
+      const rows = await runtime.runPromise(Effect.flatMap(Store, (store) => store.transaction((tx) => tx.query("SELECT reserved::integer AS amount FROM public_inference_capacity WHERE scope='stage'"))))
+      return rows[0]?.amount ?? 0
+    }
+    expect([take(0, "alice"), take(1, "bob")].every((result) => "_tag" in result)).toBe(true)
+    expect(await total()).toBe(0)
+    await drain()
+    const permits = [take(0, "alice"), take(1, "bob"), take(0, "alice"), take(1, "bob")].filter((result) => "id" in result)
+    expect(new Set(permits.map(({ id }) => id)).size).toBe(3)
+    expect(await total()).toBe(300)
+    expect(take(2, "alice")).toHaveProperty("_tag", "Refused")
+    await drain()
+    expect(take(2, "alice")).toHaveProperty("_tag", "Refused")
+    const receipt = { prompt_tokens: 100, completion_tokens: 100 }
+    permits[0].reportTokens(receipt)
+    expect(await total()).toBe(300)
+    await drain()
+    expect(await total()).toBe(220)
+    await runtime.runPromise(Effect.flatMap(Store, (store) => store.transaction((tx) => reconcilePublicPermit(tx, permits[0].id, 10))))
+    permits[0].reportTokens(receipt)
+    await drain()
+    expect(await total()).toBe(210)
+  } finally {
+    await runtime.dispose()
+  }
+})
