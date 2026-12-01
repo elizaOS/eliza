@@ -6,7 +6,7 @@ import {
   addCivilDays, civilDateIn, civilDayNumber, civilToEpochMs, completeItem, createItem, createList, deleteItem, deleteList, isoOf, listColorOf, listIconOf,
   parseCivilDate, priorityOf, recurrenceOf, updateList, clamp,
 } from "./document.vibe"
-import { followTask, patchItem, reconcile, snoozeTask, type Book, type Followed } from "./follow.vibe"
+import { followTask, patchItem, reconcile, snoozeFollowing, type Book, type Followed } from "./follow.vibe"
 import { newId, type RemindersUnavailable } from "./store.vibe"
 
 export type Params = Readonly<Record<string, unknown>>
@@ -207,9 +207,10 @@ effect function itemOp(book: Book, op: string, params: Params, target: ReminderI
       return followed.followed ? done(`Reopened "${target.title}".`, followed.item) : kept("kept its completed scheduled task, so it will not stay reopened.", followed)
     }
     case "snooze": {
-      const snoozed = try patchItem(book, target.id, { snoozedUntilMs: count(params, "untilMs") ?? now + clamp(count(params, "minutes") ?? 10, 1, 10_080) * 60_000, notifiedAtMs: null })
-      if (snoozed !== undefined) try snoozeTask(book, snoozed)
-      return done(`Snoozed "${target.title}".`, snoozed)
+      const until = count(params, "untilMs") ?? now + clamp(count(params, "minutes") ?? 10, 1, 10_080) * 60_000
+      if (until <= now) return refused("A snooze must end later than now.")
+      const followed = try snoozeFollowing(book, target, until)
+      return followed.followed ? done(`Snoozed "${target.title}".`, followed.item) : kept("could not be snoozed: it has no alert that can move.", followed)
     }
     case "flag": {
       const flagged = flag(params, "flagged") ?? !target.flagged
@@ -270,12 +271,12 @@ effect function manage(book: Book, params: Params): ActionResult!RemindersUnavai
     const list = listNamed(try book.store.read(), params)
     const created = try book.store.change((document, at) => createItem(document, at, {
       id: newId("rem"), listId: list?.id, title, notes: rawText(params, "notes") ?? "", dueDate: dueDateOf(params, now, book.timeZone) ?? null,
-      dueMinute: dueMinuteOf(params) ?? null, alertMinutes: count(params, "alertMinutes") ?? null, recurrence: recurrenceOf(params.recurrence),
+      dueMinute: dueMinuteOf(params) ?? null, alertMinutes: count(params, "alertMinutes") ?? 0, recurrence: recurrenceOf(params.recurrence),
       priority: priorityOf(params.priority), flagged: flag(params, "flagged"), subtasks: subtasksOf(params.subtasks) ?? [],
     }))
     const followed = try followTask(book, undefined, created)
     const item = followed.item ?? created
-    if (!followed.followed) return refused(`Added reminder "${item.title}", but its scheduled task could not be made, so it will not alert.`, { op, item })
+    if (!followed.followed) return refused(`Added reminder "${item.title}", but its alert could not be scheduled yet, so it will not alert until the scheduler answers.`, { op, item })
     return { success: true, text: `Added reminder "${item.title}"${dueSummary(item, now, book.timeZone)}.`, data: { op, item } }
   }
   const target = reminderNamed(try book.store.read(), params)
@@ -285,10 +286,10 @@ effect function manage(book: Book, params: Params): ActionResult!RemindersUnavai
 export effect function manageReminders(book: Book, options: unknown): ActionResult!! {
   const params = paramsOf(options)
   const op = (text(params, "op") ?? text(params, "action") ?? "list").toLowerCase()
-  return effect {
+  return book.serially(effect {
     const result = try manage(book, params)
     return receipted(result, op, try book.store.now())
-  } catch (error) => refused(error.reason, { code: "REMINDERS_UNAVAILABLE" })
+  }) catch (error) => refused(error.reason, { code: "REMINDERS_UNAVAILABLE" })
 }
 
 export const decodeReminderItem = Schema.decodeUnknownOption(ReminderItemSchema)

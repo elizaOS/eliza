@@ -222,7 +222,6 @@ export interface NewItem {
   readonly priority?: ReminderPriority
   readonly flagged?: boolean
   readonly subtasks?: readonly ReminderSubtask[]
-  readonly agentTaskId?: string | null
 }
 
 function knownList(document: RemindersSnapshot, listId: string | undefined): string | undefined {
@@ -251,7 +250,7 @@ export function createItem(document: RemindersSnapshot, now: number, input: NewI
     completedAtMs: null,
     snoozedUntilMs: null,
     notifiedAtMs: null,
-    agentTaskId: input.agentTaskId ?? null,
+    agentTaskId: null,
     revision: 1,
     createdAtMs: now,
     updatedAtMs: now,
@@ -340,10 +339,12 @@ export function deleteItem(document: RemindersSnapshot, now: number, id: string)
 }
 
 export function restoreItem(document: RemindersSnapshot, now: number, prior: ReminderItem): Changed<ReminderItem> {
-  const restored: ReminderItem = { ...prior, listId: knownList(document, prior.listId) ?? defaultListId, agentTaskId: null, revision: prior.revision + 1, updatedAtMs: now }
-  const items = document.items.some((entry) => entry.id === prior.id)
-    ? document.items.map((entry) => entry.id === prior.id ? restored : entry)
-    : [...document.items, restored]
+  const current = document.items.find((entry) => entry.id === prior.id)
+  const restored: ReminderItem = {
+    ...prior, listId: knownList(document, prior.listId) ?? defaultListId, agentTaskId: current?.agentTaskId ?? null,
+    revision: Math.max(prior.revision, current?.revision ?? 0) + 1, updatedAtMs: now,
+  }
+  const items = current === undefined ? [...document.items, restored] : document.items.map((entry) => entry === current ? restored : entry)
   return { next: saved(document, now, { items }), value: restored }
 }
 
@@ -358,20 +359,27 @@ export interface AgentTaskRow {
 
 export const reminderTaskKind = "personal-assistant.reminder"
 
-function itemOfTask(task: AgentTaskRow, now: number, timeZone: string): ReminderItem {
-  const dueMs = task.trigger.kind === "once" && task.trigger.atIso !== undefined ? Date.parse(task.trigger.atIso) : Number.NaN
-  const dated = Number.isFinite(dueMs)
-  const title = typeof task.metadata.title === "string" && task.metadata.title.trim() !== "" ? task.metadata.title : task.promptInstructions
+export function needsTask(item: ReminderItem, now: number, timeZone: string): boolean {
+  return !item.completed && item.agentTaskId === null && item.alertMinutes !== null && (dueInstant(item, timeZone) ?? now) > now
+}
+
+function metadataText(task: AgentTaskRow, key: string): string | undefined {
+  const value = task.metadata[key]
+  return typeof value === "string" ? value : undefined
+}
+
+function itemOfTask(task: AgentTaskRow, dueMs: number, now: number, timeZone: string): ReminderItem {
+  const title = metadataText(task, "title")?.trim() || task.promptInstructions
   const completed = task.status === "Completed"
   return {
     id: `rem-task-${task.taskId}`,
     listId: defaultListId,
     title: title.trim().slice(0, 240) || "Reminder",
-    notes: typeof task.metadata.body === "string" ? task.metadata.body.trim().slice(0, 2000) : "",
-    dueDate: dated ? civilDateIn(dueMs, timeZone) : null,
-    dueMinute: dated ? minuteOfDayIn(dueMs, timeZone) : null,
-    alertMinutes: dated ? 0 : null,
-    recurrence: task.trigger.kind === "cron" ? "daily" : "none",
+    notes: (metadataText(task, "notes") ?? metadataText(task, "body") ?? "").trim().slice(0, 2000),
+    dueDate: civilDateIn(dueMs, timeZone),
+    dueMinute: minuteOfDayIn(dueMs, timeZone),
+    alertMinutes: 0,
+    recurrence: "none",
     priority: priorityOf(task.metadata.priority) ?? "none",
     flagged: false,
     subtasks: [],
@@ -386,25 +394,46 @@ function itemOfTask(task: AgentTaskRow, now: number, timeZone: string): Reminder
   }
 }
 
-export function reconcileAgentTasks(document: RemindersSnapshot, now: number, tasks: readonly AgentTaskRow[], timeZone: string): Changed<undefined> {
+function onceDue(task: AgentTaskRow): number | undefined {
+  const dueMs = task.trigger.kind === "once" && task.trigger.atIso !== undefined ? Date.parse(task.trigger.atIso) : Number.NaN
+  return Number.isFinite(dueMs) ? dueMs : undefined
+}
+
+function repeats(item: ReminderItem): boolean {
+  return item.recurrence !== "none" && item.dueDate !== null
+}
+
+export function reconcileAgentTasks(document: RemindersSnapshot, now: number, tasks: readonly AgentTaskRow[], timeZone: string): Changed<readonly string[]> {
   const tombstones = new Set(document.deletedAgentTaskIds ?? [])
-  let items = [...document.items]
+  let current = document
   let changed = false
-  for (const task of tasks) {
-    if (task.kind !== reminderTaskKind) continue
-    const kept = items.find((item) => item.agentTaskId === task.taskId)
-    const completed = task.status === "Completed"
-    if (task.status === "Dismissed") {
-      if (kept !== undefined) items = items.filter((item) => item !== kept)
-      changed ||= kept !== undefined
-    } else if (kept !== undefined) {
-      if (kept.completed === completed) continue
-      items = items.map((item) => item === kept ? { ...kept, completed, completedAtMs: completed ? now : null, revision: kept.revision + 1, updatedAtMs: now } : item)
-      changed = true
-    } else if (!tombstones.has(task.taskId)) {
-      items = [...items, itemOfTask(task, now, timeZone)]
+  const advanced: string[] = []
+  const apply = <A>(step: Changed<A>): A => {
+    if (step.next !== undefined) {
+      current = step.next
       changed = true
     }
+    return step.value
   }
-  return changed ? { next: saved(document, now, { items }), value: undefined } : unchanged(undefined)
+  for (const task of tasks) {
+    if (task.kind !== reminderTaskKind) continue
+    const kept = current.items.find((item) => item.agentTaskId === task.taskId)
+    const dueMs = onceDue(task)
+    const completed = task.status === "Completed"
+    if (dueMs === undefined) {
+      if (kept !== undefined) apply(updateItem(current, now, kept.id, { agentTaskId: null, recurrence: kept.dueDate === null ? "none" : kept.recurrence }))
+    } else if (task.status === "Dismissed") {
+      if (kept !== undefined) apply({ next: saved(current, now, { items: current.items.filter((item) => item !== kept) }), value: undefined })
+    } else if (kept !== undefined && completed && !kept.completed && repeats(kept)) {
+      if ((apply(completeItem(current, now, kept.id, timeZone))?.nextItem ?? null) === null) continue
+      apply(updateItem(current, now, kept.id, { agentTaskId: null }))
+      advanced.push(kept.id)
+    } else if (kept !== undefined) {
+      if (kept.completed === completed) continue
+      apply({ next: saved(current, now, { items: current.items.map((item) => item === kept ? { ...kept, completed, completedAtMs: completed ? now : null, revision: kept.revision + 1, updatedAtMs: now } : item) }), value: undefined })
+    } else if (!tombstones.has(task.taskId)) {
+      apply({ next: saved(current, now, { items: [...current.items, itemOfTask(task, dueMs, now, timeZone)] }), value: undefined })
+    }
+  }
+  return changed ? { next: { ...current, version: document.version + 1 }, value: advanced } : unchanged(advanced)
 }

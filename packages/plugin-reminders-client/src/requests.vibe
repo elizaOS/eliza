@@ -7,7 +7,7 @@ export const remindersRoutePrefix = "/api/reminders"
 const itemPath = (id: string, verb = "") => `${remindersRoutePrefix}/items/${encodeURIComponent(id)}${verb === "" ? "" : `/${verb}`}`
 const listPath = (id: string) => `${remindersRoutePrefix}/lists/${encodeURIComponent(id)}`
 
-export type ReminderItemFields = Partial<Omit<ReminderItem, "revision" | "createdAtMs" | "updatedAtMs" | "history">>
+export type ReminderItemFields = Partial<Omit<ReminderItem, "agentTaskId" | "revision" | "createdAtMs" | "updatedAtMs" | "history">>
 export type ReminderListFields = Partial<Pick<ReminderList, "id" | "name" | "color" | "icon">>
 
 export type ReminderWrite =
