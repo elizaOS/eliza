@@ -424,7 +424,7 @@ export effect function readActivation(): void!!(LauncherUpdates | LauncherActiva
   const page = try LauncherUpdatePage.Machine
   const activations = try LauncherActivations
   const reply = try Effect.option((try LauncherUpdates).activation())
-  if (Option.isNone(reply)) {
+  if (Option.isNone(reply) || (reply.value.pending && Option.isNone(reply.value.ids))) {
     try Effect.ignore(page.send({ type: "unreadable" }))
     return
   }
