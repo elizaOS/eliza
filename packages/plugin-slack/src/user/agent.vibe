@@ -200,7 +200,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
   }, validate, effect (parameters) => {
       const text = textOf(parameters.text)
       if (text === "") throw new SlackAsked({ text: "Say what the Slack message should say.", reason: "no-text" })
-  if (slackMessageTooLong(text)) throw new SlackAsked({ text: "Say a shorter Slack message, under 40,000 characters.", reason: "too-long" })
+      if (slackMessageTooLong(text)) throw new SlackAsked({ text: "Say a shorter Slack message, under 40,000 characters.", reason: "too-long" })
       const account = try workspaceOf(accounts, parameters)
       const destination = try destinationOf(workspaces, account, parameters, true)
       const draft = try drafts.create({ accountId: account.accountId, teamName: account.teamName, channel: destination.channel, destination: destination.label, text, ...(destination.threadTs === undefined ? {} : { threadTs: destination.threadTs }) })
