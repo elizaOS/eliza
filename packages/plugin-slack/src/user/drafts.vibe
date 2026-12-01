@@ -1,7 +1,6 @@
 // spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"; spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"
 import type { SlackDraftView } from "@elizaos/plugin-slack-client"
 import { Machine as ReviewedMachine, machine as reviewedMachine, type Event as ReviewedEvent, type SlackSendPhase } from "../../gen/slack__reviewedSend.effect.vibe"
-import type { SlackNoAccount } from "./accounts.vibe"
 import { slackTsMicros } from "./web.vibe"
 import type { SlackWorkspaces } from "./workspace.vibe"
 
@@ -27,7 +26,7 @@ export interface SlackDrafts {
   create(request: SlackDraftRequest): SlackDraftView!!
   list(): readonly SlackDraftView[]!!
   revise(id: string, text: string): SlackDraftView!SlackDraftRefused
-  approve(id: string, revision: number): SlackDraftView!(SlackDraftRefused | SlackNoAccount)
+  approve(id: string, revision: number): SlackDraftView!SlackDraftRefused
   decline(id: string): SlackDraftView!SlackDraftRefused
 }
 
@@ -102,7 +101,7 @@ export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackD
       const out = try moved(id, draft, { type: "approve", revision })
       for (const effectOut of out) {
         if (effectOut.tag !== "PostSlackDraft") continue
-        const outcome = try workspaces.send(draft.request.accountId, draft.request.channel, draft.text, draft.request.threadTs)
+        const outcome = workspaces.send(draft.request.accountId, draft.request.channel, draft.text, draft.request.threadTs) catch () => ({ kind: "not_sent" as const, reason: "signed_out" })
         if (outcome.kind === "sent") {
           draft.ts = outcome.ts
           try moved(id, draft, { type: "posted" })

@@ -1,7 +1,7 @@
-// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"
+// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"; spec/slack/screen.md, "The owner sends one message at a time from the open conversation or thread"
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
 import {
-  SlackApproveWire, SlackDeleteWire, SlackEditWire, SlackMarkWire, SlackMuteWire, SlackOpenDirectWire, SlackReactWire, SlackReviseWire, SlackSectionName, SlackSendWire,
+  SlackApproveWire, SlackDeleteWire, SlackEditWire, SlackFrontWire, SlackMarkWire, SlackMuteWire, SlackOpenDirectWire, SlackReactWire, SlackReviseWire, SlackSectionName, SlackSendWire,
   SlackSignInReturnWire, type SlackAccountView,
 } from "@elizaos/plugin-slack-client"
 import type { SlackAccount, SlackUserAccounts } from "./accounts.vibe"
@@ -46,6 +46,8 @@ const parameter = (input: RouteInput, name: string) => input.parameters.get(name
 const any = { kind: "any" } as const
 const done = { ok: true } as const
 const countedPerList = 10
+const countingWait = "3 seconds"
+const readBackWindow = 5_000_000
 
 export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
   const { accounts, workspaces, drafts, activity } = ports
@@ -61,19 +63,19 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
       return slackAccountView(try accounts.finishSignIn(given.code, given.state))
     }) },
     { method: "POST", path: `${account}/sign-out`, maxBodyBytes: 1024, handler: (input) => answered(effect {
-      try accounts.signOut(parameter(input, "accountId"))
-      return done
+      return { ok: true, revoked: try accounts.signOut(parameter(input, "accountId")) }
     }) },
     { method: "GET", path: `${account}/conversations`, query: [{ key: "section", accepts: any }, { key: "query", accepts: any }, { key: "cursor", accepts: any }], handler: (input) => answered(effect {
       const section = Schema.decodeUnknownOption(SlackSectionName)(input.query.get("section") ?? "all")
       if (section._tag === "None") throw new SlackBadRequest({ message: "Unknown section." })
-      workspaces.countSome(parameter(input, "accountId"), countedPerList) catch () => undefined
+      Effect.timeoutOption(workspaces.countSome(parameter(input, "accountId"), countedPerList), countingWait) catch () => undefined
       return try workspaces.conversations(parameter(input, "accountId"), section.value, input.query.get("query") ?? "", input.query.get("cursor"))
     }) },
     { method: "GET", path: `${conversation}/history`, query: [{ key: "cursor", accepts: any }], handler: (input) => answered(effect {
       try activity.front(parameter(input, "accountId"), parameter(input, "channel"))
       return try workspaces.history(parameter(input, "accountId"), parameter(input, "channel"), input.query.get("cursor"))
     }) },
+    { method: "GET", path: `${conversation}/info`, handler: (input) => answered(workspaces.info(parameter(input, "accountId"), parameter(input, "channel"))) },
     { method: "GET", path: `${conversation}/replies`, query: [{ key: "thread", accepts: any }, { key: "cursor", accepts: any }], handler: (input) => answered(
       workspaces.replies(parameter(input, "accountId"), parameter(input, "channel"), input.query.get("thread") ?? "", input.query.get("cursor")),
     ) },
@@ -89,10 +91,8 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
       return done
     }) },
     { method: "POST", path: "/api/slack/front", maxBodyBytes: 1024, handler: (input) => answered(effect {
-      const given = typeof input.body === "object" && input.body !== null ? input.body : {}
-      const accountId = "accountId" in given && typeof given.accountId === "string" ? given.accountId : undefined
-      const channel = "channel" in given && typeof given.channel === "string" ? given.channel : undefined
-      try activity.front(accountId, channel)
+      const given = try bodyOf(input, SlackFrontWire)
+      try activity.front(given.accountId, given.channel)
       return done
     }) },
     { method: "GET", path: `${account}/users`, query: [{ key: "query", accepts: any }], handler: (input) => answered(effect {
@@ -105,7 +105,11 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
     { method: "POST", path: `${account}/messages`, maxBodyBytes: 64_000, handler: (input) => answered(effect {
       const given = try bodyOf(input, SlackSendWire)
       if (given.text.trim() === "") throw new SlackBadRequest({ message: "A Slack message needs text." })
-      return try workspaces.send(parameter(input, "accountId"), given.channel, given.text, given.threadTs, given.broadcast)
+      const since = (try Clock.currentTimeMillis) * 1000 - readBackWindow
+      const outcome = try workspaces.send(parameter(input, "accountId"), given.channel, given.text, given.threadTs, given.broadcast)
+      if (outcome.kind !== "unconfirmed") return outcome
+      const found = workspaces.findPosted(parameter(input, "accountId"), given.channel, given.text, since, given.threadTs) catch () => undefined
+      return found === undefined ? outcome : { kind: "sent" as const, ts: found }
     }) },
     { method: "POST", path: `${account}/messages/edit`, maxBodyBytes: 64_000, handler: (input) => answered(effect {
       const given = try bodyOf(input, SlackEditWire)
@@ -135,6 +139,11 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
       return try drafts.approve(parameter(input, "draftId"), given.revision)
     }) },
     { method: "POST", path: "/api/slack/drafts/{draftId}/decline", maxBodyBytes: 1024, handler: (input) => answered(drafts.decline(parameter(input, "draftId"))) },
-    { method: "GET", path: "/api/slack/activity", query: [{ key: "after", accepts: { kind: "pattern", pattern: "[0-9]{1,15}" } }], handler: (input) => answered(activity.page(Number(input.query.get("after") ?? "0"))) },
+    { method: "GET", path: "/api/slack/activity", query: [{ key: "after", accepts: { kind: "pattern", pattern: "[0-9]{1,15}" } }, { key: "account", accepts: any }, { key: "channel", accepts: any }], handler: (input) => answered(effect {
+      const shownAccount = input.query.get("account")
+      const shownChannel = input.query.get("channel")
+      if (shownAccount !== undefined && shownChannel !== undefined) try activity.front(shownAccount, shownChannel)
+      return try activity.page(Number(input.query.get("after") ?? "0"))
+    }) },
   ]
 }

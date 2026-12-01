@@ -85,16 +85,18 @@ pure def stepSlackScreenReadsCarryANewTicket(before: SlackScreen, after: SlackSc
 })
 ```
 
-### Opening a conversation reads its history and marks it read, and opening a thread reads its replies
+### Opening a conversation reads its history and marks it read once shown, and opening a thread reads its replies
 
 Only the newest history read and the newest replies read are answered.
-Opening a conversation tells Slack the owner read it.
+Once the answer to the newest history read is shown, the screen tells
+Slack the owner read the conversation up to the newest message shown; a
+conversation with no message has nothing to mark.
 
 ```quint
 pure def canOpenConversation(s: SlackScreen, channel: int): bool = s.workspace != 0 and channel > 0 and channel != s.channel
-pure def openConversation(s: SlackScreen, channel: int): SlackScreenStep = { state: { ...slackClosedIn(s.workspace, s), channel: channel, tickets: s.tickets + 1, historyTicket: s.tickets + 1, historyLoading: true }, out: List(ReadSlackHistory({ ticket: s.tickets + 1, workspace: s.workspace, channel: channel }), MarkSlackRead({ workspace: s.workspace, channel: channel })) }
+pure def openConversation(s: SlackScreen, channel: int): SlackScreenStep = { state: { ...slackClosedIn(s.workspace, s), channel: channel, tickets: s.tickets + 1, historyTicket: s.tickets + 1, historyLoading: true }, out: List(ReadSlackHistory({ ticket: s.tickets + 1, workspace: s.workspace, channel: channel })) }
 pure def canHistoryAnswered(s: SlackScreen, ticket: int): bool = s.historyLoading and ticket == s.historyTicket
-pure def historyAnswered(s: SlackScreen, ticket: int): SlackScreen = { ...s, historyLoading: false }
+pure def historyAnswered(s: SlackScreen, ticket: int): SlackScreenStep = { state: { ...s, historyLoading: false }, out: List(MarkSlackRead({ workspace: s.workspace, channel: s.channel })) }
 pure def canCloseConversation(s: SlackScreen): bool = s.channel != 0
 pure def closeConversation(s: SlackScreen): SlackScreen = slackClosedIn(s.workspace, s)
 pure def canOpenThread(s: SlackScreen, thread: int): bool = s.channel != 0 and thread > 0 and thread != s.thread

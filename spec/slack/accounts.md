@@ -95,9 +95,12 @@ pure def sometimesSlackRotated(s: SlackAccounts): bool = s.teams.exists(team => 
 ### Signing out revokes the token, and a revoked or expired token ends its account
 
 Signing out of a workspace removes its account and asks Slack to revoke
-the token. When Slack answers that the token was revoked or expired, or
-refuses its refresh, the account of that credential ends without another
-call to Slack; an answer about an older credential changes nothing.
+the token, refreshed first if it has expired, and the owner is told
+whether Slack confirmed it. When Slack answers that the token was revoked
+or expired, or refuses its refresh token, the account of that credential
+ends without another call to Slack; an answer about an older credential
+changes nothing. A rate limit, an unreachable Slack and an answer from the
+host's relays rather than Slack end nothing.
 
 ```quint
 pure def canSignOut(s: SlackAccounts, team: int): bool = s.teams.contains(team)

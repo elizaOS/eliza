@@ -1,7 +1,10 @@
-import { mkdtempSync } from "node:fs";
+import { once } from "node:events";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Schema } from "effect";
+import { Redacted, Schema } from "effect";
 import { ContextRegistry, type Action, type IAgentRuntime, type Memory, type MessageConnectorRegistration, type NotificationInput } from "@elizaos/core";
 import type { LocalRoute, ModuleContext } from "@elizaos/agent-host";
 import type { FakeSlack } from "./fake-slack.ts";
@@ -30,10 +33,14 @@ export function hostFor(slack: FakeSlack): Host {
     getService: (type: string) => type === "notification" ? { notify: (input: NotificationInput) => { notices.push(input); return Promise.resolve(input); } } : null,
   } as unknown as IAgentRuntime;
   const context = {
-    runtime, stateDirectory: mkdtempSync(join(tmpdir(), "slack-user-")),
+    runtime, stateDirectory: mkdtempSync(join(tmpdir(), "slack-user-")), storageKey: Redacted.make(randomBytes(32).toString("base64")),
     publishEvent: (stream: string, payload: unknown) => { published.push({ stream, payload }); },
   } as unknown as ModuleContext;
   return { runtime, context, connectors, notices, published };
+}
+
+export function keptAccounts(host: Host): string {
+  return readFileSync(join(host.context.stateDirectory, "slack", "accounts.json"), "utf8");
 }
 
 export interface Answer {
@@ -58,6 +65,27 @@ export async function call(routes: readonly LocalRoute[], method: string, target
     return answer instanceof Response ? { status: answer.status, body: (await answer.json()) as unknown } : answer;
   }
   throw new Error(`no route ${method} ${target}`);
+}
+
+export interface Served {
+  readonly base: string;
+  close(): void;
+}
+
+export async function serve(routes: readonly LocalRoute[]): Promise<Served> {
+  const server = createServer((request, response) => {
+    void (async () => {
+      let text = "";
+      for await (const chunk of request) text += String(chunk);
+      const answer = await call(routes, request.method ?? "GET", request.url ?? "/", text === "" ? undefined : JSON.parse(text) as unknown);
+      response.writeHead(answer.status, { "content-type": "application/json" });
+      response.end(JSON.stringify(answer.body));
+    })();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  return { base: `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`, close: () => { server.close(); } };
 }
 
 export const ownerTurn = {

@@ -32,7 +32,7 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
     const web = { api: options.api ?? "https://slack.com/api/", authorize: options.authorize ?? "https://slack.com/oauth/v2/authorize", http: options.http ?? FetchHttpClient.layer }
     let react: (change: SlackAccountChange) => void!! = () => Effect.void
     const accounts = slackUserAccounts({
-      web, file: `${context.stateDirectory}/slack/accounts.json`,
+      web, file: `${context.stateDirectory}/slack/accounts.json`, ...(context.storageKey === undefined ? {} : { sealing: context.storageKey }),
       settings: () => ({
         clientId: settingOf(runtime, "SLACK_CLIENT_ID"), registrationUrl: settingOf(runtime, "SLACK_REGISTRATION_URL"), redirectUri: settingOf(runtime, "SLACK_REDIRECT_URI"),
         brokerUrl: settingOf(runtime, "SLACK_OAUTH_BROKER_URL"), eventsUrl: settingOf(runtime, "SLACK_EVENTS_URL"),
@@ -53,7 +53,10 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
       entityId: createUniqueUuid(runtime, `slack:${account.teamId}:user:${message.user}`),
       roomId: createUniqueUuid(runtime, `slack:${account.teamId}:${account.userId}:room:${channel}`),
       agentId: runtime.agentId, createdAt: Math.trunc(slackTsMicros(message.ts) / 1000),
-      content: { text: message.text, source: "slack", name: message.userName, ...(message.threadTs === undefined ? {} : { inReplyTo: undefined }) },
+      content: {
+        text: message.text, source: "slack", name: message.userName,
+        ...(message.threadTs === undefined || message.threadTs === message.ts ? {} : { inReplyTo: createUniqueUuid(runtime, `slack:${account.teamId}:${account.userId}:message:${channel}:${message.threadTs}`) }),
+      },
       metadata: { type: "message" },
     })
 
@@ -64,7 +67,13 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
       sendHandler: (_runtime, target, content): Promise<SendHandlerOutcome> => runPromise(effect {
         const text = content.text?.trim() ?? ""
         if (target.channelId === undefined || text === "") return { kind: "not_delivered", code: "SLACK_INVALID_CONTENT", message: "Slack needs a conversation and text." }
-        const draft = try drafts.create({ accountId: account.accountId, teamName: account.teamName, channel: target.channelId, destination: target.channelId, text, ...(target.threadId === undefined ? {} : { threadTs: target.threadId }) })
+        const shown = workspaces.info(account.accountId, target.channelId) catch () => undefined
+        const destination = shown === undefined ? target.channelId : shown.kind === "channel" || shown.kind === "private" ? `#${shown.title}` : shown.title
+        const draft = try drafts.create({ accountId: account.accountId, teamName: account.teamName, channel: target.channelId, destination, text, ...(target.threadId === undefined ? {} : { threadTs: target.threadId }) })
+        try notify({
+          title: `Slack message to ${destination} waits for your review`, body: text, category: "message", priority: "normal", source: "slack",
+          groupKey: `slack:${account.accountId}:drafts`, deepLink: `/slack/drafts/${draft.id}`, data: { accountId: account.accountId, draftId: draft.id, revision: draft.revision },
+        })
         return { kind: "not_delivered", code: "SLACK_AWAITING_OWNER_REVIEW", message: `Not posted: the owner reviews Slack draft ${draft.id} before it is sent.` }
       }),
       listRooms: () => runPromise(Effect.map(workspaces.recent(account.accountId, 200), (found) => found.map((conversation): MessageConnectorTarget => ({

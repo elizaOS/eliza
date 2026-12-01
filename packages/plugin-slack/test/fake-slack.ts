@@ -44,6 +44,7 @@ export interface FakeSlack {
   revoked(token: string): boolean;
   expireAccess(): void;
   revokeAll(): void;
+  refuseMailbox(refusing: boolean): void;
   close(): void;
 }
 
@@ -82,7 +83,7 @@ function view(channel: FakeChannel, user: string) {
   return {
     id: channel.id, name: channel.name, is_channel: channel.kind === "channel", is_group: channel.kind === "private", is_private: channel.kind === "private",
     is_im: channel.kind === "im", is_mpim: channel.kind === "mpim", ...(channel.peer === undefined ? {} : { user: channel.peer }),
-    last_read: channel.lastRead[user] ?? "0", updated: Number(channel.messages.at(-1)?.ts ?? "0") * 1000,
+    last_read: channel.lastRead[user] ?? "0", updated: 1_699_000_000_000,
   };
 }
 
@@ -104,8 +105,9 @@ export async function startFakeSlack(): Promise<FakeSlack> {
   const lose = new Set<string>();
   const limit = new Set<string>();
   const calls: string[] = [];
+  let mailboxRefusing = false;
   let minted = 0;
-  let clock = Math.floor(Date.now() / 1000);
+  let clock = Math.floor(Date.now() / 1000) + 60;
 
   const nextTs = () => { clock += 1; return `${clock}.000000`; };
   const mint = (user: string): Grant => {
@@ -155,13 +157,14 @@ export async function startFakeSlack(): Promise<FakeSlack> {
       }
       const bearer = (request.headers.authorization ?? "").replace(/^Bearer /, "");
       const grant = grants.get(bearer);
-      if (grant === undefined || revoked.has(bearer)) return reply(response, { ok: false, error: revoked.has(bearer) ? "token_revoked" : "invalid_auth" });
-      if (expired.has(bearer)) return reply(response, { ok: false, error: "token_expired" });
-      const user = grant.user;
       if (url.pathname === "/api/slack/events/read") {
+        if (mailboxRefusing || grant === undefined || revoked.has(bearer)) return reply(response, { ok: false, error: "invalid_auth" }, 401);
         const events = mailbox.splice(0, 5).map((event) => ({ event }));
         return reply(response, { cursor: minted + events.length, events });
       }
+      if (grant === undefined || revoked.has(bearer)) return reply(response, { ok: false, error: revoked.has(bearer) ? "token_revoked" : "invalid_auth" });
+      if (expired.has(bearer)) return reply(response, { ok: false, error: "token_expired" });
+      const user = grant.user;
       const channel = find(fields.channel ?? "");
       const member = channel !== undefined && channel.members.includes(user);
       const kept = lose.delete(method);
@@ -268,6 +271,7 @@ export async function startFakeSlack(): Promise<FakeSlack> {
     revoked: (token) => revoked.has(token),
     expireAccess: () => { for (const [token, grant] of grants) if (token === grant.access) expired.add(token); },
     revokeAll: () => { for (const token of grants.keys()) revoked.add(token); },
+    refuseMailbox: (refusing) => { mailboxRefusing = refusing; },
     close: () => { server.close(); },
   };
 }

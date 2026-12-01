@@ -9,6 +9,7 @@ export const SlackAccountWire = Schema.Struct({ accountId: Text, teamId: Text, t
 export const SlackAccountsWire = Schema.Struct({ accounts: Schema.Array(SlackAccountWire), signIn: Schema.Literals(["available", "unconfigured"]) })
 export const SlackSignInStartWire = Schema.Struct({ authorizeUrl: Text, state: Text, expiresAt: Count })
 export const SlackSignInReturnWire = Schema.Struct({ code: Text, state: Text })
+export const SlackSignedOutWire = Schema.Struct({ ok: Schema.Literal(true), revoked: Schema.Boolean })
 
 export const SlackConversationWire = Schema.Struct({
   id: Text, kind: SlackConversationKind, name: Text, title: Text, latestTs: Text, lastRead: Text,
@@ -37,6 +38,7 @@ export const SlackMarkWire = Schema.Struct({ ts: Text })
 export const SlackMuteWire = Schema.Struct({ muted: Schema.Boolean })
 export const SlackOpenDirectWire = Schema.Struct({ user: Text })
 export const SlackOpenedWire = Schema.Struct({ channel: Text })
+export const SlackFrontWire = Schema.Struct({ accountId: Schema.optionalKey(Text), channel: Schema.optionalKey(Text) })
 
 export const SlackSendOutcomeWire = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("sent"), ts: Text }),

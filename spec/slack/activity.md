@@ -8,12 +8,23 @@ conversation lists, so the agent counts them itself.
 The agent reads the owner's place in a conversation, `last_read`, with
 `conversations.info`, and the newest messages after it with one bounded
 `conversations.history` call (`oldest` set to `last_read`, at most 100
-messages). A count that the page did not hold whole is shown as "at least"
-that many. Counts are refreshed for a conversation when the agent sees
-activity there or the owner reads it, and otherwise for at most a bounded
-number of the most recently active conversations at a time, waiting out a
-rate limit for as long as Slack asks. Message times are Slack's `ts`,
-counted in millionths of a second.
+messages). A count that the page did not hold whole, including a page
+Slack shortened under its rate limits, is shown as "at least" that many.
+A conversation is counted again when the agent sees activity there, and
+otherwise once its count is five minutes old, a bounded number of
+conversations at a time: those never counted or with new activity first,
+most recently active first, then the oldest counts. Counting runs beside
+the owner's requests and waits out a rate limit for as long as Slack asks;
+a list waits a few seconds for it at most and shows what is counted.
+Message times are Slack's `ts`, counted in millionths of a second.
+
+New messages reach the agent from the host's events mailbox when it has
+one. Without one, or while the mailbox does not answer, the agent reads
+the newest messages of a bounded number of conversations at a time: the
+most recently active, and in turn the rest, so every conversation is read
+within a bounded number of rounds. The conversation the owner has open is
+the one the device named in the last two minutes, by reading its history
+or asking for activity while it is shown.
 
 ## Story: See what is unread and what needs me in each workspace
 

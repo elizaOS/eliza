@@ -2,7 +2,8 @@
 import type { SlackConversationKind, SlackConversationView, SlackConversationsPage, SlackMessageView, SlackMessagesPage, SlackSearchPage, SlackSectionName, SlackSendOutcome, SlackUserView } from "@elizaos/plugin-slack-client"
 import { slackInSection, slackMentionsOf, slackUnreadOf, type SlackChannelKind, type SlackSection, type SlackSeen } from "../../gen/slack__activity.effect.vibe"
 import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts.vibe"
-import { slackMethod, slackTsMicros, type SlackFailure, type SlackWeb } from "./web.vibe"
+import { decodeSlackText } from "../text.vibe"
+import { slackMethod, slackTsMicros, slackTsOf, type SlackFailure, type SlackWeb } from "./web.vibe"
 
 const Channel = Schema.Struct({
   id: Schema.String, name: Schema.optionalKey(Schema.String), is_im: Schema.optionalKey(Schema.Boolean), is_mpim: Schema.optionalKey(Schema.Boolean),
@@ -61,6 +62,7 @@ interface Counted {
   readonly mentions: number
   readonly latestTs: string
   readonly dirty: boolean
+  readonly at: number
 }
 
 interface Cache {
@@ -74,7 +76,8 @@ const listLife = 60_000
 const usersLife = 600_000
 const pageSize = 50
 const countWindow = 100
-const listPages = 10
+const countLife = 300_000
+const listPages = 50
 const systemSubtypes = new Set(["channel_join", "channel_leave", "group_join", "group_leave", "channel_topic", "channel_purpose", "channel_name", "group_topic", "group_purpose", "group_name", "pinned_item", "unpinned_item", "bot_add", "bot_remove"])
 const sectionOf: Readonly<Record<SlackSectionName, SlackSection>> = { all: "SlackAllSection", unread: "SlackUnreadSection", mentions: "SlackMentionsSection", channels: "SlackChannelsSection", direct: "SlackDirectSection" }
 const modelKind: Readonly<Record<SlackConversationKind, SlackChannelKind>> = { channel: "SlackPublicChannel", private: "SlackPrivateChannel", direct: "SlackDirectChannel", group: "SlackGroupChannel" }
@@ -107,6 +110,10 @@ function userView(user: typeof User.Type): SlackUserView {
   return { id: user.id, name: user.profile?.display_name || user.name || realName || user.id, realName }
 }
 
+function slackPlain(text: string): string {
+  return decodeSlackText(text.replace(/<([^<>|]+)(?:\|([^<>]*))?>/g, (_whole, target: string, label: string | undefined) => label ?? target)).trim()
+}
+
 function seenOf(message: SlackMessageRecord, owner: string): SlackSeen {
   return { ts: slackTsMicros(message.ts), fromOwner: message.user === owner, mentionsOwner: slackMentions(message.text ?? "", owner), system: slackIsSystem(message.subtype) }
 }
@@ -119,9 +126,10 @@ const cursorPage = (cursor: string | undefined) => {
 export interface SlackWorkspaces {
   conversations(accountId: string, section: SlackSectionName, query: string, cursor?: string): SlackConversationsPage!(SlackFailure | SlackNoAccount)
   conversation(accountId: string, channel: string): SlackConversation!(SlackFailure | SlackNoAccount)
+  info(accountId: string, channel: string): SlackConversationView!(SlackFailure | SlackNoAccount)
   recent(accountId: string, limit: number): readonly SlackConversation[]!(SlackFailure | SlackNoAccount)
-  countSome(accountId: string, limit: number): void!(SlackFailure | SlackNoAccount)
-  noteActivity(accountId: string, channel: string, ts: string, threadReply: boolean): void!!
+  countSome(accountId: string, limit: number): number!(SlackFailure | SlackNoAccount)
+  noteActivity(accountId: string, channel: string, ts: string, ownerThreadReply: boolean): void!!
   history(accountId: string, channel: string, cursor?: string, limit?: number): SlackMessagesPage!(SlackFailure | SlackNoAccount)
   replies(accountId: string, channel: string, thread: string, cursor?: string, limit?: number): SlackMessagesPage!(SlackFailure | SlackNoAccount)
   rawSince(accountId: string, channel: string, oldest: string, limit: number): readonly SlackMessageRecord[]!(SlackFailure | SlackNoAccount)
@@ -141,6 +149,7 @@ export interface SlackWorkspaces {
 
 export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): SlackWorkspaces {
   const caches = new Map<string, Cache>()
+  const counting = new Map<string, Semaphore.Semaphore>()
   const cacheOf = (accountId: string): Cache => {
     const known = caches.get(accountId)
     if (known !== undefined) return known
@@ -206,7 +215,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       const lastReadAt = slackTsMicros(lastRead)
       return {
         lastRead, unread: slackUnreadOf(lastReadAt, seen), unreadAtLeast: page.has_more === true, mentions: slackMentionsOf(slackModelKind(conversation.kind), lastReadAt, seen),
-        latestTs: page.messages[0]?.ts ?? cache.counts.get(conversation.id)?.latestTs ?? "", dirty: false,
+        latestTs: page.messages[0]?.ts ?? cache.counts.get(conversation.id)?.latestTs ?? "", dirty: false, at: try Clock.currentTimeMillis,
       } satisfies Counted
     })
     cache.counts.set(conversation.id, counted)
@@ -215,10 +224,33 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
   const activityOf = (cache: Cache, conversation: SlackConversation) => Math.max(conversation.activity, slackTsMicros(cache.counts.get(conversation.id)?.latestTs ?? "0"))
   const sorted = (cache: Cache, list: readonly SlackConversation[]) => [...list].sort((a, b) => activityOf(cache, b) - activityOf(cache, a))
 
-  effect function countSome(accountId: string, limit: number): void!(SlackFailure | SlackNoAccount) {
+  effect function countDue(accountId: string, limit: number): number!(SlackFailure | SlackNoAccount) {
     const cache = cacheOf(accountId)
-    const waiting = sorted(cache, try listed(accountId)).filter((conversation) => cache.counts.get(conversation.id)?.dirty !== false).slice(0, limit)
+    const at = try Clock.currentTimeMillis
+    const listedNow = sorted(cache, try listed(accountId))
+    const unsettled = listedNow.filter((conversation) => cache.counts.get(conversation.id)?.dirty !== false)
+    const stale = listedNow
+      .filter((conversation) => { const counted = cache.counts.get(conversation.id); return counted !== undefined && !counted.dirty && at - counted.at >= countLife })
+      .sort((a, b) => (cache.counts.get(a.id)?.at ?? 0) - (cache.counts.get(b.id)?.at ?? 0))
+    const waiting = [...unsettled, ...stale].slice(0, limit)
     for (const conversation of waiting) try count(accountId, conversation)
+    return waiting.length
+  }
+
+  effect function countSome(accountId: string, limit: number): number!(SlackFailure | SlackNoAccount) {
+    const known = counting.get(accountId)
+    const turn = known ?? Semaphore.makeUnsafe(1)
+    if (known === undefined) counting.set(accountId, turn)
+    return try turn.withPermits(1)(countDue(accountId, limit))
+  }
+
+  effect function viewOf(accountId: string, cache: Cache, conversation: SlackConversation): SlackConversationView!! {
+    const counted = cache.counts.get(conversation.id)
+    return {
+      id: conversation.id, kind: conversation.kind, name: conversation.name, title: try titled(accountId, conversation), latestTs: counted?.latestTs ?? "", lastRead: counted?.lastRead ?? "",
+      counted: counted !== undefined && !counted.dirty, unread: counted?.unread ?? 0, unreadAtLeast: counted?.unreadAtLeast ?? false, mentions: counted?.mentions ?? 0,
+      threadReplies: cache.threadReplies.get(conversation.id) ?? 0, muted: try accounts.muted(accountId, conversation.id),
+    }
   }
 
   effect function nameOf(accountId: string, user: string): string!! {
@@ -246,6 +278,13 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     return { messages, ...(next === undefined || next === "" ? {} : { nextCursor: next }) }
   }
 
+  effect function found(accountId: string, channel: string): SlackConversation!(SlackFailure | SlackNoAccount) {
+    const known = (try listed(accountId)).find((conversation) => conversation.id === channel)
+    if (known !== undefined) return known
+    const info = try accounts.withToken(accountId, (account) => call(account, "conversations.info", { channel }, ChannelInfo))
+    return conversationOf(info.channel)
+  }
+
   effect function settle(work: (account: SlackAccount) => string!SlackFailure, accountId: string): SlackSendOutcome!SlackNoAccount {
     const posted = accounts.withToken(accountId, work) catch effect (failure) => {
       if (failure._tag === "SlackNoAccount") throw failure
@@ -261,35 +300,24 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       const wanted = query.trim().toLowerCase()
       const views: SlackConversationView[] = []
       for (const conversation of sorted(cache, list)) {
-        const counted = cache.counts.get(conversation.id)
-        const threadReplies = cache.threadReplies.get(conversation.id) ?? 0
-        const listing = { kind: slackModelKind(conversation.kind), unread: counted?.unread ?? 0, mentions: counted?.mentions ?? 0, threadReplies }
-        if (!slackInSection(listing, sectionOf[section])) continue
-        const title = try titled(accountId, conversation)
-        if (wanted !== "" && !title.toLowerCase().includes(wanted) && !conversation.name.toLowerCase().includes(wanted)) continue
-        views.push({
-          id: conversation.id, kind: conversation.kind, name: conversation.name, title, latestTs: counted?.latestTs ?? "", lastRead: counted?.lastRead ?? "",
-          counted: counted !== undefined && !counted.dirty, unread: listing.unread, unreadAtLeast: counted?.unreadAtLeast ?? false, mentions: listing.mentions, threadReplies,
-          muted: try accounts.muted(accountId, conversation.id),
-        })
+        const view = try viewOf(accountId, cache, conversation)
+        if (!slackInSection({ kind: slackModelKind(conversation.kind), unread: view.unread, mentions: view.mentions, threadReplies: view.threadReplies }, sectionOf[section])) continue
+        if (wanted !== "" && !view.title.toLowerCase().includes(wanted) && !conversation.name.toLowerCase().includes(wanted)) continue
+        views.push(view)
       }
       const offset = cursorPage(cursor)
       const shown = views.slice(offset, offset + pageSize)
       return { conversations: shown, ...(offset + pageSize < views.length ? { nextCursor: String(offset + pageSize) } : {}) }
     },
-    conversation: effect (accountId, channel) => {
-      const known = (try listed(accountId)).find((conversation) => conversation.id === channel)
-      if (known !== undefined) return known
-      const info = try accounts.withToken(accountId, (account) => call(account, "conversations.info", { channel }, ChannelInfo))
-      return conversationOf(info.channel)
-    },
+    conversation: found,
+    info: effect (accountId, channel) => try viewOf(accountId, cacheOf(accountId), try found(accountId, channel)),
     recent: effect (accountId, limit) => sorted(cacheOf(accountId), try listed(accountId)).slice(0, limit),
     countSome,
-    noteActivity: effect (accountId, channel, ts, threadReply) => {
+    noteActivity: effect (accountId, channel, ts, ownerThreadReply) => {
       const cache = cacheOf(accountId)
       const counted = cache.counts.get(channel)
-      cache.counts.set(channel, { ...(counted ?? { lastRead: "", unread: 0, unreadAtLeast: false, mentions: 0 }), latestTs: slackTsMicros(ts) > slackTsMicros(counted?.latestTs ?? "0") ? ts : counted?.latestTs ?? ts, dirty: true })
-      if (threadReply) cache.threadReplies.set(channel, (cache.threadReplies.get(channel) ?? 0) + 1)
+      cache.counts.set(channel, { ...(counted ?? { lastRead: "", unread: 0, unreadAtLeast: false, mentions: 0, at: 0 }), latestTs: slackTsMicros(ts) > slackTsMicros(counted?.latestTs ?? "0") ? ts : counted?.latestTs ?? ts, dirty: true })
+      if (ownerThreadReply) cache.threadReplies.set(channel, (cache.threadReplies.get(channel) ?? 0) + 1)
     },
     history: (accountId, channel, cursor, limit) => page(accountId, "conversations.history", { channel, cursor, limit: limit ?? pageSize }),
     replies: effect (accountId, channel, thread, cursor, limit) => {
@@ -304,7 +332,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       try accounts.withToken(accountId, (account) => call(account, "conversations.mark", { channel, ts }, Done))
       const cache = cacheOf(accountId)
       const counted = cache.counts.get(channel)
-      cache.counts.set(channel, { lastRead: ts, unread: 0, unreadAtLeast: false, mentions: 0, latestTs: counted?.latestTs ?? ts, dirty: false })
+      cache.counts.set(channel, { lastRead: ts, unread: 0, unreadAtLeast: false, mentions: 0, latestTs: counted?.latestTs ?? ts, dirty: false, at: try Clock.currentTimeMillis })
       cache.threadReplies.delete(channel)
     },
     users: effect (accountId, query) => {
@@ -318,8 +346,8 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       accountId,
     ),
     findPosted: (accountId, channel, text, since, threadTs) => accounts.withToken(accountId, (account) => Effect.map(
-      call(account, threadTs === undefined ? "conversations.history" : "conversations.replies", { channel, ts: threadTs, limit: 50 }, MessagesPage),
-      (found) => found.messages.find((message) => message.user === account.userId && message.text === text && slackTsMicros(message.ts) >= since)?.ts)),
+      call(account, threadTs === undefined ? "conversations.history" : "conversations.replies", { channel, ts: threadTs, oldest: slackTsOf(since), limit: pageSize }, MessagesPage),
+      (page) => page.messages.find((message) => message.user === account.userId && slackTsMicros(message.ts) >= since && [text.trim(), slackPlain(text)].includes(slackPlain(message.text ?? "")))?.ts)),
     edit: (accountId, channel, ts, text) => Effect.asVoid(accounts.withToken(accountId, (account) => call(account, "chat.update", { channel, ts, text }, Done))),
     remove: (accountId, channel, ts) => Effect.asVoid(accounts.withToken(accountId, (account) => call(account, "chat.delete", { channel, ts }, Done))),
     react: (accountId, channel, ts, name, add) => Effect.asVoid(accounts.withToken(accountId, (account) => call(account, add ? "reactions.add" : "reactions.remove", { channel, timestamp: ts, name: name.replace(/^:|:$/g, "") }, Done))),
