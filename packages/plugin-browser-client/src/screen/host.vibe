@@ -3,7 +3,15 @@ import type { BrowserBookmarkList, BrowserPageGuard, BrowserReadingBinding, Brow
 import { BrowserTabSession } from "@elizaos/os-bridges"
 import { type FrameEvent, WebFrames } from "./frames.vibe"
 
-export type HostRect = { readonly x: number; readonly y: number; readonly width: number; readonly height: number; readonly cornerRadius: number }
+export type PagePlace = { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+export type HostRect = PagePlace & { readonly cornerRadius: number }
+
+export interface PageStage {
+  readonly clear: boolean
+  readonly raised: boolean
+  readonly place: PagePlace | undefined
+  readonly over: ReadonlyArray<HostRect>
+}
 
 export type DeviceTabHost = BrowserTabHostPlugin & {
   present(options: BrowserTabPresentation | (Extract<BrowserTabPresentation, { readonly id: string }> & { readonly layer: "below-host"; readonly hostRects: readonly HostRect[] })): Promise<void>
@@ -137,7 +145,10 @@ export service BrowserScreenHost {
   copyText(text: string): boolean!!
   emailLink(url: string): boolean!!
   openWindow(url: string): boolean!!
-  presentPage(id: string): boolean!!
+  stage(): PageStage!!
+  readonly stages: Stream.Stream<PageStage>
+  underlay(below: PagePlace | undefined): void!!
+  asksBeforeActing(): boolean!!
   showDownloads(): void!!
   searchAddress(query: string): string
   readonly viewIntents: Stream.Stream<ViewIntentDetail>

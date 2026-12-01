@@ -63,11 +63,16 @@ effect function opened(url: string, current: boolean): boolean!!(Tabs.Machine | 
   return true
 }
 
+export const agentOpensAtOnce: boolean!!BrowserScreenHost = effect {
+  return Tabs.opensWithoutCard(true, try (try BrowserScreenHost).asksBeforeActing())
+}
+
 export effect function openAgentPage(page: AskedPage): boolean!!(Reviewing | Tabs.Machine | BrowserPages | BrowserScreenHost) {
   const card = try Reviewing
   const held = agentMayOpen(page.operation.url)
-  card.set(held && !page.atOnce ? page : undefined)
-  if (!held || !page.atOnce) return held
+  const atOnce = page.atOnce && (try agentOpensAtOnce)
+  card.set(held && !atOnce ? page : undefined)
+  if (!held || !atOnce) return held
   return try opened(page.operation.url, try page.current)
 }
 
