@@ -1,0 +1,105 @@
+// spec/cloud/operator.md, "A mint runs only for a batch of 1 to 10,000 codes"; spec/cloud/billing/grantCodes.md, "A minted code names a family, a paid plan, a term of whole days or life, a redemption limit and an optional expiry"; spec/cloud/billing/grantCodes.md, "A disabled code stays disabled and issues no new grant, but its grants stand"; spec/cloud/billing/grantCodes.md, "Revoking a grant ends it at once, never before it began, and a revoked grant stays revoked"
+import { defaultTerm, sponsoredTermsFit, type Term } from "../../gen/cloud__billing__grantCodes.effect.vibe"
+import { paidPlanKeys, type PlanKey } from "../../gen/cloud__billing__plans.effect.vibe"
+import { issueComplimentaryCompute, offerComplimentaryCompute, revokeComplimentaryOffer, assignSponsoredGrant, disableGrantCodes, gmailAddress, mintGrantCodes, revokeGrants } from "../billing/grant-codes.vibe"
+import { isPaid, parsePlanKey, wirePlanKey } from "../billing/plans.vibe"
+import type { Tx } from "../store/store.vibe"
+import { OperatorUsageInvalid, type OperatorCommandHandler, type OperatorFlags } from "./admin.vibe"
+
+const wholeNumber = /^\d{1,9}$/
+
+effect function wholeFlag(flags: OperatorFlags, name: string): (number | undefined)!OperatorUsageInvalid {
+  const text = flags.values(name)[0]
+  if (text === undefined) return undefined
+  if (!wholeNumber.test(text)) throw new OperatorUsageInvalid({ problem: `--${name} must be a whole number` })
+  return Number(text)
+}
+
+effect function planOf(flags: OperatorFlags): PlanKey!OperatorUsageInvalid {
+  const plan = parsePlanKey(try flags.required("plan"))
+  if (plan === undefined || !isPaid(plan)) throw new OperatorUsageInvalid({ problem: `--plan is one of ${paidPlanKeys.map(wirePlanKey).join(", ")}` })
+  return plan
+}
+
+effect function termOf(flags: OperatorFlags): Term!OperatorUsageInvalid {
+  const days = try wholeFlag(flags, "days")
+  if (flags.has("lifetime") && days !== undefined) throw new OperatorUsageInvalid({ problem: "--days and --lifetime are exclusive" })
+  if (flags.has("lifetime")) return { tag: "TermLifetime" }
+  return days === undefined ? defaultTerm : { tag: "TermDays", days }
+}
+
+effect function expiryOf(flags: OperatorFlags): (number | undefined)!OperatorUsageInvalid {
+  const text = flags.values("expires-at")[0]
+  if (text === undefined) return undefined
+  const at = Date.parse(text)
+  if (Number.isNaN(at)) throw new OperatorUsageInvalid({ problem: "--expires-at must be a date and time such as 2027-01-31T00:00:00Z" })
+  return at
+}
+
+effect function mint(tx: Tx, flags: OperatorFlags, now: number) {
+  const sponsored = flags.has("sponsored-inference")
+  const request = {
+    family: try flags.required("family"),
+    planKey: try planOf(flags),
+    term: try termOf(flags),
+    requiresNoPaidPlan: sponsored || flags.has("requires-no-paid-plan"),
+    maxRedemptions: (try wholeFlag(flags, "max-redemptions")) ?? 1,
+    expiresAt: try expiryOf(flags),
+    count: Number(try flags.required("count"))
+  }
+  if (sponsored && !sponsoredTermsFit(request.planKey, request.term, request.maxRedemptions, request.requiresNoPaidPlan))
+    throw new OperatorUsageInvalid({ problem: "--sponsored-inference requires --plan pro_monthly --lifetime and one redemption per code" })
+  return try mintGrantCodes(tx, request, now, sponsored)
+}
+
+effect function assign(tx: Tx, flags: OperatorFlags, now: number) {
+  const email = gmailAddress(try flags.required("email"))
+  if (email === undefined) throw new OperatorUsageInvalid({ problem: "--email must be a Gmail address" })
+  const assignment = try assignSponsoredGrant(tx, email, try flags.required("family"), now)
+  return [match (assignment) {
+    when { kind: "active", let grantId }: `active grant ${grantId}`;
+    when { kind: "pending" }: "assignment pending verified sign-in";
+    when { kind: "blocked" }: "assignment pending an eligible account without an open paid plan or a prior grant in this family";
+    when { kind: "retired" }: "assignment retired";
+  }]
+}
+
+effect function complimentaryCompute(tx: Tx, flags: OperatorFlags, now: number) {
+  const userId = flags.values("user")[0]
+  const email = flags.values("email")[0]
+  if ((userId === undefined) === (email === undefined)) throw new OperatorUsageInvalid({ problem: "choose one verified account ID or recipient email" })
+  if (flags.has("reason") && !flags.has("revoke")) throw new OperatorUsageInvalid({ problem: "--reason requires --revoke" })
+  if (flags.has("revoke")) {
+    const reason = (try flags.required("reason")).trim()
+    if (!email || !reason) throw new OperatorUsageInvalid({ problem: "revoking an email assignment requires its recipient and a reason" })
+    return [try revokeComplimentaryOffer(tx, email, reason)]
+  }
+  const assignment = email === undefined ? try issueComplimentaryCompute(tx, try flags.required("user"), now) : try offerComplimentaryCompute(tx, email, now)
+  return [assignment ?? "assignment pending verified sign-in"]
+}
+
+effect function disable(tx: Tx, flags: OperatorFlags) {
+  const codes = flags.values("code")
+  const family = flags.values("family")[0]
+  if ((codes.length === 0) === (family === undefined)) throw new OperatorUsageInvalid({ problem: "grants disable needs --code or --family, not both" })
+  const disabled = try disableGrantCodes(tx, family === undefined ? { kind: "codes", codes } : { kind: "family", family })
+  return [`${disabled} codes disabled; their grants stand`]
+}
+
+effect function revoke(tx: Tx, flags: OperatorFlags) {
+  const codes = flags.values("code")
+  const grantIds = flags.values("grant-id")
+  const reason = (try flags.required("reason")).trim()
+  if (reason === "" || (codes.length === 0) === (grantIds.length === 0))
+    throw new OperatorUsageInvalid({ problem: "grants revoke needs --reason and either --grant-id or --code" })
+  const count = try revokeGrants(tx, codes.length === 0 ? { kind: "grants", grantIds } : { kind: "codes", codes }, reason)
+  return [`${count} grants revoked`]
+}
+
+export const commands: ReadonlyArray<OperatorCommandHandler> = [
+  { words: ["grants", "mint"], operatorCommand: "MintGrantCodes", valued: ["family", "plan", "count", "days", "max-redemptions", "expires-at"], repeated: [], switches: ["lifetime", "requires-no-paid-plan", "sponsored-inference"], run: mint },
+  { words: ["grants", "complimentary-compute"], operatorCommand: "AssignComplimentaryCompute", valued: ["user", "email", "reason"], repeated: [], switches: ["revoke"], run: complimentaryCompute },
+  { words: ["grants", "assign"], operatorCommand: "AssignGrant", valued: ["email", "family"], repeated: [], switches: [], run: assign },
+  { words: ["grants", "disable"], operatorCommand: "DisableGrantCodes", valued: ["family"], repeated: ["code"], switches: [], run: disable },
+  { words: ["grants", "revoke"], operatorCommand: "RevokeGrants", valued: ["reason"], repeated: ["code", "grant-id"], switches: [], run: revoke }
+]

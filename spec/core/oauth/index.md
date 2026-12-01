@@ -60,8 +60,9 @@ pure def leadsToStartSettles(s: OAuthFlow, later: OAuthFlow): bool = (s.phase ==
 
 A callback arrives for a flow whose start returned it. An unknown, expired
 or previously consumed flow is rejected. Provider-reported OAuth errors and
-missing post-restart PKCE secrets update the flow to failed and return that
-flow. Missing provider callback support throws after consumption. Provider
+missing post-restart PKCE secrets attempt to persist the flow as failed; an
+acknowledged write returns the failed flow, a missing-row write returns the
+consumed pending flow, and a storage error throws. Missing provider callback support throws after consumption. Provider
 exchange begins only after those checks.
 
 ```quint

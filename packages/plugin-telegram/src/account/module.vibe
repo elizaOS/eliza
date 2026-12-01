@@ -1,0 +1,110 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/agent.md, "The agent's Telegram actions are offered only while the account is signed in, and signing out drops a pending proposal and leaves a send in flight unknown"
+import { NotificationService, Service, type IAgentRuntime, type ServiceClass } from "@elizaos/core"
+import { showsApp, type AgentModule, type ModuleFactory } from "@elizaos/agent-host"
+import { telegramAccountEvent, telegramChatDeepLink, type AccountEvent } from "@elizaos/plugin-telegram-client"
+import { openTelegramAgent, telegramAccountProvider, telegramActions, telegramContext } from "./agent.vibe"
+import type { TelegramUserApi } from "./api.vibe"
+import { personalAccountId, registerTelegramAccountConnector, unregisterTelegramAccountConnector } from "./connector.vibe"
+import { mtcuteTelegram } from "./mtproto.vibe"
+import { telegramAccountRoutes } from "./routes.vibe"
+import { openTelegramAccount, type NoticePort, type TelegramAccount } from "./service.vibe"
+
+export const telegramAccountModuleName = "@elizaos/plugin-telegram/account"
+export const telegramAccountServiceType = "telegram_account"
+
+export interface TelegramAccountOptions {
+  readonly api?: TelegramUserApi
+  readonly stateDirectory?: string
+}
+
+function setting(runtime: IAgentRuntime, key: string): string {
+  const value = runtime.getSetting(key)
+  return typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : ""
+}
+
+export function configuredTelegramApi(runtime: IAgentRuntime, keptFile: string): TelegramUserApi | undefined {
+  const id = setting(runtime, "TELEGRAM_API_ID")
+  const hash = setting(runtime, "TELEGRAM_API_HASH")
+  if (!/^[1-9][0-9]{0,11}$/.test(id) || !/^[0-9a-f]{32}$/i.test(hash)) return undefined
+  return mtcuteTelegram({
+    apiId: Number(id), apiHash: hash,
+    deviceModel: setting(runtime, "TELEGRAM_DEVICE_MODEL") || "elizaOS agent",
+    appVersion: setting(runtime, "TELEGRAM_APP_VERSION") || "1.0",
+    keptFile,
+  })
+}
+
+function noticePort(runtime: IAgentRuntime): NoticePort {
+  const service = () => {
+    const found = runtime.getService(NotificationService.serviceType)
+    return found instanceof NotificationService ? found : undefined
+  }
+  return {
+    available: () => service() !== undefined,
+    async post(chat, title, body) {
+      await service()?.notify({ title, body, category: "message", source: "telegram", groupKey: `telegram:${chat}`, deepLink: telegramChatDeepLink(chat) })
+    },
+    async withdraw(chat) {
+      await service()?.markReadByGroupKey(`telegram:${chat}`)
+    },
+  }
+}
+
+function accountServiceClass(account: TelegramAccount): ServiceClass {
+  return class TelegramAccountService extends Service {
+    static override serviceType = telegramAccountServiceType
+    override capabilityDescription = "The owner's own Telegram user account, held by the agent"
+    static override start(runtime: IAgentRuntime): Promise<Service> {
+      return Promise.resolve(new TelegramAccountService(runtime))
+    }
+    override stop(): Promise<void> {
+      return runPromise(account.close())
+    }
+  }
+}
+
+export function telegramAccountModuleWith(options: TelegramAccountOptions = {}): ModuleFactory<never> {
+  return effect (context) => {
+    const runtime = context.runtime
+    const publish = (event: AccountEvent) => context.publishEvent?.(telegramAccountEvent, event)
+    const directory = `${options.stateDirectory ?? context.stateDirectory}/telegram`
+    const account = try openTelegramAccount({
+      api: options.api ?? configuredTelegramApi(runtime, `${directory}/account-cache.json`),
+      sessionFile: `${directory}/account-session`,
+      publish,
+      notices: noticePort(runtime),
+    })
+    const agent = try openTelegramAgent(account, publish)
+    const registered = try Ref.make<string | undefined>(undefined)
+    try account.onSession(effect (signedIn) => {
+      const prior = try Ref.getAndSet(registered, undefined)
+      if (prior !== undefined) Effect.try(() => unregisterTelegramAccountConnector(runtime, prior)) catch () => undefined
+      if (!signedIn) return
+      const user = (try account.status()).user
+      if (user === undefined) return
+      const accountId = personalAccountId(user.id)
+      Effect.try(() => registerTelegramAccountConnector(runtime, account, accountId)) catch () => undefined
+      try Ref.set(registered, accountId)
+    })
+    const actions = telegramActions(account, agent)
+    for (const action of actions) showsApp(action, telegramContext.id)
+    return {
+      name: telegramAccountModuleName,
+      plugin: {
+        name: telegramAccountModuleName,
+        description: "The owner's own Telegram account, held by the agent: sign-in, chats, messages and notices for the phone, bounded reads for the agent, and sends the owner approves",
+        contexts: [telegramContext.id],
+        init: async (_config, started) => {
+          started.contexts.tryRegister(telegramContext)
+          runFork(account.restore())
+        },
+        services: [accountServiceClass(account)],
+        actions: [...actions],
+        providers: [telegramAccountProvider(account)],
+        routes: telegramAccountRoutes(account, agent),
+      },
+    } satisfies AgentModule
+  }
+}
+
+export const telegramAccountModule: ModuleFactory<never> = telegramAccountModuleWith()

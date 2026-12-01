@@ -5,7 +5,7 @@ the two device profiles the os package pins: a Pixel 10a (`stallion`) kept
 on its stock factory vendor partition, or the Cuttlefish x86_64 phone
 (`cf_x86_64_phone`). The os package names no product and ships no default
 identity. The writer is `composeProduct` and `enrollUpdater` in
-`src/image/compose-product.vibe`, exported from `@elizaos/os/image`; the
+`src/image/compose-product.vibe`, exported from `@elizaos/os`; the
 sources are develop's `pixel10a-product.ts`, `pixel10a-brand-assets.mjs`,
 `cuttlefish-product.mjs`, `system-updater-staging.mjs`,
 `build-bootanimation.ts` and the brand-config schema.
@@ -34,7 +34,9 @@ staging output: only a boot of the built image shows what the device does.
 
 The device profile is a variant, so Pixel-only fields (the hardware config
 identity) and Cuttlefish-only fields (host packages and platform
-certificate) cannot be mixed. The source verdict must come from the
+certificate) cannot be mixed. A descriptor that is not schema 1 or fails
+the syntax check is refused, and so is one whose source profile is not the
+one pinned for its device. The source verdict must come from the
 profile pinned for the descriptor, a physical device's lock for a Pixel and
 a virtual one for Cuttlefish, over the checkout that holds the output, and
 must have admitted this brand token, the profile's lock target and the build
@@ -78,6 +80,11 @@ pure def lawProductionNeedsAReleaseLock(c: CompositionCall): bool =
 
 ### The product's launcher is the staged launcher, and on a Pixel it stays off the system partition and apart from the hardware config identity
 
+The staged launcher must be one [launcher staging](./staging.md) accepts as
+valid, with the module and package names the descriptor gives. On a Pixel,
+a launcher on the system partition is refused, and neither the launcher nor
+the listener may share the hardware config's module or package name.
+
 ```quint
 pure def launcherProblems(c: CompositionCall): Set[CompositionProblem] = {
   val d = c.descriptor
@@ -113,6 +120,8 @@ pure def lawNothingIsOverwritten(c: CompositionCall): bool = compositionAdmitted
 
 ### The lunch choices are the product with its release configuration as userdebug and user, and production builds user
 
+Every other purpose builds userdebug.
+
 ```quint
 type BuildVariant = UserDebugBuild | UserBuild
 type LunchChoice = { product: str, release: str, variant: BuildVariant }
@@ -127,7 +136,9 @@ pure def lawEveryBuildIsALunchChoiceAndProductionIsUser(d: ProductDescriptor, pu
 ### The composed product keeps the stock kernel, Virtual A/B with lz4 snapshots, enforcing SELinux with neverallows checked, and DeskClock required once
 
 The shell reads these settings from the composed makefiles, the consumer's
-included; an override of any refuses composition.
+included. An override of any refuses composition. If DeskClock is absent
+from `PRODUCT_PACKAGES`, composition adds it once. Composition refuses
+duplicate DeskClock entries, including entries on the same line.
 
 ```quint
 type KernelChoice = StockKernel | CustomKernel
@@ -161,6 +172,10 @@ pure def lawStagedBootAnimationIsThePinnedBytes(c: CompositionCall): bool = {
 ```
 
 ### A production composition has no unset or placeholder field, and a production Cuttlefish product pins its host packages and platform certificate
+
+A pinned Cuttlefish product lists at least one host package, each with a
+name, a version and a digest, and gives its platform certificate as a
+digest. A development composition is not held to either check.
 
 ```quint
 pure def hostPinned(h: HostPackage): bool = h.name != "" and h.version != "" and isDigest(h.sha256)
@@ -255,8 +270,10 @@ pure def lawEnabledOrChangedUpdaterIsNeverStaged(c: CompositionCall): bool =
 
 ### An enrollment enables updates from an HTTPS manifest on a listed host, for this product and device, under the channel's OTA certificate
 
-Hosts are non-empty and distinct. The OTA certificate is both the one the
-channel names and the one read from the consumer's public certificate.
+The host list is not empty and names no host twice. The product is the descriptor's, and the
+device is `stallion` for a Pixel and `vsoc_x86_64_only` for Cuttlefish. The
+OTA certificate is both the one the channel names and the one read from the
+consumer's public certificate.
 
 ```quint
 type ManifestUrl = { scheme: str, host: str }
@@ -282,10 +299,14 @@ pure def lawEnrollmentTrustsOnlyTheChannel(e: Enrollment, d: ProductDescriptor, 
 
 ### An enrollment is written only on explicit execute, into a checkout whose updater sources and product makefile are what was reviewed, and never over an earlier one
 
-Without execute the call only reports what it would write. With it, the
-shell writes the overlay, the certificate and `enrollment.mk` once, appends
-one inherit line to the product makefile whose preimage digest the operator
-gave, and writes a new receipt.
+The checkout must stage the reviewed updater with updates disabled, its
+product makefile must already inherit that updater and match the digest
+the operator gave, and no earlier enrollment or its receipt may exist;
+otherwise, or when the enrollment itself is refused, the call is refused
+with or without execute. Without execute the call only reports what it
+would write. With it, the shell writes the overlay, the certificate and
+`enrollment.mk` once, appends one inherit line to the product makefile
+whose preimage digest the operator gave, and writes a new receipt.
 
 ```quint
 type EnrollmentRun = PlanOnly | Execute

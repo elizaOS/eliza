@@ -1,9 +1,15 @@
 # Wallet
 
-The wallet provides inventory and market observations, quote and
-simulation, and non-custodial on-chain execution. EVM and Solana adapters
-own RPC and signing. Keys live in a custodian or platform wallet, outside
-the transaction model.
+The wallet gives the owner, and their agent while the owner has it on, one
+wallet with an EVM and a Solana account: holdings, exact transfer quotes,
+owner-reviewed execution and reconciliation. EVM and Solana adapters own
+RPC and signing. The keys are made and sealed on the device, outside the
+transaction model.
+
+| Area | Specifications |
+| --- | --- |
+| Keys | [Custody](./custody.md) |
+| Asking | [Requests](./requests.md) |
 
 ## Story: Preview an exact wallet operation before executing it
 
@@ -82,13 +88,47 @@ pure def alwaysWalletPreviewNeverDispatches(s: WalletRun): bool =
 
 Persist a unique signing reservation for the approved operation before
 signing. Persist its signed transaction identity before broadcast. Another
-request with the same reservation may only observe it. An unsigned or
+request with the same reservation may only observe it. On Android and
+desktop, each complete journal record is published atomically without
+replacing an existing record. Older file-format reservations and signed
+transaction identities retain the same authority after an upgrade. An unsigned or
 interrupted reservation does not authorize a new signing attempt. Chain
 receipt settlement requires the exact original operation on the expected
-chain and canonical finality. On EVM, the receipt block must be canonical
-and at or below the chain's finalized block.
+chain and canonical finality. The wallet authenticates each new reservation
+for the current agent and owner, including its exact sender, chain and
+commitment. The owner can still read and reconcile that operation if its
+signing key becomes unreadable. An older reservation is visible only for a
+held account. On EVM, the receipt block must be canonical
+and at or below the chain's finalized block. An EVM broadcast is submitted
+only when the RPC answers with the signed transaction's own hash, written
+as the JSON-RPC schema writes a 32-byte hash: `0x` and 64 lowercase hex
+digits. Any other answer, including none, null, a malformed or different
+hash, or the same hash in other letter case, and any error or lost answer,
+leaves the operation unresolved under the signed transaction's hash; it is
+never reported failed and never signed or sent again.
 
 ```quint
+type WalletReservationScope = { agentId: str, ownerId: str, account: str, family: WalletFamily, chainId: str, intentId: str, commitment: str }
+type WalletReservationOrigin = LegacyWalletReservation | VerifiedWalletReservation({ scope: WalletReservationScope }) | UnverifiedWalletReservation
+pure def walletReservationScope(agentId: str, ownerId: str, intent: WalletIntent): WalletReservationScope =
+  { agentId: agentId, ownerId: ownerId, account: intent.account, family: intent.family,
+    chainId: intent.chainId, intentId: intent.intentId, commitment: intent.commitment }
+pure def walletReservationReadable(expectedReservation: WalletReservationScope, origin: WalletReservationOrigin, legacyAccountHeld: bool): bool = match origin {
+  | LegacyWalletReservation => legacyAccountHeld
+  | VerifiedWalletReservation(recorded) => expectedReservation == recorded.scope
+  | UnverifiedWalletReservation => false
+}
+pure def lawVerifiedWalletHistoryUsesOnlyItsExactScope(expectedReservation: WalletReservationScope, recordedReservation: WalletReservationScope, legacyAccountHeld: bool): bool =
+  walletReservationReadable(expectedReservation, VerifiedWalletReservation({ scope: recordedReservation }), legacyAccountHeld) == (expectedReservation == recordedReservation)
+pure def lawUnverifiedWalletHistoryCannotUseLegacyFallback(expectedReservation: WalletReservationScope, legacyAccountHeld: bool): bool =
+  not(walletReservationReadable(expectedReservation, UnverifiedWalletReservation, legacyAccountHeld))
+pure def lawLegacyWalletHistoryRequiresAHeldAccount(expectedReservation: WalletReservationScope, legacyAccountHeld: bool): bool =
+  walletReservationReadable(expectedReservation, LegacyWalletReservation, legacyAccountHeld) == legacyAccountHeld
+pure val reservationExample = { agentId: "agent", ownerId: "owner", account: "acct", family: EvmWallet, chainId: "chain", intentId: "op", commitment: "quote" }
+pure val expectedReservationValues = Set(reservationExample)
+pure val recordedReservationValues = Set(reservationExample, { ...reservationExample, agentId: "other" }, { ...reservationExample, ownerId: "other" },
+  { ...reservationExample, account: "other" }, { ...reservationExample, family: SolanaWallet }, { ...reservationExample, chainId: "other" },
+  { ...reservationExample, intentId: "other" }, { ...reservationExample, commitment: "other" })
 pure def canMarkWalletUncertain(s: WalletRun, operationRef: str): bool =
   s.phase == WalletInFlight and s.operationRef == operationRef
 pure def markWalletUncertain(s: WalletRun, operationRef: str): WalletRun = { ...s, phase: WalletUncertain }
@@ -154,7 +194,9 @@ released. The shell atomically computes the remaining room from committed
 and in-flight reservations inside one transaction or the on-chain
 policy boundary. Compare that room, both per-request caps, and the amount
 without converting to floating point. An unresolved submission keeps
-its reservation.
+its reservation. Separately, autonomous wallet trades are admitted only
+when policy allows them, fewer than 25 autonomous trades have been
+counted today, and the quote is still fresh.
 
 ```quint
 type RemainingSpendRoom = { globalRequest: List[int], serviceRequest: List[int], globalDay: List[int], serviceDay: List[int] }
@@ -183,9 +225,11 @@ pure def lawAutonomousWalletDailyTradeCap(todayCount: int, policyAllows: bool, q
 ### Inventory and venue observations retain their chain and account scope
 
 A portfolio query may include holdings, token metadata, NFTs, positions,
-and protocol balances. Observations from an old account or an unrequested
-chain stay out of the result. Polling RPCs, venue APIs, and market feeds
-does not authorize a transaction.
+and protocol balances. An account-scoped holdings read names a held public
+address on one chain family, returns that address, and keeps its results
+apart from the original accounts' holdings. Observations from an old
+account or an unrequested chain stay out of the result. Polling RPCs,
+venue APIs, and market feeds does not authorize a transaction.
 
 ```quint
 type WalletReadKind = ReadBalances | ReadTokenMetadata | ReadNfts | ReadPositions | ReadMarket

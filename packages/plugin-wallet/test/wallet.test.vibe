@@ -1,0 +1,975 @@
+// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/index.md, "Story: Recover the real outcome of an on-chain operation"; spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { assert, it } from "@effect/vitest"
+import type { ActionResult, IAgentRuntime, Memory, ProviderResult, State, UUID } from "@elizaos/core"
+import {
+  WalletActivity, WalletDecided, WalletHoldings, WalletNativeExported, WalletNativeImportPreviewed, WalletRequestRow, WalletReview, WalletStatus, walletPaths,
+  type WalletKeyAddress, type WalletNativeExport, type WalletOperation,
+} from "@elizaos/plugin-wallet-client"
+import type { ModuleContext } from "@elizaos/agent-host"
+import { openWallet, walletModule, walletPlugin, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
+import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
+import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "../src/solana.vibe"
+import { scratch, signedHash, startChain, storageKey, type Chain, type Gateway, type Scratch } from "./support/evm-chain.ts"
+import { startSolanaChain, type SolanaChain, type SolanaGateway, type TokenProgram } from "./support/solana-chain.ts"
+
+const OWNER = "6f1c2a52-8a4e-4b7d-9c1e-2f3a4b5c6d7e"
+const STRANGER = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+const AGENT = "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d"
+const CLOSED = "This decision no longer matches an open review for the authenticated owner."
+const OFF = "The wallet is off."
+const AMOUNT = "1000000000000000"
+
+module node {
+  import * as NodeServices from "@effect/platform-node/NodeServices"
+  import { startAgent } from "@elizaos/agent-host"
+  import { Effect, Redacted, Schema } from "effect"
+  import { createHmac, randomBytes, randomUUID } from "node:crypto"
+  import { chmod, stat, writeFile } from "node:fs/promises"
+  import { connect } from "node:net"
+  import { join } from "node:path"
+  import { Keypair } from "@solana/web3.js"
+  import { Wallet as EvmWallet } from "ethers"
+  import { walletPaths, type WalletFamilyName, type WalletNativeExported, type WalletNativeImportPreviewed } from "@elizaos/plugin-wallet-client"
+  import { walletModule, walletModuleName } from "../src/index.vibe"
+  import { walletDigest } from "../src/journal.vibe"
+  import { storageKey } from "./support/evm-chain.ts"
+
+  export function rederived(key: WalletNativeExported): string | undefined {
+    const privateKey = Redacted.value(key.privateKey)
+    if (key.family === "evm") return new EvmWallet(privateKey).address
+    const bytes: unknown = JSON.parse(privateKey)
+    if (!Array.isArray(bytes) || bytes.length !== 64 || !bytes.every((byte: unknown) => typeof byte === "number" && Number.isInteger(byte) && byte >= 0 && byte <= 255)) return undefined
+    return Keypair.fromSecretKey(Uint8Array.from(bytes)).publicKey.toBase58()
+  }
+
+  function proposed(family: WalletFamilyName, address: string, privateKey: string) {
+    return { family, address, privateKey, keyDigest: walletDigest(["wallet-key-import-v1", privateKey]) }
+  }
+
+  export function importedFixtures(solanaSeed: Uint8Array) {
+    const evm = EvmWallet.createRandom()
+    const solana = Keypair.fromSeed(solanaSeed)
+    const bytes = Array.from(solana.secretKey)
+    return {
+      valid: [proposed("evm", evm.address, evm.privateKey), proposed("solana", solana.publicKey.toBase58(), JSON.stringify(bytes))],
+      mismatchedPublicKey: proposed("solana", solana.publicKey.toBase58(), JSON.stringify(bytes.map((byte, at) => at === 63 ? (byte ^ 1) : byte))),
+    }
+  }
+
+  function importedPath(directory: string, target?: { family: WalletFamilyName; address: string }) {
+    const imports = join(directory, "wallet", "imported")
+    return target === undefined ? imports : join(imports, `${target.family}.${target.address}.sealed`, "payload")
+  }
+
+  export function damageWalletRecord(directory: string, target?: { family: WalletFamilyName; address: string }) {
+    const payload = target === undefined ? join(directory, "wallet", "keys.sealed", "payload") : importedPath(directory, target)
+    return writeFile(payload, "damaged wallet record")
+  }
+
+  export function canDenyWalletRecordRead() {
+    return process.platform !== "win32" && process.geteuid?.() !== 0
+  }
+
+  export async function denyWalletImportRead(directory: string, target?: { family: WalletFamilyName; address: string }) {
+    const path = importedPath(directory, target)
+    const { mode } = await stat(path)
+    await chmod(path, target === undefined ? 0o400 : 0)
+    return () => chmod(path, mode & 0o777)
+  }
+
+  const SocketAnswer = Schema.Struct({
+    id: Schema.String, ok: Schema.Literal(true),
+    result: Schema.Struct({ status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String), body: Schema.String }),
+  })
+
+  export function nativeWalletHost(directory: string, epoch: number, environment: Readonly<Record<string, string>>, userId = "wallet-owner") {
+    const nativeKey = randomBytes(32)
+    const token = randomUUID()
+    const account = { userId, organizationId: "wallet-device" }
+    const path = join(directory, "agent.sock")
+    const start = startAgent({
+      launch: {
+        schema: 1, character: { name: "Wallet owner", system: "A local wallet test" }, account, model: { backend: "none" }, embeddings: "none", callerRole: "owner", environment,
+        policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE"] }, plugins: { load: [walletModuleName] } },
+      },
+      authority: { version: 1, token: Redacted.make(token), epoch, storageKey: Redacted.make(storageKey), nativeWalletKey: Redacted.make(nativeKey.toString("base64url")) },
+      binding: { kind: "socket", path },
+      stateDirectory: directory,
+      bundled: new Map([[walletModuleName, { name: walletModuleName, description: "Wallet" }]]),
+      hostModules: new Map([[walletModuleName, (context) => Effect.provide(walletModule(context), NodeServices.layer)]]),
+    })
+
+    function send(target: string, body: object | undefined, bearer: string) {
+      const id = randomUUID()
+      const payload = { method: body === undefined ? "GET" : "POST", path: target, headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }) }
+      const socket = connect(path, () => socket.write(`${JSON.stringify({ id, method: "http_request", payload })}\n`))
+      return { id, socket }
+    }
+
+    async function call(target: string, body?: object, bearer: string = token) {
+      const { id, socket } = send(target, body, bearer)
+      try {
+        let raw = ""
+        for await (const part of socket.setEncoding("utf8")) raw += String(part)
+        const answer = Schema.decodeUnknownSync(SocketAnswer)(JSON.parse(raw))
+        if (answer.id !== id) throw new Error("The socket answered a different wallet request")
+        const value: unknown = JSON.parse(answer.result.body)
+        return { status: answer.result.status, noStore: answer.result.headers["cache-control"] === "no-store", value }
+      } finally {
+        socket.destroy()
+      }
+    }
+
+    async function loseReply(target: string, body: object) {
+      const { socket } = send(target, body, token)
+      try {
+        if ((await socket[Symbol.asyncIterator]().next()).done) throw new Error("The agent closed before writing a reply")
+      } finally {
+        socket.destroy()
+      }
+    }
+
+    function approval(operation: string, family: WalletFamilyName, target: readonly string[], expiresAt = Date.now() + 20_000) {
+      const requestId = randomUUID()
+      const text = [operation, epoch, account.userId, account.organizationId, family, ...target, requestId, expiresAt].join("\n")
+      return { requestId, expiresAt, proof: createHmac("sha256", nativeKey).update(text).digest("hex") }
+    }
+
+    function preview({ family, privateKey, keyDigest }: ReturnType<typeof proposed>) {
+      return { family, privateKey, keyDigest, ...approval("eliza.native.wallet-import-preview.v1", family, [keyDigest]) }
+    }
+    function finish(action: "commit" | "cancel" | "recover", { previewId, family, address, keyDigest }: WalletNativeImportPreviewed, expiresAt?: number) {
+      return { action, family, address, keyDigest, previewId, ...approval(`eliza.native.wallet-import-${action}.v1`, family, [address, keyDigest, previewId], expiresAt) }
+    }
+    function revealAt({ family, address }: { family: WalletFamilyName; address: string }) {
+      return call(walletPaths.nativeExport, { family, address, ...approval("eliza.native.wallet-export.v1", family, [address]) })
+    }
+    return { start, call, loseReply, preview, finish, revealAt }
+  }
+}
+import { canDenyWalletRecordRead, damageWalletRecord, denyWalletImportRead, importedFixtures, nativeWalletHost, rederived } from node
+
+effect function reveal(routes: readonly WalletRoute[], body: WalletNativeExport) {
+  const endpoint = routes.find((entry) => entry.method === "POST" && entry.path === walletPaths.nativeExport)
+  if (endpoint === undefined) return { status: 404, noStore: false, address: undefined }
+  const response = try promise(() => Promise.resolve(endpoint.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body, signal: new AbortController().signal })))
+  if (!("headers" in response)) return { status: response.status, noStore: false, address: undefined }
+  const bodyValue = try promise(() => response.json())
+  const key = Option.getOrUndefined(Schema.decodeUnknownOption(WalletNativeExported)(bodyValue))
+  const address = key === undefined ? undefined : (Effect.try(() => rederived(key)) catch () => undefined)
+  return { status: response.status, noStore: response.headers.get("cache-control") === "no-store", address }
+}
+
+interface World {
+  readonly chain: Chain
+  readonly files: Scratch
+  readonly wallet: Wallet
+  readonly routes: readonly WalletRoute[]
+  readonly account: string
+}
+
+interface Answer<A> {
+  readonly status: number
+  readonly body: A
+  readonly reason: string | undefined
+}
+
+function hostOver(files: Scratch, chain: Chain, settings: Record<string, string> = {}, seals = true): WalletHost {
+  const storageKey = seals ? new Uint8Array(32).fill(7) : undefined
+  const all: Record<string, string> = { WALLET_EVM_RPC_URL: chain.url, WALLET_EVM_CHAIN_ID: "31337", WALLET_EVM_TOKENS: chain.token, ...settings }
+  return { agentId: AGENT, ownerId: OWNER, stateDirectory: files.directory, storageKey, setting: (key) => all[key] ?? "", ownerPresent: () => Promise.resolve(true) }
+}
+
+function launched(files: Scratch, chain: Chain): ModuleContext {
+  const settings: Record<string, string> = { WALLET_EVM_RPC_URL: chain.url, WALLET_EVM_CHAIN_ID: "31337" }
+  return {
+    runtime: { agentId: AGENT, getSetting: (key: string) => settings[key] ?? null },
+    stateDirectory: files.directory, storageKey: Redacted.make(storageKey), ownerEntityId: OWNER,
+  } as unknown as ModuleContext
+}
+
+effect function called<A>(routes: readonly WalletRoute[], method: string, path: string, body?: unknown): Answer<A>!! {
+  const segments = path.split("/")
+  const parameters = new Map<string, string>()
+  const route = routes.find((candidate) => {
+    const pattern = candidate.path.split("/")
+    return candidate.method === method && pattern.length === segments.length && pattern.every((part, index) => part.startsWith("{") || part === segments[index])
+  })
+  if (route === undefined) return { status: 404, body: {} as A, reason: undefined }
+  route.path.split("/").forEach((part, index) => {
+    if (part.startsWith("{")) parameters.set(part.slice(1, -1), segments[index] ?? "")
+  })
+  const answer = try promise(() => Promise.resolve(route.handler({ parameters, query: new Map(), headers: new Map(), body, signal: new AbortController().signal })))
+  if ("headers" in answer) return { status: answer.status, body: {} as A, reason: undefined }
+  return { status: answer.status, body: answer.body as A, reason: "code" in answer.body && "error" in answer.body && typeof answer.body.error === "string" ? answer.body.error : undefined }
+}
+
+effect function world(settings: Record<string, string> = {}) {
+  const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
+  const chain = try acquireRelease(promise(() => startChain()), (running) => promise(() => running.close()))
+  const wallet = try openWallet(hostOver(files, chain, settings))
+  const routes = walletPlugin(wallet, OWNER).routes ?? []
+  const made = try called<WalletStatus>(routes, "POST", "/api/wallet")
+  const account = made.body.accounts.find((held) => held.family === "evm")?.address ?? ""
+  chain.fund(account, 10n ** 19n)
+  chain.grant(account, 50_000_000n)
+  return { chain, files, wallet, routes, account } satisfies World
+}
+
+function message(entityId: string): Memory {
+  return { entityId: entityId as UUID, roomId: "2c3d4e5f-6071-4b8c-9d0e-1f2a3b4c5d6e" as UUID, content: { text: "wallet" } }
+}
+
+effect function acted(wallet: Wallet, entityId: string, parameters: Record<string, string>): ActionResult!! {
+  const action = walletPlugin(wallet, OWNER).actions?.[0]
+  if (action === undefined) return { success: false, text: "no action" }
+  return try promise(() => action.handler({} as IAgentRuntime, message(entityId), undefined, { parameters }))
+}
+
+effect function offered(wallet: Wallet, entityId: string) {
+  const action = walletPlugin(wallet, OWNER).actions?.[0]
+  return action === undefined ? false : try promise(() => action.validate({} as IAgentRuntime, message(entityId)))
+}
+
+effect function told(wallet: Wallet, entityId: string): ProviderResult!! {
+  const provider = walletPlugin(wallet, OWNER).providers?.[0]
+  return provider === undefined ? {} : try promise(() => provider.get({} as IAgentRuntime, message(entityId), {} as State))
+}
+
+it.live('Make the wallet once on the device, seal its keys, and serve nothing while it is off (spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family"; spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with")', () => effect {
+  provide NodeServices.layer {
+    const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
+    const chain = try acquireRelease(promise(() => startChain()), (running) => promise(() => running.close()))
+    const unsealing = try openWallet(hostOver(files, chain, {}, false))
+    const bare = walletPlugin(unsealing, OWNER).routes ?? []
+    const noKey = { before: (try called<WalletStatus>(bare, "GET", "/api/wallet")).body, made: try called<WalletStatus>(bare, "POST", "/api/wallet") }
+    const wallet = try openWallet(hostOver(files, chain))
+    const routes = walletPlugin(wallet, OWNER).routes ?? []
+    const other = try openWallet(hostOver(files, chain))
+    const competing = walletPlugin(other, OWNER).routes ?? []
+    const [created, raced] = try all([
+      called<WalletStatus>(routes, "POST", "/api/wallet"), called<WalletStatus>(competing, "POST", "/api/wallet"),
+    ], { concurrency: "unbounded" })
+    const first = created.status === 200 ? created.body : raced.body
+    for (const answer of [created, raced]) {
+      if (answer.status === 200) assert.deepEqual(answer.body.accounts, first.accounts)
+      else assert.deepEqual([answer.status, answer.reason], [409, "This wallet was already made."])
+    }
+    const second = (try called<WalletStatus>(routes, "POST", "/api/wallet")).body
+    const sealed = files.asPreviousFormat()
+    const reopened = try (try openWallet(hostOver(files, chain))).create()
+    const off = (try called<WalletStatus>(routes, "POST", "/api/wallet/switch", { on: false })).body
+    const whileOff = {
+      holdings: (try called<WalletHoldings>(routes, "GET", "/api/wallet/holdings")).reason,
+      asked: (try called<WalletRequestRow>(routes, "POST", "/api/wallet/requests", { family: "evm", recipient: chain.recipient, amount: "1" })).reason,
+      offered: try offered(wallet, OWNER),
+      told: try told(wallet, OWNER),
+    }
+    const on = (try called<WalletStatus>(routes, "POST", "/api/wallet/switch", { on: true })).body
+    const evm = first.accounts.find((account) => account.family === "evm")
+    const malformed = (try called<WalletStatus>(routes, "POST", "/api/wallet/switch", { on: "yes" })).status
+    const offeredOn = [try offered(wallet, OWNER), try offered(wallet, STRANGER)]
+    const hosted = (try walletModule(launched(files, chain))).plugin
+    const viaModule = (try called<WalletStatus>(hosted.routes ?? [], "GET", "/api/wallet")).body
+    const otherKey = try openWallet({ ...hostOver(files, chain), storageKey: new Uint8Array(32).fill(19) })
+    const wrongKey = (try called<WalletStatus>(walletPlugin(otherKey, OWNER).routes ?? [], "GET", "/api/wallet")).body
+    const transfer = { family: "evm", recipient: chain.recipient, amount: "1" }
+    const requested = try called<WalletRequestRow>(routes, "POST", "/api/wallet/requests", transfer)
+    const untouched = try sync(() => files.deskText())
+    const prefix = "wallet-requests-v3\n"
+    try Effect.try(() => assert.deepStrictEqual([requested.status, untouched.startsWith(prefix)], [200, true]))
+    const payload = untouched.slice(prefix.length)
+    const keptDesk = JSON.parse(payload)
+    try sync(() => files.writeDesk(`wallet-requests-v2\n${JSON.stringify({ ...keptDesk, waiting: keptDesk.waiting.map((row: object) => ({ ...row, chain: undefined })) })}`))
+    const chainless = (try walletModule(launched(files, chain))).plugin.routes ?? []
+    const beforeChains = {
+      waiting: (try called<{ readonly requests: readonly WalletRequestRow[] }>(chainless, "GET", "/api/wallet/requests")).body.requests.map(({ id }) => id),
+      review: (try called<WalletReview>(chainless, "POST", `/api/wallet/requests/${requested.body.id}/review`, {})).status,
+      decline: (try called<{ readonly status: string }>(chainless, "POST", `/api/wallet/requests/${requested.body.id}/decide`, { decision: "decline" })).body,
+      rewritten: files.deskText().startsWith(prefix),
+    }
+    const unreadableDesks = try Effect.forEach([`wallet-requests-v4\n${payload}`, `wallet-requests-v2\n${payload}`, payload], (contents) => effect {
+      try sync(() => files.writeDesk(contents))
+      const unavailable = (try walletModule(launched(files, chain))).plugin
+      const closed = unavailable.routes ?? []
+      return {
+        status: (try called<WalletStatus>(closed, "GET", "/api/wallet")).body,
+        holdings: (try called<WalletHoldings>(closed, "GET", "/api/wallet/holdings")).status,
+        request: (try called<WalletRequestRow>(closed, "POST", "/api/wallet/requests", transfer)).status,
+        actions: unavailable.actions?.length ?? 0,
+        kept: files.deskText() === contents,
+      }
+    })
+    try sync(() => files.dropDesk())
+    try sync(() => files.tearCustody())
+    const torn = (try walletModule(launched(files, chain))).plugin
+    const unopened = {
+      status: (try called<WalletStatus>(torn.routes ?? [], "GET", "/api/wallet")).body,
+      holdings: (try called<WalletHoldings>(torn.routes ?? [], "GET", "/api/wallet/holdings")).status,
+      actions: torn.actions?.length ?? 0,
+    }
+    try Effect.try(() => assert.deepStrictEqual({
+      noKey: { custody: noKey.before.custody, canHold: noKey.before.canHold, status: noKey.made.status, reason: noKey.made.reason },
+      custody: first.custody,
+      accounts: first.accounts.map((account) => ({ family: account.family, connected: account.connected, network: account.network, canSend: account.canSend, held: account.address !== "" })),
+      same: [second, reopened, on, viaModule].map((status) => status.accounts.map((account) => account.address)),
+      wrongKey: { custody: wrongKey.custody, accounts: wrongKey.accounts.map((account) => ({ address: account.address, canSend: account.canSend })) },
+      sealed: { marked: sealed.startsWith("wallet-keys-v1."), plain: /[{}":,]/.test(sealed) },
+      off: { custody: off.custody, canSend: off.accounts.map((account) => account.canSend) },
+      whileOff,
+      malformed,
+      offeredOn,
+      hosted: [hosted.actions?.length ?? 0, hosted.providers?.length ?? 0, hosted.routes?.length ?? 0],
+      beforeChains,
+      unreadableDesks,
+      unopened,
+    }, {
+      noKey: { custody: "none", canHold: false, status: 409, reason: "This device gave no storage key to seal a wallet under." },
+      custody: "ready",
+      accounts: [
+        { family: "evm", connected: true, network: "Local chain", canSend: true, held: true },
+        { family: "solana", connected: false, network: "", canSend: false, held: true },
+      ],
+      same: [0, 1, 2, 3].map(() => [evm?.address, first.accounts.find((account) => account.family === "solana")?.address]),
+      wrongKey: { custody: "unavailable", accounts: first.accounts.map((account) => ({ address: account.address, canSend: false })) },
+      sealed: { marked: true, plain: false },
+      off: { custody: "off", canSend: [false, false] },
+      whileOff: { holdings: OFF, asked: OFF, offered: false, told: {} },
+      malformed: 400,
+      offeredOn: [true, false],
+      hosted: [1, 1, 9],
+      beforeChains: { waiting: [requested.body.id], review: 409, decline: { status: "declined" }, rewritten: true },
+      unreadableDesks: [0, 1, 2].map(() => ({
+        status: { custody: "unavailable", canHold: false, accounts: [] }, holdings: 404, request: 404, actions: 0, kept: true,
+      })),
+      unopened: { status: { custody: "unavailable", canHold: false, accounts: [] }, holdings: 404, actions: 0 },
+    }))
+  }
+})
+
+it.live('Recover the exact native account after an authorized export (spec/wallet/custody.md, "A held key is revealed only for the exact account on a fresh native approval")', () => effect {
+  provide NodeServices.layer {
+    const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
+    const chain = try acquireRelease(promise(() => startChain()), (running) => promise(() => running.close()))
+    const host = hostOver(files, chain)
+    const wallet = try openWallet(host)
+    const held = try wallet.create()
+    const native = try openWallet({ ...host, authorizeExport: (claim) => claim.proof === "native-approved" })
+    const routes = walletPlugin(native, OWNER).routes ?? []
+    const publicRoutes = walletPlugin(wallet, OWNER).routes ?? []
+    for (const account of held.accounts) {
+      const claim = { family: account.family, address: account.address, requestId: "test-owner", expiresAt: 20_000, proof: "native-approved" }
+      const hidden = try reveal(publicRoutes, claim)
+      const unauthenticated = try reveal(routes, { ...claim, proof: "wrong" })
+      const unrelated = try reveal(routes, { ...claim, address: "unrelated" })
+      const exported = try reveal(routes, claim)
+      try Effect.try(() => assert.deepStrictEqual([hidden, unauthenticated, unrelated, exported], [
+        { status: 404, noStore: false, address: undefined },
+        { status: 409, noStore: true, address: undefined },
+        { status: 409, noStore: true, address: undefined },
+        { status: 200, noStore: true, address: account.address },
+      ]))
+    }
+    const resumed = try native.status()
+    try Effect.try(() => assert.deepStrictEqual(resumed, held))
+  }
+})
+
+function holdingsAt({ family, address }: WalletKeyAddress): string {
+  return `${walletPaths.holdings}?family=${family}&account=${address}`
+}
+
+it.live('Confirm imported accounts from native, keep them across a restart, recover a lost confirmation, and use exactly the account reviewed (spec/wallet/custody.md, "An authorized import adds one immutable key for its confirmed address"; spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"; spec/wallet/custody.md, "A native owner can recover an exact durable import result"; spec/agent/access/auth.md, "Each stage of a wallet key import carries its own native approval"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/requests.md, "A request can be reviewed only on the chain recorded when it was asked"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "A submitted operation retains one durable binding through reconciliation")', () => effect {
+  const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
+  const evm = try acquireRelease(promise(() => startChain(1n)), (chain) => promise(() => chain.close()))
+  const solana = try acquireRelease(promise(() => startSolanaChain()), (chain) => promise(() => chain.close()))
+  solana.genesisHash = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
+  const environment = {
+    WALLET_EVM_RPC_URL: evm.url, WALLET_EVM_CHAIN_ID: "1",
+    WALLET_SOLANA_RPC_URL: solana.url, WALLET_SOLANA_CHAIN_ID: solana.genesisHash,
+  }
+  const native = try Effect.try(() => nativeWalletHost(files.directory, 1, environment))
+  const agent = try acquireRelease(native.start, (running) => promise(() => running.stop()))
+  const originalAnswer = try promise(() => native.call(walletPaths.wallet, {}))
+  const original = try Effect.try(() => Schema.decodeUnknownSync(WalletStatus)(originalAnswer.value))
+  const fundedSolana = solana.wallet(2_000_000_000n)
+  const solanaRecipient = solana.wallet(0n).address
+  const { valid, mismatchedPublicKey } = try Effect.try(() => importedFixtures(fundedSolana.seed))
+  const first = valid[0]
+  const primary = original.accounts.find((account) => account.family === "evm")
+  if (first === undefined || primary === undefined) return try Effect.die("The wallet did not create the fixture accounts")
+  const previewAt = walletPaths.nativeImportPreview
+  const finishAt = walletPaths.nativeImportFinish
+  const denied = try promise(() => native.call(previewAt, { ...native.preview(first), proof: "0".repeat(64) }))
+  const foreign = try promise(() => native.call(previewAt, native.preview(first), "foreign-token"))
+  const changedKey = try promise(() => native.call(previewAt, { ...native.preview(first), privateKey: "0".repeat(64) }))
+  const corrupt = try promise(() => native.call(previewAt, native.preview(mismatchedPublicKey)))
+  const approved = try Effect.try(() => native.preview(first))
+  const staged = try promise(() => native.call(previewAt, approved))
+  const preview = try Effect.try(() => Schema.decodeUnknownSync(WalletNativeImportPreviewed)(staged.value))
+  const replayed = try promise(() => native.call(previewAt, approved))
+  const competing = try promise(() => native.call(previewAt, native.preview(first)))
+  const before = try promise(() => native.call(walletPaths.wallet))
+  const premature = try promise(() => native.revealAt(first))
+  const wrong = try promise(() => native.call(finishAt, native.finish("commit", { ...preview, address: `0x${"1".repeat(40)}` })))
+  const expired = try promise(() => native.call(finishAt, native.finish("commit", preview, 1)))
+  const cancel = try Effect.try(() => native.finish("cancel", preview))
+  const relabelled = try promise(() => native.call(finishAt, { ...cancel, action: "commit" }))
+  const cancelled = try promise(() => native.call(finishAt, cancel))
+  const consumed = try promise(() => native.call(finishAt, native.finish("commit", preview)))
+  try Effect.try(() => assert.deepStrictEqual({
+    refused: [denied, foreign, changedKey, corrupt, replayed, competing, premature, wrong, expired, relabelled, consumed].map(({ status }) => status),
+    staged: [staged.status, staged.noStore, preview.address, preview.keyDigest, Object.keys(staged.value ?? {}).length],
+    savedBeforeApproval: before.value,
+    cancelled: cancelled.value,
+  }, {
+    refused: [409, 401, 409, 409, 409, 409, 409, 409, 409, 409, 409],
+    staged: [200, true, first.address, first.keyDigest, 5],
+    savedBeforeApproval: { ...original, importedKeys: [] },
+    cancelled: { family: first.family, address: first.address, kind: "cancelled" },
+  }))
+  const confirmed: { view: WalletNativeImportPreviewed; kind: string }[] = []
+  for (const input of valid) {
+    for (const kind of ["added", "alreadyHeld"]) {
+      const staged = try promise(() => native.call(previewAt, native.preview(input)))
+      const view = try Effect.try(() => Schema.decodeUnknownSync(WalletNativeImportPreviewed)(staged.value))
+      const confirm = try sync(() => native.finish("commit", view))
+      confirmed.push({ view, kind })
+      if (input.address === first.address) {
+        try promise(() => native.loseReply(finishAt, confirm))
+      } else {
+        const saved = try promise(() => native.call(finishAt, confirm))
+        try Effect.try(() => assert.deepStrictEqual(saved, { status: 200, noStore: true, value: { family: input.family, address: input.address, kind } }))
+      }
+    }
+  }
+  evm.fund(primary.address, 1_000_000_000_000_000_000n)
+  evm.fund(first.address, 2_000_000_000_000_000_000n)
+  files.writeLegacyDesk(evm.recipient)
+  const addresses = valid.map(({ family, address }) => ({ family, address }))
+  const senders = try Effect.forEach(addresses, (target) => effect {
+    const asked = try promise(() => native.call(walletPaths.requests, {
+      family: target.family, account: target.family === "evm" ? target.address.toLowerCase() : target.address,
+      recipient: target.family === "evm" ? evm.recipient : solanaRecipient, amount: target.family === "evm" ? "0.001" : "0.1",
+    }))
+    return try Effect.try(() => Schema.decodeUnknownSync(WalletRequestRow)(asked.value))
+  })
+  const unknown = try promise(() => native.call(walletPaths.requests, {
+    family: "evm", account: evm.recipient, recipient: evm.recipient, amount: "0.001",
+  }))
+  const earlier = try Effect.try(() => native.finish("commit", preview))
+  try promise(() => agent.stop())
+  const evmRequest = senders.find(({ family }) => family === "evm")
+  if (evmRequest === undefined) return try Effect.die("The wallet did not retain the Ethereum request")
+  const staging = try Effect.try(() => nativeWalletHost(files.directory, 2, { ...environment, WALLET_EVM_CHAIN_ID: "11155111" }))
+  const changedNetwork = try acquireRelease(staging.start, (running) => promise(() => running.stop()))
+  const changedReview = try promise(() => staging.call(`${walletPaths.requests}/${evmRequest.id}/review`, {}))
+  const changedStatus = try promise(() => staging.call(walletPaths.wallet))
+  const changedAccount = (try Effect.try(() => Schema.decodeUnknownSync(WalletStatus)(changedStatus.value))).accounts.find(({ family }) => family === "evm")
+  try Effect.try(() => assert.deepStrictEqual([changedReview.status, changedAccount?.chainId, changedAccount?.address, evm.sent.length], [409, "11155111", primary.address, 0]))
+  try promise(() => changedNetwork.stop())
+  const restart = try Effect.try(() => nativeWalletHost(files.directory, 3, environment))
+  const resident = try acquireRelease(restart.start, (running) => promise(() => running.stop()))
+  const current = try promise(() => restart.call(walletPaths.wallet))
+  const previousLaunch = try promise(() => restart.call(finishAt, earlier))
+  try Effect.forEach(confirmed, ({ view, kind }) => effect {
+    const staleProof = try promise(() => restart.call(finishAt, native.finish("recover", view)))
+    const wrongDigest = try promise(() => restart.call(finishAt, restart.finish("recover", { ...view, keyDigest: "0".repeat(64) })))
+    const lookup = try sync(() => restart.finish("recover", view))
+    const result = try promise(() => restart.call(finishAt, lookup))
+    const replay = try promise(() => restart.call(finishAt, lookup))
+    try Effect.try(() => assert.deepStrictEqual([staleProof.status, wrongDigest.status, result, replay.status], [
+      409, 409, { status: 200, noStore: true, value: { family: view.family, address: view.address, kind } }, 409,
+    ]))
+  })
+  const missing = try promise(() => restart.call(finishAt, restart.finish("recover", preview)))
+  const privateList = try promise(() => restart.call(walletPaths.wallet, undefined, "foreign-token"))
+  const roundTrips = try Effect.forEach(addresses, (target) => effect {
+    const reveal = try promise(() => restart.revealAt(target))
+    const key = try Effect.try(() => Schema.decodeUnknownSync(WalletNativeExported)(reveal.value))
+    const address = try Effect.try(() => rederived(key))
+    return { status: reveal.status, noStore: reveal.noStore, address }
+  })
+  try Effect.try(() => assert.deepStrictEqual([current.value, previousLaunch.status, missing.status, privateList.status, roundTrips], [
+    { ...original, importedKeys: addresses }, 409, 409, 401,
+    addresses.map(({ address }) => ({ status: 200, noStore: true, address })),
+  ]))
+
+  const oldReview = try promise(() => restart.call(`${walletPaths.requests}/1/review`, {}))
+  const oldDecline = try promise(() => restart.call(`${walletPaths.requests}/1/decide`, { decision: "decline" }))
+  const aggregate = try promise(() => restart.call(walletPaths.holdings))
+  const defaults = try Effect.try(() => Schema.decodeUnknownSync(WalletHoldings)(aggregate.value))
+  const wrongAccount = try promise(() => restart.call(holdingsAt({ family: "solana", address: first.address })))
+  const scopedHoldings = try Effect.forEach(addresses, (target) => effect {
+    const account = target.family === "evm" ? { ...target, address: target.address.toLowerCase() } : target
+    const got = try promise(() => restart.call(holdingsAt(account)))
+    const balances = try Effect.try(() => Schema.decodeUnknownSync(WalletHoldings)(got.value))
+    return { account: balances.account, unread: balances.unread, native: balances.holdings.find(({ asset }) => asset === "native")?.atomicUnits }
+  })
+  const reviewed = try Effect.forEach(senders, ({ id }) => effect {
+    const got = try promise(() => restart.call(`${walletPaths.requests}/${id}/review`, {}))
+    return try Effect.try(() => Schema.decodeUnknownSync(WalletReview)(got.value))
+  })
+  const [reviewA, reviewB] = reviewed
+  if (reviewA === undefined || reviewB === undefined) return try Effect.die("Both imported accounts must produce a review")
+  const wrongApproval = try promise(() => restart.call(`${walletPaths.requests}/${reviewB.requestId}/decide`, {
+    decision: "approve", intentId: reviewA.intentId, commitment: reviewA.commitment,
+  }))
+  evm.automine = false
+  const sent = try Effect.forEach(reviewed, (review) => effect {
+    const approved = try promise(() => restart.call(`${walletPaths.requests}/${review.requestId}/decide`, {
+      decision: "approve", intentId: review.intentId, commitment: review.commitment,
+    }))
+    return try Effect.try(() => Schema.decodeUnknownSync(WalletDecided)(approved.value))
+  })
+  const healthy = addresses.find(({ address }) => address !== first.address)
+  if (healthy === undefined) return try Effect.die("No second fixture key")
+  const accessChecks = try sync(canDenyWalletRecordRead)
+  const restricted = accessChecks ? (try scoped(effect {
+    try acquireRelease(promise(() => denyWalletImportRead(files.directory, first)), (restore) => promise(() => restore()))
+    const listed = try promise(() => restart.call(walletPaths.wallet))
+    const exported = try promise(() => restart.revealAt(first))
+    const challenged = try promise(() => restart.call(previewAt, restart.preview(first)))
+    const view = try Effect.try(() => Schema.decodeUnknownSync(WalletNativeImportPreviewed)(challenged.value))
+    const replaced = try promise(() => restart.call(finishAt, restart.finish("commit", view)))
+    return { listed: listed.value, exported: exported.status, replaced: replaced.status }
+  })) : undefined
+  const blockedInventory = accessChecks ? (try scoped(effect {
+    try acquireRelease(promise(() => denyWalletImportRead(files.directory)), (restore) => promise(() => restore()))
+    return (try promise(() => restart.call(walletPaths.wallet))).value
+  })) : undefined
+  try promise(() => damageWalletRecord(files.directory, first))
+  const pendingHistory = try promise(() => restart.call(walletPaths.activity))
+  const pendingEvm = (try Effect.try(() => Schema.decodeUnknownSync(WalletActivity)(pendingHistory.value)))
+    .operations.find((operation) => operation.intentId === reviewA.intentId)
+  evm.mine()
+  solana.mine()
+  solana.finalize()
+  const history = try promise(() => restart.call(walletPaths.activity))
+  const { operations } = try Effect.try(() => Schema.decodeUnknownSync(WalletActivity)(history.value))
+  const settledEvm = operations.find((operation) => operation.intentId === reviewA.intentId)
+  const originalRef = sent[0]?.status === "submitted" ? sent[0].operationRef : undefined
+  try Effect.try(() => assert.deepStrictEqual({
+    refused: [unknown.status, wrongAccount.status, wrongApproval.status],
+    legacy: [oldReview.status, oldDecline.status, oldDecline.value],
+    defaultScope: [defaults.account, defaults.holdings.find(({ family, asset }) => family === "evm" && asset === "native")?.atomicUnits],
+    scoped: scopedHoldings,
+    requested: senders.map(({ account }) => account),
+    reviewed: reviewed.map(({ account }) => account),
+    sent: sent.map(({ status }) => status),
+    damagedSource: [pendingEvm?.status, pendingEvm?.operationRef, settledEvm?.operationRef],
+    kept: operations.map(({ account, status }) => ({ account, status })).sort((a, b) => (a.account ?? "").localeCompare(b.account ?? "")),
+    paid: [evm.balance(evm.recipient), solana.balance(solanaRecipient)],
+    primary: evm.balance(primary.address),
+    broadcasts: [evm.sent.length, solana.sent.length],
+  }, {
+    refused: [409, 409, 409],
+    legacy: [409, 200, { status: "declined" }],
+    defaultScope: [undefined, "1000000000000000000"],
+    scoped: addresses.map((account) => ({ account, unread: [], native: account.family === "evm" ? "2000000000000000000" : "2000000000" })),
+    requested: addresses.map(({ address }) => address),
+    reviewed: addresses.map(({ address }) => address),
+    sent: ["submitted", "submitted"],
+    damagedSource: ["pending", originalRef, originalRef],
+    kept: addresses.map(({ address: account }) => ({ account, status: "confirmed" })).sort((a, b) => a.account.localeCompare(b.account)),
+    paid: [1_000_000_000_000_000n, 100_000_000n],
+    primary: 1_000_000_000_000_000_000n,
+    broadcasts: [1, 1],
+  }))
+
+  const challenged = try promise(() => restart.call(previewAt, restart.preview(first)))
+  const damagedPreview = try Effect.try(() => Schema.decodeUnknownSync(WalletNativeImportPreviewed)(challenged.value))
+  const replacementAttempt = try promise(() => restart.call(finishAt, restart.finish("commit", damagedPreview)))
+  const partlyReadable = try promise(() => restart.call(walletPaths.wallet))
+  const unreadable = try promise(() => restart.revealAt(first))
+  const stillHeld = try promise(() => restart.revealAt(healthy))
+  const healthyKey = try Effect.try(() => Schema.decodeUnknownSync(WalletNativeExported)(stillHeld.value))
+  const healthyAddress = try Effect.try(() => rederived(healthyKey))
+  try Effect.try(() => assert.deepStrictEqual(
+    [replacementAttempt.status, replacementAttempt.noStore, partlyReadable.value, unreadable.status, unreadable.noStore, stillHeld.status, healthyAddress],
+    [502, true, { ...original, importedKeys: [healthy] }, 409, true, 200, healthy.address],
+  ))
+  try promise(() => resident.stop())
+  const replacement = try Effect.try(() => nativeWalletHost(files.directory, 4, environment, "replacement-wallet-owner"))
+  const replacementResident = try acquireRelease(replacement.start, (running) => promise(() => running.stop()))
+  const revoked = try promise(() => restart.call(walletPaths.activity))
+  const otherHistory = try promise(() => replacement.call(walletPaths.activity))
+  try promise(() => replacementResident.stop())
+  try promise(() => damageWalletRecord(files.directory))
+  const restored = try Effect.try(() => nativeWalletHost(files.directory, 5, environment))
+  const restoredResident = try acquireRelease(restored.start, (running) => promise(() => running.stop()))
+  const restoredHistory = try promise(() => restored.call(walletPaths.activity))
+  const surviving = try promise(() => restored.call(walletPaths.wallet))
+  const foreignSurviving = try promise(() => restored.call(walletPaths.wallet, undefined, "foreign-token"))
+  const primaryExport = try promise(() => restored.revealAt(primary))
+  const refusedPreview = try promise(() => restored.call(previewAt, restored.preview(first)))
+  const receipts = try Effect.forEach(confirmed.filter(({ view }) => view.address === healthy.address), ({ view }) =>
+    promise(() => restored.call(finishAt, restored.finish("recover", view))))
+  try Effect.try(() => assert.deepStrictEqual({
+    agents: [replacementResident.status.agentId, restoredResident.status.agentId],
+    revoked: revoked.status,
+    replacement: [otherHistory.status, otherHistory.value],
+    restored: [restoredHistory.status, restoredHistory.value],
+    broadcasts: [evm.sent.length, solana.sent.length],
+    restricted, blockedInventory, surviving: surviving.value, foreignSurviving: foreignSurviving.status, primaryExport: primaryExport.status,
+    refusedPreview: refusedPreview.status, receipts,
+  }, {
+    agents: [agent.status.agentId, agent.status.agentId],
+    revoked: 401,
+    replacement: [200, { operations: [] }],
+    restored: [200, { operations }],
+    broadcasts: [1, 1],
+    restricted: restricted === undefined ? undefined : { listed: { ...original, importedKeys: [healthy] }, exported: 502, replaced: 502 },
+    blockedInventory: restricted === undefined ? undefined : original,
+    surviving: { ...original, custody: "unavailable", accounts: original.accounts.map((account) => ({ ...account, canSend: false })), importedKeys: [healthy] },
+    foreignSurviving: 401, primaryExport: 409, refusedPreview: 409,
+    receipts: ["added", "alreadyHeld"].map((kind) => ({ status: 200, noStore: true, value: { ...healthy, kind } })),
+  }))
+}, 300_000)
+
+function sent(decided: Answer<WalletDecided>, signed: string) {
+  return decided.body.status === "declined" || decided.status !== 200 ? { status: decided.status } : { status: decided.body.status, signedHash: decided.body.operationRef === signed }
+}
+
+effect function broadcastThrough({ chain, files, routes }: World, gateway: Gateway, automine: boolean) {
+  chain.gateway = gateway
+  chain.automine = automine
+  const before = { paid: chain.balance(chain.recipient), sends: chain.sent.length }
+  const asked = (try called<WalletRequestRow>(routes, "POST", "/api/wallet/requests", { family: "evm", recipient: chain.recipient, amount: "0.001" })).body
+  try sync(() => files.keepDesk())
+  const review = (try called<WalletReview>(routes, "POST", `/api/wallet/requests/${asked.id}/review`)).body
+  const decision = { decision: "approve", intentId: review.intentId, commitment: review.commitment }
+  const decided = try called<WalletDecided>(routes, "POST", `/api/wallet/requests/${asked.id}/decide`, decision)
+  const retried = try called<WalletDecided>(routes, "POST", `/api/wallet/requests/${asked.id}/decide`, decision)
+  if (!automine) chain.mine()
+  const signed = try Effect.try(() => signedHash(chain.sent.at(-1) ?? ""))
+  const afterFirst = { paid: chain.balance(chain.recipient) - before.paid, sends: chain.sent.length - before.sends }
+  chain.gateway = "pass"
+  try sync(() => files.restoreDesk(gateway === "lost" ? "previous" : undefined))
+  const reopened = try called<WalletReview>(routes, "POST", `/api/wallet/requests/${asked.id}/review`)
+  const operations = (try called<{ readonly operations: readonly WalletOperation[] }>(routes, "GET", "/api/wallet/activity")).body.operations
+  return {
+    gateway, automine, ...sent(decided, signed), retried: retried.reason,
+    landed: chain.landed(signed), paid: String(afterFirst.paid), sends: afterFirst.sends,
+    reopened: { reason: reopened.reason, paid: String(chain.balance(chain.recipient) - before.paid), sends: chain.sent.length - before.sends },
+    waiting: (try called<{ readonly requests: readonly WalletRequestRow[] }>(routes, "GET", "/api/wallet/requests")).body.requests.length,
+    reconciled: operations.find((operation) => operation.intentId === review.intentId)?.status,
+  }
+}
+
+const cases: readonly (readonly [Gateway, boolean])[] = [
+  ["pass", true], ["missingHash", true], ["nullHash", true], ["malformedHash", true], ["otherHash", true], ["uppercaseHash", true],
+  ["lost", true], ["gatewayError", true], ["secondCopy", true], ["secondCopy", false], ["refused", true],
+]
+
+it.live(`Recover the real outcome of an EVM transfer whatever the RPC answers to its broadcast, and never sign it again after a restart that forgot the decision (spec/wallet/index.md, "Story: Recover the real outcome of an on-chain operation"; spec/wallet/index.md, "A submitted operation retains one durable binding through reconciliation"; spec/wallet/requests.md, "Only the owner's decision takes a request off the desk")`, () => effect {
+  provide NodeServices.layer {
+    const all = try world()
+    const rows = try Effect.forEach(cases, ([gateway, automine]) => broadcastThrough(all, gateway, automine))
+    const expected = cases.map(([gateway, automine]) => ({
+      gateway, automine, status: gateway === "pass" ? "submitted" : "unresolved", signedHash: true, retried: CLOSED,
+      landed: gateway !== "refused", paid: gateway === "refused" ? "0" : AMOUNT, sends: 1,
+      reopened: { reason: "That request was already decided.", paid: gateway === "refused" ? "0" : AMOUNT, sends: 1 },
+      waiting: 0,
+      reconciled: gateway === "refused" ? "pending" : "confirmed",
+    }))
+    try Effect.try(() => assert.deepStrictEqual({ rows, refusals: all.chain.refusals }, { rows: expected, refusals: ["nonce too low", "already known"] }))
+  }
+}, 60_000)
+
+it.live('The agent reads the wallet and asks for a token transfer, and only the owner\'s review on the wallet route sends it (spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"; spec/wallet/index.md, "A review binds the complete immutable wallet operation")', () => effect {
+  provide NodeServices.layer {
+    const { chain, wallet, routes, account } = try world()
+    const transfer = { chain: "evm", token: chain.token, recipient: chain.recipient }
+    const holdings = try acted(wallet, OWNER, { subaction: "holdings" })
+    const quoted = try acted(wallet, OWNER, { subaction: "quote", ...transfer, amount: "2.5" })
+    const refusedAsks = [
+      try acted(wallet, OWNER, { subaction: "request", ...transfer, amount: "0.0000001" }),
+      try acted(wallet, OWNER, { subaction: "request", ...transfer, amount: "0" }),
+      try acted(wallet, OWNER, { subaction: "request", ...transfer, recipient: "0x1234", amount: "1" }),
+      try acted(wallet, OWNER, { subaction: "request", chain: "solana", recipient: chain.recipient, amount: "1" }),
+      try acted(wallet, STRANGER, { subaction: "request", ...transfer, amount: "1" }),
+      try acted(wallet, OWNER, { subaction: "approve", ...transfer, amount: "1" }),
+    ].map((result) => [result.success, result.text])
+    const asked = try acted(wallet, OWNER, { subaction: "request", ...transfer, amount: "2.50" })
+    const waiting = (try called<{ readonly requests: readonly WalletRequestRow[] }>(routes, "GET", "/api/wallet/requests")).body.requests
+    const id = waiting[0]?.id ?? 0
+    const untouched = { sends: chain.sent.length, tokens: String(chain.tokens(chain.recipient)) }
+    const review = (try called<WalletReview>(routes, "POST", `/api/wallet/requests/${id}/review`)).body
+    const wrong = try called<WalletDecided>(routes, "POST", `/api/wallet/requests/${id}/decide`, { decision: "approve", intentId: review.intentId, commitment: "0".repeat(64) })
+    const again = (try called<WalletReview>(routes, "POST", `/api/wallet/requests/${id}/review`)).body
+    const decided = (try called<WalletDecided>(routes, "POST", `/api/wallet/requests/${id}/decide`, { decision: "approve", intentId: again.intentId, commitment: again.commitment })).body
+    const context = (try told(wallet, OWNER)).data
+    const filled = try Effect.forEach([1, 2, 3, 4, 5, 6, 7, 8, 9], (count) => acted(wallet, OWNER, { subaction: "request", ...transfer, amount: String(count) }))
+    const first = (try called<{ readonly requests: readonly WalletRequestRow[] }>(routes, "GET", "/api/wallet/requests")).body.requests[0]?.id ?? 0
+    const declined = (try called<WalletDecided>(routes, "POST", `/api/wallet/requests/${first}/decide`, { decision: "decline" })).body
+    const beyond = [
+      (try called<WalletRequestRow>(routes, "POST", "/api/wallet/requests", { family: "evm", token: chain.token, recipient: chain.recipient, amount: "48" })).body.id,
+      (try called<WalletRequestRow>(routes, "POST", "/api/wallet/requests", { family: "evm", recipient: chain.recipient, amount: "10" })).body.id,
+    ]
+    const short = try Effect.forEach(beyond, effect (id) => [
+      (try called<WalletReview>(routes, "POST", `/api/wallet/requests/${id}/review`)).reason,
+      (try called<WalletDecided>(routes, "POST", `/api/wallet/requests/${id}/decide`, { decision: "decline" })).body.status,
+    ])
+    const left = (try called<{ readonly requests: readonly WalletRequestRow[] }>(routes, "GET", "/api/wallet/requests")).body.requests.length
+    const stranger = [try offered(wallet, STRANGER), try told(wallet, STRANGER)]
+    try Effect.try(() => assert.deepStrictEqual({
+      holdings: holdings.data,
+      quoted: [quoted.success, quoted.data?.atomicUnits, quoted.data?.symbol, quoted.data?.maximumFee, quoted.data?.feeSymbol],
+      refusedAsks,
+      asked: asked.success,
+      waiting,
+      untouched,
+      review: { account: review.account, recipient: review.recipient, asset: review.asset, symbol: review.symbol, decimals: review.decimals, atomicUnits: review.atomicUnits, network: review.network, feeSymbol: review.feeSymbol, sameIntent: again.intentId === review.intentId },
+      wrong: [wrong.status, wrong.reason],
+      decided: decided.status,
+      moved: { tokens: String(chain.tokens(chain.recipient)), sends: chain.sent.length },
+      context: {
+        holdings: Array.isArray(context?.holdings) ? context.holdings.length : undefined,
+        requests: context?.requests,
+        operations: Array.isArray(context?.operations) ? context.operations.length : undefined,
+      },
+      filled: filled.map((result) => result.success),
+      declined: [declined.status, left, chain.sent.length],
+      short,
+      stranger,
+    }, {
+      holdings: {
+        holdings: [
+          { family: "evm", chainId: "31337", asset: "native", symbol: "ETH", decimals: 18, atomicUnits: "10000000000000000000" },
+          { family: "evm", chainId: "31337", asset: chain.token, symbol: "TKN", decimals: 6, atomicUnits: "50000000" },
+        ],
+        unread: [],
+      },
+      quoted: [true, "2500000", "TKN", "75600000000000", "ETH"],
+      refusedAsks: [
+        [false, "TKN has at most 6 decimal places."],
+        [false, "The amount must be more than zero and fit the chain exactly."],
+        [false, "That is not an address on this chain."],
+        [false, "This wallet has no network configured for that chain."],
+        [false, "Only the wallet's owner may use it."],
+        [false, "Name a wallet subaction: accounts, holdings, quote, request, requests, activity, reconcile."],
+      ],
+      asked: true,
+      waiting: [{ id: 1, family: "evm", account, asset: chain.token, symbol: "TKN", recipient: chain.recipient, amount: "2.5", asker: "agent" }],
+      untouched: { sends: 0, tokens: "0" },
+      review: { account, recipient: chain.recipient, asset: chain.token, symbol: "TKN", decimals: 6, atomicUnits: "2500000", network: "Local chain", feeSymbol: "ETH", sameIntent: true },
+      wrong: [409, CLOSED],
+      decided: "submitted",
+      moved: { tokens: "2500000", sends: 1 },
+      context: { holdings: 2, requests: [], operations: 1 },
+      filled: [true, true, true, true, false, false, false, false, false],
+      declined: ["declined", 3, 1],
+      short: [
+        ["This wallet holds less TKN than the transfer sends.", "declined"],
+        ["This wallet holds too little ETH for the transfer and its network fee.", "declined"],
+      ],
+      stranger: [false, {}],
+    }))
+  }
+}, 60_000)
+
+effect function outcome<A, E>(run: A!E): { readonly value?: A; readonly reason?: string }!! {
+  return effect {
+    return { value: try run }
+  } catch (failure) => ({ reason: typeof failure === "object" && failure !== null && "reason" in failure ? String(failure.reason) : "unreachable" })
+}
+
+it.effect('A review refuses terms outside the wallet\'s limits and an approval that arrives after its minute (spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation")', () => effect {
+  provide NodeServices.layer {
+    const limited = try world({ WALLET_EVM_MAX_FEE_ATOMIC: "1" })
+    const fenced = try world({ WALLET_TRANSFER_RECIPIENTS: "0x000000000000000000000000000000000000dEaD" })
+    const { wallet, chain } = try world()
+    const transfer = (to: Chain) => ({ family: "EvmWallet" as const, token: "", recipient: to.recipient, amount: "0.001" })
+    const outside = try Effect.forEach([limited, fenced], effect (other) => {
+      const asked = try other.wallet.ask(transfer(other.chain), "OwnerAsks")
+      return (try outcome(other.wallet.review(asked.id))).reason
+    })
+    const asked = try wallet.ask(transfer(chain), "OwnerAsks")
+    const review = try wallet.review(asked.id)
+    try TestClock.adjust("61 seconds")
+    const late = try outcome(wallet.decide(asked.id, { decision: "approve", intentId: review.intentId, commitment: review.commitment }))
+    const sentLate = chain.sent.length
+    const fresh = try wallet.review(asked.id)
+    const timely = try outcome(wallet.decide(asked.id, { decision: "approve", intentId: fresh.intentId, commitment: fresh.commitment }))
+    try Effect.try(() => assert.deepStrictEqual({
+      outside, late: late.reason, sentLate, timely: timely.value?.status, sends: chain.sent.length, paid: String(chain.balance(chain.recipient)),
+    }, {
+      outside: ["The recipient or the network fee is outside this wallet's limits.", "The recipient or the network fee is outside this wallet's limits."],
+      late: "This wallet review expired.", sentLate: 0, timely: "submitted", sends: 1, paid: AMOUNT,
+    }))
+  }
+}, 60_000)
+
+const SOLANA_FEE = "5000"
+const SOLANA_FUNDED = 2_000_000_000n
+
+function solanaNetwork(chain: SolanaChain): WalletNetwork {
+  return { family: "SolanaWallet", chainId: chain.genesisHash, rpc: chain.url }
+}
+
+function mintSymbol(mint: string): string {
+  return `${mint.slice(0, 4)}…${mint.slice(-4)}`
+}
+
+effect function solanaRunning() {
+  return try acquireRelease(promise(() => startSolanaChain()), (chain) => promise(() => chain.close()))
+}
+
+effect function solanaOutcome(run: () => Promise<unknown>) {
+  return tryPromise({
+    try: async () => {
+      await run()
+      return "accepted"
+    },
+    catch: (cause) => cause instanceof Error ? cause.message : String(cause),
+  }) catch (refusal) => refusal
+}
+
+it.live('Send SOL once, see it confirmed only when final, and see a transfer the chain rejected as failed (spec/wallet/index.md, "Story: Recover the real outcome of an on-chain operation")', () => effect {
+  const chain = try solanaRunning()
+  const payer = chain.wallet(SOLANA_FUNDED)
+  const payee = chain.wallet(0n)
+  const signer = try promise(() => openSolanaSigner(solanaNetwork(chain), payer.seed))
+  const send = (atomicUnits: string): AssetTransfer => ({ asset: { kind: "native" }, recipient: payee.address, atomicUnits })
+  const quote = try promise(() => signer.quote(send("1200000000")))
+  const signed = try promise(() => signer.sign(send("1200000000"), quote))
+  const pooled = [try solanaOutcome(() => signed.broadcast()), try solanaOutcome(() => signed.broadcast())]
+  chain.mine()
+  const mined = try promise(() => signer.receipt(signed.operationRef))
+  const repeated = try solanaOutcome(() => signed.broadcast())
+  chain.finalize()
+  const first = { spent: String(SOLANA_FUNDED - chain.balance(payer.address)), received: String(chain.balance(payee.address)), sends: chain.sent.length }
+  const landing = try promise(() => signer.sign(send("500000000"), quote))
+  const overdrawing = try promise(() => signer.sign(send("400000000"), quote))
+  const rivals = [try solanaOutcome(() => landing.broadcast()), try solanaOutcome(() => overdrawing.broadcast())]
+  chain.mine()
+  chain.finalize()
+  const receipts = [try promise(() => signer.receipt(signed.operationRef)), try promise(() => signer.receipt(landing.operationRef)), try promise(() => signer.receipt(overdrawing.operationRef))]
+  const beyondBudget = try solanaOutcome(() => signer.sign(send("1"), { maximumFee: "4999" }))
+  try Effect.try(() => assert.deepStrictEqual(
+    { account: signer.account, signs: signer.supportsSigning, quote, pooled, mined, repeated, first, rivals, receipts, received: String(chain.balance(payee.address)), beyondBudget, sends: chain.sent.length },
+    {
+      account: payer.address, signs: true, quote: { maximumFee: SOLANA_FEE }, pooled: ["accepted", "accepted"], mined: "unresolved",
+      repeated: "The wallet RPC refused sendTransaction",
+      first: { spent: "1200005000", received: "1200000000", sends: 3 }, rivals: ["accepted", "accepted"], receipts: ["confirmed", "confirmed", "failed"],
+      received: "1700000000", beyondBudget: "The transaction exceeds the reviewed fee budget", sends: 5,
+    },
+  ))
+})
+
+effect function solanaTokenTransfer(chain: SolanaChain, program: TokenProgram) {
+  const payer = chain.wallet(SOLANA_FUNDED)
+  const payee = chain.wallet(0n)
+  const stranger = chain.wallet(0n)
+  const mint = chain.mint(program, 6)
+  chain.tokenAccount(payer.address, mint, 5_000_000n)
+  chain.tokenAccount(payee.address, mint, 0n)
+  const before = chain.sent.length
+  const signer = try promise(() => openSolanaSigner(solanaNetwork(chain), payer.seed))
+  const send = (recipient: string, atomicUnits: string): AssetTransfer => ({ asset: { kind: "token", address: mint }, recipient, atomicUnits })
+  const quote = try promise(() => signer.quote(send(payee.address, "1250000")))
+  const signed = try promise(() => signer.sign(send(payee.address, "1250000"), quote))
+  try promise(() => signed.broadcast())
+  chain.mine()
+  chain.finalize()
+  return {
+    program, quote, receipt: try promise(() => signer.receipt(signed.operationRef)),
+    payer: String(chain.tokens(payer.address, mint)), payee: String(chain.tokens(payee.address, mint)), lamports: String(SOLANA_FUNDED - chain.balance(payer.address)),
+    stranger: try solanaOutcome(() => signer.sign(send(stranger.address, "1"), quote)),
+    overdrawn: try solanaOutcome(() => signer.sign(send(payee.address, "3750001"), quote)),
+    withoutTokens: try solanaOutcome(() => openSolanaAccount(solanaNetwork(chain), stranger.address).then((bare) => bare.quote(send(payee.address, "1")))),
+    sends: chain.sent.length - before,
+  }
+}
+
+it.live('Send a token under either token program to a wallet that already holds it, and sign nothing for a wallet that does not (spec/wallet/index.md, "Story: Recover the real outcome of an on-chain operation")', () => effect {
+  const chain = try solanaRunning()
+  const programs: readonly TokenProgram[] = ["token", "token2022"]
+  const rows = try Effect.forEach(programs, (program) => solanaTokenTransfer(chain, program))
+  try Effect.try(() => assert.deepStrictEqual(rows, programs.map((program) => ({
+    program, quote: { maximumFee: SOLANA_FEE }, receipt: "confirmed", payer: "3750000", payee: "1250000", lamports: SOLANA_FEE,
+    stranger: "The recipient has no account for this token yet", overdrawn: "This wallet holds less of this token than the transfer sends",
+    withoutTokens: "This wallet has no account for this token", sends: 1,
+  }))))
+})
+
+it.live('Read a Solana account\'s balance and its tokens under both token programs from the chain it was opened on (spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes")', () => effect {
+  const chain = try solanaRunning()
+  const owner = chain.wallet(42_000_000n)
+  const other = chain.wallet(0n)
+  const dollars = chain.mint("token", 6)
+  const points = chain.mint("token2022", 9)
+  const spent = chain.mint("token", 0)
+  chain.tokenAccount(owner.address, dollars, 7_000_000n)
+  chain.tokenAccount(owner.address, dollars, 500_000n, false)
+  chain.tokenAccount(owner.address, points, 3n)
+  chain.tokenAccount(owner.address, spent, 0n)
+  chain.tokenAccount(other.address, dollars, 99n)
+  const account = try promise(() => openSolanaAccount(solanaNetwork(chain), owner.address))
+  const read = {
+    derived: try promise(() => solanaAccountOf(owner.seed)),
+    scope: { family: account.family, chainId: account.chainId, account: account.account, signs: account.supportsSigning },
+    balance: try promise(() => account.nativeBalance()),
+    holdings: try promise(() => account.tokenHoldings([])),
+    facts: try promise(() => account.tokenFacts(points)),
+    recipient: account.recipient(other.address),
+    notAnAddress: try solanaOutcome(async () => account.recipient("0x52908400098527886E0F7030069857D2E4169EE7")),
+    notAMint: try solanaOutcome(() => account.tokenFacts(other.address)),
+    anotherChain: try solanaOutcome(() => openSolanaAccount({ ...solanaNetwork(chain), chainId: dollars }, owner.address)),
+  }
+  chain.servesToken2022 = false
+  const onAnOlderNode = try promise(() => account.tokenHoldings([]))
+  try Effect.try(() => assert.deepStrictEqual({ ...read, onAnOlderNode }, {
+    derived: owner.address,
+    scope: { family: "SolanaWallet", chainId: chain.genesisHash, account: owner.address, signs: false },
+    balance: "42000000",
+    holdings: [
+      { address: dollars, symbol: mintSymbol(dollars), decimals: 6, atomicUnits: "7500000" },
+      { address: points, symbol: mintSymbol(points), decimals: 9, atomicUnits: "3" },
+    ],
+    facts: { address: points, symbol: mintSymbol(points), decimals: 9 },
+    recipient: other.address,
+    notAnAddress: "A Solana address is 32 bytes written in base58",
+    notAMint: "That address is not a token mint",
+    anotherChain: "Wallet RPC answered from a different Solana chain",
+    onAnOlderNode: [{ address: dollars, symbol: mintSymbol(dollars), decimals: 6, atomicUnits: "7500000" }],
+  }))
+})
+
+effect function solanaBroadcastThrough(chain: SolanaChain, gateway: SolanaGateway) {
+  const payer = chain.wallet(SOLANA_FUNDED)
+  const payee = chain.wallet(0n)
+  const signer = try promise(() => openSolanaSigner(solanaNetwork(chain), payer.seed))
+  const transfer: AssetTransfer = { asset: { kind: "native" }, recipient: payee.address, atomicUnits: "1000000" }
+  const quote = try promise(() => signer.quote(transfer))
+  const signed = try promise(() => signer.sign(transfer, quote))
+  chain.gateway = gateway
+  const answered = try solanaOutcome(() => signed.broadcast())
+  chain.gateway = "pass"
+  chain.mine()
+  chain.finalize()
+  return { gateway, answered, receipt: try promise(() => signer.receipt(signed.operationRef)), paid: String(chain.balance(payee.address)) }
+}
+
+it.live('Find a Solana transfer by its signature after its broadcast answer was lost, and send nothing once the RPC answers from another chain (spec/wallet/index.md, "Story: Recover the real outcome of an on-chain operation")', () => effect {
+  const chain = try solanaRunning()
+  const rows = [try solanaBroadcastThrough(chain, "lost"), try solanaBroadcastThrough(chain, "refused")]
+  const payer = chain.wallet(SOLANA_FUNDED)
+  const signer = try promise(() => openSolanaSigner(solanaNetwork(chain), payer.seed))
+  const transfer: AssetTransfer = { asset: { kind: "native" }, recipient: payer.address, atomicUnits: "1" }
+  const quote = try promise(() => signer.quote(transfer))
+  const signed = try promise(() => signer.sign(transfer, quote))
+  chain.genesisHash = payer.address
+  const moved = [try solanaOutcome(() => signer.sign(transfer, quote)), try solanaOutcome(() => signed.broadcast())]
+  try Effect.try(() => assert.deepStrictEqual({ rows, moved, sends: chain.sent.length }, {
+    rows: [
+      { gateway: "lost", answered: "fetch failed", receipt: "confirmed", paid: "1000000" },
+      { gateway: "refused", answered: "The wallet RPC refused sendTransaction", receipt: "unresolved", paid: "0" },
+    ],
+    moved: ["The Solana chain changed before signing", "The Solana chain changed before broadcast"],
+    sends: 2,
+  }))
+})

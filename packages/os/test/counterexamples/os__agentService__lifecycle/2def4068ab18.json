@@ -1,0 +1,23 @@
+{
+  "origin": "journey \"Story: Start the agent after checking its payload\" / \"A start begins a new launch only from Stopped or Failed, and a start asked during a stop runs after the exit\"",
+  "seed": 1,
+  "trace": [
+    [
+      "device",
+      {
+        "type": "credentialArrived",
+        "version": 2,
+        "account": {
+          "userId": "u1",
+          "organizationId": "o1"
+        }
+      }
+    ],
+    [
+      "device",
+      {
+        "type": "processRestarted"
+      }
+    ]
+  ]
+}

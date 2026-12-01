@@ -1,8 +1,11 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import JSON5 from "json5"
 import { thrown } from "../edge.vibe"
+import { parseClosedFenceSpans } from "../markdown/code.vibe"
 
-const jsonBlockPattern = /```(?:(?:json5|json)(?![A-Za-z0-9_-]))?\s*\r?\n?([\s\S]*?)\r?\n?```/i
+type JsonContainer = Record<string, unknown> | unknown[]
+
+const legacyJsonLabel = /^(?:json5|json)(?![A-Za-z0-9_-])/i
 
 error InvalidModelText { message: string }
 error UnparsableModelJson { message: string; cause: unknown }
@@ -15,22 +18,64 @@ function parseJson5(source: string) {
   return Effect.try({ try: (): unknown => JSON5.parse(source.trim()), catch: unparsable })
 }
 
-effect function extractAndParseJSONObjectFromText(text: string) {
-  if (!text || typeof text !== "string") throw new InvalidModelText({ message: "Invalid input: text must be a non-empty string" })
-  const parsed = parseJson5(text) catch effect (error) => {
-    const match = text.match(jsonBlockPattern)
-    if (!match) throw error
-    return try parseJson5(match[1])
-  }
-  if (parsed === null || typeof parsed !== "object") throw unparsable(new Error("Parsed JSON must be an object or array"))
-  return parsed as Record<string, unknown> | unknown[]
+function isContainer(value: unknown, allowArray: boolean): value is JsonContainer {
+  return value !== null && typeof value === "object" && (allowArray || !Array.isArray(value))
 }
 
-export const extractAndParseJSONObjectFromTextOrThrow = thrown((text: string) => mapError(extractAndParseJSONObjectFromText(text), (error) =>
+effect function legacyFenceCandidate(text: string, allowArray: boolean) {
+  const start = text.indexOf("```")
+  if (start < 0) return null
+  const bodyStart = start + 3
+  const close = text.indexOf("```", bodyStart)
+  if (close < 0) return null
+  const source = text.slice(bodyStart, close).replace(legacyJsonLabel, "").trim()
+  const value = try parseCandidate(source, allowArray)
+  return { source, value, start, end: close + 3 }
+}
+
+effect function parseCandidate(source: string, allowArray: boolean) {
+  const parsed = parseJson5(source) catch effect (_) => null
+  return isContainer(parsed, allowArray) ? parsed : null
+}
+
+effect function extractFencedJson5(text: string, allowArray: boolean) {
+  const legacy = try legacyFenceCandidate(text, allowArray)
+  if (legacy?.value && text.lastIndexOf("~~~", legacy.start) < 0) return legacy.value
+
+  let untagged: JsonContainer | null = null
+  for (const span of parseClosedFenceSpans(text)) {
+    const tilde = span.marker.startsWith("~")
+    if (legacy?.value && (!tilde || span.start >= legacy.start || legacy.end > span.closeStart)) continue
+    const label = span.openLine.slice(span.indent.length + span.marker.length).trim().toLowerCase()
+    const [infoToken] = label.split(/\s+/, 1)
+    const tagged = infoToken === "json" || infoToken === "json5"
+    if (!tagged && (tilde || label !== "" || untagged !== null)) continue
+    const source = text.slice(span.start + span.openLine.length, span.closeStart).trim()
+    if (source === legacy?.source) continue
+    const parsed = try parseCandidate(source, allowArray)
+    if (parsed === null) continue
+    if (tagged) return parsed
+    untagged = parsed
+  }
+  return legacy?.value ?? untagged
+}
+
+effect function extractAndParseJSONObjectFromText(text: string, allowArray: boolean) {
+  if (!text || typeof text !== "string") throw new InvalidModelText({ message: "Invalid input: text must be a non-empty string" })
+  const parsed = parseJson5(text) catch effect (error) => {
+    const fenced = try extractFencedJson5(text, allowArray)
+    if (fenced === null) throw error
+    return fenced
+  }
+  if (!isContainer(parsed, true)) throw unparsable(new Error("Parsed JSON must be an object or array"))
+  return parsed
+}
+
+export const extractAndParseJSONObjectFromTextOrThrow = thrown((text: string) => mapError(extractAndParseJSONObjectFromText(text, true), (error) =>
   error._tag === "UnparsableModelJson" ? new Error(error.message, { cause: error.cause }) : new Error(error.message)))
 
 export function parseJSONObjectFromText(text: string): Record<string, unknown> | null {
-  return match (runSyncExit(extractAndParseJSONObjectFromText(text))) {
+  return match (runSyncExit(extractAndParseJSONObjectFromText(text, false))) {
     when Exit.Success(let value): Array.isArray(value) ? null : value;
     default: null;
   }

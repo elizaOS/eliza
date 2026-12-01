@@ -76,7 +76,8 @@ pure val weight_bindTransport = 4
 
 The launch's own verdict decides: a refused document or frame is a
 configuration error, and a cloud or own-key launch without a credential in
-the frame is a credential error. An admitted launch fixes the epoch the
+the frame, or an own-key launch whose key is longer than its slot takes, is a
+credential error. An admitted launch fixes the epoch the
 health answer echoes, the backend and the plugin load list.
 
 ```quint
@@ -239,6 +240,7 @@ pure def alwaysReleaseFollowsCoreStop(s: AgentProcess): bool =
   ((s.resources.phase == RS::Open) iff (s.runtime.stopPhase == R::Open or s.runtime.stopPhase == R::Stopping))
     and ((s.runtime.stopPhase == R::Closed) iff s.resources.released.includes("store"))
     and (s.resources.phase != RS::Open implies s.runtime.initPhase != R::Initializing)
+    and RS::alwaysReleasedNewestFirst(s.resources)
 pure def sometimesAdapterClosed(s: AgentProcess): bool = s.runtime.adapterClosed and s.resources.phase == RS::Closed
 ```
 

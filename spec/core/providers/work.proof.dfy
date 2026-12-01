@@ -166,8 +166,8 @@ lemma invokeWork_ensures(s: ProviderState, workId: int)
   ensures (inv(s) ==> canInvokeWork(s, workId) ==> alwaysWaiterAbortHasNoCallers(invokeWork(s, workId)))
   ensures (inv(s) ==> canInvokeWork(s, workId) ==> alwaysStopReachesEveryExecution(invokeWork(s, workId)))
   ensures (inv(s) ==> canInvokeWork(s, workId) ==> alwaysCleanedWorkIsInactive(invokeWork(s, workId)))
-  ensures (inv(s) ==> canInvokeWork(s, workId) ==> alwaysCreatedWorkHasStarted(invokeWork(s, workId)))
   ensures (inv(s) ==> canInvokeWork(s, workId) ==> alwaysProviderDeadlockFree(invokeWork(s, workId)))
+  ensures (inv(s) ==> canInvokeWork(s, workId) ==> alwaysCreatedWorkHasStarted(invokeWork(s, workId)))
   ensures (inv(s) ==> canInvokeWork(s, workId) ==> stepAbortedWorkCannotStart(s, invokeWork(s, workId)))
 {
   if inv(s) && canInvokeWork(s, workId) {
@@ -188,6 +188,21 @@ lemma invokeWork_ensures(s: ProviderState, workId: int)
       }
     }
     MapProviderKeepsKey(s, after);
+    assert forall i :: 0 <= i < |s.works| ==>
+      (s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+        (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+        !after.works[i].phase.Dormant? &&
+        (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)) by {
+      reveal alwaysCreatedWorkHasStarted, alwaysCleanedWorkIsInactive;
+      forall i | 0 <= i < |s.works|
+        ensures s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+          (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+          !after.works[i].phase.Dormant? &&
+          (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)
+      {
+        assert s.works[i] in s.works;
+      }
+    }
     MapProviderLifecycle(s, after);
     ProviderProgress(after);
   }
@@ -201,10 +216,12 @@ lemma settleWork_ensures(s: ProviderState, workId: int)
   ensures (inv(s) ==> canSettleWork(s, workId) ==> alwaysWaiterAbortHasNoCallers(settleWork(s, workId)))
   ensures (inv(s) ==> canSettleWork(s, workId) ==> alwaysStopReachesEveryExecution(settleWork(s, workId)))
   ensures (inv(s) ==> canSettleWork(s, workId) ==> alwaysCleanedWorkIsInactive(settleWork(s, workId)))
-  ensures (inv(s) ==> canSettleWork(s, workId) ==> alwaysCreatedWorkHasStarted(settleWork(s, workId)))
   ensures (inv(s) ==> canSettleWork(s, workId) ==> alwaysProviderDeadlockFree(settleWork(s, workId)))
+  ensures (inv(s) ==> canSettleWork(s, workId) ==> alwaysCreatedWorkHasStarted(settleWork(s, workId)))
   ensures (inv(s) ==> canSettleWork(s, workId) ==> stepAbortedWorkCannotStart(s, settleWork(s, workId)))
 {
+  hide *;
+  reveal inv, canSettleWork, settleWork;
   if inv(s) && canSettleWork(s, workId) {
     var after := settleWork(s, workId);
     FindProviderWork(s, workId);
@@ -212,6 +229,7 @@ lemma settleWork_ensures(s: ProviderState, workId: int)
     MapProviderAbort(s, after);
     assert forall i :: 0 <= i < |s.works| && s.works[i].id == after.keyedId ==>
       (after.works[i].id == s.works[i].id && !after.works[i].phase.WorkCleaned? && after.works[i].active && after.works[i].cause.NoAbort?) by {
+      reveal alwaysKeyedWorkCanBeJoined;
       forall i | 0 <= i < |s.works| && s.works[i].id == after.keyedId
         ensures after.works[i].id == s.works[i].id && !after.works[i].phase.WorkCleaned? && after.works[i].active && after.works[i].cause.NoAbort?
       {
@@ -223,6 +241,21 @@ lemma settleWork_ensures(s: ProviderState, workId: int)
       }
     }
     MapProviderKeepsKey(s, after);
+    assert forall i :: 0 <= i < |s.works| ==>
+      (s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+        (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+        !after.works[i].phase.Dormant? &&
+        (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)) by {
+      reveal alwaysCreatedWorkHasStarted, alwaysCleanedWorkIsInactive;
+      forall i | 0 <= i < |s.works|
+        ensures s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+          (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+          !after.works[i].phase.Dormant? &&
+          (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)
+      {
+        assert s.works[i] in s.works;
+      }
+    }
     MapProviderLifecycle(s, after);
     ProviderProgress(after);
   }
@@ -236,8 +269,8 @@ lemma cleanWork_ensures(s: ProviderState, workId: int)
   ensures (inv(s) ==> canCleanWork(s, workId) ==> alwaysWaiterAbortHasNoCallers(cleanWork(s, workId)))
   ensures (inv(s) ==> canCleanWork(s, workId) ==> alwaysStopReachesEveryExecution(cleanWork(s, workId)))
   ensures (inv(s) ==> canCleanWork(s, workId) ==> alwaysCleanedWorkIsInactive(cleanWork(s, workId)))
-  ensures (inv(s) ==> canCleanWork(s, workId) ==> alwaysCreatedWorkHasStarted(cleanWork(s, workId)))
   ensures (inv(s) ==> canCleanWork(s, workId) ==> alwaysProviderDeadlockFree(cleanWork(s, workId)))
+  ensures (inv(s) ==> canCleanWork(s, workId) ==> alwaysCreatedWorkHasStarted(cleanWork(s, workId)))
   ensures (inv(s) ==> canCleanWork(s, workId) ==> stepAbortedWorkCannotStart(s, cleanWork(s, workId)))
 {
   if inv(s) && canCleanWork(s, workId) {
@@ -258,6 +291,21 @@ lemma cleanWork_ensures(s: ProviderState, workId: int)
       }
     }
     MapProviderKeepsKey(s, after);
+    assert forall i :: 0 <= i < |s.works| ==>
+      (s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+        (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+        !after.works[i].phase.Dormant? &&
+        (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)) by {
+      reveal alwaysCreatedWorkHasStarted, alwaysCleanedWorkIsInactive;
+      forall i | 0 <= i < |s.works|
+        ensures s.works[i].id == after.works[i].id && s.works[i].cause == after.works[i].cause &&
+          (after.works[i].phase.Working? ==> s.works[i].phase.Working?) &&
+          !after.works[i].phase.Dormant? &&
+          (after.works[i].phase.WorkCleaned? ==> !after.works[i].active)
+      {
+        assert s.works[i] in s.works;
+      }
+    }
     MapProviderLifecycle(s, after);
     ProviderProgress(after);
   }
@@ -271,8 +319,8 @@ lemma stopProviders_ensures(s: ProviderState)
   ensures (inv(s) ==> canStopProviders(s) ==> alwaysWaiterAbortHasNoCallers(stopProviders(s)))
   ensures (inv(s) ==> canStopProviders(s) ==> alwaysStopReachesEveryExecution(stopProviders(s)))
   ensures (inv(s) ==> canStopProviders(s) ==> alwaysCleanedWorkIsInactive(stopProviders(s)))
-  ensures (inv(s) ==> canStopProviders(s) ==> alwaysCreatedWorkHasStarted(stopProviders(s)))
   ensures (inv(s) ==> canStopProviders(s) ==> alwaysProviderDeadlockFree(stopProviders(s)))
+  ensures (inv(s) ==> canStopProviders(s) ==> alwaysCreatedWorkHasStarted(stopProviders(s)))
   ensures (inv(s) ==> canStopProviders(s) ==> stepAbortedWorkCannotStart(s, stopProviders(s)))
 {
   if inv(s) && canStopProviders(s) {
@@ -290,8 +338,8 @@ lemma invokeNextWork_ensures(s: ProviderState)
   ensures (inv(s) ==> canInvokeNextWork(s) ==> alwaysWaiterAbortHasNoCallers(invokeNextWork(s)))
   ensures (inv(s) ==> canInvokeNextWork(s) ==> alwaysStopReachesEveryExecution(invokeNextWork(s)))
   ensures (inv(s) ==> canInvokeNextWork(s) ==> alwaysCleanedWorkIsInactive(invokeNextWork(s)))
-  ensures (inv(s) ==> canInvokeNextWork(s) ==> alwaysCreatedWorkHasStarted(invokeNextWork(s)))
   ensures (inv(s) ==> canInvokeNextWork(s) ==> alwaysProviderDeadlockFree(invokeNextWork(s)))
+  ensures (inv(s) ==> canInvokeNextWork(s) ==> alwaysCreatedWorkHasStarted(invokeNextWork(s)))
   ensures (inv(s) ==> canInvokeNextWork(s) ==> stepAbortedWorkCannotStart(s, invokeNextWork(s)))
 {
   if inv(s) && canInvokeNextWork(s) { invokeWork_ensures(s, nextInvokableWork(s).id); }
@@ -305,8 +353,8 @@ lemma settleNextWork_ensures(s: ProviderState)
   ensures (inv(s) ==> canSettleNextWork(s) ==> alwaysWaiterAbortHasNoCallers(settleNextWork(s)))
   ensures (inv(s) ==> canSettleNextWork(s) ==> alwaysStopReachesEveryExecution(settleNextWork(s)))
   ensures (inv(s) ==> canSettleNextWork(s) ==> alwaysCleanedWorkIsInactive(settleNextWork(s)))
-  ensures (inv(s) ==> canSettleNextWork(s) ==> alwaysCreatedWorkHasStarted(settleNextWork(s)))
   ensures (inv(s) ==> canSettleNextWork(s) ==> alwaysProviderDeadlockFree(settleNextWork(s)))
+  ensures (inv(s) ==> canSettleNextWork(s) ==> alwaysCreatedWorkHasStarted(settleNextWork(s)))
   ensures (inv(s) ==> canSettleNextWork(s) ==> stepAbortedWorkCannotStart(s, settleNextWork(s)))
 {
   if inv(s) && canSettleNextWork(s) { settleWork_ensures(s, nextSettleableWork(s).id); }
@@ -320,8 +368,8 @@ lemma cleanNextWork_ensures(s: ProviderState)
   ensures (inv(s) ==> canCleanNextWork(s) ==> alwaysWaiterAbortHasNoCallers(cleanNextWork(s)))
   ensures (inv(s) ==> canCleanNextWork(s) ==> alwaysStopReachesEveryExecution(cleanNextWork(s)))
   ensures (inv(s) ==> canCleanNextWork(s) ==> alwaysCleanedWorkIsInactive(cleanNextWork(s)))
-  ensures (inv(s) ==> canCleanNextWork(s) ==> alwaysCreatedWorkHasStarted(cleanNextWork(s)))
   ensures (inv(s) ==> canCleanNextWork(s) ==> alwaysProviderDeadlockFree(cleanNextWork(s)))
+  ensures (inv(s) ==> canCleanNextWork(s) ==> alwaysCreatedWorkHasStarted(cleanNextWork(s)))
   ensures (inv(s) ==> canCleanNextWork(s) ==> stepAbortedWorkCannotStart(s, cleanNextWork(s)))
 {
   if inv(s) && canCleanNextWork(s) { cleanWork_ensures(s, nextCleanableWork(s).id); }
@@ -398,8 +446,8 @@ lemma receiveResult_ensures(s: ProviderState, caller: int)
   ensures (inv(s) ==> canReceiveResult(s, caller) ==> alwaysWaiterAbortHasNoCallers(receiveResult(s, caller)))
   ensures (inv(s) ==> canReceiveResult(s, caller) ==> alwaysStopReachesEveryExecution(receiveResult(s, caller)))
   ensures (inv(s) ==> canReceiveResult(s, caller) ==> alwaysCleanedWorkIsInactive(receiveResult(s, caller)))
-  ensures (inv(s) ==> canReceiveResult(s, caller) ==> alwaysCreatedWorkHasStarted(receiveResult(s, caller)))
   ensures (inv(s) ==> canReceiveResult(s, caller) ==> alwaysProviderDeadlockFree(receiveResult(s, caller)))
+  ensures (inv(s) ==> canReceiveResult(s, caller) ==> alwaysCreatedWorkHasStarted(receiveResult(s, caller)))
   ensures (inv(s) ==> canReceiveResult(s, caller) ==> stepAbortedWorkCannotStart(s, receiveResult(s, caller)))
 {
   if inv(s) && canReceiveResult(s, caller) {
@@ -428,21 +476,50 @@ lemma detachCancelled_ensures(s: ProviderState, caller: int)
   ensures (inv(s) ==> canDetachCancelled(s, caller) ==> alwaysWaiterAbortHasNoCallers(detachCancelled(s, caller)))
   ensures (inv(s) ==> canDetachCancelled(s, caller) ==> alwaysStopReachesEveryExecution(detachCancelled(s, caller)))
   ensures (inv(s) ==> canDetachCancelled(s, caller) ==> alwaysCleanedWorkIsInactive(detachCancelled(s, caller)))
-  ensures (inv(s) ==> canDetachCancelled(s, caller) ==> alwaysCreatedWorkHasStarted(detachCancelled(s, caller)))
   ensures (inv(s) ==> canDetachCancelled(s, caller) ==> alwaysProviderDeadlockFree(detachCancelled(s, caller)))
+  ensures (inv(s) ==> canDetachCancelled(s, caller) ==> alwaysCreatedWorkHasStarted(detachCancelled(s, caller)))
   ensures (inv(s) ==> canDetachCancelled(s, caller) ==> stepAbortedWorkCannotStart(s, detachCancelled(s, caller)))
 {
+  hide *;
+  reveal inv, canDetachCancelled, detachCancelled;
   if inv(s) && canDetachCancelled(s, caller) {
     var captured :| captured in s.callers && captured.id == caller;
     ProviderCallerLookup(s, caller, captured);
     var workId := captured.workId;
     var finalWaiter := waiters(s, workId) == 1;
     var after := detachCancelled(s, caller);
-    assert after.callers == ProofLib.Filter((c: ProviderCaller) => (c.id != caller), s.callers);
+    assert after.callers == ProofLib.Filter((c: ProviderCaller) => (c.id != caller), s.callers) by {
+      reveal ProofLib.Filter;
+    }
     ProviderCallerRemoved(s, after, captured);
     MapProviderWorks(s, after);
     ProviderCallersFilter(s, after, caller);
     MapProviderAbort(s, after);
+    DetachCancelledWorkInvariants(s, after, captured, workId, finalWaiter);
+    ProviderProgress(after);
+  }
+}
+
+lemma DetachCancelledWorkInvariants(s: ProviderState, after: ProviderState, captured: ProviderCaller, workId: int, finalWaiter: bool)
+  requires inv(s) && captured in s.callers && workId == captured.workId
+  requires finalWaiter == (waiters(s, workId) == 1)
+  requires after == detachCancelled(s, captured.id)
+  requires alwaysExecutionIdentitiesUnique(after)
+  requires forall c :: c in s.callers && c != captured ==> c in after.callers
+  requires forall c :: c in after.callers ==> c in s.callers && c != captured
+  requires finalWaiter <==> !(exists c :: c in after.callers && c.workId == workId)
+  ensures alwaysCreatedWorkHasStarted(after)
+  ensures alwaysCleanedWorkIsInactive(after)
+  ensures alwaysStopReachesEveryExecution(after)
+  ensures alwaysUnwantedWorkAborted(after)
+  ensures alwaysWaiterAbortHasNoCallers(after)
+  ensures alwaysKeyedWorkCanBeJoined(after)
+{
+  hide *;
+  reveal inv, detachCancelled;
+  ProviderCallerLookup(s, captured.id, captured);
+  assert alwaysCreatedWorkHasStarted(after) && alwaysCleanedWorkIsInactive(after) && alwaysStopReachesEveryExecution(after) by {
+    reveal alwaysCreatedWorkHasStarted, alwaysCleanedWorkIsInactive, alwaysStopReachesEveryExecution;
     forall a | a in after.works
       ensures (!a.phase.Dormant? &&
         (a.phase.WorkCleaned? ==> !a.active) &&
@@ -452,6 +529,9 @@ lemma detachCancelled_ensures(s: ProviderState, caller: int)
       var w := s.works[i];
       assert w in s.works && w.phase == a.phase && w.active == a.active;
     }
+  }
+  assert alwaysUnwantedWorkAborted(after) by {
+    reveal alwaysUnwantedWorkAborted;
     forall a | a in after.works && a.phase.Working? && a.cause.NoAbort?
       ensures exists c :: c in after.callers && c.workId == a.id
     {
@@ -466,6 +546,9 @@ lemma detachCancelled_ensures(s: ProviderState, caller: int)
         assert c in after.callers;
       }
     }
+  }
+  assert alwaysWaiterAbortHasNoCallers(after) by {
+    reveal alwaysWaiterAbortHasNoCallers;
     forall a | a in after.works && a.cause.LastWaiter?
       ensures !(exists c :: c in after.callers && c.workId == a.id)
     {
@@ -476,6 +559,9 @@ lemma detachCancelled_ensures(s: ProviderState, caller: int)
         forall c | c in after.callers ensures c.workId != a.id { assert c in s.callers; }
       }
     }
+  }
+  assert alwaysKeyedWorkCanBeJoined(after) by {
+    reveal alwaysKeyedWorkCanBeJoined;
     if after.keyedId != 0 {
       FindProviderWork(s, s.keyedId);
       var w := providerWork(s, s.keyedId);
@@ -484,7 +570,6 @@ lemma detachCancelled_ensures(s: ProviderState, caller: int)
       FindProviderWork(after, after.keyedId);
       assert providerWork(after, after.keyedId) == w;
     }
-    ProviderProgress(after);
   }
 }
 
@@ -496,8 +581,8 @@ lemma attach_ensures(s: ProviderState, caller: int, keyed: bool)
   ensures (inv(s) ==> canAttach(s, caller, keyed) ==> alwaysWaiterAbortHasNoCallers(attach(s, caller, keyed)))
   ensures (inv(s) ==> canAttach(s, caller, keyed) ==> alwaysStopReachesEveryExecution(attach(s, caller, keyed)))
   ensures (inv(s) ==> canAttach(s, caller, keyed) ==> alwaysCleanedWorkIsInactive(attach(s, caller, keyed)))
-  ensures (inv(s) ==> canAttach(s, caller, keyed) ==> alwaysCreatedWorkHasStarted(attach(s, caller, keyed)))
   ensures (inv(s) ==> canAttach(s, caller, keyed) ==> alwaysProviderDeadlockFree(attach(s, caller, keyed)))
+  ensures (inv(s) ==> canAttach(s, caller, keyed) ==> alwaysCreatedWorkHasStarted(attach(s, caller, keyed)))
   ensures (inv(s) ==> canAttach(s, caller, keyed) ==> stepAbortedWorkCannotStart(s, attach(s, caller, keyed)))
 {
   if inv(s) && canAttach(s, caller, keyed) {
@@ -581,8 +666,8 @@ lemma runNextCallback_ensures(s: ProviderState)
   ensures (inv(s) ==> canRunNextCallback(s) ==> alwaysWaiterAbortHasNoCallers(runNextCallback(s)))
   ensures (inv(s) ==> canRunNextCallback(s) ==> alwaysStopReachesEveryExecution(runNextCallback(s)))
   ensures (inv(s) ==> canRunNextCallback(s) ==> alwaysCleanedWorkIsInactive(runNextCallback(s)))
-  ensures (inv(s) ==> canRunNextCallback(s) ==> alwaysCreatedWorkHasStarted(runNextCallback(s)))
   ensures (inv(s) ==> canRunNextCallback(s) ==> alwaysProviderDeadlockFree(runNextCallback(s)))
+  ensures (inv(s) ==> canRunNextCallback(s) ==> alwaysCreatedWorkHasStarted(runNextCallback(s)))
   ensures (inv(s) ==> canRunNextCallback(s) ==> stepAbortedWorkCannotStart(s, runNextCallback(s)))
 {
   if inv(s) && canRunNextCallback(s) {

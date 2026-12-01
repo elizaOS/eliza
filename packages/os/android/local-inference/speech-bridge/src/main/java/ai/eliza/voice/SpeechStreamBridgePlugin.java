@@ -32,7 +32,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -136,7 +135,7 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
   private static final long HTTP_STARTUP_MS = 12_000, RELAY_STARTUP_MS = 8_000, PROGRESS_MS = 100, JOIN_MS = 1500, SILENCE_MS = 32, WARMUP_MS = 5_000;
   private static final long LEVEL_NS = 50_000_000L, FEED_BYTES = 8 * 1024 * 1024;
   private static final int FEED_TASKS = 1024, MAX_BODY = 32768, MAX_REFUSAL = 16384, MIC_FRAME = 1024, SILENCE_FRAMES = 30;
-  private static final int MAX_QUEUE = 64000, TIMINGS = 100, PLAYBACK_CAPACITY = RATE * 5, CHUNK = 1600;
+  private static final int MAX_QUEUE = 64000, TIMINGS = 100, STARTUP_TIMINGS = 64, PLAYBACK_CAPACITY = RATE * 5, CHUNK = 1600;
   private static final float AUDIBLE = 0.005f;
   private static final String AUDIO_FOCUS_LOST = "audio-focus-lost";
 
@@ -153,7 +152,7 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
       .retryOnConnectionFailure(false)
       .build();
   private final SpeechOutputGate gate = new SpeechOutputGate();
-  private final ArrayDeque<JSObject> timings = new ArrayDeque<>();
+  private final CloudSpeechWire.TimingRows<JSObject> timings = new CloudSpeechWire.TimingRows<>(STARTUP_TIMINGS, TIMINGS);
   private final CloudSpeechWire.Warmups warmups = new CloudSpeechWire.Warmups();
   private SpeechAudioFocus focus;
   private Utterance focusHolder;
@@ -196,7 +195,7 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
   @PluginMethod
   public synchronized void cloudStreamTiming(PluginCall call) {
     JSArray rows = new JSArray();
-    for (JSObject row : timings) rows.put(row);
+    for (JSObject row : timings.rows()) rows.put(row);
     call.resolve(new JSObject().put("format", diagnosticFormat()).put("records", rows));
   }
 
@@ -357,9 +356,9 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
       return;
     }
     if (own.askedAt == 0) own.askedAt = SystemClock.elapsedRealtime();
-    JSONObject answer;
+    JSONObject minted;
     try {
-      answer = consentAnswer(own);
+      minted = sessionAnswer(own);
     } catch (Exception failure) {
       if (failure instanceof Changed) {
         invalidate(own);
@@ -370,21 +369,10 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
       answered(own, failure);
       return;
     }
-    mark(own, "consent");
+    mark(own, "mint");
     if (!clock(own)) return;
-    String nonce = answer.optString("consentNonce", "");
-    long expires = CloudSpeechWire.instant(answer.optString("expiresAt", ""));
-    if (!CloudSpeechWire.uuid(nonce) || expires < 0) {
-      apply(own, new Event.ConsentGiven(), null);
-      apply(own, new Event.Minted(CloudSpeechPolicy.MISDIRECTED), Why.code("connect"));
-      return;
-    }
-    if (expires <= System.currentTimeMillis()) {
-      apply(own, new Event.ConsentDismissed(), Why.code("consent-expired"));
-      return;
-    }
     if (apply(own, new Event.ConsentGiven(), null) == null) return;
-    mint(own, nonce);
+    connect(own, minted);
   }
 
   /** Reports the time waited for consent since the last report; false once the consent lapsed and the session ended. */
@@ -398,28 +386,19 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
     return !own.closed.get();
   }
 
-  private void mint(Session own, String nonce) {
-    JSONObject minted;
-    try {
-      minted = post(own, "session", new JSONObject().put("consentNonce", nonce));
-      mark(own, "mint");
-      String id = minted.optString("sessionId", "");
-      if (CloudSpeechWire.uuid(id)) own.serverId = id;
-      long expires = CloudSpeechWire.instant(minted.optString("expiresAt", "")), now = System.currentTimeMillis();
-      String token = minted.optString("token", ""), address = minted.optString("wsUrl", "");
-      if (own.serverId == null || minted.optInt("version", 0) != 1 || expires <= now || expires > now + CloudSpeechWire.MAX_WINDOW_MS
-          || !address.equals(CloudSpeechWire.relayUrl(own.origin, own.serverId)) || token.isEmpty() || token.length() > CloudSpeechWire.MAX_TOKEN) {
-        apply(own, new Event.Minted(CloudSpeechPolicy.MISDIRECTED), Why.code("connect"));
-        return;
-      }
-      own.expiresAt = expires;
-      own.wireToken = token;
-      own.address = address;
-    } catch (Exception failure) {
-      if (failure instanceof Changed) invalidate(own);
-      else answered(own, failure);
+  private void connect(Session own, JSONObject minted) {
+    String id = minted.optString("sessionId", "");
+    if (CloudSpeechWire.uuid(id)) own.serverId = id;
+    long expires = CloudSpeechWire.instant(minted.optString("expiresAt", "")), now = System.currentTimeMillis();
+    String token = minted.optString("token", ""), address = minted.optString("wsUrl", "");
+    if (own.serverId == null || minted.optInt("version", 0) != 1 || expires <= now || expires > now + CloudSpeechWire.MAX_WINDOW_MS
+        || !address.equals(CloudSpeechWire.relayUrl(own.origin, own.serverId)) || token.isEmpty() || token.length() > CloudSpeechWire.MAX_TOKEN) {
+      apply(own, new Event.Minted(CloudSpeechPolicy.MISDIRECTED), Why.code("connect"));
       return;
     }
+    own.expiresAt = expires;
+    own.wireToken = token;
+    own.address = address;
     Step step = apply(own, new Event.Minted(CloudSpeechPolicy.ANSWERED), null);
     if (step == null || !(step.state().phase() instanceof Phase.Connecting)) {
       own.wireToken = null;
@@ -498,17 +477,18 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
     return new Refused(status, retryAfter, data, CloudSpeechWire.refused(status, body, retryAfter, System.currentTimeMillis()));
   }
 
-  private JSONObject consentAnswer(Session own) throws Exception {
+  private JSONObject sessionAnswer(Session own) throws Exception {
+    JSONObject consent = new JSONObject().put("consent", true);
     try {
-      return post(own, "consent", new JSONObject());
+      return post(own, "session", consent);
     } catch (IOException failure) {
       long wait = failure instanceof Refused refused
-          ? CloudSpeechWire.consentRetryMs(refused.status, refused.retryAfter, System.currentTimeMillis(), own.startupEndsMs - SystemClock.elapsedRealtime())
+          ? CloudSpeechWire.sessionRetryMs(refused.status, refused.retryAfter, System.currentTimeMillis(), own.startupEndsMs - SystemClock.elapsedRealtime())
           : CloudSpeechWire.droppedConnection(failure) ? 0 : -1;
       if (wait < 0) throw failure;
-      mark(own, "consent-retry");
+      mark(own, "session-retry");
       own.ended.await(wait, TimeUnit.MILLISECONDS);
-      return post(own, "consent", new JSONObject());
+      return post(own, "session", consent);
     }
   }
 
@@ -1655,8 +1635,7 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
     row.put("receivedFrames", own.receivedFrames);
     row.put("receivedBytes", own.receivedBytes);
     if (own.httpStatus != 0) row.put("httpStatus", own.httpStatus);
-    timings.addLast(row);
-    while (timings.size() > TIMINGS) timings.removeFirst();
+    timings.add(own.diagnosticId, stage, row);
   }
 
   private static void submit(Executor executor, Runnable action, Runnable rejected) {

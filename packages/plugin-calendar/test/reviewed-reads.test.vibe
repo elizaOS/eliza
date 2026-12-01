@@ -1,12 +1,10 @@
 // spec/calendar/reviewedReads.md, "Story: Share only the exact current Calendar information I reviewed"; spec/calendar/reviewedReads.md, "Story: Propose on my phone only the Calendar request I made"; spec/calendar/readClock.md, "Story: See and create times in the zone I am asking about"
 import { assert, it } from "@effect/vitest"
 import type { IAgentRuntime, UUID } from "@elizaos/core"
-import { negotiation, readOperation, validate, type DeviceTurn } from "@elizaos/agent/device-actions"
+import { negotiation, readOperation, validate } from "@elizaos/agent"
+import type { DeviceTurn } from "@elizaos/agent-host"
 import { calendarProposalFamily } from "../src/plugin/device-proposals.vibe"
-import { createNeedsConfirmation, createTimeZone, createYear, createdUtcInstant, displayDay, displayWallTime, buildUtcDateFromLocalParts,
-  requestTimeZone, startOfCivilDay } from "../src/clock.vibe"
-import { CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, NamedReadRefused, executeNamedCalendarRead, namedReadWindow,
-  reviewedReadsMachine, type NamedCalendarReadContext, type NamedCalendarReadProvider } from "../src/client/index.vibe"
+import { createNeedsConfirmation, createTimeZone, createYear, createdUtcInstant, displayDay, displayWallTime, buildUtcDateFromLocalParts, eventDayInWords, namesAZone, parseExplicitLocalDate, parseStatedClockTimes, requestTimeZone, startOfCivilDay, zoneNamedIn, CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, NamedReadRefused, executeNamedCalendarRead, namedReadWindow, reviewedReadsMachine, type NamedCalendarReadContext, type NamedCalendarReadProvider } from "@elizaos/plugin-calendar-client"
 
 const selected = { kind: "calendar-event", accountId: "device-home", sourceRevision: "a".repeat(64), id: "evt-1", revision: "b".repeat(64) }
 const context: NamedCalendarReadContext = { view: "calendar", owner: "alice", selectedObject: selected }
@@ -94,6 +92,59 @@ it.effect('See and create times in the zone I am asking about (spec/calendar/rea
   const now = new Date("2026-06-01T12:00:00.000Z")
   assert.deepStrictEqual([createNeedsConfirmation("2026-01-01T10:00:00.000Z", now, "UTC"), createNeedsConfirmation("2026-06-02T10:00:00.000Z", now, "UTC"),
     createNeedsConfirmation("2025-12-31T10:00:00.000Z", now, "UTC")], [true, false, true])
+  assert.deepStrictEqual([
+    zoneNamedIn("Schedule a sync at 3pm ET"),
+    zoneNamedIn("Schedule a sync at 3 PM EST"),
+    zoneNamedIn("Schedule a sync at 3PM ET"),
+    zoneNamedIn("Schedule a sync at 10:30 AM PT"),
+    zoneNamedIn("Schedule a sync at 2 p.m. CT"),
+    zoneNamedIn("Schedule a sync at 9 AM MT"),
+    zoneNamedIn("Schedule a sync at 9 AM JST"),
+    zoneNamedIn("Room 4B call at 3 PM EST"),
+    zoneNamedIn("Schedule a sync in ET time"),
+    zoneNamedIn("Call at 14:00 ET"),
+    zoneNamedIn("Call at 15:00Z"),
+    zoneNamedIn("Meet at 3pm ET (3 PM EST)"),
+    zoneNamedIn("Book my PT session at 10am"),
+    zoneNamedIn("Book 2 PT sessions at 10am"),
+    zoneNamedIn("Book the team PT session at 10am"),
+    zoneNamedIn("Schedule 3 CT scans for Friday at 9am"),
+    zoneNamedIn("Schedule my exam CT review at 2pm"),
+    zoneNamedIn("Ask the PM ET about the 3pm slot"),
+    zoneNamedIn("Schedule my CT scan at 2pm"),
+    zoneNamedIn("Watch ET tonight at 8pm"),
+    zoneNamedIn("Schedule a call at 3 PM"),
+    zoneNamedIn("Schedule a call at 3 PM IST"),
+    zoneNamedIn("Meet at 9 AM IST, which is 11:30 PM EST"),
+    zoneNamedIn("Meet at 9 AM EST or 6 AM PST"),
+    namesAZone("Schedule a sync at 3 PM +09:00"),
+  ], [
+    { kind: "zone", zone: "America/New_York" },
+    { kind: "zone", zone: "America/New_York" },
+    { kind: "zone", zone: "America/New_York" },
+    { kind: "zone", zone: "America/Los_Angeles" },
+    { kind: "zone", zone: "America/Chicago" },
+    { kind: "zone", zone: "America/Denver" },
+    { kind: "zone", zone: "Asia/Tokyo" },
+    { kind: "zone", zone: "America/New_York" },
+    { kind: "zone", zone: "America/New_York" },
+    { kind: "zone", zone: "America/New_York" },
+    { kind: "zone", zone: "UTC" },
+    { kind: "zone", zone: "America/New_York" },
+    { kind: "none" },
+    { kind: "none" },
+    { kind: "none" },
+    { kind: "none" },
+    { kind: "none" },
+    { kind: "none" },
+    { kind: "none" },
+    { kind: "none" },
+    { kind: "none" },
+    { kind: "unknown" },
+    { kind: "unknown" },
+    { kind: "unknown" },
+    true,
+  ])
 })
 
 const phoneCapabilities = ["calendar.local-event.v1", "calendar.create.v1", "calendar.next-read.v1", "calendar.availability-read.v1", "calendar.named-read.v1", "device.named-target.v1"]
@@ -131,7 +182,7 @@ const onHome = { view: "home", revision: 1, sensitive: false, timeZone: "Europe/
 const target = { sourceId: "device-home", sourceRevision: "a".repeat(64), eventId: "evt-1", revision: "b".repeat(64) }
 const proposedFields = { title: "Lunch with Sam", description: "", location: "", start: "2026-11-23T11:00:00.000Z", end: "2026-11-23T12:00:00.000Z", timeZone: "Europe/Berlin" }
 
-it.effect('Propose on my phone only the Calendar request I made (spec/calendar/reviewedReads.md, "Story: Propose on my phone only the Calendar request I made"; spec/calendar/reviewedReads.md, "A phone Calendar proposal is offered only where its record may be proposed"; spec/calendar/reviewedReads.md, "A selected target, a chosen calendar and a named event are the ones the owner gave"; spec/calendar/reviewedReads.md, "A new phone event is the timed event the model read, at a clock time the owner said, on the phone\'s clock"; spec/calendar/availability.md, "An availability window is the one the model read from the owner\'s request, on the phone\'s clock"; spec/calendar/readClock.md, "A clock time the owner stated is one the owner\'s words hold")', effect () => {
+it.effect(`Propose on my phone only the Calendar request I made (spec/calendar/reviewedReads.md, "Story: Propose on my phone only the Calendar request I made"; spec/calendar/reviewedReads.md, "A phone Calendar proposal is offered only where its record may be proposed"; spec/calendar/reviewedReads.md, "A selected target, a chosen calendar and a named event are the ones the owner gave"; spec/calendar/reviewedReads.md, "A new phone event is the timed event the model read, at a clock time the owner's words do not contradict, on the phone's clock"; spec/calendar/availability.md, "An availability window is the one the model read from the owner's request, on the phone's clock"; spec/calendar/readClock.md, "A stated clock time is refused only where the owner's words give another")`, effect () => {
   const { runtime, family, asked } = phoneModel()
   const turn = (words: string, observation: DeviceTurn["observation"] = onHome, completesReads = true) => phoneTurn(runtime, words, observation, completesReads)
   const grounded = effect (operation: unknown, at: DeviceTurn) => {
@@ -183,13 +234,16 @@ it.effect('Propose on my phone only the Calendar request I made (spec/calendar/r
   const ana = { title: "Lunch with Ana", start: "2026-11-27T11:00:00.000Z", end: "2026-11-27T12:00:00.000Z" }
   assert.deepStrictEqual([try create("put lunch with Ana on my phone calendar Friday at noon", ana), try create("Add lunch with Sam at 6pm", { start: "2026-11-22T17:00:00.000Z", end: "2026-11-22T18:00:00.000Z" }),
     try create("Add lunch with Sam 2027年3/5 at 3pm", { start: "2027-03-05T14:00:00.000Z", end: "2027-03-05T15:00:00.000Z" }),
-    try create("Add lunch with Sam tomorrow from one ten PM to one thirty PM", { start: "2026-11-23T12:10:00.000Z", end: "2026-11-23T12:30:00.000Z" })], [
+    try create("Add lunch with Sam tomorrow from one ten PM to one thirty PM", { start: "2026-11-23T12:10:00.000Z", end: "2026-11-23T12:30:00.000Z" }),
+    try create("Add lunch with Sam tomorrow at ten past 4", { start: "2026-11-23T15:10:00.000Z", end: "2026-11-23T16:10:00.000Z" }), try create("Add lunch with Sam soon")], [
     { type: "calendar_create_local", fields: { ...proposedFields, ...ana } },
     { type: "calendar_create_local", fields: { ...proposedFields, start: "2026-11-22T17:00:00.000Z", end: "2026-11-22T18:00:00.000Z" } },
     { type: "calendar_create_local", fields: { ...proposedFields, start: "2027-03-05T14:00:00.000Z", end: "2027-03-05T15:00:00.000Z" } },
     { type: "calendar_create_local", fields: { ...proposedFields, start: "2026-11-23T12:10:00.000Z", end: "2026-11-23T12:30:00.000Z" } },
+    { type: "calendar_create_local", fields: { ...proposedFields, start: "2026-11-23T15:10:00.000Z", end: "2026-11-23T16:10:00.000Z" } },
+    { type: "calendar_create_local", fields: proposedFields },
   ])
-  assert.deepStrictEqual([try create("Add lunch with Sam soon"), try create("Add lunch with Sam tomorrow from one ten PM to one thirty PM", { start: "2026-11-23T21:10:00.000Z", end: "2026-11-23T21:30:00.000Z" }),
+  assert.deepStrictEqual([try create("Add lunch with Sam tomorrow at 3", { start: "2026-11-23T15:00:00.000Z", end: "2026-11-23T16:00:00.000Z" }), try create("Add lunch with Sam tomorrow from one ten PM to one thirty PM", { start: "2026-11-23T21:10:00.000Z", end: "2026-11-23T21:30:00.000Z" }),
     try create("Add lunch with Sam tomorrow at 3pm Tokyo time", { start: "2026-11-23T06:00:00.000Z", end: "2026-11-23T07:00:00.000Z", timeZone: "Asia/Tokyo" }),
     try create("Add lunch with Sam tomorrow at 3pm Tokyo time", { start: "2026-11-23T06:00:00.000Z", end: "2026-11-23T07:00:00.000Z" }),
     try create("Add lunch tomorrow at noon", { title: "Lunch with the board" }), try create("Add lunch with Sam at noon", { start: "2026-11-22T11:00:00.000Z", end: "2026-11-22T12:00:00.000Z" })],
@@ -208,7 +262,7 @@ it.effect('Propose on my phone only the Calendar request I made (spec/calendar/r
   assert.deepStrictEqual(asked, [])
 })
 
-it.effect('A change after a shared read is the edit the model read (spec/calendar/reviewedReads.md, "A change after a shared read is the edit the model read from the owner\'s request, keeping every other field")', effect () => {
+it.effect(`A change after a shared read is the edit the model read (spec/calendar/reviewedReads.md, "A change after a shared read is the edit the model read from the owner's request, keeping every other field")`, effect () => {
   const shared = { ...fields, title: "Standup", start: "2026-11-22T16:00:00.000Z", end: "2026-11-22T16:30:00.000Z", timeZone: "Europe/Berlin" }
   const read = { proposalId: "p1", requestMessageId: "00000000-0000-4000-8000-000000000001" as UUID, operation: { type: "calendar_read_selected", target } as const,
     result: { ...record, fields: shared }, settledAt: turnStarted }
@@ -256,5 +310,49 @@ it.effect('A change after a shared read is the edit the model read (spec/calenda
     try after("When is standup?", reply(), byName, onHome), try after("When is standup?", undefined, byName, onHome), try after("Move standup to Friday at 3pm", "not json", byName, onHome),
     try after("Move standup to Friday at 3pm", undefined, unmatched, onHome)], [
     moved("2026-11-27T14:00:00.000Z", "2026-11-27T14:30:00.000Z"), answered, answered, answered, told("No event matched this reviewed lookup. Nothing was changed.", 0),
+  ])
+})
+
+it.effect(`Parse cross-meridiem clock ranges and avoid mistaking clock ranges for numeric dates (spec/calendar/readClock.md, "A stated clock time is refused only where the owner's words give another")`, effect () => {
+  const now = new Date("2026-06-10T12:00:00.000Z")
+  assert.deepStrictEqual([
+    parseExplicitLocalDate("Remind me tomorrow 3-4 pm", "UTC", now),
+    parseExplicitLocalDate("Remind me tomorrow 3-4", "UTC", now),
+    parseExplicitLocalDate("Call Sam 3-4 pm", "UTC", now),
+    parseExplicitLocalDate("Call Sam 3-4:30 pm", "UTC", now),
+    parseExplicitLocalDate("Move standup from 3-4 pm on 6/12", "UTC", now),
+    parseExplicitLocalDate("Book lunch today 11-1 pm", "UTC", now),
+    parseExplicitLocalDate("Book the trip on 12-25 instead of tomorrow", "UTC", now),
+    parseExplicitLocalDate("Meet on 12-25", "UTC", now),
+    parseExplicitLocalDate("Meet on 6-12 after tomorrow’s review", "UTC", now),
+    eventDayInWords("Move standup from 3-4 pm to 5 pm", { moving: true, titles: ["Standup"], query: "standup", zone: "UTC", now }),
+  ], [
+    { year: 2026, month: 6, day: 11 },
+    { year: 2026, month: 6, day: 11 },
+    undefined,
+    undefined,
+    { year: 2026, month: 6, day: 12 },
+    { year: 2026, month: 6, day: 10 },
+    { year: 2026, month: 12, day: 25 },
+    { year: 2026, month: 12, day: 25 },
+    { year: 2026, month: 6, day: 12 },
+    undefined,
+  ])
+  assert.deepStrictEqual([
+    parseStatedClockTimes("Lunch 11-1pm"),
+    parseStatedClockTimes("Standup 11:30 to 12:30 pm"),
+    parseStatedClockTimes("Review 11-12pm"),
+    parseStatedClockTimes("Shift 11-1am"),
+    parseStatedClockTimes("Lunch 12-1pm"),
+    parseStatedClockTimes("Call 2-3pm"),
+    parseStatedClockTimes("Shift 11pm-1pm"),
+  ], [
+    { kind: "one", start: { hour: 11, minute: 0 }, end: { hour: 13, minute: 0 } },
+    { kind: "one", start: { hour: 11, minute: 30 }, end: { hour: 12, minute: 30 } },
+    { kind: "one", start: { hour: 11, minute: 0 }, end: { hour: 12, minute: 0 } },
+    { kind: "one", start: { hour: 23, minute: 0 }, end: { hour: 1, minute: 0 } },
+    { kind: "one", start: { hour: 12, minute: 0 }, end: { hour: 13, minute: 0 } },
+    { kind: "one", start: { hour: 14, minute: 0 }, end: { hour: 15, minute: 0 } },
+    { kind: "one", start: { hour: 23, minute: 0 }, end: { hour: 13, minute: 0 } },
   ])
 })

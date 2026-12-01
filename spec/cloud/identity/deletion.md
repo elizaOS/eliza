@@ -211,6 +211,11 @@ pure def resume(d: Deletion, attemptBudget: int): Deletion =
 
 ### The account's data is erased once, last, and the erased deletion never changes again
 
+Erasure removes the personal compute entitlement and every claimed or pending
+complimentary compute assignment for the verified account, including its retained
+recipient digest. Provider usage and previous ordinary billing keep their audit history.
+
+
 Erasure needs a settled billing result. The same check
 applies to a retained deletion that had already advanced under an earlier
 version. Unresolved billing keeps its recorded phase and receipts.
@@ -218,8 +223,10 @@ In the erasing transaction the shell applies `erase` of `identity/accounts`
 to the account (identities and referral code removed, user and organization
 ids kept) and deletes the person's personal data and sealed secrets: device
 grants and their sealed copies, session families, second factors, Google
-connections and their sealed tokens, mail and calendar receipts. It keeps
-the ledger and invoices, keyed by the organization id.
+connections and their sealed tokens, mail and calendar receipts. It retires
+addressed sponsored offers and removes their email lookup digest. The
+retired record keeps an operator's exact repeat from reissuing the offer.
+It keeps the ledger and invoices, keyed by the organization id.
 
 ```quint
 pure def canEraseData(d: Deletion, billingBoundary: BillingBoundary): bool = isRunning(d, EraseData) and billingSettled(billingBoundary)

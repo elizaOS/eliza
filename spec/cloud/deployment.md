@@ -38,12 +38,16 @@ or to the loopback inbox; a binding is not loopback, and `serve`, which has
 no bindings, refuses to start with one, as for a missing secret.
 
 The profile's schema composes the parts other specs own and read from it:
-the models and their prices (`services/models`), the maps provider
+the models and their prices (`services/models`), their inference providers
+(`services/inference`), the maps provider
 (`services/maps`; the `maps` capability is on exactly when the provider is
 not `none`), the SMS countries (`identity/codeChallenges`), the Google client
 ids (`nativeClients/registry`, `identity/federatedSignIn`), the provider base
 URLs, and each paid plan's provider price and product id, which the catalog
-check below reads.
+check below reads. An HTTPS inference provider names its base URL and API
+key environment variable. A Workers AI inference provider identifies its
+transport with `kind: "workers-ai"` and names its Worker `binding`. Each
+provider has an `id` for the model catalog.
 
 ```quint
 import types.* from "./shared/types"
@@ -130,12 +134,13 @@ pure def lawAnInstanceNeverOpensTheOtherEnvironmentsDatabase(p: Profile, environ
 
 ### Each paid plan's provider price must be active, in US dollars, the catalog amount, monthly, licensed, without trial, on its product and in the environment's mode
 
-The check runs at `serve` start and in `elizaos-cloud prices check`. The
-shell reads each paid plan's configured price and product from the provider
+The check runs at `serve` start and in `elizaos-cloud prices check`. A billing
+profile configures a price and product for Plus and may configure a second
+pair for Pro. The shell reads every configured price and product from the provider
 and reports any currency option other than US dollars as `OtherCurrency`;
 recurrence fits only for one month, per unit and no quantity transform.
 Production sells only live prices and staging only test prices. Any mismatch
-refuses the start; nothing is published from a partial catalog.
+refuses the start; every configured pair must be verified.
 
 ```quint
 type PriceCurrency = Usd | OtherCurrency
@@ -144,7 +149,7 @@ type PriceUsage = Licensed | Metered
 type PriceMode = LivePrice | TestPrice
 type ProviderPrice = { active: bool, productActive: bool, currency: PriceCurrency, amountCents: int, interval: PriceInterval, usage: PriceUsage, perUnit: bool, trial: bool, sameProduct: bool, mode: PriceMode }
 type PaidPrices = { plus: ProviderPrice, pro: ProviderPrice }
-type CatalogObservation = NoCatalog | Observed(PaidPrices)
+type CatalogObservation = NoCatalog | ObservedPlus({ plus: ProviderPrice }) | Observed(PaidPrices)
 type PriceMismatch = PriceInactive | WrongCurrency | WrongAmount | WrongRecurrence | HasTrial | OtherProduct | WrongMode
 type PriceCheck = PriceFits | PriceRefused({ mismatch: PriceMismatch })
 pure def modeOf(environment: Environment): PriceMode = if (environment == Production) LivePrice else TestPrice
@@ -165,13 +170,17 @@ pure def pricesProblem(environment: Environment, plusPrice: ProviderPrice, proPr
   if (plus != NoProblem) plus else planProblem(ProMonthly, proPrice, environment)
 }
 pure def catalogProblem(environment: Environment, catalog: CatalogObservation): StartProblem =
-  match catalog { | Observed(c) => pricesProblem(environment, c.plus, c.pro) | NoCatalog => CatalogMissing }
+  match catalog {
+    | Observed(c) => pricesProblem(environment, c.plus, c.pro)
+    | ObservedPlus(c) => planProblem(PlusMonthly, c.plus, environment)
+    | NoCatalog => CatalogMissing
+  }
 pure val basePrice: ProviderPrice = { active: true, productActive: true, currency: Usd, amountCents: 3000, interval: OneMonth, usage: Licensed, perUnit: true, trial: false, sameProduct: true, mode: LivePrice }
 pure val observedValues: Set[ProviderPrice] =
   Set(basePrice).union(Set({ ...basePrice, amountCents: 10000 })).union(Set({ ...basePrice, mode: TestPrice })).union(Set({ ...basePrice, trial: true })).union(Set({ ...basePrice, currency: OtherCurrency }))
 pure val catalogValues: Set[CatalogObservation] = {
   val pro: ProviderPrice = { ...basePrice, amountCents: 10000 }
-  Set(NoCatalog).union(Set(Observed({ plus: basePrice, pro: pro }))).union(Set(Observed({ plus: { ...basePrice, mode: TestPrice }, pro: { ...pro, mode: TestPrice } }))).union(Set(Observed({ plus: pro, pro: pro })))
+  Set(NoCatalog).union(Set(Observed({ plus: basePrice, pro: pro }))).union(Set(Observed({ plus: { ...basePrice, mode: TestPrice }, pro: { ...pro, mode: TestPrice } }))).union(Set(Observed({ plus: pro, pro: pro }))).union(observedValues.map(price => ObservedPlus({ plus: price })))
 }
 ```
 
@@ -194,8 +203,9 @@ capabilities route stays open and answers `{available: false}` with maps off
 (`services/maps`). Managed Google gates the Google routes and their callback.
 Text inference needs no capability but inference. An inference model’s optional
 `defaultMaxTokens` is its provider’s verified maximum generation length for
-that exact upstream model, between 1 and 2,000,000. Profiles that omit it
-continue to serve requests with an explicit output limit. Sign-in, native client,
+that exact upstream model, between 1 and 2,000,000. HTTPS models can serve
+uncapped requests with or without that value. Workers AI models use it when
+the caller leaves the output limit unset. Sign-in, native client,
 public service and return page routes need none.
 
 ```quint
@@ -217,6 +227,36 @@ pure val alwaysOpenAreas: Set[RouteArea] = Set(MapsCapabilityRoute, BillingSnaps
 pure def lawTextInferenceNeedsOnlyInference(area: RouteArea): bool =
   Set(ChatCompletionRoutes, ModelListRoutes).contains(area) implies routeOpen(Set(InferenceCapability), gateOf(area))
 pure def lawBalanceAndSignInNeedNoCapability(area: RouteArea): bool = routeOpen(Set(), gateOf(area)) iff alwaysOpenAreas.contains(area)
+```
+
+### A deployment serves the speech operations it advertises
+
+An environment can publish its speech operations under `service.speech` in
+`/api/public/service`. Synthesis and realtime speech each have their own
+switch. The transcription list names each accepted recording format. `pcm`
+means mono or stereo linear PCM in a WAV file. `opus` means a complete
+single-stream Ogg Opus recording. An advertised MIME type also accepts
+recordings handled by that format's general adapter. Omitting the declaration
+keeps the deployment's full speech service. A disabled operation returns the
+capability refusal. An enabled transcription route refuses unadvertised file
+formats before contacting the supplier. The document also gives the maximum
+upload body in bytes. An existing session can still be
+revoked. A public release requires supplier cost limits for every operation
+and format it advertises.
+
+```quint
+type SpeechDelivery = SpokenReply | LiveConversation | RecordedFile({ format: str })
+type SpeechOffer = { synthesis: bool, realtime: bool, transcription: Set[str] }
+pure def speechDeliveryOffered(offer: SpeechOffer, delivery: SpeechDelivery): bool = match delivery {
+  | SpokenReply => offer.synthesis
+  | LiveConversation => offer.realtime
+  | RecordedFile(file) => offer.transcription.contains(file.format)
+}
+pure def lawTranscriptionOnlyAdmitsItsRecordingFormats(formats: Set[str], format: str): bool = {
+  val offer = { synthesis: false, realtime: false, transcription: formats }
+  not(speechDeliveryOffered(offer, SpokenReply)) and not(speechDeliveryOffered(offer, LiveConversation)) and
+  (speechDeliveryOffered(offer, RecordedFile({ format: format })) iff formats.contains(format))
+}
 ```
 
 ### The entitlement's services claim names the enabled capabilities in one fixed order
@@ -318,14 +358,29 @@ pure def lawAnAcceptedProfileServesCompleteDocuments(p: Profile, environment: En
 > As the operator of a product deployment on Cloudflare Workers, I want the
 > Worker to answer the same routes, from the same handlers and the same
 > reviewed profile, as `elizaos-cloud serve` does, so that my app signs in,
-> renews its key, subscribes, speaks, maps and reads Google the same way on
-> either host.
+> renews its key, subscribes, uses inference, speaks, maps and reads Google
+> the same way on either host.
 
-The Worker (`@elizaos/cloud/worker`) reads its profile from the
+The Worker (`@elizaos/cloud-worker`) reads its profile from the
 `CLOUD_PROFILE` binding (the profile's JSON) and its environment from
-`CLOUD_ENVIRONMENT`, its secrets and mail binding from the Worker's other bindings, and its
-database from Hyperdrive. Each request gets one connection to the database,
-held until the answer's body ends. It never migrates and never seeds:
+`CLOUD_ENVIRONMENT`, its secrets and named mail and inference bindings from
+the Worker's other bindings, and its database from Hyperdrive. The public Eliza Worker uses
+`readOnlyCloudWorker`. An Alpha release uses it when the release pins the
+read-only Worker and supplies its cache bindings. Grace uses
+`cachedGraceReadOnlyCloudWorker` to include its Google mount. These Workers
+dispatch inference and speech after
+one read-only cache decision and schedule validation and usage recording
+outside the response path. Missing cache bindings refuse compute.
+Concurrent paid requests can spend against the same observation and a
+terminated Worker can lose a receipt. The durable Worker reserves and
+records dispatch before it sends paid work. On the
+cache-backed Workers, chat, model discovery, batch speech, the speech relay
+and Clef use the deployment’s shared Redis-compatible cache.
+The Worker reads a credential decision once and schedules revalidation with
+its own database connection. Identity, price and funding refreshes and usage
+receipts run under the Worker lifetime. A miss returns a retry time while
+the cache fills. A missing cache binding refuses the request. The remaining
+routes use one database connection held until the answer’s body ends. It never migrates and never seeds:
 `elizaos-cloud migrate` and `elizaos-cloud client apply` (`operator`) prepare
 the database first. Its bindings `PUBLIC_API_ORIGIN`, `WEB_ORIGIN` and
 `CLOUD_IDENTITY_DIGEST`, which its Worker-only routes read, repeat the profile's API origin, web origin and database
@@ -335,13 +390,43 @@ database's registrations. Its return pages are the package's built pages
 assets `ASSETS`, with the Worker run first so no template is served bare;
 `serve` reads the same files from the package.
 
+### Public Eliza Cloud serves each chat model through its configured provider
+
+The standalone release bundles a reviewed profile for staging and production.
+Each environment enables inference and speech. Every advertised chat model names
+a provider in that environment and a nonempty upstream model. This allows
+multiple providers and preserves the model a caller selects. Alpha and Grace
+select their Cerebras Qwen routes in their own product profiles. The standalone
+speech adapter uses the environment's Cartesia binding and Clef uses its
+separate decision binding. A traffic-bearing standalone release checks
+each advertised chat route against its configured provider. A route without
+a protected qualification stops the release before it reaches traffic.
+
+```quint
+pure def publicChatRoute(configuredProviders: Set[str], publicProvider: str, upstream: str): bool =
+  configuredProviders.contains(publicProvider) and publicProvider != "" and upstream != ""
+pure def lawPublicChatUsesTheConfiguredProvider(configuredProviders: Set[str], publicProvider: str, upstream: str): bool =
+  publicChatRoute(configuredProviders, publicProvider, upstream) iff (configuredProviders.contains(publicProvider) and publicProvider != "" and upstream != "")
+pure val configuredProvidersValues = Set(Set("cerebras"), Set("openai", "openrouter"), Set("cerebras", "anthropic"))
+pure val publicProviderValues = Set("", "cerebras", "openai", "openrouter", "anthropic")
+pure val upstreamValues = Set("", "qwen-3.8-27b", "another-model")
+```
+
 ### A Worker serves only after the server's own start checks pass and its bindings agree with its profile
 
-The first request of an isolate runs the start checks of `serve` for a
+The first authoritative check of an isolate runs the start checks of `serve` for a
 Postgres store without a seed: the profile, the database identity, loopback
-delivery, the secrets and mail binding and, with billing on, the payment catalog. Until they
-pass, and while a binding disagrees with the profile, every request is
-answered `503 service_unavailable`, retryable.
+delivery, the secrets, configured mail and inference bindings and, with
+billing on, the payment catalog. Each named Workers AI inference binding
+must provide a callable `run` method. Starting `serve` with a profile that
+requires such a binding in its selected environment fails the binding
+check. A cache-backed deployment can also use an unexpired decision made
+after these checks against the same deployment identity and reviewed profile.
+The `INFERENCE_CACHE_URL` and `INFERENCE_CACHE_TOKEN` bindings name its
+authenticated Redis REST endpoint. Cache data for pending usage and replay
+decisions must survive restarts and have eviction disabled. If the Worker
+cannot establish readiness or a binding disagrees, it returns a retryable
+`503 service_unavailable`.
 
 ```quint
 type WorkerStart = WorkerServes | WorkerBindingsDisagree | WorkerRefused({ problem: StartProblem })
@@ -358,30 +443,88 @@ pure def lawAWorkerNeverOpensTheOtherEnvironmentsDatabase(p: Profile, environmen
   workerStart(p, environment, read, bindingsAgree, catalog) == WorkerServes implies read != ReadDigest({ digest: rowOf(p, otherEnvironment(environment)).databaseDigest })
 ```
 
-### A Worker answers a path from the server's route table first, and its Worker-only routes only for a path the table does not serve
+### A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths
 
 The table is every route `serve` mounts. The relay socket
 (`services/speechRelay`) runs the same route on the server half of a Worker
 socket pair, answered `101` once the route upgrades and kept running after
-that answer with its own database connection; the provider's realtime sockets
-are dialed by fetch upgrade, the Worker's way to send handshake headers. The
-Worker-only routes are the device enrollment
+that answer with the session state of the selected deployment. Only GET can
+enter the speech WebSocket route. Ordinary GET routes also accept HEAD.
+Other methods on the speech socket path receive the usual HTTP refusal or
+CORS preflight response before the Worker connects to the database or claims
+a speech session. The provider's realtime sockets are dialed by fetch
+upgrade, the Worker's way to send handshake headers. The Worker-only routes
+are the device enrollment
 under `/api/auth/` with the native Google challenge, password backup,
 bounded decisions, the device's calendar reminders and selected Google
 attachments, a product's own `/api/product/` routes and `/health`. A path in
 neither is answered by the table's return page fallback, or `404 not_found`.
 CORS and refusals are the table's for its routes.
 
+The Grace Worker explicitly mounts its existing Google connector on the exact
+methods and paths used by the Grace web app and its enrolled tablets. This
+mount uses the established Google callback and saved grants, including
+read-only Calendar access and owned-event writes. Requests to the mount are
+admitted only on the API origin with managed Google enabled. Browser
+requests require a live session from the Grace web origin. The registered
+GET callback may arrive without an Origin and still requires that session
+and the matching OAuth flow. Enrolled tablets use a live mail lease for
+managed reads and a recorded device credential for the new-mail hint, both
+subject to the cloud's device request limit.
+The tablet's device credential also connects natively or disconnects its
+owner's Google connection; it writes nothing else on the mount, and a
+browser never uses native connect. Its current owner is observed under the
+write lock, and only from the same admitted credential if it remains active
+for the configured client. The write is allowed only if that owner is still
+the original account, and it changes only that owner's connection, never
+another account's. A native connection follows the selected-permission rule
+in [Google sign-in](identity/federatedSignIn.md).
+Other Workers and other paths use the server table and Worker-only routes
+in their usual order.
+
 ```quint
-type WorkerAnswer = FromServerTable | FromWorkerOnly | FromServerFallback
-pure def workerAnswer(inTable: bool, workerOnly: bool): WorkerAnswer =
-  if (inTable) FromServerTable else if (workerOnly) FromWorkerOnly else FromServerFallback
+pure def routeMethodMatches(declared: str, received: str, websocket: bool): bool =
+  if (websocket) declared == "GET" and received == "GET"
+  else received == declared or (received == "HEAD" and declared == "GET")
+pure val declaredValues = Set("GET", "POST", "PATCH", "DELETE")
+pure val receivedValues = Set("GET", "HEAD", "OPTIONS", "POST", "PATCH", "DELETE")
+pure def lawOnlyGetMatchesAWebSocketRoute(declared: str, received: str): bool =
+  routeMethodMatches(declared, received, true) iff (declared == "GET" and received == "GET")
+pure def lawHeadCanMatchAnOrdinaryGet(declared: str): bool =
+  routeMethodMatches(declared, "HEAD", false) iff (declared == "GET" or declared == "HEAD")
+
+type WorkerAnswer = FromGraceGoogle | FromServerTable | FromWorkerOnly | FromServerFallback
+pure def workerAnswer(inTable: bool, workerOnly: bool, graceGoogle: bool): WorkerAnswer =
+  if (graceGoogle) FromGraceGoogle else if (inTable) FromServerTable else if (workerOnly) FromWorkerOnly else FromServerFallback
 pure val inTableValues = Set(true, false)
 pure val workerOnlyValues = Set(true, false)
-pure def lawATableRouteIsNeverShadowed(inTable: bool, workerOnly: bool): bool =
-  inTable implies workerAnswer(inTable, workerOnly) == FromServerTable
-pure def lawAWorkerOnlyRouteNeverReplacesTheTable(inTable: bool, workerOnly: bool): bool =
-  workerAnswer(inTable, workerOnly) == FromWorkerOnly implies (workerOnly and not(inTable))
+pure val graceGoogleValues = Set(true, false)
+pure def lawATableRouteIsNeverShadowedOutsideTheGraceGoogleMount(inTable: bool, workerOnly: bool, graceGoogle: bool): bool =
+  inTable and not(graceGoogle) implies workerAnswer(inTable, workerOnly, graceGoogle) == FromServerTable
+pure def lawAWorkerOnlyRouteNeverReplacesTheTable(inTable: bool, workerOnly: bool, graceGoogle: bool): bool =
+  workerAnswer(inTable, workerOnly, graceGoogle) == FromWorkerOnly implies (workerOnly and not(inTable))
+pure def lawTheGraceGoogleMountOnlyAndAlwaysAnswersItsRoutes(inTable: bool, workerOnly: bool, graceGoogle: bool): bool =
+  (workerAnswer(inTable, workerOnly, graceGoogle) == FromGraceGoogle) == graceGoogle
+pure def graceGoogleDeviceMayWrite(owner: str, liveOwner: str): bool =
+  owner != "" and liveOwner == owner
+pure val ownerValues = Set("", "owner1", "owner2")
+pure val liveOwnerValues = ownerValues
+pure def lawAGraceGoogleDeviceWriteNeedsItsOriginalLiveOwner(owner: str, liveOwner: str): bool =
+  (owner == "" or liveOwner != owner) implies not(graceGoogleDeviceMayWrite(owner, liveOwner))
+type GraceGoogleAccess = GraceBrowser | GraceMailLease | GraceArrival | GraceCallback | GraceDeviceConnect | GraceDisconnect
+pure def graceDeviceWrite(access: GraceGoogleAccess, bearer: bool): bool =
+  bearer and (access == GraceDeviceConnect or access == GraceDisconnect)
+pure def graceGoogleAdmits(access: GraceGoogleAccess, bearer: bool): bool =
+  if (bearer) access == GraceMailLease or access == GraceArrival or graceDeviceWrite(access, bearer)
+  else access != GraceDeviceConnect
+pure val accessValues = Set(GraceBrowser, GraceMailLease, GraceArrival, GraceCallback, GraceDeviceConnect, GraceDisconnect)
+pure val bearerValues = Set(true, false)
+pure def lawADeviceKeyWritesOnlyThroughNativeConnectAndDisconnect(access: GraceGoogleAccess): bool =
+  graceGoogleAdmits(access, true) iff (access == GraceMailLease or access == GraceArrival or graceDeviceWrite(access, true))
+pure def lawABrowserNeverUsesNativeConnect(access: GraceGoogleAccess): bool =
+  graceGoogleAdmits(access, false) iff access != GraceDeviceConnect
+pure def lawOnlyADeviceCredentialWrites(access: GraceGoogleAccess, bearer: bool): bool =
+  graceDeviceWrite(access, bearer) implies (bearer and graceGoogleAdmits(access, bearer))
 ```
 
 ### A scheduled tick runs each sweep whose period ends within the tick

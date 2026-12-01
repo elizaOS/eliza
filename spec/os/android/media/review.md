@@ -200,9 +200,9 @@ pure def sometimesApprovalWaitsBesideANewerReview(s: PermittedReview): bool =
 
 ### Closing the launcher ends the open review and opens no other
 
-Closing declines the review that holds the slot and unregisters the
-launcher. Approvals already waiting still settle on their own resume or
-destroy, and are then declined.
+Closing ends the open review with `closed` and unregisters the launcher.
+Approvals already waiting still settle on their own resume or destroy: a
+resume after close answers `declined`, while destroy answers `closed`.
 
 ```quint
 pure def canCloseReview(s: PermittedReview): bool = not(s.closed)

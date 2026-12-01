@@ -12,7 +12,7 @@ and [Trash](./trash.md) owns deletion.
 
 ### Local title and chronology selection is distinct from sharing
 
-`notes.query.v1` accepts an exact title request, with nonblank text up
+`notes.query.v1` accepts a title-search request, with nonblank text up
 to 256 UTF-16 units and no NUL, or latest created or updated. Candidate
 selection is local. Title compares NFKC-folded lowercase strings using
 substring matching. Latest compares exact date evidence. A finite

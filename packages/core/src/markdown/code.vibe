@@ -7,6 +7,8 @@ export type FenceSpan = {
   indent: string
 }
 
+type ClosedFenceSpan = FenceSpan & { closeStart: number }
+
 type OpenFence = {
   start: number
   markerChar: string
@@ -37,6 +39,7 @@ export function advanceFenceScan(
   buffer: string,
   scan: FenceScan,
   lastLineStart: number,
+  onClosed?: (span: FenceSpan, closeStart: number) => void,
 ): void {
   while (!scan.done && scan.offset <= lastLineStart) {
     const offset = scan.offset
@@ -67,7 +70,9 @@ export function advanceFenceScan(
         && markerLen >= open.markerLen
         && /^[ \t]*$/.test(match[3])
       ) {
-        scan.spans.push(closedSpan(open, lineEnd))
+        const span = closedSpan(open, lineEnd)
+        scan.spans.push(span)
+        onClosed?.(span, offset)
         scan.open = undefined
       }
     }
@@ -89,6 +94,15 @@ export function parseFenceSpans(buffer: string): FenceSpan[] {
   const scan = startFenceScan()
   advanceFenceScan(buffer, scan, buffer.length)
   return scan.spans
+}
+
+export function parseClosedFenceSpans(buffer: string): ClosedFenceSpan[] {
+  const scan = startFenceScan()
+  const closed: ClosedFenceSpan[] = []
+  advanceFenceScan(buffer, scan, buffer.length, (span, closeStart) => {
+    closed.push({ ...span, closeStart })
+  })
+  return closed
 }
 
 export function findFenceSpanAt(
@@ -125,47 +139,76 @@ export function isSafeFenceBreak(
   return !findFenceSpanAt(spans, index)
 }
 
+export type CompactCodeFenceBody = { body: string; openingPayload: string }
+
+export type WholeCodeFenceBodies = {
+  formalBody?: string
+  compactBody?: CompactCodeFenceBody
+  attachedLabelPayload?: string
+}
+
+function hasInnerBacktickFence(body: string, markerLength: number): boolean {
+  let quoted = false
+  let run = 0
+  for (let cursor = 0; cursor < body.length; cursor += 1) {
+    const char = body[cursor]
+    if (quoted && char === "\\") {
+      cursor += 1
+      continue
+    }
+    if (char === '"') quoted = !quoted
+    run = !quoted && char === "`" ? run + 1 : 0
+    if (run === markerLength) return true
+  }
+  return false
+}
+
+function compactBacktickBody(value: string, languages: readonly string[]): CompactCodeFenceBody | undefined {
+  let markerLength = 0
+  while (value[markerLength] === "`") markerLength += 1
+  if (markerLength < 3) return undefined
+
+  let end = value.length
+  while (end > markerLength && value[end - 1] === "`") end -= 1
+  if (value.length - end < markerLength) return undefined
+
+  const inner = value.slice(markerLength, end)
+  const opening = inner.replace(/^[ \t]*/u, "")
+  const labelStart = opening.slice(0, Math.max(...languages.map((language) => language.length))).toLowerCase()
+  const language = languages.find((name) => labelStart.startsWith(name))
+  if (language === undefined && /^[A-Za-z0-9]+\s/u.test(inner)) return undefined
+  const rawBody = language === undefined ? inner : opening.slice(language.length)
+  const body = rawBody.trim()
+  if (hasInnerBacktickFence(body, markerLength)) return undefined
+  return { body, openingPayload: rawBody.split("\n", 1)[0].trim() }
+}
+
 export function unwrapWholeCodeFence(
   value: string,
   languages: readonly string[],
-): string | null {
-  let fenceLength = 0
-  while (value[fenceLength] === "`") fenceLength += 1
-  if (fenceLength < 3 || value.length < fenceLength * 2) {
-    return null
-  }
+): WholeCodeFenceBodies {
+  const allowed = languages.map((language) => language.toLowerCase()).sort((left, right) => right.length - left.length)
+  const spans = value.includes("\n") ? parseClosedFenceSpans(value) : []
+  if (spans.length > 1) return {}
+  const span = spans[0]
+  if (span && (span.start !== 0 || span.end !== value.length)) return {}
 
-  let longestLanguage = 0
-  for (const language of languages) {
-    longestLanguage = Math.max(longestLanguage, language.length)
-  }
-  const lowerLabel = value
-    .slice(fenceLength, fenceLength + longestLanguage)
-    .toLowerCase()
-  const acceptedLanguage = [...languages]
-    .sort((left, right) => right.length - left.length)
-    .find((language) => lowerLabel.startsWith(language.toLowerCase()))
-  let cursor = acceptedLanguage
-    ? fenceLength + acceptedLanguage.length
-    : fenceLength
-  if (!acceptedLanguage) {
-    while (
-      cursor < value.length - fenceLength
-      && /[A-Za-z0-9]/.test(value[cursor])
-    ) {
-      cursor += 1
+  let formalBody: string | undefined
+  if (span) {
+    const opening = span.openLine.slice(span.indent.length + span.marker.length)
+    const info = opening.trim()
+    const label = info.split(/\s+/u)[0]?.toLowerCase() ?? ""
+    const body = value.slice(value.indexOf("\n") + 1, span.closeStart).trim()
+    if (!label || allowed.includes(label)) {
+      formalBody = body
+    } else if (/^[a-z0-9_+.-]+$/u.test(label)) {
+      const prefix = allowed.find((language) => label.startsWith(language))
+      return prefix && value[0] === "`" && opening.startsWith(info) && info.length === label.length && body === ""
+        ? { attachedLabelPayload: info.slice(prefix.length) }
+        : {}
     }
-    const language = value.slice(fenceLength, cursor)
+  }
 
-    if (language && /\s/u.test(value[cursor] ?? "")) return null
-    cursor = fenceLength
-  }
-  while (cursor < value.length - fenceLength && /\s/u.test(value[cursor])) {
-    cursor += 1
-  }
-  let end = value.length
-  while (end > cursor && value[end - 1] === "`") end -= 1
-  if (value.length - end < fenceLength) return null
-  while (end > cursor && /\s/u.test(value[end - 1])) end -= 1
-  return value.slice(cursor, end)
+  const compactBody = compactBacktickBody(value, allowed)
+  return { formalBody, compactBody: compactBody?.body === formalBody ? undefined : compactBody }
 }

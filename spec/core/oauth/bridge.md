@@ -10,7 +10,7 @@ Database-backed connector storage owns an in-memory OAuth mirror beside optional
 
 ### Mirror mutation precedes optional durable calls and captured results remain stable
 
-Create, update and delete first mutate the mirror. Get and consume capture its flow before awaiting the adapter. Durable lookup and update tries flow ID, then state only if the first result is absent. Durable consume returning absent never falls back to a reusable mirror. Without the corresponding adapter method, the mirror supplies that operation. Adapter failure preserves prior mirror mutation and propagates, rather than inventing a successful durable write.
+Create, update and delete first mutate the mirror. Get and consume capture its flow before awaiting the adapter. Durable lookup, update and delete try flow ID, then state only if the first result is absent. Durable consume returning absent never falls back to a reusable mirror. Without the corresponding adapter method, the mirror supplies that operation. Adapter failure preserves prior mirror mutation and propagates, rather than inventing a successful durable write.
 
 ```quint
 import connectorStorage as D from "../connectorStorage"

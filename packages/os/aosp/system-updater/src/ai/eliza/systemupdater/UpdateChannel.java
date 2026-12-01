@@ -150,14 +150,7 @@ final class UpdateChannel {
     }
 
     static void keepOnly(File directory, String digest) throws IOException {
-        File[] files = directory.listFiles();
-        if (files == null) throw new IOException("Update storage is unavailable");
-        for (File file : files) {
-            String name = file.getName();
-            if (name.matches("[0-9a-f]{64}\\.(zip|payload|partial)") && !name.startsWith(digest + ".")) {
-                Files.deleteIfExists(file.toPath());
-            }
-        }
+        UpdateCache.keepOnly(directory, digest);
     }
 
     private static void checkDownloadWindow(long started) throws DownloadDeferred {

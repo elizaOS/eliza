@@ -4,8 +4,9 @@ The owner's Google Calendar, read and written by the cloud with the grant of
 `spec/cloud/services/google/connection.md`. Sources: develop
 `agent-google-connector/{calendar,calendar-sync-provider}.ts` and the routes
 `api/v1/eliza/google/calendar/**`. Routes under `/api/v1/eliza/google/calendar/`
-(device key or session): `GET calendars`, `GET feed`, `GET events/:eventId`,
-`POST events`, `PATCH events/:eventId`, `DELETE events/:eventId`. Every call
+(`Mail` session or device lease for reads: `GET calendars`, `GET feed`,
+`GET events/:eventId`; `Session` for writes: `POST events`,
+`PATCH events/:eventId`, `DELETE events/:eventId`). Every call
 may name `grantId` and selects the connection by the rules of `connection`
 (`side` other than `owner`, several active grants, another organization's
 grant); every call needs a usable connection (`G::usable`). When a read
@@ -49,7 +50,9 @@ pure def lawAWritableCalendarIsReadable(scopes: List[G::GoogleScope], role: Cale
 ### A feed is served only for a window that ends after it starts, in a known time zone, and whole or not at all
 
 `GET feed?calendarId&timeMin&timeMax&timeZone` needs calendar read and a
-calendar whose row is readable, else `403 access_denied`. It answers
+calendar whose row is readable, else `403 access_denied`. Its answer names
+the authorized Cloud account and gives a null continuation after completing
+all provider pages for the requested window. It answers
 `{calendarId, events, syncedAt}` with every page Google returns; a body over
 512 KiB is refused whole as `413 content_too_large`, never cut. A bad window
 or an unknown IANA zone is `400 invalid_request`. Feed and event cards keep
@@ -182,7 +185,7 @@ pure def alwaysWriteIsWellFormed(w: Write): bool =
   ((w.op == NoWrite) iff (w.receipt.session.phase == S::Absent))
   and (w.op == NoWrite implies (w.grantId == "" and w.eventId == "" and w.expectedEtag == "" and w.resultEtag == ""))
   and (w.op != NoWrite implies (w.grantId != "" and w.calendarId != "" and w.eventId != "" and w.receipt.providerKey.providerKind == CalendarEvent))
-  and (w.op == CreateEvent implies (w.expectedEtag == "" and w.receipt.providerKey == keyOf(w.eventId)))
+  and (w.op == CreateEvent implies (w.expectedEtag == "" and D::usesProviderKey(w.receipt, keyOf(w.eventId))))
   and ((w.op == ChangeEvent or w.op == RemoveEvent) implies w.expectedEtag != "")
 pure def stepTargetIsFixed(before: Write, after: Write): bool =
   before.op != NoWrite implies (after.op == before.op and after.grantId == before.grantId and after.calendarId == before.calendarId

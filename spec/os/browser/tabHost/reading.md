@@ -22,7 +22,11 @@ are timers the shell fires as `endReading`.
 
 ### Only an announcement from the shown HTTPS main-frame document makes the page readable
 
-Each page start begins a new document. A start at a non-secure web
+Each page start begins a new document. A history navigation whose target
+stays on the ready document's HTTPS origin keeps that document's reading
+ready until a new page actually starts, so a same-document Back or Forward
+stays readable while a cross-document load still clears it on page start
+and adopts only its prepared nonce. A start at a non-secure web
 address is never readable. The one load the host prepared answers only
 with its own nonce; any other start (a link, a redirect, a reload the page
 began) answers only with the shared readiness message. Either needs a
@@ -97,10 +101,10 @@ pure def sometimesDocumentReady(s: ReadingLease): bool = s.world == DocumentRead
 A new reading replaces the previous one, playback included. Admission
 refuses, in this order: no isolated world; for speech, a binding that is
 not valid; a sensitive page (not a secure web address, a password service
-or a credential route); a document not yet ready. On-device speech is
-bound to an owner and session of 1 to 256 units, no origin, expiring
-within two minutes; speech through a route also names a bare secure
-origin. Once support is confirmed unavailable, the renderer starts
+or a credential route); a document not yet ready. Speech bindings name an
+owner and session of 1 to 256 units with a positive expiry: on-device
+speech has no origin and expires within two minutes; speech through a route
+names a bare secure origin. Once support is confirmed unavailable, the renderer starts
 nothing.
 
 ```quint

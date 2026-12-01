@@ -1,0 +1,8 @@
+// spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/activity.md, "Each section lists the conversations it names"
+export * from "./wire.schema.vibe"
+export { slackAgent, SlackAgentFailed, type SlackAgent, type SlackAgentConnection } from "./client.vibe"
+export {
+  Machine as SlackScreenMachine, machine as slackScreenMachine, Rejected as SlackScreenRejected, initial as slackScreenInitial, enabled as slackScreenEnabled,
+  type Event as SlackScreenEvent, type SlackScreen, type SlackScreenEffect, type SlackScreenStep,
+} from "../gen/slack__screen.effect.vibe"
+export { slackInSection, slackIsDirect, type SlackChannelKind, type SlackSection } from "../gen/slack__activity.effect.vibe"

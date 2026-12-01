@@ -1,10 +1,10 @@
 // spec/cloud/client.md, "Story: Use the cloud from the device as configured"; spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"; spec/cloud/services/speechRelay.md, "The wire is version 1 with 16 kHz mono PCM16 and bounded frames"
 export {
   createCloudClient, type Account, type ChatChunk, type ChatOptions, type CloudClient, type CloudClientOptions,
-  type CloudModel, type ModelList, type PageRequest, type PlanOffer, type Referral, type SpeechConsent
+  type CloudModel, type ModelList, type PageRequest, type PlanOffer, type Referral, type SpeechSession
 } from "./client.vibe"
 export { CloudError, isCredentialInvalid, networkError, readCloudError, type CloudFailure, type CloudResponse } from "./errors.vibe"
-export type { CalendarEvent, CalendarFeed, CalendarRow, GoogleStatus, MailCapabilities, MailCard, MailMessage, MailSearch, MailTriage } from "./google.vibe"
+export type { CalendarEvent, CalendarFeed, CalendarRow, GoogleStatus, MailCapabilities, MailCard, MailMessage, MailOperation, MailReceipt, MailReview, MailSearch, MailTriage } from "./google.vibe"
 export { normalizeSubscriptionCode } from "../billing/grant-code.vibe"
 export { checkEntitlement, EntitlementInvalid, nextRefreshDelay, parseEntitlementKeys, verifyEntitlement, type Entitlement, type EntitlementCheck, type EntitlementClaims, type EntitlementExpectation, type EntitlementKey, type PlanAllowance } from "./entitlement.vibe"
 export {

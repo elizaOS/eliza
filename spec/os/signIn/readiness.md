@@ -7,7 +7,8 @@ registered environment (in memory and in plain preferences: it holds no
 secret), asks `onStatus`, `onLoad` and `onResume` whether to measure,
 folds each probe into it with `measureAnswer`, and tells the renderer
 `signInReadinessChanged` when `announces` says so. The sign-in flow
-(`spec/os/signIn/flow.md`) starts only a method `offered` names.
+(`spec/os/signIn/flow.md`) starts only a method `canStartMethod` admits
+(`offered` or an eligible browser fallback).
 
 One probe reads the cloud's native client configuration
 (`GET /api/v1/app-auth/mobile/config` for this client id, environment and

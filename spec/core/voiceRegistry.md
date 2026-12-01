@@ -7,9 +7,9 @@ call stack exposes synchronous reentry through token callbacks.
 
 ## Story: Replace and cancel the active voice turn by room
 
-> As a host, I want arming a room's voice turn to cancel the previous one
-> before publishing the replacement, so that a room never has two live
-> voice turns.
+> As a host, I want arming a room's voice turn to cancel the previous bound
+> token before publishing the replacement, so that each room keeps at most
+> one bound voice turn.
 
 A callback may reenter the registry. The outer
 call subsequently resumes with its original captured objects. Cleanup

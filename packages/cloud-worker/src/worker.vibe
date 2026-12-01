@@ -1,0 +1,87 @@
+// spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"; spec/cloud/deployment.md, "A Worker routes the declared Grace Google mount, then the server table, then Worker-only paths"
+import { CLEF_DECISIONS_PATH } from "@elizaos/cloud"
+import { cachedClefRequest } from "./clef-worker.vibe"
+import { workerFetch, type WorkerLifetime } from "./worker-platform.ts"
+import { computeRuntime, keepWorking, relayFromTable, serveFromTable, sweepTable, warmCredential, workerManagedGoogle, workerReady, type ProfileBindings } from "./worker/canonical.vibe"
+import { graceGoogleRoute, ownsWorkerOnly, workerOnlyRequest, type DeploymentExtension, type LegacyBindings, type WorkerPorts } from "./worker/legacy.vibe"
+import { answerOf, matchRelay, ownsComputePath } from "./worker/routes.vibe"
+
+export { nativeAssetLinks } from "./native-registry.vibe"
+export { inferenceCacheFor } from "./worker/canonical.vibe"
+export { legacyInferenceReplayKey, type InferenceCache } from "./services/inference-cache.vibe"
+export type { DeploymentExtension }
+
+export type WorkerExecution = WorkerLifetime
+
+export { requirePublicInferenceCapacity } from "./services/public-inference-capacity.vibe"
+
+export type CloudBindings = LegacyBindings & ProfileBindings
+
+export function cloudWorker<E extends CloudBindings>(extension?: DeploymentExtension<E>, providerFetch: typeof fetch = workerFetch) {
+  return workerWithRoutes({ mode: "database", graceGoogle: false }, extension, providerFetch)
+}
+
+export function cachedCloudWorker<E extends CloudBindings>(extension?: DeploymentExtension<E>, providerFetch: typeof fetch = workerFetch) {
+  return workerWithRoutes({ mode: "durable", graceGoogle: false }, extension, providerFetch)
+}
+
+export function graceCloudWorker<E extends CloudBindings>(extension?: DeploymentExtension<E>, providerFetch: typeof fetch = workerFetch) {
+  return workerWithRoutes({ mode: "database", graceGoogle: true }, extension, providerFetch)
+}
+
+export function cachedGraceCloudWorker<E extends CloudBindings>(extension?: DeploymentExtension<E>, providerFetch: typeof fetch = workerFetch) {
+  return workerWithRoutes({ mode: "durable", graceGoogle: true }, extension, providerFetch)
+}
+
+export function readOnlyCloudWorker<E extends CloudBindings>(extension?: DeploymentExtension<E>, providerFetch: typeof fetch = workerFetch) {
+  return workerWithRoutes({ mode: "readOnly", graceGoogle: false }, extension, providerFetch)
+}
+
+export function cachedGraceReadOnlyCloudWorker<E extends CloudBindings>(extension?: DeploymentExtension<E>, providerFetch: typeof fetch = workerFetch) {
+  return workerWithRoutes({ mode: "readOnly", graceGoogle: true }, extension, providerFetch)
+}
+
+function workerWithRoutes<E extends CloudBindings>({ mode, graceGoogle }: { readonly mode: "database" | "durable" | "readOnly"; readonly graceGoogle: boolean },
+  extension: DeploymentExtension<E> | undefined, providerFetch: typeof fetch) {
+  const cached = mode !== "database"
+  const readOnly = mode === "readOnly"
+  const afterResponse = (answer: (afterReply?: Promise<void>) => Promise<Response>) => {
+    if (!readOnly) return answer()
+    const sent = Promise.withResolvers<void>()
+    return answer(sent.promise).finally(sent.resolve)
+  }
+  const ports: WorkerPorts<E> = { extension, providerFetch }
+  return {
+    scheduled(event: { readonly scheduledTime: number }, env: E): Promise<void> {
+      return sweepTable(env, event.scheduledTime, cached)
+    },
+    async fetch(request: Request, env: E, execution?: WorkerExecution): Promise<Response> {
+      const path = new URL(request.url).pathname
+      const google = graceGoogle ? graceGoogleRoute(request.method, path) : undefined
+      if (google === undefined) {
+        const relay = matchRelay(request.method, path)
+        if (relay === "methodNotAllowed") return serveFromTable(request, env, providerFetch, execution, "methodNotAllowed")
+        if (relay === "route") {
+          return afterResponse((sent) => relayFromTable(request, env, keepWorking(execution), cached, sent))
+        }
+        if (cached && ownsComputePath(request.method, path)) return afterResponse((sent) => serveFromTable(request, env, providerFetch, execution, "compute", sent))
+        if (cached && path === CLEF_DECISIONS_PATH) {
+          return afterResponse((sent) => workerOnlyRequest(request, env, ports, undefined, async () => cachedClefRequest(request, env, await runPromise(computeRuntime(env, keepWorking(execution), sent)))))
+        }
+      }
+      const answer = answerOf(request.method, path, ownsWorkerOnly(path, ports), google !== undefined)
+      if (answer !== "FromWorkerOnly" && answer !== "FromGraceGoogle") return serveFromTable(request, env, providerFetch, execution, cached ? "cachedDeployment" : "database", readOnly ? Promise.resolve() : undefined)
+      const unready = await workerReady(env)
+      if (unready !== undefined) return unready
+      const response = await workerOnlyRequest(request, env, ports, google === undefined ? undefined : { access: google, enabled: workerManagedGoogle(env) })
+      if (cached && response.status < 400) {
+        if (path === "/api/auth/device/ack") warmCredential(env, request.headers.get("authorization")?.replace(/^Bearer /, ""), execution, readOnly)
+        for (const cookie of response.headers.getSetCookie()) {
+          const token = /^__Host-eliza-session=([^;]+)/.exec(cookie)?.[1]
+          if (token) warmCredential(env, token, execution, readOnly)
+        }
+      }
+      return response
+    }
+  }
+}

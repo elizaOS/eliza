@@ -16,8 +16,8 @@ descriptor that names another role, names one twice or leaves out `home` is
 not active. Which components keep a package eligible for a role belongs to
 [image provisioning](./provisioning.md).
 
-Setup is never held open. The host makes one attempt after each boot and
-each unlock, also after setup is complete, and stops listening once the
+Setup is never held open. The host makes one attempt after each boot
+(once unlocked, also after setup is complete) and stops listening once the
 machine is done or retired.
 
 ## Story: Have my device's default apps set on first boot without overriding my choices
@@ -83,7 +83,7 @@ pure val readingValues = Set(nothingRead, { ...nothingRead, product: Set(P::Home
   { ...nothingRead, owner: Set(P::DialerRole) }, { ...nothingRead, product: Set(P::HomeRole), unavailable: Set(P::DialerRole, P::SmsRole) })
 pure def lawOnlyARoleReadEmptyOrStockIsAssigned(required: Set[P::DefaultRole], confirmed: Set[P::DefaultRole], reading: Reading): bool = {
   val assigning = attempted(required, confirmed, reading).assigning
-  assigning.subseteq(required) and assigning.intersect(reading.unavailable.union(reading.product).union(reading.owner).union(confirmed)).size() == 0
+  assigning.subseteq(required) and assigning.forall(r => not(reading.unavailable.contains(r)) and not(reading.product.contains(r)) and not(reading.owner.contains(r)) and not(confirmed.contains(r)))
 }
 pure def alwaysAssignsOnlyRequiredRolesItNeverConfirmed(s: FirstRun): bool =
   s.assigning.subseteq(s.required) and s.assigning.intersect(s.confirmed).size() == 0 and (s.phase == Assigning iff s.assigning.size() > 0)
@@ -116,7 +116,7 @@ pure def sometimesSkipped(s: FirstRun): bool = s.phase == Skipped
 pure def sometimesAssigningPhoneAndMessages(s: FirstRun): bool = s.phase == Assigning and s.assigning.contains(P::DialerRole) and s.assigning.contains(P::SmsRole)
 ```
 
-### First run is done only when every required role reads back as the product's, and otherwise tries again at the next boot or unlock
+### First run is done only when every required role reads back as the product's, and otherwise tries again at the next boot
 
 After its assignments the host reads every required role again. A role
 whose assignment Android refused, or that did not read back, leaves the
@@ -136,8 +136,8 @@ pure def sometimesRetryKeepsWhatReadBack(s: FirstRun): bool = s.phase == Retry a
 
 ### Done and retired are final
 
-Once every role has read back, or the owner has chosen, no later boot or
-unlock reads or assigns a role again.
+Once every role has read back, or the owner has chosen, no later boot reads
+or assigns a role again.
 
 ```quint
 pure def stepDoneAndRetiredAreFinal(before: FirstRun, after: FirstRun): bool = (before.phase == Done or before.phase == Retired) implies after.phase == before.phase

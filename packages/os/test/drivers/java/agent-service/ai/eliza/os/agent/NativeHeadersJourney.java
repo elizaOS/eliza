@@ -15,9 +15,12 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
@@ -90,6 +93,91 @@ public final class NativeHeadersJourney {
       new Route(Method.POST, Delivery.STREAMED, path, List.of(), null))));
   }
 
+  private static void wallet(AgentChannel channel, ChannelPolicy policy, Agent agent) throws Exception {
+    var routes = List.of(new Group(List.of(List.of("api", "wallet")), "",
+      List.of("native-export", "native-import-preview", "native-import-finish").stream().map(operation ->
+        new Route(Method.POST, Delivery.BUFFERED, List.of(new Piece("api"), new Piece("wallet"), new Piece(operation)), List.of(), 1024L)).toList()));
+    policy.loadRoutes(CallerKind.RENDERER, routes);
+    policy.loadRoutes(CallerKind.NATIVE, routes);
+    byte[] fixtureKey = new byte[32];
+    Arrays.fill(fixtureKey, (byte) 7);
+    String frameKey = Base64.getUrlEncoder().withoutPadding().encodeToString(fixtureKey);
+    WalletExportRequest.Owner owner = new WalletExportRequest.Owner(3, new AgentCredentials.Account("owner-user", "owner-org"));
+    WalletExportRequest.Target target = WalletExportRequest.Target.parse("evm", "0x" + "A".repeat(40));
+    byte[] request = WalletExportRequest.authorize(owner, target, frameKey, UUID.fromString("b9faa1ab-338f-49f4-a9b4-3615880a290f"), 20_000);
+    int before = agent.frames.size();
+    emit("wallet-renderer", answered(channel.request(CallerKind.RENDERER, "POST", ChannelPolicy.WALLET_EXPORT_PATH, request)));
+    emit("wallet-renderer-frames", agent.frames.size() - before);
+    emit("wallet-native", answered(channel.request(CallerKind.NATIVE, "POST", ChannelPolicy.WALLET_EXPORT_PATH, request)));
+    emit("wallet-native-proof", proof(agent));
+    String evm = "0x" + "01".repeat(32);
+    java.util.StringJoiner solanaBytes = new java.util.StringJoiner(", ", " \t[\n  ", "\r\n]\t ");
+    for (int seedByte = 0; seedByte < 32; seedByte++) solanaBytes.add(Integer.toString(seedByte));
+    for (byte publicByte : java.util.HexFormat.of().parseHex("03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8"))
+      solanaBytes.add(Integer.toString(Byte.toUnsignedInt(publicByte)));
+    UUID requestId = UUID.fromString("b9faa1ab-338f-49f4-a9b4-3615880a290f");
+    for (var entry : Map.of(WalletExportRequest.Family.EVM, evm, WalletExportRequest.Family.SOLANA, solanaBytes.toString()).entrySet()) {
+      WalletExportRequest.Family family = entry.getKey();
+      String input = entry.getValue();
+      String digest = WalletImportRequest.digest(input);
+      byte[] preview = WalletImportRequest.preview(owner, family, input, digest, frameKey, requestId, 20_000);
+      int frames = agent.frames.size();
+      emit("import-" + family.wire + "-renderer-preview",
+        answered(channel.request(CallerKind.RENDERER, "POST", ChannelPolicy.WALLET_IMPORT_PREVIEW_PATH, preview)));
+      emit("import-" + family.wire + "-renderer-preview-frames", agent.frames.size() - frames);
+      emit("import-" + family.wire + "-native-preview",
+        answered(channel.request(CallerKind.NATIVE, "POST", ChannelPolicy.WALLET_IMPORT_PREVIEW_PATH, preview)));
+      emit("import-" + family.wire + "-native-digest", digest);
+      emit("import-" + family.wire + "-native-proof", proof(agent));
+    }
+    var checked = new WalletImportRequest.Preview("675a4305-9f43-4a99-9078-36b76e52dea5", target,
+      WalletImportRequest.digest(evm), 30_000);
+    for (var operation : WalletImportRequest.Action.values()) {
+      String action = operation.wire;
+      byte[] finish = WalletImportRequest.finish(owner, checked, operation, frameKey, requestId, 20_000);
+      int frames = agent.frames.size();
+      emit("import-" + action + "-renderer",
+        answered(channel.request(CallerKind.RENDERER, "POST", ChannelPolicy.WALLET_IMPORT_FINISH_PATH, finish)));
+      emit("import-" + action + "-renderer-frames", agent.frames.size() - frames);
+      emit("import-" + action + "-native",
+        answered(channel.request(CallerKind.NATIVE, "POST", ChannelPolicy.WALLET_IMPORT_FINISH_PATH, finish)));
+      emit("import-" + action + "-proof", proof(agent));
+    }
+    emit("import-old-launch-retired", channel.retire(channel.policy().servingEpoch()));
+    byte[] staleRecovery = WalletImportRequest.finish(owner, checked, WalletImportRequest.Action.RECOVER, frameKey, requestId, 20_000);
+    int whileUnavailable = agent.frames.size();
+    emit("import-between-launches",
+      answered(channel.request(CallerKind.NATIVE, "POST", ChannelPolicy.WALLET_IMPORT_FINISH_PATH, staleRecovery)));
+    emit("import-between-launches-frames", agent.frames.size() - whileUnavailable);
+    long nextEpoch = 4;
+    String nextToken = "restarted-token-for-the-journey";
+    emit("import-new-launch-opened", channel.open(nextEpoch, nextToken, Path.of("agent-restarted.sock")));
+    Arrays.fill(fixtureKey, (byte) 9);
+    String nextKey = Base64.getUrlEncoder().withoutPadding().encodeToString(fixtureKey);
+    var nextOwner = new WalletExportRequest.Owner(nextEpoch, owner.account());
+    byte[] recover = WalletImportRequest.finish(nextOwner, checked, WalletImportRequest.Action.RECOVER, nextKey,
+      UUID.fromString("e88f197d-179d-4aff-88d5-fc02b9bd765b"), 50_000);
+    int beforeRecovery = agent.frames.size();
+    emit("import-restart-renderer",
+      answered(channel.request(CallerKind.RENDERER, "POST", ChannelPolicy.WALLET_IMPORT_FINISH_PATH, recover)));
+    emit("import-restart-native",
+      answered(channel.request(CallerKind.NATIVE, "POST", ChannelPolicy.WALLET_IMPORT_FINISH_PATH, recover)));
+    emit("import-restart-frames", agent.frames.size() - beforeRecovery);
+    emit("import-restart-token", headersOf(agent.last()) instanceof JSONObject headers ? headers.opt("authorization") : null);
+    emit("import-restart-body", walletBody(agent));
+  }
+
+  private static Object proof(Agent agent) {
+    return json(() -> walletBody(agent).getString("proof"));
+  }
+
+  private static JSONObject walletBody(Agent agent) {
+    return json(() -> {
+      byte[] wire = Base64.getDecoder().decode(agent.last().getJSONObject("payload").getString("bodyBase64"));
+      return new JSONObject(new String(wire, StandardCharsets.UTF_8));
+    });
+  }
+
   private static Object headersOf(JSONObject frame) {
     return frame == null ? null : json(() -> frame.getJSONObject("payload").getJSONObject("headers"));
   }
@@ -155,6 +243,7 @@ public final class NativeHeadersJourney {
 
     emit("null-headers-status", answered(channel.request(CallerKind.NATIVE, "POST", PROPOSALS, body, null)));
     emit("null-headers", headersOf(agent.last()));
+    wallet(channel, policy, agent);
     System.exit(0);
   }
 }

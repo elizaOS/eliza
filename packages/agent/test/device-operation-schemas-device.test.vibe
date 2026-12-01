@@ -132,6 +132,30 @@ it("Propose only operations the device can check: a proposal with a stray key or
   for (const input of refused) assert.isUndefined(readOperation(input), JSON.stringify(input))
 })
 
+it('Files filter bounds reject impossible calendar days and out-of-range clocks while keeping leap days, offsets, and 24:00 end-of-day (spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold")', () => {
+  for (const input of [
+    { type: "files_filter", from: "2026-02-30" },
+    { type: "files_filter", to: "2026-02-29" },
+    { type: "files_filter", from: "2026-04-31" },
+    { type: "files_filter", from: "2026-02-30T10:00:00Z" },
+    { type: "files_filter", to: "2026-02-30T10:00:00+02:00" },
+    { type: "files_filter", from: "2026-02-30", to: "2026-03-02" },
+    { type: "files_filter", from: "2026-03-01T24:00:01Z" },
+    { type: "files_filter", from: "2026-03-01T25:00Z" },
+    { type: "files_filter", from: "2026-03-01T10:00+24:00" },
+    { type: "files_filter", from: "2026-03-01T10:00.5Z" },
+  ]) {
+    assert.isUndefined(readOperation(input), JSON.stringify(input))
+  }
+  for (const input of [
+    { type: "files_filter", from: "2024-02-29", to: "2024-02-29T24:00Z" },
+    { type: "files_filter", from: "2026-03-01T10:00:00+02:00", to: "2026-03-01T24:00:00.000Z" },
+    { type: "files_filter", from: "2026-03-01T08:15:30.123456Z" },
+  ]) {
+    assert.isDefined(readOperation(input), JSON.stringify(input))
+  }
+})
+
 it('A Photos operation names no more items than its review takes (spec/agent/deviceActions/operations.md, "A Photos operation names no more items than its review takes")', () => {
   const ids = (count: number) => Array.from({ length: count }, (_, index) => `lib:i:${index + 1}:0`)
   const items = (count: number) => ids(count).map((id) => ({ id, revision: "rev-abc-1" }))

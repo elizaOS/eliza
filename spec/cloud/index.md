@@ -32,20 +32,33 @@ differ only where a spec says so.
 > My account shows the subscription the billing provider currently recognizes.
 
 Both hosts answer it with the server's chat route, as `services/inference`
-and `services/models` specify it (`src/services/chat.vibe`,
-`src/services/models.vibe`), metered through `shared/metering`.
+and `services/models` specify it (`packages/cloud-worker/src/services/chat.vibe`,
+`packages/cloud-worker/src/services/models.vibe`), metered through `shared/metering`.
 
 ### A request needs an active account and sufficient funding for its quote
 
-The deployment uses the [shared hold](./shared/metering.md) to reserve the
-quote before contacting a provider. A paid period supplies its remaining
-[allowance](./billing/allowance.md) first. Other readable plans use the
-account's [funded credits](./billing/funds.md). An `Idempotency-Key` UUID
-or the request ID identifies the chat within its organization. A repeated key
-returns `409 already_dispatched` without sending or charging another call. The chat
+The deployment authenticates the caller and checks funding against the
+quote before contacting a provider. Read-only Workers check cached funding,
+limits and replay state in one read. Eligible requests can reach the provider
+concurrently. Their responses finish independently of account validation and
+usage recording.
+
+A database-backed deployment reserves a hold covering the quote in its ledger and
+marks it dispatched before making the call. A Worker with durable reservations
+reads the cached grant and requires an active funding lease. An account-funded
+call reserves a hold covering the quote against that lease. An active
+complimentary grant can sponsor inference with the deployment as payer, using
+no organization allowance or credits. Both durable funding lanes record the
+[shared dispatch receipt](./shared/metering.md) before making the call. The
+ledger reconciles actual usage asynchronously. For account-funded calls, a paid
+period uses its remaining [allowance](./billing/allowance.md) before the
+account's [funded credits](./billing/funds.md). Other readable plans use funded
+credits. An `Idempotency-Key` UUID or the request ID identifies the chat within
+its organization. A repeated key returns `409 already_dispatched` once
+admission can see its replay record. The chat
 request is bounded to 256 KiB and a listed model and prompt are priced before
-the hold is reserved. Model prices and reported token counts follow the
-[model catalog](./services/models.md).
+dispatch. The hold model below describes reservation-backed admission. Model
+prices and reported token counts follow the [model catalog](./services/models.md).
 
 ```quint
 pure def mayDispatchFundedRequest(authenticated: bool, freshHold: bool, dispatchCommitted: bool): bool =
@@ -63,14 +76,20 @@ working. Frames remain whole across upstream chunks, including split UTF-8
 characters. The cloud bounds frame and response size. A finished answer ends
 with one `[DONE]`, preceded by one reported usage chunk if the caller asked
 for it. A definite provider rejection before the stream starts is an HTTP
-refusal. A truncated or unreadable stream sends one error frame and then
-`[DONE]`.
-The original hold settles once at the billed cost when usable counts were
-reported, including after a stream failure. It settles at the quote when no
-usable report arrived. A caller disconnect releases the provider connection
-and charges the greater of quoted and reported input tokens, plus the
-output tokens estimated from delivered text. Between dispatch and the
-provider's response headers, a disconnect charges only quoted input.
+refusal and is charged nothing. A truncated or unreadable stream sends one
+error frame and then `[DONE]`.
+On deployments that reserve a hold, a call that was never dispatched releases
+the hold uncharged. A durable dispatch with a confirmed unsent request settles
+at zero. The original hold settles once. A finished answer or failed provider
+exchange settles at the
+billed cost when usable counts were reported, or at the quote when no usable
+report arrived. A caller disconnect releases the provider connection and is
+billed the greater of quoted and reported input tokens, plus the output
+tokens estimated from delivered text. Between transport start and the provider's
+response headers, a disconnect is billed only quoted input. An account-funded
+call's cost beyond the hold is collected only from credits no other call
+holds, and the rest is left uncollected. For sponsored inference the
+deployment pays the billed cost in full.
 
 The [chat completion rules](./services/inference.md) define the framing,
 chunking and charge decisions. The [shared metering rules](./shared/metering.md)
@@ -93,6 +112,7 @@ pure def lawInferenceStreamHangUpChargesDeliveredText(reportedInput: int, delive
 pure def lawInferenceStreamClosesTheOriginalHold(lane: Holds::FundingLane, quote: int, allowanceAvailable: int, creditAvailable: int,
   dispatched: bool, end: Chat::CompletionEnd, quoted: Models::TokenCounts, creditFree: int): bool =
   Chat::lawAMissingReportChargesTheQuote(dispatched, end, quoted)
+  and Chat::lawADispatchThatNeverStartsCostsNothing(quoted)
   and Chat::lawEveryCallClosesItsHoldOnce(lane, quote, allowanceAvailable, creditAvailable, dispatched, end, quoted, creditFree)
 ```
 
@@ -147,11 +167,12 @@ The person approves a short-lived grant for the registered Android client
 and its verified return address while signed in. A browser that names the
 account shown for approval receives a grant only while signed in to that
 account. Only the device proving possession of the grant’s verifier can redeem it, once. The device
-acknowledges receipt before it can use the key. Signing out stops activation
+acknowledges receipt before it can use the key. The same exchange offers
+the device's mail lease (`identity/sessions`), which the acknowledgement makes
+live; only the native shell holds it. Signing out stops activation
 of an unfinished grant. An active key continues to authorize inference and
-consented speech until its deadline or its own revocation. Before that deadline the
-key can obtain its successor without the browser for six months after the
-sign-in ([device keys](./nativeClients/deviceKeys.md)).
+consented speech until its deadline or its own revocation; the lease alone
+renews it, and signing out ends both.
 
 ```quint
 pure def mayIssueAccountBoundDeviceGrant(shownAccount: str, signedInAccount: str): bool =
@@ -168,7 +189,7 @@ pure def cloudDeviceAllows(deviceEndsAt: int, nowAt: int, acknowledged: bool, in
 
 > As a signed-in person, I can choose to connect Google mail, my primary
 > calendar or both. I can read my Gmail folders and Calendar events I
-> approved, and disconnect the access I granted.
+> approved, ask Google for access again, and disconnect the access I granted.
 
 ### Google sign-in and read access require separate permission
 
@@ -177,6 +198,11 @@ person approves each requested capability. A deployment can use its sign-in OAut
 client for this separate exchange. The exchange requests only the selected scopes and identity needed to link the right account. The verified Google subject
 must match a Google sign-in account. For email or SMS sign-in the verified
 Google email must match the email chosen for the connection.
+When Google approves some of the requested scopes, Grace keeps those
+permissions and makes the related features available. Sending and moving
+mail to Trash also require reading mail, and changing Calendar events
+requires reading Calendar. Cancellation or an answer with no usable
+permission leaves any existing connection in place.
 
 ```quint
 type CloudGoogleReadScope = GoogleReadMail | GoogleReadCalendar
@@ -186,11 +212,20 @@ pure def canConnectCloudGoogle(explicitConsent: bool, providerApproved: bool, id
 
 ### An approved connection grants the owner only the selected reads
 
-A read requires an active browser session for the account that consented.
+A read requires an active browser session or the device's live mail lease
+for the account that consented. The device lease is read-only. Only an
+authorized browser session may use the provider's write capabilities.
 The service keeps the refresh credential encrypted for that deployment,
 account and approved scopes. Disconnecting removes the local credential and any
-pending consent authorizations. Browser and native inference credentials
-have separate permissions. The owner can search Inbox, Sent, Drafts or Trash.
+pending consent authorizations. A request with an `Authorization` header is
+authenticated by that header alone. A live device key on a `Mail` route
+receives `403 access_denied` with reason `device_key_not_allowed`, even if
+the request also carries a browser session cookie. Writes to Google through
+the connection require the owner's browser session. The device uses
+separate routes with its key for inbox arrival notices, attachment handoff
+redemption, its reminder schedule and native connect. The Grace Google
+mount (`deployment`) also lets a device key disconnect its own owner's
+connection only. The owner can search Inbox, Sent, Drafts or Trash.
 Counts show the provider’s unread Inbox messages and total draft messages across
 the mailbox, including messages beyond the displayed page. A Gmail message read returns named attachment
 descriptors without attachment bytes. Fetching a supported part requires the
@@ -206,17 +241,19 @@ original until it expires.
 ```quint
 pure def currentAttachmentTransfer(issuedAt: int, now: int): bool = issuedAt >= 0 and now >= issuedAt and now - issuedAt < 300000
 
-pure def canReadCloudGoogle(ownerSessionActive: bool, connectionPresent: bool, grantOwnerMatches: bool, selected: Set[CloudGoogleReadScope], requested: CloudGoogleReadScope): bool =
-  ownerSessionActive and connectionPresent and grantOwnerMatches and selected.contains(requested)
+pure def canReadCloudGoogle(ownerSessionOrLeaseActive: bool, connectionPresent: bool, grantOwnerMatches: bool, selected: Set[CloudGoogleReadScope], requested: CloudGoogleReadScope): bool =
+  ownerSessionOrLeaseActive and connectionPresent and grantOwnerMatches and selected.contains(requested)
 ```
 
 ### Managed mail dispatch requires separate consent and explicit approval
 
-The owner may separately grant permission to send email. A browser request
-dispatches one reviewed plain-text draft to one exact address through the
-current Gmail connection. A reply is threaded only after Cloud re-reads the
+The owner may separately grant permission to send email. A request from the
+owner's browser session dispatches one reviewed
+plain-text draft to one exact address through the current Gmail connection.
+A reply is threaded only after Cloud re-reads the
 selected message and matches the reviewed recipient and subject. Cloud builds
-the thread headers from that verified message. The device inference key cannot dispatch a draft.
+the thread headers from that verified message. The device inference key and
+device mail lease cannot dispatch a draft.
 Cloud reserves the operation ID before calling Gmail and records provider
 acceptance by message ID. An unknown outcome cannot cause the operation to be
 dispatched again.
@@ -229,7 +266,7 @@ pure def canSendCloudGoogle(ownerSessionActive: bool, grantMatches: bool, sendCo
 ### Trash and calendar changes require their own permissions
 
 Moving a message to Trash and undoing that change requires Gmail modify
-permission. Google requires Gmail modify scope for Trash. Undo names the successful Trash receipt and checks the current
+permission and the owner's browser session. Google requires Gmail modify scope for Trash. Undo names the successful Trash receipt and checks the current
 provider revision. Cloud offers no permanent deletion here.
 
 Creating, changing or removing an appointment requires Calendar event
@@ -273,14 +310,16 @@ pure def canReadCloudCalendarReminder(activeDevice: bool, ownerMatches: bool, gr
 
 Both hosts answer it with the server's speech session and relay routes, as
 `services/speechSession` and `services/speechRelay` specify them
-(`src/services/speech-session.vibe`, `src/services/speech-relay.vibe`); a
+(`packages/cloud-worker/src/services/speech-session.vibe`, `packages/cloud-worker/src/services/speech-relay.vibe`); a
 Worker runs the relay on a socket pair (`deployment`, "Story: Serve the
 deployment from a Worker").
 
-### Consent and an allowance are required before speech is sent
+### Speech requires consent and the applicable daily allowance
 
 The Cloud binds consent to the signed-in account and its current credential,
-and consumes the consent once to admit a bounded speech window. Signing out or
+and consumes the consent once to admit a bounded speech window. An approved
+complimentary account can exceed the daily speech cap. A recorded window
+counts toward the day and records the cost of both provider directions. Signing out or
 revoking that device credential prevents an unopened window from starting. Provider connections open only after the
 relay consumes the window credential. A session reaches its deadline,
 closes on request, and cannot open again.
@@ -295,8 +334,9 @@ pure def canOpenCloudSpeech(credentialMatches: bool, windowOpen: bool, alreadyOp
 
 ### A speech window bounds the audio and text sent to providers
 
-The service reserves funds at the deployment's reviewed provider rate before
-admitting the window. A window allows at most sixty seconds of 16 kHz mono
+A window checks both directional quotes at the reviewed provider rates.
+Reservation-backed deployments hold the funds at admission. Read-only Workers
+check observed funding at admission and record usage after the window ends. A window allows at most sixty seconds of 16 kHz mono
 PCM16, 4,096 text characters and eight MiB of generated audio. The relay
 records the PCM and text attempted with the providers. The metering owner
 settles a confirmed outcome as measured and an uncertain one at its quote.
@@ -317,9 +357,9 @@ pure def cloudSpeechUsageFits(pcmBytes: int, textCharacters: int, outputBytes: i
 The service parses the upload and prepares the provider's multipart body
 before entering the funded-call path. A preparation failure returns a typed
 unavailable answer without reserving funding or contacting a provider. A
-prepared call still needs the current authenticated account, a fresh hold
-and a committed dispatch. The 120-second provider execution budget starts
-after preparation; upload parsing and local preparation precede it.
+prepared call still needs an eligible account. Reservation-backed admission
+also requires a fresh hold and a committed dispatch. The [provider deadline](./services/speech.md#story-transcribe-a-recording)
+starts when the service runs the prepared provider request.
 
 Discovered during boundary review: building the multipart body after marking
 the hold dispatched would treat a local preparation failure as an unknown
@@ -358,6 +398,12 @@ account or registration is no longer eligible. An inference credential
 never authorizes backup access. The native client encrypts the snapshot
 before sending it and holds the recovery key. The owner must have that key
 to restore. The cloud receives only the encrypted snapshot.
+Readiness tells a registered client which approval contract the deployment
+serves: once backup storage is ready, browser approval answers `204` with
+`X-Password-Backup-Version: 2` and native Google approval answers `204` with
+version `3`. Either approval names the owner and organization it covers, and a
+client that binds its vault to the organization checks both against its
+signed-in account.
 
 ```quint
 type BackupAccess = BackupDeviceGrant | BackupInferenceCredential
@@ -385,7 +431,10 @@ pure def lawBackupApprovalCannotBeReplayed(approved: PasswordBackupPurpose, requ
 ### Shared native approval authorizes only the enrolled owner’s requested backup operation
 
 Shared Cloud requires consent in the native flow and a fresh Google proof for
-the subject already linked to the current owner. The active device enrollment
+the subject already linked to the current owner. That link is read after
+Google's signing keys are fetched, and again when the granted operation is
+used, so a subject unlinked in between is refused and nothing is granted or
+changed. The active device enrollment
 must name that account and organization and match the exact registered app,
 environment and callback. The unspent proof must match the requested purpose,
 state and PKCE verifier. A refusal grants nothing. Owner verification returns
@@ -528,9 +577,9 @@ a twenty-five-second Worker AI wait and time for transport.
 
 The deployment's Workers AI binding enables Clef decisions with
 `@cf/cloudflare/clef-flash`. An unavailable binding or invalid
-answer yields a typed unavailable result. Each dispatch counts against
-thirty calls per minute per account and two thousand per day per
-organization. An unavailable limiter blocks dispatch.
+answer yields a typed unavailable result. Each dispatch counts against the
+per-account minute and per-organization daily quotas below. An unavailable
+limiter blocks dispatch.
 
 
 ### A parsed decision request stays within its text and candidate bounds

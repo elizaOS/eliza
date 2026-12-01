@@ -2,32 +2,31 @@
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
-import { activityLabel } from "@elizaos/agent"
-import { computeNextCronRunAtMs, ContextRegistry, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider } from "@elizaos/core"
-import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext } from "../src/agent.vibe"
+import { activityLabel, parseLaunch, startAgent } from "@elizaos/agent-host"
+import { computeNextCronRunAtMs, ContextRegistry, Service, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type ServiceClass } from "@elizaos/core"
+import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
 import {
-  keyValueIntentBackend, openWorkflowNotice, parseWorkflowRunDeepLink, resolvePhoneCalendarRange, workflowClient, workflowIntentKey,
-  workflowIntentOwnerPrefix, workflowIntentStore, validatePhoneWorkflowSpec, workflowRecovery, workflowSha, WorkflowLifecycleRejected,
-  type PhoneWorkflowSpec, type WorkflowClient, type WorkflowRequest, type WorkflowRun,
-} from "../src/client/index.vibe"
-import { digestInbox, hostedDigestProtocol, missedRunNowOffers, DIGEST_MISSED_TEXT } from "../src/digests/index.vibe"
-import { checkWorkflowScope as scopeEntry } from "../src/scope.vibe"
-import { importWorkflowSource, publishWorkflowSource, verifyWorkerArtifact, workerArtifactClosure, workerProvenance, SourceRefused, WorkerArtifactRefused } from "../src/worker/index.vibe"
-import { generatedWorkflows, hostedDigests, openWorkflows, type WorkflowDevicePort, type WorkflowHost, type WorkflowNativeDigests, type WorkflowNotice, type WorkflowSql } from "../src/index.vibe"
+  compactStepOutput, digestZoneNote, keyValueIntentBackend, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice, revalidateWorkflowResultNotice, workflowApprovalNoticeIdentity, workflowResultNoticeIdentity, workflowApprovalProposalId, workflowNoticeReads, resolvePhoneCalendarRange, workflowClient, workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, validatePhoneWorkflowSpec, workflowRecovery, workflowSha, WorkflowLifecycleRejected, type PhoneWorkflowSpec, type WorkflowClient, type WorkflowRequest, type WorkflowRun, digestInbox, hostedDigestProtocol, missedRunNowOffers, DIGEST_MISSED_TEXT, workflowHttpError,
+} from "@elizaos/plugin-workflow-client"
+import { importWorkflowSource, publishWorkflowSource, SourceRefused } from "../src/worker/source.vibe"
+import { WORKFLOW_MODEL_DRAFT_STATIC_PREFIX } from "../src/worker/protocol.vibe"
+import { verifyWorkerArtifact, workerArtifactClosure, workerProvenance, WorkerArtifactRefused } from "@elizaos/plugin-workflow-worker"
+import { createWorkflowDispatchService, generatedDraftPrompt, generatedWorkflows, hostedDigests, openWorkflows, registerWorkflowDispatchService, unregisterWorkflowDispatchService, workflowPlugin, WORKFLOW_DEVICE_SERVICE, WORKFLOW_DISPATCH_SERVICE_TYPE, WORKFLOW_NATIVE_DIGEST_SERVICE, type WorkflowDevicePort, type WorkflowDraftOptions, type WorkflowHost, type WorkflowNativeDigests, type WorkflowNotice, type WorkflowSql } from "../src/index.vibe"
 import { inProcessWorkerPort, type WorkflowWorkerPort } from "../src/service/host.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { EARLIER_RUN_STOPPED_TEXT } from "../src/service/prior.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
-import { workflowHttpError } from "../src/client/workflow-client.vibe"
 import type { ManagedGoogleReads } from "../src/service/google.vibe"
 
 module node {
   import { PGlite } from "@electric-sql/pglite"
   import { spawn } from "node:child_process"
+  import { createHash, randomBytes } from "node:crypto"
   import { mkdtemp, mkdir, readdir, realpath, rm, writeFile, chmod } from "node:fs/promises"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
-  import type { LocalRoute } from "@elizaos/agent/routes"
+  import { vi } from "vitest"
+  import type { LocalRoute } from "@elizaos/agent-host"
   import type { WorkflowSql } from "../src/index.vibe"
 
   export async function plant(sql: WorkflowSql, statements: readonly string[]): Promise<void> {
@@ -65,6 +64,16 @@ module node {
 
   export function joinPath(...parts: string[]): string {
     return join(...parts)
+  }
+
+  export async function pinnedLaunch(workers: string, state: string) {
+    const script = "#!/bin/sh\n"
+    await writeFile(join(workers, "worker"), script, { mode: 0o755 })
+    return {
+      workflowWorker: { runtimeDir: workers, executable: "worker", sha256: createHash("sha256").update(script).digest("hex") },
+      token: randomBytes(32).toString("base64url"),
+      socket: join(state, "agent.sock"),
+    }
   }
 
   export function floodingWorker(bytes: number) {
@@ -131,8 +140,34 @@ module node {
     }
     return { status: 404, body: { error: "No route" } }
   }
+
+  export async function publishDigestSourcesAt(routes: readonly LocalRoute[], time: number, invalid: object, valid: object,
+    historical: readonly { readonly id: string; readonly revision: string; readonly submitted: object }[]) {
+    const path = "/api/workflow/hosted/sources"
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      vi.setSystemTime(time)
+      const refused = await call(routes, path, invalid)
+      const saved = await call(routes, path, valid)
+      const replayed = await call(routes, path, valid)
+      const historicalStatuses: number[][] = []
+      for (const source of historical) {
+        const replay = await call(routes, path, source.submitted)
+        const loop = await call(routes, "/api/workflow/hosted/loops", { mutationId: `${source.id}-loop`, confirmed: true, spec: {
+          version: 1, template: "morning", sourceId: source.id, sourceRevision: source.revision, timeZone: "UTC", localTime: "06:00", enabled: true,
+        } })
+        const dossier = await call(routes, "/api/workflow/hosted/dossier", { mutationId: `${source.id}-dossier`, confirmed: true,
+          sourceId: source.id, sourceRevision: source.revision })
+        historicalStatuses.push([replay.status, loop.status, dossier.status])
+      }
+      const listed = await call(routes, path, undefined)
+      return { refused, saved, replayed, listed, historicalStatuses }
+    } finally {
+      vi.useRealTimers()
+    }
+  }
 }
-import { call, floodingWorker, joinPath, listEntries, openDatabase, plant, readText, scratch, writeEarlierStore, writeTree, type EarlierStore } from node
+import { call, floodingWorker, joinPath, listEntries, openDatabase, pinnedLaunch, plant, publishDigestSourcesAt, readText, scratch, writeEarlierStore, writeTree, type EarlierStore } from node
 
 const owner = "owner"
 const device = { installationId: "phone-1", enrollmentId: "enrollment-1" }
@@ -146,7 +181,7 @@ interface Phone {
   notes: readonly { readonly id: string; readonly title: string; readonly text: string }[]
 }
 
-effect function harness(options: { readonly phone?: Phone; readonly draft?: (prompt: string) => string | undefined; readonly google?: ManagedGoogleReads; readonly native?: WorkflowNativeDigests; readonly worker?: WorkflowWorkerPort; readonly earlier?: EarlierStore } = {}) {
+effect function harness(options: { readonly phone?: Phone; readonly draft?: (prompt: string, opts?: WorkflowDraftOptions) => string | undefined; readonly google?: ManagedGoogleReads; readonly native?: WorkflowNativeDigests; readonly worker?: WorkflowWorkerPort; readonly earlier?: EarlierStore } = {}) {
   const db = try acquireRelease(promise(() => openDatabase()), (opened) => promise(() => opened.close()))
   const earlier = options.earlier
   if (earlier !== undefined) try promise(() => writeEarlierStore(db.sql as WorkflowSql, earlier))
@@ -166,8 +201,8 @@ effect function harness(options: { readonly phone?: Phone; readonly draft?: (pro
   const draft = options.draft
   const host: WorkflowHost = {
     sql: db.sql as WorkflowSql, owner, agentId: "agent", origin: "agent:test", worker: options.worker ?? try inProcessWorkerPort(), device: port,
-    draft: draft === undefined ? undefined : (prompt) => Effect.suspend(() => {
-      const text = draft(prompt)
+    draft: draft === undefined ? undefined : (prompt, opts) => Effect.suspend(() => {
+      const text = draft(prompt, opts)
       return text === undefined ? Effect.never : succeed(text)
     }), nativeDigests: options.native, google: options.google,
     notify: (notice) => sync(() => { notices.push(notice) }),
@@ -223,16 +258,32 @@ effect function saved(rig: Harness, draft: PhoneWorkflowSpec, copy = "") {
   return { catalog, receipt, mutationId, specDigest: validated.specDigest }
 }
 
-it.effect('Show Workflows while a workflow call runs, without changing which calls of it run (spec/agent/conversation/planning.md, "A tool\'s progress names its app only when one labelled app applies, and never its arguments or results")', effect () => {
+it.effect(`Show Workflows while a workflow call runs, without changing which calls of it run (spec/agent/conversation/planning.md, "A tool's progress names its app only when one labelled app applies, and never its arguments or results")`, effect () => {
   const runtime = { contexts: try Effect.try(() => new ContextRegistry([workflowsContext])) } as unknown as IAgentRuntime
   const label = try Effect.try(() => activityLabel(runtime, workflowAction))
   assert.deepStrictEqual([label, workflowAction.contexts], ["Using Workflows", ["general", "automation", "tasks", "agent_internal"]])
 })
 
-it.live('Recover one reviewed run across an interrupted reply (spec/workflow/index.md, "Story: Recover one reviewed run across an interrupted reply"; spec/workflow/intents.md, "Story: Preserve the owner’s pending action across transport uncertainty"; spec/workflow/authoring.md, "Story: Review the exact typed workflow that my agent will save")', effect () => {
+it.live('Every workflow request reaches the drafting model, which refuses what the typed steps cannot do and drafts the rest (spec/workflow/authoring.md, "A draft uses the advertised operation catalog and only earlier step outputs")', effect () => {
+  provide KeyValueStore.layerMemory {
+    const asked: string[] = []
+    const answer = (prompt: string) => prompt.includes("call Maya")
+      ? JSON.stringify({ unsupported: "Workflows here cannot place phone calls." })
+      : JSON.stringify({ version: 1, name: "Greeting", description: "", steps: [{ id: "text", kind: "Read", operation: "supplied_text", text: "good morning" }] })
+    const rig = try harness({ draft: (prompt) => { asked.push(prompt); return answer(prompt) } })
+    const catalog = try rig.client.phoneCatalog()
+    const refused = try Effect.flip(rig.client.generatePhone("call Maya at noon", catalog, ["supplied_text"]))
+    const drafted = try rig.client.generatePhone("give me a good morning line", catalog, ["supplied_text"])
+    try check(() => assert.deepStrictEqual(
+      [asked.length, refused._tag, JSON.stringify(refused).includes("cannot place phone calls"), drafted.name, drafted.steps.map((step) => step.operation)],
+      [2, "WorkflowResponseInvalid", true, "Greeting", ["supplied_text"]],
+    ))
+  }
+})
+
+it.live('Recover one reviewed run across an interrupted reply (spec/workflow/index.md, "Story: Recover one reviewed run across an interrupted reply"; spec/workflow/intents.md, "Story: Preserve the owner’s pending action across transport uncertainty"; spec/workflow/authoring.md, "Story: Review the exact typed workflow that my agent will save"; spec/workflow/notices.md, "A finished result is offered only for its own run, while its owner is current, under one identity per scope, run and version")', effect () => {
   provide KeyValueStore.layerMemory {
     const rig = try harness()
-    try check(() => assert.deepStrictEqual([scopeEntry("call Maya at noon", ["supplied_text"]).refused, scopeEntry("summarize the notes on the website redesign", []).refused], [true, false]))
     const { catalog, receipt, mutationId, specDigest } = try saved(rig, greeting)
     const replay = try rig.client.savePhone(greeting, catalog, { mutationId, specDigest, compilerRevision: catalog.compilerRevision })
     try check(() => assert.deepStrictEqual(replay, receipt))
@@ -277,8 +328,22 @@ it.live('Recover one reviewed run across an interrupted reply (spec/workflow/ind
     const notice = rig.notices.find((posted) => posted.kind === "result" && posted.route.runId === run.id)
     const route = notice === undefined ? undefined : parseWorkflowRunDeepLink(notice.deepLink)
     try check(() => assert.deepStrictEqual(route, { runId: run.id, workflowId: receipt.workflowId, versionId: receipt.versionId }))
-    const reopened = try openWorkflowNotice(rig.client, { scope: "s", origin: "agent:test", ownerId: owner, agentId: "agent", ...route ?? { runId: "", workflowId: "", versionId: "" } })
+    const scoped = { scope: "s", origin: "agent:test", ownerId: owner, agentId: "agent", ...route ?? { runId: "", workflowId: "", versionId: "" } }
+    const reopened = try openWorkflowNotice(rig.client, scoped)
     try check(() => assert.deepStrictEqual(reopened.kind === "run" ? reopened.run.id : reopened.reason, run.id))
+    const identity = try workflowResultNoticeIdentity(scoped)
+    const again = try workflowResultNoticeIdentity(scoped)
+    const otherOrigin = try workflowResultNoticeIdentity({ ...scoped, origin: "agent:cloud" })
+    const otherVersion = try workflowResultNoticeIdentity({ ...scoped, versionId: renamed.versionId })
+    const reads = workflowNoticeReads(rig.client)
+    const decisions = [
+      try revalidateWorkflowResultNotice(scoped, reads, () => true),
+      try revalidateWorkflowResultNotice({ ...scoped, versionId: renamed.versionId }, reads, () => true),
+      try revalidateWorkflowResultNotice(scoped, reads, () => false),
+    ]
+    try check(() => assert.deepStrictEqual(
+      [identity, identity.id === otherOrigin.id, identity.bindingHash === otherOrigin.bindingHash, identity.id === otherVersion.id, decisions],
+      [again, true, false, false, ["offer", "withdraw", "stale"]]))
   }
 })
 
@@ -345,7 +410,7 @@ it.live('Remove a workflow only when its runs are settled and restore it safely 
   try check(() => assert.deepStrictEqual(phone.performed, []))
 })
 
-it.live('Change the workflow I named in my own words (spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model\'s reading of the owner\'s request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A workflow the owner names never shares its name"; spec/workflow/lifecycle.md, "Story: Hear from chat what my workflows are and what happened to them"; spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"; spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/hostedDigest.md, "A chat dossier reads only the one current reviewed phone source the owner chose")', effect () => {
+it.live(`Change the workflow I named in my own words (spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A workflow the owner names never shares its name"; spec/workflow/lifecycle.md, "Story: Hear from chat what my workflows are and what happened to them"; spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"; spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/hostedDigest.md, "A chat dossier reads only the one current reviewed phone source the owner chose")`, effect () => {
   const rig = try harness({ draft: () => JSON.stringify({ name: "Drafted", description: "Drafts a summary", source: generatedSource }) })
   const morning = (try saved(rig, greeting)).receipt
   const garden = (try saved(rig, manual("Garden digest", greeting.steps))).receipt
@@ -422,9 +487,23 @@ it.live('Change the workflow I named in my own words (spec/workflow/lifecycle.md
     ],
     names: ["Backup workflow", "Fresh one", "Garden digest", "Mom’s birthday", "Morning brief", "Parents' Day", "Reading list", "Twin", "Twin"],
   }))
+  const shown = (result: ActionResult) => [result.userFacingText, result.verifiedUserFacing]
+  const askedToBeReminded = try say("create a workflow called Plant check that reminds me to water the plants", { action: "create", name: "Plant check" })
+  const noteOf = (result: ActionResult) => [result.text?.slice(result.text.indexOf(" It cannot notify")), result.userFacingText]
+  try check(() => assert.deepStrictEqual({
+    sameNoteEitherWay: noteOf(askedToBeReminded),
+    ran: [/^\[WORKFLOW\]\n\{.*\}\n\[\/WORKFLOW\]$/u.test(ran.userFacingText ?? ""), ran.verifiedUserFacing, ran.userFacingEffectReceiptIds?.length, ran.text?.startsWith("Started Garden digest.")],
+    told: [renamed, created, listed, found].map(shown),
+    created: created.text?.includes("It cannot notify, message or remind the owner"),
+  }, {
+    ran: [true, true, 1, true],
+    told: [[undefined, undefined], [undefined, undefined], [undefined, undefined], [undefined, undefined]],
+    created: true,
+    sameNoteEitherWay: noteOf(created),
+  }))
 })
 
-it.live('Change only the workflow the planner\'s name and ID agree on (spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model\'s reading of the owner\'s request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name")', effect () => {
+it.live(`Change only the workflow the planner's name and ID agree on (spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name")`, effect () => {
   const rig = try harness()
   const named = (try saved(rig, manual("Lunch and Learn", greeting.steps))).receipt.workflowId
   const other = (try saved(rig, manual("Evening digest", greeting.steps))).receipt.workflowId
@@ -440,7 +519,7 @@ it.live('Change only the workflow the planner\'s name and ID agree on (spec/work
     ["WORKFLOW_REF_MISMATCH", true, "Talk and Learn: Q4", "Evening digest", false]))
 })
 
-it.live('Decide one reviewed approval once and run its device step only as reviewed (spec/workflow/approvals.md, "Story: Decide one reviewed approval once and run its device step only as reviewed"; spec/workflow/runScope.md, "Story: A reviewed calendar read stays inside its run\'s scope")', effect () => {
+it.live(`Decide one reviewed approval once and run its device step only as reviewed (spec/workflow/approvals.md, "Story: Decide one reviewed approval once and run its device step only as reviewed"; spec/workflow/runScope.md, "Story: A reviewed calendar read stays inside its run's scope")`, effect () => {
   const phone: Phone = { performed: [], notes: [{ id: "n1", title: "Plan", text: "Ship it" }] }
   const rig = try harness({ phone })
   const revision = try workflowSha(["Plan", "Ship it"])
@@ -565,7 +644,7 @@ it.live('Acknowledge a page of digests only after it is stored (spec/workflow/ho
   }
 })
 
-it.live('Run a digest over a live Google source read through managed Google (spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored"; spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible"; spec/workflow/hostedDigest.md, "Story: Read my evening brief over the evening\'s window")', effect () => {
+it.live(`Run a digest over a live Google source read through managed Google (spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored"; spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible"; spec/workflow/hostedDigest.md, "Story: Read my evening brief over the evening's window")`, effect () => {
   provide KeyValueStore.layerMemory {
     const prompts: string[] = []
     const google = {
@@ -581,9 +660,11 @@ it.live('Run a digest over a live Google source read through managed Google (spe
       calendarFeed: () => Promise.resolve({ calendarId: "work@example.com", events: [], syncedAt: new Date().toISOString() }),
     } as unknown as ManagedGoogleReads
     const reads: string[] = []
+    const nativeExpiries: number[] = []
     let held: { readonly granting: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> } | undefined
     const native: WorkflowNativeDigests = {
-      grant: () => effect {
+      grant: (_selection, expiresAt) => effect {
+        nativeExpiries.push(expiresAt)
         const gate = held
         if (gate !== undefined) {
           try Deferred.succeed(gate.granting, undefined)
@@ -595,6 +676,45 @@ it.live('Run a digest over a live Google source read through managed Google (spe
     }
     const rig = try harness({ google, native, draft: (prompt) => { prompts.push(prompt); return "Your morning brief" } })
     const protocol = hostedDigestProtocol(rig.request)
+    const phoneLive = { provider: "native", ownerId: owner, agentId: "agent", ...device, sourceId: "tasks", revision: "a".repeat(64) }
+    const legacyWindow = { observedAt: "2026-03-02t11:00+0000", expiresAt: "Thu, 05 Mar 2026 12:00:00 GMT" }
+    const legacySource = { id: "phone-legacy", kind: "tasks", label: "Earlier phone source", ...legacyWindow, live: phoneLive, confirmed: true }
+    const earlierSources = [
+      { id: "phone-before-update", observedAt: "2026-03-02T11:00:00.000Z", expiresAt: "2026-02-30T13:00:00.000Z" },
+      { id: "phone-before-update-observed", observedAt: "2026-02-30T11:00:00.000Z", expiresAt: "2026-03-05T12:00:00.000Z" },
+    ]
+    const historical: { id: string; revision: string; submitted: object }[] = []
+    for (const earlierSource of earlierSources) {
+      const { id, observedAt, expiresAt } = earlierSource
+      const fields = { id, kind: "tasks", label: "Previously stored phone source",
+        text: "Fresh selected-account read is resolved only at the scheduled occurrence.", live: phoneLive, observedAt, expiresAt }
+      const { text: _text, ...source } = fields
+      const revision = try workflowSha(fields)
+      const row = { ...fields, revision, revoked: false }
+      try promise(() => rig.host.sql.transaction((db) => db.query("INSERT INTO workflow_digest_sources (owner, id, data) VALUES ($1, $2, $3::jsonb)",
+        [owner, source.id, JSON.stringify(row)])))
+      historical.push({ id: source.id, revision, submitted: { ...source, confirmed: true } })
+    }
+    const attempted = try promise(() => publishDigestSourcesAt(rig.routes, Date.parse("2026-03-02T12:00:00.000Z"),
+      { ...legacySource, id: "phone-impossible", observedAt: "2026-02-30T11:00:00.000Z" }, legacySource, historical))
+    try check(() => {
+      const listed = Schema.decodeUnknownSync(Schema.Struct({ sources: Schema.Array(Schema.Struct({
+        id: Schema.String, observedAt: Schema.String, expiresAt: Schema.String,
+      })) }))(attempted.listed.body)
+      assert.deepStrictEqual(attempted.replayed.body, attempted.saved.body)
+      assert.deepStrictEqual({
+        refusals: [attempted.refused.status, attempted.refused.body], accepted: attempted.saved.status,
+        replay: attempted.replayed.status,
+        historical: attempted.historicalStatuses,
+        stored: listed.sources, nativeExpiries,
+      }, {
+        refusals: [400, { error: "Source must have a valid explicit freshness window of at most seven days",
+          code: "HOSTED_SOURCE_NOT_SAVED", mutationId: "phone-impossible" }], accepted: 200,
+        replay: 200, historical: [[200, 409, 409], [200, 409, 409]],
+        stored: [...earlierSources, { id: legacySource.id, ...legacyWindow }],
+        nativeExpiries: [Date.parse(legacyWindow.expiresAt)],
+      })
+    })
     const [account] = try protocol.liveAccounts()
     const calendars = try protocol.liveCalendars(account)
     try check(() => assert.deepStrictEqual([account.kinds, calendars.calendars.map((calendar) => calendar.calendarId)], [["email", "calendar"], ["work@example.com"]]))
@@ -614,7 +734,6 @@ it.live('Run a digest over a live Google source read through managed Google (spe
     const results = try inbox.sync(protocol, 1)
     try check(() => assert.deepStrictEqual([done.status, results.map((result) => result.status), prompts.some((prompt) => prompt.includes("live_selected_google_read") && prompt.includes("Release"))], ["finished", ["finished"], true], done.error))
 
-    const phoneLive = { provider: "native", ownerId: owner, agentId: "agent", ...device, sourceId: "tasks", revision: "a".repeat(64) }
     const phoneSaved = try protocol.mutate("sources", { id: "phone-1", kind: "tasks", label: "Tasks", observedAt: new Date(Date.now() - 1000).toISOString(), expiresAt, live: phoneLive, confirmed: true })
     const phoneRevision = (phoneSaved.source as { readonly revision: string }).revision
     const evening = try protocol.mutate("loops", { mutationId: "loop-evening", confirmed: true, spec: { version: 1, template: "evening", sourceId: "phone-1", sourceRevision: phoneRevision, timeZone: "UTC", localTime, enabled: true } })
@@ -655,7 +774,7 @@ export default async function (ctx: WorkflowContext) {
 }
 `
 
-it.live('Turn on generated code only after review and resume it without repeating an effect (spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does"; spec/workflow/generated.md, "Story: Resume generated code after a wait without repeating what it already did"; spec/workflow/generated.md, "A draft the check refuses is repaired once before it is refused"; spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes")', effect () => {
+it.live('Turn on generated code only after review and resume it without repeating an effect (spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does"; spec/workflow/generated.md, "Story: Resume generated code after a wait without repeating what it already did"; spec/workflow/generated.md, "A draft the check refuses is repaired once before it is refused"; spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes"; spec/workflow/notices.md, "A pending approval is offered again only while its run is unchanged and unsettled"; spec/workflow/notices.md, "A finished result is offered only for its own run, while its owner is current, under one identity per scope, run and version")', effect () => {
   const asked: string[] = []
   const leaky = `import { readFileSync } from "node:fs"\n${generatedSource}`
   const repairing = try harness({ draft: (prompt) => { asked.push(prompt); return JSON.stringify({ name: "Summary", description: "", source: asked.length === 1 ? leaky : generatedSource }) } })
@@ -685,8 +804,20 @@ it.live('Turn on generated code only after review and resume it without repeatin
   const run = try rig.client.run(receipt.workflowId, on.versionId, () => succeed(undefined))
   const asking = try settled(rig.client, run, (found) => found.status === "waiting-approval")
   const approval = (try rig.client.approvals(asking))?.approvals[0]
-  if (approval === undefined) return try die(new Error("The generated approval was not requested"))
+  if (approval?.expiresAt === undefined) return try die(new Error("The generated approval was not requested"))
+  const route = { scope: "alpha-phone", origin: "agent:local", ownerId: "organization:owner", agentId: "agent",
+    workflowId: asking.workflowId, runId: asking.id, versionId: asking.versionId }
+  const binding = try workflowApprovalNoticeIdentity(route, workflowApprovalProposalId(approval))
+  const notice = { ...binding, route, expiresAt: approval.expiresAt }
+  const noticeReads = workflowNoticeReads(rig.client)
+  const pending = try revalidateWorkflowApprovalNotice(notice, noticeReads, () => true)
+  const changed = try revalidateWorkflowApprovalNotice({ ...notice, expiresAt: notice.expiresAt + 1 }, noticeReads, () => true)
+  const staleOwner = try revalidateWorkflowApprovalNotice(notice, noticeReads, () => false)
+  const unfinishedResult = try revalidateWorkflowResultNotice(route, noticeReads, () => true)
+  try check(() => assert.deepStrictEqual([pending, changed, staleOwner, unfinishedResult], ["resume", "withdraw", "stale", "withdraw"]))
   try rig.client.decideApproval(asking, approval, true)
+  const decided = try revalidateWorkflowApprovalNotice(notice, noticeReads, () => true)
+  try check(() => assert.strictEqual(decided, "withdraw"))
   const waiting = try settled(rig.client, asking, (found) => found.status === "waiting-event")
   const early = try Effect.flip(rig.request(`/api/workflow/executions/${waiting.id}/signals/other`, { payload: null }))
   try check(() => assert.equal(early._tag === "WorkflowHttpError" ? early.status : 0, 409))
@@ -751,7 +882,7 @@ export default async function (ctx: WorkflowContext) {
 }
 `
 
-it.live('Recover a parked workflow without creating a second execution, past rows it cannot read, and keep each run storable and bounded (spec/workflow/execution.md, "Story: Recover a parked workflow without creating a second execution"; spec/workflow/execution.md, "One unreadable run or schedule does not stop the recovery of the others"; spec/workflow/execution.md, "A run\'s stored record leaves out U+0000, which the store cannot hold"; spec/workflow/execution.md, "A stored run keeps its newest 200 progress events and every timer and approval event, and counts the ones it dropped")', effect () => {
+it.live(`Recover a parked workflow without creating a second execution, past rows it cannot read, and keep each run storable and bounded (spec/workflow/execution.md, "Story: Recover a parked workflow without creating a second execution"; spec/workflow/execution.md, "One unreadable run or schedule does not stop the recovery of the others"; spec/workflow/execution.md, "A run's stored record leaves out U+0000, which the store cannot hold"; spec/workflow/execution.md, "A stored run keeps its newest 200 progress events and every timer and approval event, and counts the ones it dropped")`, effect () => {
   const nul = String.fromCharCode(0)
   const rig = try harness({ draft: () => `Invoice 42${nul} paid` })
   const invoice = (try saved(rig, manual("Invoice summary", [
@@ -877,6 +1008,48 @@ it.live('Import only complete reviewed workflow source, and run only a worker bu
   }
 })
 
+function hostBridge(serviceType: string): ServiceClass {
+  return class HostBridge extends Service {
+    static override serviceType = serviceType
+    override capabilityDescription = "A host bridge the workflow plugin finds by name"
+    static override start(runtime: IAgentRuntime): Promise<Service> { return Promise.resolve(new HostBridge(runtime)) }
+    enrollment(): Promise<undefined> { return Promise.resolve(undefined) }
+    perform(): Promise<unknown> { return Promise.resolve({ kind: "applied" }) }
+    grant(): Promise<{ readonly timeZone: string }> { return Promise.resolve({ timeZone: "UTC" }) }
+    read(): Promise<string> { return Promise.resolve("") }
+    override stop(): Promise<void> { return Promise.resolve() }
+  }
+}
+
+it.live(`Offer workflows through the pinned worker and the host's bridges, which start after the plugin has initialized (spec/agent/plugins/profile.md, "Story: Run my workflows only in the pinned worker"; spec/agent/plugins/profile.md, "Host runtime services register with storage before every listed plugin, never under an agent service's name, and a pinned worker is the workflow-worker service")`, effect () => {
+  const state = try acquireRelease(promise(() => scratch("workflow-agent-")), (made) => promise(() => made.remove()))
+  const workers = try acquireRelease(promise(() => scratch("workflow-pinned-")), (made) => promise(() => made.remove()))
+  const { workflowWorker, token, socket } = try promise(() => pinnedLaunch(workers.path, state.path))
+  const parsed = try parseLaunch(JSON.stringify({
+    schema: 1, character: { name: "Eliza", system: "Help the owner run reviewed workflows." },
+    policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE"] }, plugins: { load: [workflowPlugin.name] } },
+    model: { backend: "none" }, embeddings: "none", persistMemory: false, callerRole: "owner", workflowWorker,
+  }), JSON.stringify({ version: 1, token, epoch: 1 }))
+  try acquireRelease(
+    startAgent({
+      ...parsed, stateDirectory: state.path, binding: { kind: "socket", path: socket },
+      bundled: new Map([[workflowPlugin.name, workflowPlugin]]), runtimeServices: [hostBridge(WORKFLOW_DEVICE_SERVICE), hostBridge(WORKFLOW_NATIVE_DIGEST_SERVICE)],
+    }),
+    (agent) => promise(() => agent.stop()),
+  )
+  const routes = workflowPlugin.routes ?? []
+  const request: WorkflowRequest = effect (path, body) => {
+    const answer = try promise(() => call(routes, path, body))
+    if (answer.status >= 300) throw workflowHttpError(answer.status, answer.body)
+    return answer.body
+  }
+  const status = try workflowClient(request).status()
+  const digests = try hostedDigestProtocol(request).capabilities()
+  const catalog = try workflowClient(request).phoneCatalog()
+  const notes = catalog.palette.flatMap((group) => group.operations).find((operation) => operation.id === "selected_notes")
+  try check(() => assert.deepStrictEqual([status.ready, digests.nativeSources, notes?.available], [true, true, true]))
+}, 180_000)
+
 it.live('Keep the workflows I saved before this version (spec/workflow/earlierStore.md, "Story: Keep the workflows I saved before this version"; spec/workflow/earlierStore.md, "The earlier workflow store is imported once, in one commit, and never again"; spec/workflow/earlierStore.md, "An earlier workflow comes back with its reviewed steps or digest preset, and on only where this version would turn it on"; spec/workflow/earlierStore.md, "Earlier runs come back as finished history, and an earlier run that had not finished never continues")', effect () => {
   const rig = try harness({ earlier: { broken: true, workflows: [], revisions: [], executions: [], sources: [] } })
   const unread = rig.service.status() as { readonly earlierImport?: unknown }
@@ -943,4 +1116,184 @@ it.live('Keep the workflows I saved before this version (spec/workflow/earlierSt
   const again = try openWorkflows(rig.host)
   const ids = (try again.list(false)).map((row) => row.id)
   try check(() => assert.deepStrictEqual([(again.status() as { readonly earlierImport?: unknown }).earlierImport, ids.includes("wf-late"), ids.length], [imported, false, 3]))
+})
+
+it.live('Dispatch workflows idempotently, serve revision and evaluation routes, and format digest zone notes (spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"; spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored")', effect () => {
+  const rig = try harness({
+    draft: (prompt, opts) => opts?.purpose === "fast_eval"
+      ? JSON.stringify({ passed: true, score: 0.95, reason: "Clear greeting output" })
+      : prompt.includes("Write one TypeScript module")
+        ? JSON.stringify({ name: "Batch code", description: "Batch", source: generatedSource })
+        : "Drafted reply",
+  })
+  const { catalog, receipt } = try saved(rig, greeting)
+  const edited = try rig.client.validatePhone({ ...greeting, name: "Morning note v2" }, catalog)
+  try rig.client.savePhone(edited.spec, catalog, {
+    mutationId: "77777777-7777-4777-8777-777777777777", specDigest: edited.specDigest, compilerRevision: catalog.compilerRevision,
+    workflowId: receipt.workflowId, versionId: receipt.versionId,
+  })
+  const revList = try rig.client.revisions(receipt.workflowId)
+  const restored = try rig.client.restoreRevision(receipt.workflowId, receipt.versionId)
+  const run = try rig.client.run(receipt.workflowId, restored.versionId, () => succeed(undefined))
+  try settled(rig.client, run)
+
+  const servicesMap = new Map<string, unknown[]>()
+  const fakeRuntime = { services: servicesMap } as unknown as IAgentRuntime
+  registerWorkflowDispatchService(fakeRuntime, () => rig.service)
+  const registeredBefore = servicesMap.has(WORKFLOW_DISPATCH_SERVICE_TYPE)
+  const dispatch = createWorkflowDispatchService(() => rig.service)
+  const firstDispatch = try promise(() => dispatch.execute(receipt.workflowId, { source: "trigger" }, { idempotencyKey: "k-1" }))
+  const dupDispatch = try promise(() => dispatch.execute(receipt.workflowId, { source: "trigger" }, { idempotencyKey: "k-1" }))
+  const missingDispatch = try promise(() => dispatch.execute("nonexistent-wf", {}, { idempotencyKey: "k-2" }))
+  if (firstDispatch.executionId !== undefined) try settled(rig.client, { id: firstDispatch.executionId, workflowId: receipt.workflowId })
+  unregisterWorkflowDispatchService(fakeRuntime)
+  const suite = try rig.client.evaluationSamples(receipt.workflowId)
+
+  const protocol = hostedDigestProtocol(rig.request)
+  const digestAvailable = try protocol.available()
+  const zoneNote = digestZoneNote({ removed: false, spec: { version: 1, template: "morning", sourceId: "s1", sourceRevision: "a".repeat(64), timeZone: "America/New_York", localTime: "08:00", enabled: true } }, "UTC", Date.UTC(2026, 6, 1, 12, 0))
+  const sameZoneNote = digestZoneNote({ removed: false, spec: { version: 1, template: "morning", sourceId: "s1", sourceRevision: "a".repeat(64), timeZone: "UTC", localTime: "08:00", enabled: true } }, "UTC", Date.UTC(2026, 6, 1, 12, 0))
+  try check(() => assert.deepStrictEqual({
+    revisions: revList.revisions.length >= 2,
+    restoredVersionChanged: restored.versionId !== revList.currentVersionId,
+    registered: [registeredBefore, servicesMap.has(WORKFLOW_DISPATCH_SERVICE_TYPE)],
+    dispatchOk: firstDispatch.ok && firstDispatch.dedup !== true,
+    dispatchDedup: dupDispatch.ok && dupDispatch.dedup === true && dupDispatch.executionId === firstDispatch.executionId,
+    dispatchMissing: missingDispatch.ok === false && missingDispatch.code === "workflow_not_found",
+    suiteCount: suite.sampleCount >= 1 && suite.summary?.passRate === 1,
+    digestAvailable,
+    zoneNote: [zoneNote.includes("America/New_York"), sameZoneNote],
+  }, {
+    revisions: true,
+    restoredVersionChanged: true,
+    registered: [true, false],
+    dispatchOk: true,
+    dispatchDedup: true,
+    dispatchMissing: true,
+    suiteCount: true,
+    digestAvailable: true,
+    zoneNote: [true, ""],
+  }))
+})
+
+it.live('Bound workflow budgets, compact oversized context, execute parallel DAG waves and keep prompt prefixes cache-stable (spec/workflow/budget.md, "Story: Bound workflow tokens, model calls and cost across multi-step runs"; spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings"; spec/workflow/budget.md, "Story: Compact step context, batch independent DAG steps and route fast evaluations"; spec/workflow/budget.md, "Step context compaction bounds every prompt input to the configured window"; spec/workflow/budget.md, "Parallel DAG waves batch only ready non-barrier steps"; spec/workflow/budget.md, "Fast evaluations and short step drafts route to the fast model tier")', effect () => {
+  const seenCalls: { readonly prompt: string; readonly modelClass: string | undefined; readonly purpose: string | undefined; readonly maxTokens: number | undefined }[] = []
+  const rig = try harness({
+    draft: (prompt, opts) => {
+      seenCalls.push({ prompt, modelClass: opts?.modelClass, purpose: opts?.purpose, maxTokens: opts?.maxTokens })
+      return `ok:${seenCalls.length}`
+    },
+  })
+
+  const parallelSpec = manual("Parallel DAG", [
+    { id: "root", kind: "Read", operation: "supplied_text", text: "alpha data" },
+    { id: "branchA", kind: "Write", operation: "model_draft", source: "root", instruction: "Summarize A" },
+    { id: "branchB", kind: "Write", operation: "model_draft", source: "root", instruction: "Summarize B" },
+    { id: "branchC", kind: "Write", operation: "model_draft", source: "root", instruction: "Summarize C" },
+  ])
+  const { receipt: dagReceipt } = try saved(rig, parallelSpec)
+  const dagRun = try rig.client.run(dagReceipt.workflowId, dagReceipt.versionId, () => succeed(undefined))
+  const dagDone = try settled(rig.client, dagRun)
+  const dagStored = try rig.service.runOf(dagDone.id)
+
+  const bigText = "HEAD-MARKER " + "x".repeat(15_500) + " TAIL-MARKER"
+  const compactSpec = manual("Compact chain", [
+    { id: "big", kind: "Read", operation: "supplied_text", text: bigText },
+    { id: "draft", kind: "Write", operation: "model_draft", source: "big", instruction: "Summarize key points" },
+  ])
+  const { receipt: compactReceipt } = try saved(rig, compactSpec)
+  const compactRun = try rig.client.run(compactReceipt.workflowId, compactReceipt.versionId, () => succeed(undefined))
+  const compactDone = try settled(rig.client, compactRun)
+  const compactStored = try rig.service.runOf(compactDone.id)
+
+  const explicitCallAt = seenCalls.length
+  const explicitBudget = try rig.service.run(compactReceipt.workflowId, {
+    input: { budget: { maxRunTokens: 10_000, maxStepTokens: 10_000, maxModelCalls: 1, maxCostMicros: 500_000 } },
+    submissionId: "77777777-7777-4777-8777-777777777777",
+    expectedVersionId: compactReceipt.versionId,
+  })
+  const explicitDone = try settled(rig.client, { id: explicitBudget.execution.id, workflowId: compactReceipt.workflowId })
+  const explicitLimit = seenCalls[explicitCallAt]?.maxTokens
+
+  const costCallAt = seenCalls.length
+  const costBudget = try rig.service.run(compactReceipt.workflowId, {
+    input: { budget: { maxCostMicros: 20_000 } },
+    submissionId: "76767676-7676-4676-8767-767676767676",
+    expectedVersionId: compactReceipt.versionId,
+  })
+  const costDone = try settled(rig.client, { id: costBudget.execution.id, workflowId: compactReceipt.workflowId })
+  const costLimit = seenCalls[costCallAt]?.maxTokens
+
+  const overBudget = try rig.service.run(dagReceipt.workflowId, {
+    input: { budget: { maxRunTokens: 10000, maxStepTokens: 10000, maxModelCalls: 1, maxCostMicros: 500000 } },
+    submissionId: "88888888-8888-4888-8888-888888888888",
+    expectedVersionId: dagReceipt.versionId,
+  })
+  const overDone = try settled(rig.client, { id: overBudget.execution.id, workflowId: dagReceipt.workflowId })
+
+  const batchGenSource = `import type { WorkflowContext } from "eliza-workflow"
+export default async function (ctx: WorkflowContext) {
+  const packed = ctx.compact("A".repeat(400), 120)
+  const answers = await ctx.generateBatch("fanout", [{ prompt: "First", fast: true }, { prompt: "Second", fast: true }])
+  return { packedLen: packed.length, answers }
+}
+`
+  const genSaved = try rig.request("/api/workflow/workflows", {
+    name: "Batch generated", description: "Parallel generateBatch", source: batchGenSource, mutationId: "99999999-9999-4999-8999-999999999999",
+  })
+  const genRec = (genSaved as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
+  try rig.client.reviewGenerated(genRec.workflowId, genRec.versionId, genRec.sourceDigest)
+  const genRun = try rig.client.run(genRec.workflowId, genRec.versionId, () => succeed(undefined))
+  const genDone = try settled(rig.client, genRun)
+
+  const runtime = chatRuntime()
+  workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
+  const listResult = try promise(() => workflowAction.handler(runtime, { content: { text: "list" } } as Memory, undefined, { parameters: { action: "list" } }) as Promise<ActionResult>)
+  const statusRes = try promise(() => workflowStatusProvider.get(runtime, { content: { text: "" } } as Memory, {} as Parameters<Provider["get"]>[2]))
+  const summaryLine = workflowAction.summarize?.(listResult, { action: "list" })
+
+  const prefixA = generatedDraftPrompt("first task").split("\n---INPUT---\n")[0]
+  const prefixB = generatedDraftPrompt("second task").split("\n---INPUT---\n")[0]
+  const compactedCheck = compactStepOutput("0123456789".repeat(500), 200)
+  const shortDraftCalls = seenCalls.slice(0, 3)
+  const bigDraftCall = seenCalls[3]
+
+  const paramNames = (workflowAction.parameters ?? []).map((p) => p.name)
+  const paramsSorted = paramNames.every((name, i) => i === 0 || paramNames[i - 1]! < name)
+  const inputOpenObject = workflowAction.parameters?.find((p) => p.name === "input")?.schema.additionalProperties === true
+  try check(() => assert.deepStrictEqual({
+    dagStatus: dagDone.status,
+    dagModelCalls: dagStored.budget?.modelCallsUsed,
+    draftsUseFullCompletionCapacity: shortDraftCalls.every((call) => call.maxTokens === undefined),
+    explicitBudgetUsed: explicitDone.status === "finished" && explicitLimit !== undefined && explicitLimit > 4096 && explicitLimit < 10_000,
+    ownerCostLimitUsed: costDone.status === "finished" && costLimit !== undefined && costLimit > 0 && costLimit < 4096,
+    dagAllFastTier: shortDraftCalls.every((call) => call.modelClass === "TEXT_SMALL" && call.prompt.startsWith(WORKFLOW_MODEL_DRAFT_STATIC_PREFIX)),
+    compactStatus: compactDone.status,
+    compactCount: compactStored.compactedSteps,
+    compactUsesLargeTier: bigDraftCall?.modelClass === "TEXT_LARGE",
+    compactBounded: (bigDraftCall?.prompt.length ?? 999999) < 13_500 && bigDraftCall?.prompt.includes("compactedFromChars") === true,
+    overBudgetFailed: overDone.status === "failed" && (overDone.error ?? "").includes("budget"),
+    genDone: [genDone.status, genDone.output?.includes('"packedLen":120')],
+    staticPrefixesMatch: prefixA === prefixB && prefixA.length > 400,
+    compactedHelper: [compactedCheck.compacted, compactedCheck.retainedChars <= 200],
+    actionOpt: [workflowAction.toolSchemaStrict, workflowAction.cacheStable, paramsSorted, inputOpenObject, (workflowAction.descriptionCompressed?.length ?? 999) < 350, listResult.promptDataMode, summaryLine],
+    providerOpt: [workflowStatusProvider.cacheStable, workflowStatusProvider.dynamic, Boolean(statusRes.discoveryText)],
+  }, {
+    dagStatus: "finished",
+    dagModelCalls: 3,
+    draftsUseFullCompletionCapacity: true,
+    explicitBudgetUsed: true,
+    ownerCostLimitUsed: true,
+    dagAllFastTier: true,
+    compactStatus: "finished",
+    compactCount: 1,
+    compactUsesLargeTier: true,
+    compactBounded: true,
+    overBudgetFailed: true,
+    genDone: ["finished", true],
+    staticPrefixesMatch: true,
+    compactedHelper: [true, true],
+    actionOpt: [true, true, true, true, true, "replace-data", "WORKFLOW list [ok]"],
+    providerOpt: [false, true, true],
+  }))
 })

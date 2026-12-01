@@ -6,7 +6,7 @@ product's wake names on the device. This spec decides whether a listener
 APK may be staged into an image and whether the image activates it. The
 shell is `stageListener`, `verifyListenerQualification` and
 `listenerPermissions` in `src/image/listener.vibe`, exported from
-`@elizaos/os/image`. Sources: develop's `sense-listener.mjs` (staging
+`@elizaos/os`. Sources: develop's `sense-listener.mjs` (staging
 half), `verify-sense-apk.py` and `sense-systemui.mjs`, and the staged
 policy and qualification check a downstream image used.
 
@@ -211,8 +211,9 @@ pure val reviewedInputs: QualifiedInputs = { packageName: { parent: "com.example
   sepolicy: Sha256({ hex: "s1" }), patches: List({ name: "ops", manifestSha256: "p2" }, { name: "chip", manifestSha256: "p1" }) }
 pure val reviewedGates: List[GateRow] = listenerGates.listMap(g => { gate: g, result: GatePassed({ evidence: Sha256({ hex: "v1" }) }) })
 pure val reviewedSigner: Digest = Sha256({ hex: "c1" })
+pure def joinPermissions(a: List[str], b: List[str]): List[str] = a.concat(b)
 pure val reviewedListener: ListenerApk = { packageName: { parent: "com.example", leaf: "sense" }, sha256: Sha256({ hex: "l1" }), signer: OneSigner({ certificate: reviewedSigner }),
-  buildType: ReleaseBuild, requested: listenerPrivilegedPermissions.concat(listenerRequiredPermissions), layout: ZipAligned, speech: SpeechPinned }
+  buildType: ReleaseBuild, requested: joinPermissions(listenerPrivilegedPermissions, listenerRequiredPermissions), layout: ZipAligned, speech: SpeechPinned }
 pure val reviewedRequest: ListenerRequest = { launcherPackage: "com.example", launcherSigner: reviewedSigner, launcherApk: Sha256({ hex: "a1" }), launcherDescriptor: Sha256({ hex: "d1" }),
   listener: reviewedListener, descriptor: ListenerReviewed({ bytes: Sha256({ hex: "d2" }), packageName: reviewedListener.packageName, apk: Sha256({ hex: "l1" }), certificate: reviewedSigner }),
   wakeNames: List(WakeWord({ word: "hey" })), overlay: { roles: indicatorExemptRoles.listMap(r => { role: r, value: RoleCleared }), microphoneToggle: true, powerAssistant: true,
@@ -238,17 +239,19 @@ pure def lawWithoutARecordOnlyDevelopmentStagesInert(mode: StagingMode): bool =
     == (if (mode == StageDevelopment) ListenerStaged({ reach: ListenerInert, speechIncluded: true }) else refuse(QualificationMissing))
 ```
 
-## Story: Activate the listener only on a qualified image
+## Story: Activate an enrolled listener with qualification required in production
 
-> As a product maker, I want the listener activated only from the
-> qualification record my product enrolled for exactly these inputs, so
-> that a record made for other bytes, another signer or another source can
-> never switch on an always-listening app.
+> As a product maker, I want the listener activated on release images only
+> from the qualification record my product enrolled for exactly these inputs
+> (and on development images from an enrolled record even before
+> qualification passes), so that a record made for other bytes, another
+> signer or another source can never switch on an always-listening app.
 
 Activation writes the listener image feature and the component override
-([provisioning](./provisioning.md)). The record is the consumer's; its
-gates are the device checks of the consumer's qualification plan, each
-passed with the digest of its evidence.
+([provisioning](./provisioning.md)). The record is the consumer's; on
+release images its gates (the device checks of the consumer's qualification
+plan) must each be passed with the digest of its evidence, while development
+images can also activate from an enrolled unqualified record.
 
 ### A qualification record counts only when its bytes are the enrolled ones and it names every input of this image
 

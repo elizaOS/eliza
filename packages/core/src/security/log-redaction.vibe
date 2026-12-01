@@ -99,20 +99,39 @@ const HTTP_AUTH_PARAM_LIST_PATTERN =
   `(?:,${HTTP_BWS_PATTERN})*${HTTP_AUTH_PARAM_PATTERN}(?:(?:${HTTP_BWS_PATTERN},)+${HTTP_BWS_PATTERN}${HTTP_AUTH_PARAM_PATTERN})*(?:${HTTP_BWS_PATTERN},)*`
 const HTTP_TOKEN68_PATTERN = String.raw`[A-Za-z0-9._~+/\-]+={0,}`
 
+const DOUBLE_QUOTED_VALUE_CHAR_PATTERN = String.raw`[^"\\\r\n]|\\.`
+const CONTRACTION_APOSTROPHE_PATTERN = String.raw`'(?:[sdmt]|ll|re|ve)\b`
+const SINGLE_QUOTED_VALUE_CHAR_PATTERN = String.raw`[^'\\\r\n]|\\.|${CONTRACTION_APOSTROPHE_PATTERN}`
+const SINGLE_QUOTED_FALLBACK_VALUE_CHAR_PATTERN = String.raw`[^"'\s]|${CONTRACTION_APOSTROPHE_PATTERN}`
+const SINGLE_QUOTED_MULTILINE_FALLBACK_VALUE_CHAR_PATTERN = String.raw`[^'"\\]|${CONTRACTION_APOSTROPHE_PATTERN}`
+const MULTILINE_VALUE_CHAR_PATTERN = String.raw`[\r\n]|\\[\r\n\u2028\u2029]`
+const SENSITIVE_KEY_PATTERN = String.raw`(?:password|passwd|passphrase|mnemonic|seed|credential|secret|token|api[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bot[_-]?token|session[_-]?key|private[_-]?key|client[_-]?secret|seed[_-]?phrase)`
+const SENSITIVE_KEY_TAIL_PATTERN = String.raw`(?:^|[^A-Za-z0-9_-])(?:--?(?:[a-z0-9]+[_-])*${SENSITIVE_KEY_PATTERN}\b\s*[=:]?\s*|(?:[a-z0-9]+[_-])*${SENSITIVE_KEY_PATTERN}\b\s*[=:]\s*)["']`
+const QUOTED_VALUE_END_PATTERN = String.raw`(?=[\s,.;:!?"')\]}&|/<>#+\`\u2013\u2014]|$)`
+const QUOTED_VALUE_CLOSE_PATTERN = String.raw`(?:(?:${QUOTED_VALUE_END_PATTERN})|(?<!${SENSITIVE_KEY_TAIL_PATTERN})(?<!\s["']))`
+const SINGLE_QUOTED_VALUE_CLOSE_PATTERN = String.raw`${QUOTED_VALUE_CLOSE_PATTERN}(?!(?:[sdmt]|ll|re|ve)(?=[\s,.;:!?]))`
+const QUOTED_VALUE_FALLBACK_PATTERN = String.raw`(?:"([^"'\s]+)"${QUOTED_VALUE_CLOSE_PATTERN}|'((?:${SINGLE_QUOTED_FALLBACK_VALUE_CHAR_PATTERN})+)'${SINGLE_QUOTED_VALUE_CLOSE_PATTERN})`
+const QUOTED_VALUE_PATTERN = String.raw`(?:"((?:${DOUBLE_QUOTED_VALUE_CHAR_PATTERN})+)"${QUOTED_VALUE_CLOSE_PATTERN}|'((?:${SINGLE_QUOTED_VALUE_CHAR_PATTERN})+)'${SINGLE_QUOTED_VALUE_CLOSE_PATTERN}|${QUOTED_VALUE_FALLBACK_PATTERN})`
+const MULTILINE_QUOTED_VALUE_FALLBACK_PATTERN = String.raw`(?:"([^"'\\]+)"${QUOTED_VALUE_CLOSE_PATTERN}|'((?:${SINGLE_QUOTED_MULTILINE_FALLBACK_VALUE_CHAR_PATTERN})+)'${SINGLE_QUOTED_VALUE_CLOSE_PATTERN})`
+const QUOTED_JSON_VALUE_PATTERN = String.raw`(?:"((?:${DOUBLE_QUOTED_VALUE_CHAR_PATTERN}|${MULTILINE_VALUE_CHAR_PATTERN})+)"${QUOTED_VALUE_CLOSE_PATTERN}|"([^"]+)"${QUOTED_VALUE_CLOSE_PATTERN})`
+const QUOTED_MULTILINE_VALUE_PATTERN = String.raw`(?:${MULTILINE_QUOTED_VALUE_FALLBACK_PATTERN}|"((?:${DOUBLE_QUOTED_VALUE_CHAR_PATTERN}|${MULTILINE_VALUE_CHAR_PATTERN})+)"${QUOTED_VALUE_CLOSE_PATTERN}|'((?:${SINGLE_QUOTED_VALUE_CHAR_PATTERN}|${MULTILINE_VALUE_CHAR_PATTERN})+)'${SINGLE_QUOTED_VALUE_CLOSE_PATTERN})`
+const QUOTED_OR_BARE_VALUE_PATTERN = String.raw`(?:${QUOTED_VALUE_PATTERN}|([^\s"']+))`
+
 export const SENSITIVE_ASSIGNMENT_PATTERNS: readonly string[] = [
   String
-    .raw`/(?<![A-Za-z0-9_-])(?:[a-z0-9]+[_-])*(?:password|passwd|passphrase|mnemonic|seed|credential|secret|token|api[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bot[_-]?token|session[_-]?key|private[_-]?key|client[_-]?secret|seed[_-]?phrase)\b\s*[=:]\s*(["']?)([^\s"'\\]+)\1/gi`,
+    .raw`/(?<![A-Za-z0-9_-])(?:[a-z0-9]+[_-])*${SENSITIVE_KEY_PATTERN}\b\s*[=:]\s*${QUOTED_OR_BARE_VALUE_PATTERN}/gi`,
   String
-    .raw`/\b(?:[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|MNEMONIC|SEED|CREDENTIAL)|(?:api_key|access_token|refresh_token|auth_token|bot_token|session_key|private_key|client_secret|seed_phrase|connection_string|webhook_url))\b\s*[=:]\s*(["']?)([^\s"'\\]+)\1/g`,
+    .raw`/\b(?:[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|MNEMONIC|SEED|CREDENTIAL)|(?:api_key|access_token|refresh_token|auth_token|bot_token|session_key|private_key|client_secret|seed_phrase|connection_string|webhook_url))\b\s*[=:]\s*${QUOTED_OR_BARE_VALUE_PATTERN}/g`,
 ]
 
 export const SENSITIVE_TEXT_PATTERNS: readonly string[] = [
   ...SENSITIVE_ASSIGNMENT_PATTERNS,
   String
-    .raw`"(?:apiKey|token|secret|password|passwd|accessToken|access_token|refreshToken|refresh_token|mnemonic|seedPhrase|passphrase|privateKey|credential|clientSecret|client_secret|sessionKey|session_key|authToken|auth_token|botToken|bot_token|connectionString|connection_string|webhookUrl|webhook_url)"\s*:\s*"([^"]+)"`,
+    .raw`"(?:apiKey|token|secret|password|passwd|accessToken|access_token|refreshToken|refresh_token|mnemonic|seedPhrase|passphrase|privateKey|credential|clientSecret|client_secret|sessionKey|session_key|authToken|auth_token|botToken|bot_token|connectionString|connection_string|webhookUrl|webhook_url)"\s*:\s*${QUOTED_JSON_VALUE_PATTERN}`,
   String
-    .raw`(["'])(?:[A-Za-z0-9]+[_.\-]){0,8}(?:api[_.\-]?key|access[_.\-]?token|refresh[_.\-]?token|auth[_.\-]?token|bot[_.\-]?token|session[_.\-]?key|private[_.\-]?key|client[_.\-]?secret|seed[_.\-]?phrase|passphrase|password|passwd|mnemonic|credential|secret|token|key)\1\s*[:=]\s*(["'])([^"'\\]+)\2`,
-  String.raw`--(?:api[-_]?key|token|secret|password|passwd)(?:\s+|=)(["']?)([^\s"']+)\1`,
+    .raw`(["'])(?:[A-Za-z0-9]+[_.\-]){0,8}(?:api[_.\-]?key|access[_.\-]?token|refresh[_.\-]?token|auth[_.\-]?token|bot[_.\-]?token|session[_.\-]?key|private[_.\-]?key|client[_.\-]?secret|seed[_.\-]?phrase|passphrase|password|passwd|mnemonic|credential|secret|token|key)\1\s*[:=]\s*${QUOTED_MULTILINE_VALUE_PATTERN}`,
+  String
+    .raw`--(?:api[-_]?key|token|secret|password|passwd)(?:\s+|=)${QUOTED_OR_BARE_VALUE_PATTERN}`,
   String.raw`(?:Proxy-)?Authorization\s*[:=]\s*Bearer\s+([A-Za-z0-9._\-+=/~]+)`,
   String.raw`(?:Proxy-)?Authorization\s*[:=]\s*Basic[ \t]+(${HTTP_TOKEN68_PATTERN})(?=[ \t]|[\r\n]|$)`,
   String
@@ -122,23 +141,23 @@ export const SENSITIVE_TEXT_PATTERNS: readonly string[] = [
   String
     .raw`(?:Proxy-)?Authorization\s*[:=]\s*(?!(?:Basic|Bearer)(?:[ \t]|$))(${HTTP_TOKEN_PATTERN})[ \t]+((?=${HTTP_TOKEN_PATTERN}${HTTP_BWS_PATTERN}=)[^\r\n]+)(?=[\r\n]|$)`,
   String.raw`(?:Proxy-)?Authorization\s*[:=]\s*([A-Za-z0-9._~+/\-]{18,}={0,})(?=[\r\n]|$)`,
-  String.raw`\bBearer\s+([A-Za-z0-9._\-+=]{18,})\b`,
+  String.raw`\bBearer\s+([A-Za-z0-9._~+/\-=]{17,}[A-Za-z0-9_~+/\-=])(?![A-Za-z0-9_~+/\-=])`,
   String.raw`\b[a-z][a-z0-9+.-]*:\/\/([^\s/@]+)@`,
   String
     .raw`-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?!-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S])+?(?:-----END [A-Z ]*PRIVATE KEY-----|(?=-----BEGIN [A-Z ]*PRIVATE KEY-----))|-----BEGIN [A-Z ]*PRIVATE KEY-----(?=-----BEGIN [A-Z ]*PRIVATE KEY-----)`,
-  String.raw`\b(sk-[A-Za-z0-9_-]{8,})\b`,
-  String.raw`\b(csk-[A-Za-z0-9_-]{8,})\b`,
+  String.raw`\b(sk-[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])`,
+  String.raw`\b(csk-[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])`,
   String.raw`\b((?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,})\b`,
   String.raw`/\b((?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16})\b/g`,
   String.raw`\b(ghp_[A-Za-z0-9]{20,})\b`,
   String.raw`\b(github_pat_[A-Za-z0-9_]{20,})\b`,
-  String.raw`\b(xox[baprs]-[A-Za-z0-9-]{10,})\b`,
-  String.raw`\b(xapp-[A-Za-z0-9-]{10,})\b`,
-  String.raw`\b(gsk_[A-Za-z0-9_-]{10,})\b`,
-  String.raw`\b(AIza[0-9A-Za-z\-_]{20,})\b`,
-  String.raw`\b(pplx-[A-Za-z0-9_-]{10,})\b`,
+  String.raw`\b(xox[baprs]-[A-Za-z0-9-]{10,})(?![A-Za-z0-9_-])`,
+  String.raw`\b(xapp-[A-Za-z0-9-]{10,})(?![A-Za-z0-9_-])`,
+  String.raw`\b(gsk_[A-Za-z0-9_-]{10,})(?![A-Za-z0-9_-])`,
+  String.raw`\b(AIza[0-9A-Za-z\-_]{20,})(?![0-9A-Za-z\-_])`,
+  String.raw`\b(pplx-[A-Za-z0-9_-]{10,})(?![A-Za-z0-9_-])`,
   String.raw`\b(npm_[A-Za-z0-9]{10,})\b`,
-  String.raw`(?<![0-9A-Fa-f]{4}-)\b(\d{6,}:[A-Za-z0-9_-]{20,})\b`,
+  String.raw`(?<![0-9A-Fa-f]{4}-)\b(\d{6,}:[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])`,
   String.raw`/(1\/\/[A-Za-z0-9_\-]{10,})/g`,
   String.raw`/\b(ya29\.[A-Za-z0-9_\-.]{10,})/g`,
 ]
@@ -194,12 +213,12 @@ export function redactSensitiveMatch(
     return masked
   }
 
-  const tailIndex = match.length - token.length
-  if (tailIndex > 0 && match.startsWith(token, tailIndex)) {
-    return `${keepHead(match, tailIndex)}${masked}`
+  const lastIndex = match.lastIndexOf(token)
+  if (lastIndex >= 0) {
+    return `${keepHead(match, lastIndex)}${masked}${match.slice(lastIndex + token.length)}`
   }
 
-  return match.replace(token, () => masked)
+  return masked
 }
 
 export function replaceSensitiveMatches(

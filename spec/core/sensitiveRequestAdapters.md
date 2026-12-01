@@ -5,7 +5,8 @@ The source is `sensitive-request-dispatch.ts`. A runtime service maps each deliv
 ## Story: Resolve the correct connector while retaining registration order
 
 > As a connector host, I want a sensitive request for a target delivered
-> through the oldest adapter that supports its channel, so that resolution
+> through the oldest adapter that supports its channel, falling back to the
+> latest registered adapter when none claims support, so that resolution
 > is predictable however many connectors register for one target.
 
 The default getter returns the latest adapter for a target. A callback exception escapes resolution.

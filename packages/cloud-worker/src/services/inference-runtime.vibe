@@ -1,0 +1,15 @@
+// spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
+import type { PublicInferenceCapacity } from "./public-inference-capacity.vibe"
+import type { Store } from "../store/connection.vibe"
+import type { InferenceCredential, InferenceRate, ObservedInferenceDecision } from "./inference-admission.vibe"
+import type { InferenceCache } from "./inference-cache.vibe"
+
+export type DeferInference = (start: () => Promise<void>) => void
+
+export interface InferenceRuntime {
+  readonly cache: InferenceCache
+  readonly readOnly?: { readonly defer: DeferInference; readonly capacity?: PublicInferenceCapacity }
+  background(work: void!{ readonly _tag: string }!Store): void
+  admit(authorization: string | undefined, rate?: InferenceRate): Promise<ObservedInferenceDecision>
+  lookup(credential: InferenceCredential, forceRefresh?: boolean, rate?: InferenceRate, afterWindow?: DeferInference): Promise<ObservedInferenceDecision>
+}

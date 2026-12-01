@@ -2,10 +2,11 @@
 
 The owner's Google grant, held by the cloud. Sources: develop
 `agent-google-connector/shared.ts`, `oauth/{oauth2.ts,token-cache.ts}`,
-`api/v1/oauth/app-oauth-return.ts`. Routes under `/api/v1/eliza/google/` (device
-key or session): `POST connect/initiate {side, capabilities, redirectUrl?}`,
-`POST connect/native {serverAuthCode}`, `GET status`, `GET accounts` (every
-connection's status), `POST disconnect {side, connectionId?}`; Google calls
+`api/v1/oauth/app-oauth-return.ts`. Routes under `/api/v1/eliza/google/`
+(`Session` for `POST connect/initiate {side, capabilities, redirectUrl?, emailBinding?}`
+and `POST disconnect {side, connectionId?}`; `KeyOrSession` for
+`POST connect/native {serverAuthCode}`; `Mail` session or device lease for
+`GET status` and `GET accounts`, every connection's status); Google calls
 `GET /api/v1/oauth/google/callback`. One instance is one connection row; the
 shell seals tokens (purpose `GoogleTokens`), keeps identity, `linkedAt` and
 `lastUsedAt`, and deletes rows left `Pending`. A unique index keeps one
@@ -21,7 +22,9 @@ connection per (organization, Google subject).
 
 `google.basic_identity` is always asked for. Calendar read and write ask for
 `calendar.events`, triage `gmail.readonly`, drafts `gmail.compose`, mailbox
-and manage `gmail.modify`, send `gmail.send`. A granted scope outside this
+and manage `gmail.modify`, send `gmail.send` (a granted `gmail.compose`
+scope also reports `google.gmail.triage` in `capabilitiesOf`, while triage
+reads themselves check `mailRead`'s surface scopes). A granted scope outside this
 list is kept as text in `grantedScopes` and grants nothing. Older stored grants
 keep their recorded scopes and encrypted credential. The service uses an old
 active grant only after the credential opens and matches the stored expiry.
@@ -63,6 +66,13 @@ The shell strips the one `state` query parameter (`[A-Za-z0-9_-]{43}`) from
 `redirectUrl` and passes what `N::returnsAt` finds for the rest. An admitted
 initiate answers `{authUrl}`, with `appReturn: 2` when it has a
 `redirectUrl`; a refused one stores nothing.
+
+Clients that require consent for a specific mailbox send `emailBinding`.
+The shell takes the address from the signed-in account when it has one.
+The client supplies `emailBinding.address` for a phone-only account. A
+supplied address that differs from the account address is refused. The
+shell keeps a keyed digest of the case-normalized address with the attempt
+and clears it on consumption.
 
 ```quint
 type Side = OwnerSide | OtherSide
@@ -147,6 +157,9 @@ subject or access lifetime. When the organization already
 holds that subject (`subjectHeld`), the grant goes to that row by
 `receiveGrant` and this attempt row stays `Pending`; otherwise this row
 becomes the subject's connection. A row's subject, once set, never changes.
+For a browser attempt bound to an address, the shell reports the exchange as
+failed unless Google's verified email matches the address held for that
+attempt. The shell saves no grant from a failed exchange.
 
 ```quint
 pure def canProviderResult(c: Connection, success: bool, hasAccount: bool, subject: str, lifetime: Millis): bool = O::canProviderResult(c.flow) and hasAccount and (not(success) or (subject != "" and lifetime > 0))

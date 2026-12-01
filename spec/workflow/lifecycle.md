@@ -81,6 +81,15 @@ passes is still held to the owner's workflows by the reference rule below,
 so a remove or rename never acts on part of a name, and a create never
 shares a name.
 
+```quint
+type PlannerSource = ModelProposed | PreModelOverride
+type PlannerDispatch = DispatchAsProposed | RejectPreModelOverride
+pure def plannerDispatch(source: PlannerSource): PlannerDispatch =
+  if (source == ModelProposed) DispatchAsProposed else RejectPreModelOverride
+pure def lawPreModelRoutingIsNeverAdmitted(source: PlannerSource): bool =
+  plannerDispatch(source) == DispatchAsProposed iff source == ModelProposed
+```
+
 ### A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name
 
 A name is compared after NFKC folding, lowercasing, dropping quotes and
@@ -163,8 +172,11 @@ A list or search shows at most its limit of workflows, 20 unless the
 request asks for up to 50, names each with its on state, and says when it
 shows only the first of them. A run started from chat answers with the
 workflow's run card: its run, title and steps, each pending. A created
-workflow carries its workflow card. A removed workflow's reply says it can
-be restored later.
+workflow's result names the workflow it created in its data. Every other
+word of a successful result is the model's to say: the result tells it
+what changed, that a removed workflow can be restored later, and that a
+chat-created workflow cannot notify the owner, and the owner hears the
+model's reply, not the result's own sentence beside it.
 
 ### A search ranks workflows by how many of its words their name or description holds
 

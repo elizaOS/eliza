@@ -60,6 +60,19 @@ pure def sometimesShifted(s: MailboxFeed): bool = s.shifted
 pure def sometimesListHasNextPage(s: MailboxFeed): bool = s.cursor != ""
 ```
 
+### An attachment hint is kept only as Cloud sent it
+
+The inbox keeps an explicit `hasAttachments` hint on a live or saved
+message row, including an explicit false. When an older Cloud reply or
+saved entry omitted the hint, the inbox leaves it absent.
+
+```quint
+type AttachmentMark = MarkUnknown | MarkAttached | MarkPlain
+pure def attachmentMark(sent: bool, hint: bool): AttachmentMark =
+  if (not(sent)) MarkUnknown else if (hint) MarkAttached else MarkPlain
+pure def lawAReplyWithoutAHintStaysUnknown(hint: bool): bool = attachmentMark(false, hint) == MarkUnknown
+```
+
 ## Story: Resume my own mailbox from what was saved, and recheck its access
 
 > As the owner, I want a reopened inbox to show what my last read saved,
@@ -168,8 +181,8 @@ known, and it holds at most 24 entries and four MiB. A save or clear runs
 under the cache epoch current when it was queued, and is a
 compare-and-exchange of at most three attempts; it retries only on a
 conflict while that epoch is still current, so a clear retires every
-earlier save. A clear whose writes did not land proves nothing was
-deleted.
+earlier save. Only an acknowledged null write confirms deletion; a clear
+whose writes did not land proves nothing about deletion.
 
 ```quint
 type CacheDocument = { expectedOwner: bool, versionOne: bool, entryCount: int, documentBytes: int }

@@ -1,0 +1,79 @@
+// spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
+import { sha256Hex } from "../shared/credential-crypto.vibe"
+import { refused } from "../http/refusal.vibe"
+import { cacheDeadline, workerFetch } from "../worker-platform.ts"
+
+export interface InferenceCache {
+  readonly prefix: string
+  readonly grantsPrefix: string
+  command(args: ReadonlyArray<string | number>): Promise<unknown>
+}
+
+export interface InferenceCacheBindings {
+  readonly INFERENCE_CACHE_URL?: string
+  readonly INFERENCE_CACHE_TOKEN?: string
+}
+
+export function legacyInferenceReplayKey(cache: InferenceCache, organizationId: string, service: "inference" | "speech") {
+  return cache.prefix + "legacy:replay:" + encodeURIComponent(organizationId) + ":" + service
+}
+
+export function inferenceDrainKey(cache: InferenceCache) {
+  return cache.prefix + "admission:drain"
+}
+
+const deferPending = `
+if not redis.call('ZSCORE', KEYS[1], ARGV[1]) then return 0 end
+local newest = redis.call('ZREVRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+local score = tonumber(ARGV[2])
+if ARGV[3] == 'rotate' then score = math.max(score, tonumber(newest[2]) + 1) end
+return redis.call('ZADD', KEYS[1], 'XX', score, ARGV[1])`
+
+export effect function deferInferenceSweep(cache: InferenceCache, queue: string, item: string, now: number, draining: boolean) {
+  try tryPromise({
+    try: () => cache.command(["EVAL", deferPending, 1, queue, item, now + 5000, draining ? "rotate" : "retry"]),
+    catch: () => refused("ServiceUnavailable")
+  })
+}
+
+export effect function inferenceAdmissionDraining(cache: InferenceCache) {
+  const draining = try tryPromise({ try: () => cache.command(["EXISTS", inferenceDrainKey(cache)]), catch: () => refused("ServiceUnavailable") })
+  if (draining !== 0 && draining !== 1) throw refused("ServiceUnavailable")
+  return draining === 1
+}
+
+const unpreparedWhileDraining = `
+if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+if redis.call('HGET', KEYS[2], 'id') == ARGV[1] then return 0 end
+return 1`
+
+export effect function canReturnUnpreparedInferenceState(cache: InferenceCache, key: string, id: string) {
+  const result = try tryPromise({
+    try: () => cache.command(["EVAL", unpreparedWhileDraining, 2, inferenceDrainKey(cache), key, id]),
+    catch: () => refused("ServiceUnavailable")
+  })
+  return result === 1
+}
+
+export function inferenceCache(env: InferenceCacheBindings, deployment: string, policy: string): InferenceCache | undefined {
+  const endpoint = env.INFERENCE_CACHE_URL && URL.parse(env.INFERENCE_CACHE_URL)
+  const token = env.INFERENCE_CACHE_TOKEN
+  if (!endpoint || !token || endpoint.username || endpoint.password || endpoint.hash || endpoint.search) return undefined
+  const local = endpoint.hostname === "127.0.0.1" || endpoint.hostname === "[::1]"
+  if (endpoint.protocol !== "https:" && !(local && endpoint.protocol === "http:")) return undefined
+  const prefix = `inference:{${sha256Hex(deployment)}}:`
+  return {
+    prefix,
+    grantsPrefix: `${prefix}grants:${sha256Hex(policy)}:`,
+    async command(args) {
+      const response = await workerFetch(endpoint, {
+        method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(args), redirect: "manual", signal: cacheDeadline()
+      })
+      if (!response.ok) throw new Error("inference cache unavailable")
+      const reply: unknown = await response.json()
+      if (reply === null || typeof reply !== "object" || "error" in reply || !("result" in reply)) throw new Error("inference cache command failed")
+      return reply.result
+    }
+  }
+}

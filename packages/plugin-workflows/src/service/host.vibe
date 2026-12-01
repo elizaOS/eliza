@@ -1,7 +1,5 @@
 // spec/agent/plugins/profile.md, "The worker is installed only after its executable digest matches the launch"; spec/workflow/approvals.md, "Device steps require the exact reviewed scope and enrolled device"; spec/workflow/execution.md, "Retirement releases host reservations without rewriting the terminal result"
-import type { WorkflowDeviceBinding, WorkflowDeviceOperation } from "../contract/device.vibe"
-import type { PhoneDeviceTarget } from "../contract/phone.vibe"
-import type { DigestTemplate, HostedNativeSelection } from "../contract/digest.vibe"
+import type { WorkflowDeviceBinding, WorkflowDeviceOperation, PhoneDeviceTarget, DigestTemplate, HostedNativeSelection } from "@elizaos/plugin-workflow-client"
 import { decodeParentMessage, serveWorker, type ParentMessage, type WorkerChannel, type WorkerMessage } from "../worker/protocol.vibe"
 import type { WorkflowSql } from "./store.vibe"
 import type { ManagedGoogleReads } from "./google.vibe"
@@ -44,6 +42,12 @@ export interface WorkflowNativeDigests {
   read(selection: HostedNativeSelection, at: number, window: DigestTemplate): string!WorkflowDeviceFailed
 }
 
+export interface WorkflowDraftOptions {
+  readonly modelClass?: "TEXT_LARGE" | "TEXT_SMALL"
+  readonly maxTokens?: number
+  readonly purpose?: "code_synthesis" | "step_draft" | "fast_eval" | "summary"
+}
+
 export interface WorkflowHost {
   readonly sql: WorkflowSql
   readonly owner: string
@@ -51,7 +55,7 @@ export interface WorkflowHost {
   readonly origin: string
   readonly worker: WorkflowWorkerPort | undefined
   readonly device: WorkflowDevicePort | undefined
-  readonly draft: ((prompt: string) => string!WorkflowModelFailed) | undefined
+  readonly draft: ((prompt: string, options?: WorkflowDraftOptions) => string!WorkflowModelFailed) | undefined
   readonly nativeDigests: WorkflowNativeDigests | undefined
   readonly google: ManagedGoogleReads | undefined
   readonly notify: (notice: WorkflowNotice) => void!!

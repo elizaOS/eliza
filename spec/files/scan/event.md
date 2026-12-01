@@ -43,19 +43,33 @@ pure def lawDisagreeingDatesSuggestNoDate(facts: DateFacts): bool = facts.distin
 
 A time is a 12-hour clock with AM or PM (`6:30 p.m.`) or a 24-hour clock
 (`18:30`), alone or as a same-day range of 15 to 1,440 minutes, which also
-suggests the duration; otherwise the duration is 60 minutes. A time is
-suggested only when every printed time and range agree and the date, if one
-is printed, is suggested. Without a reference instant any time zone
-printed leaves the time blank. With one, a time zone abbreviation such as
-`PST` or `ET` is ambiguous and two different explicit zones conflict, and
-either leaves the time blank; one explicit IANA zone or UTC offset converts
-the time and date into the device's zone, but only when the date is
-suggested and the wall time exists exactly once in that zone, and the
-conversion and its source zone are disclosed. With a reference instant, a
-dated poster with no time printed is suggested as all-day.
+suggests the duration; otherwise the duration is 60 minutes. A range may
+print the AM or PM only at the end. A start from 1 through 12 uses that
+marker. If that puts the start in the afternoon and strictly later than
+the end, the start moves to the earlier half of the same day. The inferred
+marker is disclosed. A range with equal endpoints leaves the start time
+blank. A start in a 24-hour form with an hour outside 1 through 12 keeps
+its printed value.
+
+A time is suggested only when every printed time and range agree and the
+date, if one is printed, is suggested. Without a reference instant any
+time zone printed leaves the time blank. With one, a time zone
+abbreviation such as `PST` or `ET` is ambiguous and two different explicit
+zones conflict. Either leaves the time blank. One explicit IANA zone or
+UTC offset converts the time and date into the device's zone, but only
+when the date is suggested and the wall time exists exactly once in that
+zone, and the conversion and its source zone are disclosed. With a
+reference instant, a dated poster with no time printed is suggested as
+all-day.
 
 ```quint
 type ZoneFacts = NoZonePrinted | OneZonePrinted | ZonesConflict | ZoneAmbiguous
+pure def startWithTrailingMeridiem(start: int, end: int): int =
+  if (start > end and start >= 720) start - 720 else start
+pure def lawAStartInOrderOrAlreadyInTheFirstHalfKeepsItsMarker(start: int, end: int): bool =
+  (start <= end or start < 720) implies startWithTrailingMeridiem(start, end) == start
+pure val startValues = Set(0, 60, 660, 720, 780, 1380)
+pure val endValues = startValues
 pure def timeSuggested(withClock: bool, zone: ZoneFacts, consistent: bool, dateClear: bool, instantExists: bool): bool =
   consistent and (zone == NoZonePrinted or (withClock and zone == OneZonePrinted and dateClear and instantExists))
 pure def allDaySuggested(withClock: bool, dateClear: bool, timePrinted: bool): bool = withClock and dateClear and not(timePrinted)

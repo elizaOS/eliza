@@ -13,8 +13,8 @@ framing and its heartbeats. The frames are:
 | `status` | `{activity}`: what the turn is doing, display only |
 | `tool` | `{name, label}`: a tool the turn runs and its label for the owner, `Using <app>` or `Working` ([planning](./planning.md)), display only |
 | `reply_ready` | `{fullText, actionResults}`: the stored reply ahead of the terminal frame |
-| `done` | `{fullText, messageId, userMessageId, agentName, actionResults, taskChoices?, failureKind?, cloudCode?, planAction?, retryAfterMs?, cutOffEffect?}`, with Cloud's own funding code, the fix, live wait and negotiated effect marker of [turns](./turns.md) |
-| `error` | `{code, message}`: the turn left no reply |
+| `done` | `{fullText, messageId, userMessageId, agentName, actionResults, taskChoices?, failureKind?, cloudCode?, planAction?, retryAfterMs?, cutOffEffect?, action?}`, with Cloud's own funding code, the fix, live wait and negotiated effect marker of [turns](./turns.md) |
+| `error` | `{code, message}`: the turn left no reply; text it already settled stays as written |
 
 One machine follows one request. The turn itself (admission, deadline,
 Stop, the stored reply and its kind) is the [turns](./turns.md) machine's;
@@ -162,8 +162,15 @@ pure def stepFramesRebuildTheText(before: ReplyStream, after: ReplyStream, out: 
 ### A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark
 
 Resident chat sends model text, action callbacks and corrected previews as
-provisional until the turn settles. A tool call or reply check can still
-change the preview. A voice client never speaks provisional text, so an
+provisional until the turn has decided its reply. A tool call or reply check
+can still change the preview. Once planning and the reply check
+([planning](./planning.md)) have decided the reply the turn will store, and
+nothing left in the turn can change it, the turn writes that whole reply once
+without the mark, before storing it; that settled text is never taken back:
+no text is written after it, and an answered terminal reply carries it. If
+storing it then fails, the stream ends with `error` and the settled text
+stays as written beside that failure. A turn whose reply waits on a task presentation keeps its text marked until the
+terminal. A voice client never speaks provisional text, so an
 append can only keep or add the mark: a client that ORs the mark over
 appends and one that reads it per frame agree. The terminal reply carries
 the settled text and clears the mark.
@@ -250,13 +257,15 @@ pure def stepAcknowledgingNeverTouchesTheText(before: ReplyStream, via: str, aft
 pure def sometimesAcknowledgedThenTool(s: ReplyStream): bool = s.ack == AckSent and s.inFlight and s.progress != NoProgress
 ```
 
-### The early reply is written at most once, and a stream that announced it ends with an answered done carrying the same action results
+### The early reply is written at most once, and a stream that announced it carries the same action results if it ends with done
 
-`reply_ready` lets a voice client speak a stored plain reply with no action
-results while delivery cleanup settles. A reply whose write failed has no
-announcement. Task presentations wait for the terminal because their
-choices and revision are checked again after storage. An announcement
-still waiting when the terminal comes is never written.
+`reply_ready` lets a voice client speak a stored reply while delivery
+cleanup settles. A reply whose write failed has no announcement. Task
+presentations wait for the terminal because their choices and revision are
+checked again after storage. An announcement still waiting when the terminal
+comes is never written, and if the stream later ends with `done` after
+announcing `reply_ready`, that `done` frame has no failure and carries the
+same action results.
 
 ```quint
 pure def announcedResults(r: Readiness): int = match r { | ReadyPending(x) => x.results | ReadySent(x) => x.results | NotReady => -1 }

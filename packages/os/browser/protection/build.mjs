@@ -1,6 +1,7 @@
 /** Build the product's unpacked MV3 protection module; no installation or signing. */
 
 import { build } from "esbuild";
+import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -66,7 +67,7 @@ export async function buildBrowserProtection(
   const copy = warningCopy(warning, feeds);
   const excluded = neverBlockHosts(neverBlock);
   await mkdir(output, { recursive: true });
-  for (const file of ["policy.mjs", "warning.mjs", "warning.css"])
+  for (const file of ["policy.mjs", "warning.css"])
     await copyFile(
       join(
         warningDirectory && file === "warning.css" ? warningDirectory : root,
@@ -81,30 +82,51 @@ export async function buildBrowserProtection(
       copy,
     ),
   );
-  await build({
-    entryPoints: [join(root, "advisory.mjs")],
-    bundle: true,
-    format: "esm",
-    platform: "browser",
-    charset: "utf8",
-    outfile: join(output, "advisory.mjs"),
-    logLevel: "silent",
-  });
+  const useSourceModel = existsSync(
+    join(root, "../../gen/os__browser__protection.ts"),
+  );
+  if (
+    !useSourceModel &&
+    !existsSync(join(root, "../../dist/gen/os__browser__protection.js"))
+  )
+    throw Error("The browser protection model has not been generated");
   const engine = await readFile(join(root, "extension.mjs"), "utf8");
   // Attribution fields stay at build time; a local notice path never ships.
   const runtimeFeeds = feeds.map(({ notice, homepage, ...feed }) => feed);
-  await writeFile(
-    join(output, "background.mjs"),
+  const background =
     engine +
-      "\nexport const protection = installBrowserProtection({chrome:globalThis.chrome,..." +
-      JSON.stringify({
-        feeds: runtimeFeeds,
-        ...(excluded.length ? { neverBlock: excluded } : {}),
-        refreshAlarm,
-        exceptionAlarm,
-        advisory,
-      }) +
-      "});\n",
+    "\nexport const protection = installBrowserProtection({chrome:globalThis.chrome,..." +
+    JSON.stringify({
+      feeds: runtimeFeeds,
+      ...(excluded.length ? { neverBlock: excluded } : {}),
+      refreshAlarm,
+      exceptionAlarm,
+      advisory,
+    }) +
+    "});\n";
+  await Promise.all(
+    [
+      {
+        entryPoints: [join(root, "advisory.mjs"), join(root, "warning.mjs")],
+        outdir: output,
+        outExtension: { ".js": ".mjs" },
+      },
+      {
+        stdin: { contents: background, sourcefile: "background.mjs", resolveDir: root },
+        external: ["./advisory.mjs", "./policy.mjs"],
+        outfile: join(output, "background.mjs"),
+      },
+    ].map((entry) =>
+      build({
+        ...entry,
+        ...(useSourceModel ? { conditions: ["eliza-source", "module"] } : {}),
+        bundle: true,
+        format: "esm",
+        platform: "browser",
+        charset: "utf8",
+        logLevel: "silent",
+      }),
+    ),
   );
   const manifest = {
     manifest_version: 3,

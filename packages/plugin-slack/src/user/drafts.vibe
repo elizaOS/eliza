@@ -1,0 +1,132 @@
+// spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"; spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"
+import type { SlackDraftView } from "@elizaos/plugin-slack-client"
+import { Machine as ReviewedMachine, machine as reviewedMachine, type Event as ReviewedEvent, type SlackSendPhase } from "../../gen/slack__reviewedSend.effect.vibe"
+import { slackTsMicros } from "./web.vibe"
+import type { SlackWorkspaces } from "./workspace.vibe"
+
+module node {
+  import { randomUUID } from "node:crypto"
+  /** @throws {never} */
+  export function freshDraftId(): string { return `slack-draft-${randomUUID()}` }
+}
+import { freshDraftId } from node
+
+export error SlackDraftRefused { code: string; message: string }
+
+export interface SlackDraftRequest {
+  readonly accountId: string
+  readonly teamName: string
+  readonly channel: string
+  readonly destination: string
+  readonly threadTs?: string
+  readonly text: string
+}
+
+interface Draft {
+  readonly request: SlackDraftRequest
+  readonly machine: ReviewedMachine.Shape
+  text: string
+  ts?: string
+}
+
+export interface SlackDrafts {
+  create(request: SlackDraftRequest): SlackDraftView!!
+  list(): readonly SlackDraftView[]!!
+  revise(id: string, text: string): SlackDraftView!SlackDraftRefused
+  approve(id: string, revision: number): SlackDraftView!SlackDraftRefused
+  decline(id: string): SlackDraftView!SlackDraftRefused
+}
+
+const phaseName: Readonly<Record<SlackSendPhase, SlackDraftView["phase"]>> = {
+  SlackDraftOpen: "open", SlackPosting: "posting", SlackSent: "sent", SlackNotSent: "not_sent", SlackUnconfirmed: "unconfirmed", SlackDeclined: "declined",
+}
+const kept = 50
+
+effect function reviewedModel(): ReviewedMachine.Shape!! {
+  provide reviewedMachine() {
+    return try ReviewedMachine
+  }
+}
+
+export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackDraftView) => void!!): SlackDrafts {
+  const drafts = new Map<string, Draft>()
+
+  effect function view(id: string, draft: Draft): SlackDraftView!! {
+    const state = try draft.machine.get()
+    return {
+      id, accountId: draft.request.accountId, teamName: draft.request.teamName, channel: draft.request.channel, destination: draft.request.destination,
+      ...(draft.request.threadTs === undefined ? {} : { threadTs: draft.request.threadTs }), text: draft.text, revision: state.revision, phase: phaseName[state.phase],
+      ...(draft.ts === undefined ? {} : { ts: draft.ts }),
+    }
+  }
+
+  effect function find(id: string): Draft!SlackDraftRefused {
+    const draft = drafts.get(id)
+    if (draft === undefined) throw new SlackDraftRefused({ code: "SLACK_DRAFT_NOT_FOUND", message: "That Slack draft is gone." })
+    return draft
+  }
+
+  effect function moved(id: string, draft: Draft, event: ReviewedEvent) {
+    const step = draft.machine.send(event) catch effect () => {
+      throw new SlackDraftRefused({ code: "SLACK_DRAFT_STALE", message: "That Slack draft changed or was already decided. Review it again." })
+    }
+    return step.out
+  }
+
+  effect function settled(id: string, draft: Draft) {
+    const shown = try view(id, draft)
+    try changed(shown)
+    return shown
+  }
+
+  return {
+    create: effect (request) => {
+      const id = freshDraftId()
+      const machine = try reviewedModel()
+      const draft: Draft = { request, machine, text: request.text }
+      drafts.set(id, draft)
+      for (const old of [...drafts.keys()].slice(0, Math.max(0, drafts.size - kept))) drafts.delete(old)
+      return try settled(id, draft)
+    },
+    list: effect () => {
+      const views: SlackDraftView[] = []
+      for (const [id, draft] of drafts) views.push(try view(id, draft))
+      return views.reverse()
+    },
+    revise: effect (id, text) => {
+      const draft = try find(id)
+      if (text.trim() === "") throw new SlackDraftRefused({ code: "SLACK_DRAFT_EMPTY", message: "A Slack message needs text." })
+      try moved(id, draft, { type: "revise" })
+      draft.text = text
+      return try settled(id, draft)
+    },
+    approve: effect (id, revision) => {
+      const draft = try find(id)
+      const since = (try Clock.currentTimeMillis) * 1000 - 5_000_000
+      const out = try moved(id, draft, { type: "approve", revision })
+      for (const effectOut of out) {
+        if (effectOut.tag !== "PostSlackDraft") continue
+        const outcome = workspaces.send(draft.request.accountId, draft.request.channel, draft.text, draft.request.threadTs) catch () => ({ kind: "not_sent" as const, reason: "signed_out" })
+        if (outcome.kind === "sent") {
+          draft.ts = outcome.ts
+          try moved(id, draft, { type: "posted" })
+        } else if (outcome.kind === "not_sent") {
+          try moved(id, draft, { type: "refused" })
+        } else {
+          const readBack = try moved(id, draft, { type: "lost" })
+          if (readBack.some((next) => next.tag === "ReadBackSlackDraft")) {
+            const found = workspaces.findPosted(draft.request.accountId, draft.request.channel, draft.text, since, draft.request.threadTs) catch () => undefined
+            if (found !== undefined) draft.ts = found
+            try moved(id, draft, { type: "readBack", found: found !== undefined && slackTsMicros(found) > 0 })
+          }
+        }
+      }
+      return try settled(id, draft)
+    },
+    decline: effect (id) => {
+      const draft = try find(id)
+      try moved(id, draft, { type: "decline" })
+      return try settled(id, draft)
+    },
+  }
+}

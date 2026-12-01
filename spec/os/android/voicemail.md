@@ -87,6 +87,61 @@ pure def sometimesUnsupportedCarrierRead(s: Voicemail): bool = s.carrier == Carr
 pure def sometimesUnconfiguredCarrierListsRows(s: Voicemail): bool = s.carrier == CarrierUnconfigured and s.rows.length() > 0
 ```
 
+### A retired observer admits no refresh and a replacement waits for acknowledged cleanup
+
+One phone client holds one observation. Closing it stops accepting its
+callbacks before awaiting the listener's removal and Android's disable.
+A replacement waits until both steps are acknowledged. A rejected cleanup
+leaves that step outstanding for the next visit. A late close of the
+retired observation cannot disable its replacement.
+
+```quint
+type ObserverSlot = { hasLease: bool, leaseId: int, active: bool, listenerPending: bool, disablePending: bool }
+pure def observerAdmitsCallback(slot: ObserverSlot, targetLeaseId: int): bool =
+  slot.hasLease and slot.active and slot.leaseId == targetLeaseId
+pure def observerCanStartReplacement(slot: ObserverSlot): bool =
+  not(slot.hasLease) or (not(slot.active) and not(slot.listenerPending) and not(slot.disablePending))
+pure def observerBeginClose(slot: ObserverSlot, targetLeaseId: int): ObserverSlot =
+  if (not(slot.hasLease) or slot.leaseId != targetLeaseId) slot else { ...slot, active: false }
+pure def observerSettleCleanup(slot: ObserverSlot, targetLeaseId: int, listenerRemoved: bool, disableAcked: bool): ObserverSlot = {
+  val nextListenerPending = slot.listenerPending and not(listenerRemoved)
+  val nextDisablePending = slot.disablePending and not(disableAcked)
+  if (not(slot.hasLease) or slot.leaseId != targetLeaseId) slot
+  else if (not(nextListenerPending) and not(nextDisablePending))
+    { hasLease: false, leaseId: slot.leaseId, active: false, listenerPending: false, disablePending: false }
+  else
+    { ...slot, active: false, listenerPending: nextListenerPending, disablePending: nextDisablePending }
+}
+pure def observerInstallReplacement(slot: ObserverSlot, nextLeaseId: int): ObserverSlot =
+  if (observerCanStartReplacement(slot) and nextLeaseId > slot.leaseId)
+    { hasLease: true, leaseId: nextLeaseId, active: true, listenerPending: true, disablePending: true }
+  else slot
+pure val slotValues = Set(
+  { hasLease: false, leaseId: 0, active: false, listenerPending: false, disablePending: false },
+  { hasLease: true, leaseId: 1, active: true, listenerPending: true, disablePending: true },
+  { hasLease: true, leaseId: 1, active: false, listenerPending: true, disablePending: true },
+  { hasLease: true, leaseId: 1, active: false, listenerPending: true, disablePending: false },
+  { hasLease: true, leaseId: 1, active: false, listenerPending: false, disablePending: true },
+  { hasLease: true, leaseId: 2, active: true, listenerPending: true, disablePending: true }
+)
+pure val targetLeaseIdValues = Set(1, 2)
+pure val nextLeaseIdValues = Set(1, 2, 3)
+pure def lawRetiredObserverAdmitsNoRefreshAndLateCloseLeavesReplacement(slot: ObserverSlot, targetLeaseId: int, listenerRemoved: bool, disableAcked: bool): bool = {
+  val closed = observerBeginClose(slot, targetLeaseId)
+  val cleaned = observerSettleCleanup(slot, targetLeaseId, listenerRemoved, disableAcked)
+  not(observerAdmitsCallback(closed, targetLeaseId)) and
+  ((slot.hasLease and slot.leaseId != targetLeaseId) implies (closed == slot and cleaned == slot))
+}
+pure def lawReplacementWaitsForAcknowledgedCleanup(slot: ObserverSlot, targetLeaseId: int, nextLeaseId: int, listenerRemoved: bool, disableAcked: bool): bool = {
+  val cleaned = observerSettleCleanup(slot, targetLeaseId, listenerRemoved, disableAcked)
+  val replaced = observerInstallReplacement(slot, nextLeaseId)
+  ((slot.hasLease and (slot.active or slot.listenerPending or slot.disablePending)) implies (not(observerCanStartReplacement(slot)) and replaced == slot)) and
+  ((slot.hasLease and slot.leaseId == targetLeaseId and slot.listenerPending and not(listenerRemoved)) implies (cleaned.hasLease and cleaned.listenerPending and not(observerCanStartReplacement(cleaned)))) and
+  ((slot.hasLease and slot.leaseId == targetLeaseId and slot.disablePending and not(disableAcked)) implies (cleaned.hasLease and cleaned.disablePending and not(observerCanStartReplacement(cleaned)))) and
+  ((slot.hasLease and slot.leaseId == targetLeaseId and (not(slot.listenerPending) or listenerRemoved) and (not(slot.disablePending) or disableAcked)) implies (not(cleaned.hasLease) and observerCanStartReplacement(cleaned)))
+}
+```
+
 ## Story: Hear a voicemail
 
 > As an owner, I want to play a voicemail and have it ready for speech
@@ -96,9 +151,9 @@ pure def sometimesUnconfiguredCarrierListsRows(s: Voicemail): bool = s.carrier =
 
 A row whose audio is not on the phone asks its own source to download it;
 the answer proves only that the request was sent. A row that names no
-source, or whose request could not be sent, stays unasked. A row once
-asked, or once holding audio, is never asked again; the next refresh shows
-the audio.
+source, or whose request could not be sent, stays unasked. While the row
+remains in the listed rows, once asked or once holding audio it is not asked
+again; a later refresh shows the audio once the provider reports it present.
 
 ```quint
 type PcmRefusal = PcmTooLong | PcmUndecodable
@@ -182,6 +237,14 @@ deleted and asked to sync, which removes it from the carrier and then from
 the phone; another source's row is deleted through the provider, which
 keeps it deleted for that source. Only a row Android no longer lists is
 deleted; a marked row still listed is uncertain.
+
+A listing that asks for a witness may receive an opaque one from Android's
+stable source identity. A request that names a witness stages only that listed
+row. If the native listing offers none, the bridge refuses before staging.
+At expiry the provider mutation uses the same identity in its selection,
+so a replacement that reused the ID stays untouched. A lost mutation
+acknowledgment leaves the staged deletion uncertain. An owner delete that
+names only its row ID keeps the existing contract.
 
 ```quint
 pure def canStageDelete(s: Voicemail, facts: HostFacts, id: int): bool = canWriteRow(s, facts, id, NoReply)

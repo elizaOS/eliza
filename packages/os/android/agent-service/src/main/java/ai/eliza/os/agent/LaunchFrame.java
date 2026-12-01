@@ -22,26 +22,29 @@ public final class LaunchFrame {
   }
 
   public final long epoch;
-  private final String token, storageKey;
+  private final String token, storageKey, nativeWalletKey;
   private final Credential credential;
 
-  private LaunchFrame(String token, long epoch, Credential credential, String storageKey) {
+  private LaunchFrame(String token, long epoch, Credential credential, String storageKey, String nativeWalletKey) {
     if (!AgentConfig.nonblank(token) || epoch < 1 || (storageKey != null && !AgentConfig.nonblank(storageKey)))
       throw new IllegalArgumentException("A launch frame needs a token, a positive epoch and a nonblank storage key when it has one");
     this.token = token;
     this.epoch = epoch;
     this.credential = credential;
     this.storageKey = storageKey;
+    this.nativeWalletKey = nativeWalletKey;
   }
 
   public static LaunchFrame first(String token, long epoch, Credential credential, String storageKey) {
-    return new LaunchFrame(token, epoch, credential, storageKey);
+    return new LaunchFrame(token, epoch, credential, storageKey, null);
   }
+
+  LaunchFrame withNativeWalletKey(String key) { return new LaunchFrame(token, epoch, credential, storageKey, key); }
 
   public LaunchFrame next(String token, Credential credential, String storageKey) {
     if (credential != null && credential.version() < credentialVersion())
       throw new IllegalArgumentException("A later launch never names an older credential version");
-    return new LaunchFrame(token, epoch + 1, credential, storageKey);
+    return new LaunchFrame(token, epoch + 1, credential, storageKey, null);
   }
 
   public static String newToken() {
@@ -70,6 +73,7 @@ public final class LaunchFrame {
       frame.put("credential", held);
     }
     if (storageKey != null) frame.put("storageKey", storageKey);
+    if (nativeWalletKey != null) frame.put("nativeWalletKey", nativeWalletKey);
     return (AgentConfig.json(frame) + "\n").getBytes(StandardCharsets.UTF_8);
   }
 

@@ -4,7 +4,7 @@ import { toActionParameterValue } from "../action-parameter-value.vibe"
 import { asLegacy, type Foreign, thrown, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import type { Action } from "../types/components.vibe"
-import { isObjectRecord as isRecord } from "../utils/type-guards.vibe"
+import { defineOwnValue, isObjectRecord as isRecord } from "../utils/type-guards.vibe"
 import {
   type ActionParametersJsonSchema,
   actionToJsonSchema,
@@ -140,7 +140,7 @@ function validateObject(
     if (!Object.hasOwn(properties, key)) {
       const childPath = path ? `${path}.${key}` : key
       if (schema.additionalProperties === true) {
-        output[key] = value[key]
+        defineOwnValue(output, key, value[key])
         continue
       }
       if (
@@ -155,7 +155,7 @@ function validateObject(
           errors,
         )
         if (errors.length === before) {
-          output[key] = childValue
+          defineOwnValue(output, key, childValue)
         }
         continue
       }
@@ -174,7 +174,7 @@ function validateObject(
         errors,
       )
       if (errors.length === before) {
-        output[key] = childValue
+        defineOwnValue(output, key, childValue)
       }
       continue
     }
@@ -183,7 +183,7 @@ function validateObject(
       childSchema.default !== undefined
       && !(schema.required ?? []).includes(key)
     ) {
-      output[key] = childSchema.default
+      defineOwnValue(output, key, childSchema.default)
     }
   }
 

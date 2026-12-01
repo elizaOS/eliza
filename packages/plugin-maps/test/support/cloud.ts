@@ -1,18 +1,17 @@
 // spec/maps/cloudConnection.md, "Story: Keep Cloud Maps on the account that requested it"
 import { type Clock, Effect } from "effect";
-import { CloudError } from "@elizaos/cloud/client";
-import { parseLaunch, startAgent, type AgentPlugin, type CloudLinkReply, type CloudLinkRequest, type RunningAgent } from "@elizaos/agent";
+import { CloudError } from "@elizaos/cloud";
+import { parseLaunch, startAgent, type AgentPlugin, type CloudLinkReply, type CloudLinkRequest, type RunningAgent } from "@elizaos/agent-host";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:https";
-import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { promisify } from "node:util";
-import type { MapsCloud } from "../../src/client/cloud-provider.vibe";
+import type { MapsCloud } from "@elizaos/plugin-maps-client";
 import { gate, type Gate } from "./gates.ts";
 
 export const offer = {
@@ -71,7 +70,7 @@ export function mapsToolCall(name: string, args: Record<string, string>): ChatRe
 const key = "maps-test-cloud-key";
 const execute = promisify(execFile);
 
-async function listen(server: ReturnType<typeof createNetServer>): Promise<number> {
+async function listen(server: ReturnType<typeof createServer>): Promise<number> {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -146,16 +145,15 @@ export async function mapsChat(
       }
     });
     const cloudPort = await listen(server);
-    const portProbe = createNetServer();
-    const port = await listen(portProbe);
-    await new Promise<void>((resolve) => portProbe.close(() => resolve()));
     const parsed = await Effect.runPromise(parseLaunch(JSON.stringify({
       schema: 1, character: { name: "Eliza", system: "Help the owner use Maps." },
       policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE", "MAPS_PLACE", "MAPS_NAVIGATION_START"] }, plugins: { load: [plugin.name] } },
       model: { backend: "cloud", cloudBaseUrl: `https://localhost:${cloudPort}`, smallModel: "small", largeModel: "large", imageModel: "small" },
       account: { userId: "maps-owner", organizationId: "maps-test" }, embeddings: "none", persistMemory: false, callerRole: "owner",
     }), JSON.stringify({ version: 1, token, epoch: 1, credential: { version: 1, value: key } })));
-    running = await Effect.runPromise(startAgent({ ...parsed, binding: { kind: "http", port }, stateDirectory: directory, bundled: new Map([[plugin.name, plugin]]) }));
+    running = await Effect.runPromise(startAgent({ ...parsed, binding: { kind: "http", port: 0 }, stateDirectory: directory, bundled: new Map([[plugin.name, plugin]]) }));
+    if (running.binding.kind !== "http") throw new Error("The Maps test agent did not open an HTTP listener");
+    const { port } = running.binding;
     const post = async (path: string, body: object) => {
       const response = await fetch(`http://127.0.0.1:${port}${path}`, {
         method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body),

@@ -107,7 +107,7 @@ pure def lawRestorableSourceGrantSurvives(readBoth: bool, liveReference: bool, t
 > note can be erased for good once I review it or once three days pass,
 > and never while a recording it holds is shared.
 
-### Erase and expiry need the owner's three-day choice, a current review, and no shared recording
+### Manual erase needs a current review; erase and expiry need three-day Trash and no shared recording
 
 When the owner has chosen three-day Trash, a deleted note can be erased
 by the owner after reviewing that exact deletion: the same note
@@ -169,6 +169,31 @@ pure def lawUnknownCommitRequiresReopen(hasAudio: bool): bool =
   not(eraseOutcome(CommitUnknownApplied, hasAudio).storeReady) and not(eraseOutcome(CommitUnknownNotApplied, hasAudio).storeReady)
 pure def lawRecordingCleanupFollowsErase(commit: EraseCommit, hasAudio: bool): bool =
   eraseOutcome(commit, hasAudio).cleanupPending iff (eraseOutcome(commit, hasAudio).erased and hasAudio)
+```
+
+### A pending cleanup reserves the note and recording until its exact receipt is acknowledged
+
+Notes recognizes both the saved voice format with a matching nested
+audio ID and recording ID, and the earlier phone's flat audio ID. When the
+identifiers disagree or the attachment cannot be read as exact, the
+note stays in Trash. All plausible IDs in a saved voice note count when
+checking whether another note still holds its recording.
+
+From the commit that erases the note until the exact acknowledgment,
+no write can add a reference to the pending audio, reuse the erased note
+ID, or restore a note with a conflicting reference. A conflict left by
+an earlier version remains readable so it can be repaired. The store
+refuses to acknowledge that cleanup while any saved note or Trash entry
+still holds the ID or the recording. The device host can ask whether an
+exact receipt is ready for verification. Notes answers from one store
+read, checking both the pending receipt and references in that copy. A
+cancelled lookup never admits verification.
+
+```quint
+pure def recordingReservationAllows(reserved: bool, existingConflict: bool): bool =
+  not(reserved) or existingConflict
+pure def lawCleanupReservationRefusesNewReferences(reserved: bool): bool =
+  recordingReservationAllows(reserved, false) iff not(reserved)
 ```
 
 ### A recording's cleanup is acknowledged only with the device's proof that the audio is gone
@@ -255,18 +280,18 @@ type LookupIntent = ReadIntent | EditIntent | DeleteIntent
 type LookupOutcome = NoteFound | NoNoteFound | ChoiceUncertain
 type DeletionReply = OffersDeletionReview | SaysNothingWasDeleted | NotADeletion
 pure def deletionIntent(intent: LookupIntent): bool = intent == DeleteIntent
-pure def deleteAfterLookup(intent: LookupIntent, found: LookupOutcome): bool = deletionIntent(intent) and found == NoteFound
+pure def offersDeletionAfterLookup(intent: LookupIntent, found: LookupOutcome): bool = deletionIntent(intent) and found == NoteFound
 pure def deletionReply(intent: LookupIntent, found: LookupOutcome): DeletionReply =
   if (not(deletionIntent(intent))) NotADeletion
-  else if (deleteAfterLookup(intent, found)) OffersDeletionReview
+  else if (offersDeletionAfterLookup(intent, found)) OffersDeletionReview
   else SaysNothingWasDeleted
-pure def lawOnlyADeleteIntentDeletes(intent: LookupIntent, found: LookupOutcome): bool =
-  deleteAfterLookup(intent, found) implies intent == DeleteIntent
-pure def lawAnUnresolvedLookupDeletesNothing(intent: LookupIntent): bool =
-  not(deleteAfterLookup(intent, NoNoteFound)) and not(deleteAfterLookup(intent, ChoiceUncertain))
-pure def lawAReadOrAnEditDeletesNothing(found: LookupOutcome): bool =
-  not(deleteAfterLookup(ReadIntent, found)) and not(deleteAfterLookup(EditIntent, found)) and
+pure def lawOnlyADeleteIntentOffersDeletion(intent: LookupIntent, found: LookupOutcome): bool =
+  offersDeletionAfterLookup(intent, found) implies intent == DeleteIntent
+pure def lawAnUnresolvedLookupOffersNoDeletion(intent: LookupIntent): bool =
+  not(offersDeletionAfterLookup(intent, NoNoteFound)) and not(offersDeletionAfterLookup(intent, ChoiceUncertain))
+pure def lawAReadOrAnEditOffersNoDeletion(found: LookupOutcome): bool =
+  not(offersDeletionAfterLookup(ReadIntent, found)) and not(offersDeletionAfterLookup(EditIntent, found)) and
     deletionReply(ReadIntent, found) == NotADeletion and deletionReply(EditIntent, found) == NotADeletion
-pure def lawADeletionAlwaysAnswersWhatItDeleted(found: LookupOutcome): bool =
+pure def lawADeletionAlwaysAnswersWhetherReviewIsOffered(found: LookupOutcome): bool =
   deletionReply(DeleteIntent, found) != NotADeletion
 ```
