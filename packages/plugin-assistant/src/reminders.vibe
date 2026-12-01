@@ -599,7 +599,7 @@ function parameters(options: unknown): Readonly<Record<string, unknown>> {
 
 export const ownerRemindersAction: Action = {
   name: saveAction,
-  description: "Scheduled nudge/escalation reminders (re-checked against owner message; use REMINDERS_MANAGE for Alpha Reminders lists/subtasks/flags). create: one-off, date ('by the 20th'=that day), repeat/interval (re-call if answering missing time); retract undoes just-saved (call before create if replacing); skip skips 1 repeat.",
+  description: "Scheduled nudge/escalation reminders (re-checked against owner message; use REMINDERS_MANAGE for the Reminders app's lists/subtasks/flags). create: one-off, date ('by the 20th'=that day), repeat/interval (re-call if answering missing time); retract undoes just-saved (call before create if replacing); skip skips 1 repeat.",
   similes: ["REMINDER", "REMINDERS", "SET_REMINDER", "REMIND_ME", "REMIND_ME_TO", "CREATE_REMINDER", "RECURRING_REMINDER", "LIST_REMINDERS", "UPDATE_REMINDER", "RENAME_REMINDER", "SNOOZE_REMINDER", "DISMISS_REMINDER", "COMPLETE_REMINDER", "ESCALATE_REMINDER"],
   parameters: [
     { name: "op", required: true, description: "Op.", schema: { type: "string", enum: ["create", "list", "rename", "complete", "dismiss", "snooze", "skip", "acknowledge", "move", "escalate", "intensity", "retract"] } },
