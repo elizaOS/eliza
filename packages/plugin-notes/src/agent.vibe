@@ -313,7 +313,7 @@ function readAction(notes: NotesCollection): Action[] {
         const first = found[0]
         const asked = "id" in target || target.selector !== "title" ? undefined : target.value
         const mentioning = asked !== undefined && found.length === 0 ? (try notes.list({ content: asked })).notes : []
-        const nearTitled = asked === undefined ? [] : mentioning.filter((note) => titleAppearsAsNamedPhrase(note.title, asked))
+        const nearTitled = asked === undefined || found.length > 0 ? [] : (try notes.list({})).notes.filter((note) => titleAppearsAsNamedPhrase(note.title, asked))
         const titled = asked === undefined ? undefined : titledRead(found.length, nearTitled.length)
         if (asked !== undefined && titled === "OffersNearTitle" && nearTitled[0] !== undefined) {
           const near = nearTitled[0]
