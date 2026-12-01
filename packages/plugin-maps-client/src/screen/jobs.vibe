@@ -772,12 +772,31 @@ effect function sentOnScreen(event: Ev): boolean!!(Screen.Machine) {
 
 // spec/maps/screen/index.md, "An event's place opens on its card once Maps is on screen, never over navigation, and Maps remembers the event"
 export effect function enteredFromEvent(meeting: number, address: string): boolean!!(MapsScreenHost | Screen.Machine | Atlas) {
+  const screen = try Screen.Machine
   const store = try Atlas
-  try (try MapsScreenHost).showMaps()
-  const found = try (asked((cloud, signal) => cloud.mapsGeocode({ query: address, limit: 1 }, { signal })) |> Effect.option(%))
+  const host = try MapsScreenHost
+  try host.showMaps()
+  const shown = effect { return (try host.mapsShown()) && (try host.pageShown()) }
+  if (!(try shown)) return false
+  const left = Stream.runHead(Stream.filter(Stream.merge(host.mapsShownChanges, host.pageVisible), (shown) => !shown))
+  const wait = Stream.runHead(Stream.filter(screen.changes, ({ trip, link }) => !trip.away && link.known &&
+    (link.account === 0 || link.provider !== 0 || link.coverage.status === "Loaded" || link.coverage.status === "Failed")))
+  const ready = try Effect.raceFirst(wait, Effect.as(left, Option.none()))
+  if (Option.isNone(ready) || ready.value.link.provider === 0) return false
+  const { account, provider, coverage } = ready.value.link
+  const owns = ({ trip, link }: State) => !trip.away && link.account === account && link.provider === provider
+    && link.coverage.ticket === coverage.ticket
+  const retired = Stream.runHead(Stream.filter(screen.changes, (state) => !owns(state)))
+  const stopped = Effect.raceFirst(Effect.as(left, Option.none()), Effect.as(retired, Option.none()))
+  const lookedUp = effect {
+    if (!owns(try screen.get()) || !(try shown)) return Option.none()
+    return try (asked((cloud, signal) => cloud.mapsGeocode({ query: address, limit: 1 }, { signal })) |> Effect.option(%))
+  }
+  const found = try Effect.raceFirst(stopped, lookedUp)
   const first = Option.isSome(found) ? found.value.places[0] : undefined
-  if (first === undefined) return false
-  return try sentOnScreen({ type: "enterFromEvent", meeting, place: store.numberOf(spotOf(first)) })
+  if (first === undefined || !owns(try screen.get()) || !(try shown)) return false
+  const event = { type: "enterFromEvent", meeting, place: store.numberOf(spotOf(first)) } satisfies Ev
+  return try (screen.send(event, owns) |> Effect.as(%, true) |> Effect.orElseSucceed(%, () => false))
 }
 
 // spec/maps/screen/index.md, "A query another app hands to Maps opens as a search, never over navigation"
