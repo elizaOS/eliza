@@ -22,9 +22,15 @@ module node {
 
   /** @throws {unknown} */
   export function unsealWith(key: string, purpose: string, iv: string, tag: string, data: string): string {
-    const decipher = createDecipheriv("aes-256-gcm", Buffer.from(key, "base64"), Buffer.from(iv, "base64url"))
+    const secret = Buffer.from(key, "base64")
+    if (secret.length !== 32) throw new RangeError("a sealing key is 32 bytes, base64")
+    const ivBytes = Buffer.from(iv, "base64url")
+    if (ivBytes.length !== 12) throw new RangeError("a sealing iv is 12 bytes, base64url")
+    const tagBytes = Buffer.from(tag, "base64url")
+    if (tagBytes.length !== 16) throw new RangeError("a sealing tag is 16 bytes, base64url")
+    const decipher = createDecipheriv("aes-256-gcm", secret, ivBytes, { authTagLength: 16 })
     decipher.setAAD(Buffer.from(purpose, "utf8"))
-    decipher.setAuthTag(Buffer.from(tag, "base64url"))
+    decipher.setAuthTag(tagBytes)
     return Buffer.concat([decipher.update(Buffer.from(data, "base64url")), decipher.final()]).toString("utf8")
   }
 }
@@ -53,7 +59,11 @@ export effect function seal(purpose: SealPurpose, plaintext: string): string!(Se
 
 export effect function unseal(purpose: SealPurpose, sealed: string): string!(SecretMissing | SealingFailed)!Deployment {
   const deployment = try Deployment
-  const [version, keyId, iv, tag, data] = sealed.split(".")
+  const parts = sealed.split(".")
+  if (parts.length !== 5) {
+    throw new SealingFailed({ purpose, cause: "not a sealed value of this deployment" })
+  }
+  const [version, keyId, iv, tag, data] = parts
   const entry = deployment.settings.sealing.keys.find((key) => key.keyId === keyId)
   if (version !== "v1" || entry === undefined || iv === undefined || tag === undefined || data === undefined) {
     throw new SealingFailed({ purpose, cause: "not a sealed value of this deployment" })
