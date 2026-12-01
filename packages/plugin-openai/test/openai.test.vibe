@@ -152,22 +152,34 @@ it('Return the OpenAI token report from one workflow request and preserve an exp
   }
 })
 
-it('Deliver a long OpenAI stream with its terminal usage (spec/openai/index.md, "An attempt can change upstream only before publishing any output")', async () => {
+it('Deliver a long OpenAI stream with its terminal usage and refuse oversized retained output (spec/openai/index.md, "An attempt can change upstream only before publishing any output")', async () => {
   const row = "X" + " ".repeat(128) + "\n"
   const rows = 32_264
   const completionTokens = 96_792
+  const obfuscation = "o".repeat(72 * 1024)
+  let includeToolOutput = false
   const server = await startOpenAiTestServer((_req, res) => {
     res.writeHead(200, { "content-type": "text/event-stream" })
     for (let start = 0; start < rows; start += 128) {
       const content = row.repeat(Math.min(128, rows - start))
-      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: null }] })}\n\n`)
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: null }], obfuscation })}\n\n`)
+    }
+    if (includeToolOutput) {
+      const fragment = "ø".repeat(64 * 1024)
+      for (let index = 0; index < 96; index++) {
+        const input = index === 0 ? `{"text":"${fragment}` : index === 95 ? `${fragment}"}` : fragment
+        const tool = { index: 0, function: { name: index === 0 ? "record" : undefined, arguments: input } }
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [tool] }, finish_reason: null }] })}\n\n`)
+      }
     }
     const usage = { prompt_tokens: 7, completion_tokens: completionTokens, total_tokens: 7 + completionTokens }
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }], usage })}\n\n`)
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: includeToolOutput ? "tool_calls" : "stop" }], usage })}\n\n`)
     res.end("data: [DONE]\n\n")
   })
   try {
-    const runtime = makeRuntime({ OPENAI_API_KEY: "k", OPENAI_BASE_URL: server.endpoint, OPENAI_LARGE_MODEL: "gpt-5.5" })
+    const runtime = makeRuntime({
+      OPENAI_API_KEY: "k", OPENAI_BASE_URL: server.endpoint, OPENAI_LARGE_MODEL: "gpt-5.5", OPENAI_FALLBACK_MODEL: "backup-model",
+    })
     const handler = plugin.models?.[ModelType.TEXT_LARGE] as (runtime: IAgentRuntime, params: unknown) => Promise<TextStreamResult>
     const streamed = await handler(runtime, { prompt: "Print the file.", stream: true })
     assert.isTrue(await streamed.text === row.repeat(rows))
@@ -176,6 +188,15 @@ it('Deliver a long OpenAI stream with its terminal usage (spec/openai/index.md, 
     assert.strictEqual(server.requests.length, 1)
     const request = server.requests[0]?.json
     assert.deepStrictEqual([request?.model, request?.max_tokens, request?.max_completion_tokens], ["gpt-5.5", undefined, undefined])
+
+    includeToolOutput = true
+    const oversized = await handler(runtime, { prompt: "Print and record the file.", stream: true })
+    const results = await Promise.allSettled([oversized.text, oversized.usage, oversized.finishReason])
+    assert.deepStrictEqual(results.map((result) => result.status === "rejected" && result.reason instanceof OpenAiFailure
+      ? [result.reason.reason, result.reason.retryable]
+      : result.status),
+    Array.from({ length: 3 }, () => ["OpenAI exceeded the response output budget.", false]))
+    assert.strictEqual(server.requests.length, 2)
   } finally {
     await server.stop()
   }
