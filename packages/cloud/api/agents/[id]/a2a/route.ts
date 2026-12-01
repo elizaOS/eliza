@@ -48,6 +48,7 @@ import {
   resolveAnthropicThinkingBudgetTokens,
 } from "@elizaos/cloud-shared/lib/providers/anthropic-thinking";
 import {
+  fundedProviderRouting,
   getLanguageModel,
   resolveAiProviderSource,
 } from "@elizaos/cloud-shared/lib/providers/language-model";
@@ -269,6 +270,7 @@ app.post("/", (c) =>
           isChat && id
             ? {
                 service: "chat",
+                input: "text",
                 agent: { id, protocol: "a2a" },
                 requestedModel,
                 priceModel: requestedModel,
@@ -493,7 +495,9 @@ async function handleChat(
     await admission.markProviderDispatched?.();
     providerDispatchStarted = true;
     const result = await streamText({
-      model: getLanguageModel(model, access.pooledCredential),
+      maxOutputTokens: estimatedOutputTokens,
+      maxRetries: 0,
+      model: getLanguageModel(model, access.pooledCredential, undefined, fundedProviderRouting),
       onError: ({ error }) => {
         streamError = error;
       },

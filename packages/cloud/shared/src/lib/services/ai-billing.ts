@@ -532,6 +532,7 @@ export async function billUsage(
   usage: AIUsage | undefined | null,
   reservation?: CreditReservation,
 ): Promise<BillingResult> {
+  if (usage?.raw !== undefined) reservation?.recordSupplierUsage?.(usage.raw);
   const { inputTokens, outputTokens, totalTokens, cacheReadInputTokens, cacheWriteInputTokens } =
     normalizeUsage(usage);
   const provider = context.provider ?? getProviderFromModel(context.model);

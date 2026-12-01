@@ -199,6 +199,12 @@ const FORCED_BITROUTER_PRICING: ReadonlyArray<{
   },
 ];
 
+export function cerebrasTokenTariff(model: string) {
+  return FORCED_BITROUTER_PRICING.find(
+    (row) => row.model === "cerebras:" + model && row.productFamily === "language",
+  );
+}
+
 function bitRouterModelsUrl(): string {
   // The model + pricing catalog comes from OpenRouter (same catalog BitRouter
   // proxied; `pricing.prompt`/`pricing.completion` are per-token USD).

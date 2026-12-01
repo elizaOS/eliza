@@ -22,6 +22,7 @@ import {
 } from "@elizaos/cloud-shared/lib/providers/anthropic-thinking";
 import {
   getAiProviderConfigurationError,
+  fundedProviderRouting,
   getLanguageModel,
   hasLanguageModelProviderConfigured,
   isProviderConfigurationError,
@@ -434,6 +435,8 @@ async function dashboardChat(
     const languageModel = getLanguageModel(
       selectedModel,
       access?.pooledCredential,
+      undefined,
+      fundedProviderRouting,
     );
     const modelMessages = await convertToModelMessages(messages);
     if (
@@ -445,6 +448,8 @@ async function dashboardChat(
     await markProviderDispatched?.();
     providerDispatchStarted = true;
     const result = streamText({
+      maxOutputTokens: estimatedOutputTokens,
+      maxRetries: 0,
       model: languageModel,
       system:
         "Powered by elizaOS. Provide clear, accurate, and helpful responses about AI agents, development, and technology.",

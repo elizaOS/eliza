@@ -29,6 +29,7 @@ import {
 } from "@elizaos/cloud-shared/lib/providers/anthropic-thinking";
 import {
   canonicalizeCerebrasModelId,
+  fundedProviderRouting,
   getLanguageModel,
   isProviderConfigurationError,
   type PooledLanguageModelCredential,
@@ -581,6 +582,15 @@ async function serveMessages(
       c.req.raw,
       {
         service: "chat",
+        input: request.messages.some(
+          (message) =>
+            Array.isArray(message.content) &&
+            message.content.some((part) => part.type !== "text"),
+        )
+          ? "media"
+          : request.tools?.length
+            ? "tools"
+            : "text",
         requestedModel: model,
         priceModel: normalizeModelName(model),
         provider,
@@ -916,7 +926,12 @@ async function handleNonStream(
   );
 
   try {
-    const languageModel = getLanguageModel(model, pooledCredential);
+    const languageModel = getLanguageModel(
+      model,
+      pooledCredential,
+      undefined,
+      fundedProviderRouting,
+    );
     const invokeGenerateText = bindGatewayHandoffTelemetry(
       gatewayHandoffTelemetry,
       (options: Parameters<typeof generateText>[0]) => generateText(options),
@@ -928,6 +943,7 @@ async function handleNonStream(
       system: systemPrompt,
       messages,
       maxOutputTokens: effectiveMaxTokens,
+      maxRetries: 0,
       abortSignal,
       timeout: timeoutMs,
       ...safeParams,
@@ -1310,7 +1326,12 @@ async function handleStream(
     model,
   );
 
-  const languageModel = getLanguageModel(model, pooledCredential);
+  const languageModel = getLanguageModel(
+    model,
+    pooledCredential,
+    undefined,
+    fundedProviderRouting,
+  );
   const invokeStreamText = bindGatewayHandoffTelemetry(
     gatewayHandoffTelemetry,
     (options: Parameters<typeof streamText>[0]) => streamText(options),
@@ -1321,6 +1342,7 @@ async function handleStream(
     system: systemPrompt,
     messages,
     maxOutputTokens: effectiveMaxTokens,
+    maxRetries: 0,
     abortSignal,
     timeout: timeoutMs,
     ...safeParams,

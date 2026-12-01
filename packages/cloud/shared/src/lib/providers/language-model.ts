@@ -511,6 +511,13 @@ export type ProviderFallbackPolicy = (context: ProviderFallbackContext) => Provi
 /** Current behavior: every retryable failure may fall back. */
 export const allowAllProviderFallback: ProviderFallbackPolicy = () => ({ allow: true });
 
+export const fundedProviderRouting: LanguageModelRoutingOptions = {
+  fallbackPolicy: () => ({
+    allow: false,
+    reason: "Only the admitted inference supplier is funded",
+  }),
+};
+
 /** A fallback the installed {@link ProviderFallbackPolicy} refused. `cause` is the primary error. */
 export class ProviderFallbackRefusedError extends ElizaError {
   constructor(context: ProviderFallbackContext, reason: string, cause: unknown) {

@@ -65,6 +65,7 @@ import {
 import {
   canonicalizeCerebrasModelId,
   getAiProviderConfigurationError,
+  fundedProviderRouting,
   getLanguageModel,
   hasLanguageModelProviderConfigured,
   isProviderConfigurationError,
@@ -76,7 +77,6 @@ import {
   type BillingContext,
   type BillingResult,
   billUsage,
-  estimateInputTokens,
   InsufficientCreditsError,
   type recordUsageAnalytics,
 } from "@elizaos/cloud-shared/lib/services/ai-billing";
@@ -408,6 +408,7 @@ interface ChatRequest {
   messages: ChatMessage[];
   temperature?: number;
   max_tokens?: number;
+  max_completion_tokens?: number;
   /** Cerebras prompt-cache routing hint (camelCase accepted for compatibility). */
   prompt_cache_key?: unknown;
   promptCacheKey?: unknown;
@@ -1299,36 +1300,64 @@ async function serveChatCompletion(
   let promptCacheKeyForRedaction: string | undefined;
 
   try {
-    const request = (await req.json().catch(() => null)) as ChatRequest | null;
-    const requestIsValid = Boolean(
-      request?.model &&
-        Array.isArray(request.messages) &&
-        request.messages.length,
-    );
-    const invalidRequestResponse = !requestIsValid
-      ? attachPreforwardTelemetry(
-          addCorsHeaders(
-            Response.json(
-              {
-                error: {
-                  message: "Missing required fields: model and messages",
-                  type: "invalid_request_error",
-                  code: "missing_required_parameter",
-                },
+    const parsed = await req
+      .text()
+      .then((text) => ({
+        request: JSON.parse(text) as ChatRequest | null,
+        estimatedTokens: estimateTokens(text),
+      }))
+      .catch(() => null);
+    const request = parsed?.request;
+    if (
+      !parsed ||
+      !request?.model ||
+      !Array.isArray(request.messages) ||
+      !request.messages.length
+    ) {
+      return attachPreforwardTelemetry(
+        addCorsHeaders(
+          Response.json(
+            {
+              error: {
+                message: "Missing required fields: model and messages",
+                type: "invalid_request_error",
+                code: "missing_required_parameter",
               },
-              { status: 400 },
-            ),
+            },
+            { status: 400 },
           ),
-        )
-      : undefined;
-
+        ),
+      );
+    }
     const requestedAppId = options.readOnlyScope
       ? null
       : (options.requiredAppId ?? req.headers.get("X-App-Id"));
     const affiliateCode = options.readOnlyScope
       ? null
       : req.headers.get("X-Affiliate-Code");
-    if (!requestIsValid) return invalidRequestResponse!;
+    const requestedMaxTokens =
+      request.max_completion_tokens ?? request.max_tokens;
+    if (
+      (request.max_completion_tokens != null &&
+        request.max_tokens != null &&
+        request.max_completion_tokens !== request.max_tokens) ||
+      (requestedMaxTokens != null &&
+        (!Number.isSafeInteger(requestedMaxTokens) || requestedMaxTokens <= 0))
+    ) {
+      return addCorsHeaders(
+        Response.json(
+          {
+            error: {
+              message:
+                "Output token limits must agree and be positive safe integers.",
+              type: "invalid_request_error",
+              code: "invalid_max_tokens",
+            },
+          },
+          { status: 400 },
+        ),
+      );
+    }
     model =
       typeof request?.model === "string"
         ? canonicalizeCerebrasModelId(request.model)
@@ -1340,6 +1369,22 @@ async function serveChatCompletion(
       req,
       {
         service: "chat",
+        input: isAnthropicWebSearchEnabled(
+          provider,
+          model,
+          request.webSearchEnabled === true,
+        )
+          ? "search"
+          : request.messages.some(
+                (message) =>
+                  Array.isArray(message.content) &&
+                  message.content.some((part) => part.type !== "text"),
+              )
+            ? "media"
+            : request.tools?.length ||
+                request.response_format?.type === "json_schema"
+              ? "tools"
+              : "text",
         appId: requestedAppId,
         affiliateCode,
         requestedModel: model,
@@ -1400,15 +1445,6 @@ async function serveChatCompletion(
         totalMs: stoppedAt - telemetryStartedAt,
       });
     };
-
-    if (
-      !request?.model ||
-      !Array.isArray(request.messages) ||
-      !request.messages.length
-    ) {
-      captureEarlyPreforwardTiming();
-      return attachPreforwardTelemetry(invalidRequestResponse!);
-    }
 
     const reasoningEffortValidation = validateCerebrasReasoningEffort(
       model,
@@ -1487,7 +1523,7 @@ async function serveChatCompletion(
       );
     }
     const billingSource = pooledCredential ? "gateway" : platformBillingSource;
-    const effectiveMaxTokens = request.max_tokens;
+    const effectiveMaxTokens = requestedMaxTokens ?? 500 + (cotBudget ?? 0);
     const webSearchEnabled = request.webSearchEnabled === true;
     const webSearchActive = isAnthropicWebSearchEnabled(
       provider,
@@ -1506,11 +1542,8 @@ async function serveChatCompletion(
 
     // 6. Estimate tokens and reserve credits
     const estimatedInputTokens =
-      estimateInputTokens(
-        request.messages.map((m) => ({ content: getMessageContent(m) })),
-      ) + (webSearchActive ? ANTHROPIC_WEB_SEARCH_INPUT_TOKEN_BUFFER : 0);
-    const estimatedOutputTokens =
-      effectiveMaxTokens ?? request.max_tokens ?? 500;
+      parsed.estimatedTokens +
+      (webSearchActive ? ANTHROPIC_WEB_SEARCH_INPUT_TOKEN_BUFFER : 0);
     const tBeforeReserve = performance.now();
     try {
       const admission = admitReadonlyInference(access, {
@@ -1526,19 +1559,20 @@ async function serveChatCompletion(
         apiKeyId: apiKey?.id,
         affiliateCode,
         estimatedInputTokens,
-        estimatedOutputTokens,
+        estimatedOutputTokens: effectiveMaxTokens,
         executionCtx: options.executionCtx,
         additionalQuoteUsd: webSearchActive
           ? calculateAnthropicWebSearchMaxCost(request.webSearchMaxUses)
           : 0,
         logicalOperationId: idempotencyKey,
-        requestDigest: settlementDigest({
-          request,
-          model: normalizedModel,
-          provider,
-          billingSource,
-          estimatedOutputTokens,
-        }),
+        requestDigest: () =>
+          settlementDigest({
+            request,
+            model: normalizedModel,
+            provider,
+            billingSource,
+            estimatedOutputTokens: effectiveMaxTokens,
+          }),
       });
       settleReservation = admission.settle;
       settleUnknown = admission.settleUnknown;
@@ -2306,7 +2340,7 @@ async function tryPassthroughStreamingRequest(params: {
   settleUnknown: () => Promise<CreditReconciliationResult | null>;
   markProviderDispatched?: () => Promise<void>;
   billingReservation?: CreditReservation;
-  effectiveMaxTokens: number | undefined;
+  effectiveMaxTokens: number;
   billingSource: PricingBillingSource;
   executionCtx?: { waitUntil(promise: Promise<unknown>): void };
   gatewayHandoffTelemetry?: GatewayHandoffTelemetry;
@@ -2358,9 +2392,7 @@ async function tryPassthroughStreamingRequest(params: {
   if (request.reasoning_effort !== undefined) {
     upstreamBody.reasoning_effort = request.reasoning_effort;
   }
-  if (params.effectiveMaxTokens != null) {
-    upstreamBody.max_tokens = params.effectiveMaxTokens;
-  }
+  upstreamBody.max_tokens = params.effectiveMaxTokens;
   const promptCacheKey = resolvePromptCacheKey(request);
   if (!("error" in promptCacheKey) && promptCacheKey.key) {
     upstreamBody.prompt_cache_key = promptCacheKey.key;
@@ -2498,7 +2530,6 @@ async function tryPassthroughStreamingRequest(params: {
     // #16079: milestones measured from the provider fetch dispatch.
     startedAt: upstreamFetchStartedAt,
   });
-  const billingPrompt = buildChatPromptForBilling(request);
   // Settlement is triggered by the stream's terminal event (EOF, read error,
   // or client cancel) — first terminal wins; the meter's own terminal guard
   // makes the tail snapshot stable across a cancel racing an EOF.
@@ -2543,7 +2574,14 @@ async function tryPassthroughStreamingRequest(params: {
         });
         const billing = await billUsage(
           billingContext,
-          tail.usage,
+          {
+            ...tail.usage,
+            raw: {
+              prompt_tokens: tail.usage.inputTokens,
+              completion_tokens: tail.usage.outputTokens,
+              total_tokens: tail.usage.totalTokens,
+            },
+          },
           params.billingReservation,
         );
         const reconciliation = await settleReservation(billing.totalCost);
@@ -2556,7 +2594,7 @@ async function tryPassthroughStreamingRequest(params: {
             type: "chat",
             content: tail.deliveredText,
             systemPrompt: params.systemPrompt,
-            prompt: billingPrompt,
+            prompt: buildChatPromptForBilling(request),
             latencyMs: Date.now() - params.startTime,
           },
         });
@@ -2604,7 +2642,7 @@ async function tryPassthroughStreamingRequest(params: {
       requestId: params.requestId,
       idempotencyKey: params.idempotencyKey,
       systemPrompt: params.systemPrompt,
-      prompt: billingPrompt,
+      prompt: buildChatPromptForBilling(request),
       startTime: params.startTime,
       billingSource: params.billingSource,
       estimatedInputTokens: params.estimatedInputTokens,
@@ -2723,7 +2761,7 @@ async function handleStreamingRequest(
   settleUnknown: () => Promise<CreditReconciliationResult | null>,
   billingReservation: CreditReservation | undefined,
   cotOptions: ReturnType<typeof mergeAnthropicCotProviderOptions>,
-  effectiveMaxTokens: number | undefined,
+  effectiveMaxTokens: number,
   webSearchOptions: ReturnType<typeof buildProviderNativeWebSearchTools>,
   billingSource: PricingBillingSource,
   pooledCredential: PooledInferenceCredential | null,
@@ -2788,7 +2826,6 @@ async function handleStreamingRequest(
   const tools = convertTools(request.tools);
   const toolChoice = mapToolChoice(request.tool_choice);
   const experimentalOutput = mapResponseFormat(request.response_format);
-  const billingPrompt = buildChatPromptForBilling(request);
   const billingAffiliateCode =
     pooledCredential && !useMonetizedAppBilling ? null : affiliateCode;
   let deliveredText = "";
@@ -2836,7 +2873,7 @@ async function handleStreamingRequest(
           requestId,
           idempotencyKey,
           systemPrompt,
-          prompt: billingPrompt,
+          prompt: buildChatPromptForBilling(request),
           startTime,
           billingSource,
           estimatedInputTokens,
@@ -2864,7 +2901,12 @@ async function handleStreamingRequest(
     request.reasoning_effort ?? undefined,
   );
 
-  const languageModel = getLanguageModel(model, pooledCredential ?? undefined);
+  const languageModel = getLanguageModel(
+    model,
+    pooledCredential ?? undefined,
+    undefined,
+    fundedProviderRouting,
+  );
   await markProviderDispatched?.();
   const sdkTiming = provider.startsWith("cerebras")
     ? beginSdkStreamTiming(traceId ?? requestId, model)
@@ -2896,7 +2938,8 @@ async function handleStreamingRequest(
     ...(tools ? { tools } : {}),
     ...(toolChoice ? { toolChoice } : {}),
     ...(experimentalOutput ? { output: experimentalOutput } : {}),
-    ...(effectiveMaxTokens != null && { maxOutputTokens: effectiveMaxTokens }),
+    maxOutputTokens: effectiveMaxTokens,
+    maxRetries: 0,
     ...combineProviderOptions(modelProviderOptions, reasoningProviderOptions),
     // Parity with the non-streaming path (#8759): the settlement chain below
     // (billUsage → settleReservation → analytics → audit) is 5+ serial DB
@@ -2967,7 +3010,7 @@ async function handleStreamingRequest(
               type: "chat",
               content: text,
               systemPrompt,
-              prompt: billingPrompt,
+              prompt: buildChatPromptForBilling(request),
               latencyMs: Date.now() - startTime,
             },
           });
@@ -3433,7 +3476,7 @@ async function handleNonStreamingRequest(
   settleUnknown: () => Promise<CreditReconciliationResult | null>,
   billingReservation: CreditReservation | undefined,
   cotOptions: ReturnType<typeof mergeAnthropicCotProviderOptions>,
-  effectiveMaxTokens: number | undefined,
+  effectiveMaxTokens: number,
   webSearchOptions: ReturnType<typeof buildProviderNativeWebSearchTools>,
   billingSource: PricingBillingSource,
   pooledCredential: PooledInferenceCredential | null,
@@ -3479,6 +3522,8 @@ async function handleNonStreamingRequest(
     const languageModel = getLanguageModel(
       model,
       pooledCredential ?? undefined,
+      undefined,
+      fundedProviderRouting,
     );
     const invokeGenerateText = bindGatewayHandoffTelemetry(
       gatewayHandoffTelemetry,
@@ -3498,9 +3543,8 @@ async function handleNonStreamingRequest(
       ...(tools ? { tools } : {}),
       ...(toolChoice ? { toolChoice } : {}),
       ...(experimentalOutput ? { output: experimentalOutput } : {}),
-      ...(effectiveMaxTokens != null && {
-        maxOutputTokens: effectiveMaxTokens,
-      }),
+      maxOutputTokens: effectiveMaxTokens,
+      maxRetries: 0,
       ...combineProviderOptions(modelProviderOptions, reasoningProviderOptions),
     } as Parameters<typeof generateText>[0]);
     const refusal = readProviderRefusal(result.response.body);
@@ -3514,7 +3558,6 @@ async function handleNonStreamingRequest(
     // Bill using actual usage from SDK response. Deferred via waitUntil so the
     // ~0.7-1.1s of reconciliation/audit DB writes never block the response.
     // Same code, same amounts, same reservation — only the timing moves.
-    const billingPrompt = buildChatPromptForBilling(request);
     await settleOffResponsePath(executionCtx, async () => {
       try {
         const billingContext = buildChatBillingContext({
@@ -3554,7 +3597,7 @@ async function handleNonStreamingRequest(
                     .filter((part) => part.length > 0)
                     .join("\n"),
             systemPrompt,
-            prompt: billingPrompt,
+            prompt: buildChatPromptForBilling(request),
             latencyMs: responseLatencyMs,
           },
         });

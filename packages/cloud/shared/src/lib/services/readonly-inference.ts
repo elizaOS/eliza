@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { parseThinkingBudgetFromCharacterSettings } from "../providers/anthropic-thinking";
-import { takeInferenceExposure, type ProviderExposure } from "./inference-exposure";
+import { cerebrasTokenTariff } from "./ai-pricing/providers/bitrouter";
+import { PLATFORM_MARKUP_MULTIPLIER } from "../pricing";
+import {
+  prepareInferenceExposure,
+  takeInferenceExposure,
+  type InferenceExposureDemand,
+  type ProviderExposure,
+} from "./inference-exposure";
 import { consumeIsolateRateWindow } from "../middleware/rate-limit";
 import { resolvePooledDirectProviderForModel } from "../providers/language-model";
 import { getTeamPoolRegistry, type SelectedPooledCredential } from "./team-credential-pool";
@@ -99,6 +106,7 @@ export type ReadonlyInferenceDimensions =
   | SpeechInferenceDimensions
   | {
       service: "chat";
+      input?: "text" | "tools" | "media" | "search";
       priceModel?: string;
       provider?: string;
       billingSource?: import("./ai-pricing-definitions").PricingBillingSource;
@@ -118,6 +126,7 @@ export interface ReadonlyInferenceAccess extends ReadonlyInferenceAuthority {
   firstLineEligible?: boolean;
   pooledCredential?: SelectedPooledCredential & { organizationId: string };
   tokenRates?: { input: number; output: number };
+  languageRoute?: ProviderExposure;
   ensureInferenceCurrent(): void;
 }
 export type ReadonlyInferenceDecision = ReadonlyInferenceAccess | Denial;
@@ -463,7 +472,7 @@ async function refresh(
       payer.kind === "application" ? payer.expiresAt : Number.MAX_SAFE_INTEGER,
     );
     if (expiresAt > Date.now()) {
-      await store.eval(publish, keys, [
+      const published = await store.eval(publish, keys, [
         id,
         JSON.stringify({ kind: "authorized", ...authority, expiresAt, checkedAt }),
         Math.max(
@@ -471,6 +480,17 @@ async function refresh(
           Math.ceil((Math.min(expiresAt, checkedAt + standingLifetimeMs) - Date.now()) / 1000),
         ),
       ]);
+      if (published && d.service === "chat" && !pooled) {
+        await prepareReadonlyLanguageCapacity(
+          {
+            ctx,
+            payer,
+            standingUntil: Math.min(expiresAt, checkedAt + standingLifetimeMs),
+            credentialDigest: key.slice(key.lastIndexOf(":") + 1),
+          },
+          d,
+        );
+      }
       await assets;
       return;
     }
@@ -625,6 +645,7 @@ export async function readOnlyInference(
       )
         return warming();
       access.tokenRates = { input: price.input, output: price.output };
+      if (!access.pooledCredential) access.languageRoute = languageExposure(d);
     } else {
       const speech: SpeechData = {};
       if (obj(price) && price.lookupModel === d.priceModel)
@@ -675,46 +696,85 @@ export function readonlyTokenCost(
   return access.tokenRates.input * inputTokens + access.tokenRates.output * outputTokens;
 }
 
+function languageExposure(
+  d: Extract<ReadonlyInferenceDimensions, { service: "chat" }>,
+): ProviderExposure {
+  return {
+    provider: d.billingSource === "bitrouter" ? "openrouter" : (d.billingSource ?? "gateway"),
+    operation: JSON.stringify(["chat", d.requestedModel ?? d.priceModel, d.input ?? "media"]),
+    uniqueSettlement: true,
+  };
+}
+
+type FundingStanding = Pick<
+  ReadonlyInferenceAccess,
+  "ctx" | "payer" | "standingUntil" | "credentialDigest" | "speech"
+>;
+
+function exposureDemand(
+  access: FundingStanding,
+  cost: ProviderExposure,
+  availableUsd?: number,
+): InferenceExposureDemand {
+  const snapshot = access.ctx.admission;
+  if (!snapshot) throw new ApiError(503, "service_unavailable", "Inference standing is warming.");
+  return {
+    owner: access.ctx.orgId,
+    payer:
+      availableUsd === undefined
+        ? "sponsored:" + access.ctx.orgId
+        : access.payer.kind === "application"
+          ? access.payer.actor.billingAccountId
+          : access.ctx.orgId,
+    provider: cost.provider,
+    ...(cost.maximumUsd !== undefined
+      ? {
+          maximumMicros: Math.ceil(cost.maximumUsd * 1e6),
+        }
+      : { operation: cost.operation }),
+    payerAvailableMicros:
+      availableUsd === undefined
+        ? 1_000_000_000_000
+        : Math.min(1_000_000_000_000, Math.floor(availableUsd * 1e6)),
+    rateClass: access.speech ? "standard" : "completions",
+    accountRpm: access.speech
+      ? snapshot.rateLimits.standardRpm
+      : snapshot.rateLimits.completionsRpm,
+    credential: access.ctx.apiKeyId ?? access.credentialDigest,
+    credentialRpm:
+      access.ctx.apiKeyId && "apiKeyRateLimit" in access.ctx
+        ? access.ctx.apiKeyRateLimit
+        : undefined,
+    validUntil: access.standingUntil,
+  };
+}
+
 export function takeReadonlyExposure(
   access: ReadonlyInferenceAccess,
   cost: ProviderExposure,
   availableUsd?: number,
 ) {
   access.ensureInferenceCurrent();
-  const snapshot = access.ctx.admission;
-  if (!snapshot) throw new ApiError(503, "service_unavailable", "Inference standing is warming.");
-  return takeInferenceExposure(
-    {
-      owner: access.ctx.orgId,
-      payer:
-        availableUsd === undefined
-          ? "sponsored:" + access.ctx.orgId
-          : access.payer.kind === "application"
-            ? access.payer.actor.billingAccountId
-            : access.ctx.orgId,
-      provider: cost.provider,
-      ...(cost.maximumUsd !== undefined
-        ? {
-            maximumMicros: Math.ceil(cost.maximumUsd * 1e6),
-          }
-        : { operation: cost.operation }),
-      payerAvailableMicros:
-        availableUsd === undefined
-          ? 1_000_000_000_000
-          : Math.min(1_000_000_000_000, Math.floor(availableUsd * 1e6)),
-      rateClass: access.speech ? "standard" : "completions",
-      accountRpm: access.speech
-        ? snapshot.rateLimits.standardRpm
-        : snapshot.rateLimits.completionsRpm,
-      credential: access.ctx.apiKeyId ?? access.credentialDigest,
-      credentialRpm:
-        access.ctx.apiKeyId && "apiKeyRateLimit" in access.ctx
-          ? access.ctx.apiKeyRateLimit
-          : undefined,
-      validUntil: access.standingUntil,
-    },
-    access.lifetime,
-  );
+  return takeInferenceExposure(exposureDemand(access, cost, availableUsd), access.lifetime);
+}
+
+function availableFunding({ ctx, payer }: Pick<ReadonlyInferenceAuthority, "ctx" | "payer">) {
+  const snapshot = ctx.admission;
+  return payer.kind === "application"
+    ? payer.availableUsd
+    : snapshot?.subscriptionFunded
+      ? snapshot.funding?.balanceUsd
+      : snapshot?.balance.balanceUsd;
+}
+
+export async function prepareReadonlyLanguageCapacity(
+  standing: FundingStanding,
+  route: Extract<ReadonlyInferenceDimensions, { service: "chat" }>,
+) {
+  const available = availableFunding(standing);
+  if (!standing.ctx.admission || standing.ctx.admission.billingHold || !available || available <= 0)
+    return;
+  await prepareInferenceExposure(exposureDemand(standing, languageExposure(route), available));
 }
 
 export function admitReadonlyInference(
@@ -746,12 +806,7 @@ export function admitReadonlyInference(
     : params.affiliateCode && !params.flatCost
       ? Math.max(marked * COST_BUFFER, MIN_RESERVATION)
       : marked;
-  const available =
-    access.payer.kind === "application"
-      ? access.payer.availableUsd
-      : snapshot.subscriptionFunded
-        ? snapshot.funding?.balanceUsd
-        : snapshot.balance.balanceUsd;
+  const available = availableFunding(access);
   if (available === undefined)
     throw new ApiError(503, "service_unavailable", "Funding information is warming.");
   if (!privatelyFunded && available < estimate) {
@@ -765,8 +820,9 @@ export function admitReadonlyInference(
       );
     throw new InsufficientCreditsError(estimate, available);
   }
-  const exposure =
-    params.providerExposure && takeReadonlyExposure(access, params.providerExposure, available);
+  let measuredSupplierUsd: number | undefined;
+  const funding = params.providerExposure ?? access.languageRoute;
+  const exposure = funding && takeReadonlyExposure(access, funding, available);
   const capture = async (actual: number) => {
     if (!Number.isFinite(actual) || actual < 0) throw new Error("Invalid actual inference cost");
     if (actual === 0) return null;
@@ -796,11 +852,13 @@ export function admitReadonlyInference(
       return null;
     }
     if (access.pooledCredential) return null;
+    const totalCost = actual / (1 + (access.affiliate?.markupPercent ?? 0));
+    const baseTotalCost = totalCost / PLATFORM_MARKUP_MULTIPLIER;
     const prepared = await admitOrganizationInference({
       ...params,
       atomicProviderBoundary: true,
       commitLeaseAtDispatch: false,
-      flatCost: params.flatCost ? { ...params.flatCost, totalCost: actual } : undefined,
+      flatCost: { totalCost, baseTotalCost, platformMarkup: totalCost - baseTotalCost },
     });
     await prepared.markProviderDispatched?.();
     return prepared.settle(actual);
@@ -808,7 +866,8 @@ export function admitReadonlyInference(
   const account = async (actual: number) => {
     const receipt = await capture(actual);
     const collected =
-      params.providerExposure?.uniqueSettlement &&
+      funding?.uniqueSettlement &&
+      (!params.logicalOperationId || params.logicalOperationId === params.context.requestId) &&
       access.payer.kind === "organization" &&
       !access.app &&
       !access.affiliate &&
@@ -818,7 +877,7 @@ export function admitReadonlyInference(
       typeof receipt.collectedAmount === "number"
         ? receipt.collectedAmount
         : undefined;
-    const providerUsd = params.providerExposure?.actualProviderUsd?.();
+    const providerUsd = funding?.actualProviderUsd?.() ?? measuredSupplierUsd;
     await exposure?.close(
       collected === undefined || providerUsd === undefined
         ? { kind: "unknown" }
@@ -851,6 +910,33 @@ export function admitReadonlyInference(
     settle,
     settleUnknown: () => settle(access.app ? quoted : marked),
     reservation: {
+      recordSupplierUsage(raw) {
+        if (!access.languageRoute || !obj(raw)) return;
+        if (
+          funding?.provider === "openrouter" &&
+          typeof raw.cost === "number" &&
+          Number.isFinite(raw.cost) &&
+          raw.cost >= 0
+        ) {
+          measuredSupplierUsd = raw.cost;
+        } else if (funding?.provider === "cerebras") {
+          const tariff = cerebrasTokenTariff(params.context.model);
+          const input = raw.prompt_tokens,
+            output = raw.completion_tokens;
+          if (
+            tariff &&
+            typeof input === "number" &&
+            Number.isSafeInteger(input) &&
+            input >= 0 &&
+            typeof output === "number" &&
+            Number.isSafeInteger(output) &&
+            output >= 0 &&
+            raw.total_tokens === input + output
+          ) {
+            measuredSupplierUsd = input * tariff.inputUnitPrice + output * tariff.outputUnitPrice;
+          }
+        }
+      },
       reservedAmount: estimate,
       reservationTransactionId: null,
       reconcile: async (actual) => (await settle(actual)) ?? undefined,

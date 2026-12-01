@@ -333,6 +333,27 @@ async function seedChatProjection(
       poolCredentialId: pooled,
     }),
   );
+  if (!pooled) {
+    const { prepareReadonlyLanguageCapacity } = await import(
+      "@elizaos/cloud-shared/lib/services/readonly-inference"
+    );
+    await runWithCloudBindingsAsync(bindings, () =>
+      prepareReadonlyLanguageCapacity(
+        {
+          ctx,
+          payer: { kind: "organization" },
+          standingUntil: Math.min(expiresAt, Date.now() + 60_000),
+          credentialDigest: chatProjectionKey(credential).split(":").at(-1)!,
+        },
+        {
+          service: "chat",
+          input: "text",
+          requestedModel: "qwen-3.8-27b",
+          billingSource: "cerebras",
+        },
+      ),
+    );
+  }
   const rates =
     inferencePrefix +
     "price:" +
@@ -526,6 +547,13 @@ beforeAll(async () => {
     "../../shared/src/db/repositories/account-billing-snapshot-test-fixture"
   );
   await createBillingSnapshotFixture(exec, "");
+  await exec(`ALTER TABLE credit_transactions
+    ALTER COLUMN id SET DEFAULT gen_random_uuid(),
+    ADD COLUMN user_id uuid,
+    ADD COLUMN description text,
+    ADD COLUMN settled_at timestamp,
+    ADD COLUMN created_at timestamp NOT NULL DEFAULT now()`);
+
   const { getTableConfig } = await import("drizzle-orm/pg-core");
   const {
     users,
@@ -680,11 +708,23 @@ beforeAll(async () => {
         globalMicros: 10000000,
         accountMicros: 5000000,
         providers: {
+          cerebras: 3000000,
+          openai: 3000000,
+          anthropic: 3000000,
+          openrouter: 3000000,
           cartesia: 1000000,
           deepgram: 1000000,
           elevenlabs: 1000000,
         },
         maximumPerCallMicros: {
+          cerebras: {
+            [JSON.stringify(["chat", "qwen-3.8-27b", "text"])]: 10000,
+            [JSON.stringify(["chat", "cerebras/qwen-3.8-27b", "text"])]: 10000,
+          },
+          openai: {
+            [JSON.stringify(["chat", "gpt-4o", "text"])]: 10000,
+            [JSON.stringify(["chat", "openai/gpt-5-mini", "text"])]: 10000,
+          },
           deepgram: { "speech-to-text": 10000 },
           cartesia: { "speech-to-text": 10000 },
           elevenlabs: { "speech-to-text": 10000, "text-to-speech": 10000 },
@@ -995,6 +1035,7 @@ test("prompt suggestions deliver the OpenAI text from a single read before billi
   } finally {
     await finish(call);
   }
+  await Promise.all(call.background);
   const ledger = await getPgliteClientForTests().query<{ balance: string }>(
     "SELECT o.credit_balance::text AS balance FROM organizations o JOIN api_keys k ON k.organization_id=o.id WHERE k.id=$1",
     [key.id],
