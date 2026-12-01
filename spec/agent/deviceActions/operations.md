@@ -453,8 +453,9 @@ no workflow or agenda binding; which of these a family binds to that message is 
 family's ([telephony](./telephony.md)). Every other operation is reviewed on
 the device first: nothing that sends, calls, writes a contact, shares,
 deletes, closes a Browser tab or hands off to the Clock ever runs directly. Whether the owner allows it is
-[execution](./execution.md)'s rule, and a Browser control's typed words are
-the [Browser](../../browser/control.md)'s.
+[execution](./execution.md)'s rule, how many one message may run is
+[direct runs](./direct.md)', where a Browser open or search opens a web page,
+and a Browser control's typed words are the [Browser](../../browser/control.md)'s.
 
 ```quint
 pure def directEligible(t: OperationType): bool =
@@ -464,6 +465,7 @@ pure def directEligible(t: OperationType): bool =
   or t == SmsDraft or t == PhoneKeypad or t == SmsLatestSender
 pure def mayRunDirectly(prop: Proposal, boundToCurrentMessage: bool): bool =
   directEligible(prop.opType) and prop.binding == NoBinding and boundToCurrentMessage
+pure def opensWebPage(t: OperationType): bool = t == BrowserNavigate or t == BrowserSearch
 pure def sendsSharesOrDeletes(t: OperationType): bool =
   (family(t) == TelephonyFamily and t != SmsReplySelected and t != MessagesReadSelected and t != VoicemailReadSelected and t != SmsLatestSender
     and t != SmsDraft and t != PhoneKeypad and t != ContactShow and t != ContactReadSelected)
