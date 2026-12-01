@@ -56,7 +56,9 @@ busy room is 429, so a 429 means the message was not taken; when the room
 is free, a stored key seen with another body is 409
 `CHAT_IDEMPOTENCY_CONFLICT`, and a stored key whose turn left no reply (it
 ended without one, or a restart cut it) is answered with an empty reply of
-kind `aborted`, written then, and never run again.
+kind `aborted`, written then, and never run again. A replay answers the
+reply's whole stored text, however it was stored, and a stored reply whose
+text can no longer be read answers 503 `ASSISTANT_RESPONSE_UNAVAILABLE`.
 
 ```quint
 import binding as B from "../models/binding"
