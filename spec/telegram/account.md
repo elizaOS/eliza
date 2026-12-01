@@ -236,7 +236,8 @@ pure def backToPhone(s: Auth): Moved =
 ### A revocation or a sign-out wipes the stored session, advances the credential revision and stops the update loop
 
 A revocation applies only to the credential revision that reported it. A
-later sign-in has its own revision.
+later sign-in has its own revision. Sign-in stays closed until local cleanup
+finishes. Explicit sign-out also waits for its remote request to end.
 
 ```quint
 pure val credentialRevValues = Set(0, 1, 2, 3)
@@ -245,7 +246,7 @@ pure def canRevoked(s: Auth, credentialRev: int): bool =
 
 pure def revoked(s: Auth, credentialRev: int): Moved =
   val rev = s.credentialRev + 1
-  { state: { ...s, stage: SessionExpired, account: 0, credentialRev: rev, trouble: SessionRevoked }, out: List(WipeLocal({ credentialRev: rev }), StopSync) }
+  { state: { ...s, stage: SessionExpired, work: LoggingOut, ticket: s.ticket + 1, account: 0, credentialRev: rev, trouble: SessionRevoked }, out: List(StopSync, WipeLocal({ credentialRev: rev })) }
 
 pure def canSignOut(s: Auth): bool = s.stage == Authenticated and s.work == Idle
 
@@ -280,10 +281,10 @@ pure def restored(s: Auth, ticket: int, authOutcome: AuthOutcome): Moved =
       if (u.account > 0)
         { state: { ...s, stage: Authenticated, work: Idle, account: u.account, credentialRev: rev, trouble: Fine }, out: List(StartSync({ credentialRev: rev })) }
       else { state: { ...s, work: Idle, trouble: Unreachable }, out: List() }
-    | AuthBot => { state: { ...s, work: Idle, credentialRev: rev, trouble: BotRefused }, out: List(WipeLocal({ credentialRev: rev })) }
-    | AuthNeeds2fa => { state: { ...s, work: Idle, credentialRev: rev, trouble: SessionRevoked }, out: List(WipeLocal({ credentialRev: rev })) }
+    | AuthBot => { state: { ...s, work: LoggingOut, credentialRev: rev, trouble: BotRefused }, out: List(WipeLocal({ credentialRev: rev })) }
+    | AuthNeeds2fa => { state: { ...s, work: LoggingOut, credentialRev: rev, trouble: SessionRevoked }, out: List(WipeLocal({ credentialRev: rev })) }
     | AuthFailed(f) =>
-      if (f.trouble == SessionRevoked) { state: { ...s, stage: SessionExpired, work: Idle, credentialRev: rev, trouble: SessionRevoked }, out: List(WipeLocal({ credentialRev: rev })) }
+      if (f.trouble == SessionRevoked) { state: { ...s, stage: SessionExpired, work: LoggingOut, credentialRev: rev, trouble: SessionRevoked }, out: List(WipeLocal({ credentialRev: rev })) }
       else { state: { ...s, work: Idle, trouble: Unreachable }, out: List() }
   }
 ```
@@ -302,7 +303,7 @@ pure def alwaysWorkFitsStep(s: Auth): bool = and {
   s.work == VerifyingCode implies s.stage == CodePending,
   s.work == CheckingPassword implies s.stage == TwoFactorRequired,
   s.work == PollingQr implies s.stage == QrPending,
-  s.work == LoggingOut implies s.stage == SignedOut,
+  s.work == LoggingOut implies (s.stage == SignedOut or s.stage == SessionExpired),
 }
 
 pure def stepSignInStoresTheSessionAndStartsSync(before: Auth, via: str, after: Auth, out: List[Effect]): bool =
@@ -311,7 +312,8 @@ pure def stepSignInStoresTheSessionAndStartsSync(before: Auth, via: str, after: 
 
 pure def stepSignOutAndRevokeWipeLocalAndStopSync(before: Auth, via: str, after: Auth, out: List[Effect]): bool =
   (via == "signOut" or via == "revoked") implies (
-    after.stage != Authenticated and after.account == 0 and after.credentialRev == before.credentialRev + 1
+    after.stage != Authenticated and after.work == LoggingOut and not(canOpenSignIn(after))
+      and after.account == 0 and after.credentialRev == before.credentialRev + 1
       and out.includes(WipeLocal({ credentialRev: after.credentialRev })) and out.includes(StopSync)
   )
 

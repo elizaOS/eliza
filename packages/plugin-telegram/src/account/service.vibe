@@ -418,13 +418,20 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
           account.send({ type: "loggedOut", ticket: effect.ticket }) catch () => undefined
           break
         case "WipeLocal":
-          try (sessionFiles.withPermits(1)(effect {
-            if ((try account.get()).credentialRev !== effect.credentialRev) return
-            tryPromise(() => wipeSession(host.sessionFile)) catch () => undefined
-            if (!effects.some((next) => next.tag === "LogOutRemote")) call((api) => api.forget()) catch () => undefined
-            if ((try account.get()).credentialRev !== effect.credentialRev) return
+          try Effect.uninterruptible(sessionFiles.withPermits(1)(effect {
+            const wiping = try account.get()
+            if (wiping.credentialRev !== effect.credentialRev) return
+            tryPromise(() => wipeSession(host.sessionFile)) catch effect () => {
+              try Effect.logWarning("Telegram could not remove the stored session")
+            }
             try Ref.set(user, undefined)
             try Ref.set(lobby, {})
+            if (!effects.some((next) => next.tag === "LogOutRemote")) {
+              call((api) => api.forget()) catch effect () => {
+                try Effect.logWarning("Telegram could not remove the local MTProto state")
+              }
+              account.send({ type: "loggedOut", ticket: wiping.ticket }) catch () => undefined
+            }
           }))
           break
         case "StartSync":
