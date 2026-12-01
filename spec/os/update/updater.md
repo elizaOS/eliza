@@ -250,22 +250,26 @@ candidate held.
 
 A signed withdrawal is written to the journal, and from then on the
 updater never restarts into the candidate: only a new download clears it.
-In the same write the updater persists a recovery intent, which retires the
-decision; it then consumes the decision and asks the engine to keep the
-source slot active, at once and without waiting for an idle phone, since
-the reset restarts nothing. A recovery whose settled journal would exceed
-the journal's bound is not attempted and waits for review. A recovery settles
-only when that reset call returns with the engine idle while the source build
-runs. An idle engine or a new boot alone is not proof: the engine can read
-idle before it has moved the active slot back. A recovery intent seen again
-on the source build, in any boot, calls the reset again. A withdrawal
-recorded by this updater is recovered the same way if the source build
-is running after a restart.
+The model takes the exact signed decision when the journal is `RebootReady`,
+the engine needs a reboot and the download conditions above hold. It first
+marks the candidate withdrawn, then enters `RecoveryIntent`. The updater
+writes both in one journal entry, consumes the decision, and asks the engine
+to keep the source slot active. The reset can run while the phone is in use
+because it restarts nothing. A recovery whose settled journal would
+exceed the journal's bound is not attempted and waits for review. A recovery
+settles only when that reset call returns with the engine idle while the
+source build runs. An idle engine or a new boot alone is not proof: the
+engine can read idle before it has moved the active slot back. A recovery
+intent seen again on the source build, in any boot, calls the reset again. A
+withdrawal recorded by this updater is recovered the same way if the source
+build is running after a restart (`reconciledPhase` maps a persisted
+`RebootReady` with `withdrawn` in a later boot to `RecoveryIntent`).
 
 An upgrade keeps an exact withdrawal already recorded by the previous
 updater. That legacy hold requires a fresh recovery decision in the original
-boot. If the source is running in a later boot, the legacy hold waits for
-review with an unknown outcome.
+boot. If the source is running in a later boot without a persisted recovery
+intent, the updater shell routes that legacy hold to review with an unknown
+outcome.
 
 Finishing a superseded build requires the normal idle conditions,
 `UPDATED_NEED_REBOOT` and an exact newer offer that still matches the

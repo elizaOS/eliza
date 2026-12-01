@@ -170,7 +170,9 @@ pure def snoozeFromBanner(s: Alerts, id: int, expectedRevision: int, until: int,
 
 The Calendar can snooze a scheduled alert before it rings, and can retry an alert
 that has no active timer. The carrier rechecks the selected item revision before
-changing the reminder, and keeps its original due instant. An older answer
+saving `StoreCalendarSnooze`, keeps its original due instant, and reports
+`stored` back with the attempt outcome; the machine matches `(id, attemptId)`
+and re-arms `ArmCalendarSnooze` whenever `stored` is true. An older answer
 does not change the banner or arm another reminder.
 
 ```quint
