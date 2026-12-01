@@ -50,7 +50,8 @@ final class JournalStore {
                     value.getString("sha256"), value.getString("boot"),
                     schema >= 3 ? value.getLong("targetTimestamp") : 0, recovered,
                     schema == 4 ? value.getBoolean("withdrawn") : phase == UpdateJournal.Phase.RECOVERY_INTENT);
-        } catch (FileNotFoundException neverCommitted) {
+        } catch (FileNotFoundException absent) {
+            if (file.getBaseFile().exists()) throw absent;
             return UpdateJournal.idle();
         } catch (JSONException | IllegalArgumentException malformed) {
             throw new IOException("Update journal needs review", malformed);

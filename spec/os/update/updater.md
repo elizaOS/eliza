@@ -248,11 +248,13 @@ private, one-use device nonce and one hour of the device's own uptime bind
 the file-picker exchange. An old, wrong or unsigned decision leaves the
 candidate held.
 
-A signed withdrawal is written to the journal first, and from then on the
-candidate never restarts: only a new download or booting the target clears
-it. The updater then consumes the decision, persists a recovery intent and
-asks the engine to keep the source slot active, at once and without waiting
-for an idle phone, since the reset restarts nothing. A recovery settles
+A signed withdrawal is written to the journal, and from then on the
+updater never restarts into the candidate: only a new download clears it.
+In the same write the updater persists a recovery intent, which retires the
+decision; it then consumes the decision and asks the engine to keep the
+source slot active, at once and without waiting for an idle phone, since
+the reset restarts nothing. A recovery whose settled journal would exceed
+the journal's bound is not attempted and waits for review. A recovery settles
 only when that reset call returns with the engine idle while the source build
 runs. An idle engine or a new boot alone is not proof: the engine can read
 idle before it has moved the active slot back. A recovery intent seen again

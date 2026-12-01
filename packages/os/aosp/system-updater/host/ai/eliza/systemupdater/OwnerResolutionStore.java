@@ -29,7 +29,8 @@ final class OwnerResolutionStore {
                 throw new IOException("Invalid owner decision");
             }
             return challenge.length == 0 ? null : new Pending(OwnerResolution.parse(challenge), signature, expiresElapsed);
-        } catch (FileNotFoundException neverCommitted) {
+        } catch (FileNotFoundException absent) {
+            if (file.getBaseFile().exists()) throw absent;
             return null;
         } catch (IllegalArgumentException malformed) {
             throw new IOException("Owner decision needs review", malformed);

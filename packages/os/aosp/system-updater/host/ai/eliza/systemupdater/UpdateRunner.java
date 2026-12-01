@@ -131,14 +131,7 @@ final class UpdateRunner {
                 }
                 if (!signed(pending.challenge(), signature)) throw new GeneralSecurityException("Owner signature refused");
                 if (pending.challenge().action == OwnerResolution.Action.RECOVER_WITHDRAWN) {
-                    UpdateJournal withdrawn = current.ownerWithdrawal(device.boot());
-                    if (withdrawn != current) store.write(current, withdrawn);
-                    try { status(context, recover(store, owner, withdrawn)); }
-                    catch (IOException | RuntimeException retried) {
-                        Log.w("ElizaSystemUpdater", "Owner recovery will be retried", retried);
-                        status(context, "The withdrawal is recorded. Keeping this build active will be retried.");
-                        SystemUpdateJob.schedule(context, true, false);
-                    }
+                    status(context, recover(store, owner, current, device.boot()));
                     return;
                 }
                 owner.write(new OwnerResolutionStore.Pending(pending.challenge(), signature, pending.expiresElapsed()));
@@ -146,23 +139,42 @@ final class UpdateRunner {
                 SystemUpdateJob.schedule(context, true, false);
             } catch (IOException | GeneralSecurityException | RuntimeException failure) {
                 Log.w("ElizaSystemUpdater", "Owner decision import refused", failure);
-                status(context, "Owner decision could not be verified");
+                status(context, "Owner decision could not be verified or applied");
             }
         });
     }
 
-    /** Consume the decision, then persist the recovery intent before the engine is asked to keep the source slot. */
-    private static String recover(JournalStore store, OwnerResolutionStore owner, UpdateJournal withdrawn) throws IOException {
-        UpdateJournal intent = withdrawn.recoveryIntent(withdrawn.intentBoot);
-        if (!JournalStore.fits(intent.sourceRetained(withdrawn.sourceBuild))) {
-            return "This build cannot record another withdrawn update. The withdrawn update stays held and needs review.";
+    /**
+     * Record the withdrawal and its recovery intent in one write, which also retires the decision's challenge, then
+     * consume the decision and ask the engine to keep the source slot. From the intent on, every job repeats the reset.
+     */
+    private String recover(JournalStore store, OwnerResolutionStore owner, UpdateJournal current, String boot) throws IOException {
+        UpdateJournal withdrawn = current.ownerWithdrawal(boot);
+        UpdateJournal intent = withdrawn.recoveryIntent(boot);
+        if (!recordable(intent)) {
+            if (withdrawn != current) store.write(current, withdrawn);
+            return UNRECORDABLE_RECOVERY;
         }
+        store.write(current, intent);
         owner.write(null);
-        store.write(withdrawn, intent);
-        return keepSource(store, intent);
+        try { return keepSource(store, intent); }
+        catch (IOException | RuntimeException retried) {
+            Log.w("ElizaSystemUpdater", "Owner recovery will be retried", retried);
+            SystemUpdateJob.schedule(context, true, false);
+            return "The withdrawal is recorded. Keeping this build active will be retried.";
+        }
     }
 
+    private static final String UNRECORDABLE_RECOVERY =
+            "This build cannot record another withdrawn update. The withdrawn update stays held and needs review.";
+
+    private static boolean recordable(UpdateJournal intent) throws IOException {
+        return JournalStore.fits(intent.sourceRetained(intent.sourceBuild));
+    }
+
+    /** Only a reset that returned settles a recovery; one whose outcome cannot be recorded is not attempted. */
     private static String keepSource(JournalStore store, UpdateJournal intent) throws IOException {
+        if (!recordable(intent)) return UNRECORDABLE_RECOVERY;
         EngineInstaller.keepSourceSlot();
         store.write(intent, intent.sourceRetained(android.os.Build.FINGERPRINT));
         return "The release owner withdrew this update. The current build stays active.";
@@ -226,6 +238,11 @@ final class UpdateRunner {
             if (current.phase == UpdateJournal.Phase.RECOVERY_INTENT) {
                 run.resetting = true;
                 try { finish(run, keepSource(store, current)); }
+                catch (IOException | RuntimeException retried) {
+                    Log.w("ElizaSystemUpdater", "Owner recovery will be retried", retried);
+                    SystemUpdateJob.schedule(context, true, false);
+                    finish(run, "Keeping this build active will be retried.");
+                }
                 finally { run.resetting = false; }
                 return;
             }
